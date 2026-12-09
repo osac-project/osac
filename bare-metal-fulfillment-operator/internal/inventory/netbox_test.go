@@ -89,7 +89,6 @@ var _ = Describe("NetBox inventory client", func() {
 				"url":                              "https://netbox.example.test/",
 				"tokenFile":                        "/var/run/secrets/netbox/token",
 				"caFile":                           "/var/run/secrets/netbox/ca.crt",
-				"clientAllowInsecureHTTP":          true,
 				"enableBMCCertificateVerification": false,
 			}}
 
@@ -100,7 +99,6 @@ var _ = Describe("NetBox inventory client", func() {
 				URL:                              "https://netbox.example.test/",
 				TokenFile:                        "/var/run/secrets/netbox/token",
 				CAFile:                           "/var/run/secrets/netbox/ca.crt",
-				ClientAllowInsecureHTTP:          true,
 				EnableBMCCertificateVerification: new(false),
 			}))
 		})
@@ -169,10 +167,6 @@ var _ = Describe("NetBox inventory client", func() {
 			},
 			Entry("nil config", (*Config)(nil), "netbox inventory config is required"),
 			Entry("missing NetBox options", &Config{}, "netbox options not found in config"),
-			Entry("HTTP URL without opt-in", &Config{Options: map[string]any{"netbox": map[string]any{
-				"url":       "http://netbox.example.test",
-				"tokenFile": "/unused/token",
-			}}}, "NetBox HTTP endpoints require ClientAllowInsecureHTTP"),
 		)
 
 		It("rejects an unreadable token file", func() {

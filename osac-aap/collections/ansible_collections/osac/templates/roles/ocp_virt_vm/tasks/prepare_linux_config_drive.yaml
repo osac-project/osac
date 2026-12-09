@@ -1,0 +1,40 @@
+---
+- name: Create user-data Secret in VM namespace
+  kubernetes.core.k8s:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ vm_user_data_workload_secret_name }}"
+        namespace: "{{ compute_instance_target_namespace }}"
+        labels: "{{ default_vm_labels }}"
+        annotations: "{{ vm_user_data_workload_annotations }}"
+      type: Opaque
+      data: "{{ vm_user_data }}"
+  when:
+    - vm_has_user_data
+    - not vm_reuse_user_data_secret
+  no_log: true
+
+- name: Create Secret resource containing ssh public key
+  kubernetes.core.k8s:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: "{{ compute_instance_name }}-ssh-public-key"
+        namespace: "{{ compute_instance_target_namespace }}"
+        labels: "{{ default_vm_labels }}"
+      data:
+        ssh-public-key: "{{ vm_ssh_key | b64encode }}"
+      type: Opaque
+  when:
+    - guest_os_family == 'linux'
+    - vm_ssh_key | length > 0
+
+- name: Configure the Linux ConfigDrive
+  ansible.builtin.include_tasks: configure_linux_config_drive.yaml

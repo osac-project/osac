@@ -16,6 +16,7 @@ package volumes
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -70,6 +71,9 @@ func (c *getRunner) run(cmd *cobra.Command, args []string) (err error) {
 	client := publicv1.NewVolumesClient(conn)
 
 	matched, err := lookup.Find(ref, "volume", func(filter string, limit int32) ([]*publicv1.Volume, error) {
+		if project := config.ProjectFromContext(ctx); project != "" {
+			filter = fmt.Sprintf("(%s) && this.metadata.project == %s", filter, strconv.Quote(project))
+		}
 		resp, err := client.List(ctx, publicv1.VolumesListRequest_builder{
 			Filter: proto.String(filter),
 			Limit:  proto.Int32(limit),
@@ -125,6 +129,7 @@ func renderVolume(w io.Writer, v *publicv1.Volume) error {
 		{"Storage Tier", storageTier},
 		{"Size (GiB)", v.GetSpec().GetSizeGib()},
 		{"Access Mode", accessMode},
+		{"Owner", volumeOwnerLabel(v)},
 		{"State", state},
 		{"Message", message},
 	}
@@ -136,6 +141,19 @@ func renderVolume(w io.Writer, v *publicv1.Volume) error {
 	}
 
 	return writer.Flush()
+}
+
+// volumeOwnerLabel renders the volume's owner as a displayable
+// "TYPE/reference" label, or "-" when no workload owns the volume.
+func volumeOwnerLabel(v *publicv1.Volume) string {
+	spec := v.GetSpec()
+	if ref := spec.GetComputeInstance(); ref != nil && ref.GetId() != "" {
+		return fmt.Sprintf("COMPUTE_INSTANCE/%s", ref.GetId())
+	}
+	if ref := spec.GetCluster(); ref != nil && ref.GetId() != "" {
+		return fmt.Sprintf("CLUSTER/%s", ref.GetId())
+	}
+	return "-"
 }
 
 const getShortHelp = `Get volume details`

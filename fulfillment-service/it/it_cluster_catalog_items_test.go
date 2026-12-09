@@ -36,7 +36,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 	Context("Provisioning and field governance", func() {
 		It("resolves typed fields and atomic node maps from the request or catalog policy", func(ctx context.Context) {
 			By("authoring a tenant offering with network and node-set policies")
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			secret := createCatalogItemPullSecretFixture(ctx, usersGroup)
 			sshKeySecret := createCatalogItemSSHKeySecretFixture(ctx, usersGroup)
 			bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
@@ -49,7 +49,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			fields := publicv1.ClusterCatalogItemFields_builder{
 				Version: publicv1.ClusterVersionReferenceFieldPolicy_builder{
 					Editable: publicv1.EditableClusterVersionReferenceField_builder{
-						DefaultValue: publicv1.ClusterVersionReference_builder{Id: version}.Build(),
+						DefaultValue: publicv1.ClusterVersionReference_builder{Id: version, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 				SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
@@ -73,7 +73,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 						DefaultValue: publicv1.ClusterNodeSetMap_builder{
 							Items: map[string]*publicv1.ClusterCatalogNodeSet{
 								"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 4,
-									BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 								}.Build(),
 							},
 						}.Build(),
@@ -84,24 +84,24 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 
 			items := publicv1.NewClusterCatalogItemsClient(tool.ExternalView().AdminConn())
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-				Metadata:           publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template:           publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata:           publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:           publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published:          true,
 				Fields:             fields,
 				TemplateParameters: catalogItemParameterPolicies(),
 			}.Build())
 			Expect(item.GetFields().GetNetwork().GetPodCidr().GetLocked()).To(Equal("10.132.0.0/14"))
-			Expect(item.GetFields().GetNodeSets().GetEditable().GetDefaultValue().GetItems()["workers"].GetBaremetalInstanceType().GetId()).To(Equal(bmit))
+			Expect(item.GetFields().GetNodeSets().GetEditable().GetDefaultValue().GetItems()["workers"].GetBareMetal().GetInstanceType().GetId()).To(Equal(bmit))
 
 			By("creating a cluster with caller-selected version and node set")
 			request := publicv1.ClusterSpec_builder{
-				Version:     publicv1.ClusterVersionReference_builder{Id: overrideVersion}.Build(),
-				CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
+				Version:     publicv1.ClusterVersionReference_builder{Id: overrideVersion, Tenant: "shared"}.Build(),
+				CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 				Network:     publicv1.ClusterNetwork_builder{ServiceCidr: new("172.32.0.0/16")}.Build(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{
 					"extra": publicv1.ClusterNodeSet_builder{
-						BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: extraBmit, Shared: true}.Build(),
-						Size:                  new(int32(3)),
+						BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: extraBmit, Tenant: "shared"}.Build()}.Build(),
+						Size:      new(int32(3)),
 					}.Build(),
 				},
 				TemplateParameters: map[string]*anypb.Any{"size": catalogItemParameterValue(wrapperspb.Int32(0))},
@@ -123,7 +123,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(spec.GetNetworkAttachment().GetSubnet().GetId()).To(Equal(network.subnetID))
 			Expect(spec.GetNetworkAttachment().GetSecurityGroups()[0].GetId()).To(Equal(network.securityGroupID))
 			Expect(spec.GetNodeSets()).To(HaveLen(1))
-			Expect(spec.GetNodeSets()["extra"].GetBaremetalInstanceType().GetId()).To(Equal(extraBmit))
+			Expect(spec.GetNodeSets()["extra"].GetBareMetal().GetInstanceType().GetId()).To(Equal(extraBmit))
 			Expect(spec.GetNodeSets()).NotTo(HaveKey("workers"))
 			Expect(spec.HasAutoExternalIpAttachment()).To(BeTrue())
 			Expect(spec.GetAutoExternalIpAttachment()).To(BeFalse())
@@ -133,7 +133,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(proto.Equal(spec.GetTemplateParameters()["ordinary"], catalogItemParameterValue(wrapperspb.String("template")))).To(BeTrue())
 			By("materializing the catalog NodeSet default without template hardware")
 			defaulted, e := createClusterFixture(ctx, tool.ExternalView().UserConn(), publicv1.ClusterSpec_builder{
-				CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
+				CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 				NodeSets:    map[string]*publicv1.ClusterNodeSet{},
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
@@ -143,7 +143,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(defaulted.GetSpec().GetVersion().GetId()).To(Equal(version))
 			Expect(proto.Equal(defaulted.GetSpec().GetTemplateParameters()["size"], catalogItemParameterValue(wrapperspb.Int32(20)))).To(BeTrue())
 			Expect(defaulted.GetSpec().GetNodeSets()["workers"].GetSize()).To(Equal(int32(4)))
-			Expect(defaulted.GetSpec().GetNodeSets()["workers"].GetBaremetalInstanceType().GetId()).To(Equal(bmit))
+			Expect(defaulted.GetSpec().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetId()).To(Equal(bmit))
 
 			By("rejecting caller inputs that conflict with locked policies or lack hardware")
 			type invalidInput struct {
@@ -207,7 +207,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			locked := publicv1.ClusterNodeSetMap_builder{
 				Items: map[string]*publicv1.ClusterCatalogNodeSet{
 					"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 4,
-						BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+						BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 					}.Build(),
 				},
 			}.Build()
@@ -222,7 +222,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
 			_, e = createClusterFixture(ctx, tool.ExternalView().UserConn(), publicv1.ClusterSpec_builder{
-				CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
+				CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{
 					"workers": publicv1.ClusterNodeSet_builder{Size: new(int32(4))}.Build(),
 				},
@@ -265,26 +265,26 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			templateVersion := createCatalogItemClusterVersionFixture(ctx, "4.20.0")
 			catalogVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.0")
 			template := createCatalogItemClusterTemplateFixture(ctx, privatev1.ClusterTemplateSpecDefaults_builder{
-				Version: privatev1.ClusterVersionReference_builder{Id: templateVersion}.Build(),
+				Version: privatev1.ClusterVersionReference_builder{Id: templateVersion, Tenant: "shared"}.Build(),
 			}.Build(), nil)
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template:  publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:  publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.ClusterCatalogItemFields_builder{
 					Version: publicv1.ClusterVersionReferenceFieldPolicy_builder{
 						Editable: publicv1.EditableClusterVersionReferenceField_builder{
-							DefaultValue: publicv1.ClusterVersionReference_builder{Id: catalogVersion}.Build(),
+							DefaultValue: publicv1.ClusterVersionReference_builder{Id: catalogVersion, Tenant: "shared"}.Build(),
 						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			created, err := createClusterFixture(ctx, tool.ExternalView().UserConn(), publicv1.ClusterSpec_builder{
-				CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
+				CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 				}.Build()},
 			}.Build())
 			Expect(err).NotTo(HaveOccurred())
@@ -307,12 +307,12 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			version := createCatalogItemClusterVersionFixture(ctx, "4.20.0")
 			sshKeySecret := createCatalogItemSSHKeySecretFixture(ctx, usersGroup)
 			template := createCatalogItemClusterTemplateFixture(ctx, privatev1.ClusterTemplateSpecDefaults_builder{
-				Version: privatev1.ClusterVersionReference_builder{Id: version}.Build(),
+				Version: privatev1.ClusterVersionReference_builder{Id: version, Tenant: "shared"}.Build(),
 				SshKey:  privatev1.SecretReference_builder{Id: sshKeySecret}.Build(),
 			}.Build(), nil, usersGroup)
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template:  publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:  publicv1.ClusterTemplateReference_builder{Id: template, Tenant: usersGroup}.Build(),
 				Published: true,
 				Fields: publicv1.ClusterCatalogItemFields_builder{
 					Version: publicv1.ClusterVersionReferenceFieldPolicy_builder{
@@ -327,7 +327,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				}.Build(),
 			}.Build())
 			secret := createCatalogItemPullSecretFixture(ctx, usersGroup)
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			client := publicv1.NewClustersClient(tool.ExternalView().UserConn())
 			networks := privatev1.NewVirtualNetworksClient(tool.InternalView().AdminConn())
 			subnets := privatev1.NewSubnetsClient(tool.InternalView().AdminConn())
@@ -336,17 +336,17 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			beforeSubnets, err := subnets.List(ctx, privatev1.SubnetsListRequest_builder{}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			dry := metadata.AppendToOutgoingContext(ctx, "x-dry-run", "true")
-			name := catalogItemFixtureName()
+			name := resourceFixtureName()
 			By("validating a dry-run cluster without storing network resources")
 			result, e := client.Create(dry, publicv1.ClustersCreateRequest_builder{
 				Object: publicv1.Cluster_builder{
 					Metadata: publicv1.Metadata_builder{Name: name}.Build(),
 					Spec: publicv1.ClusterSpec_builder{
-						CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
+						CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 						PullSecretSecret:  publicv1.SecretLocalReference_builder{Id: secret}.Build(),
 						NetworkAttachment: network.clusterAttachment(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-							Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+							Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 						}.Build()},
 					}.Build(),
 				}.Build(),
@@ -355,7 +355,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(result.GetObject().GetSpec().GetVersion().GetId()).To(Equal(version))
 			Expect(result.GetObject().GetSpec().GetSshKey().GetId()).To(Equal(sshKeySecret))
 			Expect(result.GetObject().GetSpec().GetPullSecretSecret().GetId()).To(Equal(secret))
-			Expect(result.GetObject().GetSpec().GetNodeSets()["workers"].GetBaremetalInstanceType().GetId()).To(Equal(bmit))
+			Expect(result.GetObject().GetSpec().GetNodeSets()["workers"].GetBareMetal().GetInstanceType().GetId()).To(Equal(bmit))
 			listed, e := client.List(ctx, publicv1.ClustersListRequest_builder{Filter: new("this.metadata.name == '" + name + "'")}.Build())
 			Expect(e).NotTo(HaveOccurred())
 			Expect(listed.GetItems()).To(BeEmpty())
@@ -368,10 +368,10 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			By("rejecting a request that names both the catalog item and its Template")
 			_, e = client.Create(dry, publicv1.ClustersCreateRequest_builder{
 				Object: publicv1.Cluster_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec: publicv1.ClusterSpec_builder{
-						Template:    publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
-						CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
+						Template:    publicv1.ClusterTemplateReference_builder{Id: template, Tenant: usersGroup}.Build(),
+						CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -379,7 +379,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			By("rejecting creation without a Catalog Item or Template")
 			_, e = client.Create(dry, publicv1.ClustersCreateRequest_builder{
 				Object: publicv1.Cluster_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec:     publicv1.ClusterSpec_builder{}.Build(),
 				}.Build(),
 			}.Build())
@@ -387,10 +387,10 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			By("creating directly from a Template with its version default")
 
 			direct, e := createClusterFixture(ctx, tool.ExternalView().UserConn(), publicv1.ClusterSpec_builder{
-				Template:          publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Template:          publicv1.ClusterTemplateReference_builder{Id: template, Tenant: usersGroup}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 				}.Build()},
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
@@ -399,10 +399,10 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			By("falling back to the system version without an authored default")
 			systemTemplate := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
 			system, e := createClusterFixture(ctx, tool.ExternalView().UserConn(), publicv1.ClusterSpec_builder{
-				Template:          publicv1.ClusterTemplateReference_builder{Id: systemTemplate}.Build(),
+				Template:          publicv1.ClusterTemplateReference_builder{Id: systemTemplate, Tenant: "shared"}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 				}.Build()},
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
@@ -412,11 +412,11 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 		It("validates caller compatibility and checks readiness again after policy materialization", func(ctx context.Context) {
 			bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			template := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
-			other := createCatalogItemNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
+			network := createNetworkFixture(ctx, usersGroup, "")
+			other := createNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template:  publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:  publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.ClusterCatalogItemFields_builder{
 					NetworkAttachment: publicv1.ClusterNetworkAttachmentFieldPolicy_builder{
@@ -431,12 +431,12 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			client := publicv1.NewClustersClient(tool.ExternalView().UserConn())
 			request := publicv1.ClustersCreateRequest_builder{
 				Object: publicv1.Cluster_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec: publicv1.ClusterSpec_builder{
-						CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
+						CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 						NetworkAttachment: bad,
 						NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-							Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+							Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 						}.Build()},
 					}.Build(),
 				}.Build(),
@@ -455,10 +455,10 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			By("publishing a cluster offering with a required editable parameter")
 			bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			template := createCatalogItemClusterTemplateFixture(ctx, nil, clusterCatalogItemParameterDefinitions())
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template:  publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template:  publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				TemplateParameters: map[string]*publicv1.TemplateParameterPolicy{
 					"enabled": publicv1.TemplateParameterPolicy_builder{
@@ -472,12 +472,12 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			client := publicv1.NewClustersClient(tool.ExternalView().UserConn())
 			request := publicv1.ClustersCreateRequest_builder{
 				Object: publicv1.Cluster_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec: publicv1.ClusterSpec_builder{
-						CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
+						CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 						NetworkAttachment: network.clusterAttachment(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-							Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+							Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 						}.Build()},
 					}.Build(),
 				}.Build(),
@@ -531,13 +531,13 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			version := createCatalogItemClusterVersionFixture(ctx, "4.20.0")
 			bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			template := createCatalogItemClusterTemplateFixture(ctx, privatev1.ClusterTemplateSpecDefaults_builder{
-				Version: privatev1.ClusterVersionReference_builder{Id: version}.Build(),
+				Version: privatev1.ClusterVersionReference_builder{Id: version, Tenant: "shared"}.Build(),
 			}.Build(), nil)
 			tenant, conn := createCatalogItemTenantAdminFixture(ctx)
 			items := publicv1.NewClusterCatalogItemsClient(conn)
 			owned := createClusterCatalogItemFixture(ctx, conn, publicv1.ClusterCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template: publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template: publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			}.Build())
 			Expect(owned.GetMetadata().GetTenant()).To(Equal(tenant), "catalog item should belong to the tenant admin's tenant")
 
@@ -561,14 +561,14 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(visible.GetObject().GetFields().GetAutoExternalIpAttachment().GetLocked()).To(BeFalse())
 
 			By("provisioning a cluster as a member with an editable override")
-			network := createCatalogItemNetworkFixture(ctx, tenant, "")
+			network := createNetworkFixture(ctx, tenant, "")
 			memberSSHKeySecret := createCatalogItemSSHKeySecretFixture(ctx, tenant)
 			spec := publicv1.ClusterSpec_builder{
-				CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: owned.GetId()}.Build(),
+				CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: owned.GetId(), Tenant: owned.GetMetadata().GetTenant()}.Build(),
 				SshKey:            publicv1.SecretReference_builder{Id: memberSSHKeySecret}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 				}.Build()},
 			}.Build()
 			created, err := createClusterFixture(ctx, memberConn, spec)
@@ -589,7 +589,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(hidden.GetItems()).To(BeEmpty())
 			_, err = createClusterFixture(ctx, tool.ExternalView().UserConn(), publicv1.ClusterSpec_builder{
-				CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: owned.GetId()}.Build(),
+				CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: owned.GetId(), Tenant: owned.GetMetadata().GetTenant()}.Build(),
 			}.Build())
 			expectCatalogItemStatusCode(err, codes.NotFound)
 
@@ -621,8 +621,8 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			items := publicv1.NewClusterCatalogItemsClient(conn)
 			user := publicv1.NewClusterCatalogItemsClient(tool.ExternalView().UserConn())
 			shared := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template: publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template: publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			}.Build())
 			Expect(shared.GetMetadata().GetTenant()).To(Equal("shared"))
 			_, err := user.Get(ctx, publicv1.ClusterCatalogItemsGetRequest_builder{Id: shared.GetId()}.Build())
@@ -650,10 +650,10 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 		})
 		It("updates a catalog item title and removes the item on deletion", func(ctx context.Context) {
 			template := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
-			name := catalogItemFixtureName()
+			name := resourceFixtureName()
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
 				Metadata: publicv1.Metadata_builder{Name: name}.Build(),
-				Template: publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Template: publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Title:    name,
 			}.Build())
 			client := publicv1.NewClusterCatalogItemsClient(tool.ExternalView().AdminConn())
@@ -687,8 +687,8 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			sshKeySecret := createCatalogItemSSHKeySecretFixture(ctx, usersGroup)
 			replacementSSHKeySecret := createCatalogItemSSHKeySecretFixture(ctx, usersGroup)
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template:  publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:  publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.ClusterCatalogItemFields_builder{
 					SshKey:                   publicv1.FullSecretReferenceFieldPolicy_builder{Locked: publicv1.SecretReference_builder{Id: sshKeySecret}.Build()}.Build(),
@@ -754,15 +754,15 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			template := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template:  publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:  publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.ClusterCatalogItemFields_builder{
 					NodeSets: publicv1.ClusterNodeSetMapPolicy_builder{
 						Locked: publicv1.ClusterNodeSetMap_builder{
 							Items: map[string]*publicv1.ClusterCatalogNodeSet{
 								"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 4,
-									BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 								}.Build(),
 							},
 						}.Build(),
@@ -806,8 +806,8 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 					Locked: publicv1.ClusterNodeSetMap_builder{
 						Items: map[string]*publicv1.ClusterCatalogNodeSet{
 							"workers": publicv1.ClusterCatalogNodeSet_builder{
-								Size:                  3,
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Name: "missing-type", Shared: true}.Build(),
+								Size:      3,
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Name: "missing-type", Tenant: "shared"}.Build()}.Build(),
 							}.Build(),
 						},
 					}.Build(),
@@ -835,11 +835,11 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				}.Build()
 			}
 			client := publicv1.NewClusterCatalogItemsClient(tool.ExternalView().AdminConn())
-			name := catalogItemFixtureName()
+			name := resourceFixtureName()
 			_, err := client.Create(ctx, publicv1.ClusterCatalogItemsCreateRequest_builder{
 				Object: publicv1.ClusterCatalogItem_builder{
 					Metadata: publicv1.Metadata_builder{Name: name, Tenant: catalogTenant}.Build(),
-					Template: publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 					Fields:   publicv1.ClusterCatalogItemFields_builder{PullSecretSecret: policy}.Build(),
 				}.Build(),
 			}.Build())
@@ -857,8 +857,8 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 		It("protects its immutable Template in a draft and releases it on catalog item deletion", func(ctx context.Context) {
 			template := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template: publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template: publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			}.Build())
 			templates := privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
 			_, err := templates.Delete(ctx, privatev1.ClusterTemplatesDeleteRequest_builder{Id: template}.Build())
@@ -875,12 +875,12 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			items := publicv1.NewClusterCatalogItemsClient(tool.ExternalView().AdminConn())
 			dependencies := privatev1.NewClusterVersionsClient(tool.InternalView().AdminConn())
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template:  publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:  publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.ClusterCatalogItemFields_builder{
 					Version: publicv1.ClusterVersionReferenceFieldPolicy_builder{
-						Locked: publicv1.ClusterVersionReference_builder{Id: id}.Build(),
+						Locked: publicv1.ClusterVersionReference_builder{Id: id, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -897,7 +897,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 					Fields: publicv1.ClusterCatalogItemFields_builder{
 						Version: publicv1.ClusterVersionReferenceFieldPolicy_builder{
 							Editable: publicv1.EditableClusterVersionReferenceField_builder{
-								DefaultValue: publicv1.ClusterVersionReference_builder{Id: id}.Build(),
+								DefaultValue: publicv1.ClusterVersionReference_builder{Id: id, Tenant: "shared"}.Build(),
 							}.Build(),
 						}.Build(),
 					}.Build(),
@@ -925,14 +925,14 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			secret := createCatalogItemPullSecretFixture(ctx, usersGroup)
 			template := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template: publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template: publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Fields: publicv1.ClusterCatalogItemFields_builder{
 					PullSecretSecret: publicv1.SecretReferenceFieldPolicy_builder{Locked: publicv1.SecretLocalReference_builder{Id: secret}.Build()}.Build(),
 					NodeSets: publicv1.ClusterNodeSetMapPolicy_builder{Locked: publicv1.ClusterNodeSetMap_builder{
 						Items: map[string]*publicv1.ClusterCatalogNodeSet{
 							"extra": publicv1.ClusterCatalogNodeSet_builder{Size: 3,
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: catalogType, Shared: true}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: catalogType, Tenant: "shared"}.Build()}.Build(),
 							}.Build(),
 						},
 					}.Build()}.Build(),
@@ -961,27 +961,31 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 	Context("Lifecycle independence", func() {
 		It("applies policy edits only to future clusters and permits ordinary version updates after catalog item deletion", func(ctx context.Context) {
 			By("creating a cluster from the original version policy")
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			firstVersion := createCatalogItemClusterVersionFixture(ctx, "4.20.0")
 			secondVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.0")
+			// Ordinary updates must remain strictly newer than the stored version.
+			thirdVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.1")
+			fourthVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.2")
+			fifthVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.3")
 			bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			template := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
 			items := publicv1.NewClusterCatalogItemsClient(tool.ExternalView().AdminConn())
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template:  publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template:  publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.ClusterCatalogItemFields_builder{
 					Version: publicv1.ClusterVersionReferenceFieldPolicy_builder{
-						Locked: publicv1.ClusterVersionReference_builder{Id: firstVersion}.Build(),
+						Locked: publicv1.ClusterVersionReference_builder{Id: firstVersion, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
 			request := publicv1.ClusterSpec_builder{
-				CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
+				CatalogItem:       publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 				NetworkAttachment: network.clusterAttachment(),
 				NodeSets: map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-					Size: new(int32(2)), BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+					Size: new(int32(2)), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 				}.Build()},
 			}.Build()
 			first, e := createClusterFixture(ctx, tool.ExternalView().UserConn(), request)
@@ -992,7 +996,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 					Id: item.GetId(),
 					Fields: publicv1.ClusterCatalogItemFields_builder{
 						Version: publicv1.ClusterVersionReferenceFieldPolicy_builder{
-							Locked: publicv1.ClusterVersionReference_builder{Id: secondVersion}.Build(),
+							Locked: publicv1.ClusterVersionReference_builder{Id: secondVersion, Tenant: "shared"}.Build(),
 						}.Build(),
 					}.Build(),
 				}.Build(),
@@ -1020,7 +1024,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
 			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
-				Object:     publicv1.Cluster_builder{Id: first.GetId(), Spec: publicv1.ClusterSpec_builder{Version: publicv1.ClusterVersionReference_builder{Id: secondVersion}.Build()}.Build()}.Build(),
+				Object:     publicv1.Cluster_builder{Id: first.GetId(), Spec: publicv1.ClusterSpec_builder{Version: publicv1.ClusterVersionReference_builder{Id: secondVersion, Tenant: "shared"}.Build()}.Build()}.Build(),
 				UpdateMask: catalogItemUpdateMask("spec.version"),
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
@@ -1037,10 +1041,13 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			_, e = createClusterFixture(ctx, tool.ExternalView().UserConn(), request)
 			expectCatalogItemStatusCode(e, codes.NotFound)
 			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
-				Object:     publicv1.Cluster_builder{Id: first.GetId(), Spec: publicv1.ClusterSpec_builder{Version: publicv1.ClusterVersionReference_builder{Id: firstVersion}.Build()}.Build()}.Build(),
+				Object:     publicv1.Cluster_builder{Id: first.GetId(), Spec: publicv1.ClusterSpec_builder{Version: publicv1.ClusterVersionReference_builder{Id: thirdVersion, Tenant: "shared"}.Build()}.Build()}.Build(),
 				UpdateMask: catalogItemUpdateMask("spec.version"),
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
+			liveAfterUnpublish, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
+			Expect(e).NotTo(HaveOccurred())
+			Expect(liveAfterUnpublish.GetObject().GetSpec().GetVersion().GetId()).To(Equal(thirdVersion))
 
 			By("updating through the public API after catalog deletion")
 			// The stored catalog reference is provenance; ordinary updates use the materialized inputs.
@@ -1050,8 +1057,8 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				Object: publicv1.Cluster_builder{
 					Id: first.GetId(),
 					Spec: publicv1.ClusterSpec_builder{
-						CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
-						Version:     publicv1.ClusterVersionReference_builder{Id: secondVersion}.Build(),
+						CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
+						Version:     publicv1.ClusterVersionReference_builder{Id: fourthVersion, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 				UpdateMask: catalogItemUpdateMask("spec.catalog_item",
@@ -1060,7 +1067,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(e).NotTo(HaveOccurred())
 			updated, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
 			Expect(e).NotTo(HaveOccurred())
-			Expect(updated.GetObject().GetSpec().GetVersion().GetId()).To(Equal(secondVersion))
+			Expect(updated.GetObject().GetSpec().GetVersion().GetId()).To(Equal(fourthVersion))
 
 			internal := privatev1.NewClustersClient(tool.InternalView().AdminConn())
 			By("updating through the private API after catalog deletion")
@@ -1068,8 +1075,8 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				Object: privatev1.Cluster_builder{
 					Id: first.GetId(),
 					Spec: privatev1.ClusterSpec_builder{
-						CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
-						Version:     privatev1.ClusterVersionReference_builder{Id: firstVersion}.Build(),
+						CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
+						Version:     privatev1.ClusterVersionReference_builder{Id: fifthVersion, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 				UpdateMask: catalogItemUpdateMask("spec.catalog_item",
@@ -1078,7 +1085,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(e).NotTo(HaveOccurred())
 			privateUpdated, e := internal.Get(ctx, privatev1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
 			Expect(e).NotTo(HaveOccurred())
-			Expect(privateUpdated.GetObject().GetSpec().GetVersion().GetId()).To(Equal(firstVersion))
+			Expect(privateUpdated.GetObject().GetSpec().GetVersion().GetId()).To(Equal(fifthVersion))
 
 			By("rejecting provenance mutation through the public API")
 			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
@@ -1133,26 +1140,26 @@ var _ = Describe("Cluster Catalog Item add-on operator policies", Label("catalog
 		// The catalog item sets no network attachment, so the Cluster resolves
 		// the tenant defaults, and Create requires them to be READY.
 		ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
-		operator := createCatalogItemAddOnOperatorFixture(ctx, catalogItemFixtureName())
+		operator := createCatalogItemAddOnOperatorFixture(ctx, resourceFixtureName())
 		bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 		version := createCatalogItemClusterVersionFixture(ctx, "4.20.0")
 		template := createCatalogItemClusterTemplateFixture(ctx, privatev1.ClusterTemplateSpecDefaults_builder{}.Build(), clusterCatalogItemParameterDefinitions())
 		item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
-			Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-			Template:  publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+			Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+			Template:  publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			Published: true,
 			Fields: publicv1.ClusterCatalogItemFields_builder{
 				Version: publicv1.ClusterVersionReferenceFieldPolicy_builder{
 					Editable: publicv1.EditableClusterVersionReferenceField_builder{
-						DefaultValue: publicv1.ClusterVersionReference_builder{Id: version}.Build(),
+						DefaultValue: publicv1.ClusterVersionReference_builder{Id: version, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 				NodeSets: publicv1.ClusterNodeSetMapPolicy_builder{
 					Editable: publicv1.EditableClusterNodeSetMap_builder{
 						DefaultValue: publicv1.ClusterNodeSetMap_builder{Items: map[string]*publicv1.ClusterCatalogNodeSet{
 							"workers": publicv1.ClusterCatalogNodeSet_builder{
-								Size:                  1,
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit}.Build(),
+								Size:      1,
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 							}.Build(),
 						}}.Build(),
 					}.Build(),
@@ -1160,7 +1167,7 @@ var _ = Describe("Cluster Catalog Item add-on operator policies", Label("catalog
 				AddOnOperators: publicv1.AddOnOperatorReferenceListFieldPolicy_builder{
 					Locked: publicv1.AddOnOperatorReferenceList_builder{
 						Items: []*publicv1.AddOnOperatorReference{
-							publicv1.AddOnOperatorReference_builder{Id: operator.GetId(), Shared: true}.Build(),
+							publicv1.AddOnOperatorReference_builder{Id: operator.GetId(), Tenant: "shared"}.Build(),
 						},
 					}.Build(),
 				}.Build(),
@@ -1184,7 +1191,7 @@ var _ = Describe("Cluster Catalog Item add-on operator policies", Label("catalog
 		Expect(listedReference.GetName()).To(Equal(operator.GetMetadata().GetName()))
 
 		created, err := createClusterFixture(ctx, tool.ExternalView().UserConn(), publicv1.ClusterSpec_builder{
-			CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId()}.Build(),
+			CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		clusters := publicv1.NewClustersClient(tool.ExternalView().UserConn())

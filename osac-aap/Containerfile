@@ -40,13 +40,13 @@
 # every COPY path below is relative to the repo root, not this
 # directory.
 
-ARG EE_BASE_IMAGE="registry.access.redhat.com/ubi10:10.2"
-ARG PYCMD="/usr/bin/python3.12"
-ARG PYPKG="python3.12"
+ARG EE_BASE_IMAGE="registry.access.redhat.com/ubi10:10.3"
+ARG PYCMD="/usr/bin/python3.14"
+ARG PYPKG="python3.14"
 ARG PKGMGR_PRESERVE_CACHE=""
 ARG ANSIBLE_GALAXY_CLI_COLLECTION_OPTS=""
 ARG ANSIBLE_GALAXY_CLI_ROLE_OPTS=""
-ARG ANSIBLE_INSTALL_REFS="ansible-core ansible-runner"
+ARG ANSIBLE_INSTALL_REFS="ansible-core==2.20.10 ansible-runner==2.4.3"
 ARG PKGMGR="/usr/bin/dnf"
 
 # Base build stage
@@ -64,8 +64,7 @@ ARG PKGMGR
 
 COPY osac-aap/execution-environment/ansible-builder-scripts/ /output/scripts/
 COPY osac-aap/execution-environment/ansible-builder-scripts/entrypoint /opt/builder/bin/entrypoint
-RUN dnf update -y --allowerasing glibc glibc-minimal-langpack && dnf clean all
-RUN dnf install -y gcc gcc-c++ python3.12-devel rust cargo openssl-devel libffi-devel && dnf clean all
+RUN dnf install -y gcc gcc-c++ python3.14-devel rust cargo openssl-devel libffi-devel && dnf clean all
 RUN $PKGMGR install $PYPKG -y ; if [ -z $PKGMGR_PRESERVE_CACHE ]; then $PKGMGR clean all; fi
 RUN /output/scripts/pip_install $PYCMD
 RUN $PYCMD -m pip install --no-cache-dir $ANSIBLE_INSTALL_REFS
@@ -92,10 +91,10 @@ RUN mkdir -p /usr/share/ansible
 # ansible-builder's own generated equivalent) -- collections/requirements.yml
 # has no roles, and every collection it lists is already fully present via
 # the two COPY lines above (kept up to date by the documented
-# `rm -rf vendor && ansible-galaxy collection install -r collections/
-# requirements.yml` process in osac-aap/AGENTS.md). ansible-galaxy has no
-# Cachi2/Hermeto prefetch type, so a live install call here would simply
-# fail outright under hermetic: true (no network) -- confirmed live by
+# `rm -rf vendor && ansible-galaxy collection install --no-deps -r
+# collections/requirements.yml` process in osac-aap/AGENTS.md).
+# ansible-galaxy has no Cachi2/Hermeto prefetch type, so a live install call
+# here would fail outright under hermetic: true (no network) -- confirmed live by
 # this exact repo's own earlier hermetic rework, which is why
 # generate-ee-context used to pre-resolve collections outside the
 # hermetic sandbox and strip these lines from the generated Containerfile

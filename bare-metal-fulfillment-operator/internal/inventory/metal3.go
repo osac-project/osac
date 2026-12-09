@@ -49,7 +49,6 @@ const (
 
 	Metal3HostTypeLabel  = metal3LabelPrefix + "host-type"
 	Metal3ManagedByLabel = shared.OsacManagedByLabel
-	Metal3PoolIDLabel    = metal3LabelPrefix + "pool-id"
 
 	// HostInterfaceMACsAnnotation stores an administrator-supplied JSON map of
 	// OSAC logical port names to physical MAC addresses on a BareMetalHost.
@@ -453,7 +452,6 @@ func bmhToHost(bmh *metal3api.BareMetalHost, hostClass string) *Host {
 	}
 
 	return &Host{
-		BareMetalPoolID:     labels[Metal3PoolIDLabel],
 		BareMetalInstanceID: bareMetalInstanceID,
 		InventoryHostID:     fmt.Sprintf("%s/%s", bmh.Namespace, bmh.Name),
 		Name:                bmh.Name,

@@ -11,7 +11,7 @@ Touched-area requirements: [component guide](../../osac-ui/AGENTS.md#test).
 | Tier | Suite (by directory/role) | Exercises for real | Faked or omitted |
 |---|---|---|---|
 | Unit | Vitest suites in `apps/app-frontend/src` and `libs/ui-components/src` (`pnpm test`) | Components, hooks, and API wiring with an in-memory Connect transport | No browser, no deployed proxy, no fulfillment service |
-| UI E2E (manual) | Playwright flows in `apps/e2e-tests` (`src/vmaas/`, `src/networking/`) driven by the harness in `apps/playwright` | Real browser through the deployed SPA, Go proxy, Keycloak OIDC login, and fulfillment-service: VMaaS resource and VM journeys, External IP pool and tenant allocation | Only the failure-path tests fake a response: they intercept the list request and return HTTP 500. Everything else runs against the deployment; the suite needs admin and tenant credentials, so it never runs in CI |
+| UI E2E (manual) | Playwright flows in `apps/e2e-tests` (`src/vmaas/`, `src/networking/`) driven by the harness in `apps/playwright` | Real browser through the deployed SPA, Go proxy, Keycloak OIDC login, and fulfillment-service: VMaaS resource and VM journeys, External IP pool and tenant allocation, Security group create and edit-rules, Subnet list/create/delete | Only the failure-path tests fake a response: they intercept the list or create request and return HTTP 500/400. Everything else runs against the deployment; the suite needs admin and tenant credentials, so it never runs in CI |
 
 `pnpm run typecheck`, `pnpm lint` and `pnpm test` are separate CI jobs and the
 unit tier gate for this component. The Playwright flows are manual: see
@@ -35,10 +35,12 @@ unit tier gate for this component. The Playwright flows are manual: see
   deployment has no rows, for example
   `--project=external-ip --no-deps --grep "reports a service error"`; all three
   need the tenant admin credentials.
-- **Cleanup is ownership-scoped.** The create specs record the created ids in
+- **Cleanup is ownership-scoped.** The External IP create specs record ids in
   `/tmp/osac-external-ip-state-<OSAC_E2E_INSTANCE>.json`, and `external-ip-delete`
   deletes only records whose id still matches. Without a record it refuses to
-  act, so a name collision cannot remove another run's External IP or pool. Run
+  act, so a name collision cannot remove another run's External IP or pool. The
+  Security group specs use
+  `/tmp/osac-security-group-state-<OSAC_E2E_INSTANCE>.json` the same way. Run
   one suite run per instance index, and clean up an interrupted run before
   starting another one.
 - **A suite-created pool can outlive the run.** When the tenant is onboarded
@@ -54,6 +56,25 @@ unit tier gate for this component. The Playwright flows are manual: see
   when `global.networking.provisioningEnabled` is `false`, and the stock
   `osac-installer/values/dev/kind-instance.yaml` profile sets it to `false`.
   On such a deployment only the list and error-state checks can pass.
+- **Security group flows need a READY virtual network.** The suite never
+  provisions one and uses `OSAC_SECURITY_GROUP_VIRTUAL_NETWORK` or the first
+  READY network the API lists; teardown deletes only recorded ids. See
+  [OSAC-7887](https://redhat.atlassian.net/browse/OSAC-7887).
+- **Subnet flows use an existing READY network.** User-created virtual networks
+  only become READY through operator feedback, so `create.subnet.spec.ts` never
+  provisions one: `OSAC_SUBNET_VIRTUAL_NETWORK` names it, otherwise the first
+  READY network whose create page offers a free block is used (a network fully
+  occupied by its subnets is skipped) and the network named `default` is used
+  for the gate check. The CIDR comes from the create page's example, which is
+  shown only once the network's subnets are known, unless `OSAC_SUBNET_CIDR`
+  pins it. The default-network gate test asserts the
+  pair — the inline reason appears exactly when Create is disabled — so it is
+  valid whether the default subnet is Ready or not, and skips only when the
+  tenant has no matching network.
+- **Subnet cleanup is ownership-scoped.** The create spec records the subnet id
+  and the network it used in `/tmp/osac-subnet-state-<OSAC_E2E_INSTANCE>.json`,
+  and `subnet-delete` deletes only a row whose id still matches. Without a
+  record it leaves a same-named subnet in place.
 - **VMaaS flows:** the full suite creates tenants, roles, storage, catalog and
   VM resources; run its prerequisites before the tenant-scoped flows.
 
@@ -72,6 +93,11 @@ unit tier gate for this component. The Playwright flows are manual: see
   delete, isolation, immutability and error states. Exercising it means driving
   the VM or Cluster details journey, so it belongs to those suites or a follow-up
   ticket; none exists yet.
+- **Security group ICMP rejection is not exercised end-to-end.** New rules never
+  offer ICMP, and the UI cannot create a stored ICMP rule to make the API reject
+  one, so only the unit-tier option list and message helpers are covered. A
+  deployed run would need a pre-existing ICMP rule created through another
+  interface; no follow-up ticket exists yet.
 - **Project filter and project scoping are not exercised.** The isolation spec
   never selects the filter or checks that listed rows belong to an allowed
   project, and only asserts the created row's Project cell when

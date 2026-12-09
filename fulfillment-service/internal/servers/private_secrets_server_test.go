@@ -14,16 +14,21 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"net"
+	"net/http"
 	"sync"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	vaultapi "github.com/hashicorp/vault/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -38,13 +43,14 @@ import (
 )
 
 type memorySecretStore struct {
-	mu     sync.Mutex
-	data   map[string]map[string][]byte
-	stores int
+	mu       sync.Mutex
+	data     map[string]map[string][]byte
+	versions map[string]int
+	stores   int
 }
 
 func newMemorySecretStore() *memorySecretStore {
-	return &memorySecretStore{data: map[string]map[string][]byte{}}
+	return &memorySecretStore{data: map[string]map[string][]byte{}, versions: map[string]int{}}
 }
 
 func (s *memorySecretStore) key(tenant, project, name string) string {
@@ -56,6 +62,24 @@ func (s *memorySecretStore) Store(_ context.Context, tenant, project, name strin
 	defer s.mu.Unlock()
 	s.stores++
 	s.data[s.key(tenant, project, name)] = data
+	s.versions[s.key(tenant, project, name)]++
+	return nil
+}
+
+func (s *memorySecretStore) StoreCAS(_ context.Context, tenant, project, name string,
+	data map[string][]byte, version int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := s.key(tenant, project, name)
+	if s.versions[key] != version {
+		return &vaultapi.ResponseError{
+			StatusCode: http.StatusBadRequest,
+			Errors:     []string{"check-and-set parameter did not match the current version"},
+		}
+	}
+	s.stores++
+	s.data[key] = data
+	s.versions[key]++
 	return nil
 }
 
@@ -71,10 +95,27 @@ func (s *memorySecretStore) Fetch(_ context.Context, tenant, project, name strin
 	return s.data[s.key(tenant, project, name)], nil
 }
 
+func (s *memorySecretStore) FetchWithVersion(_ context.Context, tenant, project, name string) (
+	map[string][]byte, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := s.key(tenant, project, name)
+	if _, ok := s.data[key]; !ok {
+		return nil, 0, vaultapi.ErrSecretNotFound
+	}
+	return maps.Clone(s.data[key]), s.versions[key], nil
+}
+
+func (s *memorySecretStore) FetchVersion(ctx context.Context, tenant, project, name string) (int, error) {
+	_, version, err := s.FetchWithVersion(ctx, tenant, project, name)
+	return version, err
+}
+
 func (s *memorySecretStore) Delete(_ context.Context, tenant, project, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.data, s.key(tenant, project, name))
+	delete(s.versions, s.key(tenant, project, name))
 	return nil
 }
 
@@ -336,6 +377,52 @@ var _ = Describe("Private secrets server", func() {
 				HaveKeyWithValue("new-key", []byte("new-value")))
 		})
 
+		DescribeTable("Rejects unsupported Vault data mask paths",
+			func(paths []string) {
+				initialData := map[string][]byte{
+					".dockerconfigjson": []byte("credential"),
+					"dockerconfigjson":  []byte("other"),
+				}
+				created, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name: "invalid-mask-" + uuid.NewString(),
+						}.Build(),
+						Data: initialData,
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				storesBefore := secretStore.storeCount()
+
+				_, err = server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Id:   created.GetObject().GetId(),
+						Data: map[string][]byte{".dockerconfigjson": []byte("changed")},
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: paths},
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(status.Convert(err).Message()).To(ContainSubstring("unsupported data mask path"))
+				Expect(secretStore.storeCount()).To(Equal(storesBefore))
+
+				stored, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{
+					Id: created.GetObject().GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetData()).To(Equal(initialData))
+			},
+			Entry("empty key", []string{"data."}),
+			Entry("leading dot in key", []string{"data..dockerconfigjson"}),
+			Entry("dot in key", []string{"data.tls.crt"}),
+			Entry("leading whitespace in key", []string{"data. username"}),
+			Entry("trailing whitespace in key", []string{"data.username "}),
+			Entry("embedded whitespace in key", []string{"data.user name"}),
+			Entry("unicode whitespace in key", []string{"data.user\u00a0name"}),
+			Entry("leading empty segment", []string{".data.a"}),
+			Entry("whitespace in root", []string{" data.a"}),
+			Entry("exact data does not hide an unsupported path", []string{"data", "data..dockerconfigjson"}),
+		)
+
 		DescribeTable("Persists Vault data only when the update mask selects data",
 			func(
 				secretType privatev1.SecretType,
@@ -375,16 +462,36 @@ var _ = Describe("Private secrets server", func() {
 				Expect(err).ToNot(HaveOccurred())
 				stored := getResponse.GetObject()
 				Expect(stored.GetMetadata().GetLabels()).To(Equal(expectedLabels))
-				Expect(stored.GetData()).To(Equal(expectedData))
-				Expect(secretStore.data).To(HaveKeyWithValue(
-					secretStore.key(
-						stored.GetMetadata().GetTenant(),
-						stored.GetMetadata().GetProject(),
-						stored.GetMetadata().GetName(),
-					),
-					expectedData,
-				))
+				if len(expectedData) == 0 {
+					Expect(stored.GetData()).To(BeEmpty())
+				} else {
+					Expect(stored.GetData()).To(Equal(expectedData))
+				}
+				Expect(stored.GetDataRevision()).To(Equal(created.GetObject().GetDataRevision() + uint64(expectedStores)))
+				if updateMask != nil && len(updateMask.GetPaths()) == 0 {
+					Expect(stored.GetMetadata().GetVersion()).To(Equal(created.GetObject().GetMetadata().GetVersion()))
+				}
 			},
+			Entry("empty mask preserves user-data Secret",
+				privatev1.SecretType_SECRET_TYPE_USER_DATA,
+				map[string][]byte{"userdata": []byte("original")},
+				map[string][]byte{"userdata": []byte("changed")},
+				map[string]string{"updated": "true"},
+				&fieldmaskpb.FieldMask{},
+				map[string][]byte{"userdata": []byte("original")},
+				map[string]string{},
+				0,
+			),
+			Entry("empty mask preserves kubeconfig Secret without validating unselected data",
+				privatev1.SecretType_SECRET_TYPE_KUBECONFIG,
+				map[string][]byte{"kubeconfig": []byte("original")},
+				nil,
+				map[string]string{"updated": "true"},
+				&fieldmaskpb.FieldMask{},
+				map[string][]byte{"kubeconfig": []byte("original")},
+				map[string]string{},
+				0,
+			),
 			Entry("metadata-only user-data update preserves stored data",
 				privatev1.SecretType_SECRET_TYPE_USER_DATA,
 				map[string][]byte{"userdata": []byte("original")},
@@ -395,15 +502,87 @@ var _ = Describe("Private secrets server", func() {
 				map[string]string{"updated": "true"},
 				0,
 			),
-			Entry("data mask updates opaque data",
+			Entry("per-key mask deletes the last key",
 				privatev1.SecretType_SECRET_TYPE_OPAQUE,
 				map[string][]byte{"key": []byte("original")},
+				nil,
+				nil,
+				&fieldmaskpb.FieldMask{Paths: []string{"data.key"}},
+				nil,
+				map[string]string{},
+				1,
+			),
+			Entry("per-key mask ignores invalid unselected data",
+				privatev1.SecretType_SECRET_TYPE_OPAQUE,
+				map[string][]byte{"username": []byte("alice"), "password": []byte("keep-this")},
+				map[string][]byte{"username": []byte("bob"), "": []byte("ignored")},
+				nil,
+				&fieldmaskpb.FieldMask{Paths: []string{"data.username"}},
+				map[string][]byte{"username": []byte("bob"), "password": []byte("keep-this")},
+				map[string]string{},
+				1,
+			),
+			Entry("per-key mask validates the merged typed data",
+				privatev1.SecretType_SECRET_TYPE_KUBECONFIG,
+				map[string][]byte{"kubeconfig": []byte("old-kubeconfig"), "other": []byte("old-other")},
+				map[string][]byte{"other": []byte("new-other")},
+				nil,
+				&fieldmaskpb.FieldMask{Paths: []string{"data.other"}},
+				map[string][]byte{"kubeconfig": []byte("old-kubeconfig"), "other": []byte("new-other")},
+				map[string]string{},
+				1,
+			),
+			Entry("data mask updates keys containing dots and whitespace",
+				privatev1.SecretType_SECRET_TYPE_PULL_SECRET,
+				map[string][]byte{
+					".dockerconfigjson": []byte("original"),
+					"tls.crt":           []byte("original"),
+					" username ":        []byte("original"),
+				},
+				map[string][]byte{
+					".dockerconfigjson": []byte("changed"),
+					"tls.crt":           []byte("changed"),
+					" username ":        []byte("changed"),
+				},
+				map[string]string{"updated": "true"},
+				&fieldmaskpb.FieldMask{Paths: []string{"data", "metadata.labels"}},
+				map[string][]byte{
+					".dockerconfigjson": []byte("changed"),
+					"tls.crt":           []byte("changed"),
+					" username ":        []byte("changed"),
+				},
+				map[string]string{"updated": "true"},
+				1,
+			),
+			Entry("data mask takes precedence over per-key masks",
+				privatev1.SecretType_SECRET_TYPE_OPAQUE,
+				map[string][]byte{"key": []byte("original"), "other": []byte("removed")},
 				map[string][]byte{"key": []byte("changed")},
 				nil,
-				&fieldmaskpb.FieldMask{Paths: []string{"data"}},
+				&fieldmaskpb.FieldMask{Paths: []string{"data.key", "data"}},
 				map[string][]byte{"key": []byte("changed")},
 				map[string]string{},
 				1,
+			),
+			Entry("nil mask with omitted data preserves stored opaque data",
+				privatev1.SecretType_SECRET_TYPE_OPAQUE,
+				map[string][]byte{"key": []byte("original")},
+				nil,
+				nil,
+				nil,
+				map[string][]byte{"key": []byte("original")},
+				map[string]string{},
+				0,
+			),
+			Entry("data mask with an empty map preserves stored opaque data",
+				privatev1.SecretType_SECRET_TYPE_OPAQUE,
+				map[string][]byte{"key": []byte("original")},
+				map[string][]byte{},
+				nil,
+				&fieldmaskpb.FieldMask{Paths: []string{"data"}},
+				map[string][]byte{"key": []byte("original")},
+				map[string]string{},
+				0,
 			),
 			Entry("nil mask replaces opaque data",
 				privatev1.SecretType_SECRET_TYPE_OPAQUE,
@@ -415,6 +594,71 @@ var _ = Describe("Private secrets server", func() {
 				map[string]string{},
 				1,
 			),
+		)
+
+		DescribeTable("Rejects invalid Vault data before writing", func(mask *fieldmaskpb.FieldMask, data map[string][]byte) {
+			created := createVaultSecret()
+			metadata := created.GetMetadata()
+			invalidData := map[string][]byte{"key": []byte("value"), "": []byte("invalid")}
+			// Simulate invalid data written directly to Vault.
+			Expect(secretStore.Store(ctx, metadata.GetTenant(), metadata.GetProject(), metadata.GetName(), maps.Clone(invalidData))).
+				To(Succeed())
+			storesBefore := secretStore.storeCount()
+
+			updated := proto.Clone(created).(*privatev1.Secret)
+			updated.SetData(data)
+			_, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+				Object:     updated,
+				UpdateMask: mask,
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+			Expect(secretStore.storeCount()).To(Equal(storesBefore))
+
+			stored, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{
+				Id: created.GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetObject().GetData()).To(Equal(invalidData))
+			Expect(stored.GetObject().GetMetadata().GetVersion()).To(Equal(metadata.GetVersion()))
+		},
+			Entry("per-key mask validates the merged Vault map", &fieldmaskpb.FieldMask{Paths: []string{"data.key"}},
+				map[string][]byte{"key": []byte("changed")}),
+			Entry("data mask validates the complete input", &fieldmaskpb.FieldMask{Paths: []string{"data"}},
+				map[string][]byte{"key": []byte("changed"), "": []byte("invalid")}),
+			Entry("nil mask validates the complete input", nil,
+				map[string][]byte{"key": []byte("changed"), "": []byte("invalid")}),
+		)
+
+		DescribeTable("updates Windows Secret metadata while preserving its XML", func(data map[string][]byte) {
+			userData := []byte("\xef\xbb\xbf<?xml version='1.0' ?><unattend><settings/></unattend>")
+			created, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{Name: "windows-metadata"}.Build(),
+					Type:     privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
+					Data:     map[string][]byte{"userdata": bytes.Clone(userData)},
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Id:       created.GetObject().GetId(),
+					Metadata: privatev1.Metadata_builder{Labels: map[string]string{"purpose": "desktop"}}.Build(),
+					Data:     data,
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			fetched, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{Id: created.GetObject().GetId()}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(fetched.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue("purpose", "desktop"))
+			Expect(fetched.GetObject().GetType()).To(Equal(privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA))
+			Expect(fetched.GetObject().GetData()).To(Equal(map[string][]byte{"userdata": userData}))
+		},
+			Entry("without data in the request", nil),
+			Entry("with replacement XML outside the update mask",
+				map[string][]byte{"userdata": []byte("<unattend><settings>changed</settings></unattend>")}),
 		)
 
 		It("Delete removes the object", func() {
@@ -467,11 +711,12 @@ var _ = Describe("Private secrets server", func() {
 			Expect(st.Message()).To(ContainSubstring("in use"))
 		})
 
-		It("Generates UUID for id ignoring caller-provided value", func() {
+		It("Ignores caller-provided id and data revision on create", func() {
 			callerProvidedId := "my-custom-id"
 			response, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
 				Object: privatev1.Secret_builder{
-					Id: callerProvidedId,
+					Id:           callerProvidedId,
+					DataRevision: 999,
 					Metadata: privatev1.Metadata_builder{
 						Name: "my-secret",
 					}.Build(),
@@ -484,6 +729,13 @@ var _ = Describe("Private secrets server", func() {
 			Expect(response.GetObject().GetId()).ToNot(Equal(callerProvidedId))
 			_, err = uuid.Parse(response.GetObject().GetId())
 			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetDataRevision()).To(BeZero())
+
+			stored, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{
+				Id: response.GetObject().GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetObject().GetDataRevision()).To(BeZero())
 		})
 
 		Describe("Validation", func() {
@@ -651,14 +903,37 @@ var _ = Describe("Private secrets server", func() {
 		})
 
 		Describe("Immutability", func() {
-			DescribeTable("Update of user data Secret data fails",
-				func(updateMask *fieldmaskpb.FieldMask) {
+			It("rejects user data updates before contacting Vault", func() {
+				created, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Metadata: privatev1.Metadata_builder{Name: "user-data"}.Build(),
+						Type:     privatev1.SecretType_SECRET_TYPE_USER_DATA,
+						Data:     map[string][]byte{"userdata": []byte("original")},
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				// No Vault calls are expected for an immutable update.
+				server.secretStore = vault.NewMockSecretStore(ctrl)
+				_, err = server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Id:   created.GetObject().GetId(),
+						Data: map[string][]byte{"userdata": []byte("changed")},
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data.userdata"}},
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(status.Convert(err).Message()).To(ContainSubstring("immutable"))
+			})
+
+			DescribeTable("Update of user-data Secret data fails",
+				func(secretType privatev1.SecretType, updateMask *fieldmaskpb.FieldMask) {
 					existing := privatev1.Secret_builder{
-						Type: privatev1.SecretType_SECRET_TYPE_USER_DATA,
+						Type: secretType,
 						Data: map[string][]byte{"userdata": []byte("original")},
 					}.Build()
 					updated := privatev1.Secret_builder{
-						Type: privatev1.SecretType_SECRET_TYPE_USER_DATA,
+						Type: secretType,
 						Data: map[string][]byte{"userdata": []byte("changed")},
 					}.Build()
 
@@ -667,9 +942,14 @@ var _ = Describe("Private secrets server", func() {
 					Expect(err.Error()).To(ContainSubstring("data"))
 					Expect(err.Error()).To(ContainSubstring("immutable"))
 				},
-				Entry("with an explicit data mask", &fieldmaskpb.FieldMask{Paths: []string{"data"}}),
-				Entry("with an empty mask", &fieldmaskpb.FieldMask{}),
-				Entry("with no mask", nil),
+				Entry("generic user data with an explicit data mask",
+					privatev1.SecretType_SECRET_TYPE_USER_DATA,
+					&fieldmaskpb.FieldMask{Paths: []string{"data"}}),
+				Entry("generic user data with an empty mask",
+					privatev1.SecretType_SECRET_TYPE_USER_DATA,
+					&fieldmaskpb.FieldMask{}),
+				Entry("generic user data with no mask",
+					privatev1.SecretType_SECRET_TYPE_USER_DATA, nil),
 			)
 
 			It("allows metadata-only updates to user data Secrets", func() {
@@ -707,22 +987,77 @@ var _ = Describe("Private secrets server", func() {
 				Expect(st.Message()).To(ContainSubstring("immutable"))
 			})
 
-			It("Update changing backend fails", func() {
+			DescribeTable("Update changing backend fails", func(backend privatev1.SecretBackend, mask *fieldmaskpb.FieldMask) {
 				created := createVaultSecret()
+				storesBefore := secretStore.storeCount()
+				updated := proto.Clone(created).(*privatev1.Secret)
+				updated.SetBackend(backend)
 
-				_, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
-					Object: privatev1.Secret_builder{
-						Id:      created.GetId(),
-						Backend: privatev1.SecretBackend_SECRET_BACKEND_HUB,
-					}.Build(),
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"backend"}},
+				_, updateErr := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+					Object:     updated,
+					UpdateMask: mask,
 				}.Build())
-				Expect(err).To(HaveOccurred())
-				st, ok := status.FromError(err)
-				Expect(ok).To(BeTrue())
-				Expect(st.Code()).To(Equal(codes.InvalidArgument))
-				Expect(st.Message()).To(ContainSubstring("backend"))
-				Expect(st.Message()).To(ContainSubstring("immutable"))
+
+				stored, err := server.generic.dao.Get().SetId(created.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetBackend()).To(Equal(created.GetBackend()))
+				Expect(stored.GetObject().GetData()).To(BeEmpty())
+				Expect(stored.GetObject().GetMetadata().GetVersion()).To(Equal(created.GetMetadata().GetVersion()))
+				Expect(secretStore.storeCount()).To(Equal(storesBefore))
+				Expect(status.Code(updateErr)).To(Equal(codes.InvalidArgument))
+				Expect(status.Convert(updateErr).Message()).To(ContainSubstring("backend"))
+				Expect(status.Convert(updateErr).Message()).To(ContainSubstring("immutable"))
+			},
+				Entry("to Hub", privatev1.SecretBackend_SECRET_BACKEND_HUB,
+					&fieldmaskpb.FieldMask{Paths: []string{"backend"}}),
+				Entry("to unspecified", privatev1.SecretBackend_SECRET_BACKEND_UNSPECIFIED,
+					&fieldmaskpb.FieldMask{Paths: []string{"backend"}}),
+				Entry("to unspecified with no mask", privatev1.SecretBackend_SECRET_BACKEND_UNSPECIFIED, nil),
+			)
+
+			It("does not store Vault data in PostgreSQL when the backend changes between reads", func() {
+				created := createVaultSecret()
+				storesBefore := secretStore.storeCount()
+				scopedTenancy := auth.NewMockTenancyLogic(gomock.NewController(GinkgoT()))
+				scopedTenancy.EXPECT().DetermineAssignableTenants(gomock.Any()).Return(auth.AllTenants, nil).AnyTimes()
+				scopedTenancy.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(testTenant, nil).AnyTimes()
+				reads := 0
+				// Simulate a backend clear after the initial read but before the locked read,
+				// as an older server could allow during a rolling upgrade.
+				scopedTenancy.EXPECT().DetermineVisibility(gomock.Any()).DoAndReturn(
+					func(opCtx context.Context) (*auth.Visibility, error) {
+						reads++
+						if reads == 2 {
+							changed := proto.Clone(created).(*privatev1.Secret)
+							changed.SetBackend(privatev1.SecretBackend_SECRET_BACKEND_UNSPECIFIED)
+							_, err := server.generic.dao.Update().SetObject(changed).Do(opCtx)
+							Expect(err).ToNot(HaveOccurred())
+						}
+						return auth.TotalVisibility(), nil
+					},
+				).AnyTimes()
+				var err error
+				server, err = NewPrivateSecretsServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(scopedTenancy).
+					SetSecretStore(secretStore).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+
+				_, updateErr := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Id:   created.GetId(),
+						Data: map[string][]byte{"key": []byte("must-stay-in-vault")},
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data.key"}},
+				}.Build())
+
+				stored, err := server.generic.dao.Get().SetId(created.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetData()).To(BeEmpty())
+				Expect(secretStore.storeCount()).To(Equal(storesBefore))
+				Expect(status.Code(updateErr)).To(Equal(codes.Aborted))
 			})
 
 			It("Update Hub secret with data fails", func() {
@@ -769,35 +1104,116 @@ var _ = Describe("Private secrets server", func() {
 		})
 
 		Describe("Optimistic locking", func() {
-			It("Update with stale version and lock=true fails", func() {
+			DescribeTable("Advances revisions and rejects stale Vault-only data updates", func(updateMask *fieldmaskpb.FieldMask) {
 				created := createVaultSecret()
 
-				_, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+				response, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
 					Object: privatev1.Secret_builder{
-						Id: created.GetId(),
-						Data: map[string][]byte{
-							"key": []byte("first-update"),
-						},
+						Id:       created.GetId(),
+						Metadata: proto.Clone(created.GetMetadata()).(*privatev1.Metadata),
+						Data:     map[string][]byte{"key": []byte("first-update")},
 					}.Build(),
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data"}},
+					UpdateMask: updateMask,
 					Lock:       true,
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetMetadata().GetVersion()).To(
+					Equal(created.GetMetadata().GetVersion() + 1))
+				Expect(response.GetObject().GetDataRevision()).To(Equal(created.GetDataRevision() + 1))
 
+				stored, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{Id: created.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetMetadata().GetVersion()).To(
+					Equal(response.GetObject().GetMetadata().GetVersion()))
+				Expect(stored.GetObject().GetDataRevision()).To(Equal(response.GetObject().GetDataRevision()))
+
+				storesBefore := secretStore.storeCount()
 				_, err = server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
 					Object: privatev1.Secret_builder{
-						Id: created.GetId(),
-						Data: map[string][]byte{
-							"key": []byte("second-update"),
-						},
-						Metadata: privatev1.Metadata_builder{
-							Version: created.GetMetadata().GetVersion(),
-						}.Build(),
+						Id:       created.GetId(),
+						Metadata: proto.Clone(created.GetMetadata()).(*privatev1.Metadata),
+						Data:     map[string][]byte{"key": []byte("second-update")},
 					}.Build(),
-					Lock: true,
+					UpdateMask: updateMask,
+					Lock:       true,
 				}.Build())
-				Expect(err).To(HaveOccurred())
-			})
+				Expect(status.Code(err)).To(Equal(codes.Aborted))
+				Expect(secretStore.storeCount()).To(Equal(storesBefore))
+			},
+				Entry("whole map", &fieldmaskpb.FieldMask{Paths: []string{"data"}}),
+				Entry("per-key", &fieldmaskpb.FieldMask{Paths: []string{"data.key"}}),
+			)
+
+			DescribeTable("Preserves revisions and Vault data during a data-only dry run", func(updateMask *fieldmaskpb.FieldMask) {
+				created := createVaultSecret()
+				storesBefore := secretStore.storeCount()
+				response, err := server.Update(dryRunCtx(), privatev1.SecretsUpdateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Id:       created.GetId(),
+						Metadata: proto.Clone(created.GetMetadata()).(*privatev1.Metadata),
+						Data:     map[string][]byte{"key": []byte("simulated-update")},
+					}.Build(),
+					UpdateMask: updateMask,
+					Lock:       true,
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetDataRevision()).To(Equal(created.GetDataRevision()))
+				Expect(response.GetObject().GetMetadata().GetVersion()).To(Equal(created.GetMetadata().GetVersion()))
+				Expect(secretStore.storeCount()).To(Equal(storesBefore))
+
+				stored, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{Id: created.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetDataRevision()).To(Equal(created.GetDataRevision()))
+				Expect(stored.GetObject().GetMetadata().GetVersion()).To(Equal(created.GetMetadata().GetVersion()))
+				Expect(stored.GetObject().GetData()).To(Equal(map[string][]byte{"key": []byte("value")}))
+			},
+				Entry("whole map", &fieldmaskpb.FieldMask{Paths: []string{"data"}}),
+				Entry("per-key", &fieldmaskpb.FieldMask{Paths: []string{"data.key"}}),
+			)
+
+			DescribeTable("Ignores caller-supplied data revision", func(updateMask *fieldmaskpb.FieldMask, data map[string][]byte, writesVault bool) {
+				created := createVaultSecret()
+				seeded, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Id:   created.GetId(),
+						Data: map[string][]byte{"key": []byte("first-update")},
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(seeded.GetObject().GetDataRevision()).To(BeNumerically(">", 0))
+
+				updated := proto.Clone(seeded.GetObject()).(*privatev1.Secret)
+				updated.SetDataRevision(999)
+				updated.SetData(data)
+				updated.GetMetadata().SetLabels(map[string]string{"env": "test"})
+				storesBefore := secretStore.storeCount()
+				response, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+					Object:     updated,
+					UpdateMask: updateMask,
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				expectedRevision := seeded.GetObject().GetDataRevision()
+				expectedStores := storesBefore
+				if writesVault {
+					expectedRevision++
+					expectedStores++
+				}
+				Expect(response.GetObject().GetDataRevision()).To(Equal(expectedRevision))
+				Expect(secretStore.storeCount()).To(Equal(expectedStores))
+				stored, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{Id: created.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetDataRevision()).To(Equal(expectedRevision))
+			},
+				Entry("nil mask with omitted data", nil, nil, false),
+				Entry("metadata-only mask", &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}}, nil, false),
+				Entry("revision-only mask", &fieldmaskpb.FieldMask{Paths: []string{"data_revision"}}, nil, false),
+				Entry("empty whole-map update", &fieldmaskpb.FieldMask{Paths: []string{"data"}}, nil, false),
+				Entry("data and revision mask", &fieldmaskpb.FieldMask{Paths: []string{"data", "data_revision"}},
+					map[string][]byte{"key": []byte("second-update")}, true),
+			)
+
 		})
 
 		It("Update without id fails", func() {
@@ -860,6 +1276,167 @@ var _ = Describe("Private secrets server", func() {
 				Expect(obj.GetBackend()).To(Equal(
 					privatev1.SecretBackend_SECRET_BACKEND_VAULT))
 				Expect(obj.GetData()).To(BeEmpty())
+			})
+
+			It("stores and retrieves exact-limit Windows user-data bytes", func() {
+				prefix := append([]byte{0xef, 0xbb, 0xbf}, []byte("<root>")...)
+				data := append(prefix, bytes.Repeat([]byte("a"), 65_536-len(prefix)-len("</root>"))...)
+				data = append(data, "</root>"...)
+				Expect(data).To(HaveLen(65_536))
+				mockStore.EXPECT().
+					Store(gomock.Any(), testTenant, "", "windows-user-data",
+						map[string][]byte{"userdata": data}).
+					Return(nil)
+
+				created, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Metadata: privatev1.Metadata_builder{Name: "windows-user-data"}.Build(),
+						Type:     privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
+						Data:     map[string][]byte{"userdata": bytes.Clone(data)},
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(created.GetObject().GetType()).To(Equal(
+					privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA))
+				Expect(created.GetObject().GetData()).To(BeEmpty())
+
+				mockStore.EXPECT().
+					Fetch(gomock.Any(), testTenant, "", "windows-user-data").
+					Return(map[string][]byte{"userdata": bytes.Clone(data)}, nil)
+				response, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{
+					Id: created.GetObject().GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetData()).To(HaveKeyWithValue("userdata", data))
+			})
+
+			It("rejects malformed Windows user-data before persistence", func() {
+				const name = "windows-user-data-invalid"
+				const sentinel = "OSAC-7712-SECRET-SENTINEL"
+				mockStore.EXPECT().
+					Store(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Times(0)
+
+				_, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+						Type:     privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
+						Data:     map[string][]byte{"userdata": []byte(`<root>` + sentinel)},
+					}.Build(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("not well-formed XML"))
+				Expect(err.Error()).NotTo(ContainSubstring(sentinel))
+
+				filter := "this.metadata.name == '" + name + "'"
+				stored, listErr := server.List(ctx, privatev1.SecretsListRequest_builder{
+					Filter: &filter,
+				}.Build())
+				Expect(listErr).ToNot(HaveOccurred())
+				Expect(stored.GetItems()).To(BeEmpty())
+			})
+
+			DescribeTable("rejects non-UTF-8 Windows user-data before persistence",
+				func(name string, value []byte) {
+					mockStore.EXPECT().
+						Store(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+						Times(0)
+
+					_, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+						Object: privatev1.Secret_builder{
+							Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+							Type:     privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
+							Data:     map[string][]byte{"userdata": value},
+						}.Build(),
+					}.Build())
+					Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("unsupported encoding"))
+
+					filter := "this.metadata.name == '" + name + "'"
+					stored, listErr := server.List(ctx, privatev1.SecretsListRequest_builder{
+						Filter: &filter,
+					}.Build())
+					Expect(listErr).ToNot(HaveOccurred())
+					Expect(stored.GetItems()).To(BeEmpty())
+				},
+				Entry("with raw invalid UTF-8", "windows-user-data-invalid-utf8",
+					[]byte{0xff, 0xfe, '<', 'r', 'o', 'o', 't', '/', '>'}),
+				Entry("with UTF-16 bytes", "windows-user-data-utf16",
+					[]byte{0xff, 0xfe, 0x3c, 0x00, 0x72, 0x00, 0x6f, 0x00, 0x6f, 0x00, 0x74, 0x00, 0x2f, 0x00, 0x3e, 0x00}),
+			)
+
+			DescribeTable("rejects Windows user-data Hub Secrets before Hub validation",
+				func(name string, coordinates map[string]string) {
+					mockStore.EXPECT().
+						Store(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+						Times(0)
+					mockHubSecretFetcher.EXPECT().
+						Fetch(gomock.Any(), gomock.Any()).
+						Times(0)
+
+					_, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+						Object: privatev1.Secret_builder{
+							Metadata:    privatev1.Metadata_builder{Name: name}.Build(),
+							Type:        privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
+							Backend:     privatev1.SecretBackend_SECRET_BACKEND_HUB,
+							Coordinates: coordinates,
+						}.Build(),
+					}.Build())
+					Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+					st, ok := status.FromError(err)
+					Expect(ok).To(BeTrue())
+					Expect(st.Message()).To(ContainSubstring(
+						"SECRET_TYPE_WINDOWS_USER_DATA does not support the HUB backend"))
+
+					filter := "this.metadata.name == '" + name + "'"
+					stored, listErr := server.List(ctx, privatev1.SecretsListRequest_builder{
+						Filter: &filter,
+					}.Build())
+					Expect(listErr).ToNot(HaveOccurred())
+					Expect(stored.GetItems()).To(BeEmpty())
+				},
+				Entry("with complete coordinates", "windows-user-data-hub-complete",
+					map[string]string{
+						"hub_id":      "hub-1",
+						"namespace":   "default",
+						"secret_name": "windows-secret",
+					}),
+				Entry("without coordinates", "windows-user-data-hub-missing", nil),
+				Entry("with incomplete coordinates", "windows-user-data-hub-incomplete",
+					map[string]string{
+						"hub_id":    "hub-1",
+						"namespace": "default",
+					}),
+			)
+
+			It("allows a generic user-data Hub Secret", func() {
+				mockStore.EXPECT().
+					Store(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+					Times(0)
+				mockHubSecretFetcher.EXPECT().
+					Fetch(gomock.Any(), gomock.Any()).
+					Times(0)
+
+				created, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name: "user-data-hub-secret",
+						}.Build(),
+						Type:    privatev1.SecretType_SECRET_TYPE_USER_DATA,
+						Backend: privatev1.SecretBackend_SECRET_BACKEND_HUB,
+						Coordinates: map[string]string{
+							"hub_id":      "hub-1",
+							"namespace":   "default",
+							"secret_name": "user-data-secret",
+						},
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(created.GetObject().GetId()).ToNot(BeEmpty())
+				Expect(created.GetObject().GetType()).To(Equal(
+					privatev1.SecretType_SECRET_TYPE_USER_DATA))
+				Expect(created.GetObject().GetBackend()).To(Equal(
+					privatev1.SecretBackend_SECRET_BACKEND_HUB))
 			})
 
 			It("allows a tenant-scoped SSH public-key Secret", func() {
@@ -983,10 +1560,12 @@ var _ = Describe("Private secrets server", func() {
 				return created.GetObject()
 			}
 
+			testPasswordData := "testpassword"
+
 			createBreakGlassSecret := func(name string) *privatev1.Secret {
 				mockStore.EXPECT().
 					Store(gomock.Any(), testTenant, "", name,
-						map[string][]byte{"username": []byte("break-glass-user")}).
+						map[string][]byte{"username": []byte("break-glass-user"), "password": []byte(testPasswordData)}).
 					Return(nil)
 				created, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
 					Object: privatev1.Secret_builder{
@@ -994,8 +1573,8 @@ var _ = Describe("Private secrets server", func() {
 							Name:   name,
 							Tenant: testTenant,
 						}.Build(),
-						Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
-						Data: map[string][]byte{"username": []byte("break-glass-user")},
+						Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+						Data: map[string][]byte{"username": []byte("break-glass-user"), "password": []byte(testPasswordData)},
 					}.Build(),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
@@ -1136,8 +1715,9 @@ var _ = Describe("Private secrets server", func() {
 				Expect(err).ToNot(HaveOccurred())
 				Expect(response.GetObject().GetData()).To(HaveKeyWithValue("key", []byte("value")))
 
+				mockStore.EXPECT().FetchVersion(gomock.Any(), auth.SystemTenant, "", "system-admin-secret").Return(7, nil)
 				mockStore.EXPECT().
-					Store(gomock.Any(), auth.SystemTenant, "", "system-admin-secret", gomock.Any()).
+					StoreCAS(gomock.Any(), auth.SystemTenant, "", "system-admin-secret", gomock.Any(), 7).
 					Return(nil)
 				_, err = server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
 					Object: privatev1.Secret_builder{
@@ -1365,7 +1945,7 @@ var _ = Describe("Private secrets server", func() {
 				mockStore.EXPECT().
 					Fetch(gomock.Any(), testTenant, "", breakGlassCredentialsSecretName).
 					Return(map[string][]byte{"username": []byte("break-glass-user")}, nil)
-				controllerCtx := auth.ContextWithSubject(ctx, &auth.Subject{
+				controllerCtx := auth.ContextWithSubject(controllerContext(ctx), &auth.Subject{
 					User: "service-account-osac-controller",
 				})
 
@@ -1378,6 +1958,83 @@ var _ = Describe("Private secrets server", func() {
 		})
 
 		Describe("Get", func() {
+			It("limits the authorized AAP reader to ordinary Secrets across tenant scopes", func() {
+				const issuer = "https://keycloak.example/realms/osac"
+				const clientID = "osac-aap-secret-reader"
+				const username = "service-account-" + clientID
+				evaluator, err := auth.NewEvaluator().SetAAPSecretReaderIssuer(issuer).Build()
+				Expect(err).NotTo(HaveOccurred())
+				interceptor, err := auth.NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
+				Expect(err).NotTo(HaveOccurred())
+				readTenancy, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
+				Expect(err).NotTo(HaveOccurred())
+				reader, err := NewPrivateSecretsServer().
+					SetLogger(logger).
+					SetAttributionLogic(attribution).
+					SetTenancyLogic(readTenancy).
+					SetSecretStore(mockStore).
+					Build()
+				Expect(err).NotTo(HaveOccurred())
+				readerCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
+					"iss": issuer, "azp": clientID, "client_id": clientID,
+					"aud":                auth.Audience,
+					"preferred_username": username,
+					"realm_access":       map[string]any{"roles": []any{"tenant-admin"}},
+				}})
+
+				create := func(tenant, name string, secretType privatev1.SecretType, data map[string][]byte) *privatev1.Secret {
+					mockStore.EXPECT().Store(gomock.Any(), tenant, "", name, data).Return(nil)
+					created, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+						Object: privatev1.Secret_builder{
+							Metadata: privatev1.Metadata_builder{Tenant: tenant, Name: name}.Build(),
+							Type:     secretType,
+							Data:     data,
+						}.Build(),
+					}.Build())
+					Expect(err).NotTo(HaveOccurred())
+					return created.GetObject()
+				}
+				get := func(callerCtx context.Context, secret *privatev1.Secret) (any, error) {
+					request := privatev1.SecretsGetRequest_builder{Id: secret.GetId()}.Build()
+					return interceptor.UnaryServer(callerCtx, request,
+						&grpc.UnaryServerInfo{FullMethod: privatev1.Secrets_Get_FullMethodName},
+						func(ctx context.Context, _ any) (any, error) { return reader.Get(ctx, request) })
+				}
+
+				opaque := privatev1.SecretType_SECRET_TYPE_OPAQUE
+				ordinaryData := map[string][]byte{"value": []byte("fixture")}
+				for _, tenant := range []string{testTenant, auth.SharedTenant, auth.SystemTenant} {
+					secret := create(tenant, "aap-readable", opaque, ordinaryData)
+					mockStore.EXPECT().Fetch(gomock.Any(), tenant, "", "aap-readable").Return(ordinaryData, nil)
+					response, err := get(readerCtx, secret)
+					Expect(err).NotTo(HaveOccurred(), "tenant %s", tenant)
+					Expect(response.(*privatev1.SecretsGetResponse).GetObject().GetData()).To(Equal(ordinaryData))
+				}
+
+				credentialData := map[string][]byte{"client_secret": []byte("fixture")}
+				credential := create(auth.SharedTenant, "service-account-credential",
+					privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL, credentialData)
+				for _, protected := range []*privatev1.Secret{
+					create(testTenant, breakGlassCredentialsSecretName,
+						privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+						map[string][]byte{"password": []byte("fixture")}),
+					credential,
+				} {
+					// No Vault fetch is expected for any denied read.
+					_, err := get(readerCtx, protected)
+					Expect(status.Code(err)).To(Equal(codes.PermissionDenied), "secret %s", protected.GetMetadata().GetName())
+				}
+
+				adminCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
+					"iss": issuer, "azp": "another-client", "preferred_username": username,
+					"groups": []any{"admins"},
+				}})
+				mockStore.EXPECT().Fetch(gomock.Any(), auth.SharedTenant, "", "service-account-credential").Return(credentialData, nil)
+				response, err := get(adminCtx, credential)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(response.(*privatev1.SecretsGetResponse).GetObject().GetData()).To(Equal(credentialData))
+			})
+
 			It("Fetches data from vault", func() {
 				mockStore.EXPECT().
 					Store(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1523,7 +2180,78 @@ var _ = Describe("Private secrets server", func() {
 		})
 
 		Describe("Update", func() {
-			It("Stores new data in vault when data provided", func() {
+			DescribeTable("handles Windows user-data update masks before persistence",
+				func(name string, updatedType privatev1.SecretType,
+					updateMask *fieldmaskpb.FieldMask, expectedImmutableField string) {
+					userData := []byte("<root>original</root>")
+					store := newMemorySecretStore()
+					mockStore.EXPECT().
+						Store(gomock.Any(), testTenant, "", name,
+							map[string][]byte{"userdata": userData}).
+						DoAndReturn(store.Store)
+
+					created, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+						Object: privatev1.Secret_builder{
+							Metadata: privatev1.Metadata_builder{
+								Name:   name,
+								Labels: map[string]string{"preserve": "yes"},
+							}.Build(),
+							Type: privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
+							Data: map[string][]byte{"userdata": bytes.Clone(userData)},
+						}.Build(),
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					originalVersion := created.GetObject().GetMetadata().GetVersion()
+
+					_, err = server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+						Object: privatev1.Secret_builder{
+							Id:      created.GetObject().GetId(),
+							Backend: created.GetObject().GetBackend(),
+							Type:    updatedType,
+							Data:    map[string][]byte{"userdata": []byte("<root>changed</root>")},
+						}.Build(),
+						UpdateMask: updateMask,
+					}.Build())
+					if expectedImmutableField == "" {
+						Expect(err).ToNot(HaveOccurred())
+					} else {
+						Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+						Expect(err.Error()).To(ContainSubstring(expectedImmutableField))
+						Expect(err.Error()).To(ContainSubstring("immutable"))
+					}
+
+					mockStore.EXPECT().
+						Fetch(gomock.Any(), testTenant, "", name).
+						DoAndReturn(store.Fetch)
+					fetched, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{
+						Id: created.GetObject().GetId(),
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					Expect(fetched.GetObject().GetType()).To(Equal(
+						privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA))
+					Expect(fetched.GetObject().GetData()).To(HaveKeyWithValue("userdata", userData))
+					Expect(fetched.GetObject().GetMetadata().GetVersion()).To(Equal(originalVersion))
+					Expect(fetched.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue("preserve", "yes"))
+				},
+				Entry("data update with an explicit data mask", "windows-user-data-data-mask",
+					privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
+					&fieldmaskpb.FieldMask{Paths: []string{"data"}}, "data"),
+				Entry("data update with an empty mask", "windows-user-data-empty-mask",
+					privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
+					&fieldmaskpb.FieldMask{}, ""),
+				Entry("data update with no mask", "windows-user-data-no-mask",
+					privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, nil, "data"),
+				Entry("type retag with an explicit type mask", "windows-user-data-type-mask",
+					privatev1.SecretType_SECRET_TYPE_USER_DATA,
+					&fieldmaskpb.FieldMask{Paths: []string{"type"}}, "type"),
+				Entry("type retag with an empty mask", "windows-user-data-retag-empty-mask",
+					privatev1.SecretType_SECRET_TYPE_USER_DATA,
+					&fieldmaskpb.FieldMask{}, ""),
+				Entry("type retag with no mask", "windows-user-data-retag-no-mask",
+					privatev1.SecretType_SECRET_TYPE_USER_DATA, nil, "type"),
+			)
+
+			DescribeTable("Stores new data with the current Vault version", func(version int, fetchErr error) {
 				mockStore.EXPECT().
 					Store(gomock.Any(), gomock.Any(), gomock.Any(), "update-secret",
 						map[string][]byte{"key": []byte("value")}).
@@ -1541,9 +2269,10 @@ var _ = Describe("Private secrets server", func() {
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 
+				mockStore.EXPECT().FetchVersion(gomock.Any(), testTenant, "", "update-secret").Return(version, fetchErr)
 				mockStore.EXPECT().
-					Store(gomock.Any(), testTenant, "", "update-secret",
-						map[string][]byte{"key": []byte("new-value")}).
+					StoreCAS(gomock.Any(), testTenant, "", "update-secret",
+						map[string][]byte{"key": []byte("new-value")}, version).
 					Return(nil)
 
 				updateResponse, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
@@ -1557,9 +2286,42 @@ var _ = Describe("Private secrets server", func() {
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 				Expect(updateResponse.GetObject().GetData()).To(BeEmpty())
+			},
+				Entry("existing path", 7, nil),
+				Entry("missing path", 0, vaultapi.ErrSecretNotFound),
+			)
+
+			It("Does not write vault data for metadata-only updates", func() {
+				mockStore.EXPECT().
+					Store(gomock.Any(), testTenant, "", "metadata-only-secret",
+						map[string][]byte{"key": []byte("value")}).
+					Return(nil)
+
+				created, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name: "metadata-only-secret",
+						}.Build(),
+						Data: map[string][]byte{"key": []byte("value")},
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				updateResponse, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Id: created.GetObject().GetId(),
+						Metadata: privatev1.Metadata_builder{
+							Labels: map[string]string{"env": "test"},
+						}.Build(),
+						Data: map[string][]byte{"key": []byte("unused")},
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(updateResponse.GetObject().GetData()).To(BeEmpty())
 			})
 
-			It("Vault store unavailability on update returns Unavailable", func() {
+			DescribeTable("Vault write failure rolls back SQL changes", func(storeErr error, want codes.Code) {
 				mockStore.EXPECT().
 					Store(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
 					Return(nil)
@@ -1576,22 +2338,43 @@ var _ = Describe("Private secrets server", func() {
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 
+				mockStore.EXPECT().FetchVersion(gomock.Any(), testTenant, "", "fail-update-secret").Return(7, nil)
 				mockStore.EXPECT().
-					Store(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-					Return(&net.DNSError{Err: "vault unavailable", IsTemporary: true})
+					StoreCAS(gomock.Any(), testTenant, "", "fail-update-secret", gomock.Any(), 7).
+					Return(storeErr)
 
 				_, err = server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
 					Object: privatev1.Secret_builder{
 						Id: created.GetObject().GetId(),
+						Metadata: privatev1.Metadata_builder{
+							Labels: map[string]string{"changed": "true"},
+						}.Build(),
 						Data: map[string][]byte{
 							"key": []byte("updated"),
 						},
 					}.Build(),
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data"}},
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data", "metadata.labels"}},
 				}.Build())
 				Expect(err).To(HaveOccurred())
-				Expect(status.Code(err)).To(Equal(codes.Unavailable))
-			})
+				Expect(status.Code(err)).To(Equal(want))
+
+				mockStore.EXPECT().
+					Fetch(gomock.Any(), testTenant, "", "fail-update-secret").
+					Return(map[string][]byte{"key": []byte("value")}, nil)
+				stored, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{
+					Id: created.GetObject().GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetObject().GetMetadata().GetLabels()).To(BeEmpty())
+				Expect(stored.GetObject().GetDataRevision()).To(Equal(created.GetObject().GetDataRevision()))
+				Expect(stored.GetObject().GetMetadata().GetVersion()).To(Equal(created.GetObject().GetMetadata().GetVersion()))
+			},
+				Entry("unavailable", &net.DNSError{Err: "vault unavailable", IsTemporary: true}, codes.Unavailable),
+				Entry("CAS conflict", &vaultapi.ResponseError{
+					StatusCode: http.StatusBadRequest,
+					Errors:     []string{"check-and-set parameter did not match the current version"},
+				}, codes.Aborted),
+			)
 		})
 
 		Describe("Delete", func() {

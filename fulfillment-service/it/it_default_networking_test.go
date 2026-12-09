@@ -241,11 +241,11 @@ var _ = Describe("Default networking provisioning", func() {
 						Tenant: tenantName,
 					}.Build(),
 					Spec: publicv1.ClusterSpec_builder{
-						Template: publicv1.ClusterTemplateReference_builder{Id: templateID}.Build(),
+						Template: publicv1.ClusterTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"workers": publicv1.ClusterNodeSet_builder{
-								Size:                  new(int32(1)),
-								BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeID}.Build(),
+								Size:      new(int32(1)),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceTypeID, Tenant: "shared"}.Build()}.Build(),
 							}.Build(),
 						},
 						NetworkAttachment: attachment,
@@ -254,7 +254,7 @@ var _ = Describe("Default networking provisioning", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			clusterID := response.GetObject().GetId()
-			deferCatalogItemFixtureDeletion(func(deleteCtx context.Context) error {
+			deferResourceFixtureDeletion(func(deleteCtx context.Context) error {
 				_, err := clustersClient.Delete(deleteCtx, publicv1.ClustersDeleteRequest_builder{Id: clusterID}.Build())
 				return err
 			}, func(getCtx context.Context) (bool, error) {

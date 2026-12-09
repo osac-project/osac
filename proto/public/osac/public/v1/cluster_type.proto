@@ -20,134 +20,103 @@ import "google/api/field_behavior.proto";
 import "google/protobuf/any.proto";
 import "google/protobuf/timestamp.proto";
 import "osac/public/v1/add_on_operator_type.proto";
-import "osac/public/v1/baremetal_instance_type_type.proto";
 import "osac/public/v1/cluster_catalog_item_type.proto";
 import "osac/public/v1/cluster_common_type.proto";
 import "osac/public/v1/cluster_template_type.proto";
 import "osac/public/v1/cluster_version_type.proto";
+import "osac/public/v1/cluster_worker_type.proto";
 import "osac/public/v1/condition_status_type.proto";
 import "osac/public/v1/metadata_type.proto";
 import "osac/public/v1/secret_type.proto";
 
-// Contains the details of the cluster.
-//
-// The `spec` contains the desired details, and may be modified by the user. The `status` contains the current status of
-// the cluster, is provided by the system and can't be modified by the user.
+// An OpenShift cluster, including its desired configuration and observed state.
 message Cluster {
   // Unique identifier of the cluster.
   string id = 1;
 
+  // Name, ownership and lifecycle metadata.
   Metadata metadata = 2;
+
+  // Desired cluster configuration.
   ClusterSpec spec = 3;
+
+  // Observed cluster state and access details. Read-only.
   ClusterStatus status = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
-// The spec contains the details of a cluster as desired by the user.
+// Desired configuration of an OpenShift cluster.
 message ClusterSpec {
+  option (buf.validate.message).cel = {
+    id: "cluster_spec.homogeneous_workers"
+    message: "mixed bare-metal and virtual-machine node sets are not supported"
+    expression:
+      "!this.node_sets.exists(k, has(this.node_sets[k].bare_metal)) || "
+      "!this.node_sets.exists(k, has(this.node_sets[k].virtual_machine))"
+  };
+
   reserved 4;
   reserved "pull_secret";
 
-  // Reference to the cluster template. Either `template` or `catalog_item` is required on create.
+  // Cluster template used for provisioning.
   //
-  // Mutually exclusive with `catalog_item` on Create. For catalog-created clusters, the server
-  // populates this reference from the catalog item.
-  //
-  // This can't be modified after the cluster is created.
+  // On creation, supply either `template` or `catalog_item`, not both.
+  // For a cluster created from a Cluster Catalog Item, the response includes
+  // that item's template. Immutable after creation.
   ClusterTemplateReference template = 1;
 
   // Values of the template parameters.
   //
-  // When using the HTTP+JSON version of the API the values must be represented as documented in the (ProtoJSON format
-  // document)[https://protobuf.dev/programming-guides/json]. For example, if the template has a `number_of_gpus`
-  // parameter of integer type, the complete cluster should be represented like this:
+  // Use the parameter names and types declared by the selected cluster template.
+  // Represent values using the [ProtoJSON format](https://protobuf.dev/programming-guides/json).
+  // For a template declaring a `base_domain` string parameter, set `template_parameters` to:
   //
   // ```json
   // {
-  //   "spec": {
-  //     "template_id": "123",
-  //     "template_parameters": {
-  //       "number_of_gpus": {
-  //         "@type": "type.googleapis.com/google.protobuf.Int32Value",
-  //         "value": 3
-  //       }
-  //     }
+  //   "base_domain": {
+  //     "@type": "type.googleapis.com/google.protobuf.StringValue",
+  //     "value": "example.com"
   //   }
   // }
   // ```
-  //
-  // The possible values of the `@type` are the same as those used by the `type_url` field of the `Any` type:
-  //
-  // | Type                           | Value                                             |
-  // |--------------------------------|---------------------------------------------------|
-  // | Boolean                        | `type.googleapis.com/google.protobuf.BoolValue`   |
-  // | Integer number, 32 bits        | `type.googleapis.com/google.protobuf.Int32Value`  |
-  // | Integer number, 64 bits        | `type.googleapis.com/google.protobuf.Int64Value`  |
-  // | Floating point number, 32 bits | `type.googleapis.com/google.protobuf.FloatValue`  |
-  // | Floating point number, 64 bits | `type.googleapis.com/google.protobuf.DoubleValue` |
-  // | String                         | `type.googleapis.com/google.protobuf.StringValue` |
-  // | Timestamp                      | `type.googleapis.com/google.protobuf.Timestamp`   |
-  // | Duration                       | `type.googleapis.com/google.protobuf.Duration`    |
-  // | Array of bytes                 | `type.googleapis.com/google.protobuf.BytesValue`  |
-  // | Any JSON value                 | `type.googleapis.com/google.protobuf.Value`       |
   //
   // These parameters can't be modified after the cluster is created.
   map<string, google.protobuf.Any> template_parameters = 2;
 
-  // Desired node sets of the cluster.
+  // Desired node sets, keyed by name within the cluster.
   //
-  // At creation, supply at least one node set with a positive size and a BareMetalInstanceType reference,
-  // or select a catalog item whose node-set policy supplies the map. Templates do not select hardware.
-  // Users may later change the size of an existing node set.
+  // At least one node set is required after creation defaults are applied.
+  // You can add or remove node sets, but at least one must remain.
+  // The cluster's worker kind cannot be changed, even when replacing its node sets.
   //
-  // The key of the map is the unique identifier of the node set for this cluster.
-  //
-  // For example, a cluster with CPU and GPU node sets could be represented like this:
+  // For example, set `node_sets` to:
   //
   // ```json
   // {
-  //   "id": "123",
-  //   "spec": {
-  //     "node_sets": {
-  //       "compute": {
-  //         "baremetal_instance_type": {"name": "acme-1tb"},
-  //         "size": 3
-  //       },
-  //       "gpu": {
-  //         "baremetal_instance_type": {"name": "acme-1tb-h100"},
-  //         "size": 3
+  //   "cpu": {
+  //     "bare_metal": {
+  //       "instance_type": {
+  //         "name": "acme-1tb",
+  //         "tenant": "shared"
   //       }
-  //     }
+  //     },
+  //     "size": 3
   //   },
-  //   "status": {
-  //     "state": "CLUSTER_STATE_READY",
-  //     "node_sets": {
-  //       "compute": {
-  //         "baremetal_instance_type": {"name": "acme-1tb"},
-  //         "size": 3
-  //       },
-  //       "gpu": {
-  //         "baremetal_instance_type": {"name": "acme-1tb-h100"},
-  //         "size": 3
+  //   "gpu": {
+  //     "bare_metal": {
+  //       "instance_type": {
+  //         "name": "acme-1tb-h100",
+  //         "tenant": "shared"
   //       }
-  //     }
+  //     },
+  //     "size": 3
   //   }
   // }
   // ```
   //
-  // The user cannot change `baremetal_instance_type` on an existing node set.
+  // Cluster quota applies to both worker kinds. Virtual-machine workers do not count
+  // toward compute resource quotas.
   //
-  // The user will be allowed to add new node sets.
-  //
-  // The user will be allowed to remove existing node sets, except when only one node set remains. Clusters
-  // must have at least one node set.
-  //
-  // The user will be allowed to update `size` field.
-  //
-  // If at any time the system can't allocate the number of nodes requested by the user, because of permissions, quota,
-  // availability of resources or system errors, the cluster will be marked as degraded, and the details will be in the
-  // `DEGRADED` condition.
-  //
-  // Quota: for each node set, as many hosts as its size, of the node set's bare metal instance type.
+  // Quota: for each bare-metal node set, as many hosts as its size, of the selected instance type.
   map<string, ClusterNodeSet> node_sets = 3 [(buf.validate.field).map.keys.string = {
     min_len: 1,
     max_len: 63,
@@ -163,26 +132,26 @@ message ClusterSpec {
   // `authorized_keys` file on cluster worker nodes.
   //
   // The Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty
-  // data["public_key"] entry. The reference is resolved to its canonical values.
+  // `data["public_key"]` entry.
   // If not provided, the provider's default SSH key is used.
   SecretReference ssh_key = 15 [(google.api.field_behavior) = IMMUTABLE];
 
-  // Reference to a ClusterVersion resource.
-  //
-  // The version is resolved with the following precedence:
-  //
-  //   1. Explicit `spec.version` provided by the user.
-  //   2. Template `spec_defaults.version` (template path) or catalog item policy default (catalog-item path).
-  //   3. System default (`is_default = true`).
+  // Reference to the ClusterVersion requested for the cluster.
   //
   // The referenced ClusterVersion must exist, be enabled, and not be in `OBSOLETE` state.
+  // If omitted during creation, a default version is selected.
+  // Update this field to request a whole-cluster upgrade.
   ClusterVersionReference version = 6;
 
   // Cluster networking configuration.
   optional ClusterNetwork network = 7;
 
-  // Reference to a cluster catalog item. Mutually exclusive with template on Create; retained as immutable provenance afterward.
-  // When set, the server fetches the catalog item and applies its typed field policies.
+  // Cluster Catalog Item used to create the cluster.
+  //
+  // Its policies control which cluster fields and template parameters callers can set.
+  // They also supply locked values and defaults.
+  // On creation, supply either `catalog_item` or `template`, not both.
+  // Immutable after creation.
   ClusterCatalogItemReference catalog_item = 8;
 
   // Network attachment connecting this cluster to a tenant subnet. Clients may
@@ -197,11 +166,13 @@ message ClusterSpec {
   // The complete attachment, including subnet and security group references, is immutable after creation.
   ClusterNetworkAttachment network_attachment = 9 [(google.api.field_behavior) = IMMUTABLE];
 
-  // When true, the system automatically creates two ExternalIPs and two ExternalIPAttachments
-  // (one for the API server endpoint, one for the ingress endpoint) during cluster creation.
+  // When true and provider networking is enabled, the system creates two ExternalIPs:
+  // one for the API server endpoint and one for the ingress endpoint.
   // The ExternalIP pool is selected automatically based on available capacity.
+  // Attachments are created once the cluster endpoints are ready. VM-backed clusters
+  // retain the addresses without attachments while cluster provisioning is unsupported.
   //
-  // This field is immutable after creation — it cannot be changed on update.
+  // Immutable after creation.
   //
   // Quota: two external IP addresses, one for the cluster's API and one for its apps.
   optional bool auto_external_ip_attachment = 10 [
@@ -222,66 +193,48 @@ message ClusterSpec {
   ];
 }
 
-// The per-operator status contains the installation state of one add-on operator.
+// Installation status of one add-on operator.
 message AddOnOperatorStatus {
+  // Name of the add-on operator.
   string name = 1;
+
+  // Current installation state.
   AddOnOperatorInstallState state = 2;
-  string message = 3;  // Empty on success; bounded error summary on failure.
+
+  // Error summary when installation fails. Empty on success.
+  string message = 3;
 }
 
 // States used to describe add-on operator installation.
 enum AddOnOperatorInstallState {
+  // Installation state is unknown.
   ADD_ON_OPERATOR_INSTALL_STATE_UNSPECIFIED = 0;
+
+  // Installation has not started.
   ADD_ON_OPERATOR_INSTALL_STATE_PENDING = 1;
+
+  // Installation is in progress.
   ADD_ON_OPERATOR_INSTALL_STATE_INSTALLING = 2;
+
+  // Installation completed successfully.
   ADD_ON_OPERATOR_INSTALL_STATE_INSTALLED = 3;
+
+  // Installation failed. See the status message for details.
   ADD_ON_OPERATOR_INSTALL_STATE_FAILED = 4;
 }
 
-// The status contains the details of the cluster provided by the system.
+// Observed cluster state, access details and upgrade history. Read-only.
 message ClusterStatus {
   // Indicates the overall state of the cluster.
   ClusterState state = 1;
 
-  // Contains a list of conditions that describe in detail the status of the cluster.
+  // Readiness, progress and failure details. Each condition type appears at most once.
   //
-  // For example, an cluster that is ready could be represented like this (when converted to JSON):
-  //
-  //    {
-  //      "id": "123",
-  //      "spec": {
-  //      },
-  //      "status": {
-  //        "state": "CLUSTER_STATE_READY",
-  //        "conditions": [
-  //          {
-  //            "type": "CLUSTER_CONDITION_TYPE_READY",
-  //            "status": "CONDITION_STATUS_TRUE",
-  //            "last_transition_time": "2025-03-12 20:15:59+00:00",
-  //            "message": "The cluster is ready to use",
-  //          },
-  //          {
-  //            "type": "CLUSTER_CONDITION_TYPE_FAILED",
-  //            "status": "CONDITION_STATUS_FALSE",
-  //            "last_transition_time": "2025-03-12 20:10:59+00:00"
-  //          }
-  //        ]
-  //      }
-  //    }
-  //
-  // In this example the `READY` condition is true. That tells us that the cluster is ready to use via the API URL
-  // provided in the `status.api_url` field.
-  //
-  // The `FAILED` condition is false. That tells us that the cluster is *not* failed.
-  //
-  // Note that in this example, to make it shorter, only one condition appears. In general all the conditions (except
-  // `UNSPECIFIED`) will appear exactly once.
-  //
-  // Check the documentation of the values of the `ClusterConditionType` enumerated type to see possible conditions and
-  // reasons.
+  // A condition's status says whether it applies; its reason and message provide details.
+  // See `ClusterConditionType` for the available conditions.
   repeated ClusterCondition conditions = 2;
 
-  // URL of te API server of the cluster.
+  // URL of the cluster's Kubernetes API server.
   //
   // This will be empty if the cluster isn't ready.
   string api_url = 3;
@@ -291,39 +244,24 @@ message ClusterStatus {
   // This will be empty if the cluster isn't ready or the console isn't enabled.
   string console_url = 4;
 
-  // Current node sets of the cluster.
-  //
-  // This is the current status of the node sets. It will be different to `spec.node_sets` when there is a change that
-  // is in progress, or if the system can't apply the changes requested by the user.
-  //
-  // The key of the map is the unique identifier of the node set for this cluster.
+  // Observed worker groups, keyed by the same names as `spec.node_sets`.
+  // May differ from the desired configuration while changes are in progress or cannot be applied.
   map<string, ClusterNodeSetStatus> node_sets = 5 [(buf.validate.field).map.keys.string = {
     min_len: 1,
     max_len: 63,
     pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
   }];
 
-  // Internal API server VIP allocated by MetalLB for the cluster.
-  //
-  // This is the cluster-internal address used as the DNAT target for external access. It differs from `api_url`, which
-  // is the external URL used by clients to reach the API server.
-  //
-  // This will be empty until the CaaS template discovers the MetalLB-allocated VIP during cluster provisioning.
+  // Private IP address of the cluster's API endpoint. Empty until available.
+  // Use `api_url` to access the API from outside the cluster network.
   string api_endpoint = 6;
 
-  // Internal ingress VIP allocated by MetalLB for the cluster.
-  //
-  // This is the cluster-internal address used as the DNAT target for external access. It differs from `console_url`,
-  // which is the external URL for the cluster console.
-  //
-  // This will be empty until the CaaS template discovers the MetalLB-allocated VIP during cluster provisioning.
+  // Private IP address of the cluster's application ingress endpoint. Empty until available.
+  // Use `console_url` to access the OpenShift console.
   string ingress_endpoint = 7;
 
-  // Records when the cluster entered its current state, as reported by the provisioning backend.
-  // This is the authoritative timestamp of the state transition, suitable for billing interval
-  // calculations.
-  //
-  // This will be empty if no state transition has been reported yet.
+  // Time the cluster entered its current state.
+  // Absent until a state transition has been reported.
   optional google.protobuf.Timestamp state_transition_time = 8;
 
   // Reference to a Secret containing the cluster's kubeconfig.
@@ -336,8 +274,7 @@ message ClusterStatus {
   // System-populated after cluster provisioning.
   SecretLocalReference password_secret = 10;
 
-  // Per-operator installation state, synced from the ClusterOrder's
-  // AddOnOperatorJobs via the feedback controller.
+  // Installation status of the cluster's add-on operators.
   repeated AddOnOperatorStatus add_on_operators = 12;
 
   // OpenShift version observed on the hosted control plane.
@@ -349,12 +286,8 @@ message ClusterStatus {
   // Whole-cluster upgrade history, newest first.
   repeated ClusterUpgradeHistoryEntry upgrade_history = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Records when fulfillment accepted a change to spec.version. This is the authoritative
-  // timestamp of the version transition: metering splits version-dimensioned usage at this
-  // time. It is set in the same transaction that applies the new version and is not re-stamped
-  // while the version stays the same.
-  //
-  // This will be empty if spec.version has never changed since creation.
+  // Time of the most recently accepted change to `spec.version`.
+  // Absent if the requested version has not changed since creation.
   optional google.protobuf.Timestamp version_transition_time = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
 
 }
@@ -411,10 +344,10 @@ enum ClusterState {
   // Indicates that the cluster isn't ready yet.
   CLUSTER_STATE_PROGRESSING = 1;
 
-  // Indicates indicates that the cluster is ready.
+  // The cluster is ready to use.
   CLUSTER_STATE_READY = 2;
 
-  // Indicates indicates that the cluster is unusable.
+  // The cluster is unusable.
   CLUSTER_STATE_FAILED = 3;
 
   // The cluster is being deprovisioned.
@@ -437,17 +370,15 @@ message ClusterCondition {
   // Indicates the status of the condition.
   ConditionStatus status = 2;
 
-  // This time is the last time that the condition was updated.
+  // Time of the condition's last transition.
   google.protobuf.Timestamp last_transition_time = 3;
 
-  // Contains a the reason of the condition in a format suitable for use by programs.
+  // Machine-readable reason for the condition.
   //
   // The possible values will be documented in the object that contains the condition.
   optional string reason = 4;
 
-  // Contains a text giving more details of the condition.
-  //
-  // This will usually be progress reports, or error messages, and are intended for use by humans, to debug problems.
+  // Human-readable progress or failure details.
   optional string message = 5;
 }
 
@@ -455,7 +386,7 @@ message ClusterCondition {
 enum ClusterConditionType {
   // Unspecified indicates that the condition is unknown.
   //
-  // This will never be appear in the `spec.conditions` field of a cluster.
+  // This value does not appear in `status.conditions`.
   CLUSTER_CONDITION_TYPE_UNSPECIFIED = 0;
 
   // Indicates that the cluster isn't completely ready yet.
@@ -487,39 +418,59 @@ enum ClusterConditionType {
   CLUSTER_CONDITION_TYPE_WORKER_PROVISIONING_BLOCKED = 6;
 }
 
-// Defines a set of cluster nodes sharing the same bare metal instance type.
+// A group of worker nodes that can be scaled independently.
 message ClusterNodeSet {
-  reserved 1;
-  reserved "host_type";
+  reserved 1, 3, 4, 5;
+  reserved "host_type", "fabric_interface", "baremetal_instance_type", "version";
 
-  // Number of nodes of the set.
+  // Desired number of worker nodes. Required for a new node set.
+  // Can be changed after creation.
   optional int32 size = 2 [(buf.validate.field).int32.gt = 0];
 
-  // BareMetalInstanceType (hardware profile) for the nodes in this set.
-  //
-  // Immutable after creation.
-  BareMetalInstanceTypeReference baremetal_instance_type = 4 [(google.api.field_behavior) = IMMUTABLE];
+  oneof worker {
+    option (buf.validate.oneof).required = true;
 
-  // Reserved field number and name for the removed node-set version field.
-  // The selected reference now lives in ClusterNodeSetStatus.version.
-  reserved 5;
-  reserved "version";
+    ClusterBareMetalWorkers bare_metal = 6 [(google.api.field_behavior) = IMMUTABLE];
+
+    ClusterVirtualMachineWorkers virtual_machine = 7 [(google.api.field_behavior) = IMMUTABLE];
+  }
 }
 
-// Records the server-owned state of one cluster node set.
+// Observed state of one cluster node set. Read-only.
 message ClusterNodeSetStatus {
+  reserved 3, 4;
+  reserved "fabric_interface", "baremetal_instance_type";
+
   // Number of nodes most recently observed for this set.
   optional int32 size = 2 [(buf.validate.field).int32.gt = 0];
 
-  // BareMetalInstanceType most recently observed for this set.
-  BareMetalInstanceTypeReference baremetal_instance_type = 4;
+  // Absent until the worker configuration has been reported.
+  oneof worker {
+    ClusterBareMetalWorkers bare_metal = 7;
+
+    ClusterVirtualMachineWorkers virtual_machine = 8;
+  }
 
   // OpenShift version observed on this node set.
   string observed_version = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
-// Local reference to a Cluster resource.
-message ClusterLocalReference {
+// Reference to a Cluster resource.
+message ClusterReference {
   string id = 1;
+  string name = 2;
+  string project = 3;
+  bool shared = 4;
+  // Tenant where the referenced object lives. If omitted, the owner tenant is used;
+  // the legacy shared selector can select the shared tenant.
+  string tenant = 5;
+}
+
+// Reference to a cluster in the same tenant and project. Supply its ID, name or both.
+message ClusterLocalReference {
+  // Unique identifier of the cluster.
+  string id = 1;
+
+  // Name of the cluster.
   string name = 2;
 }

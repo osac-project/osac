@@ -30,6 +30,10 @@ type OpenStackClient struct {
 	newServiceClient func(ctx context.Context) (*gophercloud.ServiceClient, error)
 }
 
+func (c *OpenStackClient) Capabilities() ProviderCapabilities {
+	return ProviderCapabilities{SecureBoot: SecureBootSupportRequestOnly}
+}
+
 func NewOpenStackClient(ctx context.Context, cfg *Config) (Client, error) {
 	var cloud clientconfig.Cloud
 	if cfg != nil && cfg.Options != nil {

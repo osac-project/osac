@@ -45,6 +45,10 @@ type Metal3Client struct {
 	namespace string
 }
 
+func (m *Metal3Client) Capabilities() ProviderCapabilities {
+	return ProviderCapabilities{SecureBoot: SecureBootSupportRequestOnly}
+}
+
 // NewMetal3ClientForTest creates a Metal3Client with an injected client for testing.
 func NewMetal3ClientForTest(k8sClient client.Client, namespace string) *Metal3Client {
 	return &Metal3Client{

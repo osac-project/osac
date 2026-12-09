@@ -40,17 +40,17 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 		image := createPublicDiskImageFixture(ctx, images, "")
 		template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)
 		catalogs := publicv1.NewBareMetalInstanceCatalogItemsClient(conn)
-		name := catalogItemFixtureName()
+		name := resourceFixtureName()
 		response, err := catalogs.Create(ctx, publicv1.BareMetalInstanceCatalogItemsCreateRequest_builder{
 			Object: publicv1.BareMetalInstanceCatalogItem_builder{
 				Metadata:  publicv1.Metadata_builder{Name: name}.Build(),
 				Title:     "Cross-tenant DiskImage rejection",
-				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Shared: true}.Build(),
+				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.BareMetalInstanceCatalogItemFields_builder{
 					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
 						Editable: publicv1.EditableDiskImageReferenceField_builder{
-							DefaultValue: publicv1.DiskImageReference_builder{Name: image.GetMetadata().GetName()}.Build(),
+							DefaultValue: publicv1.DiskImageReference_builder{Name: image.GetMetadata().GetName(), Tenant: image.GetMetadata().GetTenant()}.Build(),
 						}.Build(),
 					}.Build(),
 				}.Build(),
@@ -73,18 +73,18 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 	Context("Provisioning and field governance", func() {
 		It("materializes bare metal instance typed policies and replaces editable attachments", func(ctx context.Context) {
 			By("creating a tenant catalog item with hardware, image, and network policies")
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
-			otherNetwork := createCatalogItemNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
+			network := createNetworkFixture(ctx, usersGroup, "")
+			otherNetwork := createNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
 			instanceType := createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup)
-			image := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			sshKeySecret := createCatalogItemSSHKeySecretFixture(ctx, usersGroup)
 			template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, bareMetalInstanceCatalogItemParameterDefinitions())
 			fields := publicv1.BareMetalInstanceCatalogItemFields_builder{
 				InstanceType: publicv1.BareMetalInstanceTypeReferenceFieldPolicy_builder{
-					Locked: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Shared: true}.Build(),
+					Locked: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Tenant: "shared"}.Build(),
 				}.Build(),
 				DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
-					Locked: publicv1.DiskImageReference_builder{Id: image.GetId()}.Build(),
+					Locked: publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
 				}.Build(),
 				SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
 					Editable: publicv1.EditableFullSecretReferenceField_builder{
@@ -105,8 +105,8 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			}.Build()
 
 			item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata:           publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template:           publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata:           publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:           publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published:          true,
 				Fields:             fields,
 				TemplateParameters: catalogItemParameterPolicies(),
@@ -114,7 +114,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 
 			By("creating an instance with a caller-selected network attachment")
 			request := publicv1.BareMetalInstanceSpec_builder{
-				CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
+				CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 				NetworkAttachments: []*publicv1.BareMetalNetworkAttachment{otherNetwork.bareMetalInstanceAttachment()},
 				TemplateParameters: map[string]*anypb.Any{"size": catalogItemParameterValue(wrapperspb.Int32(0))},
 			}.Build()
@@ -129,7 +129,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			Expect(spec.GetInstanceType().GetId()).To(Equal(instanceType))
 
 			Expect(spec.GetDiskImage().GetId()).To(Equal(image.GetId()))
-			Expect(spec.GetDiskImage().GetShared()).To(BeTrue())
+			Expect(spec.GetDiskImage().GetTenant()).To(Equal("shared"))
 			Expect(spec.GetSshKey().GetId()).To(Equal(sshKeySecret))
 			Expect(spec.GetUserDataSource().HasInline()).To(BeTrue())
 			Expect(spec.GetUserDataSource().GetInline()).To(BeEmpty())
@@ -153,13 +153,13 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 				{
 					name: "identical locked type",
 					set: func(s *publicv1.BareMetalInstanceSpec) {
-						s.SetInstanceType(publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Shared: true}.Build())
+						s.SetInstanceType(publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Tenant: "shared"}.Build())
 					},
 				},
 				{
 					name: "identical locked image reference",
 					set: func(s *publicv1.BareMetalInstanceSpec) {
-						s.SetDiskImage(publicv1.DiskImageReference_builder{Id: image.GetId()}.Build())
+						s.SetDiskImage(publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build())
 					},
 				},
 				{
@@ -191,7 +191,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 
 			By("using the default image and network when the caller omits them")
 			defaulted, e := createBareMetalInstanceFixture(ctx, tool.ExternalView().UserConn(), publicv1.BareMetalInstanceSpec_builder{
-				CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
+				CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 				NetworkAttachments: []*publicv1.BareMetalNetworkAttachment{},
 			}.Build())
 			Expect(e).NotTo(HaveOccurred())
@@ -204,22 +204,22 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 		})
 
 		It("rejects Create with more than one network attachment", func(ctx context.Context) {
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
-			otherNetwork := createCatalogItemNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
+			network := createNetworkFixture(ctx, usersGroup, "")
+			otherNetwork := createNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
 			instanceType := createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup)
-			image := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			sshKeySecret := createCatalogItemSSHKeySecretFixture(ctx, usersGroup)
 			template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, bareMetalInstanceCatalogItemParameterDefinitions())
 			item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.BareMetalInstanceCatalogItemFields_builder{
 					InstanceType: publicv1.BareMetalInstanceTypeReferenceFieldPolicy_builder{
-						Locked: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Shared: true}.Build(),
+						Locked: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Tenant: "shared"}.Build(),
 					}.Build(),
 					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
-						Locked: publicv1.DiskImageReference_builder{Id: image.GetId()}.Build(),
+						Locked: publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
 					}.Build(),
 					SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
 						Editable: publicv1.EditableFullSecretReferenceField_builder{
@@ -238,7 +238,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			}.Build())
 
 			_, err := createBareMetalInstanceFixture(ctx, tool.ExternalView().UserConn(), publicv1.BareMetalInstanceSpec_builder{
-				CatalogItem: publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
+				CatalogItem: publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 				NetworkAttachments: []*publicv1.BareMetalNetworkAttachment{
 					network.bareMetalInstanceAttachment(),
 					otherNetwork.bareMetalInstanceAttachment(),
@@ -254,8 +254,8 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			// without attachments requires tenant-default Subnet/SG on the caller's tenant.
 			ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
 			instanceType := createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup)
-			defaultImage := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
-			overrideImage := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+			defaultImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
+			overrideImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, []*privatev1.BareMetalInstanceTemplateParameterDefinition{
 				privatev1.BareMetalInstanceTemplateParameterDefinition_builder{
 					Name: "ordinary", Type: "type.googleapis.com/google.protobuf.StringValue",
@@ -263,13 +263,13 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 				}.Build(),
 			})
 			item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.BareMetalInstanceCatalogItemFields_builder{
 					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
 						Editable: publicv1.EditableDiskImageReferenceField_builder{
-							DefaultValue: publicv1.DiskImageReference_builder{Id: defaultImage.GetId()}.Build(),
+							DefaultValue: publicv1.DiskImageReference_builder{Id: defaultImage.GetId(), Tenant: "shared"}.Build(),
 						}.Build(),
 					}.Build(),
 					AutoExternalIpAttachment: publicv1.BoolFieldPolicy_builder{
@@ -284,11 +284,11 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			dry := metadata.AppendToOutgoingContext(ctx, "x-dry-run", "true")
 			sshKeySecret := createCatalogItemSSHKeySecretFixture(ctx, usersGroup)
 			spec := publicv1.BareMetalInstanceSpec_builder{
-				CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
-				InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Shared: true}.Build(),
+				CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
+				InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Tenant: "shared"}.Build(),
 				SshKey:       publicv1.SecretReference_builder{Id: sshKeySecret}.Build(),
 			}.Build()
-			name := catalogItemFixtureName()
+			name := resourceFixtureName()
 			By("validating a dry-run instance without storing it or allocating an external IP")
 			result, e := client.Create(dry, publicv1.BareMetalInstancesCreateRequest_builder{
 				Object: publicv1.BareMetalInstance_builder{
@@ -307,7 +307,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			Expect(afterExternalIPs.GetTotal()).To(Equal(beforeExternalIPs.GetTotal()))
 			By("creating an instance with caller-selected image and external-IP values")
 			overrideSpec := proto.Clone(spec).(*publicv1.BareMetalInstanceSpec)
-			overrideSpec.SetDiskImage(publicv1.DiskImageReference_builder{Id: overrideImage.GetId()}.Build())
+			overrideSpec.SetDiskImage(publicv1.DiskImageReference_builder{Id: overrideImage.GetId(), Tenant: "shared"}.Build())
 			overrideSpec.SetAutoExternalIpAttachment(false)
 			override, e := createBareMetalInstanceFixture(ctx, tool.ExternalView().UserConn(), overrideSpec)
 			Expect(e).NotTo(HaveOccurred())
@@ -315,10 +315,10 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			Expect(e).NotTo(HaveOccurred())
 			Expect(persisted.GetObject().GetSpec().GetDiskImage().GetId()).To(Equal(overrideImage.GetId()))
 			By("rejecting a request that names both the catalog item and its Template")
-			spec.SetTemplate(publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build())
+			spec.SetTemplate(publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build())
 			_, e = client.Create(dry, publicv1.BareMetalInstancesCreateRequest_builder{
 				Object: publicv1.BareMetalInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec:     spec,
 				}.Build(),
 			}.Build())
@@ -328,17 +328,17 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			spec.ClearSshKey()
 			_, e = client.Create(dry, publicv1.BareMetalInstancesCreateRequest_builder{
 				Object: publicv1.BareMetalInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec:     spec,
 				}.Build(),
 			}.Build())
 			expectCatalogItemStatusCode(e, codes.InvalidArgument)
 			By("creating directly from the Template without catalog provenance")
 			spec.ClearCatalogItem()
-			spec.SetTemplate(publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build())
+			spec.SetTemplate(publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build())
 			spec.SetSshKey(publicv1.SecretReference_builder{Id: sshKeySecret}.Build())
 			spec.SetAutoExternalIpAttachment(false)
-			spec.SetDiskImage(publicv1.DiskImageReference_builder{Id: overrideImage.GetId()}.Build())
+			spec.SetDiskImage(publicv1.DiskImageReference_builder{Id: overrideImage.GetId(), Tenant: "shared"}.Build())
 			direct, e := createBareMetalInstanceFixture(ctx, tool.ExternalView().UserConn(), spec)
 			Expect(e).NotTo(HaveOccurred())
 			Expect(direct.GetSpec().HasCatalogItem()).To(BeFalse())
@@ -348,7 +348,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			spec.ClearTemplate()
 			_, e = client.Create(dry, publicv1.BareMetalInstancesCreateRequest_builder{
 				Object: publicv1.BareMetalInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec:     spec,
 				}.Build(),
 			}.Build())
@@ -358,11 +358,11 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 		DescribeTable("rejects unusable networking after catalog item policy resolution", func(ctx context.Context, callerOverride bool, expectedCode codes.Code) {
 
 			template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)
-			image := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
+			network := createNetworkFixture(ctx, usersGroup, "")
 			item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.BareMetalInstanceCatalogItemFields_builder{
 					NetworkAttachments: publicv1.BareMetalNetworkAttachmentListFieldPolicy_builder{
@@ -373,16 +373,16 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 				}.Build(),
 			}.Build())
 			spec := publicv1.BareMetalInstanceSpec_builder{
-				CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
-				DiskImage:    publicv1.DiskImageReference_builder{Id: image.GetId()}.Build(),
-				InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup), Shared: true}.Build(),
+				CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
+				DiskImage:    publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
+				InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup), Tenant: "shared"}.Build(),
 				SshKey:       publicv1.SecretReference_builder{Id: createCatalogItemSSHKeySecretFixture(ctx, usersGroup)}.Build(),
 			}.Build()
 			client := publicv1.NewBareMetalInstancesClient(tool.ExternalView().UserConn())
 			dry := metadata.AppendToOutgoingContext(ctx, "x-dry-run", "true")
 			request := publicv1.BareMetalInstancesCreateRequest_builder{
 				Object: publicv1.BareMetalInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec:     spec,
 				}.Build(),
 			}.Build()
@@ -391,7 +391,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 
 			if callerOverride {
 				By("replacing the editable attachment with a security group from another virtual network")
-				other := createCatalogItemNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
+				other := createNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
 				attachment := network.bareMetalInstanceAttachment()
 				attachment.SetSecurityGroups([]*publicv1.SecurityGroupLocalReference{
 					publicv1.SecurityGroupLocalReference_builder{Id: other.securityGroupID}.Build(),
@@ -410,13 +410,13 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			Entry("catalog item default: subnet is no longer ready", false, codes.FailedPrecondition),
 		)
 		It("allows a Secret source to replace an inline catalog default", func(ctx context.Context) {
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			secret := createCatalogItemUserDataSecretFixture(ctx, usersGroup)
-			image := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)
 			item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.BareMetalInstanceCatalogItemFields_builder{
 					UserDataSource: publicv1.UserDataSourceFieldPolicy_builder{
@@ -427,12 +427,12 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			client := publicv1.NewBareMetalInstancesClient(tool.ExternalView().UserConn())
 			request := publicv1.BareMetalInstancesCreateRequest_builder{
 				Object: publicv1.BareMetalInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec: publicv1.BareMetalInstanceSpec_builder{
-						CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
-						DiskImage:          publicv1.DiskImageReference_builder{Id: image.GetId()}.Build(),
+						CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
+						DiskImage:          publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
 						UserDataSource:     publicv1.UserDataSource_builder{Secret: publicv1.SecretLocalReference_builder{Id: secret}.Build()}.Build(),
-						InstanceType:       publicv1.BareMetalInstanceTypeReference_builder{Id: createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup), Shared: true}.Build(),
+						InstanceType:       publicv1.BareMetalInstanceTypeReference_builder{Id: createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup), Tenant: "shared"}.Build(),
 						NetworkAttachments: []*publicv1.BareMetalNetworkAttachment{network.bareMetalInstanceAttachment()},
 					}.Build(),
 				}.Build(),
@@ -447,7 +447,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 		It("canonicalizes a registered ssh_key policy and locks it into created instances", func(ctx context.Context) {
 			ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
 			instanceType := createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup)
-			image := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)
 
 			secretName := fmt.Sprintf("it-bmi-cat-ssh-key-%s", uuid.New()[24:32])
@@ -467,12 +467,12 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			})
 
 			item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.BareMetalInstanceCatalogItemFields_builder{
 					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
-						Locked: publicv1.DiskImageReference_builder{Id: image.GetId()}.Build(),
+						Locked: publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
 					}.Build(),
 					SshKey: publicv1.FullSecretReferenceFieldPolicy_builder{
 						Locked: publicv1.SecretReference_builder{Name: secretName}.Build(),
@@ -485,8 +485,8 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			Expect(locked.GetName()).To(Equal(secretName))
 
 			created, err := createBareMetalInstanceFixture(ctx, tool.ExternalView().UserConn(), publicv1.BareMetalInstanceSpec_builder{
-				CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
-				InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Shared: true}.Build(),
+				CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
+				InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Tenant: "shared"}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(created.GetSpec().GetSshKey().GetId()).To(Equal(secret.GetId()),
@@ -496,13 +496,13 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 	Context("Template parameters", func() {
 		It("distinguishes editable required input from Template defaults and invalid values", func(ctx context.Context) {
 			By("publishing a bare metal instance catalog item that requires the enabled parameter in each request")
-			image := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			instanceType := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, bareMetalInstanceCatalogItemParameterDefinitions(), instanceType)
-			network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+			network := createNetworkFixture(ctx, usersGroup, "")
 			item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				TemplateParameters: map[string]*publicv1.TemplateParameterPolicy{
 					"enabled": publicv1.TemplateParameterPolicy_builder{
@@ -516,10 +516,10 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			client := publicv1.NewBareMetalInstancesClient(tool.ExternalView().UserConn())
 			request := publicv1.BareMetalInstancesCreateRequest_builder{
 				Object: publicv1.BareMetalInstance_builder{
-					Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+					Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 					Spec: publicv1.BareMetalInstanceSpec_builder{
-						CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
-						DiskImage:          publicv1.DiskImageReference_builder{Id: image.GetId()}.Build(),
+						CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
+						DiskImage:          publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
 						NetworkAttachments: []*publicv1.BareMetalNetworkAttachment{network.bareMetalInstanceAttachment()},
 						SshKey:             publicv1.SecretReference_builder{Id: createCatalogItemSSHKeySecretFixture(ctx, usersGroup)}.Build(),
 					}.Build(),
@@ -571,13 +571,13 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 	Context("Authoring and publication", func() {
 		It("lets a Tenant Admin publish governed items for members of that tenant", func(ctx context.Context) {
 			By("creating an unpublished catalog item as a tenant admin")
-			image := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)
 			tenant, conn := createCatalogItemTenantAdminFixture(ctx)
 			items := publicv1.NewBareMetalInstanceCatalogItemsClient(conn)
 			owned := createBareMetalInstanceCatalogItemFixture(ctx, conn, publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template: publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template: publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			}.Build())
 			Expect(owned.GetMetadata().GetTenant()).To(Equal(tenant), "catalog item should belong to the tenant admin's tenant")
 			memberConn := createCatalogItemMemberFixture(ctx, tenant)
@@ -600,13 +600,13 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			Expect(visible.GetObject().GetFields().GetAutoExternalIpAttachment().GetLocked()).To(BeFalse())
 
 			By("provisioning a bare metal instance as a member with an editable override")
-			network := createCatalogItemNetworkFixture(ctx, tenant, "")
+			network := createNetworkFixture(ctx, tenant, "")
 			spec := publicv1.BareMetalInstanceSpec_builder{
-				CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: owned.GetId()}.Build(),
-				DiskImage:          publicv1.DiskImageReference_builder{Id: image.GetId()}.Build(),
+				CatalogItem:        publicv1.BareMetalInstanceCatalogItemReference_builder{Id: owned.GetId(), Tenant: owned.GetMetadata().GetTenant()}.Build(),
+				DiskImage:          publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
 				UserDataSource:     publicv1.UserDataSource_builder{Inline: new("#cloud-config\n# member")}.Build(),
 				NetworkAttachments: []*publicv1.BareMetalNetworkAttachment{network.bareMetalInstanceAttachment()},
-				InstanceType:       publicv1.BareMetalInstanceTypeReference_builder{Id: createCatalogItemBareMetalInstanceTypeFixture(ctx, tenant), Shared: true}.Build(),
+				InstanceType:       publicv1.BareMetalInstanceTypeReference_builder{Id: createCatalogItemBareMetalInstanceTypeFixture(ctx, tenant), Tenant: "shared"}.Build(),
 			}.Build()
 			created, err := createBareMetalInstanceFixture(ctx, memberConn, spec)
 			Expect(err).NotTo(HaveOccurred())
@@ -626,7 +626,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			Expect(err).NotTo(HaveOccurred())
 			Expect(hidden.GetItems()).To(BeEmpty())
 			_, err = createBareMetalInstanceFixture(ctx, tool.ExternalView().UserConn(), publicv1.BareMetalInstanceSpec_builder{
-				CatalogItem: publicv1.BareMetalInstanceCatalogItemReference_builder{Id: owned.GetId()}.Build(),
+				CatalogItem: publicv1.BareMetalInstanceCatalogItemReference_builder{Id: owned.GetId(), Tenant: owned.GetMetadata().GetTenant()}.Build(),
 			}.Build())
 			expectCatalogItemStatusCode(err, codes.NotFound)
 
@@ -650,8 +650,8 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			items := publicv1.NewBareMetalInstanceCatalogItemsClient(conn)
 			user := publicv1.NewBareMetalInstanceCatalogItemsClient(tool.ExternalView().UserConn())
 			shared := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template: publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template: publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			}.Build())
 			Expect(shared.GetMetadata().GetTenant()).To(Equal("shared"))
 			_, err := user.Get(ctx, publicv1.BareMetalInstanceCatalogItemsGetRequest_builder{Id: shared.GetId()}.Build())
@@ -678,8 +678,8 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			By("creating a catalog item with two field policies")
 			template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)
 			item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.BareMetalInstanceCatalogItemFields_builder{
 					UserDataSource:           publicv1.UserDataSourceFieldPolicy_builder{Locked: publicv1.UserDataSource_builder{Inline: new("initial")}.Build()}.Build(),
@@ -741,11 +741,11 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 		DescribeTable("rejects catalog items that specify an empty network list", func(ctx context.Context, policy func() *publicv1.BareMetalNetworkAttachmentListFieldPolicy) {
 			template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)
 			client := publicv1.NewBareMetalInstanceCatalogItemsClient(tool.ExternalView().AdminConn())
-			name := catalogItemFixtureName()
+			name := resourceFixtureName()
 			_, err := client.Create(ctx, publicv1.BareMetalInstanceCatalogItemsCreateRequest_builder{
 				Object: publicv1.BareMetalInstanceCatalogItem_builder{
 					Metadata: publicv1.Metadata_builder{Name: name, Tenant: usersGroup}.Build(),
-					Template: publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+					Template: publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 					Fields:   publicv1.BareMetalInstanceCatalogItemFields_builder{NetworkAttachments: policy()}.Build(),
 				}.Build(),
 			}.Build())
@@ -772,8 +772,8 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 		It("prevents deleting a Template until its unpublished catalog item is deleted", func(ctx context.Context) {
 			template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)
 			item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata: publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template: publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata: publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template: publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			}.Build())
 			templates := privatev1.NewBareMetalInstanceTemplatesClient(tool.InternalView().AdminConn())
 			_, err := templates.Delete(ctx, privatev1.BareMetalInstanceTemplatesDeleteRequest_builder{Id: template}.Build())
@@ -790,12 +790,12 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 			items := publicv1.NewBareMetalInstanceCatalogItemsClient(tool.ExternalView().AdminConn())
 			dependencies := privatev1.NewBareMetalInstanceTypesClient(tool.InternalView().AdminConn())
 			item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
-				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
+				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.BareMetalInstanceCatalogItemFields_builder{
 					InstanceType: publicv1.BareMetalInstanceTypeReferenceFieldPolicy_builder{
-						Locked: publicv1.BareMetalInstanceTypeReference_builder{Id: id, Shared: true}.Build(),
+						Locked: publicv1.BareMetalInstanceTypeReference_builder{Id: id, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -812,7 +812,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 					Fields: publicv1.BareMetalInstanceCatalogItemFields_builder{
 						InstanceType: publicv1.BareMetalInstanceTypeReferenceFieldPolicy_builder{
 							Editable: publicv1.EditableBareMetalInstanceTypeReferenceField_builder{
-								DefaultValue: publicv1.BareMetalInstanceTypeReference_builder{Id: id, Shared: true}.Build(),
+								DefaultValue: publicv1.BareMetalInstanceTypeReference_builder{Id: id, Tenant: "shared"}.Build(),
 							}.Build(),
 						}.Build(),
 					}.Build(),
@@ -839,13 +839,13 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 		It("keeps resolved inputs independent of policy edits and reconciles a restart after catalog item deletion", func(ctx context.Context) {
 			By("creating an instance from the original catalog policy")
 			ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
-			image := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			instanceType := createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup)
 			template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)
 			items := publicv1.NewBareMetalInstanceCatalogItemsClient(tool.ExternalView().AdminConn())
 			item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
-				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
+				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 				Published: true,
 				Fields: publicv1.BareMetalInstanceCatalogItemFields_builder{
 					UserDataSource: publicv1.UserDataSourceFieldPolicy_builder{
@@ -855,9 +855,9 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 				}.Build(),
 			}.Build())
 			request := publicv1.BareMetalInstanceSpec_builder{
-				CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
-				DiskImage:    publicv1.DiskImageReference_builder{Id: image.GetId()}.Build(),
-				InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Shared: true}.Build(),
+				CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
+				DiskImage:    publicv1.DiskImageReference_builder{Id: image.GetId(), Tenant: "shared"}.Build(),
+				InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: instanceType, Tenant: "shared"}.Build(),
 			}.Build()
 			first, e := createBareMetalInstanceFixture(ctx, tool.ExternalView().UserConn(), request)
 			Expect(e).NotTo(HaveOccurred())
@@ -900,7 +900,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 				Object: publicv1.BareMetalInstance_builder{
 					Id: first.GetId(),
 					Spec: publicv1.BareMetalInstanceSpec_builder{
-						CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
+						CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 						RunStrategy:    new(publicv1.BareMetalInstanceRunStrategy_BARE_METAL_INSTANCE_RUN_STRATEGY_ALWAYS),
 						RestartTrigger: 1,
 					}.Build(),
@@ -923,7 +923,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items"), fu
 				Object: privatev1.BareMetalInstance_builder{
 					Id: first.GetId(),
 					Spec: privatev1.BareMetalInstanceSpec_builder{
-						CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
+						CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
 						RestartTrigger: 2,
 					}.Build(),
 				}.Build(),

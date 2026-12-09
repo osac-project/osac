@@ -253,8 +253,8 @@ var _ = Describe("update tenant annotation", func() {
 				Version:  &privatev1.ClusterVersionReference{Id: "version-id"},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"gpu-gb200": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-						Size:                  proto.Int32(5),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+						Size:      proto.Int32(5),
 					}.Build(),
 				},
 			}.Build(),
@@ -352,8 +352,8 @@ var _ = Describe("update tenant annotation", func() {
 					}.Build(),
 					NodeSets: map[string]*privatev1.ClusterNodeSet{
 						"gpu-gb200": privatev1.ClusterNodeSet_builder{
-							BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-							Size:                  proto.Int32(5),
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+							Size:      proto.Int32(5),
 						}.Build(),
 					},
 				}.Build(),
@@ -441,8 +441,8 @@ var _ = Describe("update tenant annotation", func() {
 				Version:  &privatev1.ClusterVersionReference{Id: "version-id"},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"gpu-gb200": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-						Size:                  proto.Int32(5),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+						Size:      proto.Int32(5),
 					}.Build(),
 				},
 			}.Build(),
@@ -527,8 +527,8 @@ var _ = Describe("update tenant annotation", func() {
 				Template: &privatev1.ClusterTemplateReference{Name: "test-template"},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"gpu-gb200": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-						Size:                  proto.Int32(5),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+						Size:      proto.Int32(5),
 					}.Build(),
 				},
 			}.Build(),
@@ -606,8 +606,8 @@ var _ = Describe("update tenant annotation", func() {
 				SupportsAutomaticCaasEndpoints: true,
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"workers": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "bm.large"},
-						Size:                  proto.Int32(2),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "bm.large"}}.Build(),
+						Size:      proto.Int32(2),
 					}.Build(),
 				},
 				Network: privatev1.ClusterNetwork_builder{
@@ -712,7 +712,7 @@ var _ = Describe("update tenant annotation", func() {
 		Expect(createdCR.Spec.NetworkAttachment.SecurityGroupRefs).To(Equal([]string{"sg-allow-ssh", "sg-allow-http"}))
 	})
 
-	It("should use GetName() not ID for SubnetRef and SecurityGroupRefs when both are set", func() {
+	It("should use the canonical ID for SubnetRef and SecurityGroupRefs when both are set", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 
@@ -770,9 +770,9 @@ var _ = Describe("update tenant annotation", func() {
 
 		createdCR := list.Items[0]
 		Expect(createdCR.Spec.NetworkAttachment).ToNot(BeNil())
-		// Must use CR name, not UUID — the CRD documents these fields as CR names
-		Expect(createdCR.Spec.NetworkAttachment.SubnetRef).To(Equal("my-subnet"))
-		Expect(createdCR.Spec.NetworkAttachment.SecurityGroupRefs).To(Equal([]string{"sg-allow-ssh", "sg-allow-http"}))
+		// BMaaS keys attachments and leases by the Fulfillment API ID.
+		Expect(createdCR.Spec.NetworkAttachment.SubnetRef).To(Equal("subnet-uuid-1234"))
+		Expect(createdCR.Spec.NetworkAttachment.SecurityGroupRefs).To(Equal([]string{"sg-uuid-1111", "sg-uuid-2222"}))
 	})
 
 	It("should leave ClusterOrder networkAttachment nil when network_attachment is absent", func() {
@@ -1070,8 +1070,8 @@ var _ = Describe("update tenant annotation", func() {
 				Version:  &privatev1.ClusterVersionReference{Id: "version-id", Name: versionName},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"gpu-gb200": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-						Size:                  proto.Int32(5),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+						Size:      proto.Int32(5),
 					}.Build(),
 				},
 			}.Build(),
@@ -1189,12 +1189,12 @@ var _ = Describe("update tenant annotation", func() {
 				Version:  &privatev1.ClusterVersionReference{Id: "version-id-4-18", Name: newVersionName},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"gpu-gb200": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-						Size:                  proto.Int32(3),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+						Size:      proto.Int32(3),
 					}.Build(),
 					"batch": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"},
-						Size:                  proto.Int32(2),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "gpu.gb200"}}.Build(),
+						Size:      proto.Int32(2),
 					}.Build(),
 				},
 			}.Build(),
@@ -1309,12 +1309,12 @@ var _ = Describe("whole-cluster node-set scheduling", func() {
 				Version:  &privatev1.ClusterVersionReference{Id: "version-id-4-18", Name: "4-18-0"},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
 					"compute": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "bm.large"},
-						Size:                  proto.Int32(3),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "bm.large"}}.Build(),
+						Size:      proto.Int32(3),
 					}.Build(),
 					"gpu": privatev1.ClusterNodeSet_builder{
-						BaremetalInstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "bm.gpu"},
-						Size:                  proto.Int32(2),
+						BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: &privatev1.BareMetalInstanceTypeReference{Name: "bm.gpu"}}.Build(),
+						Size:      proto.Int32(2),
 					}.Build(),
 				},
 			}.Build(),
@@ -3235,8 +3235,8 @@ var _ = Describe("ensureClusterSecrets", func() {
 	It("preserves distinct NodeSet keys sharing the same instance type", func() {
 		cluster := makeCluster(privatev1.ClusterState_CLUSTER_STATE_PROGRESSING)
 		cluster.GetSpec().SetNodeSets(map[string]*privatev1.ClusterNodeSet{
-			"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "bm.large"}.Build()}.Build(),
-			"batch":   privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "bm.large"}.Build()}.Build(),
+			"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "bm.large"}.Build()}.Build()}.Build(),
+			"batch":   privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "bm.large"}.Build()}.Build()}.Build(),
 		})
 		t := &task{r: &function{logger: logger}, cluster: cluster}
 		requests := t.prepareNodeRequests()
@@ -3254,9 +3254,9 @@ var _ = Describe("ensureClusterSecrets", func() {
 		cluster.GetSpec().SetNodeSets(map[string]*privatev1.ClusterNodeSet{
 			"workers": privatev1.ClusterNodeSet_builder{
 				Size: proto.Int32(2),
-				BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 					Name: "ci-worker-bm",
-				}.Build(),
+				}.Build()}.Build(),
 			}.Build(),
 		})
 
@@ -3279,10 +3279,9 @@ var _ = Describe("ensureClusterSecrets", func() {
 		cluster.GetSpec().SetNodeSets(map[string]*privatev1.ClusterNodeSet{
 			"workers": privatev1.ClusterNodeSet_builder{
 				Size: proto.Int32(3),
-				BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+				BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
 					Name: "gpu.gb200",
-				}.Build(),
-				FabricInterface: "data-0",
+				}.Build(), FabricInterface: "data-0"}.Build(),
 			}.Build(),
 		})
 
@@ -3295,7 +3294,7 @@ var _ = Describe("ensureClusterSecrets", func() {
 
 		nrs := t.prepareNodeRequests()
 		Expect(nrs).To(HaveLen(1))
-		Expect(nrs[0].FabricInterface).To(Equal("data-0"))
+		Expect(nrs[0].BareMetal.FabricInterface).To(Equal("data-0"))
 		Expect(nrs[0].BareMetal.InstanceType).To(Equal("gpu.gb200"))
 		Expect(nrs[0].NumberOfNodes).To(Equal(3))
 	})

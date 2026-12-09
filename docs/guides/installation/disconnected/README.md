@@ -6,6 +6,12 @@ disconnected (air-gapped) mirror registry.
 > **Baseline**: This guide targets OSAC v0.6.0 on OpenShift Container
 > Platform 4.22.
 
+> **Network model**: "Disconnected" here means no public internet access. It
+> does not require a physically isolated network: the cluster may reach an
+> internal mirror registry, DNS, NTP, and other intranet services, including
+> over a company VPN. IDMS/ITMS remains the primary OpenShift mirror
+> mechanism; `global.imageRegistry` is optional.
+
 OSAC disconnected installation requires mirroring container images from
 multiple upstream registries into a local mirror registry. All mirroring uses
 **`oc-mirror` v2** with an `ImageSetConfiguration` that defines operators (via

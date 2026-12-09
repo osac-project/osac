@@ -162,6 +162,124 @@ var _ = Describe("Describe Compute Instance", func() {
 	})
 })
 
+var _ = Describe("Compute instance identity and network fields", func() {
+	It("should display name, instance type, disk image, and IPs when set", func() {
+		ci := &publicv1.ComputeInstance{
+			Id:       "ci-identity-001",
+			Metadata: publicv1.Metadata_builder{Name: "my-vm"}.Build(),
+			Spec: publicv1.ComputeInstanceSpec_builder{
+				CatalogItem:  publicv1.ComputeInstanceCatalogItemReference_builder{Name: "small"}.Build(),
+				InstanceType: publicv1.InstanceTypeReference_builder{Name: "cx2.2xlarge"}.Build(),
+				DiskImage:    publicv1.DiskImageReference_builder{Name: "rhel-9"}.Build(),
+			}.Build(),
+			Status: &publicv1.ComputeInstanceStatus{
+				State:             publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING,
+				ExternalIpAddress: "203.0.113.10",
+				ComputeNetworkAttachmentStatuses: []*publicv1.ComputeNetworkAttachmentStatus{
+					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.0.0.5"}.Build(),
+					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: ""}.Build(),
+					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.0.0.6"}.Build(),
+				},
+			},
+		}
+
+		output := formatComputeInstance(ci)
+		Expect(output).To(MatchRegexp(`ID:\s+ci-identity-001`))
+		Expect(output).To(MatchRegexp(`Name:\s+my-vm`))
+		Expect(output).To(MatchRegexp(`Catalog Item:\s+small`))
+		Expect(output).To(MatchRegexp(`Instance Type:\s+cx2\.2xlarge`))
+		Expect(output).To(MatchRegexp(`Disk Image:\s+rhel-9`))
+		Expect(output).To(MatchRegexp(`Internal IP:\s+10\.0\.0\.5, 10\.0\.0\.6`))
+		Expect(output).To(MatchRegexp(`External IP:\s+203\.0\.113\.10`))
+		Expect(output).To(MatchRegexp(`State:\s+RUNNING`))
+	})
+
+	It("should prefer reference names over ids for instance type and disk image", func() {
+		ci := &publicv1.ComputeInstance{
+			Spec: publicv1.ComputeInstanceSpec_builder{
+				InstanceType: publicv1.InstanceTypeReference_builder{Id: "type-id", Name: "named-type"}.Build(),
+				DiskImage:    publicv1.DiskImageReference_builder{Id: "image-id", Name: "named-image"}.Build(),
+			}.Build(),
+		}
+
+		output := formatComputeInstance(ci)
+		Expect(output).To(MatchRegexp(`Instance Type:\s+named-type`))
+		Expect(output).To(MatchRegexp(`Disk Image:\s+named-image`))
+		Expect(output).NotTo(ContainSubstring("type-id"))
+		Expect(output).NotTo(ContainSubstring("image-id"))
+	})
+
+	It("should fall back to reference ids when names are empty", func() {
+		ci := &publicv1.ComputeInstance{
+			Spec: publicv1.ComputeInstanceSpec_builder{
+				InstanceType: publicv1.InstanceTypeReference_builder{Id: "type-id-only"}.Build(),
+				DiskImage:    publicv1.DiskImageReference_builder{Id: "image-id-only"}.Build(),
+			}.Build(),
+		}
+
+		output := formatComputeInstance(ci)
+		Expect(output).To(MatchRegexp(`Instance Type:\s+type-id-only`))
+		Expect(output).To(MatchRegexp(`Disk Image:\s+image-id-only`))
+	})
+
+	It("should show '-' for unset identity and network fields", func() {
+		output := formatComputeInstance(&publicv1.ComputeInstance{Id: "ci-empty"})
+		Expect(output).To(MatchRegexp(`Name:\s+-`))
+		Expect(output).To(MatchRegexp(`Instance Type:\s+-`))
+		Expect(output).To(MatchRegexp(`Disk Image:\s+-`))
+		Expect(output).To(MatchRegexp(`Internal IP:\s+-`))
+		Expect(output).To(MatchRegexp(`External IP:\s+-`))
+	})
+
+	It("should fall back to status.interfaces when there are no attachment statuses", func() {
+		ci := &publicv1.ComputeInstance{
+			Status: &publicv1.ComputeInstanceStatus{
+				Interfaces: []*publicv1.ComputeInstanceInterfaceStatus{
+					publicv1.ComputeInstanceInterfaceStatus_builder{IpAddress: "10.128.0.42"}.Build(),
+					publicv1.ComputeInstanceInterfaceStatus_builder{MacAddress: "aa:bb:cc:dd:ee:ff"}.Build(),
+				},
+			},
+		}
+
+		output := formatComputeInstance(ci)
+		Expect(output).To(MatchRegexp(`Internal IP:\s+10\.128\.0\.42`))
+	})
+
+	It("should fall back to status.interfaces when attachment IPs are empty", func() {
+		ci := &publicv1.ComputeInstance{
+			Status: &publicv1.ComputeInstanceStatus{
+				ComputeNetworkAttachmentStatuses: []*publicv1.ComputeNetworkAttachmentStatus{
+					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: ""}.Build(),
+				},
+				Interfaces: []*publicv1.ComputeInstanceInterfaceStatus{
+					publicv1.ComputeInstanceInterfaceStatus_builder{IpAddress: "10.128.0.42"}.Build(),
+				},
+			},
+		}
+
+		output := formatComputeInstance(ci)
+		Expect(output).To(MatchRegexp(`Internal IP:\s+10\.128\.0\.42`))
+	})
+
+	It("should prefer attachment IPs over interface IPs when both are set", func() {
+		ci := &publicv1.ComputeInstance{
+			Status: &publicv1.ComputeInstanceStatus{
+				ComputeNetworkAttachmentStatuses: []*publicv1.ComputeNetworkAttachmentStatus{
+					publicv1.ComputeNetworkAttachmentStatus_builder{IpAddress: "10.0.0.5"}.Build(),
+				},
+				Interfaces: []*publicv1.ComputeInstanceInterfaceStatus{
+					publicv1.ComputeInstanceInterfaceStatus_builder{IpAddress: "10.0.0.5"}.Build(),
+					publicv1.ComputeInstanceInterfaceStatus_builder{IpAddress: "10.128.0.7"}.Build(),
+				},
+			},
+		}
+
+		output := formatComputeInstance(ci)
+		Expect(output).To(MatchRegexp(`Internal IP:\s+10\.0\.0\.5\n`))
+		Expect(output).NotTo(ContainSubstring("10.128.0.7"))
+	})
+})
+
 var _ = Describe("Compute instance provisioning details", func() {
 	condition := func(kind publicv1.ComputeInstanceConditionType, status publicv1.ConditionStatus, reason string) *publicv1.ComputeInstanceCondition {
 		return &publicv1.ComputeInstanceCondition{

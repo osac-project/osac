@@ -28,7 +28,7 @@ import (
 
 // The only stand-in on the import path is a pre-existing Kubernetes Secret.
 // Accept just the argument vectors used by the shipped resolvers, including
-// Helm's namespace, MCP-key probe and versioned AAP lookup. Mutations and
+// Helm's namespace and versioned MCP/AAP lookups. Mutations and
 // unknown lookups fail closed.
 const secretStore = `#!/usr/bin/env bash
 set -euo pipefail
@@ -48,6 +48,10 @@ case "$2" in
   'jsonpath={.data.osac-csi-driver}') secret="${REALM_TEST_CSI_SECRET}" ;;
   'jsonpath={.data.osac-ui-backend}') secret="${REALM_TEST_UI_SECRET}" ;;
   'jsonpath={.data.osac-mcp-exchange}') secret="${REALM_TEST_MCP_SECRET}" ;;
+  'jsonpath=resourceVersion={.metadata.resourceVersion} osac-mcp-exchange={.data.osac-mcp-exchange}')
+    printf 'resourceVersion=1 osac-mcp-exchange='
+    secret="${REALM_TEST_MCP_SECRET}"
+    ;;
   'jsonpath={.metadata.resourceVersion}{" "}{.data.osac-aap-secret-reader}')
     printf '1 '
     secret="${REALM_TEST_AAP_SECRET}"
@@ -148,6 +152,17 @@ var _ = Describe("Realm secret-store fixture", func() {
 		}
 	})
 
+	It("supports the shipped MCP exchange helper's versioned lookup without writes", func(ctx SpecContext) {
+		command := exec.CommandContext(ctx, "bash", "-c",
+			`source "$1"; ensure_mcp_exchange_secret keycloak keycloak-client-secrets`, "--",
+			"../../../osac-installer/charts/osac-infra/files/hooks/ensure-mcp-exchange-secret.sh")
+		command.Env = append(fixture.environment(),
+			"PATH="+filepath.Dir(fixture.path)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if command.Run() != nil {
+			Fail("the shipped MCP helper must use the seeded lookup without mutations (output withheld)")
+		}
+	})
+
 	It("keeps all client credentials separate from each other and the realm administrator", func(ctx SpecContext) {
 		seen := map[string]bool{fixture.realmAdmin: true}
 		for _, clientID := range []string{
@@ -191,6 +206,10 @@ var _ = Describe("Realm secret-store fixture", func() {
 			"get", "secret", "keycloak-client-secrets", "-n", "keycloak", "-o",
 			`jsonpath={.metadata.resourceVersion}{" "}{.data.unknown}`,
 		}),
+		Entry("unknown named versioned JSONPath key", []string{
+			"get", "secret", "keycloak-client-secrets", "-n", "keycloak", "-o",
+			"jsonpath=resourceVersion={.metadata.resourceVersion} unknown={.data.unknown}",
+		}),
 		Entry("different Secret with the same prefix", []string{
 			"get", "secret", "keycloak-client-secrets-backup", "-o", "jsonpath={.data.osac-csi-driver}",
 		}),
@@ -203,5 +222,8 @@ var _ = Describe("Realm secret-store fixture", func() {
 		}),
 		Entry("joined arguments", []string{"get secret keycloak-client-secrets"}),
 		Entry("mutation", []string{"delete", "secret", "keycloak-client-secrets"}),
+		Entry("patch mutation", []string{
+			"patch", "secret", "keycloak-client-secrets", "-n", "keycloak", "--type=merge", "-p", "{}",
+		}),
 	)
 })

@@ -29,6 +29,9 @@ vast:
       enabled: false
     nfs:
       enabled: false
+      networkPolicy:
+        # Namespace of the OSAC operator Helm release.
+        operatorNamespace: osac
       tls:
         # Leave empty for an OpenShift service-serving certificate.
         existingSecret: ""

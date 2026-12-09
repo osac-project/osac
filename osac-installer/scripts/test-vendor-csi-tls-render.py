@@ -13,6 +13,7 @@ BACKENDS = ROOT / "osac-csi-driver/charts/csi-backends"
 OPERATOR = ROOT / "osac-operator/charts/operator"
 BLOCK = "vast-csi-controller"
 NFS = "vast-csi-controller-nfs"
+NFS_CLIENT_LABEL = "osac.openshift.io/vast-nfs-client"
 
 
 def render(chart: pathlib.Path, *values: str) -> list[dict]:
@@ -44,6 +45,19 @@ def check_vendor() -> None:
     assert resource(mixed, "Service", BLOCK) == block_service
     nfs = resource(mixed, "Deployment", NFS)
     service = resource(mixed, "Service", NFS)
+    policy = resource(mixed, "NetworkPolicy", NFS)
+    assert policy["metadata"]["namespace"] == service["metadata"]["namespace"]
+    assert policy["spec"] == {
+        "podSelector": {"matchLabels": service["spec"]["selector"]},
+        "policyTypes": ["Ingress"],
+        "ingress": [{
+            "from": [{
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "osac"}},
+                "podSelector": {"matchLabels": {NFS_CLIENT_LABEL: "true"}},
+            }],
+            "ports": [{"port": service["spec"]["ports"][0]["targetPort"], "protocol": "TCP"}],
+        }],
+    }
     serving_cert_annotation = "service.beta.openshift.io/serving-cert-secret-name"
     assert service["metadata"]["annotations"][serving_cert_annotation] == NFS + "-tls"
     assert service["spec"]["ports"] == [
@@ -80,11 +94,14 @@ def check_vendor() -> None:
         "vast.protocols.block.enabled=false",
         "vast.protocols.nfs.enabled=true",
         "vast.protocols.nfs.tls.existingSecret=external-csi-cert",
+        "vast.protocols.nfs.networkPolicy.operatorNamespace=osac-test",
     )
     assert not any(r["kind"] in ("Deployment", "Service") and r["metadata"]["name"] == BLOCK for r in nfs_only)
     assert serving_cert_annotation not in resource(nfs_only, "Service", NFS)["metadata"].get("annotations", {})
     volumes = resource(nfs_only, "Deployment", NFS)["spec"]["template"]["spec"]["volumes"]
     assert next(v["secret"]["secretName"] for v in volumes if v["name"] == "csi-serving-cert") == "external-csi-cert"
+    peer = resource(nfs_only, "NetworkPolicy", NFS)["spec"]["ingress"][0]["from"][0]
+    assert peer["namespaceSelector"]["matchLabels"] == {"kubernetes.io/metadata.name": "osac-test"}
 
     try:
         render(BACKENDS, *block_values, "vast.config.plugin=csi")
@@ -114,8 +131,11 @@ def check_operator() -> None:
     block_only = render(OPERATOR, block_route)
     assert not any(r["metadata"]["name"] == ca_name for r in block_only)
     assert not any(v["name"] == volume_name for v in pod_spec(block_only)["volumes"])
+    assert NFS_CLIENT_LABEL not in resource(block_only, "Deployment", deployment_name)["spec"]["template"]["metadata"]["labels"]
 
     default = render(OPERATOR, route, block_route)
+    deployment = resource(default, "Deployment", deployment_name)
+    assert deployment["spec"]["template"]["metadata"]["labels"][NFS_CLIENT_LABEL] == "true"
     ca = resource(default, "ConfigMap", ca_name)
     assert ca["metadata"]["namespace"] == "osac-test"
     assert ca["metadata"]["annotations"][ca_annotation] == "true"

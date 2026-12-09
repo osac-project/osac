@@ -46,6 +46,7 @@ import (
 
 const vastNFSService = "vast-csi-controller-nfs"
 const vastTLSSecret = "vast-test-serving-cert"
+const vastNFSClientLabel = "osac.openshift.io/vast-nfs-client"
 
 // Use the gRPC client already in the pinned VAST image to reach the Service
 // from inside Kind. Identity needs no VAST array or login.
@@ -120,6 +121,7 @@ func TestVASTNFSCSITransport(t *testing.T) {
 		"--set-string", "namespace="+namespace.Name,
 		"--set", "vast.enabled=true,vast.protocols.block.enabled=false,vast.protocols.nfs.enabled=true",
 		"--set-string", "vast.protocols.nfs.tls.existingSecret="+vastTLSSecret,
+		"--set-string", "vast.protocols.nfs.networkPolicy.operatorNamespace="+namespace.Name,
 	).Output()
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +170,10 @@ func TestVASTNFSCSITransport(t *testing.T) {
 	}
 	firstIdentity := podIdentity()
 	probePod, err := pods.Create(ctx, &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: "csi-identity-probe"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "csi-identity-probe",
+			Labels: map[string]string{vastNFSClientLabel: "true"},
+		},
 		Spec: corev1.PodSpec{
 			Containers: []corev1.Container{{
 				Name:    "probe",
@@ -206,11 +211,19 @@ func TestVASTNFSCSITransport(t *testing.T) {
 	waitForTLS(firstCA, 30*time.Second)
 	t.Log("the verified Service accepts CSI Identity")
 	for _, endpoint := range []string{serviceEndpoint, net.JoinHostPort(vendorPod().Status.PodIP, "50052")} {
-		if err := probe(ctx, endpoint, nil); err == nil || !strings.Contains(err.Error(), "UNAVAILABLE") {
+		if err := probe(ctx, endpoint, nil); !vastNFSProbeUnreachable(err) {
 			t.Fatalf("plaintext CSI to %s should fail: %v", endpoint, err)
 		}
 	}
 	t.Log("the Service rejects plaintext CSI and the vendor listener is unreachable from the probe pod")
+
+	verifyVASTNFSClientLabel(t, ctx, func(label string) error {
+		return kubectl(ctx, nil, "label", "pod", probePod.Name, label)
+	}, func(ctx context.Context) error {
+		return probe(ctx, serviceEndpoint, firstCA)
+	})
+	waitForTLS(firstCA, 30*time.Second)
+	t.Log("the NFS Service rejects the probe without the client label and accepts it after restoring the label")
 
 	secondCA, secondCert, secondKey := newVendorFixtureCertificate(t, serviceDNS)
 	secret.Data[corev1.TLSCertKey] = secondCert
@@ -226,6 +239,30 @@ func TestVASTNFSCSITransport(t *testing.T) {
 		t.Fatalf("the old CA should reject the replacement certificate: %v", err)
 	}
 	t.Log("the same Envoy process serves the replacement certificate, which requires the new CA")
+}
+
+func verifyVASTNFSClientLabel(t *testing.T, ctx context.Context,
+	setLabel func(string) error, probe func(context.Context) error,
+) {
+	t.Helper()
+	if err := setLabel(vastNFSClientLabel + "-"); err != nil {
+		t.Fatal(err)
+	}
+	err := wait.PollUntilContextTimeout(ctx, time.Second, 20*time.Second, true, func(ctx context.Context) (bool, error) {
+		probeErr := probe(ctx)
+		return ctx.Err() == nil && vastNFSProbeUnreachable(probeErr), nil
+	})
+	if err != nil {
+		t.Fatalf("NetworkPolicy did not block the unlabelled probe pod: %v", err)
+	}
+	if err := setLabel(vastNFSClientLabel + "=true"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func vastNFSProbeUnreachable(err error) bool {
+	return err != nil &&
+		(strings.Contains(err.Error(), "DEADLINE_EXCEEDED") || strings.Contains(err.Error(), "UNAVAILABLE"))
 }
 
 func vendorTestKindClient(t *testing.T, kubeconfig string) (*kubernetes.Clientset, string) {

@@ -102,6 +102,12 @@ the Service certificate and forwards gRPC to VAST CSI on pod loopback.
 On OpenShift the Service requests a certificate for
 `vast-csi-controller-nfs.<namespace>.svc` from the service CA.
 
+The NFS NetworkPolicy allows connections from operator pods configured with a
+`vast/nfs` route in the `osac` namespace. If the operator is installed in another
+namespace, set `vast.protocols.nfs.networkPolicy.operatorNamespace` in this chart
+to the operator's release namespace. When upgrading the charts separately,
+upgrade the operator first so its pods have the label required by the policy.
+
 On other clusters, create a Kubernetes TLS Secret in the chart namespace and
 set `vast.protocols.nfs.tls.existingSecret` to its name. Use a certificate whose
 DNS name matches the operator’s `vast/nfs` route. The operator needs the issuing

@@ -55,15 +55,6 @@ spec:
               {{- end }}
           {{- end }}
           {{- end }}
-          - secret:
-              name: {{ .Values.audit.consumer.database.clientCertSecret }}
-              items:
-              - key: tls.crt
-                path: sslcert
-              - key: tls.key
-                path: sslkey
-              - key: ca.crt
-                path: sslrootcert
       - name: kafka
         projected:
           sources:

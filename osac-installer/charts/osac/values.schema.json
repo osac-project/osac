@@ -968,10 +968,9 @@
                 "enabled": {"type": "boolean", "default": true},
                 "database": {
                   "type": "object",
-                  "required": ["connection", "clientCertSecret"],
+                  "required": ["connection"],
                   "properties": {
-                    "connection": {"type": "array"},
-                    "clientCertSecret": {"type": "string", "minLength": 1}
+                    "connection": {"type": "array"}
                   },
                   "additionalProperties": false
                 },

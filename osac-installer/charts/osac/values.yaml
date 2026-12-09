@@ -261,7 +261,15 @@ service:
             items:
             - key: url
               param: url
-        clientCertSecret: osac-db-audit-client-cert
+        - secret:
+            name: osac-db-audit-client-cert
+            items:
+            - key: tls.crt
+              param: sslcert
+            - key: tls.key
+              param: sslkey
+            - key: ca.crt
+              param: sslrootcert
       kafka:
         connection:
         - secret:

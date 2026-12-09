@@ -52,7 +52,6 @@ audit:
     enabled: false
     database:
       connection: []
-      clientCertSecret: osac-db-audit-client-cert
     kafka:
       connection: []
     resources:

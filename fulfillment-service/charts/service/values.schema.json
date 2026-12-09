@@ -117,10 +117,9 @@
             "database": {
               "type": "object",
               "properties": {
-                "connection": {"type": "array"},
-                "clientCertSecret": {"type": "string", "minLength": 1}
+                "connection": {"type": "array"}
               },
-              "required": ["connection", "clientCertSecret"],
+              "required": ["connection"],
               "additionalProperties": false
             },
             "kafka": {

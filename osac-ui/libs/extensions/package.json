@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@module-federation/runtime": "2.9.3",
+    "@module-federation/runtime": "2.9.7",
     "yup": "^1.7.1"
   },
   "peerDependencies": {

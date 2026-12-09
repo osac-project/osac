@@ -94,11 +94,15 @@ const TenantQuotasPage = () => {
   );
 
   // A threshold needs a limit to watch, so it only offers the dimensions the
-  // tenant usage report already prices.
+  // tenant usage report already prices with a positive limit.
   const thresholdSuggestions = useMemo(
     () =>
       filterQuotaDimensions(
-        describeQuotaDimensions((usage?.dimensions ?? []).map((dimension) => dimension.dimension)),
+        describeQuotaDimensions(
+          (usage?.dimensions ?? [])
+            .filter((dimension) => dimension.limit > 0n)
+            .map((dimension) => dimension.dimension),
+        ),
         enabledServices,
       ).map((dimension) => dimension.id),
     [enabledServices, usage?.dimensions],

@@ -17,11 +17,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -1473,6 +1475,79 @@ var _ = Describe("Deletion Cleanup", func() {
 
 	AfterEach(func() {
 		ctrl.Finish()
+	})
+
+	It("should reconcile and delete a named project membership in its own tenant", func() {
+		project := privatev1.Project_builder{
+			Id: "acme-project-id",
+			Metadata: privatev1.Metadata_builder{
+				Name:   "team-east",
+				Tenant: "acme",
+			}.Build(),
+		}.Build()
+		otherProject := privatev1.Project_builder{
+			Id: "other-project-id",
+			Metadata: privatev1.Metadata_builder{
+				Name:   "team-east",
+				Tenant: "other",
+			}.Build(),
+		}.Build()
+		membership := privatev1.ProjectMembership_builder{
+			Metadata: privatev1.Metadata_builder{
+				Finalizers: []string{finalizers.ProjectMembershipFinalizer},
+				Project:    "team-east",
+				Tenant:     "acme",
+			}.Build(),
+			Spec: privatev1.ProjectMembershipSpec_builder{
+				Users: userRefs("user-id"),
+				Role:  privatev1.ProjectMembershipRole_PROJECT_MEMBERSHIP_ROLE_VIEWER,
+			}.Build(),
+			Status: privatev1.ProjectMembershipStatus_builder{
+				State: privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED,
+			}.Build(),
+		}.Build()
+		user := privatev1.User_builder{
+			Status: privatev1.UserStatus_builder{KeycloakUserId: "keycloak-user-id"}.Build(),
+		}.Build()
+
+		mockProjectsClient.EXPECT().
+			Get(gomock.Any(), gomock.Any()).
+			Return(nil, status.Error(codes.NotFound, "not a project ID")).Times(3)
+		mockProjectsClient.EXPECT().
+			List(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, request *privatev1.ProjectsListRequest, _ ...grpc.CallOption) (*privatev1.ProjectsListResponse, error) {
+				projects := []*privatev1.Project{project, otherProject}
+				if strings.Contains(request.GetFilter(), `this.metadata.tenant == "acme"`) {
+					projects = projects[:1]
+				}
+				return privatev1.ProjectsListResponse_builder{Items: projects}.Build(), nil
+			}).Times(3)
+		mockIdpClient.EXPECT().
+			GetGroupIDByPath(gomock.Any(), "acme", "/team-east/system:viewers").
+			Return("group-id", nil).Times(2)
+		mockUsersClient.EXPECT().
+			Get(gomock.Any(), gomock.Any()).
+			Return(privatev1.UsersGetResponse_builder{Object: user}.Build(), nil).Times(2)
+		mockIdpClient.EXPECT().
+			AddUserToGroup(gomock.Any(), "acme", "keycloak-user-id", "group-id").
+			Return(nil)
+		mockIdpClient.EXPECT().
+			RemoveUserFromGroup(gomock.Any(), "acme", "keycloak-user-id", "group-id").
+			Return(nil)
+		mockProjectsClient.EXPECT().
+			Signal(gomock.Any(), gomock.Cond(func(request *privatev1.ProjectsSignalRequest) bool {
+				return request.GetId() == project.GetId()
+			})).
+			Return(privatev1.ProjectsSignalResponse_builder{}.Build(), nil)
+
+		task := &task{r: functionObj, membership: membership}
+
+		Expect(task.update(ctx)).To(Succeed())
+		Expect(membership.GetStatus().GetState()).To(Equal(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_READY))
+		Expect(membership.GetStatus().GetUsers()).To(Equal(userRefs("user-id")))
+
+		Expect(task.delete(ctx)).To(Succeed())
+		Expect(membership.GetMetadata().GetFinalizers()).ToNot(ContainElement(finalizers.ProjectMembershipFinalizer))
 	})
 
 	It("should remove users from authorization group on deletion", func() {

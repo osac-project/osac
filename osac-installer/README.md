@@ -243,6 +243,13 @@ quay.io/sclorg/postgresql-18-c10s@sha256:...
   -> mirror.example.com:8443/sclorg/postgresql-18-c10s@sha256:...
 ```
 
+On OpenShift, prefer `ImageDigestMirrorSet`/`ImageTagMirrorSet` for
+cluster-wide mirroring, including OLM catalogs and operator images. Use
+`global.imageRegistry` when the Helm release itself must carry the mapping:
+Kind/upstream Kubernetes, standalone charts, tenant-side releases, or
+installations that do not own the cluster-wide image configuration. The two
+can coexist; the default empty value leaves IDMS/ITMS installs unchanged.
+
 The value is a registry host with an optional path and no scheme, for example
 `mirror.example.com:8443` or `mirror.example.com:8443/osac`. Single-label
 hosts require an explicit port (for example `registry:5000`), and repository

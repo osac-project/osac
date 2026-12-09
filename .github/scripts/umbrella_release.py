@@ -35,14 +35,18 @@ def stable_key(version: str) -> tuple[int, ...] | None:
     return tuple(map(int, match.groups())) if match else None
 
 
+def format_image_header(source: str, commit: str, values: str, chart: str, version: str) -> str:
+    """Render the inventory provenance header from one shared format."""
+    return f"# osac: source=v{source} ({commit[:7]}), values={values}, chart={chart}:{version}"
+
+
 def read_image_inventory(images: Path, version: str) -> str:
     """Validate that the generated inventory belongs to this exact chart version."""
     try:
         inventory = images.read_text()
     except OSError as error:
         raise ValueError(f"image inventory is not readable: {images}") from error
-    references = [line.strip() for line in inventory.splitlines() if line.strip() and not line.lstrip().startswith("#")]
-    if not references:
+    if not any(line.strip() and not line.lstrip().startswith("#") for line in inventory.splitlines()):
         raise ValueError(f"image inventory contains no image references: {images}")
     headers = list(IMAGE_HEADER.finditer(inventory))
     if len(headers) != 1:
@@ -235,6 +239,8 @@ def publish(package: Path, images: Path, version: str, component_versions: dict[
         f"--prerelease={'false' if current else 'true'}",
         "--draft=false",
     )
+    # A rerun for the same version must replace the assets; the version guard
+    # above ensures the replacement belongs to this chart version.
     gh("release", "upload", tag, "umbrella-dependencies.json", "images.txt", "--repo", repo, "--clobber")
 
 
@@ -244,10 +250,25 @@ if __name__ == "__main__":
     parser.add_argument(
         "--validate-images", action="store_true", help="Validate the image inventory against VERSION without publishing"
     )
+    parser.add_argument(
+        "--print-image-header",
+        action="store_true",
+        help="Print the provenance header for the generated image inventory",
+    )
     arguments = parser.parse_args()
     images = Path(os.environ.get("IMAGES", "images.txt"))
     version = os.environ["VERSION"]
-    if arguments.validate_images:
+    if arguments.print_image_header:
+        print(
+            format_image_header(
+                source=os.environ["BASE_VERSION"],
+                commit=os.environ["GITHUB_SHA"],
+                values=os.environ["VALUES_FILE"],
+                chart=f"oci://{os.environ['REGISTRY']}/{os.environ['CHARTS_REPO']}/osac",
+                version=version,
+            )
+        )
+    elif arguments.validate_images:
         read_image_inventory(images, version)
         print(f"Validated {images} for chart version {version}")
     elif arguments.slack_summary:

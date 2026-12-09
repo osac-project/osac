@@ -3,6 +3,8 @@
 import io
 import json
 import os
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -18,29 +20,15 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/osac-build-and-publish.yaml").read_text())
 
 
-def workflow_header(
-    version: str = VERSION,
-    commit: str = "abc1234",
-    values: str = "osac-installer/values/dev/instance.yaml",
-    registry: str = "ghcr.io",
-    charts: str = "osac-project/charts",
-) -> str:
-    """Render the image header from the workflow's own echo line."""
-    job = WORKFLOW["jobs"]["publish-umbrella"]
-    generate = next(step for step in job["steps"] if step.get("name") == "Generate images.txt")
-    line = next(line for line in generate["run"].splitlines() if 'echo "# osac:' in line)
-    template = line.split('echo "', 1)[1].rsplit('" >>', 1)[0]
-    replacements = {
-        "${BASE_VERSION}": version,
-        "${GITHUB_SHA:0:7}": commit,
-        "${VALUES_FILE}": values,
-        "${REGISTRY}": registry,
-        "${CHARTS_REPO}": charts,
-        "${VERSION}": version,
-    }
-    for token, value in replacements.items():
-        template = template.replace(token, value)
-    return template
+def image_header(version: str = VERSION) -> str:
+    """Render the header through the same function the release job invokes."""
+    return umbrella_release.format_image_header(
+        source=version,
+        commit="abc1234",
+        values="osac-installer/values/dev/instance.yaml",
+        chart="oci://ghcr.io/osac-project/charts/osac",
+        version=version,
+    )
 
 
 def add_file(archive: tarfile.TarFile, name: str, content: str) -> None:
@@ -95,7 +83,7 @@ def make_images(path: Path, version: str = VERSION, header: bool = True) -> None
     """Write the image inventory format produced by publish-umbrella."""
     lines = ["ghcr.io/osac-project/osac-operator:" + version, "ghcr.io/osac-project/fulfillment-service:" + version, ""]
     if header:
-        lines.extend(["# Chart source & version", workflow_header(version)])
+        lines.extend(["# Chart source & version", image_header(version)])
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -115,7 +103,7 @@ class WorkflowWiringTests(unittest.TestCase):
         job = WORKFLOW["jobs"]["publish-umbrella"]
         generate = next(step for step in job["steps"] if step.get("name") == "Generate images.txt")
         self.assertIn("images.txt", generate["run"])
-        self.assertIn("values=${VALUES_FILE}", generate["run"])
+        self.assertIn("--print-image-header", generate["run"])
         names = [step.get("name") for step in job["steps"]]
         validation = next(step for step in job["steps"] if step.get("name") == "Validate images.txt")
         self.assertIn("--validate-images", validation["run"])
@@ -153,11 +141,7 @@ class ImageInventoryTests(unittest.TestCase):
     def test_rejects_duplicate_header(self) -> None:
         make_images(self.images)
         with self.images.open("a") as stream:
-            stream.write(
-                "# osac: source=v0.6.0 (abc1234), "
-                "values=osac-installer/values/dev/instance.yaml, "
-                "chart=oci://ghcr.io/osac-project/charts/osac:0.6.0\n"
-            )
+            stream.write(image_header() + "\n")
         with self.assertRaisesRegex(ValueError, "exactly one"):
             umbrella_release.read_image_inventory(self.images, VERSION)
 
@@ -165,6 +149,36 @@ class ImageInventoryTests(unittest.TestCase):
         make_images(self.images, version="0.5.0")
         with self.assertRaisesRegex(ValueError, "does not match release"):
             umbrella_release.read_image_inventory(self.images, VERSION)
+
+
+class CommandLineTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.directory = Path(self.temporary.name)
+        self.images = self.directory / "images.txt"
+
+    def validate(self, version: str = VERSION) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(ROOT / ".github/scripts/umbrella_release.py"), "--validate-images"],
+            env={**os.environ, "VERSION": version, "IMAGES": str(self.images)},
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+
+    def test_validate_images_accepts_matching_header(self) -> None:
+        make_images(self.images)
+        result = self.validate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Validated", result.stdout)
+
+    def test_validate_images_rejects_version_mismatch(self) -> None:
+        make_images(self.images, version="0.5.0")
+        result = self.validate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match", result.stderr)
 
 
 class PublishTests(unittest.TestCase):
@@ -180,11 +194,12 @@ class PublishTests(unittest.TestCase):
         os.chdir(self.directory)
         self.addCleanup(os.chdir, self.previous)
         self.calls: list[tuple[str, ...]] = []
+        self.release_pages = releases()
 
     def fake_gh(self, *arguments: str) -> str:
         self.calls.append(arguments)
         if arguments[:3] == ("api", "--paginate", "--slurp"):
-            return releases()
+            return self.release_pages
         return ""
 
     def publish(self, *, version: str = VERSION, images: Path | None = None) -> None:
@@ -218,31 +233,15 @@ class PublishTests(unittest.TestCase):
         self.assertTrue((self.directory / "images.txt").is_file())
 
     def test_updates_existing_release(self) -> None:
-        self.fake_releases = releases(f"osac/v{VERSION}")
-
-        def fake_gh(*arguments: str) -> str:
-            self.calls.append(arguments)
-            if arguments[:3] == ("api", "--paginate", "--slurp"):
-                return self.fake_releases
-            return ""
-
-        with patch.object(umbrella_release, "gh", side_effect=fake_gh):
-            umbrella_release.publish(self.package, self.images, VERSION, {"osac-csi-driver": VERSION}, REPO)
+        self.release_pages = releases(f"osac/v{VERSION}")
+        self.publish()
         edit = self.call("release", "edit")
         self.assertIn(f"osac/v{VERSION}", edit)
         self.assertIn("--latest=true", edit)
 
     def test_higher_stable_release_stays_latest(self) -> None:
-        self.fake_releases = releases("osac/v0.7.0")
-
-        def fake_gh(*arguments: str) -> str:
-            self.calls.append(arguments)
-            if arguments[:3] == ("api", "--paginate", "--slurp"):
-                return self.fake_releases
-            return ""
-
-        with patch.object(umbrella_release, "gh", side_effect=fake_gh):
-            umbrella_release.publish(self.package, self.images, VERSION, {"osac-csi-driver": VERSION}, REPO)
+        self.release_pages = releases("osac/v0.7.0")
+        self.publish()
         create = self.call("release", "create")
         self.assertIn("--latest=false", create)
 

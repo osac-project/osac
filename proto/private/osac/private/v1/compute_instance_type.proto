@@ -347,6 +347,14 @@ message ComputeInstanceStatus {
     },
     (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET}
   ];
+
+  // Create-time retained DiskImage pull-secret id. Set once in prepareCreate from
+  // DiskImage.spec.pull_secret; never rewritten from DiskImage on later updates.
+  string disk_image_pull_secret_id = 17 [(cleanapi.field).private = true];
+
+  // True while this VM still needs the target-cluster copy of
+  // disk_image_pull_secret_id (cleared when PullSecretReady / equivalent).
+  bool pull_secret_copy_needed = 18 [(cleanapi.field).private = true];
 }
 
 // Addresses for one guest-facing VM interface.

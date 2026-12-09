@@ -367,6 +367,9 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 		return
 	}
 	warnings = append(warnings, diskImageWarnings...)
+	if err = s.retainDiskImagePullSecretSelection(ctx, candidate, diskImage); err != nil {
+		return
+	}
 	if err = validateBootVolumeSize(diskImage, spec.GetBootDisk().GetSizeGib()); err != nil {
 		return
 	}
@@ -383,6 +386,57 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 	}
 	err = s.validateStorageTiers(ctx, candidate)
 	return
+}
+
+// retainDiskImagePullSecretSelection records the create-time DiskImage pull-secret
+// id on private ComputeInstance status. Later DiskImage edits must not rewrite it.
+func (s *PrivateComputeInstancesServer) retainDiskImagePullSecretSelection(
+	ctx context.Context,
+	candidate *privatev1.ComputeInstance,
+	diskImage *privatev1.DiskImage,
+) error {
+	if candidate.GetStatus() == nil {
+		candidate.SetStatus(privatev1.ComputeInstanceStatus_builder{}.Build())
+	}
+	status := candidate.GetStatus()
+	status.SetDiskImagePullSecretId("")
+	status.SetPullSecretCopyNeeded(false)
+
+	if diskImage == nil || diskImage.GetSpec() == nil {
+		return nil
+	}
+	ref := diskImage.GetSpec().GetPullSecret()
+	id := ref.GetId()
+	if id == "" {
+		return nil
+	}
+
+	secretResponse, err := s.secretsDao.Get().SetId(id).Do(ctx)
+	if err != nil {
+		var notFoundErr *dao.ErrNotFound
+		if errors.As(err, &notFoundErr) {
+			return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+				"disk image pull secret '%s' does not exist or has been deleted", id)
+		}
+		return err
+	}
+	secret := secretResponse.GetObject()
+	if secret == nil {
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+			"disk image pull secret '%s' does not exist or has been deleted", id)
+	}
+	if err := validateResolvedSecretLifecycleAndType(
+		secret,
+		id,
+		"disk image pull secret",
+		privatev1.SecretType_SECRET_TYPE_PULL_SECRET,
+	); err != nil {
+		return err
+	}
+
+	status.SetDiskImagePullSecretId(id)
+	status.SetPullSecretCopyNeeded(true)
+	return nil
 }
 
 // validateStorageTiers checks all disk tiers after Catalog policies and Template defaults

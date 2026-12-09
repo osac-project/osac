@@ -646,6 +646,106 @@ var _ = Describe("Private compute instances server", func() {
 			Expect(response.GetObject().GetSpec().GetUserDataSource().GetSecret().GetName()).To(Equal(secret.GetMetadata().GetName()))
 		})
 
+		It("retains DiskImage pull-secret selection at create and ignores later DiskImage edits", func() {
+			createTemplate("pull-secret-retain-template")
+
+			secretA, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   fmt.Sprintf("pull-a-%s", uuid.NewString()[:8]),
+					Tenant: testTenant,
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_PULL_SECRET,
+				Data: map[string][]byte{".dockerconfigjson": []byte(`{"auths":{"a":{}}}`)},
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			secretB, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   fmt.Sprintf("pull-b-%s", uuid.NewString()[:8]),
+					Tenant: testTenant,
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_PULL_SECRET,
+				Data: map[string][]byte{".dockerconfigjson": []byte(`{"auths":{"b":{}}}`)},
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			diskImageResp, err := server.diskImagesDao.Get().SetId("test-disk-image").Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			diskImage := diskImageResp.GetObject()
+			diskImage.GetSpec().SetPullSecret(privatev1.SecretReference_builder{
+				Id:     secretA.GetObject().GetId(),
+				Name:   secretA.GetObject().GetMetadata().GetName(),
+				Tenant: testTenant,
+			}.Build())
+			_, err = server.diskImagesDao.Update().SetObject(diskImage).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			createResponse, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+				Object: privatev1.ComputeInstance_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: fmt.Sprintf("retain-pull-%s", uuid.NewString()[:8]),
+					}.Build(),
+					Spec: privatev1.ComputeInstanceSpec_builder{
+						Template: privatev1.ComputeInstanceTemplateReference_builder{
+							Id: "pull-secret-retain-template",
+						}.Build(),
+						NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+							privatev1.ComputeNetworkAttachment_builder{
+								Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+							}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			created := createResponse.GetObject()
+			Expect(created.GetStatus().GetDiskImagePullSecretId()).To(Equal(secretA.GetObject().GetId()))
+			Expect(created.GetStatus().GetPullSecretCopyNeeded()).To(BeTrue())
+
+			diskImageResp, err = server.diskImagesDao.Get().SetId("test-disk-image").Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			diskImage = diskImageResp.GetObject()
+			diskImage.GetSpec().SetPullSecret(privatev1.SecretReference_builder{
+				Id:     secretB.GetObject().GetId(),
+				Name:   secretB.GetObject().GetMetadata().GetName(),
+				Tenant: testTenant,
+			}.Build())
+			_, err = server.diskImagesDao.Update().SetObject(diskImage).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			getResponse, err := server.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{
+				Id: created.GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(getResponse.GetObject().GetStatus().GetDiskImagePullSecretId()).To(
+				Equal(secretA.GetObject().GetId()))
+			Expect(getResponse.GetObject().GetStatus().GetPullSecretCopyNeeded()).To(BeTrue())
+		})
+
+		It("leaves pull-secret retained selection empty when DiskImage has none", func() {
+			createTemplate("no-pull-secret-template")
+
+			response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+				Object: privatev1.ComputeInstance_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name: fmt.Sprintf("no-pull-%s", uuid.NewString()[:8]),
+					}.Build(),
+					Spec: privatev1.ComputeInstanceSpec_builder{
+						Template: privatev1.ComputeInstanceTemplateReference_builder{
+							Id: "no-pull-secret-template",
+						}.Build(),
+						NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+							privatev1.ComputeNetworkAttachment_builder{
+								Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+							}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetStatus().GetDiskImagePullSecretId()).To(BeEmpty())
+			Expect(response.GetObject().GetStatus().GetPullSecretCopyNeeded()).To(BeFalse())
+		})
+
 		It("Creates object with additional disks", func() {
 			createTemplate("general.small")
 

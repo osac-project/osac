@@ -219,13 +219,16 @@ Installed services, OSAC Deployments, and Helm releases are verified in
    mirror Helm charts from local or repository-index sources via
    `mirror.helm`, but cannot pull OCI-format charts from a registry
    ([RFE-8713][rfe-8713]) or pass Helm values ([RFE-8748][rfe-8748]).
-   Use an internet-connected bastion laptop to pull the OCI charts from
-   `ghcr.io` and deliver them to the disconnected site; this is the
-   recommended workaround for OSAC's OCI charts.
+   On an internet-connected bastion laptop, pull the chart archive with
+   `helm pull oci://ghcr.io/osac-project/charts/osac --version 0.6.0` and
+   deliver it to the disconnected site; this is the recommended workaround for
+   OSAC's OCI charts. If the final 0.6.0 chart is not published, use the
+   approved pre-release version and record the exact tag.
 
-2. **Optional `global.imageRegistry` override** — OSAC Helm charts accept
-   an optional `global.imageRegistry` value. It is empty by default, which
-   leaves every rendered image reference unchanged. When set, it replaces the
+2. **Optional `global.imageRegistry` override** — Starting with the 0.6.0
+   charts, OSAC Helm charts accept an optional `global.imageRegistry` value.
+   It is empty by default, which leaves every rendered image reference
+   unchanged. When set, it replaces the
    registry host while preserving the repository path, tag, and digest.
    OpenShift disconnected installations should continue to use IDMS/ITMS for
    cluster-wide mirror resolution. `global.imageRegistry` is a release-scoped

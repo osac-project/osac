@@ -77,16 +77,19 @@ performs the joint IDMS/ITMS policy gate.
    `source: redhat-operators`; the mirrored CatalogSource must be named
    `redhat-operators` in `openshift-marketplace`.
 4. **OCI Helm charts are delivered separately.** `oc-mirror` v2 cannot pull
-   OCI-format charts from a registry or pass Helm values. Pull the OSAC OCI
-   charts from `ghcr.io` on an internet-connected workstation and deliver them
-   to the disconnected site.
+   OCI-format charts from a registry or pass Helm values. On an
+   internet-connected workstation, pull the chart archive with
+   `helm pull oci://ghcr.io/osac-project/charts/osac --version 0.6.0` and
+   deliver it to the disconnected site. If the final 0.6.0 chart is not
+   published, use the approved pre-release version and record the exact tag.
 5. **No implicit image fallback.** Do not rely on a public registry when a
    mirror is expected; verify the direct mirror reference before handoff.
-6. **Optional Helm registry override.** OpenShift disconnected installations
-   use IDMS/ITMS. For standalone or non-OpenShift installations, the OSAC Helm
-   charts accept `global.imageRegistry`; it is empty by default and, when set,
-   replaces the registry host while preserving the repository path, tag, and
-   digest.
+6. **Optional Helm registry override (0.6.0 charts).** OpenShift disconnected
+   installations use IDMS/ITMS. For standalone or non-OpenShift installations,
+   the 0.6.0 OSAC Helm charts accept `global.imageRegistry`; it is empty by
+   default and, when set, replaces the registry host while preserving the
+   repository path, tag, and digest. Earlier charts require setting each image
+   repository explicitly.
 
 ## Quick reference
 

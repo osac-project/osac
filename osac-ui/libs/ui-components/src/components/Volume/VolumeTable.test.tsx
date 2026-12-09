@@ -49,6 +49,8 @@ describe('VolumeTable', () => {
       'Name',
       'State',
       'Project',
+      'Owner Type',
+      'Owner',
       'Storage Tier',
       'Size',
       'Access Mode',

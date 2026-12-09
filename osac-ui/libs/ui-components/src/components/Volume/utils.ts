@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 
-import { type Volume, VolumeState } from '@osac/types';
+import { type Volume, type VolumeSpec, VolumeState } from '@osac/types';
 import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 import type { StatusKind } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 
@@ -40,6 +40,18 @@ export const getVolumeStatusMap = (
   [VolumeState.DELETED]: { status: 'unspecified', text: t('Deleted') },
   [VolumeState.PENDING]: { status: 'unspecified', text: t('Pending') },
 });
+
+export const getVolumeOwnerDisplay = (owner: VolumeSpec['owner'] | undefined, t: TFunction) => {
+  if (owner?.case === undefined) {
+    return undefined;
+  }
+
+  const labels: Record<NonNullable<VolumeSpec['owner']['case']>, string> = {
+    computeInstance: t('Virtual Machine'),
+    cluster: t('Cluster'),
+  };
+  return { type: labels[owner.case], name: owner.value.name || owner.value.id };
+};
 
 export const buildVolumeListFilter = (
   projectFilter: CelFilter<Volume> | undefined,

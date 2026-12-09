@@ -912,6 +912,8 @@
   "Outbound Rules": "Outbound Rules",
   "Outbound traffic is blocked until you add a rule.": "Outbound traffic is blocked until you add a rule.",
   "Overview": "Overview",
+  "Owner": "Owner",
+  "Owner Type": "Owner Type",
   "Ownership mode": "Ownership mode",
   "Page {{page}} of {{pages}}": "Page {{page}} of {{pages}}",
   "Parent project": "Parent project",

@@ -1,0 +1,17 @@
+suite: node SCC ownership capability policy
+templates:
+  - templates/node-scc.yaml
+capabilities:
+  apiVersions:
+    - security.openshift.io/v1
+tests:
+  - it: allows only the ownership capabilities needed by the non-root init container
+    asserts:
+      - equal:
+          path: kind
+          value: SecurityContextConstraints
+      - equal:
+          path: allowedCapabilities
+          value:
+            - CHOWN
+            - FOWNER

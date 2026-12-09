@@ -163,7 +163,7 @@
             state: absent
             api_version: v1
             kind: Secret
-            name: "vast-tenant-config-test-tcs-tenant-be-tcs-tenant"
+            name: "vast-tenant-backend-config-test-tcs-tenant-be-tcs-tenant"
             namespace: "osac-system"
           failed_when: false
 
@@ -199,7 +199,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: "vast-tenant-config-test-tcs-tenant-be-tcs-tenant"
+            name: "vast-tenant-backend-config-test-tcs-tenant-be-tcs-tenant"
             namespace: "osac-system"
             labels:
               app.kubernetes.io/managed-by: osac-aap
@@ -358,7 +358,7 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-tcs-tenant-be-tcs-tenant"
+        name: "vast-tenant-backend-config-test-tcs-tenant-be-tcs-tenant"
         namespace: "osac-system"
       failed_when: false
 
@@ -509,7 +509,7 @@
             state: absent
             api_version: v1
             kind: Secret
-            name: "vast-tenant-config-test-tcs-clusterorder-be-tcs-clusterorder"
+            name: "vast-tenant-backend-config-test-tcs-clusterorder-be-tcs-clusterorder"
             namespace: "osac-system"
           failed_when: false
 
@@ -537,7 +537,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: "vast-tenant-config-test-tcs-clusterorder-be-tcs-clusterorder"
+            name: "vast-tenant-backend-config-test-tcs-clusterorder-be-tcs-clusterorder"
             namespace: "osac-system"
             labels:
               app.kubernetes.io/managed-by: osac-aap
@@ -731,7 +731,7 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-tcs-clusterorder-be-tcs-clusterorder"
+        name: "vast-tenant-backend-config-test-tcs-clusterorder-be-tcs-clusterorder"
         namespace: "osac-system"
       failed_when: false
 

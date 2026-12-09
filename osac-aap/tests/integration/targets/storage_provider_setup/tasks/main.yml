@@ -45,7 +45,7 @@
             state: absent
             api_version: v1
             kind: Secret
-            name: "vast-tenant-config-test-setup-be-test"
+            name: "vast-tenant-backend-config-test-setup-be-test"
             namespace: "osac-system"
 
         - name: Call storage_provider role with setup action
@@ -81,7 +81,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-setup-be-test"
+        name: "vast-tenant-backend-config-test-setup-be-test"
         namespace: "osac-system"
       register: _hub_secret
 
@@ -89,7 +89,7 @@
       ansible.builtin.assert:
         that:
           - _hub_secret.resources | length == 1
-        fail_msg: "Hub Secret 'vast-tenant-config-test-setup-be-test' was not created"
+        fail_msg: "Hub Secret 'vast-tenant-backend-config-test-setup-be-test' was not created"
         success_msg: "Hub Secret exists"
 
     - name: Decode hub Secret fields
@@ -341,6 +341,6 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-setup-be-test"
+        name: "vast-tenant-backend-config-test-setup-be-test"
         namespace: "osac-system"
       failed_when: false

@@ -42,7 +42,13 @@ spec:
               value: {{ .Values.vendors.vast.config.viewPolicy | quote }}
             - name: X_CSI_LOG_LEVEL
               value: INFO
-            - name: X_CSI_VERIFY_SSL
+            # The driver reads exactly one TLS switch, and it is this name
+            # (vast_csi/configuration.py in the driver: TypedEnv.Bool
+            # "X_CSI_ENABLE_VMS_SSL_VERIFICATION", default False). The old
+            # X_CSI_VERIFY_SSL here was never read, so this node process did not
+            # verify at all; the vendor operator's own node DaemonSet, which is
+            # what runs for VAST, already uses this name for the same setting.
+            - name: X_CSI_ENABLE_VMS_SSL_VERIFICATION
               value: {{ .Values.vendors.vast.config.verifySsl | quote }}
             - name: X_CSI_CREDENTIALS_PATH
               value: "/opt/vms-auth"

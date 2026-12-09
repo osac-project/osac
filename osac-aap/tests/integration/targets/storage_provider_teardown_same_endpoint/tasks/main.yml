@@ -53,7 +53,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: vast-tenant-config-test-sametd-be-a
+        name: vast-tenant-backend-config-test-sametd-be-a
         namespace: osac-system
       register: _sametd_a_secret
 
@@ -169,6 +169,34 @@
           - _sametd_test_view.status in [200, 201]
         fail_msg: "Backend A's manager cannot create views after backend B teardown — managers may be shared"
         success_msg: "Backend A's manager can still create views — managers are correctly backend-scoped"
+
+    # The operator alias (vast-tenant-config-<tenant>) is what the vendor Volume
+    # provisioner reads, and it holds the last backend that ran setup. Tearing B
+    # down must hand it over to A, not remove it: A still provisions volumes.
+    - name: Read the operator alias Secret after backend B teardown
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: vast-tenant-config-test-sametd
+        namespace: osac-system
+      register: _sametd_alias
+      no_log: true
+
+    - name: Assert the alias now belongs to backend A
+      ansible.builtin.assert:
+        that:
+          - _sametd_alias.resources | length > 0
+          - >-
+            _sametd_alias.resources[0].metadata.labels['osac.openshift.io/storage-backend-id'] == 'be-a'
+        fail_msg: "The operator alias was not handed over to backend A after backend B teardown"
+        success_msg: "The operator alias was handed over to backend A"
+
+    - name: Assert the alias carries backend A's endpoint
+      ansible.builtin.assert:
+        that:
+          - _sametd_alias.resources[0].data.vast_endpoint | b64decode == '127.0.0.1:18443'
+        fail_msg: "The handed-over alias does not carry a usable endpoint"
+        success_msg: "The handed-over alias carries backend A's endpoint"
 
 - name: Same-endpoint teardown - Cleanup
   hosts: localhost

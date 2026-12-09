@@ -17,7 +17,7 @@
             state: absent
             api_version: v1
             kind: Secret
-            name: "vast-tenant-config-test-onboard-be-test"
+            name: "vast-tenant-backend-config-test-onboard-be-test"
             namespace: "osac-system"
           failed_when: false
 
@@ -100,7 +100,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-onboard-be-test"
+        name: "vast-tenant-backend-config-test-onboard-be-test"
         namespace: "osac-system"
       register: _hub_secret
       no_log: true
@@ -109,7 +109,7 @@
       ansible.builtin.assert:
         that:
           - _hub_secret.resources | length == 1
-        fail_msg: "Hub Secret 'vast-tenant-config-test-onboard-be-test' was not created by setup"
+        fail_msg: "Hub Secret 'vast-tenant-backend-config-test-onboard-be-test' was not created by setup"
         success_msg: "Hub Secret exists"
 
     - name: Decode hub Secret manager credentials
@@ -233,7 +233,7 @@
         state: absent
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-onboard-be-test"
+        name: "vast-tenant-backend-config-test-onboard-be-test"
         namespace: "osac-system"
       failed_when: false
 
@@ -363,8 +363,8 @@
         name: "{{ item.name }}"
         namespace: "{{ item.namespace | default(omit) }}"
       loop:
-        - {api_version: v1, kind: Secret, name: "vast-tenant-config-test-obmulti-be-one", namespace: osac-system}
-        - {api_version: v1, kind: Secret, name: "vast-tenant-config-test-obmulti-be-two", namespace: osac-system}
+        - {api_version: v1, kind: Secret, name: "vast-tenant-backend-config-test-obmulti-be-one", namespace: osac-system}
+        - {api_version: v1, kind: Secret, name: "vast-tenant-backend-config-test-obmulti-be-two", namespace: osac-system}
         - {api_version: v1, kind: Secret, name: "vast-csi-test-obmulti-be-one", namespace: osac-system}
         - {api_version: v1, kind: Secret, name: "vast-csi-test-obmulti-be-two", namespace: osac-system}
         - {api_version: storage.k8s.io/v1, kind: StorageClass, name: "vast-nfs-test-obmulti-tier-one"}
@@ -481,7 +481,7 @@
     - name: Assert exactly one hub Secret per backend survived the retry
       ansible.builtin.assert:
         that:
-          - _obmulti_names == ['vast-tenant-config-test-obmulti-be-one', 'vast-tenant-config-test-obmulti-be-two']
+          - _obmulti_names == ['vast-tenant-backend-config-test-obmulti-be-one', 'vast-tenant-backend-config-test-obmulti-be-two']
           - _obmulti_ids == ['be-one', 'be-two']
         fail_msg: >-
           Expected exactly one hub Secret per backend after the retry, got:
@@ -492,7 +492,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "vast-tenant-config-test-obmulti-{{ item }}"
+        name: "vast-tenant-backend-config-test-obmulti-{{ item }}"
         namespace: "osac-system"
       loop:
         - be-one
@@ -634,8 +634,8 @@
         - {api_version: storage.k8s.io/v1, kind: StorageClass, name: "vast-nfs-test-obmulti-tier-two"}
         - {api_version: v1, kind: Secret, name: "vast-csi-test-obmulti-be-one", namespace: osac-system}
         - {api_version: v1, kind: Secret, name: "vast-csi-test-obmulti-be-two", namespace: osac-system}
-        - {api_version: v1, kind: Secret, name: "vast-tenant-config-test-obmulti-be-one", namespace: osac-system}
-        - {api_version: v1, kind: Secret, name: "vast-tenant-config-test-obmulti-be-two", namespace: osac-system}
+        - {api_version: v1, kind: Secret, name: "vast-tenant-backend-config-test-obmulti-be-one", namespace: osac-system}
+        - {api_version: v1, kind: Secret, name: "vast-tenant-backend-config-test-obmulti-be-two", namespace: osac-system}
       loop_control:
         label: "{{ item.kind }}/{{ item.name }}"
       failed_when: false

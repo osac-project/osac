@@ -51,6 +51,62 @@
   ansible.builtin.debug:
     msg: "Resolved StorageClasses for boot disk + {{ additional_disk_storage_classes | length }} additional disk(s)"
 
+# A block tier needs a raw-block disk. CDI inflates a filesystem-mode DataVolume
+# by 6% for filesystem overhead, and a block backend rejects a size that is not
+# a multiple of its sector size ("Volume size must be multiple of 512 bytes" on
+# VAST). With volumeMode: Block there is no overhead and the request stays
+# aligned. File and local tiers keep the default filesystem volume mode.
+- name: Read the StorageClasses resolved for this VM
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
+    api_version: storage.k8s.io/v1
+    kind: StorageClass
+  register: _vm_storage_classes
+
+- name: Initialize the block StorageClass list
+  ansible.builtin.set_fact:
+    _vm_block_storage_classes: []
+
+- name: Collect the block-tier StorageClasses
+  ansible.builtin.set_fact:
+    _vm_block_storage_classes: "{{ _vm_block_storage_classes + [item.metadata.name] }}"
+  loop: "{{ _vm_storage_classes.resources | default([]) }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+  when: >-
+    (item.metadata.labels | default({})).get('osac.openshift.io/storage-protocol', '') == 'block'
+
+# A DataVolume's volumeMode cannot be changed in place: CDI's validating webhook
+# rejects any spec update on an existing DataVolume ("Cannot update DataVolume
+# Spec"), and both disk tasks reconcile an existing object (the additional-disk
+# task applies; the root-disk task updates it). A disk created before a tier
+# became a block tier would therefore fail the whole provisioning if this role
+# rendered volumeMode: Block for it. Keep the mode an existing disk already has,
+# and choose the tier's mode only for disks this run creates.
+- name: Read the DataVolumes this VM may already have
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
+    api_version: cdi.kubevirt.io/v1beta1
+    kind: DataVolume
+    namespace: "{{ compute_instance_target_namespace }}"
+  register: _vm_existing_datavolumes
+
+- name: Initialize the existing DataVolume volume mode map
+  ansible.builtin.set_fact:
+    _vm_existing_volume_modes: {}
+
+# An existing DataVolume that omits spec.pvc.volumeMode is recorded as an empty
+# string: the field must stay omitted on reconciliation, because CDI rejects any
+# spec change and does not default it.
+- name: Record the volume mode of each existing DataVolume
+  ansible.builtin.set_fact:
+    _vm_existing_volume_modes: >-
+      {{ _vm_existing_volume_modes
+         | combine({item.metadata.name: item.spec.pvc.volumeMode | default('', true)}) }}
+  loop: "{{ _vm_existing_datavolumes.resources | default([]) }}"
+  loop_control:
+    label: "{{ item.metadata.name }}"
+
 # Phase 2: Create resources using resolved StorageClasses.
 
 # Root disk DV is created without `apply` because CDI mutates registry-source DVs
@@ -58,6 +114,17 @@
 # try to remove those CDI-managed fields, triggering "Cannot update DataVolume Spec"
 # (OSAC-3403). Additional disks use source.blank which CDI does not mutate.
 - name: Create DataVolume for VM root disk
+  vars:
+    _root_dv_name: "{{ compute_instance_name }}-root-disk"
+    _root_volume_mode: >-
+      {{ _vm_existing_volume_modes.get(
+           _root_dv_name,
+           'Block' if boot_disk_storage_class in _vm_block_storage_classes | default([]) else 'Filesystem') }}
+    _root_pvc: >-
+      {{ {'accessModes': ['ReadWriteOnce'],
+          'resources': {'requests': {'storage': vm_boot_disk_size}},
+          'storageClassName': boot_disk_storage_class}
+         | combine({'volumeMode': _root_volume_mode} if _root_volume_mode | length > 0 else {}) }}
   kubernetes.core.k8s:
     kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
     definition:
@@ -77,16 +144,21 @@
             # The node pulls the image, so the import needs no tenant network
             # (VMaaS networking design, DataVolumes).
             pullMethod: node
-        pvc:
-          accessModes:
-            - ReadWriteOnce
-          resources:
-            requests:
-              storage: "{{ vm_boot_disk_size }}"
-          storageClassName: "{{ boot_disk_storage_class }}"
+        pvc: "{{ _root_pvc }}"
     state: present
 
 - name: Create DataVolumes for additional disks
+  vars:
+    _disk_dv_name: "{{ compute_instance_name }}-disk-{{ idx + 1 }}"
+    _disk_volume_mode: >-
+      {{ _vm_existing_volume_modes.get(
+           _disk_dv_name,
+           'Block' if additional_disk_storage_classes[idx] in _vm_block_storage_classes | default([]) else 'Filesystem') }}
+    _disk_pvc: >-
+      {{ {'accessModes': ['ReadWriteOnce'],
+          'resources': {'requests': {'storage': item.sizeGiB ~ 'Gi'}},
+          'storageClassName': additional_disk_storage_classes[idx]}
+         | combine({'volumeMode': _disk_volume_mode} if _disk_volume_mode | length > 0 else {}) }}
   kubernetes.core.k8s:
     kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
     apply: true
@@ -103,13 +175,7 @@
       spec:
         source:
           blank: {}
-        pvc:
-          accessModes:
-            - ReadWriteOnce
-          resources:
-            requests:
-              storage: "{{ item.sizeGiB }}Gi"
-          storageClassName: "{{ additional_disk_storage_classes[idx] }}"
+        pvc: "{{ _disk_pvc }}"
     state: present
   loop: "{{ vm_additional_disks }}"
   loop_control:

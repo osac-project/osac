@@ -47,6 +47,16 @@ def default_storage_tier() -> str:
     return env("OSAC_STORAGE_TIER", "local")
 
 
+@pytest.fixture(scope="session")
+def default_storage_block_tier() -> str:
+    """Second installer-provided storage tier, the block one, when the lab has it.
+
+    Empty when the deployment registers only the reference tier (``OSAC_STORAGE_TIER``);
+    tests that need a block tier skip on it.
+    """
+    return env("OSAC_STORAGE_BLOCK_TIER", "")
+
+
 def _requires_serial_xdist(args: list[str]) -> bool:
     """True when CLI targets a suite that must run sequentially.
 
@@ -156,8 +166,11 @@ def _set_quota_default(grpc: GRPCClient, dimension: str, *, value: int = QUOTA_D
     )
 
 
-def _quota_default_dimensions(default_storage_tier: str) -> tuple[str, ...]:
-    """The dimensions the session seeds, including this installation's storage tier."""
+def _quota_default_dimensions(default_storage_tier: str, default_storage_block_tier: str = "") -> tuple[str, ...]:
+    """The dimensions the session seeds, including this installation's storage tiers."""
+    tiers = [f"storage.{default_storage_tier}.gib"]
+    if default_storage_block_tier and default_storage_block_tier != default_storage_tier:
+        tiers.append(f"storage.{default_storage_block_tier}.gib")
     return (
         # The fixed dimensions every suite's creates add to.
         "compute.vcpus",
@@ -171,15 +184,17 @@ def _quota_default_dimensions(default_storage_tier: str) -> tuple[str, ...]:
         # The bare-metal worker types the CaaS and storage suites create.
         "bare_metal.instances.ci-worker-bm",
         "bare_metal.instances.ci-worker-bm-gpu",
-        # The installer-provided storage tier the VM suites place volumes on.
-        f"storage.{default_storage_tier}.gib",
+        # The installer-provided storage tiers the VM suites place volumes on. Without a
+        # default a dimension has limit 0, so a create that asks for the other tier is refused
+        # before any provisioning happens.
+        *tiers,
         # The GPU resource the VMaaS GPU tests attach to their VMs.
         "compute.gpu.nvidia.com/gpu",
     )
 
 
 @pytest.fixture(scope="session", autouse=True)
-def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str) -> None:
+def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str, default_storage_block_tier: str) -> None:
     """Set generous default quota limits before the suite creates anything.
 
     Quota is enforced in the request path when the deployment enables it: a
@@ -198,7 +213,7 @@ def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str) -> None:
     fixtures when that worker runs its last test, while other workers may
     still create resources that need the defaults.
     """
-    for dimension in _quota_default_dimensions(default_storage_tier):
+    for dimension in _quota_default_dimensions(default_storage_tier, default_storage_block_tier):
         _set_quota_default(private_grpc, dimension)
 
 
@@ -218,10 +233,22 @@ def _private_grpc_for_hooks() -> GRPCClient:
     return GRPCClient(address=address, token=token)
 
 
+def _quota_dimensions_from_env() -> tuple[str, ...]:
+    """The seeded dimensions, read from the same variables the fixture reads.
+
+    The session hooks run outside the fixture graph, so they cannot ask for
+    ``default_storage_tier``/``default_storage_block_tier``. They must still see
+    the same list: otherwise a dimension the fixture seeds is missing from the
+    snapshot, so a lab value for it is overwritten and never restored, and the
+    default this run created for it is never deleted.
+    """
+    return _quota_default_dimensions(env("OSAC_STORAGE_TIER", "local"), env("OSAC_STORAGE_BLOCK_TIER", ""))
+
+
 def _quota_default_values(grpc: GRPCClient) -> dict[str, tuple[str, int]]:
     """The id and value of every seeded dimension's default that exists."""
     values: dict[str, tuple[str, int]] = {}
-    for dimension in _quota_default_dimensions(env("OSAC_STORAGE_TIER", "local")):
+    for dimension in _quota_dimensions_from_env():
         existing = grpc.get_quota_default(dimension=dimension)
         if existing is not None:
             values[dimension] = (str(existing["id"]), int((existing.get("spec") or {}).get("value") or 0))
@@ -230,7 +257,7 @@ def _quota_default_values(grpc: GRPCClient) -> dict[str, tuple[str, int]]:
 
 def _restore_quota_defaults(grpc: GRPCClient, before: dict[str, tuple[str, int]]) -> None:
     """Delete the defaults the run created and put back the values it changed."""
-    for dimension in _quota_default_dimensions(env("OSAC_STORAGE_TIER", "local")):
+    for dimension in _quota_dimensions_from_env():
         current = grpc.get_quota_default(dimension=dimension)
         if dimension in before:
             value = before[dimension][1]

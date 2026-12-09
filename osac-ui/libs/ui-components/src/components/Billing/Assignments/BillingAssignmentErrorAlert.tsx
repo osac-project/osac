@@ -1,20 +1,27 @@
 import { Alert } from '@patternfly/react-core';
 
-import { assignmentErrorExplanation } from './billingAssignmentErrors';
+import type { BillingAssignmentAlert } from './billingAssignment';
 import { useTranslation } from '../../../hooks/useTranslation';
-import type { SafeBillingError } from '../billing-errors';
+import { getErrorMessage } from '../../../utils/error';
 
 interface BillingAssignmentErrorAlertProps {
-  error: SafeBillingError;
+  alert: BillingAssignmentAlert;
 }
 
-const BillingAssignmentErrorAlert = ({ error }: BillingAssignmentErrorAlertProps) => {
+const BillingAssignmentErrorAlert = ({ alert }: BillingAssignmentErrorAlertProps) => {
   const { t } = useTranslation();
+
+  if (alert.variant === 'warning') {
+    return (
+      <Alert variant="warning" title={alert.title} isInline>
+        {alert.message}
+      </Alert>
+    );
+  }
 
   return (
     <Alert variant="danger" title={t('Billing assignment failed')} isInline>
-      {error.reasonCode && <p>{t('Reason code: {{code}}', { code: error.reasonCode })}</p>}
-      <p>{assignmentErrorExplanation(error, t)}</p>
+      {getErrorMessage(alert.error)}
     </Alert>
   );
 };

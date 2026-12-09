@@ -12,7 +12,6 @@ import {
 
 import type { BillingAccount, TenantBillingAssignment } from '@osac/types/private';
 
-import { PENDING_REMEDIATION_REASON } from './billingAssignment';
 import { useTranslation } from '../../../hooks/useTranslation';
 
 interface PendingBillingAssignmentPanelProps {
@@ -35,9 +34,6 @@ const PendingBillingAssignmentPanel = ({
     <Card component="section" aria-label={t('Billing assignment remediation')}>
       <CardTitle>{t('Billing verification requires action')}</CardTitle>
       <CardBody>
-        <Content component="p">
-          {t('Reason code: {{code}}', { code: PENDING_REMEDIATION_REASON })}
-        </Content>
         <Content component="p">
           {t(
             "Set the account's native external ID field in the billing provider to the value shown below, then re-submit the assignment to re-verify.",

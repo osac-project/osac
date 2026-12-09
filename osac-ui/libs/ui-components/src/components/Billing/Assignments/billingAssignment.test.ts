@@ -12,7 +12,7 @@ import {
 
 import {
   assignmentNameForTenant,
-  assignmentSelectionError,
+  assignmentSelectionMessage,
   assignmentUpdateObject,
   billingAccountSelectOptions,
   hasPendingRemediation,
@@ -236,7 +236,7 @@ describe('hasPendingRemediation', () => {
   });
 });
 
-describe('assignmentSelectionError', () => {
+describe('assignmentSelectionMessage', () => {
   const freshAccounts = [
     account('account-a'),
     account('account-b'),
@@ -245,64 +245,71 @@ describe('assignmentSelectionError', () => {
 
   it('accepts an active, unlinked account for an untethered tenant', () => {
     expect(
-      assignmentSelectionError(
+      assignmentSelectionMessage(
         freshAccounts,
         [assignment('x', 'tenant-b', 'account-b')],
         'tenant-a',
         'account-a',
+        t,
       ),
     ).toBeUndefined();
   });
 
   it('reports inactive and unknown account states as conflicts', () => {
-    expect(assignmentSelectionError(freshAccounts, [], 'tenant-a', 'account-c')).toEqual({
-      kind: 'conflict',
-      reasonCode: 'ACCOUNT_INACTIVE',
-    });
+    expect(assignmentSelectionMessage(freshAccounts, [], 'tenant-a', 'account-c', t)).toBe(
+      'This billing account is no longer active. The lists have been refreshed. Choose an active account.',
+    );
     expect(
-      assignmentSelectionError(
+      assignmentSelectionMessage(
         [account('account-d', BillingAccountState.UNKNOWN)],
         [],
         'tenant-a',
         'account-d',
+        t,
       ),
-    ).toEqual({ kind: 'conflict', reasonCode: 'ACCOUNT_STATE_UNKNOWN' });
-    expect(assignmentSelectionError(freshAccounts, [], 'tenant-a', 'missing')).toEqual({
-      kind: 'conflict',
-      reasonCode: 'ACCOUNT_STATE_UNKNOWN',
-    });
+    ).toBe(
+      'The billing account state is not currently known. The lists have been refreshed; choose an active account.',
+    );
+    expect(assignmentSelectionMessage(freshAccounts, [], 'tenant-a', 'missing', t)).toBe(
+      'The billing account state is not currently known. The lists have been refreshed; choose an active account.',
+    );
   });
 
   it('reports an account linked to another tenant as already bound', () => {
     expect(
-      assignmentSelectionError(
+      assignmentSelectionMessage(
         freshAccounts,
         [assignment('x', 'tenant-b', 'account-a')],
         'tenant-a',
         'account-a',
+        t,
       ),
-    ).toEqual({ kind: 'conflict', reasonCode: 'ACCOUNT_ALREADY_BOUND' });
+    ).toBe(
+      'This billing account is already linked to another tenant. The lists have been refreshed; choose a different account.',
+    );
   });
 
   it('reports a tenant that already has a current assignment on create', () => {
     expect(
-      assignmentSelectionError(
+      assignmentSelectionMessage(
         freshAccounts,
         [assignment('x', 'tenant-a', 'account-b')],
         'tenant-a',
         'account-a',
+        t,
       ),
-    ).toEqual({ kind: 'conflict', reasonCode: 'TENANT_ALREADY_BOUND' });
+    ).toBe(
+      'This tenant already has a billing account. The list has been refreshed; use Reassign from the current assignment.',
+    );
   });
 
   it('allows a reassign to keep the same tenant and reports a vanished assignment for retry', () => {
     const current = assignment('x', 'tenant-a', 'account-b');
     expect(
-      assignmentSelectionError(freshAccounts, [current], 'tenant-a', 'account-a', 'x'),
+      assignmentSelectionMessage(freshAccounts, [current], 'tenant-a', 'account-a', t, 'x'),
     ).toBeUndefined();
-    expect(assignmentSelectionError(freshAccounts, [], 'tenant-a', 'account-a', 'x')).toEqual({
-      kind: 'conflict',
-      reasonCode: 'BILLING_OPERATION_RETRY',
-    });
+    expect(assignmentSelectionMessage(freshAccounts, [], 'tenant-a', 'account-a', t, 'x')).toBe(
+      'The assignment changed while you were working. The lists have been refreshed; review the current assignment and try again.',
+    );
   });
 });

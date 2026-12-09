@@ -10,10 +10,8 @@ describe('TenantBillingCreationWarning', () => {
       <TenantBillingCreationWarning
         warning={{
           state: 'pending',
-          error: {
-            kind: 'unknown',
-            reasonCode: 'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED',
-          },
+          message:
+            'The assignment needs provider-side verification. Follow the pending remediation on the Billing page.',
         }}
       />,
     );
@@ -35,13 +33,13 @@ describe('TenantBillingCreationWarning', () => {
     expect(screen.queryByText(/external id/i)).not.toBeInTheDocument();
   });
 
-  it('states that a refused reassignment left the billing account unchanged', () => {
+  it('states that a refused reassignment left the billing account unchanged and shows its message', () => {
     renderWithProviders(
       <TenantBillingCreationWarning
         warning={{
           state: 'failed',
           operation: 'reassigned',
-          error: { kind: 'conflict', reasonCode: 'ACCOUNT_AMBIGUOUS' },
+          message: 'The reassignment was rejected by the billing service.',
         }}
       />,
     );
@@ -53,27 +51,23 @@ describe('TenantBillingCreationWarning', () => {
       screen.getByText('The tenant changes were saved. The billing account was not reassigned.'),
     ).toBeInTheDocument();
     expect(screen.getByText('Billing account not reassigned')).toBeInTheDocument();
-    expect(screen.getByText('Reason code: ACCOUNT_AMBIGUOUS')).toBeInTheDocument();
+    expect(
+      screen.getByText('The reassignment was rejected by the billing service.'),
+    ).toBeInTheDocument();
     expect(screen.queryByText('Billing account not linked')).not.toBeInTheDocument();
   });
 
-  it('uses the safe conflict explanation without rendering a provider body or identifier', () => {
+  it('shows a backend error message as returned', () => {
     renderWithProviders(
       <TenantBillingCreationWarning
         warning={{
           state: 'failed',
-          error: { kind: 'conflict', reasonCode: 'BILLING_CORRELATION_ID_CONFLICT' },
+          message: 'Backend returned this billing error.',
         }}
       />,
     );
 
-    expect(screen.getByText('Reason code: BILLING_CORRELATION_ID_CONFLICT')).toBeInTheDocument();
     expect(screen.getByText('Billing account not linked')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'The External ID set in the billing provider differs from the one stored in this console; neither side was changed. The value in the provider must equal the one shown for this account; this console does not provide a way to clear it.',
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/private provider body|external-id-secret/)).not.toBeInTheDocument();
+    expect(screen.getByText('Backend returned this billing error.')).toBeInTheDocument();
   });
 });

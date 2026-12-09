@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { Bullseye, PageSection, Spinner, WizardStep } from '@patternfly/react-core';
 
 import {
@@ -34,9 +35,9 @@ import {
 import { type TenantValues, getTenantValues } from './values';
 import { cel } from '../../../api/cel';
 import { useTranslation } from '../../../hooks/useTranslation';
+import { getErrorMessage } from '../../../utils/error';
 import {
-  PENDING_REMEDIATION_REASON,
-  assignmentSelectionError,
+  assignmentSelectionMessage,
   assignmentUpdateObject,
   createAssignmentAfterRevalidation,
   hasPendingRemediation,
@@ -47,7 +48,6 @@ import {
   useCreateTenantBillingAssignment,
   useUpdateTenantBillingAssignment,
 } from '../../Billing/billing';
-import { type SafeBillingError, mapBillingConnectError } from '../../Billing/billing-errors';
 import { OSACWizardFooter } from '../../Wizard/OSACWizardFooter';
 import { validBillingAccounts } from '../billing-account';
 import { billingProviderDisplayName, isBillingProviderConfigured } from '../billing-provider';
@@ -158,7 +158,8 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     billingStepMode = 'loading';
   } else if (billingStatus.isError) {
     billingStepMode =
-      mapBillingConnectError(billingStatus.error).kind === 'permission_denied'
+      billingStatus.error instanceof ConnectError &&
+      billingStatus.error.code === Code.PermissionDenied
         ? 'permission-denied'
         : 'status-error';
   } else if (providerStatus?.state === BillingProviderState.AVAILABLE) {
@@ -201,12 +202,21 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
       return undefined;
     }
     if (assignment?.status?.connectionState === TenantBillingAssignmentConnectionState.PENDING) {
-      const error: SafeBillingError = hasPendingRemediation(assignment)
-        ? { kind: 'unknown', reasonCode: PENDING_REMEDIATION_REASON }
-        : { kind: 'unknown' };
-      return { state: 'pending', error };
+      return {
+        state: 'pending',
+        message: t(
+          hasPendingRemediation(assignment)
+            ? 'The assignment needs provider-side verification. Follow the pending remediation on the Billing page.'
+            : 'The billing assignment is pending. An administrator can review it from the Billing page.',
+        ),
+      };
     }
-    return { state: 'failed', error: { kind: 'unknown' } };
+    return {
+      state: 'failed',
+      message: t(
+        'The billing assignment failed. An administrator can review it from the Billing page.',
+      ),
+    };
   };
 
   const createAssignmentForTenant = async (
@@ -220,13 +230,17 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
         createBillingAssignment.mutateAsync,
         tenantId,
         accountId,
+        t,
       );
       if (!outcome.ok) {
-        return { state: 'failed', error: outcome.error };
+        return {
+          state: 'failed',
+          message: 'error' in outcome ? getErrorMessage(outcome.error) : outcome.message,
+        };
       }
       return assignmentWarning(outcome.response.object);
     } catch (error) {
-      return { state: 'failed', error: mapBillingConnectError(error) };
+      return { state: 'failed', message: getErrorMessage(error) };
     }
   };
 
@@ -238,17 +252,18 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     try {
       const fresh = await refetchBillingLists(billingAccounts.refetch, billingAssignments.refetch);
       if (!fresh.ok) {
-        return { state: 'failed', error: fresh.error };
+        return { state: 'failed', message: getErrorMessage(fresh.error) };
       }
-      const selectionError = assignmentSelectionError(
+      const selectionMessage = assignmentSelectionMessage(
         fresh.accounts,
         fresh.assignments,
         tenantId,
         accountId,
+        t,
         assignment.id,
       );
-      if (selectionError) {
-        return { state: 'failed', error: selectionError };
+      if (selectionMessage) {
+        return { state: 'failed', message: selectionMessage };
       }
       const current = fresh.assignments.find(
         (candidate) => candidate.id === assignment.id && isCurrentAssignment(candidate),
@@ -256,7 +271,9 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
       if (!current) {
         return {
           state: 'failed',
-          error: { kind: 'conflict', reasonCode: 'BILLING_OPERATION_RETRY' },
+          message: t(
+            'The assignment changed while you were working. The lists have been refreshed; review the current assignment and try again.',
+          ),
         };
       }
       const response = await updateBillingAssignment.mutateAsync(
@@ -264,7 +281,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
       );
       return assignmentWarning(response.object);
     } catch (error) {
-      return { state: 'failed', error: mapBillingConnectError(error) };
+      return { state: 'failed', message: getErrorMessage(error) };
     }
   };
 
@@ -302,7 +319,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
               )
             : {
                 state: 'failed',
-                error: { kind: 'unavailable', reasonCode: 'BILLING_PROVIDER_UNAVAILABLE' },
+                message: t('The billing provider is unavailable. Try again later.'),
               };
           if (warning) {
             navigate(tenantDetailsPath(tenant.id), {

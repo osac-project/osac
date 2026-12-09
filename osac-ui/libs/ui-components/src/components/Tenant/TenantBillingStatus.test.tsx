@@ -95,7 +95,7 @@ describe('TenantBillingStatus', () => {
     expect(screen.getByText('Checking billing status…')).toBeInTheDocument();
   });
 
-  it('explains a list read failure instead of guessing the status', () => {
+  it('shows a list read failure as returned instead of guessing the status', () => {
     renderWithProviders(
       <TenantBillingStatus
         tenant={tenant}
@@ -103,8 +103,6 @@ describe('TenantBillingStatus', () => {
       />,
     );
 
-    expect(
-      screen.getByText('Billing data could not be loaded. Try again later.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('list failed')).toBeInTheDocument();
   });
 });

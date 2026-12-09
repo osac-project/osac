@@ -364,14 +364,12 @@ describe('TenantListPage with billing configured', () => {
     });
   });
 
-  it('explains permission denied for billing data without showing any account data', async () => {
+  it('shows permission-denied backend errors as returned without showing account data', async () => {
     renderTenantList(BillingProviderState.AVAILABLE, () => {
       throw new ConnectError('denied', Code.PermissionDenied);
     });
 
-    expect(
-      await screen.findAllByText('You do not have permission to view billing accounts.'),
-    ).not.toHaveLength(0);
+    expect(await screen.findAllByText('denied')).not.toHaveLength(0);
     expect(screen.queryByText(/Linked M360/)).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain(EXTERNAL_ID);
   });

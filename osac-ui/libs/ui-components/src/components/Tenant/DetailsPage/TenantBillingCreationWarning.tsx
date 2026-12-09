@@ -4,13 +4,11 @@ import { Alert } from '@patternfly/react-core';
 import { TenantBillingAssignmentConnectionState } from '@osac/types/private';
 
 import { useTranslation } from '../../../hooks/useTranslation';
-import { assignmentErrorExplanation } from '../../Billing/Assignments/billingAssignmentErrors';
-import type { SafeBillingError } from '../../Billing/billing-errors';
 import { tenantBillingAssignmentStateLabel } from '../billing-account';
 
 export interface TenantBillingCreationWarningData {
   state: 'pending' | 'failed';
-  error: SafeBillingError;
+  message: string;
   operation?: 'registered' | 'updated' | 'reassigned';
 }
 
@@ -48,10 +46,7 @@ const TenantBillingCreationWarning = ({ warning }: TenantBillingCreationWarningP
       <p>
         <strong>{stateLabel}</strong>
       </p>
-      {warning.error.reasonCode && (
-        <p>{t('Reason code: {{code}}', { code: warning.error.reasonCode })}</p>
-      )}
-      <p>{assignmentErrorExplanation(warning.error, t)}</p>
+      <p>{warning.message}</p>
       <p>
         {warning.state === 'pending'
           ? t('An administrator can finish or re-submit this assignment from the Billing page.')

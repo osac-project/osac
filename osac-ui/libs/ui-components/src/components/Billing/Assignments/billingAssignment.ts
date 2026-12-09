@@ -16,7 +16,6 @@ import {
   isBillingAccountSelectable,
   validBillingAccounts,
 } from '../../Tenant/billing-account';
-import { type SafeBillingError, mapBillingConnectError } from '../billing-errors';
 
 export const PENDING_REMEDIATION_REASON = 'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED';
 
@@ -96,6 +95,10 @@ interface BillingListRefetchResult<Item> {
   data?: { items?: Item[] };
 }
 
+export type BillingAssignmentAlert =
+  | { variant: 'warning'; title: string; message: string }
+  | { variant: 'danger'; error: unknown };
+
 export const refetchBillingLists = async (
   refetchAccounts: () => Promise<BillingListRefetchResult<BillingAccount>>,
   refetchAssignments: () => Promise<BillingListRefetchResult<TenantBillingAssignment>>,
@@ -107,7 +110,7 @@ export const refetchBillingLists = async (
   if (accountsResult.isError || assignmentsResult.isError) {
     return {
       ok: false as const,
-      error: mapBillingConnectError(accountsResult.error ?? assignmentsResult.error),
+      error: accountsResult.error ?? assignmentsResult.error,
     };
   }
   return {
@@ -127,19 +130,21 @@ export const createAssignmentAfterRevalidation = async (
   create: AssignmentCreate,
   tenantId: string,
   accountId: string,
+  t: TFunction,
 ) => {
   const fresh = await refetchBillingLists(refetchAccounts, refetchAssignments);
   if (!fresh.ok) {
     return { ok: false as const, error: fresh.error };
   }
-  const selectionError = assignmentSelectionError(
+  const selectionMessage = assignmentSelectionMessage(
     fresh.accounts,
     fresh.assignments,
     tenantId,
     accountId,
+    t,
   );
-  if (selectionError) {
-    return { ok: false as const, error: selectionError };
+  if (selectionMessage) {
+    return { ok: false as const, message: selectionMessage };
   }
   return { ok: true as const, response: await create(assignmentCreateObject(tenantId, accountId)) };
 };
@@ -156,35 +161,40 @@ export const assignmentUpdateObject = (assignment: TenantBillingAssignment, acco
   status: { effectiveFromTimestamp: assignment.status?.effectiveFromTimestamp },
 });
 
-export const assignmentSelectionError = (
+export const assignmentSelectionMessage = (
   freshAccounts: BillingAccount[],
   freshAssignments: TenantBillingAssignment[],
   tenantId: string,
   accountId: string,
+  t: TFunction,
   currentAssignmentId?: string,
-): SafeBillingError | undefined => {
+): string | undefined => {
   const currentAssignment = currentAssignmentId
     ? freshAssignments.find(
         (assignment) => assignment.id === currentAssignmentId && isCurrentAssignment(assignment),
       )
     : undefined;
   if (currentAssignmentId && !currentAssignment) {
-    return { kind: 'conflict', reasonCode: 'BILLING_OPERATION_RETRY' };
+    return t(
+      'The assignment changed while you were working. The lists have been refreshed; review the current assignment and try again.',
+    );
   }
 
   const account = freshAccounts.find((candidate) => candidate.id === accountId);
   if (!account || account.status?.state !== BillingAccountState.ACTIVE) {
-    return {
-      kind: 'conflict',
-      reasonCode:
-        account?.status?.state === BillingAccountState.INACTIVE
-          ? 'ACCOUNT_INACTIVE'
-          : 'ACCOUNT_STATE_UNKNOWN',
-    };
+    return account?.status?.state === BillingAccountState.INACTIVE
+      ? t(
+          'This billing account is no longer active. The lists have been refreshed. Choose an active account.',
+        )
+      : t(
+          'The billing account state is not currently known. The lists have been refreshed; choose an active account.',
+        );
   }
 
   if (currentAssignment?.spec?.billingAccount?.id === accountId) {
-    return { kind: 'conflict', reasonCode: 'ACCOUNT_ALREADY_BOUND' };
+    return t(
+      'This billing account is already linked to this tenant. The lists have been refreshed; choose a different account.',
+    );
   }
 
   const linkedToAnotherTenant = freshAssignments.some(
@@ -194,7 +204,9 @@ export const assignmentSelectionError = (
       assignment.spec?.billingAccount?.id === accountId,
   );
   if (!isBillingAccountSelectable(account.status?.state, linkedToAnotherTenant)) {
-    return { kind: 'conflict', reasonCode: 'ACCOUNT_ALREADY_BOUND' };
+    return t(
+      'This billing account is already linked to another tenant. The lists have been refreshed; choose a different account.',
+    );
   }
 
   const tenantAlreadyLinked = freshAssignments.some(
@@ -204,7 +216,9 @@ export const assignmentSelectionError = (
       assignment.metadata?.tenant === tenantId,
   );
   if (!currentAssignmentId && tenantAlreadyLinked) {
-    return { kind: 'conflict', reasonCode: 'TENANT_ALREADY_BOUND' };
+    return t(
+      'This tenant already has a billing account. The list has been refreshed; use Reassign from the current assignment.',
+    );
   }
   return undefined;
 };

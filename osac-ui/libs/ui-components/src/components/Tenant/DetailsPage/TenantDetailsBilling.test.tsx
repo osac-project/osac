@@ -32,10 +32,8 @@ import { tenantDetailsPath } from '../routes';
 const EXTERNAL_ID = 'ext-id-details-7f3a9c21';
 const LEGACY_ID = 'LEGACY-ID-456';
 const UNLINKED_ID = 'UNLINKED-ID-789';
-const RAW_PROVIDER_TEXT = 'raw provider body token-9d2e';
+const RAW_PROVIDER_TEXT = 'Billing backend returned an error.';
 const CONNECTED_LABEL = 'Linked M360 billing account: Production account';
-const CONFLICT_COPY =
-  'The External ID set in the billing provider differs from the one stored in this console; neither side was changed. The value in the provider must equal the one shown for this account; this console does not provide a way to clear it.';
 
 const assignedFrom = timestampFromDate(new Date('2026-10-01T00:00:00Z'));
 
@@ -132,17 +130,7 @@ const tenants = [
   }),
 ];
 
-const billingError = (code: Code, reason: string) => {
-  const bytes = [...new TextEncoder().encode(reason)];
-  const error = new ConnectError(RAW_PROVIDER_TEXT, code);
-  error.details = [
-    {
-      type: 'google.rpc.ErrorInfo',
-      value: new Uint8Array([(1 << 3) | 2, bytes.length, ...bytes]),
-    },
-  ] as unknown as typeof error.details;
-  return error;
-};
+const billingError = (code: Code) => new ConnectError(RAW_PROVIDER_TEXT, code);
 
 type TenantBillingAssignmentInit = MessageInitShape<typeof TenantBillingAssignmentSchema>;
 
@@ -428,12 +416,12 @@ describe('TenantDetailsPage billing', () => {
     expect(document.body.textContent).not.toMatch(/provider (was )?updated/i);
   });
 
-  it('shows a correlation conflict with only its reason code and the fixed copy', async () => {
+  it('shows a backend assignment error as returned', async () => {
     const user = userEvent.setup();
     renderDetails('tenant-pending', {
       overrides: {
         onTenantBillingAssignmentUpdate: () => {
-          throw billingError(Code.FailedPrecondition, 'BILLING_CORRELATION_ID_CONFLICT');
+          throw billingError(Code.FailedPrecondition);
         },
       },
     });
@@ -441,15 +429,11 @@ describe('TenantDetailsPage billing', () => {
     const panel = await screen.findByRole('region', { name: 'Billing assignment remediation' });
     await user.click(within(panel).getByRole('button', { name: 'Re-submit assignment' }));
 
-    expect(
-      await screen.findByText('Reason code: BILLING_CORRELATION_ID_CONFLICT'),
-    ).toBeInTheDocument();
-    const errorText = screen.getByText(CONFLICT_COPY);
+    const errorText = await screen.findByText(RAW_PROVIDER_TEXT);
     expect(errorText.closest('[data-ouia-component-type="PF6/Alert"]')?.textContent).not.toContain(
       EXTERNAL_ID,
     );
     expect(countOccurrences(document.body.textContent ?? '', EXTERNAL_ID)).toBe(1);
-    expect(document.body.textContent).not.toContain(RAW_PROVIDER_TEXT);
   });
 
   it('keeps the free-text ID and sends no billing requests when billing is off', async () => {
@@ -473,7 +457,7 @@ describe('TenantDetailsPage billing', () => {
     expect(billingRpcNames(rpcSpy)).toEqual([]);
   });
 
-  it('explains permission denied for billing data and offers no billing action', async () => {
+  it('shows permission-denied backend errors as returned and offers no billing action', async () => {
     renderDetails('tenant-connected', {
       overrides: {
         onBillingAccountsList: () => {
@@ -485,9 +469,7 @@ describe('TenantDetailsPage billing', () => {
     const overview = await screen.findByRole('region', { name: 'Overview' });
     expect(within(overview).getByText('Billing status unavailable')).toBeInTheDocument();
     expect(screen.queryByText('Checking setup status…')).not.toBeInTheDocument();
-    expect(
-      await screen.findByText('You do not have permission to view billing accounts.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('denied')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Link billing account' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Complete billing setup' })).not.toBeInTheDocument();

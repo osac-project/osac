@@ -5,28 +5,31 @@ import BillingAssignmentErrorAlert from './BillingAssignmentErrorAlert';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 describe('BillingAssignmentErrorAlert', () => {
-  it('shows the reason code and the explanation for a known failure', () => {
+  it('shows a backend error as returned', () => {
     renderWithProviders(
       <BillingAssignmentErrorAlert
-        error={{ kind: 'conflict', reasonCode: 'ACCOUNT_ALREADY_BOUND' }}
+        alert={{ variant: 'danger', error: new Error('backend message') }}
       />,
     );
 
     expect(screen.getByText('Billing assignment failed')).toBeInTheDocument();
-    expect(screen.getByText('Reason code: ACCOUNT_ALREADY_BOUND')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        'This billing account is already linked to another tenant. The lists have been refreshed; choose a different account.',
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByText('backend message')).toBeInTheDocument();
   });
 
-  it('falls back to the error kind when no reason code is present', () => {
-    renderWithProviders(<BillingAssignmentErrorAlert error={{ kind: 'validation' }} />);
+  it('shows client-side outcomes as warning alerts', () => {
+    renderWithProviders(
+      <BillingAssignmentErrorAlert
+        alert={{
+          variant: 'warning',
+          title: 'Billing assignment changed',
+          message: 'The assignment changed. Review the current assignment and try again.',
+        }}
+      />,
+    );
 
-    expect(screen.queryByText(/Reason code:/)).not.toBeInTheDocument();
+    expect(screen.getByText('Billing assignment changed')).toBeInTheDocument();
     expect(
-      screen.getByText('Review the tenant and billing account selection, then try again.'),
+      screen.getByText('The assignment changed. Review the current assignment and try again.'),
     ).toBeInTheDocument();
   });
 });

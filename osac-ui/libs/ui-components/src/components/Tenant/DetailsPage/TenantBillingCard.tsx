@@ -40,7 +40,7 @@ const TenantBillingCard = ({ tenant, billing }: TenantBillingCardProps) => {
     refetchAccounts: billing.refetchAccounts,
     refetchAssignments: billing.refetchAssignments,
   });
-  const { operationError, operationResult, isSubmitting, resubmittingAssignmentId } = actions;
+  const { operationAlert, operationResult, isSubmitting, resubmittingAssignmentId } = actions;
   const assignment = currentTenantAssignment(tenant.id, billing.assignments);
   const canResubmit = !billing.isLoading && !billing.listError;
   const canCompleteBillingSetup = !assignment && !billing.isLoading && !billing.listError;
@@ -48,8 +48,8 @@ const TenantBillingCard = ({ tenant, billing }: TenantBillingCardProps) => {
   const pendingAccount = accounts.find(
     (account) => account.id === assignment?.spec?.billingAccount?.id,
   );
-  const operationErrorAlert = operationError ? (
-    <BillingAssignmentErrorAlert error={operationError} />
+  const operationErrorAlert = operationAlert ? (
+    <BillingAssignmentErrorAlert alert={operationAlert} />
   ) : undefined;
 
   return (

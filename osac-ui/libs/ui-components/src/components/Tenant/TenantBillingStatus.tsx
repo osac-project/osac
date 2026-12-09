@@ -6,8 +6,7 @@ import type { Tenant } from '@osac/types/private';
 import { tenantBillingState, tenantBillingStateLabel } from './tenantBilling';
 import type { TenantBilling } from './useTenantBilling';
 import { useTranslation } from '../../hooks/useTranslation';
-import { billingLoadErrorExplanation } from '../Billing/Assignments/billingAssignmentErrors';
-import { mapBillingConnectError } from '../Billing/billing-errors';
+import { getErrorMessage } from '../../utils/error';
 
 interface TenantBillingStatusProps {
   tenant: Tenant;
@@ -18,7 +17,7 @@ const TenantBillingStatus = ({ tenant, billing }: TenantBillingStatusProps) => {
   const { t } = useTranslation();
 
   if (billing.listError) {
-    return <>{billingLoadErrorExplanation(mapBillingConnectError(billing.listError), t)}</>;
+    return <>{getErrorMessage(billing.listError)}</>;
   }
   if (billing.isLoading) {
     return <>{t('Checking billing status…')}</>;

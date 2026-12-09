@@ -70,7 +70,7 @@ describe('useBillingAssignmentActions', () => {
 
     expect(updateMaskPaths).toEqual(['spec.billing_account']);
     expect(updatedAccountId).toBe('account-a');
-    expect(result.current.operationError).toBeUndefined();
+    expect(result.current.operationAlert).toBeUndefined();
     expect(result.current.operationResult).toBe('Assignment re-submitted: Billing connected');
     expect(result.current.isSubmitting).toBe(false);
     expect(result.current.resubmittingAssignmentId).toBe('');
@@ -93,9 +93,11 @@ describe('useBillingAssignmentActions', () => {
     });
 
     expect(update).not.toHaveBeenCalled();
-    expect(result.current.operationError).toEqual({
-      kind: 'conflict',
-      reasonCode: 'BILLING_OPERATION_RETRY',
+    expect(result.current.operationAlert).toEqual({
+      variant: 'warning',
+      title: 'Billing assignment changed',
+      message:
+        'This assignment is no longer current. Refresh the billing page before re-submitting it.',
     });
     expect(result.current.isSubmitting).toBe(false);
   });
@@ -120,7 +122,12 @@ describe('useBillingAssignmentActions', () => {
       await result.current.resubmitAssignment(currentAssignment);
     });
 
-    await waitFor(() => expect(result.current.operationError).toEqual({ kind: 'unavailable' }));
+    await waitFor(() =>
+      expect(result.current.operationAlert).toMatchObject({
+        variant: 'danger',
+        error: { rawMessage: 'provider down' },
+      }),
+    );
     expect(result.current.operationResult).toBe('');
     expect(refetchAccounts).toHaveBeenCalledTimes(1);
     expect(refetchAssignments).toHaveBeenCalledTimes(1);

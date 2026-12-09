@@ -1,3 +1,4 @@
+import { Code, ConnectError } from '@connectrpc/connect';
 import { Alert, EmptyState, EmptyStateBody, Stack, StackItem } from '@patternfly/react-core';
 
 import {
@@ -9,7 +10,6 @@ import {
   Tenants,
 } from '@osac/types/private';
 
-import { mapBillingConnectError } from './billing-errors';
 import { validBillingAccounts } from '../Tenant/billing-account';
 import { billingProviderDisplayName } from '../Tenant/billing-provider';
 import BillingAccountsSection from './AccountsList/BillingAccountsSection';
@@ -28,7 +28,7 @@ import { usePermissions } from '../../hooks/use-permissions';
 import { useTranslation } from '../../hooks/useTranslation';
 
 const isPermissionDenied = (error: unknown) =>
-  mapBillingConnectError(error).kind === 'permission_denied';
+  error instanceof ConnectError && error.code === Code.PermissionDenied;
 
 export const BillingPage = () => {
   const { t } = useTranslation();
@@ -44,7 +44,7 @@ export const BillingPage = () => {
     refetchAccounts: accounts.refetch,
     refetchAssignments: assignments.refetch,
   });
-  const { operationError, operationResult, isSubmitting, resubmittingAssignmentId } = actions;
+  const { operationAlert, operationResult, isSubmitting, resubmittingAssignmentId } = actions;
 
   if (
     !allowed ||
@@ -75,8 +75,8 @@ export const BillingPage = () => {
     void tenants.refetch();
   };
 
-  const operationErrorAlert = operationError ? (
-    <BillingAssignmentErrorAlert error={operationError} />
+  const operationErrorAlert = operationAlert ? (
+    <BillingAssignmentErrorAlert alert={operationAlert} />
   ) : undefined;
   const renderBody = () => {
     if (status.isLoading || tenants.isLoading) {

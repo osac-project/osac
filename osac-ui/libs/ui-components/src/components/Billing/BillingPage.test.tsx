@@ -24,10 +24,8 @@ import { BillingPage } from './BillingPage';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
 const EXTERNAL_ID = 'ext-id-7f3a9c21';
-const RAW_PROVIDER_TEXT = 'raw provider body token-9d2e';
+const RAW_PROVIDER_TEXT = 'Billing backend returned an error.';
 const PENDING_REASON = 'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED';
-const CONFLICT_COPY =
-  'The External ID set in the billing provider differs from the one stored in this console; neither side was changed. The value in the provider must equal the one shown for this account; this console does not provide a way to clear it.';
 const observed = timestampFromDate(new Date('2026-11-01T10:00:00Z'));
 const assignedFrom = timestampFromDate(new Date('2026-10-01T00:00:00Z'));
 const assignedTo = timestampFromDate(new Date('2026-10-15T00:00:00Z'));
@@ -153,19 +151,7 @@ const accountWithExternalBillingAccountId = (account: (typeof accounts)[number])
     },
   });
 
-const encodeStringField = (fieldNumber: number, value: string): number[] => {
-  const bytes = [...new TextEncoder().encode(value)];
-  return [(fieldNumber << 3) | 2, bytes.length, ...bytes];
-};
-
-const billingError = (code: Code, reason?: string) => {
-  const error = new ConnectError(RAW_PROVIDER_TEXT, code);
-  if (reason) {
-    const value = new Uint8Array(encodeStringField(1, reason));
-    error.details = [{ type: 'google.rpc.ErrorInfo', value }] as unknown as typeof error.details;
-  }
-  return error;
-};
+const billingError = (code: Code) => new ConnectError(RAW_PROVIDER_TEXT, code);
 
 const renderBillingPage = (
   overrides: MockTransportOverrides = {},
@@ -550,7 +536,7 @@ describe('BillingPage', () => {
     const user = userEvent.setup();
     renderBillingPage({
       onBillingAccountsList: () => {
-        throw billingError(Code.Unavailable, 'BILLING_PROVIDER_UNAVAILABLE');
+        throw billingError(Code.Unavailable);
       },
     });
 
@@ -559,7 +545,6 @@ describe('BillingPage', () => {
       await screen.findByRole('heading', { name: 'Could not load billing accounts' }),
     ).toBeInTheDocument();
     expect(screen.getByText(RAW_PROVIDER_TEXT)).toBeInTheDocument();
-    expect(screen.queryByText(/Reason code/)).not.toBeInTheDocument();
   });
 
   it('shows an unlisted account list failure as the backend returns it', async () => {
@@ -572,7 +557,6 @@ describe('BillingPage', () => {
 
     await expandAccountsSection(user);
     expect(await screen.findByText(RAW_PROVIDER_TEXT)).toBeInTheDocument();
-    expect(screen.queryByText(/Reason code/)).not.toBeInTheDocument();
   });
 
   it('shows the raw status error when the provider status cannot be read', async () => {
@@ -696,7 +680,7 @@ describe('BillingPage', () => {
     expect(screen.queryByRole('grid', { name: 'Linked tenants' })).not.toBeInTheDocument();
   });
 
-  it('shows only the PENDING reason prefix and its remediation ID, then re-submits the same assignment', async () => {
+  it('shows the remediation instructions and ID, then re-submits the same assignment', async () => {
     const user = userEvent.setup();
     const pending = pendingAssignment();
     const pendingAccount = accountWithExternalBillingAccountId(accounts[2]);
@@ -726,9 +710,9 @@ describe('BillingPage', () => {
       },
     });
 
-    expect(await screen.findByText(`Reason code: ${PENDING_REASON}`)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(PENDING_REASON))).not.toBeInTheDocument();
     expect(
-      screen.getByText(
+      await screen.findByText(
         "Set the account's native external ID field in the billing provider to the value shown below, then re-submit the assignment to re-verify.",
       ),
     ).toBeInTheDocument();
@@ -754,7 +738,7 @@ describe('BillingPage', () => {
     await waitFor(() => expectExternalIdOnlyIn(accountsTable(), linkedTenantsTable()));
   });
 
-  it('shows a safe conflict when re-submission detects a provider value mismatch', async () => {
+  it('shows the backend error as returned when re-submission fails', async () => {
     const user = userEvent.setup();
     const pending = pendingAssignment();
     const pendingAccount = accountWithExternalBillingAccountId(accounts[2]);
@@ -764,26 +748,19 @@ describe('BillingPage', () => {
       }),
       onTenantBillingAssignmentsList: () => ({ items: [assignments[0], pending, assignments[2]] }),
       onTenantBillingAssignmentUpdate: () => {
-        throw billingError(Code.FailedPrecondition, 'BILLING_CORRELATION_ID_CONFLICT');
+        throw billingError(Code.FailedPrecondition);
       },
     });
 
     await screen.findByRole('region', { name: 'Billing assignment remediation' });
     await user.click(screen.getByRole('button', { name: 'Re-submit assignment' }));
 
-    expect(
-      await screen.findByText('Reason code: BILLING_CORRELATION_ID_CONFLICT'),
-    ).toBeInTheDocument();
-    const errorText = screen.getByText(CONFLICT_COPY);
+    const errorText = await screen.findByText(RAW_PROVIDER_TEXT);
     expect(errorText).toBeInTheDocument();
-    expect(errorText.closest('[data-ouia-component-type="PF6/Alert"]')?.textContent).not.toContain(
-      EXTERNAL_ID,
-    );
     expectExternalIdOnlyIn(accountsTable(), linkedTenantsTable(), remediationPanel());
-    expect(document.body.textContent).not.toContain(RAW_PROVIDER_TEXT);
   });
 
-  it('shows only safe copy for a failed re-submit and refreshes the billing lists', async () => {
+  it('shows the backend error for a failed re-submit and refreshes the billing lists', async () => {
     const user = userEvent.setup();
     const pending = pendingAssignment();
     const pendingAccount = accountWithExternalBillingAccountId(accounts[2]);
@@ -806,13 +783,7 @@ describe('BillingPage', () => {
     await screen.findByRole('region', { name: 'Billing assignment remediation' });
     await user.click(screen.getByRole('button', { name: 'Re-submit assignment' }));
 
-    const safeError = await screen.findByText(
-      'The billing provider is unavailable. Try again later.',
-    );
-    expect(safeError.closest('[data-ouia-component-type="PF6/Alert"]')?.textContent).not.toContain(
-      EXTERNAL_ID,
-    );
-    expect(document.body.textContent).not.toContain(RAW_PROVIDER_TEXT);
+    expect(await screen.findByText(RAW_PROVIDER_TEXT)).toBeInTheDocument();
     expectExternalIdOnlyIn(accountsTable(), linkedTenantsTable(), remediationPanel());
     expect(accountLists).toBeGreaterThan(1);
     expect(assignmentLists).toBeGreaterThan(1);

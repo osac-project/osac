@@ -99,14 +99,6 @@ const currentTenantAssignment = {
   },
 } as unknown as TenantBillingAssignment;
 
-const errorInfoDetail = (reason: string) => {
-  const bytes = [...new TextEncoder().encode(reason)];
-  return {
-    type: 'google.rpc.ErrorInfo',
-    value: new Uint8Array([(1 << 3) | 2, bytes.length, ...bytes]),
-  };
-};
-
 const makeUpdateMock = (value: Tenant) =>
   vi.fn(
     (_req: TenantsUpdateRequest): TenantsUpdateResponse =>
@@ -524,10 +516,12 @@ describe('TenantWizard billing registration', () => {
     expect(onBillingAccountsList).toHaveBeenCalledTimes(2);
     expect(onTenantBillingAssignmentCreate).not.toHaveBeenCalled();
     const [, navigation] = mockNavigate.mock.calls.at(-1) ?? [];
-    expect(JSON.stringify(navigation)).toContain('ACCOUNT_INACTIVE');
+    expect(JSON.stringify(navigation)).toContain(
+      'This billing account is no longer active. The lists have been refreshed. Choose an active account.',
+    );
   });
 
-  it('keeps the tenant and navigates with a safe warning when assignment creation is pending', async () => {
+  it('keeps the tenant and navigates with a warning when assignment creation is pending', async () => {
     const onTenantCreate = vi.fn(
       (_request: TenantsCreateRequest): TenantsCreateResponse => tenantCreateResponse(),
     );
@@ -554,17 +548,15 @@ describe('TenantWizard billing registration', () => {
     expect(onTenantCreate).toHaveBeenCalledOnce();
     const [path, navigation] = mockNavigate.mock.calls.at(-1) ?? [];
     expect(path).toBe('/admin/tenants/tenant-new');
-    expect(JSON.stringify(navigation)).toContain('BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED');
+    expect(JSON.stringify(navigation)).toContain(
+      'The assignment needs provider-side verification. Follow the pending remediation on the Billing page.',
+    );
     expect(JSON.stringify(navigation)).not.toContain('private external id');
   });
 
-  it('keeps the tenant and strips provider bodies and external IDs from assignment failures', async () => {
-    const externalId = 'external-id-never-render-this';
-    const rawProviderBody = `provider returned ${externalId}`;
+  it('keeps the tenant and shows the backend assignment error as returned', async () => {
+    const rawProviderBody = 'The billing service rejected the assignment.';
     const assignmentError = new ConnectError(rawProviderBody, Code.AlreadyExists);
-    assignmentError.details = [
-      errorInfoDetail('BILLING_CORRELATION_ID_CONFLICT'),
-    ] as typeof assignmentError.details;
     const onTenantCreate = vi.fn(
       (_request: TenantsCreateRequest): TenantsCreateResponse => tenantCreateResponse(),
     );
@@ -585,11 +577,7 @@ describe('TenantWizard billing registration', () => {
 
     await waitFor(() => expect(onTenantCreate).toHaveBeenCalledOnce());
     const [, navigation] = mockNavigate.mock.calls.at(-1) ?? [];
-    expect(JSON.stringify(navigation)).toContain('BILLING_CORRELATION_ID_CONFLICT');
-    expect(JSON.stringify(navigation)).not.toContain(rawProviderBody);
-    expect(JSON.stringify(navigation)).not.toContain(externalId);
-    expect(screen.queryByText(rawProviderBody)).not.toBeInTheDocument();
-    expect(screen.queryByText(externalId)).not.toBeInTheDocument();
+    expect(JSON.stringify(navigation)).toContain(rawProviderBody);
   });
 
   it('shows an account retrieval loading state only after entering the link-now step', async () => {
@@ -1095,15 +1083,13 @@ describe('TenantWizard billing on edit', () => {
     expect(request.updateMask?.paths).toEqual(['spec.billing_account']);
   });
 
-  it('updates tenant fields before sending a confirmed reassignment and keeps partial failures safe', async () => {
-    const externalId = 'provider-external-id-must-not-render';
+  it('updates tenant fields before sending a confirmed reassignment and shows the backend error', async () => {
     const callOrder: string[] = [];
     const onUpdate = vi.fn((_request: TenantsUpdateRequest): TenantsUpdateResponse => {
       callOrder.push('tenant');
       return { object: tenant } as unknown as TenantsUpdateResponse;
     });
-    const failure = new ConnectError(`private response ${externalId}`, Code.AlreadyExists);
-    failure.details = [errorInfoDetail('ACCOUNT_ALREADY_BOUND')] as typeof failure.details;
+    const failure = new ConnectError('Billing assignment update failed.', Code.AlreadyExists);
     const onAssignmentUpdate = vi.fn(() => {
       callOrder.push('assignment');
       throw failure;
@@ -1139,9 +1125,7 @@ describe('TenantWizard billing on edit', () => {
     expect(navigation).toMatchObject({
       state: { billingCreationWarning: { state: 'failed', operation: 'reassigned' } },
     });
-    expect(JSON.stringify(navigation)).toContain('ACCOUNT_ALREADY_BOUND');
-    expect(JSON.stringify(navigation)).not.toContain('private response');
-    expect(JSON.stringify(navigation)).not.toContain(externalId);
+    expect(JSON.stringify(navigation)).toContain('Billing assignment update failed.');
   });
 
   it('reports a confirmed reassignment that did not run when billing becomes unavailable', async () => {
@@ -1194,7 +1178,7 @@ describe('TenantWizard billing on edit', () => {
         billingCreationWarning: {
           state: 'failed',
           operation: 'reassigned',
-          error: { kind: 'unavailable', reasonCode: 'BILLING_PROVIDER_UNAVAILABLE' },
+          message: 'The billing provider is unavailable. Try again later.',
         },
       },
     });
@@ -1362,9 +1346,8 @@ describe('TenantWizard billing on edit', () => {
     expect(onAssignmentsList).not.toHaveBeenCalled();
   });
 
-  it('shows a safe warning navigation state when assignment creation fails after the tenant update', async () => {
-    const externalId = 'provider-external-id-must-not-render';
-    const rawError = `private provider response ${externalId}`;
+  it('shows the backend assignment error when creation fails after the tenant update', async () => {
+    const rawError = 'Billing assignment creation failed.';
     const onUpdate = makeUpdateMock(tenant);
     const { user } = renderWizard(
       {
@@ -1373,11 +1356,7 @@ describe('TenantWizard billing on edit', () => {
         onTenantBillingAssignmentsList: () => ({ items: [] }),
         onTenantUpdate: onUpdate,
         onTenantBillingAssignmentCreate: () => {
-          const error = new ConnectError(rawError, Code.AlreadyExists);
-          error.details = [
-            errorInfoDetail('BILLING_CORRELATION_ID_CONFLICT'),
-          ] as typeof error.details;
-          throw error;
+          throw new ConnectError(rawError, Code.AlreadyExists);
         },
       },
       'billing',
@@ -1396,9 +1375,7 @@ describe('TenantWizard billing on edit', () => {
     await waitFor(() => expect(onUpdate).toHaveBeenCalledOnce());
     const [path, navigation] = mockNavigate.mock.calls.at(-1) ?? [];
     expect(path).toBe('/admin/tenants/tenant-1');
-    expect(JSON.stringify(navigation)).toContain('BILLING_CORRELATION_ID_CONFLICT');
-    expect(JSON.stringify(navigation)).not.toContain(rawError);
-    expect(JSON.stringify(navigation)).not.toContain(externalId);
+    expect(JSON.stringify(navigation)).toContain(rawError);
   });
 
   it('does not show the legacy ID while the provider status or assignment is still loading', async () => {

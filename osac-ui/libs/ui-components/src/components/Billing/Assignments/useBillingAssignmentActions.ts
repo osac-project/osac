@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { TenantBillingAssignment } from '@osac/types/private';
 
 import {
+  type BillingAssignmentAlert,
   assignmentUpdateObject,
   isCurrentAssignment,
   refetchBillingLists,
@@ -10,7 +11,6 @@ import {
 import { useTranslation } from '../../../hooks/useTranslation';
 import { tenantBillingAssignmentStateLabel } from '../../Tenant/billing-account';
 import { useUpdateTenantBillingAssignment } from '../billing';
-import { type SafeBillingError, mapBillingConnectError } from '../billing-errors';
 
 interface BillingAssignmentActionsOptions {
   refetchAccounts: Parameters<typeof refetchBillingLists>[0];
@@ -23,7 +23,7 @@ export const useBillingAssignmentActions = ({
 }: BillingAssignmentActionsOptions) => {
   const { t } = useTranslation();
   const updateAssignment = useUpdateTenantBillingAssignment();
-  const [operationError, setOperationError] = useState<SafeBillingError>();
+  const [operationAlert, setOperationAlert] = useState<BillingAssignmentAlert>();
   const [operationResult, setOperationResult] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [resubmittingAssignmentId, setResubmittingAssignmentId] = useState('');
@@ -31,13 +31,13 @@ export const useBillingAssignmentActions = ({
   const refreshBillingLists = () => refetchBillingLists(refetchAccounts, refetchAssignments);
 
   const beginOperation = () => {
-    setOperationError(undefined);
+    setOperationAlert(undefined);
     setOperationResult('');
     setIsSubmitting(true);
   };
 
   const failOperation = async (error: unknown) => {
-    setOperationError(mapBillingConnectError(error));
+    setOperationAlert({ variant: 'danger', error });
     await refreshBillingLists();
   };
 
@@ -47,7 +47,13 @@ export const useBillingAssignmentActions = ({
     try {
       const accountId = assignment.spec?.billingAccount?.id;
       if (!assignment.id || !accountId || !isCurrentAssignment(assignment)) {
-        setOperationError({ kind: 'conflict', reasonCode: 'BILLING_OPERATION_RETRY' });
+        setOperationAlert({
+          variant: 'warning',
+          title: t('Billing assignment changed'),
+          message: t(
+            'This assignment is no longer current. Refresh the billing page before re-submitting it.',
+          ),
+        });
         return;
       }
       const response = await updateAssignment.mutateAsync(
@@ -67,7 +73,7 @@ export const useBillingAssignmentActions = ({
   };
 
   return {
-    operationError,
+    operationAlert,
     operationResult,
     isSubmitting,
     resubmittingAssignmentId,

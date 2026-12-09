@@ -90,11 +90,13 @@ ROLE_TESTS=(
 
 ROLE_SCENARIO_TESTS=(
   "cluster_working_namespace:test_not_found"
+  "compute_instance_create:missing_target_namespace"
   "cluster_working_namespace:test_predefined"
   "cluster_working_namespace:test_found"
   "caas_core_lifecycle:install"
   "caas_core_lifecycle:delete"
   "compute_instance_create:sysprep_secret_copy"
+  "compute_instance_create:user_data_sources"
   "compute_instance_create:volume_id_validation"
   "compute_instance_create:volume_id_annotations"
   "compute_instance_create:storage_tier_mapping"
@@ -196,7 +198,11 @@ for entry in "${ROLE_SCENARIO_TESTS[@]}"; do
     if [ "$entry" = "compute_instance_create:volume_id_annotations" ]; then
       export ANSIBLE_JINJA2_NATIVE=true
     fi
-    run_ansible_playbook "targets/${role}/tasks/${scenario}.yml" -e "@common_vars.yml" -v
+    if [ "$entry" = "compute_instance_create:user_data_sources" ]; then
+      "${ANSIBLE_PYTHON_INTERPRETER}" targets/compute_instance_create/files/user_data_api.py
+    else
+      run_ansible_playbook "targets/${role}/tasks/${scenario}.yml" -e "@common_vars.yml" -v
+    fi
   ); then
     echo "  ✓ Passed"
     PASSED+=("$role:$scenario")
@@ -215,7 +221,8 @@ OCP_VIRT_VM_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/templ
 
 for scenario in test_windows_userdata_sysprep test_windows_no_userdata \
     test_linux_userdata_cloudinit test_linux_ssh_key_only_configdrive \
-    test_linux_userdata_and_ssh_key test_linux_no_first_boot_inputs; do
+    test_linux_userdata_and_ssh_key test_linux_no_first_boot_inputs \
+    test_root_disk_image_url; do
   echo "Testing ocp_virt_vm: ${scenario}"
   if run_ansible_playbook "${OCP_VIRT_VM_TEST}" -e "${scenario}=true"; then
     PASSED+=("ocp_virt_vm:${scenario}")

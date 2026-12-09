@@ -19,12 +19,14 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/events"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -94,6 +96,8 @@ type mockManagementClient struct {
 	setPowerStateFunc     func(ctx context.Context, hostID string, target management.PowerState) error
 	triggerRestartFunc    func(ctx context.Context, hostID string) error
 	isRestartCompleteFunc func(ctx context.Context, hostID string) (bool, error)
+	capabilities          management.ProviderCapabilities
+	capabilitiesCalls     int
 }
 
 func (m *mockManagementClient) GetPowerState(ctx context.Context, hostID string) (*management.PowerStatus, error) {
@@ -124,6 +128,11 @@ func (m *mockManagementClient) IsRestartComplete(ctx context.Context, hostID str
 	return true, nil
 }
 
+func (m *mockManagementClient) Capabilities() management.ProviderCapabilities {
+	m.capabilitiesCalls++
+	return m.capabilities
+}
+
 // mockProvisioningProvider implements provisioning.ProvisioningProvider for testing
 type mockProvisioningProvider struct {
 	triggerProvisionFunc     func(ctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error)
@@ -138,6 +147,37 @@ type oneShotGetErrorReader struct {
 	key           client.ObjectKey
 	err           error
 	returnedError bool
+}
+
+// staleBMIReadClient serves one old BMI snapshot while all writes go to envtest.
+type staleBMIReadClient struct {
+	client.Client
+	snapshot *v1alpha1.BareMetalInstance
+}
+
+// gvkRestoringClient mimics the informer cache reader, which restores TypeMeta
+// on Get; direct API reads leave it empty.
+type gvkRestoringClient struct {
+	client.Client
+}
+
+func (c *gvkRestoringClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if err := c.Client.Get(ctx, key, obj, opts...); err != nil {
+		return err
+	}
+	if bmi, ok := obj.(*v1alpha1.BareMetalInstance); ok {
+		bmi.TypeMeta = metav1.TypeMeta{Kind: "BareMetalInstance", APIVersion: v1alpha1.GroupVersion.String()}
+	}
+	return nil
+}
+
+func (c *staleBMIReadClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if bmi, ok := obj.(*v1alpha1.BareMetalInstance); ok && c.snapshot != nil && key == client.ObjectKeyFromObject(c.snapshot) {
+		c.snapshot.DeepCopyInto(bmi)
+		c.snapshot = nil
+		return nil
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
 }
 
 func (r *oneShotGetErrorReader) Get(
@@ -323,7 +363,7 @@ var _ = Describe("BareMetalInstance Controller", func() {
 
 			// A reconcile that started before Delete can finish provisioning later.
 			// Preserve the provider job history for cleanup, but suppress its stale Ready phase.
-			lateStatus := v1alpha1.BareMetalInstanceStatus{
+			instance.Status = v1alpha1.BareMetalInstanceStatus{
 				Phase: v1alpha1.BareMetalInstancePhaseReady,
 				ProvisioningJobs: []opv1alpha1.JobStatus{{
 					JobID: "provision-in-flight", Type: opv1alpha1.JobTypeProvision,
@@ -331,13 +371,507 @@ var _ = Describe("BareMetalInstance Controller", func() {
 				}},
 			}
 			reconciler.Client = k8sClient
-			Expect(reconciler.updateStatusWithRetry(ctx, client.ObjectKeyFromObject(instance), lateStatus)).To(Succeed())
+			Expect(reconciler.updateStatusWithRetry(ctx, instance, nil)).To(Succeed())
 
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), latest)).To(Succeed())
 			Expect(latest.Status.Phase).To(Equal(v1alpha1.BareMetalInstancePhaseDeleting))
 			Expect(latest.Status.ProvisioningJobs).To(HaveLen(1))
 			Expect(latest.Status.ProvisioningJobs[0].JobID).To(Equal("provision-in-flight"))
 		})
+
+		It("preserves newer job results when a same-UID status write conflicts", func() {
+			instance := &v1alpha1.BareMetalInstance{
+				ObjectMeta: metav1.ObjectMeta{GenerateName: "deprovision-status-conflict-", Namespace: namespace},
+				Spec: v1alpha1.BareMetalInstanceSpec{
+					ExternalHostID: "test-host",
+					Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
+					TemplateID:     "test_template",
+				},
+			}
+			Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+			DeferCleanup(k8sClient.Delete, instance)
+			key := client.ObjectKeyFromObject(instance)
+			job := opv1alpha1.JobStatus{
+				JobID: "in-progress", Type: opv1alpha1.JobTypeDeprovision, State: opv1alpha1.JobStatePending,
+				Timestamp: metav1.NewTime(time.Now().UTC().Truncate(time.Second)),
+			}
+			instance.Status.ProvisioningJobs = []opv1alpha1.JobStatus{job}
+			Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
+			job = instance.Status.ProvisioningJobs[0]
+			previousJobs := instance.Status.DeepCopy().ProvisioningJobs
+			fresh := instance.DeepCopy()
+			fresh.Status.ProvisioningJobs[0].State = opv1alpha1.JobStateSucceeded
+			newJob := job
+			newJob.JobID = "already-recorded"
+			fresh.Status.ProvisioningJobs = append(fresh.Status.ProvisioningJobs, newJob)
+			instance.Status.ProvisioningJobs[0].State = opv1alpha1.JobStateRunning
+			localJob := job
+			localJob.JobID = "locally-recorded"
+			instance.Status.ProvisioningJobs = append(instance.Status.ProvisioningJobs, localJob)
+
+			var writes int
+			reconciler.APIReader = k8sClient
+			mockK8sClient.statusUpdateFunc = func(ctx context.Context, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+				writes++
+				if writes == 1 {
+					Expect(k8sClient.Status().Update(ctx, fresh)).To(Succeed())
+				}
+				err := k8sClient.Status().Update(ctx, obj, opts...)
+				if writes == 1 {
+					Expect(apierrors.IsConflict(err)).To(BeTrue())
+				}
+				return err
+			}
+			Expect(reconciler.updateStatusWithRetry(ctx, instance, previousJobs)).To(Succeed())
+			Expect(writes).To(Equal(2))
+			persisted := &v1alpha1.BareMetalInstance{}
+			Expect(k8sClient.Get(ctx, key, persisted)).To(Succeed())
+			Expect(persisted.Status.ProvisioningJobs).To(Equal(append(fresh.Status.ProvisioningJobs, localJob)))
+		})
+	})
+
+	It("ignores stale deletion work and status for a replaced BareMetalInstance UID", func() {
+		deletingAt := metav1.Now()
+		replacement := &v1alpha1.BareMetalInstance{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "replaced-deleting-bmi", Namespace: namespace, UID: "replacement-uid",
+				DeletionTimestamp: &deletingAt,
+				Finalizers:        []string{BareMetalInstanceManagementFinalizer},
+			},
+			Spec: v1alpha1.BareMetalInstanceSpec{ExternalHostID: "test-host", TemplateID: "test_template"},
+		}
+		old := replacement.DeepCopy()
+		old.UID = "original-uid"
+		old.Status.Phase = v1alpha1.BareMetalInstancePhaseDeleting
+		apiClient := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).
+			WithStatusSubresource(replacement).WithObjects(replacement).Build()
+		reconciler.Client = &staleBMIReadClient{Client: apiClient, snapshot: old}
+		reconciler.APIReader = apiClient
+		launches := 0
+		reconciler.ProvisioningProvider = &mockProvisioningProvider{
+			triggerDeprovisionFunc: func(context.Context, client.Object, []opv1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+				launches++
+				return &provisioning.DeprovisionResult{Action: provisioning.DeprovisionSkipped}, nil
+			},
+		}
+
+		key := client.ObjectKeyFromObject(replacement)
+		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(launches).To(BeZero())
+		Expect(reconciler.updateStatusWithRetry(ctx, old, nil)).To(Succeed())
+		persisted := &v1alpha1.BareMetalInstance{}
+		Expect(apiClient.Get(ctx, key, persisted)).To(Succeed())
+		Expect(persisted.UID).To(Equal(replacement.UID))
+		Expect(persisted.Status).To(Equal(replacement.Status))
+	})
+
+	DescribeTable("deprovisioning with a stale informer read",
+		func(name string, retryFailedJob bool) {
+			bmi := &v1alpha1.BareMetalInstance{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: name, Namespace: namespace,
+					Finalizers: []string{BareMetalInstanceManagementFinalizer, BareMetalInstanceInventoryFinalizer},
+				},
+				Spec: v1alpha1.BareMetalInstanceSpec{
+					ExternalHostID: "test-host",
+					Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
+					TemplateID:     "test_template",
+				},
+			}
+			Expect(k8sClient.Create(ctx, bmi)).To(Succeed())
+			key := client.ObjectKeyFromObject(bmi)
+			DeferCleanup(func(cleanupCtx context.Context) {
+				remaining := &v1alpha1.BareMetalInstance{}
+				if err := k8sClient.Get(cleanupCtx, key, remaining); !apierrors.IsNotFound(err) {
+					Expect(err).NotTo(HaveOccurred())
+					remaining.Finalizers = nil
+					Expect(k8sClient.Update(cleanupCtx, remaining)).To(Succeed())
+					Expect(client.IgnoreNotFound(k8sClient.Delete(cleanupCtx, remaining))).To(Succeed())
+				}
+			})
+			history := []opv1alpha1.JobStatus{{
+				JobID: "provision", Type: opv1alpha1.JobTypeProvision, State: opv1alpha1.JobStateSucceeded,
+				Timestamp: metav1.NewTime(time.Now().Add(-2 * time.Hour).Truncate(time.Second)),
+			}}
+			if retryFailedJob {
+				history = append(history, opv1alpha1.JobStatus{
+					JobID: "failed-attempt", Type: opv1alpha1.JobTypeDeprovision, State: opv1alpha1.JobStateFailed,
+					Timestamp: metav1.NewTime(time.Now().Add(-time.Hour).Truncate(time.Second)), BlockDeletionOnFailure: true,
+				})
+			}
+			bmi.Status.ProvisioningJobs = history
+			Expect(k8sClient.Status().Update(ctx, bmi)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, bmi)).To(Succeed())
+			readBMI := func() *v1alpha1.BareMetalInstance {
+				latest := &v1alpha1.BareMetalInstance{}
+				Expect(k8sClient.Get(ctx, key, latest)).To(Succeed())
+				return latest
+			}
+			beforeLaunch := readBMI()
+			Expect(beforeLaunch.DeletionTimestamp.IsZero()).To(BeFalse())
+			Expect(beforeLaunch.Status.ProvisioningJobs).To(Equal(history))
+
+			cachedClient := &staleBMIReadClient{Client: k8sClient}
+			reconciler.Client = cachedClient
+			reconciler.APIReader = k8sClient
+			launches := 0
+			var polledJobs []string
+			state := opv1alpha1.JobStateRunning
+			reconciler.ProvisioningProvider = &mockProvisioningProvider{
+				triggerDeprovisionFunc: func(context.Context, client.Object, []opv1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+					launches++
+					return &provisioning.DeprovisionResult{
+						Action: provisioning.DeprovisionTriggered, JobID: fmt.Sprintf("deprovision-%d", launches), BlockDeletionOnFailure: true,
+					}, nil
+				},
+				getDeprovisionStatusFunc: func(_ context.Context, _ client.Object, jobID string) (provisioning.ProvisionStatus, error) {
+					polledJobs = append(polledJobs, jobID)
+					return provisioning.ProvisionStatus{State: state}, nil
+				},
+			}
+			inventoryAttempts := 0
+			inventoryErr := errors.New("inventory temporarily unavailable")
+			mockInvClient.unassignHostFunc = func(_ context.Context, hostID, ownerID string, _ []string) error {
+				Expect(hostID).To(Equal(bmi.Spec.ExternalHostID))
+				Expect(ownerID).To(Equal(string(bmi.UID)))
+				inventoryAttempts++
+				if inventoryAttempts == 1 {
+					return inventoryErr
+				}
+				return nil
+			}
+
+			req := ctrl.Request{NamespacedName: key}
+			result, err := reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(reconciler.ProvisionPollIntervalDuration))
+			Expect(launches).To(Equal(1))
+			Expect(polledJobs).To(BeEmpty())
+			persisted := readBMI()
+			Expect(persisted.ResourceVersion).NotTo(Equal(beforeLaunch.ResourceVersion))
+			jobs := persisted.Status.ProvisioningJobs
+			Expect(jobs).To(HaveLen(len(history) + 1))
+			Expect(jobs[:len(history)]).To(Equal(history))
+			Expect(jobs[len(history)].JobID).To(Equal("deprovision-1"))
+			Expect(jobs[len(history)].State).To(Equal(opv1alpha1.JobStatePending))
+
+			cachedClient.snapshot = beforeLaunch
+			result, err = reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cachedClient.snapshot).To(BeNil())
+			Expect(launches).To(Equal(1), "a persisted deprovision attempt must not be launched again after a stale cache read")
+			Expect(polledJobs).To(Equal([]string{"deprovision-1"}))
+			Expect(result.RequeueAfter).To(Equal(reconciler.ProvisionPollIntervalDuration))
+			Expect(inventoryAttempts).To(BeZero())
+			persisted = readBMI()
+			Expect(persisted.Finalizers).To(ConsistOf(BareMetalInstanceManagementFinalizer, BareMetalInstanceInventoryFinalizer))
+			jobs[len(history)].State = opv1alpha1.JobStateRunning
+			jobs[len(history)].Message = ""
+			Expect(persisted.Status.ProvisioningJobs).To(Equal(jobs))
+
+			state = opv1alpha1.JobStateSucceeded
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).To(MatchError(inventoryErr))
+			persisted = readBMI()
+			Expect(persisted.Finalizers).To(ConsistOf(BareMetalInstanceInventoryFinalizer))
+			jobs[len(history)].State = opv1alpha1.JobStateSucceeded
+			Expect(persisted.Status.ProvisioningJobs).To(Equal(jobs))
+
+			result, err = reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.IsZero()).To(BeTrue())
+			Expect(launches).To(Equal(1))
+			Expect(polledJobs).To(Equal([]string{"deprovision-1", "deprovision-1"}))
+			Expect(inventoryAttempts).To(Equal(2))
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, &v1alpha1.BareMetalInstance{}))).To(BeTrue())
+		},
+		Entry("polls the persisted initial attempt", "stale-deprovision-initial", false),
+		Entry("polls the persisted retry and keeps the failed attempt", "stale-deprovision-retry", true),
+	)
+
+	DescribeTable("deletion with an earlier recorded deprovision job",
+		func(newestState opv1alpha1.JobState, managementPending bool) {
+			const hold = "test.example/hold"
+			finalizers := []string{BareMetalInstanceInventoryFinalizer, hold}
+			if managementPending {
+				finalizers = append(finalizers, BareMetalInstanceManagementFinalizer)
+			}
+			bmi := &v1alpha1.BareMetalInstance{
+				ObjectMeta: metav1.ObjectMeta{GenerateName: "recorded-deprovision-", Namespace: namespace, Finalizers: finalizers},
+				Spec: v1alpha1.BareMetalInstanceSpec{
+					ExternalHostID: "test-host",
+					Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
+					TemplateID:     "test_template",
+				},
+			}
+			Expect(k8sClient.Create(ctx, bmi)).To(Succeed())
+			key := client.ObjectKeyFromObject(bmi)
+			DeferCleanup(func(cleanupCtx context.Context) {
+				remaining := &v1alpha1.BareMetalInstance{}
+				Expect(k8sClient.Get(cleanupCtx, key, remaining)).To(Succeed())
+				remaining.Finalizers = nil
+				Expect(k8sClient.Update(cleanupCtx, remaining)).To(Succeed())
+				Expect(client.IgnoreNotFound(k8sClient.Delete(cleanupCtx, remaining))).To(Succeed())
+			})
+			bmi.Status.ProvisioningJobs = []opv1alpha1.JobStatus{
+				{JobID: "earlier", Type: opv1alpha1.JobTypeDeprovision, State: opv1alpha1.JobStateRunning,
+					Timestamp: metav1.NewTime(time.Now().Add(-2 * time.Hour)), BlockDeletionOnFailure: true},
+				{JobID: "newest", Type: opv1alpha1.JobTypeDeprovision, State: newestState,
+					Timestamp: metav1.NewTime(time.Now().Add(-time.Hour)), BlockDeletionOnFailure: true},
+			}
+			Expect(k8sClient.Status().Update(ctx, bmi)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, bmi)).To(Succeed())
+			reconciler.APIReader = k8sClient
+			state := opv1alpha1.JobStateRunning
+			var polls []string
+			launches, releases := 0, 0
+			reconciler.ProvisioningProvider = &mockProvisioningProvider{
+				getDeprovisionStatusFunc: func(_ context.Context, _ client.Object, jobID string) (provisioning.ProvisionStatus, error) {
+					polls = append(polls, jobID)
+					return provisioning.ProvisionStatus{State: state}, nil
+				},
+				triggerDeprovisionFunc: func(context.Context, client.Object, []opv1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+					launches++
+					return &provisioning.DeprovisionResult{Action: provisioning.DeprovisionTriggered, JobID: "retry"}, nil
+				},
+			}
+			mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+				releases++
+				return nil
+			}
+
+			req := ctrl.Request{NamespacedName: key}
+			result, err := reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(launches).To(BeZero(), "retry must wait for the earlier recorded job")
+			Expect(releases).To(BeZero(), "inventory release must wait for the earlier recorded job")
+			Expect(polls).To(Equal([]string{"earlier"}))
+			Expect(result.RequeueAfter).To(Equal(reconciler.ProvisionPollIntervalDuration))
+			persisted := &v1alpha1.BareMetalInstance{}
+			Expect(k8sClient.Get(ctx, key, persisted)).To(Succeed())
+			Expect(persisted.Finalizers).To(ConsistOf(finalizers))
+
+			state = opv1alpha1.JobStateFailed
+			_, err = reconciler.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, key, persisted)).To(Succeed())
+			Expect(polls).To(Equal([]string{"earlier", "earlier"}))
+			jobs := persisted.Status.ProvisioningJobs
+			Expect(jobs[0].JobID).To(Equal("earlier"))
+			Expect(jobs[0].State).To(Equal(opv1alpha1.JobStateFailed))
+			Expect(jobs[1].JobID).To(Equal("newest"))
+			Expect(jobs[1].State).To(Equal(newestState))
+			if newestState == opv1alpha1.JobStateFailed {
+				Expect(launches).To(Equal(1))
+				Expect(releases).To(BeZero())
+				Expect(jobs).To(HaveLen(3))
+				Expect(jobs[2].JobID).To(Equal("retry"))
+				Expect(persisted.Finalizers).To(ConsistOf(finalizers))
+			} else {
+				Expect(launches).To(BeZero())
+				Expect(releases).To(Equal(1))
+				Expect(persisted.Finalizers).To(ConsistOf(hold))
+				cond := meta.FindStatusCondition(persisted.Status.Conditions, string(v1alpha1.HostConditionDeprovisionTemplateComplete))
+				if managementPending {
+					Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+				} else {
+					// No lifecycle run replaces the gate's waiting condition.
+					Expect(cond.Message).To(Equal("Recorded deprovision jobs finished"))
+				}
+			}
+		},
+		Entry("waits before management and inventory cleanup", opv1alpha1.JobStateSucceeded, true),
+		Entry("waits before retrying the newest failure", opv1alpha1.JobStateFailed, true),
+		Entry("waits when only the inventory finalizer remains", opv1alpha1.JobStateSucceeded, false),
+	)
+
+	It("records the newest deprovision job while waiting for an earlier one", func() {
+		const hold = "test.example/hold"
+		bmi := &v1alpha1.BareMetalInstance{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: "gate-polls-newest-",
+				Namespace:    namespace,
+				Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer, hold},
+			},
+			Spec: v1alpha1.BareMetalInstanceSpec{
+				ExternalHostID: "test-host",
+				Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
+				TemplateID:     "test_template",
+			},
+		}
+		Expect(k8sClient.Create(ctx, bmi)).To(Succeed())
+		key := client.ObjectKeyFromObject(bmi)
+		DeferCleanup(func(cleanupCtx context.Context) {
+			remaining := &v1alpha1.BareMetalInstance{}
+			Expect(k8sClient.Get(cleanupCtx, key, remaining)).To(Succeed())
+			remaining.Finalizers = nil
+			Expect(k8sClient.Update(cleanupCtx, remaining)).To(Succeed())
+			Expect(client.IgnoreNotFound(k8sClient.Delete(cleanupCtx, remaining))).To(Succeed())
+		})
+		bmi.Status.ProvisioningJobs = []opv1alpha1.JobStatus{
+			{JobID: "earlier", Type: opv1alpha1.JobTypeDeprovision, State: opv1alpha1.JobStateRunning,
+				Timestamp: metav1.NewTime(time.Now().Add(-2 * time.Hour)), BlockDeletionOnFailure: true},
+			{JobID: "newest", Type: opv1alpha1.JobTypeDeprovision, State: opv1alpha1.JobStateRunning,
+				Timestamp: metav1.NewTime(time.Now().Add(-time.Hour)), BlockDeletionOnFailure: true},
+		}
+		Expect(k8sClient.Status().Update(ctx, bmi)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, bmi)).To(Succeed())
+		reconciler.APIReader = k8sClient
+		var polls []string
+		launches, releases := 0, 0
+		newestPolled := false
+		earlierRunning := true
+		reconciler.ProvisioningProvider = &mockProvisioningProvider{
+			getDeprovisionStatusFunc: func(_ context.Context, _ client.Object, jobID string) (provisioning.ProvisionStatus, error) {
+				polls = append(polls, jobID)
+				switch jobID {
+				case "earlier":
+					if earlierRunning {
+						return provisioning.ProvisionStatus{State: opv1alpha1.JobStateRunning}, nil
+					}
+					return provisioning.ProvisionStatus{State: opv1alpha1.JobStateFailed}, nil
+				case "newest":
+					// Succeeded on the first observation; a later poll would
+					// only see a purged job with an unknown outcome.
+					if !newestPolled {
+						newestPolled = true
+						return provisioning.ProvisionStatus{State: opv1alpha1.JobStateSucceeded}, nil
+					}
+					return provisioning.ProvisionStatus{State: opv1alpha1.JobStateUnknown, Message: "purged"}, nil
+				}
+				return provisioning.ProvisionStatus{}, nil
+			},
+			triggerDeprovisionFunc: func(context.Context, client.Object, []opv1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+				launches++
+				return &provisioning.DeprovisionResult{Action: provisioning.DeprovisionTriggered, JobID: "retry"}, nil
+			},
+		}
+		mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+			releases++
+			return nil
+		}
+
+		req := ctrl.Request{NamespacedName: key}
+		_, err := reconciler.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		// The gate must observe the newest job too while it holds on the earlier one.
+		Expect(polls).To(Equal([]string{"earlier", "newest"}))
+		persisted := &v1alpha1.BareMetalInstance{}
+		Expect(k8sClient.Get(ctx, key, persisted)).To(Succeed())
+		Expect(persisted.Status.ProvisioningJobs[1].State).To(Equal(opv1alpha1.JobStateSucceeded))
+		Expect(launches).To(BeZero())
+		Expect(releases).To(BeZero())
+
+		// The earlier job finishes: the recorded success lets the lifecycle
+		// finish without polling the now-purged newest job again.
+		earlierRunning = false
+		_, err = reconciler.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(polls).To(Equal([]string{"earlier", "newest", "earlier"}))
+		Expect(launches).To(BeZero())
+		Expect(releases).To(Equal(1))
+		Expect(k8sClient.Get(ctx, key, persisted)).To(Succeed())
+		Expect(persisted.Finalizers).To(ConsistOf(hold))
+	})
+
+	It("preserves a confirmed teardown completion when inventory release retries", func() {
+		const hold = "test.example/hold"
+		bmi := &v1alpha1.BareMetalInstance{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: "teardown-done-unassign-retry-",
+				Namespace:    namespace,
+				Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer, hold},
+			},
+			Spec: v1alpha1.BareMetalInstanceSpec{
+				ExternalHostID: "test-host",
+				Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
+				TemplateID:     "test_template",
+			},
+		}
+		Expect(k8sClient.Create(ctx, bmi)).To(Succeed())
+		key := client.ObjectKeyFromObject(bmi)
+		DeferCleanup(func(cleanupCtx context.Context) {
+			remaining := &v1alpha1.BareMetalInstance{}
+			Expect(k8sClient.Get(cleanupCtx, key, remaining)).To(Succeed())
+			remaining.Finalizers = nil
+			Expect(k8sClient.Update(cleanupCtx, remaining)).To(Succeed())
+			Expect(client.IgnoreNotFound(k8sClient.Delete(cleanupCtx, remaining))).To(Succeed())
+		})
+		bmi.Status.ProvisioningJobs = []opv1alpha1.JobStatus{
+			{JobID: "newest", Type: opv1alpha1.JobTypeDeprovision, State: opv1alpha1.JobStateSucceeded,
+				Timestamp: metav1.NewTime(time.Now().Add(-time.Hour)), BlockDeletionOnFailure: true},
+		}
+		Expect(k8sClient.Status().Update(ctx, bmi)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, bmi)).To(Succeed())
+		reconciler.APIReader = k8sClient
+		unassignAttempts := 0
+		unassignErr := errors.New("inventory unavailable")
+		mockInvClient.unassignHostFunc = func(context.Context, string, string, []string) error {
+			unassignAttempts++
+			if unassignAttempts == 1 {
+				return unassignErr
+			}
+			return nil
+		}
+
+		req := ctrl.Request{NamespacedName: key}
+		_, err := reconciler.Reconcile(ctx, req)
+		// Teardown completed; the inventory release failed and is retried.
+		Expect(err).To(MatchError(unassignErr))
+		persisted := &v1alpha1.BareMetalInstance{}
+		Expect(k8sClient.Get(ctx, key, persisted)).To(Succeed())
+		Expect(persisted.IsStatusConditionTrue(v1alpha1.HostConditionDeprovisionTemplateComplete)).To(BeTrue())
+
+		_, err = reconciler.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(unassignAttempts).To(Equal(2))
+		Expect(k8sClient.Get(ctx, key, persisted)).To(Succeed())
+		cond := persisted.GetStatusCondition(v1alpha1.HostConditionDeprovisionTemplateComplete)
+		Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+		Expect(cond.Message).To(Equal("Deprovision job completed successfully"))
+		Expect(persisted.Finalizers).To(ConsistOf(hold))
+	})
+
+	It("keeps the resource Kind when refreshing a deleting BareMetalInstance", func() {
+		const hold = "test.example/hold"
+		bmi := &v1alpha1.BareMetalInstance{
+			ObjectMeta: metav1.ObjectMeta{
+				GenerateName: "deletion-kind-",
+				Namespace:    namespace,
+				Finalizers:   []string{BareMetalInstanceInventoryFinalizer, BareMetalInstanceManagementFinalizer, hold},
+			},
+			Spec: v1alpha1.BareMetalInstanceSpec{
+				ExternalHostID: "test-host",
+				Selector:       v1alpha1.HostSelectorSpec{HostSelector: map[string]string{"type": hostType}},
+				TemplateID:     "test_template",
+			},
+		}
+		Expect(k8sClient.Create(ctx, bmi)).To(Succeed())
+		key := client.ObjectKeyFromObject(bmi)
+		DeferCleanup(func(cleanupCtx context.Context) {
+			remaining := &v1alpha1.BareMetalInstance{}
+			Expect(k8sClient.Get(cleanupCtx, key, remaining)).To(Succeed())
+			remaining.Finalizers = nil
+			Expect(k8sClient.Update(cleanupCtx, remaining)).To(Succeed())
+			Expect(client.IgnoreNotFound(k8sClient.Delete(cleanupCtx, remaining))).To(Succeed())
+		})
+		Expect(k8sClient.Delete(ctx, bmi)).To(Succeed())
+		reconciler.Client = &gvkRestoringClient{Client: k8sClient}
+		reconciler.APIReader = k8sClient
+		var capturedKind string
+		reconciler.ProvisioningProvider = &mockProvisioningProvider{
+			triggerDeprovisionFunc: func(_ context.Context, resource client.Object, _ []opv1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+				capturedKind = resource.GetObjectKind().GroupVersionKind().Kind
+				return &provisioning.DeprovisionResult{Action: provisioning.DeprovisionTriggered, JobID: "102"}, nil
+			},
+		}
+
+		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: key})
+		Expect(err).NotTo(HaveOccurred())
+		// The AAP provider derives the deprovision template name from the
+		// Kind; the uncached deletion re-read must not lose it.
+		Expect(capturedKind).To(Equal("BareMetalInstance"))
 	})
 
 	Describe("reconcileInventory", func() {

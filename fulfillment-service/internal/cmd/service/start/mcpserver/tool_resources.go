@@ -58,6 +58,7 @@ type ListResourcesInput struct {
 type ResourceSummary struct {
 	ID      string `json:"id"`
 	Name    string `json:"name,omitempty"`
+	Tenant  string `json:"tenant,omitempty"`
 	Version int32  `json:"version"`
 	State   string `json:"state,omitempty"`
 	Type    string `json:"type,omitempty"`

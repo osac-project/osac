@@ -186,6 +186,9 @@ controller_templates: # noqa: var-naming[no-role-prefix]
     ask_labels_on_launch: true
     timeout: 3600
     verbosity: 0
+    prevent_instance_group_fallback: true
+    ask_credential_on_launch: false
+    credentials: "{{ [aap_fulfillment_reader_credential_name] if aap_fulfillment_reader_enabled | bool else omit }}"
   - name: "{{ aap_prefix }}-delete-compute-instance"
     project: "{{ aap_prefix }}"
     organization: "{{ aap_organization_name }}"
@@ -565,30 +568,6 @@ controller_templates: # noqa: var-naming[no-role-prefix]
     ask_variables_on_launch: true
     ask_labels_on_launch: true
     timeout: 3600
-    verbosity: 0
-  - name: "{{ aap_prefix }}-create-bare-metal-pool"
-    project: "{{ aap_prefix }}"
-    organization: "{{ aap_organization_name }}"
-    job_type: run
-    playbook: "osac-aap/playbook_osac_create_bare_metal_pool.yml"
-    inventory: "{{ aap_prefix }}-bare-metal-fulfillment"
-    execution_environment: "{{ aap_prefix }}-ee"
-    instance_groups:
-      - "{{ aap_prefix }}-bare-metal-fulfillment-ig"
-    allow_simultaneous: true
-    ask_variables_on_launch: true
-    verbosity: 0
-  - name: "{{ aap_prefix }}-delete-bare-metal-pool"
-    project: "{{ aap_prefix }}"
-    organization: "{{ aap_organization_name }}"
-    job_type: run
-    playbook: "osac-aap/playbook_osac_delete_bare_metal_pool.yml"
-    inventory: "{{ aap_prefix }}-bare-metal-fulfillment"
-    execution_environment: "{{ aap_prefix }}-ee"
-    instance_groups:
-      - "{{ aap_prefix }}-bare-metal-fulfillment-ig"
-    allow_simultaneous: true
-    ask_variables_on_launch: true
     verbosity: 0
   - name: "{{ aap_prefix }}-create-bare-metal-instance"
     project: "{{ aap_prefix }}"

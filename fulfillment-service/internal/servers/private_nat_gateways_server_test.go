@@ -1409,7 +1409,7 @@ var _ = Describe("Private NAT gateways server", func() {
 		It("blocks deletion of default-labeled NATGateway", func() {
 			vnID := createVirtualNetwork()
 			eip := createAllocatedExternalIP()
-			createResponse, err := natGatewaysServer.Create(controllerContext(), privatev1.NATGatewaysCreateRequest_builder{
+			createResponse, err := natGatewaysServer.Create(controllerContext(ctx), privatev1.NATGatewaysCreateRequest_builder{
 				Object: privatev1.NATGateway_builder{
 					Metadata: privatev1.Metadata_builder{
 						Name:       "test-nat-gateway",
@@ -1448,7 +1448,7 @@ var _ = Describe("Private NAT gateways server", func() {
 		It("blocks deletion after an update omits the default label", func() {
 			vnID := createVirtualNetwork()
 			eip := createAllocatedExternalIP()
-			createResp, err := natGatewaysServer.Create(controllerContext(), privatev1.NATGatewaysCreateRequest_builder{
+			createResp, err := natGatewaysServer.Create(controllerContext(ctx), privatev1.NATGatewaysCreateRequest_builder{
 				Object: privatev1.NATGateway_builder{
 					Metadata: privatev1.Metadata_builder{
 						Name:   "default-nat-gateway-update",

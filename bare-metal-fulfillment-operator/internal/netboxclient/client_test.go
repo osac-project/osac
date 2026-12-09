@@ -46,8 +46,8 @@ var (
 var _ = Describe("NetBox client", func() {
 	Describe("endpoint normalization", func() {
 		DescribeTable("normalizes or rejects endpoints",
-			func(endpoint string, clientAllowInsecureHTTP bool, want string, wantErr bool) {
-				got, err := normalizeEndpoint(endpoint, clientAllowInsecureHTTP)
+			func(endpoint string, want string, wantErr bool) {
+				got, err := normalizeEndpoint(endpoint)
 				if wantErr {
 					Expect(err).To(HaveOccurred())
 					return
@@ -56,26 +56,19 @@ var _ = Describe("NetBox client", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(got).To(Equal(want))
 			},
-			Entry("origin", "https://netbox.example.test", false, "https://netbox.example.test", false),
-			Entry("trailing slash", "https://netbox.example.test/", false, "https://netbox.example.test", false),
-			Entry("trailing slash and whitespace", " https://netbox.example.test/ ", false, "https://netbox.example.test", false),
-			Entry("loopback IPv4 HTTP requires opt-in", "http://127.0.0.1:8080", false, "", true),
-			Entry("loopback IPv4 HTTP with opt-in", "http://127.0.0.1:8080", true, "http://127.0.0.1:8080", false),
-			Entry("loopback IPv6 HTTP requires opt-in", "http://[::1]:8080", false, "", true),
-			Entry("loopback IPv6 HTTP with opt-in", "http://[::1]:8080", true, "http://[::1]:8080", false),
-			Entry("localhost HTTP requires opt-in", "http://localhost:8080", false, "", true),
-			Entry("localhost HTTP with opt-in", "http://localhost:8080", true, "http://localhost:8080", false),
-			Entry("remote HTTP requires opt-in", "http://netbox.example.test", false, "", true),
-			Entry("remote HTTP with opt-in", "http://netbox.example.test", true, "http://netbox.example.test", false),
-			Entry("localhost subdomain HTTP requires opt-in", "http://netbox.localhost", false, "", true),
-			Entry("unsupported scheme is rejected", "ftp://netbox.example.test", false, "", true),
-			Entry("API path is rejected", "https://netbox.example.test/api", false, "", true),
-			Entry("other path is rejected", "https://netbox.example.test/netbox", false, "", true),
-			Entry("credentials are rejected", "https://user:password@netbox.example.test", false, "", true),
-			Entry("query is rejected", "https://netbox.example.test?token=secret", false, "", true),
-			Entry("fragment is rejected", "https://netbox.example.test/#devices", false, "", true),
-			Entry("missing host is rejected", "https:///api", false, "", true),
-			Entry("malformed URL is rejected", "not a URL", false, "", true),
+			Entry("origin", "https://netbox.example.test", "https://netbox.example.test", false),
+			Entry("trailing slash", "https://netbox.example.test/", "https://netbox.example.test", false),
+			Entry("trailing slash and whitespace", " https://netbox.example.test/ ", "https://netbox.example.test", false),
+			Entry("HTTP origin", "http://netbox.example.test", "http://netbox.example.test", false),
+			Entry("HTTP loopback origin", "http://127.0.0.1:8080", "http://127.0.0.1:8080", false),
+			Entry("unsupported scheme is rejected", "ftp://netbox.example.test", "", true),
+			Entry("API path is rejected", "https://netbox.example.test/api", "", true),
+			Entry("other path is rejected", "https://netbox.example.test/netbox", "", true),
+			Entry("credentials are rejected", "https://user:password@netbox.example.test", "", true),
+			Entry("query is rejected", "https://netbox.example.test?token=secret", "", true),
+			Entry("fragment is rejected", "https://netbox.example.test/#devices", "", true),
+			Entry("missing host is rejected", "https:///api", "", true),
+			Entry("malformed URL is rejected", "not a URL", "", true),
 		)
 	})
 
@@ -122,9 +115,9 @@ var _ = Describe("NetBox client", func() {
 	})
 
 	Describe("client configuration", func() {
-		DescribeTable("validates HTTP and token-file requirements",
-			func(endpoint string, clientAllowInsecureHTTP, withToken bool, want error) {
-				config := Config{Endpoint: endpoint, ClientAllowInsecureHTTP: clientAllowInsecureHTTP}
+		DescribeTable("validates token-file requirements",
+			func(endpoint string, withToken bool, want error) {
+				config := Config{Endpoint: endpoint}
 				if withToken {
 					config.TokenFile = writeTestToken()
 				}
@@ -136,11 +129,8 @@ var _ = Describe("NetBox client", func() {
 				}
 				Expect(errors.Is(err, want)).To(BeTrue())
 			},
-			Entry("loopback HTTP endpoint requires opt-in", "http://127.0.0.1:8080", false, true, errInsecureHTTPNotAllowed),
-			Entry("loopback HTTP endpoint with opt-in", "http://127.0.0.1:8080", true, true, nil),
-			Entry("remote HTTP endpoint requires opt-in", "http://netbox.example.test", false, true, errInsecureHTTPNotAllowed),
-			Entry("remote HTTP endpoint with opt-in", "http://netbox.example.test", true, true, nil),
-			Entry("missing token file", "https://netbox.example.test", false, false, errInvalidToken),
+			Entry("HTTP endpoint", "http://netbox.example.test", true, nil),
+			Entry("missing token file", "https://netbox.example.test", false, errInvalidToken),
 		)
 	})
 

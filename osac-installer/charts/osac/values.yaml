@@ -57,6 +57,10 @@ global:
     # Enable only when tenant CSI trust support is deployed.
     enabled: false
     tenantNamespace: osac-csi
+  # --- Quota ---
+  # Enable quota enforcement. The quota APIs stay registered either way.
+  quota:
+    enabled: false
   # --- Service Enablement ---
   # Controls which service tiers are active across all OSAC components.
   # When all are true (the default), OSAC operates as a full-stack cloud.
@@ -89,6 +93,14 @@ global:
     fabricManager: ""
     # OSAC Kubernetes Manager; required with VMaaS. "" or cudn_evpn.
     k8sManager: ""
+    # [AgentlessNet only] Provider-owned IPv4 pool that every VirtualNetwork
+    # transit /31 is allocated from. Required when fabricManager is
+    # agentless_net and provisioningEnabled is true. /19 or shorter: it must
+    # hold two addresses for each of the 4094 provider VLANs. It may not
+    # overlap the tenant address plan or any excluded IPv4 range, and it
+    # cannot change while VirtualNetworks exist.
+    agentlessNet:
+      transitPoolCidr: ""
     # Groups allowed to create, update, or delete the customer-managed Netris
     # CA ConfigMap named by
     # aap.instanceGroups.networkFulfillment.config.NETRIS_CA_CONFIGMAP.
@@ -485,8 +497,6 @@ bmf:
       secretNames:
         inventoryConfig: "osac-inventory-config-metal3-test"
         managementConfig: "osac-management-config-metal3-test"
-  configMaps:
-    profiles: "osac-profiles"
   env:
     aapInsecureSkipVerify: "true"
   bcm:
@@ -512,7 +522,6 @@ bmf:
     tokenSecretKey: "token"
     tokenValue: ""
     caCert: ""
-    clientAllowInsecureHTTP: false
     # Verify BMC TLS certificates on the BareMetalHosts the NetBox inventory
     # backend creates. The NetBox device custom field
     # osac_bmc_certificate_verification overrides it per device.

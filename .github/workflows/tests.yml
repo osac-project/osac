@@ -73,7 +73,7 @@ jobs:
         if: inputs.kind == 'e2e-workflow-policy'
         with:
           repository: osac-project/osac-ci
-          ref: 3f15d269dc18e52bfb2d69093bf8d430ee30bb41  # v1.3.16
+          ref: e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
           path: osac-ci
           persist-credentials: false
       - uses: ./.github/actions/setup-python
@@ -336,6 +336,22 @@ jobs:
             osac-metering/metering-service/Containerfile \
             || echo "::warning title=ubi-prepull::prepull failed; builds will pull from registry.access.redhat.com"
 
+      - name: Configure the billing integration stub
+        if: inputs.kind == 'it-fulfillment-service'
+        run: |
+          set -euo pipefail
+          # The TLS stub runs on the host; pods reach it through the existing Kind bridge gateway.
+          gateway="$(docker network inspect kind --format '{{json .IPAM.Config}}' | jq -er '
+            [.[] | .Gateway // empty
+             | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$"))
+             | select(split(".") | all(tonumber <= 255))]
+            | first // error("Kind network has no IPv4 gateway")
+          ')"
+          {
+            echo 'OSAC_IT_BILLING_STUB_LISTEN=0.0.0.0:18443'
+            echo "OSAC_IT_BILLING_STUB_URL=https://${gateway}:18443"
+          } >> "${GITHUB_ENV}"
+
       - name: Run integration tests
         if: inputs.kind == 'it-fulfillment-service'
         env:
@@ -587,8 +603,6 @@ jobs:
             kubectl get deployments -n osac
             echo "=== BMF operator logs ==="
             kubectl logs -n osac -l app.kubernetes.io/name=bmf --tail=100
-            echo "=== BareMetalPools ==="
-            kubectl get baremetalpools -n osac -o yaml
             echo "=== BareMetalInstances ==="
             kubectl get baremetalinstances -n osac -o yaml
             echo "=== BareMetalHosts ==="

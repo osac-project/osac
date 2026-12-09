@@ -147,6 +147,18 @@
           },
           "additionalProperties": false
         },
+        "quota": {
+          "type": "object",
+          "description": "Enable quota enforcement. The quota APIs stay registered either way.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enable quota enforcement.",
+              "default": false
+            }
+          },
+          "additionalProperties": false
+        },
         "services": {
           "type": "object",
           "description": "Service tier enablement flags. Controls which tiers are active across all OSAC components. At least one tier must be enabled.",
@@ -1675,6 +1687,40 @@
           },
           "additionalProperties": false
         },
+        "plugins": {
+          "type": "array",
+          "description": "Runtime-loaded UI plugins: unique ID, frontend base URL and optional plugin backend upstream URL; see osac-ui/charts/ui/README.md",
+          "default": [],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Unique plugin ID; its plugin backend is served at /api/plugin/<id>"
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Plugin frontend base URL; HTTPS unless the proxy sets PLUGINS_INSECURE=1"
+              },
+              "backend": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Plugin backend upstream URL; HTTPS unless the proxy sets PLUGINS_INSECURE=1"
+                  }
+                },
+                "required": ["url"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["id", "url"],
+            "additionalProperties": false
+          }
+        },
         "api": {
           "type": "object",
           "description": "Backend API connection settings",
@@ -2157,18 +2203,6 @@
           },
           "additionalProperties": false
         },
-        "configMaps": {
-          "type": "object",
-          "description": "Names of ConfigMaps mounted into the operator pod",
-          "properties": {
-            "profiles": {
-              "type": "string",
-              "description": "ConfigMap name for OSAC profiles",
-              "default": "osac-profiles"
-            }
-          },
-          "additionalProperties": false
-        },
         "env": {
           "type": "object",
           "description": "Environment variable overrides for the BMF operator pod",
@@ -2309,11 +2343,6 @@
               "type": "string",
               "description": "Optional PEM CA certificate for the NetBox endpoint, stored in a separate Kubernetes Secret.",
               "default": ""
-            },
-            "clientAllowInsecureHTTP": {
-              "type": "boolean",
-              "description": "Allow NetBox endpoint URLs using HTTP.",
-              "default": false
             },
             "enableBMCCertificateVerification": {
               "type": "boolean",
@@ -2612,6 +2641,26 @@
           ],
           "default": ""
         },
+        "agentlessNet": {
+          "type": "object",
+          "description": "AgentlessNet provider settings. Required when global.networking.fabricManager is agentless_net.",
+          "properties": {
+            "transitPoolCidr": {
+              "type": "string",
+              "description": "Provider-owned IPv4 pool that every VirtualNetwork transit /31 is allocated from. Required when fabricManager is agentless_net and provisioningEnabled is true. /19 or shorter: it must hold two addresses for each of the 4094 provider VLANs. It may not overlap the tenant address plan or any excluded IPv4 range, and it cannot change while VirtualNetworks exist.",
+              "default": "",
+              "anyOf": [
+                {
+                  "enum": [""]
+                },
+                {
+                  "$ref": "#/$defs/ipv4Cidr"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
         "networkClass": {
           "type": "object",
           "description": "NetworkClass values. defaults and eastWestCapabilities cannot change after installation.",
@@ -2840,46 +2889,6 @@
             }
           }
         ]
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "global": {
-            "properties": {
-              "services": {
-                "properties": {
-                  "maas": {
-                    "properties": {
-                      "enabled": {
-                        "const": true
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "global": {
-            "properties": {
-              "services": {
-                "properties": {
-                  "caas": {
-                    "properties": {
-                      "enabled": {
-                        "const": true
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
       }
     },
     {

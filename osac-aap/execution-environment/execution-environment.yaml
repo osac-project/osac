@@ -2,23 +2,24 @@ version: 3
 
 images:
   base_image:
-    name: registry.access.redhat.com/ubi10:10.2
+    name: registry.access.redhat.com/ubi10:10.3
 
 dependencies:
   galaxy: ../collections/requirements.yml
   python: requirements.txt
+  # Keep the base-stage installs aligned with requirements.txt and Konflux.
   ansible_core:
-    package_pip: ansible-core
+    package_pip: ansible-core==2.20.10
   ansible_runner:
-    package_pip: ansible-runner
+    package_pip: ansible-runner==2.4.3
   python_interpreter:
-    package_system: "python3.12"
-    python_path: "/usr/bin/python3.12"
+    package_system: "python3.14"
+    python_path: "/usr/bin/python3.14"
   system:
     - systemd-libs
     - systemd-devel
     - gcc
-    - python3.12-devel
+    - python3.14-devel
     - git-core
     - bind-utils
     - krb5-devel
@@ -34,10 +35,7 @@ additional_build_files:
 
 additional_build_steps:
   prepend_base:
-    # Workaround: UBI 10 repos have glibc-devel 2.39-126 but the base image
-    # ships glibc 2.39-124. Update glibc before system packages are installed.
-    - RUN dnf update -y --allowerasing glibc glibc-minimal-langpack && dnf clean all
-    # gcc/python3.12-devel are also listed under dependencies.system below,
+    # gcc/python3.14-devel are also listed under dependencies.system above,
     # but ansible-builder only installs that list much later (the builder
     # stage, via bindep). This base stage's own `pip install
     # ansible-core ansible-runner` needs them earlier: hermetic sdist
@@ -61,7 +59,7 @@ additional_build_steps:
     # this same base-stage image) has a Cython extension written in
     # C++, confirmed live: "error: command 'g++' failed: No such file
     # or directory" -- plain gcc only provides a C compiler.
-    - RUN dnf install -y gcc gcc-c++ python3.12-devel rust cargo openssl-devel libffi-devel && dnf clean all
+    - RUN dnf install -y gcc gcc-c++ python3.14-devel rust cargo openssl-devel libffi-devel && dnf clean all
   prepend_galaxy:
     - COPY _build/collections /usr/share/ansible/collections
     - COPY _build/vendor /usr/share/ansible/collections

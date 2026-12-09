@@ -99,7 +99,7 @@ var bmaasHandlers = []string{
 
 var sharedHandlers = []string{
 	"public/v1.RegisterCapabilitiesHandler",
-	"public/v1.RegisterBillingProviderStatusesHandler",
+	"public/v1.RegisterProjectsHandler",
 	"public/v1.RegisterVirtualNetworksHandler",
 	"public/v1.RegisterSubnetsHandler",
 	"public/v1.RegisterSecurityGroupsHandler",
@@ -116,7 +116,12 @@ var sharedHandlers = []string{
 	"public/v1.RegisterDocumentsHandler",
 	"public/v1.RegisterSelfSubjectAccessReviewsHandler",
 	"private/v1.RegisterCapabilitiesHandler",
+	"private/v1.RegisterProjectsHandler",
+	"private/v1.RegisterBillingAccountsHandler",
 	"private/v1.RegisterBillingProviderStatusesHandler",
+	"private/v1.RegisterTenantBillingAssignmentsHandler",
+	"private/v1.RegisterCatalogPricingInputsHandler",
+	"private/v1.RegisterProviderRateCardItemsHandler",
 	"private/v1.RegisterEventsHandler",
 	"private/v1.RegisterHubsHandler",
 	"private/v1.RegisterNetworkClassesHandler",

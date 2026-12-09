@@ -50,6 +50,7 @@ type mockComputeInstancesClient struct {
 	updateCount    int
 	lastUpdate     *privatev1.ComputeInstance
 	lastUpdateMask *fieldmaskpb.FieldMask
+	lastUpdateLock bool
 	signalCalled   bool
 	signalCount    int
 	signalID       string
@@ -80,6 +81,7 @@ func (m *mockComputeInstancesClient) Update(ctx context.Context, in *privatev1.C
 	m.updateCount++
 	m.lastUpdate = in.GetObject()
 	m.lastUpdateMask = in.GetUpdateMask()
+	m.lastUpdateLock = in.GetLock()
 	if m.updateError != nil {
 		return nil, m.updateError
 	}
@@ -97,6 +99,55 @@ func (m *mockComputeInstancesClient) Signal(ctx context.Context, in *privatev1.C
 }
 
 var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
+
+	Context("provisioning failure feedback", func() {
+		DescribeTable("maps fixed safe failure data and explicitly clears it through update and delete", func(reason string, want privatev1.ComputeInstanceProvisioningFailureReason, message string) {
+			observed := metav1.NewTime(time.Date(2026, 11, 24, 8, 30, 0, 0, time.UTC))
+			obj := &osacv1alpha1.ComputeInstance{}
+			obj.Status.Phase = osacv1alpha1.ComputeInstancePhaseStarting
+			obj.SetStatusCondition(osacv1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse,
+				"A provisioning retry is running.", "RetryRunning")
+			obj.Status.LastProvisioningFailure = &osacv1alpha1.ComputeInstanceProvisioningFailure{
+				Reason: reason, Message: message, Attempt: 2, ObservedAt: &observed,
+			}
+			remote := privatev1.ComputeInstance_builder{Status: privatev1.ComputeInstanceStatus_builder{}.Build()}.Build()
+			mock := &mockComputeInstancesClient{}
+			bridge := newComputeInstanceFeedbackBridge(k8sClient, mock)
+			Expect(bridge.SyncUpdate(context.Background(), obj, remote)).To(Succeed())
+			Expect(bridge.Save(context.Background(), remote)).To(Succeed())
+			mapped := mock.lastUpdate.GetStatus().GetLastProvisioningFailure()
+			Expect(mapped).NotTo(BeNil())
+			Expect(mapped.GetReason()).To(Equal(want))
+			Expect(mapped.GetMessage()).To(Equal(message))
+			Expect(mapped.GetAttempt()).To(Equal(int32(2)))
+			Expect(mapped.GetObservedAt().AsTime().Equal(observed.Time)).To(BeTrue())
+			Expect(mock.lastUpdateMask.GetPaths()).To(ContainElement("status.last_provisioning_failure"))
+			Expect(mock.lastUpdateMask.GetPaths()).NotTo(ContainElement("spec.disk_volume_ids"))
+			Expect(bridge.SyncUpdate(context.Background(), obj, remote)).To(Succeed())
+			Expect(remote.GetStatus().GetLastProvisioningFailure().GetObservedAt().AsTime().Equal(observed.Time)).To(BeTrue())
+			obj.Status.LastProvisioningFailure = nil
+			Expect(bridge.SyncUpdate(context.Background(), obj, remote)).To(Succeed())
+			Expect(remote.GetStatus().HasLastProvisioningFailure()).To(BeFalse())
+			mock.updateError = grpcstatus.Error(codes.Aborted, "retry test update")
+			Expect(bridge.Save(context.Background(), remote)).To(HaveOccurred())
+			mock.updateError = nil
+			Expect(bridge.SyncUpdate(context.Background(), obj, remote)).To(Succeed())
+			Expect(bridge.Save(context.Background(), remote)).To(Succeed())
+			Expect(mock.lastUpdate.GetStatus().HasLastProvisioningFailure()).To(BeFalse())
+			Expect(mock.lastUpdateMask.GetPaths()).To(ContainElement("status.last_provisioning_failure"))
+			remote.GetStatus().SetLastProvisioningFailure(mapped)
+			Expect(bridge.SyncDelete(context.Background(), obj, remote)).To(Succeed())
+			Expect(remote.GetStatus().HasLastProvisioningFailure()).To(BeFalse())
+		},
+			Entry("provider", "ProviderReported", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_REPORTED, "Provisioning failed."),
+			Entry("result", "ResultRejected", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_RESULT_REJECTED, "Internal error"),
+			Entry("timeout", "TimedOut", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT, "The provisioning attempt timed out."),
+			Entry("lost", "JobLost", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_LOST, "Internal error"),
+			Entry("not started", "JobNotStarted", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_NOT_STARTED, "Internal error"),
+			Entry("invalid", "InvalidResult", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_INVALID_RESULT, "Internal error"),
+			Entry("infrastructure", "ProviderError", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_ERROR, "Internal error"),
+		)
+	})
 	const (
 		resourceName      = "test-ci"
 		vmNamespace       = "default"
@@ -613,8 +664,7 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			remote := remoteWithRequestedType(privatev1.InstanceTypeReference_builder{
 				Id:      "standard-8-32",
 				Name:    "standard-8-32",
-				Project: "other-project",
-				Shared:  true,
+				Project: "other-project", Tenant: "shared",
 			}.Build(), oldStamp)
 
 			syncCIRunningInstanceType(runningCR(false, true), remote)
@@ -819,8 +869,9 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			Expect(mockClient.updateCalled).To(BeTrue())
 			Expect(mockClient.lastUpdate).NotTo(BeNil())
 			Expect(mockClient.lastUpdate.GetStatus().GetState()).To(Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_DELETING))
-			Expect(mockClient.lastUpdateMask.GetPaths()).ToNot(ContainElement("status.volumes"))
+			Expect(mockClient.lastUpdateMask.GetPaths()).To(ContainElement("status.volumes"))
 			Expect(mockClient.lastUpdateMask.GetPaths()).ToNot(ContainElement("status.volume_registration"))
+			Expect(mockClient.lastUpdateLock).To(BeTrue())
 			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()).To(HaveLen(1))
 			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()[0].GetDiskKey()).To(Equal("boot"))
 			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-delete-feedback"))
@@ -1203,8 +1254,9 @@ var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
 			Expect(interfaces[0].GetName()).To(Equal("tenant"))
 			Expect(interfaces[0].GetIpAddress()).To(Equal("192.0.2.11"))
 			Expect(interfaces[0].GetMacAddress()).To(Equal("02:aa:00:00:00:02"))
-			Expect(mockClient.lastUpdateMask.GetPaths()).ToNot(ContainElement("status.volumes"))
+			Expect(mockClient.lastUpdateMask.GetPaths()).To(ContainElement("status.volumes"))
 			Expect(mockClient.lastUpdateMask.GetPaths()).ToNot(ContainElement("status.volume_registration"))
+			Expect(mockClient.lastUpdateLock).To(BeTrue())
 			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()).To(HaveLen(1))
 			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()[0].GetDiskKey()).To(Equal("boot"))
 			Expect(mockClient.lastUpdate.GetStatus().GetVolumes()[0].GetVolumeId()).To(Equal("volume-feedback"))

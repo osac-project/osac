@@ -1,0 +1,5 @@
+plugins:
+  - id: ai-grid-provider-console
+    url: http://localhost:9000/
+    backend:
+      url: http://127.0.0.1:8082

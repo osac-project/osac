@@ -1,0 +1,12 @@
+{
+  "request": "GET /api/v1/tenants",
+  "token": "dev-token",
+  "user": "dev-user",
+  "status": 404,
+  "body": {
+    "error": {
+      "code": "404",
+      "message": "the requested resource could not be found"
+    }
+  }
+}

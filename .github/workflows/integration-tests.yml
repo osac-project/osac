@@ -37,6 +37,10 @@ on:  # yamllint disable-line rule:truthy
         description: Same-run WireMock archive ID from the parent workflow
         type: string
         default: ""
+      wiremock_legacy:
+        description: The parent selected a commit that predates the resolver
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -80,7 +84,8 @@ jobs:
     needs: [plan, wiremock]
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.bmf != 'null' &&
-      (needs.wiremock.result == 'success' || (inputs.wiremock_prepared == true && inputs.wiremock_image != ''))
+      (needs.wiremock.result == 'success' ||
+       (inputs.wiremock_prepared == true && (inputs.wiremock_image != '' || inputs.wiremock_legacy == true)))
     uses: ./.github/workflows/tests.yml
     with:
       commit: ${{ inputs.commit || '' }}
@@ -89,6 +94,7 @@ jobs:
       artifact_suffix: ${{ inputs.artifact_suffix || '' }}
       wiremock_image: ${{ inputs.wiremock_image || needs.wiremock.outputs.image }}
       wiremock_artifact_id: ${{ inputs.wiremock_artifact_id || needs.wiremock.outputs.artifact }}
+      wiremock_legacy: ${{ inputs.wiremock_legacy == true || needs.wiremock.outputs.legacy == 'true' }}
 
   tests:
     name: ${{ matrix.id }}

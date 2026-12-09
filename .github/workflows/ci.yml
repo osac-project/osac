@@ -50,7 +50,7 @@ jobs:
       changed: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '||' || steps.pick.outputs.changed }}
       # The unit and integration test legs this change needs (see .github/ci-tests.yml), as a JSON list for a matrix.
       tests: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '[]' || steps.tests.outputs.tests }}
-      bmf_tests: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '[]' || steps.tests.outputs.bmf_tests }}
+      bmf_test: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && 'null' || steps.tests.outputs.bmf_test }}
       # "login: reason" when a member of the fast-track team skipped every test of this pull request (osac-ci docs/CALLERS.md).
       fast-track: ${{ steps.fast.outputs.detail }}
     steps:
@@ -100,13 +100,13 @@ jobs:
           tests=$(yq -o=json -I=0 '.' .github/ci-tests.yml | jq -c --arg changed "${CHANGED}" --arg event "${GITHUB_EVENT_NAME}" '
             [ .[]
               | select(all(.filters[]; . as $f | ($changed | contains("|" + $f + "|"))))
-              | if $event == "pull_request" and (.pr_repetitions // 1) > 1
+              | if $event == "pull_request" and .kind != "it-bare-metal-fulfillment-operator" and (.pr_repetitions // 1) > 1
                 then .pr_repetitions as $n | range(1; $n + 1) as $i
                   | . + {id: "\(.id) (\($i)/\($n))", repeat: $i}
                 else . end ]')
           jq -r '
             def bmf: .kind == "it-bare-metal-fulfillment-operator";
-            {tests: map(select(bmf | not)), bmf_tests: map(select(bmf))}
+            {tests: map(select(bmf | not)), bmf_test: first(.[] | select(bmf)) // null}
             | to_entries[] | "\(.key)=\(.value | tojson)"
           ' <<< "$tests" >> "$GITHUB_OUTPUT"
           echo "Tests that run: $(jq -r 'map(.id) | join(", ") | if . == "" then "none" else . end' <<<"${tests}")" >> "$GITHUB_STEP_SUMMARY"
@@ -208,7 +208,7 @@ jobs:
     uses: ./.github/workflows/build-bmf-image.yaml
     with:
       # Both builds use the same Containerfile. The integration build is counted by CI.
-      build_image: ${{ needs.plan.outputs.bmf_tests == '[]' }}
+      build_image: ${{ needs.plan.outputs.bmf_test == 'null' }}
 
   # osac-ui: generated types, lint (the UI and its Go proxy), and typecheck. The unit tests of osac-ui are a leg of the matrix below.
   osac-ui-generated-types:
@@ -257,28 +257,15 @@ jobs:
       # The repetitions of one leg upload the same artifact name; name them apart so none overwrites another.
       artifact_suffix: ${{ matrix.repeat != null && format('-repeat-{0}', matrix.repeat) || '' }}
 
-  wiremock:
-    name: WireMock
-    needs: plan
-    if: needs.plan.outputs.bmf_tests != '[]'
-    uses: ./.github/workflows/wiremock-image.yml
-
   bmf-tests:
-    name: ${{ matrix.id }}
-    needs: [plan, wiremock]
-    if: needs.plan.outputs.bmf_tests != '[]'
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(needs.plan.outputs.bmf_tests) }}
+    name: ${{ fromJSON(needs.plan.outputs.bmf_test).id }}
+    needs: plan
+    if: needs.plan.outputs.bmf_test != 'null'
     permissions:
       contents: read  # The build and test jobs check out the repository.
     uses: ./.github/workflows/bmf-integration-tests.yml
     with:
-      timeout: ${{ matrix.timeout || 360 }}
-      artifact_suffix: ${{ matrix.repeat != null && format('-repeat-{0}', matrix.repeat) || '' }}
-      wiremock_image: ${{ needs.wiremock.outputs.image }}
-      wiremock_artifact_id: ${{ needs.wiremock.outputs.artifact }}
+      timeout: ${{ fromJSON(needs.plan.outputs.bmf_test).timeout || 360 }}
 
   # The one required check. It also runs when a check failed, and fails then;
   # a check that was skipped because it did not apply does not count against it.
@@ -300,7 +287,6 @@ jobs:
       - osac-ui-lint
       - osac-ui-typecheck
       - tests
-      - wiremock
       - bmf-tests
     runs-on: ubuntu-latest
     permissions: {}

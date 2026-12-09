@@ -148,5 +148,6 @@ jobs:
       wiremock_prepared: true
       wiremock_image: ${{ needs.wiremock.outputs.image }}
       wiremock_artifact_id: ${{ needs.wiremock.outputs.artifact }}
+      wiremock_legacy: ${{ needs.wiremock.outputs.legacy == 'true' }}
       # Identify the group, repetition and rerun attempt in saved log names.
       artifact_suffix: -integration-${{ matrix.iteration }}-attempt-${{ github.run_attempt }}

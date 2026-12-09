@@ -10,6 +10,7 @@ wiremock_pull_policy=IfNotPresent
 if [[ "$wiremock_image" == localhost/wiremock:* ]]; then
     wiremock_pull_policy=Never
 fi
+printf 'BMF Kind WireMock image: %s\n' "$wiremock_image"
 
 annotate_fixture_resource() {
     kubectl annotate --local -f - -o yaml \

@@ -55,6 +55,10 @@ on:  # yamllint disable-line rule:truthy
         description: Same-run WireMock archive ID on a cache miss
         type: string
         default: ""
+      wiremock_legacy:
+        description: Run the original BMF suite at a commit predating the resolver
+        type: boolean
+        default: false
       timeout:
         description: Minutes before the job is cancelled
         required: false
@@ -546,14 +550,20 @@ jobs:
 
       - name: Download the WireMock image
         if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf' && inputs.wiremock_artifact_id != ''
+        id: wiremock-download
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           artifact-ids: ${{ inputs.wiremock_artifact_id }}
           path: ${{ runner.temp }}
           merge-multiple: true
 
+      - name: Explain WireMock artifact recovery
+        if: failure() && steps.wiremock-download.outcome == 'failure'
+        run: |
+          echo "::error::If the WireMock artifact expired or was deleted, use Re-run all jobs to prepare the image again."
+
       - name: Run BMF envtest
-        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf'
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf' && inputs.wiremock_legacy != true
         working-directory: bare-metal-fulfillment-operator
         env:
           WIREMOCK_IMAGE: ${{ inputs.wiremock_image }}
@@ -574,6 +584,7 @@ jobs:
               exit 1
               ;;
           esac
+          printf 'BMF Envtest WireMock image: %s\n' "$WIREMOCK_IMAGE"
           make test CONTAINER_TOOL=docker
 
       - name: Install Kind

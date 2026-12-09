@@ -8,18 +8,6 @@ on:  # yamllint disable-line rule:truthy
         description: Minutes before each inventory test job is cancelled
         required: true
         type: number
-      artifact_suffix:
-        description: Suffix for artifacts when repeating the suite
-        type: string
-        default: ""
-      wiremock_image:
-        description: Prepared WireMock digest or local archive tag
-        type: string
-        required: true
-      wiremock_artifact_id:
-        description: Same-run WireMock archive ID on a cache miss
-        type: string
-        default: ""
 
 permissions:
   contents: read  # The build and test jobs check out the repository.
@@ -66,31 +54,35 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
-          name: bmf-integration-images-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
+          name: bmf-integration-images-${{ github.run_attempt }}
           path: ${{ runner.temp }}/bmf-integration-images.tar
           if-no-files-found: error
           retention-days: 30
 
-  test:
-    name: ${{ matrix.inventory }}
+  wiremock:
+    name: WireMock
+    uses: ./.github/workflows/wiremock-image.yml
+
+  metal3:
+    name: Metal3
     needs: images
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        include:
-          - inventory: Metal3
-            suite: bmf
-          - inventory: NetBox
-            suite: bmf-netbox
-    permissions:
-      contents: read  # Checkout of the tested commit only.
     uses: ./.github/workflows/tests.yml
     with:
       kind: it-bare-metal-fulfillment-operator
       timeout: ${{ inputs.timeout }}
-      bmf_suite: ${{ matrix.suite }}
+      bmf_suite: bmf
       bmf_image_artifact_id: ${{ needs.images.outputs.artifact }}
-      wiremock_image: ${{ matrix.suite == 'bmf-netbox' && inputs.wiremock_image || '' }}
-      wiremock_artifact_id: ${{ matrix.suite == 'bmf-netbox' && inputs.wiremock_artifact_id || '' }}
-      artifact_suffix: -${{ matrix.suite }}-attempt-${{ github.run_attempt }}${{ inputs.artifact_suffix }}
+      artifact_suffix: -bmf-attempt-${{ github.run_attempt }}
+
+  netbox:
+    name: NetBox
+    needs: [images, wiremock]
+    uses: ./.github/workflows/tests.yml
+    with:
+      kind: it-bare-metal-fulfillment-operator
+      timeout: ${{ inputs.timeout }}
+      bmf_suite: bmf-netbox
+      bmf_image_artifact_id: ${{ needs.images.outputs.artifact }}
+      wiremock_image: ${{ needs.wiremock.outputs.image }}
+      wiremock_artifact_id: ${{ needs.wiremock.outputs.artifact }}
+      artifact_suffix: -bmf-netbox-attempt-${{ github.run_attempt }}

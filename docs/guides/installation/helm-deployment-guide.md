@@ -637,18 +637,31 @@ Installation is two steps, one per release:
 
 ```bash
 # Phase 1b: enable the Gateway API machinery in osac-infra
-make install-infra ... INFRA_VALUES=my-infra-values.yaml \
+make install-infra PLATFORM=openshift PROFILE=<profile> NS=<ns> \
+  INFRA_VALUES=my-infra-values.yaml \
   INFRA_HELM_ARGS='--set gatewayapi.enabled=true'
 
 # Phase 2: select the driver
-make install-osac ... INSTANCE_VALUES=my-values.yaml INGRESS_DRIVER=gatewayapi
+make install-osac PLATFORM=openshift PROFILE=<profile> NS=<ns> \
+  INSTANCE_VALUES=my-values.yaml INGRESS_DRIVER=gatewayapi
 ```
+
+(`<profile>` and `<ns>` are the same values every install target needs;
+see the Makefile's input validation for the accepted spellings.)
 
 (Make selects profile values files by default, so pass
 `INFRA_VALUES`/`INSTANCE_VALUES` explicitly when your prepared
 `my-infra-values.yaml`/`my-values.yaml` carries settings such as
 `gatewayapi.enabled: true` — the `--set` form alone is what the preflight
 error suggests when the GatewayClass is missing.)
+
+With an **external Keycloak**, note that the `install-osac` recipe on
+OpenShift always passes `--set ui.auth.oidcIssuerURL` with the bundled
+Keycloak's route URL, and the `--set` wins over `my-values.yaml`. The make
+path therefore suits bundled-Keycloak installs; for an external Keycloak,
+follow the [external services
+guide](external-services-support-guide.md) — its install flow keeps the
+UI's issuer aligned with `service.auth.issuerUrl`.
 
 The Gateway identity comes from installer variables, not the values file:
 

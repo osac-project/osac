@@ -33,7 +33,8 @@ def controller_config(monkeypatch):
     monkeypatch.delenv("PUREFB_API", raising=False)
     monkeypatch.delenv("PUREFB_URL", raising=False)
 
-    config = yaml.safe_load((CONFIG_AS_CODE / "playbooks/vars/config.yml").read_text())
+    config = yaml.safe_load((CONFIG_AS_CODE / "roles/aap/defaults/main.yml").read_text()) or {}
+    config.update(yaml.safe_load((CONFIG_AS_CODE / "playbooks/vars/config.yml").read_text()))
     config.update(yaml.safe_load((CONFIG_AS_CODE / "roles/aap/vars/controller.yml").read_text()))
     config["omit"] = "__omit__"
 
@@ -87,9 +88,25 @@ def test_omits_reader_credentials_without_a_fulfillment_issuer(controller_config
     assert controller_config.template("{{ controller_credentials }}") == []
 
 
+def test_flashblade_admin_is_off_by_default_even_with_pure_env(controller_config, monkeypatch):
+    monkeypatch.setenv("PUREFB_API", FLASHBLADE_TOKEN_FIXTURE)
+    monkeypatch.setenv("PUREFB_URL", FLASHBLADE_URL)
+
+    assert controller_config.template("{{ aap_flashblade_admin_enabled }}") is False
+    assert all(
+        item["name"] != FLASHBLADE_CREDENTIAL_NAME
+        for item in controller_config.template("{{ controller_credential_types }}")
+    )
+    assert all(
+        item["name"] != FLASHBLADE_CREDENTIAL_NAME
+        for item in controller_config.template("{{ controller_credentials }}")
+    )
+
+
 def test_registers_flashblade_admin_credential(controller_config, monkeypatch):
     monkeypatch.setenv("PUREFB_API", FLASHBLADE_TOKEN_FIXTURE)
     monkeypatch.setenv("PUREFB_URL", FLASHBLADE_URL)
+    controller_config.available_variables["aap_flashblade_admin_enabled"] = True
 
     credential_types = controller_config.template("{{ controller_credential_types }}")
     credentials = controller_config.template("{{ controller_credentials }}")
@@ -124,6 +141,7 @@ def test_registers_flashblade_admin_credential(controller_config, monkeypatch):
 def test_flashblade_admin_credential_is_bound_only_to_realm_provisioning(controller_config, monkeypatch):
     monkeypatch.setenv("PUREFB_API", FLASHBLADE_TOKEN_FIXTURE)
     monkeypatch.setenv("PUREFB_URL", FLASHBLADE_URL)
+    controller_config.available_variables["aap_flashblade_admin_enabled"] = True
 
     templates = controller_config.template("{{ controller_templates }}")
     [template] = [item for item in templates if item["name"] == "test-prefix-provision-pure-realms"]

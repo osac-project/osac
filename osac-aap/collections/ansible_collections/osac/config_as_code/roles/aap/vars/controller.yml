@@ -22,11 +22,8 @@ controller_projects: # noqa: var-naming[no-role-prefix]
 aap_fulfillment_reader_enabled: "{{ aap_fulfillment_reader_issuer_url | default('') | length > 0 }}"
 aap_fulfillment_reader_credential_name: "{{ aap_prefix }}-fulfillment-secret-reader"
 # Array-wide FlashBlade admin credential for the admin-only Realm provisioning
-# template. Kept out of every tenant storage template and created only when the
-# token and endpoint are present in the config-as-code environment.
-aap_flashblade_admin_enabled: >-
-  {{ aap_flashblade_admin_api_token | default('') | length > 0 and
-     aap_flashblade_admin_url | default('') | length > 0 }}
+# template. Opt-in via aap_flashblade_admin_enabled (false by default in
+# roles/aap/defaults/main.yml), and kept out of every tenant storage template.
 aap_flashblade_admin_credential_name: "{{ aap_prefix }}-flashblade-admin"
 controller_configuration_credentials_secure_logging: true # noqa: var-naming[no-role-prefix]
 controller_credential_types: >- # noqa: var-naming[no-role-prefix]

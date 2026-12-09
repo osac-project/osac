@@ -229,6 +229,10 @@ def test_mcp_uses_a_separate_pr_workflow_identity() -> None:
     assert "test-suite" not in vmaas[True]["workflow_dispatch"]["inputs"]
     assert "test-suite" not in vmaas["jobs"]["vmaas"]["with"]
     assert mcp["name"] == "E2E MCP PR suite"
+    pr_listeners = _load(".github/workflows/e2e-pr.yml")[True]["workflow_run"]["workflows"]
+    rerun_listeners = _load(".github/workflows/e2e-pr-rerun.yml")[True]["workflow_run"]["workflows"]
+    assert mcp["name"] in pr_listeners
+    assert mcp["name"] in rerun_listeners
     assert mcp["run-name"] == "E2E suite · mcp · #${{ inputs.pr-number }} · ${{ inputs.sha }}"
     assert mcp["jobs"]["mcp"]["with"]["test-suite"] == "mcp"
     assert policy["e2e-vmaas"]["check"] != policy["e2e-mcp"]["check"]

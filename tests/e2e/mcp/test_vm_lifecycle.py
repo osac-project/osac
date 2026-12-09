@@ -263,9 +263,7 @@ def test_deployed_vm_lifecycle_and_write_safety(
     guest_snapshot: dict[str, str] = {}
 
     def cleanup_lifecycle_vm() -> None:
-        if deleted_with_mcp:
-            return
-        if instance_id is not None:
+        if instance_id is not None and not deleted_with_mcp:
             grpc.delete_compute_instance(ci_id=instance_id)
         if compute_instance_name is not None:
             _wait_for_compute_instance_cr_removal(k8s_hub_client, uuid=instance_id)

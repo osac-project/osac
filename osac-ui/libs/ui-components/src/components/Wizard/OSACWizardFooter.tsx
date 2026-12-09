@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActionList,
   ActionListGroup,
@@ -47,14 +47,18 @@ export const OSACWizardFooter = ({
   const { submitForm, validateForm, isSubmitting, dirty } = useFormikContext();
   const { setShowErrors } = useFieldValidation();
   const [validationAlert, setValidationAlert] = useState(false);
+  const keepValidationFeedbackRef = useRef(false);
 
   const stepIndex = activeStep?.index ?? 1;
   const isFirst = stepIndex <= 1;
   const isLast = stepIndex >= steps.length;
 
   useEffect(() => {
-    setValidationAlert(false);
-    setShowErrors(false);
+    if (!keepValidationFeedbackRef.current) {
+      setValidationAlert(false);
+      setShowErrors(false);
+    }
+    keepValidationFeedbackRef.current = false;
     onErrorReset?.();
   }, [activeStep.id, onErrorReset, setShowErrors]);
 
@@ -72,8 +76,15 @@ export const OSACWizardFooter = ({
     if (isLast) {
       const errors = await validateForm();
       if (Object.keys(errors).length > 0) {
+        const invalidStep = steps.find(
+          (step) => step.index !== activeStep.index && stepHasErrors(String(step.id), errors),
+        );
         setValidationAlert(true);
         setShowErrors(true);
+        if (invalidStep) {
+          keepValidationFeedbackRef.current = true;
+          goToStepByIndex(invalidStep.index);
+        }
         return;
       }
       await submitForm();
@@ -91,6 +102,7 @@ export const OSACWizardFooter = ({
     goToStepByIndex(stepIndex + 1);
   }, [
     activeStep.id,
+    activeStep.index,
     isSubmitting,
     submitForm,
     validateForm,
@@ -99,6 +111,7 @@ export const OSACWizardFooter = ({
     setShowErrors,
     stepHasErrors,
     stepIndex,
+    steps,
   ]);
 
   const submitButtonLabel = submitLabel ?? (isEdit ? t('Edit') : t('Create'));

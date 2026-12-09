@@ -16,6 +16,7 @@ import * as Yup from 'yup';
 import { type QuotaLimit, QuotaLimits, QuotaScope, QuotaUsage } from '@osac/types';
 import { useCreateResource, useUpdateResource } from '@osac/ui-components/api/use-resource';
 import BigIntField from '@osac/ui-components/components/Form/base/BigIntField';
+import TypeaheadField from '@osac/ui-components/components/Form/base/TypeaheadField';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useSession } from '@osac/ui-components/hooks/use-session';
@@ -23,7 +24,6 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 import { bigIntSchema } from '@osac/ui-components/validation/number';
 
-import QuotaDimensionField from '../forms/QuotaDimensionField';
 import type { QuotaDimensionCeiling, QuotaDimensionInfo } from '../utils/quotaDimensions';
 import {
   describeQuotaDimension,
@@ -134,6 +134,12 @@ const QuotaLimitDialog = ({
     }
   };
 
+  const dimensionOptions = useMemo(
+    () =>
+      options.map((option) => ({ value: option.id, label: `${option.label} (${option.unit})` })),
+    [options],
+  );
+
   return (
     <Modal
       variant={ModalVariant.small}
@@ -227,10 +233,11 @@ const QuotaLimitDialog = ({
                   ) : null}
                   <StackItem>
                     <OsacForm>
-                      <QuotaDimensionField
+                      <TypeaheadField
+                        name="dimension"
                         label={t('Dimension')}
                         fieldId="quota-dimension"
-                        options={options}
+                        options={dimensionOptions}
                         isDisabled={!!existing}
                       />
                       <BigIntField

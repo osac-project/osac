@@ -2,38 +2,41 @@ import { FormGroup } from '@patternfly/react-core';
 import { TypeaheadSelect, type TypeaheadSelectOption } from '@patternfly/react-templates';
 import { useField } from 'formik';
 
-import { getVisibleFieldError } from '@osac/ui-components/components/Form/fieldError';
-import { useShowFieldValidationErrors } from '@osac/ui-components/components/Form/FieldValidationContext';
-import {
-  FormFieldHelper,
-  getFormFieldHelperDescribedBy,
-} from '@osac/ui-components/components/Form/FormFieldHelper';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import type { QuotaDimensionInfo } from '../utils/quotaDimensions';
+import { getVisibleFieldError } from '../fieldError';
+import { useShowFieldValidationErrors } from '../FieldValidationContext';
+import { FormFieldHelper, getFormFieldHelperDescribedBy } from '../FormFieldHelper';
 
-interface QuotaDimensionFieldProps {
-  name?: string;
+export interface TypeaheadFieldOption {
+  value: string;
   label: string;
-  fieldId: string;
-  options: readonly QuotaDimensionInfo[];
-  isDisabled?: boolean;
-  helperText?: string;
 }
 
-/**
- * One typeahead for a known dimension or a free-form backend id. The backend
- * does not publish a closed enum, so unknown GPU, storage-tier and bare-metal
- * ids must still be enterable.
- */
-const QuotaDimensionField = ({
-  name = 'dimension',
+interface TypeaheadFieldProps {
+  name: string;
+  label: string;
+  fieldId: string;
+  options: readonly TypeaheadFieldOption[];
+  isRequired?: boolean;
+  isDisabled?: boolean;
+  isCreatable?: boolean;
+  helperText?: string;
+  placeholder?: string;
+}
+
+/** A Formik typeahead that accepts a listed value or a free-form string. */
+const TypeaheadField = ({
+  name,
   label,
   fieldId,
   options,
+  isRequired = false,
   isDisabled = false,
+  isCreatable = false,
   helperText,
-}: QuotaDimensionFieldProps) => {
+  placeholder,
+}: TypeaheadFieldProps) => {
   const { t } = useTranslation();
   const [field, meta, helpers] = useField<string>(name);
   const showValidationErrors = useShowFieldValidationErrors();
@@ -41,19 +44,19 @@ const QuotaDimensionField = ({
   const describedBy = getFormFieldHelperDescribedBy(fieldId, error, helperText);
 
   const typeaheadOptions: TypeaheadSelectOption[] = options.map((option) => ({
-    value: option.id,
-    content: `${option.label} (${option.unit})`,
-    selected: option.id === field.value,
+    value: option.value,
+    content: option.label,
+    selected: option.value === field.value,
   }));
 
   return (
-    <FormGroup label={label} fieldId={fieldId} isRequired>
+    <FormGroup label={label} fieldId={fieldId} isRequired={isRequired}>
       <TypeaheadSelect
         id={`${fieldId}-select`}
         initialOptions={typeaheadOptions}
-        isCreatable
+        isCreatable={isCreatable}
         createOptionMessage={(value) => t('Use "{{value}}"', { value })}
-        placeholder={t('Select or type a dimension')}
+        placeholder={placeholder ?? t('Select or type a value')}
         isDisabled={isDisabled}
         onSelect={(_event, value) => {
           void helpers.setValue(String(value), true);
@@ -78,4 +81,4 @@ const QuotaDimensionField = ({
   );
 };
 
-export default QuotaDimensionField;
+export default TypeaheadField;

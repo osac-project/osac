@@ -5,10 +5,12 @@ import { describe, expect, it } from 'vitest';
 
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
-import QuotaDimensionField from './QuotaDimensionField';
-import { describeQuotaDimensions } from '../utils/quotaDimensions';
+import TypeaheadField from './TypeaheadField';
 
-const options = describeQuotaDimensions(['compute.vcpus', 'compute.memory_gib']);
+const options = [
+  { value: 'compute.vcpus', label: 'vCPUs (cores)' },
+  { value: 'compute.memory_gib', label: 'Memory (GiB)' },
+];
 
 const renderField = () =>
   render(
@@ -16,7 +18,13 @@ const renderField = () =>
       <Formik initialValues={{ dimension: '' }} onSubmit={() => undefined}>
         {({ values }) => (
           <>
-            <QuotaDimensionField label="Dimension" fieldId="quota-dimension" options={options} />
+            <TypeaheadField
+              name="dimension"
+              label="Dimension"
+              fieldId="quota-dimension"
+              options={options}
+              isCreatable
+            />
             <output data-testid="dimension">{values.dimension}</output>
           </>
         )}
@@ -24,7 +32,7 @@ const renderField = () =>
     </TestProviders>,
   );
 
-describe('QuotaDimensionField', () => {
+describe('TypeaheadField', () => {
   it('selects a known dimension from the typeahead', async () => {
     const user = userEvent.setup();
     renderField();

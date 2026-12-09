@@ -20,6 +20,7 @@ import {
   useListResource,
 } from '@osac/ui-components/api/use-resource';
 import BigIntField from '@osac/ui-components/components/Form/base/BigIntField';
+import TypeaheadField from '@osac/ui-components/components/Form/base/TypeaheadField';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useSession } from '@osac/ui-components/hooks/use-session';
@@ -27,7 +28,6 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 import { bigIntSchema } from '@osac/ui-components/validation/number';
 
-import QuotaDimensionField from '../forms/QuotaDimensionField';
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
@@ -116,6 +116,12 @@ const QuotaRequestDialog = ({ isOpen, onClose, tenant }: QuotaRequestDialogProps
     [enabledServices, pendingDimensions, t],
   );
 
+  const dimensionOptions = useMemo(
+    () =>
+      options.map((option) => ({ value: option.id, label: `${option.label} (${option.unit})` })),
+    [options],
+  );
+
   return (
     <Modal
       variant={ModalVariant.small}
@@ -171,10 +177,11 @@ const QuotaRequestDialog = ({ isOpen, onClose, tenant }: QuotaRequestDialogProps
                   ) : null}
                   <StackItem>
                     <OsacForm>
-                      <QuotaDimensionField
+                      <TypeaheadField
+                        name="dimension"
                         label={t('Dimension')}
                         fieldId="quota-request-dimension"
-                        options={options}
+                        options={dimensionOptions}
                       />
                       <BigIntField
                         name="requestedValue"

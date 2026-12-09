@@ -39,16 +39,32 @@ var _ = Describe("Subject inside context", func() {
 		}).To(PanicWith("failed to get subject from context"))
 	})
 
+	It("SubjectPresent reports absence without panicking", func() {
+		subject, ok := SubjectPresent(context.Background())
+		Expect(ok).To(BeFalse())
+		Expect(subject).To(BeNil())
+
+		want := &Subject{User: "u"}
+		got, ok := SubjectPresent(ContextWithSubject(context.Background(), want))
+		Expect(ok).To(BeTrue())
+		Expect(got).To(BeIdenticalTo(want))
+	})
+
 	Describe("controller service account detection", func() {
-		It("recognizes the fulfillment controller identity", func() {
-			ctx := ContextWithSubject(context.Background(), &Subject{User: "service-account-osac-controller"})
+		It("recognizes the fulfillment controller's matching Keycloak client and username", func() {
+			token := &jwt.Token{Claims: jwt.MapClaims{
+				"preferred_username": "service-account-osac-controller", "azp": "osac-controller",
+			}}
+			ctx := ContextWithToken(context.Background(), token)
 			Expect(IsControllerServiceAccount(ctx)).To(BeTrue())
+			token.Claims.(jwt.MapClaims)["azp"] = "osac-cli"
+			Expect(IsControllerServiceAccount(ctx)).To(BeFalse())
 		})
 
-		It("recognizes a Kubernetes service-account subject", func() {
-			ctx := ContextWithSubject(context.Background(), &Subject{
-				User: "system:serviceaccount:osac:service-account-osac-controller",
-			})
+		It("recognizes a Kubernetes service account only with verified Kubernetes authentication", func() {
+			ctx := ContextWithSubject(context.Background(), &Subject{User: "service-account-osac-controller"})
+			Expect(IsControllerServiceAccount(ctx)).To(BeFalse())
+			ctx = ContextWithAuthenticationMethod(ctx, "serviceaccount")
 			Expect(IsControllerServiceAccount(ctx)).To(BeTrue())
 		})
 
@@ -77,6 +93,14 @@ var _ = Describe("Subject inside context", func() {
 				"realm_access": map[string]any{"roles": []any{"tenant-admin"}},
 			}}
 			Expect(IsTenantAdmin(ContextWithToken(context.Background(), token))).To(BeTrue())
+		})
+
+		It("ignores tenant-admin realm claims on managed service accounts", func() {
+			token := &jwt.Token{Claims: jwt.MapClaims{
+				"azp": "osac-sa-tenant-a-d3c4e3db-95b8-481d-8b5c-963da477da12", "osac_tenant": "tenant-a",
+				"realm_access": map[string]any{"roles": []any{"tenant-admin"}},
+			}}
+			Expect(IsTenantAdmin(ContextWithToken(context.Background(), token))).To(BeFalse())
 		})
 
 		It("does not grant tenant-admin access to another role or missing token", func() {

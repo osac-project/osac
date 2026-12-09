@@ -239,7 +239,6 @@
 /osac-aap/collections/ansible_collections/osac/service/roles/external_access/ @osac-project/wg-connectivity
 /osac-aap/collections/ansible_collections/osac/templates/roles/agentless_net/ @osac-project/wg-connectivity
 /osac-aap/collections/ansible_collections/osac/templates/roles/bm_host_private_network/ @osac-project/wg-connectivity
-/osac-aap/collections/ansible_collections/osac/templates/roles/bm_private_network/ @osac-project/wg-connectivity
 /osac-aap/collections/ansible_collections/osac/templates/roles/cudn_evpn/ @osac-project/wg-connectivity
 /osac-aap/collections/ansible_collections/osac/templates/roles/cudn_net/ @osac-project/wg-connectivity
 /osac-aap/collections/ansible_collections/osac/templates/roles/netris/ @osac-project/wg-connectivity

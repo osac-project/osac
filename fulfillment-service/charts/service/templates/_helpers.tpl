@@ -106,6 +106,21 @@ Returns non-empty string for enabled, empty for disabled (for use in {{- if incl
 {{- end }}
 
 {{/*
+Check if quota is enabled.
+*/}}
+{{- define "fulfillment-service.quotaEnabled" -}}
+{{- $enabled := false -}}
+{{- with .Values.global -}}
+{{- with .quota -}}
+{{- if hasKey . "enabled" -}}
+{{- $enabled = .enabled -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $enabled -}}
+{{- end }}
+
+{{/*
 Networking installation settings, from global.networking:
 - provisioningEnabled (default true): whether OSAC runs provider networking jobs. It can't change after installation.
 - excludedIpv4Cidrs (default empty): canonical IPv4 CIDRs that the provider's infrastructure uses.
@@ -120,8 +135,13 @@ Renders the command line arguments shared by the gRPC server and the controllers
 {{- if hasKey $networking "provisioningEnabled" -}}
 {{- $enabled = $networking.provisioningEnabled -}}
 {{- end }}
+{{- $excluded := $networking.excludedIpv4Cidrs | default list -}}
+{{- $agentless := $networking.agentlessNet | default dict -}}
+{{- if and (eq ($networking.fabricManager | default "") "agentless_net") $agentless.transitPoolCidr -}}
+{{- $excluded = append $excluded $agentless.transitPoolCidr -}}
+{{- end }}
 - --networking-provisioning-enabled={{ $enabled }}
-{{- with $networking.excludedIpv4Cidrs }}
+{{- with ($excluded | uniq) }}
 - --networking-excluded-ipv4-cidrs={{ join "," . }}
 {{- end }}
 {{- end }}

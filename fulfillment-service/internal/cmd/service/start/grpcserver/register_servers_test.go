@@ -12,8 +12,8 @@ language governing permissions and limitations under the License.
 */
 
 // SECURITY: this file is the only regression coverage for the public-filter-oracle boundary
-// (dao.FilterTranslator.SetDescriptor, see internal/database/dao/filter_translator.go). OPA authorization policies
-// (internal/auth/policies/authz.rego) authorize by gRPC method path and caller identity only — they have no
+// (dao.FilterTranslator.SetDescriptor, see internal/database/dao/filter_translator.go). Authorization grants
+// are checked by gRPC method path and caller identity and have no
 // visibility into CEL filter expression content — so this test must never be skipped, excluded from CI, or weakened
 // to cover only a fixed list of resources. It discovers every public/private message pair and their private-only
 // field paths via protoreflect, so a future resource that forgets to wire SetFilterDesc fails here automatically.
@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -305,7 +306,7 @@ var _ = Describe("Registered billing scaffolds", func() {
 			{"tenant-user", nil, false},
 		} {
 			token := itesting.MakeTokenObject(nil, jwt.MapClaims{
-				"username": persona.username, "groups": persona.groups, "organization": []any{"tenant-a"},
+				"username": persona.username, "azp": strings.TrimPrefix(persona.username, "service-account-"), "groups": persona.groups, "organization": []any{"tenant-a"},
 			})
 			client := newClient(func(ctx context.Context, request any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 				return handler(auth.ContextWithToken(ctx, token), request)
@@ -367,7 +368,7 @@ var _ = Describe("Production request transaction boundary", func() {
 		jwtValidator := auth.NewMockJwtValidator(localCtrl)
 		tokens := map[string]*jwt.Token{}
 		// Only JWT crypto/issuer validation is mocked. The real authn interceptor
-		// consumes Bearer metadata; OPA constructs the actual trusted subject.
+		// consumes Bearer metadata; the authorization evaluator constructs the trusted subject.
 		jwtValidator.EXPECT().Validate(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(_ context.Context, raw string) (*jwt.Token, error) {
 				token, ok := tokens[raw]
@@ -1020,6 +1021,7 @@ var _ = Describe("Conditional service registration", func() {
 		"osac.public.v1.Roles",
 		"osac.public.v1.RoleBindings",
 		"osac.public.v1.ServiceAccounts",
+		"osac.public.v1.Notifications",
 		"osac.public.v1.ProjectMemberships",
 		"osac.public.v1.ExternalIPPools",
 		"osac.public.v1.ExternalIPs",
@@ -1039,6 +1041,7 @@ var _ = Describe("Conditional service registration", func() {
 		"osac.private.v1.Roles",
 		"osac.private.v1.RoleBindings",
 		"osac.private.v1.ServiceAccounts",
+		"osac.private.v1.Notifications",
 		"osac.private.v1.ProjectMemberships",
 		"osac.private.v1.ExternalIPPools",
 		"osac.private.v1.ExternalIPs",
@@ -1051,6 +1054,16 @@ var _ = Describe("Conditional service registration", func() {
 		"osac.private.v1.StorageBackends",
 		"osac.private.v1.Secrets",
 		"osac.private.v1.StorageTiers",
+		"osac.public.v1.QuotaLimits",
+		"osac.public.v1.QuotaThresholds",
+		"osac.public.v1.QuotaLimitRequests",
+		"osac.public.v1.QuotaUsage",
+		"osac.public.v1.QuotaDefaultLimits",
+		"osac.private.v1.QuotaLimits",
+		"osac.private.v1.QuotaThresholds",
+		"osac.private.v1.QuotaLimitRequests",
+		"osac.private.v1.QuotaUsage",
+		"osac.private.v1.QuotaDefaultLimits",
 	}
 
 	It("registers all services when all flags are enabled", func() {

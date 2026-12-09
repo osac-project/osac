@@ -230,12 +230,24 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	if err := validateRoleBindingScope(role, tenant); err != nil {
 		return err
 	}
+	subject, authenticated := auth.SubjectPresent(ctx)
+	platformAdmin := authenticated && !subject.Tenants.Finite()
+	roleName := role.GetMetadata().GetName()
+	if !platformAdmin && (roleName == auth.CloudProviderAdminRole || roleName == auth.CloudProviderIDPManagerRole) {
+		return status.Errorf(codes.PermissionDenied, "only platform administrators may delegate %s", roleName)
+	}
+	// The controller synchronizes user bindings by realm role name. Tenant-defined
+	// Role names cannot authorize a tenant caller to assign an existing realm role.
+	if auth.TokenFromContext(ctx) != nil && !platformAdmin && role.GetMetadata().GetTenant() != auth.SharedTenant &&
+		len(candidate.GetSpec().GetUsers()) != 0 {
+		return status.Error(codes.PermissionDenied, "only platform administrators may bind a tenant-defined Role to users")
+	}
 	if grants != nil {
 		if err := validateRoleRules(s.permissionCatalog, grants, role.GetSpec().GetPermissions()); err != nil {
 			return err
 		}
 	}
-	if err := s.validateUserSubjects(ctx, candidate); err != nil {
+	if err := s.validateUserSubjects(ctx, candidate, role); err != nil {
 		return err
 	}
 	serviceAccountRefs := candidate.GetSpec().GetServiceAccounts()
@@ -250,7 +262,11 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 
 // validateUserSubjects resolves input selectors after tenant assignment and update-mask merging.
 // The stored ID is authoritative for grants; retained names and selectors describe the target.
-func (s *PrivateRoleBindingsServer) validateUserSubjects(ctx context.Context, candidate *privatev1.RoleBinding) error {
+func (s *PrivateRoleBindingsServer) validateUserSubjects(
+	ctx context.Context,
+	candidate *privatev1.RoleBinding,
+	role *privatev1.Role,
+) error {
 	tenant := candidate.GetMetadata().GetTenant()
 	for _, ref := range candidate.GetSpec().GetUsers() {
 		if (ref.GetTenant() != "" && ref.GetTenant() != tenant) || (ref.GetShared() && tenant != auth.SharedTenant) {
@@ -264,8 +280,17 @@ func (s *PrivateRoleBindingsServer) validateUserSubjects(ctx context.Context, ca
 		if user.GetMetadata().GetTenant() != tenant {
 			return status.Error(codes.InvalidArgument, "user reference must belong to the RoleBinding tenant")
 		}
+		roleName := role.GetMetadata().GetName()
+		if (roleName == "cloud-provider-admin" || roleName == "cloud-provider-reader") &&
+			!isPlatformTenant(user.GetMetadata().GetTenant()) {
+			return status.Error(codes.PermissionDenied, "role is not available to this user")
+		}
 	}
 	return nil
+}
+
+func isPlatformTenant(tenant string) bool {
+	return tenant == auth.SystemTenant
 }
 
 func validateServiceAccountRole(role *privatev1.Role, bindingTenant string) error {
@@ -328,10 +353,14 @@ func (s *PrivateRoleBindingsServer) resolveRoleReference(ctx context.Context,
 func validateRoleBindingScope(role *privatev1.Role, bindingTenant string) error {
 	roleName := role.GetMetadata().GetName()
 	roleTenant := role.GetMetadata().GetTenant()
+	if auth.IsBuiltInHumanRoleName(roleName) && roleTenant != auth.SharedTenant {
+		return status.Error(codes.InvalidArgument, "built-in human role names must refer to shared Roles")
+	}
 	if roleTenant != bindingTenant && roleTenant != auth.SharedTenant {
 		return status.Error(codes.InvalidArgument, "role reference does not identify an allowed Role")
 	}
-	if roleTenant == auth.SystemTenant && (roleName != "osac-csi-driver" || bindingTenant != auth.SystemTenant) {
+	if (roleTenant == auth.SystemTenant || roleName == "osac-csi-driver") &&
+		(roleName != "osac-csi-driver" || roleTenant != auth.SystemTenant || bindingTenant != auth.SystemTenant) {
 		return status.Error(codes.InvalidArgument, "system Roles may only be bound in the system tenant")
 	}
 	return nil

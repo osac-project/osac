@@ -17,7 +17,6 @@ package auth
 
 import (
 	"context"
-	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -34,7 +33,10 @@ const (
 	roleMutationDecisionContextKey
 )
 
-const aapSecretReaderClientID = "osac-aap-secret-reader"
+const (
+	aapSecretReaderClientID = "osac-aap-secret-reader"
+	controllerClientID      = "osac-controller"
+)
 
 // ContextWithSubject creates a new context containing the given subject.
 func ContextWithSubject(parent context.Context, subject *Subject) context.Context {
@@ -67,14 +69,26 @@ func SubjectFromContext(ctx context.Context) *Subject {
 	}
 }
 
+// SubjectPresent extracts the subject from the context when present.
+func SubjectPresent(ctx context.Context) (*Subject, bool) {
+	subject, ok := ctx.Value(subjectContextKey).(*Subject)
+	return subject, ok
+}
+
 // IsControllerServiceAccount reports whether the authenticated caller is the
 // fulfillment controller service account. This is intentionally narrower than
 // IsAdmin: it is used only for controller-owned lifecycle operations that must
 // remain unavailable to ordinary administrators and users.
 func IsControllerServiceAccount(ctx context.Context) bool {
-	subject, ok := ctx.Value(subjectContextKey).(*Subject)
-	return ok && (subject.User == "service-account-osac-controller" ||
-		strings.HasSuffix(subject.User, ":service-account-osac-controller"))
+	if IsServiceAccount(ctx, "service-account-"+controllerClientID) {
+		return true
+	}
+	token := TokenFromContext(ctx)
+	if token == nil {
+		return false
+	}
+	identity, err := ExtractAuthContext(token)
+	return err == nil && !identity.ManagedServiceAccountCandidate && matchesClient(identity, controllerClientID)
 }
 
 // IsAAPSecretReader reports whether the authorized caller is the dedicated AAP Secret reader.
@@ -88,7 +102,7 @@ func IsAAPSecretReader(ctx context.Context) bool {
 	if token == nil {
 		return false
 	}
-	// The policy admits this authorized party only through the issuer-bound reader grant.
+	// Authorization admits this client only through the issuer-bound reader grant.
 	claims, _ := token.Claims.(jwt.MapClaims)
 	return claims["azp"] == aapSecretReaderClientID
 }
@@ -100,7 +114,7 @@ func IsTenantAdmin(ctx context.Context) bool {
 		return false
 	}
 	authContext, err := ExtractAuthContext(token)
-	if err != nil || authContext.RealmAccess == nil {
+	if err != nil || authContext.ManagedServiceAccountCandidate || authContext.RealmAccess == nil {
 		return false
 	}
 	roles, ok := authContext.RealmAccess["roles"].([]any)

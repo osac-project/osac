@@ -138,6 +138,42 @@ var _ = Describe("DiskImage API", Label("disk-images"), func() {
 		Expect(rejected["message"]).To(ContainSubstring("sha256_digest"))
 	})
 
+	It("registers and describes an HTTP URL image with the CLI", func(ctx context.Context) {
+		const sourceRef = "https://images.example.com/fedora.qcow2"
+		const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		home := GinkgoT().TempDir()
+		_, stderr, exitCode := tool.LoginCLI(ctx, home, adminUsername, adminsPassword)
+		Expect(exitCode).To(Equal(0), stderr)
+
+		name := resourceFixtureName()
+		_, stderr, exitCode = tool.RunCLI(ctx, home, "create", "diskimage", "--name", name,
+			"--source-type", "http-url", "--source-ref", sourceRef, "--sha256-digest", digest, "--architecture", "amd64")
+		Expect(exitCode).To(Equal(0), stderr)
+
+		client := publicv1.NewDiskImagesClient(tool.ExternalView().AdminConn())
+		filter := fmt.Sprintf("this.metadata.name == %q", name)
+		listed, err := client.List(ctx, publicv1.DiskImagesListRequest_builder{Filter: new(filter)}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listed.GetItems()).To(HaveLen(1))
+		image := listed.GetItems()[0]
+		DeferCleanup(func(ctx context.Context) {
+			_, err := client.Delete(ctx, publicv1.DiskImagesDeleteRequest_builder{Id: image.GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+		})
+		Expect(image.GetSpec().GetSourceType()).To(Equal(publicv1.SourceType_SOURCE_TYPE_HTTP_URL))
+		Expect(image.GetSpec().GetSha256Digest()).To(Equal(digest))
+
+		stdout, stderr, exitCode := tool.RunCLI(ctx, home, "describe", "diskimage", name)
+		Expect(exitCode).To(Equal(0), stderr)
+		Expect(stdout).To(ContainSubstring(sourceRef))
+		Expect(stdout).To(MatchRegexp("(?m)^SHA-256 Digest: +" + digest + "$"))
+
+		stdout, stderr, exitCode = tool.RunCLI(ctx, home, "create", "diskimage", "--name", resourceFixtureName(),
+			"--source-type", "http-url", "--source-ref", sourceRef, "--sha256-digest", "short", "--architecture", "amd64")
+		Expect(exitCode).NotTo(Equal(0))
+		Expect(stdout + stderr).To(ContainSubstring("sha256_digest"))
+	})
+
 	It("filters disk images by architecture", func(ctx context.Context) {
 		client := publicv1.NewDiskImagesClient(tool.ExternalView().AdminConn())
 		image := createPublicDiskImageFixture(ctx, client, "shared")

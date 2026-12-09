@@ -380,7 +380,8 @@ var _ = Describe("Event publisher", Ordered, func() {
 		"maps billing state",
 		func(billingConfigured, hasAssignment bool, connectionState, accountState string,
 			want privatev1.TenantBillingState) {
-			Expect(billingStateForAssignment(billingConfigured, hasAssignment, connectionState, accountState)).
+			publisher := &EventPublisher{billingConfigured: billingConfigured}
+			Expect(publisher.billingStateForAssignment(hasAssignment, connectionState, accountState)).
 				To(Equal(want))
 		},
 		Entry("pending with billing off", false, true,

@@ -812,7 +812,7 @@ func (p *EventPublisher) drain(ctx context.Context) (more bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	addDeletedTenantBillingIDs(prepared, billingIDs)
+	p.addDeletedTenantBillingIDs(prepared, billingIDs)
 
 	// Process the changes:
 	for _, item := range prepared {
@@ -1164,7 +1164,7 @@ func (p *EventPublisher) convertChange(change *eventPublisherChange) (event *pri
 	return
 }
 
-// prepareChange converts an outbox row to an event. Assignment changes are represented by the current tenant object.
+// prepareChange converts an outbox row to an event.
 func (p *EventPublisher) prepareChange(ctx context.Context, tx pgx.Tx, change *eventPublisherChange) preparedChange {
 	if change.table != "tenant_billing_assignments" {
 		event, err := p.convertChange(change)
@@ -1183,10 +1183,17 @@ func (p *EventPublisher) prepareChange(ctx context.Context, tx pgx.Tx, change *e
 	var tenantData []byte
 	err := tx.QueryRow(ctx, `
 		select jsonb_build_object(
-			'id', id, 'name', name, 'tenant', tenant, 'creator', creator,
-			'creation_timestamp', creation_timestamp, 'deletion_timestamp', deletion_timestamp,
-			'finalizers', finalizers, 'labels', labels, 'annotations', annotations,
-			'version', version, 'data', data
+			'id', id,
+			'name', name,
+			'tenant', tenant,
+			'creator', creator,
+			'creation_timestamp', creation_timestamp,
+			'deletion_timestamp', deletion_timestamp,
+			'finalizers', finalizers,
+			'labels', labels,
+			'annotations', annotations,
+			'version', version,
+			'data', data
 		)
 		from tenants where name = $1
 	`, row.Tenant).Scan(&tenantData)
@@ -1202,6 +1209,7 @@ func (p *EventPublisher) prepareChange(ctx context.Context, tx pgx.Tx, change *e
 	if err != nil {
 		return preparedChange{change: change, err: fmt.Errorf("failed to read tenant for assignment change: %w", err)}
 	}
+	// The assignment change is published as an update of its tenant, which carries the current billing state.
 	tenantChange := *change
 	tenantChange.table = "tenants"
 	tenantChange.op = eventPublisherOpUpdate
@@ -1345,20 +1353,24 @@ func (p *EventPublisher) billingAttributesByTenant(
 	ids := make(map[string]string, len(tenants))
 	states := make(map[string]privatev1.TenantBillingState, len(tenants))
 	for _, tenant := range tenants {
-		states[tenant] = billingStateForAssignment(p.billingConfigured, false, "", "")
+		states[tenant] = p.billingStateForAssignment(false, "", "")
 	}
 	if len(tenants) == 0 {
 		return ids, states, nil
 	}
 	rows, err := tx.Query(ctx, `
-		select requested.tenant, t.data #>> '{spec,external_billing_id}',
-			a.id is not null, coalesce(a.data->'status'->>'connection_state', ''),
+		select
+			requested.tenant,
+			t.data #>> '{spec,external_billing_id}',
+			a.id is not null,
+			coalesce(a.data->'status'->>'connection_state', ''),
 			coalesce(b.data->'status'->>'state', '')
 		from unnest($1::text[]) as requested(tenant)
 		left join tenants t on t.name = requested.tenant
 		left join tenant_billing_assignments a on a.tenant = requested.tenant
 			and a.data->'status'->>'effective_to_timestamp' is null
-		left join billing_accounts b on b.id = a.data->'spec'->'billing_account'->>'id'
+		left join billing_accounts b
+			on b.id = a.data->'spec'->'billing_account'->>'id'
 	`, tenants)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read tenant billing attributes: %w", err)
@@ -1374,7 +1386,7 @@ func (p *EventPublisher) billingAttributesByTenant(
 		if id != nil && *id != "" {
 			ids[tenant] = *id
 		}
-		states[tenant] = billingStateForAssignment(p.billingConfigured, hasAssignment, connectionState, accountState)
+		states[tenant] = p.billingStateForAssignment(hasAssignment, connectionState, accountState)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("failed to read tenant billing attributes: %w", err)
@@ -1382,11 +1394,11 @@ func (p *EventPublisher) billingAttributesByTenant(
 	return ids, states, nil
 }
 
-func billingStateForAssignment(
-	billingConfigured, hasAssignment bool, connectionState, accountState string,
+func (p *EventPublisher) billingStateForAssignment(
+	hasAssignment bool, connectionState, accountState string,
 ) privatev1.TenantBillingState {
 	if !hasAssignment {
-		if billingConfigured {
+		if p.billingConfigured {
 			return privatev1.TenantBillingState_TENANT_BILLING_STATE_NOT_ASSIGNED
 		}
 		return privatev1.TenantBillingState_TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED
@@ -1408,7 +1420,7 @@ func billingStateForAssignment(
 }
 
 // addDeletedTenantBillingIDs keeps the tenant's attribution token for delete events after its row is removed.
-func addDeletedTenantBillingIDs(changes []preparedChange, ids map[string]string) {
+func (p *EventPublisher) addDeletedTenantBillingIDs(changes []preparedChange, ids map[string]string) {
 	for _, change := range changes {
 		if change.err != nil || change.event == nil || change.change.op != eventPublisherOpDelete {
 			continue

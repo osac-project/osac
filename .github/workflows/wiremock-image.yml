@@ -28,7 +28,8 @@ permissions:
 jobs:
   prepare:
     name: Resolve WireMock test image
-    if: github.event_name != 'push' || github.repository == 'osac-project/osac'
+    # The standalone publisher ignores fork pushes. Callers can prepare an explicit test commit.
+    if: github.event_name != 'push' || github.repository == 'osac-project/osac' || inputs.commit != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:

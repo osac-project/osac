@@ -37,12 +37,13 @@ osac-test-infra. It stops after confirming the lab is ready; creating a BareMeta
 
 ## BMF WireMock test image
 
-The BMF NetBox job runs Envtest and then the Kind suite. The Kind NetBox and
-Secret API fixtures use the same prepared image as Envtest. The Metal3 suite
-and full-install E2E use their own infrastructure. Pull request and merge queue
-CI select the BMF job through the integration matrix. The scheduled and
-manually dispatched Integration Tests workflow and the nightly/release
-integration calls use the same preparation. Flake detection prepares the
+Pull request and merge queue CI prepare WireMock once when they select the
+BMF unit tests, the NetBox integration job, or both. The unit tests, NetBox
+Envtest, and the Kind NetBox and Secret API fixtures use the same image.
+The standalone BMF build workflow calls the same resolver for its event
+commit before running unit tests. Both the scheduled and manually dispatched
+Integration Tests workflow and the nightly/release integration calls use the
+same preparation. Flake detection prepares the
 image once before dispatching the repetitions. When a manually selected
 commit predates the resolver, the BMF job uses that commit's original
 fixture setup. The Metal3 job in PR and merge queue CI can start as soon as

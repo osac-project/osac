@@ -1,7 +1,7 @@
 name: Build bare-metal-fulfillment-operator image
 
-# On a pull request or in the merge queue ci.yml calls this (job build-bare-metal-fulfillment-operator)
-# when the component changes. CI can reuse the BMF integration image build.
+# On a pull request or in the merge queue the BMF test workflow supplies WireMock
+# and can reuse its integration image build.
 # On main this workflow tests, builds, pushes and signs the image.
 
 on:  # yamllint disable-line rule:truthy
@@ -11,6 +11,14 @@ on:  # yamllint disable-line rule:truthy
         description: Build the BMF image when the integration workflow is not building it
         type: boolean
         default: true
+      wiremock_image:
+        description: Prepared WireMock digest or local archive tag
+        type: string
+        required: true
+      wiremock_artifact_id:
+        description: Same-run archive ID for a locally built WireMock image
+        type: string
+        default: ""
   workflow_dispatch:
   push:
     branches:
@@ -28,11 +36,26 @@ env:
 
 
 jobs:
+  wiremock:
+    name: WireMock
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/wiremock-image.yml
+    with:
+      commit: ${{ github.sha }}
+
   test:
     name: Run unit tests (bare-metal-fulfillment-operator)
+    needs: wiremock
+    # The CI caller prepared the image before entering this workflow.
+    if: ${{ !cancelled() && (needs.wiremock.result == 'success' || needs.wiremock.result == 'skipped') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    env:
+      WIREMOCK_IMAGE: ${{ inputs.wiremock_image || needs.wiremock.outputs.image }}
+      WIREMOCK_ARTIFACT_ID: ${{ inputs.wiremock_artifact_id || needs.wiremock.outputs.artifact }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -48,9 +71,37 @@ jobs:
           install_only: true
           version: v0.31.0
           kubectl_version: v1.35.0
+      - name: Download the WireMock image
+        if: env.WIREMOCK_ARTIFACT_ID != ''
+        id: wiremock-download
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          artifact-ids: ${{ env.WIREMOCK_ARTIFACT_ID }}
+          path: ${{ runner.temp }}
+          merge-multiple: true
+      - name: Explain WireMock artifact recovery
+        if: failure() && steps.wiremock-download.outcome == 'failure'
+        run: |
+          echo "::error::If the WireMock artifact expired or was deleted, use Re-run all jobs to prepare the image again."
       - name: Run unit tests
         working-directory: bare-metal-fulfillment-operator
-        run: make test
+        run: |
+          set -euo pipefail
+          case "$WIREMOCK_IMAGE" in
+            localhost/wiremock:*)
+              test -n "$WIREMOCK_ARTIFACT_ID"
+              docker load -i "$RUNNER_TEMP/wiremock.tar"
+              docker image inspect --format '{{.Id}}' "$WIREMOCK_IMAGE"
+              ;;
+            quay.io/osac-project/wiremock@sha256:*)
+              test -z "$WIREMOCK_ARTIFACT_ID"
+              ;;
+            *)
+              echo "::error::No prepared WireMock image"
+              exit 1
+              ;;
+          esac
+          make test CONTAINER_TOOL=docker
 
   build:
     needs: test

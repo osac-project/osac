@@ -20,9 +20,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc"
@@ -71,9 +69,6 @@ const (
 	maasHubUnavailableMessage         = "Could not query the registered MaaS Hub."
 	maasSpokeUnavailableMessage       = "Could not read the registered ManagedCluster from the MaaS Hub."
 	managedClusterIdentityClaim       = "id.k8s.io"
-	maasHubWatchFailedQueueKey        = "__osac_maas_hub_watch_failed__"
-	maasHubWatchReadyQueueKey         = "__osac_maas_hub_watch_ready__"
-	maasHubWatchEventKeySeparator     = ":"
 	maasHubWatchUnavailableReason     = "MaaSHubWatchUnavailable"
 	maasHubWatchUnavailableMessage    = "OSAC cannot maintain a watch on the MaaS Hub ManagedCluster API."
 )
@@ -93,17 +88,16 @@ type MaaSWorkloadClusterReconciler struct {
 
 	// informer lifecycle is serialized by MaxConcurrentReconciles=1. Event
 	// callbacks do not read or mutate this map.
-	watchContext    context.Context
-	stopWatchers    context.CancelFunc
-	watchers        map[string]maasHubWatcher
-	watcherSequence atomic.Uint64
+	watchContext context.Context
+	stopWatchers context.CancelFunc
+	watchers     map[string]maasHubWatcher
 }
 
 type maasHubWatcher struct {
 	cancel           context.CancelFunc
 	secretVersion    int32
 	kubeconfigDigest [sha256.Size]byte
-	queue            workqueue.TypedRateLimitingInterface[string]
+	queue            workqueue.TypedRateLimitingInterface[maasQueueKey]
 }
 
 func NewMaaSWorkloadClusterReconciler(
@@ -238,13 +232,13 @@ func (r *MaaSWorkloadClusterReconciler) enqueueRegisteredSpoke(
 	if name == "" {
 		name = registration.GetMetadata().GetName()
 	}
-	watcher.queue.Add(name)
+	watcher.queue.Add(maasQueueKey{spoke: name})
 	return ctrl.Result{}, nil
 }
 
 func (r *MaaSWorkloadClusterReconciler) reconcileSpokeSnapshot(
 	ctx context.Context, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface,
-	managedClusters []unstructured.Unstructured, queue workqueue.TypedRateLimitingInterface[string],
+	managedClusters []unstructured.Unstructured, queue workqueue.TypedRateLimitingInterface[maasQueueKey],
 ) error {
 	registrations, err := r.listRegistrations(ctx, hub.Name, "")
 	if err != nil {
@@ -257,7 +251,7 @@ func (r *MaaSWorkloadClusterReconciler) reconcileSpokeSnapshot(
 		if queue != nil && name != "" {
 			// Let each ManagedCluster fail and retry independently. One bad
 			// registration must not keep the Hub watch in recovery.
-			queue.Add(name)
+			queue.Add(maasQueueKey{spoke: name})
 		}
 	}
 	var failures []error
@@ -278,7 +272,7 @@ func (r *MaaSWorkloadClusterReconciler) reconcileSpokeSnapshot(
 		}
 		if !apierrors.IsNotFound(err) {
 			if queue != nil {
-				queue.AddRateLimited(managedClusterName)
+				queue.AddRateLimited(maasQueueKey{spoke: managedClusterName})
 			} else {
 				failures = append(failures, fmt.Errorf("confirm ManagedCluster %q absence: %w", managedClusterName, err))
 			}
@@ -287,7 +281,7 @@ func (r *MaaSWorkloadClusterReconciler) reconcileSpokeSnapshot(
 		if err := r.updateSpokeFailure(ctx, registration.GetId(), "ManagedClusterNotFound",
 			"ACM ManagedCluster was not found", false); err != nil {
 			if queue != nil {
-				queue.AddRateLimited(managedClusterName)
+				queue.AddRateLimited(maasQueueKey{spoke: managedClusterName})
 			} else {
 				failures = append(failures, fmt.Errorf("mark missing ManagedCluster %q: %w", managedClusterName, err))
 			}
@@ -471,22 +465,21 @@ func (r *MaaSWorkloadClusterReconciler) ensureInformer(
 	}
 	r.stopWatcher(hub.Name)
 	watchCtx, cancel := context.WithCancel(r.watchContext)
-	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
-	generation := &atomic.Uint64{}
-	generation.Store(r.watcherSequence.Add(1) << 32)
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
+	health := &maasWatchHealth{queue: queue}
 	listWatch := &cache.ListWatch{
 		ListWithContextFunc: func(ctx context.Context, options metav1.ListOptions) (runtime.Object, error) {
 			return remote.Resource(managedClusterGVR).List(ctx, options)
 		},
-		WatchFuncWithContext: maasManagedClusterWatch(remote.Resource(managedClusterGVR).Watch, generation, queue),
+		WatchFuncWithContext: health.watch(remote.Resource(managedClusterGVR).Watch),
 	}
 	informer := cache.NewSharedIndexInformer(
 		cache.ToListWatcherWithWatchListSemantics(listWatch, remote),
 		&unstructured.Unstructured{}, 0, cache.Indexers{},
 	)
-	if err := informer.SetWatchErrorHandlerWithContext(func(_ context.Context, _ *cache.Reflector, err error) {
+	if err := informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, _ *cache.Reflector, err error) {
 		ctrl.Log.Error(err, "MaaS Hub ManagedCluster watch failed")
-		queue.Add(watchQueueKey(maasHubWatchFailedQueueKey, generation.Load()))
+		health.publish(ctx, false, 0)
 	}); err != nil {
 		cancel()
 		queue.ShutDown()
@@ -508,8 +501,8 @@ func (r *MaaSWorkloadClusterReconciler) ensureInformer(
 		<-watchCtx.Done()
 		queue.ShutDown()
 	}()
-	go informer.Run(watchCtx.Done())
-	go r.runManagedClusterQueue(watchCtx, hub.Namespace, hub, remote, queue, generation)
+	go informer.RunWithContext(watchCtx)
+	go r.runManagedClusterQueue(hub, remote, queue)
 	return nil
 }
 
@@ -525,9 +518,35 @@ func (s *maasManagedClusterStream) Stop() {
 	s.Interface.Stop()
 }
 
-func maasManagedClusterWatch(open cache.WatchFuncWithContext, generation *atomic.Uint64,
-	queue workqueue.TypedRateLimitingInterface[string],
-) cache.WatchFuncWithContext {
+// Spoke keys are deduplicated by name. A health event carries a context that
+// expires on the next transition or when the hub watcher stops.
+type maasQueueKey struct {
+	spoke  string
+	health context.Context
+	ready  bool
+}
+
+// Only the reflector changes watch health. The worker receives the context
+// for each transition so a closed stream immediately cancels its work.
+type maasWatchHealth struct {
+	queue   workqueue.TypedRateLimitingInterface[maasQueueKey]
+	current context.Context
+	cancel  context.CancelFunc
+}
+
+func (h *maasWatchHealth) publish(ctx context.Context, ready bool, delay time.Duration) context.Context {
+	if ctx.Err() != nil {
+		return ctx
+	}
+	if h.cancel != nil {
+		h.cancel()
+	}
+	h.current, h.cancel = context.WithCancel(ctx)
+	h.queue.AddAfter(maasQueueKey{health: h.current, ready: ready}, delay)
+	return h.current
+}
+
+func (h *maasWatchHealth) watch(open cache.WatchFuncWithContext) cache.WatchFuncWithContext {
 	return func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
 		streamCtx, cancel := context.WithCancel(ctx)
 		// Bound the handshake, then let the reflector own the stream lifetime.
@@ -539,41 +558,24 @@ func maasManagedClusterWatch(open cache.WatchFuncWithContext, generation *atomic
 			}
 			err = context.DeadlineExceeded
 		}
-		id := generation.Add(1)
 		if err != nil {
 			cancel()
-			queue.Add(watchQueueKey(maasHubWatchFailedQueueKey, id))
+			h.publish(ctx, false, 0)
 			return nil, err
 		}
-		queue.Add(watchQueueKey(maasHubWatchReadyQueueKey, id))
+		ready := h.publish(ctx, true, 0)
 		return &maasManagedClusterStream{Interface: stream, onStop: func() {
-			cancel()
-			// Invalidate queued readiness as soon as the reflector loses this stream.
-			// The failure stays current until another open attempt completes.
-			if ctx.Err() == nil && generation.CompareAndSwap(id, id+1) {
-				queue.Add(watchQueueKey(maasHubWatchFailedQueueKey, id+1))
+			if h.current == ready {
+				// Stop spoke work now, but allow a normal watch renewal one
+				// handshake interval before reporting an outage.
+				h.publish(ctx, false, maasHubProbeTimeout)
 			}
+			cancel()
 		}}, nil
 	}
 }
 
-func watchQueueKey(kind string, generation uint64) string {
-	return fmt.Sprintf("%s%s%d", kind, maasHubWatchEventKeySeparator, generation)
-}
-
-func parseWatchQueueKey(key string) (kind string, generation uint64, ok bool) {
-	for _, candidate := range []string{maasHubWatchFailedQueueKey, maasHubWatchReadyQueueKey} {
-		prefix := candidate + maasHubWatchEventKeySeparator
-		if !strings.HasPrefix(key, prefix) {
-			continue
-		}
-		value, err := strconv.ParseUint(strings.TrimPrefix(key, prefix), 10, 64)
-		return candidate, value, err == nil
-	}
-	return "", 0, false
-}
-
-func enqueueManagedCluster(queue workqueue.TypedRateLimitingInterface[string], object any) {
+func enqueueManagedCluster(queue workqueue.TypedRateLimitingInterface[maasQueueKey], object any) {
 	if deleted, ok := object.(cache.DeletedFinalStateUnknown); ok {
 		object = deleted.Obj
 	} else if deleted, ok := object.(*cache.DeletedFinalStateUnknown); ok {
@@ -581,77 +583,74 @@ func enqueueManagedCluster(queue workqueue.TypedRateLimitingInterface[string], o
 	}
 	managedCluster, ok := object.(*unstructured.Unstructured)
 	if ok && managedCluster.GetName() != "" {
-		queue.Add(managedCluster.GetName())
+		queue.Add(maasQueueKey{spoke: managedCluster.GetName()})
 	}
 }
 
 func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
-	watchCtx context.Context, namespace string, hub *v1alpha1.WorkloadCluster,
-	remote dynamic.Interface, queue workqueue.TypedRateLimitingInterface[string],
-	generation *atomic.Uint64,
+	hub *v1alpha1.WorkloadCluster, remote dynamic.Interface, queue workqueue.TypedRateLimitingInterface[maasQueueKey],
 ) {
-	watchHealthy := false
+	var ready context.Context
 	for {
-		name, shutdown := queue.Get()
+		key, shutdown := queue.Get()
 		if shutdown {
 			return
 		}
-		ctx, cancel := context.WithTimeout(watchCtx, maasReconciliationTimeout)
-		var err error
-		kind, eventGeneration, isWatchEvent := parseWatchQueueKey(name)
-		if isWatchEvent && eventGeneration != generation.Load() {
-			cancel()
-			queue.Done(name)
-			queue.Forget(name)
+		lifetime := key.health
+		if lifetime == nil {
+			lifetime = ready
+		}
+		if lifetime == nil || lifetime.Err() != nil {
+			queue.Forget(key)
+			queue.Done(key)
 			continue
 		}
+		ctx, cancel := context.WithTimeout(lifetime, maasReconciliationTimeout)
+		var err error
 		switch {
-		case isWatchEvent && kind == maasHubWatchFailedQueueKey:
-			watchHealthy = false
+		case key.health != nil && !key.ready:
+			ready = nil
 			err = errors.Join(
 				r.reportHubObservation(ctx, hub, false, maasHubWatchUnavailableReason, maasHubWatchUnavailableMessage),
 				r.markSpokesUnreachable(ctx, hub.Name, maasHubWatchUnavailableReason,
 					"selected MaaS Hub watch is unavailable"),
 			)
-		case isWatchEvent && kind == maasHubWatchReadyQueueKey:
+		case key.ready:
 			var snapshot *unstructured.UnstructuredList
 			snapshot, err = remote.Resource(managedClusterGVR).List(ctx, metav1.ListOptions{})
-			if err == nil {
+			if err == nil && ctx.Err() == nil {
 				err = r.reconcileSpokeSnapshot(ctx, hub, remote, snapshot.Items, queue)
 			}
-			if err == nil && generation.Load() != eventGeneration {
-				// A newer watch owns readiness now; its queued event will report its state.
-				watchHealthy = false
-				break
-			}
-			if err == nil {
+			if err == nil && ctx.Err() == nil {
 				err = r.reportHubObservation(ctx, hub, true, "Reachable", "MaaS Hub and ManagedCluster watch are reachable.")
 			}
 			if err != nil {
 				err = fmt.Errorf("reconcile MaaS Hub state after watch recovery: %w", err)
-			} else {
-				watchHealthy = true
+			} else if ctx.Err() == nil {
+				ready = lifetime
 			}
-		case !isWatchEvent:
-			if !watchHealthy {
-				break
-			}
+		default:
 			var managedCluster *unstructured.Unstructured
-			managedCluster, err = remote.Resource(managedClusterGVR).Get(ctx, name, metav1.GetOptions{})
-			if apierrors.IsNotFound(err) {
-				err = r.reconcileDeletedManagedCluster(ctx, hub.Name, name)
+			managedCluster, err = remote.Resource(managedClusterGVR).Get(ctx, key.spoke, metav1.GetOptions{})
+			if ctx.Err() != nil {
+				err = ctx.Err()
+			} else if apierrors.IsNotFound(err) {
+				err = r.reconcileDeletedManagedCluster(ctx, hub.Name, key.spoke)
 			} else if err == nil {
-				err = r.reconcileManagedCluster(ctx, namespace, hub, remote, managedCluster, true)
+				err = r.reconcileManagedCluster(ctx, hub.Namespace, hub, remote, managedCluster, true)
 			}
+		}
+		if err == nil {
+			err = ctx.Err()
 		}
 		cancel()
-		queue.Done(name)
-		if err != nil {
-			ctrl.Log.Error(err, "failed to reconcile MaaS ManagedCluster", "name", name)
-			queue.AddRateLimited(name)
-			continue
+		if err != nil && lifetime.Err() == nil {
+			ctrl.Log.Error(err, "failed to reconcile MaaS ManagedCluster", "spoke", key.spoke)
+			queue.AddRateLimited(key)
+		} else {
+			queue.Forget(key)
 		}
-		queue.Forget(name)
+		queue.Done(key)
 	}
 }
 
@@ -1066,6 +1065,9 @@ func (r *MaaSWorkloadClusterReconciler) updateWorkloadClusterStatusObject(
 	object.Status = kubernetesWorkloadClusterStatus(statusObject)
 	if reflect.DeepEqual(before, object.Status) {
 		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := r.Client.Status().Patch(ctx, object, clnt.MergeFrom(base)); err != nil {
 		return fmt.Errorf("update projected WorkloadCluster %q status: %w", object.Name, err)

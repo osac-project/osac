@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -39,6 +40,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/watch"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/rest"
 	k8stesting "k8s.io/client-go/testing"
@@ -657,6 +659,7 @@ func TestEnsureInformerReplacesWatcherWhenKubeconfigFingerprintChanges(t *testin
 		Client: kubeClient, WorkloadClustersClient: &maasTestWorkloadClustersClient{
 			registrations: map[string]*privatev1.WorkloadCluster{},
 		},
+		namespace:    hub.Namespace,
 		watchContext: watchContext,
 		watchers:     make(map[string]maasHubWatcher),
 	}
@@ -692,6 +695,7 @@ func TestWatcherContextCancellationShutsDownItsQueue(t *testing.T) {
 		Client: kubeClient, WorkloadClustersClient: &maasTestWorkloadClustersClient{
 			registrations: map[string]*privatev1.WorkloadCluster{},
 		},
+		namespace:    hub.Namespace,
 		watchContext: watchContext,
 		watchers:     make(map[string]maasHubWatcher),
 	}
@@ -701,6 +705,60 @@ func TestWatcherContextCancellationShutsDownItsQueue(t *testing.T) {
 
 	require.Eventually(t, queue.ShuttingDown, time.Second, time.Millisecond,
 		"a canceled watcher must shut down its workqueue so the worker exits")
+}
+
+func TestWatchRenewalPausesSpokesUntilReplacementOpens(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub", Namespace: "osac"}}
+		kube := projectedSpokeTestClientWithIDs(t, hub.Name)
+		r := &MaaSWorkloadClusterReconciler{
+			Client: kube, namespace: hub.Namespace, WorkloadClustersClient: &maasTestWorkloadClustersClient{},
+		}
+		remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{managedClusterGVR: "ManagedClusterList"})
+		queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
+		defer queue.ShutDown()
+		watcherCtx, stopWatcher := context.WithCancel(t.Context())
+		defer stopWatcher()
+		health := maasWatchHealth{queue: queue}
+		open := health.watch(func(context.Context, metav1.ListOptions) (watch.Interface, error) {
+			return watch.NewRaceFreeFake(), nil
+		})
+		go r.runManagedClusterQueue(hub, remote, queue)
+		stream, err := open(watcherCtx, metav1.ListOptions{})
+		require.NoError(t, err)
+		synctest.Wait()
+		available := func() string {
+			return projectedMaaSTestConditionStatus(t, kube, hub.Namespace, hub.Name, "Available")
+		}
+		require.Equal(t, "True", available())
+		remote.ClearActions()
+		stream.Stop()
+		queue.Add(maasQueueKey{spoke: "during-renewal"})
+		synctest.Wait()
+		require.Empty(t, remote.Actions(), "a closed watch cannot process spoke keys during the renewal interval")
+		require.Equal(t, "True", available())
+
+		time.Sleep(maasHubProbeTimeout / 2)
+		replacement, err := open(watcherCtx, metav1.ListOptions{})
+		require.NoError(t, err)
+		synctest.Wait()
+		time.Sleep(maasHubProbeTimeout)
+		synctest.Wait()
+		require.Equal(t, "True", available(), "the old renewal deadline cannot report an outage")
+		remote.ClearActions()
+		queue.Add(maasQueueKey{spoke: "after-renewal"})
+		synctest.Wait()
+		actions := remote.Actions()
+		require.Len(t, actions, 1)
+		require.Equal(t, "get", actions[0].GetVerb())
+
+		replacement.Stop()
+		stopWatcher()
+		time.Sleep(maasHubProbeTimeout)
+		synctest.Wait()
+		require.Equal(t, "True", available(), "a stopped watcher cannot publish a pending outage")
+	})
 }
 
 func TestWatchRecoveryDoesNotPublishReadinessForStaleGeneration(t *testing.T) {
@@ -724,18 +782,18 @@ func TestWatchRecoveryDoesNotPublishReadinessForStaleGeneration(t *testing.T) {
 		<-finishList
 		return true, &unstructured.UnstructuredList{}, nil
 	})
-	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
-	generation := &atomic.Uint64{}
-	generation.Store(1)
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
+	watchCtx, stop := context.WithCancel(t.Context())
+	defer stop()
 	reconciler := &MaaSWorkloadClusterReconciler{
 		Client: kubeClient, WorkloadClustersClient: &maasTestWorkloadClustersClient{registrations: map[string]*privatev1.WorkloadCluster{}},
 		namespace: "osac",
 	}
-	queue.Add(watchQueueKey(maasHubWatchReadyQueueKey, 1))
+	queue.Add(maasQueueKey{health: watchCtx, ready: true})
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone)
-		reconciler.runManagedClusterQueue(context.Background(), "osac", hub, remote, queue, generation)
+		reconciler.runManagedClusterQueue(hub, remote, queue)
 	}()
 
 	select {
@@ -744,7 +802,7 @@ func TestWatchRecoveryDoesNotPublishReadinessForStaleGeneration(t *testing.T) {
 		queue.ShutDown()
 		t.Fatal("recovery snapshot did not start")
 	}
-	generation.Store(2)
+	stop()
 	close(finishList)
 	queue.ShutDown()
 	select {
@@ -937,7 +995,7 @@ func (s *maaSTestWatchInterruption) checkRecovery(t *testing.T, client clnt.Clie
 	require.Eventually(t, func() bool {
 		return projectedMaaSTestCondition(t, client, "osac", hubID, "Available").Reason == maasHubWatchUnavailableReason &&
 			projectedMaaSTestCondition(t, client, "osac", spokeID, "Available").Reason == maasHubWatchUnavailableReason
-	}, 5*time.Second, 10*time.Millisecond)
+	}, maasHubProbeTimeout+5*time.Second, 10*time.Millisecond)
 	select {
 	case <-s.timedOut:
 	case <-time.After(maasHubProbeTimeout + 5*time.Second):
@@ -1452,7 +1510,7 @@ func TestReconcileSnapshotQueuesEveryPresentSpokeIndependently(t *testing.T) {
 	remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
 		managedClusterGVR: "ManagedClusterList",
 	}, managedClusters...)
-	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[string]())
+	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
 	defer queue.ShutDown()
 	reconciler := &MaaSWorkloadClusterReconciler{
 		Client: kubeClient, WorkloadClustersClient: workloadClustersClient, namespace: "osac",
@@ -1464,7 +1522,7 @@ func TestReconcileSnapshotQueuesEveryPresentSpokeIndependently(t *testing.T) {
 	for range managedClusterNames {
 		name, shutdown := queue.Get()
 		require.False(t, shutdown)
-		queued[name] = struct{}{}
+		queued[name.spoke] = struct{}{}
 		queue.Done(name)
 		queue.Forget(name)
 	}

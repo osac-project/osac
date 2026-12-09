@@ -643,11 +643,15 @@ make install-infra PLATFORM=openshift PROFILE=<profile> NS=<ns> \
 
 # Phase 2: select the driver
 make install-osac PLATFORM=openshift PROFILE=<profile> NS=<ns> \
+  INFRA_VALUES=my-infra-values.yaml \
   INSTANCE_VALUES=my-values.yaml INGRESS_DRIVER=gatewayapi
 ```
 
 (`<profile>` and `<ns>` are the same values every install target needs;
-see the Makefile's input validation for the accepted spellings.)
+see the Makefile's input validation for the accepted spellings. Pass
+`INFRA_VALUES` in Phase 2 as well: the installer's PostgreSQL
+prerequisite check reads it, so it must see the same infra values file
+Phase 1 installed with.)
 
 (Make selects profile values files by default, so pass
 `INFRA_VALUES`/`INSTANCE_VALUES` explicitly when your prepared

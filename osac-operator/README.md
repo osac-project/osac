@@ -111,9 +111,12 @@ defaults):
 - `OSAC_CSI_INSTALL_ENABLED` — when `true`, launch one job per Ready
   ClusterOrder that installs the OSAC CSI driver for that cluster, and report
   its outcome in the ClusterOrder's `CSIDriverReady` condition (default:
-  `false`). The Helm value `csiInstall.enabled` sets it.
+  `false`). The Helm value `csiInstall.enabled` sets it. Upgrade the
+  ClusterOrder CRD (operator-crds chart) before enabling it; an older CRD
+  drops `status.csiInstallJobs`, so the job would be launched again.
 - `OSAC_CSI_INSTALL_AAP_PROVISION_TEMPLATE` — template of that job (default:
-  `{prefix}-install-cluster-csi`).
+  `{prefix}-install-cluster-csi`). The template must exist in AAP before the
+  job is enabled; otherwise every launch fails and `CSIDriverReady` reports it.
 
 Networking controllers launch one job template per network manager task:
 `{prefix}-{task with dashes}` (e.g. `osac-create-subnet`,

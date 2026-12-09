@@ -35,6 +35,63 @@ Start it on a pull request with `/test bmaas-agentless`; it is manual-only and d
 The suite has its own `E2E / BMaaS Agentless Full Install` line and uses the AgentlessNet deploy workflow from
 osac-test-infra. It stops after confirming the lab is ready; creating a BareMetalInstance is a separate follow-up suite.
 
+## BMF WireMock test image
+
+The BMF NetBox job runs Envtest and then the Kind suite. The Kind NetBox and
+Secret API fixtures use the same prepared image as Envtest. The Metal3 suite
+and full-install E2E use their own infrastructure. Pull request and merge queue
+CI select the BMF job through the integration matrix. The scheduled and
+manually dispatched Integration Tests workflow and the nightly/release
+integration calls use the same preparation. Flake detection prepares the
+image once before dispatching the repetitions. Select a ref containing the
+WireMock resolver when manually testing a historical commit.
+
+The tag in `quay.io/osac-project/wiremock` is the full SHA-256 of the
+`bare-metal-fulfillment-operator/Containerfile.wiremock` bytes and the Buildx
+settings in `bare-metal-fulfillment-operator/test/wiremock/image.py`. The
+recipe pins the base manifest and verifies the gRPC JAR by checksum. The build
+uses Linux AMD64 and has an empty context. Runtime mappings, descriptors and
+source commits are outside the key. Keep published content-addressed tags
+available for reruns. Update the recipe in a PR to change the image inputs.
+
+A hit supplies a validated Quay digest. On a confirmed manifest 404, a PR,
+merge queue entry or run testing a different ref builds locally, uploads a
+one-day artifact and passes its ID and image tag to the tests. Envtest loads
+the archive into Docker and Kind loads the same archive into its nodes.
+Authentication failures, timeouts and other registry errors fail preparation.
+
+### Publisher setup and first run
+
+On the upstream repository, create the GitHub Actions environment
+`wiremock-test-image` and restrict deployment to the branch `main`. In the
+public Quay repository, grant a dedicated robot account write access only to
+`osac-project/wiremock`. Add its username and token as environment secrets
+`WIREMOCK_QUAY_USERNAME` and `WIREMOCK_QUAY_TOKEN`. Restrict other writers so
+the full-hash tags remain immutable. The publication job requires the upstream
+`main` event SHA and an eligible push, schedule or manual dispatch.
+
+After merging the workflow, check **WireMock test image** for the main push.
+For a new key, the publication job should report `Published WireMock` with the
+verified digest. Dispatch **Integration Tests** from upstream `main` and confirm
+the cache hit reports the same digest and the BMF Envtest and Kind steps pass.
+Use the run URLs, full key and digest as rollout evidence.
+
+### Retry and rollback
+
+Identical trusted misses queue by build key. The publisher rechecks Quay after
+acquiring its slot, so a previously published digest can satisfy later runs.
+GitHub can cancel additional waiting jobs when the 100-job queue is full.
+Retry a failed or cancelled main publication by rerunning it or dispatching
+**WireMock test image** from the desired current `main` revision. A push that
+completed before a later failure will be picked up by the next lookup.
+
+Use **Re-run all jobs** if a retry references an expired WireMock artifact.
+This repeats preparation for the run's original commit and selects a fresh
+archive if the image is still absent. To roll back an image change, revert the
+build-input change on `main` to restore the previous content key. For local
+diagnosis, set `WIREMOCK_IMAGE` to the known-good digest explicitly.
+[Local BMF commands](../docs/testing/bare-metal-fulfillment-operator.md#wiremock-image-for-local-tests).
+
 ## A merge queue entry that fails
 
 The merge queue runs `CI` and the E2E suites on the same commit. When something that is required fails there, everything

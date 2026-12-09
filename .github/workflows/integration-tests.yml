@@ -25,6 +25,18 @@ on:  # yamllint disable-line rule:truthy
         description: Suffix for diagnostic artifacts when repeating tests
         type: string
         default: ""
+      wiremock_prepared:
+        description: A parent workflow owns WireMock preparation for the run
+        type: boolean
+        default: false
+      wiremock_image:
+        description: WireMock reference from the parent workflow
+        type: string
+        default: ""
+      wiremock_artifact_id:
+        description: Same-run WireMock archive ID from the parent workflow
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -37,6 +49,7 @@ jobs:
       contents: read
     outputs:
       tests: ${{ steps.tests.outputs.tests }}
+      bmf: ${{ steps.tests.outputs.bmf }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -53,7 +66,34 @@ jobs:
                 then . as $test | range(1; .fulfillment_group_count + 1) as $number
                   | $test + {fulfillment_group: $number}
                 else . end ]')
-          echo "tests=${tests}" >> "$GITHUB_OUTPUT"
+          jq -r '
+            def bmf: .kind == "it-bare-metal-fulfillment-operator";
+            {tests: map(select(bmf | not)), bmf: first(.[] | select(bmf)) // null}
+            | to_entries[] | "\(.key)=\(.value | tojson)"
+          ' <<< "$tests" >> "$GITHUB_OUTPUT"
+
+  wiremock:
+    name: WireMock
+    needs: plan
+    if: inputs.wiremock_prepared != true && needs.plan.outputs.bmf != 'null'
+    uses: ./.github/workflows/wiremock-image.yml
+    with:
+      commit: ${{ inputs.commit || '' }}
+
+  bmf:
+    name: ${{ fromJSON(needs.plan.outputs.bmf).id }}
+    needs: [plan, wiremock]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.bmf != 'null' &&
+      (needs.wiremock.result == 'success' || (inputs.wiremock_prepared == true && inputs.wiremock_image != ''))
+    uses: ./.github/workflows/tests.yml
+    with:
+      commit: ${{ inputs.commit || '' }}
+      kind: it-bare-metal-fulfillment-operator
+      timeout: ${{ fromJSON(needs.plan.outputs.bmf).timeout || 360 }}
+      artifact_suffix: ${{ inputs.artifact_suffix || '' }}
+      wiremock_image: ${{ inputs.wiremock_image || needs.wiremock.outputs.image }}
+      wiremock_artifact_id: ${{ inputs.wiremock_artifact_id || needs.wiremock.outputs.artifact }}
 
   tests:
     name: ${{ matrix.id }}

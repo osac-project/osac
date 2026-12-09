@@ -20,12 +20,12 @@ package wiremock
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
+	"os"
 	"strings"
 	"time"
 
@@ -37,9 +37,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-//go:embed image.txt
-var wireMockImage string
-
 const httpPort = "8080/tcp"
 
 // Start runs an isolated WireMock instance on a dynamically assigned loopback
@@ -48,7 +45,10 @@ func Start(ctx context.Context) (string, func() error, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 
-	image := strings.TrimSpace(wireMockImage)
+	image := strings.TrimSpace(os.Getenv("WIREMOCK_IMAGE"))
+	if image == "" {
+		return "", nil, errors.New("WIREMOCK_IMAGE is required; use make test or set it to a prepared WireMock image")
+	}
 	instance, err := testcontainers.Run(ctx, image,
 		testcontainers.WithExposedPorts(httpPort),
 		testcontainers.WithHostConfigModifier(func(config *container.HostConfig) {
@@ -67,7 +67,11 @@ func Start(ctx context.Context) (string, func() error, error) {
 		return instance.Terminate(cleanupCtx, testcontainers.StopTimeout(time.Second))
 	}
 	if err != nil {
-		return "", nil, errors.Join(fmt.Errorf("start WireMock image %s: %w", image, err), stop())
+		startErr := fmt.Errorf("start WireMock image %s: %w", image, err)
+		if instance != nil {
+			startErr = errors.Join(startErr, stop())
+		}
+		return "", nil, startErr
 	}
 
 	baseURL, err := instance.PortEndpoint(ctx, httpPort, "http")

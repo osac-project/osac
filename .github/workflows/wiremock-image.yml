@@ -1,0 +1,135 @@
+---
+name: WireMock test image
+
+on:  # yamllint disable-line rule:truthy
+  push:
+    branches: [main]
+    paths:
+      - bare-metal-fulfillment-operator/Containerfile.wiremock
+      - bare-metal-fulfillment-operator/test/wiremock/image.py
+      - .github/workflows/wiremock-image.yml
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      commit:
+        description: Commit under test, or empty for the event commit
+        type: string
+        default: ""
+    outputs:
+      image:
+        description: Digest reference or local tag for this run's archive
+        value: ${{ jobs.prepare.outputs.image || jobs.publish.outputs.image }}
+      artifact:
+        description: Same-run artifact ID, set only for a local build
+        value: ${{ jobs.prepare.outputs.artifact }}
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Resolve WireMock test image
+    # On a direct dispatch, a fork or a topic branch can use the read-only path.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      image: ${{ steps.lookup.outputs.image || steps.build.outputs.image }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      key: ${{ steps.lookup.outputs.key }}
+      publish: ${{ steps.lookup.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: Look up the build key on Quay
+        id: lookup
+        env:
+          TRUSTED: >-
+            ${{ github.repository == 'osac-project/osac' && github.ref == 'refs/heads/main' &&
+                (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+                (inputs.commit == '' || inputs.commit == github.sha) }}
+        run: |
+          set -euo pipefail
+          resolver=bare-metal-fulfillment-operator/test/wiremock/image.py
+          key=$(python3 "$resolver" key)
+          image=$(python3 "$resolver" lookup)
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          if [[ "$image" != miss ]]; then
+            echo "WireMock cache hit: $image"
+            echo "image=$image" >> "$GITHUB_OUTPUT"
+          elif [[ "$TRUSTED" == true ]]; then
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "miss=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build the local image once
+        if: steps.lookup.outputs.miss == 'true'
+        id: build
+        run: |
+          set -euo pipefail
+          image=$(python3 bare-metal-fulfillment-operator/test/wiremock/image.py build)
+          docker save -o "$RUNNER_TEMP/wiremock.tar" "$image"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+      - name: Upload the local WireMock image
+        if: steps.lookup.outputs.miss == 'true'
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: wiremock-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/wiremock.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    name: Publish WireMock test image
+    needs: prepare
+    if: >-
+      needs.prepare.outputs.publish == 'true' &&
+      github.repository == 'osac-project/osac' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      (inputs.commit == '' || inputs.commit == github.sha)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: wiremock-test-image
+    concurrency:
+      group: wiremock-test-image-${{ needs.prepare.outputs.key }}
+      cancel-in-progress: false
+      queue: max
+    outputs:
+      image: ${{ steps.lookup.outputs.image || steps.push.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Recheck the key after acquiring the lock
+        id: lookup
+        env:
+          EXPECTED_KEY: ${{ needs.prepare.outputs.key }}
+        run: |
+          set -euo pipefail
+          resolver=bare-metal-fulfillment-operator/test/wiremock/image.py
+          test "$(python3 "$resolver" key)" = "$EXPECTED_KEY"
+          image=$(python3 "$resolver" lookup)
+          if [[ "$image" == miss ]]; then
+            echo "miss=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "WireMock was published while waiting: $image"
+            echo "image=$image" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Log in to Quay with the test-image robot
+        if: steps.lookup.outputs.miss == 'true'
+        uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0  # v4.4.0
+        with:
+          registry: quay.io
+          username: ${{ secrets.WIREMOCK_QUAY_USERNAME }}
+          password: ${{ secrets.WIREMOCK_QUAY_TOKEN }}
+      - name: Build and publish the verified image
+        if: steps.lookup.outputs.miss == 'true'
+        id: push
+        run: |
+          set -euo pipefail
+          image=$(python3 bare-metal-fulfillment-operator/test/wiremock/image.py publish)
+          echo "Published WireMock: $image"
+          echo "image=$image" >> "$GITHUB_OUTPUT"

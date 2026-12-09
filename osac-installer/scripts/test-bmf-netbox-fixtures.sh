@@ -5,6 +5,11 @@ set -euo pipefail
 
 bmf_dir=../bare-metal-fulfillment-operator
 testdata="$bmf_dir/test/integration/testdata"
+wiremock_image=$(python3 "$bmf_dir/test/wiremock/image.py" resolve)
+wiremock_pull_policy=IfNotPresent
+if [[ "$wiremock_image" == localhost/wiremock:* ]]; then
+    wiremock_pull_policy=Never
+fi
 
 annotate_fixture_resource() {
     kubectl annotate --local -f - -o yaml \
@@ -36,10 +41,11 @@ kubectl create configmap bmf-secret-api-fixture-descriptors -n "$NS" \
 # Recreate the fixtures for each run so that claims and scripted responses cannot carry over.
 kubectl delete -n "$NS" deployment/bmf-netbox-fixture pod/bmf-secret-api-fixture --ignore-not-found
 token=$(openssl rand -hex 24)
-wiremock_image=$(cat "$bmf_dir/test/wiremock/image.txt")
-sed -e "s|@WIREMOCK_IMAGE@|$wiremock_image|" -e "s/@NETBOX_TOKEN@/$token/" "$testdata/netbox.yaml" \
+sed -e "s|@WIREMOCK_IMAGE@|$wiremock_image|" -e "s/@WIREMOCK_PULL_POLICY@/$wiremock_pull_policy/" \
+    -e "s/@NETBOX_TOKEN@/$token/" "$testdata/netbox.yaml" \
     | kubectl apply -n "$NS" -f -
-sed -e "s/@NAMESPACE@/$NS/g" -e "s|@WIREMOCK_IMAGE@|$wiremock_image|" "$testdata/secret-api.yaml" \
+sed -e "s|@WIREMOCK_IMAGE@|$wiremock_image|" -e "s/@WIREMOCK_PULL_POLICY@/$wiremock_pull_policy/" \
+    -e "s/@NAMESPACE@/$NS/g" "$testdata/secret-api.yaml" \
     | kubectl apply -n "$NS" -f -
 
 kubectl wait -n "$NS" --for=condition=Ready pod/bmf-secret-api-fixture --timeout=3m

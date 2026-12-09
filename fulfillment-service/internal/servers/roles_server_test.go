@@ -249,10 +249,14 @@ var _ = Describe("Public roles server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = rolesServer.Delete(ctx, publicv1.RolesDeleteRequest_builder{
+			deleteResponse, err := rolesServer.Delete(ctx, publicv1.RolesDeleteRequest_builder{
 				Id: createResponse.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResponse.GetObject().GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Returns error when getting cloud-provider role", func() {

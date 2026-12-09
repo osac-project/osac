@@ -32,13 +32,14 @@ def resource(manifests: list[dict], kind: str, name: str) -> dict:
 
 def check_vendor() -> None:
     assert not render(BACKENDS, "vast.protocols.nfs.enabled=true")
-    block_only = render(BACKENDS, "vast.enabled=true")
+    block_values = ("vast.enabled=true", "vast.protocols.block.enabled=true")
+    block_only = render(BACKENDS, *block_values)
     block = resource(block_only, "Deployment", BLOCK)
     block_service = resource(block_only, "Service", BLOCK)
     assert [c["name"] for c in block["spec"]["template"]["spec"]["containers"]] == ["vast-csi"]
     assert not any(r["metadata"]["name"].startswith(NFS) for r in block_only)
 
-    mixed = render(BACKENDS, "vast.enabled=true", "vast.protocols.nfs.enabled=true")
+    mixed = render(BACKENDS, *block_values, "vast.protocols.nfs.enabled=true")
     assert resource(mixed, "Deployment", BLOCK) == block
     assert resource(mixed, "Service", BLOCK) == block_service
     nfs = resource(mixed, "Deployment", NFS)
@@ -85,17 +86,15 @@ def check_vendor() -> None:
     volumes = resource(nfs_only, "Deployment", NFS)["spec"]["template"]["spec"]["volumes"]
     assert next(v["secret"]["secretName"] for v in volumes if v["name"] == "csi-serving-cert") == "external-csi-cert"
 
-    legacy_block = render(BACKENDS, "vast.enabled=true", "vast.protocols=null")
-    assert legacy_block == block_only
     try:
-        render(BACKENDS, "vast.enabled=true", "vast.config.plugin=csi")
+        render(BACKENDS, *block_values, "vast.config.plugin=csi")
     except subprocess.CalledProcessError as error:
         assert "vast.protocols.nfs.enabled=true" in error.stderr
         assert "vendorControllers.vast/nfs" in error.stderr
     else:
         raise AssertionError("legacy VAST NFS plugin must fail with migration instructions")
     legacy_nfs = render(
-        BACKENDS, "vast.enabled=true", "vast.protocols.nfs.enabled=true",
+        BACKENDS, *block_values, "vast.protocols.nfs.enabled=true",
         "vast.protocols.nfs.tls=null", "vast.protocols.nfs.envoy=null",
     )
     assert legacy_nfs == mixed

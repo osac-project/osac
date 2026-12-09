@@ -86,12 +86,14 @@ keys `vast` and `vast/nfs`). Use
 RPCs, so node-side NVMe probes (which require the host FS at `/host`) are
 skipped, avoiding the block plugin's CrashLoopBackOff under `controller_and_node`.
 
-The previous `vast.config.plugin: csi` or `vast.config.plugin: nfs` setting
-cannot be translated silently: NFS now uses a separate TLS Service and the
-operator needs its `vast/nfs` route. Remove `vast.config.plugin` from the
-upgrade values, enable `vast.protocols.nfs.enabled`, and configure the operator
-route before upgrading an NFS deployment. The chart fails with migration
-guidance if it still sees the old setting.
+If your release used `vast.config.plugin`, prepare a complete values file that
+keeps your custom settings and removes that key. Enable the protocols the release
+uses. For NFS, set `vast.protocols.nfs.enabled: true` and configure the operator's
+`vast/nfs` route to the new TLS Service.
+
+On the first upgrade, pass `--reset-values -f migrated-values.yaml`. With
+`--reuse-values`, Helm keeps the stored `vast.config.plugin` even when the file
+omits it, and the chart rejects the upgrade.
 
 #### VAST NFS CSI TLS
 

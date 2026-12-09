@@ -574,9 +574,9 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 // caasBlockedWithoutVMaaSClass reports whether the CaaS stage must not run when
 // no VMaaS StorageClass resolved. The stage runs only when at least one OSAC
 // tier definition resolved, no catalog tier was skipped during resolution, and
-// Stage 1 reports the storage backends ready (hubSecretReady). When it is held
-// back only by a skipped tier, it logs the tenant and emits a StorageTiersSkipped
-// Warning event.
+// Stage 1 reports the storage backends ready (hubSecretReady). When a skipped
+// tier holds it back, including when every tier was skipped, it logs the tenant
+// and emits a StorageTiersSkipped Warning event.
 func (r *StorageReconciler) caasBlockedWithoutVMaaSClass(
 	ctx context.Context,
 	tenant *v1alpha1.Tenant,
@@ -585,7 +585,7 @@ func (r *StorageReconciler) caasBlockedWithoutVMaaSClass(
 	osacTiers []provisioning.TierDefinition,
 	skippedOSACTiers bool,
 ) bool {
-	if hubSecretReady && len(osacTiers) > 0 && skippedOSACTiers {
+	if hubSecretReady && skippedOSACTiers {
 		ctrllog.FromContext(ctx).Info("CaaS cluster storage is waiting: a catalog storage tier was skipped during resolution",
 			"tenant", tenantName)
 		r.Recorder.Eventf(tenant, nil, corev1.EventTypeWarning, "StorageTiersSkipped", "Provision",

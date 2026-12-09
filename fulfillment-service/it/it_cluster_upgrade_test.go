@@ -52,7 +52,7 @@ var _ = Describe("Cluster upgrade", func() {
 		defaultImage         string
 		defaultVersionName   string
 		defaultVersionSemver string
-		network              catalogItemNetworkFixture
+		network              resourceNetworkFixture
 	)
 
 	BeforeEach(func() {
@@ -62,7 +62,7 @@ var _ = Describe("Cluster upgrade", func() {
 		// Pin explicit ready networking so upgrade Creates survive tenant
 		// default readiness flipping to False between setup and Create
 		// (OSAC-7261 / same pattern as OSAC-7224 Version suite).
-		network = createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network = createNetworkFixture(ctx, usersGroup, "")
 		clustersClient = publicv1.NewClustersClient(tool.ExternalView().UserConn())
 		privateClusters = privatev1.NewClustersClient(tool.InternalView().AdminConn())
 		clusterVersions = privatev1.NewClusterVersionsClient(tool.InternalView().AdminConn())
@@ -167,6 +167,7 @@ var _ = Describe("Cluster upgrade", func() {
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		cluster := created.GetObject()
+		Expect(cluster.GetSpec().GetNetworkAttachment().GetSubnet().GetId()).To(Equal(network.subnetID))
 		deferClusterDeletion(cluster.GetId(), tool.ExternalView().UserConn())
 		return cluster
 	}

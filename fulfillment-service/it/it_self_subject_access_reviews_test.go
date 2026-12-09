@@ -41,7 +41,6 @@ var _ = Describe("SelfSubjectAccessReview", func() {
 		tenantName                string
 		templateID                string
 		instanceTypeID            string
-		tenantNetwork             resourceNetworkFixture
 	)
 
 	BeforeEach(func() {
@@ -63,9 +62,6 @@ var _ = Describe("SelfSubjectAccessReview", func() {
 		normalUserReviewClient = publicv1.NewSelfSubjectAccessReviewsClient(normalUserConn)
 
 		tenantName = "engineering"
-		// Explicit READY networking so auth-success Creates do not race mutable
-		// tenant DefaultNetworkingReady (OSAC-7261 / OSAC-7224 pattern).
-		tenantNetwork = createCatalogItemNetworkFixture(ctx, tenantName, "")
 
 		// Create a bare metal instance type for the explicit cluster node sets.
 		templateClient := privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
@@ -184,6 +180,7 @@ var _ = Describe("SelfSubjectAccessReview", func() {
 
 				// Verify actual operation succeeds
 				clusterName := fmt.Sprintf("test-cluster-%s", uuid.New()[24:32])
+				tenantNetwork := createNetworkFixture(ctx, tenantName, "")
 				createResp, err := systemAdminClustersClient.Create(ctx, publicv1.ClustersCreateRequest_builder{
 					Object: publicv1.Cluster_builder{
 						Metadata: publicv1.Metadata_builder{
@@ -245,6 +242,7 @@ var _ = Describe("SelfSubjectAccessReview", func() {
 
 				// Verify actual operation succeeds
 				clusterName := fmt.Sprintf("test-cluster-%s", uuid.New()[24:32])
+				tenantNetwork := createNetworkFixture(ctx, tenantName, "")
 				createResp, err := tenantAdminClustersClient.Create(
 					ctx,
 					publicv1.ClustersCreateRequest_builder{
@@ -529,7 +527,6 @@ var _ = Describe("SelfSubjectAccessReview", func() {
 
 	Describe("Reader permissions", func() {
 		It("allows a reader to check permissions without performing the checked operation", func() {
-			_, _ = getOrCreateTenantDefaultNetworkClassFixture(ctx)
 			readerConn, _ := createReaderRoleBindingAndConnection(ctx, "ben", "tenant-reader")
 			readerReviewClient := publicv1.NewSelfSubjectAccessReviewsClient(readerConn)
 			readerClustersClient := publicv1.NewClustersClient(readerConn)

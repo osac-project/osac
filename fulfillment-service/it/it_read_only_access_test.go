@@ -42,7 +42,6 @@ var _ = Describe("Reader API access", func() {
 	)
 
 	BeforeEach(func(ctx context.Context) {
-		_, _ = getOrCreateTenantDefaultNetworkClassFixture(ctx)
 		assets = readerTestAssets{
 			instanceTypeID: createCatalogItemBareMetalInstanceTypeFixture(ctx, ""),
 			templateID:     createCatalogItemClusterTemplateFixture(ctx, nil, nil),
@@ -193,13 +192,14 @@ func createReaderTestCluster(
 	assets readerTestAssets,
 ) *publicv1.Cluster {
 	GinkgoHelper()
-	network := createCatalogItemNetworkFixture(ctx, tenant, "")
+	network := createNetworkFixture(ctx, tenant, "")
 	client := publicv1.NewClustersClient(conn)
 	request := readerTestClusterCreateRequest(name, tenant, assets)
 	request.GetObject().GetSpec().SetNetworkAttachment(network.clusterAttachment())
 	response, err := client.Create(ctx, request)
 	Expect(err).ToNot(HaveOccurred())
 	cluster := response.GetObject()
+	Expect(cluster.GetSpec().GetNetworkAttachment().GetSubnet().GetId()).To(Equal(network.subnetID))
 	deferClusterDeletion(cluster.GetId(), tool.InternalView().AdminConn())
 	return cluster
 }

@@ -1075,7 +1075,7 @@ var _ = Describe("Cluster Catalog Item add-on operator policies", Label("catalog
 	It("returns a shared operator policy and applies locked references to the cluster spec", func(ctx context.Context) {
 		// This spec covers add-on operator policies, so supply networking
 		// explicitly instead of relying on tenant defaults.
-		network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network := createNetworkFixture(ctx, usersGroup, "")
 		operator := createCatalogItemAddOnOperatorFixture(ctx, resourceFixtureName())
 		bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 		version := createCatalogItemClusterVersionFixture(ctx, "4.20.0")

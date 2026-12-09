@@ -15,32 +15,22 @@ package spendstatus
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
-	"text/tabwriter"
 	"time"
-	"unicode"
 
 	"github.com/spf13/cobra"
 	"google.golang.org/grpc"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/statusdisplay"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
-)
-
-const (
-	formatTable = "table"
-	formatJson  = "json"
-	formatYaml  = "yaml"
 )
 
 // Cmd creates the command that shows the spend status of one tenant.
@@ -59,7 +49,7 @@ func Cmd() *cobra.Command {
 		Args:    cobra.MaximumNArgs(1),
 		RunE:    runner.run,
 	}
-	result.Flags().StringVarP(&runner.format, "output", "o", formatTable, outputFlagHelp)
+	result.Flags().StringVarP(&runner.format, "output", "o", statusdisplay.FormatTable, outputFlagHelp)
 	return result
 }
 
@@ -70,9 +60,14 @@ type runnerContext struct {
 // run fetches the spend status over gRPC and renders it in the requested format.
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	if c.format != formatTable && c.format != formatJson && c.format != formatYaml {
-		return fmt.Errorf("unknown output format '%s', should be '%s', '%s' or '%s'",
-			c.format, formatTable, formatJson, formatYaml)
+	if err := statusdisplay.ValidateFormat(c.format); err != nil {
+		return err
+	}
+	// The tenant guidance below is useless to a machine that has never logged in, because selecting a tenant needs the
+	// login first, so the login is checked before the tenant:
+	cfg := config.SettingsFromContext(ctx)
+	if !cfg.Armed() {
+		return fmt.Errorf("there is no configuration, run the 'login' command")
 	}
 	tenant := ""
 	if len(args) > 0 {
@@ -85,10 +80,6 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf(
 			"there is no tenant, specify one with the '--tenant' flag or select one with the 'tenant' command",
 		)
-	}
-	cfg := config.SettingsFromContext(ctx)
-	if !cfg.Armed() {
-		return fmt.Errorf("there is no configuration, run the 'login' command")
 	}
 	conn, err := cfg.Connect(ctx, cmd.Flags())
 	if err != nil {
@@ -134,39 +125,16 @@ func (c *runnerContext) get(ctx context.Context, conn *grpc.ClientConn, private 
 
 // render writes the status as a table, JSON or YAML.
 func render(ctx context.Context, console *terminal.Console, format string, status proto.Message) error {
-	if format == formatTable {
-		switch status := status.(type) {
-		case *publicv1.SpendStatus:
-			return renderTable(console, status)
-		case *privatev1.SpendStatus:
-			return renderTable(console, status)
-		}
-		return fmt.Errorf("unexpected spend status type %T", status)
+	if format != statusdisplay.FormatTable {
+		return statusdisplay.RenderStructured(ctx, console, format, status)
 	}
-	object, err := anypb.New(status)
-	if err != nil {
-		return fmt.Errorf("failed to encode spend status: %w", err)
+	switch status := status.(type) {
+	case *publicv1.SpendStatus:
+		return renderTable(console, status)
+	case *privatev1.SpendStatus:
+		return renderTable(console, status)
 	}
-	data, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(object)
-	if err != nil {
-		return fmt.Errorf("failed to encode spend status: %w", err)
-	}
-	var value any
-	if err := json.Unmarshal(data, &value); err != nil {
-		return fmt.Errorf("failed to encode spend status: %w", err)
-	}
-	if format == formatJson {
-		console.RenderJson(ctx, value)
-	} else {
-		console.RenderYaml(ctx, value)
-	}
-	return nil
-}
-
-// enumValue is the shape shared by all the spend status enumerations.
-type enumValue interface {
-	~int32
-	String() string
+	return fmt.Errorf("unexpected spend status type %T", status)
 }
 
 // amountValue is the shape shared by the public and private amount messages.
@@ -176,7 +144,7 @@ type amountValue interface {
 }
 
 // renderTable uses the same columns for both API versions without registering a collection layout.
-func renderTable[S, F, E, P, R enumValue, A amountValue](console *terminal.Console, status interface {
+func renderTable[S, F, E, P, R statusdisplay.Enum, A amountValue](console *terminal.Console, status interface {
 	GetTenant() string
 	GetFundingMode() F
 	GetBalance() A
@@ -188,38 +156,28 @@ func renderTable[S, F, E, P, R enumValue, A amountValue](console *terminal.Conso
 	GetRetrievedAt() *timestamppb.Timestamp
 	GetStaleness() *durationpb.Duration
 }) error {
-	writer := tabwriter.NewWriter(console, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(writer, "TENANT\tFUNDING-MODE\tBALANCE\tREMAINING-%\tSTATUS\tELIGIBILITY\tRETRIEVED\tAGE")
-	fmt.Fprintln(writer, strings.Join([]string{
-		orDash(status.GetTenant()),
-		enumLabel(status.GetFundingMode(), "SPEND_FUNDING_MODE_"),
-		amountLabel(status.GetBalance()),
-		percentageLabel(
-			status.GetRemainingPercentage(),
-			enumLabel(status.GetRemainingPercentageSource(), "SPEND_VALUE_SOURCE_"),
-		),
-		statusLabel(status.GetState(), status.GetUnknownReason()),
-		enumLabel(status.GetProvisioningEligibility(), "SPEND_PROVISIONING_ELIGIBILITY_"),
-		retrievedLabel(status.GetRetrievedAt()),
-		ageLabel(status.GetStaleness()),
-	}, "\t"))
-	return writer.Flush()
-}
-
-// enumLabel renders an enum value without its API prefix, and a dash for the unset value.
-func enumLabel[E enumValue](value E, prefix string) string {
-	if int32(value) == 0 {
-		return "-"
-	}
-	if label, ok := strings.CutPrefix(value.String(), prefix); ok {
-		return label
-	}
-	return fmt.Sprintf("UNKNOWN:%d", value)
+	return statusdisplay.WriteTable(
+		console,
+		[]string{"TENANT", "FUNDING-MODE", "BALANCE", "REMAINING-%", "STATUS", "ELIGIBILITY", "RETRIEVED", "AGE"},
+		[]string{
+			statusdisplay.OrDash(status.GetTenant()),
+			statusdisplay.EnumLabel(status.GetFundingMode(), "SPEND_FUNDING_MODE_"),
+			amountLabel(status.GetBalance()),
+			percentageLabel(
+				status.GetRemainingPercentage(),
+				statusdisplay.EnumLabel(status.GetRemainingPercentageSource(), "SPEND_VALUE_SOURCE_"),
+			),
+			statusLabel(status.GetState(), status.GetUnknownReason()),
+			statusdisplay.EnumLabel(status.GetProvisioningEligibility(), "SPEND_PROVISIONING_ELIGIBILITY_"),
+			retrievedLabel(status.GetRetrievedAt()),
+			ageLabel(status.GetStaleness()),
+		},
+	)
 }
 
 // amountLabel renders an amount as decimal text followed by its currency, and a dash when the provider sent none.
 func amountLabel[A amountValue](amount A) string {
-	return orDash(strings.TrimSpace(amount.GetAmount() + " " + amount.GetCurrency()))
+	return statusdisplay.OrDash(strings.TrimSpace(amount.GetAmount() + " " + amount.GetCurrency()))
 }
 
 // percentageLabel renders the remaining percentage and marks a value that OSAC derived instead of the provider.
@@ -228,16 +186,16 @@ func percentageLabel(percentage, source string) string {
 		return "-"
 	}
 	if source == "DERIVED" {
-		return orDash(percentage) + " (derived)"
+		return statusdisplay.OrDash(percentage) + " (derived)"
 	}
-	return orDash(percentage)
+	return statusdisplay.OrDash(percentage)
 }
 
 // statusLabel renders the provider state, with the reason when the state is unknown.
-func statusLabel[S, R enumValue](state S, reason R) string {
-	label := enumLabel(state, "SPEND_STATE_")
+func statusLabel[S, R statusdisplay.Enum](state S, reason R) string {
+	label := statusdisplay.EnumLabel(state, "SPEND_STATE_")
 	if int32(reason) != 0 {
-		label = fmt.Sprintf("%s(%s)", label, enumLabel(reason, "SPEND_UNKNOWN_REASON_"))
+		label = fmt.Sprintf("%s(%s)", label, statusdisplay.EnumLabel(reason, "SPEND_UNKNOWN_REASON_"))
 	}
 	return label
 }
@@ -256,19 +214,6 @@ func ageLabel(staleness *durationpb.Duration) string {
 		return "-"
 	}
 	return staleness.AsDuration().String()
-}
-
-// orDash replaces an empty value with a dash for table output.
-func orDash(value string) string {
-	if value == "" {
-		return "-"
-	}
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, value)
 }
 
 const shortHelp = `Show the spend status of a tenant`

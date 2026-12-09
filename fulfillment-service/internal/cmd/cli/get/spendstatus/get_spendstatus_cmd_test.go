@@ -36,6 +36,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/statusdisplay"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
@@ -137,7 +138,7 @@ var _ = Describe("render", func() {
 	}
 
 	It("renders a readable table without enum prefixes", func() {
-		output := run(formatTable, funded())
+		output := run(statusdisplay.FormatTable, funded())
 		Expect(output).To(MatchRegexp(
 			`(?m)^customer\s+PREPAID_WALLET\s+250\.00 USD\s+25\.00\s+FUNDED\s+ELIGIBLE\s+2026-01-02T03:04:05Z\s+1\.5s$`,
 		))
@@ -145,7 +146,7 @@ var _ = Describe("render", func() {
 	})
 
 	It("shows the reason of an unknown state and never a zero or a funded state", func() {
-		output := run(formatTable, unknown())
+		output := run(statusdisplay.FormatTable, unknown())
 		Expect(output).To(MatchRegexp(`(?m)^customer\s+-\s+-\s+-\s+UNKNOWN\(NOT_CONFIGURED\)\s+UNKNOWN\s+-\s+-$`))
 		Expect(output).ToNot(ContainSubstring("FUNDED"))
 		Expect(output).ToNot(ContainSubstring("0.00"))
@@ -154,7 +155,7 @@ var _ = Describe("render", func() {
 	It("marks a percentage that OSAC derived", func() {
 		status := funded()
 		status.SetRemainingPercentageSource(publicv1.SpendValueSource_SPEND_VALUE_SOURCE_DERIVED)
-		Expect(run(formatTable, status)).To(ContainSubstring("25.00 (derived)"))
+		Expect(run(statusdisplay.FormatTable, status)).To(ContainSubstring("25.00 (derived)"))
 	})
 
 	It("renders the private type with the same columns as the public type", func() {
@@ -171,12 +172,12 @@ var _ = Describe("render", func() {
 			RetrievedAt:               timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
 			Staleness:                 durationpb.New(1500 * time.Millisecond),
 		}.Build()
-		Expect(run(formatTable, private)).To(Equal(run(formatTable, funded())))
+		Expect(run(statusdisplay.FormatTable, private)).To(Equal(run(statusdisplay.FormatTable, funded())))
 	})
 
 	It("renders JSON with the API field names", func() {
 		var value map[string]any
-		Expect(json.Unmarshal([]byte(run(formatJson, funded())), &value)).To(Succeed())
+		Expect(json.Unmarshal([]byte(run(statusdisplay.FormatJson, funded())), &value)).To(Succeed())
 		Expect(value).To(HaveKeyWithValue("funding_mode", "SPEND_FUNDING_MODE_PREPAID_WALLET"))
 		Expect(value).To(HaveKeyWithValue("remaining_percentage", "25.00"))
 		Expect(value).To(HaveKeyWithValue("@type", "type.googleapis.com/osac.public.v1.SpendStatus"))
@@ -184,7 +185,7 @@ var _ = Describe("render", func() {
 	})
 
 	It("renders a private status with the private type URL", func() {
-		output := run(formatJson, privatev1.SpendStatus_builder{
+		output := run(statusdisplay.FormatJson, privatev1.SpendStatus_builder{
 			Tenant: "customer",
 			State:  privatev1.SpendState_SPEND_STATE_UNKNOWN,
 		}.Build())
@@ -192,7 +193,7 @@ var _ = Describe("render", func() {
 	})
 
 	It("renders YAML with the API field names", func() {
-		output := run(formatYaml, funded())
+		output := run(statusdisplay.FormatYaml, funded())
 		Expect(output).To(ContainSubstring("funding_mode: SPEND_FUNDING_MODE_PREPAID_WALLET"))
 		Expect(output).To(MatchRegexp(`remaining_percentage: "?25\.00"?`))
 	})
@@ -209,10 +210,10 @@ var _ = Describe("render", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(output).To(Equal(string(expected)))
 		},
-		Entry("table, funded", formatTable, funded, "funded.table.golden"),
-		Entry("table, unknown", formatTable, unknown, "unknown.table.golden"),
-		Entry("json, funded", formatJson, funded, "funded.json.golden"),
-		Entry("json, unknown", formatJson, unknown, "unknown.json.golden"),
+		Entry("table, funded", statusdisplay.FormatTable, funded, "funded.table.golden"),
+		Entry("table, unknown", statusdisplay.FormatTable, unknown, "unknown.table.golden"),
+		Entry("json, funded", statusdisplay.FormatJson, funded, "funded.json.golden"),
+		Entry("json, unknown", statusdisplay.FormatJson, unknown, "unknown.json.golden"),
 	)
 })
 

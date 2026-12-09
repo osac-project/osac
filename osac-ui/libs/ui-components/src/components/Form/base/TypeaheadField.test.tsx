@@ -54,4 +54,14 @@ describe('TypeaheadField', () => {
 
     expect(screen.getByTestId('dimension')).toHaveTextContent('compute.gpu.a100');
   });
+
+  it('trims spaces from the free-form input before it reaches the form value', async () => {
+    const user = userEvent.setup();
+    renderField();
+
+    await user.click(screen.getByRole('button', { name: 'Dimension' }));
+    await user.type(screen.getByRole('combobox'), '  custom.dimension.id  ');
+
+    expect(screen.getByTestId('dimension')).toHaveTextContent('custom.dimension.id');
+  });
 });

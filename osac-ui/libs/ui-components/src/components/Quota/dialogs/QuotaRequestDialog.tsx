@@ -144,7 +144,9 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
             });
             addToast({ title: t('Quota increase requested'), variant: 'success' });
             onClose();
-          } catch {}
+          } catch {
+            // ignore
+          }
         }}
       >
         {({ values, isSubmitting, isValid, submitForm }) => {

@@ -65,10 +65,13 @@ const QuotaThresholdDialog = ({
     if (existing?.spec?.dimension) {
       ids.add(existing.spec.dimension);
     }
-    return filterQuotaDimensions([...ids].map(describeQuotaDimension), enabledServices).sort(
-      (left, right) => left.label.localeCompare(right.label),
-    );
-  }, [enabledServices, existing, suggestedDimensions]);
+    return filterQuotaDimensions(
+      [...ids]
+        .map(describeQuotaDimension)
+        .filter((dimension) => !!existing || !takenDimensions.includes(dimension.id)),
+      enabledServices,
+    ).sort((left, right) => left.label.localeCompare(right.label));
+  }, [enabledServices, existing, suggestedDimensions, takenDimensions]);
 
   const validationSchema = useMemo(
     () =>
@@ -146,7 +149,9 @@ const QuotaThresholdDialog = ({
               variant: 'success',
             });
             onClose();
-          } catch {}
+          } catch {
+            // ignore
+          }
         }}
       >
         {({ values, isSubmitting, isValid, submitForm }) => {

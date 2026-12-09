@@ -80,7 +80,7 @@ const QuotaDefaultLimitDialog = ({
       ),
       enabledServices,
     );
-  }, [dimensions, enabledServices, existing, initialDimension]);
+  }, [dimensions, enabledServices, existing, initialDimension, takenDimensions]);
 
   const validationSchema = useMemo(
     () =>
@@ -159,7 +159,9 @@ const QuotaDefaultLimitDialog = ({
               variant: 'success',
             });
             onClose();
-          } catch {}
+          } catch {
+            // ignore
+          }
         }}
       >
         {({ values, isSubmitting, isValid, submitForm }) => {

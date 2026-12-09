@@ -76,10 +76,13 @@ const QuotaLimitDialog = ({
       ...suggestedDimensions,
       ...(projectScope ? [] : (catalog ?? quotaDimensionCatalog()).map((entry) => entry.id)),
     ]);
-    return filterQuotaDimensions([...ids].map(describeQuotaDimension), enabledServices).sort(
-      (left, right) => left.label.localeCompare(right.label),
-    );
-  }, [catalog, enabledServices, projectScope, suggestedDimensions]);
+    return filterQuotaDimensions(
+      [...ids]
+        .map(describeQuotaDimension)
+        .filter((dimension) => !!existing || !takenDimensions.includes(dimension.id)),
+      enabledServices,
+    ).sort((left, right) => left.label.localeCompare(right.label));
+  }, [catalog, enabledServices, existing, projectScope, suggestedDimensions, takenDimensions]);
 
   const initialValues: QuotaLimitValues = {
     dimension: existing?.spec?.dimension ?? initialDimension ?? '',
@@ -177,7 +180,9 @@ const QuotaLimitDialog = ({
               variant: 'success',
             });
             onClose();
-          } catch {}
+          } catch {
+            // ignore
+          }
         }}
       >
         {({ values, isSubmitting, isValid, submitForm }) => {

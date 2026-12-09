@@ -176,7 +176,6 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                         <ResourceStatusLabel
                           status={statusKind[state ?? QuotaLimitRequestState.UNSPECIFIED]}
                           text={stateLabel(state, t)}
-                          noIcon
                         />
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>

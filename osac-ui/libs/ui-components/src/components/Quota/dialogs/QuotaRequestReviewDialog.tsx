@@ -55,7 +55,9 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
         variant: 'success',
       });
       onClose();
-    } catch {}
+    } catch {
+      // ignore
+    }
   };
 
   return (

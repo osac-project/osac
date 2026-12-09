@@ -1,16 +1,11 @@
 import { create } from '@bufbuild/protobuf';
 import { render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { type QuotaUsageDimension, QuotaUsageDimensionSchema, ServiceTier } from '@osac/types';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import QuotaUsageTable from './QuotaUsageTable';
-import * as quotaApi from '../../api/v1/quota';
-
-vi.mock('../../api/v1/quota', () => ({
-  useEnabledQuotaServices: vi.fn(),
-}));
 
 const dimension = (id: string, limit: number, usage: number): QuotaUsageDimension =>
   create(QuotaUsageDimensionSchema, {
@@ -25,20 +20,14 @@ const dimensions = [
   dimension('storage.fast.gib', 0, 0),
 ];
 
-const renderTable = (enabledServices: ServiceTier[]) => {
-  vi.mocked(quotaApi.useEnabledQuotaServices).mockReturnValue(enabledServices);
-  return render(
-    <TestProviders>
+const renderTable = (enabledServices: ServiceTier[]) =>
+  render(
+    <TestProviders apiFixtures={{ enabledServices }}>
       <QuotaUsageTable dimensions={dimensions} ariaLabel="Tenant quota ceiling" />
     </TestProviders>,
   );
-};
 
 describe('QuotaUsageTable', () => {
-  beforeEach(() => {
-    vi.resetAllMocks();
-  });
-
   it('shows the used and limit of every dimension', () => {
     renderTable([ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS]);
 

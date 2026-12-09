@@ -21,29 +21,27 @@ import {
 } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
-import { QuotaScope, type QuotaThreshold } from '@osac/types';
-import {
-  useDeleteQuotaThreshold,
-  useEnabledQuotaServices,
-  useQuotaThresholds,
-  useSaveTenantThreshold,
-} from '@osac/ui-components/api/v1/quota';
+import { QuotaScope, type QuotaThreshold, QuotaThresholds } from '@osac/types';
+import { useDeleteResource, useListAllResources } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import { quotaThresholdsFilter } from '@osac/ui-components/components/Quota/utils/quotaFilters';
+import { useSaveTenantThreshold } from '@osac/ui-components/components/Quota/utils/useSaveTenantThreshold';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
+import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import QuotaActionsMenu from './QuotaActionsMenu';
-import QuotaDimensionName from './QuotaDimensionName';
-import type { QuotaDimensionInfo } from './quotaDimensions';
+import QuotaThresholdDialog from '../dialogs/QuotaThresholdDialog';
+import QuotaActionsMenu from '../shared/QuotaActionsMenu';
+import QuotaDimensionName from '../shared/QuotaDimensionName';
+import type { QuotaDimensionInfo } from '../utils/quotaDimensions';
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
   filterQuotaDimensions,
   quotaDomainLabel,
-} from './quotaDimensions';
-import QuotaThresholdDialog from './QuotaThresholdDialog';
+} from '../utils/quotaDimensions';
 
 const DEFAULT_PERCENT = 80;
 const APPLY_TITLE_ID = 'quota-thresholds-apply-title';
@@ -60,10 +58,14 @@ const clampPercent = (value: number): number => Math.min(100, Math.max(1, Math.r
 const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresholdsTableProps) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
-  const enabledServices = useEnabledQuotaServices();
-  const { data, isLoading, error } = useQuotaThresholds(tenant);
+  const { enabledServices } = useSession();
+  const { data, isLoading, error } = useListAllResources(
+    QuotaThresholds,
+    quotaThresholdsFilter(tenant),
+    { enabled: tenant !== '' },
+  );
   const { save: saveThreshold } = useSaveTenantThreshold();
-  const deleteThreshold = useDeleteQuotaThreshold();
+  const deleteThreshold = useDeleteResource(QuotaThresholds);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<QuotaThreshold>();
   const [createDimension, setCreateDimension] = useState<string>();

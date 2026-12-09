@@ -3,19 +3,19 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  QuotaUsage,
   QuotaUsageDimensionSchema,
   QuotaUsageProjectSchema,
   QuotaUsageReportSchema,
   ServiceTier,
 } from '@osac/types';
+import { useGetResource } from '@osac/ui-components/api/use-resource';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import ProjectQuotaPanel from './ProjectQuotaPanel';
-import * as quotaApi from '../../api/v1/quota';
 
-vi.mock('../../api/v1/quota', () => ({
-  useQuotaUsage: vi.fn(),
-  useEnabledQuotaServices: vi.fn(),
+vi.mock('@osac/ui-components/api/use-resource', () => ({
+  useGetResource: vi.fn(),
 }));
 
 const dimension = (id: string, limit: number, usage: number) =>
@@ -46,10 +46,12 @@ const report = create(QuotaUsageReportSchema, {
   ],
 });
 
+let currentEnabledServices: ServiceTier[] = [];
+
 const renderPanel = (projectName: string, enabledServices: ServiceTier[]) => {
-  vi.mocked(quotaApi.useEnabledQuotaServices).mockReturnValue(enabledServices);
+  currentEnabledServices = enabledServices;
   return render(
-    <TestProviders>
+    <TestProviders apiFixtures={{ enabledServices }}>
       <ProjectQuotaPanel projectName={projectName} />
     </TestProviders>,
   );
@@ -58,11 +60,17 @@ const renderPanel = (projectName: string, enabledServices: ServiceTier[]) => {
 describe('ProjectQuotaPanel', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(quotaApi.useQuotaUsage).mockReturnValue({
-      data: report,
-      isLoading: false,
-      error: undefined,
-    } as never);
+    vi.mocked(useGetResource).mockImplementation(
+      (service) =>
+        ({
+          data:
+            service.typeName === QuotaUsage.typeName
+              ? { report }
+              : { enabledServices: currentEnabledServices },
+          isLoading: false,
+          error: undefined,
+        }) as never,
+    );
   });
 
   it('shows the inherited tenant ceilings for a project with no usage yet', () => {

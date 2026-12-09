@@ -18,23 +18,29 @@ import {
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import type { TFunction } from 'i18next';
 
-import { type QuotaLimitRequest, QuotaLimitRequestState, QuotaLimitRequests } from '@osac/types';
-import { useListResource } from '@osac/ui-components/api/use-resource';
 import {
-  enabledQuotaLimitRequestsFilter,
-  useDeleteQuotaLimitRequest,
-  useEnabledQuotaServices,
-  useUpdateQuotaLimitRequest,
-} from '@osac/ui-components/api/v1/quota';
+  type QuotaLimitRequest,
+  QuotaLimitRequestState,
+  QuotaLimitRequests,
+  QuotaLimits,
+  QuotaUsage,
+} from '@osac/types';
+import {
+  useDeleteResource,
+  useListResource,
+  useUpdateResource,
+} from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import { enabledQuotaLimitRequestsFilter } from '@osac/ui-components/components/Quota/utils/quotaFilters';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
+import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import QuotaActionsMenu, { type QuotaAction } from './QuotaActionsMenu';
-import QuotaDimensionName from './QuotaDimensionName';
-import { describeQuotaDimension, quotaDomainLabel } from './quotaDimensions';
+import QuotaActionsMenu, { type QuotaAction } from '../shared/QuotaActionsMenu';
+import QuotaDimensionName from '../shared/QuotaDimensionName';
+import { describeQuotaDimension, quotaDomainLabel } from '../utils/quotaDimensions';
 
 interface QuotaRequestsTableProps {
   tenant?: string;
@@ -72,7 +78,7 @@ const stateLabel = (state: QuotaLimitRequestState | undefined, t: TFunction) => 
 
 const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTableProps) => {
   const { t } = useTranslation();
-  const enabledServices = useEnabledQuotaServices();
+  const { enabledServices } = useSession();
   const { addToast } = useToast();
   const [page, setPage] = useState(1);
   const [actionError, setActionError] = useState<string>();
@@ -84,8 +90,10 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
     limit: PAGE_SIZE,
     offset: (page - 1) * PAGE_SIZE,
   });
-  const updateRequest = useUpdateQuotaLimitRequest();
-  const deleteRequest = useDeleteQuotaLimitRequest();
+  const updateRequest = useUpdateResource(QuotaLimitRequests, {
+    invalidate: [QuotaLimits, QuotaUsage],
+  });
+  const deleteRequest = useDeleteResource(QuotaLimitRequests);
 
   const requests = data?.items ?? [];
   const total = data?.total ?? 0;

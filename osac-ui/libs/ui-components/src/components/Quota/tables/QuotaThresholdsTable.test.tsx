@@ -3,16 +3,27 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { QuotaScope, QuotaThresholdSchema, ServiceTier } from '@osac/types';
+import {
+  useCreateResource,
+  useDeleteResource,
+  useListAllResources,
+  useUpdateResource,
+} from '@osac/ui-components/api/use-resource';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import QuotaThresholdsTable from './QuotaThresholdsTable';
-import * as quotaApi from '../../api/v1/quota';
+import * as quotaApi from '../utils/useSaveTenantThreshold';
 
-vi.mock('../../api/v1/quota', () => ({
-  useQuotaThresholds: vi.fn(),
+vi.mock('@osac/ui-components/api/use-resource', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@osac/ui-components/api/use-resource')>()),
+  useListAllResources: vi.fn(),
+  useCreateResource: vi.fn(),
+  useUpdateResource: vi.fn(),
+  useDeleteResource: vi.fn(),
+}));
+
+vi.mock('../utils/useSaveTenantThreshold', () => ({
   useSaveTenantThreshold: vi.fn(),
-  useDeleteQuotaThreshold: vi.fn(),
-  useEnabledQuotaServices: vi.fn(),
 }));
 
 const thresholds = [
@@ -34,19 +45,17 @@ const thresholds = [
 
 const suggested = ['compute.vcpus', 'compute.memory_gib', 'bare_metal.instances.worker-x'];
 
-const renderTable = (enabledServices: ServiceTier[]) => {
-  vi.mocked(quotaApi.useEnabledQuotaServices).mockReturnValue(enabledServices);
-  return render(
-    <TestProviders>
+const renderTable = (enabledServices: ServiceTier[]) =>
+  render(
+    <TestProviders apiFixtures={{ enabledServices }}>
       <QuotaThresholdsTable tenant="tenant1" suggestedDimensions={suggested} />
     </TestProviders>,
   );
-};
 
 describe('QuotaThresholdsTable', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(quotaApi.useQuotaThresholds).mockReturnValue({
+    vi.mocked(useListAllResources).mockReturnValue({
       data: { items: thresholds },
       isLoading: false,
       error: undefined,
@@ -55,7 +64,16 @@ describe('QuotaThresholdsTable', () => {
       save: vi.fn(),
       isSaving: false,
     } as never);
-    vi.mocked(quotaApi.useDeleteQuotaThreshold).mockReturnValue({
+    vi.mocked(useDeleteResource).mockReturnValue({
+      mutate: vi.fn(),
+      reset: vi.fn(),
+      isPending: false,
+    } as never);
+    vi.mocked(useCreateResource).mockReturnValue({
+      mutateAsync: vi.fn(),
+      isPending: false,
+    } as never);
+    vi.mocked(useUpdateResource).mockReturnValue({
       mutateAsync: vi.fn(),
       isPending: false,
     } as never);
@@ -79,7 +97,7 @@ describe('QuotaThresholdsTable', () => {
   });
 
   it('shows the default only for dimensions that already have a limit', () => {
-    vi.mocked(quotaApi.useQuotaThresholds).mockReturnValue({
+    vi.mocked(useListAllResources).mockReturnValue({
       data: { items: [] },
       isLoading: false,
       error: undefined,

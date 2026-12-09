@@ -1,13 +1,14 @@
 import { useMemo } from 'react';
 import { Stack, StackItem, Title } from '@patternfly/react-core';
 
-import { useQuotaUsage } from '@osac/ui-components/api/v1/quota';
+import { QuotaUsage } from '@osac/types';
+import { useGetResource } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import { projectQuotaRows } from './quotaDimensions';
-import QuotaUsageTable from './QuotaUsageTable';
+import QuotaUsageTable from './tables/QuotaUsageTable';
+import { projectQuotaRows } from './utils/quotaDimensions';
 
 interface ProjectQuotaPanelProps {
   projectName: string;
@@ -23,8 +24,15 @@ interface ProjectQuotaPanelProps {
 const ProjectQuotaPanel = ({ projectName, headingLevel = 'h5' }: ProjectQuotaPanelProps) => {
   const { t } = useTranslation();
   const { tenantId } = useSession();
-  const { data, isLoading, error } = useQuotaUsage(tenantId);
-  const dimensions = useMemo(() => projectQuotaRows(data, projectName), [data, projectName]);
+  const { data, isLoading, error } = useGetResource(
+    QuotaUsage,
+    { tenant: tenantId },
+    { enabled: tenantId !== '' },
+  );
+  const dimensions = useMemo(
+    () => projectQuotaRows(data?.report, projectName),
+    [data?.report, projectName],
+  );
 
   return (
     <Stack hasGutter>

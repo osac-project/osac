@@ -7,24 +7,13 @@ import { QuotaLimitRequestSchema, QuotaLimitRequestState, ServiceTier } from '@o
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import QuotaRequestsTable from './QuotaRequestsTable';
-import * as resourceApi from '../../api/use-resource';
-import * as quotaApi from '../../api/v1/quota';
+import * as resourceApi from '../../../api/use-resource';
 
-vi.mock('../../api/use-resource', () => ({
+vi.mock('../../../api/use-resource', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api/use-resource')>()),
   useListResource: vi.fn(),
-  useGetResource: vi.fn(() => ({
-    data: { enabledServices: [] },
-    isLoading: false,
-    error: undefined,
-    refetch: vi.fn(),
-  })),
-}));
-
-vi.mock('../../api/v1/quota', () => ({
-  enabledQuotaLimitRequestsFilter: vi.fn(() => undefined),
-  useEnabledQuotaServices: vi.fn(),
-  useUpdateQuotaLimitRequest: vi.fn(),
-  useDeleteQuotaLimitRequest: vi.fn(),
+  useUpdateResource: vi.fn(),
+  useDeleteResource: vi.fn(),
 }));
 
 const request = create(QuotaLimitRequestSchema, {
@@ -47,7 +36,7 @@ const renderTable = (canWithdraw = false) => {
     error: undefined,
   } as never);
   return render(
-    <TestProviders>
+    <TestProviders apiFixtures={{ enabledServices: [ServiceTier.VMAAS] }}>
       <QuotaRequestsTable canReview canWithdraw={canWithdraw} />
     </TestProviders>,
   );
@@ -59,10 +48,8 @@ describe('QuotaRequestsTable', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(quotaApi.enabledQuotaLimitRequestsFilter).mockReturnValue(undefined);
-    vi.mocked(quotaApi.useEnabledQuotaServices).mockReturnValue([ServiceTier.VMAAS]);
-    vi.mocked(quotaApi.useUpdateQuotaLimitRequest).mockReturnValue(updateRequest as never);
-    vi.mocked(quotaApi.useDeleteQuotaLimitRequest).mockReturnValue(deleteRequest as never);
+    vi.mocked(resourceApi.useUpdateResource).mockReturnValue(updateRequest as never);
+    vi.mocked(resourceApi.useDeleteResource).mockReturnValue(deleteRequest as never);
   });
 
   it('confirms an approval before changing the request', async () => {

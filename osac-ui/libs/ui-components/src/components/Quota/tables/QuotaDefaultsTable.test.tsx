@@ -3,17 +3,22 @@ import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { QuotaDefaultLimitSchema, ServiceTier } from '@osac/types';
+import {
+  useCreateResource,
+  useDeleteResource,
+  useListAllResources,
+  useUpdateResource,
+} from '@osac/ui-components/api/use-resource';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import QuotaDefaultsTable from './QuotaDefaultsTable';
-import * as quotaApi from '../../api/v1/quota';
 
-vi.mock('../../api/v1/quota', () => ({
-  useQuotaDefaults: vi.fn(),
-  useCreateQuotaDefaultLimit: vi.fn(),
-  useUpdateQuotaDefaultLimit: vi.fn(),
-  useDeleteQuotaDefaultLimit: vi.fn(),
-  useEnabledQuotaServices: vi.fn(),
+vi.mock('@osac/ui-components/api/use-resource', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@osac/ui-components/api/use-resource')>()),
+  useListAllResources: vi.fn(),
+  useCreateResource: vi.fn(),
+  useUpdateResource: vi.fn(),
+  useDeleteResource: vi.fn(),
 }));
 
 const defaults = [
@@ -29,33 +34,32 @@ const defaults = [
   }),
 ];
 
-const renderTable = (enabledServices: ServiceTier[]) => {
-  vi.mocked(quotaApi.useEnabledQuotaServices).mockReturnValue(enabledServices);
-  return render(
-    <TestProviders>
+const renderTable = (enabledServices: ServiceTier[]) =>
+  render(
+    <TestProviders apiFixtures={{ enabledServices }}>
       <QuotaDefaultsTable />
     </TestProviders>,
   );
-};
 
 describe('QuotaDefaultsTable', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(quotaApi.useQuotaDefaults).mockReturnValue({
+    vi.mocked(useListAllResources).mockReturnValue({
       data: { items: defaults },
       isLoading: false,
       error: undefined,
     } as never);
-    vi.mocked(quotaApi.useCreateQuotaDefaultLimit).mockReturnValue({
+    vi.mocked(useCreateResource).mockReturnValue({
       mutateAsync: vi.fn(),
       isPending: false,
     } as never);
-    vi.mocked(quotaApi.useUpdateQuotaDefaultLimit).mockReturnValue({
+    vi.mocked(useUpdateResource).mockReturnValue({
       mutateAsync: vi.fn(),
       isPending: false,
     } as never);
-    vi.mocked(quotaApi.useDeleteQuotaDefaultLimit).mockReturnValue({
-      mutateAsync: vi.fn(),
+    vi.mocked(useDeleteResource).mockReturnValue({
+      mutate: vi.fn(),
+      reset: vi.fn(),
       isPending: false,
     } as never);
   });
@@ -78,7 +82,7 @@ describe('QuotaDefaultsTable', () => {
   });
 
   it('shows the catalog rows as unset when no default is configured', () => {
-    vi.mocked(quotaApi.useQuotaDefaults).mockReturnValue({
+    vi.mocked(useListAllResources).mockReturnValue({
       data: { items: [] },
       isLoading: false,
       error: undefined,

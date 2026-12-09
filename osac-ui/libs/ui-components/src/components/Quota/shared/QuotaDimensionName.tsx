@@ -2,7 +2,7 @@ import { Content, Stack, StackItem } from '@patternfly/react-core';
 
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import { describeQuotaDimension, quotaDomainLabel } from './quotaDimensions';
+import { describeQuotaDimension, quotaDomainLabel } from '../utils/quotaDimensions';
 
 interface QuotaDimensionNameProps {
   dimension: string;

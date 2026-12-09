@@ -4,34 +4,35 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  type Project,
+  Projects,
+  QuotaDefaultLimits,
+  QuotaLimits,
+  QuotaThresholds,
   QuotaUsageDimensionSchema,
   QuotaUsageProjectSchema,
   QuotaUsageReportSchema,
   ServiceTier,
 } from '@osac/types';
-import { quotaDimensionCatalog } from '@osac/ui-components/components/Quota/quotaDimensions';
+import {
+  useCreateResource,
+  useDeleteResource,
+  useGetResource,
+  useListAllResources,
+  useListResource,
+  useUpdateResource,
+} from '@osac/ui-components/api/use-resource';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import TenantQuotasPage from './TenantQuotasPage';
-import * as quotaApi from '../../api/v1/quota';
 
-vi.mock('../../api/v1/quota', () => ({
-  useEnabledQuotaServices: vi.fn(),
-  usePendingQuotaLimitRequests: vi.fn(),
-  useQuotaDimensions: vi.fn(),
-  useQuotaUsage: vi.fn(),
-  enabledQuotaLimitRequestsFilter: vi.fn(() => undefined),
-  useUpdateQuotaLimitRequest: vi.fn(),
-  useDeleteQuotaLimitRequest: vi.fn(),
-  useQuotaLimits: vi.fn(),
-  useQuotaDefaults: vi.fn(),
-  useQuotaThresholds: vi.fn(),
-  useCreateQuotaLimit: vi.fn(),
-  useUpdateQuotaLimit: vi.fn(),
-  useDeleteQuotaLimit: vi.fn(),
-  useCreateQuotaLimitRequest: vi.fn(),
-  useSaveTenantThreshold: vi.fn(),
-  useDeleteQuotaThreshold: vi.fn(),
+vi.mock('@osac/ui-components/api/use-resource', () => ({
+  useGetResource: vi.fn(),
+  useListResource: vi.fn(),
+  useListAllResources: vi.fn(),
+  useCreateResource: vi.fn(),
+  useUpdateResource: vi.fn(),
+  useDeleteResource: vi.fn(),
 }));
 
 const dimension = (id: string, limit: number, usage: number) =>
@@ -48,59 +49,58 @@ const usage = create(QuotaUsageReportSchema, {
   projects: [create(QuotaUsageProjectSchema, { project: 'storefront', dimensions: [] })],
 });
 
+const projects = [
+  {
+    id: 'project-storefront',
+    metadata: { name: 'storefront', project: '' },
+    spec: { title: 'Storefront' },
+  },
+] as Project[];
+
 const mocked = <T,>(value: T) => value as never;
 
 const setupMocks = () => {
-  vi.mocked(quotaApi.useEnabledQuotaServices).mockReturnValue([
-    ServiceTier.CAAS,
-    ServiceTier.VMAAS,
-    ServiceTier.BMAAS,
-  ]);
-  vi.mocked(quotaApi.useQuotaDimensions).mockReturnValue(quotaDimensionCatalog());
-  vi.mocked(quotaApi.useQuotaUsage).mockReturnValue(
-    mocked({ data: usage, isLoading: false, error: undefined }),
+  vi.mocked(useGetResource).mockReturnValue(
+    mocked({
+      data: {
+        report: usage,
+        enabledServices: [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS],
+      },
+      isLoading: false,
+      error: undefined,
+    }),
   );
-  vi.mocked(quotaApi.usePendingQuotaLimitRequests).mockReturnValue(
-    mocked({ data: { items: [], total: 0 } }),
+  vi.mocked(useListResource).mockReturnValue(mocked({ data: { items: [], total: 0 } }));
+  vi.mocked(useListAllResources).mockImplementation((service: { typeName: string }) =>
+    mocked({
+      data: {
+        items:
+          service.typeName === Projects.typeName
+            ? projects
+            : service.typeName === QuotaLimits.typeName ||
+                service.typeName === QuotaDefaultLimits.typeName ||
+                service.typeName === QuotaThresholds.typeName
+              ? []
+              : [],
+      },
+      isLoading: false,
+      isPlaceholderData: false,
+      error: undefined,
+    }),
   );
-  vi.mocked(quotaApi.useQuotaLimits).mockReturnValue(
-    mocked({ data: { items: [] }, isLoading: false, isPlaceholderData: false, error: undefined }),
-  );
-  vi.mocked(quotaApi.useQuotaDefaults).mockReturnValue(
-    mocked({ data: { items: [] }, isLoading: false, error: undefined }),
-  );
-  vi.mocked(quotaApi.useQuotaThresholds).mockReturnValue(
-    mocked({ data: { items: [] }, isLoading: false, error: undefined }),
-  );
-  vi.mocked(quotaApi.useCreateQuotaLimit).mockReturnValue(
-    mocked({ mutateAsync: vi.fn(), isPending: false }),
-  );
-  vi.mocked(quotaApi.useUpdateQuotaLimit).mockReturnValue(
-    mocked({ mutateAsync: vi.fn(), isPending: false }),
-  );
-  vi.mocked(quotaApi.useDeleteQuotaLimit).mockReturnValue(
-    mocked({ mutate: vi.fn(), reset: vi.fn(), isPending: false }),
-  );
-  vi.mocked(quotaApi.useUpdateQuotaLimitRequest).mockReturnValue(
-    mocked({ mutateAsync: vi.fn(), isPending: false }),
-  );
-  vi.mocked(quotaApi.useDeleteQuotaLimitRequest).mockReturnValue(
-    mocked({ mutate: vi.fn(), reset: vi.fn(), isPending: false }),
-  );
-  vi.mocked(quotaApi.useCreateQuotaLimitRequest).mockReturnValue(
-    mocked({ mutateAsync: vi.fn(), isPending: false }),
-  );
-  vi.mocked(quotaApi.useSaveTenantThreshold).mockReturnValue(
-    mocked({ save: vi.fn(), isSaving: false }),
-  );
-  vi.mocked(quotaApi.useDeleteQuotaThreshold).mockReturnValue(
+  vi.mocked(useCreateResource).mockReturnValue(mocked({ mutateAsync: vi.fn(), isPending: false }));
+  vi.mocked(useUpdateResource).mockReturnValue(mocked({ mutateAsync: vi.fn(), isPending: false }));
+  vi.mocked(useDeleteResource).mockReturnValue(
     mocked({ mutate: vi.fn(), reset: vi.fn(), isPending: false }),
   );
 };
 
 const renderPage = () =>
   render(
-    <TestProviders session={{ role: 'tenant-admin', tenantId: 'tenant1' }}>
+    <TestProviders
+      apiFixtures={{ enabledServices: [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS] }}
+      session={{ role: 'tenant-admin', tenantId: 'tenant1' }}
+    >
       <TenantQuotasPage />
     </TestProviders>,
   );

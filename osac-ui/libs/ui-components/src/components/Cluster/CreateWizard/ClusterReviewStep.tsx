@@ -27,7 +27,6 @@ import { findVersionByName, versionDisplayName } from './versionUtils';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { displayValue } from '../../../utils/detailFormatters';
 import { NetworkAttachmentReviewFields } from '../../ProvisioningWizard/NetworkAttachmentReviewFields';
-import ProjectQuotaPanel from '../../Quota/ProjectQuotaPanel';
 
 const formatNodeSetsForReview = (
   nodeSetRows: ClusterWizardValues['spec']['nodeSetRows'],
@@ -180,9 +179,6 @@ export const ClusterReviewStep = () => {
             </DescriptionListDescription>
           </DescriptionListGroup>
         </DescriptionList>
-      </StackItem>
-      <StackItem>
-        <ProjectQuotaPanel projectName={values.metadata.project} headingLevel="h3" />
       </StackItem>
     </Stack>
   );

@@ -8,23 +8,28 @@ import {
   QuotaDefaultLimitSchema,
   type QuotaLimit,
   QuotaLimitSchema,
+  QuotaLimits,
   QuotaScope,
   type QuotaUsageDimension,
   QuotaUsageDimensionSchema,
   ServiceTier,
 } from '@osac/types';
+import {
+  useCreateResource,
+  useDeleteResource,
+  useListAllResources,
+  useUpdateResource,
+} from '@osac/ui-components/api/use-resource';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import QuotaLimitsTable from './QuotaLimitsTable';
-import * as quotaApi from '../../api/v1/quota';
 
-vi.mock('../../api/v1/quota', () => ({
-  useQuotaLimits: vi.fn(),
-  useQuotaDefaults: vi.fn(),
-  useCreateQuotaLimit: vi.fn(),
-  useUpdateQuotaLimit: vi.fn(),
-  useDeleteQuotaLimit: vi.fn(),
-  useEnabledQuotaServices: vi.fn(),
+vi.mock('@osac/ui-components/api/use-resource', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@osac/ui-components/api/use-resource')>()),
+  useListAllResources: vi.fn(),
+  useCreateResource: vi.fn(),
+  useUpdateResource: vi.fn(),
+  useDeleteResource: vi.fn(),
 }));
 
 const HOST_DIMENSION = 'bare_metal.instances.worker-x';
@@ -77,32 +82,25 @@ const updateLimit = { mutateAsync: vi.fn(), isPending: false };
 const deleteLimit = { mutate: vi.fn(), reset: vi.fn(), isPending: false };
 
 const setupMocks = (items: QuotaLimit[]) => {
-  vi.mocked(quotaApi.useEnabledQuotaServices).mockReturnValue([
-    ServiceTier.CAAS,
-    ServiceTier.VMAAS,
-    ServiceTier.BMAAS,
-  ]);
-  vi.mocked(quotaApi.useQuotaLimits).mockReturnValue({
-    data: { items },
-    isLoading: false,
-    isPlaceholderData: false,
-    error: undefined,
-  } as never);
-  vi.mocked(quotaApi.useQuotaDefaults).mockReturnValue({
-    data: { items: defaults },
-    isLoading: false,
-    error: undefined,
-  } as never);
-  vi.mocked(quotaApi.useCreateQuotaLimit).mockReturnValue(createLimit as never);
-  vi.mocked(quotaApi.useUpdateQuotaLimit).mockReturnValue(updateLimit as never);
-  vi.mocked(quotaApi.useDeleteQuotaLimit).mockReturnValue(deleteLimit as never);
+  vi.mocked(useListAllResources).mockImplementation(
+    (service: { typeName: string }) =>
+      ({
+        data: { items: service.typeName === QuotaLimits.typeName ? items : defaults },
+        isLoading: false,
+        isPlaceholderData: false,
+        error: undefined,
+      }) as never,
+  );
+  vi.mocked(useCreateResource).mockReturnValue(createLimit as never);
+  vi.mocked(useUpdateResource).mockReturnValue(updateLimit as never);
+  vi.mocked(useDeleteResource).mockReturnValue(deleteLimit as never);
   createLimit.mutateAsync.mockResolvedValue({});
   updateLimit.mutateAsync.mockResolvedValue({});
 };
 
-const renderTenant = () =>
+const renderTenant = (enabledServices = [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS]) =>
   render(
-    <TestProviders>
+    <TestProviders apiFixtures={{ enabledServices }}>
       <QuotaLimitsTable
         tenant="tenant1"
         project=""
@@ -116,7 +114,9 @@ const renderTenant = () =>
 const renderProject = (items: QuotaLimit[] = [], usage = projectUsage) => {
   setupMocks(items);
   return render(
-    <TestProviders>
+    <TestProviders
+      apiFixtures={{ enabledServices: [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS] }}
+    >
       <QuotaLimitsTable
         tenant="tenant1"
         project="storefront"
@@ -156,11 +156,7 @@ describe('QuotaLimitsTable', () => {
 
   it('hides the tenant rows of a disabled service tier', () => {
     setupMocks(tenantLimits);
-    vi.mocked(quotaApi.useEnabledQuotaServices).mockReturnValue([
-      ServiceTier.CAAS,
-      ServiceTier.VMAAS,
-    ]);
-    renderTenant();
+    renderTenant([ServiceTier.CAAS, ServiceTier.VMAAS]);
 
     expect(screen.getByText('vCPUs')).toBeInTheDocument();
     expect(screen.queryByText('Bare metal (Worker X)')).not.toBeInTheDocument();
@@ -183,7 +179,7 @@ describe('QuotaLimitsTable', () => {
     renderProject();
     const user = await openRowMenu('vCPUs', 'Set');
 
-    const value = screen.getByRole('textbox', { name: 'Quota limit value' });
+    const value = screen.getByRole('textbox', { name: /Project limit/ });
     await user.clear(value);
     await user.type(value, '25');
     expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
@@ -213,20 +209,15 @@ describe('QuotaLimitsTable', () => {
     renderProject([], [...projectUsage, dimension('compute.gpu.a100', 10, 0)]);
     await openRowMenu('GPU (A100)', 'Set');
 
-    await userEvent.setup().type(screen.getByRole('textbox', { name: 'Quota limit value' }), '1');
+    await userEvent.setup().type(screen.getByRole('textbox', { name: /Project limit/ }), '1');
     expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
-    expect(
-      screen.getByText(
-        'This dimension has no ceiling yet. The provider must set a default or override before this project limit can take effect.',
-      ),
-    ).toBeInTheDocument();
   });
 
   it('edits a project limit with the stored version and an update mask', async () => {
     renderProject([limit('storefront', 'compute.vcpus', 3, QuotaScope.PROJECT)]);
     const user = await openRowMenu('vCPUs', 'Edit');
 
-    const value = screen.getByRole('textbox', { name: 'Quota limit value' });
+    const value = screen.getByRole('textbox', { name: /Project limit/ });
     await user.clear(value);
     await user.type(value, '8');
     await user.click(screen.getByRole('button', { name: 'Save' }));

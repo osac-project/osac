@@ -8,7 +8,7 @@ import {
 
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import { quotaPercent, quotaProgressVariant, quotaTone } from './quotaDimensions';
+import { quotaPercent, quotaProgressVariant, quotaTone } from '../utils/quotaDimensions';
 
 interface QuotaUsageCellProps {
   usage: bigint;

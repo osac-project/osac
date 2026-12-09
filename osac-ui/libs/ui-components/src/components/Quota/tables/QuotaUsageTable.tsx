@@ -1,19 +1,19 @@
 import { EmptyState, EmptyStateBody } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
-import { useEnabledQuotaServices } from '@osac/ui-components/api/v1/quota';
+import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import QuotaDimensionName from './QuotaDimensionName';
-import type { QuotaUsageRow } from './quotaDimensions';
+import QuotaDimensionName from '../shared/QuotaDimensionName';
+import QuotaStatusLabel from '../shared/QuotaStatusLabel';
+import QuotaUsageCell from '../shared/QuotaUsageCell';
+import type { QuotaUsageRow } from '../utils/quotaDimensions';
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
   isQuotaDimensionEnabled,
   quotaDomainLabel,
-} from './quotaDimensions';
-import QuotaStatusLabel from './QuotaStatusLabel';
-import QuotaUsageCell from './QuotaUsageCell';
+} from '../utils/quotaDimensions';
 
 interface QuotaUsageTableProps {
   dimensions: readonly QuotaUsageRow[];
@@ -33,7 +33,7 @@ const QuotaUsageTable = ({
   emptyHeadingLevel = 'h2',
 }: QuotaUsageTableProps) => {
   const { t } = useTranslation();
-  const enabledServices = useEnabledQuotaServices();
+  const { enabledServices } = useSession();
   const visible = dimensions.filter((dimension) =>
     isQuotaDimensionEnabled(dimension.dimension, enabledServices),
   );

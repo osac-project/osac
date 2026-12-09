@@ -13,28 +13,25 @@ import {
 } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
-import type { QuotaDefaultLimit } from '@osac/types';
-import {
-  useDeleteQuotaDefaultLimit,
-  useEnabledQuotaServices,
-  useQuotaDefaults,
-} from '@osac/ui-components/api/v1/quota';
+import { type QuotaDefaultLimit, QuotaDefaultLimits, QuotaUsage } from '@osac/types';
+import { useDeleteResource, useListAllResources } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
+import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import QuotaActionsMenu from './QuotaActionsMenu';
-import QuotaDefaultLimitDialog from './QuotaDefaultLimitDialog';
-import QuotaDimensionName from './QuotaDimensionName';
-import type { QuotaDimensionInfo } from './quotaDimensions';
+import QuotaDefaultLimitDialog from '../dialogs/QuotaDefaultLimitDialog';
+import QuotaActionsMenu from '../shared/QuotaActionsMenu';
+import QuotaDimensionName from '../shared/QuotaDimensionName';
+import type { QuotaDimensionInfo } from '../utils/quotaDimensions';
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
   filterQuotaDimensions,
   quotaDimensionCatalog,
   quotaDomainLabel,
-} from './quotaDimensions';
+} from '../utils/quotaDimensions';
 
 interface QuotaDefaultsTableProps {
   dimensions?: readonly QuotaDimensionInfo[];
@@ -44,9 +41,11 @@ interface QuotaDefaultsTableProps {
 const QuotaDefaultsTable = ({ dimensions }: QuotaDefaultsTableProps) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
-  const enabledServices = useEnabledQuotaServices();
-  const { data, isLoading, error } = useQuotaDefaults();
-  const deleteDefault = useDeleteQuotaDefaultLimit();
+  const { enabledServices } = useSession();
+  const { data, isLoading, error } = useListAllResources(QuotaDefaultLimits);
+  const deleteDefault = useDeleteResource(QuotaDefaultLimits, {
+    invalidate: [QuotaUsage],
+  });
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<QuotaDefaultLimit>();
   const [createDimension, setCreateDimension] = useState<string>();

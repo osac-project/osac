@@ -12,21 +12,31 @@ import {
 } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
-import { type QuotaLimit, QuotaScope } from '@osac/types';
 import {
-  useDeleteQuotaLimit,
-  useEnabledQuotaServices,
-  useQuotaDefaults,
-  useQuotaLimits,
-} from '@osac/ui-components/api/v1/quota';
+  QuotaDefaultLimits,
+  type QuotaLimit,
+  QuotaLimits,
+  QuotaScope,
+  QuotaUsage,
+} from '@osac/types';
+import { useDeleteResource, useListAllResources } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import { quotaLimitsFilter } from '@osac/ui-components/components/Quota/utils/quotaFilters';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
+import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import QuotaActionsMenu from './QuotaActionsMenu';
-import QuotaDimensionName from './QuotaDimensionName';
-import type { QuotaDimensionCeiling, QuotaDimensionInfo, QuotaUsageRow } from './quotaDimensions';
+import QuotaLimitDialog from '../dialogs/QuotaLimitDialog';
+import QuotaActionsMenu from '../shared/QuotaActionsMenu';
+import QuotaDimensionName from '../shared/QuotaDimensionName';
+import QuotaStatusLabel from '../shared/QuotaStatusLabel';
+import QuotaUsageCell from '../shared/QuotaUsageCell';
+import type {
+  QuotaDimensionCeiling,
+  QuotaDimensionInfo,
+  QuotaUsageRow,
+} from '../utils/quotaDimensions';
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
@@ -34,10 +44,7 @@ import {
   quotaDimensionCatalog,
   quotaDomainLabel,
   quotaLimitScope,
-} from './quotaDimensions';
-import QuotaLimitDialog from './QuotaLimitDialog';
-import QuotaStatusLabel from './QuotaStatusLabel';
-import QuotaUsageCell from './QuotaUsageCell';
+} from '../utils/quotaDimensions';
 
 interface QuotaLimitsTableProps {
   tenant: string;
@@ -54,6 +61,10 @@ interface QuotaLimitsTableProps {
   baselineLimits?: ReadonlyMap<string, bigint>;
   /** The maximum each project limit may reach; omitted for tenant overrides. */
   maxLimits?: ReadonlyMap<string, bigint>;
+  /** Loading from the scope the table belongs to, such as the tenant usage report. */
+  externalLoading?: boolean;
+  /** Error from the scope the table belongs to, kept out of the toolbar. */
+  externalError?: unknown;
   toolbarStart?: ReactNode;
 }
 
@@ -72,19 +83,25 @@ const QuotaLimitsTable = ({
   canEdit,
   baselineLimits,
   maxLimits,
+  externalLoading = false,
+  externalError,
   toolbarStart,
 }: QuotaLimitsTableProps) => {
   const { t } = useTranslation();
   const { addToast } = useToast();
-  const enabledServices = useEnabledQuotaServices();
+  const { enabledServices } = useSession();
   const projectScope = scope === QuotaScope.PROJECT;
-  const { data, isLoading, isPlaceholderData, error } = useQuotaLimits(tenant, project);
+  const { data, isLoading, isPlaceholderData, error } = useListAllResources(
+    QuotaLimits,
+    quotaLimitsFilter(tenant, project),
+    { enabled: tenant !== '' },
+  );
   const {
     data: defaultsData,
     isLoading: defaultsLoading,
     error: defaultsError,
-  } = useQuotaDefaults({ enabled: !projectScope });
-  const deleteLimit = useDeleteQuotaLimit();
+  } = useListAllResources(QuotaDefaultLimits, undefined, { enabled: !projectScope });
+  const deleteLimit = useDeleteResource(QuotaLimits, { invalidate: [QuotaUsage] });
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<QuotaLimit>();
   const [createDimension, setCreateDimension] = useState<string>();
@@ -166,9 +183,13 @@ const QuotaLimitsTable = ({
     [maxLimits],
   );
 
-  const tableError = error ?? (projectScope ? undefined : defaultsError);
+  const tableError = error ?? (projectScope ? undefined : defaultsError) ?? externalError;
   const tableReady =
-    !isLoading && !isPlaceholderData && !tableError && (projectScope || !defaultsLoading);
+    !isLoading &&
+    !isPlaceholderData &&
+    !externalLoading &&
+    !tableError &&
+    (projectScope || !defaultsLoading);
   const editable = canEdit && tableReady;
   const baselineLabel = projectScope ? t('Ceiling') : t('Default');
   const limitLabel = projectScope ? t('Project limit') : t('Override');
@@ -204,7 +225,9 @@ const QuotaLimitsTable = ({
       </StackItem>
       <StackItem>
         <ListPageBody
-          isLoading={isLoading || isPlaceholderData || (!projectScope && defaultsLoading)}
+          isLoading={
+            isLoading || isPlaceholderData || externalLoading || (!projectScope && defaultsLoading)
+          }
           error={tableError}
         >
           {rows.length === 0 ? (

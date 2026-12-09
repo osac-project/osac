@@ -2,7 +2,7 @@ import { Label } from '@patternfly/react-core';
 
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import { quotaStatusLabel, quotaTone, quotaToneColor } from './quotaDimensions';
+import { quotaStatusLabel, quotaTone, quotaToneColor } from '../utils/quotaDimensions';
 
 interface QuotaStatusLabelProps {
   usage: bigint;

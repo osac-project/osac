@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ServiceTier } from '@osac/types';
 
-import { enabledQuotaLimitRequestsFilter, pendingQuotaLimitRequestsFilter } from './quota';
+import { enabledQuotaLimitRequestsFilter, pendingQuotaLimitRequestsFilter } from './quotaFilters';
 
 describe('quota request filters', () => {
   it('excludes the dimensions of a disabled service tier', () => {

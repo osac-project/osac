@@ -182,6 +182,9 @@ export const quotaPercent = (usage: bigint, limit: bigint): number | undefined =
 
 /** Colour band shared by every quota meter: 90% critical, 75% warning. */
 export const quotaTone = (usage: bigint, limit: bigint): QuotaTone => {
+  if (limit <= 0n) {
+    return usage > 0n ? 'danger' : 'info';
+  }
   const percent = quotaPercent(usage, limit);
   if (percent === undefined) {
     return 'info';

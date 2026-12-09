@@ -30,6 +30,7 @@ import QuotaDimensionField from './QuotaDimensionField';
 import type { QuotaDimensionInfo } from './quotaDimensions';
 import {
   describeQuotaDimension,
+  describeQuotaDimensions,
   isQuotaDimensionEnabled,
   isQuotaValue,
   quotaDimensionCatalog,
@@ -74,13 +75,18 @@ const QuotaDefaultLimitDialog = ({
     setError(undefined);
   }, [existing, initialDimension, isOpen]);
 
-  const options = useMemo(
-    () =>
-      (dimensions ?? quotaDimensionCatalog()).filter((entry) =>
-        isQuotaDimensionEnabled(entry.id, enabledServices),
-      ),
-    [dimensions, enabledServices],
-  );
+  const options = useMemo(() => {
+    const ids = new Set((dimensions ?? quotaDimensionCatalog()).map((entry) => entry.id));
+    if (existing?.spec?.dimension) {
+      ids.add(existing.spec.dimension);
+    }
+    if (initialDimension) {
+      ids.add(initialDimension);
+    }
+    return describeQuotaDimensions([...ids]).filter((entry) =>
+      isQuotaDimensionEnabled(entry.id, enabledServices),
+    );
+  }, [dimensions, enabledServices, existing, initialDimension]);
 
   const dimensionId = customDimension.trim() || dimension;
   const info = dimensionId ? describeQuotaDimension(dimensionId) : undefined;

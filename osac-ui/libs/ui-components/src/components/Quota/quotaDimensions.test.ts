@@ -77,6 +77,7 @@ describe('quotaDimensions', () => {
     expect(quotaTone(95n, 100n)).toBe('danger');
     expect(quotaTone(100n, 100n)).toBe('danger');
     expect(quotaTone(0n, 0n)).toBe('info');
+    expect(quotaTone(1n, 0n)).toBe('danger');
   });
 
   it('labels the status with the same bands as the tone', () => {

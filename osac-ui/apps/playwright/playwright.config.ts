@@ -142,7 +142,7 @@ export default defineConfig({
   // duplicate-resource failures do not allow the rest of the flow to proceed.
   maxFailures: 1,
   retries: process.env.CI ? 1 : 0,
-  reporter: 'html',
+  reporter: 'line',
   expect: {
     timeout: 15_000,
   },

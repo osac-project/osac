@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -78,7 +79,18 @@ def _secret_items(client: MCPClient, secret_name: str) -> list[dict[str, Any]]:
     return result.get("items", [])
 
 
-@pytest.fixture(scope="module")
+def _secret_id_by_name(grpc: GRPCClient, secret_name: str) -> str | None:
+    result = grpc.call(
+        service=f"{PUBLIC_API}.Secrets/List",
+        data={"filter": f'this.metadata.name == "{secret_name}"'},
+    )
+    items = result.get("items", [])
+    if len(items) == 1:
+        return items[0].get("id")
+    return None
+
+
+@pytest.fixture
 def browser_secret(
     mcp_client_factory: Callable[..., MCPClient],
     grpc: GRPCClient,
@@ -90,21 +102,33 @@ def browser_secret(
     secret_name = unique_name("mcp-secret-resume")
     secret_value = secrets.token_urlsafe(32)
     ui_url = env("OSAC_UI_BASE_URL", f"https://osac-ui-{namespace}.{cluster_domain}")
-    browser_secret_id = _run_browser_secret_wizard(
-        secret_name=secret_name, secret_value=secret_value, username=jwt_username, password=jwt_password, ui_url=ui_url
-    )
 
+    secret_id: str | None = None
     owner = mcp_client_factory()
-    secret_id: str | None = browser_secret_id
     try:
+        try:
+            browser_secret_id = _run_browser_secret_wizard(
+                secret_name=secret_name,
+                secret_value=secret_value,
+                username=jwt_username,
+                password=jwt_password,
+                ui_url=ui_url,
+            )
+        except BaseException:
+            with contextlib.suppress(Exception):
+                secret_id = _secret_id_by_name(grpc, secret_name)
+            raise
+        secret_id = browser_secret_id
         discovered_id = discover_id(owner, "secret_reference", by_name=secret_name)
         if discovered_id != browser_secret_id:
             raise AssertionError("MCP discovered an unexpected Secret resource")
         yield {"id": secret_id, "name": secret_name, "value": secret_value}
     finally:
-        owner.close()
-        if secret_id is not None:
-            grpc.call(service=f"{PUBLIC_API}.Secrets/Delete", data={"id": secret_id})
+        try:
+            if secret_id is not None:
+                grpc.call(service=f"{PUBLIC_API}.Secrets/Delete", data={"id": secret_id})
+        finally:
+            owner.close()
 
 
 def test_secret_wizard_and_reference_discovery(

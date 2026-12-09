@@ -52,6 +52,6 @@ test('creates a Secret through the existing wizard', async ({ page }) => {
     if (!secretId) {
       throw new Error('The Secret details URL did not contain a resource ID.');
     }
-    logProgress(flow, `OSAC_SECRET_RESUME_ID=${secretId}`);
+    process.stdout.write(`OSAC_SECRET_RESUME_ID=${secretId}\n`);
   });
 });

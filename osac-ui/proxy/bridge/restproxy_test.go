@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestNewRESTProxyPreservesPathAndAuthorization(t *testing.T) {
@@ -14,7 +15,7 @@ func TestNewRESTProxyPreservesPathAndAuthorization(t *testing.T) {
 		gotPath = r.URL.Path
 		gotAuthorization = r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "application/json")
-		if _, err := io.WriteString(w, `{"tenant":"tenant1","status":"SPEND_STATE_FUNDED"}`); err != nil {
+		if _, err := io.WriteString(w, `{"tenant":"tenant1","state":"SPEND_STATE_FUNDED"}`); err != nil {
 			t.Errorf("write response: %v", err)
 		}
 	}))
@@ -25,7 +26,8 @@ func TestNewRESTProxyPreservesPathAndAuthorization(t *testing.T) {
 		t.Fatalf("NewRESTProxy: %v", err)
 	}
 
-	request := httptest.NewRequest(
+	request := httptest.NewRequestWithContext(
+		t.Context(),
 		http.MethodGet,
 		"/api/fulfillment/v1/spend_status/tenant1",
 		nil,
@@ -44,8 +46,45 @@ func TestNewRESTProxyPreservesPathAndAuthorization(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Errorf("status = %d, want %d", recorder.Code, http.StatusOK)
 	}
-	if body := recorder.Body.String(); body != `{"tenant":"tenant1","status":"SPEND_STATE_FUNDED"}` {
+	wantBody := `{"tenant":"tenant1","state":"SPEND_STATE_FUNDED"}`
+	if body := recorder.Body.String(); body != wantBody {
 		t.Errorf("body = %q, want the upstream JSON unchanged", body)
+	}
+}
+
+func TestNewRESTProxyBoundsAStalledUpstream(t *testing.T) {
+	stalled := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer stalled.Close()
+
+	proxy, err := newRESTProxy(stalled.URL, nil, 50*time.Millisecond)
+	if err != nil {
+		t.Fatalf("newRESTProxy: %v", err)
+	}
+
+	request := httptest.NewRequestWithContext(
+		t.Context(),
+		http.MethodGet,
+		"/api/fulfillment/v1/spend_status/tenant1",
+		nil,
+	)
+	recorder := httptest.NewRecorder()
+
+	done := make(chan struct{})
+	go func() {
+		proxy.ServeHTTP(recorder, request)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the proxy did not bound a stalled upstream request")
+	}
+
+	if recorder.Code != http.StatusBadGateway {
+		t.Errorf("status = %d, want %d", recorder.Code, http.StatusBadGateway)
 	}
 }
 

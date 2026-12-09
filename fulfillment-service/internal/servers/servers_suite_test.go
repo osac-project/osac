@@ -55,6 +55,11 @@ var (
 var _ = BeforeSuite(func() {
 	var err error
 
+	// This suite proves enforcement; opt in like the CI profiles do.
+	settings := DefaultNetworkingSettings()
+	settings.QuotaEnabled = true
+	SetInstallationNetworkingSettings(&settings)
+
 	// Create the mock controller:
 	ctrl = gomock.NewController(GinkgoT())
 	DeferCleanup(ctrl.Finish)

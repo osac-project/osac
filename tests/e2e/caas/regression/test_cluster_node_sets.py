@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import subprocess
 
@@ -20,10 +21,12 @@ from tests.e2e.caas.sanity.test_cluster_create import (
 from tests.e2e.core.failure_report import capture_failure, capture_snapshot
 from tests.e2e.core.fulfillment_trust import assert_cluster_trust, assert_management_tls
 from tests.e2e.core.grpc_client import GRPCClient
-from tests.e2e.core.helpers import unique_name
+from tests.e2e.core.helpers import unique_name, wait_for_cluster_deletion_without_cleanup, wait_for_cluster_grpc_removal
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.metering import MeteringCollector
 from tests.e2e.core.osac_cli import OsacCLI
+
+logger = logging.getLogger(__name__)
 
 pytestmark = pytest.mark.regression
 
@@ -48,6 +51,7 @@ def test_cluster_create_with_two_node_sets(
     operator_specs, publication_states, _ = _ensure_published_operators(private_cli, private_grpc, operator_names)
     instance_types = {"compute": "ci-worker-bm", "gpu": "ci-worker-bm-gpu"}
     uuid = ""
+    deleted = False
     try:
         for instance_type in instance_types.values():
             private_grpc.ensure_bare_metal_instance_type(name=instance_type)
@@ -101,11 +105,25 @@ def test_cluster_create_with_two_node_sets(
         capture_snapshot(request.config, request.node.nodeid)
         cli.delete_cluster(uuid=uuid)
         _assert_cluster_deleted(grpc=grpc, k8s=k8s_hub_client, metering=metering, uuid=uuid, cluster=cluster)
+        deleted = True
     except (Exception, pytest.fail.Exception) as exc:
         capture_failure(request.config, exc, request.node.nodeid)
         raise
     finally:
-        with contextlib.suppress(subprocess.SubprocessError):
-            if uuid:
-                cli.delete_cluster(uuid=uuid)
-        _restore_operator_publication(private_grpc, publication_states)
+        try:
+            if uuid and not deleted:
+                with contextlib.suppress(subprocess.SubprocessError):
+                    cli.delete_cluster(uuid=uuid)
+                # OSAC-8724: quota counts a deleting cluster until it is
+                # archived, so wait for removal before the next test samples
+                # the tenant baseline. A cleanup timeout must not mask the
+                # original failure.
+                try:
+                    co_name = k8s_hub_client.get_cluster_order_name(uuid=uuid, checked=False)
+                    if co_name:
+                        wait_for_cluster_deletion_without_cleanup(k8s=k8s_hub_client, name=co_name)
+                    wait_for_cluster_grpc_removal(grpc=grpc, uuid=uuid)
+                except Exception:
+                    logger.warning("CaaS cluster %s removal not observed during cleanup", uuid)
+        finally:
+            _restore_operator_publication(private_grpc, publication_states)

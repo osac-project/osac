@@ -9,6 +9,9 @@ import pytest
 from tests.conformance.model import (
     CheckResult,
     Classification,
+    CreationPath,
+    ObjectRecord,
+    ObjectState,
     Plan,
     ProfileResult,
     Report,
@@ -40,7 +43,7 @@ def _evaluate(
     outcomes: list[TestOutcome],
     *,
     complete: bool = True,
-    leftovers: tuple[str, ...] = (),
+    leftovers: tuple[ObjectRecord, ...] = (),
     profiles: tuple[ProfileResult, ...] = (),
 ) -> Report:
     plan = Plan(
@@ -92,11 +95,21 @@ def test_non_blocking_results_never_fail_the_blocking_check(result: Result) -> N
 
 
 def test_a_leftover_fails_no_leftovers() -> None:
-    report = _evaluate([_outcome(_test("A"), Result.PASS)], leftovers=("vm/abc",))
+    leftover = ObjectRecord(
+        record_id="op-1",
+        creation_path=CreationPath.API,
+        object="vm",
+        name="osac-conformance-abcd1234",
+        owner="run-setup",
+        state=ObjectState.FAILED,
+        api_id="abc",
+    )
+    report = _evaluate([_outcome(_test("A"), Result.PASS)], leftovers=(leftover,))
 
     assert report.checks[1].result is CheckResult.FAIL
     assert report.checks[1].message == "1 leftover: vm/abc"
     assert report.result is Verdict.IN_PROGRESS
+    assert report.leftovers == (leftover,)
 
 
 def test_an_incomplete_plan_fails_complete_plan() -> None:

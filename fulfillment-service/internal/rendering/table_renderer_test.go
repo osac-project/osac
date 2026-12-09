@@ -128,6 +128,37 @@ var _ = Describe("Table renderer", func() {
 		}
 	})
 
+	DescribeTable("Renders the DiskImage UEFI Secure Boot declaration distinctly",
+		func(ctx context.Context, uefiSecureBootCompatible *bool, want string, notWant string) {
+			items := []proto.Message{
+				publicv1.DiskImage_builder{
+					Id: "di-123",
+					Spec: publicv1.DiskImageSpec_builder{
+						UefiSecureBootCompatible: uefiSecureBootCompatible,
+					}.Build(),
+				}.Build(),
+				privatev1.DiskImage_builder{
+					Id: "di-123",
+					Spec: privatev1.DiskImageSpec_builder{
+						UefiSecureBootCompatible: uefiSecureBootCompatible,
+					}.Build(),
+				}.Build(),
+			}
+
+			for _, item := range items {
+				output := renderDiskImage(ctx, item)
+				Expect(output).To(ContainSubstring("UEFI_SECURE_BOOT_COMPATIBLE"))
+				Expect(output).To(ContainSubstring(want))
+				if notWant != "" {
+					Expect(output).NotTo(ContainSubstring(notWant))
+				}
+			}
+		},
+		Entry("declared compatible", proto.Bool(true), "compatible", "incompatible"),
+		Entry("declared incompatible", proto.Bool(false), "incompatible", "not declared"),
+		Entry("absent declaration is interpreted as incompatible", nil, "not declared (incompatible)", ""),
+	)
+
 	Describe("DELETING column", func() {
 		renderSubnets := func(ctx context.Context, items []*publicv1.Subnet) string {
 			// Create the object helpers for the type of the table and for lookups:

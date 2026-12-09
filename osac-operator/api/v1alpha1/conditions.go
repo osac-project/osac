@@ -55,6 +55,13 @@ const (
 	// retry attempts and the cluster cannot reach a healthy worker state.
 	ConditionWorkersFailed = "WorkersFailed"
 
+	// ConditionWorkersStalled indicates that one or more workers exceeded their
+	// registration bound without being replaced. The bound is exceeded either
+	// because the host presented an Agent and a binding prerequisite stayed
+	// unmet, or because the prerequisites never became observable. The reserved
+	// host is retained; the condition makes the stall visible.
+	ConditionWorkersStalled = "WorkersStalled"
+
 	// ConditionFulfillmentServiceUnavailable indicates that a transient gRPC error
 	// prevented communication with the fulfillment service. These errors do not
 	// count toward the maximum retry budget.

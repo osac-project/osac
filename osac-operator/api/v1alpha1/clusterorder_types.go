@@ -112,14 +112,14 @@ type ClusterNetworkSpec struct {
 // ClusterNetworkAttachment defines the network attachment for a cluster,
 // connecting it to a tenant subnet with optional security groups.
 type ClusterNetworkAttachment struct {
-	// SubnetRef is the name of the Subnet CR that the cluster connects to.
+	// SubnetRef is the Fulfillment API ID of the Subnet CR that the cluster connects to.
 	// The subnet must be in Ready state at creation time.
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=253
 	SubnetRef string `json:"subnetRef"`
 
-	// SecurityGroupRefs lists SecurityGroup CR names to apply to the cluster's
+	// SecurityGroupRefs lists Fulfillment API IDs of SecurityGroups to apply to the cluster's
 	// network attachment. All security groups must belong to the same virtual
 	// network as the subnet.
 	// +kubebuilder:validation:Optional
@@ -412,10 +412,14 @@ type ClusterOrderStatus struct {
 	// when publication only partially completed.
 	// +kubebuilder:validation:Optional
 	IngressDNSHostedClusterName string `json:"ingressDNSHostedClusterName,omitempty"`
-
 	// IngressAllocatedAddress is the Fabric Manager-reserved guest ingress address.
 	// +kubebuilder:validation:Optional
 	IngressAllocatedAddress string `json:"ingressAllocatedAddress,omitempty"`
+	// IngressDNSBaseDomain records the base domain supplied to the bootstrap
+	// ingress DNS publication. It is persisted before the first publication so
+	// cleanup can remove records after the HostedCluster and endpoint URLs vanish.
+	// +kubebuilder:validation:Optional
+	IngressDNSBaseDomain string `json:"ingressDNSBaseDomain,omitempty"`
 
 	// TaskInput is the persisted input used to release the Fabric Manager ingress reservation.
 	// +kubebuilder:validation:Optional
@@ -468,6 +472,17 @@ type BareMetalInstanceReference struct {
 	Name string `json:"name,omitempty"`
 	// +kubebuilder:validation:Optional
 	ID string `json:"id,omitempty"`
+}
+
+// WorkerAgentReference is the exact Assisted Agent incarnation correlated to a worker.
+// The UID is persisted before any binding side effect and is required for later recovery.
+type WorkerAgentReference struct {
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	Name string `json:"name"`
+	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
+	UID string `json:"uid"`
 }
 
 // FulfillmentSecretReference identifies a Secret stored by the fulfillment
@@ -528,21 +543,69 @@ type WorkerStatus struct {
 	// +kubebuilder:validation:Enum=Provisioning;WaitingForAgent;Binding;Ready;Failed;Unbinding;Deleting
 	Phase string `json:"phase"`
 
+	// Agent records the exact Assisted Agent incarnation selected for this BMI.
+	// The reconciler persists it before approval, binding, or NodePool labels.
+	// +kubebuilder:validation:Optional
+	Agent *WorkerAgentReference `json:"agent,omitempty"`
+
 	// CreationTimestamp is when this worker entry was first created.
 	// +kubebuilder:validation:Required
 	CreationTimestamp metav1.Time `json:"creationTimestamp"`
 
-	// AttemptCount tracks how many times this worker slot has been provisioned.
+	// AttemptCount is the monotonic identity of this worker slot's provisioning
+	// incarnation. It is used in names for attempt-scoped resources and must not
+	// be reset after a healthy interval.
 	AttemptCount int32 `json:"attemptCount"`
+	// RetryCount tracks resettable failure/backoff history. Unlike AttemptCount,
+	// it may be cleared after a sustained healthy interval.
+	// +kubebuilder:validation:Optional
+	RetryCount int32 `json:"retryCount,omitempty"`
 
 	// AttemptStartedAt is the durable start of the current provisioning attempt.
-	// It is recorded before the first BMI Create and survives lost acknowledgements,
-	// so the agent registration timeout is measured from the attempt, not from the
-	// parent ClusterOrder or an unrelated failure timestamp. It is not refreshed on
-	// errors or re-observation, and is cleared only after the old attempt's cleanup
-	// completes.
+	// It is recorded before the first BMI Create and survives lost acknowledgements.
+	// AgentRegistrationTimeout uses RegistrationDeadline instead, because its clock
+	// starts only after the networking prerequisites have been observed. It bounds
+	// the prerequisites that never became observable.
 	// +kubebuilder:validation:Optional
 	AttemptStartedAt *metav1.Time `json:"attemptStartedAt,omitempty"`
+
+	// RegistrationDeadline is the persisted Agent registration deadline derived
+	// from network handoff, management publication, and API DNS publication. A
+	// stored deadline is authoritative and monotonic; it expires the host only
+	// when no Agent was observed for this worker.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Format=date-time
+	RegistrationDeadline *metav1.Time `json:"registrationDeadline,omitempty"`
+
+	// StallReason records why this waiting worker exceeded its registration bound
+	// without being replaced (for example BindingPrerequisiteUnmet:RegistryProbePending
+	// or PrerequisitesNotObservable). It is empty unless the worker is stalled,
+	// and the phase stays WaitingForAgent so the reserved host is retained.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MaxLength=128
+	StallReason string `json:"stallReason,omitempty"`
+
+	// StalledSince is when StallReason was first recorded for the current attempt.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:Format=date-time
+	StalledSince *metav1.Time `json:"stalledSince,omitempty"`
+
+	// RegistryAccessReady records the OSAC worker-side image-pull probe. The
+	// probe runs after network handoff and the accepted DHCP lease, before Agent
+	// approval or NodePool selection.
+	// +kubebuilder:validation:Optional
+	RegistryAccessReady *metav1.Condition `json:"registryAccessReady,omitempty"`
+	// RegistryProbePrepared records that this BMI create attempt included the
+	// OSAC-owned worker registry probe in discovery Ignition. It lets existing
+	// workers without that attempt marker retain their supported legacy path.
+	// +kubebuilder:validation:Optional
+	RegistryProbePrepared bool `json:"registryProbePrepared,omitempty"`
+	// RegistryProbeImage is the release image embedded in this worker attempt's
+	// probe Ignition. It remains stable if the desired ClusterOrder image changes
+	// while the worker is already booting.
+	// +kubebuilder:validation:Optional
+	// +kubebuilder:validation:MaxLength=512
+	RegistryProbeImage string `json:"registryProbeImage,omitempty"`
 
 	// LastFailureReason is a machine-readable reason for the last failure
 	// (e.g. AgentRegistrationTimeout).
@@ -562,7 +625,7 @@ type WorkerStatus struct {
 	NextRetryTime *metav1.Time `json:"nextRetryTime,omitempty"`
 
 	// ReadySince is when the worker first transitioned to Ready after the most recent retry.
-	// Used to determine when attemptCount can be reset after MinHealthyDuration.
+	// Used to determine when RetryCount can be reset after MinHealthyDuration.
 	// +kubebuilder:validation:Optional
 	ReadySince *metav1.Time `json:"readySince,omitempty"`
 }

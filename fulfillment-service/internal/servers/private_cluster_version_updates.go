@@ -475,10 +475,9 @@ func publishClusterNodePoolObservedVersion(candidate *privatev1.Cluster, nodeSet
 	ensureClusterNodeSetStatus(candidate, nodeSetID).SetObservedVersion(targetVersion)
 }
 
-// removeDeletedClusterUpgradeParticipants invalidates frozen membership only
-// after a node-set removal is observed in status as well as spec. Until the
-// status entry disappears, the frozen attempt keeps tracking the removed node
-// set so a partial removal cannot prematurely complete the upgrade.
+// removeDeletedClusterUpgradeParticipants drops participants removed from spec.
+// Upgrade admission stays closed until observed status also drops the removed
+// node sets.
 func removeDeletedClusterUpgradeParticipants(active *privatev1.ClusterUpgradeAttemptState,
 	candidate *privatev1.Cluster) *privatev1.ClusterUpgradeAttemptState {
 	if active == nil {

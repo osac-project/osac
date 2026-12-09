@@ -30,10 +30,15 @@ a recording double; no provider, CSI, or VM execution. The operator-side
 boundary is in the [osac-operator guide](osac-operator.md); deployed disk
 identity E2E is [OSAC-6614](https://redhat.atlassian.net/browse/OSAC-6614).
 
+The capture-only AAP recorder is written in Go. Run its protocol and race tests
+from `fulfillment-service/` with
+`go test -race ./it/testdata/computestorageaap`. The deployed suite builds it
+for the scheduled node and stages it in an unprivileged test Pod.
+
 ### ComputeInstance retry-status projection
 
-The combined `compute-storage` suite extends the existing AAP HTTP recorder
-to report a retryable failure, hold the next job running, and then complete it.
+The combined `compute-storage` suite uses the Go AAP HTTP recorder to report a
+retryable failure, hold the next job running, and then complete it.
 Public Get assertions cover `RetryScheduled`, `RetryRunning`, failure retention
 with the original timestamp, and explicit removal after success. The fixture
 then writes VM status to exercise `ProvisioningStorage` and
@@ -188,8 +193,9 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   denied. No CLI journey covers the quota APIs.
 - Quota enforcement in the request path
   ([DEV] [OSAC-7614](https://redhat.atlassian.net/browse/OSAC-7614)):
-  `internal/servers/quota_enforcement_test.go` covers the
-  generic server's check against real PostgreSQL: a create or update over a
+  these specs run with enforcement enabled; the CI profiles and the integration suite opt in.
+  `internal/servers/quota_enforcement_test.go` covers the generic server's check against real
+  PostgreSQL: a create or update over a
   project, ancestor-project or tenant limit fails with `FAILED_PRECONDITION`,
   ErrorInfo reason `QUOTA_EXCEEDED` and a `QuotaFailure` detail naming the
   scope, dimension, limit, usage, added amount and the field paths that add
@@ -250,7 +256,8 @@ remains [OSAC-7812](https://redhat.atlassian.net/browse/OSAC-7812).
   second cluster of the same size is refused upfront. The E2E suite sets
   generous default limits at session start (tests/e2e/conftest.py) and
   where it creates types, tiers and GPU resources, because a dimension
-  with no default has limit 0. Not exercised: the quota publisher (the
+  with no default has limit 0 when enforcement is enabled. The deployment
+  must set `global.quota.enabled=true`. Not exercised: the quota publisher (the
   notifications API, [OSAC-75](https://redhat.atlassian.net/browse/OSAC-75),
   does not exist; warnings accumulate in the outbox by design), and the
   host-retry journey, whose retrying count is not implemented

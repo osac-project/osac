@@ -269,14 +269,14 @@ func addSchemesForLocalControllers(
 func addSchemesForRemoteControllers(
 	localScheme *runtime.Scheme,
 	remoteScheme *runtime.Scheme,
-	enableComputeInstance, enableTenant, enableStorage, enableNetworking bool,
+	enableCluster, enableComputeInstance, enableTenant, enableStorage, enableNetworking, enableBareMetalInstance bool,
 ) {
 	utilruntime.Must(clientgoscheme.AddToScheme(localScheme))
 	utilruntime.Must(v1alpha1.AddToScheme(localScheme))
 	if enableStorage {
 		utilruntime.Must(hypershiftv1beta1.AddToScheme(localScheme))
 	}
-	if enableNetworking {
+	if enableBareMetalInstance || enableNetworking || enableCluster {
 		utilruntime.Must(bmfov1alpha1.AddToScheme(localScheme))
 	}
 
@@ -522,6 +522,11 @@ func setupClusterControllers(
 		localMgr.GetEventRecorder("baremetalworker"),
 		os.Getenv(envClusterOrderNamespace),
 	)
+	baremetalworkerReconciler.NetworkingProvisioningEnabled = networkingProvisioningEnabled()
+	// The MAC-driven worker NMStateConfig producer is not part of this change
+	// yet; keep the approval gate off until it ships.
+	baremetalworkerReconciler.SetWorkerNetworkConfigGate(false)
+	baremetalworkerReconciler.SetNetworkingNamespace(os.Getenv(envNetworkingNamespace))
 	if grpcConn != nil {
 		baremetalworkerReconciler.SetSecretsClient(privatev1.NewSecretsClient(grpcConn))
 	}
@@ -760,7 +765,9 @@ func setupStorageController(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 	if grpcConn != nil {
 		reconciler.BackendsClient = privatev1.NewStorageBackendsClient(grpcConn)
 		reconciler.TiersClient = privatev1.NewStorageTiersClient(grpcConn)
-		reconciler.SecretsClient = privatev1.NewSecretsClient(grpcConn)
+		secretsClient := privatev1.NewSecretsClient(grpcConn)
+		reconciler.SecretsClient = secretsClient
+		reconciler.VASTNFSSecretsClient = secretsClient
 	}
 	if err := reconciler.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("storage controller: %w", err)
@@ -892,22 +899,27 @@ func setupVolumeControllers(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 		}
 	}
 
-	if err := controller.NewVolumeReconciler(
+	reconciler := controller.NewVolumeReconciler(
 		mgr,
 		volumeNamespace,
 		provisioners,
-	).SetupWithManager(mgr); err != nil {
+	)
+	if grpcConn != nil {
+		reconciler.TiersClient = privatev1.NewStorageTiersClient(grpcConn)
+		reconciler.BackendsClient = privatev1.NewStorageBackendsClient(grpcConn)
+		reconciler.SecretsClient = privatev1.NewSecretsClient(grpcConn)
+	}
+	if err := reconciler.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("volume controller: %w", err)
 	}
 	return nil
 }
 
 // newVendorProvisionerRegistry constructs the provider implementations known
-// to this operator. Every configured endpoint key is seeded as a nil entry so
-// that Lookup returns ProviderNotImplementedError for unsupported providers
-// instead of treating the registry as empty (which leaves volumes stuck in
-// Progressing). Supported providers then overwrite their nil entry with a real
-// provisioner.
+// to this operator. Configured provider/protocol routes are normalized to
+// their provider key so Lookup can select a provider provisioner. Unsupported
+// providers retain a nil entry and report ProviderNotImplementedError instead
+// of leaving volumes stuck in Progressing.
 func newVendorProvisionerRegistry(
 	reader client.Reader,
 	writer client.Client,
@@ -921,7 +933,11 @@ func newVendorProvisionerRegistry(
 	// silently treating the registry as empty (→ VolumePhaseFailed, not
 	// Progressing).
 	for key := range endpoints {
-		registry[key] = nil
+		provider := key
+		if providerName, _, protocolScoped := strings.Cut(key, "/"); protocolScoped {
+			provider = providerName
+		}
+		registry[provider] = nil
 	}
 	if _, ok := endpoints["lvms"]; ok {
 		// LVMS is in-cluster and uses Kubernetes resources directly; the
@@ -930,15 +946,15 @@ func newVendorProvisionerRegistry(
 		registry["lvms"] = controller.NewLvmsVendorProvisioner(writer, reader)
 	}
 
-	vastEndpoint, ok := endpoints["vast"]
-	if !ok {
+	vastEndpoints := vastVendorControllerEndpoints(endpoints)
+	if len(vastEndpoints) == 0 {
 		return registry, nil
 	}
 
 	provisioner, err := controller.NewVastVendorProvisioner(
 		reader,
 		configNamespace,
-		map[string]string{"vast": vastEndpoint},
+		vastEndpoints,
 	)
 	if err != nil {
 		return registry, err
@@ -948,11 +964,20 @@ func newVendorProvisionerRegistry(
 	return registry, nil
 }
 
-// parseVendorControllers parses a comma-separated list of provider=endpoint
-// pairs (e.g. "vast=vast-csi-controller.osac-csi-backends.svc:50051") into a
-// map from provider name to vendor CSI controller gRPC endpoint. The in-cluster
-// LVMS provider uses "lvms=none" as an enablement marker. An empty input yields
-// an empty map, which leaves volume provisioning disabled.
+func vastVendorControllerEndpoints(endpoints map[string]string) map[string]string {
+	result := make(map[string]string, 3)
+	for _, key := range []string{"vast", "vast/block", "vast/nfs"} {
+		if endpoint, ok := endpoints[key]; ok {
+			result[key] = endpoint
+		}
+	}
+	return result
+}
+
+// parseVendorControllers accepts provider=endpoint and
+// provider/protocol=endpoint pairs, then returns a route-to-endpoint map. The
+// in-cluster LVMS provider uses "lvms=none" as an enablement marker. Empty
+// input disables volume provisioning.
 func parseVendorControllers(s string) (map[string]string, error) {
 	result := make(map[string]string)
 	if s == "" {
@@ -1251,10 +1276,12 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 		}
 		remoteScheme = runtime.NewScheme()
 		addSchemesForRemoteControllers(localScheme, remoteScheme,
+			ctrlFlags.Cluster,
 			ctrlFlags.ComputeInstance,
 			ctrlFlags.Tenant,
 			ctrlFlags.Storage,
 			ctrlFlags.Networking,
+			ctrlFlags.BareMetalInstance,
 		)
 		remoteCluster, err = newClusterFromKubeconfig(remoteClusterKubeconfig, remoteScheme)
 		if err != nil {

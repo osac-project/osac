@@ -347,3 +347,55 @@ var _ = It("stops capacity actions after a foreign reference is added concurrent
 	}
 	Expect(fc.names).To(BeEmpty(), "provisioned after foreign reference refresh")
 })
+
+var _ = It("keeps a persisted probe gate when an Attempted Create outcome is unknown", func() {
+	r, _, co := workerReadHarness()
+	ctx := context.Background()
+	co.Spec.SupportsAutomaticCaaSEndpoints = true
+	Expect(r.Update(ctx, co)).To(Succeed())
+	co.Status.Workers[0].BMICreateState = v1alpha1.WorkerBMICreateStateAttempted
+	co.Status.Workers[0].BareMetalInstance = v1alpha1.BareMetalInstanceReference{}
+	co.Status.Workers[0].RegistryProbePrepared = true
+	co.Status.Workers[0].Phase = workerPhaseProvisioning
+	Expect(r.Status().Update(ctx, co)).To(Succeed())
+
+	worker := co.Status.Workers[0]
+	Expect(r.recordRegistryProbePreparationFailure(ctx, co, &worker, "registry.example.test/ocp/release:4.22.0",
+		errors.New("guest API unavailable"))).To(Succeed())
+
+	latest := &v1alpha1.ClusterOrder{}
+	Expect(r.apiReader.Get(ctx, client.ObjectKeyFromObject(co), latest)).To(Succeed())
+	Expect(latest.Status.Workers[0].RegistryProbePrepared).To(BeTrue(),
+		"an accepted BMI may already carry probe ignition")
+	Expect(latest.Status.Workers[0].Phase).To(Equal(workerPhaseProvisioning))
+})
+
+var _ = It("re-prepares the probe callback when the API URL changes before Create", func() {
+	r, _, co := workerReadHarness()
+	r.NetworkingProvisioningEnabled = true
+	ctx := context.Background()
+	co.Spec.SupportsAutomaticCaaSEndpoints = true
+	Expect(r.Update(ctx, co)).To(Succeed())
+	now := metav1.NewTime(time.Now())
+	co.Status.APIURL = "https://api.old.example.test:6443"
+	co.Status.APIDNSRecordsPublishedTime = &now
+	co.Status.Jobs = []v1alpha1.NetworkJobStatus{{
+		Task: "publish_public_dns_api", Manager: v1alpha1.NetworkJobManagerNone,
+		State: v1alpha1.NetworkJobStateSucceeded,
+	}}
+	co.Status.Conditions = []metav1.Condition{{
+		Type:   string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
+		Status: metav1.ConditionTrue, LastTransitionTime: now,
+	}}
+	Expect(r.Status().Update(ctx, co)).To(Succeed())
+
+	stale := co.DeepCopy()
+	stale.Status.APIURL = "https://api.new.example.test:6443"
+	res, err := r.ensureManagementPublicationBeforeCreate(ctx, stale)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(res.IsZero()).To(BeFalse(), "a stale probe callback authorized Create")
+
+	res, err = r.ensureManagementPublicationBeforeCreate(ctx, co.DeepCopy())
+	Expect(err).NotTo(HaveOccurred())
+	Expect(res.IsZero()).To(BeTrue())
+})

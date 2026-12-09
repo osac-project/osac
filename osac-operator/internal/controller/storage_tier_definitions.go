@@ -42,6 +42,17 @@ import (
 // so a single unpaginated call is used instead of looping on offset/total.
 const tierListLimit = 1000
 
+type tierResolutionCompleteContextKey struct{}
+
+func withTierResolutionComplete(ctx context.Context, complete bool) context.Context {
+	return context.WithValue(ctx, tierResolutionCompleteContextKey{}, complete)
+}
+
+func tierResolutionCompleteFromContext(ctx context.Context) bool {
+	complete, _ := ctx.Value(tierResolutionCompleteContextKey{}).(bool)
+	return complete
+}
+
 // resolveTierDefinitions lists tier definitions from the Tier API and resolves each
 // tier's serving provider from its first backend association (multi-backend tiers
 // are not yet supported — first association wins). Backend lookups are deduplicated
@@ -90,9 +101,14 @@ func resolveTierDefinitionsWithStatus(
 	}
 
 	type backendResolution struct {
-		provider   string
-		cspManaged bool
-		found      bool
+		provider           string
+		cspManaged         bool
+		found              bool
+		endpoint           string
+		credentials        *privatev1.StorageBackendCredentials
+		hasCredentials     bool
+		credentialResolved bool
+		credentialReady    bool
 	}
 	backendCache := make(map[string]backendResolution)
 	connections := make(map[string]provisioning.BackendConnection)
@@ -102,6 +118,7 @@ func resolveTierDefinitionsWithStatus(
 	var cspDefinitions []provisioning.TierDefinition
 	for _, tier := range resp.GetItems() {
 		tierName := tier.GetMetadata().GetName()
+		protocol := storageProtocolToString(tier.GetSpec().GetProtocol())
 		backends := tier.GetSpec().GetBackends()
 		if len(backends) == 0 {
 			log.Info("storage tier has no backend association, skipping", "tier", tierName)
@@ -128,28 +145,13 @@ func resolveTierDefinitionsWithStatus(
 				return nil, nil, nil, false, fmt.Errorf("get storage backend %q: %w", backendID, err)
 			}
 			spec := getResp.GetObject().GetSpec()
-			if !spec.GetCspManaged() {
-				password, perr := resolveBackendPassword(ctx, secretsClient, spec.GetCredentials())
-				if perr != nil {
-					// A backend whose password cannot be resolved is skipped with a
-					// logged warning (like a NotFound backend) rather than provisioned
-					// with an empty password.
-					log.Info("storage backend credential reference not ready, skipping tiers that reference it",
-						"backendID", backendID, "tier", tierName)
-					backendCache[backendID] = backendResolution{found: false}
-					skippedTiers = true
-					continue
-				}
-				connections[backendID] = provisioning.BackendConnection{
-					Endpoint: spec.GetEndpoint(),
-					Username: spec.GetCredentials().GetUsername(),
-					Password: password,
-				}
-			}
 			resolution = backendResolution{
-				provider:   spec.GetProvider(),
-				cspManaged: spec.GetCspManaged(),
-				found:      true,
+				provider:       spec.GetProvider(),
+				cspManaged:     spec.GetCspManaged(),
+				found:          true,
+				endpoint:       spec.GetEndpoint(),
+				credentials:    spec.GetCredentials(),
+				hasCredentials: hasBackendCredentialSource(spec.GetCredentials()),
 			}
 			backendCache[backendID] = resolution
 		}
@@ -158,7 +160,33 @@ func resolveTierDefinitionsWithStatus(
 			continue
 		}
 
-		protocol := storageProtocolToString(tier.GetSpec().GetProtocol())
+		// Endpoint-only VAST NFS uses the tenant-scoped preparation bundle for
+		// its runtime connection. Credentialed VAST backends retain the existing
+		// shared backend connection, including for NFS tiers.
+		needsBackendConnection := !resolution.cspManaged &&
+			(resolution.provider != storageProviderVAST || protocol != "nfs" || resolution.hasCredentials)
+		if needsBackendConnection && !resolution.credentialResolved {
+			password, perr := resolveBackendPassword(ctx, secretsClient, resolution.credentials)
+			resolution.credentialResolved = true
+			resolution.credentialReady = perr == nil
+			backendCache[backendID] = resolution
+			if perr != nil {
+				log.Info("storage backend credential reference not ready, skipping tiers that require its backend connection",
+					"backendID", backendID, "tier", tierName)
+				skippedTiers = true
+				continue
+			}
+			connections[backendID] = provisioning.BackendConnection{
+				Endpoint: resolution.endpoint,
+				Username: resolution.credentials.GetUsername(),
+				Password: password,
+			}
+		}
+		if needsBackendConnection && !resolution.credentialReady {
+			skippedTiers = true
+			continue
+		}
+
 		if !resolution.cspManaged && protocol == "" {
 			log.Info("storage tier has unspecified or unrecognized protocol, emitting empty protocol",
 				"tier", tierName, "protocol", tier.GetSpec().GetProtocol())
@@ -272,6 +300,8 @@ func resolveAndPartitionTierContext(
 
 	ctx = provisioning.WithStorageTierDefinitions(ctx, osacTiers)
 	ctx = provisioning.WithStorageBackendConnections(ctx, backendConnections)
+	ctx = withTierResolutionComplete(ctx,
+		tiersClient != nil && backendsClient != nil && resolutionErr == nil && !skippedTiers)
 	return ctx, osacTiers, cspTiers, skippedTiers, resolutionErr
 }
 
@@ -446,7 +476,7 @@ func (s *storageCatalogSyncRunnable) Start(ctx context.Context) error {
 func storageProtocolToString(p privatev1.StorageProtocol) string {
 	switch p {
 	case privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS:
-		return "nfs"
+		return storageProtocolNFS
 	case privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK:
 		return "block"
 	case privatev1.StorageProtocol_STORAGE_PROTOCOL_UNSPECIFIED:

@@ -451,7 +451,7 @@ var _ = Describe("Private fabric domains server", func() {
 		created, err := server.Create(ctx, privatev1.FabricDomainsCreateRequest_builder{Object: object}.Build())
 		Expect(err).NotTo(HaveOccurred())
 
-		controllerCtx := auth.ContextWithSubject(ctx, &auth.Subject{User: "service-account-osac-controller"})
+		controllerCtx := controllerContext(ctx)
 		updated, err := server.Update(controllerCtx, privatev1.FabricDomainsUpdateRequest_builder{
 			Object: privatev1.FabricDomain_builder{
 				Id:     created.GetObject().GetId(),

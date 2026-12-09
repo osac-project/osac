@@ -3587,12 +3587,16 @@ var _ = Describe("Storage Controller", func() {
 				Data:       map[string][]byte{"kubeconfig": []byte("apiVersion: v1\nclusters: []\n")},
 			}
 			Expect(k8sClient.Create(ctx, kubeconfigSecret)).To(Succeed())
-			DeferCleanup(func() { _ = k8sClient.Delete(ctx, kubeconfigSecret) })
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, kubeconfigSecret))).To(Succeed())
+			})
 			hcp := &hypershiftv1beta1.HostedControlPlane{
 				ObjectMeta: metav1.ObjectMeta{Name: hcName, Namespace: hcpNamespace},
 			}
 			Expect(k8sClient.Create(ctx, hcp)).To(Succeed())
-			DeferCleanup(func() { _ = k8sClient.Delete(ctx, hcp) })
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, hcp))).To(Succeed())
+			})
 			hcp.Status.KubeConfig = &hypershiftv1beta1.KubeconfigSecretRef{Name: "admin-kubeconfig", Key: "kubeconfig"}
 			Expect(k8sClient.Status().Update(ctx, hcp)).To(Succeed())
 
@@ -3605,14 +3609,7 @@ var _ = Describe("Storage Controller", func() {
 				osacTenantKey: tenantName,
 			})
 			Expect(k8sClient.Create(ctx, co)).To(Succeed())
-			DeferCleanup(func() {
-				latest := &v1alpha1.ClusterOrder{}
-				if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(co), latest); err == nil {
-					latest.Finalizers = nil
-					_ = k8sClient.Update(ctx, latest)
-				}
-				_ = k8sClient.Delete(ctx, co)
-			})
+			DeferCleanup(deleteClusterOrderFixture, co)
 			co.Status.Phase = v1alpha1.ClusterOrderPhaseReady
 			co.Status.ClusterReference = &v1alpha1.ClusterOrderClusterReferenceType{
 				Namespace:         hcNamespace,

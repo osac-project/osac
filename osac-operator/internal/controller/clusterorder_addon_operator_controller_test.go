@@ -150,6 +150,27 @@ func (p *nonCancellingAddOnOperatorProvider) GetDeprovisionStatus(ctx context.Co
 
 func (p *nonCancellingAddOnOperatorProvider) Name() string { return p.provider.Name() }
 
+// deleteClusterOrderFixture removes an envtest ClusterOrder that a reconciler
+// may have given finalizers: it clears them, deletes the order and waits until
+// it is gone. Only NotFound is tolerated.
+func deleteClusterOrderFixture(order *osacv1alpha1.ClusterOrder) {
+	key := client.ObjectKeyFromObject(order)
+	latest := &osacv1alpha1.ClusterOrder{}
+	err := k8sClient.Get(ctx, key, latest)
+	if apierrors.IsNotFound(err) {
+		return
+	}
+	Expect(err).NotTo(HaveOccurred())
+	if len(latest.Finalizers) > 0 {
+		latest.Finalizers = nil
+		Expect(client.IgnoreNotFound(k8sClient.Update(ctx, latest))).To(Succeed())
+	}
+	Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, latest))).To(Succeed())
+	Eventually(func() bool {
+		return apierrors.IsNotFound(k8sClient.Get(ctx, key, &osacv1alpha1.ClusterOrder{}))
+	}).WithTimeout(10 * time.Second).Should(BeTrue())
+}
+
 var _ = Describe("AddOnOperatorReconciler job payload", func() {
 	It("sends kind ClusterOrder for a ClusterOrder read through the API reader", func() {
 		// The reconciler reads the ClusterOrder through an uncached reader,
@@ -162,7 +183,7 @@ var _ = Describe("AddOnOperatorReconciler job payload", func() {
 			},
 		}
 		Expect(k8sClient.Create(ctx, order)).To(Succeed())
-		DeferCleanup(func() { _ = k8sClient.Delete(ctx, order) })
+		DeferCleanup(deleteClusterOrderFixture, order)
 		order.Status.Phase = osacv1alpha1.ClusterOrderPhaseReady
 		Expect(k8sClient.Status().Update(ctx, order)).To(Succeed())
 

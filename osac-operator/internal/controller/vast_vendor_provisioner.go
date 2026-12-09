@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc"
@@ -34,7 +35,9 @@ import (
 // bytesPerGiB converts the Volume spec's GiB size to the CSI capacity in bytes.
 const bytesPerGiB = 1024 * 1024 * 1024
 
-// Hub Secret keys (Secret "vast-tenant-config-<tenant>"), populated during VAST
+const storageProviderVAST = "vast"
+
+// Hub Secret keys (Secret "vast-tenant-config-<tenant>-<backend_id>"), populated during VAST
 // tenant onboarding. Kept in sync with the reader in osac-aap's vast_storage
 // role (read_tenant_credentials.yaml).
 const (
@@ -45,6 +48,12 @@ const (
 	secretKeyVipPoolFQDN     = "vip_pool_fqdn"
 	secretKeyTenantUIDHash   = "tenant_uid_hash"
 )
+
+// vendorContextBackendIDKey records, in a volume's VendorContext, the backend
+// whose hub Secret created it, so later calls use the same credentials even
+// after the tenant gains another VAST backend. The CSI driver forwards this
+// metadata with the rest of the volume context.
+const vendorContextBackendIDKey = "osac.backend-id"
 
 // vendorCSIClient is the subset of the CSI controller service the provisioner
 // uses. csi.ControllerClient (over a real gRPC connection) satisfies it, and
@@ -63,8 +72,8 @@ type vendorDialer func(ctx context.Context, endpoint string) (vendorCSIClient, f
 // volumes by calling a vendor CSI controller (deployed per backend, e.g. the
 // VAST CSI controller) directly over gRPC, passing per-tenant credentials in
 // the CSI secrets field. The per-tenant credentials and VAST-side resource
-// references are read from the hub Secret "vast-tenant-config-<tenant>" created
-// during tenant onboarding.
+// references are read from the tenant's hub Secret
+// ("vast-tenant-config-<tenant>-<backend_id>") created during tenant onboarding.
 //
 // Only block volumes are implemented today. The exact CSI CreateVolume contract
 // is verified against the upstream VAST CSI driver at the tag this deployment
@@ -77,11 +86,10 @@ type vendorDialer func(ctx context.Context, endpoint string) (vendorCSIClient, f
 // and username/password/endpoint in secrets. NFS uses a different parameter set
 // (root_export + view_policy) and is not implemented here yet.
 type VastVendorProvisioner struct {
-	// reader reads the per-tenant hub Secret. The operator already has
-	// cluster-wide secret read via its manager ClusterRole, so no extra RBAC is
-	// required.
+	// reader is the manager's uncached API reader. It lists Secrets only in
+	// configNamespace using tenant and provider label selectors.
 	reader client.Reader
-	// configNamespace is where the hub "vast-tenant-config-<tenant>" Secrets
+	// configNamespace is where the hub "vast-tenant-config-<tenant>-<backend_id>" Secrets
 	// live (OSAC_STORAGE_CONFIG_NAMESPACE).
 	configNamespace string
 	// endpoints maps a provider routing key to its vendor CSI controller gRPC
@@ -120,6 +128,8 @@ type tenantCreds struct {
 	vipPoolName  string
 	vipPoolFQDN  string
 	uidHash      string
+	// backendID is the hub Secret's storage-backend-id label.
+	backendID string
 }
 
 // CreateVolume provisions a block volume on the vendor array. It reads the
@@ -137,7 +147,11 @@ func (p *VastVendorProvisioner) CreateVolume(ctx context.Context, req VendorCrea
 	if err != nil {
 		return VendorCreateVolumeResponse{}, err
 	}
-	creds, err := p.readTenantCreds(ctx, req.Tenant)
+	backendID := req.vastCreateBackendID
+	if backendID == "" {
+		backendID = req.VendorContext[vendorContextBackendIDKey]
+	}
+	creds, err := p.readTenantCreds(ctx, req.Tenant, backendID)
 	if err != nil {
 		return VendorCreateVolumeResponse{}, err
 	}
@@ -173,6 +187,11 @@ func (p *VastVendorProvisioner) CreateVolume(ctx context.Context, req VendorCrea
 	}
 	creds.applyVipPool(csiReq.Parameters)
 
+	if req.checkpointVASTCreate != nil {
+		if err := req.checkpointVASTCreate(creds.backendID); err != nil {
+			return VendorCreateVolumeResponse{}, err
+		}
+	}
 	resp, err := cli.CreateVolume(ctx, csiReq)
 	if err != nil {
 		return VendorCreateVolumeResponse{}, fmt.Errorf("vendor CreateVolume for %q: %w", req.Name, err)
@@ -182,13 +201,17 @@ func (p *VastVendorProvisioner) CreateVolume(ctx context.Context, req VendorCrea
 		return VendorCreateVolumeResponse{}, fmt.Errorf("vendor CreateVolume for %q returned no volume id", req.Name)
 	}
 
+	// ControllerPublishVolume needs the same subsystem/tenant_name/vip_pool_* parameters
+	// CreateVolume used -- csiReq.Parameters already has exactly those, so copy it rather than
+	// re-deriving a second set that could drift out of sync, and add the backend ID.
+	vendorContext := maps.Clone(csiReq.Parameters)
+	if creds.backendID != "" {
+		vendorContext[vendorContextBackendIDKey] = creds.backendID
+	}
 	return VendorCreateVolumeResponse{
 		VendorVolumeID: vol.GetVolumeId(),
 		Protocol:       string(v1alpha1.VolumeProtocolBlock),
-		// ControllerPublishVolume needs the same subsystem/tenant_name/vip_pool_* parameters
-		// CreateVolume used -- csiReq.Parameters already has exactly those, so reuse it rather than
-		// re-deriving a second copy that could drift out of sync.
-		VendorContext: csiReq.Parameters,
+		VendorContext:  vendorContext,
 	}, nil
 }
 
@@ -200,7 +223,7 @@ func (p *VastVendorProvisioner) DeleteVolume(ctx context.Context, req VendorDele
 	if err != nil {
 		return err
 	}
-	creds, err := p.readTenantCreds(ctx, req.Tenant)
+	creds, err := p.readTenantCreds(ctx, req.Tenant, req.VendorContext[vendorContextBackendIDKey])
 	if err != nil {
 		return err
 	}
@@ -241,16 +264,43 @@ func (p *VastVendorProvisioner) endpointFor(provider string) (string, error) {
 	return endpoint, nil
 }
 
-// readTenantCreds reads and validates the per-tenant hub Secret.
-func (p *VastVendorProvisioner) readTenantCreds(ctx context.Context, tenant string) (tenantCreds, error) {
+// readTenantCreds reads and validates the tenant's VAST hub Secret. osac-aap
+// writes one per backend ("vast-tenant-config-<tenant>-<backend_id>"), found
+// here by its labels. A volume that recorded its backend selects that Secret;
+// otherwise a tenant with more than one VAST backend is rejected.
+func (p *VastVendorProvisioner) readTenantCreds(ctx context.Context, tenant, backendID string) (tenantCreds, error) {
 	if tenant == "" {
 		return tenantCreds{}, fmt.Errorf("volume has no tenant annotation; cannot select vendor credentials")
 	}
-	name := fmt.Sprintf("vast-tenant-config-%s", tenant)
-	secret := &corev1.Secret{}
-	if err := p.reader.Get(ctx, client.ObjectKey{Namespace: p.configNamespace, Name: name}, secret); err != nil {
-		return tenantCreds{}, fmt.Errorf("read hub secret %s/%s: %w", p.configNamespace, name, err)
+	selector := client.MatchingLabels{
+		osacTenantKey:            tenant,
+		osacStorageProviderLabel: storageProviderVAST,
 	}
+	if backendID != "" {
+		selector[osacStorageBackendIDLabel] = backendID
+	}
+	secrets := &corev1.SecretList{}
+	if err := p.reader.List(ctx, secrets, client.InNamespace(p.configNamespace), selector); err != nil {
+		return tenantCreds{}, fmt.Errorf("list VAST hub secrets for tenant %q in %s: %w", tenant, p.configNamespace, err)
+	}
+	switch len(secrets.Items) {
+	case 0:
+		if backendID != "" {
+			return tenantCreds{}, fmt.Errorf("no VAST hub secret for tenant %q and backend %q in %s",
+				tenant, backendID, p.configNamespace)
+		}
+		return tenantCreds{}, fmt.Errorf("no VAST hub secret for tenant %q in %s", tenant, p.configNamespace)
+	case 1:
+	default:
+		if backendID != "" {
+			return tenantCreds{}, fmt.Errorf("multiple VAST hub secrets for tenant %q and backend %q in %s",
+				tenant, backendID, p.configNamespace)
+		}
+		return tenantCreds{}, fmt.Errorf("multiple VAST hub secrets for tenant %q in %s; a backend ID is required",
+			tenant, p.configNamespace)
+	}
+	secret := &secrets.Items[0]
+	name := secret.Name
 
 	creds := tenantCreds{
 		username:     string(secret.Data[secretKeyManagerUsername]),
@@ -259,6 +309,7 @@ func (p *VastVendorProvisioner) readTenantCreds(ctx context.Context, tenant stri
 		vipPoolName:  string(secret.Data[secretKeyVipPoolName]),
 		vipPoolFQDN:  string(secret.Data[secretKeyVipPoolFQDN]),
 		uidHash:      string(secret.Data[secretKeyTenantUIDHash]),
+		backendID:    secret.Labels[osacStorageBackendIDLabel],
 	}
 	if creds.username == "" || creds.password == "" {
 		return tenantCreds{}, fmt.Errorf("hub secret %s/%s missing manager credentials", p.configNamespace, name)

@@ -86,6 +86,9 @@ type VendorCreateVolumeRequest struct {
 	// It lets asynchronous provisioners resume an in-progress operation without
 	// creating a second backend resource after a reconcile.
 	VendorContext map[string]string
+
+	vastCreateBackendID  string
+	checkpointVASTCreate func(string) error
 }
 
 // VendorCreateVolumeResponse carries the vendor-assigned identifiers that the
@@ -194,7 +197,7 @@ func (r *VolumeReconciler) Reconcile(ctx context.Context, req mcreconcile.Reques
 	var res ctrl.Result
 	var err error
 	if !deleting {
-		res, err = r.handleUpdate(ctx, vol)
+		res, err = r.handleUpdate(ctx, vol, oldstatus)
 	} else {
 		res, err = r.handleDelete(ctx, vol)
 	}
@@ -238,7 +241,11 @@ func (r *VolumeReconciler) updateStatusWithConflictRetry(ctx context.Context, vo
 			return fmt.Errorf("volume %s changed during provisioning; reconcile again before updating status", vol.Name)
 		}
 		current.Status = *desiredStatus
-		return r.Status().Update(ctx, current)
+		if err := r.Status().Update(ctx, current); err != nil {
+			return err
+		}
+		current.Status.DeepCopyInto(&vol.Status)
+		return nil
 	})
 }
 
@@ -254,7 +261,7 @@ func (r *VolumeReconciler) volumeReader() client.Reader {
 // handleUpdate runs on every non-deleted reconcile. It ensures the finalizer
 // is present, sets the initial phase to Progressing, and delegates to
 // handleProvisioning if the volume has not yet reached Ready.
-func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volume) (ctrl.Result, error) {
+func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volume, observedStatus *v1alpha1.VolumeStatus) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 
 	if controllerutil.AddFinalizer(vol, osacVolumeFinalizer) {
@@ -295,7 +302,7 @@ func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volum
 		return ctrl.Result{}, nil
 	}
 
-	return r.handleProvisioning(ctx, vol)
+	return r.handleProvisioning(ctx, vol, observedStatus)
 }
 
 // handleProvisioning calls the vendor provisioner to create the volume on the
@@ -305,7 +312,7 @@ func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volum
 // failure it transitions to Failed and returns nil (no retry) so the error is
 // visible in the condition; the feedback controller will sync this state to
 // the fulfillment-service.
-func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1.Volume) (ctrl.Result, error) {
+func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1.Volume, observedStatus *v1alpha1.VolumeStatus) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 
 	// No vendor provisioner configured (OSAC_VENDOR_CONTROLLERS unset). Leave the
@@ -329,18 +336,28 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		return ctrl.Result{}, nil
 	}
 
+	var checkpointErr error
 	resp, err := provisioner.CreateVolume(ctx, VendorCreateVolumeRequest{
-		Name:          vol.Name,
-		UID:           string(vol.UID),
-		Provider:      provider,
-		Tenant:        vol.GetAnnotations()[osacTenantKey],
-		Tier:          vol.Spec.StorageTier,
-		SizeGiB:       vol.Spec.SizeGiB,
-		AccessMode:    vol.Spec.AccessMode,
-		Protocol:      vol.Status.Protocol,
-		Topology:      copyVolumeTopology(vol.Spec.Topology),
-		VendorContext: maps.Clone(vol.Status.VendorContext),
+		Name:                vol.Name,
+		UID:                 string(vol.UID),
+		Provider:            provider,
+		Tenant:              vol.GetAnnotations()[osacTenantKey],
+		Tier:                vol.Spec.StorageTier,
+		SizeGiB:             vol.Spec.SizeGiB,
+		AccessMode:          vol.Spec.AccessMode,
+		Protocol:            vol.Status.Protocol,
+		Topology:            copyVolumeTopology(vol.Spec.Topology),
+		VendorContext:       maps.Clone(vol.Status.VendorContext),
+		vastCreateBackendID: vol.Status.VASTCreateBackendID,
+		checkpointVASTCreate: func(backendID string) error {
+			checkpointErr = r.checkpointVASTCreate(ctx, vol, observedStatus, backendID)
+			return checkpointErr
+		},
 	})
+	if checkpointErr != nil {
+		// The vendor call has not started. Retry the failed status write.
+		return ctrl.Result{}, checkpointErr
+	}
 	if err != nil {
 		log.Error(err, "vendor provisioning failed")
 		vol.Status.Phase = v1alpha1.VolumePhaseFailed
@@ -362,6 +379,7 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 	}
 
 	vol.Status.VendorVolumeID = resp.VendorVolumeID
+	vol.Status.VASTCreateBackendID = ""
 	vol.Status.Protocol = v1alpha1.VolumeProtocol(resp.Protocol)
 	vol.Status.ProvisionedSizeGiB = vol.Spec.SizeGiB
 	vol.Status.Phase = v1alpha1.VolumePhaseReady
@@ -376,6 +394,28 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 	)
 
 	return ctrl.Result{}, nil
+}
+
+func (r *VolumeReconciler) checkpointVASTCreate(ctx context.Context, vol *v1alpha1.Volume, observedStatus *v1alpha1.VolumeStatus, backendID string) error {
+	if backendID == "" || vol.Status.VASTCreateBackendID == backendID {
+		return nil
+	}
+	if vol.Status.VASTCreateBackendID != "" {
+		return fmt.Errorf("volume %q already has a different VAST create backend", vol.Name)
+	}
+	checkpoint := vol.DeepCopy()
+	checkpoint.Status.VASTCreateBackendID = backendID
+	if err := r.updateStatusWithConflictRetry(ctx, checkpoint, observedStatus); err != nil {
+		return fmt.Errorf("persist VAST create backend for volume %q: %w", vol.Name, err)
+	}
+	// The final status write must compare against the checkpoint returned by
+	// the API server, including any normalization of status timestamps.
+	checkpoint.Status.DeepCopyInto(observedStatus)
+	checkpoint.Status.DeepCopyInto(&vol.Status)
+	if checkpoint.Status.VASTCreateBackendID != backendID {
+		return fmt.Errorf("API server did not retain the VAST create backend for volume %q", vol.Name)
+	}
+	return nil
 }
 
 func (r *VolumeReconciler) failProvisioning(vol *v1alpha1.Volume, message string) (ctrl.Result, error) {
@@ -413,6 +453,12 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 
 	if !controllerutil.ContainsFinalizer(vol, osacVolumeFinalizer) {
 		return ctrl.Result{}, nil
+	}
+
+	if vol.Status.VASTCreateBackendID != "" && vol.Status.VendorVolumeID == "" {
+		// Create may have succeeded before its result was saved. The backend
+		// pin alone cannot authorize a CSI delete or prove cleanup is complete.
+		return ctrl.Result{}, fmt.Errorf("volume %q has an unresolved VAST create on backend %q", vol.Name, vol.Status.VASTCreateBackendID)
 	}
 
 	// A provisioned volume (VendorVolumeID set) must be deprovisioned on the

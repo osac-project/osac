@@ -352,11 +352,11 @@ def test_netapp_virtual_pools_use_labels_and_selector_not_storage_pools(
 
     # 4. Evaluate netapp_storage_validate_certs default and CA bundle fail-fast conditions.
     defaults = _load_yaml(NETAPP_ROLE_DIR / "defaults" / "main.yaml")
-    monkeypatch.delenv("NETAPP_VALIDATE_CERTS", raising=False)
+    monkeypatch.delenv("OSAC_STORAGE_VALIDATE_CERTS", raising=False)
     assert _render(defaults["netapp_storage_validate_certs"], {}) is True
-    monkeypatch.setenv("NETAPP_VALIDATE_CERTS", "false")
+    monkeypatch.setenv("OSAC_STORAGE_VALIDATE_CERTS", "false")
     assert _render(defaults["netapp_storage_validate_certs"], {}) is False
-    monkeypatch.setenv("NETAPP_VALIDATE_CERTS", "unexpected")
+    monkeypatch.setenv("OSAC_STORAGE_VALIDATE_CERTS", "unexpected")
     assert _render(defaults["netapp_storage_validate_certs"], {}) is True
 
     ca_task = _find_task(

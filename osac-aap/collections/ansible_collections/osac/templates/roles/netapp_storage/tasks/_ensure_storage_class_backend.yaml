@@ -318,7 +318,7 @@
         msg: >-
           Certificate validation is enabled, but netapp_storage_ca_bundle_path is
           missing, unreadable, or empty. Provide a CA bundle or explicitly
-          disable validation with NETAPP_VALIDATE_CERTS=false.
+          disable validation with OSAC_STORAGE_VALIDATE_CERTS=false.
       when: >-
         not (_netapp_is_shared_tbc | bool) and
         (netapp_storage_validate_certs | bool) and

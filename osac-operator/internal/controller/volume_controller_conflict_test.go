@@ -52,6 +52,33 @@ type staleVolumeClient struct {
 	volume *v1alpha1.Volume
 }
 
+type failingVASTStatusClient struct {
+	client.Client
+	dropCheckpoint bool
+}
+
+func (c *failingVASTStatusClient) Status() client.SubResourceWriter {
+	return failingVASTStatusWriter{SubResourceWriter: c.Client.Status(), dropCheckpoint: c.dropCheckpoint}
+}
+
+type failingVASTStatusWriter struct {
+	client.SubResourceWriter
+	dropCheckpoint bool
+}
+
+func (w failingVASTStatusWriter) Update(ctx context.Context, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+	if vol, ok := obj.(*v1alpha1.Volume); ok {
+		if vol.Status.Phase == v1alpha1.VolumePhaseReady {
+			return fmt.Errorf("simulated create result write failure")
+		}
+		if w.dropCheckpoint {
+			// Simulate an older CRD pruning the checkpoint field.
+			vol.Status.VASTCreateBackendID = ""
+		}
+	}
+	return w.SubResourceWriter.Update(ctx, obj, opts...)
+}
+
 func (c *staleVolumeClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
 	if vol, ok := obj.(*v1alpha1.Volume); ok && key == client.ObjectKeyFromObject(c.volume) {
 		c.volume.DeepCopyInto(vol)

@@ -44,16 +44,15 @@ type TenantBillingAssignmentConnectionState int32
 const (
 	// Unset. Never reported by the server.
 	TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_UNSPECIFIED TenantBillingAssignmentConnectionState = 0
-	// Assignment-time provider account-match validation is incomplete and requires manual provider-side remediation.
-	// The gated publish and launch checks are not enforced yet; once enforced they will report
-	// BILLING_ACCOUNT_UNAVAILABLE until the state is remediated.
+	// The provider account match could not be validated at assignment time, and it needs a manual fix in the provider.
+	// The publish and launch checks are not enforced yet; once they are, they will report BILLING_ACCOUNT_UNAVAILABLE
+	// until the state is fixed.
 	TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING TenantBillingAssignmentConnectionState = 1
-	// The required assignment-time provider match was validated: the selected account was the unique provider-side
-	// carrier of the attribution token, which requires exactly one account to carry the correlation value where the
-	// provider exposes one.
+	// The provider match required at assignment time was validated: the selected account is the only provider account
+	// that carries the attribution token. Where the provider exposes that token, exactly one account must carry it.
 	TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED TenantBillingAssignmentConnectionState = 2
-	// Assignment-time validation could not be completed. Reserved for reporting; the current implementation never
-	// persists it.
+	// The assignment-time check could not be completed. Reserved for reporting; the current implementation never
+	// stores it.
 	TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_FAILED TenantBillingAssignmentConnectionState = 3
 )
 
@@ -104,12 +103,12 @@ const (
 	TenantBillingState_TENANT_BILLING_STATE_NOT_ASSIGNED TenantBillingState = 1
 	// Billing is not configured, and the tenant has no current assignment.
 	TenantBillingState_TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED TenantBillingState = 2
-	// Assignment-time provider account-match validation is incomplete and requires manual provider-side remediation.
+	// The provider account match could not be validated at assignment time, and it needs a manual fix in the provider.
 	TenantBillingState_TENANT_BILLING_STATE_PENDING TenantBillingState = 3
-	// The required assignment-time provider match was validated: the selected account is the unique provider-side
-	// carrier of external_billing_account_id.
+	// The provider match required at assignment time was validated: the selected account is the only provider account
+	// that carries external_billing_account_id.
 	TenantBillingState_TENANT_BILLING_STATE_CONNECTED TenantBillingState = 4
-	// Assignment-time validation could not be completed.
+	// The assignment-time check could not be completed.
 	TenantBillingState_TENANT_BILLING_STATE_FAILED TenantBillingState = 5
 	// The tenant's current assignment is CONNECTED, but the linked billing account is not ACTIVE. The attribution
 	// token is empty in this state.
@@ -337,15 +336,16 @@ type TenantBillingAssignmentStatus_builder struct {
 
 	// Assignment-time provider account-match validation.
 	ConnectionState TenantBillingAssignmentConnectionState
-	// Inclusive start of this interval, sampled by OSAC after provider evidence and authoritative database locks.
-	// Revalidating the same current assignment preserves this timestamp and the interval id.
+	// Start of this interval, inclusive. OSAC sets it after it has read the provider's evidence and taken the database
+	// locks. Rechecking the same current assignment keeps this timestamp and the interval id.
 	EffectiveFromTimestamp *timestamppb.Timestamp
 	// Time this assignment interval stopped being active. Unset while it is the current assignment. Tenant deletion
-	// closes the current interval and retains immutable history, releasing the account for another tenant.
-	// Intervals are [from, to); a closed zero-length interval is allowed. Absence means current, not unknown history.
+	// closes the current interval and keeps its history unchanged, which releases the account for another tenant.
+	// An interval includes its start and excludes its end, and an interval may close at its own start. An unset value
+	// means the interval is current, not that its end is unknown.
 	EffectiveToTimestamp *timestamppb.Timestamp
-	// Optional detail, such as the PENDING remediation and its stable reason
-	// (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED), or the tenant-deletion tombstone. Empty on connected success.
+	// Optional detail, such as the reason for PENDING (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED) or a note that the
+	// tenant was deleted. Empty when connected.
 	Message string
 }
 
@@ -361,8 +361,8 @@ func (b0 TenantBillingAssignmentStatus_builder) Build() *TenantBillingAssignment
 }
 
 // A time-bounded association between an OSAC tenant and a billing account. Reassignment closes the current
-// interval and opens a new one, retaining history. At most one active assignment exists per tenant and per billing
-// account, enforced by a database partial unique index.
+// interval and opens a new one, keeping the history. At most one active assignment exists per tenant and per billing
+// account, enforced by a unique database index on the current assignments.
 type TenantBillingAssignment struct {
 	state               protoimpl.MessageState         `protogen:"opaque.v1"`
 	xxx_hidden_Id       string                         `protobuf:"bytes,1,opt,name=id,proto3"`

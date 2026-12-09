@@ -29,20 +29,20 @@ message ProviderRateCardItemsListRequest {
   optional int32 offset = 1;
   // Maximum results: defaults to 100, capped at 1000. Zero returns only the total count.
   optional int32 limit = 2 [(buf.validate.field).int32.gte = 0];
-  // CEL expression evaluated against each provider-neutral row, before pagination.
+  // CEL expression evaluated against each provider-neutral rate-card item, before pagination.
   optional string filter = 3;
   // Sort order. Accepted but not yet implemented, as with other list requests.
   optional string order = 4;
-  // OSAC tenant whose billing account gates the rows. The tenant needs one current CONNECTED assignment to an ACTIVE
+  // Tenant on whose behalf the rates are read. The tenant needs exactly one current CONNECTED assignment to an ACTIVE
   // billing account. A missing or non-connected assignment fails with FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE.
   // A connected account in state INACTIVE fails with FAILED_PRECONDITION/ACCOUNT_INACTIVE; any other non-ACTIVE state
   // fails with FAILED_PRECONDITION/ACCOUNT_STATE_UNKNOWN. Both messages include the billing account id. All failures
   // occur before any provider call.
-  // The rows are the provider's globally configured rates for each service; OSAC applies no tenant override tier.
+  // The rates are the provider's global rates for each service; no tenant-specific rates apply.
   // The tenant identifier is never sent to the provider or used as a provider account correlation value.
   optional string tenant_id = 5;
   // OSAC service name; matched to the provider service of the same name. Omit to list compute_instance and
-  // cluster. An unknown service returns no rows.
+  // cluster. An unknown service returns no rate-card items.
   optional string service = 6;
   // Required, nonempty currency value accepted by the billing provider. Passed unchanged; this method does not
   // infer a currency, normalize its case, or restrict it to an OSAC-maintained list.
@@ -52,8 +52,8 @@ message ProviderRateCardItemsListRequest {
   ];
 }
 
-// The REST gateway omits zero-valued fields, including size and total. The design openapi marks these fields
-// required: this is known contract drift, so clients must not rely on their presence in REST responses.
+// The REST gateway omits zero-valued fields, including size and total, although the design's OpenAPI marks these fields
+// as required. Clients must not rely on their presence in REST responses.
 message ProviderRateCardItemsListResponse {
   int32 size = 1;
   int32 total = 2;
@@ -61,7 +61,7 @@ message ProviderRateCardItemsListResponse {
 }
 
 service ProviderRateCardItems {
-  // Returns provider rate-card rows as currency-specific, provider-neutral rows for the Rates UI.
+  // Returns provider rate-card items as currency-specific, provider-neutral items for the Rates UI.
   rpc List(ProviderRateCardItemsListRequest) returns (ProviderRateCardItemsListResponse) {
     option (google.api.http) = {get: "/api/private/v1/billing/provider_rate_card_items"};
   }

@@ -32,7 +32,7 @@ enum BillingRateMatchOperator {
   BILLING_RATE_MATCH_OPERATOR_EQUALS = 2;
 }
 
-// One match condition on a provider rate-card row.
+// One match condition on a provider rate-card item.
 message ProviderRateCardItemResourceCondition {
   // Metered dimension name, using the same names as CatalogPricingInputs (for example `instance_type`).
   string dimension = 1 [(buf.validate.field).string.min_len = 1];
@@ -53,16 +53,17 @@ message ProviderRateCardItemRate {
   string unit = 2;
 }
 
-// A provider-neutral, currency-specific rate-card row. Never carries a provider rule id, rate-card id, service id,
+// A provider-neutral, currency-specific rate-card item. It never carries a provider rule id, rate-card id, service id,
 // native account id or raw provider payload.
 message ProviderRateCardItem {
   // OSAC service this provider rule prices, such as `compute_instance`.
   string service = 1 [(buf.validate.field).string.min_len = 1];
 
-  // Provider-owned currency value of rate.amount, preserved without case normalization or an OSAC currency list.
+  // Currency of rate.amount, as the provider reports it. OSAC does not change its case or check it against an OSAC
+  // list.
   string currency_code = 2 [(buf.validate.field).string.min_len = 1];
 
-  // Match conditions for this rate; all conditions on a row apply together. Empty means the row matches every
+  // Match conditions for this rate; all conditions apply together. Empty means the rate applies to every
   // configuration of the service.
   repeated ProviderRateCardItemResourceCondition resource_conditions = 3;
 
@@ -70,11 +71,11 @@ message ProviderRateCardItem {
 
   // OSAC catalog item names this rule can price for at least one configuration a tenant can request from that
   // item. The rule's conditions alone decide this list; its `dimension` does not narrow it. Empty means no catalog
-  // item offers a configuration the conditions accept, which is still a valid row.
+  // item offers a configuration the conditions accept, which is still a valid rate-card item.
   repeated string catalog_item_matches = 5;
 
-  // Metered dimension this row prices, using the same names as CatalogPricingInputs and
-  // resource_conditions[].dimension (for example `instance_type`). Always set: rows whose priced attribute has no
+  // Metered dimension this rate prices, using the same names as CatalogPricingInputs and
+  // resource_conditions[].dimension (for example `instance_type`). Always set: items whose priced attribute has no
   // OSAC name are never listed.
   string dimension = 6 [(buf.validate.field).string.min_len = 1];
 }

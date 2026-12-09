@@ -1466,6 +1466,17 @@ jobs:
         echo "--- images.txt ---"
         cat images.txt
 
+    # Fail before the tag job if the generated inventory does not match the
+    # chart version. The release job repeats this validation when it runs.
+    - uses: ./.github/actions/setup-python
+    - name: Validate images.txt
+      env:
+        VERSION: ${{ needs.prepare.outputs.version }}
+        IMAGES: images.txt
+      run: |
+        set -euo pipefail
+        uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py --validate-images
+
     - name: Upload artifacts
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
       with:

@@ -15,9 +15,9 @@ import yaml
 
 STABLE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z.-]+)?$")
 IMAGE_HEADER = re.compile(
-    r"^# osac: source=v(?P<source>\S+) \((?P<commit>[0-9a-f]{7,40})\), "
-    r"values=(?P<values>\S+), "
-    r"chart=oci://(?P<chart>\S+)/osac:(?P<version>\S+)\s*$",
+    r"^# osac: source=v\S+ \([0-9a-f]{7,40}\), "
+    r"values=\S+, "
+    r"chart=oci://\S+/osac:(?P<version>\S+)\s*$",
     re.MULTILINE,
 )
 PACKAGE_URL = "https://github.com/orgs/osac-project/packages/container/package/charts%2Fosac"
@@ -241,12 +241,20 @@ def publish(package: Path, images: Path, version: str, component_versions: dict[
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--slack-summary", action="store_true", help="Print the chart inventory without publishing")
+    parser.add_argument(
+        "--validate-images", action="store_true", help="Validate the image inventory against VERSION without publishing"
+    )
     arguments = parser.parse_args()
-    package = Path(os.environ["PACKAGE"])
     images = Path(os.environ.get("IMAGES", "images.txt"))
     version = os.environ["VERSION"]
-    component_versions = json.loads(os.environ["COMPONENT_VERSIONS"])
-    if arguments.slack_summary:
+    if arguments.validate_images:
+        read_image_inventory(images, version)
+        print(f"Validated {images} for chart version {version}")
+    elif arguments.slack_summary:
+        package = Path(os.environ["PACKAGE"])
+        component_versions = json.loads(os.environ["COMPONENT_VERSIONS"])
         print(slack_chart_summary(package, version, component_versions))
     else:
+        package = Path(os.environ["PACKAGE"])
+        component_versions = json.loads(os.environ["COMPONENT_VERSIONS"])
         publish(package, images, version, component_versions, os.environ["REPO"])

@@ -18,6 +18,31 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/osac-build-and-publish.yaml").read_text())
 
 
+def workflow_header(
+    version: str = VERSION,
+    commit: str = "abc1234",
+    values: str = "osac-installer/values/dev/instance.yaml",
+    registry: str = "ghcr.io",
+    charts: str = "osac-project/charts",
+) -> str:
+    """Render the image header from the workflow's own echo line."""
+    job = WORKFLOW["jobs"]["publish-umbrella"]
+    generate = next(step for step in job["steps"] if step.get("name") == "Generate images.txt")
+    line = next(line for line in generate["run"].splitlines() if 'echo "# osac:' in line)
+    template = line.split('echo "', 1)[1].rsplit('" >>', 1)[0]
+    replacements = {
+        "${BASE_VERSION}": version,
+        "${GITHUB_SHA:0:7}": commit,
+        "${VALUES_FILE}": values,
+        "${REGISTRY}": registry,
+        "${CHARTS_REPO}": charts,
+        "${VERSION}": version,
+    }
+    for token, value in replacements.items():
+        template = template.replace(token, value)
+    return template
+
+
 def add_file(archive: tarfile.TarFile, name: str, content: str) -> None:
     """Add one text member to a chart archive without touching the filesystem."""
     data = content.encode()
@@ -70,14 +95,7 @@ def make_images(path: Path, version: str = VERSION, header: bool = True) -> None
     """Write the image inventory format produced by publish-umbrella."""
     lines = ["ghcr.io/osac-project/osac-operator:" + version, "ghcr.io/osac-project/fulfillment-service:" + version, ""]
     if header:
-        lines.extend(
-            [
-                "# Chart source & version",
-                f"# osac: source=v{version} (abc1234), "
-                "values=osac-installer/values/dev/instance.yaml, "
-                f"chart=oci://ghcr.io/osac-project/charts/osac:{version}",
-            ]
-        )
+        lines.extend(["# Chart source & version", workflow_header(version)])
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -89,6 +107,7 @@ def releases(*tags: str) -> str:
 class WorkflowWiringTests(unittest.TestCase):
     def test_release_job_uses_the_generated_inventory(self) -> None:
         release = WORKFLOW["jobs"]["create-umbrella-release"]
+        self.assertIn("inputs.mode == 'release'", release["if"])
         step = next(step for step in release["steps"] if step.get("name") == "Create or update umbrella chart release")
         self.assertEqual(step["env"]["IMAGES"], "umbrella-artifacts/images.txt")
 
@@ -97,6 +116,10 @@ class WorkflowWiringTests(unittest.TestCase):
         generate = next(step for step in job["steps"] if step.get("name") == "Generate images.txt")
         self.assertIn("images.txt", generate["run"])
         self.assertIn("values=${VALUES_FILE}", generate["run"])
+        names = [step.get("name") for step in job["steps"]]
+        validation = next(step for step in job["steps"] if step.get("name") == "Validate images.txt")
+        self.assertIn("--validate-images", validation["run"])
+        self.assertLess(names.index("Validate images.txt"), names.index("Upload artifacts"))
         upload = next(step for step in job["steps"] if step.get("name") == "Upload artifacts")
         self.assertIn("images.txt", upload["with"]["path"])
 

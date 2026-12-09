@@ -39,10 +39,11 @@ After a profile is prepared, run Kind/AWX consumer packages with
 `make -C tests/integration/caas consumer-suites`). Scenario IDs, entrypoint
 mapping, and blocking gaps for OSAC-7927 live in that matrix.
 
-Pull-request CI runs `all-services-netris-cudn-evpn` and `bmaas-agentless-net`
-sequentially with Docker, while the existing CaaS networking-disabled check
-remains enabled. These are representative profile smoke runs; the complete
-service and manager matrix is tracked by OSAC-7927.
+Pull-request CI runs `all-services-netris-cudn-evpn` with the BMaaS consumer
+suite and `bmaas-agentless-net` with the shared and BMaaS consumer suites,
+sequentially with Docker. VMaaS and cross-service consumer scenarios remain
+outside this CI selection while the Kind tenant StorageClass prerequisite is
+unavailable. The complete service and manager matrix is tracked by OSAC-7927.
 
 Before tenant setup, each enabled profile creates or reuses a profile-owned
 IPv4 pool through the private API. The real Fabric Manager job must make that

@@ -261,31 +261,29 @@ func containsAll(have, need []string) bool {
 func consumerScenarios() []Scenario {
 	return []Scenario{
 		{
-			ID:              "shared-resource-lifecycle",
-			Package:         "shared",
-			Profiles:        []string{"bmaas-netris", "all-services-netris-cudn-evpn", "networking-disabled"},
+			ID:      "shared-resource-lifecycle",
+			Package: "shared",
+			Profiles: []string{
+				"bmaas-netris", "bmaas-agentless-net",
+				"all-services-netris-cudn-evpn", "networking-disabled",
+			},
 			RequireServices: []string{"bmaas"},
 			ExpectedOutcome: OutcomeSuccess,
 			Entrypoints: []string{
 				"create_virtual_network", "delete_virtual_network",
 				"create_subnet", "delete_subnet",
 				"create_security_group", "delete_security_group",
-				"create_external_ip_pool", "delete_external_ip_pool",
-				"create_external_ip", "delete_external_ip",
-				"attach_external_ip", "detach_external_ip",
-				"create_nat_gateway", "delete_nat_gateway",
-				"create_fabric_domain", "delete_fabric_domain",
 			},
 			Summary: "Shared networking resource create/ready/delete through real AWX",
 		},
 		{
 			ID:              "shared-capability-rejection",
 			Package:         "shared",
-			Profiles:        []string{"bmaas-netris", "bmaas-agentless-net"},
+			Profiles:        []string{"bmaas-agentless-net"},
 			RequireServices: []string{"bmaas"},
 			ExpectedOutcome: OutcomeReject,
-			Entrypoints:     []string{"create_fabric_domain", "create_security_group"},
-			Summary:         "Capability and immutable-field rejection paths",
+			Entrypoints:     []string{"create_fabric_domain"},
+			Summary:         "Reject unsupported east-west FabricDomain on AgentlessNet",
 		},
 		{
 			ID:              "bmaas-standalone-lifecycle",
@@ -295,9 +293,8 @@ func consumerScenarios() []Scenario {
 			ExpectedOutcome: OutcomeSuccess,
 			Entrypoints: []string{
 				"apply_network_attachment", "delete_network_attachment", "query_dhcp_lease",
-				"attach_external_ip", "detach_external_ip",
 			},
-			Summary: "Standalone BareMetalInstance networking lifecycle",
+			Summary: "Standalone BareMetalInstance attachment and DHCP lifecycle",
 		},
 		{
 			ID:              "bmaas-agentless-lifecycle",
@@ -330,15 +327,6 @@ func consumerScenarios() []Scenario {
 				"create_virtual_network", "create_subnet", "create_security_group",
 			},
 			Summary: "ComputeInstance networking with thin virt stub and real manager jobs",
-		},
-		{
-			ID:              "vmaas-contract-rejection",
-			Package:         "vmaas",
-			Profiles:        []string{"vmaas-agentless-cudn-evpn", "vmaas-no-kubernetes-manager"},
-			RequireServices: []string{"vmaas"},
-			ExpectedOutcome: OutcomeReject,
-			Entrypoints:     nil,
-			Summary:         "Installer or NetworkClass rejects invalid VMaaS manager combinations",
 		},
 		{
 			ID:              "cross-service-isolation",

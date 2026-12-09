@@ -77,7 +77,7 @@
 - id: Integration test (networking profile smoke)
   group: integration
   kind: it-caas-networking-profiles
-  timeout: 120  # Two sequential isolated Kind/AWX profile runs using Docker.
+  timeout: 240  # Two isolated Kind/AWX profiles plus selected consumer suites.
   filters: [integration-tests-caas]
 - id: Integration test (fulfillment-service)
   group: integration

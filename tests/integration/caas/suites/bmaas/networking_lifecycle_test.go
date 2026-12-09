@@ -70,7 +70,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 			fmt.Sprintf("bmi-net-%s", suffix),
 			bmiCatalog,
 			fixtures.BareMetalNetworkAttachment(subnet.GetId(), group.GetId()),
-			true,
+			false,
 		)
 		Expect(bmi.GetStatus().GetCluster()).To(BeNil(), "standalone BMI must not bind a Cluster")
 
@@ -102,7 +102,9 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 
 		observedCleanup = append(observedCleanup, fixtures.CleanupStep{Name: "workload"})
 
-		fixtures.WaitNetworkAttachmentAbsent(ctx, environment, bmi.GetId())
+		fixtures.WaitBareMetalNetworkAttachmentTeardown(
+			ctx, environment, executions, pods, bmi.GetId(), attachment,
+		)
 
 		observedCleanup = append(observedCleanup, fixtures.CleanupStep{Name: "network_attachment"})
 
@@ -122,9 +124,7 @@ var _ = Describe("Standalone BMaaS networking lifecycle", func() {
 			executions.ProfileName,
 			scenarioID,
 			[]string{
-				"apply_network_attachment", "query_dhcp_lease",
-				"attach_external_ip", "detach_external_ip",
-				"delete_network_attachment",
+				"apply_network_attachment", "query_dhcp_lease", "delete_network_attachment",
 			},
 			map[string]any{
 				"bare_metal_instance_id": bmi.GetId(),

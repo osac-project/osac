@@ -63,8 +63,12 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 			true,
 		)
 
+		instanceDeleted := false
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
-			fixtures.DeleteComputeInstance(cleanupCtx, tool, instance.GetId())
+			if !instanceDeleted {
+				fixtures.DeleteComputeInstance(cleanupCtx, tool, instance.GetId())
+			}
 		})
 
 		hub := fixtures.WaitComputeInstanceProjected(ctx, environment, instance.GetId())
@@ -92,12 +96,22 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 				}
 			}
 
-			if fresh.Status.IPAddress != "" {
-				blockedByStorage = false
-				return
+			for _, attachmentStatus := range fresh.Status.ComputeNetworkAttachmentStatuses {
+				if attachmentStatus.SubnetRef == subnet.GetId() && attachmentStatus.IPAddress != "" {
+					blockedByStorage = false
+					return
+				}
 			}
 
-			g.Expect(fresh.Status.IPAddress).NotTo(BeEmpty())
+			g.Expect(fresh.Status.ComputeNetworkAttachmentStatuses).To(ContainElement(
+				WithTransform(func(status osacv1.ComputeNetworkAttachmentStatus) string {
+					if status.SubnetRef != subnet.GetId() {
+						return ""
+					}
+
+					return status.IPAddress
+				}, Not(BeEmpty())),
+			))
 		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
 
 		if blockedByStorage {
@@ -119,7 +133,25 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 		}
 
 		ready := fixtures.WaitComputeInstanceNetworkReady(ctx, tool, instance.GetId())
-		Expect(ready.GetStatus().GetInternalIpAddress()).NotTo(BeEmpty())
+		attachmentStatuses := ready.GetStatus().GetComputeNetworkAttachmentStatuses()
+		Expect(attachmentStatuses).To(HaveLen(1))
+		Expect(attachmentStatuses[0].GetSubnetRef()).To(Equal(subnet.GetId()))
+		internalIP := attachmentStatuses[0].GetIpAddress()
+		Expect(internalIP).NotTo(BeEmpty())
+
+		By("deleting the ComputeInstance and requiring NetworkAttachment teardown")
+		fixtures.DeleteComputeInstance(ctx, tool, instance.GetId())
+
+		instanceDeleted = true
+
+		fixtures.WaitComputeNetworkAttachmentTeardown(
+			ctx,
+			environment,
+			executions,
+			pods,
+			instance.GetId(),
+			attachment,
+		)
 
 		fixtures.CaptureScenarioEvidence(
 			executions.ProfileName,
@@ -131,7 +163,7 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 			map[string]any{
 				"compute_instance_id": instance.GetId(),
 				"network_attachment":  attachment.GetName(),
-				"internal_ip":         ready.GetStatus().GetInternalIpAddress(),
+				"internal_ip":         internalIP,
 				"fabric":              executions.ExpectedFabric,
 			},
 			nil,

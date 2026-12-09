@@ -270,11 +270,13 @@ jobs:
 
           run_profile() {
             local profile="$1"
+            local suites="$2"
             local status=0
             local report_dir="$GITHUB_WORKSPACE/it-junit/$profile"
             mkdir -p "$report_dir"
 
-            JUNIT_REPORT_DIR="$report_dir" make -C tests/integration/caas profile \
+            NETWORKING_CONSUMER_SUITES="$suites" JUNIT_REPORT_DIR="$report_dir" \
+              make -C tests/integration/caas profile \
               PROFILE="$profile" PROJECT_URL="https://github.com/${PROJECT_REPO}.git" || status=$?
             python3 .github/scripts/merge_junit.py "$report_dir" "it-logs/$profile-junit.xml"
             return "$status"
@@ -282,8 +284,10 @@ jobs:
 
           # Keep profile runs sequential: each run reserves the Kind dev ports and
           # creates its own isolated cluster.
-          run_profile all-services-netris-cudn-evpn
-          run_profile bmaas-agentless-net
+          # The VMaaS lifecycle remains gated on a tenant StorageClass mapping;
+          # run the independently qualified shared and BMaaS paths here.
+          run_profile all-services-netris-cudn-evpn bmaas
+          run_profile bmaas-agentless-net shared,bmaas
       - name: Collect CaaS diagnostics
         if: inputs.kind == 'it-caas' && failure()
         run: |

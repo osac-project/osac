@@ -130,26 +130,13 @@ export const useListAllResources = <Input extends DescMessage, Output extends De
           { ...listRequest, filter, limit: FETCH_ALL_PAGE_SIZE, offset },
           { signal },
         ) as Promise<MessageShape<Output> & PaginatedListResponse>;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        let page = await listPage(0);
-        const total = page.total;
-        const items = [...page.items];
-        while (items.length < total && page.items.length > 0) {
-          page = await listPage(items.length);
-          if (page.total !== total) {
-            break;
-          }
-          items.push(...page.items);
-        }
-        if (page.total === total) {
-          if (items.length !== total) {
-            throw new Error('Resource list was incomplete. Retry the request.');
-          }
-          return { ...page, items, size: items.length } as MessageShape<Output>;
-        }
-        // A changed total can shift offsets and skip an item; restart from zero.
+      let page = await listPage(0);
+      const items = [...page.items];
+      while (items.length < page.total && page.items.length > 0) {
+        page = await listPage(items.length);
+        items.push(...page.items);
       }
-      throw new Error('Resource list changed while loading. Retry the request.');
+      return { ...page, items, size: items.length } as MessageShape<Output>;
     },
     placeholderData: keepPreviousData,
   });

@@ -1072,17 +1072,10 @@ export const createMockConnectTransport = (
           if (overrides.onClusterVersionList) {
             return overrides.onClusterVersionList(req);
           }
-          const matching = clusterVersions.filter((item) =>
-            matchesClusterVersionActiveFilter(req.filter, item.spec?.state, item.spec?.enabled),
-          );
-          const items = matching.slice(
-            req.offset ?? 0,
-            (req.offset ?? 0) + (req.limit ?? matching.length),
-          );
           return {
-            items,
-            size: items.length,
-            total: matching.length,
+            items: clusterVersions.filter((item) =>
+              matchesClusterVersionActiveFilter(req.filter, item.spec?.state, item.spec?.enabled),
+            ),
           };
         },
         get: (req) =>

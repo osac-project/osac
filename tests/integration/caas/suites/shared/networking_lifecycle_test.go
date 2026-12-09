@@ -24,6 +24,7 @@ var _ = Describe("Shared networking resource lifecycle", func() {
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
+		fixtures.ExpectNetworkClassReady(ctx, environment, executions)
 		fixtures.SkipUnlessScenario(executions, "shared-resource-lifecycle")
 
 		tool := fixtures.OpenFulfillment(ctx, environment)

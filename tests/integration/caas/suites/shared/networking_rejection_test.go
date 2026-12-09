@@ -26,6 +26,7 @@ var _ = Describe("Shared networking capability rejection", func() {
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
+		fixtures.ExpectNetworkClassReady(ctx, environment, executions)
 		fixtures.SkipUnlessScenario(executions, "shared-capability-rejection")
 
 		Expect(executions.ExpectedFabric).To(Equal("agentless_net"),

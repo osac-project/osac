@@ -53,6 +53,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 	environment = fixtures.OpenKubernetes()
 	executions = fixtures.OpenAWX(ctx, environment)
+	fixtures.ExpectNetworkClassReady(ctx, environment, executions)
 	tool = fixtures.OpenFulfillment(ctx, environment)
 	tenantID = fixtures.Tenant(ctx, tool)
 
@@ -140,6 +141,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 		environment = fixtures.OpenKubernetes()
 		executions = fixtures.OpenAWX(ctx, environment)
+		fixtures.ExpectNetworkClassReady(ctx, environment, executions)
 		tool = fixtures.OpenFulfillment(ctx, environment)
 	}
 

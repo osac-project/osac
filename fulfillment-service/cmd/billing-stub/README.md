@@ -18,10 +18,15 @@ go build -o billing-stub ./cmd/billing-stub
 | `-listen`   | `0.0.0.0:8443`| Address to serve on.                                                  |
 | `-host`     | `localhost`   | DNS name or IP the TLS certificate names, as the client sees it.      |
 | `-scenario` | —             | Path to a scenario JSON file. Required.                               |
+| `-cert`     | —             | PEM server certificate to serve with, with `-key`. When given, the    |
+|             |               | stub does not generate its own CA, so a restart cannot rotate the CA  |
+|             |               | its callers trust.                                                    |
+| `-key`      | —             | PEM private key of `-cert`.                                           |
 
-The process prints the CA in PEM, the served URL and the environment the fulfillment-service gRPC
-server needs, then blocks until `SIGINT`/`SIGTERM`. Save the CA to the file named by
-`OSAC_BILLING_CA_FILE`; the credential file may hold any non-empty bearer token.
+Without `-cert`/`-key` the process prints the CA in PEM, the served URL and the environment the
+fulfillment-service gRPC server needs, then blocks until `SIGINT`/`SIGTERM`. Save the CA to the
+file named by `OSAC_BILLING_CA_FILE`; the credential file may hold any non-empty bearer token.
+With `-cert`/`-key` the caller already holds the matching CA.
 
 ## Scenario
 

@@ -1,39 +1,12 @@
-# Category A: Mirroring OLM Operators
-
-- [Category A: Mirroring OLM Operators](#category-a-mirroring-olm-operators)
-  - [Aim](#aim)
-  - [Operator Package Tiers](#operator-package-tiers)
-    - [Core tier - always required](#core-tier---always-required)
-    - [VMaaS tier - conditional](#vmaas-tier---conditional)
-    - [BMaaS tier - no operator packages](#bmaas-tier---no-operator-packages)
-    - [Profile package counts](#profile-package-counts)
-  - [Prerequisites](#prerequisites)
-    - [Credential Separation](#credential-separation)
-  - [Resources Required](#resources-required)
-  - [ImageSetConfiguration Section](#imagesetconfiguration-section)
-    - [Operator Package Reference](#operator-package-reference)
-    - [Operator Summary Table](#operator-summary-table)
-  - [Execution Steps](#execution-steps)
-    - [Step 1 — Dry run (connected bastion)](#step-1--dry-run-connected-bastion)
-    - [Step 1b — Full mirror (connected bastion)](#step-1b--full-mirror-connected-bastion)
-    - [Step 2 — Apply generated cluster resources (disconnected cluster)](#step-2--apply-generated-cluster-resources-disconnected-cluster)
-      - [2a. Disable default catalog sources](#2a-disable-default-catalog-sources)
-      - [2b. Verify the generated CatalogSource name](#2b-verify-the-generated-catalogsource-name)
-      - [2c. Merge read-only pull credentials](#2c-merge-read-only-pull-credentials)
-      - [2d. Apply generated artifacts](#2d-apply-generated-artifacts)
-      - [2e. Wait for MCPs to converge](#2e-wait-for-mcps-to-converge)
-  - [Handoff Verification (Doc 1 gate)](#handoff-verification-doc-1-gate)
-  - [Troubleshooting](#troubleshooting)
-  - [CatalogSource naming requirement](#catalogsource-naming-requirement)
-  - [Known Gaps / Limitations](#known-gaps--limitations)
+# Mirroring OLM operators
 
 ## Aim
 
 Mirror the three always-required core operator packages into a
 disconnected mirror registry using `oc-mirror` v2. Add the VMaaS package
 fragment only when `global.services.vmaas.enabled: true`. BMaaS adds no
-operator package; its Metal3 and Ironic images are part of the hub OCP
-release payload for the Metal3 or NetBox backends. All selected packages are
+operator package; every BMaaS inventory backend uses Metal3 management and
+needs the hub release payload's Metal3 and Ironic images. All selected packages are
 merged into one catalog entry in the authoritative ISC and mirrored with one
 workspace lineage.
 
@@ -41,7 +14,7 @@ After mirroring, a `CatalogSource` CR is applied so that operator `Subscription`
 resources resolve against the local catalog instead of the
 default `redhat-operators` source.
 
-> **Relationship to the main guide**: this page is Category A of the
+> **Relationship to the main guide**: this page is the OLM operators guide for the
 > [OSAC Disconnected Mirroring Guide](README.md). It defines the operator
 > package tiers contributed to the single authoritative
 > `ImageSetConfiguration`. It does not install operators. Operator
@@ -70,10 +43,10 @@ Include when `global.services.vmaas.enabled: true`:
 ### BMaaS tier - no operator packages
 
 BMaaS uses the Bare Metal Operator and Ironic that ship with the hub OCP
-release when the selected backend is Metal3 or NetBox; BCM-only backends do
-not need them. Do not add an OLM operator package for BMaaS; mirroring the hub
-OCP release payload covers those images. MCE and the assisted installer belong
-to CaaS, which is out of scope for this guide.
+release. Every BMaaS inventory backend (Metal3, NetBox, or BCM) uses Metal3
+management and needs those images. Do not add an OLM operator package for
+BMaaS; mirroring the hub OCP release payload covers them. MCE and the assisted
+installer belong to CaaS, which is out of scope for this guide.
 
 ### Profile package counts
 
@@ -106,7 +79,7 @@ export BASTION_AUTHFILE="${XDG_RUNTIME_DIR}/containers/auth.json"
 | At least 400 GiB free disk on the bastion | `df -h $(pwd)` |
 | Cluster admin access | `oc auth can-i create catalogsource -n openshift-marketplace` |
 
-The node HTTP diagnostic has one implementation: the unnumbered [Pre-handoff node transport checkpoint](prereqs.md#pre-handoff-node-transport-checkpoint) subsection under `prereqs.md` §1, "Execution and input contract". Within Doc 1, invoke it only from this document's Step 2c, after full mirroring and independently prepared node/debug-image access. It produces individual node transport/TLS observations, not a compound H6 pass or a completed Doc 1 mirror handoff. The post-handoff checks in [`prereqs.md` §3.1](prereqs.md#31-node-transport-and-representative-image-diagnostic) and [`prereqs.md` §3.2](prereqs.md#32-approved-pod-network-diagnostic) remain later; actual importer-client acceptance remains in `installation.md`. Do not require [`prereqs.md` §2, "Consume the mirror handoff"](prereqs.md#2-consume-the-mirror-handoff), or its later registry diagnostics, to manufacture an input for Doc 1 Step 2c.
+The node HTTP diagnostic has one implementation: the unnumbered [Pre-handoff node transport checkpoint](prereqs.md#pre-handoff-node-transport-checkpoint) subsection under `prereqs.md` §1, "Execution and input contract". Within this guide, invoke it only from Step 2c, after full mirroring and independently prepared node/debug-image access. It produces individual node transport/TLS observations, not a complete mirror handoff check. The post-handoff checks in [`prereqs.md` §3.1](prereqs.md#31-node-transport-and-representative-image-diagnostic) and [`prereqs.md` §3.2](prereqs.md#32-approved-pod-network-diagnostic) remain later; actual importer-client acceptance remains in `installation.md`. Do not require [`prereqs.md` §2, "Consume the mirror handoff"](prereqs.md#2-consume-the-mirror-handoff), or its later registry diagnostics, to manufacture an input for this guide's Step 2c.
 
 ### Credential Separation
 
@@ -136,23 +109,9 @@ bastion and the cluster:
 The following YAML is the `operators` portion of the unified
 `ImageSetConfiguration`. It always includes the three core packages and adds
 the three VMaaS packages when VMaaS is selected. BMaaS adds no operator
-packages; Metal3 and Ironic are part of the hub OCP release payload for the
-Metal3 or NetBox backends. All selected packages use one catalog entry and one
+packages; every BMaaS inventory backend uses Metal3 management and needs the
+hub OCP release payload's Metal3 and Ironic images. All selected packages use one catalog entry and one
 workspace lineage.
-
-### Operator Package Reference
-
-The following operator packages are required (channels and version
-constraints are specified in the ImageSetConfiguration below):
-
-| # | Package | Purpose |
-| - | ------- | ------- |
-| 1 | `openshift-cert-manager-operator` | TLS certificate lifecycle |
-| 2 | `ansible-automation-platform-operator` | AAP controller and hub |
-| 3 | `amq-streams` | Kafka messaging |
-| 4 | `kubevirt-hyperconverged` | VM workloads *(VMaaS only)* |
-| 5 | `lvms-operator` | Local volume provisioning *(VMaaS only)* |
-| 6 | `metallb-operator` | Bare-metal load balancing *(VMaaS only)* |
 
 ```yaml
 apiVersion: mirror.openshift.io/v2alpha1
@@ -172,7 +131,7 @@ mirror:
           defaultChannel: stable-2.6-cluster-scoped
           channels:
             - name: stable-2.6-cluster-scoped
-              maxVersion: '2.6.0+0.1787258256' # Revisit it once the core issue is resolved.
+              maxVersion: '2.6.0+0.1787258256'
 
         - name: amq-streams
           channels:
@@ -196,13 +155,16 @@ For a Core-only profile, remove the entire VMaaS package block from the
 example ISC. Keep the VMaaS block only when VMaaS is selected. BMaaS adds no
 operator package. Make these selections before the dry run.
 
-> **Dry-run gate**: after constructing the ISC, run `oc mirror`
+> **Dry-run check**: after constructing the ISC, run `oc mirror`
 > with `--dry-run` (see
 > [Canonical mirror execution](#step-1--dry-run-connected-bastion))
 > and inspect the dry-run output for truncated AAP or package
 > graphs before proceeding with the full mirror.
 
-### Operator Summary Table
+### Operator package reference
+
+The following operator packages are required (channels and version
+constraints are specified in the ImageSetConfiguration above):
 
 | # | Operator Package | Channel | Purpose |
 | - | ---------------- | ------- | ------- |
@@ -296,9 +258,9 @@ apply. Never apply both the generated name and `redhat-operators`.
 
 #### 2c. Merge read-only pull credentials
 
-Ensure the cluster pull secret contains the approved mirror registry **read-only** credentials before node/catalog consumers need them (see [Credential Separation](#credential-separation)). The authorized trust/access owners must prepare the exact node/debug-image clients' approved trust and credential bindings independently of the later Doc 2 handoff. Preserve unrelated entries and use reviewed server-enforced identity/version preconditions for any shared mutation; wait for the owner-identified affected changes to settle before the diagnostic. An unresolved consumer contract stops here; this paragraph selects no CA/proxy/CDI mechanism or insecure fallback.
+Ensure the cluster pull secret contains the approved mirror registry **read-only** credentials before node/catalog consumers need them (see [Credential Separation](#credential-separation)). The authorized trust/access owners must prepare the exact node/debug-image clients' approved trust and credential bindings independently of the later disconnected installation handoff. Preserve unrelated entries and use reviewed server-enforced identity/version preconditions for any shared mutation; wait for the owner-identified affected changes to settle before the diagnostic. An unresolved consumer contract stops here; this paragraph selects no CA/proxy/CDI mechanism or insecure fallback.
 
-After the full mirror contains the approved direct-mirror debug image, invoke only the [Pre-handoff node transport checkpoint in `prereqs.md` §1](prereqs.md#pre-handoff-node-transport-checkpoint). Use an approved existing diagnostic namespace, not a future operator/OSAC namespace. This direct-reference checkpoint does not require completion of `prereqs.md` §2, "Consume the mirror handoff", its later §3 diagnostics, CatalogSource/package readiness, or applied IDMS/ITMS. If it fails, stop the dependent catalog step with the responsible access/trust owner. HTTP `200`/`401` observes node transport/TLS only; it is not selected-image authentication or importer readiness. Then return to this document's Step 2d and the normal Doc 1 handoff checks.
+After the full mirror contains the approved direct-mirror debug image, invoke only the [Pre-handoff node transport checkpoint in `prereqs.md` §1](prereqs.md#pre-handoff-node-transport-checkpoint). Use an approved existing diagnostic namespace, not a future operator/OSAC namespace. This direct-reference checkpoint does not require completion of `prereqs.md` §2, "Consume the mirror handoff", its later §3 diagnostics, CatalogSource/package readiness, or applied IDMS/ITMS. If it fails, stop the dependent catalog step with the responsible access/trust owner. HTTP `200`/`401` observes node transport/TLS only; it is not selected-image authentication or importer readiness. Then return to this document's Step 2d and the normal mirror handoff checks.
 
 #### 2d. Apply generated artifacts
 
@@ -406,7 +368,7 @@ the patched files for handoff, not the temporary JSON list. Empty/malformed
 documents, missing or empty entry arrays in either kind, empty mirror lists,
 or a workspace with no mirror sets stop the procedure. A digest-only inventory
 can legitimately produce no ITMS; selected tagged images still require coverage,
-as reviewed in Category C. Absence of one kind never waives validation of the
+as reviewed in the VMaaS guide. Absence of one kind never waives validation of the
 other kind or coverage of the selected references.
 
 ```bash
@@ -654,9 +616,9 @@ fi
 oc get mcp -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.configuration.name}{"\n"}{end}' > mcp-after.txt
 ```
 
-## Handoff Verification (Doc 1 gate)
+## Handoff Verification (mirror handoff check)
 
-The following read-only checks gate entry into `prereqs.md` §2 and the remaining Doc 2 preparation. The earlier call to the named shared node transport checkpoint at Step 2c is not that entry and does not waive any handoff requirement. Any failed handoff check stops its dependent preparation and returns to its owning mirror/access/trust boundary. Preserve the ISC and workspace metadata for re-runs.
+The following read-only checks gate entry into `prereqs.md` §2 and the remaining disconnected installation preparation. The earlier call to the named shared node transport checkpoint at Step 2c is not that entry and does not waive any handoff requirement. Any failed handoff check stops its dependent preparation and returns to its owning mirror/access/trust boundary. Preserve the ISC and workspace metadata for re-runs.
 
 ```bash
 # 1. disableAllDefaultSources is true
@@ -816,8 +778,6 @@ fi
 | `oc-mirror` fails with `manifest unknown` | Registry disk full or partial upload | Check registry storage; re-run `oc-mirror` (idempotent) |
 | `maxVersion` mismatch for AAP | Version format includes build metadata | Use exact string `'2.6.0+0.1787258256'` with quotes in YAML |
 
-<!-- Moved to operators.md §6 troubleshooting. See docs/guides/installation/disconnected/operators.md -->
-
 ## CatalogSource naming requirement
 
 The Subscription manifests for the three core packages and the three
@@ -861,5 +821,3 @@ See [Step 2b](#2b-verify-the-generated-catalogsource-name) above.
    manifests reference `source: redhat-operators` literally.  A
    mirrored CatalogSource must retain that exact source name and the
    `openshift-marketplace` namespace for this handoff.
-
-<!-- Moved to operators.md §CatalogSource and Subscription binding. See docs/guides/installation/disconnected/operators.md -->

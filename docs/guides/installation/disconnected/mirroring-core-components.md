@@ -1,21 +1,4 @@
-# Category B: Mirroring Core Components
-
-- [Category B: Mirroring Core Components](#category-b-mirroring-core-components)
-  - [Aim](#aim)
-  - [Prerequisites](#prerequisites)
-  - [Resources Required](#resources-required)
-  - [ImageSetConfiguration Section](#imagesetconfiguration-section)
-    - [Image Reference](#image-reference)
-    - [Dependency Images (Phase 1a / Phase 1b)](#dependency-images-phase-1a--phase-1b)
-    - [OSAC Core Component Images (Phase 2)](#osac-core-component-images-phase-2)
-    - [Conditional Images - BMaaS](#conditional-images---bmaas)
-    - [Metering Images](#metering-images)
-  - [Execution Steps](#execution-steps)
-    - [Step 1 — Mirror images (connected bastion)](#step-1--mirror-images-connected-bastion)
-    - [Step 2 — Apply IDMS/ITMS (disconnected cluster)](#step-2--apply-idmsitms-disconnected-cluster)
-    - [Step 3 - Continue to disconnected prerequisites and installation](#step-3---continue-to-disconnected-prerequisites-and-installation)
-  - [Mirror Validation Commands](#mirror-validation-commands)
-  - [Known Gaps / Limitations](#known-gaps--limitations)
+# Mirroring core components
 
 ## Aim
 
@@ -24,7 +7,7 @@ disconnected mirror registry using the `additionalImages` section of the
 `oc-mirror` v2 `ImageSetConfiguration`. Installation procedures
 are in [installation.md](installation.md).
 
-> **Relationship to the main guide**: this page is Category B of the
+> **Relationship to the main guide**: this page is the core components guide for the
 > [OSAC Disconnected Mirroring Guide](README.md). It owns the single
 > consolidated `additionalImages` inventory. It does not install Helm
 > charts; installation belongs in [installation.md](installation.md).
@@ -38,7 +21,7 @@ are in [installation.md](installation.md).
 
 | Check | Command / evidence |
 | ----- | ------------------ |
-| Operator packages and core component images selected for the chosen profile | The shared `ImageSetConfiguration` includes the Category A operator packages and the core images listed below. No post-apply handoff is required at this stage. |
+| Operator packages and core component images selected for the chosen profile | The shared `ImageSetConfiguration` includes the OLM operator packages and the core images listed below. No post-apply handoff is required at this stage. |
 | Mirror registry reachable and TLS-trusted from bastion | `status=$(curl -sS -o /dev/null -w '%{http_code}' https://<registry>:8443/v2/) && { [ "$status" = 200 ] \|\| [ "$status" = 401 ]; }` |
 | `oc-mirror` v2 available on bastion | `oc-mirror version` |
 | `helm` CLI available on workstation (bastion laptop) | `helm version` |
@@ -57,7 +40,7 @@ are in [installation.md](installation.md).
 ## ImageSetConfiguration Section
 
 All `additionalImages` entries belong in the **single authoritative
-ISC**.  Category pages contribute entries to this ISC but never
+ISC**.  The guides contribute entries to this ISC but never
 maintain a separate copy.  Every image reference below uses a **fully
 qualified registry FQDN** — no short image names.
 
@@ -86,14 +69,13 @@ ImageSetConfiguration below:
 | `ghcr.io/osac-project/metering-service` | ghcr.io | Usage metering (mandatory) |
 | `ghcr.io/osac-project/metering-m360-adapter` | ghcr.io | Metering M360 adapter (optional — mirror only if enabling M360 integration) |
 
-### Dependency Images (Phase 1a / Phase 1b)
+### Dependency images
 
-These images are consumed by the Phase 1a and Phase 1b shared services
+These images are consumed by the shared prerequisite services
 such as trust management, identity, and databases.
 
 ```yaml
   additionalImages:
-    # --- Phase 1 (Prerequisites) ---
     - name: ghcr.io/openbao/openbao:2.6.2
     - name: quay.io/jetstack/trust-manager:v0.20.0
     - name: quay.io/jetstack/trust-pkg-debian-bookworm:20250419-deb12u2.0
@@ -105,7 +87,7 @@ such as trust management, identity, and databases.
 The digest-pinned PostgreSQL entry is handled by an ImageDigestMirrorSet
 (IDMS); the tagged entries are handled by an ImageTagMirrorSet (ITMS).
 `oc-mirror` generates the matching resource type for each entry, and the
-Step 2d gate validates and applies both kinds.
+Step 2d check validates and applies both kinds.
 
 | Image | Version | Purpose |
 | ----- | ------- | ------- |
@@ -116,7 +98,7 @@ Step 2d gate validates and applies both kinds.
 | `origin-cli` | 4.20.0 | osac-aap EE image builds, osac-metering, kafka component of fulfillment-service |
 | `postgresql-18-c10s` | (digest-pinned) | Primary relational database for fulfillment-service |
 
-### OSAC Core Component Images (Phase 2)
+### OSAC core component images
 
 A release uses the same version for the umbrella `osac` chart and every OSAC
 subchart. For a 0.6.0 release, every OSAC component image uses the `0.6.0`
@@ -155,7 +137,7 @@ helm show values oci://ghcr.io/osac-project/charts/osac --version 0.6.0 > values
     - name: ghcr.io/osac-project/metering-service:0.6.0
 ```
 
-### Conditional Images - BMaaS
+### Conditional images for BMaaS
 
 Include only when `global.services.bmaas.enabled: true`:
 
@@ -164,7 +146,7 @@ Include only when `global.services.bmaas.enabled: true`:
     - name: ghcr.io/osac-project/bare-metal-fulfillment-operator:0.6.0
 ```
 
-### Metering Images
+### Metering images
 
 The metering **service** is mandatory for every deployment. The M360
 **adapter** is optional and disabled by default
@@ -190,7 +172,7 @@ then run the canonical mirror command from
 
 ### Step 2 — Apply IDMS/ITMS (disconnected cluster)
 
-Do not apply the raw generated files here. Run Category A's canonical
+Do not apply the raw generated files here. Run the OLM operator guide's canonical
 [Step 2 sequence](mirroring-operators.md#step-2--apply-generated-cluster-resources-disconnected-cluster):
 complete [Step 2a](mirroring-operators.md#2a-disable-default-catalog-sources),
 [Step 2b](mirroring-operators.md#2b-verify-the-generated-catalogsource-name) and
@@ -199,22 +181,22 @@ then run [Step 2d](mirroring-operators.md#2d-apply-generated-artifacts) to set
 `NeverContactSource` on every entry in every generated IDMS and ITMS document,
 validate **both** kinds before **any** apply, and apply the reviewed artifacts.
 
-### Step 3 - Continue to disconnected prerequisites and installation
+### Step 3 — Continue to disconnected prerequisites and installation
 
-After the shared mirror and Category A apply gate, verify selected-tier package
+After the shared mirror and the OLM operator guide's apply gate, verify selected-tier package
 manifests are visible and the selected Core images are present at their direct
 mirror references in the approved administration-host mirror-read client
-context. Require the [live-rule acceptance check](README.md#live-core-image-mirror-rules)
-before handoff. Then complete the
-[Category A handoff verification](mirroring-operators.md#handoff-verification-doc-1-gate)
+context. Require the [live-rule acceptance check](README.md#live-image-mirror-rules)
+before handoff. Then complete
+[the OLM operator guide's handoff verification](mirroring-operators.md#handoff-verification-mirror-handoff-check)
 (CatalogSource and ClusterCatalog readiness, release signatures, and
 MachineConfigPool convergence) and the
-[Doc 1 Acceptance Gate](README.md#doc-1-acceptance-gate). Selected-tier CSV
+[Mirror handoff checklist](README.md#mirror-handoff-checklist). Selected-tier CSV
 verification remains in `installation.md`
 (Core=3, Core+VMaaS=6; BMaaS adds no operator package), after operator
 installation.
 
-Doc 1 ends after mirror inventory and handoff verification. Continue to
+This guide ends after mirror inventory and handoff verification. Continue to
 [prerequisites and configuration](prereqs.md), then follow the
 [OSAC Disconnected Installation Guide](installation.md). Do not install
 operators, create operand resources, or install the OSAC chart from this
@@ -228,16 +210,8 @@ oc get imagedigestmirrorset
 oc get imagetagmirrorset
 ```
 
-<!-- Moved to prereqs.md §3. Registry access and bounded configuration. See docs/guides/installation/disconnected/prereqs.md -->
-
-<!-- Moved to installation.md §11.2 Other installation failures. See docs/guides/installation/disconnected/installation.md -->
-
 Installed services, OSAC Deployments, and Helm releases are verified in
-[installation.md](installation.md), not in Doc 1.
-
-<!-- Moved to installation.md §11.2 Other installation failures. See docs/guides/installation/disconnected/installation.md -->
-<!-- Moved to operators.md §6. Completion, Troubleshooting and Day 2. See docs/guides/installation/disconnected/operators.md -->
-<!-- Moved to installation.md §11.2 Other installation failures. See docs/guides/installation/disconnected/installation.md -->
+[installation.md](installation.md), not in the mirroring guide.
 
 ## Known Gaps / Limitations
 
@@ -249,13 +223,17 @@ Installed services, OSAC Deployments, and Helm releases are verified in
    `ghcr.io` and deliver them to the disconnected site; this is the
    recommended workaround for OSAC's OCI charts.
 
-2. **No `global.imageRegistry` value** — OSAC does not expose a global
-   image registry override in its Helm values.  Disconnected image
-   resolution relies entirely on IDMS/ITMS at the kubelet/CRI-O level.
-   Review both the umbrella `cliImage` and `aap.bootstrap.cliImage`
-   independently, and the separate AAP EE and approved image overrides.  The mirrored CatalogSource must be named
-   `redhat-operators` because operator Subscriptions reference that
-   source name.
+2. **Optional `global.imageRegistry` override** — OSAC Helm charts accept
+   an optional `global.imageRegistry` value. It is empty by default, which
+   leaves every rendered image reference unchanged. When set, it replaces the
+   registry host while preserving the repository path, tag, and digest.
+   OpenShift disconnected installations should continue to use IDMS/ITMS for
+   cluster-wide mirror resolution. `global.imageRegistry` is a release-scoped
+   complement for standalone or non-OpenShift installations, and it does not
+   rewrite images referenced by third-party operators or the OCP release
+   payload. The mirrored CatalogSource must still be named
+   `redhat-operators` because operator Subscriptions reference that source
+   name.
 
 3. **PostgreSQL pinned by digest** — The PostgreSQL image is referenced
    by digest (`@sha256:...`) rather than tag.  This ensures exact version

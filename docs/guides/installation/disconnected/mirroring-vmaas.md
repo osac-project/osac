@@ -1,20 +1,4 @@
-# Category C: Mirroring VMaaS Containerdisk Images
-
-- [Category C: Mirroring VMaaS Containerdisk Images](#category-c-mirroring-vmaas-containerdisk-images)
-  - [Aim](#aim)
-  - [Prerequisites](#prerequisites)
-  - [Resources Required](#resources-required)
-  - [ImageSetConfiguration Section](#imagesetconfiguration-section)
-    - [Image Reference](#image-reference)
-    - [How to determine which containerdisks to mirror](#how-to-determine-which-containerdisks-to-mirror)
-  - [Execution Steps](#execution-steps)
-    - [Step 1 — Add containerdisk images to the ImageSetConfiguration](#step-1--add-containerdisk-images-to-the-imagesetconfiguration)
-    - [Step 2 — Run oc-mirror (connected bastion)](#step-2--run-oc-mirror-connected-bastion)
-    - [Step 3 — Apply updated ITMS (disconnected cluster)](#step-3--apply-updated-itms-disconnected-cluster)
-      - [Required coverage and exact-tag review](#required-coverage-and-exact-tag-review)
-  - [Consumer handoff constraints](#consumer-handoff-constraints)
-  - [Mirroring artifact checks (`oc`)](#mirroring-artifact-checks-oc)
-  - [Known Gaps / Limitations](#known-gaps--limitations)
+# Mirroring VMaaS containerdisk images
 
 ## Aim
 
@@ -35,14 +19,10 @@ so the inventory is deployment-specific.
 
 | Check | Command / evidence |
 | ----- | ------------------ |
-| Category B inventory composed before adding Category C | Shared ISC `mirror.additionalImages` contains the selected core component images; applied IDMS/ITMS and populated mirrors are not prerequisites for inventory composition |
+| Core-components image inventory composed before adding VMaaS images | Shared ISC `mirror.additionalImages` contains the selected core component images; applied IDMS/ITMS and populated mirrors are not prerequisites for inventory composition |
 | VMaaS is enabled in OSAC Helm values | `global.services.vmaas.enabled: true` in values file |
 
-<!-- Shared node HTTP procedure: prereqs.md §1, unnumbered Pre-handoff node transport checkpoint subsection. -->
-
-Before mirroring, obtain the approved site inputs: the exact mirror authority, CA/read-access binding and independently selected source inventory. These inputs are not produced by running the later prerequisite diagnostics and do not require a live OSAC instance or a future importer. After the full mirror, use Category A Step 2c to invoke the unnumbered [Pre-handoff node transport checkpoint](prereqs.md#pre-handoff-node-transport-checkpoint) subsection under `prereqs.md` §1, "Execution and input contract". After the completed Doc 1 handoff, [`prereqs.md` §3.1](prereqs.md#31-node-transport-and-representative-image-diagnostic) reuses that procedure and performs the separate original-reference image pull; the generic Pod-network diagnostic remains in [`prereqs.md` §3.2](prereqs.md#32-approved-pod-network-diagnostic). Actual importer-network/client acceptance remains in `installation.md` after product/platform preparation. A bastion or node result alone does not establish importer-network access.
-
-<!-- Post-handoff diagnostics: prereqs.md §3.1 and §3.2; actual importer-client acceptance: installation.md. -->
+Before mirroring, obtain the approved site inputs: the exact mirror authority, CA/read-access binding and independently selected source inventory. These inputs are not produced by running the later prerequisite diagnostics and do not require a live OSAC instance or a future importer. After the full mirror, use Step 2c of the OLM operator guide to invoke the unnumbered [Pre-handoff node transport checkpoint](prereqs.md#pre-handoff-node-transport-checkpoint) subsection under `prereqs.md` §1, "Execution and input contract". After the mirror handoff, [`prereqs.md` §3.1](prereqs.md#31-node-transport-and-representative-image-diagnostic) reuses that procedure and performs the separate original-reference image pull; the generic Pod-network diagnostic remains in [`prereqs.md` §3.2](prereqs.md#32-approved-pod-network-diagnostic). Actual importer-network/client acceptance remains in `installation.md` after product/platform preparation. A bastion or node result alone does not establish importer-network access.
 
 ## Resources Required
 
@@ -89,7 +69,7 @@ Example containerdisk entries (extend the base ISC):
 OSAC does not ship predefined `DiskImage` resources. Admins may mirror
 publicly available containerdisks and register them under their public name
 and tag, or create and maintain their own images and register those instead.
-Nothing in this category is mandatory for a deployment that does not offer
+Nothing in this guide is mandatory for a deployment that does not offer
 prebuilt VM images; the inventory process is a utility for the images your
 deployment chooses to offer.
 
@@ -111,15 +91,13 @@ the value used in programmatic jq filters.
 Before mirroring, obtain a complete deployment-specific inventory of
 upstream image references, including full tags or digests, from an
 upstream-backed catalog or the approved deployment configuration. If the
-deployment does not offer prebuilt VM images, skip this category. A fresh
+deployment does not offer prebuilt VM images, skip this guide. A fresh
 installation does not require a running OSAC API. A catalog already using
 mirror URLs is not an upstream inventory: retain the original upstream
 references alongside their mirror destinations. Add every selected
 upstream reference to `additionalImages` and retain the selected repositories,
 exact tags (or digests), and intended mirror references with the ISC and
 workspace in the organization's existing records.
-
-<!-- Moved to operators.md §Selected DiskImage inventory export. See docs/guides/installation/disconnected/operators.md -->
 
 ## Execution Steps
 
@@ -130,7 +108,7 @@ for your deployment:
 
 ```yaml
   additionalImages:
-    # ... existing dependency and core images from Category B ...
+    # ... existing dependency and core images from the core-components guide ...
 
     # --- VMaaS containerdisks ---
     - name: <registry>/<repository>/<image>:<tag>
@@ -156,7 +134,7 @@ Run the canonical mirror command from
 > (`oc wait mcp --all --for=condition=Updated --timeout=30m`).
 
 Tagged containerdisk images require ITMS; digest-pinned images use IDMS.
-Do not apply raw generated files here. Follow Category A
+Do not apply raw generated files here. Follow the OLM operator guide
 [Step 2d](mirroring-operators.md#2d-apply-generated-artifacts) to patch **all**
 generated IDMS and ITMS entries to `NeverContactSource`, validate both kinds
 before any apply or handoff, and apply the reviewed artifacts. Digest-pinned
@@ -165,11 +143,11 @@ all-entry policy gate; tag coverage remains the ITMS review below.
 
 #### Required coverage and exact-tag review
 
-After the shared mirror run and Category A apply gate, verify that the selected
-Category B core images are present at their direct mirror references using the
+After the shared mirror run and the OLM operator guide's apply gate, verify that the selected
+core-components images are present at their direct mirror references using the
 approved administration-host mirror-read client context, and that the
-[live-rule acceptance check](README.md#live-core-image-mirror-rules) passes
-before handoff. Continue with the Category C checks below.
+[live-rule acceptance check](README.md#live-image-mirror-rules) passes
+before handoff. Continue with the VMaaS checks below.
 
 Keep the selected **upstream containerdisk repositories and exact tags**,
 their intended mirror references, and the review results in your organization's
@@ -190,7 +168,7 @@ and live ITMS rules using the
    not rescue an unsafe or empty more-specific rule. Review every object
    defining the same effective source; mirrors for that source can merge.
 3. Require nonempty mirror destinations and `NeverContactSource` on every
-   applicable entry. Also retain Category A's all-entry gate, not just this
+   applicable entry. Also retain the OLM operator guide's all-entry gate, not just this
    selected-image review. Missing coverage blocks handoff.
 4. Derive each mirror repository by replacing the matched source prefix
    with the mirror prefix and preserving the remaining repository suffix.
@@ -216,7 +194,7 @@ The joint policy gate does not establish selected tag or digest availability.
 
 An exact-tag or exact-digest mirror read and mirror-policy review are not CDI
 import acceptance.
-Complete the separate CDI gate in `installation.md` after product preparation.
+Complete the separate CDI check in `installation.md` after product preparation.
 
 ## Consumer handoff constraints
 
@@ -241,35 +219,12 @@ credentials, the selected mirror repository must support approved anonymous
 reads; do not enable broad anonymous access or assume every CDI path is
 unauthenticated. A successful actual selected-image CDI import remains a
 separate acceptance gate, not a result of this IDMS/ITMS policy check.
-<!-- Moved to installation.md §Mirror-backed DiskImage preparation and replacement. See docs/guides/installation/disconnected/installation.md -->
-
-<!-- Moved to installation.md §CDI DataVolume import configuration. See docs/guides/installation/disconnected/installation.md -->
-
-<!-- Trust/authentication guidance: prereqs.md §3.3, Trust and authentication correction — unresolved consumer mapping. -->
-
-<!-- Moved to installation.md §CDI registry configuration and concurrency. See docs/guides/installation/disconnected/installation.md -->
-
-<!-- Moved to prereqs.md §3 diagnostics. See docs/guides/installation/disconnected/prereqs.md -->
-
-<!-- Moved to installation.md §VMaaS lifecycle acceptance. See docs/guides/installation/disconnected/installation.md -->
 
 ## Mirroring artifact checks (`oc`)
 
-Use Category A's all-entry pre-apply check and the required coverage and
+Use the OLM operator guide's all-entry pre-apply check and the required coverage and
 exact-tag review above. A name-pattern search for `containerdisk` or
 `rhel-guest` cannot establish coverage of the selected image inventory.
-
-<!-- Moved to installation.md §CDI health and configuration diagnostics. See docs/guides/installation/disconnected/installation.md -->
-
-<!-- Moved to installation.md §DataVolume import diagnostics. See docs/guides/installation/disconnected/installation.md -->
-
-<!-- Moved to prereqs.md §3 diagnostics. See docs/guides/installation/disconnected/prereqs.md -->
-
-<!-- Moved to installation.md §VirtualMachineInstance diagnostics. See docs/guides/installation/disconnected/installation.md -->
-
-<!-- Moved to installation.md §VMaaS runtime troubleshooting. See docs/guides/installation/disconnected/installation.md -->
-<!-- Moved to installation.md §VMaaS runtime troubleshooting. See docs/guides/installation/disconnected/installation.md -->
-<!-- Mirror-read credential diagnosis: prereqs.md §3.3, final paragraph. -->
 
 ## Known Gaps / Limitations
 
@@ -277,8 +232,6 @@ exact-tag review above. A name-pattern search for `containerdisk` or
    registry pull method and supported OSAC source/authentication settings.
    Do not assume a global CDI option changes every DataVolume's import path,
    or that a node image pull proves importer-client mirror routing.
-
-<!-- Moved to installation.md §Mirror-backed DiskImage preparation. See docs/guides/installation/disconnected/installation.md -->
 
 2. **Containerdisk size variability** — OS disk images vary widely in size
    (500 MiB to 10+ GiB per image).  Plan registry storage accordingly

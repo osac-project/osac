@@ -1,273 +1,142 @@
 # Disconnected Mirroring Documentation
 
-- [Disconnected Mirroring Documentation](#disconnected-mirroring-documentation)
-  - [Three-Phase Architecture](#three-phase-architecture)
-  - [Category Guides](#category-guides)
-    - [Category A: Mirroring OLM Operators](#category-a-mirroring-olm-operators)
-    - [Category B: Mirroring Core Components](#category-b-mirroring-core-components)
-    - [Category C: Mirroring VMaaS Images](#category-c-mirroring-vmaas-images)
-    - [Category D: Mirroring BMaaS Images](#category-d-mirroring-bmaas-images)
-    - [Category E: Mirroring AAP Images](#category-e-mirroring-aap-images)
-    - [Category F: Mirroring CaaS Images](#category-f-mirroring-caas-images)
-  - [Dependency Flowchart](#dependency-flowchart)
-  - [Key Principles](#key-principles)
-  - [Quick Reference](#quick-reference)
-  - [Doc 1 Acceptance Gate](#doc-1-acceptance-gate)
-    - [Live Core image mirror rules](#live-core-image-mirror-rules)
+Guides for mirroring OSAC images and dependencies into a
+disconnected (air-gapped) mirror registry.
 
-Category-specific guides for mirroring OSAC images and dependencies into a disconnected (air-gapped) mirror registry.
-
-> **Baseline**: this guide targets OSAC v0.6.0 on OpenShift Container
+> **Baseline**: This guide targets OSAC v0.6.0 on OpenShift Container
 > Platform 4.22.
 
 OSAC disconnected installation requires mirroring container images from
-multiple upstream registries into a local mirror registry.  All mirroring
-uses **`oc-mirror` v2** with an `ImageSetConfiguration` that defines
-operators (via catalog mirroring) and additional images (via the
-`additionalImages` section).
+multiple upstream registries into a local mirror registry. All mirroring uses
+**`oc-mirror` v2** with an `ImageSetConfiguration` that defines operators (via
+catalog mirroring) and additional images (via the `additionalImages` section).
 
-The current document ends after the mirror registry is populated, all generated
-cluster resources are applied, and the handoff checks pass.
-Operator and OSAC installation begin in separate documents.
+This guide covers mirroring only. It ends after the mirror registry is
+populated, the generated cluster resources are applied, and the handoff checks
+pass. Operator and OSAC installation are covered by the separate disconnected
+installation guide.
 
-Each completed category page contains image discovery, inventory
-composition, mirror execution, generated mirror-resource application,
-and handoff evidence. It must not install operators or operands, mutate
-runtime custom resources, create service instances, or run a post-install acceptance checklist.
+## Mirroring guides
 
-## Three-Phase Architecture
+The guides contribute inventory to one authoritative `imageset-config.yaml`;
+they do not define independent mirror runs. Use the same ISC and `oc-mirror`
+workspace for the dry run, full mirror, and incremental updates.
 
-Disconnected OSAC installation is a three-stage process: (1) mirror all
-required images and catalogs into your private registry (this guide),
-(2) install prerequisites and configure the underlying OpenShift cluster
-(see [prereqs.md](prereqs.md)), then (3) install OSAC via Helm using the
-mirrored content (see [installation.md](installation.md)).
+| Guide | What it covers |
+| ----- | -------------- |
+| [Mirroring OLM operators](mirroring-operators.md) | Core and VMaaS operator packages, catalog mirroring, and the generated mirror resources |
+| [Mirroring core components](mirroring-core-components.md) | The single consolidated `additionalImages` inventory for OSAC dependencies and core services, plus metering |
+| [Mirroring VMaaS images](mirroring-vmaas.md) | Deployment-specific VM containerdisk images |
+| [Mirroring BMaaS images](mirroring-bmaas.md) | The BMaaS fulfillment operator image and the hub release's Metal3/Ironic images |
+| [Mirroring AAP images](mirroring-aap.md) | AAP operator-related images, the OSAC AAP image, and custom execution environments |
+| [Mirroring CaaS images](mirroring-caas.md) | CaaS boundary and out-of-scope note |
 
-OSAC installation follows a strict three-phase deployment order:
+Operator package selection:
 
-| Phase | Helm Chart | Purpose | Mirroring Categories |
-| ----- | ---------- | ------- | -------------------- |
-| **Phase 1a** | Unsupported | Install OLM operators, register CRDs | [Category A](mirroring-operators.md) |
-| **Phase 1b** | Unsupported | Create CRD instances, deploy shared services | [Category B](mirroring-core-components.md) |
-| **Phase 2** | `osac` | Deploy the OSAC platform | [Category B](mirroring-core-components.md) |
+- **Core** (always): `openshift-cert-manager-operator`,
+  `ansible-automation-platform-operator`, and `amq-streams`.
+- **VMaaS** (when `global.services.vmaas.enabled: true`):
+  `kubevirt-hyperconverged`, `lvms-operator`, and `metallb-operator`.
+- **BMaaS** adds no OLM operator package. Every BMaaS inventory backend
+  (Metal3, NetBox, or BCM) uses Metal3 management, and the hub OCP release
+  payload provides the Metal3 and Ironic images.
 
-Service-specific categories extend the base mirroring:
+Core component images are listed in
+[Mirroring core components](mirroring-core-components.md). Do not create a
+separate ISC or workspace for a service-specific guide; add its images to the
+single selected inventory and run the canonical mirror commands once.
 
-| Category | Service | Guide |
-| -------- | ------- | ----- |
-| **C** | VMaaS (Virtual Machine as a Service) | [mirroring-vmaas.md](mirroring-vmaas.md) |
-| **D** | BMaaS (Bare Metal as a Service) | [mirroring-bmaas.md](mirroring-bmaas.md) |
-| **E** | AAP | [mirroring-aap.md](mirroring-aap.md) |
-| **F** | CaaS (Cluster as a Service) | [mirroring-caas.md](mirroring-caas.md) *(WIP/TBF)* |
+## How mirroring works
 
-The files in this directory are read in this order:
+1. Compose one `ImageSetConfiguration` from the operator packages and the
+   `additionalImages` entries for the selected services.
+2. Run `oc-mirror --v2 --dry-run` on the connected bastion and inspect the
+   output for truncated package graphs.
+3. Run the full mirror with the same workspace lineage.
+4. Apply the generated IDMS/ITMS and catalog resources on the disconnected
+   cluster, then wait for the MachineConfigPools to converge.
+5. Complete the [mirror handoff checklist](#mirror-handoff-checklist) before
+   installation.
 
-1. `README.md` and the `mirroring-*.md` pages compose and execute
-   the mirroring workflow.
-2. [`prereqs.md`](prereqs.md) validates cluster access to mirrored
-   content and prepares production prerequisites and customer values.
-3. [`aap-git-source.md`](aap-git-source.md) prepares the internal AAP Git
-   source handoff.
-4. [`operators.md`](operators.md) prepares selected operators and shared
-   infrastructure.
-5. [`installation.md`](installation.md) installs the OSAC Helm release
-   and owns post-install acceptance.
+The generated mirror resources must set `mirrorSourcePolicy:
+NeverContactSource` on every IDMS and ITMS entry before they are applied or
+handed off. The check in
+[Mirroring OLM operators](mirroring-operators.md#2d-apply-generated-artifacts)
+performs the joint IDMS/ITMS policy gate.
 
-This guide covers mirroring only; installation begins in separate documents. Category A Step 2c may call only the [shared pre-handoff node transport checkpoint](prereqs.md#pre-handoff-node-transport-checkpoint) after full mirror population and owner-prepared node access, before applying catalogs. This limited diagnostic call is not entry into the remaining prerequisite/operator/OSAC installation sequence.
+## Key principles
 
-## Category Guides
+1. **One authoritative ISC and workspace lineage.** All images are mirrored
+   through a single `ImageSetConfiguration`; the guides contribute entries
+   to it and link back to the canonical execution block.
+2. **IDMS/ITMS at the node level.** OpenShift resolves mirrored images through
+   `ImageDigestMirrorSet` (digests) and `ImageTagMirrorSet` (tags). The
+   guides verify policy coverage, mirror content, and the actual consumer
+   path where it differs.
+3. **One CatalogSource name.** All operator Subscriptions use
+   `source: redhat-operators`; the mirrored CatalogSource must be named
+   `redhat-operators` in `openshift-marketplace`.
+4. **OCI Helm charts are delivered separately.** `oc-mirror` v2 cannot pull
+   OCI-format charts from a registry or pass Helm values. Pull the OSAC OCI
+   charts from `ghcr.io` on an internet-connected workstation and deliver them
+   to the disconnected site.
+5. **No implicit image fallback.** Do not rely on a public registry when a
+   mirror is expected; verify the direct mirror reference before handoff.
+6. **Optional Helm registry override.** OpenShift disconnected installations
+   use IDMS/ITMS. For standalone or non-OpenShift installations, the OSAC Helm
+   charts accept `global.imageRegistry`; it is empty by default and, when set,
+   replaces the registry host while preserving the repository path, tag, and
+   digest.
 
-The category pages contribute inventory to one authoritative
-`imageset-config.yaml`; they do not define independent mirror runs.
-Use the same ISC and `oc mirror` workspace for the dry run, full mirror,
-and incremental updates.
-
-- Category A contributes three always-required core operator packages and
-  three VMaaS packages when VMaaS is selected. BMaaS adds no operator
-  package; Metal3 and Ironic are part of the hub OCP release payload for the
-  Metal3 or NetBox backends.
-- Category B owns the single consolidated `additionalImages` list,
-  including Envoy references and both required AAP
-  references. BMF is included only for BMaaS.
-- Categories C and E identify VMaaS containerdisks and custom AAP
-  execution-environment images to append before the dry run. Category D
-  verifies that the hub OCP release payload provides the Metal3 and Ironic
-  images when the selected backend uses them. Category F records the CaaS
-  boundary and its future inventory; CaaS mirroring remains TBF and is not
-  part of this Doc 1 handoff.
-
-Do not create a separate ISC or workspace for a category. Run the
-canonical mirror commands once after the selected inventory is complete.
-
-### [Category A: Mirroring OLM Operators](mirroring-operators.md)
-
-Mirror OLM-managed operators for the selected OSAC profile
-(3 core always; add 3 VMaaS when selected. BMaaS adds no operator package;
-Metal3 and Ironic ship in the hub OCP release payload for the Metal3 or
-NetBox backends.):
-
-1. `openshift-cert-manager-operator` — TLS certificate lifecycle
-2. `ansible-automation-platform-operator` — AAP controller/hub
-3. `amq-streams` — Kafka messaging
-4. `kubevirt-hyperconverged` — VM workloads *(VMaaS)*
-5. `lvms-operator` — Local volume provisioning *(VMaaS)*
-6. `metallb-operator` — Bare-metal load balancing *(VMaaS)*
-
-### [Category B: Mirroring Core Components](mirroring-core-components.md)
-
-Mirror OSAC dependency and core component images:
-
-- **Dependencies** (6 images): OpenBao, trust-manager,
-  trust-pkg-debian-bookworm, Keycloak, origin-cli, PostgreSQL
-- **Core components** (5 images): osac-operator, fulfillment-service,
-  envoy, osac-aap, osac-ui
-- **Metering service** (1 image, mandatory): metering-service
-- **Metering adapter** (1 image, optional): m360-adapter — mirror only if
-  enabling M360 integration (disabled by default)
-- **BMaaS** (BMaaS-conditional only): bare-metal-fulfillment-operator
-- Mirror inventory and handoff; OCI Helm chart artifact delivery
-- Disconnected Helm value: `cliImage`; CatalogSource naming
-  requirement (all Subscriptions hard-code `redhat-operators`)
-
-<!-- Moved to installation.md §4. Installing OSAC. See docs/guides/installation/disconnected/installation.md -->
-
-### [Category C: Mirroring VMaaS Images](mirroring-vmaas.md)
-
-Mirror VM disk images (containerdisks) for VMaaS:
-
-- Containerdisk `additionalImages` entries
-- ITMS configuration for tag-based image resolution
-- Qualify the actual CDI pod/node pull path separately; if that path supplies no registry credentials, the selected mirror repository must allow approved anonymous reads (not broad anonymous access)
-
-### [Category D: Mirroring BMaaS Images](mirroring-bmaas.md)
-
-BMaaS uses the Bare Metal Operator and Ironic that ship in the hub OCP
-release payload when the selected backend is Metal3 or NetBox. BCM-only
-deployments do not need those images. Mirror the hub release when enabled;
-no separate Metal3 or assisted-installer inventory is required. The only
-BMaaS-specific image is `bare-metal-fulfillment-operator` (Category B).
-
-### [Category E: Mirroring AAP Images](mirroring-aap.md)
-
-Mirror AAP controller/hub images:
-
-- Operator-managed Redis and PostgreSQL (via `RELATED_IMAGE_*` env vars,
-  not Helm values)
-- Execution environment image mirroring
-
-### [Category F: Mirroring CaaS Images](mirroring-caas.md)
-
-CaaS cluster installation is not covered by the current Doc 1 baseline. This
-category records the CaaS boundary: MCE or RHACM and the assisted-installer
-images are CaaS-only and are not part of the BMaaS or Core inventories. CaaS
-mirroring procedures and handoff checks remain TBF.
-
-## Dependency Flowchart
-
-```mermaid
-flowchart TD
-    C1A[Category A: selected operator tiers] --> ISC[One authoritative ISC]
-    C1B[Category B: consolidated additionalImages] --> ISC
-    C1C[Category C: VMaaS image inventory] --> ISC
-    C1D[Category D: BMaaS hub release verification] -.-> GATE
-    C1E[Category E: custom AAP EE inventory] --> ISC
-    C1F[Category F: CaaS boundary (TBF)] -.-> GATE
-    ISC --> DRY[Dry run]
-    DRY -->|pass| FULL[Full mirror using same workspace]
-    DRY -->|fail| ISC
-    FULL --> APPLY[Apply generated mirror sets and catalogs; signatures if platform selected]
-    APPLY --> MCP[Wait for MCP convergence]
-    MCP --> GATE{Doc 1 acceptance gate}
-    GATE -->|pass| PRE["Doc 2: prereqs.md"]
-    GATE -->|fail| ISC
-    PRE --> GIT["Doc 2: aap-git-source.md"]
-    GIT --> OPS["Doc 2: operators.md"]
-    OPS --> INST["Doc 2: installation.md"]
-```
-
-## Key Principles
-
-1. **One authoritative ISC and workspace lineage** — All images
-   are mirrored via a single unified `ImageSetConfiguration`
-   using `oc-mirror` v2.  Category pages contribute entries to
-   the ISC and link back to the canonical execution block; they
-   never duplicate the mirror command or maintain a separate ISC.
-
-2. **No `global.imageRegistry`** — OSAC does not expose a global image
-   registry override.  Disconnected image resolution relies on IDMS
-   (ImageDigestMirrorSet) and ITMS (ImageTagMirrorSet) at the
-   kubelet/CRI-O level.
-
-3. All operator Subscriptions reference
-   `source: redhat-operators`.  The mirrored CatalogSource must
-   be named `redhat-operators` in `openshift-marketplace` so that
-   Subscriptions resolve correctly.  See
-   [mirroring-operators.md § CatalogSource naming requirement](mirroring-operators.md#catalogsource-naming-requirement).
-
-4. **Bastion laptop for OCI Helm charts** — `oc-mirror` v2 supports
-   `mirror.helm` for local or repository-index charts, but cannot
-   pull OCI-format charts from a registry (RFE-8713) or pass Helm
-   values (RFE-8748).  Use an internet-connected workstation to pull
-   OSAC's OCI charts from `ghcr.io` for delivery to the disconnected site.
-
-   <!-- Moved to installation.md §4.1 Preparing the cluster. See docs/guides/installation/disconnected/installation.md -->
-
-5. **Core and VMaaS operator tiers** — Three core operators are always
-   required. Add three VMaaS operators when
-   `global.services.vmaas.enabled: true`. BMaaS adds no operator
-   package; Metal3 and Ironic are part of the hub OCP release payload for
-   the Metal3 or NetBox backends.
-
-## Quick Reference
+## Quick reference
 
 | What to mirror | How | Guide |
 | -------------- | --- | ----- |
-| OLM operator catalogs | `operators` section in ISC | [Category A](mirroring-operators.md) |
-| Dependency images (OpenBao, Keycloak, etc.) | `additionalImages` in ISC | [Category B](mirroring-core-components.md) |
-| OSAC core images | `additionalImages` in ISC | [Category B](mirroring-core-components.md) |
-| Metering service (mandatory) | `additionalImages` in ISC | [Category B](mirroring-core-components.md) |
-| Metering adapter (M360, optional) | `additionalImages` in ISC | [Category B](mirroring-core-components.md) |
-| VM containerdisks | `additionalImages` in ISC | [Category C](mirroring-vmaas.md) |
-| Metal3/Ironic images | Included in the hub OCP release payload when the Metal3 or NetBox backend is selected; BMF image in Category B | [Category D](mirroring-bmaas.md) |
-| CaaS cluster-install images | MCE/RHACM catalog (TBF) | [Category F](mirroring-caas.md) |
-| AAP controller/hub images | AAP operator catalog (via RELATED_IMAGE) | [Category E](mirroring-aap.md) |
-| Helm charts | Bastion laptop (NOT oc-mirror) | [Category B](mirroring-core-components.md) |
+| OLM operator catalogs | `operators` section in the ISC | [OLM operators](mirroring-operators.md) |
+| Dependency and core images | `additionalImages` in the ISC | [Core components](mirroring-core-components.md) |
+| Metering service and optional M360 adapter | `additionalImages` in the ISC | [Core components](mirroring-core-components.md) |
+| VM containerdisks | `additionalImages` in the ISC | [VMaaS images](mirroring-vmaas.md) |
+| BMF image and hub release Metal3/Ironic | `additionalImages` plus the platform release payload | [BMaaS images](mirroring-bmaas.md) |
+| AAP-related and execution-environment images | AAP catalog and `additionalImages` | [AAP images](mirroring-aap.md) |
+| OCI Helm charts | Connected workstation, not `oc-mirror` | [Core components](mirroring-core-components.md) |
 
-## Doc 1 Acceptance Gate
+## Mirror handoff checklist
 
-Complete this checklist before entering `prereqs.md` §2 and the remaining Doc 2 preparation. A failed handoff check stops its dependent preparation and returns to the responsible mirror/access/trust owner. Category A's earlier named node-checkpoint call does not waive this checklist.
+Complete this checklist before installation. A failed check stops the handoff
+and returns the issue to the responsible mirror, access, or trust owner.
 
-- [ ] All three core package manifests are visible
-- [ ] Every entry in every generated IDMS and ITMS document has `mirrorSourcePolicy: NeverContactSource` before apply and handoff, including Core-only scope; Category A's joint pre-apply check passes for both kinds before either is applied
-- [ ] For each selected Core image, applied live rules of the applicable kind (ITMS for tags, IDMS for digests) have a most-specific matching source with nonempty mirrors and `mirrorSourcePolicy: NeverContactSource`; the check below passes, including all rules tied at that specificity
-- [ ] If VMaaS is selected, selected upstream containerdisk repositories and exact tags are retained in existing records, and Category C's most-specific source coverage and exact mirror-tag checks pass; CDI import acceptance remains separate
-- [ ] If VMaaS is selected, all three VMaaS package manifests are visible
-- [ ] If BMaaS is selected, the `bare-metal-fulfillment-operator` image is present at its direct mirror reference and its live-rule check passes
-- [ ] Representative selected-image pulls from the populated mirror succeed in the approved administration-host mirror-read client context, using read-only mirror credentials and direct mirror references; these are not the later original-reference node pull or actual CDI import tests
-- [ ] ISC and workspace metadata are archived for incremental updates
+- [ ] All selected operator package manifests are visible.
+- [ ] Every generated IDMS and ITMS entry has
+      `mirrorSourcePolicy: NeverContactSource` before apply and handoff.
+- [ ] The joint IDMS/ITMS policy gate in
+      [Mirroring OLM operators](mirroring-operators.md#2d-apply-generated-artifacts)
+      passes for both kinds before either is applied.
+- [ ] For each selected Core image, the applied live rule of the applicable
+      kind (ITMS for tags, IDMS for digests) has a most-specific matching
+      source, nonempty mirrors, and `NeverContactSource`.
+- [ ] If VMaaS is selected, the selected upstream containerdisk repositories
+      and exact tags are retained and their most-specific source coverage
+      passes. CDI import acceptance remains separate.
+- [ ] If BMaaS is selected, the BMF image is present at its direct mirror
+      reference and its live-rule check passes. The hub release payload
+      includes the Metal3 and Ironic images for every BMaaS inventory backend.
+- [ ] Representative selected-image pulls from the populated mirror succeed
+      using read-only mirror credentials and direct mirror references.
+- [ ] The ISC and workspace metadata are archived for incremental updates.
 
-CaaS does not contribute images to this Doc 1 handoff; its inventory and
-checks remain TBF in [Category F](mirroring-caas.md).
+### Live image mirror rules
 
-Only after every Doc 1 acceptance check passes, enter
-[`prereqs.md` §2 — Consume the mirror handoff](prereqs.md#2-consume-the-mirror-handoff) and follow the normal Doc 2a preparation sequence. The only earlier diagnostic call into `prereqs.md` is its unnumbered [Pre-handoff node transport checkpoint](prereqs.md#pre-handoff-node-transport-checkpoint) subsection under §1, "Execution and input contract", invoked from Category A Step 2c; this is not entry into its §2 or §3.
-
-See
-[mirroring-operators.md § Handoff Verification](mirroring-operators.md#handoff-verification-doc-1-gate)
-for the verification commands.
-
-### Live Core image mirror rules
-
-Run this read-only **Bash** check after Category A apply and before handoff,
-using **Mike Farah yq v4** and **jq**. Use the exact ISC from the mirror run.
-It checks every selected `mirror.additionalImages` reference, including Core
-and any optional images, against live rules of its own kind only. Registry,
-namespace and repository sources match at path boundaries; wildcard registry
-sources match subdomains. Select the most-specific source **before** checking
-mirrors and policy, so an unsafe child cannot be hidden by a safe parent.
-All equally specific matching entries must pass (a conservative gate for merged
-rules). Empty inventories, missing coverage and failed reads stop the check.
-This verifies policy coverage, not mirror content, node convergence or pull success.
+Run this read-only **Bash** check after applying the generated mirror resources
+and before handoff, using **Mike Farah yq v4** and **jq**. Use the exact ISC
+from the mirror run. It checks every selected `mirror.additionalImages`
+reference, including Core and optional images, against live rules of its own
+kind only. Registry, namespace, and repository sources match at path
+boundaries; wildcard registry sources match subdomains. Select the
+most-specific source before checking mirrors and policy, so an unsafe child
+cannot be hidden by a safe parent. All equally specific matching entries must
+pass. Empty inventories, missing coverage, and failed reads stop the check.
+This verifies policy coverage, not mirror content, node convergence, or pull
+success.
 
 ```bash
 set -euo pipefail

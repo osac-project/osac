@@ -1,0 +1,88 @@
+{{- if .Values.service.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: bootstrap-cloud-provider-admin
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": post-install
+    "helm.sh/hook-weight": "19"
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+    "helm.sh/hook-output-log-policy": hook-failed
+spec:
+  backoffLimit: 5
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        {{- include "osac.labels" . | nindent 8 }}
+      annotations:
+        openshift.io/required-scc: restricted-v2
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        {{- if not (.Capabilities.APIVersions.Has "security.openshift.io/v1") }}
+        runAsUser: 1000
+        fsGroup: 1000
+        {{- end }}
+        seccompProfile:
+          type: RuntimeDefault
+      automountServiceAccountToken: false
+      initContainers:
+      {{- include "osac.waitForFulfillment" . | nindent 6 }}
+      containers:
+      - name: bootstrap-admin
+        image: {{ .Values.service.images.service.repository }}:{{ .Values.service.images.service.tag }}
+        imagePullPolicy: {{ .Values.service.images.service.pullPolicy }}
+        command:
+          - /bin/sh
+          - -ec
+          - |
+            if [ "${OSAC_BOOTSTRAP_ADMIN_USERNAME+x}" != x ]; then
+              echo "Skipping administrator bootstrap because bundled Keycloak was not installed."
+              exit 0
+            fi
+            exec fulfillment-service bootstrap-admin
+        env:
+        - name: OSAC_BOOTSTRAP_ADMIN_USERNAME
+          valueFrom:
+            configMapKeyRef:
+              name: osac-bootstrap-admin
+              key: username
+              optional: true
+        - name: FULFILLMENT_GRPC_ADDRESS
+          value: fulfillment-internal-api:8001
+        - name: FULFILLMENT_CA_FILE
+          value: /etc/ca-bundle/bundle.pem
+        {{- include "osac.fulfillmentAuthEnv" . | nindent 8 }}
+        volumeMounts:
+        - name: ca-bundle
+          mountPath: /etc/ca-bundle
+          readOnly: true
+        {{- include "osac.fulfillmentAuthVolumeMount" . | nindent 8 }}
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 200m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      - name: ca-bundle
+        configMap:
+          name: {{ .Values.service.certs.caBundle.configMap | required "service.certs.caBundle.configMap is required" }}
+          items:
+          - key: bundle.pem
+            path: bundle.pem
+      {{- include "osac.fulfillmentAuthVolume" . | nindent 6 }}
+      restartPolicy: OnFailure
+{{- end }}

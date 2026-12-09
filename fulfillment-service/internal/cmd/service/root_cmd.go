@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/help"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/bootstrapadmin"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/dev"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/migrate"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/probe"
@@ -44,6 +45,7 @@ func Root() *cobra.Command {
 	logging.AddFlags(result.PersistentFlags())
 
 	// Add commands:
+	result.AddCommand(bootstrapadmin.Cmd())
 	result.AddCommand(dev.Cmd())
 	result.AddCommand(migrate.Cmd())
 	result.AddCommand(probe.Cmd())

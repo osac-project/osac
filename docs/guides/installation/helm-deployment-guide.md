@@ -96,8 +96,17 @@ finalize the deployment:
 
 | Hook | Weight | What it does |
 |------|--------|-------------|
+| `bootstrap-cloud-provider-admin` | 19 | On fresh installs with bundled Keycloak, records the configured realm administrator and creates its `cloud-provider-admin` RoleBinding |
 | `osac-publish-templates` | 20 | Publishes cluster templates (CaaS, MaaS), compute instance templates (VMaaS), bare-metal instance templates, and add-on operators (CaaS) to the fulfillment catalog |
 | `seed-cluster-versions` | 30 | Optionally seeds shared DiskImages and ClusterVersions |
+
+**Administrator bootstrap** (`bootstrap-cloud-provider-admin`): The platform
+install finds or creates the bundled Keycloak realm administrator's Fulfillment
+User in the `system` tenant, using the `keycloak.adminUsername` set during phase
+1b. The hook waits for Fulfillment to link that User to Keycloak before
+recording the binding in the `system` tenant. Fulfillment reconciles the binding
+asynchronously, and API authorization continues to use the administrator's
+existing Keycloak claims. External Keycloak deployments skip this bootstrap.
 
 **Template publishing** (`osac-publish-templates`): An init container
 waits for the fulfillment REST gateway to be healthy (up to 600s),

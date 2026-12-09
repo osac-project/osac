@@ -1,0 +1,11 @@
+{{- if .Values.keycloak.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osac-bootstrap-admin
+  namespace: {{ .Values.osacNamespace }}
+  labels:
+    {{- include "osac-infra.labels" . | nindent 4 }}
+data:
+  username: {{ .Values.keycloak.adminUsername | default "admin" | quote }}
+{{- end }}

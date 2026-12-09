@@ -8,7 +8,11 @@ import { OSACWizardFooter } from '@osac/ui-components/components/Wizard/OSACWiza
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import type { ComputeInstanceWizardValues } from './fields';
+import {
+  type ComputeInstanceWizardValues,
+  VM_USER_DATA_FORM_PATH,
+  getVmUserDataSecretType,
+} from './fields';
 import type { VmWizardStepId } from './schemas';
 
 type Props = ComponentProps<typeof OSACWizardFooter> & { activeStep: VmWizardStepId };
@@ -28,11 +32,18 @@ const VmCreateWizardFooter = ({ activeStep, ...props }: Props) => {
 
   useEffect(() => {
     if (isSuccess && image && currentFamily !== family) {
-      // Image hydration must not clear catalog-provided user data. An image with
-      // no family is resolved as UNSPECIFIED, independently of loading state.
+      // An undefined family marks initial catalog hydration. Later image changes
+      // must clear incompatible editable Secret references before advancing.
+      if (
+        currentFamily !== undefined &&
+        !values.spec.userData.locked &&
+        getVmUserDataSecretType(currentFamily) !== getVmUserDataSecretType(family)
+      ) {
+        void setFieldValue(`${VM_USER_DATA_FORM_PATH}.value.secret`, '', false);
+      }
       void setFieldValue('spec.guestOsFamily', family, false);
     }
-  }, [currentFamily, family, image, isSuccess, setFieldValue]);
+  }, [currentFamily, family, image, isSuccess, setFieldValue, values.spec.userData.locked]);
 
   const isResolvingImage =
     Boolean(diskImageId) && (!isSuccess || !image || currentFamily !== family);

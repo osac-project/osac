@@ -6,7 +6,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ComputeInstanceCatalogItemSchema,
   ComputeInstanceRunStrategy,
+  type ComputeInstancesCreateRequest,
+  ComputeInstancesCreateResponseSchema,
   type DiskImage,
+  DiskImageLifecycle,
   DiskImageSchema,
   GuestOSFamily,
   SecretSchema,
@@ -302,6 +305,114 @@ describe('VM image metadata navigation guard', () => {
         expect(filters).toContain(`this.metadata.project == "" && this.type == ${secretType}`),
       );
       expect(await screen.findByRole('button', { name: 'default-init' })).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    [GuestOSFamily.GUEST_OS_FAMILY_WINDOWS, false, 'secret', undefined],
+    [GuestOSFamily.GUEST_OS_FAMILY_LINUX, false, 'secret', 'original-init'],
+    [GuestOSFamily.GUEST_OS_FAMILY_WINDOWS, true, 'secret', undefined],
+    [
+      GuestOSFamily.GUEST_OS_FAMILY_WINDOWS,
+      false,
+      'inline',
+      '<unattend>preserved inline content</unattend>',
+    ],
+  ] as const)(
+    'handles direct image changes to family %s with locked=%s and source=%s',
+    async (family, locked, source, expectedSource) => {
+      const initialImage = create(DiskImageSchema, {
+        id: DISK_IMAGE_ID,
+        metadata: { name: 'unspecified-image' },
+        spec: { lifecycle: DiskImageLifecycle.AVAILABLE },
+      });
+      const selectedImage = create(DiskImageSchema, {
+        id: 'selected-image',
+        metadata: { name: 'selected-image' },
+        spec: { lifecycle: DiskImageLifecycle.AVAILABLE, guestOsFamily: family },
+      });
+      const defaultSource =
+        source === 'secret'
+          ? { source: { case: 'secret' as const, value: { name: 'original-init' } } }
+          : {
+              source: {
+                case: 'inline' as const,
+                value: '<unattend>preserved inline content</unattend>',
+              },
+            };
+      const catalog = create(ComputeInstanceCatalogItemSchema, {
+        id: vmCatalogItem.id,
+        metadata: vmCatalogItem.metadata,
+        fields: {
+          instanceType: vmCatalogItem.fields?.instanceType,
+          bootDisk: vmCatalogItem.fields?.bootDisk,
+          diskImage: {
+            behavior: {
+              case: 'editable',
+              value: { defaultValue: { id: initialImage.id, name: 'unspecified-image' } },
+            },
+          },
+          userDataSource: {
+            behavior: locked
+              ? { case: 'locked', value: defaultSource }
+              : { case: 'editable', value: { defaultValue: defaultSource } },
+          },
+        },
+      });
+      const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>
+        create(ComputeInstancesCreateResponseSchema, {
+          object: { id: 'new-vm', spec: request.object?.spec },
+        }),
+      );
+      const { user } = renderWithProviders(
+        <VmCreateWizard catalogItem={catalog} onClosed={vi.fn()} />,
+        {
+          apiFixtures: {
+            diskImages: [initialImage, selectedImage],
+            secrets: [
+              create(SecretSchema, {
+                id: 'original-init-id',
+                metadata: { name: 'original-init' },
+                type: SecretType.USER_DATA,
+              }),
+              create(SecretSchema, {
+                id: 'windows-init-id',
+                metadata: { name: 'windows-init' },
+                type: SecretType.WINDOWS_USER_DATA,
+              }),
+            ],
+          },
+          transportOverrides: { onComputeInstanceCreate },
+        },
+      );
+      await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-vm');
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+      for (let step = 0; step < 3; step += 1) {
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+      }
+      expect(await screen.findByRole('heading', { name: 'Cloud-init' })).toBeInTheDocument();
+      for (let step = 0; step < 3; step += 1) {
+        await user.click(screen.getByRole('button', { name: 'Back' }));
+      }
+      await user.click(await screen.findByRole('button', { name: /^Select the image reference/ }));
+      await user.click(await screen.findByRole('option', { name: 'selected-image' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+      for (let step = 0; step < 4; step += 1) {
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+      }
+      await user.click(await screen.findByRole('button', { name: 'Create' }));
+      await waitFor(() => expect(onComputeInstanceCreate).toHaveBeenCalledTimes(1));
+      const spec = onComputeInstanceCreate.mock.calls[0][0].object?.spec;
+      expect(spec?.diskImage?.id).toBe(selectedImage.id);
+      if (expectedSource === undefined) {
+        expect(spec?.userDataSource).toBeUndefined();
+      } else {
+        expect(spec?.userDataSource?.source).toMatchObject({
+          case: source,
+          value: source === 'inline' ? expectedSource : { name: expectedSource },
+        });
+      }
     },
   );
 

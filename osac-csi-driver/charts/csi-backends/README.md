@@ -152,7 +152,7 @@ A CSI `CreateVolume` request that successfully provisions on VAST:
 | `volume_capabilities[0].access_mode.mode` | `MULTI_NODE_MULTI_WRITER` | NFS shared access; maps to `AccessMode` |
 | `parameters.root_export` | e.g. `/k8s` | export root under which the view path is created |
 | `parameters.view_policy` | **a uniquely-named per-tenant view policy** | see multi-tenancy note below |
-| `parameters.vip_pool_name` | e.g. `osac-shared` | VIP pool serving the NFS mount |
+| `parameters.vip_pool_fqdn` | e.g. `pool.vast.example` | DNS name of the VIP pool serving the NFS mount; with `vip_pool_fqdn_random_prefix` set, each mount uses a random label under it to spread load |
 | `secrets.username` / `secrets.password` | VMS management credentials | the same credentials held in the `vast-credentials` secret above — passed **per-request** as CSI secrets |
 | `secrets.endpoint` | VMS host | **required** in secrets whenever credentials are in secrets; the `X_CSI_VMS_HOST` env fallback does **not** apply to per-request credentials |
 | `secrets.tenant` | *(omit)* | only for the tenant-scoped-auth model — see below |

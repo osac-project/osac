@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -196,6 +197,33 @@ var _ = Describe("M360 spend status", func() {
 		Expect(stub.Count("GetSpendStatus")).To(Equal(2), "one read per wallet page")
 	})
 
+	It("requests the wallet page size, not the smaller account page size", func() {
+		adapter, stub := startWalletStub(walletScenario())
+		_, err := adapter.GetSpendStatus(context.Background(), billing.NewAccountRef("funded"))
+		Expect(err).ToNot(HaveOccurred())
+		requests := stub.Requests()
+		Expect(requests).To(HaveLen(1))
+		Expect(requests[0].Query).To(ContainSubstring("size="+strconv.Itoa(walletPageSize)),
+			"a wallet collection holds a wallet per account, so it is read with the larger page")
+	})
+
+	It("fails MALFORMED at the page bound when the wallet collection never ends", func() {
+		var sizes []string
+		build := newFakeServer(func(w http.ResponseWriter, r *http.Request) {
+			sizes = append(sizes, r.URL.Query().Get("size"))
+			_, _ = w.Write([]byte(listBody(len(sizes), false,
+				`[{"AccountId":"other","Balance":1}]`)))
+		})
+		DeferCleanup(build.expectOnlyGET)
+		adapter := &adapter{client: testClient(build.URL)}
+
+		_, err := adapter.GetSpendStatus(context.Background(), billing.NewAccountRef("target"))
+		Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
+		Expect(build.hits.Load()).To(BeNumerically("==", maxPages), "the walk stops at the page bound")
+		Expect(sizes).To(HaveLen(maxPages))
+		Expect(sizes).To(HaveEach(strconv.Itoa(walletPageSize)), "every request asks for the wallet page size")
+	})
+
 	It("fails NOT_FOUND when the account has no wallet", func() {
 		adapter, _ := startWalletStub(walletScenario())
 		_, err := adapter.GetSpendStatus(context.Background(), billing.NewAccountRef("walletless"))
@@ -285,7 +313,7 @@ var _ = Describe("M360 wallet contract", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 
-		wallets, err := getAllPages[wallet](ctx, client.getDiscovery, "GetSpendStatus", "/wallets", nil)
+		wallets, err := getAllPages[wallet](ctx, client.getDiscovery, "GetSpendStatus", "/wallets", walletPageSize, nil)
 		Expect(err).ToNot(HaveOccurred(), "the M360 wallet list of tenant %s did not answer", tenant)
 		Expect(wallets).ToNot(BeEmpty(), "tenant %s has no wallet to read", tenant)
 

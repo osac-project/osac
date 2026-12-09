@@ -8,7 +8,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"net/url"
+	"strconv"
 
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -48,18 +49,12 @@ var _ = Describe("Netris fixture admin access", func() {
 			Type:  "CERTIFICATE",
 			Bytes: server.TLS.Certificates[0].Certificate[0],
 		})
-		previousCA, hadCA := os.LookupEnv("NETRIS_FAKE_ADMIN_CA")
+		target, err := url.Parse(server.URL)
+		Expect(err).NotTo(HaveOccurred())
+		port, err := strconv.Atoi(target.Port())
+		Expect(err).NotTo(HaveOccurred())
 
-		DeferCleanup(func() {
-			if hadCA {
-				Expect(os.Setenv("NETRIS_FAKE_ADMIN_CA", previousCA)).To(Succeed())
-			} else {
-				Expect(os.Unsetenv("NETRIS_FAKE_ADMIN_CA")).To(Succeed())
-			}
-		})
-		Expect(os.Setenv("NETRIS_FAKE_ADMIN_CA", string(certificate))).To(Succeed())
-
-		body, err := getNetrisFixtureAdmin(ctx, server.URL, "/__admin/state")
+		body, err := getNetrisFixtureAdmin(ctx, port, target.Hostname(), certificate, "/__admin/state")
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(body)).To(Equal(`{"ready":true}`))

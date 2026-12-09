@@ -7,33 +7,24 @@ package ovn
 
 import (
 	"context"
-	"fmt"
-	"strings"
+	"net/netip"
 	"time"
 
-	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/handler"
-	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/kube"
 )
 
 const (
-	group        = "k8s.ovn.org"
-	version      = "v1"
-	cudnKind     = "ClusterUserDefinedNetwork"
-	vtepKind     = "VTEP"
-	fixtureName  = "caas-it-networking-fixture"
-	heldCUDNsKey = "notReadyCudns"
-	// Retry held objects so a missed fixture settings event cannot leave them stuck.
-	heldRequeue = 5 * time.Second
+	group    = "k8s.ovn.org"
+	version  = "v1"
+	cudnKind = "ClusterUserDefinedNetwork"
+	vtepKind = "VTEP"
 )
 
 var (
@@ -48,8 +39,8 @@ type ResourceStatus struct {
 
 // CUDN is the small typed API shape needed to watch OVN CUDNs and report status.
 type CUDN struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitzero"`
+	metav1.TypeMeta   `               json:",inline"`
+	metav1.ObjectMeta `               json:"metadata,omitzero"`
 	Spec              CUDNSpec       `json:"spec,omitzero"`
 	Status            ResourceStatus `json:"status,omitzero"`
 }
@@ -79,8 +70,8 @@ func (object *CUDN) DeepCopyObject() runtime.Object {
 
 // CUDNList is the list shape registered for the CUDN API.
 type CUDNList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitzero"`
+	metav1.TypeMeta `       json:",inline"`
+	metav1.ListMeta `       json:"metadata,omitzero"`
 	Items           []CUDN `json:"items"`
 }
 
@@ -104,9 +95,16 @@ func (list *CUDNList) DeepCopyObject() runtime.Object {
 
 // VTEP is the small typed API shape needed to watch and accept the configured VTEP.
 type VTEP struct {
-	metav1.TypeMeta   `json:",inline"`
-	metav1.ObjectMeta `json:"metadata,omitzero"`
+	metav1.TypeMeta   `               json:",inline"`
+	metav1.ObjectMeta `               json:"metadata,omitzero"`
+	Spec              VTEPSpec       `json:"spec,omitzero"`
 	Status            ResourceStatus `json:"status,omitzero"`
+}
+
+// VTEPSpec contains the OVN fields needed to decide whether the fixture can allocate an address.
+type VTEPSpec struct {
+	Mode  string   `json:"mode,omitempty"`
+	CIDRs []string `json:"cidrs,omitempty"`
 }
 
 // DeepCopyObject returns a detached VTEP copy for Kubernetes clients.
@@ -124,8 +122,8 @@ func (object *VTEP) DeepCopyObject() runtime.Object {
 
 // VTEPList is the list shape registered for the VTEP API.
 type VTEPList struct {
-	metav1.TypeMeta `json:",inline"`
-	metav1.ListMeta `json:"metadata,omitzero"`
+	metav1.TypeMeta `       json:",inline"`
+	metav1.ListMeta `       json:"metadata,omitzero"`
 	Items           []VTEP `json:"items"`
 }
 
@@ -160,9 +158,8 @@ func AddToScheme(scheme *runtime.Scheme) error {
 
 // CUDNReconciler reports the accepted and ready status normally written by OVN-Kubernetes.
 type CUDNReconciler struct {
-	Client            client.Client
-	APIReader         client.Reader
-	SettingsNamespace string
+	Client    client.Client
+	APIReader client.Reader
 }
 
 // Reconcile reports status for EVPN CUDNs supported by the Kind OVN fixture.
@@ -179,26 +176,13 @@ func (r *CUDNReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		return ctrl.Result{}, nil
 	}
 
-	held, err := r.isHeld(ctx, object.GetName())
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-
-	status, reason, message := metav1.ConditionTrue, "FixtureReady", "Accepted by the Kind OVN fixture."
-	if held {
-		status, reason, message = metav1.ConditionFalse, "FixtureNotReady", "Held by the Kind OVN fixture."
-	}
-
 	wanted := make([]metav1.Condition, 0, 3)
 	for _, kind := range []string{"TransportAccepted", "NetworkCreated", "NetworkAllocationSucceeded"} {
-		wanted = append(wanted, condition(kind, status, reason, message, object.GetGeneration(), object.Status.Conditions))
+		wanted = append(wanted, condition(kind, metav1.ConditionTrue, "Accepted",
+			"Accepted by the Kind OVN fixture.", object.GetGeneration(), object.Status.Conditions))
 	}
 
 	if equality.Semantic.DeepEqual(object.Status.Conditions, wanted) {
-		if held {
-			return ctrl.Result{RequeueAfter: heldRequeue}, nil
-		}
-
 		return ctrl.Result{}, nil
 	}
 
@@ -209,60 +193,7 @@ func (r *CUDNReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		return ctrl.Result{}, err
 	}
 
-	if held {
-		return ctrl.Result{RequeueAfter: heldRequeue}, nil
-	}
-
 	return ctrl.Result{}, nil
-}
-
-// isHeld reports whether the fixture settings hold this CUDN in a not-ready state.
-func (r *CUDNReconciler) isHeld(ctx context.Context, name string) (bool, error) {
-	settings := &corev1.ConfigMap{}
-
-	err := r.APIReader.Get(ctx, client.ObjectKey{Namespace: r.SettingsNamespace, Name: fixtureName}, settings)
-	if apierrors.IsNotFound(err) {
-		return false, nil
-	}
-
-	if err != nil {
-		return false, fmt.Errorf("get OVN fixture settings: %w", err)
-	}
-
-	for heldName := range strings.SplitSeq(settings.Data[heldCUDNsKey], ",") {
-		if strings.TrimSpace(heldName) == name {
-			return true, nil
-		}
-	}
-
-	return false, nil
-}
-
-// cudnsForFixtureConfig requeues managed CUDNs when their fixture settings change.
-func (r *CUDNReconciler) cudnsForFixtureConfig(ctx context.Context, object client.Object) []reconcile.Request {
-	if object.GetNamespace() != r.SettingsNamespace || object.GetName() != fixtureName {
-		return nil
-	}
-
-	cudns := &CUDNList{}
-	if err := r.APIReader.List(ctx, cudns); err != nil {
-		ctrl.LoggerFrom(ctx).Error(err, "list CUDNs after OVN fixture settings changed")
-		// Fall back to the cache so a transient API blip still wakes held CUDNs.
-		if cacheErr := r.Client.List(ctx, cudns); cacheErr != nil {
-			ctrl.LoggerFrom(ctx).Error(cacheErr, "list CUDNs from cache after OVN fixture settings changed")
-			return nil
-		}
-	}
-
-	requests := make([]reconcile.Request, 0, len(cudns.Items))
-	for index := range cudns.Items {
-		cudn := &cudns.Items[index]
-		if cudn.Spec.Network.Transport == "EVPN" {
-			requests = append(requests, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(cudn)})
-		}
-	}
-
-	return requests
 }
 
 // VTEPReconciler marks the configured tenant VTEP accepted by the simulated hub.
@@ -281,12 +212,19 @@ func (r *VTEPReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	if object.GetName() != "tenant-vtep" || object.GetDeletionTimestamp() != nil {
+	if object.GetDeletionTimestamp() != nil {
 		return ctrl.Result{}, nil
 	}
 
-	wanted := []metav1.Condition{condition("Accepted", metav1.ConditionTrue,
-		"FixtureAccepted", "Accepted by the Kind OVN fixture.", object.GetGeneration(), object.Status.Conditions)}
+	status, reason, message := metav1.ConditionFalse, "InsufficientAddresses", "VTEP has no valid address CIDRs."
+	if object.Spec.Mode == "Managed" && validVTEPCIDRs(object.Spec.CIDRs) {
+		status = metav1.ConditionTrue
+		reason = "Allocated"
+		message = "Managed VTEP CIDRs accepted by the Kind status fixture."
+	}
+
+	wanted := []metav1.Condition{condition("Accepted", status, reason, message,
+		object.GetGeneration(), object.Status.Conditions)}
 	if equality.Semantic.DeepEqual(object.Status.Conditions, wanted) {
 		return ctrl.Result{}, nil
 	}
@@ -298,15 +236,27 @@ func (r *VTEPReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 		client.MergeFromWithOptions(object, client.MergeFromWithOptimisticLock{}))
 }
 
-// SetupWithManager installs the two external API status simulators.
-func SetupWithManager(mgr ctrl.Manager, apiReader client.Reader, settingsNamespace string) error {
-	cudn := &CUDNReconciler{
-		Client: mgr.GetClient(), APIReader: apiReader, SettingsNamespace: settingsNamespace,
+// validVTEPCIDRs checks the managed VTEP's address pools before reporting allocation.
+func validVTEPCIDRs(cidrs []string) bool {
+	if len(cidrs) == 0 {
+		return false
 	}
+
+	for _, cidr := range cidrs {
+		if _, err := netip.ParsePrefix(cidr); err != nil {
+			return false
+		}
+	}
+
+	return true
+}
+
+// SetupWithManager installs the two external API status simulators.
+func SetupWithManager(mgr ctrl.Manager, apiReader client.Reader) error {
+	cudn := &CUDNReconciler{Client: mgr.GetClient(), APIReader: apiReader}
 	if err := ctrl.NewControllerManagedBy(mgr).
 		Named("kind-ovn-cudn-status").
 		For(CUDNObject()).
-		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(cudn.cudnsForFixtureConfig)).
 		WithOptions(kube.ControllerOptions()).
 		Complete(cudn); err != nil {
 		return err

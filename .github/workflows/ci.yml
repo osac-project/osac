@@ -256,6 +256,9 @@ jobs:
       timeout: ${{ matrix.timeout || 360 }}
       # The repetitions of one leg upload the same artifact name; name them apart so none overwrites another.
       artifact_suffix: ${{ matrix.repeat != null && format('-repeat-{0}', matrix.repeat) || '' }}
+      extra_values: ${{ matrix.extra_values || '' }}
+      test_suites: ${{ matrix.test_suites || '' }}
+      ginkgo_label_filter: ${{ matrix.ginkgo_label_filter || '' }}
 
   bmf-tests:
     name: ${{ matrix.id }}

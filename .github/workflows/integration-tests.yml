@@ -67,3 +67,6 @@ jobs:
       cmd: ${{ matrix.cmd || '' }}
       timeout: ${{ matrix.timeout || 360 }}
       artifact_suffix: ${{ inputs.artifact_suffix || '' }}
+      extra_values: ${{ matrix.extra_values || '' }}
+      test_suites: ${{ matrix.test_suites || '' }}
+      ginkgo_label_filter: ${{ matrix.ginkgo_label_filter || '' }}

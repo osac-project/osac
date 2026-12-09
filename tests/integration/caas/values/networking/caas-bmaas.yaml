@@ -1,5 +1,0 @@
-global:
-  services:
-    vmaas: {enabled: false}
-  networking:
-    k8sManager: ""

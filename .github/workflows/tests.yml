@@ -19,7 +19,7 @@ on:  # yamllint disable-line rule:truthy
       kind:
         description: >-
           Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas,
-          it-caas-networking-profiles, it-fulfillment-service, it-osac-operator,
+          it-fulfillment-service, it-osac-operator,
           it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer,
           helm-unit, python-unit or it-osac-installer-preflight-helm3/-helm322/-helm4
           or e2e-workflow-policy
@@ -47,6 +47,21 @@ on:  # yamllint disable-line rule:truthy
         default: ""
       bmf_image_artifact_id:
         description: ID of the shared image archive for the selected BMF suite
+        type: string
+        default: ""
+      extra_values:
+        description: Optional CaaS OSAC Helm values overrides
+        required: false
+        type: string
+        default: ""
+      test_suites:
+        description: Optional space-separated CaaS suites to run
+        required: false
+        type: string
+        default: ""
+      ginkgo_label_filter:
+        description: Optional CaaS Ginkgo label filter
+        required: false
         type: string
         default: ""
       timeout:
@@ -184,13 +199,13 @@ jobs:
       # --- integration test: CaaS with native providers simulated on Kind
       # PRs test their head commit so AWX can fetch that same revision from the contributor's fork.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        if: inputs.kind == 'it-caas' || inputs.kind == 'it-caas-networking-profiles'
+        if: inputs.kind == 'it-caas'
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           ref: ${{ inputs.commit || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Check out osac-test-infra
-        if: inputs.kind == 'it-caas' || inputs.kind == 'it-caas-networking-profiles'
+        if: inputs.kind == 'it-caas'
         # Best effort: only the prepull step uses this checkout, and it warns
         # on a miss so the CaaS prepare can fall back to the source registry.
         continue-on-error: true
@@ -201,37 +216,37 @@ jobs:
           path: osac-test-infra
           persist-credentials: false
       - uses: ./.github/actions/setup-go
-        if: inputs.kind == 'it-caas' || inputs.kind == 'it-caas-networking-profiles'
+        if: inputs.kind == 'it-caas'
         with:
           working-directory: tests/integration/caas
       - uses: ./.github/actions/setup-python
-        if: inputs.kind == 'it-caas-networking-profiles'
-      - name: Install YAML support for the networking profile runner
-        if: inputs.kind == 'it-caas-networking-profiles'
+        if: inputs.kind == 'it-caas'
+      - name: Install YAML support for the Kind config helper
+        if: inputs.kind == 'it-caas'
         run: uv pip install --python "$(command -v python3)" PyYAML==6.0.3
       - name: Install Helm
-        if: inputs.kind == 'it-caas' || inputs.kind == 'it-caas-networking-profiles'
+        if: inputs.kind == 'it-caas'
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
         with:
           version: v3.22.0
       - name: Install Kind
-        if: inputs.kind == 'it-caas' || inputs.kind == 'it-caas-networking-profiles'
+        if: inputs.kind == 'it-caas'
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
         with:
           install_only: true
           version: v0.31.0
           kubectl_version: v1.35.0
       - name: Prepare infrastructure Helm charts
-        if: inputs.kind == 'it-caas' || inputs.kind == 'it-caas-networking-profiles'
+        if: inputs.kind == 'it-caas'
         uses: $/.github/actions/prepare-helm-infra
       - name: Prepare devstack Helm charts
-        if: inputs.kind == 'it-caas' || inputs.kind == 'it-caas-networking-profiles'
+        if: inputs.kind == 'it-caas'
         uses: $/.github/actions/prepare-helm-devstack
       # Docker resolves the retagged source names from local storage, so the
       # prepare step's image builds skip the anonymous token request that
       # intermittently fails. Best effort: on a miss they fall back.
       - name: Preload UBI base images from the CI mirror
-        if: inputs.kind == 'it-caas' || inputs.kind == 'it-caas-networking-profiles'
+        if: inputs.kind == 'it-caas'
         env:
           UBI_RUNTIME: docker
         run: |
@@ -250,11 +265,13 @@ jobs:
           LOG_LEVEL: debug
           PROJECT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
+          EXTRA_VALUES: ${{ inputs.extra_values }}
         run: |
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer ensure-inotify
           make -C tests/integration/caas prepare \
-            PROJECT_URL="https://github.com/${PROJECT_REPO}.git"
+            PROJECT_URL="https://github.com/${PROJECT_REPO}.git" \
+            EXTRA_VALUES="${EXTRA_VALUES}"
 
       - name: Run CaaS integration tests
         if: inputs.kind == 'it-caas'
@@ -262,36 +279,14 @@ jobs:
           CONTAINER_TOOL: docker
           LOG_LEVEL: debug
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
-        run: make -C tests/integration/caas run
-      - name: Run networking profile smoke tests
-        if: inputs.kind == 'it-caas-networking-profiles'
-        env:
-          CONTAINER_TOOL: docker
-          LOG_LEVEL: debug
-          PROJECT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
-          PROFILE_LOG_DIR: ${{ github.workspace }}/it-logs/profiles
+          EXTRA_VALUES: ${{ inputs.extra_values }}
+          TEST_SUITES: ${{ inputs.test_suites }}
+          GINKGO_LABEL_FILTER: ${{ inputs.ginkgo_label_filter }}
         run: |
-          set -euo pipefail
-          mkdir -p it-junit it-logs
-          echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
-          make -C osac-installer ensure-inotify
-
-          run_profile() {
-            local profile="$1"
-            local status=0
-            local report_dir="$GITHUB_WORKSPACE/it-junit/$profile"
-            mkdir -p "$report_dir"
-
-            JUNIT_REPORT_DIR="$report_dir" make -C tests/integration/caas profile \
-              PROFILE="$profile" PROJECT_URL="https://github.com/${PROJECT_REPO}.git" || status=$?
-            python3 .github/scripts/merge_junit.py "$report_dir" "it-logs/$profile-junit.xml"
-            return "$status"
-          }
-
-          # Keep profile runs sequential: each run reserves the Kind dev ports and
-          # creates its own isolated cluster.
-          run_profile all-services-netris-cudn-evpn
-          run_profile bmaas-agentless-net
+          make -C tests/integration/caas run \
+            EXTRA_VALUES="${EXTRA_VALUES}" \
+            TEST_SUITES="${TEST_SUITES:-cluster networking}" \
+            GINKGO_LABEL_FILTER="${GINKGO_LABEL_FILTER:-caas-it}"
       - name: Collect CaaS diagnostics
         if: inputs.kind == 'it-caas' && failure()
         run: |
@@ -330,13 +325,6 @@ jobs:
           name: osac-logs-it-caas-${{ github.run_id }}${{ inputs.artifact_suffix }}
           path: it-logs
           retention-days: 30
-      - if: inputs.kind == 'it-caas-networking-profiles' && always() && hashFiles('it-logs/**') != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: osac-logs-it-caas-networking-profiles-${{ github.run_id }}${{ inputs.artifact_suffix }}
-          path: it-logs
-          retention-days: 30
-
       # --- integration test: fulfillment-service
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'it-fulfillment-service'

@@ -8,7 +8,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -19,7 +18,6 @@ import (
 var _ = Describe("Kind OVN status fixture", func() {
 	It("reports accepted CUDN status", func(ctx SpecContext) {
 		scheme := runtime.NewScheme()
-		Expect(corev1.AddToScheme(scheme)).To(Succeed())
 		Expect(AddToScheme(scheme)).To(Succeed())
 
 		object := CUDNObject()
@@ -28,7 +26,7 @@ var _ = Describe("Kind OVN status fixture", func() {
 
 		store := fake.NewClientBuilder().WithScheme(scheme).WithObjects(object).
 			WithStatusSubresource(CUDNObject(), VTEPObject()).Build()
-		reconciler := &CUDNReconciler{Client: store, APIReader: store, SettingsNamespace: "settings"}
+		reconciler := &CUDNReconciler{Client: store, APIReader: store}
 		request := ctrlRequest(object)
 
 		result, err := reconciler.Reconcile(ctx, request)
@@ -40,45 +38,8 @@ var _ = Describe("Kind OVN status fixture", func() {
 		}
 	})
 
-	It("holds a listed CUDN until the fixture setting is cleared", func(ctx SpecContext) {
-		scheme := runtime.NewScheme()
-		Expect(corev1.AddToScheme(scheme)).To(Succeed())
-		Expect(AddToScheme(scheme)).To(Succeed())
-
-		object := CUDNObject()
-		object.SetName("network-a")
-		object.Spec.Network.Transport = "EVPN"
-		settings := &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "settings", Name: fixtureName},
-			Data:       map[string]string{heldCUDNsKey: "network-a"},
-		}
-		store := fake.NewClientBuilder().WithScheme(scheme).WithObjects(object, settings).
-			WithStatusSubresource(CUDNObject(), VTEPObject()).Build()
-		reconciler := &CUDNReconciler{Client: store, APIReader: store, SettingsNamespace: "settings"}
-		request := ctrlRequest(object)
-
-		_, err := reconciler.Reconcile(ctx, request)
-		Expect(err).NotTo(HaveOccurred())
-
-		for _, kind := range []string{"TransportAccepted", "NetworkCreated", "NetworkAllocationSucceeded"} {
-			Expect(cudnCondition(ctx, store, object, kind)).To(Equal("False"))
-		}
-
-		settings.Data[heldCUDNsKey] = ""
-		Expect(store.Update(ctx, settings)).To(Succeed())
-		Expect(reconciler.cudnsForFixtureConfig(ctx, settings)).To(ConsistOf(request))
-
-		_, err = reconciler.Reconcile(ctx, request)
-		Expect(err).NotTo(HaveOccurred())
-
-		for _, kind := range []string{"TransportAccepted", "NetworkCreated", "NetworkAllocationSucceeded"} {
-			Expect(cudnCondition(ctx, store, object, kind)).To(Equal("True"))
-		}
-	})
-
 	It("leaves non-EVPN CUDNs to their provider controller", func(ctx SpecContext) {
 		scheme := runtime.NewScheme()
-		Expect(corev1.AddToScheme(scheme)).To(Succeed())
 		Expect(AddToScheme(scheme)).To(Succeed())
 
 		object := CUDNObject()
@@ -86,7 +47,7 @@ var _ = Describe("Kind OVN status fixture", func() {
 		object.Spec.Network.Transport = "Geneve"
 		store := fake.NewClientBuilder().WithScheme(scheme).WithObjects(object).
 			WithStatusSubresource(CUDNObject(), VTEPObject()).Build()
-		reconciler := &CUDNReconciler{Client: store, APIReader: store, SettingsNamespace: "settings"}
+		reconciler := &CUDNReconciler{Client: store, APIReader: store}
 
 		_, err := reconciler.Reconcile(ctx, ctrlRequest(object))
 		Expect(err).NotTo(HaveOccurred())
@@ -98,11 +59,12 @@ var _ = Describe("Kind OVN status fixture", func() {
 
 	It("accepts the configured tenant VTEP", func(ctx SpecContext) {
 		scheme := runtime.NewScheme()
-		Expect(corev1.AddToScheme(scheme)).To(Succeed())
 		Expect(AddToScheme(scheme)).To(Succeed())
 
 		object := VTEPObject()
-		object.SetName("tenant-vtep")
+		object.SetName("vtep-a")
+		object.Spec.Mode = "Managed"
+		object.Spec.CIDRs = []string{"100.64.0.0/16"}
 		store := fake.NewClientBuilder().WithScheme(scheme).WithObjects(object).
 			WithStatusSubresource(VTEPObject()).Build()
 		reconciler := &VTEPReconciler{Client: store, APIReader: store}
@@ -115,6 +77,7 @@ var _ = Describe("Kind OVN status fixture", func() {
 		Expect(current.Status.Conditions).To(HaveLen(1))
 		Expect(current.Status.Conditions[0].Type).To(Equal("Accepted"))
 		Expect(current.Status.Conditions[0].Status).To(Equal(metav1.ConditionTrue))
+		Expect(current.Status.Conditions[0].Reason).To(Equal("Allocated"))
 	})
 })
 

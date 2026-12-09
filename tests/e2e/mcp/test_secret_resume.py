@@ -109,7 +109,8 @@ def test_secret_wizard_and_reference_discovery(
         assert len(items) == 1
         assert items[0]["id"] == browser_secret["id"]
         assert set(items[0]) <= {"id", "name", "version", "type"}
-        assert browser_secret["value"] not in json.dumps(items)
+        if browser_secret["value"] in json.dumps(items):
+            pytest.fail("MCP Secret discovery returned the Secret value")
 
         assert _secret_items(foreign_tenant, browser_secret["name"]) == []
     finally:

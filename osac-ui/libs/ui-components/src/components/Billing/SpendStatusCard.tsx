@@ -87,7 +87,7 @@ const SpendStatusCard = ({ status }: SpendStatusCardProps) => {
               <DescriptionListGroup>
                 <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
                 <DescriptionListDescription>
-                  <ResourceStatusLabel {...spendStatusLabelProps(status.status, t)} />
+                  <ResourceStatusLabel {...spendStatusLabelProps(status.state, t)} />
                 </DescriptionListDescription>
               </DescriptionListGroup>
               <DescriptionListGroup>

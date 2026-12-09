@@ -4,7 +4,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { TFunction } from 'i18next';
 
-import { UnauthorizedError } from '../../utils/unauthorizedError';
+import { UnauthorizedError, unauthenticatedEvent } from '../../utils/unauthorizedError';
 
 /**
  * Scope a spend status covers. The server serves tenant scope only; project
@@ -70,7 +70,7 @@ export interface SpendStatus {
   ceiling?: SpendAmount;
   remaining_percentage?: string;
   remaining_percentage_source?: SpendValueSource;
-  status?: SpendState;
+  state?: SpendState;
   unknown_reason?: SpendUnknownReason;
   provisioning_eligibility?: SpendProvisioningEligibility;
   /** RFC 3339 timestamp of the provider read. */
@@ -136,7 +136,7 @@ export const parseSpendStatus = (body: unknown): SpendStatus => {
   if (typeof body.tenant !== 'string' || body.tenant.trim() === '') {
     throw new SpendStatusError('The spend status response has no tenant.');
   }
-  if (!isSpendState(body.status)) {
+  if (!isSpendState(body.state)) {
     throw new SpendStatusError('The spend status response has an unknown state.');
   }
 
@@ -149,7 +149,7 @@ export const parseSpendStatus = (body: unknown): SpendStatus => {
     remaining_percentage:
       typeof body.remaining_percentage === 'string' ? body.remaining_percentage : undefined,
     remaining_percentage_source: body.remaining_percentage_source as SpendValueSource | undefined,
-    status: body.status,
+    state: body.state,
     unknown_reason: body.unknown_reason as SpendUnknownReason | undefined,
     provisioning_eligibility: body.provisioning_eligibility as
       | SpendProvisioningEligibility
@@ -184,6 +184,9 @@ export const fetchSpendStatus = async (
   });
 
   if (response.status === 401) {
+    // Mirror the Connect interceptor in api-context.tsx: an expired session
+    // must start the login flow rather than showing a dead unauthorized page.
+    window.dispatchEvent(new Event(unauthenticatedEvent));
     throw new UnauthorizedError();
   }
   if (!response.ok) {
@@ -210,7 +213,7 @@ export const useSpendStatus = (tenant: string | undefined) =>
 
 /** Whether the provider could not answer. Distinct from a zero balance. */
 export const isSpendStatusUnknown = (status: SpendStatus): boolean =>
-  status.status === 'SPEND_STATE_UNKNOWN';
+  status.state === 'SPEND_STATE_UNKNOWN';
 
 export const spendStatusLabel = (state: SpendState | undefined, t: TFunction): string => {
   switch (state) {

@@ -13,7 +13,7 @@ const funded: SpendStatus = {
   ceiling: { amount: '300.00', currency: 'USD' },
   remaining_percentage: '40.166666',
   remaining_percentage_source: 'SPEND_VALUE_SOURCE_DERIVED',
-  status: 'SPEND_STATE_FUNDED',
+  state: 'SPEND_STATE_FUNDED',
   provisioning_eligibility: 'SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE',
   retrieved_at: '2026-12-09T10:00:00Z',
   staleness: '1.500s',
@@ -55,7 +55,7 @@ describe('SpendStatusCard', () => {
       balance: { amount: '0.00', currency: 'USD' },
       remaining_percentage: '0',
       remaining_percentage_source: 'SPEND_VALUE_SOURCE_PROVIDER',
-      status: 'SPEND_STATE_DEPLETED',
+      state: 'SPEND_STATE_DEPLETED',
       provisioning_eligibility: 'SPEND_PROVISIONING_ELIGIBILITY_NOT_ELIGIBLE',
     });
 
@@ -68,7 +68,7 @@ describe('SpendStatusCard', () => {
   it('shows an unknown answer with its reason and never as zero or funded', () => {
     renderCard({
       tenant: 'tenant1',
-      status: 'SPEND_STATE_UNKNOWN',
+      state: 'SPEND_STATE_UNKNOWN',
       unknown_reason: 'SPEND_UNKNOWN_REASON_NO_ACTIVE_BILLING_ASSIGNMENT',
       provisioning_eligibility: 'SPEND_PROVISIONING_ELIGIBILITY_UNKNOWN',
     });

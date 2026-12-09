@@ -25,7 +25,7 @@ const seededClient = () => {
     ceiling: { amount: '100.00', currency: 'USD' },
     remaining_percentage: '18.4',
     remaining_percentage_source: 'SPEND_VALUE_SOURCE_DERIVED',
-    status: 'SPEND_STATE_LOW',
+    state: 'SPEND_STATE_LOW',
     provisioning_eligibility: 'SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE',
     retrieved_at: '2026-12-09T10:00:00Z',
     staleness: '2.000s',
@@ -58,7 +58,7 @@ describe('TenantSpendStatusPage', () => {
     });
     queryClient.setQueryData(spendStatusQueryKey('tenant-1'), {
       tenant: 'tenant-1',
-      status: 'SPEND_STATE_UNKNOWN',
+      state: 'SPEND_STATE_UNKNOWN',
       unknown_reason: 'SPEND_UNKNOWN_REASON_PROVIDER_UNAVAILABLE',
       provisioning_eligibility: 'SPEND_PROVISIONING_ELIGIBILITY_UNKNOWN',
     });

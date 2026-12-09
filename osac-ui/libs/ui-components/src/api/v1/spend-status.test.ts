@@ -1,10 +1,14 @@
+import { type ReactNode, createElement } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderHook, waitFor } from '@testing-library/react';
 import type { TFunction } from 'i18next';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   type SpendStatus,
   SpendStatusError,
   eligibilityLabel,
+  fetchSpendStatus,
   formatRemainingPercentage,
   formatSpendAge,
   formatSpendAmount,
@@ -14,7 +18,9 @@ import {
   spendStatusLabel,
   spendStatusPath,
   unknownReasonLabel,
+  useSpendStatus,
 } from './spend-status';
+import { UnauthorizedError, unauthenticatedEvent } from '../../utils/unauthorizedError';
 
 const t = ((key: string, options?: Record<string, unknown>) =>
   options
@@ -24,7 +30,7 @@ const t = ((key: string, options?: Record<string, unknown>) =>
 const unknownBody = {
   scope: 'SPEND_STATUS_SCOPE_TENANT',
   tenant: 'tenant1',
-  status: 'SPEND_STATE_UNKNOWN',
+  state: 'SPEND_STATE_UNKNOWN',
   unknown_reason: 'SPEND_UNKNOWN_REASON_NO_ACTIVE_BILLING_ASSIGNMENT',
   provisioning_eligibility: 'SPEND_PROVISIONING_ELIGIBILITY_UNKNOWN',
 };
@@ -37,7 +43,7 @@ const fundedBody = {
   ceiling: { amount: '300.00', currency: 'USD' },
   remaining_percentage: '40.166666',
   remaining_percentage_source: 'SPEND_VALUE_SOURCE_DERIVED',
-  status: 'SPEND_STATE_FUNDED',
+  state: 'SPEND_STATE_FUNDED',
   provisioning_eligibility: 'SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE',
   retrieved_at: '2026-12-09T10:00:00Z',
   staleness: '1.500s',
@@ -45,8 +51,31 @@ const fundedBody = {
 
 const status = (overrides: Partial<SpendStatus>): SpendStatus => ({
   tenant: 'tenant1',
-  status: 'SPEND_STATE_FUNDED',
+  state: 'SPEND_STATE_FUNDED',
   ...overrides,
+});
+
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+
+const stubFetch = (response: Response) => {
+  const fetchMock = vi.fn().mockResolvedValue(response);
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+};
+
+const hookWrapper = () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return function Wrapper({ children }: { children: ReactNode }) {
+    return createElement(QueryClientProvider, { client: queryClient }, children);
+  };
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('spendStatusPath', () => {
@@ -73,33 +102,153 @@ describe('parseSpendStatus', () => {
   });
 
   it('rejects a body without a tenant', () => {
-    expect(() => parseSpendStatus({ status: 'SPEND_STATE_FUNDED' })).toThrow(
+    expect(() => parseSpendStatus({ state: 'SPEND_STATE_FUNDED' })).toThrow(
       'The spend status response has no tenant.',
     );
   });
 
   it('rejects an unknown state instead of guessing', () => {
-    expect(() => parseSpendStatus({ tenant: 'tenant1', status: 'FUNDED' })).toThrow(
+    expect(() => parseSpendStatus({ tenant: 'tenant1', state: 'FUNDED' })).toThrow(
       'The spend status response has an unknown state.',
     );
+  });
+
+  it('rejects a body that still carries the retired status key', () => {
+    expect(() =>
+      parseSpendStatus({
+        tenant: 'tenant1',
+        status: 'SPEND_STATE_FUNDED',
+      }),
+    ).toThrow('The spend status response has an unknown state.');
   });
 
   it('rejects a malformed amount', () => {
     expect(() =>
       parseSpendStatus({
         tenant: 'tenant1',
-        status: 'SPEND_STATE_FUNDED',
+        state: 'SPEND_STATE_FUNDED',
         balance: { amount: 120.5, currency: 'USD' },
       }),
     ).toThrow('The spend status response contains a malformed amount.');
   });
 });
 
+describe('fetchSpendStatus', () => {
+  it('reads one tenant from the public REST route with the session cookie', async () => {
+    const fetchMock = stubFetch(jsonResponse(fundedBody));
+
+    await expect(fetchSpendStatus('tenant1')).resolves.toEqual(fundedBody);
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/fulfillment/v1/spend_status/tenant1', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      credentials: 'same-origin',
+      signal: undefined,
+    });
+  });
+
+  it('parses an unknown answer with its reason and no invented balance', async () => {
+    stubFetch(jsonResponse(unknownBody));
+
+    const parsed = await fetchSpendStatus('tenant1');
+
+    expect(parsed.state).toBe('SPEND_STATE_UNKNOWN');
+    expect(parsed.unknown_reason).toBe('SPEND_UNKNOWN_REASON_NO_ACTIVE_BILLING_ASSIGNMENT');
+    expect(parsed.balance).toBeUndefined();
+    expect(isSpendStatusUnknown(parsed)).toBe(true);
+    expect(unknownReasonLabel(parsed.unknown_reason, t)).toBe(
+      'The tenant has no active billing account.',
+    );
+  });
+
+  it('keeps the wire percentage source so a derived value stays marked', async () => {
+    stubFetch(jsonResponse(fundedBody));
+
+    const parsed = await fetchSpendStatus('tenant1');
+
+    expect(parsed.remaining_percentage_source).toBe('SPEND_VALUE_SOURCE_DERIVED');
+    expect(formatRemainingPercentage(parsed, t)).toBe('40.166666% (derived)');
+  });
+
+  it('starts the login flow when the session has expired', async () => {
+    stubFetch(new Response('', { status: 401 }));
+    const listener = vi.fn();
+    window.addEventListener(unauthenticatedEvent, listener);
+
+    try {
+      await expect(fetchSpendStatus('tenant1')).rejects.toBeInstanceOf(UnauthorizedError);
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(unauthenticatedEvent, listener);
+    }
+  });
+
+  it('reports the HTTP status without parsing an error body', async () => {
+    stubFetch(new Response('', { status: 500 }));
+
+    await expect(fetchSpendStatus('tenant1')).rejects.toThrow(
+      'The spend status request failed with HTTP 500.',
+    );
+  });
+
+  it('rejects a body that is not the documented contract', async () => {
+    stubFetch(jsonResponse({ tenant: 'tenant1' }));
+
+    await expect(fetchSpendStatus('tenant1')).rejects.toThrow(
+      'The spend status response has an unknown state.',
+    );
+  });
+
+  it('refuses to read without a tenant name', async () => {
+    const fetchMock = stubFetch(jsonResponse(fundedBody));
+
+    await expect(fetchSpendStatus('  ')).rejects.toBeInstanceOf(SpendStatusError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('useSpendStatus', () => {
+  it('reads and parses the selected tenant status', async () => {
+    const fetchMock = stubFetch(jsonResponse(fundedBody));
+
+    const { result } = renderHook(() => useSpendStatus('tenant1'), { wrapper: hookWrapper() });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toEqual(fundedBody);
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/fulfillment/v1/spend_status/tenant1',
+      expect.objectContaining({ method: 'GET', credentials: 'same-origin' }),
+    );
+  });
+
+  it('does not read while no tenant is selected', () => {
+    const fetchMock = stubFetch(jsonResponse(fundedBody));
+
+    const { result } = renderHook(() => useSpendStatus(undefined), {
+      wrapper: hookWrapper(),
+    });
+
+    expect(result.current.fetchStatus).toBe('idle');
+    expect(result.current.data).toBeUndefined();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('surfaces an unknown answer as data, not as an error', async () => {
+    stubFetch(jsonResponse(unknownBody));
+
+    const { result } = renderHook(() => useSpendStatus('tenant1'), { wrapper: hookWrapper() });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data?.state).toBe('SPEND_STATE_UNKNOWN');
+    expect(result.current.error).toBeNull();
+  });
+});
+
 describe('isSpendStatusUnknown', () => {
   it('is true only for the unknown state', () => {
-    expect(isSpendStatusUnknown(status({ status: 'SPEND_STATE_UNKNOWN' }))).toBe(true);
-    expect(isSpendStatusUnknown(status({ status: 'SPEND_STATE_DEPLETED' }))).toBe(false);
-    expect(isSpendStatusUnknown(status({ status: 'SPEND_STATE_FUNDED' }))).toBe(false);
+    expect(isSpendStatusUnknown(status({ state: 'SPEND_STATE_UNKNOWN' }))).toBe(true);
+    expect(isSpendStatusUnknown(status({ state: 'SPEND_STATE_DEPLETED' }))).toBe(false);
+    expect(isSpendStatusUnknown(status({ state: 'SPEND_STATE_FUNDED' }))).toBe(false);
   });
 });
 

@@ -31,7 +31,7 @@ const seededClient = () => {
     ceiling: { amount: '500.00', currency: 'EUR' },
     remaining_percentage: '15.00',
     remaining_percentage_source: 'SPEND_VALUE_SOURCE_PROVIDER',
-    status: 'SPEND_STATE_LOW',
+    state: 'SPEND_STATE_LOW',
     provisioning_eligibility: 'SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE',
     staleness: '0.250s',
   });

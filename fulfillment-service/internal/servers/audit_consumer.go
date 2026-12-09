@@ -159,7 +159,7 @@ func (c *auditConsumer) Run(ctx context.Context) error {
 	}()
 
 	for ctx.Err() == nil {
-		topics, err := auditTopics(discoveryClient, c.topicPrefix)
+		topics, err := c.auditTopics(discoveryClient)
 		if err != nil {
 			c.logger.ErrorContext(ctx, "Failed to discover audit topics; retrying",
 				slog.Any("error", err))
@@ -214,7 +214,7 @@ func (c *auditConsumer) waitForTopicRefresh(ctx context.Context) error {
 	}
 }
 
-func auditTopics(client sarama.Client, prefix string) ([]string, error) {
+func (c *auditConsumer) auditTopics(client sarama.Client) ([]string, error) {
 	if err := client.RefreshMetadata(); err != nil {
 		return nil, fmt.Errorf("failed to refresh Kafka metadata: %w", err)
 	}
@@ -224,7 +224,7 @@ func auditTopics(client sarama.Client, prefix string) ([]string, error) {
 	}
 	topics := make([]string, 0, len(allTopics))
 	for _, topic := range allTopics {
-		if strings.HasPrefix(topic, prefix) && len(topic) > len(prefix) {
+		if strings.HasPrefix(topic, c.topicPrefix) && len(topic) > len(c.topicPrefix) {
 			topics = append(topics, topic)
 		}
 	}

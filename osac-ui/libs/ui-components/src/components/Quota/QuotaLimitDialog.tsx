@@ -33,6 +33,7 @@ import {
   isQuotaDimensionEnabled,
   isQuotaValue,
   quotaDimensionCatalog,
+  quotaResourceName,
 } from './quotaDimensions';
 
 interface QuotaLimitDialogProps {
@@ -111,7 +112,7 @@ const QuotaLimitDialog = ({
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
   const exceedsMax = maxValue !== undefined && isQuotaValue(value) && BigInt(value) > maxValue;
   const invalidValue = value !== '' && (!isQuotaValue(value) || exceedsMax);
-  const invalid = duplicate || disabledDimension || missingCeiling || invalidValue;
+  const dimensionInvalid = duplicate || disabledDimension || missingCeiling;
   const isValid =
     dimensionId !== '' &&
     !duplicate &&
@@ -139,7 +140,7 @@ const QuotaLimitDialog = ({
           object: {
             id: existing.id,
             metadata: {
-              name: existing.metadata?.name,
+              name: existing.metadata?.name ?? quotaResourceName(dimensionId),
               tenant,
               project,
               version: existing.metadata?.version,
@@ -152,7 +153,7 @@ const QuotaLimitDialog = ({
       } else {
         await createLimit.mutateAsync({
           object: {
-            metadata: { tenant, project },
+            metadata: { name: quotaResourceName(dimensionId), tenant, project },
             spec: { dimension: dimensionId, value: BigInt(value), scope },
           },
         });
@@ -214,6 +215,8 @@ const QuotaLimitDialog = ({
                 customDimension={customDimension}
                 options={dimensionOptions}
                 isDisabled={!!existing}
+                isInvalid={dimensionInvalid}
+                describedBy={helpId}
                 onDimensionChange={setDimension}
                 onCustomDimensionChange={setCustomDimension}
               />
@@ -238,8 +241,8 @@ const QuotaLimitDialog = ({
                   onChange={(_event, next) => setValue(next.replace(/[^0-9]/g, ''))}
                   aria-label={t('Quota limit value')}
                   aria-describedby={helpId}
-                  aria-invalid={invalid}
-                  validated={invalid ? 'error' : 'default'}
+                  aria-invalid={invalidValue}
+                  validated={invalidValue ? 'error' : 'default'}
                   placeholder="0"
                 />
                 <div id={helpId}>
@@ -272,9 +275,13 @@ const QuotaLimitDialog = ({
                   ) : null}
                   {value === '0' ? (
                     <Content component="p">
-                      {t(
-                        'A limit of 0 blocks new usage for this dimension. Clear the limit to inherit the ceiling.',
-                      )}
+                      {projectScope
+                        ? t(
+                            'A limit of 0 blocks new usage for this dimension. Clear the limit to inherit the current ceiling.',
+                          )
+                        : t(
+                            'A limit of 0 blocks new usage for this dimension. Clear the override to fall back to the platform default.',
+                          )}
                     </Content>
                   ) : null}
                 </div>

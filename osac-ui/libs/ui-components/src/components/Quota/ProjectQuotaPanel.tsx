@@ -32,11 +32,12 @@ const ProjectQuotaPanel = ({ projectName, headingLevel = 'h5' }: ProjectQuotaPan
         <Title headingLevel={headingLevel}>{t('Quota')}</Title>
       </StackItem>
       <StackItem>
-        <ListPageBody isLoading={isLoading} error={error}>
+        <ListPageBody isLoading={isLoading} error={error} mode="inline">
           <QuotaUsageTable
             dimensions={dimensions}
             ariaLabel={t('Project quota usage')}
-            emptyMessage={t('No quota dimensions are configured for this project.')}
+            emptyMessage={t('No quota dimensions are configured for this project yet.')}
+            emptyHeadingLevel={headingLevel === 'h3' ? 'h3' : 'h2'}
           />
         </ListPageBody>
       </StackItem>

@@ -21,6 +21,7 @@ import {
 } from '@osac/ui-components/api/v1/quota';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
+import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import QuotaActionsMenu from './QuotaActionsMenu';
@@ -42,6 +43,7 @@ interface QuotaDefaultsTableProps {
 /** Provider defaults: one table row per dimension, with the usual row actions. */
 const QuotaDefaultsTable = ({ dimensions }: QuotaDefaultsTableProps) => {
   const { t } = useTranslation();
+  const { addToast } = useToast();
   const enabledServices = useEnabledQuotaServices();
   const { data, isLoading, error } = useQuotaDefaults();
   const deleteDefault = useDeleteQuotaDefaultLimit();
@@ -182,7 +184,10 @@ const QuotaDefaultsTable = ({ dimensions }: QuotaDefaultsTableProps) => {
           mutation={deleteDefault}
           variables={{ id: deleting.id }}
           onClose={() => setDeleting(undefined)}
-          onSuccess={() => setDeleting(undefined)}
+          onSuccess={() => {
+            setDeleting(undefined);
+            addToast({ title: t('Default limit cleared'), variant: 'success' });
+          }}
         />
       ) : null}
     </Stack>

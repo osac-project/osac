@@ -161,14 +161,14 @@ export const quotaDimensionCatalog = (): QuotaDimensionInfo[] =>
  * visible in every deployment. Only the tier-specific prefixes are filtered:
  * a disabled service hides its own quotas rather than showing empty rows.
  */
-const SERVICE_TIERS: ReadonlyArray<[prefix: string, tier: ServiceTier]> = [
-  ['bare_metal.', ServiceTier.BMAAS],
-  ['caas.', ServiceTier.CAAS],
-  ['compute.', ServiceTier.VMAAS],
+export const QUOTA_TIER_PREFIXES: ReadonlyArray<[tier: ServiceTier, prefix: string]> = [
+  [ServiceTier.BMAAS, 'bare_metal.'],
+  [ServiceTier.CAAS, 'caas.'],
+  [ServiceTier.VMAAS, 'compute.'],
 ];
 
 export const quotaDimensionServiceTier = (id: string): ServiceTier | undefined =>
-  SERVICE_TIERS.find(([prefix]) => id.startsWith(prefix))?.[1];
+  QUOTA_TIER_PREFIXES.find(([, prefix]) => id.startsWith(prefix))?.[0];
 
 export const isQuotaDimensionEnabled = (
   id: string,
@@ -368,6 +368,32 @@ export const quotaToneColor = {
   success: 'green',
   info: 'grey',
 } as const;
+
+/** Short stable hash so two dimension ids that normalize alike get distinct names. */
+const dimensionHash = (value: string): string => {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+};
+
+/**
+ * A Kubernetes-safe resource name for a quota object. Mirrors the server's
+ * quotaNameFromDimension budget: at most 54 characters of sanitized dimension
+ * plus a dash and the 32-bit hash, so the result is never longer than 63.
+ */
+export const quotaResourceName = (dimension: string, suffix = ''): string => {
+  const base =
+    dimension
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 54)
+      .replace(/-+$/g, '') || 'quota';
+  return `${base}-${dimensionHash(`${dimension}${suffix}`)}`;
+};
 
 /** Largest value an int64 quota field accepts. */
 export const isQuotaValue = (value: string): boolean =>

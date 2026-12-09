@@ -254,7 +254,7 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
           {rows.length === 0 ? (
             <EmptyState titleText={t('No warning thresholds found')} headingLevel="h2">
               <EmptyStateBody>
-                {t('No warning thresholds are set. Dimensions warn at 80% by default.')}
+                {t('No dimension has a limit yet, so no warning threshold can be set.')}
               </EmptyStateBody>
             </EmptyState>
           ) : (
@@ -332,7 +332,10 @@ const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresho
           mutation={deleteThreshold}
           variables={{ id: deleting.id }}
           onClose={() => setDeleting(undefined)}
-          onSuccess={() => setDeleting(undefined)}
+          onSuccess={() => {
+            setDeleting(undefined);
+            addToast({ title: t('Warning threshold cleared'), variant: 'success' });
+          }}
         />
       ) : null}
       <Modal

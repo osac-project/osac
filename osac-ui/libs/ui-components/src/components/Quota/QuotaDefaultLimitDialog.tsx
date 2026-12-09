@@ -35,6 +35,7 @@ import {
   isQuotaDimensionEnabled,
   isQuotaValue,
   quotaDimensionCatalog,
+  quotaResourceName,
 } from './quotaDimensions';
 
 interface QuotaDefaultLimitDialogProps {
@@ -98,7 +99,7 @@ const QuotaDefaultLimitDialog = ({
   const disabledDimension =
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
   const invalidValue = value !== '' && !isQuotaValue(value);
-  const invalid = duplicate || disabledDimension || invalidValue;
+  const dimensionInvalid = duplicate || disabledDimension;
   const isValid = dimensionId !== '' && !duplicate && !disabledDimension && isQuotaValue(value);
   const helpId = 'quota-default-help';
   const isSaving = createDefault.isPending || updateDefault.isPending || deleteDefault.isPending;
@@ -140,7 +141,7 @@ const QuotaDefaultLimitDialog = ({
       } else {
         await createDefault.mutateAsync({
           object: {
-            metadata: {},
+            metadata: { name: quotaResourceName(dimensionId) },
             spec: { dimension: dimensionId, value: BigInt(value) },
           },
         });
@@ -188,6 +189,8 @@ const QuotaDefaultLimitDialog = ({
                 customDimension={customDimension}
                 options={options}
                 isDisabled={!!existing}
+                isInvalid={dimensionInvalid}
+                describedBy={helpId}
                 onDimensionChange={setDimension}
                 onCustomDimensionChange={setCustomDimension}
               />
@@ -206,8 +209,8 @@ const QuotaDefaultLimitDialog = ({
                   onChange={(_event, next) => setValue(next.replace(/[^0-9]/g, ''))}
                   aria-label={t('Default quota limit value')}
                   aria-describedby={helpId}
-                  aria-invalid={invalid}
-                  validated={invalid ? 'error' : 'default'}
+                  aria-invalid={invalidValue}
+                  validated={invalidValue ? 'error' : 'default'}
                   placeholder="0"
                 />
                 <div id={helpId}>

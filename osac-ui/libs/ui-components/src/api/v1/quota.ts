@@ -14,8 +14,10 @@ import {
   ServiceTier,
 } from '@osac/types';
 import {
+  QUOTA_TIER_PREFIXES,
   filterQuotaDimensions,
   quotaDimensionCatalog,
+  quotaResourceName,
 } from '@osac/ui-components/components/Quota/quotaDimensions';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 
@@ -91,13 +93,6 @@ export const useQuotaThresholds = (tenant: string, project?: string) =>
     enabled: tenant !== '',
   });
 
-/** The dimension prefixes owned by a service tier, for query-level filtering. */
-const TIER_PREFIXES: ReadonlyArray<[ServiceTier, string]> = [
-  [ServiceTier.BMAAS, 'bare_metal.'],
-  [ServiceTier.CAAS, 'caas.'],
-  [ServiceTier.VMAAS, 'compute.'],
-];
-
 /** Requests for a disabled service tier stay out of every view and count. */
 export const enabledQuotaLimitRequestsFilter = (
   tenant: string | undefined,
@@ -106,7 +101,7 @@ export const enabledQuotaLimitRequestsFilter = (
   cel<QuotaLimitRequest>((filter) =>
     filter.and(
       tenant ? filter.field('metadata.tenant').equals(tenant) : undefined,
-      ...TIER_PREFIXES.filter(([tier]) => !enabledServices.includes(tier)).map(([, prefix]) =>
+      ...QUOTA_TIER_PREFIXES.filter(([tier]) => !enabledServices.includes(tier)).map(([, prefix]) =>
         filter.field('spec.dimension').notStartsWith(prefix),
       ),
     ),
@@ -120,7 +115,7 @@ export const pendingQuotaLimitRequestsFilter = (
     filter.and(
       filter.field('metadata.tenant').equals(tenant),
       filter.field('status.state').equals(QuotaLimitRequestState.PENDING),
-      ...TIER_PREFIXES.filter(([tier]) => !enabledServices.includes(tier)).map(([, prefix]) =>
+      ...QUOTA_TIER_PREFIXES.filter(([tier]) => !enabledServices.includes(tier)).map(([, prefix]) =>
         filter.field('spec.dimension').notStartsWith(prefix),
       ),
     ),
@@ -193,7 +188,7 @@ export const useSaveTenantThreshold = () => {
         object: {
           id: existing.id,
           metadata: {
-            name: existing.metadata?.name,
+            name: existing.metadata?.name ?? quotaResourceName(dimension),
             tenant,
             project: '',
             version: existing.metadata?.version,
@@ -207,7 +202,7 @@ export const useSaveTenantThreshold = () => {
     }
     await create.mutateAsync({
       object: {
-        metadata: { tenant, project: '' },
+        metadata: { name: quotaResourceName(dimension), tenant, project: '' },
         spec: { dimension, percent, scope: QuotaScope.TENANT },
       },
     });

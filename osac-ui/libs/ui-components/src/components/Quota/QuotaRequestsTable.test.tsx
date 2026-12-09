@@ -3,7 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { QuotaLimitRequestSchema, QuotaLimitRequestState } from '@osac/types';
+import { QuotaLimitRequestSchema, QuotaLimitRequestState, ServiceTier } from '@osac/types';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import QuotaRequestsTable from './QuotaRequestsTable';
@@ -60,7 +60,7 @@ describe('QuotaRequestsTable', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     vi.mocked(quotaApi.enabledQuotaLimitRequestsFilter).mockReturnValue(undefined);
-    vi.mocked(quotaApi.useEnabledQuotaServices).mockReturnValue([]);
+    vi.mocked(quotaApi.useEnabledQuotaServices).mockReturnValue([ServiceTier.VMAAS]);
     vi.mocked(quotaApi.useUpdateQuotaLimitRequest).mockReturnValue(updateRequest as never);
     vi.mocked(quotaApi.useDeleteQuotaLimitRequest).mockReturnValue(deleteRequest as never);
   });

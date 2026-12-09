@@ -9,6 +9,8 @@ interface QuotaDimensionFieldProps {
   customDimension: string;
   options: readonly QuotaDimensionInfo[];
   isDisabled?: boolean;
+  isInvalid?: boolean;
+  describedBy?: string;
   onDimensionChange: (value: string) => void;
   onCustomDimensionChange: (value: string) => void;
 }
@@ -23,6 +25,8 @@ const QuotaDimensionField = ({
   customDimension,
   options,
   isDisabled = false,
+  isInvalid = false,
+  describedBy,
   onDimensionChange,
   onCustomDimensionChange,
 }: QuotaDimensionFieldProps) => {
@@ -40,6 +44,8 @@ const QuotaDimensionField = ({
             onCustomDimensionChange('');
           }}
           aria-label={t('Quota dimension')}
+          aria-invalid={isInvalid}
+          aria-describedby={describedBy}
         >
           <FormSelectOption value="" label={t('Select a dimension')} isPlaceholder />
           {options.map((option) => (
@@ -63,6 +69,8 @@ const QuotaDimensionField = ({
             }
           }}
           aria-label={t('Custom dimension ID')}
+          aria-invalid={isInvalid}
+          aria-describedby={describedBy}
           placeholder="compute.gpu.nvidia.com/gpu"
         />
       </FormGroup>

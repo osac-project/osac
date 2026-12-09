@@ -90,7 +90,7 @@ const QuotaThresholdDialog = ({
     !existing && dimensionId !== '' && !suggestedDimensions.includes(dimensionId);
   const invalidPercent =
     percent !== '' && (!/^\d+$/.test(percent) || percentNumber < 1 || percentNumber > 100);
-  const invalid = duplicate || disabledDimension || missingLimit || invalidPercent;
+  const dimensionInvalid = duplicate || disabledDimension || missingLimit;
   const helpId = 'quota-threshold-help';
   const isValid =
     dimensionId !== '' &&
@@ -157,6 +157,8 @@ const QuotaThresholdDialog = ({
                 customDimension={customDimension}
                 options={options}
                 isDisabled={!!existing}
+                isInvalid={dimensionInvalid}
+                describedBy={helpId}
                 onDimensionChange={setDimension}
                 onCustomDimensionChange={setCustomDimension}
               />
@@ -173,8 +175,8 @@ const QuotaThresholdDialog = ({
                   onChange={(_event, next) => setPercent(next.replace(/[^0-9]/g, ''))}
                   aria-label={t('Warning threshold percent')}
                   aria-describedby={helpId}
-                  aria-invalid={invalid}
-                  validated={invalid ? 'error' : 'default'}
+                  aria-invalid={invalidPercent}
+                  validated={invalidPercent ? 'error' : 'default'}
                   placeholder="80"
                 />
                 <div id={helpId}>

@@ -1,11 +1,11 @@
 import { EmptyState, EmptyStateBody } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
-import type { QuotaUsageDimension } from '@osac/types';
 import { useEnabledQuotaServices } from '@osac/ui-components/api/v1/quota';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import QuotaDimensionName from './QuotaDimensionName';
+import type { QuotaUsageRow } from './quotaDimensions';
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
@@ -15,23 +15,23 @@ import {
 import QuotaStatusLabel from './QuotaStatusLabel';
 import QuotaUsageCell from './QuotaUsageCell';
 
-interface QuotaUsageRow {
-  dimension: string;
-  limit: bigint;
-  usage: bigint;
-}
-
 interface QuotaUsageTableProps {
   dimensions: readonly QuotaUsageRow[];
   ariaLabel: string;
   emptyMessage?: string;
+  emptyHeadingLevel?: 'h2' | 'h3';
 }
 
 /**
  * The read-only quota table for one scope. Every quota view renders a table,
  * so usage is never shown as rings in one place and a table in another.
  */
-const QuotaUsageTable = ({ dimensions, ariaLabel, emptyMessage }: QuotaUsageTableProps) => {
+const QuotaUsageTable = ({
+  dimensions,
+  ariaLabel,
+  emptyMessage,
+  emptyHeadingLevel = 'h2',
+}: QuotaUsageTableProps) => {
   const { t } = useTranslation();
   const enabledServices = useEnabledQuotaServices();
   const visible = dimensions.filter((dimension) =>
@@ -40,11 +40,11 @@ const QuotaUsageTable = ({ dimensions, ariaLabel, emptyMessage }: QuotaUsageTabl
   const byId = new Map(visible.map((dimension) => [dimension.dimension, dimension]));
   const visibleDimensions = describeQuotaDimensions(byId.keys())
     .map((info) => byId.get(info.id))
-    .filter((dimension): dimension is QuotaUsageDimension => dimension !== undefined);
+    .filter((dimension): dimension is QuotaUsageRow => dimension !== undefined);
 
   if (visibleDimensions.length === 0) {
     return (
-      <EmptyState titleText={t('No quota dimensions found')} headingLevel="h2">
+      <EmptyState titleText={t('No quota dimensions found')} headingLevel={emptyHeadingLevel}>
         <EmptyStateBody>
           {emptyMessage ?? t('No quota dimensions are reported for this scope.')}
         </EmptyStateBody>

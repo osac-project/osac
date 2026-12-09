@@ -30,6 +30,7 @@ import {
   isQuotaDimensionEnabled,
   isQuotaValue,
   quotaDimensionCatalog,
+  quotaResourceName,
 } from './quotaDimensions';
 
 interface QuotaRequestDialogProps {
@@ -93,7 +94,7 @@ const QuotaRequestDialog = ({
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
   const pending = !submitted && dimensionId !== '' && pendingDimensions.includes(dimensionId);
   const invalidValue = value !== '' && !isQuotaValue(value);
-  const invalid = disabledDimension || pending || invalidValue;
+  const dimensionInvalid = disabledDimension || pending;
   const isValid = dimensionId !== '' && !disabledDimension && !pending && isQuotaValue(value);
   const helpId = 'quota-request-help';
 
@@ -106,7 +107,7 @@ const QuotaRequestDialog = ({
     try {
       await createRequest.mutateAsync({
         object: {
-          metadata: { tenant },
+          metadata: { name: quotaResourceName(dimensionId, Date.now().toString(36)), tenant },
           spec: { dimension: dimensionId, requestedValue: BigInt(value) },
         },
       });
@@ -146,6 +147,8 @@ const QuotaRequestDialog = ({
                 dimension={dimension}
                 customDimension={customDimension}
                 options={options}
+                isInvalid={dimensionInvalid}
+                describedBy={helpId}
                 onDimensionChange={setDimension}
                 onCustomDimensionChange={setCustomDimension}
               />
@@ -164,8 +167,8 @@ const QuotaRequestDialog = ({
                   onChange={(_event, next) => setValue(next.replace(/[^0-9]/g, ''))}
                   aria-label={t('Requested quota value')}
                   aria-describedby={helpId}
-                  aria-invalid={invalid}
-                  validated={invalid ? 'error' : 'default'}
+                  aria-invalid={invalidValue}
+                  validated={invalidValue ? 'error' : 'default'}
                   placeholder="0"
                 />
                 <div id={helpId}>

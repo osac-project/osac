@@ -33,7 +33,8 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import QuotaActionsMenu, { type QuotaAction } from './QuotaActionsMenu';
-import { describeQuotaDimension } from './quotaDimensions';
+import QuotaDimensionName from './QuotaDimensionName';
+import { describeQuotaDimension, quotaDomainLabel } from './quotaDimensions';
 
 interface QuotaRequestsTableProps {
   tenant?: string;
@@ -163,6 +164,7 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                 <Tr>
                   {tenant ? null : <Th>{t('Tenant')}</Th>}
                   <Th>{t('Dimension')}</Th>
+                  <Th>{t('Service')}</Th>
                   <Th>{t('Requested limit')}</Th>
                   <Th>{t('Status')}</Th>
                   <Th aria-label={t('Actions')} />
@@ -178,21 +180,25 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                       actions.push({
                         label: t('Approve'),
                         isDisabled: updateRequest.isPending || deleteRequest.isPending,
-                        onClick: () =>
+                        onClick: () => {
+                          setActionError(undefined);
                           setPendingReview({
                             request,
                             state: QuotaLimitRequestState.APPROVED,
-                          }),
+                          });
+                        },
                       });
                       actions.push({
                         label: t('Deny'),
                         isDanger: true,
                         isDisabled: updateRequest.isPending || deleteRequest.isPending,
-                        onClick: () =>
+                        onClick: () => {
+                          setActionError(undefined);
                           setPendingReview({
                             request,
                             state: QuotaLimitRequestState.DENIED,
-                          }),
+                          });
+                        },
                       });
                     }
                     if (canWithdraw) {
@@ -200,14 +206,20 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                         label: t('Withdraw'),
                         isDanger: true,
                         isDisabled: updateRequest.isPending || deleteRequest.isPending,
-                        onClick: () => setWithdrawing(request),
+                        onClick: () => {
+                          setActionError(undefined);
+                          setWithdrawing(request);
+                        },
                       });
                     }
                   }
                   return (
                     <Tr key={request.id}>
                       {tenant ? null : <Td dataLabel={t('Tenant')}>{request.metadata?.tenant}</Td>}
-                      <Td dataLabel={t('Dimension')}>{info.label}</Td>
+                      <Td dataLabel={t('Dimension')}>
+                        <QuotaDimensionName dimension={info.id} secondary="id" />
+                      </Td>
+                      <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
                       <Td dataLabel={t('Requested limit')}>
                         {request.spec?.requestedValue !== undefined
                           ? `${request.spec.requestedValue.toString()} ${info.unit}`

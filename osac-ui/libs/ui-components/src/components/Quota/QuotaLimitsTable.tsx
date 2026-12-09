@@ -21,6 +21,7 @@ import {
 } from '@osac/ui-components/api/v1/quota';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
+import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import QuotaActionsMenu from './QuotaActionsMenu';
@@ -74,6 +75,7 @@ const QuotaLimitsTable = ({
   toolbarStart,
 }: QuotaLimitsTableProps) => {
   const { t } = useTranslation();
+  const { addToast } = useToast();
   const enabledServices = useEnabledQuotaServices();
   const projectScope = scope === QuotaScope.PROJECT;
   const { data, isLoading, isPlaceholderData, error } = useQuotaLimits(tenant, project);
@@ -315,7 +317,13 @@ const QuotaLimitsTable = ({
           mutation={deleteLimit}
           variables={{ id: deleting.id }}
           onClose={() => setDeleting(undefined)}
-          onSuccess={() => setDeleting(undefined)}
+          onSuccess={() => {
+            setDeleting(undefined);
+            addToast({
+              title: projectScope ? t('Project limit cleared') : t('Tenant override cleared'),
+              variant: 'success',
+            });
+          }}
         />
       ) : null}
     </Stack>

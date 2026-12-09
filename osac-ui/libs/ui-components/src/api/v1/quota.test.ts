@@ -17,6 +17,7 @@ describe('quota request filters', () => {
   it('keeps the pending state in the badge filter', () => {
     const filter = pendingQuotaLimitRequestsFilter('tenant1', [ServiceTier.VMAAS]);
 
+    expect(filter).toContain('this.metadata.tenant == "tenant1"');
     expect(filter).toContain('this.status.state == 1');
     expect(filter).toContain('!this.spec.dimension.startsWith("bare_metal.")');
   });

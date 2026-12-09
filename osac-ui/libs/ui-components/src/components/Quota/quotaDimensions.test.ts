@@ -18,6 +18,7 @@ import {
   projectQuotaCeilings,
   quotaDimensionServiceTier,
   quotaPercent,
+  quotaResourceName,
   quotaStatusLabel,
   quotaTone,
 } from './quotaDimensions';
@@ -201,5 +202,18 @@ describe('isQuotaValue', () => {
     expect(isQuotaValue('0')).toBe(true);
     expect(isQuotaValue('')).toBe(false);
     expect(isQuotaValue('12a')).toBe(false);
+  });
+});
+
+describe('quotaResourceName', () => {
+  it('fits the API name limit even for a long dimension', () => {
+    const name = quotaResourceName('bare_metal.instances.dell-poweredge-r7625');
+    expect(name.length).toBeLessThanOrEqual(63);
+  });
+
+  it('keeps dimensions that sanitize alike distinct', () => {
+    expect(quotaResourceName('compute.gpu.vendor/a')).not.toBe(
+      quotaResourceName('compute.gpu.vendor.a'),
+    );
   });
 });

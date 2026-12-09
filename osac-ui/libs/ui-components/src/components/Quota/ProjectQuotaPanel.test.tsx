@@ -72,7 +72,7 @@ describe('ProjectQuotaPanel', () => {
     expect(screen.getByText('0 / 20 cores')).toBeInTheDocument();
     expect(screen.getByText('0 / 100 GiB')).toBeInTheDocument();
     expect(
-      screen.queryByText('No quota dimensions are reported for this project.'),
+      screen.queryByText('No quota dimensions are configured for this project.'),
     ).not.toBeInTheDocument();
   });
 

@@ -530,8 +530,22 @@ func (c *Client) RemoveClientRolesFromUser(ctx context.Context, tenantName, user
 
 // GetUserTenantRoles gets the tenant-level roles assigned to a user.
 func (c *Client) GetUserTenantRoles(ctx context.Context, tenantName, userID string) ([]*Role, error) {
-	// TODO: implement function
-	return nil, nil
+	path := fmt.Sprintf("/admin/realms/%s/users/%s/role-mappings/realm", c.realmName, url.PathEscape(userID))
+	response, err := c.httpClient.DoRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get user realm roles: %w", err)
+	}
+	defer response.Body.Close()
+
+	var kcRoles []keycloakRole
+	if err = json.NewDecoder(response.Body).Decode(&kcRoles); err != nil {
+		return nil, fmt.Errorf("failed to decode user realm roles: %w", err)
+	}
+	roles := make([]*Role, 0, len(kcRoles))
+	for i := range kcRoles {
+		roles = append(roles, fromKeycloakRole(&kcRoles[i]))
+	}
+	return roles, nil
 }
 
 // GetUserClientRoles gets the client-level roles assigned to a user.

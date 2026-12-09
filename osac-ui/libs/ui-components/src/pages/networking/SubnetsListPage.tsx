@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   EmptyState,
   EmptyStateBody,
@@ -12,19 +11,21 @@ import {
 } from '@patternfly/react-core';
 
 import { type Subnet, Subnets, VirtualNetworks } from '@osac/types';
-import { useListAllResources } from '@osac/ui-components/api/use-resource';
+import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
   isNonEmptyArrayPageFilterValue,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter.ts';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -38,10 +39,11 @@ import SubnetActionsMenu from '../../components/networking/SubnetActionsMenu';
 import { SubnetsTable } from '../../components/networking/SubnetsTable';
 import VirtualNetworkFilter from '../../components/networking/VirtualNetworkFilter';
 
+const FILTER_PARAMS = [VIRTUAL_NETWORK_FILTER_PARAM];
+
 export const SubnetsListPage = () => {
   const { t } = useTranslation();
   const { projects, setProjects } = useSession();
-  const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
   const [virtualNetworkFilter, toggleVirtualNetwork, clearVirtualNetworks] = useArrayPageFilter(
@@ -71,27 +73,23 @@ export const SubnetsListPage = () => {
     [projectFilter, search, virtualNetworkFilter],
   );
 
-  const { data, isLoading, error } = useListAllResources(Subnets, filter);
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
+  const {
+    data,
+    isLoading: dataLoading,
+    isPlaceholderData,
+    error,
+  } = useListResource(Subnets, { filter, limit: limit, offset });
+
   const items = useMemo(() => data?.items ?? [], [data?.items]);
+  const isLoading = dataLoading || isPlaceholderData;
+  const total = data?.total ?? 0;
 
   const isFiltered = Boolean(projects.length || search.trim() || virtualNetworkFilter.length);
   const showEmptyState = !isLoading && !error && items.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    setProjects([]);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          next.delete(VIRTUAL_NETWORK_FILTER_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearAllFilters(FILTER_PARAMS, setSearchResetKey, setProjects);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No subnets found')} headingLevel="h2">
@@ -116,7 +114,7 @@ export const SubnetsListPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <ListPageToolbar clearAllFilters={clearAllFilters}>
             <ToolbarContent>
@@ -150,7 +148,16 @@ export const SubnetsListPage = () => {
           </ListPageToolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={isLoading} error={error}>
+          <ListPagePaginatedBody
+            hidePagination={dataLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={isLoading}
+            error={error}
+          >
             {showEmptyState ? (
               emptyState
             ) : (
@@ -160,7 +167,7 @@ export const SubnetsListPage = () => {
                 renderActions={(subnet: Subnet) => <SubnetActionsMenu subnet={subnet} />}
               />
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

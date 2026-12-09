@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Alert,
   EmptyState,
@@ -16,9 +15,9 @@ import {
 
 import { StorageBackend, StorageBackends, StorageTiers } from '@osac/types/private';
 import { cel } from '@osac/ui-components/api/cel';
-import { useListResource } from '@osac/ui-components/api/use-resource';
+import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
@@ -30,7 +29,9 @@ import {
   STORAGE_TIERS_LIST_PATH,
   buildStorageTierListFilter,
 } from '@osac/ui-components/components/Storage/utils';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -38,28 +39,30 @@ const STORAGE_TIERS_VIEW_KEY = 'storage-tiers';
 
 export const StorageTiersListPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [viewType] = useViewType(STORAGE_TIERS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
 
   const filter = useMemo(() => buildStorageTierListFilter(search.trim()), [search]);
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data,
     isLoading: dataLoading,
     isPlaceholderData,
     error,
-  } = useListResource(StorageTiers, { filter });
+  } = useListResource(StorageTiers, { filter, limit: limit, offset });
 
   const items = useMemo(() => data?.items ?? [], [data?.items]);
   const isLoading = dataLoading || isPlaceholderData;
+  const total = data?.total ?? 0;
 
   const backendIds = useMemo(() => uniqueBackendIds(items), [items]);
 
-  const { data: backends, error: backendsError } = useListResource(
+  const { data: backends, error: backendsError } = useListAllResources(
     StorageBackends,
-    { filter: cel<StorageBackend>((filter) => filter.field('id').isIn(backendIds)) },
+    cel<StorageBackend>((filter) => filter.field('id').isIn(backendIds)),
     { enabled: backendIds.length > 0 },
   );
 
@@ -71,17 +74,7 @@ export const StorageTiersListPage = () => {
   const isFiltered = Boolean(search.trim());
   const showEmptyState = !isLoading && !error && items.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete(SEARCH_PARAM);
-        return next;
-      },
-      { replace: true },
-    );
-  };
+  const clearAllFilters = useClearAllFilters([], setSearchResetKey);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No storage tiers found')} headingLevel="h2">
@@ -104,7 +97,7 @@ export const StorageTiersListPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <ListPageToolbar clearAllFilters={clearAllFilters}>
             <ToolbarContent>
@@ -132,7 +125,16 @@ export const StorageTiersListPage = () => {
           </ListPageToolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={isLoading} error={error}>
+          <ListPagePaginatedBody
+            hidePagination={dataLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={isLoading}
+            error={error}
+          >
             {showEmptyState ? (
               emptyState
             ) : (
@@ -165,7 +167,7 @@ export const StorageTiersListPage = () => {
                 </StackItem>
               </Stack>
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

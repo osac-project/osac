@@ -175,7 +175,8 @@ unknown reason, provisioning eligibility, retrieval time and staleness. Balance 
 provider-reported decimal text with an uppercase three-letter currency; neither is invented or
 defaulted. The percentage is the provider's when it sends one, otherwise derived from balance and
 ceiling and marked `DERIVED`; it is absent when there is no ceiling. Eligibility is always derived
-from the state. Unknown is distinct from zero: an unknown answer carries no amount, and only a
+from the state. Unknown is distinct from zero in both directions: the balance is empty only when the provider
+did not report one, a provider-reported balance is kept even when the state is unknown, and only a
 provider-reported zero balance is `DEPLETED`. OSAC never derives `LOW` from an amount.
 
 The unknown reasons are `NOT_CONFIGURED`, `NO_ACTIVE_BILLING_ASSIGNMENT`, `UNSUPPORTED`,

@@ -97,7 +97,7 @@ const fundedStatus = `{
 	"ceiling": {"amount": "1000.00", "currency": "USD"},
 	"remaining_percentage": "25.00",
 	"remaining_percentage_source": "SPEND_VALUE_SOURCE_PROVIDER",
-	"status": "SPEND_STATE_FUNDED",
+	"state": "SPEND_STATE_FUNDED",
 	"provisioning_eligibility": "SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE",
 	"retrieved_at": "2026-01-02T03:04:05Z",
 	"staleness": "1.5s"
@@ -113,7 +113,7 @@ var _ = Describe("render", func() {
 			Ceiling:                   publicv1.SpendAmount_builder{Amount: "1000.00", Currency: "USD"}.Build(),
 			RemainingPercentage:       "25.00",
 			RemainingPercentageSource: publicv1.SpendValueSource_SPEND_VALUE_SOURCE_PROVIDER,
-			Status:                    publicv1.SpendState_SPEND_STATE_FUNDED,
+			State:                     publicv1.SpendState_SPEND_STATE_FUNDED,
 			ProvisioningEligibility:   publicv1.SpendProvisioningEligibility_SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE,
 			RetrievedAt:               timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
 			Staleness:                 durationpb.New(1500 * time.Millisecond),
@@ -123,7 +123,7 @@ var _ = Describe("render", func() {
 		return publicv1.SpendStatus_builder{
 			Scope:                   publicv1.SpendStatusScope_SPEND_STATUS_SCOPE_TENANT,
 			Tenant:                  "customer",
-			Status:                  publicv1.SpendState_SPEND_STATE_UNKNOWN,
+			State:                   publicv1.SpendState_SPEND_STATE_UNKNOWN,
 			UnknownReason:           publicv1.SpendUnknownReason_SPEND_UNKNOWN_REASON_NOT_CONFIGURED,
 			ProvisioningEligibility: publicv1.SpendProvisioningEligibility_SPEND_PROVISIONING_ELIGIBILITY_UNKNOWN,
 		}.Build()
@@ -166,7 +166,7 @@ var _ = Describe("render", func() {
 			Ceiling:                   privatev1.SpendAmount_builder{Amount: "1000.00", Currency: "USD"}.Build(),
 			RemainingPercentage:       "25.00",
 			RemainingPercentageSource: privatev1.SpendValueSource_SPEND_VALUE_SOURCE_PROVIDER,
-			Status:                    privatev1.SpendState_SPEND_STATE_FUNDED,
+			State:                     privatev1.SpendState_SPEND_STATE_FUNDED,
 			ProvisioningEligibility:   privatev1.SpendProvisioningEligibility_SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE,
 			RetrievedAt:               timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
 			Staleness:                 durationpb.New(1500 * time.Millisecond),
@@ -186,7 +186,7 @@ var _ = Describe("render", func() {
 	It("renders a private status with the private type URL", func() {
 		output := run(formatJson, privatev1.SpendStatus_builder{
 			Tenant: "customer",
-			Status: privatev1.SpendState_SPEND_STATE_UNKNOWN,
+			State:  privatev1.SpendState_SPEND_STATE_UNKNOWN,
 		}.Build())
 		Expect(output).To(ContainSubstring("type.googleapis.com/osac.private.v1.SpendStatus"))
 	})

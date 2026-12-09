@@ -120,6 +120,24 @@ var _ = Describe("M360 spend status", func() {
 		Entry("lower case", `"funded"`),
 	)
 
+	DescribeTable("reports a zero balance as DEPLETED even when the classification is unrecognized",
+		func(classification string) {
+			build := newFakeServer(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(listBody(0, true,
+					`[{"AccountId":"a1","Balance":0,"Classification":`+classification+`}]`)))
+			})
+			DeferCleanup(build.expectOnlyGET)
+			adapter := &adapter{client: testClient(build.URL)}
+
+			status, err := adapter.GetSpendStatus(context.Background(), billing.NewAccountRef("a1"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(status.State).To(Equal(billing.SpendStateDepleted))
+			Expect(status.Balance.Amount).To(Equal("0"))
+		},
+		Entry("null", `null`),
+		Entry("unmapped literal", `"Weird"`),
+	)
+
 	DescribeTable("prefers the available balance and falls back to the wallet balance",
 		func(row, want string) {
 			build := newFakeServer(func(w http.ResponseWriter, _ *http.Request) {

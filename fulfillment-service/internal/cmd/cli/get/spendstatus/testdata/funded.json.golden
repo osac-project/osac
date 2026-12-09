@@ -15,6 +15,6 @@
   "retrieved_at": "2026-01-02T03:04:05Z",
   "scope": "SPEND_STATUS_SCOPE_TENANT",
   "staleness": "1.500s",
-  "status": "SPEND_STATE_FUNDED",
+  "state": "SPEND_STATE_FUNDED",
   "tenant": "customer"
 }

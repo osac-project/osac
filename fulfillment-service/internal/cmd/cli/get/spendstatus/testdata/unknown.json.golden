@@ -2,7 +2,7 @@
   "@type": "type.googleapis.com/osac.public.v1.SpendStatus",
   "provisioning_eligibility": "SPEND_PROVISIONING_ELIGIBILITY_UNKNOWN",
   "scope": "SPEND_STATUS_SCOPE_TENANT",
-  "status": "SPEND_STATE_UNKNOWN",
+  "state": "SPEND_STATE_UNKNOWN",
   "tenant": "customer",
   "unknown_reason": "SPEND_UNKNOWN_REASON_NOT_CONFIGURED"
 }

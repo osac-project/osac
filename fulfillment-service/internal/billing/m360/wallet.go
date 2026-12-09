@@ -21,6 +21,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 )
 
@@ -131,9 +133,18 @@ func (w wallet) currency() string {
 // a live tenant that turns out to report one extends this method.
 func (w wallet) normalize(at time.Time) billing.SpendStatus {
 	mode, state := classifyWallet(w.classification())
+	balance := billing.SpendAmount{Amount: w.remaining(), Currency: w.currency()}
+	// A provider-reported zero balance is DEPLETED by definition, even when the classification literal is
+	// unrecognized: the wallet is empty, not unknown. Only a balance the provider did not report leaves the
+	// state unknown.
+	if state == billing.SpendStateUnknown && balance.Amount != "" {
+		if amount, err := decimal.NewFromString(balance.Amount); err == nil && amount.IsZero() {
+			state = billing.SpendStateDepleted
+		}
+	}
 	return billing.SpendStatus{
 		FundingMode: mode,
-		Balance:     billing.SpendAmount{Amount: w.remaining(), Currency: w.currency()},
+		Balance:     balance,
 		State:       state,
 		RetrievedAt: at,
 	}

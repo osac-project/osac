@@ -422,7 +422,7 @@ var _ = Describe("Get command", func() {
 			"balance": {"amount": "250.00", "currency": "USD"},
 			"remaining_percentage": "25.00",
 			"remaining_percentage_source": "SPEND_VALUE_SOURCE_PROVIDER",
-			"status": "SPEND_STATE_FUNDED",
+			"state": "SPEND_STATE_FUNDED",
 			"provisioning_eligibility": "SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE",
 			"retrieved_at": "2026-01-02T03:04:05Z",
 			"staleness": "1.5s"

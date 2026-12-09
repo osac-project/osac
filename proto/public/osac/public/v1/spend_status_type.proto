@@ -137,7 +137,9 @@ message SpendStatus {
   // How the tenant's spending is funded.
   SpendFundingMode funding_mode = 3;
 
-  // The remaining funds: the wallet balance for prepaid, the remaining budget for postpaid. Empty when unknown.
+  // The remaining funds: the wallet balance for prepaid, the remaining budget for postpaid. Empty only when the
+  // provider did not report one; a reported balance is kept even when the state is `UNKNOWN`, so unknown is
+  // never mistaken for zero in either direction.
   SpendAmount balance = 4;
 
   // The ceiling the funds are measured against: the wallet's funded amount or the budget ceiling. Empty when the
@@ -151,7 +153,7 @@ message SpendStatus {
   SpendValueSource remaining_percentage_source = 7;
 
   // The provider-reported state of the funds.
-  SpendState status = 8;
+  SpendState state = 8;
 
   // Why the state is `UNKNOWN`. Unset for every other state.
   SpendUnknownReason unknown_reason = 9;

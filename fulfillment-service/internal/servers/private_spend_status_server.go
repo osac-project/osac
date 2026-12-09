@@ -375,7 +375,7 @@ func spendStatusUnknown(tenant string,
 	return privatev1.SpendStatus_builder{
 		Scope:                   privatev1.SpendStatusScope_SPEND_STATUS_SCOPE_TENANT,
 		Tenant:                  tenant,
-		Status:                  privatev1.SpendState_SPEND_STATE_UNKNOWN,
+		State:                   privatev1.SpendState_SPEND_STATE_UNKNOWN,
 		UnknownReason:           reason,
 		ProvisioningEligibility: privatev1.SpendProvisioningEligibility_SPEND_PROVISIONING_ELIGIBILITY_UNKNOWN,
 	}.Build()
@@ -390,12 +390,12 @@ func spendStatusReport(tenant string, read billing.SpendStatus, now time.Time) *
 		FundingMode:             mapSpendFundingMode(read.FundingMode),
 		Balance:                 mapSpendAmount(read.Balance),
 		Ceiling:                 mapSpendAmount(read.Ceiling),
-		Status:                  mapSpendState(read.State),
+		State:                   mapSpendState(read.State),
 		ProvisioningEligibility: mapSpendEligibility(read.Eligibility()),
 		RetrievedAt:             timestamppb.New(read.RetrievedAt),
 	}
 	report.RemainingPercentage, report.RemainingPercentageSource = mapSpendPercentage(read)
-	if report.Status == privatev1.SpendState_SPEND_STATE_UNKNOWN {
+	if report.State == privatev1.SpendState_SPEND_STATE_UNKNOWN {
 		// The provider answered that it does not know; that is distinct from failing to answer, which the server
 		// reports without ever reaching this mapping.
 		report.UnknownReason = privatev1.SpendUnknownReason_SPEND_UNKNOWN_REASON_PROVIDER_REPORTED
@@ -474,7 +474,7 @@ func mapSpendEligibility(eligibility billing.SpendEligibility) privatev1.SpendPr
 
 // spendStatusOutcome returns the metric outcome of one report: its state, or its reason when the state is UNKNOWN.
 func spendStatusOutcome(report *privatev1.SpendStatus) string {
-	switch report.GetStatus() {
+	switch report.GetState() {
 	case privatev1.SpendState_SPEND_STATE_FUNDED:
 		return spendStatusOutcomeFunded
 	case privatev1.SpendState_SPEND_STATE_LOW:

@@ -187,7 +187,7 @@ var _ = Describe("Spend status", func() {
 		wantReason privatev1.SpendUnknownReason) *privatev1.SpendStatus {
 		report, err := readStatus(ctx, server, privatev1.SpendStatusesGetRequest_builder{Tenant: tenant}.Build())
 		Expect(err).ToNot(HaveOccurred())
-		Expect(report.GetStatus()).To(Equal(privatev1.SpendState_SPEND_STATE_UNKNOWN))
+		Expect(report.GetState()).To(Equal(privatev1.SpendState_SPEND_STATE_UNKNOWN))
 		Expect(report.GetUnknownReason()).To(Equal(wantReason))
 		Expect(report.GetProvisioningEligibility()).To(
 			Equal(privatev1.SpendProvisioningEligibility_SPEND_PROVISIONING_ELIGIBILITY_UNKNOWN))
@@ -339,7 +339,7 @@ var _ = Describe("Spend status", func() {
 		report, err := readStatus(rpcContext(), server,
 			privatev1.SpendStatusesGetRequest_builder{Tenant: tenantWithAccount()}.Build())
 		Expect(err).ToNot(HaveOccurred())
-		Expect(report.GetStatus()).To(Equal(privatev1.SpendState_SPEND_STATE_FUNDED))
+		Expect(report.GetState()).To(Equal(privatev1.SpendState_SPEND_STATE_FUNDED))
 		Expect(report.GetUnknownReason()).To(
 			Equal(privatev1.SpendUnknownReason_SPEND_UNKNOWN_REASON_UNSPECIFIED))
 		Expect(report.GetProvisioningEligibility()).To(
@@ -403,7 +403,7 @@ var _ = Describe("Spend status", func() {
 			report, err := readStatus(rpcContext(), server,
 				privatev1.SpendStatusesGetRequest_builder{Tenant: tenantWithAccount()}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(report.GetStatus()).To(Equal(wantState))
+			Expect(report.GetState()).To(Equal(wantState))
 			Expect(report.GetProvisioningEligibility()).To(Equal(wantEligibility))
 		},
 		Entry("funded", billing.SpendStateFunded,
@@ -502,7 +502,7 @@ var _ = Describe("Spend status", func() {
 			Expect(err).ToNot(HaveOccurred())
 			report := response.GetStatus()
 			Expect(report.GetTenant()).To(Equal(tenantID))
-			Expect(report.GetStatus()).To(Equal(publicv1.SpendState_SPEND_STATE_LOW))
+			Expect(report.GetState()).To(Equal(publicv1.SpendState_SPEND_STATE_LOW))
 			Expect(report.GetBalance().GetAmount()).To(Equal("30.00"))
 			Expect(report.GetRemainingPercentage()).To(Equal("50"))
 			Expect(report.GetRemainingPercentageSource()).To(

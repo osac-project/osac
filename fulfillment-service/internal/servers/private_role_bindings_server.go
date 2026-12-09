@@ -232,8 +232,9 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	}
 	subject, authenticated := auth.SubjectPresent(ctx)
 	platformAdmin := authenticated && !subject.Tenants.Finite()
-	if !platformAdmin && role.GetMetadata().GetName() == auth.CloudProviderAdminRole {
-		return status.Error(codes.PermissionDenied, "only platform administrators may delegate cloud-provider-admin")
+	roleName := role.GetMetadata().GetName()
+	if !platformAdmin && (roleName == auth.CloudProviderAdminRole || roleName == auth.CloudProviderIDPManagerRole) {
+		return status.Errorf(codes.PermissionDenied, "only platform administrators may delegate %s", roleName)
 	}
 	// The controller synchronizes user bindings by realm role name. Tenant-defined
 	// Role names cannot authorize a tenant caller to assign an existing realm role.

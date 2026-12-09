@@ -262,7 +262,7 @@ var _ = Describe("Private subnets server", func() {
 				defaultLabels())
 			_, err := server.Delete(ctx, privatev1.SubnetsDeleteRequest_builder{Id: defaultSubnet.GetId()}.Build())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-			_, err = server.Delete(controllerContext(),
+			_, err = server.Delete(controllerContext(ctx),
 				privatev1.SubnetsDeleteRequest_builder{Id: defaultSubnet.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
 		})

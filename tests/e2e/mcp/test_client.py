@@ -88,6 +88,8 @@ def test_get_mcp_token_allows_same_origin_redirect_and_form(monkeypatch: pytest.
     )
 
     assert token == "test-token"
+    assert session.post.call_args_list[0].args == ("https://keycloak.example/realms/test/login-actions/authenticate",)
+    assert session.post.call_args_list[0].kwargs["data"] == {"username": "reader", "password": "password"}
 
 
 def test_get_mcp_token_handles_split_login_forms_and_verifies_state(monkeypatch: pytest.MonkeyPatch) -> None:

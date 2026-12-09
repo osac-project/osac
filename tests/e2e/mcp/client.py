@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -250,7 +251,7 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
                 authorization_code = query.get("code", [None])[0]
                 if authorization_code is None:
                     raise RuntimeError("Keycloak callback returned no authorization code")
-                if query.get("state", [None])[0] != state:
+                if not hmac.compare_digest(query.get("state", [None])[0] or "", state):
                     raise RuntimeError("Keycloak callback state did not match the MCP login")
                 break
             redirect_destination = urljoin(response.url, location)
@@ -261,21 +262,22 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
         if response.status_code == 200:
             action, fields = _login_form(response.text)
             data = dict(fields)
-            if not _same_keycloak_origin(action, keycloak_url):
+            action_url = urljoin(response.url, action)
+            if not _same_keycloak_origin(action_url, keycloak_url):
                 raise RuntimeError("Keycloak MCP login form targets a different origin")
+            if "username" in fields:
+                if username_submitted:
+                    raise RuntimeError("Keycloak did not accept the MCP login")
+                data["username"] = username
+                username_submitted = True
             if "password" in fields:
                 if submitted_credentials:
                     raise RuntimeError("Keycloak did not accept the MCP login")
                 data["password"] = password
                 submitted_credentials = True
-            elif "username" in fields:
-                if username_submitted:
-                    raise RuntimeError("Keycloak did not accept the MCP login")
-                data["username"] = username
-                username_submitted = True
-            else:
+            if "username" not in fields and "password" not in fields:
                 raise RuntimeError("Keycloak did not present an MCP login form")
-            response = session.post(action, data=data, allow_redirects=False, timeout=30)
+            response = session.post(action_url, data=data, allow_redirects=False, timeout=30)
             continue
         response.raise_for_status()
         raise RuntimeError("Keycloak MCP login ended unexpectedly")

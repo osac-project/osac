@@ -22,4 +22,9 @@ describe('Secret type filter', () => {
     const labels = getSecretType(t);
     expect(labels[SecretType.SSH_PUBLIC_KEY]).toBe('SSH public key');
   });
+
+  it('returns a display label for breakglass credentials', () => {
+    const labels = getSecretType(t);
+    expect(labels[SecretType.BREAKGLASS_CREDENTIAL]).toBe('Breakglass credential');
+  });
 });

@@ -41,8 +41,10 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
+	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/rest"
+	restfake "k8s.io/client-go/rest/fake"
 	k8stesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -51,6 +53,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -335,6 +338,29 @@ func TestUpdateRegistrationObservationReportsLabelPatchFailureAndRecovers(t *tes
 	}, updated.GetLabels())
 }
 
+func TestLabelPatchTimeoutLeavesTimeToRecordFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), maasReconciliationTimeout)
+		defer cancel()
+		// Earlier reads have consumed most of this worker attempt.
+		time.Sleep(maasReconciliationTimeout - 4*time.Second)
+		remote, err := dynamic.NewForConfigAndClient(&rest.Config{Host: "https://maas.test"},
+			restfake.CreateHTTPClient(func(req *http.Request) (*http.Response, error) {
+				<-req.Context().Done()
+				return nil, req.Context().Err()
+			}))
+		require.NoError(t, err)
+		reg := testMaaSSpokeRegistration("spoke-id", "identity")
+		kube := projectedSpokeTestClient(t, reg.GetId())
+		r := &MaaSWorkloadClusterReconciler{Client: kube, namespace: "osac"}
+		err = r.updateRegistrationObservation(ctx, reg, remote, testIdentityManagedCluster("identity", nil))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NoError(t, ctx.Err())
+		require.Equal(t, "LabelReconciliationFailed", projectedMaaSTestCondition(t, kube, "osac", reg.GetId(), "LabelsReconciled").Reason)
+		require.Equal(t, "True", projectedMaaSTestConditionStatus(t, kube, "osac", reg.GetId(), "Available"))
+	})
+}
+
 func testMaaSSpokeRegistration(id, identity string) *privatev1.WorkloadCluster {
 	status := privatev1.WorkloadClusterStatus_builder{ManagedClusterIdentity: identity}.Build()
 	return privatev1.WorkloadCluster_builder{
@@ -601,47 +627,47 @@ func TestRemoteClientRejectsFileReferencesBeforeClientGoLoadsThem(t *testing.T) 
 	require.NotContains(t, err.Error(), "/missing/ca.pem")
 }
 
-func TestReportWatcherReplacementMarksHubUnavailableOnlyWhenReplacingWatch(t *testing.T) {
-	oldDigest := sha256.Sum256([]byte("old kubeconfig"))
-	newDigest := sha256.Sum256([]byte("new kubeconfig"))
-	for _, test := range []struct {
-		name           string
-		currentVersion int32
-		currentDigest  [sha256.Size]byte
-		newVersion     int32
-		newDigest      [sha256.Size]byte
-		wantAvailable  string
-	}{
-		{name: "data changed without version change", currentVersion: 1, currentDigest: oldDigest, newVersion: 1, newDigest: newDigest, wantAvailable: workloadClusterStatusFalse},
-		{name: "version changed", currentVersion: 1, currentDigest: oldDigest, newVersion: 2, newDigest: oldDigest, wantAvailable: workloadClusterStatusFalse},
-		{name: "unchanged version and data", currentVersion: 1, currentDigest: oldDigest, newVersion: 1, newDigest: oldDigest, wantAvailable: workloadClusterStatusTrue},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			scheme := runtime.NewScheme()
-			require.NoError(t, v1alpha1.AddToScheme(scheme))
-			statusObject := &privatev1.WorkloadClusterStatus{}
-			setCondition(statusObject, "Available", workloadClusterStatusTrue, "Reachable", "MaaS Hub is reachable.")
-			setCondition(statusObject, "Unreachable", workloadClusterStatusFalse, "Reachable", "MaaS Hub is reachable.")
-			hub := &v1alpha1.WorkloadCluster{
-				ObjectMeta: metav1.ObjectMeta{Name: "hub-id", Namespace: "osac"},
-				Status:     kubernetesWorkloadClusterStatus(statusObject),
-			}
-			client := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&v1alpha1.WorkloadCluster{}).WithObjects(hub).Build()
-			reconciler := &MaaSWorkloadClusterReconciler{
-				Client: client, namespace: "osac",
-				watchers: map[string]maasHubWatcher{"hub-id": {
-					secretVersion: test.currentVersion, kubeconfigDigest: test.currentDigest,
-				}},
-			}
-
-			require.NoError(t, reconciler.reportWatcherReplacement(context.Background(), hub,
-				test.newVersion, test.newDigest))
-			require.Equal(t, test.wantAvailable, projectedMaaSTestConditionStatus(t, client, "osac", hub.Name, "Available"))
-			if test.wantAvailable == workloadClusterStatusFalse {
-				require.Equal(t, maasHubWatchUnavailableReason, projectedMaaSTestCondition(t, client, "osac", hub.Name, "Available").Reason)
-			}
+func TestCredentialRotationRetriesStatusWithoutBlockingNewWatcher(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub", Namespace: "osac"}}
+		scheme := runtime.NewScheme()
+		require.NoError(t, v1alpha1.AddToScheme(scheme))
+		var writes atomic.Int32
+		kube := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(hub).WithObjects(hub).
+			WithInterceptorFuncs(interceptor.Funcs{
+				SubResourcePatch: func(ctx context.Context, c clnt.Client, sub string, obj clnt.Object, patch clnt.Patch, opts ...clnt.SubResourcePatchOption) error {
+					if writes.Add(1) == 1 {
+						return errors.New("temporary status failure")
+					}
+					return c.SubResource(sub).Patch(ctx, obj, patch, opts...)
+				},
+			}).Build()
+		remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{managedClusterGVR: "ManagedClusterList"})
+		release := make(chan struct{})
+		unblock := sync.OnceFunc(func() { close(release) })
+		defer unblock()
+		remote.PrependWatchReactor("managedclusters", func(k8stesting.Action) (bool, watch.Interface, error) {
+			<-release
+			return true, watch.NewRaceFreeFake(), nil
 		})
-	}
+		old, stopOld := context.WithCancel(t.Context())
+		r := &MaaSWorkloadClusterReconciler{Client: kube, namespace: hub.Namespace,
+			WorkloadClustersClient: &maasTestWorkloadClustersClient{}, watchContext: t.Context(),
+			watchers: map[string]maasHubWatcher{hub.Name: {cancel: stopOld, secretVersion: 1}}}
+		defer r.stopWatcher(hub.Name)
+		require.NoError(t, r.ensureInformer(hub, 2, [sha256.Size]byte{}, remote))
+		synctest.Wait()
+		require.ErrorIs(t, old.Err(), context.Canceled)
+		require.EqualValues(t, 2, r.watchers[hub.Name].secretVersion)
+		require.Equal(t, int32(1), writes.Load())
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, maasHubWatchUnavailableReason, projectedMaaSTestCondition(t, kube, hub.Namespace, hub.Name, "Available").Reason)
+		unblock()
+		synctest.Wait()
+		require.Equal(t, "True", projectedMaaSTestConditionStatus(t, kube, hub.Namespace, hub.Name, "Available"))
+	})
 }
 
 func TestEnsureInformerReplacesWatcherWhenKubeconfigFingerprintChanges(t *testing.T) {
@@ -763,6 +789,60 @@ func TestWatchRenewalPausesSpokesUntilReplacementOpens(t *testing.T) {
 	})
 }
 
+func TestWatchRecoveryListMustFinishWithinRenewalGrace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub", Namespace: "osac"}}
+		kube := projectedSpokeTestClient(t, hub.Name)
+		r := &MaaSWorkloadClusterReconciler{Client: kube, namespace: hub.Namespace, WorkloadClustersClient: &maasTestWorkloadClustersClient{}}
+		var stall atomic.Bool
+		release := make(chan struct{})
+		remote, err := dynamic.NewForConfigAndClient(&rest.Config{Host: "https://maas.test"},
+			restfake.CreateHTTPClient(func(req *http.Request) (*http.Response, error) {
+				if stall.Load() {
+					select {
+					case <-req.Context().Done():
+						return nil, req.Context().Err()
+					case <-release:
+					}
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+					Body: io.NopCloser(strings.NewReader(`{"apiVersion":"v1","kind":"ManagedClusterList","items":[]}`))}, nil
+			}))
+		require.NoError(t, err)
+		queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
+		defer queue.ShutDown()
+		watcherCtx, stop := context.WithCancel(t.Context())
+		defer stop()
+		health := maasWatchHealth{queue: queue}
+		open := health.watch(func(context.Context, metav1.ListOptions) (watch.Interface, error) {
+			return watch.NewRaceFreeFake(), nil
+		})
+		go r.runManagedClusterQueue(hub, remote, queue)
+		stream, err := open(watcherCtx, metav1.ListOptions{})
+		require.NoError(t, err)
+		synctest.Wait()
+		available := func() string { return projectedMaaSTestConditionStatus(t, kube, hub.Namespace, hub.Name, "Available") }
+		require.Equal(t, "True", available())
+		stream.Stop()
+		stall.Store(true)
+		time.Sleep(maasHubProbeTimeout / 2)
+		replacement, err := open(watcherCtx, metav1.ListOptions{})
+		require.NoError(t, err)
+		defer replacement.Stop()
+		synctest.Wait()
+		require.Equal(t, "True", available())
+		time.Sleep(maasHubProbeTimeout / 2)
+		synctest.Wait()
+		require.Equal(t, "False", available(), "opening a watch cannot extend the original recovery deadline")
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, "False", available())
+		close(release)
+		synctest.Wait()
+		require.Equal(t, "True", available())
+	})
+}
+
 func TestWatchRecoveryDoesNotPublishReadinessForStaleGeneration(t *testing.T) {
 	scheme := runtime.NewScheme()
 	require.NoError(t, v1alpha1.AddToScheme(scheme))
@@ -779,6 +859,7 @@ func TestWatchRecoveryDoesNotPublishReadinessForStaleGeneration(t *testing.T) {
 	})
 	listStarted := make(chan struct{})
 	finishList := make(chan struct{})
+	releaseList := sync.OnceFunc(func() { close(finishList) })
 	remote.PrependReactor("list", "managedclusters", func(k8stesting.Action) (bool, runtime.Object, error) {
 		close(listStarted)
 		<-finishList
@@ -786,12 +867,17 @@ func TestWatchRecoveryDoesNotPublishReadinessForStaleGeneration(t *testing.T) {
 	})
 	queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
 	watchCtx, stop := context.WithCancel(t.Context())
-	defer stop()
+	cleanup := func() {
+		stop()
+		releaseList()
+		queue.ShutDown()
+	}
+	t.Cleanup(cleanup)
 	reconciler := &MaaSWorkloadClusterReconciler{
 		Client: kubeClient, WorkloadClustersClient: &maasTestWorkloadClustersClient{registrations: map[string]*privatev1.WorkloadCluster{}},
 		namespace: "osac",
 	}
-	queue.Add(maasQueueKey{health: watchCtx, ready: true})
+	queue.Add(maasQueueKey{health: watchCtx, recovery: &maasWatchRecovery{deadline: time.Now().Add(maasHubProbeTimeout)}})
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone)
@@ -801,12 +887,9 @@ func TestWatchRecoveryDoesNotPublishReadinessForStaleGeneration(t *testing.T) {
 	select {
 	case <-listStarted:
 	case <-time.After(time.Second):
-		queue.ShutDown()
 		t.Fatal("recovery snapshot did not start")
 	}
-	stop()
-	close(finishList)
-	queue.ShutDown()
+	cleanup()
 	select {
 	case <-workerDone:
 	case <-time.After(time.Second):
@@ -1478,7 +1561,9 @@ func TestReconcileSnapshotKeepsMissingSpokesAndMarksThemUnavailable(t *testing.T
 		queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
 		defer queue.ShutDown()
 		go reconciler.runManagedClusterQueue(hub, remote, queue)
-		queue.Add(maasQueueKey{health: t.Context(), ready: true})
+		watchCtx, cancelWatch := context.WithCancel(t.Context())
+		defer cancelWatch()
+		queue.Add(maasQueueKey{health: watchCtx, recovery: &maasWatchRecovery{deadline: time.Now().Add(maasHubProbeTimeout)}})
 		synctest.Wait()
 		require.Empty(t, projectedMaaSTestConditionStatus(t, kubeClient, hub.Namespace, hub.Name, "Available"),
 			"a failed list must not publish readiness")
@@ -1495,7 +1580,8 @@ func TestReconcileSnapshotKeepsMissingSpokesAndMarksThemUnavailable(t *testing.T
 		require.Equal(t, "ManagedClusterNotFound", observed.Reason)
 
 		time.Sleep(time.Second)
-		queue.Add(maasQueueKey{health: t.Context(), ready: true})
+		cancelWatch()
+		queue.Add(maasQueueKey{health: t.Context(), recovery: &maasWatchRecovery{deadline: time.Now().Add(maasHubProbeTimeout)}})
 		synctest.Wait()
 		refreshed := projectedMaaSTestCondition(t, kubeClient, hub.Namespace, auto.GetId(), "Available")
 		require.True(t, observed.LastTransitionTime.Equal(&refreshed.LastTransitionTime))
@@ -1504,6 +1590,71 @@ func TestReconcileSnapshotKeepsMissingSpokesAndMarksThemUnavailable(t *testing.T
 	require.Contains(t, client.registrations, manual.GetId())
 	require.Contains(t, client.registrations, auto.GetId())
 	require.Zero(t, client.deleteCalls)
+}
+
+func TestSpokeGetFailureAndRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub", Namespace: "osac"}}
+		reg := testMaaSSpokeRegistration("spoke", "identity")
+		mc := testIdentityManagedCluster("identity", nil)
+		reg.GetSpec().GetMaasSpokeConfig().SetMaasHub(privatev1.WorkloadClusterLocalReference_builder{Id: hub.Name}.Build())
+		reg.GetSpec().GetMaasSpokeConfig().SetManagedClusterName(mc.GetName())
+		kube := projectedSpokeTestClientWithIDs(t, hub.Name, reg.GetId())
+		r := &MaaSWorkloadClusterReconciler{Client: kube, namespace: hub.Namespace,
+			WorkloadClustersClient: &maasTestWorkloadClustersClient{registrations: map[string]*privatev1.WorkloadCluster{reg.GetId(): reg}}}
+		remote := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{managedClusterGVR: "ManagedClusterList"}, mc)
+		var denied atomic.Bool
+		denied.Store(true)
+		remote.PrependReactor("get", "managedclusters", func(k8stesting.Action) (bool, runtime.Object, error) {
+			if denied.Load() {
+				return true, nil, apierrors.NewForbidden(managedClusterGVR.GroupResource(), mc.GetName(), errors.New("access denied"))
+			}
+			return false, nil, nil
+		})
+		queue := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[maasQueueKey]())
+		defer queue.ShutDown()
+		go r.runManagedClusterQueue(hub, remote, queue)
+		queue.Add(maasQueueKey{health: t.Context(), recovery: &maasWatchRecovery{deadline: time.Now().Add(maasHubProbeTimeout)}})
+		synctest.Wait()
+		for _, typ := range []string{"Available", "LabelsReconciled"} {
+			c := projectedMaaSTestCondition(t, kube, hub.Namespace, reg.GetId(), typ)
+			require.Equal(t, metav1.ConditionUnknown, c.Status)
+			require.Equal(t, managedClusterReadFailed, c.Reason)
+		}
+		require.Equal(t, "True", projectedMaaSTestConditionStatus(t, kube, hub.Namespace, hub.Name, "Available"))
+		denied.Store(false)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		require.Equal(t, "ManagedClusterAvailable", projectedMaaSTestCondition(t, kube, hub.Namespace, reg.GetId(), "Available").Reason)
+		require.Equal(t, "True", projectedMaaSTestConditionStatus(t, kube, hub.Namespace, reg.GetId(), "LabelsReconciled"))
+	})
+}
+
+func TestFreshFailedHubProbesAdvanceObservationTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Name: "hub", Namespace: "osac"}}
+		kube := projectedSpokeTestClient(t, hub.Name)
+		r := &MaaSWorkloadClusterReconciler{Client: kube, namespace: hub.Namespace}
+		probe := func() {
+			require.NoError(t, r.reportHubObservation(t.Context(), hub, false, "MaaSHubUnreachable", maasHubUnavailableMessage))
+		}
+		condition := func() v1alpha1.WorkloadClusterCondition {
+			return projectedMaaSTestCondition(t, kube, hub.Namespace, hub.Name, "Available")
+		}
+		probe()
+		before := condition()
+		time.Sleep(maasHubHealthCheckInterval)
+		probe()
+		after := condition()
+		require.Equal(t, before.LastTransitionTime, after.LastTransitionTime)
+		require.True(t, before.LastObservedTime.Before(&after.LastObservedTime))
+		require.NoError(t, r.reportHubObservation(t.Context(), hub, false, maasHubWatchUnavailableReason, maasHubWatchUnavailableMessage))
+		before = condition()
+		time.Sleep(time.Second)
+		require.NoError(t, r.reportHubObservation(t.Context(), hub, false, maasHubWatchUnavailableReason, maasHubWatchUnavailableMessage))
+		require.Equal(t, before, condition())
+	})
 }
 
 func TestEnqueueSpokeSnapshotIncludesObservedAndRegisteredNames(t *testing.T) {
@@ -1673,7 +1824,7 @@ func TestDeletedManagedClusterKeepsRegistrationsAndMarksThemUnavailable(t *testi
 	}}
 	kubeClient := projectedSpokeTestClientWithIDs(t, registration.GetId(), auto.GetId())
 	reconciler := &MaaSWorkloadClusterReconciler{Client: kubeClient, WorkloadClustersClient: client, namespace: "osac"}
-	require.NoError(t, reconciler.reconcileMissingManagedCluster(context.Background(), "hub-id", "manual-cluster"))
+	require.NoError(t, reconciler.reportSpokeReadFailure(context.Background(), "hub-id", "manual-cluster", "ManagedClusterNotFound", "ACM ManagedCluster was not found"))
 	require.Equal(t, "ManagedClusterNotFound", projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Reason)
 	require.Equal(t, "ManagedClusterNotFound", projectedMaaSTestCondition(t, kubeClient, "osac", auto.GetId(), "Available").Reason)
 	require.Contains(t, client.registrations, registration.GetId())

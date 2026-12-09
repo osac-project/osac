@@ -160,20 +160,7 @@ func (s *Stub) SetScenario(scenario billingfake.Scenario) {
 	defer s.mu.Unlock()
 	s.scenario, s.failed = scenario, map[string]int{}
 	s.scenario.Failures = maps.Clone(scenario.Failures)
-	s.accounts = cloneAccounts(scenario.Accounts)
-}
-
-// cloneAccounts copies accounts and their wallets, so a caller changing either after SetScenario cannot
-// change what the stub serves.
-func cloneAccounts(accounts []billingfake.AccountSpec) []billingfake.AccountSpec {
-	cloned := slices.Clone(accounts)
-	for i := range cloned {
-		if cloned[i].Wallet != nil {
-			wallet := *cloned[i].Wallet
-			cloned[i].Wallet = &wallet
-		}
-	}
-	return cloned
+	s.accounts = billingfake.CloneAccounts(scenario.Accounts)
 }
 
 // Requests returns a copy of the recorded requests in order.

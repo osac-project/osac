@@ -25,7 +25,7 @@ import (
 
 var _ = DescribeMigration("Create notification_intent table", func() {
 	BeforeEach(func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 169)).To(Succeed())
+		Expect(tool.Migrate(ctx, 170)).To(Succeed())
 	})
 
 	It("enforces unique CloudEvent identity per tenant source id", func(ctx context.Context) {

@@ -29,10 +29,10 @@ import QuotaDimensionField from './QuotaDimensionField';
 import type { QuotaDimensionCeiling, QuotaDimensionInfo } from './quotaDimensions';
 import {
   describeQuotaDimension,
+  filterQuotaDimensions,
   isQuotaDimensionEnabled,
   isQuotaValue,
   quotaDimensionCatalog,
-  quotaResourceName,
 } from './quotaDimensions';
 
 interface QuotaLimitDialogProps {
@@ -93,10 +93,9 @@ const QuotaLimitDialog = ({
       ...suggestedDimensions,
       ...(projectScope ? [] : (catalog ?? quotaDimensionCatalog()).map((entry) => entry.id)),
     ]);
-    return [...ids]
-      .filter((id) => isQuotaDimensionEnabled(id, enabledServices))
-      .map(describeQuotaDimension)
-      .sort((left, right) => left.label.localeCompare(right.label));
+    return filterQuotaDimensions([...ids].map(describeQuotaDimension), enabledServices).sort(
+      (left, right) => left.label.localeCompare(right.label),
+    );
   }, [catalog, enabledServices, projectScope, suggestedDimensions]);
 
   const dimensionId = customDimension.trim() || dimension;
@@ -110,13 +109,17 @@ const QuotaLimitDialog = ({
     takenDimensions.some((taken) => taken === dimensionId);
   const disabledDimension =
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
+  const exceedsMax = maxValue !== undefined && isQuotaValue(value) && BigInt(value) > maxValue;
+  const invalidValue = value !== '' && (!isQuotaValue(value) || exceedsMax);
+  const invalid = duplicate || disabledDimension || missingCeiling || invalidValue;
   const isValid =
     dimensionId !== '' &&
     !duplicate &&
     !disabledDimension &&
     !missingCeiling &&
     isQuotaValue(value) &&
-    (maxValue === undefined || BigInt(value) <= maxValue);
+    !exceedsMax;
+  const helpId = 'quota-limit-help';
   const isSaving = createLimit.isPending || updateLimit.isPending;
   const closeIfIdle = () => {
     if (!isSaving) {
@@ -136,7 +139,7 @@ const QuotaLimitDialog = ({
           object: {
             id: existing.id,
             metadata: {
-              name: existing.metadata?.name ?? quotaResourceName(dimensionId),
+              name: existing.metadata?.name,
               tenant,
               project,
               version: existing.metadata?.version,
@@ -149,7 +152,7 @@ const QuotaLimitDialog = ({
       } else {
         await createLimit.mutateAsync({
           object: {
-            metadata: { name: quotaResourceName(dimensionId), tenant, project },
+            metadata: { tenant, project },
             spec: { dimension: dimensionId, value: BigInt(value), scope },
           },
         });
@@ -234,35 +237,47 @@ const QuotaLimitDialog = ({
                   value={value}
                   onChange={(_event, next) => setValue(next.replace(/[^0-9]/g, ''))}
                   aria-label={t('Quota limit value')}
+                  aria-describedby={helpId}
+                  aria-invalid={invalid}
+                  validated={invalid ? 'error' : 'default'}
                   placeholder="0"
                 />
-                {duplicate ? (
-                  <Content component="p">
-                    {t(
-                      'This dimension already has a limit in this scope. Edit that limit instead of creating another.',
-                    )}
-                  </Content>
-                ) : null}
-                {disabledDimension ? (
-                  <Content component="p">
-                    {t('This dimension belongs to a service that is not enabled on this server.')}
-                  </Content>
-                ) : null}
-                {maxValue !== undefined && selectedInfo ? (
-                  <Content component="p">
-                    {t('Maximum {{max}} {{unit}} from the tenant ceiling.', {
-                      max: maxValue.toString(),
-                      unit: selectedInfo.unit,
-                    })}
-                  </Content>
-                ) : null}
-                {missingCeiling ? (
-                  <Content component="p">
-                    {t(
-                      'The tenant has no limit for this dimension yet. The provider must set a default or override before this project limit can take effect.',
-                    )}
-                  </Content>
-                ) : null}
+                <div id={helpId}>
+                  {duplicate ? (
+                    <Content component="p">
+                      {t(
+                        'This dimension already has a limit in this scope. Edit that limit instead of creating another.',
+                      )}
+                    </Content>
+                  ) : null}
+                  {disabledDimension ? (
+                    <Content component="p">
+                      {t('This dimension belongs to a service that is not enabled on this server.')}
+                    </Content>
+                  ) : null}
+                  {maxValue !== undefined && selectedInfo ? (
+                    <Content component="p">
+                      {t('Maximum {{max}} {{unit}} allowed by the current ceiling.', {
+                        max: maxValue.toString(),
+                        unit: selectedInfo.unit,
+                      })}
+                    </Content>
+                  ) : null}
+                  {missingCeiling ? (
+                    <Content component="p">
+                      {t(
+                        'This dimension has no ceiling yet. The provider must set a default or override before this project limit can take effect.',
+                      )}
+                    </Content>
+                  ) : null}
+                  {value === '0' ? (
+                    <Content component="p">
+                      {t(
+                        'A limit of 0 blocks new usage for this dimension. Clear the limit to inherit the ceiling.',
+                      )}
+                    </Content>
+                  ) : null}
+                </div>
               </FormGroup>
             </OsacForm>
           </StackItem>

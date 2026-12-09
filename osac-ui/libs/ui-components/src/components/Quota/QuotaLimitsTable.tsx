@@ -1,11 +1,8 @@
 import { type ReactNode, useMemo, useState } from 'react';
 import {
-  Alert,
-  Bullseye,
   Button,
   EmptyState,
   EmptyStateBody,
-  Spinner,
   Stack,
   StackItem,
   Toolbar,
@@ -15,24 +12,24 @@ import {
 } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
-import { type QuotaLimit, QuotaScope, type QuotaUsageDimension } from '@osac/types';
+import { type QuotaLimit, QuotaScope } from '@osac/types';
 import {
   useDeleteQuotaLimit,
   useEnabledQuotaServices,
   useQuotaDefaults,
   useQuotaLimits,
 } from '@osac/ui-components/api/v1/quota';
+import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
-import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import QuotaActionsMenu from './QuotaActionsMenu';
 import QuotaDimensionName from './QuotaDimensionName';
-import type { QuotaDimensionCeiling, QuotaDimensionInfo } from './quotaDimensions';
+import type { QuotaDimensionCeiling, QuotaDimensionInfo, QuotaUsageRow } from './quotaDimensions';
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
-  isQuotaDimensionEnabled,
+  filterQuotaDimensions,
   quotaDimensionCatalog,
   quotaDomainLabel,
   quotaLimitScope,
@@ -46,7 +43,7 @@ interface QuotaLimitsTableProps {
   /** Empty for a tenant override, the project path for a project limit. */
   project: string;
   scope: QuotaScope;
-  usageDimensions: readonly QuotaUsageDimension[];
+  usageDimensions: readonly QuotaUsageRow[];
   dimensions?: readonly QuotaDimensionInfo[];
   canEdit: boolean;
   /**
@@ -80,7 +77,11 @@ const QuotaLimitsTable = ({
   const enabledServices = useEnabledQuotaServices();
   const projectScope = scope === QuotaScope.PROJECT;
   const { data, isLoading, isPlaceholderData, error } = useQuotaLimits(tenant, project);
-  const { data: defaultsData } = useQuotaDefaults();
+  const {
+    data: defaultsData,
+    isLoading: defaultsLoading,
+    error: defaultsError,
+  } = useQuotaDefaults({ enabled: !projectScope });
   const deleteLimit = useDeleteQuotaLimit();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<QuotaLimit>();
@@ -126,14 +127,15 @@ const QuotaLimitsTable = ({
       ...limitsByDimension.keys(),
       ...baselineByDimension.keys(),
     ]);
-    return describeQuotaDimensions(ids)
-      .filter((info) => info.id !== '' && isQuotaDimensionEnabled(info.id, enabledServices))
-      .map((info) => ({
-        info,
-        limit: limitsByDimension.get(info.id),
-        usage: usageByDimension.get(info.id),
-        baseline: baselineByDimension.get(info.id),
-      }));
+    return filterQuotaDimensions(
+      describeQuotaDimensions(ids).filter((info) => info.id !== ''),
+      enabledServices,
+    ).map((info) => ({
+      info,
+      limit: limitsByDimension.get(info.id),
+      usage: usageByDimension.get(info.id),
+      baseline: baselineByDimension.get(info.id),
+    }));
   }, [
     baselineByDimension,
     dimensions,
@@ -162,7 +164,11 @@ const QuotaLimitsTable = ({
     [maxLimits],
   );
 
-  const baselineLabel = projectScope ? t('Tenant ceiling') : t('Default');
+  const tableError = error ?? (projectScope ? undefined : defaultsError);
+  const tableReady =
+    !isLoading && !isPlaceholderData && !tableError && (projectScope || !defaultsLoading);
+  const editable = canEdit && tableReady;
+  const baselineLabel = projectScope ? t('Ceiling') : t('Default');
   const limitLabel = projectScope ? t('Project limit') : t('Override');
   const emptyMessage = projectScope
     ? t('No quota dimensions are configured for this project yet.')
@@ -179,9 +185,13 @@ const QuotaLimitsTable = ({
               </ToolbarGroup>
             ) : null}
             <ToolbarGroup align={{ default: 'alignEnd' }}>
-              {canEdit ? (
+              {editable ? (
                 <ToolbarItem>
-                  <Button variant="primary" onClick={() => openCreate()}>
+                  <Button
+                    variant="primary"
+                    onClick={() => openCreate()}
+                    isDisabled={rows.length === 0}
+                  >
                     {projectScope ? t('Set project limit') : t('Set override')}
                   </Button>
                 </ToolbarItem>
@@ -191,91 +201,90 @@ const QuotaLimitsTable = ({
         </Toolbar>
       </StackItem>
       <StackItem>
-        {isLoading || isPlaceholderData ? (
-          <Bullseye>
-            <Spinner />
-          </Bullseye>
-        ) : error ? (
-          <Alert isInline variant="danger" title={t('Failed to load quota limits')}>
-            {getErrorMessage(error)}
-          </Alert>
-        ) : rows.length === 0 ? (
-          <EmptyState titleText={t('No quota dimensions found')} headingLevel="h2">
-            <EmptyStateBody>{emptyMessage}</EmptyStateBody>
-          </EmptyState>
-        ) : (
-          <Table
-            aria-label={projectScope ? t('Project quota limits') : t('Tenant quota overrides')}
-            variant="compact"
-            borders
-          >
-            <Thead>
-              <Tr>
-                <Th>{t('Dimension')}</Th>
-                <Th>{t('Service')}</Th>
-                <Th>{baselineLabel}</Th>
-                <Th>{limitLabel}</Th>
-                <Th>{t('Usage')}</Th>
-                <Th>{t('Status')}</Th>
-                {canEdit ? <Th aria-label={t('Actions')} /> : null}
-              </Tr>
-            </Thead>
-            <Tbody>
-              {rows.map(({ info, limit, usage, baseline }) => {
-                const effective = usage?.limit ?? limit?.spec?.value ?? baseline ?? 0n;
-                const used = usage?.usage ?? 0n;
-                return (
-                  <Tr key={info.id}>
-                    <Td dataLabel={t('Dimension')}>
-                      <QuotaDimensionName dimension={info.id} secondary="id" />
-                    </Td>
-                    <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
-                    <Td dataLabel={baselineLabel}>
-                      {baseline !== undefined
-                        ? `${baseline.toString()} ${info.unit}`
-                        : t('Not set (0)')}
-                    </Td>
-                    <Td dataLabel={limitLabel}>
-                      {limit?.spec?.value !== undefined
-                        ? `${limit.spec.value.toString()} ${info.unit}`
-                        : t('Inherit')}
-                    </Td>
-                    <Td dataLabel={t('Usage')}>
-                      <QuotaUsageCell
-                        usage={used}
-                        limit={effective}
-                        unit={info.unit}
-                        label={info.label}
-                      />
-                    </Td>
-                    <Td dataLabel={t('Status')}>
-                      <QuotaStatusLabel usage={used} limit={effective} />
-                    </Td>
-                    {canEdit ? (
-                      <Td dataLabel={t('Actions')} isActionCell>
-                        <QuotaActionsMenu
-                          ariaLabel={t('Actions for {{label}}', { label: info.label })}
-                          actions={
-                            limit
-                              ? [
-                                  { label: t('Edit'), onClick: () => openEdit(limit) },
-                                  {
-                                    label: t('Clear'),
-                                    isDanger: true,
-                                    onClick: () => setDeleting(limit),
-                                  },
-                                ]
-                              : [{ label: t('Set'), onClick: () => openCreate(info.id) }]
-                          }
+        <ListPageBody
+          isLoading={isLoading || isPlaceholderData || (!projectScope && defaultsLoading)}
+          error={tableError}
+        >
+          {rows.length === 0 ? (
+            <EmptyState titleText={t('No quota dimensions found')} headingLevel="h2">
+              <EmptyStateBody>{emptyMessage}</EmptyStateBody>
+            </EmptyState>
+          ) : (
+            <Table
+              aria-label={projectScope ? t('Project quota limits') : t('Tenant quota overrides')}
+              variant="compact"
+              borders
+            >
+              <Thead>
+                <Tr>
+                  <Th>{t('Dimension')}</Th>
+                  <Th>{t('Service')}</Th>
+                  <Th>{baselineLabel}</Th>
+                  <Th>{limitLabel}</Th>
+                  <Th>{t('Usage')}</Th>
+                  <Th>{t('Status')}</Th>
+                  {canEdit ? <Th aria-label={t('Actions')} /> : null}
+                </Tr>
+              </Thead>
+              <Tbody>
+                {rows.map(({ info, limit, usage, baseline }) => {
+                  const effective = usage?.limit ?? limit?.spec?.value ?? baseline ?? 0n;
+                  const used = usage?.usage ?? 0n;
+                  return (
+                    <Tr key={info.id}>
+                      <Td dataLabel={t('Dimension')}>
+                        <QuotaDimensionName dimension={info.id} secondary="id" />
+                      </Td>
+                      <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
+                      <Td dataLabel={baselineLabel}>
+                        {baseline !== undefined
+                          ? `${baseline.toString()} ${info.unit}`
+                          : t('Not set (0)')}
+                      </Td>
+                      <Td dataLabel={limitLabel}>
+                        {limit?.spec?.value !== undefined
+                          ? `${limit.spec.value.toString()} ${info.unit}`
+                          : t('Inherit')}
+                      </Td>
+                      <Td dataLabel={t('Usage')}>
+                        <QuotaUsageCell
+                          usage={used}
+                          limit={effective}
+                          unit={info.unit}
+                          label={info.label}
                         />
                       </Td>
-                    ) : null}
-                  </Tr>
-                );
-              })}
-            </Tbody>
-          </Table>
-        )}
+                      <Td dataLabel={t('Status')}>
+                        <QuotaStatusLabel usage={used} limit={effective} />
+                      </Td>
+                      {canEdit ? (
+                        <Td dataLabel={t('Actions')} isActionCell>
+                          {editable ? (
+                            <QuotaActionsMenu
+                              ariaLabel={t('Actions for {{label}}', { label: info.label })}
+                              actions={
+                                limit
+                                  ? [
+                                      { label: t('Edit'), onClick: () => openEdit(limit) },
+                                      {
+                                        label: t('Clear'),
+                                        isDanger: true,
+                                        onClick: () => setDeleting(limit),
+                                      },
+                                    ]
+                                  : [{ label: t('Set'), onClick: () => openCreate(info.id) }]
+                              }
+                            />
+                          ) : null}
+                        </Td>
+                      ) : null}
+                    </Tr>
+                  );
+                })}
+              </Tbody>
+            </Table>
+          )}
+        </ListPageBody>
       </StackItem>
       <QuotaLimitDialog
         isOpen={dialogOpen}
@@ -299,7 +308,7 @@ const QuotaLimitsTable = ({
           confirmLabel={t('Clear')}
           label={
             projectScope
-              ? t('Clearing this limit makes the project inherit its tenant ceiling.')
+              ? t('Clearing this limit makes the project inherit its current ceiling.')
               : t('Clearing this override makes the dimension fall back to the platform default.')
           }
           errorLabel={t('Failed to clear the quota limit')}

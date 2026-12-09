@@ -23,7 +23,7 @@ const QuotaUsageCell = ({ usage, limit, unit, label }: QuotaUsageCellProps) => {
   if (limit <= 0n) {
     return (
       <Content component="p">
-        {t('{{used}} {{unit}} used — no limit, new usage is refused', {
+        {t('{{used}} {{unit}} used — the limit is 0, so new usage is refused', {
           used: usage.toString(),
           unit,
         })}

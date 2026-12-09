@@ -30,6 +30,7 @@ import {
 } from '@osac/ui-components/api/v1/quota';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
+import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
@@ -39,8 +40,7 @@ import type { QuotaDimensionInfo } from './quotaDimensions';
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
-  isQuotaDimensionEnabled,
-  quotaDimensionCatalog,
+  filterQuotaDimensions,
   quotaDomainLabel,
 } from './quotaDimensions';
 import QuotaThresholdDialog from './QuotaThresholdDialog';
@@ -51,19 +51,15 @@ const RESET_TITLE_ID = 'quota-thresholds-reset-title';
 
 interface QuotaThresholdsTableProps {
   tenant: string;
-  dimensions?: readonly QuotaDimensionInfo[];
   suggestedDimensions?: readonly string[];
 }
 
 const clampPercent = (value: number): number => Math.min(100, Math.max(1, Math.round(value)));
 
 /** Tenant warning thresholds: one table row per dimension, unset rows at 80%. */
-const QuotaThresholdsTable = ({
-  tenant,
-  dimensions,
-  suggestedDimensions = [],
-}: QuotaThresholdsTableProps) => {
+const QuotaThresholdsTable = ({ tenant, suggestedDimensions = [] }: QuotaThresholdsTableProps) => {
   const { t } = useTranslation();
+  const { addToast } = useToast();
   const enabledServices = useEnabledQuotaServices();
   const { data, isLoading, error } = useQuotaThresholds(tenant);
   const { save: saveThreshold } = useSaveTenantThreshold();
@@ -93,16 +89,15 @@ const QuotaThresholdsTable = ({
     [thresholds],
   );
 
-  const catalog = dimensions ?? quotaDimensionCatalog();
-
+  // A threshold needs a limit to watch, so only dimensions the usage report
+  // prices are offered. The backend rejects a threshold without a limit.
   const visibleDimensions: QuotaDimensionInfo[] = useMemo(
     () =>
-      describeQuotaDimensions([
-        ...catalog.map((entry) => entry.id),
-        ...suggestedDimensions,
-        ...thresholdsByDimension.keys(),
-      ]).filter((info) => isQuotaDimensionEnabled(info.id, enabledServices)),
-    [catalog, enabledServices, suggestedDimensions, thresholdsByDimension],
+      filterQuotaDimensions(
+        describeQuotaDimensions([...suggestedDimensions, ...thresholdsByDimension.keys()]),
+        enabledServices,
+      ),
+    [enabledServices, suggestedDimensions, thresholdsByDimension],
   );
 
   const rows = useMemo(
@@ -114,14 +109,12 @@ const QuotaThresholdsTable = ({
     [thresholdsByDimension, visibleDimensions],
   );
 
-  // A threshold needs a limit, so apply-to-all only targets dimensions the usage
-  // report already prices; the static catalog would include limits that do not exist.
+  // A threshold needs a limit, so apply-to-all only targets dimensions the
+  // usage report already prices; the static catalog would include limits that
+  // do not exist.
   const applyTargets: QuotaDimensionInfo[] = useMemo(
-    () =>
-      describeQuotaDimensions([...suggestedDimensions, ...thresholdsByDimension.keys()]).filter(
-        (info) => isQuotaDimensionEnabled(info.id, enabledServices),
-      ),
-    [enabledServices, suggestedDimensions, thresholdsByDimension],
+    () => filterQuotaDimensions(describeQuotaDimensions(suggestedDimensions), enabledServices),
+    [enabledServices, suggestedDimensions],
   );
 
   const openCreate = (dimension?: string) => {
@@ -153,6 +146,7 @@ const QuotaThresholdsTable = ({
       for (const dimension of applyTargets) {
         await savePercent(dimension.id, percent);
       }
+      addToast({ title: t('Warning thresholds updated'), variant: 'success' });
     } catch (caught) {
       setActionError(getErrorMessage(caught));
     } finally {
@@ -167,6 +161,7 @@ const QuotaThresholdsTable = ({
       for (const threshold of thresholds) {
         await deleteThreshold.mutateAsync({ id: threshold.id });
       }
+      addToast({ title: t('Warning thresholds reset'), variant: 'success' });
       setResetOpen(false);
     } catch (caught) {
       setActionError(getErrorMessage(caught));
@@ -208,7 +203,7 @@ const QuotaThresholdsTable = ({
                     <Button
                       variant="secondary"
                       onClick={() => setApplyOpen(true)}
-                      isDisabled={isApplying || isResetting}
+                      isDisabled={isApplying || isResetting || applyTargets.length === 0}
                       isLoading={isApplying}
                     >
                       {t('Apply to all')}
@@ -218,7 +213,7 @@ const QuotaThresholdsTable = ({
                     <Button
                       variant="link"
                       onClick={() => setResetOpen(true)}
-                      isDisabled={isApplying || isResetting}
+                      isDisabled={isApplying || isResetting || thresholds.length === 0}
                     >
                       {t('Reset defaults')}
                     </Button>
@@ -228,7 +223,11 @@ const QuotaThresholdsTable = ({
             </ToolbarGroup>
             <ToolbarGroup align={{ default: 'alignEnd' }}>
               <ToolbarItem>
-                <Button variant="primary" onClick={() => openCreate()}>
+                <Button
+                  variant="primary"
+                  onClick={() => openCreate()}
+                  isDisabled={applyTargets.length === 0}
+                >
                   {t('Set warning threshold')}
                 </Button>
               </ToolbarItem>
@@ -295,7 +294,7 @@ const QuotaThresholdsTable = ({
                               ? [
                                   { label: t('Edit'), onClick: () => openEdit(threshold) },
                                   {
-                                    label: t('Delete'),
+                                    label: t('Clear'),
                                     isDanger: true,
                                     onClick: () => setDeleting(threshold),
                                   },
@@ -319,13 +318,17 @@ const QuotaThresholdsTable = ({
         existing={editing}
         initialDimension={createDimension}
         takenDimensions={[...thresholdsByDimension.keys()]}
-        dimensions={visibleDimensions}
+        suggestedDimensions={suggestedDimensions}
       />
       {deleting ? (
         <DeleteResourceModal
           resourceName={describeQuotaDimension(deleting.spec?.dimension ?? '').label}
-          label={t('Deleting this threshold stops warnings for this dimension.')}
-          errorLabel={t('Failed to delete the warning threshold')}
+          title={t('Clear {{name}}?', {
+            name: describeQuotaDimension(deleting.spec?.dimension ?? '').label,
+          })}
+          confirmLabel={t('Clear')}
+          label={t('Clearing this threshold makes the dimension warn at the 80% default again.')}
+          errorLabel={t('Failed to clear the warning threshold')}
           mutation={deleteThreshold}
           variables={{ id: deleting.id }}
           onClose={() => setDeleting(undefined)}

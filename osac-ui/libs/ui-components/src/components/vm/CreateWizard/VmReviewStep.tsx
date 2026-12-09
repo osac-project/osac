@@ -169,7 +169,7 @@ export const VmReviewStep = () => {
         </DescriptionList>
       </StackItem>
       <StackItem>
-        <ProjectQuotaPanel projectName={values.metadata.project} />
+        <ProjectQuotaPanel projectName={values.metadata.project} headingLevel="h3" />
       </StackItem>
     </Stack>
   );

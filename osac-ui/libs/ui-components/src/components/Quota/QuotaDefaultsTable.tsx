@@ -30,7 +30,7 @@ import type { QuotaDimensionInfo } from './quotaDimensions';
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
-  isQuotaDimensionEnabled,
+  filterQuotaDimensions,
   quotaDimensionCatalog,
   quotaDomainLabel,
 } from './quotaDimensions';
@@ -57,12 +57,13 @@ const QuotaDefaultsTable = ({ dimensions }: QuotaDefaultsTableProps) => {
 
   const rows = useMemo(
     () =>
-      describeQuotaDimensions([
-        ...(dimensions ?? quotaDimensionCatalog()).map((entry) => entry.id),
-        ...defaults.keys(),
-      ])
-        .filter((info) => info.id !== '' && isQuotaDimensionEnabled(info.id, enabledServices))
-        .map((info) => ({ info, item: defaults.get(info.id) })),
+      filterQuotaDimensions(
+        describeQuotaDimensions([
+          ...(dimensions ?? quotaDimensionCatalog()).map((entry) => entry.id),
+          ...defaults.keys(),
+        ]).filter((info) => info.id !== ''),
+        enabledServices,
+      ).map((info) => ({ info, item: defaults.get(info.id) })),
     [defaults, dimensions, enabledServices],
   );
 

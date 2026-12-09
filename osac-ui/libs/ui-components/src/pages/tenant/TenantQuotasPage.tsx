@@ -27,8 +27,9 @@ import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import {
   describeQuotaDimensions,
-  isQuotaDimensionEnabled,
+  filterQuotaDimensions,
   projectQuotaCeilings,
+  projectQuotaRows,
 } from '@osac/ui-components/components/Quota/quotaDimensions';
 import QuotaLimitsTable from '@osac/ui-components/components/Quota/QuotaLimitsTable';
 import QuotaRequestDialog from '@osac/ui-components/components/Quota/QuotaRequestDialog';
@@ -68,7 +69,10 @@ const TenantQuotasPage = () => {
     }
   }, [projects, selectedProject]);
 
-  const projectUsage = projects.find((project) => project.project === selectedProject);
+  const projectRows = useMemo(
+    () => projectQuotaRows(usage, selectedProject),
+    [selectedProject, usage],
+  );
   const ceilings = useMemo(
     () => projectQuotaCeilings(usage, selectedProject),
     [selectedProject, usage],
@@ -76,22 +80,34 @@ const TenantQuotasPage = () => {
 
   const dimensionSuggestions = useMemo(
     () =>
-      describeQuotaDimensions([
-        ...(usage?.dimensions ?? []).map((dimension) => dimension.dimension),
-        ...projects.flatMap((project) =>
-          project.dimensions.map((dimension) => dimension.dimension),
-        ),
-        ...dimensions.map((dimension) => dimension.id),
-      ])
-        .filter((dimension) => isQuotaDimensionEnabled(dimension.id, enabledServices))
-        .map((dimension) => dimension.id),
+      filterQuotaDimensions(
+        describeQuotaDimensions([
+          ...(usage?.dimensions ?? []).map((dimension) => dimension.dimension),
+          ...projects.flatMap((project) =>
+            project.dimensions.map((dimension) => dimension.dimension),
+          ),
+          ...dimensions.map((dimension) => dimension.id),
+        ]),
+        enabledServices,
+      ).map((dimension) => dimension.id),
     [dimensions, enabledServices, projects, usage?.dimensions],
+  );
+
+  // A threshold needs a limit to watch, so it only offers the dimensions the
+  // tenant usage report already prices.
+  const thresholdSuggestions = useMemo(
+    () =>
+      filterQuotaDimensions(
+        describeQuotaDimensions((usage?.dimensions ?? []).map((dimension) => dimension.dimension)),
+        enabledServices,
+      ).map((dimension) => dimension.id),
+    [enabledServices, usage?.dimensions],
   );
 
   return (
     <ListPage
       title={t('Quotas')}
-      description={t('Tenant ceiling, project distribution, and increase requests.')}
+      description={t('Tenant ceiling, project limits, warning thresholds, and increase requests.')}
       actions={
         <Button variant="secondary" onClick={() => setRequestOpen(true)}>
           {t('Request quota increase')}
@@ -127,7 +143,7 @@ const TenantQuotasPage = () => {
                     tenant={tenantId}
                     project={selectedProject}
                     scope={QuotaScope.PROJECT}
-                    usageDimensions={projectUsage?.dimensions ?? []}
+                    usageDimensions={projectRows}
                     canEdit
                     baselineLimits={ceilings}
                     maxLimits={ceilings}
@@ -162,11 +178,7 @@ const TenantQuotasPage = () => {
               </ListPageBody>
             </Tab>
             <Tab eventKey="thresholds" title={<TabTitleText>{t('Thresholds')}</TabTitleText>}>
-              <QuotaThresholdsTable
-                tenant={tenantId}
-                dimensions={dimensions}
-                suggestedDimensions={dimensionSuggestions}
-              />
+              <QuotaThresholdsTable tenant={tenantId} suggestedDimensions={thresholdSuggestions} />
             </Tab>
             <Tab
               eventKey="requests"

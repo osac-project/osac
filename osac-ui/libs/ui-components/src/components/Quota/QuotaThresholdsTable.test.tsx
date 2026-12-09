@@ -32,11 +32,13 @@ const thresholds = [
   }),
 ];
 
+const suggested = ['compute.vcpus', 'compute.memory_gib', 'bare_metal.instances.worker-x'];
+
 const renderTable = (enabledServices: ServiceTier[]) => {
   vi.mocked(quotaApi.useEnabledQuotaServices).mockReturnValue(enabledServices);
   return render(
     <TestProviders>
-      <QuotaThresholdsTable tenant="tenant1" />
+      <QuotaThresholdsTable tenant="tenant1" suggestedDimensions={suggested} />
     </TestProviders>,
   );
 };
@@ -76,7 +78,7 @@ describe('QuotaThresholdsTable', () => {
     expect(screen.queryByText('Bare metal (Worker X)')).not.toBeInTheDocument();
   });
 
-  it('shows the standard empty state when no threshold is configured', () => {
+  it('shows the default only for dimensions that already have a limit', () => {
     vi.mocked(quotaApi.useQuotaThresholds).mockReturnValue({
       data: { items: [] },
       isLoading: false,
@@ -85,8 +87,11 @@ describe('QuotaThresholdsTable', () => {
     renderTable([ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS]);
 
     expect(screen.getByText('vCPUs')).toBeInTheDocument();
+    expect(screen.getByText('Memory')).toBeInTheDocument();
     expect(screen.getAllByText('80% of limit').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Default').length).toBeGreaterThan(0);
+    // A catalog dimension with no tenant limit cannot hold a threshold.
+    expect(screen.queryByText('Public IPs')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Set warning threshold' })).toBeInTheDocument();
   });
 });

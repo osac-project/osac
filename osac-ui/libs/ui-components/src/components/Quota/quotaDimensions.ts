@@ -1,11 +1,19 @@
 import type { TFunction } from 'i18next';
 
 import { type QuotaLimit, QuotaScope, type QuotaUsageReport, ServiceTier } from '@osac/types';
+import { INT64_MAX } from '@osac/ui-components/validation/number';
 
 /** The ceiling a project limit must respect: a dimension id and its effective limit. */
 export interface QuotaDimensionCeiling {
   dimension: string;
   limit: bigint;
+}
+
+/** One dimension's limit and usage as a quota table renders it. */
+export interface QuotaUsageRow {
+  dimension: string;
+  limit: bigint;
+  usage: bigint;
 }
 
 /** A quota dimension as the UI presents it. Dimension ids are backend-owned strings. */
@@ -217,7 +225,12 @@ export const quotaStatus = (usage: bigint, limit: bigint): QuotaStatus => {
   if (usage === limit) {
     return 'at';
   }
-  const percent = (Number(usage) / Number(limit)) * 100;
+  // Use the rounded percentage the meter shows, so the chip and the meter
+  // cannot disagree at a band boundary.
+  const percent = quotaPercent(usage, limit);
+  if (percent === undefined) {
+    return 'ok';
+  }
   if (percent >= 90) {
     return 'critical';
   }
@@ -226,18 +239,6 @@ export const quotaStatus = (usage: bigint, limit: bigint): QuotaStatus => {
   }
   return 'ok';
 };
-
-const STATUS_RANK: Record<QuotaStatus, number> = {
-  over: 5,
-  at: 4,
-  critical: 3,
-  near: 2,
-  blocked: 1,
-  ok: 0,
-};
-
-/** Orders statuses so a rollup can pick the tightest dimension. */
-export const quotaStatusRank = (status: QuotaStatus): number => STATUS_RANK[status];
 
 /**
  * The tenant and ancestor ceilings for one project: the tenant's effective
@@ -264,6 +265,55 @@ export const projectQuotaCeilings = (
     }
   }
   return ceilings;
+};
+
+/**
+ * The usage a project limit is enforced against: the project's own usage plus
+ * every descendant's. A parent project covers its whole subtree.
+ */
+export const projectSubtreeUsage = (
+  usage: QuotaUsageReport | undefined,
+  project: string,
+): Map<string, bigint> => {
+  const totals = new Map<string, bigint>();
+  const prefix = project === '' ? '' : `${project}.`;
+  for (const entry of usage?.projects ?? []) {
+    if (project !== '' && entry.project !== project && !entry.project.startsWith(prefix)) {
+      continue;
+    }
+    for (const dimension of entry.dimensions) {
+      totals.set(dimension.dimension, (totals.get(dimension.dimension) ?? 0n) + dimension.usage);
+    }
+  }
+  return totals;
+};
+
+/**
+ * One row per dimension for a project table: every ceiling dimension, the
+ * project's own state and its subtree usage. A project with no usage yet still
+ * shows what it may consume.
+ */
+export const projectQuotaRows = (
+  usage: QuotaUsageReport | undefined,
+  project: string,
+): QuotaUsageRow[] => {
+  const ceilings = projectQuotaCeilings(usage, project);
+  const totals = projectSubtreeUsage(usage, project);
+  const own = new Map(
+    (usage?.projects?.find((entry) => entry.project === project)?.dimensions ?? []).map(
+      (dimension) => [dimension.dimension, dimension],
+    ),
+  );
+  return describeQuotaDimensions([...ceilings.keys(), ...own.keys(), ...totals.keys()]).map(
+    (info) => {
+      const ownDimension = own.get(info.id);
+      return {
+        dimension: info.id,
+        limit: ownDimension?.limit ?? ceilings.get(info.id) ?? 0n,
+        usage: totals.get(info.id) ?? 0n,
+      };
+    },
+  );
 };
 
 /** The product-facing name of a dimension's service area. */
@@ -319,32 +369,6 @@ export const quotaToneColor = {
   info: 'grey',
 } as const;
 
-/** Short stable hash so two dimension ids that normalize alike get distinct names. */
-const dimensionHash = (value: string): string => {
-  let hash = 2166136261;
-  for (let index = 0; index < value.length; index += 1) {
-    hash ^= value.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36).slice(0, 7);
-};
-
-/**
- * A Kubernetes-safe resource name for a quota object. Mirrors the server's
- * quotaNameFromDimension budget: at most 54 characters of sanitized dimension
- * plus a dash and the 32-bit hash, so the result is never longer than 63.
- */
-export const quotaResourceName = (dimension: string, suffix = ''): string => {
-  const base =
-    dimension
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 54)
-      .replace(/-+$/g, '') || 'quota';
-  return `${base}-${dimensionHash(`${dimension}${suffix}`)}`;
-};
-
 /** Largest value an int64 quota field accepts. */
 export const isQuotaValue = (value: string): boolean =>
-  /^\d+$/.test(value) && BigInt(value) <= 9223372036854775807n;
+  /^\d+$/.test(value) && BigInt(value) <= INT64_MAX;

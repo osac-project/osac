@@ -107,4 +107,3 @@ export * from './osac/public/v1/quota_limit_request_type_pb.js';
 export * from './osac/public/v1/quota_limit_requests_service_pb.js';
 export * from './osac/public/v1/quota_usage_type_pb.js';
 export * from './osac/public/v1/quota_usage_service_pb.js';
-export * from './osac/public/v1/quota_failure_type_pb.js';

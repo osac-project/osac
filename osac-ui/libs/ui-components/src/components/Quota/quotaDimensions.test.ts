@@ -18,7 +18,6 @@ import {
   projectQuotaCeilings,
   quotaDimensionServiceTier,
   quotaPercent,
-  quotaResourceName,
   quotaStatusLabel,
   quotaTone,
 } from './quotaDimensions';
@@ -95,6 +94,13 @@ describe('quotaDimensions', () => {
     expect(quotaStatusLabel(tIdentity, 3n, 2n)).toBe('Over limit');
     expect(quotaStatusLabel(tIdentity, 0n, 0n)).toBe('Blocked');
   });
+
+  it('keeps the meter and the chip in the same band after rounding', () => {
+    expect(quotaTone(749n, 1000n)).toBe('warning');
+    expect(quotaStatusLabel(tIdentity, 749n, 1000n)).toBe('Near limit');
+    expect(quotaTone(899n, 1000n)).toBe('danger');
+    expect(quotaStatusLabel(tIdentity, 899n, 1000n)).toBe('Critical');
+  });
 });
 
 describe('service-tier filtering', () => {
@@ -124,26 +130,6 @@ describe('service-tier filtering', () => {
     expect(
       filterQuotaDimensions(dimensions, [ServiceTier.VMAAS]).map((dimension) => dimension.id),
     ).toEqual(['compute.vcpus', 'storage.fast.gib']);
-  });
-});
-
-describe('quotaResourceName', () => {
-  it('fits the API name limit even for a long dimension', () => {
-    const name = quotaResourceName('bare_metal.instances.dell-poweredge-r7625');
-    expect(name.length).toBeLessThanOrEqual(63);
-    expect(name).toMatch(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/);
-  });
-
-  it('keeps dimensions that sanitize alike distinct', () => {
-    expect(quotaResourceName('compute.gpu.vendor/a')).not.toBe(
-      quotaResourceName('compute.gpu.vendor.a'),
-    );
-  });
-
-  it('rejects values above int64', () => {
-    expect(isQuotaValue('9223372036854775807')).toBe(true);
-    expect(isQuotaValue('9223372036854775808')).toBe(false);
-    expect(isQuotaValue('12x')).toBe(false);
   });
 });
 
@@ -205,5 +191,15 @@ describe('projectQuotaCeilings', () => {
 
   it('returns an empty map when the tenant has no usage report', () => {
     expect(projectQuotaCeilings(undefined, 'storefront').size).toBe(0);
+  });
+});
+
+describe('isQuotaValue', () => {
+  it('accepts the int64 maximum and rejects values outside it', () => {
+    expect(isQuotaValue('9223372036854775807')).toBe(true);
+    expect(isQuotaValue('9223372036854775808')).toBe(false);
+    expect(isQuotaValue('0')).toBe(true);
+    expect(isQuotaValue('')).toBe(false);
+    expect(isQuotaValue('12a')).toBe(false);
   });
 });

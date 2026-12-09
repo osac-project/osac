@@ -21,11 +21,13 @@ import type { TFunction } from 'i18next';
 import { type QuotaLimitRequest, QuotaLimitRequestState, QuotaLimitRequests } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import {
-  quotaLimitRequestsFilter,
+  enabledQuotaLimitRequestsFilter,
   useDeleteQuotaLimitRequest,
+  useEnabledQuotaServices,
   useUpdateQuotaLimitRequest,
 } from '@osac/ui-components/api/v1/quota';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
@@ -69,16 +71,17 @@ const stateLabel = (state: QuotaLimitRequestState | undefined, t: TFunction) => 
 
 const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTableProps) => {
   const { t } = useTranslation();
+  const enabledServices = useEnabledQuotaServices();
   const { addToast } = useToast();
   const [page, setPage] = useState(1);
   const [actionError, setActionError] = useState<string>();
   const [pendingReview, setPendingReview] = useState<PendingReview>();
+  const [withdrawing, setWithdrawing] = useState<QuotaLimitRequest>();
 
   const { data, isLoading, isPlaceholderData, error } = useListResource(QuotaLimitRequests, {
-    filter: quotaLimitRequestsFilter(tenant),
+    filter: enabledQuotaLimitRequestsFilter(tenant, enabledServices),
     limit: PAGE_SIZE,
     offset: (page - 1) * PAGE_SIZE,
-    order: 'metadata.creation_timestamp desc',
   });
   const updateRequest = useUpdateQuotaLimitRequest();
   const deleteRequest = useDeleteQuotaLimitRequest();
@@ -120,16 +123,6 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
         variant: 'success',
       });
       setPendingReview(undefined);
-    } catch (caught) {
-      setActionError(getErrorMessage(caught));
-    }
-  };
-
-  const withdraw = async (request: QuotaLimitRequest) => {
-    setActionError(undefined);
-    try {
-      await deleteRequest.mutateAsync({ id: request.id });
-      addToast({ title: t('Request withdrawn'), variant: 'success' });
     } catch (caught) {
       setActionError(getErrorMessage(caught));
     }
@@ -206,7 +199,8 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                       actions.push({
                         label: t('Withdraw'),
                         isDanger: true,
-                        onClick: () => void withdraw(request),
+                        isDisabled: updateRequest.isPending || deleteRequest.isPending,
+                        onClick: () => setWithdrawing(request),
                       });
                     }
                   }
@@ -229,7 +223,10 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                       </Td>
                       <Td dataLabel={t('Actions')} isActionCell>
                         <QuotaActionsMenu
-                          ariaLabel={t('Actions for {{label}} request', { label: info.label })}
+                          ariaLabel={t('Actions for {{label}} request from {{tenant}}', {
+                            label: info.label,
+                            tenant: request.metadata?.tenant ?? '',
+                          })}
                           actions={actions}
                         />
                       </Td>
@@ -270,6 +267,11 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
           labelId={CONFIRM_TITLE_ID}
         />
         <ModalBody>
+          {actionError ? (
+            <Alert variant="danger" isInline title={t('Quota request action failed')}>
+              {actionError}
+            </Alert>
+          ) : null}
           {confirming && confirmingInfo ? (
             <Stack hasGutter>
               <StackItem>
@@ -310,6 +312,24 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
           </Button>
         </ModalFooter>
       </Modal>
+      {withdrawing ? (
+        <DeleteResourceModal
+          resourceName={describeQuotaDimension(withdrawing.spec?.dimension ?? '').label}
+          title={t('Withdraw {{name}} request?', {
+            name: describeQuotaDimension(withdrawing.spec?.dimension ?? '').label,
+          })}
+          confirmLabel={t('Withdraw')}
+          label={t('The tenant can ask for this dimension again later.')}
+          errorLabel={t('Failed to withdraw the request')}
+          mutation={deleteRequest}
+          variables={{ id: withdrawing.id }}
+          onClose={() => setWithdrawing(undefined)}
+          onSuccess={() => {
+            addToast({ title: t('Request withdrawn'), variant: 'success' });
+            setWithdrawing(undefined);
+          }}
+        />
+      ) : null}
     </Stack>
   );
 };

@@ -11,11 +11,11 @@ import {
   type QuotaThreshold,
   QuotaThresholds,
   QuotaUsage,
+  ServiceTier,
 } from '@osac/types';
 import {
   filterQuotaDimensions,
   quotaDimensionCatalog,
-  quotaResourceName,
 } from '@osac/ui-components/components/Quota/quotaDimensions';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 
@@ -54,7 +54,12 @@ export const useQuotaLimits = (tenant: string, project?: string) =>
     enabled: tenant !== '',
   });
 
-export const useQuotaDefaults = () => useListAllResources(QuotaDefaultLimits);
+/**
+ * The platform default limits. Only the provider tenant view needs them, so
+ * the project view disables the query instead of reading state it cannot use.
+ */
+export const useQuotaDefaults = (options: { enabled?: boolean } = {}) =>
+  useListAllResources(QuotaDefaultLimits, undefined, options);
 
 /**
  * The dimension catalog the quota tables and dialogs offer, limited to the
@@ -86,16 +91,38 @@ export const useQuotaThresholds = (tenant: string, project?: string) =>
     enabled: tenant !== '',
   });
 
-export const quotaLimitRequestsFilter = (tenant?: string) =>
+/** The dimension prefixes owned by a service tier, for query-level filtering. */
+const TIER_PREFIXES: ReadonlyArray<[ServiceTier, string]> = [
+  [ServiceTier.BMAAS, 'bare_metal.'],
+  [ServiceTier.CAAS, 'caas.'],
+  [ServiceTier.VMAAS, 'compute.'],
+];
+
+/** Requests for a disabled service tier stay out of every view and count. */
+export const enabledQuotaLimitRequestsFilter = (
+  tenant: string | undefined,
+  enabledServices: readonly ServiceTier[],
+) =>
   cel<QuotaLimitRequest>((filter) =>
-    tenant ? filter.field('metadata.tenant').equals(tenant) : undefined,
+    filter.and(
+      tenant ? filter.field('metadata.tenant').equals(tenant) : undefined,
+      ...TIER_PREFIXES.filter(([tier]) => !enabledServices.includes(tier)).map(([, prefix]) =>
+        filter.field('spec.dimension').notStartsWith(prefix),
+      ),
+    ),
   );
 
-export const pendingQuotaLimitRequestsFilter = (tenant: string) =>
+export const pendingQuotaLimitRequestsFilter = (
+  tenant: string,
+  enabledServices: readonly ServiceTier[],
+) =>
   cel<QuotaLimitRequest>((filter) =>
     filter.and(
       filter.field('metadata.tenant').equals(tenant),
       filter.field('status.state').equals(QuotaLimitRequestState.PENDING),
+      ...TIER_PREFIXES.filter(([tier]) => !enabledServices.includes(tier)).map(([, prefix]) =>
+        filter.field('spec.dimension').notStartsWith(prefix),
+      ),
     ),
   );
 
@@ -103,11 +130,13 @@ export const pendingQuotaLimitRequestsFilter = (tenant: string) =>
  * The pending requests the tenant page needs for its badge and its request
  * dialog. The table owns its own paged query; this one stays small.
  */
-export const usePendingQuotaLimitRequests = (tenant: string) =>
-  useListResource(QuotaLimitRequests, {
-    filter: pendingQuotaLimitRequestsFilter(tenant),
+export const usePendingQuotaLimitRequests = (tenant: string) => {
+  const { enabledServices } = useSession();
+  return useListResource(QuotaLimitRequests, {
+    filter: pendingQuotaLimitRequestsFilter(tenant, enabledServices),
     limit: 100,
   });
+};
 
 const useInvalidateQuotaUsage = () => {
   const invalidate = useInvalidateServiceQueries();
@@ -164,7 +193,7 @@ export const useSaveTenantThreshold = () => {
         object: {
           id: existing.id,
           metadata: {
-            name: existing.metadata?.name ?? quotaResourceName(dimension),
+            name: existing.metadata?.name,
             tenant,
             project: '',
             version: existing.metadata?.version,
@@ -178,7 +207,7 @@ export const useSaveTenantThreshold = () => {
     }
     await create.mutateAsync({
       object: {
-        metadata: { name: quotaResourceName(dimension), tenant, project: '' },
+        metadata: { tenant, project: '' },
         spec: { dimension, percent, scope: QuotaScope.TENANT },
       },
     });

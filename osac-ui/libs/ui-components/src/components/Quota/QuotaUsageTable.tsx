@@ -10,19 +10,26 @@ import {
   describeQuotaDimension,
   describeQuotaDimensions,
   isQuotaDimensionEnabled,
+  quotaDomainLabel,
 } from './quotaDimensions';
 import QuotaStatusLabel from './QuotaStatusLabel';
 import QuotaUsageCell from './QuotaUsageCell';
 
+interface QuotaUsageRow {
+  dimension: string;
+  limit: bigint;
+  usage: bigint;
+}
+
 interface QuotaUsageTableProps {
-  dimensions: readonly QuotaUsageDimension[];
+  dimensions: readonly QuotaUsageRow[];
   ariaLabel: string;
   emptyMessage?: string;
 }
 
 /**
- * The one read-only quota table: the tenant ceiling and every project view
- * use it, so usage is never shown as rings in one place and a table in another.
+ * The read-only quota table for one scope. Every quota view renders a table,
+ * so usage is never shown as rings in one place and a table in another.
  */
 const QuotaUsageTable = ({ dimensions, ariaLabel, emptyMessage }: QuotaUsageTableProps) => {
   const { t } = useTranslation();
@@ -50,6 +57,7 @@ const QuotaUsageTable = ({ dimensions, ariaLabel, emptyMessage }: QuotaUsageTabl
       <Thead>
         <Tr>
           <Th>{t('Dimension')}</Th>
+          <Th>{t('Service')}</Th>
           <Th>{t('Usage')}</Th>
           <Th>{t('Status')}</Th>
         </Tr>
@@ -60,8 +68,9 @@ const QuotaUsageTable = ({ dimensions, ariaLabel, emptyMessage }: QuotaUsageTabl
           return (
             <Tr key={dimension.dimension}>
               <Td dataLabel={t('Dimension')}>
-                <QuotaDimensionName dimension={dimension.dimension} />
+                <QuotaDimensionName dimension={dimension.dimension} secondary="id" />
               </Td>
+              <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
               <Td dataLabel={t('Usage')}>
                 <QuotaUsageCell
                   usage={dimension.usage}

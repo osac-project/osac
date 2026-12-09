@@ -31,10 +31,10 @@ import type { QuotaDimensionInfo } from './quotaDimensions';
 import {
   describeQuotaDimension,
   describeQuotaDimensions,
+  filterQuotaDimensions,
   isQuotaDimensionEnabled,
   isQuotaValue,
   quotaDimensionCatalog,
-  quotaResourceName,
 } from './quotaDimensions';
 
 interface QuotaDefaultLimitDialogProps {
@@ -85,9 +85,7 @@ const QuotaDefaultLimitDialog = ({
     if (initialDimension) {
       ids.add(initialDimension);
     }
-    return describeQuotaDimensions([...ids]).filter((entry) =>
-      isQuotaDimensionEnabled(entry.id, enabledServices),
-    );
+    return filterQuotaDimensions(describeQuotaDimensions([...ids]), enabledServices);
   }, [dimensions, enabledServices, existing, initialDimension]);
 
   const dimensionId = customDimension.trim() || dimension;
@@ -99,7 +97,10 @@ const QuotaDefaultLimitDialog = ({
     takenDimensions.some((taken) => taken === dimensionId);
   const disabledDimension =
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
+  const invalidValue = value !== '' && !isQuotaValue(value);
+  const invalid = duplicate || disabledDimension || invalidValue;
   const isValid = dimensionId !== '' && !duplicate && !disabledDimension && isQuotaValue(value);
+  const helpId = 'quota-default-help';
   const isSaving = createDefault.isPending || updateDefault.isPending || deleteDefault.isPending;
   const closeIfIdle = () => {
     if (!isSaving) {
@@ -139,7 +140,7 @@ const QuotaDefaultLimitDialog = ({
       } else {
         await createDefault.mutateAsync({
           object: {
-            metadata: { name: quotaResourceName(dimensionId) },
+            metadata: {},
             spec: { dimension: dimensionId, value: BigInt(value) },
           },
         });
@@ -204,25 +205,30 @@ const QuotaDefaultLimitDialog = ({
                   value={value}
                   onChange={(_event, next) => setValue(next.replace(/[^0-9]/g, ''))}
                   aria-label={t('Default quota limit value')}
+                  aria-describedby={helpId}
+                  aria-invalid={invalid}
+                  validated={invalid ? 'error' : 'default'}
                   placeholder="0"
                 />
-                {duplicate ? (
-                  <Content component="p">
-                    {t(
-                      'This dimension already has a default limit. Edit that limit instead of creating another.',
-                    )}
-                  </Content>
-                ) : null}
-                {disabledDimension ? (
-                  <Content component="p">
-                    {t('This dimension belongs to a service that is not enabled on this server.')}
-                  </Content>
-                ) : null}
-                {value === '0' ? (
-                  <Content component="p">
-                    {t('A value of 0 clears the default, so the dimension has limit 0.')}
-                  </Content>
-                ) : null}
+                <div id={helpId}>
+                  {duplicate ? (
+                    <Content component="p">
+                      {t(
+                        'This dimension already has a default limit. Edit that limit instead of creating another.',
+                      )}
+                    </Content>
+                  ) : null}
+                  {disabledDimension ? (
+                    <Content component="p">
+                      {t('This dimension belongs to a service that is not enabled on this server.')}
+                    </Content>
+                  ) : null}
+                  {value === '0' ? (
+                    <Content component="p">
+                      {t('A value of 0 clears the default, so the dimension has limit 0.')}
+                    </Content>
+                  ) : null}
+                </div>
               </FormGroup>
             </OsacForm>
           </StackItem>

@@ -49,7 +49,11 @@ const ProviderQuotasPage = () => {
   );
 
   useEffect(() => {
-    if (!selectedTenant && tenants.length > 0) {
+    if (tenants.length === 0) {
+      setSelectedTenant('');
+      return;
+    }
+    if (!tenants.some((tenant) => tenant.metadata?.name === selectedTenant)) {
       setSelectedTenant(tenants[0].metadata?.name ?? '');
     }
   }, [selectedTenant, tenants]);

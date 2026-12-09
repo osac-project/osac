@@ -26,10 +26,10 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 import QuotaDimensionField from './QuotaDimensionField';
 import {
   describeQuotaDimension,
+  filterQuotaDimensions,
   isQuotaDimensionEnabled,
   isQuotaValue,
   quotaDimensionCatalog,
-  quotaResourceName,
 } from './quotaDimensions';
 
 interface QuotaRequestDialogProps {
@@ -73,14 +73,12 @@ const QuotaRequestDialog = ({
       ...suggestedDimensions,
       ...quotaDimensionCatalog().map((entry) => entry.id),
     ]);
-    return [...ids]
-      .filter(
-        (id) =>
-          isQuotaDimensionEnabled(id, enabledServices) &&
-          (submitted || !pendingDimensions.includes(id)),
-      )
-      .map(describeQuotaDimension)
-      .sort((left, right) => left.label.localeCompare(right.label));
+    return filterQuotaDimensions(
+      [...ids]
+        .filter((id) => submitted || !pendingDimensions.includes(id))
+        .map(describeQuotaDimension),
+      enabledServices,
+    ).sort((left, right) => left.label.localeCompare(right.label));
   }, [enabledServices, pendingDimensions, submitted, suggestedDimensions]);
 
   const isSaving = createRequest.isPending;
@@ -94,7 +92,10 @@ const QuotaRequestDialog = ({
   const disabledDimension =
     dimensionId !== '' && !isQuotaDimensionEnabled(dimensionId, enabledServices);
   const pending = !submitted && dimensionId !== '' && pendingDimensions.includes(dimensionId);
+  const invalidValue = value !== '' && !isQuotaValue(value);
+  const invalid = disabledDimension || pending || invalidValue;
   const isValid = dimensionId !== '' && !disabledDimension && !pending && isQuotaValue(value);
+  const helpId = 'quota-request-help';
 
   const save = async () => {
     if (!isValid) {
@@ -105,7 +106,7 @@ const QuotaRequestDialog = ({
     try {
       await createRequest.mutateAsync({
         object: {
-          metadata: { name: quotaResourceName(dimensionId, Date.now().toString(36)), tenant },
+          metadata: { tenant },
           spec: { dimension: dimensionId, requestedValue: BigInt(value) },
         },
       });
@@ -162,13 +163,23 @@ const QuotaRequestDialog = ({
                   value={value}
                   onChange={(_event, next) => setValue(next.replace(/[^0-9]/g, ''))}
                   aria-label={t('Requested quota value')}
+                  aria-describedby={helpId}
+                  aria-invalid={invalid}
+                  validated={invalid ? 'error' : 'default'}
                   placeholder="0"
                 />
-                {disabledDimension ? (
-                  <Content component="p">
-                    {t('This dimension belongs to a service that is not enabled on this server.')}
-                  </Content>
-                ) : null}
+                <div id={helpId}>
+                  {disabledDimension ? (
+                    <Content component="p">
+                      {t('This dimension belongs to a service that is not enabled on this server.')}
+                    </Content>
+                  ) : null}
+                  {pending ? (
+                    <Content component="p">
+                      {t('A request for this dimension is already pending.')}
+                    </Content>
+                  ) : null}
+                </div>
               </FormGroup>
             </OsacForm>
           </StackItem>

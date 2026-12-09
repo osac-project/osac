@@ -4,6 +4,7 @@ import {
   QuotaDefaultLimits,
   type QuotaLimit,
   type QuotaLimitRequest,
+  QuotaLimitRequestState,
   QuotaLimitRequests,
   QuotaLimits,
   QuotaScope,
@@ -25,6 +26,7 @@ import {
   useGetResource,
   useInvalidateServiceQueries,
   useListAllResources,
+  useListResource,
   useUpdateResource,
 } from '../use-resource';
 
@@ -89,8 +91,23 @@ export const quotaLimitRequestsFilter = (tenant?: string) =>
     tenant ? filter.field('metadata.tenant').equals(tenant) : undefined,
   );
 
-export const useQuotaLimitRequests = (tenant?: string) =>
-  useListAllResources(QuotaLimitRequests, quotaLimitRequestsFilter(tenant));
+export const pendingQuotaLimitRequestsFilter = (tenant: string) =>
+  cel<QuotaLimitRequest>((filter) =>
+    filter.and(
+      filter.field('metadata.tenant').equals(tenant),
+      filter.field('status.state').equals(QuotaLimitRequestState.PENDING),
+    ),
+  );
+
+/**
+ * The pending requests the tenant page needs for its badge and its request
+ * dialog. The table owns its own paged query; this one stays small.
+ */
+export const usePendingQuotaLimitRequests = (tenant: string) =>
+  useListResource(QuotaLimitRequests, {
+    filter: pendingQuotaLimitRequestsFilter(tenant),
+    limit: 100,
+  });
 
 const useInvalidateQuotaUsage = () => {
   const invalidate = useInvalidateServiceQueries();

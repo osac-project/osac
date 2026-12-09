@@ -11,11 +11,10 @@ import {
   Tabs,
 } from '@patternfly/react-core';
 
-import { QuotaLimitRequestState } from '@osac/types';
 import {
   useEnabledQuotaServices,
+  usePendingQuotaLimitRequests,
   useQuotaDimensions,
-  useQuotaLimitRequests,
   useQuotaUsage,
 } from '@osac/ui-components/api/v1/quota';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
@@ -42,11 +41,9 @@ const TenantQuotasPage = () => {
   const [activeTab, setActiveTab] = useState<QuotasTabId>('ceiling');
   const [requestOpen, setRequestOpen] = useState(false);
   const { data: usage, isLoading, error } = useQuotaUsage(tenantId);
-  const { data: requests } = useQuotaLimitRequests(tenantId);
-
-  const pendingRequests =
-    requests?.items.filter((request) => request.status?.state === QuotaLimitRequestState.PENDING) ??
-    [];
+  const { data: pending } = usePendingQuotaLimitRequests(tenantId);
+  const pendingRequests = pending?.items ?? [];
+  const pendingCount = pending?.total ?? 0;
 
   const projects = useMemo(
     () => (usage?.projects ?? []).filter((project) => project.project !== ''),
@@ -118,9 +115,7 @@ const TenantQuotasPage = () => {
               title={
                 <>
                   <TabTitleText>{t('Requests')}</TabTitleText>
-                  {pendingRequests.length > 0 ? (
-                    <Badge isRead>{pendingRequests.length}</Badge>
-                  ) : null}
+                  {pendingCount > 0 ? <Badge isRead>{pendingCount}</Badge> : null}
                 </>
               }
             >

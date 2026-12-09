@@ -73,9 +73,9 @@ var _ = Describe("Billing provider status", Label("billing"), func() {
 })
 
 // These specs point the deployed grpc-server at a deterministic stub M360 server through the real M360 settings
-// (OSAC_BILLING_PROVIDER=m360), mounted at the chart's paths, so they exercise the real adapter. The stub runs in this
+// (--billing-provider=m360), mounted at the chart's paths, so they exercise the real adapter. The stub runs in this
 // test process and serves TLS with a certificate for the host of its URL, signed by a test CA that the specs mount as
-// OSAC_BILLING_CA_FILE. The cluster must reach the stub, which depends on the environment, so the specs are skipped
+// --billing-ca-file. The cluster must reach the stub, which depends on the environment, so the specs are skipped
 // unless both variables are set:
 //
 //	OSAC_IT_BILLING_STUB_LISTEN  address to bind, such as 0.0.0.0:18443

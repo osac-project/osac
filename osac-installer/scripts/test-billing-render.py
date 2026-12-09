@@ -72,23 +72,23 @@ def check_disabled() -> None:
         doc = select_one(
             render(profile), lambda d: GRPC_SOURCE in d, f"gRPC server Deployment for {profile}"
         )
-        assert "OSAC_BILLING" not in doc and "billing" not in doc, profile
+        assert "--billing-" not in doc and "billing" not in doc, profile
 
 
 def check_configured() -> None:
-    """A fully configured provider renders its env vars and Secret mount."""
+    """A fully configured provider renders its billing flags and Secret mount."""
     doc = grpc_server(provider_args())
     assert "secretName: billing-token" in doc
     assert "path: credential" in doc and "key: api-token" in doc
-    for want in (
-        'OSAC_BILLING_PROVIDER\n          value: "m360"',
-        'OSAC_BILLING_BASE_URL\n          value: "https://billing.example.com/api/v1/external"',
-        "OSAC_BILLING_CREDENTIAL_FILE",
-        'OSAC_BILLING_RETRY_COUNT\n          value: "3"',
-        'OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD\n          value: "5"',
-    ):
-        assert want in doc, want
-    check_grpc_env(doc)
+    assert billing_flags(doc) == {
+        "--billing-provider": "m360",
+        "--billing-base-url": "https://billing.example.com/api/v1/external",
+        "--billing-credential-file": "/etc/fulfillment-grpc-server/billing/credential",
+        "--billing-retry-count": "3",
+        "--billing-pricing-breaker-failure-threshold": "5",
+        "--billing-pricing-breaker-failure-window-seconds": "30",
+        "--billing-pricing-breaker-open-seconds": "30",
+    }, billing_flags(doc)
 
 
 def grpc_pod(doc: str) -> tuple[dict, dict]:
@@ -98,27 +98,20 @@ def grpc_pod(doc: str) -> tuple[dict, dict]:
     return spec, container
 
 
-def container_env(doc: str, name: str) -> dict[str, str]:
-    """Return the named container's environment as a name-to-value mapping."""
-    spec = yaml.safe_load(doc.split("\n", 1)[1])["spec"]["template"]["spec"]
-    (container,) = [c for c in spec["containers"] if c["name"] == name]
-    return {item["name"]: item["value"] for item in container.get("env", [])}
-
-
-def check_grpc_env(doc: str) -> None:
-    """The gRPC server container has exactly one env key holding a valid list."""
+def billing_flags(doc: str) -> dict[str, str]:
+    """Return the billing flags of the gRPC server command as a name-to-value mapping."""
     _, container = grpc_pod(doc)
-    assert sum(1 for line in doc.splitlines() if line == "        env:") == 1, "duplicate env key"
-    env = container["env"]
-    assert isinstance(env, list) and env, env
-    for item in env:
-        assert set(item) == {"name", "value"} and item["value"] != "", item
-
+    flags = {}
+    for arg in container["command"]:
+        if arg.startswith("--billing-"):
+            name, _, value = arg.partition("=")
+            assert name not in flags, f"duplicate {name}"
+            flags[name] = value
+    return flags
 
 def check_ca_secret() -> None:
-    """caSecret adds a CA volume, a read-only mount and the env var; unset renders none."""
+    """caSecret adds a CA volume, a read-only mount and the flag; unset renders none."""
     doc = grpc_server(provider_args(CA_SECRET))
-    check_grpc_env(doc)
     spec, container = grpc_pod(doc)
     (volume,) = [v for v in spec["volumes"] if v["name"] == "billing-ca"]
     assert volume["secret"] == {
@@ -127,13 +120,11 @@ def check_ca_secret() -> None:
     }, volume
     (mount,) = [m for m in container["volumeMounts"] if m["name"] == "billing-ca"]
     assert mount == {"name": "billing-ca", "mountPath": CA_MOUNT_PATH, "readOnly": True}, mount
-    env = {item["name"]: item["value"] for item in container["env"]}
-    assert env["OSAC_BILLING_CA_FILE"] == f"{CA_MOUNT_PATH}/ca.crt", env
+    assert billing_flags(doc)["--billing-ca-file"] == f"{CA_MOUNT_PATH}/ca.crt"
     assert "secretName: billing-token" in doc, "credential mount lost"
 
     doc = grpc_server(provider_args())
-    assert "billing-ca" not in doc and "OSAC_BILLING_CA_FILE" not in doc, "CA rendered unset"
-
+    assert "billing-ca" not in doc and "billing-ca-file" not in doc, "CA rendered unset"
 
 def standalone_result(
     extra: list[str], provider: bool = True
@@ -157,38 +148,40 @@ def standalone(extra: list[str], provider: bool = True) -> str:
     return result.stdout
 
 
+def standalone_grpc(extra: list[str]) -> str:
+    """Render the service subchart alone and return its gRPC server Deployment."""
+    docs = standalone(extra).split("\n---\n")
+    return select_one(docs, lambda d: STANDALONE_GRPC_SOURCE in d, "gRPC server Deployment")
+
+
 def check_standalone_subchart() -> None:
-    """The subchart alone renders the billing environment with the default retry and breaker values."""
-    docs = standalone([]).split("\n---\n")
-    doc = select_one(docs, lambda d: STANDALONE_GRPC_SOURCE in d, "gRPC server Deployment")
-    check_grpc_env(doc)
-    assert 'OSAC_BILLING_RETRY_COUNT\n          value: "3"' in doc
+    """The subchart alone renders the billing flags with the default retry and breaker values."""
+    doc = standalone_grpc([])
+    assert billing_flags(doc)["--billing-retry-count"] == "3", billing_flags(doc)
     breaker = "global.billing.tuning.pricingBreaker"
     leaves = {
-        "failureThreshold": ("FAILURE_THRESHOLD", 5),
-        "failureWindowSeconds": ("FAILURE_WINDOW_SECONDS", 30),
-        "openSeconds": ("OPEN_SECONDS", 30),
+        "failureThreshold": ("failure-threshold", 5),
+        "failureWindowSeconds": ("failure-window-seconds", 30),
+        "openSeconds": ("open-seconds", 30),
     }
-    for env, default in leaves.values():
-        assert f'OSAC_BILLING_PRICING_BREAKER_{env}\n          value: "{default}"' in doc, env
+    for flag, default in leaves.values():
+        assert billing_flags(doc)[f"--billing-pricing-breaker-{flag}"] == str(default), flag
     # A zero is valid for retryCount, but not for any breaker field.
-    manifest = standalone(["--set", "global.billing.tuning.retryCount=0"])
-    assert 'OSAC_BILLING_RETRY_COUNT\n          value: "0"' in manifest
-    for key, (env, _) in leaves.items():
+    manifest = standalone_grpc(["--set", "global.billing.tuning.retryCount=0"])
+    assert billing_flags(manifest)["--billing-retry-count"] == "0"
+    for key in leaves:
         result = standalone_result(["--set", f"{breaker}.{key}=0"])
         assert result.returncode != 0, f"standalone {key}=0 passed validation"
         assert key in result.stderr, result.stderr
 
     # The standalone schema enforces the loader's duration limits.
-    manifest = standalone([
+    manifest = standalone_grpc([
         "--set", f"{breaker}.failureWindowSeconds=9223372036",
         "--set", f"{breaker}.openSeconds=9223372036",
     ])
-    for env, maximum in (
-        ("PRICING_BREAKER_FAILURE_WINDOW_SECONDS", 9223372036),
-        ("PRICING_BREAKER_OPEN_SECONDS", 9223372036),
-    ):
-        assert f'OSAC_BILLING_{env}\n          value: "{maximum}"' in manifest, env
+    flags = billing_flags(manifest)
+    assert flags["--billing-pricing-breaker-failure-window-seconds"] == "9223372036", flags
+    assert flags["--billing-pricing-breaker-open-seconds"] == "9223372036", flags
 
     for key, maximum in (
         ("pricingBreaker.failureWindowSeconds", 9223372037),
@@ -202,21 +195,23 @@ def check_standalone_subchart() -> None:
     with tempfile.TemporaryDirectory(prefix="billing-values-") as temp_dir:
         values = pathlib.Path(temp_dir) / "tuning.yaml"
         values.write_text(yaml.safe_dump({"global": {"billing": {"tuning": tuning}}}), encoding="utf-8")
-        manifest = standalone(["--values", str(values)])
-    for env in ["RETRY_COUNT"] + [f"PRICING_BREAKER_{env}" for env, _ in leaves.values()]:
-        assert f'OSAC_BILLING_{env}\n          value: "1000000"' in manifest, env
-
+        manifest = standalone_grpc(["--values", str(values)])
+    flags = billing_flags(manifest)
+    assert flags["--billing-retry-count"] == "1000000", flags
+    for flag, _ in leaves.values():
+        assert flags[f"--billing-pricing-breaker-{flag}"] == "1000000", flag
 
 def check_standalone_publisher() -> None:
-    """The event publisher gets the provider name only, and nothing when the provider is unset."""
+    """The event publisher gets the provider key as a flag only, and nothing when the provider is unset."""
     docs = standalone([]).split("\n---\n")
     doc = select_one(docs, lambda d: STANDALONE_PUBLISHER_SOURCE in d, "event publisher Deployment")
-    env = container_env(doc, "event-publisher")
-    assert env == {"OSAC_BILLING_PROVIDER": "m360"}, env
+    assert "        - --billing-provider=m360\n" in doc, "event publisher billing flag missing"
+    assert "--billing-base-url" not in doc, "event publisher should only get the provider key"
 
     docs = standalone([], provider=False).split("\n---\n")
     doc = select_one(docs, lambda d: STANDALONE_PUBLISHER_SOURCE in d, "event publisher Deployment")
-    assert "OSAC_BILLING" not in doc, "billing environment rendered without a provider"
+    assert "--billing-provider" not in doc, "billing flag rendered without a provider"
+    assert "--billing-" not in doc, "billing flags rendered without a provider"
 
 
 def check_rejected(extra: list[str], why: str, reason: str) -> None:

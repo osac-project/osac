@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -92,17 +93,17 @@ func configureBillingStub(ctx context.Context, stub *billingstub.Stub, listen, s
 			{Name: "billing-credential", MountPath: "/etc/fulfillment-grpc-server/billing", ReadOnly: true},
 			{Name: "billing-ca", MountPath: "/etc/fulfillment-grpc-server/billing-ca", ReadOnly: true},
 		},
-		env: []corev1.EnvVar{
-			{Name: "OSAC_BILLING_PROVIDER", Value: "m360"},
+		command: []string{
+			"--billing-provider=m360",
 			// The base URL carries the whole path to the provider API; the stub speaks the M360 one.
-			{Name: "OSAC_BILLING_BASE_URL", Value: stubURL + "/api/v1/external"},
-			{Name: "OSAC_BILLING_CREDENTIAL_FILE", Value: billingStubCredentialFile},
-			{Name: "OSAC_BILLING_CA_FILE", Value: "/etc/fulfillment-grpc-server/billing-ca/ca.crt"},
+			"--billing-base-url=" + stubURL + "/api/v1/external",
+			"--billing-credential-file=" + billingStubCredentialFile,
+			"--billing-ca-file=/etc/fulfillment-grpc-server/billing-ca/ca.crt",
 			// The chart's tuning defaults, which it always renders with a provider.
-			{Name: "OSAC_BILLING_RETRY_COUNT", Value: "3"},
-			{Name: "OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD", Value: "5"},
-			{Name: "OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS", Value: "30"},
-			{Name: "OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS", Value: "30"},
+			"--billing-retry-count=3",
+			"--billing-pricing-breaker-failure-threshold=5",
+			"--billing-pricing-breaker-failure-window-seconds=30",
+			"--billing-pricing-breaker-open-seconds=30",
 		},
 	}
 	// Register before the first write: a failed request may have been accepted by the API server.
@@ -152,7 +153,7 @@ type billingStubPatch struct {
 	deploymentSetupRejected bool
 	volumes                 []corev1.Volume
 	mounts                  []corev1.VolumeMount
-	env                     []corev1.EnvVar
+	command                 []string
 }
 
 func billingDeploymentKey() crclient.ObjectKey {
@@ -213,8 +214,8 @@ func (p billingStubPatch) edit(template *corev1.PodTemplateSpec, add bool) error
 		if err := editBillingStubEntries(&container.VolumeMounts, p.mounts, func(m corev1.VolumeMount) string { return m.MountPath }, add); err != nil {
 			return fmt.Errorf("billing stub volume mounts: %w", err)
 		}
-		if err := editBillingStubEntries(&container.Env, p.env, func(e corev1.EnvVar) string { return e.Name }, add); err != nil {
-			return fmt.Errorf("billing stub environment: %w", err)
+		if err := editBillingStubEntries(&container.Command, p.command, billingFlagName, add); err != nil {
+			return fmt.Errorf("billing stub command: %w", err)
 		}
 	}
 	if add {
@@ -226,6 +227,12 @@ func (p billingStubPatch) edit(template *corev1.PodTemplateSpec, add bool) error
 		delete(template.Annotations, billingStubOwner)
 	}
 	return nil
+}
+
+// billingFlagName returns the flag name of a command argument, so a flag is matched whatever its value.
+func billingFlagName(arg string) string {
+	name, _, _ := strings.Cut(arg, "=")
+	return name
 }
 
 // Add only absent entries, and remove only exact fixture entries. A concurrent edit to a fixture entry

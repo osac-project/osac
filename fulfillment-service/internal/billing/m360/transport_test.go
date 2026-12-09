@@ -328,14 +328,14 @@ var _ = Describe("M360 TLS", func() {
 // tlsAdapter builds the adapter the way startup does, trusting the PEM roots in ca.
 func tlsAdapter(url string, ca []byte) billing.Adapter {
 	env := map[string]string{
-		"OSAC_BILLING_PROVIDER":                               billing.KeyM360,
-		"OSAC_BILLING_BASE_URL":                               url + "/api/v1/external",
-		"OSAC_BILLING_CREDENTIAL_FILE":                        "/billing/credential",
-		"OSAC_BILLING_CA_FILE":                                "/billing/ca.pem",
-		"OSAC_BILLING_RETRY_COUNT":                            "0",
-		"OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD":      "5",
-		"OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS": "30",
-		"OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS":           "30",
+		"billing-provider":                               billing.KeyM360,
+		"billing-base-url":                               url + "/api/v1/external",
+		"billing-credential-file":                        "/billing/credential",
+		"billing-ca-file":                                "/billing/ca.pem",
+		"billing-retry-count":                            "0",
+		"billing-pricing-breaker-failure-threshold":      "5",
+		"billing-pricing-breaker-failure-window-seconds": "30",
+		"billing-pricing-breaker-open-seconds":           "30",
 	}
 	files := map[string][]byte{"/billing/credential": []byte(testToken), "/billing/ca.pem": ca}
 	cfg, err := billing.LoadConfig(func(k string) string { return env[k] },

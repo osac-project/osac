@@ -148,9 +148,7 @@ spec:
         - --kafka-topic-prefix={{ .Values.global.eventTopicPrefix | default "osac.events." }}
         - --ca-file=/etc/ca-bundle/bundle.pem
         {{- if $billingProvider }}
-        env:
-        - name: OSAC_BILLING_PROVIDER
-          value: {{ $billingProvider.key | quote }}
+        - --billing-provider={{ $billingProvider.key }}
         {{- end }}
         ports:
         - name: grpc

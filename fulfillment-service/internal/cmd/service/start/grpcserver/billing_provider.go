@@ -21,18 +21,18 @@ import (
 )
 
 // newBillingProvider resolves the deployment's billing state once at startup. It is the only place that reads the
-// billing environment and credential file, and it makes no provider call: with no provider configured no adapter is
+// billing flags and credential file, and it makes no provider call: with no provider configured no adapter is
 // built, and with one configured the adapter is only constructed here and used when a request needs it.
 //
 // A provider that is named but unusable, whether its settings are incomplete or its credential file is unreadable,
 // stays configured and carries the error, so the status reports UNAVAILABLE rather than NOT_CONFIGURED.
-func newBillingProvider(getenv func(string) string, readFile func(string) ([]byte, error),
+func newBillingProvider(lookup func(string) string, readFile func(string) ([]byte, error),
 	logger *slog.Logger) *billing.Provider {
-	key := getenv("OSAC_BILLING_PROVIDER")
+	key := lookup(billing.FlagProvider)
 	if key == "" {
 		return billing.NewProvider("", nil, nil)
 	}
-	cfg, err := billing.LoadConfig(getenv, readFile)
+	cfg, err := billing.LoadConfig(lookup, readFile)
 	if err != nil {
 		// The value is raw deployment config, so log it only when it is the known key.
 		logged := "unrecognized"

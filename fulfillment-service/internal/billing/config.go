@@ -82,10 +82,10 @@ const (
 	defaultBreakerSeconds   = 30
 )
 
-// LoadConfig builds a Config from the deployment: OSAC_BILLING_PROVIDER, OSAC_BILLING_BASE_URL,
-// OSAC_BILLING_CREDENTIAL_FILE (a mounted Secret file), the optional OSAC_BILLING_RETRY_COUNT and
-// OSAC_BILLING_PRICING_BREAKER_* settings, which fall back to the defaults above when absent, and the optional
-// OSAC_BILLING_CA_FILE (PEM roots trusted on top of the system ones). An unset provider means billing is off and
+// LoadConfig builds a Config from the billing flags, which lookup returns by flag name: billing-provider,
+// billing-base-url, billing-credential-file (a mounted Secret file), the optional billing-retry-count and
+// billing-pricing-breaker-* settings, which fall back to the defaults above when absent, and the optional
+// billing-ca-file (PEM roots trusted on top of the system ones). An unset provider means billing is off and
 // yields a zero Config with no error.
 //
 // It validates every setting it reads: the base URL and the credential file must be present, each numeric setting
@@ -93,20 +93,20 @@ const (
 // and open seconds must fit in a time.Duration. Incomplete or invalid settings fail with NOT_CONFIGURED; an unreadable
 // or empty credential file, or a CA file without a certificate, fails with UNAVAILABLE. Errors never carry the
 // credential, path or URL.
-func LoadConfig(getenv func(string) string, readFile func(string) ([]byte, error)) (Config, error) {
+func LoadConfig(lookup func(string) string, readFile func(string) ([]byte, error)) (Config, error) {
 	const op = "load config"
-	provider := getenv("OSAC_BILLING_PROVIDER")
+	provider := lookup(FlagProvider)
 	if provider == "" {
 		return Config{}, nil
 	}
-	file := getenv("OSAC_BILLING_CREDENTIAL_FILE")
-	cfg := Config{BaseURL: getenv("OSAC_BILLING_BASE_URL")}
-	retries, retriesOK := intAtLeast(getenv("OSAC_BILLING_RETRY_COUNT"), 0, defaultRetryCount)
+	file := lookup(FlagCredentialFile)
+	cfg := Config{BaseURL: lookup(FlagBaseURL)}
+	retries, retriesOK := intAtLeast(lookup(FlagRetryCount), 0, defaultRetryCount)
 	threshold, thresholdOK := intAtLeast(
-		getenv("OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD"), 1, defaultBreakerThreshold)
+		lookup(FlagBreakerFailureThreshold), 1, defaultBreakerThreshold)
 	window, windowOK := intAtLeast(
-		getenv("OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS"), 1, defaultBreakerSeconds)
-	open, openOK := intAtLeast(getenv("OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS"), 1, defaultBreakerSeconds)
+		lookup(FlagBreakerFailureWindowSeconds), 1, defaultBreakerSeconds)
+	open, openOK := intAtLeast(lookup(FlagBreakerOpenSeconds), 1, defaultBreakerSeconds)
 	// Not a policy limit: more seconds than a Duration holds would wrap negative and silently break the breaker.
 	const maxSeconds = math.MaxInt64 / int64(time.Second)
 	if provider != KeyM360 || cfg.BaseURL == "" || file == "" ||
@@ -121,7 +121,7 @@ func LoadConfig(getenv func(string) string, readFile func(string) ([]byte, error
 		return Config{}, &Error{Reason: ReasonUnavailable, Op: op}
 	}
 	cfg.Credential = cred
-	if caFile := getenv("OSAC_BILLING_CA_FILE"); caFile != "" {
+	if caFile := lookup(FlagCAFile); caFile != "" {
 		pem, err := readFile(caFile)
 		roots, rootsErr := x509.SystemCertPool()
 		if err != nil || rootsErr != nil || !roots.AppendCertsFromPEM(pem) {

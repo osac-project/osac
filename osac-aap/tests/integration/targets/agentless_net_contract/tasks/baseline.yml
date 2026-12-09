@@ -530,6 +530,143 @@
               - not _saved.present
               - _saved.tombstoned
 
+        - name: Set a provider management destination
+          ansible.builtin.set_fact:
+            agentless_net_contract_management_destination:
+              address: 192.0.2.20
+              routing_domain:
+                type: provider_management
+
+        - name: Set a valid provider management attachment input
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars:
+              manager: "{{ agentless_net_contract_manager }}"
+              task: attach_external_ip
+              tenant: "{{ agentless_net_contract_tenant }}"
+              resource: "{{ agentless_net_contract_eia }}"
+              external_ip: "{{ agentless_net_contract_external_ip_snapshot }}"
+              destination: "{{ agentless_net_contract_management_destination }}"
+            sft_label: provider-management-attach-not-enabled
+            agentless_net_contract_expect: final
+
+        - name: Confirm valid provider management attach is not yet enabled
+          ansible.builtin.include_tasks: run_playbook.yaml
+          vars:
+            sft_message: AgentlessNet provider_management ExternalIPAttachment is not enabled.
+
+        - name: Set a valid provider management detach input
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars: >-
+              {{ agentless_net_contract_job_vars | combine({'task': 'detach_external_ip'}) }}
+            sft_label: provider-management-detach-not-enabled
+            agentless_net_contract_expect: final
+
+        - name: Confirm valid provider management detach is not yet enabled
+          ansible.builtin.include_tasks: run_playbook.yaml
+          vars:
+            sft_message: AgentlessNet provider_management ExternalIPAttachment is not enabled.
+
+        - name: Reject a management domain carrying a tenant reference
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars: >-
+              {{ agentless_net_contract_job_vars
+                 | combine({'destination': {
+                       'address': '192.0.2.20',
+                       'routing_domain': {
+                         'type': 'provider_management',
+                         'virtual_network_id': agentless_net_contract_vn_id
+                       }
+                     }}) }}
+            sft_label: provider-management-tenant-reference
+            agentless_net_contract_expect: final
+
+        - name: Run a management attachment carrying a tenant reference
+          ansible.builtin.include_tasks: run_playbook.yaml
+          vars:
+            sft_message: AgentlessNet received invalid provider_management ExternalIPAttachment input.
+
+        - name: Reject a management domain with an invalid external address
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars: >-
+              {{ agentless_net_contract_job_vars
+                 | combine({'external_ip': {
+                       'id': agentless_net_contract_eip_id,
+                       'address': '192.0.2.300'
+                     }}) }}
+            sft_label: provider-management-invalid-external-address
+            agentless_net_contract_expect: final
+
+        - name: Run a management attachment with an invalid external address
+          ansible.builtin.include_tasks: run_playbook.yaml
+          vars:
+            sft_message: AgentlessNet received invalid provider_management ExternalIPAttachment input.
+
+        - name: Reject a management domain with an invalid destination address
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars: >-
+              {{ agentless_net_contract_job_vars
+                 | combine({'external_ip': agentless_net_contract_external_ip_snapshot,
+                            'destination': {
+                              'address': 'not-an-ip',
+                              'routing_domain': {'type': 'provider_management'}
+                            }}) }}
+            sft_label: provider-management-invalid-destination-address
+            agentless_net_contract_expect: final
+
+        - name: Run a management attachment with an invalid destination address
+          ansible.builtin.include_tasks: run_playbook.yaml
+          vars:
+            sft_message: AgentlessNet received invalid provider_management ExternalIPAttachment input.
+
+        - name: Reject an unsupported attachment routing domain
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars: >-
+              {{ agentless_net_contract_job_vars
+                 | combine({'destination': {
+                       'address': '192.0.2.20',
+                       'routing_domain': {'type': 'tenant_network_typo'}
+                     }}) }}
+            sft_label: unsupported-attachment-routing-domain
+            agentless_net_contract_expect: final
+
+        - name: Run an attachment with an unsupported routing domain
+          ansible.builtin.include_tasks: run_playbook.yaml
+          vars:
+            sft_message: AgentlessNet received an unsupported ExternalIPAttachment routing domain.
+
+        - name: Reject a destination without a routing domain
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars: >-
+              {{ agentless_net_contract_job_vars
+                 | combine({'destination': {'address': '192.0.2.20'}}) }}
+            sft_label: attachment-missing-routing-domain
+            agentless_net_contract_expect: final
+
+        - name: Run an attachment without a routing domain
+          ansible.builtin.include_tasks: run_playbook.yaml
+          vars:
+            sft_message: AgentlessNet received invalid ExternalIPAttachment input.
+
+        - name: Confirm rejected management input left no saved state
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/../files/inspect_state.py"
+              - "{{ agentless_net_contract_state_file }}"
+              - external_ip_attachment
+              - "{{ agentless_net_contract_eia.id }}"
+          args:
+            chdir: "{{ playbook_dir }}/../../../../../"
+          register: agentless_net_contract_eia_rejected_state
+          changed_when: false
+
+        - name: Verify rejected management input wrote no provider state
+          vars:
+            _saved: "{{ agentless_net_contract_eia_rejected_state.stdout | from_json }}"
+          ansible.builtin.assert:
+            that:
+              - not _saved.present
+
         - name: Release ExternalIP by API ID
           ansible.builtin.set_fact:
             agentless_net_contract_job_vars:

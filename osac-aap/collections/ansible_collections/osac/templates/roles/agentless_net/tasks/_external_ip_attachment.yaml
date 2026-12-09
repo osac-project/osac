@@ -7,20 +7,65 @@
         agentless_net_expected_kind: ExternalIPAttachment
         agentless_net_expected_tasks: [attach_external_ip, detach_external_ip]
 
-    - name: Validate controller-supplied ExternalIP and destination
+    - name: Validate the AgentlessNet ExternalIPAttachment snapshot
       ansible.builtin.assert:
         that:
           - osac_job_vars.external_ip is mapping
           - osac_job_vars.external_ip.id is string
+          - >-
+            osac_job_vars.external_ip.id is match('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
           - osac_job_vars.external_ip.address is string
           - osac_job_vars.destination is mapping
           - osac_job_vars.destination.address is string
           - osac_job_vars.destination.routing_domain is mapping
+          - osac_job_vars.destination.routing_domain.type is string
+        fail_msg: AgentlessNet received invalid ExternalIPAttachment input.
+      no_log: true
+
+    - name: Select the AgentlessNet ExternalIPAttachment routing domain
+      ansible.builtin.set_fact:
+        _agentless_net_attachment_routing_domain: "{{ osac_job_vars.destination.routing_domain.type }}"
+      no_log: true
+
+    - name: Validate a tenant VirtualNetwork ExternalIPAttachment destination
+      when: _agentless_net_attachment_routing_domain == 'tenant_virtual_network'
+      ansible.builtin.assert:
+        that:
           - osac_job_vars.destination.routing_domain.type == 'tenant_virtual_network'
           - osac_job_vars.destination.routing_domain.virtual_network_id is string
           - osac_job_vars.destination.routing_domain.subnet_id is string
-        fail_msg: AgentlessNet requires a tenant VirtualNetwork destination snapshot.
+        fail_msg: AgentlessNet received invalid tenant_virtual_network ExternalIPAttachment input.
       no_log: true
+
+    - name: Validate a provider_management ExternalIPAttachment destination
+      when: _agentless_net_attachment_routing_domain == 'provider_management'
+      ansible.builtin.assert:
+        that:
+          - osac_job_vars.destination.routing_domain.keys() | list | sort == ['type']
+          - osac_job_vars.external_ip.address is ansible.utils.ipv4
+          - osac_job_vars.external_ip.address != '0.0.0.0'
+          - >-
+            osac_job_vars.external_ip.address | ansible.utils.ipaddr('address')
+            == osac_job_vars.external_ip.address
+          - osac_job_vars.destination.address is ansible.utils.ipv4
+          - osac_job_vars.destination.address != '0.0.0.0'
+          - >-
+            osac_job_vars.destination.address | ansible.utils.ipaddr('address')
+            == osac_job_vars.destination.address
+        fail_msg: AgentlessNet received invalid provider_management ExternalIPAttachment input.
+      no_log: true
+
+    - name: Reject an unsupported AgentlessNet ExternalIPAttachment routing domain
+      when: >-
+        _agentless_net_attachment_routing_domain not in
+        ['tenant_virtual_network', 'provider_management']
+      ansible.builtin.fail:
+        msg: AgentlessNet received an unsupported ExternalIPAttachment routing domain.
+
+    - name: Stop before enabling AgentlessNet provider_management attachments
+      when: _agentless_net_attachment_routing_domain == 'provider_management'
+      ansible.builtin.fail:
+        msg: AgentlessNet provider_management ExternalIPAttachment is not enabled.
 
     - name: Classify provider failures as retryable
       ansible.builtin.set_fact:

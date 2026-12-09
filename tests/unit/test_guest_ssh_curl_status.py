@@ -8,12 +8,11 @@ from tests.e2e.networking.vmaas import guest_ssh
 
 
 def _patch_curl_result(monkeypatch: pytest.MonkeyPatch, output: str, curl_rc: int) -> None:
-    monkeypatch.setattr(guest_ssh, "_run_curl", lambda *_, **__: (output, curl_rc))
+    monkeypatch.setattr(guest_ssh, "_run_curl", lambda *_, **__: (output, curl_rc, "192.0.2.10"))
 
 
 def test_timeout_without_http_status_is_inconclusive(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_curl_result(monkeypatch, "curl: (28) Operation timed out\n__OSAC_HTTP_STATUS__000", 28)
-    monkeypatch.setattr(guest_ssh, "_egress_target_ip", lambda: "192.0.2.10")
     monkeypatch.setattr(guest_ssh, "tcp_state", lambda *_, **__: "open")
 
     with pytest.raises(RuntimeError, match="timed out after TCP state open"):
@@ -22,7 +21,6 @@ def test_timeout_without_http_status_is_inconclusive(monkeypatch: pytest.MonkeyP
 
 def test_timeout_with_blocked_tcp_counts_as_no_egress(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch_curl_result(monkeypatch, "curl: (28) Connection timed out\n__OSAC_HTTP_STATUS__000", 28)
-    monkeypatch.setattr(guest_ssh, "_egress_target_ip", lambda: "192.0.2.10")
     tcp_state = Mock(return_value="blocked")
     monkeypatch.setattr(guest_ssh, "tcp_state", tcp_state)
 

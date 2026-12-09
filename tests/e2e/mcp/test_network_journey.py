@@ -44,6 +44,8 @@ from tests.e2e.networking.teardown import (
 )
 from tests.e2e.networking.vmaas import guest_ssh, stack
 
+pytestmark = [pytest.mark.mcp, pytest.mark.regression, pytest.mark.requires_vmaas]
+
 _TENANT_ANNOTATION = "osac.openshift.io/tenant"
 _HINT = stack.EXTERNAL_PATH_HINT
 _PUBLIC_SERVICES = {
@@ -796,7 +798,9 @@ def test_network_journey(
     )
     _assert_nat_egress(network)
 
-    later_session = MCPClient(endpoint=mcp_url, token_factory=mcp_token_source_tenant1)
+    later_session = MCPClient(
+        endpoint=mcp_url, token_factory=mcp_token_source_tenant1, ca_certificate=mcp_ca_certificate
+    )
     later_session.connect()
     try:
         for resource_type, resource_id, expected_state in (

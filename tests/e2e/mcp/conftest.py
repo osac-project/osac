@@ -68,9 +68,17 @@ def _describe_cleanup_error(exc: BaseException) -> str:
     return type(exc).__name__
 
 
+def _require_https_url(url: str, label: str) -> None:
+    parsed = urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        pytest.fail(f"The {label} must be HTTPS with a hostname")
+
+
 @pytest.fixture(scope="session")
 def mcp_url(namespace: str, cluster_domain: str) -> str:
-    return env("OSAC_MCP_URL", f"https://fulfillment-mcp-server-{namespace}.{cluster_domain}")
+    url = env("OSAC_MCP_URL", f"https://fulfillment-mcp-server-{namespace}.{cluster_domain}")
+    _require_https_url(url, "MCP endpoint URL")
+    return url
 
 
 @pytest.fixture
@@ -267,8 +275,9 @@ def mcp_reader_credentials(
 
 @pytest.fixture
 def mcp_client_factory(
-    mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_username: str, jwt_password: str
+    mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_username: str, jwt_password: str, mcp_ca_certificate: str
 ) -> Callable[..., MCPClient]:
+    _require_https_url(keycloak_url, "Keycloak issuer URL")
     resource_url = f"{mcp_url.rstrip('/')}/"
 
     def factory(username: str = jwt_username, password: str = jwt_password) -> MCPClient:
@@ -280,7 +289,9 @@ def mcp_client_factory(
                 username=username,
                 password=password,
                 resource_url=resource_url,
+                ca_certificate=mcp_ca_certificate,
             ),
+            ca_certificate=mcp_ca_certificate,
         )
         try:
             client.connect()
@@ -325,13 +336,10 @@ def mcp_ca_certificate(k8s_hub_client: K8sClient, tmp_path_factory: pytest.TempP
 
 
 def _mcp_token_source(
-    *, mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_password: str, username: str
+    *, mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_password: str, username: str, ca_certificate: str
 ) -> Callable[[], str]:
     resource_url = f"{mcp_url.rstrip('/')}/"
-    issuer_url = f"{keycloak_url.rstrip('/')}/realms/{keycloak_realm}"
-    parsed_issuer = urlsplit(issuer_url)
-    if parsed_issuer.scheme != "https" or not parsed_issuer.hostname:
-        pytest.fail("The Keycloak issuer URL must be HTTPS with a hostname")
+    _require_https_url(keycloak_url, "Keycloak issuer URL")
 
     def token_source() -> str:
         return get_mcp_token(
@@ -340,6 +348,7 @@ def _mcp_token_source(
             username=username,
             password=jwt_password,
             resource_url=resource_url,
+            ca_certificate=ca_certificate,
         )
 
     return token_source
@@ -347,7 +356,7 @@ def _mcp_token_source(
 
 @pytest.fixture(scope="module")
 def mcp_token_source_tenant1(
-    mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_password: str
+    mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_password: str, mcp_ca_certificate: str
 ) -> Callable[[], str]:
     return _mcp_token_source(
         mcp_url=mcp_url,
@@ -355,12 +364,13 @@ def mcp_token_source_tenant1(
         keycloak_realm=keycloak_realm,
         jwt_password=jwt_password,
         username="tenant1_admin",
+        ca_certificate=mcp_ca_certificate,
     )
 
 
 @pytest.fixture(scope="module")
 def mcp_token_source_tenant2(
-    mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_password: str
+    mcp_url: str, keycloak_url: str, keycloak_realm: str, jwt_password: str, mcp_ca_certificate: str
 ) -> Callable[[], str]:
     return _mcp_token_source(
         mcp_url=mcp_url,
@@ -368,12 +378,15 @@ def mcp_token_source_tenant2(
         keycloak_realm=keycloak_realm,
         jwt_password=jwt_password,
         username="tenant2_admin",
+        ca_certificate=mcp_ca_certificate,
     )
 
 
 @pytest.fixture(scope="module")
-def mcp_tenant1(mcp_url: str, mcp_token_source_tenant1: Callable[[], str]) -> Iterator[MCPClient]:
-    client = MCPClient(endpoint=mcp_url, token_factory=mcp_token_source_tenant1)
+def mcp_tenant1(
+    mcp_url: str, mcp_token_source_tenant1: Callable[[], str], mcp_ca_certificate: str
+) -> Iterator[MCPClient]:
+    client = MCPClient(endpoint=mcp_url, token_factory=mcp_token_source_tenant1, ca_certificate=mcp_ca_certificate)
     try:
         client.connect()
         yield client
@@ -382,8 +395,10 @@ def mcp_tenant1(mcp_url: str, mcp_token_source_tenant1: Callable[[], str]) -> It
 
 
 @pytest.fixture(scope="module")
-def mcp_tenant2(mcp_url: str, mcp_token_source_tenant2: Callable[[], str]) -> Iterator[MCPClient]:
-    client = MCPClient(endpoint=mcp_url, token_factory=mcp_token_source_tenant2)
+def mcp_tenant2(
+    mcp_url: str, mcp_token_source_tenant2: Callable[[], str], mcp_ca_certificate: str
+) -> Iterator[MCPClient]:
+    client = MCPClient(endpoint=mcp_url, token_factory=mcp_token_source_tenant2, ca_certificate=mcp_ca_certificate)
     try:
         client.connect()
         yield client

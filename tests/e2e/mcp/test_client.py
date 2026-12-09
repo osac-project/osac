@@ -8,6 +8,14 @@ import pytest
 from tests.e2e.mcp.client import MCPClient, get_mcp_token
 
 
+class _SessionStub(SimpleNamespace):
+    def __enter__(self) -> _SessionStub:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        getattr(self, "close", lambda: None)()
+
+
 def _response(*, status_code: int, url: str, headers: dict[str, str] | None = None, text: str = "") -> SimpleNamespace:
     return SimpleNamespace(
         status_code=status_code, url=url, headers=headers or {}, text=text, raise_for_status=lambda: None
@@ -47,7 +55,7 @@ def test_get_mcp_token_allows_same_origin_redirect_and_form(monkeypatch: pytest.
     monkeypatch.setattr(
         "tests.e2e.mcp.client.secrets.token_urlsafe", Mock(side_effect=["test-verifier", "expected-state"])
     )
-    session = SimpleNamespace(
+    session = _SessionStub(
         verify=True,
         get=Mock(
             side_effect=[
@@ -97,7 +105,7 @@ def test_get_mcp_token_handles_split_login_forms_and_verifies_state(monkeypatch:
     monkeypatch.setattr(
         "tests.e2e.mcp.client.secrets.token_urlsafe", Mock(side_effect=["test-verifier", "expected-state"])
     )
-    session = SimpleNamespace(
+    session = _SessionStub(
         verify=True,
         get=Mock(
             return_value=_response(
@@ -138,12 +146,60 @@ def test_get_mcp_token_handles_split_login_forms_and_verifies_state(monkeypatch:
     assert all(call.kwargs["allow_redirects"] is False for call in session.post.call_args_list)
 
 
+def test_get_mcp_token_populates_username_in_combined_password_form(monkeypatch: pytest.MonkeyPatch) -> None:
+    authorization_url = "https://keycloak.example/realms/test/protocol/openid-connect/auth"
+    monkeypatch.setattr(
+        "tests.e2e.mcp.client.secrets.token_urlsafe", Mock(side_effect=["test-verifier", "expected-state"])
+    )
+    session = _SessionStub(
+        verify=True,
+        get=Mock(
+            return_value=_response(
+                status_code=200,
+                url=authorization_url,
+                text='<form action="/realms/test/login-actions/username"><input name="username"></form>',
+            )
+        ),
+        post=Mock(
+            side_effect=[
+                _response(
+                    status_code=200,
+                    url="https://keycloak.example/realms/test/login-actions/username",
+                    text=(
+                        '<form action="/realms/test/login-actions/password">'
+                        '<input name="username"><input name="password"></form>'
+                    ),
+                ),
+                _response(
+                    status_code=302,
+                    url="https://keycloak.example/realms/test/login-actions/password",
+                    headers={"Location": "http://localhost:8091/callback?code=code&state=expected-state"},
+                ),
+                _token_response(),
+            ]
+        ),
+    )
+    monkeypatch.setattr("tests.e2e.mcp.client.requests.Session", lambda: session)
+
+    token = get_mcp_token(
+        keycloak_url="https://keycloak.example",
+        realm="test",
+        username="reader",
+        password="password",
+        resource_url="https://mcp.example",
+    )
+
+    assert token == "test-token"
+    assert session.post.call_args_list[0].kwargs["data"] == {"username": "reader"}
+    assert session.post.call_args_list[1].kwargs["data"] == {"username": "reader", "password": "password"}
+
+
 def test_get_mcp_token_rejects_a_callback_state_mismatch(monkeypatch: pytest.MonkeyPatch) -> None:
     authorization_url = "https://keycloak.example/realms/test/protocol/openid-connect/auth"
     monkeypatch.setattr(
         "tests.e2e.mcp.client.secrets.token_urlsafe", Mock(side_effect=["test-verifier", "expected-state"])
     )
-    session = SimpleNamespace(
+    session = _SessionStub(
         verify=True,
         get=Mock(
             return_value=_response(
@@ -179,12 +235,12 @@ def test_get_mcp_token_rejects_a_callback_state_mismatch(monkeypatch: pytest.Mon
         )
 
 
-def test_get_mcp_token_uses_configured_ca_and_does_not_follow_token_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_get_mcp_token_uses_configured_ca_and_closes_its_session(monkeypatch: pytest.MonkeyPatch) -> None:
     authorization_url = "https://keycloak.example/realms/test/protocol/openid-connect/auth"
     monkeypatch.setattr(
         "tests.e2e.mcp.client.secrets.token_urlsafe", Mock(side_effect=["test-verifier", "expected-state"])
     )
-    session = SimpleNamespace(
+    session = _SessionStub(
         verify=None,
         get=Mock(
             return_value=_response(
@@ -207,7 +263,8 @@ def test_get_mcp_token_uses_configured_ca_and_does_not_follow_token_redirect(mon
             ]
         ),
     )
-    monkeypatch.setenv("SSL_CERT_FILE", "/tmp/osac-ca-bundle.pem")
+    session.close = Mock()
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
     monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
     monkeypatch.setattr("tests.e2e.mcp.client.requests.Session", lambda: session)
 
@@ -217,16 +274,18 @@ def test_get_mcp_token_uses_configured_ca_and_does_not_follow_token_redirect(mon
         username="reader",
         password="password",
         resource_url="https://mcp.example",
+        ca_certificate="/tmp/osac-ca-bundle.pem",
     )
 
     assert token == "test-token"
     assert session.verify == "/tmp/osac-ca-bundle.pem"
     assert session.post.call_args_list[-1].kwargs["allow_redirects"] is False
+    session.close.assert_called_once()
 
 
 def test_get_mcp_token_rejects_cross_origin_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
     authorization_url = "https://keycloak.example/realms/test/protocol/openid-connect/auth"
-    session = SimpleNamespace(
+    session = _SessionStub(
         verify=True,
         get=Mock(
             side_effect=[
@@ -251,7 +310,7 @@ def test_get_mcp_token_rejects_cross_origin_redirect(monkeypatch: pytest.MonkeyP
 
 def test_get_mcp_token_rejects_cross_origin_form(monkeypatch: pytest.MonkeyPatch) -> None:
     authorization_url = "https://keycloak.example/realms/test/protocol/openid-connect/auth"
-    session = SimpleNamespace(
+    session = _SessionStub(
         verify=True,
         get=Mock(
             side_effect=[
@@ -276,7 +335,7 @@ def test_get_mcp_token_rejects_cross_origin_form(monkeypatch: pytest.MonkeyPatch
 
 def test_get_mcp_token_rejects_backslash_authority_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
     authorization_url = "https://keycloak.example/realms/test/protocol/openid-connect/auth"
-    session = SimpleNamespace(
+    session = _SessionStub(
         verify=True,
         get=Mock(
             side_effect=[
@@ -305,7 +364,7 @@ def test_get_mcp_token_rejects_backslash_authority_redirect(monkeypatch: pytest.
 
 def test_get_mcp_token_rejects_backslash_authority_form(monkeypatch: pytest.MonkeyPatch) -> None:
     authorization_url = "https://keycloak.example/realms/test/protocol/openid-connect/auth"
-    session = SimpleNamespace(
+    session = _SessionStub(
         verify=True,
         get=Mock(
             side_effect=[
@@ -355,4 +414,19 @@ def test_mcp_client_closes_the_http_session_when_no_mcp_session_was_issued(monke
     client.close()
 
     session.delete.assert_not_called()
+    session.close.assert_called_once()
+
+
+def test_mcp_client_uses_explicit_ca_certificate(monkeypatch: pytest.MonkeyPatch) -> None:
+    session = Mock()
+    monkeypatch.setattr("tests.e2e.mcp.client.requests.Session", lambda: session)
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+
+    client = MCPClient(
+        endpoint="https://mcp.example", token_factory=lambda: "test-token", ca_certificate="/tmp/osac-ca-bundle.pem"
+    )
+    client.close()
+
+    assert session.verify == "/tmp/osac-ca-bundle.pem"
     session.close.assert_called_once()

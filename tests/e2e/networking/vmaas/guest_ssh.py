@@ -122,7 +122,7 @@ def ping(vm_namespace: str, vm_name: str, identity_file: str, target_ip: str, co
     )
 
 
-def _run_curl(vm_namespace: str, vm_name: str, identity_file: str, timeout: int) -> tuple[str, int]:
+def _run_curl(vm_namespace: str, vm_name: str, identity_file: str, timeout: int) -> tuple[str, int, str]:
     target_ip = _egress_target_ip()
     command = (
         f"curl -sS -o /dev/null "
@@ -130,13 +130,14 @@ def _run_curl(vm_namespace: str, vm_name: str, identity_file: str, timeout: int)
         f"--connect-timeout {timeout} --max-time {timeout * 2} "
         f"https://{_EGRESS_HOST} --resolve {_EGRESS_HOST}:443:{target_ip}"
     )
-    return ssh_guest_unchecked(
+    output, curl_rc = ssh_guest_unchecked(
         vm_namespace=vm_namespace,
         vm_name=vm_name,
         identity_file=identity_file,
         command=command,
         timeout=timeout * 2 + 30,
     )
+    return output, curl_rc, target_ip
 
 
 def _egress_target_ip() -> str:
@@ -152,7 +153,7 @@ def curl_status(vm_namespace: str, vm_name: str, identity_file: str, timeout: in
 
     A helper Pod that is unusable or an exec timeout raises instead (HelperPodError, RuntimeError).
     """
-    output, curl_rc = _run_curl(vm_namespace, vm_name, identity_file, timeout)
+    output, curl_rc, _ = _run_curl(vm_namespace, vm_name, identity_file, timeout)
     matches = _HTTP_STATUS_RE.findall(output)
     if len(matches) != 1:
         log.warning("VM guest curl via %s/%s returned no unique HTTP status", vm_namespace, vm_name)
@@ -172,7 +173,7 @@ def curl_status_checked(vm_namespace: str, vm_name: str, identity_file: str, tim
     failures are inconclusive; timeouts use a TCP probe to distinguish blocked connections from
     post-connection stalls.
     """
-    output, curl_rc = _run_curl(vm_namespace, vm_name, identity_file, timeout)
+    output, curl_rc, target_ip = _run_curl(vm_namespace, vm_name, identity_file, timeout)
     ids = {"vm": vm_name, "vm_namespace": vm_namespace}
     if curl_rc == _SSH_TRANSPORT_STATUS:
         raise tagged(
@@ -200,7 +201,7 @@ def curl_status_checked(vm_namespace: str, vm_name: str, identity_file: str, tim
             ids,
         )
     if curl_rc == 28:
-        tcp_result = tcp_state(vm_namespace, vm_name, identity_file, _egress_target_ip(), 443)
+        tcp_result = tcp_state(vm_namespace, vm_name, identity_file, target_ip, 443)
         if tcp_result in {"blocked", "refused"}:
             return 0
         raise tagged(

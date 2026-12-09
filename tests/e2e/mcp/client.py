@@ -17,8 +17,8 @@ _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
-def _tls_verify() -> str | bool:
-    return os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE") or True
+def _tls_verify(ca_certificate: str | None = None) -> str | bool:
+    return ca_certificate or os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE") or True
 
 
 def _same_keycloak_origin(destination: str, keycloak_url: str) -> bool:
@@ -83,12 +83,12 @@ def _login_form(text: str) -> tuple[str, dict[str, str]]:
 
 
 class MCPClient:
-    def __init__(self, *, endpoint: str, token_factory: Callable[[], str]) -> None:
+    def __init__(self, *, endpoint: str, token_factory: Callable[[], str], ca_certificate: str | None = None) -> None:
         self._endpoint = endpoint.rstrip("/")
         self._token_factory = token_factory
         self._token: str | None = None
         self._session = requests.Session()
-        self._session.verify = _tls_verify()
+        self._session.verify = _tls_verify(ca_certificate)
         self._request_id = 0
         self._session_id: str | None = None
         self._protocol_version = "2025-11-25"
@@ -215,13 +215,13 @@ class MCPClient:
         raise MCPProtocolError("MCP response used an unsupported content type")
 
 
-def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str, resource_url: str) -> str:
+def _get_mcp_token_with_session(
+    *, session: requests.Session, keycloak_url: str, realm: str, username: str, password: str, resource_url: str
+) -> str:
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     callback_url = "http://localhost:8091/callback"
     state = secrets.token_urlsafe(24)
-    session = requests.Session()
-    session.verify = _tls_verify()
     authorization_url = f"{keycloak_url}/realms/{realm}/protocol/openid-connect/auth"
     response = session.get(
         authorization_url,
@@ -302,3 +302,18 @@ def get_mcp_token(*, keycloak_url: str, realm: str, username: str, password: str
     if not isinstance(token, str) or not token:
         raise RuntimeError("Keycloak MCP token exchange returned no access token")
     return token
+
+
+def get_mcp_token(
+    *, keycloak_url: str, realm: str, username: str, password: str, resource_url: str, ca_certificate: str | None = None
+) -> str:
+    with requests.Session() as session:
+        session.verify = _tls_verify(ca_certificate)
+        return _get_mcp_token_with_session(
+            session=session,
+            keycloak_url=keycloak_url,
+            realm=realm,
+            username=username,
+            password=password,
+            resource_url=resource_url,
+        )

@@ -35,8 +35,11 @@ def create_and_wait_for_virtual_network(
         virtual_network_cr_name = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=virtual_network_id)
         wait_for_virtual_network_ready(k8s=k8s_hub_client, name=virtual_network_cr_name)
         return virtual_network_id, virtual_network_cr_name
-    except Exception:
-        delete_and_wait_for_virtual_network(grpc, k8s_hub_client, virtual_network_id, None)
+    except Exception as readiness_error:
+        try:
+            delete_and_wait_for_virtual_network(grpc, k8s_hub_client, virtual_network_id, None)
+        except Exception as rollback_error:
+            readiness_error.add_note(f"Virtual network rollback failed: {rollback_error}")
         raise
 
 

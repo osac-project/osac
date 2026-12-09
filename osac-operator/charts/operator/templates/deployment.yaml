@@ -26,6 +26,9 @@ spec:
         kubectl.kubernetes.io/default-container: manager
       labels:
         {{- include "osac-operator.selectorLabels" . | nindent 8 }}
+        {{- if $nfsRouteConfigured }}
+        osac.openshift.io/vast-nfs-client: "true"
+        {{- end }}
     spec:
       enableServiceLinks: false
       securityContext:

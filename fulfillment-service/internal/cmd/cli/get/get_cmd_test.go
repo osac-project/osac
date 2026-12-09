@@ -48,11 +48,31 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
+// genericGetSettings is the CLI state that a generic get test runs against: the API layer, whether the machine has
+// logged in and the tenant and project selected in the context.
+type genericGetSettings struct {
+	private  bool
+	loggedIn bool
+	tenant   string
+	project  string
+}
+
+// executeGenericGet runs a generic get against the private layer, logged in, with a tenant and a project selected.
+func executeGenericGet(invoke func(string, proto.Message, proto.Message) error, args ...string) (string, error) {
+	return executeGenericGetWith(genericGetSettings{
+		private:  true,
+		loggedIn: true,
+		tenant:   "p2-tenant",
+		project:  "p2-project",
+	}, invoke, args...)
+}
+
 // Run the actual Cmd/runner.run/console path against the native local gRPC test
 // server. Dynamic wire messages avoid generated server doubles for singleton
 // services. Removing child registrations selects generic dispatch only;
 // unrelated child commands remain registered in production.
-func executeGenericGet(invoke func(string, proto.Message, proto.Message) error, args ...string) (string, error) {
+func executeGenericGetWith(settings genericGetSettings, invoke func(string, proto.Message, proto.Message) error,
+	args ...string) (string, error) {
 	server := testing.NewServer(grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
 		defer GinkgoRecover()
 		path, ok := grpc.MethodFromServerStream(stream)
@@ -75,15 +95,17 @@ func executeGenericGet(invoke func(string, proto.Message, proto.Message) error, 
 	var stdout bytes.Buffer
 	console, err := terminal.NewConsole().SetLogger(logger).SetStdout(&stdout).SetStderr(&bytes.Buffer{}).Build()
 	Expect(err).NotTo(HaveOccurred())
-	settings, err := config.NewSettings().SetLogger(logger).SetDir("/tmp/opencode").Build()
+	cfg, err := config.NewSettings().SetLogger(logger).SetDir("/tmp/opencode").Build()
 	Expect(err).NotTo(HaveOccurred())
-	settings.SetAddress(server.Address())
-	settings.SetPlaintext(true)
-	settings.SetPrivate(true)
+	if settings.loggedIn {
+		cfg.SetAddress(server.Address())
+		cfg.SetPlaintext(true)
+	}
+	cfg.SetPrivate(settings.private)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	ctx = config.ProjectIntoContext(config.TenantIntoContext(ctx, "p2-tenant"), "p2-project")
-	ctx = logging.LoggerIntoContext(terminal.ConsoleIntoContext(config.SettingsIntoContext(ctx, settings), console), logger)
+	ctx = config.ProjectIntoContext(config.TenantIntoContext(ctx, settings.tenant), settings.project)
+	ctx = logging.LoggerIntoContext(terminal.ConsoleIntoContext(config.SettingsIntoContext(ctx, cfg), console), logger)
 	command := Cmd()
 	root := &cobra.Command{Use: "osac", SilenceErrors: true, SilenceUsage: true}
 	root.AddCommand(command)
@@ -477,6 +499,35 @@ var _ = Describe("Get command", func() {
 			Expect(calls.Load()).To(Equal(int32(1)))
 			Expect(stdout).To(BeEmpty())
 		})
+
+		It("reports guidance when neither an argument nor a selected tenant is set", func() {
+			var calls atomic.Int32
+			stdout, err := executeGenericGetWith(genericGetSettings{private: true, loggedIn: true},
+				func(string, proto.Message, proto.Message) error {
+					calls.Add(1)
+					return nil
+				}, "spendstatus")
+			Expect(err).To(MatchError(ContainSubstring("there is no tenant")))
+			Expect(err).To(MatchError(ContainSubstring("'tenant' command")))
+			Expect(calls.Load()).To(BeZero())
+			Expect(stdout).To(BeEmpty())
+		})
+
+		DescribeTable("asks for the login before any tenant guidance, because selecting a tenant needs the login",
+			func(tenant string) {
+				var calls atomic.Int32
+				stdout, err := executeGenericGetWith(genericGetSettings{private: true, tenant: tenant},
+					func(string, proto.Message, proto.Message) error {
+						calls.Add(1)
+						return nil
+					}, "spendstatus")
+				Expect(err).To(MatchError(ContainSubstring("there is no configuration, run the 'login' command")))
+				Expect(err).NotTo(MatchError(ContainSubstring("there is no tenant")))
+				Expect(calls.Load()).To(BeZero())
+				Expect(stdout).To(BeEmpty())
+			},
+			Entry("no selected tenant", ""), Entry("selected tenant", "p2-tenant"),
+		)
 
 		DescribeTable(pkg+" rejects extra keys and generic flags before RPC",
 			func(extra []string) {

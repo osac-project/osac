@@ -15,94 +15,23 @@ package spendstatus
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
-	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
-	"github.com/spf13/cobra"
-	"google.golang.org/grpc"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/reflect/protoregistry"
-	"google.golang.org/protobuf/types/dynamicpb"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/get/statusdisplay"
-	"github.com/osac-project/osac/fulfillment-service/internal/config"
-	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
-	itesting "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
-
-// executeGetSpendStatus runs the actual command graph against the native local gRPC test server, with only the
-// configuration and console pre-run replaced.
-func executeGetSpendStatus(private bool, tenant string, invoke func(string, proto.Message, proto.Message) error,
-	args ...string) (string, error) {
-	server := itesting.NewServer(grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
-		defer GinkgoRecover()
-		path, ok := grpc.MethodFromServerStream(stream)
-		Expect(ok).To(BeTrue())
-		name := strings.ReplaceAll(strings.TrimPrefix(path, "/"), "/", ".")
-		descriptor, err := protoregistry.GlobalFiles.FindDescriptorByName(protoreflect.FullName(name))
-		Expect(err).NotTo(HaveOccurred())
-		method := descriptor.(protoreflect.MethodDescriptor)
-		request, response := dynamicpb.NewMessage(method.Input()), dynamicpb.NewMessage(method.Output())
-		if err := stream.RecvMsg(request); err != nil {
-			return err
-		}
-		if err := invoke(path, request, response); err != nil {
-			return err
-		}
-		return stream.SendMsg(response)
-	}))
-	DeferCleanup(server.Stop)
-	server.Start()
-	var stdout bytes.Buffer
-	console, err := terminal.NewConsole().SetLogger(logger).SetStdout(&stdout).SetStderr(&bytes.Buffer{}).Build()
-	Expect(err).NotTo(HaveOccurred())
-	settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
-	Expect(err).NotTo(HaveOccurred())
-	settings.SetAddress(server.Address())
-	settings.SetPlaintext(true)
-	settings.SetPrivate(private)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	ctx = config.TenantIntoContext(ctx, tenant)
-	ctx = logging.LoggerIntoContext(terminal.ConsoleIntoContext(config.SettingsIntoContext(ctx, settings), console), logger)
-	command := &cobra.Command{Use: "osac", SilenceErrors: true, SilenceUsage: true}
-	command.AddCommand(Cmd())
-	command.SetOut(&stdout)
-	command.SetErr(&bytes.Buffer{})
-	command.SetArgs(args)
-	err = command.ExecuteContext(ctx)
-	return stdout.String(), err
-}
-
-// fundedStatus is the payload of a tenant whose provider reports a prepaid wallet with funds left.
-const fundedStatus = `{
-	"scope": "SPEND_STATUS_SCOPE_TENANT",
-	"tenant": "customer",
-	"funding_mode": "SPEND_FUNDING_MODE_PREPAID_WALLET",
-	"balance": {"amount": "250.00", "currency": "USD"},
-	"ceiling": {"amount": "1000.00", "currency": "USD"},
-	"remaining_percentage": "25.00",
-	"remaining_percentage_source": "SPEND_VALUE_SOURCE_PROVIDER",
-	"state": "SPEND_STATE_FUNDED",
-	"provisioning_eligibility": "SPEND_PROVISIONING_ELIGIBILITY_ELIGIBLE",
-	"retrieved_at": "2026-01-02T03:04:05Z",
-	"staleness": "1.5s"
-}`
 
 var _ = Describe("render", func() {
 	funded := func() *publicv1.SpendStatus {
@@ -215,92 +144,4 @@ var _ = Describe("render", func() {
 		Entry("json, funded", statusdisplay.FormatJson, funded, "funded.json.golden"),
 		Entry("json, unknown", statusdisplay.FormatJson, unknown, "unknown.json.golden"),
 	)
-})
-
-var _ = Describe("command", func() {
-	payload := func(tenant string) string {
-		return `{"status":` + strings.ReplaceAll(fundedStatus, `"customer"`, `"`+tenant+`"`) + `}`
-	}
-
-	DescribeTable("reads one tenant's status through the selected API layer",
-		func(private bool, method string) {
-			var calls atomic.Int32
-			stdout, err := executeGetSpendStatus(private, "customer",
-				func(path string, request, response proto.Message) error {
-					calls.Add(1)
-					Expect(path).To(Equal(method))
-					fields := request.ProtoReflect().Descriptor().Fields()
-					Expect(request.ProtoReflect().Get(fields.ByName("tenant")).String()).To(Equal("customer"))
-					scope := request.ProtoReflect().Get(fields.ByName("scope"))
-					Expect(scope.Enum()).To(Equal(protoreflect.EnumNumber(1)), "tenant scope is the only served scope")
-					return protojson.Unmarshal([]byte(payload("customer")), response)
-				}, "spendstatus")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(calls.Load()).To(Equal(int32(1)), "one Get, never a List")
-			Expect(stdout).To(ContainSubstring("PREPAID_WALLET"))
-			Expect(stdout).To(ContainSubstring("FUNDED"))
-		},
-		Entry("public", false, "/osac.public.v1.SpendStatuses/Get"),
-		Entry("private", true, "/osac.private.v1.SpendStatuses/Get"),
-	)
-
-	It("uses the tenant argument over the selected tenant", func() {
-		var calls atomic.Int32
-		_, err := executeGetSpendStatus(false, "customer",
-			func(_ string, request, response proto.Message) error {
-				calls.Add(1)
-				fields := request.ProtoReflect().Descriptor().Fields()
-				Expect(request.ProtoReflect().Get(fields.ByName("tenant")).String()).To(Equal("other-tenant"))
-				return protojson.Unmarshal([]byte(payload("other-tenant")), response)
-			}, "spendstatus", "other-tenant", "--output=json")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(calls.Load()).To(Equal(int32(1)))
-	})
-
-	It("reports guidance when neither an argument nor a selected tenant is set", func() {
-		var calls atomic.Int32
-		stdout, err := executeGetSpendStatus(false, "",
-			func(string, proto.Message, proto.Message) error {
-				calls.Add(1)
-				return nil
-			}, "spendstatus")
-		Expect(err).To(MatchError(ContainSubstring("there is no tenant")))
-		Expect(err).To(MatchError(ContainSubstring("'tenant' command")))
-		Expect(calls.Load()).To(BeZero())
-		Expect(stdout).To(BeEmpty())
-	})
-
-	It("rejects a response without a status", func() {
-		var calls atomic.Int32
-		stdout, err := executeGetSpendStatus(false, "customer",
-			func(string, proto.Message, proto.Message) error {
-				calls.Add(1)
-				return nil
-			}, "spendstatus")
-		Expect(err).To(MatchError(ContainSubstring("no status returned")))
-		Expect(calls.Load()).To(Equal(int32(1)))
-		Expect(stdout).To(BeEmpty())
-	})
-
-	It("rejects an unknown output format before the RPC", func() {
-		var calls atomic.Int32
-		_, err := executeGetSpendStatus(false, "customer",
-			func(string, proto.Message, proto.Message) error {
-				calls.Add(1)
-				return nil
-			}, "spendstatus", "--output=invalid")
-		Expect(err).To(MatchError(ContainSubstring("unknown output format")))
-		Expect(calls.Load()).To(BeZero())
-	})
-
-	It("rejects more than one tenant argument before the RPC", func() {
-		var calls atomic.Int32
-		_, err := executeGetSpendStatus(false, "customer",
-			func(string, proto.Message, proto.Message) error {
-				calls.Add(1)
-				return nil
-			}, "spendstatus", "one", "two")
-		Expect(err).To(HaveOccurred())
-		Expect(calls.Load()).To(BeZero())
-	})
 })

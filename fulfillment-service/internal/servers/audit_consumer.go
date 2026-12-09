@@ -131,7 +131,7 @@ func (c *auditConsumer) Run(ctx context.Context) error {
 			c.logger.ErrorContext(ctx, "Failed to close Kafka topic discovery client", slog.Any("error", closeErr))
 		}
 	}()
-	group, err := newAuditConsumerGroup(c.kafkaBrokers, c.kafkaConfig, c.groupID)
+	group, err := c.newConsumerGroup()
 	if err != nil {
 		return fmt.Errorf("failed to create Kafka consumer group: %w", err)
 	}
@@ -275,12 +275,12 @@ func (p *auditPartitionProcessor) isAlreadyExists(err error) bool {
 	return errors.As(err, &alreadyExists) && alreadyExists.ConstraintName == "audit_records_pkey"
 }
 
-func newAuditConsumerGroup(brokers []string, config *sarama.Config, groupID string) (sarama.ConsumerGroup, error) {
-	groupConfig := *config
+func (c *auditConsumer) newConsumerGroup() (sarama.ConsumerGroup, error) {
+	groupConfig := *c.kafkaConfig
 	groupConfig.Consumer.Group.Rebalance.GroupStrategies = []sarama.BalanceStrategy{sarama.NewBalanceStrategyRoundRobin()}
 	groupConfig.Consumer.Offsets.Initial = sarama.OffsetOldest
 	groupConfig.Consumer.Return.Errors = true
-	return sarama.NewConsumerGroup(brokers, groupID, &groupConfig)
+	return sarama.NewConsumerGroup(c.kafkaBrokers, c.groupID, &groupConfig)
 }
 
 type auditConsumerGroupHandler struct {

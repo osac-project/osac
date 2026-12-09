@@ -281,6 +281,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	c.catalogItemsClient = publicv1.NewComputeInstanceCatalogItemsClient(conn)
 	c.computeInstancesClient = publicv1.NewComputeInstancesClient(conn)
 	instanceTypesClient := publicv1.NewInstanceTypesClient(conn)
+	diskImagesClient := publicv1.NewDiskImagesClient(conn)
 	if c.args.instanceType != "" {
 		instanceType, err := instanceTypesClient.Get(ctx, publicv1.InstanceTypesGetRequest_builder{
 			Id: c.args.instanceType,
@@ -292,7 +293,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 
 	if c.args.catalogItem != "" {
-		return c.createFromCatalogItem(ctx, cmd, instanceTypesClient)
+		return c.createFromCatalogItem(ctx, cmd, instanceTypesClient, diskImagesClient)
 	}
 
 	// Legacy template path (existing code continues below):
@@ -357,6 +358,7 @@ func (c *runnerContext) createFromCatalogItem(
 	ctx context.Context,
 	cmd *cobra.Command,
 	instanceTypesClient publicv1.InstanceTypesClient,
+	diskImagesClient publicv1.DiskImagesClient,
 ) error {
 	// Catalog item path: resolve an ID or visible name, then skip template lookup (per D-04).
 	catalogItem, err := lookup.Find(c.args.catalogItem, "compute instance catalog item",
@@ -398,6 +400,21 @@ func (c *runnerContext) createFromCatalogItem(
 				return fmt.Errorf("failed to get overridden instance type: %w", err)
 			}
 			instanceTypeRef.SetTenant(instanceType.GetObject().GetMetadata().GetTenant())
+		}
+	}
+	if fieldutil.WasFieldSet(c.args.setFields, "disk_image.id") &&
+		!fieldutil.WasFieldSet(c.args.setFields, "disk_image.tenant") && specResult.GetDiskImage() != nil {
+		diskImageRef := specResult.GetDiskImage()
+		if diskImageRef.GetId() == "" {
+			diskImageRef.SetTenant("")
+		} else {
+			diskImage, err := diskImagesClient.Get(ctx, publicv1.DiskImagesGetRequest_builder{
+				Id: diskImageRef.GetId(),
+			}.Build())
+			if err != nil {
+				return fmt.Errorf("failed to get overridden disk image: %w", err)
+			}
+			diskImageRef.SetTenant(diskImage.GetObject().GetMetadata().GetTenant())
 		}
 	}
 

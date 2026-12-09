@@ -12,7 +12,9 @@ def _completed_process(returncode: int, output: str) -> subprocess.CompletedProc
     return subprocess.CompletedProcess(args=_browser_command(), returncode=returncode, stdout=output, stderr="")
 
 
-def _run_browser(monkeypatch: pytest.MonkeyPatch, process: subprocess.CompletedProcess[str]) -> tuple[str, dict[str, object]]:
+def _run_browser(
+    monkeypatch: pytest.MonkeyPatch, process: subprocess.CompletedProcess[str]
+) -> tuple[str, dict[str, object]]:
     captured: dict[str, object] = {}
 
     def fake_run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
@@ -46,8 +48,7 @@ def test_browser_secret_wizard_uses_focused_project(monkeypatch: pytest.MonkeyPa
 
 def test_browser_success_requires_one_resource_id(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "tests.e2e.mcp.test_secret_resume.subprocess.run",
-        lambda *args, **kwargs: _completed_process(0, "1 passed"),
+        "tests.e2e.mcp.test_secret_resume.subprocess.run", lambda *args, **kwargs: _completed_process(0, "1 passed")
     )
 
     with pytest.raises(AssertionError, match="did not return exactly one resource ID"):
@@ -77,6 +78,27 @@ def test_browser_failure_does_not_leak_secret_value(monkeypatch: pytest.MonkeyPa
         )
 
     assert sentinel not in str(failure.value)
+
+
+def test_browser_failure_redacts_credentials_and_endpoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    password = secrets.token_urlsafe(24)
+    monkeypatch.setattr(
+        "tests.e2e.mcp.test_secret_resume.subprocess.run",
+        lambda *args, **kwargs: _completed_process(1, f"login failed for {password} at https://osac-ui.example.test"),
+    )
+
+    with pytest.raises(AssertionError, match="Browser Secret creation failed") as failure:
+        _run_browser_secret_wizard(
+            secret_name="secret-name",
+            secret_value="sentinel-value",
+            username="tenant1_admin",
+            password=password,
+            ui_url="https://osac-ui.example.test",
+        )
+
+    failure_message = str(failure.value)
+    assert password not in failure_message
+    assert "osac-ui.example.test" not in failure_message
 
 
 def test_browser_success_output_rejects_secret_value(monkeypatch: pytest.MonkeyPatch) -> None:

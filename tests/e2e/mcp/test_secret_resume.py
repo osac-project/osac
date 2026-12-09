@@ -15,6 +15,7 @@ import pytest
 from tests.e2e.core.grpc_client import PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import unique_name
 from tests.e2e.core.runner import env
+from tests.e2e.core.sanitize import REDACTED, register_endpoint, sanitize_text
 from tests.e2e.mcp.client import MCPClient
 from tests.e2e.mcp.helpers import discover_id
 
@@ -63,7 +64,8 @@ def _run_browser_secret_wizard(
     if secret_value in output:
         raise AssertionError("Browser output contained the Secret value")
     if result.returncode != 0:
-        sanitized_output = output.replace(secret_value, "[redacted]")
+        register_endpoint(ui_url)
+        sanitized_output = sanitize_text(output.replace(secret_value, REDACTED).replace(password, REDACTED))
         raise AssertionError(f"Browser Secret creation failed:\n{sanitized_output}")
     secret_ids = set(_SECRET_ID_PATTERN.findall(output))
     if len(secret_ids) != 1:
@@ -81,10 +83,7 @@ def _secret_items(client: MCPClient, secret_name: str) -> list[dict[str, Any]]:
 
 
 def _secret_id_by_name(grpc: GRPCClient, secret_name: str) -> str | None:
-    result = grpc.call(
-        service=f"{PUBLIC_API}.Secrets/List",
-        data={"filter": f'this.metadata.name == "{secret_name}"'},
-    )
+    result = grpc.call(service=f"{PUBLIC_API}.Secrets/List", data={"filter": f'this.metadata.name == "{secret_name}"'})
     items = result.get("items", [])
     if len(items) == 1:
         return items[0].get("id")

@@ -37,6 +37,7 @@ interface ProjectSelectProps {
   onChange: (projects: string[]) => void;
   fieldId: string;
   label?: string;
+  togglePrefix?: string;
   describedBy?: string;
   isDisabled?: boolean;
 }
@@ -45,7 +46,10 @@ const ProjectToggleLabel = ({
   mode,
   selectedProjects,
   isLoading,
-}: Pick<ProjectSelectProps, 'mode' | 'isLoading'> & { selectedProjects: Project[] }) => {
+  togglePrefix,
+}: Pick<ProjectSelectProps, 'mode' | 'isLoading' | 'togglePrefix'> & {
+  selectedProjects: Project[];
+}) => {
   const { t } = useTranslation();
 
   if (isLoading) {
@@ -63,7 +67,8 @@ const ProjectToggleLabel = ({
     );
   }
 
-  return selectedProjects[0] ? getProjectName(selectedProjects[0], t) : t('Root');
+  const name = selectedProjects[0] ? getProjectName(selectedProjects[0], t) : t('Root');
+  return <>{togglePrefix ? `${togglePrefix}: ${name}` : name}</>;
 };
 
 const ProjectSelect = ({
@@ -77,6 +82,7 @@ const ProjectSelect = ({
   isDisabled,
   describedBy,
   label,
+  togglePrefix,
 }: ProjectSelectProps) => {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
@@ -125,6 +131,7 @@ const ProjectSelect = ({
             isLoading={isLoading}
             mode={mode}
             selectedProjects={selectedProjects}
+            togglePrefix={togglePrefix}
           />
         </MenuToggle>
       )}

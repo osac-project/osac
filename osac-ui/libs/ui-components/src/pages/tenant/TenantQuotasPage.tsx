@@ -2,13 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   Badge,
   Button,
-  Content,
   EmptyState,
   EmptyStateBody,
-  Flex,
-  FlexItem,
-  FormSelect,
-  FormSelectOption,
   Stack,
   StackItem,
   Tab,
@@ -25,6 +20,7 @@ import {
 } from '@osac/ui-components/api/v1/quota';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import {
   describeQuotaDimensions,
   filterQuotaDimensions,
@@ -152,30 +148,13 @@ const TenantQuotasPage = () => {
                     baselineLimits={ceilings}
                     maxLimits={ceilings}
                     toolbarStart={
-                      <Flex
-                        alignItems={{ default: 'alignItemsCenter' }}
-                        spaceItems={{ default: 'spaceItemsSm' }}
-                      >
-                        <FlexItem>
-                          <Content component="p">{t('Project')}</Content>
-                        </FlexItem>
-                        <FlexItem>
-                          <FormSelect
-                            id="tenant-quota-project"
-                            value={selectedProject}
-                            onChange={(_event, value) => setSelectedProject(value)}
-                            aria-label={t('Select project')}
-                          >
-                            {projects.map((project) => (
-                              <FormSelectOption
-                                key={project.project}
-                                value={project.project}
-                                label={project.project}
-                              />
-                            ))}
-                          </FormSelect>
-                        </FlexItem>
-                      </Flex>
+                      <ProjectFilter
+                        mode="single"
+                        selected={[selectedProject]}
+                        onChange={(values) => setSelectedProject(values[0] ?? '')}
+                        syncUrl={false}
+                        includeRoot={false}
+                      />
                     }
                   />
                 )}

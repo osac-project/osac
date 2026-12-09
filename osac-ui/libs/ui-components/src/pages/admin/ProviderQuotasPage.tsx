@@ -1,18 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  Content,
   EmptyState,
   EmptyStateBody,
-  Flex,
-  FlexItem,
-  FormSelect,
-  FormSelectOption,
+  MenuToggle,
+  Select,
+  SelectList,
+  SelectOption,
   Stack,
   StackItem,
   Tab,
   TabTitleText,
   Tabs,
 } from '@patternfly/react-core';
+import BuildingIcon from '@patternfly/react-icons/dist/esm/icons/building-icon';
 
 import { QuotaScope } from '@osac/types';
 import { Tenants } from '@osac/types/private';
@@ -32,6 +32,7 @@ const ProviderQuotasPage = () => {
   const dimensions = useQuotaDimensions();
   const [activeTab, setActiveTab] = useState<QuotasTabId>('defaults');
   const [selectedTenant, setSelectedTenant] = useState('');
+  const [tenantMenuOpen, setTenantMenuOpen] = useState(false);
 
   const {
     data: tenantsReply,
@@ -95,27 +96,46 @@ const ProviderQuotasPage = () => {
                     dimensions={dimensions}
                     canEdit
                     toolbarStart={
-                      <Flex
-                        alignItems={{ default: 'alignItemsCenter' }}
-                        spaceItems={{ default: 'spaceItemsSm' }}
-                      >
-                        <FlexItem>
-                          <Content component="p">{t('Tenant')}</Content>
-                        </FlexItem>
-                        <FlexItem>
-                          <FormSelect
+                      <Select
+                        isOpen={tenantMenuOpen}
+                        selected={selectedTenant}
+                        onOpenChange={setTenantMenuOpen}
+                        onSelect={(_event, value) => {
+                          setSelectedTenant(String(value));
+                          setTenantMenuOpen(false);
+                        }}
+                        shouldFocusToggleOnSelect
+                        toggle={(ref) => (
+                          <MenuToggle
+                            ref={ref}
                             id="provider-quota-tenant"
-                            value={selectedTenant}
-                            onChange={(_event, value) => setSelectedTenant(value)}
+                            onClick={() => setTenantMenuOpen((open) => !open)}
+                            isExpanded={tenantMenuOpen}
+                            isFullWidth
+                            icon={<BuildingIcon />}
                             aria-label={t('Select tenant')}
                           >
-                            {tenants.map((tenant) => {
-                              const name = tenant.metadata?.name ?? '';
-                              return <FormSelectOption key={name} value={name} label={name} />;
-                            })}
-                          </FormSelect>
-                        </FlexItem>
-                      </Flex>
+                            {selectedTenant
+                              ? t('Tenant: {{tenant}}', { tenant: selectedTenant })
+                              : t('Select tenant')}
+                          </MenuToggle>
+                        )}
+                      >
+                        <SelectList>
+                          {tenants.map((tenant) => {
+                            const name = tenant.metadata?.name ?? '';
+                            return (
+                              <SelectOption
+                                key={name}
+                                value={name}
+                                isSelected={name === selectedTenant}
+                              >
+                                {name}
+                              </SelectOption>
+                            );
+                          })}
+                        </SelectList>
+                      </Select>
                     }
                   />
                 )}

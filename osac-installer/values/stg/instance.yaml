@@ -177,7 +177,9 @@ aap:
     # removed from main by OSAC-7259) plus the OSAC-7921 DNS wiring, so it
     # points at this install branch pushed to the fork.
     projectGitUri: "https://github.com/mlorenzofr/osac"
-    projectGitBranch: "stg-0.5.0-rc.1"
+    # Commit, not the mutable branch name: a force-push to the fork branch
+    # cannot change which playbooks AAP runs (CodeRabbit, PR #2238).
+    projectGitBranch: "c07fefff23f9aa628e79bd2e8c207ad66d105b19"
   instanceGroups:
     clusterFulfillment:
       enabled: true

@@ -1,0 +1,101 @@
+---
+# The storage full-install E2E: one job, no gating. The storage suite has no
+# e2e-policy.yml entry, so it never runs for a pull request or a merge queue
+# entry and there is no /test storage comment: it runs once a day on main
+# (schedule) and by hand (workflow_dispatch).
+#
+# It reuses the VMaaS full-install reusable workflow of osac-test-infra with
+# test-suite "storage", which collects tests/e2e/storage/. The deployment is
+# PROFILE=vmaas-ci, already storage-enabled (OSAC_ENABLE_STORAGE_CONTROLLER,
+# the AAP storageFulfillment instance group and the LVMS StorageBackend)
+#
+# Marker "sanity or regression": the storage suite's regression tests (the
+# tenant storage lifecycle) only run here, never on a pull request.
+name: E2E Storage Full Install
+
+permissions:
+  contents: read
+
+on:
+  # Once a day. Offset 52 minutes past the hour, not on the hour and away
+  # from the service suites (vmaas :07, bmaas :23, caas :38) -- GitHub
+  # Actions' shared cron scheduler queues everyone's on-the-hour schedules
+  # together and can delay/drop them under load, and a full install takes
+  # a runner for about 100 minutes.
+  schedule:
+    - cron: "52 2 * * *"
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "pytest -k filter"
+        required: false
+        default: ""
+      test-marker:
+        description: "pytest -m marker expression. Empty selects sanity and regression together."
+        required: false
+        default: ""
+      test-infra-ref:
+        description: "Ref of osac-test-infra; defaults to the pinned commit"
+        required: false
+        default: "088cc6498841b6ab8bd84bd9eb57f5d94eefd9ff"
+
+jobs:
+  e2e-storage-full-install:
+    permissions:
+      contents: read
+      # The called workflow declares it for the AI diagnostic and the secrets; a called workflow's job
+      # permissions are checked against what the caller grants.
+      id-token: write
+    # Pinned to a reviewed commit of osac-test-infra rather than @main,
+    # following a review comment on this pull request; the reusable
+    # workflow and the infrastructure checkout move together.
+    # Bump this SHA and the test-infra-ref default in one PR.
+    uses: osac-project/osac-test-infra/.github/workflows/e2e-vmaas-full-install.yml@088cc6498841b6ab8bd84bd9eb57f5d94eefd9ff
+    with:
+      # tests/e2e/storage/ only: the reusable workflow adds tests/e2e/references/
+      # for the vmaas suites alone, which this is not.
+      test-suite: storage
+      test-filter: ${{ inputs.test-filter || '' }}
+      # Schedule and manual runs both take the full suite: sanity and
+      # regression together (there is no PR tier cutoff to honor).
+      test-marker: ${{ inputs.test-marker || 'sanity or regression' }}
+      # osac-installer lives as a subdirectory of this same monorepo checkout,
+      # so the scheduled run deploys from main's own HEAD, not the reusable
+      # workflow's standalone-repo default.
+      installer-repo: ${{ github.repository }}
+      installer-ref: ${{ github.sha }}
+      # Build all component images from this repository's commit (same
+      # monorepo checkout). osac-aap's execution-environment is built twice
+      # (aap.bootstrap.image and aap.configAsCode.eeImage): the two are
+      # logically the same image but the override mechanism keys strictly off
+      # imageKey, one build per key. See OSAC-3546.
+      components: >-
+        [
+        { "repo": "${{ github.repository }}", "ref": "${{ github.sha }}", "containerfile": "fulfillment-service/Containerfile", "context": ".", "imageKey": "service.images.service.repository" },
+        { "repo": "${{ github.repository }}", "ref": "${{ github.sha }}", "containerfile": "osac-operator/Containerfile", "context": ".", "imageKey": "operator.image.repository" },
+        { "repo": "${{ github.repository }}", "ref": "${{ github.sha }}", "containerfile": "osac-aap/execution-environment/execution-environment.yaml", "imageKey": "aap.bootstrap.image", "buildType": "ansible-builder" },
+        { "repo": "${{ github.repository }}", "ref": "${{ github.sha }}", "containerfile": "osac-aap/execution-environment/execution-environment.yaml", "imageKey": "aap.configAsCode.eeImage", "buildType": "ansible-builder" },
+        { "repo": "${{ github.repository }}", "ref": "${{ github.sha }}", "containerfile": "bare-metal-fulfillment-operator/Containerfile", "context": ".", "imageKey": "bmf.image.repository" },
+        { "repo": "${{ github.repository }}", "ref": "${{ github.sha }}", "containerfile": "osac-metering/metering-service/Containerfile", "context": ".", "imageKey": "metering.image.repository" },
+        { "repo": "${{ github.repository }}", "ref": "${{ github.sha }}", "containerfile": "osac-metering/adapters/Containerfile.echo-adapter", "context": ".", "imageKey": "metering.echoAdapter.image.repository" }
+        ]
+      # Checkout osac-test-infra for tests/Containerfile (not the caller repo)
+      test-infra-repository: osac-project/osac-test-infra
+      test-infra-ref: ${{ inputs.test-infra-ref || '088cc6498841b6ab8bd84bd9eb57f5d94eefd9ff' }}
+      # Every run captures telemetry: schedule and manual. The capture never
+      # changes the test outcome; a failed collector deploy only warns, and
+      # the run continues without it.
+      ci-observe: true
+      test-repository: ${{ github.repository }}
+      test-ref: ${{ github.sha }}
+      notify-on-failure: ${{ github.event_name == 'schedule' }}
+      # Only a run on main (the schedule, or a manual run against main): that
+      # is where the workload identity trusts this workflow.
+      enable-ai-diagnostic: ${{ github.ref == 'refs/heads/main' }}
+    secrets:
+      # The central ci-observe OTLP ingest password, for the live telemetry
+      # push when the ci-observe input is on. The reusable workflow degrades
+      # to running the test without telemetry when it is empty.
+      ci-observe-otlp-password: ${{ secrets.CI_OBSERVE_OTLP_PASSWORD }}
+      osac-ci-app-id: ${{ secrets.OSAC_CI_APP_ID }}
+      osac-ci-app-private-key: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}

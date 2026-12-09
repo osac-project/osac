@@ -18,25 +18,25 @@ const renderTypeField = (isEdit = false) =>
   );
 
 describe('SecretTypeField', () => {
-  it('offers every supported type with a description in one dropdown', async () => {
+  it('offers every supported type alphabetically in one dropdown', async () => {
     const { user } = renderTypeField();
     await user.click(screen.getByRole('button', { name: 'Secret type' }));
 
     const options = screen.getAllByRole('option');
     const labels = [
-      'Opaque',
-      'Kubeconfig',
       'Image pull secret',
+      'Kubeconfig',
+      'Opaque',
+      'Single value',
       'SSH public key',
       'User data',
-      'Single value',
       'Windows user data',
     ];
     expect(options).toHaveLength(labels.length);
     labels.forEach((label, index) => {
       expect(within(options[index]).getByText(label)).toBeInTheDocument();
     });
-    expect(within(options[0]).getByText('Arbitrary key/value pairs')).toBeInTheDocument();
+    expect(within(options[2]).getByText('Arbitrary key/value pairs')).toBeInTheDocument();
     expect(
       within(options[6]).getByText('Unattend.xml answer file for Windows'),
     ).toBeInTheDocument();

@@ -85,7 +85,7 @@ const SecretTypeField = ({ isEdit }: SecretTypeFieldProps) => {
         value: type,
         label: options[type].title,
         description: options[type].description,
-      }))}
+      })).sort((a, b) => a.label.localeCompare(b.label))}
       onSelect={handleSelectType}
     />
   );

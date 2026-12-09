@@ -251,11 +251,15 @@ var _ = Describe("Role authorization evaluator", func() {
 
 	Describe("Reserved system Project creation authorization", func() {
 		It("uses the existing controller admin grant for private Project creation", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().Build()
+			evaluator, err := newTestEvaluator().Build()
 			Expect(err).NotTo(HaveOccurred())
 
 			for _, username := range []string{"service-account-osac-controller", "service-account-osac-admin"} {
-				identity := &AuthContext{Username: username, AuthMethod: "jwt"}
+				identity := &AuthContext{
+					Username:        username,
+					AuthorizedParty: strings.TrimPrefix(username, "service-account-"),
+					AuthMethod:      "jwt",
+				}
 				decision, err := evaluator.Evaluate(ctx, identity, "/osac.private.v1.Projects/Create")
 				Expect(err).NotTo(HaveOccurred())
 				Expect(decision.Allowed).To(BeTrue())

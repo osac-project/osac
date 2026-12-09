@@ -1945,7 +1945,7 @@ var _ = Describe("Private secrets server", func() {
 				mockStore.EXPECT().
 					Fetch(gomock.Any(), testTenant, "", breakGlassCredentialsSecretName).
 					Return(map[string][]byte{"username": []byte("break-glass-user")}, nil)
-				controllerCtx := auth.ContextWithSubject(ctx, &auth.Subject{
+				controllerCtx := auth.ContextWithSubject(controllerContext(ctx), &auth.Subject{
 					User: "service-account-osac-controller",
 				})
 

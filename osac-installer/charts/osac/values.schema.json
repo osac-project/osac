@@ -1489,6 +1489,11 @@
                       "type": "string",
                       "description": "Comma-separated list of supported base domains"
                     },
+                    "CI_GUEST_INGRESS_IP_RANGE": {
+                      "type": "string",
+                      "description": "Provider-reserved IPv4 range (first-last, for example 10.10.0.240-10.10.0.243) for guest ingress VIPs. Required by the CI CaaS template (osac.templates.ocp_ci_small): each ClusterOrder claims one address from the range for its *.apps record, and guest cluster provisioning fails loudly when the variable is missing. Empty by default: set it only when the CI CaaS template is deployed.",
+                      "pattern": "^$|^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])-((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$"
+                    },
                     "EXTERNAL_ACCESS_API_INTERNAL_NETWORK": {
                       "type": "string",
                       "description": "Internal network CIDR for API access"

@@ -1449,8 +1449,7 @@ helm-osac-deps: ## Build just charts/osac's own dependencies (no devstack)
 	helm --repository-config $(LOCAL_HELM_REPOSITORY_CONFIG) dependency build --skip-refresh $(OSAC_CHART)
 
 .PHONY: helm-deps
-helm-deps: helm-osac-deps ## Build OSAC and devstack Helm chart dependencies
-	$(MAKE) helm-devstack-deps
+helm-deps: helm-devstack-deps ## Build OSAC and devstack Helm chart dependencies
 
 .PHONY: helm-infra-deps
 helm-infra-deps: $(INFRA_DEP_ARCHIVES) ## Vendor the osac-infra chart dependencies
@@ -1470,6 +1469,13 @@ $(INFRA_DEP_ARCHIVES):
 	done
 	rm -f $(INFRA_CHART)/Chart.lock
 	helm dependency build $(INFRA_CHART)
+endif
+
+# The umbrella chart reads the UI chart's lock and charts directory. Build the
+# umbrella dependencies first so the devstack build cannot remove the UI lock
+# while the umbrella build is reading it.
+ifndef OSAC_CHART_OCI_REF
+helm-devstack-deps: helm-osac-deps
 endif
 
 .PHONY: helm-devstack-deps

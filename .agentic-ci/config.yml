@@ -181,6 +181,11 @@ sandbox:
             paths+=('osac-operator/pkg/*.go' osac-operator/api)
           fi
           if $everything || changed "${paths[@]}"; then
+            if [ "$m" = osac-operator ]; then
+              # Helm contract tests render the operator chart, which depends on
+              # osac-common; prepare it even when only Go files changed.
+              make -C osac-operator helm-deps
+            fi
             if [ "$m" = osac-operator/api ]; then
               echo "$m: unit tests"
               (cd "$m" && go test -count=1 ./...) || rc=1

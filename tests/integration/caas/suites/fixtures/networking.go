@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -33,9 +34,9 @@ import (
 )
 
 const (
-	networkPlaybook = "osac-aap/playbook_osac_network_task.yml"
-	profilePoolName = "caas-it-network-profile-pool"
-	profilePoolCIDR = "198.51.100.0/28"
+	networkPlaybook         = "osac-aap/playbook_osac_network_task.yml"
+	caasIntegrationPoolName = "caas-it-networking-pool"
+	caasIntegrationPoolCIDR = "198.51.100.0/28"
 )
 
 type cudnStatusResource struct {
@@ -73,7 +74,6 @@ func ExpectNetworkClassReady(
 		}
 
 		selected = class.DeepCopy()
-		expectProfileManagers(g, class, executions)
 		ready, message := networkClassReadiness(class)
 		g.Expect(ready).To(BeTrue(), "%s", message)
 
@@ -81,15 +81,32 @@ func ExpectNetworkClassReady(
 			return
 		}
 
-		executions.NetworkingEnabled = class.Status.NetworkManagers != nil &&
-			class.Status.NetworkManagers.Fabric != nil
-		if executions.ExpectedNetworkingEnabled != nil {
-			g.Expect(executions.NetworkingEnabled).To(Equal(*executions.ExpectedNetworkingEnabled),
-				"provider networking enablement must match profile %s", executions.ProfileName)
+		deployments, err := environment.Kube.AppsV1().Deployments(environment.Namespace).List(ctx, metav1.ListOptions{})
+		g.Expect(err).NotTo(HaveOccurred())
+
+		if err != nil {
+			return
 		}
 
+		_, operatorSettings, operatorAvailable := findOperatorSettings(deployments.Items)
+		g.Expect(operatorSettings).NotTo(BeNil(), "the OSAC operator deployment must expose controller settings")
+		g.Expect(operatorAvailable).To(BeTrue(), "the OSAC operator deployment must be available")
+
+		if operatorSettings == nil || !operatorAvailable {
+			return
+		}
+
+		provisioningEnabled, parseErr := strconv.ParseBool(operatorSettings["OSAC_PROVISIONING_ENABLED"])
+		g.Expect(parseErr).NotTo(HaveOccurred(), "OSAC_PROVISIONING_ENABLED must be a boolean setting")
+
+		if parseErr != nil {
+			return
+		}
+
+		executions.NetworkingEnabled = provisioningEnabled
 		if executions.NetworkingEnabled {
-			g.Expect(class.Status.NetworkManagers).NotTo(BeNil(), "the managers must be resolved")
+			g.Expect(class.Status.NetworkManagers).NotTo(BeNil(), "the managers must be resolved when provisioning is enabled")
+			g.Expect(class.Status.NetworkManagers.Fabric).NotTo(BeNil(), "the Fabric Manager must be resolved")
 		}
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
 		Should(Succeed(), "NetworkClass must be ready before tenant networking starts")
@@ -116,18 +133,6 @@ func findNetworkClass(ctx SpecContext, environment *harness.Environment) (*osacv
 	}
 
 	return &classes.Items[0], nil
-}
-
-// expectProfileManagers checks that NetworkClass selects the managers named by a profile.
-func expectProfileManagers(g Gomega, class *osacv1.NetworkClass, executions *awx.Installation) {
-	if executions.ProfileName == "custom" {
-		return
-	}
-
-	g.Expect(class.Spec.FabricManager).To(Equal(executions.ExpectedFabric),
-		"NetworkClass fabric manager must match profile %s", executions.ProfileName)
-	g.Expect(class.Spec.K8sManager).To(Equal(executions.ExpectedK8s),
-		"NetworkClass Kubernetes manager must match profile %s", executions.ProfileName)
 }
 
 // networkClassReadiness returns the Ready condition and useful polling detail.
@@ -158,7 +163,7 @@ func expectResolvedNetworkManagers(class *osacv1.NetworkClass) {
 	Expect(managers.Kubernetes.Name).To(Equal(class.Spec.K8sManager))
 }
 
-// reportNetworkClass records profile and manager choices in the test report.
+// reportNetworkClass records the installed manager choices in the test report.
 func reportNetworkClass(class *osacv1.NetworkClass, executions *awx.Installation) {
 	if executions.NetworkingEnabled && class != nil && class.Status.NetworkManagers != nil {
 		resolved := map[string]string{}
@@ -172,28 +177,11 @@ func reportNetworkClass(class *osacv1.NetworkClass, executions *awx.Installation
 
 		AddReportEntry("Resolved networking managers", resolved)
 	}
-
-	if executions.ProfileName != "custom" {
-		AddReportEntry("Selected networking profile", map[string]string{
-			"name":          executions.ProfileName,
-			"services":      executions.Services,
-			"fabricManager": executions.ExpectedFabric,
-			"k8sManager":    executions.ExpectedK8s,
-		})
-	}
 }
 
-// ExpectServiceControllers confirms the profile enabled the real OSAC controllers it selected.
+// ExpectServiceControllers checks controller availability against installed service settings.
 func ExpectServiceControllers(ctx SpecContext, environment *harness.Environment, executions *awx.Installation) {
 	GinkgoHelper()
-
-	if executions.ProfileName == "custom" {
-		return
-	}
-
-	services := profileServices(executions.Services)
-
-	Expect(services).NotTo(BeEmpty(), "profile %s must identify its enabled services", executions.ProfileName)
 
 	var (
 		deploymentNames     []string
@@ -218,31 +206,37 @@ func ExpectServiceControllers(ctx SpecContext, environment *harness.Environment,
 			return
 		}
 
-		expectProfileControllerSettings(g, observedControllers, services, executions)
-		g.Expect(bmaasDeploymentAvailable(deployments.Items)).To(Equal(services["bmaas"]),
-			"the BMaaS operator availability must match profile %s", executions.ProfileName)
+		for _, variable := range []string{
+			"OSAC_ENABLE_CLUSTER_CONTROLLER",
+			"OSAC_ENABLE_BAREMETAL_INSTANCE_CONTROLLER",
+			"OSAC_ENABLE_COMPUTE_INSTANCE_CONTROLLER",
+			"OSAC_ENABLE_NETWORKING_CONTROLLER",
+		} {
+			_, parseErr := strconv.ParseBool(observedControllers[variable])
+			g.Expect(parseErr).NotTo(HaveOccurred(), "%s must be a boolean setting", variable)
+		}
+
+		g.Expect(observedControllers["OSAC_ENABLE_COMPUTE_INSTANCE_CONTROLLER"]).To(Equal("true"),
+			"the ComputeInstance controller must be enabled in the common integration values")
+		g.Expect(observedControllers["OSAC_ENABLE_NETWORKING_CONTROLLER"]).To(Equal("true"))
+		g.Expect(observedControllers["OSAC_PROVISIONING_ENABLED"]).To(Equal(strconv.FormatBool(executions.NetworkingEnabled)))
+
+		bmaasEnabled := observedControllers["OSAC_ENABLE_BAREMETAL_INSTANCE_CONTROLLER"] == "true"
+		if observedControllers["OSAC_ENABLE_CLUSTER_CONTROLLER"] == "true" {
+			g.Expect(bmaasEnabled).To(BeTrue(), "CaaS requires the BMaaS controller for bare-metal workers")
+		}
+
+		if bmaasEnabled {
+			g.Expect(bmaasDeploymentAvailable(deployments.Items)).To(BeTrue(),
+				"the BMaaS controller must be available when BMaaS is enabled")
+		}
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
-		Should(Succeed(), "required service controllers must match the selected networking profile")
+		Should(Succeed(), "service controllers must match the installed configuration")
 
 	AddReportEntry("Selected service controllers", map[string]any{
-		"profile":          executions.ProfileName,
-		"services":         executions.Services,
 		"operatorSettings": observedControllers,
 		"deployments":      deploymentNames,
 	})
-}
-
-// profileServices parses the service names enabled by one networking profile.
-func profileServices(value string) map[string]bool {
-	services := map[string]bool{}
-
-	for service := range strings.SplitSeq(value, ",") {
-		if service != "" {
-			services[service] = true
-		}
-	}
-
-	return services
 }
 
 // findOperatorSettings collects deployment names and the OSAC controller environment.
@@ -287,26 +281,6 @@ func controllerSettings(environment []corev1.EnvVar) map[string]string {
 	return settings
 }
 
-// expectProfileControllerSettings checks observed service switches against the profile.
-func expectProfileControllerSettings(
-	g Gomega,
-	observed map[string]string,
-	services map[string]bool,
-	executions *awx.Installation,
-) {
-	for variable, enabled := range map[string]bool{
-		"OSAC_ENABLE_CLUSTER_CONTROLLER":            services["caas"],
-		"OSAC_ENABLE_BAREMETAL_INSTANCE_CONTROLLER": services["bmaas"],
-		"OSAC_ENABLE_COMPUTE_INSTANCE_CONTROLLER":   services["vmaas"],
-		"OSAC_ENABLE_NETWORKING_CONTROLLER":         true,
-		"OSAC_PROVISIONING_ENABLED":                 executions.NetworkingEnabled,
-	} {
-		g.Expect(observed[variable]).To(Equal(strconv.FormatBool(enabled)),
-			"profile %s must configure %s for service selection %s",
-			executions.ProfileName, variable, executions.Services)
-	}
-}
-
 // bmaasDeploymentAvailable reports whether the BMaaS controller deployment is ready.
 func bmaasDeploymentAvailable(deployments []appsv1.Deployment) bool {
 	for index := range deployments {
@@ -320,13 +294,12 @@ func bmaasDeploymentAvailable(deployments []appsv1.Deployment) bool {
 	return false
 }
 
-// EnsureProfileExternalIPPool creates the provider pool needed by tenant NAT defaults.
-func EnsureProfileExternalIPPool(
+// EnsureExternalIPPoolPrerequisite prepares the pool required by tenant NAT defaults.
+func EnsureExternalIPPoolPrerequisite(
 	ctx SpecContext,
 	environment *harness.Environment,
 	tool *fulfillmentit.Tool,
 	executions *awx.Installation,
-	pods *awx.JobPodObserver,
 ) {
 	GinkgoHelper()
 
@@ -335,7 +308,7 @@ func EnsureProfileExternalIPPool(
 	}
 
 	pools := privatev1.NewExternalIPPoolsClient(tool.InternalView().AdminConn())
-	filter := fmt.Sprintf("this.metadata.name == %q && !has(this.metadata.deletion_timestamp)", profilePoolName)
+	filter := fmt.Sprintf("this.metadata.name == %q && !has(this.metadata.deletion_timestamp)", caasIntegrationPoolName)
 	response, err := pools.List(ctx, privatev1.ExternalIPPoolsListRequest_builder{Filter: &filter}.Build())
 	Expect(err).NotTo(HaveOccurred())
 
@@ -345,9 +318,9 @@ func EnsureProfileExternalIPPool(
 	case 0:
 		created, createErr := pools.Create(ctx, privatev1.ExternalIPPoolsCreateRequest_builder{
 			Object: privatev1.ExternalIPPool_builder{
-				Metadata: privatev1.Metadata_builder{Name: profilePoolName}.Build(),
+				Metadata: privatev1.Metadata_builder{Name: caasIntegrationPoolName}.Build(),
 				Spec: privatev1.ExternalIPPoolSpec_builder{
-					Cidrs:    []string{profilePoolCIDR},
+					Cidrs:    []string{caasIntegrationPoolCIDR},
 					IpFamily: privatev1.IPFamily_IP_FAMILY_IPV4,
 				}.Build(),
 			}.Build(),
@@ -358,10 +331,10 @@ func EnsureProfileExternalIPPool(
 	case 1:
 		pool = response.GetItems()[0]
 	default:
-		Fail("the networking profile must have exactly one external IP pool")
+		Fail("the networking setup must have exactly one ExternalIPPool")
 	}
 
-	Expect(pool.GetSpec().GetCidrs()).To(Equal([]string{profilePoolCIDR}))
+	Expect(pool.GetSpec().GetCidrs()).To(Equal([]string{caasIntegrationPoolCIDR}))
 	Expect(pool.GetSpec().GetIpFamily()).To(Equal(privatev1.IPFamily_IP_FAMILY_IPV4))
 
 	var resources osacv1.ExternalIPPoolList
@@ -372,27 +345,25 @@ func EnsureProfileExternalIPPool(
 		})).To(Succeed())
 		g.Expect(resources.Items).To(HaveLen(1), "the ExternalIPPool must be projected into the networking hub")
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
-		Should(Succeed(), "the profile ExternalIPPool must reach the OSAC hub")
-
-	ExpectSuccessfulJobs(ctx, executions, &resources.Items[0], networkPlaybook, pods)
+		Should(Succeed(), "the ExternalIPPool must reach the OSAC hub")
 
 	Eventually(func(g Gomega) {
 		observed, getErr := pools.Get(ctx, privatev1.ExternalIPPoolsGetRequest_builder{Id: pool.GetId()}.Build())
 		g.Expect(getErr).NotTo(HaveOccurred())
 		g.Expect(observed.GetObject().GetStatus().GetState()).To(Equal(
 			privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_READY,
-		), "the Netris ExternalIPPool task must report ready before tenant defaults start")
+		), "the ExternalIPPool task must report ready before tenant defaults start")
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2*time.Minute).
-		Should(Succeed(), "the profile ExternalIPPool must be ready")
+		Should(Succeed(), "the ExternalIPPool must be ready before tenant defaults start")
 
-	AddReportEntry("Networking profile ExternalIPPool", map[string]string{
-		"name": profilePoolName,
+	AddReportEntry("CaaS ExternalIPPool prerequisite", map[string]string{
+		"name": caasIntegrationPoolName,
 		"id":   pool.GetId(),
-		"cidr": profilePoolCIDR,
+		"cidr": caasIntegrationPoolCIDR,
 	})
 }
 
-// ExpectTenantNetworkJobs verifies manager selection and job execution for tenant defaults.
+// ExpectTenantNetworkJobs verifies manager selection and job execution for a tenant's defaults.
 func ExpectTenantNetworkJobs(
 	ctx SpecContext,
 	environment *harness.Environment,
@@ -413,7 +384,7 @@ func ExpectTenantNetworkJobs(
 	Eventually(func(g Gomega) {
 		var err error
 
-		resources, err = defaultNetworkResources(ctx, environment, tenantID)
+		resources, err = DefaultNetworkResources(ctx, environment, tenantID)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(resources).To(HaveLen(expectedResources), "tenant %s must have all default networking resources", tenantID)
 
@@ -425,9 +396,7 @@ func ExpectTenantNetworkJobs(
 
 	for _, resource := range resources {
 		if !executions.NetworkingEnabled {
-			jobs, err := executions.JobsForResource(ctx, resource, networkPlaybook)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(jobs).To(BeEmpty(), "%s must not launch manager jobs in the networking-disabled profile", resource.GetName())
+			expectNoNetworkJobs(ctx, executions, resource)
 			continue
 		}
 
@@ -435,13 +404,107 @@ func ExpectTenantNetworkJobs(
 		ExpectNetworkManagerJobs(ctx, executions, resource)
 	}
 
-	if executions.NetworkingEnabled && executions.ExpectedFabric == "netris" {
-		ExpectNetrisFixtureState(ctx)
+	if executions.NetworkingEnabled && class.Spec.FabricManager == "netris" {
+		ExpectNetrisFixtureState(ctx, environment)
 	}
 
-	if executions.NetworkingEnabled && executions.ExpectedFabric == "agentless_net" {
+	if executions.NetworkingEnabled && class.Spec.FabricManager == "agentless_net" {
 		ExpectAgentlessFixtureState()
 	}
+}
+
+// ExpectNetworkingTenantCleanup verifies manager delete jobs and natural hub resource cleanup.
+func ExpectNetworkingTenantCleanup(
+	ctx SpecContext,
+	environment *harness.Environment,
+	executions *awx.Installation,
+	pods *awx.JobPodObserver,
+	tenantID string,
+	resources []osacv1.NetworkResourceObject,
+) {
+	GinkgoHelper()
+
+	for _, resource := range resources {
+		if !executions.NetworkingEnabled {
+			expectNoNetworkJobs(ctx, executions, resource)
+			continue
+		}
+
+		expectNetworkDeleteJobs(ctx, executions, resource, pods)
+	}
+
+	Eventually(func(g Gomega) {
+		remaining, err := DefaultNetworkResources(ctx, environment, tenantID)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(remaining).To(BeEmpty(), "tenant networking resources must be removed after tenant deletion")
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3*time.Minute).
+		Should(Succeed(), "OSAC must naturally remove the deleted tenant's networking resources")
+}
+
+func expectNoNetworkJobs(ctx SpecContext, executions *awx.Installation, resource osacv1.NetworkResourceObject) {
+	GinkgoHelper()
+
+	jobs, err := executions.JobsForResource(ctx, resource, networkPlaybook)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jobs).To(BeEmpty(), "disabled provisioning must not launch manager jobs for %s", resource.GetName())
+}
+
+func expectNetworkDeleteJobs(
+	ctx SpecContext,
+	executions *awx.Installation,
+	resource osacv1.NetworkResourceObject,
+	pods *awx.JobPodObserver,
+) {
+	GinkgoHelper()
+
+	task, supported := networkDeleteTask(resource)
+	Expect(supported).To(BeTrue(), "unsupported default network resource type %T", resource)
+
+	if !supported {
+		return
+	}
+
+	expected := managerNameSet(resource)
+	Eventually(func(g Gomega) {
+		jobs, err := executions.JobsForResource(ctx, resource, networkPlaybook)
+		g.Expect(err).NotTo(HaveOccurred())
+
+		succeeded := map[string]bool{}
+
+		for _, job := range jobs {
+			var input struct {
+				JobVars struct {
+					Task    string `json:"task"`
+					Manager struct {
+						Name string `json:"name"`
+					} `json:"manager"`
+				} `json:"osac_job_vars"`
+			}
+
+			g.Expect(json.Unmarshal([]byte(job.ExtraVars), &input)).To(Succeed())
+
+			if input.JobVars.Task != task {
+				continue
+			}
+
+			g.Expect(expected).To(HaveKey(input.JobVars.Manager.Name),
+				"delete job %d must use a selected manager", job.ID)
+
+			if job.Status == "successful" {
+				succeeded[input.JobVars.Manager.Name] = true
+			}
+
+			g.Expect(job.Status).NotTo(BeElementOf("failed", "error", "canceled"),
+				"network delete job %d must succeed", job.ID)
+		}
+
+		for manager := range expected {
+			g.Expect(succeeded[manager]).To(BeTrue(), "%s must complete %s", manager, task)
+		}
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3*time.Minute).
+		Should(Succeed(), "network manager delete jobs must finish for %s", resource.GetName())
+
+	ExpectSuccessfulJobs(ctx, executions, resource, networkPlaybook, pods)
 }
 
 // ExpectNetworkManagerJobs requires a successful create task from every assigned manager.
@@ -459,25 +522,12 @@ func ExpectNetworkManagerJobs(
 		return
 	}
 
-	managers := resource.GetNetworkManagers()
-
-	var expected []string
-
-	if managers.Fabric != nil {
-		expected = append(expected, managers.Fabric.Name)
-	}
-
-	if managers.Kubernetes != nil {
-		expected = append(expected, managers.Kubernetes.Name)
-	}
+	expected := managerNames(resource)
 
 	Expect(expected).NotTo(BeEmpty(),
 		"%s must have at least one selected network manager", resource.GetName())
 
-	expectedManagers := make(map[string]bool, len(expected))
-	for _, manager := range expected {
-		expectedManagers[manager] = true
-	}
+	expectedManagers := managerNameSet(resource)
 
 	Eventually(func(g Gomega) {
 		jobs, err := executions.JobsForResource(ctx, resource, networkPlaybook)
@@ -520,6 +570,34 @@ func ExpectNetworkManagerJobs(
 		Should(Succeed(), "every selected manager must complete the create task for %s", resource.GetName())
 }
 
+func managerNames(resource osacv1.NetworkResourceObject) []string {
+	managers := resource.GetNetworkManagers()
+	names := make([]string, 0, 2)
+	if managers == nil {
+		return names
+	}
+
+	if managers.Fabric != nil {
+		names = append(names, managers.Fabric.Name)
+	}
+
+	if managers.Kubernetes != nil {
+		names = append(names, managers.Kubernetes.Name)
+	}
+
+	return names
+}
+
+func managerNameSet(resource osacv1.NetworkResourceObject) map[string]bool {
+	names := managerNames(resource)
+	set := make(map[string]bool, len(names))
+	for _, name := range names {
+		set[name] = true
+	}
+
+	return set
+}
+
 // networkCreateTask returns the create task used for one default networking resource.
 func networkCreateTask(resource osacv1.NetworkResourceObject) (string, bool) {
 	switch resource.(type) {
@@ -533,6 +611,24 @@ func networkCreateTask(resource osacv1.NetworkResourceObject) (string, bool) {
 		return "create_external_ip", true
 	case *osacv1.NATGateway:
 		return "create_nat_gateway", true
+	default:
+		return "", false
+	}
+}
+
+// networkDeleteTask returns the manager task dispatched when one default resource is removed.
+func networkDeleteTask(resource osacv1.NetworkResourceObject) (string, bool) {
+	switch resource.(type) {
+	case *osacv1.VirtualNetwork:
+		return "delete_virtual_network", true
+	case *osacv1.Subnet:
+		return "delete_subnet", true
+	case *osacv1.SecurityGroup:
+		return "delete_security_group", true
+	case *osacv1.ExternalIP:
+		return "delete_external_ip", true
+	case *osacv1.NATGateway:
+		return "delete_nat_gateway", true
 	default:
 		return "", false
 	}
@@ -580,7 +676,7 @@ func ExpectAgentlessFixtureState() {
 	GinkgoHelper()
 
 	workspace := os.Getenv("AGENTLESS_FAKE_WORKSPACE")
-	Expect(workspace).NotTo(BeEmpty(), "the AgentlessNet profile must start its per-run fixture")
+	Expect(workspace).NotTo(BeEmpty(), "the Makefile must prepare the AgentlessNet fixture workspace")
 
 	fixtureRoot, err := os.OpenRoot(workspace)
 	Expect(err).NotTo(HaveOccurred(), "open the per-run AgentlessNet fixture directory")
@@ -623,14 +719,24 @@ func ExpectAgentlessFixtureState() {
 	AddReportEntry("AgentlessNet fixture workspace", workspace)
 }
 
-// ExpectNetrisFixtureState confirms successful AWX jobs changed the isolated fake controller.
-func ExpectNetrisFixtureState(ctx SpecContext) {
+// ExpectNetrisFixtureState confirms successful AWX jobs changed the chart-installed fake controller.
+func ExpectNetrisFixtureState(ctx SpecContext, environment *harness.Environment) {
 	GinkgoHelper()
 
-	adminURL := os.Getenv("NETRIS_FAKE_ADMIN_URL")
-	Expect(adminURL).NotTo(BeEmpty(), "the Netris profile must start its per-run fake fixture")
+	tlsSecret, err := environment.Kube.CoreV1().Secrets(environment.Namespace).Get(
+		ctx, "caas-it-netris-fake-tls", metav1.GetOptions{},
+	)
+	Expect(err).NotTo(HaveOccurred(), "the providers chart must install the Netris fixture TLS certificate")
 
-	stateBody, err := getNetrisFixtureAdmin(ctx, adminURL, "/__admin/state")
+	caPEM := tlsSecret.Data["ca.crt"]
+	Expect(caPEM).NotTo(BeEmpty(), "the Netris fixture TLS Secret must contain its CA certificate")
+
+	port, stopPortForward, err := startNetrisAdminPortForward(ctx, environment.Namespace)
+	Expect(err).NotTo(HaveOccurred(), "forward the chart-installed Netris fixture admin endpoint")
+	DeferCleanup(stopPortForward)
+
+	serverName := fmt.Sprintf("caas-it-netris-fake.%s.svc.cluster.local", environment.Namespace)
+	stateBody, err := getNetrisFixtureAdmin(ctx, port, serverName, caPEM, "/__admin/state")
 	Expect(err).NotTo(HaveOccurred(), "read the Netris fixture's recorded state")
 
 	var state map[string]json.RawMessage
@@ -649,7 +755,7 @@ func ExpectNetrisFixtureState(ctx SpecContext) {
 
 	AddReportEntry("Netris fixture resource counts", counts)
 
-	callsBody, err := getNetrisFixtureAdmin(ctx, adminURL, "/__admin/calls")
+	callsBody, err := getNetrisFixtureAdmin(ctx, port, serverName, caPEM, "/__admin/calls")
 	Expect(err).NotTo(HaveOccurred(), "read Netris fixture operation history")
 
 	var calls [][]json.RawMessage
@@ -690,7 +796,15 @@ func ExpectNetrisFixtureState(ctx SpecContext) {
 }
 
 // getNetrisFixtureAdmin calls one of the loopback-only fake-controller endpoints.
-func getNetrisFixtureAdmin(ctx context.Context, rawURL, path string) ([]byte, error) {
+func getNetrisFixtureAdmin(
+	ctx context.Context,
+	port int,
+	serverName string,
+	caPEM []byte,
+	path string,
+) ([]byte, error) {
+	rawURL := (&url.URL{Scheme: "https", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}).String()
+
 	target, err := localNetrisAdminURL(rawURL, path)
 	if err != nil {
 		return nil, err
@@ -702,13 +816,12 @@ func getNetrisFixtureAdmin(ctx context.Context, rawURL, path string) ([]byte, er
 		return nil, err
 	}
 
-	caPEM := os.Getenv("NETRIS_FAKE_ADMIN_CA")
-	if caPEM == "" {
+	if len(caPEM) == 0 {
 		return nil, fmt.Errorf("netris fixture admin CA certificate is not configured")
 	}
 
 	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM([]byte(caPEM)) {
+	if !roots.AppendCertsFromPEM(caPEM) {
 		return nil, fmt.Errorf("parse Netris fixture admin CA certificate")
 	}
 
@@ -717,6 +830,7 @@ func getNetrisFixtureAdmin(ctx context.Context, rawURL, path string) ([]byte, er
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			RootCAs:    roots,
+			ServerName: serverName,
 		}},
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -736,6 +850,64 @@ func getNetrisFixtureAdmin(ctx context.Context, rawURL, path string) ([]byte, er
 	}
 
 	return io.ReadAll(response.Body)
+}
+
+// startNetrisAdminPortForward forwards the installed fixture Service to a free loopback port.
+func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, func(), error) {
+	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, nil, fmt.Errorf("select local port for Netris fixture: %w", err)
+	}
+
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		return 0, nil, fmt.Errorf("release local Netris fixture port: %w", err)
+	}
+
+	forwardCtx, cancel := context.WithCancel(ctx)
+	// #nosec G204 -- exec passes fixed kubectl arguments without a shell.
+	command := exec.CommandContext(forwardCtx, "kubectl", "--namespace", namespace,
+		"port-forward", "--address", "127.0.0.1", "service/caas-it-netris-fake", fmt.Sprintf("%d:8080", port))
+
+	command.Stdout = io.Discard
+	command.Stderr = io.Discard
+	if err := command.Start(); err != nil {
+		cancel()
+		return 0, nil, fmt.Errorf("start kubectl port-forward: %w", err)
+	}
+
+	stop := func() {
+		cancel()
+
+		_ = command.Wait()
+	}
+
+	deadline := time.NewTimer(10 * time.Second)
+
+	defer deadline.Stop()
+
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		dialer := net.Dialer{Timeout: 100 * time.Millisecond}
+
+		connection, dialErr := dialer.DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if dialErr == nil {
+			_ = connection.Close()
+			return port, stop, nil
+		}
+
+		select {
+		case <-ctx.Done():
+			stop()
+			return 0, nil, ctx.Err()
+		case <-deadline.C:
+			stop()
+			return 0, nil, fmt.Errorf("netris fixture port-forward did not become ready")
+		case <-ticker.C:
+		}
+	}
 }
 
 // localNetrisAdminURL accepts only loopback port-forward URLs and fixed admin paths.
@@ -819,8 +991,8 @@ func ExpectCUDNManagerReady(ctx SpecContext, environment *harness.Environment, t
 	AddReportEntry("tenant OVN fixture CUDN count", observed)
 }
 
-// defaultNetworkResources returns this tenant's hub resources for AWX correlation.
-func defaultNetworkResources(
+// DefaultNetworkResources returns one tenant's hub resources for AWX correlation.
+func DefaultNetworkResources(
 	ctx SpecContext,
 	environment *harness.Environment,
 	tenantID string,

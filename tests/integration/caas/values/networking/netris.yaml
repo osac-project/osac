@@ -8,6 +8,7 @@ aap:
     networkFulfillment:
       enabled: true
       config:
+        NETRIS_CONTROLLER_URL: https://caas-it-netris-fake.osac.svc.cluster.local:8080
         NETRIS_USERNAME: osac
         NETRIS_VALIDATE_CERTS: "false"
         NETRIS_SITE_ID: "1"

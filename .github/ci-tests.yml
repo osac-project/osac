@@ -78,12 +78,23 @@
 - id: Integration test (CaaS)
   group: integration
   kind: it-caas
-  timeout: 120  # Kind, local image builds, AWX deployment and the 45m Ginkgo suite
+  timeout: 180  # Kind setup, local image builds and both integration suites
   filters: [integration-tests-caas]
-- id: Integration test (networking profile smoke)
+- id: Integration test (CaaS networking / Netris)
   group: integration
-  kind: it-caas-networking-profiles
-  timeout: 120  # Two sequential isolated Kind/AWX profile runs using Docker.
+  kind: it-caas
+  timeout: 120
+  extra_values: values/networking/netris.yaml
+  test_suites: networking
+  ginkgo_label_filter: "caas-it && networking-smoke"
+  filters: [integration-tests-caas]
+- id: Integration test (CaaS networking / AgentlessNet)
+  group: integration
+  kind: it-caas
+  timeout: 120
+  extra_values: values/networking/agentless-net.yaml
+  test_suites: networking
+  ginkgo_label_filter: "caas-it && networking-smoke"
   filters: [integration-tests-caas]
 - id: Integration test (fulfillment-service)
   group: integration

@@ -2,4 +2,7 @@ apiVersion: k8s.ovn.org/v1
 kind: VTEP
 metadata:
   name: tenant-vtep
-spec: {}
+spec:
+  mode: Managed
+  cidrs:
+    - 100.64.0.0/16

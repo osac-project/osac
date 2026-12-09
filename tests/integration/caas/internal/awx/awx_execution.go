@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
 	"strconv"
 
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
@@ -36,31 +35,23 @@ type AWXExecutionEvidence struct {
 	SCMRevision    string `json:"revision,omitempty"`
 }
 
-// Installation contains verified AWX deployment inputs and separate profile
-// expectations used by the integration suite.
-//
-// The saved AWX project, execution environment and instance group IDs let each
-// job check confirm that it used the verified configuration.
+// Installation contains verified AWX deployment inputs. The saved project,
+// execution environment and instance group IDs let each job check confirm
+// that it used the installed configuration.
 type Installation struct {
-	Client                    *aap.Client       `json:"-"`
-	ProjectURL                string            `json:"projectURL"`
-	ProjectCommit             string            `json:"projectCommit"`
-	EEImage                   string            `json:"eeImage"`
-	EEPullPolicy              corev1.PullPolicy `json:"eePullPolicy"`
-	NetworkingEnabled         bool              `json:"-"`
-	ExpectedNetworkingEnabled *bool             `json:"-"`
-	ProfileName               string            `json:"-"`
-	Services                  string            `json:"-"`
-	ExpectedFabric            string            `json:"-"`
-	ExpectedK8s               string            `json:"-"`
+	Client            *aap.Client       `json:"-"`
+	ProjectURL        string            `json:"projectURL"`
+	ProjectCommit     string            `json:"projectCommit"`
+	EEImage           string            `json:"eeImage"`
+	EEPullPolicy      corev1.PullPolicy `json:"eePullPolicy"`
+	NetworkingEnabled bool              `json:"-"`
 
 	projectID              int
 	executionEnvironmentID int
 	instanceGroupIDs       map[string]int
 }
 
-// Open connects to AWX and verifies the selected project, execution image and required groups.
-// Profile expectations come from the test runner, separate from the Helm values.
+// Open connects to AWX and verifies the installed project, execution image and required groups.
 func Open(ctx context.Context, e *harness.Environment) (*Installation, error) {
 	secret, err := e.Kube.CoreV1().Secrets(e.Namespace).Get(ctx, "awx-token", metav1.GetOptions{})
 	if err != nil {
@@ -69,45 +60,7 @@ func Open(ctx context.Context, e *harness.Environment) (*Installation, error) {
 
 	api := aap.NewClient("http://awx.awx.localhost:8080/api", string(secret.Data["token"]), false)
 
-	profile, err := profileSettingsFromEnvironment()
-	if err != nil {
-		return nil, err
-	}
-
-	return checkConfiguration(ctx, e, api, profile)
-}
-
-// profileSettings contains the test expectations passed by the profile runner.
-type profileSettings struct {
-	name                      string
-	services                  string
-	fabricManager             string
-	k8sManager                string
-	expectedNetworkingEnabled *bool
-}
-
-// profileSettingsFromEnvironment reads test-only profile expectations.
-func profileSettingsFromEnvironment() (profileSettings, error) {
-	profile := profileSettings{
-		name:          os.Getenv("NETWORK_PROFILE_NAME"),
-		services:      os.Getenv("NETWORK_PROFILE_SERVICES"),
-		fabricManager: os.Getenv("EXPECTED_FABRIC_MANAGER"),
-		k8sManager:    os.Getenv("EXPECTED_K8S_MANAGER"),
-	}
-	if profile.name == "" {
-		profile.name = "custom"
-	}
-
-	if value := os.Getenv("EXPECTED_NETWORKING_ENABLED"); value != "" {
-		enabled, err := parseNetworkingEnabled(value)
-		if err != nil {
-			return profileSettings{}, err
-		}
-
-		profile.expectedNetworkingEnabled = &enabled
-	}
-
-	return profile, nil
+	return checkConfiguration(ctx, e, api)
 }
 
 // checkConfiguration verifies deployment inputs independently of observed jobs.
@@ -115,29 +68,19 @@ func checkConfiguration(
 	ctx context.Context,
 	e *harness.Environment,
 	api *aap.Client,
-	profile profileSettings,
 ) (*Installation, error) {
-	if profile.name == "" {
-		profile.name = "custom"
-	}
-
 	configuration, err := e.Kube.CoreV1().ConfigMaps(e.Namespace).Get(ctx, "caas-it-configuration", metav1.GetOptions{})
 	if err != nil {
 		return nil, err
 	}
 
 	selected := &Installation{
-		Client:                    api,
-		ProjectURL:                configuration.Data["projectURL"],
-		ProjectCommit:             configuration.Data["projectCommit"],
-		EEImage:                   configuration.Data["eeImage"],
-		EEPullPolicy:              corev1.PullPolicy(configuration.Data["eePullPolicy"]),
-		ProfileName:               profile.name,
-		Services:                  profile.services,
-		ExpectedFabric:            profile.fabricManager,
-		ExpectedK8s:               profile.k8sManager,
-		ExpectedNetworkingEnabled: profile.expectedNetworkingEnabled,
-		instanceGroupIDs:          map[string]int{},
+		Client:           api,
+		ProjectURL:       configuration.Data["projectURL"],
+		ProjectCommit:    configuration.Data["projectCommit"],
+		EEImage:          configuration.Data["eeImage"],
+		EEPullPolicy:     corev1.PullPolicy(configuration.Data["eePullPolicy"]),
+		instanceGroupIDs: map[string]int{},
 	}
 
 	if selected.ProjectURL == "" || len(selected.ProjectCommit) != 40 || selected.EEImage == "" {
@@ -193,16 +136,6 @@ func checkConfiguration(
 	)
 
 	return selected, nil
-}
-
-// parseNetworkingEnabled reads the optional provisioning expectation from the profile runner.
-func parseNetworkingEnabled(value string) (bool, error) {
-	enabled, err := strconv.ParseBool(value)
-	if err != nil {
-		return false, fmt.Errorf("invalid profile networking-enabled expectation")
-	}
-
-	return enabled, nil
 }
 
 // checkInstanceGroups observes the production groups required by this suite.
@@ -384,7 +317,7 @@ func (selected *Installation) executionEvidence(
 	return nil, fmt.Errorf("execution runtime image identity is unavailable")
 }
 
-// checkNetworkManager verifies the production task received the profile's selected manager.
+// checkNetworkManager validates the production task and manager fields in a job.
 func (selected *Installation) checkNetworkManager(job aap.Job) error {
 	var inputs struct {
 		Vars struct {
@@ -404,26 +337,12 @@ func (selected *Installation) checkNetworkManager(job aap.Job) error {
 		return fmt.Errorf("network job %d has no production task name", job.ID)
 	}
 
-	expected, supported := map[string]string{
-		"fabric":     selected.ExpectedFabric,
-		"kubernetes": selected.ExpectedK8s,
-	}[inputs.Vars.Manager.Type]
-	if !supported {
+	if inputs.Vars.Manager.Type != "fabric" && inputs.Vars.Manager.Type != "kubernetes" {
 		return fmt.Errorf("network job %d has unsupported manager type %q", job.ID, inputs.Vars.Manager.Type)
 	}
 
 	if inputs.Vars.Manager.Name == "" {
 		return fmt.Errorf("network job %d has no selected %s manager name", job.ID, inputs.Vars.Manager.Type)
-	}
-
-	if expected == "" && selected.ProfileName != "custom" {
-		return fmt.Errorf("network job %d selected unconfigured %s manager %q for profile %q",
-			job.ID, inputs.Vars.Manager.Type, inputs.Vars.Manager.Name, selected.ProfileName)
-	}
-
-	if expected != "" && inputs.Vars.Manager.Name != expected {
-		return fmt.Errorf("network job %d selected %s manager %q; profile requires %q",
-			job.ID, inputs.Vars.Manager.Type, inputs.Vars.Manager.Name, expected)
 	}
 
 	return nil

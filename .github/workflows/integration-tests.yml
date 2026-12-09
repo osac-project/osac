@@ -73,3 +73,6 @@ jobs:
       timeout: ${{ matrix.timeout || 360 }}
       fulfillment_group: ${{ matrix.fulfillment_group || 0 }}
       artifact_suffix: ${{ inputs.artifact_suffix || '' }}
+      extra_values: ${{ matrix.extra_values || '' }}
+      test_suites: ${{ matrix.test_suites || '' }}
+      ginkgo_label_filter: ${{ matrix.ginkgo_label_filter || '' }}

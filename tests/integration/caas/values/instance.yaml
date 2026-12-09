@@ -28,7 +28,7 @@ operator:
     url: http://awx-service.osac.svc.cluster.local:80/api
     statusPollInterval: 2s
   controllers:
-    computeInstance: false
+    computeInstance: true
     storage: false
     volume: false
   consoleProxy:

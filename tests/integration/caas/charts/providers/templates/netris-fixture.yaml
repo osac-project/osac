@@ -1,0 +1,131 @@
+{{- $host := printf "caas-it-netris-fake.%s.svc.cluster.local" .Release.Namespace -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace "caas-it-netris-fake-tls" -}}
+{{- $ca := "" -}}
+{{- $cert := "" -}}
+{{- $key := "" -}}
+{{- if $existing -}}
+  {{- $ca = index $existing.data "ca.crt" -}}
+  {{- $cert = index $existing.data "tls.crt" -}}
+  {{- $key = index $existing.data "tls.key" -}}
+{{- else -}}
+  {{- $certificate := genSelfSignedCert $host nil (list $host "caas-it-netris-fake") 365 -}}
+  {{- $ca = $certificate.Cert | b64enc -}}
+  {{- $cert = $certificate.Cert | b64enc -}}
+  {{- $key = $certificate.Key | b64enc -}}
+{{- end -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: caas-it-netris-fake-tls
+type: kubernetes.io/tls
+data:
+  ca.crt: {{ $ca }}
+  tls.crt: {{ $cert }}
+  tls.key: {{ $key }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: caas-it-netris-fake
+spec:
+  type: ClusterIP
+  selector:
+    app: caas-it-netris-fake
+  ports:
+    - name: https
+      port: 8080
+      targetPort: https
+      protocol: TCP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: caas-it-netris-fake
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: caas-it-netris-fake
+  template:
+    metadata:
+      labels:
+        app: caas-it-netris-fake
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: netris-fake
+          image: {{ .Values.images.ignition | quote }}
+          imagePullPolicy: {{ .Values.images.ignitionPullPolicy }}
+          command: [python3, /fixture/fake_netris.py]
+          args:
+            - --port-file
+            - /state/port
+            - --host
+            - 0.0.0.0
+            - --port
+            - "8080"
+            - --state-file
+            - /state/state.json
+            - --tls-cert-file
+            - /tls/tls.crt
+            - --tls-key-file
+            - /tls/tls.key
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          ports:
+            - name: https
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /__admin/state
+              port: https
+              scheme: HTTPS
+            periodSeconds: 2
+            timeoutSeconds: 1
+            failureThreshold: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - name: fixture
+              mountPath: /fixture
+              readOnly: true
+            - name: state
+              mountPath: /state
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+      volumes:
+        - name: fixture
+          configMap:
+            name: caas-it-netris-fake
+            defaultMode: 292
+            items:
+              - key: fake_netris.py
+                path: fake_netris.py
+        - name: state
+          emptyDir: {}
+        - name: tls
+          secret:
+            secretName: caas-it-netris-fake-tls
+            defaultMode: 288

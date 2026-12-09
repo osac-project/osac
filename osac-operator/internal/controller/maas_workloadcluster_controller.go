@@ -236,58 +236,36 @@ func (r *MaaSWorkloadClusterReconciler) enqueueRegisteredSpoke(
 	return ctrl.Result{}, nil
 }
 
-func (r *MaaSWorkloadClusterReconciler) reconcileSpokeSnapshot(
-	ctx context.Context, hub *v1alpha1.WorkloadCluster, remote dynamic.Interface,
-	managedClusters []unstructured.Unstructured, queue workqueue.TypedRateLimitingInterface[maasQueueKey],
+func (r *MaaSWorkloadClusterReconciler) enqueueSpokeSnapshot(
+	ctx context.Context, hubID string, managedClusters []unstructured.Unstructured,
+	queue workqueue.TypedRateLimitingInterface[maasQueueKey],
 ) error {
-	registrations, err := r.listRegistrations(ctx, hub.Name, "")
+	registrations, err := r.listRegistrations(ctx, hubID, "")
 	if err != nil {
 		return fmt.Errorf("list registered MaaS spokes: %w", err)
 	}
-	present := make(map[string]struct{}, len(managedClusters))
-	for index := range managedClusters {
-		name := managedClusters[index].GetName()
-		present[name] = struct{}{}
-		if queue != nil && name != "" {
-			// Let each ManagedCluster fail and retry independently. One bad
-			// registration must not keep the Hub watch in recovery.
+	for i := range managedClusters {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if name := managedClusters[i].GetName(); name != "" {
 			queue.Add(maasQueueKey{spoke: name})
 		}
 	}
-	var failures []error
+	// The queue deduplicates names. The per-spoke Get confirms whether a
+	// registered cluster absent from the snapshot is still missing.
 	for _, registration := range registrations {
-		spoke := registration.GetSpec().GetMaasSpokeConfig()
-		if spoke == nil || spoke.GetMaasHub().GetId() != hub.Name {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if registration.GetSpec().GetMaasSpokeConfig().GetMaasHub().GetId() != hubID {
 			continue
 		}
-		managedClusterName := effectiveManagedClusterName(registration)
-		if _, ok := present[managedClusterName]; ok {
-			continue
-		}
-		// Confirm absence after taking the snapshot so a cluster that rejoined
-		// during the sweep is observed instead of briefly marked missing.
-		_, err := remote.Resource(managedClusterGVR).Get(ctx, managedClusterName, metav1.GetOptions{})
-		if err == nil {
-			continue
-		}
-		if !apierrors.IsNotFound(err) {
-			if queue != nil {
-				queue.AddRateLimited(maasQueueKey{spoke: managedClusterName})
-			} else {
-				failures = append(failures, fmt.Errorf("confirm ManagedCluster %q absence: %w", managedClusterName, err))
-			}
-			continue
-		}
-		if err := r.updateSpokeFailure(ctx, registration.GetId(), "ManagedClusterNotFound",
-			"ACM ManagedCluster was not found", false); err != nil {
-			if queue != nil {
-				queue.AddRateLimited(maasQueueKey{spoke: managedClusterName})
-			} else {
-				failures = append(failures, fmt.Errorf("mark missing ManagedCluster %q: %w", managedClusterName, err))
-			}
+		if name := effectiveManagedClusterName(registration); name != "" {
+			queue.Add(maasQueueKey{spoke: name})
 		}
 	}
-	return errors.Join(failures...)
+	return ctx.Err()
 }
 
 func effectiveManagedClusterName(registration *privatev1.WorkloadCluster) string {
@@ -619,7 +597,7 @@ func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
 			var snapshot *unstructured.UnstructuredList
 			snapshot, err = remote.Resource(managedClusterGVR).List(ctx, metav1.ListOptions{})
 			if err == nil && ctx.Err() == nil {
-				err = r.reconcileSpokeSnapshot(ctx, hub, remote, snapshot.Items, queue)
+				err = r.enqueueSpokeSnapshot(ctx, hub.Name, snapshot.Items, queue)
 			}
 			if err == nil && ctx.Err() == nil {
 				err = r.reportHubObservation(ctx, hub, true, "Reachable", "MaaS Hub and ManagedCluster watch are reachable.")
@@ -635,7 +613,7 @@ func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
 			if ctx.Err() != nil {
 				err = ctx.Err()
 			} else if apierrors.IsNotFound(err) {
-				err = r.reconcileDeletedManagedCluster(ctx, hub.Name, key.spoke)
+				err = r.reconcileMissingManagedCluster(ctx, hub.Name, key.spoke)
 			} else if err == nil {
 				err = r.reconcileManagedCluster(ctx, hub.Namespace, hub, remote, managedCluster, true)
 			}
@@ -664,18 +642,18 @@ func (r *MaaSWorkloadClusterReconciler) stopWatcher(hubID string) {
 	}
 }
 
-func (r *MaaSWorkloadClusterReconciler) reconcileDeletedManagedCluster(ctx context.Context, hubID, name string) error {
+func (r *MaaSWorkloadClusterReconciler) reconcileMissingManagedCluster(ctx context.Context, hubID, name string) error {
 	registrations, err := r.listRegistrations(ctx, hubID, name)
 	if err != nil {
-		return fmt.Errorf("list WorkloadClusters for deleted ManagedCluster %q: %w", name, err)
+		return fmt.Errorf("list WorkloadClusters for missing ManagedCluster %q: %w", name, err)
 	}
 	for _, registration := range registrations {
 		if !matchesManagedClusterSpoke(registration, hubID, name) {
 			continue
 		}
 		if err := r.updateSpokeFailure(ctx, registration.GetId(), "ManagedClusterNotFound",
-			"ACM ManagedCluster was deleted", false); err != nil {
-			return fmt.Errorf("process deleted ManagedCluster %q registration %q: %w", name, registration.GetId(), err)
+			"ACM ManagedCluster was not found", false); err != nil {
+			return fmt.Errorf("process missing ManagedCluster %q registration %q: %w", name, registration.GetId(), err)
 		}
 	}
 	return nil

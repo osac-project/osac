@@ -253,7 +253,7 @@ export const unknownReasonLabel = (
     case 'SPEND_UNKNOWN_REASON_PROVIDER_UNAVAILABLE':
       return t('The billing provider could not be reached.');
     case 'SPEND_UNKNOWN_REASON_PROVIDER_REPORTED':
-      return t('The billing provider did not report a balance.');
+      return t('The billing provider could not classify this wallet.');
     default:
       return t('The reason was not reported.');
   }

@@ -285,7 +285,7 @@ describe('unknownReasonLabel', () => {
     ],
     ['SPEND_UNKNOWN_REASON_UNSUPPORTED', 'The billing provider does not report balances.'],
     ['SPEND_UNKNOWN_REASON_PROVIDER_UNAVAILABLE', 'The billing provider could not be reached.'],
-    ['SPEND_UNKNOWN_REASON_PROVIDER_REPORTED', 'The billing provider did not report a balance.'],
+    ['SPEND_UNKNOWN_REASON_PROVIDER_REPORTED', 'The billing provider could not classify this wallet.'],
     ['SPEND_UNKNOWN_REASON_UNSPECIFIED', 'The reason was not reported.'],
     [undefined, 'The reason was not reported.'],
   ] as const)('labels reason %s with %s', (reason, label) => {

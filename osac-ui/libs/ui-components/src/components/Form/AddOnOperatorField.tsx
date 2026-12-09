@@ -16,7 +16,7 @@ import { useField } from 'formik';
 
 import { AddOnOperators } from '@osac/types';
 
-import { useListAllResources } from '../../api/use-resource';
+import { useListResource } from '../../api/use-resource';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
 import AddOnOperatorPicker from '../AddOnOperator/AddOnOperatorPicker';
@@ -36,6 +36,8 @@ interface AddOnOperatorFieldProps {
 }
 
 const PAGE_SIZE = 10;
+// Fulfillment caps a list response at 1000; dependencies may be outside the visible page.
+const OPERATOR_LIST_LIMIT = 1000;
 
 const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProps) => {
   const { t } = useTranslation();
@@ -44,10 +46,14 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
   const [page, setPage] = useState(1);
   const [announcement, setAnnouncement] = useState('');
   // Selection checks need dependencies and exclusions across every picker page.
-  const { data, error, isFetching, isPending, refetch } = useListAllResources(AddOnOperators);
+  const { data, error, isFetching, isPending, refetch } = useListResource(AddOnOperators, {
+    limit: OPERATOR_LIST_LIMIT,
+    offset: 0,
+  });
   const selected = field.value ?? [];
   const selectedIds = selected.map((reference) => reference.id);
   const operators = data?.items ?? [];
+  const isIncomplete = Boolean(data && data.total > operators.length);
   const searchTerm = search.toLowerCase();
   const matches = searchTerm
     ? operators.filter(
@@ -125,7 +131,10 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
                   ? operatorDisplayName(operator)
                   : reference.name || reference.id;
                 const required =
-                  isPending || Boolean(error) || requiredIds.has(operator?.id || reference.id);
+                  isPending ||
+                  Boolean(error) ||
+                  isIncomplete ||
+                  requiredIds.has(operator?.id || reference.id);
                 return (
                   <Label
                     key={`${reference.id}:${reference.tenant}:${reference.project}:${reference.name}:${index}`}
@@ -177,6 +186,12 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
               </Button>
             </Alert>
           </StackItem>
+        ) : isIncomplete ? (
+          <StackItem>
+            <Alert variant="danger" isInline title={t('Could not load all add-on operators')}>
+              {t('The operator list is too large to configure in this form.')}
+            </Alert>
+          </StackItem>
         ) : loading ? (
           <StackItem role="status">{t('Loading add-on operators…')}</StackItem>
         ) : total === 0 ? (
@@ -195,7 +210,7 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
             />
           </StackItem>
         )}
-        {!error && !loading && total > PAGE_SIZE ? (
+        {!error && !isIncomplete && !loading && total > PAGE_SIZE ? (
           <StackItem>
             <Flex alignItems={{ default: 'alignItemsCenter' }} gap={{ default: 'gapSm' }}>
               <FlexItem>

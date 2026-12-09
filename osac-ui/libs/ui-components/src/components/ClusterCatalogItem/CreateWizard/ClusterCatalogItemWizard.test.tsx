@@ -438,7 +438,7 @@ describe('ClusterCatalogItemWizard', () => {
     expect(screen.queryByRole('checkbox', { name: 'Operator 10' })).not.toBeInTheDocument();
   });
 
-  it('loads all published pages once for dependencies and reuses them after selection', async () => {
+  it('loads published operators once for dependencies and reuses them after selection', async () => {
     const operators = [
       METRICS,
       ...Array.from({ length: 99 }, (_, index) =>
@@ -451,7 +451,7 @@ describe('ClusterCatalogItemWizard', () => {
     ];
     const onList = vi.fn((request: AddOnOperatorsListRequest) => {
       const offset = request.offset ?? 0;
-      const items = operators.slice(offset, offset + (request.limit ?? 100));
+      const items = operators.slice(offset, offset + (request.limit ?? operators.length));
       return { items, size: items.length, total: operators.length };
     });
     const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, operators);
@@ -464,12 +464,35 @@ describe('ClusterCatalogItemWizard', () => {
     expect(screen.getByText('2 selected')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Remove Metrics' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
-    expect(onList.mock.calls.map(([request]) => request.offset)).toEqual([0, 100]);
+    expect(onList.mock.calls.map(([request]) => [request.offset, request.limit])).toEqual([
+      [0, 1000],
+    ]);
     await user.type(screen.getByRole('textbox', { name: 'Search add-on operators' }), 'Metrics');
     expect(screen.getByRole('checkbox', { name: 'Metrics' })).toBeChecked();
     await user.click(screen.getByRole('button', { name: 'Remove Metrics' }));
     expect(screen.getByText('1 selected')).toBeInTheDocument();
-    expect(onList).toHaveBeenCalledTimes(2);
+    expect(onList).toHaveBeenCalledOnce();
+  });
+
+  it('does not offer selections when published operators exceed the list limit', async () => {
+    const operators = Array.from({ length: 1001 }, (_, index) =>
+      create(AddOnOperatorSchema, { id: `operator-${index}`, title: `Operator ${index}` }),
+    );
+    const onList = vi.fn((request: AddOnOperatorsListRequest) => {
+      const items = operators.slice(
+        request.offset ?? 0,
+        (request.offset ?? 0) + (request.limit ?? 0),
+      );
+      return { items, size: items.length, total: operators.length };
+    });
+    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, operators);
+    await fillGeneralStep(user, 'my-item');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(await screen.findByText('Could not load all add-on operators')).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Operator 0' })).not.toBeInTheDocument();
+    expect(onList).toHaveBeenCalledOnce();
   });
 
   it('loads operators with protobuf timestamps', async () => {

@@ -148,7 +148,7 @@ const nodeSetRowsFromPolicy = (
   const rows = Object.entries(items ?? {}).map(([name, nodeSet]) => ({
     rowId: createNodeSetRowId(),
     name,
-    hostType: nodeSet.baremetalInstanceType ?? emptyResourceSelectValue(),
+    hostType: nodeSet.worker.value?.instanceType ?? emptyResourceSelectValue(),
     size: nodeSet.size,
   }));
 

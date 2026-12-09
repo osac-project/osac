@@ -202,13 +202,6 @@ func (r *function) run(ctx context.Context, cluster *privatev1.Cluster) error {
 }
 
 func (t *task) update(ctx context.Context) error {
-	// VM-backed clusters currently support API storage only.
-	for _, nodeSet := range t.cluster.GetSpec().GetNodeSets() {
-		if nodeSet.HasVirtualMachine() {
-			return nil
-		}
-	}
-
 	// Add the finalizer and return immediately if it was added. This ensures the finalizer is persisted before any
 	// other work is done, reducing the chance of the object being deleted before the finalizer is saved.
 	if t.addFinalizer() {
@@ -513,10 +506,10 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Cluster
 		na := clusterSpec.GetNetworkAttachment()
 		cna := &osacv1alpha1.ClusterNetworkAttachment{}
 		if subnet := na.GetSubnet(); subnet != nil {
-			cna.SubnetRef = subnet.GetName()
+			cna.SubnetRef = controllers.RefKeyStr(subnet)
 		}
 		for _, sg := range na.GetSecurityGroups() {
-			cna.SecurityGroupRefs = append(cna.SecurityGroupRefs, sg.GetName())
+			cna.SecurityGroupRefs = append(cna.SecurityGroupRefs, controllers.RefKeyStr(sg))
 		}
 		if cna.SubnetRef != "" {
 			spec.NetworkAttachment = cna
@@ -590,13 +583,22 @@ func (t *task) prepareNodeRequests() []osacv1alpha1.NodeRequest {
 }
 
 func (t *task) prepareNodeRequest(key string, nodeSet *privatev1.ClusterNodeSet) osacv1alpha1.NodeRequest {
-	bmitName := nodeSet.GetBareMetal().GetInstanceType().GetName()
-	return osacv1alpha1.NodeRequest{
-		NodeSet:         key,
-		NumberOfNodes:   int(nodeSet.GetSize()),
-		BareMetal:       &osacv1alpha1.BareMetalNodeSpec{InstanceType: bmitName},
-		FabricInterface: nodeSet.GetBareMetal().GetFabricInterface(),
+	request := osacv1alpha1.NodeRequest{
+		NodeSet:       key,
+		NumberOfNodes: int(nodeSet.GetSize()),
 	}
+	switch {
+	case nodeSet.HasBareMetal():
+		request.BareMetal = &osacv1alpha1.BareMetalNodeSpec{
+			InstanceType:    nodeSet.GetBareMetal().GetInstanceType().GetName(),
+			FabricInterface: nodeSet.GetBareMetal().GetFabricInterface(),
+		}
+	case nodeSet.HasVirtualMachine():
+		request.VirtualMachine = &osacv1alpha1.VirtualMachineNodeSpec{
+			InstanceType: nodeSet.GetVirtualMachine().GetInstanceType().GetName(),
+		}
+	}
+	return request
 }
 
 func (t *task) delete(ctx context.Context) (err error) {

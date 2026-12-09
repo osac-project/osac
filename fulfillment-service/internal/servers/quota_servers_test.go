@@ -1370,7 +1370,9 @@ var _ = Describe("Quota servers", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			previous := installationNetworkingSettings
-			SetInstallationNetworkingSettings(&NetworkingSettings{ProvisioningEnabled: false})
+			disabledSettings := previous
+			disabledSettings.ProvisioningEnabled = false
+			SetInstallationNetworkingSettings(&disabledSettings)
 			DeferCleanup(func() {
 				SetInstallationNetworkingSettings(&previous)
 			})

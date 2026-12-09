@@ -17,9 +17,9 @@ import {
   TenantBillingAssignmentConnectionState,
 } from '@osac/types/private';
 
-import { tenantBillingAssignmentStateLabel } from '../billing-account';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { Timestamp } from '../../Primitives/Timestamp';
+import { tenantBillingAssignmentStateLabel } from '../billing-account';
 
 interface TenantBillingReassignmentConfirmationProps {
   assignment: TenantBillingAssignment;

@@ -3,18 +3,13 @@ import type { MessageInitShape } from '@bufbuild/protobuf';
 
 import {
   BillingAccounts,
-  BillingProviderStatuses,
   TenantBillingAssignmentSchema,
   TenantBillingAssignments,
 } from '@osac/types/private';
 
-import { validBillingAccounts } from '../Tenant/billing-account';
-import { type ListParams } from '../../api/types';
 import {
   useCreateResource,
-  useGetResource,
   useInvalidateServiceQueries,
-  useListAllResources,
   useUpdateResource,
 } from '../../api/use-resource';
 
@@ -26,40 +21,6 @@ const tenantBillingAssignmentUpdateRequest = (object: TenantBillingAssignmentIni
   object,
   updateMask: { paths: [...TENANT_BILLING_ASSIGNMENT_UPDATE_MASK] },
 });
-
-export const useBillingProviderStatus = (options: { enabled?: boolean } = {}) => {
-  const query = useGetResource(
-    BillingProviderStatuses,
-    {},
-    {
-      enabled: options.enabled ?? true,
-      refetchInterval: false,
-    },
-  );
-  return { ...query, data: query.data?.object };
-};
-
-export const useBillingAccounts = (
-  params: ListParams = {},
-  options: { enabled?: boolean } = {},
-) => {
-  const query = useListAllResources(BillingAccounts, params.filter, {
-    enabled: options.enabled ?? true,
-    refetchInterval: false,
-  });
-  return { ...query, data: query.data?.items && validBillingAccounts(query.data.items) };
-};
-
-export const useTenantBillingAssignments = (
-  params: ListParams = {},
-  options: { enabled?: boolean } = {},
-) => {
-  const query = useListAllResources(TenantBillingAssignments, params.filter, {
-    enabled: options.enabled ?? true,
-    refetchInterval: false,
-  });
-  return { ...query, data: query.data?.items };
-};
 
 export const useCreateTenantBillingAssignment = () => {
   const invalidateServiceQueries = useInvalidateServiceQueries();

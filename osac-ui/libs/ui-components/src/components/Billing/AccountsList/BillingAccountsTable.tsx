@@ -2,10 +2,10 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import type { BillingAccount } from '@osac/types/private';
 
-import { billingAccountStatusLabel } from '../billingStatusLabel';
-import { billingAccountDisplayName } from '../../Tenant/billing-account';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { ResourceStatusLabel } from '../../Resource/ResourceStatusLabel';
+import { billingAccountDisplayName } from '../../Tenant/billing-account';
+import { billingAccountStatusLabel } from '../billingStatusLabel';
 
 interface BillingAccountsTableProps {
   accounts: BillingAccount[];

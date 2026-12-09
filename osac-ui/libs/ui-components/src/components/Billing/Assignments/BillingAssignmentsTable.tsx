@@ -2,12 +2,12 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import type { BillingAccount, TenantBillingAssignment } from '@osac/types/private';
 
-import { billingAccountStatusLabel } from '../billingStatusLabel';
-import { billingAccountDisplayName } from '../../Tenant/billing-account';
 import { useTranslation } from '../../../hooks/useTranslation';
 import ResourceLink from '../../Resource/ResourceLink';
 import { ResourceStatusLabel } from '../../Resource/ResourceStatusLabel';
+import { billingAccountDisplayName } from '../../Tenant/billing-account';
 import { TENANTS_LIST_PATH } from '../../Tenant/routes';
+import { billingAccountStatusLabel } from '../billingStatusLabel';
 
 interface BillingAssignmentsTableProps {
   assignments: TenantBillingAssignment[];

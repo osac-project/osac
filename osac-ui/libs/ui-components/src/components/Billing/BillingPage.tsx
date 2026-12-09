@@ -2,30 +2,28 @@ import { Alert, EmptyState, EmptyStateBody, Stack, StackItem } from '@patternfly
 
 import {
   BillingAccountState,
+  BillingAccounts,
   BillingProviderState,
   BillingProviderStatuses,
+  TenantBillingAssignments,
   Tenants,
 } from '@osac/types/private';
 
-import { useListAllResources } from '../../api/use-resource';
-import {
-  useBillingAccounts,
-  useBillingProviderStatus,
-  useTenantBillingAssignments,
-} from './billing';
 import { mapBillingConnectError } from './billing-errors';
+import { validBillingAccounts } from '../Tenant/billing-account';
 import { billingProviderDisplayName } from '../Tenant/billing-provider';
 import BillingAccountsSection from './AccountsList/BillingAccountsSection';
+import BillingSummaryCards from './AccountsList/BillingSummaryCards';
 import { isCurrentAssignment } from './Assignments/billingAssignment';
 import BillingAssignmentErrorAlert from './Assignments/BillingAssignmentErrorAlert';
-import BillingErrorState from './BillingErrorState';
 import BillingLinkedTenantsSection from './Assignments/BillingLinkedTenantsSection';
-import BillingProviderUnavailableAlert from './BillingProviderUnavailableAlert';
-import BillingSummaryCards from './AccountsList/BillingSummaryCards';
 import { useBillingAssignmentActions } from './Assignments/useBillingAssignmentActions';
-import ListPage from '../Page/ListPage';
-import ListPageBody from '../Page/ListPageBody';
-import UnauthorizedErrorState from '../Resource/UnauthorizedErrorState';
+import BillingErrorState from './BillingErrorState';
+import BillingProviderUnavailableAlert from './BillingProviderUnavailableAlert';
+import { useGetResource, useListResource } from '../../api/use-resource';
+import ListPage from '../../components/Page/ListPage';
+import ListPageBody from '../../components/Page/ListPageBody';
+import UnauthorizedErrorState from '../../components/Resource/UnauthorizedErrorState';
 import { usePermissions } from '../../hooks/use-permissions';
 import { useTranslation } from '../../hooks/useTranslation';
 
@@ -35,16 +33,13 @@ const isPermissionDenied = (error: unknown) =>
 export const BillingPage = () => {
   const { t } = useTranslation();
   const { allowed } = usePermissions(BillingProviderStatuses, 'get');
-  const status = useBillingProviderStatus({ enabled: allowed });
-  const providerStatus = status.data;
+  const status = useGetResource(BillingProviderStatuses, {}, { enabled: allowed });
+  const providerStatus = status.data?.object;
   const billingConfigured =
     providerStatus !== undefined && providerStatus.state !== BillingProviderState.NOT_CONFIGURED;
-  const accounts = useBillingAccounts({}, { enabled: billingConfigured });
-  const assignments = useTenantBillingAssignments({}, { enabled: billingConfigured });
-  const tenants = useListAllResources(Tenants, undefined, {
-    enabled: billingConfigured,
-    refetchInterval: false,
-  });
+  const accounts = useListResource(BillingAccounts, {}, { enabled: billingConfigured });
+  const assignments = useListResource(TenantBillingAssignments, {}, { enabled: billingConfigured });
+  const tenants = useListResource(Tenants, {}, { enabled: billingConfigured });
   const actions = useBillingAssignmentActions({
     refetchAccounts: accounts.refetch,
     refetchAssignments: assignments.refetch,
@@ -61,8 +56,8 @@ export const BillingPage = () => {
   const providerName = providerStatus?.providerKey
     ? billingProviderDisplayName(providerStatus.providerKey)
     : t('billing provider');
-  const accountList = accounts.data ?? [];
-  const assignmentList = assignments.data ?? [];
+  const accountList = validBillingAccounts(accounts.data?.items ?? []);
+  const assignmentList = assignments.data?.items ?? [];
   const currentAssignments = assignmentList.filter(isCurrentAssignment);
   const tenantList = tenants.data?.items ?? [];
   const accountsById = new Map(accountList.map((account) => [account.id, account]));
@@ -84,11 +79,14 @@ export const BillingPage = () => {
     <BillingAssignmentErrorAlert error={operationError} />
   ) : undefined;
   const renderBody = () => {
-    if (status.isLoading) {
+    if (status.isLoading || tenants.isLoading) {
       return <ListPageBody isLoading />;
     }
     if (status.error) {
       return <BillingErrorState title={t('Could not check billing status')} error={status.error} />;
+    }
+    if (tenants.error) {
+      return <ListPageBody isLoading={false} error={tenants.error} />;
     }
     if (!billingConfigured) {
       return (

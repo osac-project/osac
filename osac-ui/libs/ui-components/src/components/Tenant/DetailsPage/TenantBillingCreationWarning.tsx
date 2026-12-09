@@ -3,10 +3,10 @@ import { Alert } from '@patternfly/react-core';
 
 import { TenantBillingAssignmentConnectionState } from '@osac/types/private';
 
-import { tenantBillingAssignmentStateLabel } from '../billing-account';
-import type { SafeBillingError } from '../../Billing/billing-errors';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { assignmentErrorExplanation } from '../../Billing/Assignments/billingAssignmentErrors';
+import type { SafeBillingError } from '../../Billing/billing-errors';
+import { tenantBillingAssignmentStateLabel } from '../billing-account';
 
 export interface TenantBillingCreationWarningData {
   state: 'pending' | 'failed';

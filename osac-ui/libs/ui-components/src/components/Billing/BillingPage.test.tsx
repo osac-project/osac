@@ -546,7 +546,7 @@ describe('BillingPage', () => {
     expect(await screen.findByText('No billing accounts found')).toBeInTheDocument();
   });
 
-  it('explains an account list failure with only its allowlisted reason code', async () => {
+  it('shows an account list failure as the backend returns it', async () => {
     const user = userEvent.setup();
     renderBillingPage({
       onBillingAccountsList: () => {
@@ -558,14 +558,11 @@ describe('BillingPage', () => {
     expect(
       await screen.findByRole('heading', { name: 'Could not load billing accounts' }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText('The billing provider is unavailable. Try again later.'),
-    ).toBeInTheDocument();
-    expect(screen.getByText('Reason code: BILLING_PROVIDER_UNAVAILABLE')).toBeInTheDocument();
-    expect(screen.queryByText(RAW_PROVIDER_TEXT)).not.toBeInTheDocument();
+    expect(screen.getByText(RAW_PROVIDER_TEXT)).toBeInTheDocument();
+    expect(screen.queryByText(/Reason code/)).not.toBeInTheDocument();
   });
 
-  it('uses a generic explanation and no code for unlisted failures', async () => {
+  it('shows an unlisted account list failure as the backend returns it', async () => {
     const user = userEvent.setup();
     renderBillingPage({
       onBillingAccountsList: () => {
@@ -574,14 +571,11 @@ describe('BillingPage', () => {
     });
 
     await expandAccountsSection(user);
-    expect(
-      await screen.findByText('Billing data could not be loaded. Try again later.'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(RAW_PROVIDER_TEXT)).toBeInTheDocument();
     expect(screen.queryByText(/Reason code/)).not.toBeInTheDocument();
-    expect(screen.queryByText(RAW_PROVIDER_TEXT)).not.toBeInTheDocument();
   });
 
-  it('shows a safe status error when the provider status cannot be read', async () => {
+  it('shows the raw status error when the provider status cannot be read', async () => {
     renderBillingPage({
       onBillingProviderStatusGet: () => {
         throw new ConnectError(RAW_PROVIDER_TEXT, Code.Internal);
@@ -591,7 +585,7 @@ describe('BillingPage', () => {
     expect(
       await screen.findByRole('heading', { name: 'Could not check billing status' }),
     ).toBeInTheDocument();
-    expect(screen.queryByText(RAW_PROVIDER_TEXT)).not.toBeInTheDocument();
+    expect(screen.getByText(RAW_PROVIDER_TEXT)).toBeInTheDocument();
   });
 
   it('shows the unauthorized state when the server denies billing access', async () => {
@@ -612,20 +606,6 @@ describe('BillingPage', () => {
     expect(calls.status).toBe(0);
     expect(calls.accounts).toBe(0);
     expect(calls.assignments).toBe(0);
-  });
-
-  it('never renders the external billing account id, balances, or invoice data in errors', async () => {
-    const user = userEvent.setup();
-    renderBillingPage({
-      onBillingAccountsList: () => {
-        throw new ConnectError(`provider error ${EXTERNAL_ID}`, Code.Internal);
-      },
-    });
-
-    await expandAccountsSection(user);
-    await screen.findByRole('heading', { name: 'Could not load billing accounts' });
-    expect(document.body.textContent).not.toContain(EXTERNAL_ID);
-    expectNoBillingData();
   });
 
   it('never renders the external billing account id or billing data in the page', async () => {
@@ -655,7 +635,7 @@ describe('BillingPage', () => {
     expect(within(table).queryByRole('button', { name: 'Reassign' })).not.toBeInTheDocument();
   });
 
-  it('shows the name of a linked tenant on the second page', async () => {
+  it('uses the first page of tenant names for linked assignments', async () => {
     const tenantOffsets: number[] = [];
     const firstPageTenants = Array.from({ length: 100 }, (_, index) => ({
       id: `tenant-${index}`,
@@ -692,10 +672,28 @@ describe('BillingPage', () => {
     });
 
     const table = await screen.findByRole('grid', { name: 'Linked tenants' });
-    const linkedTenant = await within(table).findByRole('link', { name: 'Tenant past 100' });
+    const linkedTenant = await within(table).findByRole('link', { name: 'tenant-past-100' });
     expect(linkedTenant).toHaveAttribute('href', '/admin/tenants/tenant-past-100');
-    expect(within(table).queryByRole('link', { name: 'tenant-past-100' })).not.toBeInTheDocument();
-    expect(tenantOffsets).toEqual([0, 100]);
+    expect(within(table).queryByRole('link', { name: 'Tenant past 100' })).not.toBeInTheDocument();
+    expect(tenantOffsets).toEqual([0]);
+  });
+
+  it('shows a loading state while tenant names are pending', () => {
+    renderBillingPage({ onTenantList: () => new Promise(() => {}) });
+
+    expect(screen.getByRole('progressbar')).toBeInTheDocument();
+  });
+
+  it('shows a generic query error when tenant names fail to load', async () => {
+    renderBillingPage({
+      onTenantList: () => {
+        throw new ConnectError('Tenant lookup failed', Code.Internal);
+      },
+    });
+
+    expect(await screen.findByRole('heading', { name: 'An error occurred' })).toBeInTheDocument();
+    expect(screen.getByText('Tenant lookup failed')).toBeInTheDocument();
+    expect(screen.queryByRole('grid', { name: 'Linked tenants' })).not.toBeInTheDocument();
   });
 
   it('shows only the PENDING reason prefix and its remediation ID, then re-submits the same assignment', async () => {

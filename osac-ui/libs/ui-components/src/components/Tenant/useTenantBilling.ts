@@ -1,32 +1,34 @@
-import { BillingProviderState, type TenantBillingAssignment } from '@osac/types/private';
+import {
+  BillingAccounts,
+  BillingProviderState,
+  BillingProviderStatuses,
+  type TenantBillingAssignment,
+  TenantBillingAssignments,
+} from '@osac/types/private';
 
+import { validBillingAccounts } from './billing-account';
+import { billingProviderDisplayName, isBillingProviderConfigured } from './billing-provider';
 import { cel } from '../../api/cel';
-import {
-  useBillingAccounts,
-  useBillingProviderStatus,
-  useTenantBillingAssignments,
-} from '../Billing/billing';
-import {
-  billingProviderDisplayName,
-  isBillingProviderConfigured,
-} from './billing-provider';
+import { useGetResource, useListResource } from '../../api/use-resource';
 import { useTranslation } from '../../hooks/useTranslation';
 
 export const useTenantBilling = (tenantId?: string) => {
   const { t } = useTranslation();
-  const status = useBillingProviderStatus();
-  const configured = isBillingProviderConfigured(status.data?.state);
-  const isProviderUnavailable = status.data?.state === BillingProviderState.UNAVAILABLE;
-  const accounts = useBillingAccounts({}, { enabled: configured });
+  const status = useGetResource(BillingProviderStatuses, {});
+  const providerStatus = status.data?.object;
+  const configured = isBillingProviderConfigured(providerStatus?.state);
+  const isProviderUnavailable = providerStatus?.state === BillingProviderState.UNAVAILABLE;
+  const accounts = useListResource(BillingAccounts, {}, { enabled: configured });
   // Details pages read only their tenant's assignments; list pages need them all for status and filtering.
   const assignmentFilter = tenantId
     ? cel<TenantBillingAssignment>((builder) => builder.field('metadata.tenant').equals(tenantId))
     : undefined;
-  const assignments = useTenantBillingAssignments(
+  const assignments = useListResource(
+    TenantBillingAssignments,
     { filter: assignmentFilter },
     { enabled: configured },
   );
-  const providerKey = status.data?.providerKey;
+  const providerKey = providerStatus?.providerKey;
   // Details routes reuse one component instance across tenant ids, so the assignment query key
   // changes under a keepPreviousData query: it surfaces the previous tenant's items as placeholder
   // data while the new tenant is fetched. Placeholder results are not complete for this tenant.
@@ -35,12 +37,12 @@ export const useTenantBilling = (tenantId?: string) => {
   return {
     configured,
     isProviderUnavailable,
-    providerState: status.data?.state,
+    providerState: providerStatus?.state,
     providerStatusIsLoading: status.isLoading,
     providerStatusError: status.error,
     providerName: providerKey ? billingProviderDisplayName(providerKey) : t('billing provider'),
-    accounts: accounts.data,
-    assignments: assignments.data,
+    accounts: accounts.data?.items && validBillingAccounts(accounts.data.items),
+    assignments: assignments.data?.items,
     accountsError: accounts.error,
     assignmentsError: assignments.error,
     accountsIsLoading: configured && accounts.isLoading,

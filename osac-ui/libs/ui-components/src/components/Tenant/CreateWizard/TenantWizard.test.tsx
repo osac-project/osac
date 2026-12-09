@@ -1,4 +1,5 @@
 import type { NavigateFunction, NavigateOptions } from 'react-router-dom';
+import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -14,6 +15,7 @@ import {
   type Tenant,
   type TenantBillingAssignment,
   TenantBillingAssignmentConnectionState,
+  TenantBillingAssignmentSchema,
   TenantBillingAssignments,
   type TenantBillingAssignmentsCreateRequest,
   type TenantBillingAssignmentsCreateResponse,
@@ -932,8 +934,14 @@ describe('TenantWizard billing on edit', () => {
   const assignedAccount = activeAccount('account-1', 'Current account');
   const replacementAccount = activeAccount('account-2', 'Replacement account');
 
-  it('defaults assigned tenants to the current account and does not offer later or unlink', async () => {
+  it('offers both billing choices to assigned tenants', async () => {
     const externalId = 'provider-external-id-must-not-render';
+    const assignmentFilters: Array<string | undefined> = [];
+    const unrelatedAssignment = create(TenantBillingAssignmentSchema, {
+      id: 'assignment-other-tenant',
+      metadata: { name: 'billing-other-tenant', tenant: 'tenant-other' },
+      spec: { billingAccount: { id: 'account-1' } },
+    });
     const inactiveCurrentAccount = {
       ...assignedAccount,
       status: { ...assignedAccount.status, state: BillingAccountState.INACTIVE },
@@ -951,7 +959,10 @@ describe('TenantWizard billing on edit', () => {
       {
         onBillingProviderStatusGet: () => availableBillingStatus,
         onBillingAccountsList,
-        onTenantBillingAssignmentsList: () => ({ items: [currentTenantAssignment] }),
+        onTenantBillingAssignmentsList: (request) => {
+          assignmentFilters.push(request.filter);
+          return { items: [unrelatedAssignment, currentTenantAssignment] };
+        },
       },
       'billing',
     );
@@ -959,10 +970,11 @@ describe('TenantWizard billing on edit', () => {
     expect(await screen.findByRole('button', { name: 'Billing account' })).toHaveTextContent(
       'Current account — Billing account inactive',
     );
-    expect(screen.getAllByRole('radio')).toHaveLength(1);
+    expect(screen.getAllByRole('radio')).toHaveLength(2);
     expect(screen.getByRole('radio', { name: /Link a billing account now/ })).toBeChecked();
-    expect(screen.queryByRole('radio', { name: /Set up billing later/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Set up billing later/ })).toBeEnabled();
     expect(screen.queryByText(externalId)).not.toBeInTheDocument();
+    expect(assignmentFilters).toEqual(['this.metadata.tenant == "tenant-1"', undefined]);
 
     await user.click(screen.getByRole('button', { name: 'Billing account' }));
     const currentOption = await screen.findByRole('option', {
@@ -975,6 +987,26 @@ describe('TenantWizard billing on edit', () => {
     expect(screen.getByText('Current account')).toBeInTheDocument();
     expect(screen.queryByText(externalId)).not.toBeInTheDocument();
     expect(screen.queryByText('A00078421')).not.toBeInTheDocument();
+  });
+
+  it('shows an assignment error when the current account list fails to load', async () => {
+    renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => {
+          throw new ConnectError('private billing account error', Code.Internal);
+        },
+        onTenantBillingAssignmentsList: () => ({ items: [currentTenantAssignment] }),
+      },
+      'billing',
+    );
+
+    expect(
+      await screen.findByText(
+        'The current billing assignment could not be verified. Billing changes are unavailable.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('private billing account error')).not.toBeInTheDocument();
   });
 
   it('saves tenant changes without a billing write when the assigned account stays the same', async () => {

@@ -7,18 +7,14 @@ import {
   isCurrentAssignment,
   refetchBillingLists,
 } from './billingAssignment';
-import {
-  useBillingAccounts,
-  useTenantBillingAssignments,
-  useUpdateTenantBillingAssignment,
-} from '../billing';
-import { tenantBillingAssignmentStateLabel } from '../../Tenant/billing-account';
-import { type SafeBillingError, mapBillingConnectError } from '../billing-errors';
 import { useTranslation } from '../../../hooks/useTranslation';
+import { tenantBillingAssignmentStateLabel } from '../../Tenant/billing-account';
+import { useUpdateTenantBillingAssignment } from '../billing';
+import { type SafeBillingError, mapBillingConnectError } from '../billing-errors';
 
 interface BillingAssignmentActionsOptions {
-  refetchAccounts: ReturnType<typeof useBillingAccounts>['refetch'];
-  refetchAssignments: ReturnType<typeof useTenantBillingAssignments>['refetch'];
+  refetchAccounts: Parameters<typeof refetchBillingLists>[0];
+  refetchAssignments: Parameters<typeof refetchBillingLists>[1];
 }
 
 export const useBillingAssignmentActions = ({

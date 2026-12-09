@@ -1,12 +1,15 @@
 import { Alert, Content, Spinner, Stack, StackItem } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
-import type { TenantBillingAssignment } from '@osac/types/private';
+import {
+  BillingAccounts,
+  type TenantBillingAssignment,
+  TenantBillingAssignments,
+} from '@osac/types/private';
 
 import BillingStepStatusAlert from './BillingStepStatusAlert';
 import LinkBillingAccountFields from './LinkBillingAccountFields';
-import { useBillingAccounts, useTenantBillingAssignments } from '../../../Billing/billing';
-import { billingAccountDisplayName } from '../../billing-account';
+import { useListResource } from '../../../../api/use-resource';
 import { useTranslation } from '../../../../hooks/useTranslation';
 import {
   billingAccountSelectOptions,
@@ -15,6 +18,7 @@ import {
 import TextField from '../../../Form/base/TextField';
 import CardRadioField from '../../../Form/CardRadioField';
 import OsacForm from '../../../Form/OsacForm';
+import { billingAccountDisplayName, validBillingAccounts } from '../../billing-account';
 import { TenantValues } from '../values';
 
 export type TenantBillingStepMode =
@@ -44,8 +48,14 @@ const TenantBillingStep = ({
   const { t } = useTranslation();
   const { values, setFieldValue } = useFormikContext<TenantValues>();
   const shouldLoadAccounts = mode === 'available' && values.billingChoice === 'link';
-  const accountsQuery = useBillingAccounts({}, { enabled: shouldLoadAccounts });
-  const assignmentsQuery = useTenantBillingAssignments({}, { enabled: shouldLoadAccounts });
+  const accountsQuery = useListResource(BillingAccounts, {}, { enabled: shouldLoadAccounts });
+  const assignmentsQuery = useListResource(
+    TenantBillingAssignments,
+    {},
+    {
+      enabled: shouldLoadAccounts,
+    },
+  );
 
   const renderExternalBillingIdField = (helperText?: string) => (
     <TextField
@@ -99,12 +109,7 @@ const TenantBillingStep = ({
 
   const selectedChoice = mode === 'available' ? values.billingChoice : 'later';
   const isLinking = selectedChoice === 'link';
-  const choices =
-    mode === 'available'
-      ? currentAssignment
-        ? (['link'] as const)
-        : (['link', 'later'] as const)
-      : (['later'] as const);
+  const choices = mode === 'available' ? (['link', 'later'] as const) : (['later'] as const);
   const choiceOptions = choices.map((choice) => {
     const isLink = choice === 'link';
     return {
@@ -117,8 +122,8 @@ const TenantBillingStep = ({
           : t('Register without billing now and link an account from tenant details later.'),
     };
   });
-  const accounts = accountsQuery.data ?? [];
-  const assignments = assignmentsQuery.data ?? [];
+  const accounts = validBillingAccounts(accountsQuery.data?.items ?? []);
+  const assignments = assignmentsQuery.data?.items ?? [];
   const accountOptions = billingAccountSelectOptions(
     accounts,
     assignments,

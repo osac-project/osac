@@ -9,6 +9,7 @@ import {
   type TenantBillingAssignmentSchema,
 } from '@osac/types/private';
 
+import type { SelectFieldOption } from '../../Form/SelectField';
 import {
   billingAccountAvailabilityLabel,
   billingAccountDisplayName,
@@ -16,7 +17,6 @@ import {
   validBillingAccounts,
 } from '../../Tenant/billing-account';
 import { type SafeBillingError, mapBillingConnectError } from '../billing-errors';
-import type { SelectFieldOption } from '../../Form/SelectField';
 
 export const PENDING_REMEDIATION_REASON = 'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED';
 

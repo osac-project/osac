@@ -3,13 +3,21 @@ import { useNavigate } from 'react-router-dom';
 import { Bullseye, PageSection, Spinner, WizardStep } from '@patternfly/react-core';
 
 import {
+  BillingAccounts,
   BillingProviderState,
+  BillingProviderStatuses,
   type Tenant,
   type TenantBillingAssignment,
   TenantBillingAssignmentConnectionState,
+  TenantBillingAssignments,
   Tenants,
 } from '@osac/types/private';
-import { useCreateResource, useUpdateResource } from '@osac/ui-components/api/use-resource';
+import {
+  useCreateResource,
+  useGetResource,
+  useListResource,
+  useUpdateResource,
+} from '@osac/ui-components/api/use-resource';
 import ResourceWizardShell from '@osac/ui-components/components/Resource/ResourceWizardShell';
 
 import { buildTenantCreatePayload, buildTenantUpdatePayload } from './payload';
@@ -17,24 +25,14 @@ import TenantBillingStep from './steps/TenantBillingStep';
 import type { TenantBillingStepMode } from './steps/TenantBillingStep';
 import TenantGeneralStep from './steps/TenantGeneralStep';
 import TenantReviewStep from './steps/TenantReviewStep';
+import TenantBillingReassignmentConfirmation from './TenantBillingReassignmentConfirmation';
 import {
   type TenantBillingValidationMode,
   getTenantSchema,
   tenantStepHasErrors,
 } from './validation';
 import { type TenantValues, getTenantValues } from './values';
-import {
-  useBillingAccounts,
-  useBillingProviderStatus,
-  useCreateTenantBillingAssignment,
-  useTenantBillingAssignments,
-  useUpdateTenantBillingAssignment,
-} from '../../Billing/billing';
-import { type SafeBillingError, mapBillingConnectError } from '../../Billing/billing-errors';
-import {
-  billingProviderDisplayName,
-  isBillingProviderConfigured,
-} from '../billing-provider';
+import { cel } from '../../../api/cel';
 import { useTranslation } from '../../../hooks/useTranslation';
 import {
   PENDING_REMEDIATION_REASON,
@@ -45,11 +43,17 @@ import {
   isCurrentAssignment,
   refetchBillingLists,
 } from '../../Billing/Assignments/billingAssignment';
+import {
+  useCreateTenantBillingAssignment,
+  useUpdateTenantBillingAssignment,
+} from '../../Billing/billing';
+import { type SafeBillingError, mapBillingConnectError } from '../../Billing/billing-errors';
 import { OSACWizardFooter } from '../../Wizard/OSACWizardFooter';
+import { validBillingAccounts } from '../billing-account';
+import { billingProviderDisplayName, isBillingProviderConfigured } from '../billing-provider';
 import type { TenantBillingCreationWarningData } from '../DetailsPage/TenantBillingCreationWarning';
 import { TENANTS_LIST_PATH, tenantDetailsPath } from '../routes';
 import { currentTenantAssignment } from '../tenantBilling';
-import TenantBillingReassignmentConfirmation from './TenantBillingReassignmentConfirmation';
 
 export type TenantWizardStartStep = 'general' | 'billing';
 
@@ -79,10 +83,15 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
   // Latches once the initial billing data has settled, so later reloads keep the
   // wizard and its Formik draft mounted with complete initial values.
   const [billingHydrated, setBillingHydrated] = useState(false);
-  const billingStatus = useBillingProviderStatus();
-  const isBillingConfigured = isBillingProviderConfigured(billingStatus.data?.state);
-  const billingAssignments = useTenantBillingAssignments(
-    {},
+  const billingStatus = useGetResource(BillingProviderStatuses, {});
+  const providerStatus = billingStatus.data?.object;
+  const isBillingConfigured = isBillingProviderConfigured(providerStatus?.state);
+  const assignmentFilter = tenant
+    ? cel<TenantBillingAssignment>((builder) => builder.field('metadata.tenant').equals(tenant.id))
+    : undefined;
+  const billingAssignments = useListResource(
+    TenantBillingAssignments,
+    { filter: assignmentFilter },
     {
       enabled:
         Boolean(tenant) &&
@@ -92,19 +101,21 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     },
   );
   const currentAssignment = tenant
-    ? currentTenantAssignment(tenant.id, billingAssignments.data)
+    ? currentTenantAssignment(tenant.id, billingAssignments.data?.items)
     : undefined;
-  const billingAccounts = useBillingAccounts(
+  const billingAccounts = useListResource(
+    BillingAccounts,
     {},
     {
       enabled:
         Boolean(tenant) &&
-        billingStatus.data?.state === BillingProviderState.AVAILABLE &&
+        providerStatus?.state === BillingProviderState.AVAILABLE &&
         Boolean(currentAssignment),
     },
   );
+  const billingAccountList = validBillingAccounts(billingAccounts.data?.items ?? []);
   const currentAccount = currentAssignment
-    ? billingAccounts.data?.find(
+    ? billingAccountList.find(
         (account) => account.id === currentAssignment.spec?.billingAccount?.id,
       )
     : undefined;
@@ -112,7 +123,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     tenant,
     currentAssignment,
     t,
-    billingStatus.data?.providerKey,
+    providerStatus?.providerKey,
     currentAccount,
   );
   const createBillingAssignment = useCreateTenantBillingAssignment();
@@ -124,15 +135,21 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
       billingStepMode = 'loading';
     } else if (billingStatus.isError) {
       billingStepMode = 'assignment-error';
-    } else if (billingStatus.data?.state === BillingProviderState.NOT_CONFIGURED) {
+    } else if (providerStatus?.state === BillingProviderState.NOT_CONFIGURED) {
       billingStepMode = 'legacy';
-    } else if (billingAssignments.isLoading) {
+    } else if (billingAssignments.isLoading || billingAssignments.isPlaceholderData) {
       billingStepMode = 'loading';
     } else if (billingAssignments.isError) {
       billingStepMode = 'assignment-error';
-    } else if (billingStatus.data?.state === BillingProviderState.AVAILABLE) {
-      billingStepMode = currentAssignment && billingAccounts.isLoading ? 'loading' : 'available';
-    } else if (billingStatus.data?.state === BillingProviderState.UNAVAILABLE) {
+    } else if (providerStatus?.state === BillingProviderState.AVAILABLE) {
+      if (currentAssignment && billingAccounts.isLoading) {
+        billingStepMode = 'loading';
+      } else if (currentAssignment && billingAccounts.isError) {
+        billingStepMode = 'assignment-error';
+      } else {
+        billingStepMode = 'available';
+      }
+    } else if (providerStatus?.state === BillingProviderState.UNAVAILABLE) {
       billingStepMode = currentAssignment ? 'assignment-error' : 'unavailable';
     } else {
       billingStepMode = 'assignment-error';
@@ -144,11 +161,11 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
       mapBillingConnectError(billingStatus.error).kind === 'permission_denied'
         ? 'permission-denied'
         : 'status-error';
-  } else if (billingStatus.data?.state === BillingProviderState.AVAILABLE) {
+  } else if (providerStatus?.state === BillingProviderState.AVAILABLE) {
     billingStepMode = 'available';
-  } else if (billingStatus.data?.state === BillingProviderState.UNAVAILABLE) {
+  } else if (providerStatus?.state === BillingProviderState.UNAVAILABLE) {
     billingStepMode = 'unavailable';
-  } else if (billingStatus.data?.state !== BillingProviderState.NOT_CONFIGURED) {
+  } else if (providerStatus?.state !== BillingProviderState.NOT_CONFIGURED) {
     billingStepMode = 'status-error';
   }
   const billingMode: TenantBillingValidationMode =
@@ -157,8 +174,8 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
       : billingStepMode === 'legacy'
         ? 'legacy'
         : 'later';
-  const providerName = billingStatus.data?.providerKey
-    ? billingProviderDisplayName(billingStatus.data.providerKey)
+  const providerName = providerStatus?.providerKey
+    ? billingProviderDisplayName(providerStatus.providerKey)
     : '';
 
   const {
@@ -276,7 +293,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
           // billing still being available when the dialog settles. Report a failure
           // instead of navigating as though the reassignment ran.
           const billingAvailable =
-            !billingStatus.isError && billingStatus.data?.state === BillingProviderState.AVAILABLE;
+            !billingStatus.isError && providerStatus?.state === BillingProviderState.AVAILABLE;
           const warning: TenantBillingCreationWarningData | undefined = billingAvailable
             ? await updateAssignmentForTenant(
                 confirmedAssignment,
@@ -374,7 +391,8 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
       (!billingStatus.isError &&
         isBillingConfigured &&
         (billingAssignments.isLoading ||
-          (billingStatus.data?.state === BillingProviderState.AVAILABLE &&
+          billingAssignments.isPlaceholderData ||
+          (providerStatus?.state === BillingProviderState.AVAILABLE &&
             Boolean(currentAssignment) &&
             billingAccounts.isLoading))));
 
@@ -428,7 +446,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
           {currentStep === 'billing' && (
             <TenantBillingStep
               mode={billingStepMode}
-              providerKey={billingStatus.data?.providerKey}
+              providerKey={providerStatus?.providerKey}
               providerName={providerName}
               isEdit={Boolean(tenant)}
               currentAssignment={currentAssignment}

@@ -4,9 +4,9 @@ import { EmptyState, EmptyStateBody, ExpandableSection } from '@patternfly/react
 import type { BillingAccount } from '@osac/types/private';
 
 import BillingAccountsTable from './BillingAccountsTable';
-import BillingErrorState from '../BillingErrorState';
 import { useTranslation } from '../../../hooks/useTranslation';
 import ListPageBody from '../../Page/ListPageBody';
+import BillingErrorState from '../BillingErrorState';
 
 interface BillingAccountsSectionProps {
   accounts: BillingAccount[];

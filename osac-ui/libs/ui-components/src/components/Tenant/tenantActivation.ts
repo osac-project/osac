@@ -1,8 +1,8 @@
 import { BillingProviderState, TenantState } from '@osac/types/private';
 
+import { isBillingProviderConfigured } from './billing-provider';
 import { currentTenantAssignment, tenantBillingState } from './tenantBilling';
 import type { TenantBilling } from './useTenantBilling';
-import { isBillingProviderConfigured } from './billing-provider';
 
 export type TenantActivationStatus =
   | 'active'

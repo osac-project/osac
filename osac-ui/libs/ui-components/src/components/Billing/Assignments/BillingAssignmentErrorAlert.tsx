@@ -1,8 +1,8 @@
 import { Alert } from '@patternfly/react-core';
 
 import { assignmentErrorExplanation } from './billingAssignmentErrors';
-import type { SafeBillingError } from '../billing-errors';
 import { useTranslation } from '../../../hooks/useTranslation';
+import type { SafeBillingError } from '../billing-errors';
 
 interface BillingAssignmentErrorAlertProps {
   error: SafeBillingError;

@@ -7,11 +7,8 @@ import {
   TenantBillingAssignmentConnectionState,
 } from '@osac/types/private';
 
+import { billingAccountDisplayName, tenantBillingAssignmentStateLabel } from './billing-account';
 import type { TenantBilling } from './useTenantBilling';
-import {
-  billingAccountDisplayName,
-  tenantBillingAssignmentStateLabel,
-} from './billing-account';
 import { isCurrentAssignment } from '../Billing/Assignments/billingAssignment';
 
 interface TenantBillingData {

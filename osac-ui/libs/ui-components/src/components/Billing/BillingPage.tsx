@@ -1,0 +1,173 @@
+import { Code, ConnectError } from '@connectrpc/connect';
+import { Alert, EmptyState, EmptyStateBody, Stack, StackItem } from '@patternfly/react-core';
+
+import {
+  BillingAccountState,
+  BillingAccounts,
+  BillingProviderState,
+  BillingProviderStatuses,
+  TenantBillingAssignments,
+  Tenants,
+} from '@osac/types/private';
+
+import { validBillingAccounts } from '../Tenant/billing-account';
+import { billingProviderDisplayName } from '../Tenant/billing-provider';
+import BillingAccountsSection from './AccountsList/BillingAccountsSection';
+import BillingSummaryCards from './AccountsList/BillingSummaryCards';
+import { isCurrentAssignment } from './Assignments/billingAssignment';
+import BillingAssignmentErrorAlert from './Assignments/BillingAssignmentErrorAlert';
+import BillingLinkedTenantsSection from './Assignments/BillingLinkedTenantsSection';
+import { useBillingAssignmentActions } from './Assignments/useBillingAssignmentActions';
+import BillingErrorState from './BillingErrorState';
+import BillingProviderUnavailableAlert from './BillingProviderUnavailableAlert';
+import { useGetResource, useListResource } from '../../api/use-resource';
+import ListPage from '../../components/Page/ListPage';
+import ListPageBody from '../../components/Page/ListPageBody';
+import UnauthorizedErrorState from '../../components/Resource/UnauthorizedErrorState';
+import { usePermissions } from '../../hooks/use-permissions';
+import { useTranslation } from '../../hooks/useTranslation';
+
+const isPermissionDenied = (error: unknown) =>
+  error instanceof ConnectError && error.code === Code.PermissionDenied;
+
+export const BillingPage = () => {
+  const { t } = useTranslation();
+  const { allowed } = usePermissions(BillingProviderStatuses, 'get');
+  const status = useGetResource(BillingProviderStatuses, {}, { enabled: allowed });
+  const providerStatus = status.data?.object;
+  const billingConfigured =
+    providerStatus !== undefined && providerStatus.state !== BillingProviderState.NOT_CONFIGURED;
+  const accounts = useListResource(BillingAccounts, {}, { enabled: billingConfigured });
+  const assignments = useListResource(TenantBillingAssignments, {}, { enabled: billingConfigured });
+  const tenants = useListResource(Tenants, {}, { enabled: billingConfigured });
+  const actions = useBillingAssignmentActions({
+    refetchAccounts: accounts.refetch,
+    refetchAssignments: assignments.refetch,
+  });
+  const { operationAlert, operationResult, isSubmitting, resubmittingAssignmentId } = actions;
+
+  if (
+    !allowed ||
+    [status.error, accounts.error, assignments.error, tenants.error].some(isPermissionDenied)
+  ) {
+    return <UnauthorizedErrorState headingLevel="h1" />;
+  }
+
+  const providerName = providerStatus?.providerKey
+    ? billingProviderDisplayName(providerStatus.providerKey)
+    : t('billing provider');
+  const accountList = validBillingAccounts(accounts.data?.items ?? []);
+  const assignmentList = assignments.data?.items ?? [];
+  const currentAssignments = assignmentList.filter(isCurrentAssignment);
+  const tenantList = tenants.data?.items ?? [];
+  const accountsById = new Map(accountList.map((account) => [account.id, account]));
+  const tenantNames = new Map(
+    tenantList.map((tenant) => [tenant.id, tenant.metadata?.name || tenant.id]),
+  );
+  const activeAccountCount = accounts.data
+    ? accountList.filter((account) => account.status?.state === BillingAccountState.ACTIVE).length
+    : undefined;
+  const linkedTenantCount = assignments.data ? currentAssignments.length : undefined;
+
+  const refresh = () => {
+    void accounts.refetch();
+    void assignments.refetch();
+    void tenants.refetch();
+  };
+
+  const operationErrorAlert = operationAlert ? (
+    <BillingAssignmentErrorAlert alert={operationAlert} />
+  ) : undefined;
+  const renderBody = () => {
+    if (status.isLoading || tenants.isLoading) {
+      return <ListPageBody isLoading />;
+    }
+    if (status.error) {
+      return <BillingErrorState title={t('Could not check billing status')} error={status.error} />;
+    }
+    if (tenants.error) {
+      return <ListPageBody isLoading={false} error={tenants.error} />;
+    }
+    if (!billingConfigured) {
+      return (
+        <EmptyState titleText={t('Billing is not configured')} headingLevel="h2">
+          <EmptyStateBody>
+            {t(
+              'Billing is off for this deployment, so billing accounts and tenant assignments are not shown.',
+            )}
+          </EmptyStateBody>
+        </EmptyState>
+      );
+    }
+    return (
+      <Stack hasGutter>
+        {providerStatus?.state === BillingProviderState.UNAVAILABLE && (
+          <StackItem>
+            <BillingProviderUnavailableAlert />
+          </StackItem>
+        )}
+        <StackItem>
+          <Alert
+            variant="info"
+            isInline
+            title={t('Account balances are not shown in this console')}
+          >
+            {t('{{provider}} is used for account status and tenant linking only.', {
+              provider: providerName,
+            })}
+          </Alert>
+        </StackItem>
+        {operationErrorAlert && <StackItem>{operationErrorAlert}</StackItem>}
+        {operationResult && (
+          <StackItem>
+            <Alert variant="success" title={operationResult} isInline />
+          </StackItem>
+        )}
+        <StackItem>
+          <BillingSummaryCards
+            providerName={providerName}
+            activeAccountCount={activeAccountCount}
+            linkedTenantCount={linkedTenantCount}
+          />
+        </StackItem>
+        <StackItem>
+          <BillingLinkedTenantsSection
+            assignments={currentAssignments}
+            assignmentsError={assignments.error}
+            assignmentsLoading={assignments.isLoading}
+            accountsById={accountsById}
+            tenantNames={tenantNames}
+            isSubmitting={isSubmitting}
+            resubmittingAssignmentId={resubmittingAssignmentId}
+            onRefresh={refresh}
+            onResubmit={(assignment) => void actions.resubmitAssignment(assignment)}
+          />
+        </StackItem>
+        <StackItem>
+          <BillingAccountsSection
+            accounts={accountList}
+            accountsError={accounts.error}
+            accountsLoading={accounts.isLoading}
+            providerName={providerName}
+          />
+        </StackItem>
+      </Stack>
+    );
+  };
+
+  return (
+    <ListPage
+      title={t('Billing')}
+      description={
+        billingConfigured
+          ? t(
+              'Account status comes from {{provider}}. Linked tenants are {{provider}} accounts with an External ID set for this platform.',
+              { provider: providerName },
+            )
+          : undefined
+      }
+    >
+      {renderBody()}
+    </ListPage>
+  );
+};

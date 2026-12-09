@@ -248,3 +248,7 @@ Tenant deletion, tombstone and recreation are tracked by
 
 Billing List requests stop at 100 entries until OSAC-8148 is implemented. A soft-deleted tenant
 keeps access through its token until OSAC-8145 is implemented.
+
+Unlinking a tenant's current billing account is not implemented. `TenantBillingAssignments.Delete`
+is a descriptor-only scaffold, and an Update without a billing account is rejected with
+`InvalidArgument`, so an assignment can be replaced but not cleared. No follow-up ticket exists yet.

@@ -174,6 +174,7 @@ import type {
   BareMetalInstanceTypesListRequest,
   BareMetalInstanceTypesUpdateRequest,
   BareMetalInstanceTypesUpdateResponse,
+  BillingAccountsListRequest,
   ExternalIPPool,
   ExternalIPPoolsCreateRequest,
   ExternalIPPoolsCreateResponse,
@@ -213,8 +214,12 @@ import type {
   StorageTiersListRequest,
   StorageTiersUpdateRequest,
   StorageTiersUpdateResponse,
+  TenantBillingAssignmentsCreateRequest,
+  TenantBillingAssignmentsListRequest,
+  TenantBillingAssignmentsUpdateRequest,
   TenantsCreateRequest,
   TenantsCreateResponse,
+  TenantsListRequest,
   TenantsUpdateRequest,
   TenantsUpdateResponse,
 } from '@osac/types/private';
@@ -223,6 +228,11 @@ import {
   BareMetalInstanceTypesDeleteResponseSchema,
   BareMetalInstanceTypesListResponseSchema,
   BareMetalInstanceTypesUpdateResponseSchema,
+  BillingAccounts,
+  BillingAccountsListResponseSchema,
+  BillingProviderState,
+  BillingProviderStatuses,
+  BillingProviderStatusesGetResponseSchema,
   ExternalIPPoolState,
   ExternalIPPools,
   ExternalIPPoolsListResponseSchema,
@@ -243,6 +253,11 @@ import {
   StorageTiersDeleteResponseSchema,
   StorageTiersGetResponseSchema,
   StorageTiersListResponseSchema,
+  TenantBillingAssignments,
+  TenantBillingAssignmentsCreateResponseSchema,
+  TenantBillingAssignmentsListResponseSchema,
+  TenantBillingAssignmentsUpdateResponseSchema,
+  TenantsListResponseSchema,
 } from '@osac/types/private';
 
 import { catalogItemMatchesListFilter } from './catalog-item-list-filter';
@@ -550,6 +565,29 @@ const matchesStorageTierActiveFilter = (
 };
 
 export type MockTransportOverrides = {
+  onBillingProviderStatusGet?: () =>
+    | MessageInitShape<typeof BillingProviderStatusesGetResponseSchema>
+    | Promise<MessageInitShape<typeof BillingProviderStatusesGetResponseSchema>>;
+  onBillingAccountsList?: (
+    req: BillingAccountsListRequest,
+  ) =>
+    | MessageInitShape<typeof BillingAccountsListResponseSchema>
+    | Promise<MessageInitShape<typeof BillingAccountsListResponseSchema>>;
+  onTenantBillingAssignmentsList?: (
+    req: TenantBillingAssignmentsListRequest,
+  ) =>
+    | MessageInitShape<typeof TenantBillingAssignmentsListResponseSchema>
+    | Promise<MessageInitShape<typeof TenantBillingAssignmentsListResponseSchema>>;
+  onTenantBillingAssignmentCreate?: (
+    req: TenantBillingAssignmentsCreateRequest,
+  ) =>
+    | MessageInitShape<typeof TenantBillingAssignmentsCreateResponseSchema>
+    | Promise<MessageInitShape<typeof TenantBillingAssignmentsCreateResponseSchema>>;
+  onTenantBillingAssignmentUpdate?: (
+    req: TenantBillingAssignmentsUpdateRequest,
+  ) =>
+    | MessageInitShape<typeof TenantBillingAssignmentsUpdateResponseSchema>
+    | Promise<MessageInitShape<typeof TenantBillingAssignmentsUpdateResponseSchema>>;
   onAddOnOperatorList?: (
     req: AddOnOperatorsListRequest,
   ) =>
@@ -654,7 +692,11 @@ export type MockTransportOverrides = {
   ) => IdentityProvidersUpdateResponse;
   onTenantCreate?: (req: TenantsCreateRequest) => TenantsCreateResponse;
   onTenantUpdate?: (req: TenantsUpdateRequest) => TenantsUpdateResponse;
-  onTenantList?: () => never;
+  onTenantList?: (
+    req: TenantsListRequest,
+  ) =>
+    | MessageInitShape<typeof TenantsListResponseSchema>
+    | Promise<MessageInitShape<typeof TenantsListResponseSchema>>;
   onStorageBackendList?: (
     req: StorageBackendsListRequest,
   ) => MessageInitShape<typeof StorageBackendsListResponseSchema>;
@@ -853,6 +895,24 @@ export const createMockConnectTransport = (
     createRouterTransport((router) => {
       router.service(Capabilities, {
         get: () => ({ enabledServices }),
+      });
+
+      router.service(BillingProviderStatuses, {
+        get: () =>
+          overrides.onBillingProviderStatusGet?.() ?? {
+            object: { state: BillingProviderState.NOT_CONFIGURED },
+          },
+      });
+
+      router.service(BillingAccounts, {
+        list: (req) => overrides.onBillingAccountsList?.(req) ?? { items: [], size: 0, total: 0 },
+      });
+
+      router.service(TenantBillingAssignments, {
+        list: (req) =>
+          overrides.onTenantBillingAssignmentsList?.(req) ?? { items: [], size: 0, total: 0 },
+        create: (req) => overrides.onTenantBillingAssignmentCreate?.(req) ?? { object: req.object },
+        update: (req) => overrides.onTenantBillingAssignmentUpdate?.(req) ?? { object: req.object },
       });
 
       router.service(SelfSubjectAccessReviews, {
@@ -1593,9 +1653,9 @@ export const createMockConnectTransport = (
       });
 
       router.service(PrivateTenants, {
-        list: () => {
+        list: (req) => {
           if (overrides.onTenantList) {
-            return overrides.onTenantList();
+            return overrides.onTenantList(req);
           }
           return {
             items: tenants,

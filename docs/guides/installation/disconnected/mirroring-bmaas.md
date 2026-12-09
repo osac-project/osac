@@ -38,5 +38,5 @@ ImageSetConfiguration or mirror run for BMaaS.
 
 ## Known limitations
 
-BMaaS runtime provisioning and acceptance are covered by the disconnected
-installation guide, not this mirroring guide.
+BMaaS runtime provisioning and acceptance are outside the scope of this
+mirroring guide.

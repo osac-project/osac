@@ -1293,7 +1293,7 @@ var _ = Describe("Private billing accounts server", func() {
 		Expect(storedCount()).To(Equal(2))
 	})
 
-	It("rolls back discovery when a linked tenant cannot store an oversized provider token", func() {
+	It("continues discovery when a linked tenant cannot store an oversized provider token", func() {
 		token := strings.Repeat("x", 257)
 		server := build(billingfake.New(billingfake.Scenario{Accounts: []billingfake.AccountSpec{
 			{ID: "oversized-token", ExternalID: token, State: billing.AccountActive},
@@ -1302,16 +1302,17 @@ var _ = Describe("Private billing accounts server", func() {
 		at := time.Now().UTC().Truncate(time.Microsecond)
 		accountID := seedAssignedAccount(server, "osac-oversized", "oversized-token", token, at)
 		seedAssignment("asg-oversized", accountID, at)
-		before := storedCount()
 
-		_, err := list(server, nil)
-		Expect(err).To(HaveOccurred())
-		Expect(storedCount()).To(Equal(before), "the discovered accounts must roll back with the failed tenant sync")
+		response, err := list(server, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.GetTotal()).To(Equal(int32(2)))
+		Expect(storedCount()).To(Equal(2))
 
 		var tenantBillingID *string
 		Expect(testPool.QueryRow(ctx, `select data->'spec'->>'external_billing_id' from tenants where id = 'drift-tenant'`).
 			Scan(&tenantBillingID)).To(Succeed())
 		Expect(tenantBillingID).To(BeNil(), "the invalid token must not be written to the tenant")
+		Expect(server.lastDiscoveryFailure).To(BeZero(), "a tenant validation failure is not a provider failure")
 	})
 
 	It("warns about conflicting provider evidence without changing the committed assignment or attribution", func() {

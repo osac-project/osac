@@ -348,6 +348,8 @@ unit-tests-fulfillment-service:
   - '{fulfillment-service/**,bare-metal-fulfillment-operator/**,osac-operator/api/**,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 unit-tests-osac-metering:
   - '{osac-metering/metering-service/**,osac-metering/schema/**,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+unit-tests-osac-notifications:
+  - '{osac-notifications/**,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 # The generated metering contract and the release gate for published schema files. Kept apart
 # from `code` on purpose: a hand-edited file under osac-metering/docs/contract/ is Markdown and
 # matches no `code` filter, and the immutability scripts need the release tags, so the leg
@@ -400,7 +402,7 @@ integration-tests-fulfillment-service:
 integration-tests-osac-operator:
   - '{osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,osac-installer/**,tests/contract/network-task/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 integration-tests-bare-metal-fulfillment-operator:
-  - '{bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/workflows/bmf-integration-tests.yml,.github/ci-tests.yml}'
 integration-tests-osac-aap:
   - '{osac-aap/**,tests/contract/network-task/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
 # The install preflight Kind test (a preflight-only copy of the osac chart, not the full stack).

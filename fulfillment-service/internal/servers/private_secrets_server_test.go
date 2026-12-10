@@ -664,10 +664,14 @@ var _ = Describe("Private secrets server", func() {
 		It("Delete removes the object", func() {
 			created := createVaultSecret()
 
-			_, err := server.Delete(ctx, privatev1.SecretsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.SecretsDeleteRequest_builder{
 				Id: created.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(created.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			_, err = server.Get(ctx, privatev1.SecretsGetRequest_builder{
 				Id: created.GetId(),
@@ -2541,10 +2545,14 @@ var _ = Describe("Private secrets server", func() {
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
 
-				_, err = server.Delete(ctx, privatev1.SecretsDeleteRequest_builder{
+				deleteResponse, err := server.Delete(ctx, privatev1.SecretsDeleteRequest_builder{
 					Id: created.GetObject().GetId(),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
+				deleted := deleteResponse.GetObject()
+				Expect(deleted).ToNot(BeNil())
+				Expect(deleted.GetId()).To(Equal(created.GetObject().GetId()))
+				Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 			})
 		})
 	})

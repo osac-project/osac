@@ -1,0 +1,60 @@
+---
+# Reusable OSAC-side wrapper for the first, short BMaaS AgentlessNet trigger.
+# The #927 backend verifies the PR, provisions a temporary runner, stages its
+# secrets, runs a smoke check, and tears the runner down. The full lab deploy
+# (SNO, BMaaS OSAC, and fabric) is the next phase in #915.
+name: E2E BMaaS Agentless Full Install
+
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+    inputs:
+      repo:
+        description: Repository that holds the OSAC commit to deploy (owner/name)
+        required: true
+        type: string
+      sha:
+        description: Immutable OSAC commit to deploy
+        required: true
+        type: string
+      pr-number:
+        description: Pull request whose commit is being deployed
+        required: false
+        type: string
+        default: ""
+      fork-pr-author:
+        description: Login of the fork pull request author, empty for same-repository commits
+        required: false
+        type: string
+        default: ""
+      fork-pr-author-association:
+        description: GitHub association of the fork pull request author
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  # Keep this job ID equal to the suite ID in e2e-policy.yml so osac-ci can
+  # attach this run's result to the /test bmaas-agentless check line.
+  bmaas-agentless:
+    permissions:
+      contents: read
+      id-token: write
+      checks: write
+      pull-requests: read
+    # Pin the short trigger workflow and its script checkout to the reviewed #927 commit.
+    # Both references stay fixed to the same version while the trigger is validated.
+    uses: osac-project/osac-test-infra/.github/workflows/e2e-bmaas-agentless-net-full-install.yml@a8908f44887e83e1ccc3b0ab0ece342d96be3147
+    with:
+      deploy-suite: bmaas
+      test-infra-repository: osac-project/osac-test-infra
+      test-infra-ref: a8908f44887e83e1ccc3b0ab0ece342d96be3147
+      test-infra-sha: a8908f44887e83e1ccc3b0ab0ece342d96be3147
+      # The backend checks the PR head before provisioning and authorizes forks.
+      pr-repository: ${{ inputs.pr-number != '' && inputs.repo || '' }}
+      pr-sha: ${{ inputs.pr-number != '' && inputs.sha || '' }}
+      pr-number: ${{ inputs.pr-number }}
+      fork-pr-author-association: ${{ inputs.fork-pr-author-association }}
+      fork-pr-author: ${{ inputs.fork-pr-author }}

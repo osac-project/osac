@@ -3,6 +3,7 @@ set -euo pipefail
 
 KEYCLOAK_NAMESPACE="${KEYCLOAK_NAMESPACE:-keycloak}"
 OSAC_NAMESPACE="${OSAC_NAMESPACE:?OSAC_NAMESPACE is required}"
+MCP_RESOURCE_URL="${MCP_RESOURCE_URL:-}"
 SECRET_NAME="keycloak-client-secrets"
 CRED_SECRET_NAME="osac-ui-backend-credentials"
 
@@ -29,16 +30,19 @@ oc create secret generic "${CRED_SECRET_NAME}" \
 
 echo "${CRED_SECRET_NAME} updated in ${OSAC_NAMESPACE}"
 
-if [[ "${MCP_DEV_FIXTURES:-false}" == "true" ]]; then
-    echo "Updating osac-mcp-exchange-credentials in ${OSAC_NAMESPACE}..."
-    oc get secret "${SECRET_NAME}" -n "${KEYCLOAK_NAMESPACE}" \
-        -o jsonpath='{.data.osac-mcp-exchange}' | base64 -d > "${TMPDIR_CREDS}/mcp-client-secret"
-    chmod 600 "${TMPDIR_CREDS}/mcp-client-secret"
-    [[ -s "${TMPDIR_CREDS}/mcp-client-secret" ]] || {
-        echo "ERROR: Could not read osac-mcp-exchange from ${SECRET_NAME}" >&2
-        exit 1
-    }
-    oc create secret generic osac-mcp-exchange-credentials \
-        --from-file=client-secret="${TMPDIR_CREDS}/mcp-client-secret" \
-        -n "${OSAC_NAMESPACE}" --dry-run=client -o yaml | oc apply -f -
+if [[ -z "${MCP_RESOURCE_URL}" ]]; then
+    echo "Skipping osac-mcp-exchange-credentials: no MCP exchange client is configured"
+    exit 0
 fi
+
+echo "Updating osac-mcp-exchange-credentials in ${OSAC_NAMESPACE}..."
+oc get secret "${SECRET_NAME}" -n "${KEYCLOAK_NAMESPACE}" \
+    -o jsonpath='{.data.osac-mcp-exchange}' | base64 -d > "${TMPDIR_CREDS}/mcp-client-secret"
+chmod 600 "${TMPDIR_CREDS}/mcp-client-secret"
+[[ -s "${TMPDIR_CREDS}/mcp-client-secret" ]] || {
+    echo "ERROR: Could not read osac-mcp-exchange from ${SECRET_NAME}" >&2
+    exit 1
+}
+oc create secret generic osac-mcp-exchange-credentials \
+    --from-file=client-secret="${TMPDIR_CREDS}/mcp-client-secret" \
+    -n "${OSAC_NAMESPACE}" --dry-run=client -o yaml | oc apply -f -

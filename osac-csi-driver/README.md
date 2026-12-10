@@ -21,7 +21,24 @@ The driver runs in two modes controlled by Kubernetes deployment topology:
 
 - **Node plugin** (DaemonSet): Handles `NodeStageVolume`, `NodePublishVolume`,
   and related RPCs by routing to vendor node plugins based on the `osac.backend`
-  key in the volume context set at creation time.
+  and `osac.protocol` keys in the volume context set at creation time. Each
+  volume's route is kept under `--node-state-dir`, so unstage and unpublish
+  still reach the vendor after the node plugin restarts. Routes are recovered
+  only for volumes whose route this driver version saved. A volume staged by an
+  earlier version has no saved route: its unpublish unmounts the target locally
+  without calling the vendor, and its unstage is a no-op, so drain volumes whose
+  vendor implements node staging before upgrading.
+
+Node routing through `--vendor-sockets` uses `<backend>/<protocol>` keys (for
+example `vast/nfs`), with a bare `<backend>` key serving every protocol that has
+no protocol-specific entry. The controller plugin routes `--vendor-controllers`
+by `osac.backend` alone, so that map takes bare `<backend>` keys only.
+
+A vendor socket or controller mapping must stay unchanged and available while
+volumes routed to it are active, until they drain. Do not add a
+protocol-specific key, such as `vast/nfs`, for a backend whose active volumes
+use its bare key: unstage and unpublish resolve the recorded backend and
+protocol against the current map, so the new key redirects those volumes.
 
 ## Build
 
@@ -46,7 +63,10 @@ make image-push   # Push container image
 | `--fulfillment-issuer-url` | (empty) | Keycloak issuer URL for `client_credentials` token exchange |
 | `--fulfillment-ca-file` | (empty) | PEM CA bundle for verified fulfillment-service and OAuth TLS connections |
 | `--grpc-insecure` | `false` | Skip TLS server certificate verification |
-| `--vendor-sockets` | (empty) | Comma-separated `backend=socketpath` pairs |
+| `--vendor-sockets` | (empty) | Comma-separated `backend=socketpath` pairs for node routing; keys may be `backend/protocol` |
+| `--vendor-controllers` | (empty) | Comma-separated `backend=endpoint` pairs for attach and detach, keyed by backend only; `none` makes attach a no-op |
+| `--node-state-dir` | (empty, routes kept in memory) | Directory where the node plugin keeps each volume's route across restarts |
+| `--node-only` | `false` | Serve only the Identity and Node services; no fulfillment configuration is needed |
 
 The node DaemonSet supplies `NODE_NAME` from the Kubernetes downward API. The
 LVMS socket is routed through the existing vendor socket map and defaults to
@@ -80,6 +100,22 @@ uses the chart fullname plus `-fulfillment-trust`; the fullname defaults to
 `<release>-csi-driver` unless the release name already contains `csi-driver` or
 `fullnameOverride` is set. After deleting the webhook, upgrade or roll back the
 CSI release normally.
+
+## Troubleshooting
+
+### An NFS PVC never mounts
+
+Check the pod's events (`kubectl describe pod`) for the mount error.
+
+- An `Unavailable` error (`"storage endpoint is not reachable; check network
+  routing and DNS"`) means the worker node cannot reach the NFS storage
+  endpoint on TCP 2049. Check tenant network routing to the storage endpoint
+  and that DNS resolves it (including wildcard DNS `*.<fqdn>` when a random
+  FQDN prefix is configured).
+- A vendor `target is busy` error can also be a symptom of a timed-out NFS
+  mount where the vendor plugin left a placeholder mount at the pod's target
+  path. Check mounts on the worker node (`findmnt | grep <pod-uid>`) and
+  verify storage network routing and DNS as above.
 
 ## License
 

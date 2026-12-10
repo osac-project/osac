@@ -14,9 +14,12 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -162,7 +165,7 @@ func (s *PrivateNotificationSubscriptionsServer) Create(ctx context.Context,
 	if object == nil {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object is mandatory")
 	}
-	if err = validateSubscriptionCreate(object); err != nil {
+	if err = validateSubscriptionCreate(ctx, object); err != nil {
 		return nil, err
 	}
 
@@ -210,11 +213,25 @@ func (s *PrivateNotificationSubscriptionsServer) Update(ctx context.Context,
 		if err = s.generic.Get(ctx, getRequest, &getResponse); err != nil {
 			return nil, err
 		}
+		existing := getResponse.GetObject()
+		if request.GetLock() {
+			reqMeta := object.GetMetadata()
+			curMeta := existing.GetMetadata()
+			if reqMeta != nil && curMeta != nil &&
+				reqMeta.GetVersion() != curMeta.GetVersion() {
+				return nil, grpcstatus.Errorf(
+					grpccodes.Aborted,
+					"object with identifier '%s' has been modified: requested version is %d "+
+						"but current version is %d",
+					id, reqMeta.GetVersion(), curMeta.GetVersion(),
+				)
+			}
+		}
 		response = &privatev1.NotificationSubscriptionsUpdateResponse{}
-		response.SetObject(getResponse.GetObject())
+		response.SetObject(existing)
 		return response, nil
 	}
-	if err = s.validateUpdatePaths(object, mask); err != nil {
+	if err = s.validateUpdatePaths(ctx, object, mask); err != nil {
 		return nil, err
 	}
 	// Clear auto_paused from the merged candidate.
@@ -261,12 +278,12 @@ func (s *PrivateNotificationSubscriptionsServer) Signal(ctx context.Context,
 	return
 }
 
-func validateSubscriptionCreate(object *privatev1.NotificationSubscription) error {
+func validateSubscriptionCreate(ctx context.Context, object *privatev1.NotificationSubscription) error {
 	spec := object.GetSpec()
 	if spec == nil {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "object spec is mandatory")
 	}
-	if err := subscriptionwebhook.ValidateURL(spec.GetWebhookUrl()); err != nil {
+	if err := subscriptionwebhook.ValidateURL(ctx, spec.GetWebhookUrl()); err != nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 	}
 	if err := subscriptionwebhook.ValidateFilter(spec.GetFilter()); err != nil {
@@ -341,7 +358,7 @@ func (s *PrivateNotificationSubscriptionsServer) deleteSigningSecret(ctx context
 	return nil
 }
 
-func (s *PrivateNotificationSubscriptionsServer) validateUpdatePaths(
+func (s *PrivateNotificationSubscriptionsServer) validateUpdatePaths(ctx context.Context,
 	object *privatev1.NotificationSubscription, mask *fieldmaskpb.FieldMask) error {
 	spec := object.GetSpec()
 	for _, path := range mask.GetPaths() {
@@ -350,7 +367,7 @@ func (s *PrivateNotificationSubscriptionsServer) validateUpdatePaths(
 			if spec == nil || spec.GetWebhookUrl() == "" {
 				return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.webhook_url' is required")
 			}
-			if err := subscriptionwebhook.ValidateURL(spec.GetWebhookUrl()); err != nil {
+			if err := subscriptionwebhook.ValidateURL(ctx, spec.GetWebhookUrl()); err != nil {
 				return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 			}
 		case "spec.filter":
@@ -376,19 +393,18 @@ func generateWebhookSigningSecret() (string, error) {
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
 	}
-	return "whsec_" + base64.RawURLEncoding.EncodeToString(buf), nil
+	return "whsec_" + base64.StdEncoding.EncodeToString(buf), nil
 }
 
 func signingSecretName(subscriptionName string) string {
-	base := strings.ToLower(strings.TrimSpace(subscriptionName))
-	if base == "" {
-		base = "subscription"
-	}
-	base = strings.ReplaceAll(base, "_", "-")
+	base := cmp.Or(strings.ToLower(strings.TrimSpace(subscriptionName)), "subscription")
 	name := "whsec-" + base
-	if len(name) > 63 {
-		name = name[:63]
-		name = strings.TrimRight(name, "-")
+	if len(name) <= 63 {
+		return name
 	}
-	return name
+	// Truncate with a hash suffix so long near-identical names stay distinct.
+	sum := sha256.Sum256([]byte(name))
+	suffix := hex.EncodeToString(sum[:4])
+	base = strings.TrimRight(base[:max(63-len("whsec-")-1-len(suffix), 1)], "-")
+	return "whsec-" + base + "-" + suffix
 }

@@ -28,7 +28,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-const subscriptionWebhookURL = "https://example.com/osac-hooks/it"
+const subscriptionWebhookURL = "https://8.8.8.8/osac-hooks/it"
 
 var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"), func() {
 	It("creates, lists, gets, pauses, and deletes a webhook subscription", func(ctx context.Context) {
@@ -55,7 +55,9 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 		Expect(ref.GetId()).ToNot(BeEmpty())
 		Expect(ref.GetName()).To(Equal(fmt.Sprintf("whsec-%s", name)))
 		DeferCleanup(func(ctx context.Context) {
-			_, _ = subs.Delete(ctx, publicv1.NotificationSubscriptionsDeleteRequest_builder{Id: id}.Build())
+			_, cleanupErr := subs.Delete(ctx, publicv1.NotificationSubscriptionsDeleteRequest_builder{Id: id}.Build())
+			// Spec deletes this subscription before cleanup runs.
+			Expect(cleanupErr == nil || status.Code(cleanupErr) == codes.NotFound).To(BeTrue())
 		})
 
 		secret, err := secrets.Get(ctx, publicv1.SecretsGetRequest_builder{Id: ref.GetId()}.Build())
@@ -132,7 +134,7 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 					Name: fmt.Sprintf("whsub-bad-url-%s", uuid.New()[:8]),
 				}.Build(),
 				Spec: publicv1.NotificationSubscriptionSpec_builder{
-					WebhookUrl: "http://example.com/osac-hooks/it",
+					WebhookUrl: "http://8.8.8.8/osac-hooks/it",
 					Filter:     `kind == "event"`,
 				}.Build(),
 			}.Build(),
@@ -160,7 +162,8 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 		Expect(err).ToNot(HaveOccurred())
 		subID := createdSub.GetObject().GetId()
 		DeferCleanup(func(ctx context.Context) {
-			_, _ = subs.Delete(ctx, publicv1.NotificationSubscriptionsDeleteRequest_builder{Id: subID}.Build())
+			_, cleanupErr := subs.Delete(ctx, publicv1.NotificationSubscriptionsDeleteRequest_builder{Id: subID}.Build())
+			Expect(cleanupErr).ToNot(HaveOccurred())
 		})
 
 		deliveryName := fmt.Sprintf("whdeliv-%s", uuid.New()[:8])
@@ -187,9 +190,9 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 		Expect(createdDelivery.GetObject().GetStatus().GetState()).To(Equal(
 			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING))
 		DeferCleanup(func(ctx context.Context) {
-			_, _ = privateDeliveries.Delete(ctx, privatev1.NotificationSubscriptionDeliveriesDeleteRequest_builder{
-				Id: deliveryID,
-			}.Build())
+			_, cleanupErr := privateDeliveries.Delete(ctx,
+				privatev1.NotificationSubscriptionDeliveriesDeleteRequest_builder{Id: deliveryID}.Build())
+			Expect(cleanupErr).ToNot(HaveOccurred())
 		})
 
 		listed, err := publicDeliveries.List(ctx, publicv1.NotificationSubscriptionDeliveriesListRequest_builder{

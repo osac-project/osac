@@ -14,8 +14,11 @@ language governing permissions and limitations under the License.
 package subscriptionwebhook
 
 import (
+	"context"
+	"errors"
 	"net"
 	"testing"
+	"time"
 )
 
 func TestValidateURLRejectsUnsafe(t *testing.T) {
@@ -26,16 +29,18 @@ func TestValidateURLRejectsUnsafe(t *testing.T) {
 		"https://10.0.0.5/hook",
 		"https://169.254.169.254/latest",
 		"https://100.64.1.1/hook",
+		"https://198.18.0.1/hook",
+		"https://198.19.255.255/hook",
 	}
 	for _, raw := range cases {
-		if err := ValidateURL(raw); err == nil {
+		if err := ValidateURL(context.Background(), raw); err == nil {
 			t.Fatalf("expected error for %q", raw)
 		}
 	}
 }
 
 func TestValidateURLAcceptsPublicIP(t *testing.T) {
-	if err := ValidateURL("https://8.8.8.8/osac"); err != nil {
+	if err := ValidateURL(context.Background(), "https://8.8.8.8/osac"); err != nil {
 		t.Fatalf("expected public IP URL to pass: %v", err)
 	}
 }
@@ -44,7 +49,40 @@ func TestIsBlockedIP(t *testing.T) {
 	if !IsBlockedIP(net.ParseIP("127.0.0.1")) {
 		t.Fatal("loopback should be blocked")
 	}
+	if !IsBlockedIP(net.ParseIP("198.18.0.1")) {
+		t.Fatal("benchmarking range should be blocked")
+	}
 	if IsBlockedIP(net.ParseIP("8.8.8.8")) {
 		t.Fatal("public IP should not be blocked")
 	}
+}
+
+func TestLookupPublicIPsHonorsCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := LookupPublicIPs(ctx, "example.invalid")
+	if err == nil {
+		t.Fatal("expected canceled context to fail lookup")
+	}
+	if !errorsIsHostLookup(err) && ctx.Err() == nil {
+		// Lookup should surface cancellation via ErrHostLookup wrap or ctx err.
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestWithDNSDeadlineAddsTimeout(t *testing.T) {
+	ctx, cancel := withDNSDeadline(context.Background())
+	defer cancel()
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		t.Fatal("expected deadline when parent has none")
+	}
+	if time.Until(deadline) > dnsLookupTimeout {
+		t.Fatalf("deadline too far: %v", time.Until(deadline))
+	}
+}
+
+func errorsIsHostLookup(err error) bool {
+	return err != nil && (errors.Is(err, ErrHostLookup) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded))
 }

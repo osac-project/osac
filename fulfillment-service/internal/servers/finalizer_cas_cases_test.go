@@ -340,6 +340,37 @@ func finalizerTenantCases() []finalizerCase {
 				b.AddAllowedTenants(auth.SharedTenant)
 			},
 		),
+		newFinalizerCase(privatev1.NotificationSubscriptions_ServiceDesc,
+			func() *privatev1.NotificationSubscription {
+				return privatev1.NotificationSubscription_builder{
+					Metadata: privatev1.Metadata_builder{Name: finalizerName("whsub")}.Build(),
+					Spec: privatev1.NotificationSubscriptionSpec_builder{
+						WebhookUrl: "https://8.8.8.8/osac-hooks/finalizer-cas",
+						Filter:     `true`,
+					}.Build(),
+				}.Build()
+			},
+		),
+		newFinalizerCase(privatev1.NotificationSubscriptionDeliveries_ServiceDesc,
+			func() *privatev1.NotificationSubscriptionDelivery {
+				return privatev1.NotificationSubscriptionDelivery_builder{
+					Metadata: privatev1.Metadata_builder{Name: finalizerName("whdeliv")}.Build(),
+					Spec: privatev1.NotificationSubscriptionDeliverySpec_builder{
+						Subscription: privatev1.NotificationSubscriptionLocalReference_builder{
+							Id:   uuid.NewString(),
+							Name: finalizerName("whsub"),
+						}.Build(),
+						Event: privatev1.NotificationSubscriptionDeliveryEvent_builder{
+							Id:     fmt.Sprintf("evt-%s", uuid.NewString()[:8]),
+							Source: "osac-notifications",
+						}.Build(),
+					}.Build(),
+					Status: privatev1.NotificationSubscriptionDeliveryStatus_builder{
+						State: privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING,
+					}.Build(),
+				}.Build()
+			},
+		),
 		newFinalizerCase(privatev1.Secrets_ServiceDesc,
 			func() *privatev1.Secret {
 				return privatev1.Secret_builder{

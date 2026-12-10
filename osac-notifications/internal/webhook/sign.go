@@ -50,10 +50,10 @@ func parseSigningSecret(secret string) ([]byte, error) {
 	}
 	const prefix = "whsec_"
 	if strings.HasPrefix(secret, prefix) {
-		raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(secret, prefix))
+		encoded := strings.TrimPrefix(secret, prefix)
+		raw, err := base64.StdEncoding.DecodeString(encoded)
 		if err != nil {
-			// Fall back to std encoding used by some generators.
-			raw, err = base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, prefix))
+			raw, err = base64.RawURLEncoding.DecodeString(encoded)
 			if err != nil {
 				return nil, fmt.Errorf("invalid signing secret encoding: %w", err)
 			}

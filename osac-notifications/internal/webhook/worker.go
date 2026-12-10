@@ -238,7 +238,7 @@ func (w *Worker) attempt(ctx context.Context, delivery *privatev1.NotificationSu
 	}
 
 	url := sub.GetSpec().GetWebhookUrl()
-	if err := w.checkURL(url); err != nil {
+	if err := w.checkURL(ctx, url); err != nil {
 		return w.recordFailure(ctx, delivery, sub, w.now().UTC(), 0, err.Error(),
 			errors.Is(err, subscriptionwebhook.ErrHostLookup))
 	}
@@ -294,11 +294,11 @@ func (w *Worker) attempt(ctx context.Context, delivery *privatev1.NotificationSu
 		fmt.Sprintf("webhook returned HTTP %d", resp.StatusCode), retryable)
 }
 
-func (w *Worker) checkURL(raw string) error {
+func (w *Worker) checkURL(ctx context.Context, raw string) error {
 	if w.validateURL != nil {
 		return w.validateURL(raw)
 	}
-	return subscriptionwebhook.ValidateURL(raw)
+	return subscriptionwebhook.ValidateURL(ctx, raw)
 }
 
 func (w *Worker) signingSecret(ctx context.Context, sub *privatev1.NotificationSubscription) (string, error) {

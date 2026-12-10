@@ -56,7 +56,7 @@ func dialPublic(ctx context.Context, dialer *net.Dialer, network, addr string) (
 	if err != nil {
 		return nil, fmt.Errorf("webhook dial address: %w", err)
 	}
-	ips, err := subscriptionwebhook.LookupPublicIPs(host)
+	ips, err := subscriptionwebhook.LookupPublicIPs(ctx, host)
 	if err != nil {
 		return nil, err
 	}

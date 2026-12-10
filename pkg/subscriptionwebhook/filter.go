@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/google/cel-go/cel"
+	"github.com/google/cel-go/checker"
 )
 
 // AttrNames are the string CEL variables available in subscription filters.
@@ -30,11 +31,26 @@ var AttrNames = []string{
 	"tenant",
 }
 
+const (
+	// MaxFilterLength rejects oversized filter text before compile.
+	MaxFilterLength = 2048
+	// FilterCostLimit bounds estimated and runtime CEL cost.
+	FilterCostLimit = 100_000
+)
+
 var (
 	envOnce sync.Once
 	env     *cel.Env
 	envErr  error
 )
+
+type filterCostEstimator struct{}
+
+func (filterCostEstimator) EstimateSize(checker.AstNode) *checker.SizeEstimate { return nil }
+
+func (filterCostEstimator) EstimateCallCost(string, string, *checker.AstNode, []checker.AstNode) *checker.CallEstimate {
+	return nil
+}
 
 // NewEnv returns the shared CEL environment for subscription webhook filters.
 func NewEnv() (*cel.Env, error) {
@@ -48,22 +64,44 @@ func NewEnv() (*cel.Env, error) {
 	return env, envErr
 }
 
-// ValidateFilter compiles a subscription CEL filter against AttrNames.
-func ValidateFilter(filter string) error {
+// CompileFilter compiles a subscription CEL filter with cost limits.
+func CompileFilter(filter string) (cel.Program, error) {
 	if filter == "" {
-		return fmt.Errorf("filter is required")
+		return nil, fmt.Errorf("filter is required")
+	}
+	if len(filter) > MaxFilterLength {
+		return nil, fmt.Errorf("filter exceeds maximum length of %d", MaxFilterLength)
 	}
 	celEnv, err := NewEnv()
 	if err != nil {
-		return fmt.Errorf("subscription filter environment: %w", err)
+		return nil, fmt.Errorf("subscription filter environment: %w", err)
 	}
 	ast, issues := celEnv.Compile(filter)
 	if issues != nil && issues.Err() != nil {
-		return fmt.Errorf("invalid filter: %w", issues.Err())
+		return nil, fmt.Errorf("invalid filter: %w", issues.Err())
 	}
-	_, err = celEnv.Program(ast)
+	if ast.OutputType() != cel.BoolType {
+		return nil, fmt.Errorf("filter must evaluate to bool")
+	}
+	est, err := celEnv.EstimateCost(ast, filterCostEstimator{})
 	if err != nil {
-		return fmt.Errorf("invalid filter: %w", err)
+		return nil, fmt.Errorf("invalid filter: %w", err)
 	}
-	return nil
+	if est.Max > FilterCostLimit {
+		return nil, fmt.Errorf("filter exceeds cost limit of %d", FilterCostLimit)
+	}
+	prg, err := celEnv.Program(ast,
+		cel.CostLimit(FilterCostLimit),
+		cel.InterruptCheckFrequency(100),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("invalid filter: %w", err)
+	}
+	return prg, nil
+}
+
+// ValidateFilter compiles a subscription CEL filter against AttrNames.
+func ValidateFilter(filter string) error {
+	_, err := CompileFilter(filter)
+	return err
 }

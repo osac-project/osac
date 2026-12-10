@@ -14,6 +14,8 @@ language governing permissions and limitations under the License.
 package match
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -22,7 +24,7 @@ import (
 
 var _ = Describe("EvalFilter", func() {
 	It("matches kind and severity", func() {
-		ok, err := EvalFilter(`kind == "event" && severity in ["warning", "critical"]`, &cevent.Accepted{
+		ok, err := EvalFilter(context.Background(), `kind == "event" && severity in ["warning", "critical"]`, &cevent.Accepted{
 			Kind: "event", Severity: "warning", Type: "osac.notification.event.quota",
 			Tenant: "acme", Data: cevent.Data{Title: "Quota"},
 		})
@@ -31,7 +33,7 @@ var _ = Describe("EvalFilter", func() {
 	})
 
 	It("rejects non-matching filters", func() {
-		ok, err := EvalFilter(`severity == "critical"`, &cevent.Accepted{
+		ok, err := EvalFilter(context.Background(), `severity == "critical"`, &cevent.Accepted{
 			Kind: "event", Severity: "info", Type: "osac.notification.event.x",
 			Tenant: "acme", Data: cevent.Data{Title: "t"},
 		})
@@ -40,7 +42,7 @@ var _ = Describe("EvalFilter", func() {
 	})
 
 	It("returns error for invalid CEL", func() {
-		_, err := EvalFilter(`kind ===`, &cevent.Accepted{Kind: "event"})
+		_, err := EvalFilter(context.Background(), `kind ===`, &cevent.Accepted{Kind: "event"})
 		Expect(err).To(HaveOccurred())
 	})
 })

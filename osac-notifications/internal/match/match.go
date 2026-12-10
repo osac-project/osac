@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"time"
 
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
@@ -29,6 +30,9 @@ import (
 	"github.com/osac-project/osac/osac-notifications/internal/fanout"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+// rpcTimeout bounds each subscriptions List and deliveries Create call.
+const rpcTimeout = 30 * time.Second
 
 // SubscriptionsClient lists webhook subscriptions.
 type SubscriptionsClient interface {
@@ -44,10 +48,10 @@ type DeliveriesClient interface {
 
 // Matcher creates deliveries for subscriptions that match an accepted CloudEvent.
 type Matcher struct {
-	logger      slog.Logger
-	subs        SubscriptionsClient
-	deliveries  DeliveriesClient
-	listLimit   int32
+	logger     slog.Logger
+	subs       SubscriptionsClient
+	deliveries DeliveriesClient
+	listLimit  int32
 }
 
 // New builds a subscription matcher.
@@ -74,7 +78,9 @@ func (m *Matcher) Match(ctx context.Context, accepted *cevent.Accepted) error {
 		req.SetOffset(offset)
 		req.SetLimit(m.listLimit)
 		req.SetFilter(fmt.Sprintf("this.metadata.tenant == %s", strconv.Quote(accepted.Tenant)))
-		resp, err := m.subs.List(ctx, req)
+		listCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
+		resp, err := m.subs.List(listCtx, req)
+		cancel()
 		if err != nil {
 			return fmt.Errorf("list subscriptions: %w", err)
 		}
@@ -96,7 +102,7 @@ func (m *Matcher) matchOne(ctx context.Context, accepted *cevent.Accepted,
 		return nil
 	}
 	filter := sub.GetSpec().GetFilter()
-	ok, err := EvalFilter(filter, accepted)
+	ok, err := EvalFilter(ctx, filter, accepted)
 	if err != nil {
 		m.logger.ErrorContext(ctx, "Subscription filter evaluation failed; skipping",
 			slog.String("subscription_id", sub.GetId()),
@@ -113,7 +119,7 @@ func (m *Matcher) matchOne(ctx context.Context, accepted *cevent.Accepted,
 		state = privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_RETAINED
 	}
 
-	name, nameErr := deliveryName(sub.GetId(), accepted.ID)
+	name, nameErr := deliveryName(sub.GetId(), accepted.Source, accepted.ID)
 	if nameErr != nil {
 		return nameErr
 	}
@@ -137,9 +143,11 @@ func (m *Matcher) matchOne(ctx context.Context, accepted *cevent.Accepted,
 		}.Build(),
 	}.Build()
 
-	_, err = m.deliveries.Create(ctx, privatev1.NotificationSubscriptionDeliveriesCreateRequest_builder{
+	createCtx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	_, err = m.deliveries.Create(createCtx, privatev1.NotificationSubscriptionDeliveriesCreateRequest_builder{
 		Object: object,
 	}.Build())
+	cancel()
 	if err != nil {
 		if grpcstatus.Code(err) == grpccodes.AlreadyExists {
 			return nil
@@ -149,16 +157,15 @@ func (m *Matcher) matchOne(ctx context.Context, accepted *cevent.Accepted,
 	return nil
 }
 
-// deliveryName builds a deterministic RFC 1123 DNS label from subscription + event
-// identity. Raw ids are often UUIDs / opaque strings that exceed 63 chars when
-// concatenated; uniqueness for the match is enforced by the DB unique index on
-// (tenant, subscription, event), so metadata.name only needs to be stable + valid.
-func deliveryName(subscriptionID, eventID string) (string, error) {
-	if subscriptionID == "" || eventID == "" {
-		return "", fmt.Errorf("%w: subscription id and event id are required for delivery name",
+// deliveryName builds a deterministic RFC 1123 DNS label from subscription +
+// CloudEvent source/id. Uniqueness is enforced by the DB unique index on
+// (tenant, subscription, event source, event id).
+func deliveryName(subscriptionID, eventSource, eventID string) (string, error) {
+	if subscriptionID == "" || eventSource == "" || eventID == "" {
+		return "", fmt.Errorf("%w: subscription id, event source, and event id are required for delivery name",
 			fanout.ErrNonRetryable)
 	}
-	sum := sha256.Sum256([]byte(subscriptionID + "\x00" + eventID))
+	sum := sha256.Sum256([]byte(subscriptionID + "\x00" + eventSource + "\x00" + eventID))
 	// "del-" + 32 hex chars = 36 ≤ 63; hex keeps the label DNS-1123 safe.
 	return "del-" + hex.EncodeToString(sum[:16]), nil
 }

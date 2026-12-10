@@ -23,18 +23,22 @@ import (
 var _ = Describe("deliveryName", func() {
 	It("builds a stable DNS-safe label for UUID-length ids", func() {
 		subID := "019a1b2c-3d4e-7f80-9abc-def012345678"
+		source := "osac-fulfillment"
 		eventID := "quota-warn-acme-compute-2026-11-07T18:00:00Z"
-		name, err := deliveryName(subID, eventID)
+		name, err := deliveryName(subID, source, eventID)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(name).To(MatchRegexp(`^del-[0-9a-f]{32}$`))
 		Expect(len(name)).To(BeNumerically("<=", 63))
-		again, err := deliveryName(subID, eventID)
+		again, err := deliveryName(subID, source, eventID)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(again).To(Equal(name))
+		otherSource, err := deliveryName(subID, "other-source", eventID)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(otherSource).ToNot(Equal(name))
 	})
 
 	It("returns non-retryable when ids are missing", func() {
-		_, err := deliveryName("", "evt-1")
+		_, err := deliveryName("", "src", "evt-1")
 		Expect(err).To(HaveOccurred())
 		Expect(fanout.Permanent(err)).To(BeTrue())
 	})

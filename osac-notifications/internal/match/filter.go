@@ -14,6 +14,7 @@ language governing permissions and limitations under the License.
 package match
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/osac-project/osac/osac-notifications/internal/cevent"
@@ -41,23 +42,15 @@ func activation(accepted *cevent.Accepted) map[string]any {
 }
 
 // EvalFilter evaluates a subscription CEL filter against an accepted CloudEvent.
-func EvalFilter(filter string, accepted *cevent.Accepted) (bool, error) {
+func EvalFilter(ctx context.Context, filter string, accepted *cevent.Accepted) (bool, error) {
 	if filter == "" {
 		return false, fmt.Errorf("empty filter")
 	}
-	celEnv, err := subscriptionwebhook.NewEnv()
+	prg, err := subscriptionwebhook.CompileFilter(filter)
 	if err != nil {
 		return false, err
 	}
-	ast, issues := celEnv.Compile(filter)
-	if issues != nil && issues.Err() != nil {
-		return false, issues.Err()
-	}
-	prg, err := celEnv.Program(ast)
-	if err != nil {
-		return false, err
-	}
-	out, _, err := prg.Eval(activation(accepted))
+	out, _, err := prg.ContextEval(ctx, activation(accepted))
 	if err != nil {
 		return false, err
 	}

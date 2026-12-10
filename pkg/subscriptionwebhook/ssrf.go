@@ -14,25 +14,30 @@ language governing permissions and limitations under the License.
 package subscriptionwebhook
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // ErrHostLookup is a transient DNS failure during SSRF checks.
 var ErrHostLookup = errors.New("webhook_url host lookup failed")
 
+// dnsLookupTimeout bounds DNS when the caller context has no deadline.
+const dnsLookupTimeout = 5 * time.Second
+
 // ValidateURL enforces the subscription webhook SSRF policy: HTTPS only, no
 // userinfo, and the hostname must resolve only to public addresses.
-func ValidateURL(raw string) error {
-	_, err := LookupPublicIPsForURL(raw)
+func ValidateURL(ctx context.Context, raw string) error {
+	_, err := LookupPublicIPsForURL(ctx, raw)
 	return err
 }
 
 // LookupPublicIPsForURL parses a webhook URL and returns its public resolved IPs.
-func LookupPublicIPsForURL(raw string) ([]net.IP, error) {
+func LookupPublicIPsForURL(ctx context.Context, raw string) ([]net.IP, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, fmt.Errorf("webhook_url is required")
 	}
@@ -53,18 +58,20 @@ func LookupPublicIPsForURL(raw string) ([]net.IP, error) {
 	if host == "" {
 		return nil, fmt.Errorf("webhook_url host is required")
 	}
-	return LookupPublicIPs(host)
+	return LookupPublicIPs(ctx, host)
 }
 
 // LookupPublicIPs resolves host and rejects any blocked address.
-func LookupPublicIPs(host string) ([]net.IP, error) {
+func LookupPublicIPs(ctx context.Context, host string) ([]net.IP, error) {
 	if ip := net.ParseIP(host); ip != nil {
 		if IsBlockedIP(ip) {
 			return nil, fmt.Errorf("webhook_url host is not a public address")
 		}
 		return []net.IP{ip}, nil
 	}
-	addrs, err := net.LookupIP(host)
+	ctx, cancel := withDNSDeadline(ctx)
+	defer cancel()
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHostLookup, err)
 	}
@@ -73,12 +80,22 @@ func LookupPublicIPs(host string) ([]net.IP, error) {
 	}
 	out := make([]net.IP, 0, len(addrs))
 	for _, addr := range addrs {
-		if IsBlockedIP(addr) {
+		if IsBlockedIP(addr.IP) {
 			return nil, fmt.Errorf("webhook_url host resolves to a non-public address")
 		}
-		out = append(out, addr)
+		out = append(out, addr.IP)
 	}
 	return out, nil
+}
+
+func withDNSDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, dnsLookupTimeout)
 }
 
 // IsBlockedIP reports whether ip is unsuitable as a webhook destination
@@ -94,6 +111,10 @@ func IsBlockedIP(ip net.IP) bool {
 	if v4 := ip.To4(); v4 != nil {
 		// CGNAT 100.64.0.0/10
 		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+			return true
+		}
+		// Benchmarking 198.18.0.0/15 (RFC 2544)
+		if v4[0] == 198 && (v4[1] == 18 || v4[1] == 19) {
 			return true
 		}
 		// Cloud metadata IPv4

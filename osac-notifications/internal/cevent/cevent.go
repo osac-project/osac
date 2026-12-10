@@ -210,6 +210,8 @@ func Validate(topic string, body []byte, grants grant.Map) (*Accepted, error) {
 			matchSubs = v
 		case string:
 			matchSubs = v == "true" || v == "1"
+		default:
+			matchSubs = false
 		}
 	}
 

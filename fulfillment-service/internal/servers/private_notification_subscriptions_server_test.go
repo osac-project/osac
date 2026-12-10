@@ -28,7 +28,7 @@ import (
 )
 
 var _ = Describe("Private notification subscriptions server", func() {
-	const webhookURL = "https://example.com/osac-hooks/unit"
+	const webhookURL = "https://8.8.8.8/osac-hooks/unit"
 
 	Describe("Creation", func() {
 		It("Can be built if all the required parameters are set", func() {

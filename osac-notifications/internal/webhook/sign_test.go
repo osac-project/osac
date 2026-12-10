@@ -22,12 +22,21 @@ import (
 )
 
 var _ = Describe("SignHeaders", func() {
-	It("emits Standard Webhooks headers", func() {
-		testWebhookSecret := "whsec_" + base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	key := []byte("0123456789abcdef0123456789abcdef")
+
+	It("emits Standard Webhooks headers for std base64 secrets", func() {
+		testWebhookSecret := "whsec_" + base64.StdEncoding.EncodeToString(key)
 		headers, err := SignHeaders("msg_1", testWebhookSecret, time.Unix(1_700_000_000, 0).UTC(), []byte(`{"a":1}`))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(headers["webhook-id"]).To(Equal("msg_1"))
 		Expect(headers["webhook-timestamp"]).To(Equal("1700000000"))
+		Expect(headers["webhook-signature"]).To(HavePrefix("v1,"))
+	})
+
+	It("still accepts raw base64url secrets", func() {
+		testWebhookSecret := "whsec_" + base64.RawURLEncoding.EncodeToString(key)
+		headers, err := SignHeaders("msg_1", testWebhookSecret, time.Unix(1_700_000_000, 0).UTC(), []byte(`{"a":1}`))
+		Expect(err).ToNot(HaveOccurred())
 		Expect(headers["webhook-signature"]).To(HavePrefix("v1,"))
 	})
 })

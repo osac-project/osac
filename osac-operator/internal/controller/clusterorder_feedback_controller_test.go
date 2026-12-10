@@ -21,6 +21,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -33,6 +34,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -1598,7 +1600,6 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 					{Type: osacv1alpha1.ConditionAccepted, Status: metav1.ConditionTrue, Reason: osacv1alpha1.ReasonInitialized, Message: "accepted", LastTransitionTime: now},
 					{Type: osacv1alpha1.ConditionProgressing, Status: metav1.ConditionFalse, Reason: osacv1alpha1.ReasonAsExpected, Message: "installation complete", LastTransitionTime: now},
 					{Type: osacv1alpha1.ConditionControlPlaneCreated, Status: metav1.ConditionTrue, Reason: osacv1alpha1.ReasonAsExpected, Message: "control plane created", LastTransitionTime: now},
-					{Type: osacv1alpha1.ConditionControlPlaneAvailable, Status: metav1.ConditionTrue, Reason: osacv1alpha1.ReasonAsExpected, Message: "control plane available", LastTransitionTime: now},
 					{Type: string(osacv1alpha1.ClusterOrderConditionClusterStorageReady), Status: metav1.ConditionTrue, Reason: osacv1alpha1.TenantReasonFound, Message: "storage ready", LastTransitionTime: now},
 					{Type: osacv1alpha1.ConditionClusterAvailable, Status: metav1.ConditionTrue, Reason: osacv1alpha1.ReasonAsExpected, Message: "cluster available", LastTransitionTime: now},
 					{Type: osacv1alpha1.ConditionNamespaceCreated, Status: metav1.ConditionTrue, Reason: osacv1alpha1.ReasonAsExpected, Message: "namespace created", LastTransitionTime: now},
@@ -1614,8 +1615,9 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			}
 
 			assertResult := func() {
-				// Two fulfillment conditions only: PROGRESSING and READY. The installation
-				// steps do not add their own conditions and NamespaceCreated is ignored.
+				// Two fulfillment conditions: PROGRESSING and READY. Installation steps and
+				// NamespaceCreated do not add conditions, and current readiness is sourced
+				// separately from the HostedCluster and NodePools.
 				Expect(mockClient.lastUpdate.GetStatus().GetConditions()).To(HaveLen(2))
 
 				ready := findRemoteCondition(privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_READY)
@@ -1650,8 +1652,8 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 	})
 
 	Context("ClusterOrder condition mapping completeness", func() {
-		// Tripwire: every ClusterOrder condition must be handled by exactly one of the four
-		// dispositions in feedback_controller.go - mapped to a fulfillment condition, listed
+		// Tripwire: every ClusterOrder condition must be handled by exactly one of the five
+		// dispositions in feedback_controller.go - mapped to a fulfillment condition, derived from current readiness, listed
 		// as a provisioning stage (refines PROGRESSING's reason/message), or explicitly
 		// degraded, or unsurfaced. When a new ClusterOrder condition is added to the API, add it here and
 		// wire it into one of the four - otherwise this test fails, instead of the condition
@@ -1661,6 +1663,7 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			osacv1alpha1.ConditionNamespaceCreated,
 			osacv1alpha1.ConditionControlPlaneCreated,
 			osacv1alpha1.ConditionControlPlaneAvailable,
+			osacv1alpha1.ConditionWorkersReady,
 			osacv1alpha1.ConditionClusterAvailable,
 			string(osacv1alpha1.ClusterOrderConditionClusterStorageReady),
 			string(osacv1alpha1.ClusterOrderConditionAddOnOperatorsReady),
@@ -1674,18 +1677,20 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 		It("handles every known ClusterOrder condition exactly once", func() {
 			for _, condition := range knownClusterOrderConditions {
 				_, mapped := clusterOrderConditionMappings[condition]
+				currentReadiness := condition == osacv1alpha1.ConditionControlPlaneAvailable ||
+					condition == osacv1alpha1.ConditionWorkersReady
 				stage := slices.Contains(clusterOrderProvisioningStages, condition)
 				_, degraded := clusterOrderDegradedConditionSources[condition]
 				_, unsurfaced := clusterOrderUnsurfacedConditions[condition]
 
 				handledCount := 0
-				for _, handled := range []bool{mapped, stage, degraded, unsurfaced} {
+				for _, handled := range []bool{mapped, currentReadiness, stage, degraded, unsurfaced} {
 					if handled {
 						handledCount++
 					}
 				}
 				Expect(handledCount).To(Equal(1),
-					"condition %q must be handled by exactly one of: mapping, provisioning stage, degraded, unsurfaced (got %d)",
+					"condition %q must be handled by exactly one of: mapping, current readiness, provisioning stage, degraded, unsurfaced (got %d)",
 					condition, handledCount)
 			}
 		})
@@ -1902,6 +1907,59 @@ var _ = Describe("ClusterOrder FeedbackReconciler", func() {
 			}
 			Expect(hasAddOnOperatorsPath).To(BeTrue())
 		})
+	})
+})
+
+var _ = Describe("current Fulfillment readiness", func() {
+	It("maps HostedCluster and NodePool changes to the owning ClusterOrder", func() {
+		order := &osacv1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-cluster-order",
+			Namespace: "osac-orders-test",
+		}}
+		client := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).WithObjects(order).Build()
+		hostedCluster := &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{
+			Name:      "hosted-cluster",
+			Namespace: "management",
+			Labels:    map[string]string{osacClusterOrderNameLabel: "test-cluster-order"},
+		}}
+		nodePool := &hypershiftv1beta1.NodePool{ObjectMeta: metav1.ObjectMeta{
+			Name:      "node-pool",
+			Namespace: "management",
+			Labels:    map[string]string{osacClusterOrderNameLabel: "test-cluster-order"},
+		}}
+		expected := []reconcile.Request{{NamespacedName: types.NamespacedName{
+			Name:      "test-cluster-order",
+			Namespace: "osac-orders-test",
+		}}}
+
+		Expect(mapObjectToClusterOrder(context.Background(), hostedCluster, client, "osac-orders-test")).To(Equal(expected))
+		Expect(mapObjectToClusterOrder(context.Background(), nodePool, client, "osac-orders-test")).To(Equal(expected))
+	})
+
+	It("ignores sticky ClusterOrder readiness conditions when no current HostedCluster exists", func() {
+		order := &osacv1alpha1.ClusterOrder{
+			Status: osacv1alpha1.ClusterOrderStatus{
+				ClusterReference: &osacv1alpha1.ClusterOrderClusterReferenceType{
+					Namespace:         "management",
+					HostedClusterName: "missing",
+				},
+				Conditions: []metav1.Condition{
+					{Type: osacv1alpha1.ConditionControlPlaneAvailable, Status: metav1.ConditionTrue},
+					{Type: osacv1alpha1.ConditionWorkersReady, Status: metav1.ConditionTrue},
+				},
+			},
+		}
+		remote := privatev1.Cluster_builder{Status: privatev1.ClusterStatus_builder{}.Build()}.Build()
+		hubClient := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).Build()
+
+		Expect(syncCurrentClusterReadiness(context.Background(), hubClient, order, remote)).To(Succeed())
+
+		controlPlane := findProtoCondition(remote, privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE)
+		Expect(controlPlane).NotTo(BeNil())
+		Expect(controlPlane.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		workers := findProtoCondition(remote, privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKERS_READY)
+		Expect(workers).NotTo(BeNil())
+		Expect(workers.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 	})
 })
 

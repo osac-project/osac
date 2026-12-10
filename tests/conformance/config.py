@@ -56,13 +56,19 @@ def _url(value: object, name: str, checks: list[str]) -> str | None:
     if text is None:
         return None
     try:
-        hostname = urlparse(text).hostname
+        parsed = urlparse(text)
+        hostname = parsed.hostname
     except ValueError:
         hostname = None
     if not hostname:
         # A malformed URL would otherwise escape as a ValueError from every
         # later reader, including the redactor on the error path.
         checks.append(f"{name} must be an absolute URL with a host")
+        return None
+    try:
+        _ = parsed.port
+    except ValueError:
+        checks.append(f"{name} must have a valid port")
         return None
     return text
 

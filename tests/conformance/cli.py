@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -89,7 +90,12 @@ def _hostname(value: object) -> str:
         return ""
 
 
-_SENSITIVE_ENVIRONMENT_PARTS = ("TOKEN", "PASSWORD", "SECRET", "KEY", "CREDENTIAL")
+_SENSITIVE_ENVIRONMENT_PARTS = frozenset({"TOKEN", "PASSWORD", "SECRET", "KEY", "CREDENTIAL"})
+
+
+def _is_sensitive_environment_name(key: str) -> bool:
+    parts = set(re.split(r"[^A-Z0-9]+", key.upper()))
+    return not parts.isdisjoint(_SENSITIVE_ENVIRONMENT_PARTS)
 
 
 def _redactor_from_document(document: Mapping[str, object]) -> Redactor:
@@ -98,11 +104,7 @@ def _redactor_from_document(document: Mapping[str, object]) -> Redactor:
     environment = document.get("environment")
     if isinstance(environment, Mapping):
         for key, value in environment.items():
-            if (
-                isinstance(key, str)
-                and isinstance(value, str)
-                and any(part in key.upper() for part in _SENSITIVE_ENVIRONMENT_PARTS)
-            ):
+            if isinstance(key, str) and isinstance(value, str) and _is_sensitive_environment_name(key):
                 redactor.add_secret(value)
     target = document.get("target")
     if not isinstance(target, Mapping):

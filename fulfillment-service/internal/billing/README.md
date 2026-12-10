@@ -136,14 +136,18 @@ assignment-time validation, not continuous provider monitoring.
 
 Every billing unary RPC uses the ordinary ambient request transaction. Validation, provider, page,
 mapping or persistence failure rolls back all local changes; a failed outer commit returns
-`Internal`. Discovery's full inventory, unseen sweep and requested page are atomic, and its
-per-process freshness window advances only after that commit succeeds. Provider reads may occupy a
-database connection but hold no business row locks. Assignment finalization locks the tenant, the
-complete original selected/previous account set in SQL id order, then the current interval; it
-rereads material inputs before merging observations or adopting a token. Changed snapshots and SQL
-deadlocks abort without hidden provider retries. One post-I/O, post-lock database clock sample,
-clamped to all-history boundaries, is used for both the old interval's end and its replacement's
-start. No durable billing operation lease or separate eligibility transaction is used.
+`Internal`. The one exception is a linked tenant whose provider token does not fit
+`spec.external_billing_id`: discovery warns, skips that tenant's token sync and still commits the
+account inventory, so one provider value cannot stall the walk. The tenant keeps its previous token
+until a later sync succeeds. Discovery's full inventory, unseen sweep and requested page are
+atomic, and its per-process freshness window advances only after that commit succeeds. Provider
+reads may occupy a database connection but hold no business row locks. Assignment finalization
+locks the tenant, the complete original selected/previous account set in SQL id order, then the
+current interval; it rereads material inputs before merging observations or adopting a token.
+Changed snapshots and SQL deadlocks abort without hidden provider retries. One post-I/O, post-lock
+database clock sample, clamped to all-history boundaries, is used for both the old interval's end
+and its replacement's start. No durable billing operation lease or separate eligibility transaction
+is used.
 
 Tenant deletion closes its active assignment at the stored deletion boundary, releasing the account
 for another tenant. The billing history of a deleted tenant also reserves its name; see

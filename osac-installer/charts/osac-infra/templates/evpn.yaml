@@ -108,13 +108,6 @@ data:
     {{- if $nodeIndex }}
     ---
     {{- end }}
-    {{- $metricRoutes := list }}
-    {{- range $uplink := $node.uplinks }}
-      {{- if and $uplink.peerAddress $uplink.address }}
-        {{- $metricRoutes = append $metricRoutes (dict "destination" (printf "%s/32" $uplink.peerAddress) "interface" $uplink.interface "state" "absent") }}
-        {{- $metricRoutes = append $metricRoutes (dict "destination" $uplink.address "interface" $uplink.interface "state" "absent") }}
-      {{- end }}
-    {{- end }}
     apiVersion: nmstate.io/v1
     kind: NodeNetworkConfigurationPolicy
     metadata:
@@ -168,19 +161,6 @@ data:
                 prefix-length: 32
           ipv6:
             enabled: false
-    {{- if $metricRoutes }}
-        routes:
-          config:
-      {{- range $route := $metricRoutes }}
-          - destination: {{ $route.destination | quote }}
-            metric: 100
-            next-hop-interface: {{ $route.interface | quote }}
-            table-id: 254
-        {{- if eq $route.state "absent" }}
-            state: absent
-        {{- end }}
-      {{- end }}
-    {{- end }}
     {{- end }}
   vtep.yaml: |
     apiVersion: k8s.ovn.org/v1

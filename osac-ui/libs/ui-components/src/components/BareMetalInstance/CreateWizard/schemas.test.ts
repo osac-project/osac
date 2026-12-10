@@ -85,7 +85,7 @@ describe('Bare Metal configuration validation', () => {
     }
 
     const values = createEmptyBareMetalInstanceValues();
-    values.spec.instanceType.value = 'amd64-type';
+    values.spec.instanceType.value = { id: 'type-amd64', name: 'amd64-type' };
     values.spec.diskImage.value.id = 'image-amd64';
     values.spec.diskImage.value.name = 'fedora';
 
@@ -103,7 +103,7 @@ describe('Bare Metal configuration validation', () => {
     }
 
     const values = createEmptyBareMetalInstanceValues();
-    values.spec.instanceType.value = 'amd64-type';
+    values.spec.instanceType.value = { id: 'type-amd64', name: 'amd64-type' };
     values.instanceTypeArchitecture = 'amd64';
     values.diskImageArchitectures = [Architecture.ARM64];
     values.spec.diskImage.value.id = 'image-arm64';

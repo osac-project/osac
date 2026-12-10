@@ -7,6 +7,7 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import BareMetalInstanceTypeDescription from './BareMetalInstanceTypeDescription';
 import { useTranslation } from '../../../../hooks/useTranslation';
+import type { ResourceSelectValue } from '../../../Form/resourceSelectValue';
 import { SelectField } from '../../../Form/SelectField';
 import type { ProvisioningFieldControlProps } from '../../../ProvisioningWizard/fields/provisioningFieldValue';
 
@@ -26,8 +27,8 @@ const BareMetalInstanceTypeField = ({
   onSelectInstanceType,
 }: BareMetalInstanceTypeFieldProps) => {
   const { t } = useTranslation();
-  const { getFieldProps } = useFormikContext();
-  const selectedName = getFieldProps<string>(name).value;
+  const { getFieldProps, setFieldValue } = useFormikContext();
+  const selectedName = getFieldProps<ResourceSelectValue>(name).value?.name ?? '';
 
   const { data, isLoading, error, refetch } = useListResource(BareMetalInstanceTypes);
 
@@ -51,7 +52,7 @@ const BareMetalInstanceTypeField = ({
       )}
       <StackItem>
         <SelectField
-          name={name}
+          name={`${name}.name`}
           label={t('Instance type')}
           fieldId={fieldId}
           isLoading={isLoading}
@@ -67,6 +68,14 @@ const BareMetalInstanceTypeField = ({
           }))}
           onSelect={(value) => {
             const instanceType = data?.items.find((item) => item.metadata?.name === value);
+            void setFieldValue(
+              name,
+              {
+                id: instanceType?.id ?? '',
+                name: String(value),
+              },
+              false,
+            );
             onSelectInstanceType?.(instanceType);
           }}
         />

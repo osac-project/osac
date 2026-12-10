@@ -8,6 +8,7 @@ import { BareMetalInstanceTypeSchema } from '@osac/types';
 
 import BareMetalInstanceTypeField from './BareMetalInstanceTypeField';
 import { renderWithProviders } from '../../../../test-utils/TestProviders';
+import { emptyResourceSelectValue } from '../../../Form/resourceSelectValue';
 
 const instanceTypes = [
   create(BareMetalInstanceTypeSchema, {
@@ -26,19 +27,22 @@ const instanceTypes = [
 ];
 
 describe('BareMetalInstanceTypeField', () => {
-  it('loads instance types, stores the selected name, and shows hardware details', async () => {
+  it('loads instance types, stores id and name, and shows hardware details', async () => {
     const { user } = renderWithProviders(
-      <Formik initialValues={{ spec: { instanceType: { value: '' } } }} onSubmit={() => undefined}>
+      <Formik
+        initialValues={{ spec: { instanceType: { value: emptyResourceSelectValue() } } }}
+        onSubmit={() => undefined}
+      >
         <BareMetalInstanceTypeField name="spec.instanceType.value" />
       </Formik>,
       { apiFixtures: { publicBaremetalInstanceTypes: instanceTypes } },
     );
 
-    await user.click(await screen.findByLabelText(/^Instance type/));
+    await user.click(await screen.findByRole('button', { name: /^Instance type/ }));
     await user.click(await screen.findByRole('option', { name: /gpu-large/ }));
 
     await waitFor(() => {
-      expect(screen.getByLabelText(/^Instance type/)).toHaveTextContent('gpu-large');
+      expect(screen.getByRole('button', { name: /^Instance type/ })).toHaveTextContent('gpu-large');
       expect(screen.getByText('Model: EPYC')).toBeInTheDocument();
       expect(screen.getByText('GPU (H100, 80 GB)')).toBeInTheDocument();
     });
@@ -46,7 +50,10 @@ describe('BareMetalInstanceTypeField', () => {
 
   it('surfaces a load error with retry', async () => {
     renderWithProviders(
-      <Formik initialValues={{ spec: { instanceType: { value: '' } } }} onSubmit={() => undefined}>
+      <Formik
+        initialValues={{ spec: { instanceType: { value: emptyResourceSelectValue() } } }}
+        onSubmit={() => undefined}
+      >
         <BareMetalInstanceTypeField name="spec.instanceType.value" />
       </Formik>,
       {

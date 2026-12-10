@@ -69,7 +69,12 @@ export const buildBareMetalInstanceStepSchema = (
           instanceTypeArchitecture: yup.string(),
           diskImageArchitectures: yup.array(),
           spec: yup.object({
-            instanceType: lockedField(yup.string()),
+            instanceType: lockedField(
+              yup.object({
+                id: yup.string(),
+                name: yup.string(),
+              }),
+            ),
             diskImage: lockedField(
               yup.object({
                 id: yup.string().required(t('Disk image is required')),
@@ -86,7 +91,7 @@ export const buildBareMetalInstanceStepSchema = (
           function bareMetalTypeDiskImageArchitecture(values) {
             const root = values as BareMetalInstanceWizardValues | undefined;
             const message = bareMetalTypeDiskImageArchitectureValidationMessage(t, {
-              hasInstanceTypeRef: Boolean(root?.spec?.instanceType?.value),
+              hasInstanceTypeRef: Boolean(root?.spec?.instanceType?.value?.id),
               diskImageId: root?.spec?.diskImage?.value?.id ?? '',
               typeArchitecture: root?.instanceTypeArchitecture ?? '',
               imageArchitectures: root?.diskImageArchitectures ?? [],

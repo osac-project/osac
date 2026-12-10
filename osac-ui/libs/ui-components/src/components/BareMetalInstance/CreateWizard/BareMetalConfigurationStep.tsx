@@ -17,7 +17,7 @@ const BareMetalConfigurationStep = () => {
   const { values, setFieldValue } = useFormikContext<BareMetalInstanceWizardValues>();
 
   useHydrateBareMetalCpuArchitectureFields({
-    instanceTypeId: values.instanceTypeId,
+    instanceTypeId: values.spec.instanceType.value.id,
     diskImageId: values.spec.diskImage.value.id,
     instanceTypeArchitecture: values.instanceTypeArchitecture,
     diskImageArchitectures: values.diskImageArchitectures,
@@ -25,11 +25,10 @@ const BareMetalConfigurationStep = () => {
   });
 
   useEffect(() => {
-    if (!values.spec.instanceType.value) {
-      void setFieldValue('instanceTypeId', '', false);
+    if (!values.spec.instanceType.value.id) {
       void setFieldValue('instanceTypeArchitecture', '', false);
     }
-  }, [setFieldValue, values.spec.instanceType.value]);
+  }, [setFieldValue, values.spec.instanceType.value.id]);
 
   useEffect(() => {
     if (!values.spec.diskImage.value.id) {
@@ -47,7 +46,6 @@ const BareMetalConfigurationStep = () => {
                 name={valueName}
                 isDisabled={isDisabled}
                 onSelectInstanceType={(instanceType) => {
-                  void setFieldValue('instanceTypeId', instanceType?.id ?? '', false);
                   void setFieldValue(
                     'instanceTypeArchitecture',
                     instanceType?.spec?.hardware?.cpu?.architecture ?? '',

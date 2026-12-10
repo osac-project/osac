@@ -32,7 +32,6 @@ export const BM_DISK_IMAGE_FORM_PATH = 'spec.diskImage';
 
 export interface BareMetalInstanceWizardValues {
   catalogItemReference: { name: string; id: string };
-  instanceTypeId: string;
   // Used for validation only, not sent on create/update.
   instanceTypeArchitecture: string;
   // Used for validation only, not sent on create/update.
@@ -45,7 +44,7 @@ export interface BareMetalInstanceWizardValues {
     sshKey: ProvisioningFieldValue<string>;
     guestOsFamily: GuestOSFamily | undefined;
     userData: UserDataSourceFormField;
-    instanceType: ProvisioningFieldValue<string>;
+    instanceType: ProvisioningFieldValue<ResourceSelectValue>;
     diskImage: ProvisioningFieldValue<ResourceSelectValue>;
     networkAttachment: ProvisioningFieldValue<NetworkAttachmentFormFields>;
     autoExternalIpAttachment: ProvisioningFieldValue<boolean>;
@@ -61,7 +60,6 @@ export const getBareMetalNetworkAttachment = (catalogItem?: BareMetalInstanceCat
 
 export const createEmptyBareMetalInstanceValues = (): BareMetalInstanceWizardValues => ({
   catalogItemReference: { name: '', id: '' },
-  instanceTypeId: '',
   instanceTypeArchitecture: '',
   diskImageArchitectures: [],
   metadata: { name: '', project: '' },
@@ -69,7 +67,7 @@ export const createEmptyBareMetalInstanceValues = (): BareMetalInstanceWizardVal
     sshKey: provisioningFieldValue(''),
     guestOsFamily: undefined,
     userData: provisioningFieldValue({ source: 'inline', inline: '', secret: '' }),
-    instanceType: provisioningFieldValue(''),
+    instanceType: provisioningFieldValue(emptyResourceSelectValue()),
     diskImage: provisioningFieldValue(emptyResourceSelectValue()),
     networkAttachment: provisioningFieldValue(getEmptyNetworkAttachmentFormFields()),
     autoExternalIpAttachment: provisioningFieldValue(false),
@@ -86,6 +84,16 @@ const diskImageSelectValueFromCatalog = (
   return { id: reference.id, name: reference.name };
 };
 
+const instanceTypeSelectValueFromCatalog = (
+  catalogItem: BareMetalInstanceCatalogItem,
+): ResourceSelectValue => {
+  const reference = bareMetalInstanceTypeReferenceFromPolicy(catalogItem.fields?.instanceType);
+  if (!reference?.id && !reference?.name) {
+    return emptyResourceSelectValue();
+  }
+  return { id: reference.id ?? '', name: reference.name ?? '' };
+};
+
 export const getBareMetalInstanceInitialValues = (
   catalogItem?: BareMetalInstanceCatalogItem,
 ): BareMetalInstanceWizardValues => {
@@ -94,13 +102,8 @@ export const getBareMetalInstanceInitialValues = (
     return values;
   }
 
-  const instanceTypeReference = bareMetalInstanceTypeReferenceFromPolicy(
-    catalogItem.fields?.instanceType,
-  );
-
   return {
     ...values,
-    instanceTypeId: instanceTypeReference?.id ?? '',
     catalogItemReference: {
       name: catalogItem.metadata?.name || '',
       id: catalogItem.id,
@@ -114,11 +117,10 @@ export const getBareMetalInstanceInitialValues = (
         return provisioningFieldValue(field.value.name ?? '', field.locked);
       })(),
       userData: getUserDataSourceFieldsFromPolicy(catalogItem.fields?.userDataSource),
-      instanceType: (() => {
-        const field = getFieldFromCatalogItemPolicy(catalogItem.fields?.instanceType, undefined);
-        const reference = field.value as { id?: string; name?: string } | undefined;
-        return provisioningFieldValue(reference?.name ?? '', field.locked);
-      })(),
+      instanceType: provisioningFieldValue(
+        instanceTypeSelectValueFromCatalog(catalogItem),
+        catalogFieldPolicyLocked(catalogItem.fields?.instanceType),
+      ),
       diskImage: provisioningFieldValue(
         diskImageSelectValueFromCatalog(catalogItem),
         catalogFieldPolicyLocked(catalogItem.fields?.diskImage),

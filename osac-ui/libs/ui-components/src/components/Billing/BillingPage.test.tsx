@@ -361,7 +361,7 @@ describe('BillingPage', () => {
       within(linkedTenants)
         .getAllByRole('columnheader')
         .map((header) => header.textContent),
-    ).toEqual(['Linked tenant', 'Billing account', 'Status', 'External ID']);
+    ).toEqual(['Linked tenant', 'Billing account', 'Status', 'Assignment', 'External ID']);
     const linkedRows = within(linkedTenants).getAllByRole('row').slice(1);
     expect(within(linkedRows[0]).getAllByRole('cell')[1]).toHaveTextContent('Production account');
     expect(within(linkedRows[1]).getAllByRole('cell')[1]).toHaveTextContent('Pending account');
@@ -418,7 +418,8 @@ describe('BillingPage', () => {
     const cells = within(within(table).getAllByRole('row')[1]).getAllByRole('cell');
     expect(cells[1]).toHaveTextContent('—');
     expect(cells[2]).toHaveTextContent('Unknown');
-    expect(cells[3]).toHaveTextContent('—');
+    expect(cells[3]).toHaveTextContent('Billing connected');
+    expect(cells[4]).toHaveTextContent('—');
   });
 
   it('shows a dash instead of crashing when an assignment points to a filtered account', async () => {
@@ -444,7 +445,9 @@ describe('BillingPage', () => {
     expect(within(rows[1]).getByRole('cell', { name: 'Alpha tenant' })).toBeInTheDocument();
     expect(within(rows[1]).getByRole('cell', { name: 'Production account' })).toBeInTheDocument();
     expect(within(rows[1]).getByRole('cell', { name: 'Active' })).toBeInTheDocument();
+    expect(within(rows[1]).getByRole('cell', { name: 'Billing connected' })).toBeInTheDocument();
     expect(within(rows[2]).getByRole('cell', { name: 'Active' })).toBeInTheDocument();
+    expect(within(rows[2]).getByRole('cell', { name: 'Billing pending' })).toBeInTheDocument();
     expect(within(table).queryByRole('cell', { name: 'tenant-c' })).not.toBeInTheDocument();
     expect(
       within(table).queryByRole('columnheader', { name: 'Assignment state' }),

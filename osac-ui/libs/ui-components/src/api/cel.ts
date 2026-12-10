@@ -110,9 +110,36 @@ class CelField<Resource, Value> {
     );
 
   /**
+   * Matches when an array field contains `value`, using the membership form
+   * the backend translates for repeated scalar and enum fields (where the
+   * `exists` macro is unsupported). Emits `value in this.spec.architecture`.
+   */
+  public valueIn = (
+    value: Value extends readonly (infer Item)[] ? Extract<Item, CelLiteral> : never,
+  ): CelFilter<Resource> => asFilter<Resource>(`${toCelLiteral(value)} in ${this.path}`);
+
+  /**
+   * Matches when an array field contains any supplied value. Emits CEL such
+   * as `(1 in this.spec.architecture || 2 in this.spec.architecture)`, the
+   * membership form the backend translates for repeated scalar and enum
+   * fields. Parenthesized so `&&` composition cannot regroup the `||` chain.
+   * Returns `false` when no values are supplied.
+   */
+  public someIn = (
+    values: Value extends readonly (infer Item)[] ? readonly Extract<Item, CelLiteral>[] : never,
+  ): CelFilter<Resource> => {
+    if (values.length === 0) {
+      return asFilter<Resource>('false');
+    }
+    return asFilter<Resource>(`(${values.map((value) => this.valueIn(value)).join(' || ')})`);
+  };
+
+  /**
    * Matches when at least one element in an array field equals any supplied value.
    * Emits CEL such as `this.spec.tags.exists(item, item == "gpu" || item == "fast")`.
-   * Returns `false` when no values are supplied.
+   * Returns `false` when no values are supplied. Only repeated message fields
+   * are translated by the backend; for repeated scalar and enum fields use
+   * {@link someIn} instead.
    */
   public someEqualsAny = (
     values: Value extends readonly (infer Item)[] ? readonly Extract<Item, CelLiteral>[] : never,

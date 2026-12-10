@@ -27,7 +27,33 @@ export const buildBareMetalCatalogStepSchema = (
       return yup
         .object({
           instanceType: catalogLockedResourceField(t('Instance type is required when locked')),
-          diskImage: catalogLockedResourceField(t('Disk image is required when locked')),
+          diskImage: yup.lazy((_value, options) => {
+            const root = options.parent as BareMetalCatalogItemValues | undefined;
+            return catalogLockedResourceField(t('Disk image is required when locked')).test(
+              'bare-metal-type-disk-image-architecture',
+              t(
+                'Disk image supports {{imageArchitectures}}, instance type uses {{typeArchitecture}}. Select a compatible disk image.',
+                { imageArchitectures: '', typeArchitecture: '' },
+              ),
+              function bareMetalTypeDiskImageArchitecture() {
+                const instanceTypeValue = root?.instanceType?.value;
+                const message = bareMetalTypeDiskImageArchitectureValidationMessage(t, {
+                  hasInstanceTypeRef: Boolean(instanceTypeValue?.id || instanceTypeValue?.name),
+                  diskImageId: root?.diskImage?.value?.id ?? '',
+                  typeArchitecture: root?.instanceTypeArchitecture ?? '',
+                  imageArchitectures: root?.diskImageArchitectures ?? [],
+                });
+                if (!message) {
+                  return true;
+                }
+
+                return this.createError({
+                  path: `${this.path}.value`,
+                  message,
+                });
+              },
+            );
+          }),
           userData: yup.lazy((_value, options) => {
             const root = options.parent as BareMetalCatalogItemValues | undefined;
             return yup.object({
@@ -55,31 +81,6 @@ export const buildBareMetalCatalogStepSchema = (
             return this.createError({
               path: 'userData.value',
               message: t('User data is required when locked'),
-            });
-          },
-        )
-        .test(
-          'bare-metal-type-disk-image-architecture',
-          t(
-            'Disk image supports {{imageArchitectures}}, instance type uses {{typeArchitecture}}. Select a compatible disk image.',
-            { imageArchitectures: '', typeArchitecture: '' },
-          ),
-          function bareMetalTypeDiskImageArchitecture(values) {
-            const root = values as BareMetalCatalogItemValues | undefined;
-            const instanceTypeValue = root?.instanceType?.value;
-            const message = bareMetalTypeDiskImageArchitectureValidationMessage(t, {
-              hasInstanceTypeRef: Boolean(instanceTypeValue?.id || instanceTypeValue?.name),
-              diskImageId: root?.diskImage?.value?.id ?? '',
-              typeArchitecture: root?.instanceTypeArchitecture ?? '',
-              imageArchitectures: root?.diskImageArchitectures ?? [],
-            });
-            if (!message) {
-              return true;
-            }
-
-            return this.createError({
-              path: 'diskImage.value',
-              message,
             });
           },
         );

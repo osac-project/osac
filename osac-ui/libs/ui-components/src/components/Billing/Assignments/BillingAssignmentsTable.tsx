@@ -7,7 +7,7 @@ import ResourceLink from '../../Resource/ResourceLink';
 import { ResourceStatusLabel } from '../../Resource/ResourceStatusLabel';
 import { billingAccountDisplayName } from '../../Tenant/billing-account';
 import { TENANTS_LIST_PATH } from '../../Tenant/routes';
-import { billingAccountStatusLabel } from '../billingStatusLabel';
+import { billingAccountStatusLabel, billingAssignmentStatusLabel } from '../billingStatusLabel';
 
 interface BillingAssignmentsTableProps {
   assignments: TenantBillingAssignment[];
@@ -25,6 +25,7 @@ const BillingAssignmentsTable = ({
     tenant: t('Linked tenant'),
     account: t('Billing account'),
     status: t('Status'),
+    assignment: t('Assignment'),
     externalId: t('External ID'),
   };
 
@@ -35,6 +36,7 @@ const BillingAssignmentsTable = ({
           <Th>{columns.tenant}</Th>
           <Th>{columns.account}</Th>
           <Th>{columns.status}</Th>
+          <Th>{columns.assignment}</Th>
           <Th>{columns.externalId}</Th>
         </Tr>
       </Thead>
@@ -61,6 +63,11 @@ const BillingAssignmentsTable = ({
               </Td>
               <Td dataLabel={columns.status}>
                 <ResourceStatusLabel {...billingAccountStatusLabel(account?.status?.state, t)} />
+              </Td>
+              <Td dataLabel={columns.assignment}>
+                <ResourceStatusLabel
+                  {...billingAssignmentStatusLabel(assignment.status?.connectionState, t)}
+                />
               </Td>
               <Td dataLabel={columns.externalId}>
                 {account?.status?.externalBillingAccountId || '—'}

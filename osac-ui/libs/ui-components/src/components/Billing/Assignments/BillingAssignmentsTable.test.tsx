@@ -6,6 +6,7 @@ import {
   type BillingAccount,
   BillingAccountSchema,
   BillingAccountState,
+  TenantBillingAssignmentConnectionState,
   TenantBillingAssignmentSchema,
 } from '@osac/types/private';
 
@@ -13,11 +14,17 @@ import BillingAssignmentsTable from './BillingAssignmentsTable';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 import { tenantDetailsPath } from '../../Tenant/routes';
 
-const assignment = (id: string, tenant: string | undefined, accountId = 'acct-1') =>
+const assignment = (
+  id: string,
+  tenant: string | undefined,
+  accountId = 'acct-1',
+  connectionState?: TenantBillingAssignmentConnectionState,
+) =>
   create(TenantBillingAssignmentSchema, {
     id,
     metadata: { name: `${id}-billing`, tenant },
     spec: { billingAccount: { id: accountId } },
+    status: { connectionState },
   });
 
 const linkedAccount = create(BillingAccountSchema, {
@@ -77,16 +84,46 @@ describe('BillingAssignmentsTable', () => {
       within(table)
         .getAllByRole('columnheader')
         .map((header) => header.textContent),
-    ).toEqual(['Linked tenant', 'Billing account', 'Status', 'External ID']);
+    ).toEqual(['Linked tenant', 'Billing account', 'Status', 'Assignment', 'External ID']);
     const rows = within(table).getAllByRole('row').slice(1);
     expect(
       within(rows[0])
         .getAllByRole('cell')
         .map((cell) => cell.textContent),
-    ).toEqual(['tenant-a', 'Production account', 'Active', 'native-id-1']);
+    ).toEqual([
+      'tenant-a',
+      'Production account',
+      'Active',
+      'Billing not linked yet',
+      'native-id-1',
+    ]);
     expect(within(rows[1]).getByRole('cell', { name: 'Inactive' })).toBeInTheDocument();
-    expect(within(rows[1]).getAllByRole('cell')[3]).toHaveTextContent('—');
+    expect(within(rows[1]).getAllByRole('cell')[4]).toHaveTextContent('—');
     expect(within(rows[2]).getByRole('cell', { name: 'Unknown' })).toBeInTheDocument();
+  });
+
+  it('shows the assignment connection state independently of the account status', () => {
+    renderTable([
+      assignment('pending', 'tenant-a', 'acct-1', TenantBillingAssignmentConnectionState.PENDING),
+      assignment(
+        'connected',
+        'tenant-b',
+        'acct-1',
+        TenantBillingAssignmentConnectionState.CONNECTED,
+      ),
+      assignment('failed', 'tenant-c', 'acct-1', TenantBillingAssignmentConnectionState.FAILED),
+    ]);
+
+    const table = screen.getByRole('grid', { name: 'Linked tenants' });
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows.map((row) => within(row).getAllByRole('cell')[3].textContent)).toEqual([
+      'Billing pending',
+      'Billing connected',
+      'Billing account not linked',
+    ]);
+    rows.forEach((row) => {
+      expect(within(row).getAllByRole('cell')[2]).toHaveTextContent('Active');
+    });
   });
 
   it('links the tenant name to its tenant details page', () => {

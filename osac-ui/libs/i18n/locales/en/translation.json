@@ -126,6 +126,7 @@
   "Are you sure you want to leave? Your entered data will be lost.": "Are you sure you want to leave? Your entered data will be lost.",
   "Assign the catalog item to a tenant (or make it global), then enter a name. Names are unique per tenant.": "Assign the catalog item to a tenant (or make it global), then enter a name. Names are unique per tenant.",
   "Assigned to one tenant": "Assigned to one tenant",
+  "Assignment": "Assignment",
   "Assignment re-submitted: {{state}}": "Assignment re-submitted: {{state}}",
   "At least one disk is required when this field is locked": "At least one disk is required when this field is locked",
   "At least one node set is required": "At least one node set is required",

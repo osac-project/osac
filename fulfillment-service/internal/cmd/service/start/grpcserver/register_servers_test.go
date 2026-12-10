@@ -250,9 +250,11 @@ type filterOracleCase struct {
 // UserStatus.keycloak_user_id field) is added separately in users_server_test.go as part of this same fix.
 // BillingAccount and TenantBillingAssignment are registered separately through registerBillingResourceServers,
 // sharing the configured provider between their public/private servers. Both use GenericDAO with public filter
-// descriptors; their targeted filter regressions live in the corresponding billing server suites.
+// descriptors; their targeted filter regressions live in the corresponding billing server suites. Document is
+// also covered by a targeted public-read test below because its public reads are intentionally disabled.
 var resourcesExcludedFromDiscovery = map[string]bool{
 	"User":                    true,
+	"Document":                true,
 	"BillingAccount":          true,
 	"TenantBillingAssignment": true,
 }
@@ -948,6 +950,26 @@ func dedupeByResource(cases []filterOracleCase) []filterOracleCase {
 	return result
 }
 
+var _ = Describe("Documents public reads", func() {
+	It("returns Unimplemented until owner-based authorization is implemented", func(ctx context.Context) {
+		err := conn.Invoke(
+			ctx,
+			"/osac.public.v1.Documents/List",
+			&publicv1.DocumentsListRequest{},
+			&publicv1.DocumentsListResponse{},
+		)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unimplemented))
+
+		err = conn.Invoke(
+			ctx,
+			"/osac.public.v1.Documents/Get",
+			&publicv1.DocumentsGetRequest{},
+			&publicv1.DocumentsGetResponse{},
+		)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Unimplemented))
+	})
+})
+
 // registerWithFlags creates a gRPC server, registers resource servers with the given service flags,
 // and returns the registered service names via GetServiceInfo.
 func registerWithFlags(svcFlags *services.Flags) (map[string]grpc.ServiceInfo, *ResourceServers, error) {
@@ -1033,6 +1055,7 @@ var _ = Describe("Conditional service registration", func() {
 		"osac.public.v1.Users",
 		"osac.public.v1.Secrets",
 		"osac.public.v1.StorageTiers",
+		"osac.public.v1.Documents",
 		"osac.private.v1.Hubs",
 		"osac.private.v1.VirtualNetworks",
 		"osac.private.v1.Subnets",
@@ -1054,6 +1077,7 @@ var _ = Describe("Conditional service registration", func() {
 		"osac.private.v1.StorageBackends",
 		"osac.private.v1.Secrets",
 		"osac.private.v1.StorageTiers",
+		"osac.private.v1.Documents",
 		"osac.public.v1.QuotaLimits",
 		"osac.public.v1.QuotaThresholds",
 		"osac.public.v1.QuotaLimitRequests",

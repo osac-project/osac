@@ -242,7 +242,11 @@ def check():
     assert "--grpc-authn-trusted-token-issuers=https://issuer.example/realms/osac" in deployment
     assert "--aap-secret-reader-issuer" not in deployment
     bootstrap = next(d for d in reader_docs if "kind: Job\n" in d and "name: OSAC_AAP_SECRET_READER_CLIENT_SECRET" in d)
-    assert bootstrap.count("name: aap-fulfillment-secret-reader") == 2
+    # Five reader references in the bootstrap Job: the bootstrap container's
+    # envFrom ConfigMap and client-secret secretKeyRef, plus the three env
+    # mirrors the identity init container fingerprints (_helpers.tpl), so a
+    # rotated reader always changes the recorded identity.
+    assert bootstrap.count("name: aap-fulfillment-secret-reader") == 5
     assert "key: client-secret" in bootstrap
     without_vmaas = render(platform, "-f", values, "--set", "global.services.vmaas.enabled=false")
     assert any("--enable-vmaas=false" in d and "  name: fulfillment-grpc-server\n" in d for d in without_vmaas)

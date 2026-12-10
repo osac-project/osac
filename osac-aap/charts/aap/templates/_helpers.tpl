@@ -275,7 +275,7 @@ stop matching.
   (include (print $.Template.BasePath "/config-as-code-secret.yaml") .)
   (include (print $.Template.BasePath "/config-as-code-manifest.yaml") .)
   (include (print $.Template.BasePath "/instance-groups.yaml") .) -}}
-{{- $images := printf "algorithm=v2\nbootstrap=%s\nee=%s\neePull=%s"
+{{- $images := printf "algorithm=v3\nbootstrap=%s\nee=%s\neePull=%s"
   .Values.bootstrap.image
   (.Values.configAsCode.eeImage | default "")
   (.Values.configAsCode.eeImagePull | default "") -}}
@@ -333,31 +333,19 @@ if [ -z "${manifest_listing}" ]; then
 else
   manifest_fingerprint=$(printf '%s' "${manifest_listing}" | sha256sum | cut -d' ' -f1)
 fi
-# Fold the external Fulfillment reader inputs into the fingerprint too:
-# configure applies their contents to the Controller credential, so rotating
-# the reader client secret or changing its issuer/API URL must re-run
-# configure. bootstrap-job.yaml mounts both as optional, so an absent object
-# is a stable input, but an existing object that cannot be read cannot be
-# proven unchanged, and the playbook always runs.
-reader_configmap_fingerprint="unreadable"
-if reader_configmap_data=$(oc get configmap aap-fulfillment-secret-reader -n "${NAMESPACE}" -o jsonpath='{.data}' --request-timeout=10s --ignore-not-found=true 2>/dev/null); then
-  reader_configmap_fingerprint=$(printf '%s' "${reader_configmap_data}" | sha256sum | cut -d' ' -f1)
-else
-  echo "The Fulfillment reader ConfigMap cannot be read: the playbook will always run."
-  FORCE_RUN=true
-fi
-reader_secret_fingerprint="unreadable"
-if reader_secret_data=$(oc get secret aap-fulfillment-secret-reader -n "${NAMESPACE}" -o jsonpath='{.data}' --request-timeout=10s --ignore-not-found=true 2>/dev/null); then
-  reader_secret_fingerprint=$(printf '%s' "${reader_secret_data}" | sha256sum | cut -d' ' -f1)
-else
-  echo "The Fulfillment reader Secret cannot be read: the playbook will always run."
-  FORCE_RUN=true
-fi
-identity=$(printf '%s\n%s\n%s\n%s\n%s\n' "{{ include "osac-aap.bootstrapInputsHash" . }}" "${project}" "manifest:${manifest_fingerprint}" "reader-configmap:${reader_configmap_fingerprint}" "reader-secret:${reader_secret_fingerprint}" | sha256sum | cut -d' ' -f1)
+# Fold the Fulfillment reader inputs into the fingerprint too: they reach
+# both bootstrap containers as environment values (see
+# bootstrapStateContainerSpec), so fingerprint the exact values configure
+# consumes instead of re-reading the objects from the API. The kubelet
+# resolves both containers' environment from one cache moments apart, so the
+# recorded identity always describes the reader configure actually applied;
+# a rotated reader fails the next comparison, and configure re-runs.
+reader_fingerprint=$(printf '%s\0%s\0%s\0' "${OSAC_AAP_SECRET_READER_CLIENT_SECRET:-}" "${OSAC_AAP_SECRET_READER_ISSUER_URL:-}" "${OSAC_AAP_SECRET_READER_API_URL:-}" | sha256sum | cut -d' ' -f1)
+identity=$(printf '%s\n%s\n%s\n%s\n' "{{ include "osac-aap.bootstrapInputsHash" . }}" "${project}" "manifest:${manifest_fingerprint}" "reader:${reader_fingerprint}" | sha256sum | cut -d' ' -f1)
 printf '%s' "${identity}" > /state/identity
 echo "Bootstrap identity ${identity}"
 if [ "${FORCE_RUN}" = "true" ]; then
-  echo "Cannot prove the bootstrap runtime inputs are unchanged: running."
+  echo "Cannot prove the subscription manifest is unchanged: running."
   exit 0
 fi
 if [ "${BOOTSTRAP_SKIP_WHEN_UNCHANGED}" != "true" ]; then
@@ -407,10 +395,29 @@ oc -n "${NAMESPACE}" patch configmap {{ include "osac-aap.bootstrapStateName" . 
 env:
 - name: HOME
   value: /tmp
-- name: NAMESPACE
+# The reader values must be fingerprinted through the same environment the
+# bootstrap container consumes in bootstrap-job.yaml (see the reader fold in
+# bootstrapIdentityScript): a separate API read could record a reader value
+# configure never received after a rotation, and re-enable the stale skip.
+# Both objects are optional, like their bootstrap-container counterparts.
+- name: OSAC_AAP_SECRET_READER_CLIENT_SECRET
   valueFrom:
-    fieldRef:
-      fieldPath: metadata.namespace
+    secretKeyRef:
+      name: aap-fulfillment-secret-reader
+      key: client-secret
+      optional: true
+- name: OSAC_AAP_SECRET_READER_ISSUER_URL
+  valueFrom:
+    configMapKeyRef:
+      name: aap-fulfillment-secret-reader
+      key: OSAC_AAP_SECRET_READER_ISSUER_URL
+      optional: true
+- name: OSAC_AAP_SECRET_READER_API_URL
+  valueFrom:
+    configMapKeyRef:
+      name: aap-fulfillment-secret-reader
+      key: OSAC_AAP_SECRET_READER_API_URL
+      optional: true
 # Both URIs can carry credentials in the userinfo portion, so read them from
 # the config-as-code Secret instead of inlining them in the pod spec. They are
 # optional: unset values are legitimately absent from the Secret.

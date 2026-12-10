@@ -27,6 +27,7 @@ package tenant
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -444,8 +445,9 @@ const breakGlassResourceName = "osac-break-glass"
 func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) error {
 	tenant := t.tenant.GetMetadata().GetName()
 	username := idp.BreakGlassUsername(tenant)
-	// RoleBinding names are globally unique, unlike User names.
-	bindingName := breakGlassResourceName + "-" + t.tenant.GetId()
+	// RoleBinding names are globally unique and limited to 63 characters.
+	digest := sha256.Sum256([]byte(t.tenant.GetId()))
+	bindingName := fmt.Sprintf("%s-%x", breakGlassResourceName, digest[:16])
 	const liveRecordFilter = "this.metadata.tenant == %q && this.metadata.name == %q && this.metadata.deletion_timestamp == null"
 	created, err := t.r.usersClient.Create(ctx, privatev1.UsersCreateRequest_builder{
 		Object: privatev1.User_builder{

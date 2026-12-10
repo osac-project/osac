@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	vaultapi "github.com/hashicorp/vault/api"
@@ -3173,13 +3174,17 @@ func (c testBreakGlassUsersClient) Create(_ context.Context, request *privatev1.
 type testBreakGlassBindingsClient struct {
 	privatev1.RoleBindingsClient
 	existing *privatev1.RoleBinding
+	onCreate func(*privatev1.RoleBinding)
 }
 
 func (c testBreakGlassBindingsClient) Create(_ context.Context, request *privatev1.RoleBindingsCreateRequest, _ ...grpc.CallOption) (*privatev1.RoleBindingsCreateResponse, error) {
+	binding := request.GetObject()
+	if c.onCreate != nil {
+		c.onCreate(binding)
+	}
 	if c.existing != nil {
 		return nil, grpcstatus.Error(grpccodes.AlreadyExists, "RoleBinding already exists")
 	}
-	binding := request.GetObject()
 	Expect(binding.GetSpec().GetRole().GetName()).To(Equal("tenant-idp-manager"))
 	Expect(binding.GetSpec().GetUsers()).To(HaveLen(1))
 	Expect(binding.GetSpec().GetUsers()[0].GetId()).To(Equal("break-glass-user"))
@@ -3194,6 +3199,33 @@ func (c testBreakGlassBindingsClient) List(context.Context, *privatev1.RoleBindi
 }
 
 var _ = Describe("Break-glass RoleBinding provisioning", func() {
+	It("uses stable, distinct binding names for maximum-length tenants", func(ctx context.Context) {
+		prefix := strings.Repeat("a", 62)
+		var names []string
+		r := &function{
+			usersClient: testBreakGlassUsersClient{},
+			roleBindingsClient: testBreakGlassBindingsClient{onCreate: func(binding *privatev1.RoleBinding) {
+				name := binding.GetMetadata().GetName()
+				Expect(name).To(MatchRegexp(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`))
+				names = append(names, name)
+			}},
+		}
+
+		for _, tenantID := range []string{prefix + "a", prefix + "a", prefix + "b"} {
+			t := task{
+				r: r,
+				tenant: privatev1.Tenant_builder{
+					Id:       tenantID,
+					Metadata: privatev1.Metadata_builder{Name: tenantID}.Build(),
+				}.Build(),
+			}
+			Expect(t.ensureBreakGlassBinding(ctx, "keycloak-id")).To(Succeed())
+		}
+		Expect(names).To(HaveLen(3))
+		Expect(names[0]).To(Equal(names[1]))
+		Expect(names[0]).NotTo(Equal(names[2]))
+	})
+
 	It("reuses existing verified records and rejects a mismatched identity on retry", func(ctx context.Context) {
 		metadata := privatev1.Metadata_builder{Name: "osac-break-glass", Tenant: "acme"}.Build()
 		user := privatev1.User_builder{

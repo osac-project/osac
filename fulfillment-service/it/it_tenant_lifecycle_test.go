@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -677,13 +678,18 @@ var _ = Describe("Tenant lifecycle", func() {
 		Expect(err).NotTo(HaveOccurred())
 		admin := tool.InternalView().AdminConn()
 		bindings := privatev1.NewRoleBindingsClient(admin)
-		filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.name == %q", name, "osac-break-glass-"+id)
-		list, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
-		Expect(err).NotTo(HaveOccurred())
-		Expect(list.GetItems()).To(HaveLen(1))
-		binding := list.GetItems()[0]
-		Expect(binding.GetSpec().GetRole().GetName()).To(Equal("tenant-idp-manager"))
-		Expect(binding.GetSpec().GetRole().GetTenant()).To(Equal("shared"))
+		findBinding := func(tenantName string) *privatev1.RoleBinding {
+			filter := fmt.Sprintf("this.metadata.tenant == %q", tenantName)
+			list, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			matches := slices.DeleteFunc(list.GetItems(), func(binding *privatev1.RoleBinding) bool {
+				role := binding.GetSpec().GetRole()
+				return role.GetName() != "tenant-idp-manager" || role.GetTenant() != auth.SharedTenant
+			})
+			Expect(matches).To(HaveLen(1), "tenant %q must have one break-glass binding", tenantName)
+			return matches[0]
+		}
+		binding := findBinding(name)
 		Expect(binding.GetSpec().GetUsers()).To(HaveLen(1))
 		userID := binding.GetSpec().GetUsers()[0].GetId()
 		users := privatev1.NewUsersClient(admin)
@@ -711,11 +717,8 @@ var _ = Describe("Tenant lifecycle", func() {
 		secondName := fmt.Sprintf("test-%s", uuid.New())
 		secondID := createTenant(ctx, tenantsClient, secondName)
 		waitForTenantSynced(ctx, tenantsClient, secondID)
-		filter = fmt.Sprintf("this.metadata.tenant == %q && this.metadata.name == %q", secondName, "osac-break-glass-"+secondID)
-		list, err = bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
-		Expect(err).NotTo(HaveOccurred())
-		Expect(list.GetItems()).To(HaveLen(1))
-		secondBindingID := list.GetItems()[0].GetId()
+		secondBinding := findBinding(secondName)
+		Expect(secondBinding.GetMetadata().GetName()).NotTo(Equal(binding.GetMetadata().GetName()))
 
 		By("Verifying tenant deletion archives the binding and User")
 		deleteTenant(ctx, tenantsClient, projectsClient, id, name)
@@ -723,7 +726,7 @@ var _ = Describe("Tenant lifecycle", func() {
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
 		_, err = users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
-		_, err = bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: secondBindingID}.Build())
+		_, err = bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: secondBinding.GetId()}.Build())
 		Expect(err).NotTo(HaveOccurred())
 	})
 

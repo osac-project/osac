@@ -29,6 +29,7 @@ import (
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -255,6 +256,15 @@ var _ = Describe("Role binding authorization", func() {
 		Expect(bootstrapBindings.GetItems()).To(HaveLen(1))
 		bootstrapBindingID := bootstrapBindings.GetItems()[0].GetId()
 		DeferCleanup(deleteRoleBinding, bootstrapBindingID)
+
+		By("Waiting for both users to require controller cleanup")
+		Eventually(func(g Gomega) {
+			for _, id := range []string{userID, bootstrapUserID} {
+				user, err := usersClient.Get(ctx, privatev1.UsersGetRequest_builder{Id: id}.Build())
+				g.Expect(err).ToNot(HaveOccurred())
+				g.Expect(user.GetObject().GetMetadata().GetFinalizers()).To(ContainElement(finalizers.Controller))
+			}
+		}, time.Minute, time.Second).Should(Succeed())
 
 		platformTenantResponse, err := privatev1.NewTenantsClient(tool.InternalView().AdminConn()).List(
 			ctx, privatev1.TenantsListRequest_builder{}.Build(),

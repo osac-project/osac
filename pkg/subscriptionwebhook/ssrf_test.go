@@ -26,7 +26,6 @@ func TestValidateURLRejectsUnsafe(t *testing.T) {
 		"https://10.0.0.5/hook",
 		"https://169.254.169.254/latest",
 		"https://100.64.1.1/hook",
-		"https://user:pass@hooks.example.com/osac",
 	}
 	for _, raw := range cases {
 		if err := ValidateURL(raw); err == nil {

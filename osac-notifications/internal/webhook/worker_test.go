@@ -100,10 +100,10 @@ type fakeSecrets struct{}
 
 func (fakeSecrets) Get(context.Context, *privatev1.SecretsGetRequest,
 	...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
-	secret := "whsec_" + base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	testWebhookSecret := "whsec_" + base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
 	resp := &privatev1.SecretsGetResponse{}
 	resp.SetObject(privatev1.Secret_builder{
-		Data: map[string][]byte{"value": []byte(secret)},
+		Data: map[string][]byte{"value": []byte(testWebhookSecret)},
 	}.Build())
 	return resp, nil
 }

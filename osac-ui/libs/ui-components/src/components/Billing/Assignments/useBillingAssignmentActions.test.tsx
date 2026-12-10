@@ -68,7 +68,7 @@ describe('useBillingAssignmentActions', () => {
       await result.current.resubmitAssignment(currentAssignment);
     });
 
-    expect(updateMaskPaths).toEqual(['spec.billing_account']);
+    expect(updateMaskPaths).toEqual(['spec.billing_account.id']);
     expect(updatedAccountId).toBe('account-a');
     expect(result.current.operationAlert).toBeUndefined();
     expect(result.current.operationResult).toBe('Assignment re-submitted: Billing connected');

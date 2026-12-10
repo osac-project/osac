@@ -4,7 +4,7 @@ import type { BillingAccount } from '@osac/types/private';
 
 import { useTranslation } from '../../../hooks/useTranslation';
 import { ResourceStatusLabel } from '../../Resource/ResourceStatusLabel';
-import { billingAccountDisplayName } from '../../Tenant/billing-account';
+import { billingAccountDisplayName } from '../billingAccount';
 import { billingAccountStatusLabel } from '../billingStatusLabel';
 
 interface BillingAccountsTableProps {

@@ -180,7 +180,7 @@ describe('billingAccountSelectOptions', () => {
 });
 
 describe('assignmentUpdateObject', () => {
-  it('sends only the identity, the account reference and the effective-from interval', () => {
+  it('sends only the identity and the account reference', () => {
     const current = create(TenantBillingAssignmentSchema, {
       id: 'assignment-1',
       metadata: { name: 'billing-tenant-a', tenant: 'tenant-a', project: 'project-1', version: 3 },
@@ -194,14 +194,7 @@ describe('assignmentUpdateObject', () => {
 
     expect(assignmentUpdateObject(current, 'account-new')).toEqual({
       id: 'assignment-1',
-      metadata: {
-        name: 'billing-tenant-a',
-        tenant: 'tenant-a',
-        project: 'project-1',
-        version: 3,
-      },
       spec: { billingAccount: { id: 'account-new' } },
-      status: { effectiveFromTimestamp: assignedFrom },
     });
   });
 });

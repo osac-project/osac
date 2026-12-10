@@ -7,6 +7,7 @@ import {
   Stack,
   StackItem,
 } from '@patternfly/react-core';
+import InfoCircleIcon from '@patternfly/react-icons/dist/esm/icons/info-circle-icon';
 
 import {
   BillingAccountState,
@@ -17,19 +18,19 @@ import {
   Tenants,
 } from '@osac/types/private';
 
-import { validBillingAccounts } from '../Tenant/billing-account';
-import { billingProviderDisplayName } from '../Tenant/billing-provider';
 import BillingAccountsSection from './AccountsList/BillingAccountsSection';
 import BillingSummaryCards from './AccountsList/BillingSummaryCards';
 import { isCurrentAssignment } from './Assignments/billingAssignment';
 import BillingAssignmentErrorAlert from './Assignments/BillingAssignmentErrorAlert';
 import BillingLinkedTenantsSection from './Assignments/BillingLinkedTenantsSection';
 import { useBillingAssignmentActions } from './Assignments/useBillingAssignmentActions';
-import BillingErrorState from './BillingErrorState';
+import { BILLING_ACCOUNT_LIST_FILTER } from './billingAccount';
+import { billingProviderDisplayName } from './billingProvider';
 import BillingProviderUnavailableAlert from './BillingProviderUnavailableAlert';
 import { useGetResource, useListResource } from '../../api/use-resource';
 import ListPage from '../../components/Page/ListPage';
 import ListPageBody from '../../components/Page/ListPageBody';
+import QueryErrorState from '../../components/Resource/QueryErrorState';
 import UnauthorizedErrorState from '../../components/Resource/UnauthorizedErrorState';
 import { usePermissions } from '../../hooks/use-permissions';
 import { useTranslation } from '../../hooks/useTranslation';
@@ -44,7 +45,11 @@ export const BillingPage = () => {
   const providerStatus = status.data?.object;
   const billingConfigured =
     providerStatus !== undefined && providerStatus.state !== BillingProviderState.NOT_CONFIGURED;
-  const accounts = useListResource(BillingAccounts, {}, { enabled: billingConfigured });
+  const accounts = useListResource(
+    BillingAccounts,
+    { filter: BILLING_ACCOUNT_LIST_FILTER },
+    { enabled: billingConfigured },
+  );
   const assignments = useListResource(TenantBillingAssignments, {}, { enabled: billingConfigured });
   const tenants = useListResource(Tenants, {}, { enabled: billingConfigured });
   const actions = useBillingAssignmentActions({
@@ -63,7 +68,7 @@ export const BillingPage = () => {
   const providerName = providerStatus?.providerKey
     ? billingProviderDisplayName(providerStatus.providerKey)
     : t('billing provider');
-  const accountList = validBillingAccounts(accounts.data?.items ?? []).filter(
+  const accountList = (accounts.data?.items ?? []).filter(
     (account) => (account.status?.displayName ?? '').trim() !== '',
   );
   const assignmentList = assignments.data?.items ?? [];
@@ -92,17 +97,21 @@ export const BillingPage = () => {
       return <ListPageBody isLoading />;
     }
     if (status.error) {
-      return <BillingErrorState title={t('Could not check billing status')} error={status.error} />;
+      return <QueryErrorState title={t('Could not check billing status')} error={status.error} />;
     }
     if (tenants.error) {
       return <ListPageBody isLoading={false} error={tenants.error} />;
     }
     if (!billingConfigured) {
       return (
-        <EmptyState titleText={t('Billing is not configured')} headingLevel="h2">
+        <EmptyState
+          icon={InfoCircleIcon}
+          titleText={t('Billing is not configured')}
+          headingLevel="h2"
+        >
           <EmptyStateBody>
             {t(
-              'Billing is off for this deployment, so billing accounts and tenant assignments are not shown.',
+              'Billing is off for this deployment. Set OSAC_BILLING_PROVIDER on the fulfillment service to enable it; see the metering and billing admin guide.',
             )}
           </EmptyStateBody>
         </EmptyState>
@@ -175,7 +184,7 @@ export const BillingPage = () => {
               'Account status comes from {{provider}}. Linked tenants are {{provider}} accounts with an External ID set for this platform.',
               { provider: providerName },
             )
-          : undefined
+          : t('Manage billing accounts and tenant billing assignments for this cloud platform.')
       }
     >
       {renderBody()}

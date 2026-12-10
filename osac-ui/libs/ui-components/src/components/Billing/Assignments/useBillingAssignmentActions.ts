@@ -9,8 +9,8 @@ import {
   refetchBillingLists,
 } from './billingAssignment';
 import { useTranslation } from '../../../hooks/useTranslation';
-import { tenantBillingAssignmentStateLabel } from '../../Tenant/billing-account';
 import { useUpdateTenantBillingAssignment } from '../billing';
+import { tenantBillingAssignmentStateLabel } from '../billingAccount';
 
 interface BillingAssignmentActionsOptions {
   refetchAccounts: Parameters<typeof refetchBillingLists>[0];
@@ -25,7 +25,6 @@ export const useBillingAssignmentActions = ({
   const updateAssignment = useUpdateTenantBillingAssignment();
   const [operationAlert, setOperationAlert] = useState<BillingAssignmentAlert>();
   const [operationResult, setOperationResult] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [resubmittingAssignmentId, setResubmittingAssignmentId] = useState('');
 
   const refreshBillingLists = () => refetchBillingLists(refetchAccounts, refetchAssignments);
@@ -33,7 +32,6 @@ export const useBillingAssignmentActions = ({
   const beginOperation = () => {
     setOperationAlert(undefined);
     setOperationResult('');
-    setIsSubmitting(true);
   };
 
   const failOperation = async (error: unknown) => {
@@ -67,7 +65,6 @@ export const useBillingAssignmentActions = ({
     } catch (error) {
       await failOperation(error);
     } finally {
-      setIsSubmitting(false);
       setResubmittingAssignmentId('');
     }
   };
@@ -75,7 +72,7 @@ export const useBillingAssignmentActions = ({
   return {
     operationAlert,
     operationResult,
-    isSubmitting,
+    isSubmitting: updateAssignment.isPending,
     resubmittingAssignmentId,
     resubmitAssignment,
   };

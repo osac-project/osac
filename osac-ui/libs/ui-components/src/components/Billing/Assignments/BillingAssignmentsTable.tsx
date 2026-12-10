@@ -5,8 +5,8 @@ import type { BillingAccount, TenantBillingAssignment } from '@osac/types/privat
 import { useTranslation } from '../../../hooks/useTranslation';
 import ResourceLink from '../../Resource/ResourceLink';
 import { ResourceStatusLabel } from '../../Resource/ResourceStatusLabel';
-import { billingAccountDisplayName } from '../../Tenant/billing-account';
 import { TENANTS_LIST_PATH } from '../../Tenant/routes';
+import { billingAccountDisplayName } from '../billingAccount';
 import { billingAccountStatusLabel, billingAssignmentStatusLabel } from '../billingStatusLabel';
 
 interface BillingAssignmentsTableProps {

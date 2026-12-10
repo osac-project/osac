@@ -6,7 +6,7 @@ import type { BillingAccount } from '@osac/types/private';
 import BillingAccountsTable from './BillingAccountsTable';
 import { useTranslation } from '../../../hooks/useTranslation';
 import ListPageBody from '../../Page/ListPageBody';
-import BillingErrorState from '../BillingErrorState';
+import QueryErrorState from '../../Resource/QueryErrorState';
 
 interface BillingAccountsSectionProps {
   accounts: BillingAccount[];
@@ -29,9 +29,7 @@ const BillingAccountsSection = ({
 
   const renderContent = () => {
     if (accountsError) {
-      return (
-        <BillingErrorState title={t('Could not load billing accounts')} error={accountsError} />
-      );
+      return <QueryErrorState title={t('Could not load billing accounts')} error={accountsError} />;
     }
     if (accountsLoading) {
       return <ListPageBody isLoading />;

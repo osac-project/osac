@@ -15,13 +15,6 @@ import {
 
 type TenantBillingAssignmentInit = MessageInitShape<typeof TenantBillingAssignmentSchema>;
 
-const TENANT_BILLING_ASSIGNMENT_UPDATE_MASK = ['spec.billing_account'];
-
-const tenantBillingAssignmentUpdateRequest = (object: TenantBillingAssignmentInit) => ({
-  object,
-  updateMask: { paths: [...TENANT_BILLING_ASSIGNMENT_UPDATE_MASK] },
-});
-
 export const useCreateTenantBillingAssignment = () => {
   const invalidateServiceQueries = useInvalidateServiceQueries();
   const create = useCreateResource(TenantBillingAssignments, {
@@ -46,13 +39,9 @@ export const useUpdateTenantBillingAssignment = () => {
   const { mutate, mutateAsync } = update;
   return {
     ...update,
-    mutate: useCallback(
-      (object: TenantBillingAssignmentInit) => mutate(tenantBillingAssignmentUpdateRequest(object)),
-      [mutate],
-    ),
+    mutate: useCallback((object: TenantBillingAssignmentInit) => mutate({ object }), [mutate]),
     mutateAsync: useCallback(
-      (object: TenantBillingAssignmentInit) =>
-        mutateAsync(tenantBillingAssignmentUpdateRequest(object)),
+      (object: TenantBillingAssignmentInit) => mutateAsync({ object }),
       [mutateAsync],
     ),
   };

@@ -281,6 +281,10 @@ func (r *StorageReconciler) patchClusterOrderStorageStatus(ctx context.Context, 
 		for _, c := range computed.Conditions {
 			apimeta.SetStatusCondition(&latest.Status.Conditions, c)
 		}
+		// This status is written only once the CSI gate is open or disabled,
+		// so a reason left by the gate, possibly missing from a lagging cached
+		// copy, no longer applies.
+		clearCSIHeldClusterStorageReason(latest)
 		return r.Status().Patch(ctx, latest, client.MergeFrom(base))
 	})
 }
@@ -858,6 +862,24 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 // reason while the ClusterOrder's CSI install job has not succeeded or failed.
 const clusterStorageReasonCSIDriverInstallPending = "CSIDriverInstallPending"
 
+// clusterStorageReasonProvisioning is the ClusterStorageReady reason that
+// replaces a CSI-held reason once the CSI gate opens, until the storage job
+// result or StorageClass discovery sets the condition.
+const clusterStorageReasonProvisioning = "ClusterStorageProvisioning"
+
+// clearCSIHeldClusterStorageReason replaces a ClusterStorageReady reason set
+// by the CSI gate, so an order no longer reports a CSI wait or failure once its
+// storage path runs. Other reasons are left for the storage path to update.
+func clearCSIHeldClusterStorageReason(co *v1alpha1.ClusterOrder) {
+	cond := apimeta.FindStatusCondition(co.Status.Conditions, string(v1alpha1.ClusterOrderConditionClusterStorageReady))
+	if cond == nil || (cond.Reason != clusterStorageReasonCSIDriverInstallPending &&
+		cond.Reason != v1alpha1.ClusterOrderReasonCSIDriverInstallFailed) {
+		return
+	}
+	co.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+		metav1.ConditionFalse, "Provisioning cluster storage", clusterStorageReasonProvisioning)
+}
+
 // csiDriverGate reports whether the ClusterOrder's CSIDriverReady condition
 // is True and, when it is not, the ClusterStorageReady reason and message.
 func csiDriverGate(co *v1alpha1.ClusterOrder) (reason, message string, ready bool) {
@@ -877,7 +899,9 @@ func csiDriverGate(co *v1alpha1.ClusterOrder) (reason, message string, ready boo
 // patchClusterStorageHeld sets ClusterStorageReady=False on the latest
 // ClusterOrder read from the API server. It writes only that condition, so a
 // lagging cached copy cannot overwrite CSIDriverReady, which the
-// CSIInstallReconciler owns. It skips the write when nothing changes.
+// CSIInstallReconciler owns. The patch carries the read's resourceVersion, so
+// a CSIDriverReady written after the read causes a conflict and a reread
+// instead of being replaced. It skips the write when nothing changes.
 func (r *StorageReconciler) patchClusterStorageHeld(ctx context.Context, key client.ObjectKey, reason, message string) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &v1alpha1.ClusterOrder{}
@@ -889,7 +913,7 @@ func (r *StorageReconciler) patchClusterStorageHeld(ctx context.Context, key cli
 			metav1.ConditionFalse, message, reason) {
 			return nil
 		}
-		return r.Status().Patch(ctx, latest, client.MergeFrom(base))
+		return r.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 	})
 }
 

@@ -1425,9 +1425,6 @@ resolve_bare_release_tag() {
 readonly POSTGRES_INSTALL_DOC="../fulfillment-service/docs/INSTALL.md"
 
 # PostgreSQL prerequisite helpers (production install via setup.sh).
-# Snapshot CI refresh mirrors host/endpoint resolution in
-# scripts/refresh-after-snapshot.py (_postgres_target and related helpers).
-# Keep both in sync when changing URL parsing or endpoint checks.
 
 _postgres_prereq_error() {
     echo "ERROR: $1" >&2

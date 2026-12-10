@@ -115,10 +115,11 @@ func TestWorkloadClusterPermissionsAreNamespaceScoped(t *testing.T) {
 			t.Errorf("namespace Role verbs for %s = %v, want %v", resource, got, verbs)
 		}
 	}
-	cleanedBinding := helmTemplateDirectiveRE.ReplaceAllString(binding, "template")
+
 	var parsedBinding struct {
-		Kind    string `yaml:"kind"`
-		RoleRef struct {
+		Kind     string     `yaml:"kind"`
+		Metadata crMetadata `yaml:"metadata"`
+		RoleRef  struct {
 			APIGroup string `yaml:"apiGroup"`
 			Kind     string `yaml:"kind"`
 			Name     string `yaml:"name"`
@@ -129,18 +130,23 @@ func TestWorkloadClusterPermissionsAreNamespaceScoped(t *testing.T) {
 			Namespace string `yaml:"namespace"`
 		} `yaml:"subjects"`
 	}
-	if err := yaml.Unmarshal([]byte(cleanedBinding), &parsedBinding); err != nil {
+	if err := yaml.Unmarshal([]byte(binding), &parsedBinding); err != nil {
 		t.Fatalf("failed to parse WorkloadCluster RoleBinding: %v", err)
 	}
+	if parsedBinding.Metadata.Namespace != workloadClusterTestNamespace {
+		t.Fatalf("unexpected WorkloadCluster RoleBinding namespace: %q", parsedBinding.Metadata.Namespace)
+	}
 	if parsedBinding.Kind != "RoleBinding" || parsedBinding.RoleRef.APIGroup != "rbac.authorization.k8s.io" ||
-		parsedBinding.RoleRef.Kind != "Role" || parsedBinding.RoleRef.Name != "template-workloadcluster" {
+		parsedBinding.RoleRef.Kind != "Role" || role.Metadata.Name == "" || parsedBinding.RoleRef.Name != role.Metadata.Name {
 		t.Fatalf("unexpected WorkloadCluster RoleBinding roleRef: %+v", parsedBinding)
 	}
 	if len(parsedBinding.Subjects) != 1 || parsedBinding.Subjects[0].Kind != "ServiceAccount" ||
-		parsedBinding.Subjects[0].Name != "template" || parsedBinding.Subjects[0].Namespace != "template" {
+		parsedBinding.Subjects[0].Name != "template" || parsedBinding.Subjects[0].Namespace != workloadClusterTestNamespace {
 		t.Fatalf("unexpected WorkloadCluster RoleBinding subjects: %+v", parsedBinding.Subjects)
 	}
 }
+
+const workloadClusterTestNamespace = "test-release-namespace"
 
 func loadWorkloadClusterRoleTemplate(t *testing.T, path string) (clusterRole, string) {
 	t.Helper()
@@ -148,20 +154,19 @@ func loadWorkloadClusterRoleTemplate(t *testing.T, path string) (clusterRole, st
 	if err != nil {
 		t.Fatalf("failed to read WorkloadCluster RBAC template at %s: %v", path, err)
 	}
-	documents := strings.Split(string(raw), "---")
+	rendered := strings.ReplaceAll(string(raw), "{{ .Release.Namespace }}", workloadClusterTestNamespace)
+	documents := strings.Split(helmTemplateDirectiveRE.ReplaceAllString(rendered, "template"), "---")
 	if len(documents) != 2 {
 		t.Fatalf("WorkloadCluster RBAC template at %s has %d documents, want 2", path, len(documents))
 	}
-	cleaned := helmTemplateDirectiveRE.ReplaceAllString(documents[0], "")
 	var role clusterRole
-	if err := yaml.Unmarshal([]byte(cleaned), &role); err != nil {
+	if err := yaml.Unmarshal([]byte(documents[0]), &role); err != nil {
 		t.Fatalf("failed to parse WorkloadCluster Role at %s: %v", path, err)
 	}
 	if role.Kind != "Role" {
 		t.Fatalf("WorkloadCluster RBAC resource at %s has kind %q, want Role", path, role.Kind)
 	}
-	if !strings.Contains(documents[0], "namespace: {{ .Release.Namespace }}") ||
-		!strings.Contains(documents[1], "namespace: {{ .Release.Namespace }}") {
+	if role.Metadata.Namespace != workloadClusterTestNamespace {
 		t.Fatalf("WorkloadCluster Role and RoleBinding at %s must be limited to the release namespace", path)
 	}
 	return role, documents[1]

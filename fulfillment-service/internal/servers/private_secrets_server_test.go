@@ -715,21 +715,26 @@ var _ = Describe("Private secrets server", func() {
 			Expect(st.Message()).To(ContainSubstring("in use"))
 		})
 
-		It("Rejects deleting a kubeconfig Secret referenced by a MaaS Hub WorkloadCluster", func() {
-			secretName := fmt.Sprintf("maas-kubeconfig-%s", uuid.NewString()[:8])
-			secretsDao, err := dao.NewGenericDAO[*privatev1.Secret]().
-				SetLogger(logger).
-				SetTenancyLogic(tenancy).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
-			secretResponse, err := secretsDao.Create().SetObject(privatev1.Secret_builder{
+		createMaaSKubeconfig := func(createCtx context.Context) (*privatev1.SecretsCreateResponse, error) {
+			return server.Create(createCtx, privatev1.SecretsCreateRequest_builder{Object: privatev1.Secret_builder{
 				Type: privatev1.SecretType_SECRET_TYPE_KUBECONFIG,
 				Metadata: privatev1.Metadata_builder{
-					Name: secretName, Tenant: auth.SharedTenant,
+					Name: fmt.Sprintf("maas-kubeconfig-%s", uuid.NewString()[:8]), Tenant: auth.SharedTenant,
 				}.Build(),
 				Data: map[string][]byte{"kubeconfig": []byte("test-kubeconfig")},
-			}.Build()).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
+			}.Build()}.Build())
+		}
+		expectMaaSKubeconfig := func(id string) {
+			GinkgoHelper()
+			stored, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetObject().GetBackend()).To(Equal(privatev1.SecretBackend_SECRET_BACKEND_VAULT))
+			Expect(stored.GetObject().GetData()).To(HaveKeyWithValue("kubeconfig", []byte("test-kubeconfig")))
+		}
+
+		It("Rejects deleting a kubeconfig Secret referenced by a MaaS Hub WorkloadCluster", func() {
+			secretResponse, err := createMaaSKubeconfig(ctx)
+			Expect(err).NotTo(HaveOccurred())
 
 			workloadClustersDao, err := dao.NewGenericDAO[*privatev1.WorkloadCluster]().
 				SetLogger(logger).
@@ -753,6 +758,7 @@ var _ = Describe("Private secrets server", func() {
 			}.Build())
 			Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
 			Expect(status.Convert(err).Message()).To(ContainSubstring("in use by WorkloadCluster"))
+			expectMaaSKubeconfig(secretResponse.GetObject().GetId())
 		})
 
 		It("serializes WorkloadCluster creation against deletion of its kubeconfig Secret", func(specCtx SpecContext) {
@@ -769,11 +775,6 @@ var _ = Describe("Private secrets server", func() {
 				Build()
 			Expect(err).NotTo(HaveOccurred())
 
-			secretsDao, err := dao.NewGenericDAO[*privatev1.Secret]().
-				SetLogger(logger).
-				SetTenancyLogic(tenancy).
-				Build()
-			Expect(err).NotTo(HaveOccurred())
 			var sourceHubID, secretID string
 			_, err = database.WithNewTx(database.TxManagerIntoContext(ctx, tm), func(seedCtx context.Context) (struct{}, error) {
 				hubResponse, createErr := hubs.Create(seedCtx, privatev1.HubsCreateRequest_builder{Object: privatev1.Hub_builder{
@@ -785,13 +786,7 @@ var _ = Describe("Private secrets server", func() {
 				if createErr != nil {
 					return struct{}{}, createErr
 				}
-				secretResponse, createErr := secretsDao.Create().SetObject(privatev1.Secret_builder{
-					Type: privatev1.SecretType_SECRET_TYPE_KUBECONFIG,
-					Metadata: privatev1.Metadata_builder{
-						Name: fmt.Sprintf("maas-kubeconfig-%s", uuid.NewString()[:8]), Tenant: auth.SharedTenant,
-					}.Build(),
-					Data: map[string][]byte{"kubeconfig": []byte("existing-maas-kubeconfig")},
-				}.Build()).Do(seedCtx)
+				secretResponse, createErr := createMaaSKubeconfig(seedCtx)
 				if createErr != nil {
 					return struct{}{}, createErr
 				}
@@ -826,6 +821,7 @@ var _ = Describe("Private secrets server", func() {
 			}
 
 			Expect(runRequestsWithLockContention(specCtx, createWorkloadCluster, deleteSecret)).To(Succeed())
+			expectMaaSKubeconfig(secretID)
 		})
 
 		It("Ignores caller-provided id and data revision on create", func() {
@@ -1213,10 +1209,15 @@ var _ = Describe("Private secrets server", func() {
 		})
 
 		Describe("Name scoping", func() {
-			It("Allows multiple secrets with same name in same tenant", func() {
-				createVaultSecretWithName("shared-name")
-				second := createVaultSecretWithName("shared-name")
-				Expect(second.GetId()).ToNot(BeEmpty())
+			It("rejects two Vault Secret IDs for the same tenant, project and name", func() {
+				created := createVaultSecretWithName("maas-kubeconfig")
+				_, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+					Object: privatev1.Secret_builder{
+						Metadata: privatev1.Metadata_builder{Name: created.GetMetadata().GetName()}.Build(),
+						Data:     map[string][]byte{"key": []byte("value")},
+					}.Build(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.AlreadyExists))
 			})
 		})
 

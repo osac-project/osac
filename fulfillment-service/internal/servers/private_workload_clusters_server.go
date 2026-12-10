@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -163,14 +164,29 @@ func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *pri
 		if candidate.GetMetadata().GetName() != current.GetMetadata().GetName() ||
 			!sameWorkloadClusterReference(candidate.GetSpec().GetSourceHub(), current.GetSpec().GetSourceHub()) ||
 			!sameWorkloadClusterReference(candidate.GetSpec().GetSecret(), current.GetSpec().GetSecret()) ||
-			!slices.Equal(candidate.GetSpec().GetClusterTypes(), current.GetSpec().GetClusterTypes()) ||
+			!sameWorkloadClusterTypes(candidate.GetSpec().GetClusterTypes(), current.GetSpec().GetClusterTypes()) ||
 			!sameMaaSWorkloadClusterIdentity(candidate.GetSpec(), current.GetSpec()) {
 			return status.Error(codes.InvalidArgument, "WorkloadCluster name, source hub, credential Secret, types, MaaS Hub config, ManagedCluster reference, and discovery mode are immutable")
 		}
 		identity := current.GetStatus().GetManagedClusterIdentity()
 		supplied := candidate.GetStatus().GetManagedClusterIdentity()
-		if identity == "" && supplied != "" && !isMaaSObserver(ctx) {
-			return status.Error(codes.PermissionDenied, "only the MaaS observer can bind a ManagedCluster identity")
+		mask := request.GetUpdateMask()
+		updatesConditions := mask == nil || (len(mask.GetPaths()) > 0 && updateIncludesField(mask, "status.conditions"))
+		if !isMaaSObserver(ctx) {
+			if len(mask.GetPaths()) > 0 && updateIncludesField(mask, "status") {
+				return status.Error(codes.PermissionDenied, "only the MaaS observer can update WorkloadCluster status")
+			}
+			if identity == "" && supplied != "" {
+				return status.Error(codes.PermissionDenied, "only the MaaS observer can bind a ManagedCluster identity")
+			}
+			// A full-object registration edit can carry an older observation.
+			candidate.SetStatus(current.GetStatus())
+		} else if current.GetSpec().HasMaasSpokeConfig() && updatesConditions {
+			// Spoke conditions describe the desired labels at the observed registration version.
+			metadata := request.GetObject().GetMetadata()
+			if metadata == nil || metadata.GetVersion() != current.GetMetadata().GetVersion() {
+				return status.Error(codes.Aborted, "spoke registration changed before status feedback; fetch it again")
+			}
 		}
 		if identity != "" {
 			if supplied != "" && supplied != identity {
@@ -182,12 +198,34 @@ func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *pri
 				candidate.GetStatus().SetManagedClusterIdentity(identity)
 			}
 		}
+		candidate.GetSpec().SetClusterTypes(current.GetSpec().GetClusterTypes())
 		candidate.GetSpec().SetSourceHub(current.GetSpec().GetSourceHub())
 		candidate.GetSpec().SetSecret(current.GetSpec().GetSecret())
 		copyMaaSWorkloadClusterIdentity(candidate.GetSpec(), current.GetSpec())
+		oldSpoke, spoke := current.GetSpec().GetMaasSpokeConfig(), candidate.GetSpec().GetMaasSpokeConfig()
+		if spoke != nil && (spoke.GetRole() != oldSpoke.GetRole() || !maps.Equal(spoke.GetManagedClusterLabels(), oldSpoke.GetManagedClusterLabels())) {
+			// The previous label observation describes a different desired state.
+			statusObject := proto.CloneOf(candidate.GetStatus())
+			if statusObject == nil {
+				statusObject = &privatev1.WorkloadClusterStatus{}
+			}
+			conditions := statusObject.GetConditions()
+			index := slices.IndexFunc(conditions, func(c *privatev1.WorkloadClusterCondition) bool { return c.GetType() == "LabelsReconciled" })
+			switch {
+			case index == -1:
+				statusObject.SetConditions(append(conditions, pendingLabelCondition()))
+			case conditions[index].GetStatus() != "Unknown" || conditions[index].GetReason() != "ObservationPending":
+				conditions[index] = pendingLabelCondition()
+			}
+			candidate.SetStatus(statusObject)
+		}
 		return nil
 	})
 	return response, err
+}
+
+func sameWorkloadClusterTypes(a, b []privatev1.ClusterType) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
 func sameWorkloadClusterReference(candidate, current interface {

@@ -2,32 +2,33 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tests.e2e.core.grpc_client import GRPCClient
+from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import unique_name
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
-from tests.e2e.core.runner import poll_until, run, run_unchecked
+from tests.e2e.core.runner import CommandFailed, CommandTimedOut, poll_until, run, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 _MANAGED_CLUSTER_API = "cluster.open-cluster-management.io/v1"
 pytestmark = pytest.mark.sanity
 
 
-def _workloadclusters(client: GRPCClient) -> list[dict[str, Any]]:
-    return client.list_workloadclusters()
-
-
 def _find_registration(client: GRPCClient, name: str) -> dict[str, Any] | None:
-    return next((item for item in _workloadclusters(client) if item.get("metadata", {}).get("name") == name), None)
+    return _find_workloadcluster(client, f"this.metadata.name == {json.dumps(name)}")
+
+
+def _find_workloadcluster(client: GRPCClient, expression: str) -> dict[str, Any] | None:
+    response = client.call(service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": expression, "limit": 1})
+    return next(iter(response.get("items", [])), None)
 
 
 def _condition(registration: dict[str, Any], condition_type: str) -> dict[str, Any] | None:
@@ -129,6 +130,21 @@ def _assert_crd_rejects_dual_maas_role(kubeconfig: str, namespace: str) -> None:
     assert "cannot be both a MaaS Hub and a MaaS spoke" in output
 
 
+def _clean_fixtures(kubeconfig: str, kind: str, names: tuple[str, ...], *options: str) -> None:
+    primary_error = sys.exc_info()[1]
+    failures = []
+    for name in names:
+        try:
+            run("kubectl", "--kubeconfig", kubeconfig, "delete", kind, name, *options, "--ignore-not-found=true")
+        except (CommandFailed, CommandTimedOut) as exc:
+            failures.append(str(exc))
+    if failures:
+        message = f"Failed to clean up {kind} fixtures: " + "; ".join(failures)
+        if primary_error is None:
+            raise RuntimeError(message)
+        primary_error.add_note(message)
+
+
 def _assert_manual_spoke_role_can_change_without_auto_discovered(kubeconfig: str, namespace: str) -> None:
     name = unique_name("manual-spoke-cel")
     manifest = {
@@ -160,17 +176,7 @@ def _assert_manual_spoke_role_can_change_without_auto_discovered(kubeconfig: str
             json.dumps({"spec": {"maasSpokeConfig": {"role": "INGRESS"}}}),
         )
     finally:
-        run_unchecked(
-            "kubectl",
-            "--kubeconfig",
-            kubeconfig,
-            "delete",
-            "workloadcluster",
-            name,
-            "-n",
-            namespace,
-            "--ignore-not-found=true",
-        )
+        _clean_fixtures(kubeconfig, "workloadcluster", (name,), "-n", namespace)
 
 
 def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
@@ -190,19 +196,14 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
     try:
         _assert_crd_rejects_dual_maas_role(osac_host_kubeconfig, namespace)
         _assert_manual_spoke_role_can_change_without_auto_discovered(osac_host_kubeconfig, namespace)
-        run(
-            "kubectl",
-            "--kubeconfig",
-            maas_host_kubeconfig,
-            "apply",
-            "-f",
-            str(Path(__file__).parents[1] / "managedcluster-crd.yaml"),
-        )
         _apply_managedcluster(
             maas_host_kubeconfig, manual_managedcluster_name, {"acm.example.com/owner": "acm"}, True, "ManualImport"
         )
-        hubs = private_grpc.list_hubs()
-        source_hub = next(item for item in hubs if item.get("metadata", {}).get("name") == "hub")
+        source_hubs = private_grpc.call(
+            service=f"{PRIVATE_API}.Hubs/List", data={"filter": 'this.metadata.name == "hub"', "limit": 1}
+        )
+        assert source_hubs.get("items"), "expected the installer's default OSAC Hub"
+        source_hub = source_hubs["items"][0]
         source_hub_name = source_hub["metadata"]["name"]
 
         private_cli.create_secret(
@@ -265,8 +266,11 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
         }
         workloadcluster_table = private_cli.get("workloadclusters")
         table_rows = workloadcluster_table.splitlines()
-        assert "LABELS-RECONCILED" in table_rows[0]
-        assert any(manual_spoke_name in row and "True" in row for row in table_rows[1:])
+        headers = re.split(r"\s{2,}", table_rows[0].strip())
+        rows = [
+            dict(zip(headers, re.split(r"\s{2,}", row.strip()), strict=True)) for row in table_rows[1:] if row.strip()
+        ]
+        assert [row["LABELS-RECONCILED"] for row in rows if row["NAME"] == manual_spoke_name] == ["True"]
         manual_observed = poll_until(
             fn=lambda: _get_managedcluster(maas_host_kubeconfig, manual_managedcluster_name),
             until=lambda item: (
@@ -448,37 +452,16 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
         # WorkloadCluster disconnect is intentionally unimplemented. This E2E
         # runs in a disposable environment, which removes its registrations
         # and referenced Secret at environment teardown.
-        active_exception = sys.exc_info()[1]
-        cleanup_errors = []
-        for managed_cluster_name in (manual_managedcluster_name, discovered_managedcluster_name):
-            output, return_code = run_unchecked(
-                "kubectl",
-                "--kubeconfig",
-                maas_host_kubeconfig,
-                "delete",
-                "managedcluster",
-                managed_cluster_name,
-                "--ignore-not-found=true",
-            )
-            if return_code != 0:
-                cleanup_errors.append(f"{managed_cluster_name}: {output}")
-        if cleanup_errors:
-            message = "Failed to clean up ACM ManagedCluster fixtures: " + "; ".join(cleanup_errors)
-            if active_exception is not None:
-                active_exception.add_note(message)
-            else:
-                raise RuntimeError(message)
+        _clean_fixtures(
+            maas_host_kubeconfig, "managedcluster", (manual_managedcluster_name, discovered_managedcluster_name)
+        )
 
 
 def _find_discovered_spoke(client: GRPCClient, hub_id: str, managed_cluster_name: str) -> dict[str, Any] | None:
-    return next(
-        (
-            item
-            for item in _workloadclusters(client)
-            if item.get("spec", {}).get("maasSpokeConfig", {}).get("maasHub", {}).get("id") == hub_id
-            and item.get("spec", {}).get("maasSpokeConfig", {}).get("managedClusterName") == managed_cluster_name
-        ),
-        None,
+    return _find_workloadcluster(
+        client,
+        f"has(this.spec.maas_spoke_config) && this.spec.maas_spoke_config.maas_hub.id == {json.dumps(hub_id)}"
+        f" && this.spec.maas_spoke_config.managed_cluster_name == {json.dumps(managed_cluster_name)}",
     )
 
 

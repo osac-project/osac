@@ -148,8 +148,8 @@ NFS-mode deployment and Service are a prerequisite tracked in OSAC-4262.
 - `OSAC_COMPUTE_INSTANCE_NAMESPACE` — namespace for ComputeInstance resources
   (optional).
 - `OSAC_TENANT_NAMESPACE` — namespace for Tenant resources. When the operator connects
-  to Fulfillment, this setting is required so the WorkloadCluster controller can
-  watch the projected WorkloadCluster CRs in that namespace.
+  to Fulfillment, set this to the namespace of the projected WorkloadCluster CRs
+  to enable WorkloadCluster reconciliation and status feedback.
 - `OSAC_NETWORKING_NAMESPACE` — namespace for networking resources
   (VirtualNetwork, Subnet, SecurityGroup) (optional).
 

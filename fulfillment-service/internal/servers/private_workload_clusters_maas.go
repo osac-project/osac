@@ -154,11 +154,15 @@ func initializeMaaSSpokeStatus(ctx context.Context, candidate *privatev1.Workloa
 		}
 		initial.SetManagedClusterIdentity(identity)
 	}
-	initial.SetConditions(append(initial.GetConditions(), &privatev1.WorkloadClusterCondition{
+	initial.SetConditions(append(initial.GetConditions(), pendingLabelCondition()))
+	return nil
+}
+
+func pendingLabelCondition() *privatev1.WorkloadClusterCondition {
+	return &privatev1.WorkloadClusterCondition{
 		Type: "LabelsReconciled", Status: "Unknown", Reason: "ObservationPending",
 		Message: "ManagedCluster label reconciliation has not completed.", LastTransitionTime: timestamppb.New(time.Now().UTC()),
-	}))
-	return nil
+	}
 }
 
 func hasMaaSWorkloadClusterType(spec *privatev1.WorkloadClusterSpec, wanted privatev1.ClusterType) bool {

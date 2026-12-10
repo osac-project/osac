@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -79,6 +80,7 @@ func TestWorkloadClusterFeedbackWritesOnlyStatusToFulfillment(t *testing.T) {
 	}})
 	require.NoError(t, err)
 	require.NotNil(t, fulfillmentClient.update)
+	require.True(t, fulfillmentClient.update.GetLock(), "reject feedback if the registration changed after the read")
 	require.Equal(t, []string{"status.conditions", "status.managed_cluster_identity"}, fulfillmentClient.update.GetUpdateMask().GetPaths())
 	require.Equal(t, "ManagedClusterAvailable", fulfillmentClient.update.GetObject().GetStatus().GetConditions()[0].GetReason())
 	require.Equal(t, "cluster-identity-1", fulfillmentClient.update.GetObject().GetStatus().GetManagedClusterIdentity())
@@ -86,7 +88,7 @@ func TestWorkloadClusterFeedbackWritesOnlyStatusToFulfillment(t *testing.T) {
 		fulfillmentClient.update.GetObject().GetStatus().GetConditions()[0].GetLastTransitionTime().AsTime(),
 	))
 	require.Equal(t, stored.GetSpec(), fulfillmentClient.update.GetObject().GetSpec())
-	require.Equal(t, 1, fulfillmentClient.signalCall)
+	require.Zero(t, fulfillmentClient.signalCall, "the committed update already publishes an event")
 }
 
 func TestWorkloadClusterFeedbackPreservesStoredStatusWhenProjectedCRHasNoObservation(t *testing.T) {
@@ -143,4 +145,68 @@ func TestWorkloadClusterFeedbackMergesPartialStatusFields(t *testing.T) {
 	require.NoError(t, syncWorkloadClusterStatus(context.Background(), conditionsOnly, remote))
 	require.Equal(t, "identity-observed", remote.GetStatus().GetManagedClusterIdentity())
 	require.Equal(t, "ManagedClusterAvailable", remote.GetStatus().GetConditions()[0].GetReason())
+}
+
+func TestWorkloadClusterFeedbackIgnoresMismatchedID(t *testing.T) {
+	for _, deleting := range []bool{false, true} {
+		cr := &v1alpha1.WorkloadCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "osac", Labels: map[string]string{workloadClusterIDLabel: "b"}},
+			Status:     v1alpha1.WorkloadClusterStatus{ManagedClusterIdentity: "a-identity"},
+		}
+		if deleting {
+			now := metav1.Now()
+			cr.DeletionTimestamp = &now
+			cr.Finalizers = []string{workloadClusterFeedbackFinalizer}
+		}
+		scheme := runtime.NewScheme()
+		require.NoError(t, v1alpha1.AddToScheme(scheme))
+		kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cr).Build()
+		service := &workloadClusterFeedbackTestClient{}
+		reconciler := newWorkloadClusterFeedbackReconciler(kube, service, cr.Namespace)
+		key := types.NamespacedName{Namespace: cr.Namespace, Name: cr.Name}
+		_, err := reconciler.Reconcile(t.Context(), ctrl.Request{NamespacedName: key})
+		require.NoError(t, err)
+		require.Nil(t, service.update)
+		require.Zero(t, service.signalCall)
+		if deleting {
+			require.True(t, apierrors.IsNotFound(kube.Get(t.Context(), key, cr)))
+		}
+	}
+}
+
+func TestWorkloadClusterFeedbackWaitsForCurrentLabelObservation(t *testing.T) {
+	registration := testMaaSSpokeRegistration("site-a", "")
+	registration.SetStatus(privatev1.WorkloadClusterStatus_builder{
+		Conditions: []*privatev1.WorkloadClusterCondition{{Type: "LabelsReconciled", Status: "Unknown", Reason: "ObservationPending"}},
+	}.Build())
+	cr := &v1alpha1.WorkloadCluster{}
+	kube := projectedSpokeTestClient(t, registration.GetId())
+	require.NoError(t, kube.Get(t.Context(), types.NamespacedName{Namespace: "osac", Name: registration.GetId()}, cr))
+	cr.Generation = 2
+	cr.Status.ObservedGeneration = 2
+	cr.Status.Conditions = []v1alpha1.WorkloadClusterCondition{
+		{Type: "LabelsReconciled", Status: metav1.ConditionTrue, Reason: "LabelsApplied"},
+		{Type: "Available", Status: metav1.ConditionTrue, Reason: "ManagedClusterAvailable"},
+	}
+	registration.GetSpec().GetMaasSpokeConfig().SetManagedClusterLabels(map[string]string{"location": "east"})
+	check := func(expected string) {
+		t.Helper()
+		require.NoError(t, syncWorkloadClusterStatus(t.Context(), cr, registration))
+		reasons := map[string]string{}
+		for _, condition := range registration.GetStatus().GetConditions() {
+			reasons[condition.GetType()] = condition.GetReason()
+		}
+		require.Equal(t, map[string]string{"LabelsReconciled": expected, "Available": "ManagedClusterAvailable"}, reasons)
+	}
+	all := cr.Status.Conditions
+	cr.Status.Conditions = all[1:]
+	check("ObservationPending")
+	cr.Status.Conditions = all
+	check("ObservationPending")
+	cr.Spec.MaasSpokeConfig.ManagedClusterLabels = map[string]string{"location": "east"}
+	cr.Generation++
+	require.True(t, workloadClusterMatchesRegistration(cr, registration))
+	check("ObservationPending")
+	cr.Status.ObservedGeneration = cr.Generation
+	check("LabelsApplied")
 }

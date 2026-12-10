@@ -19,10 +19,12 @@ limitations under the License.
 package contract
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,9 +33,10 @@ import (
 
 // policyRule mirrors rbac.authorization.k8s.io/v1.PolicyRule for YAML parsing.
 type policyRule struct {
-	APIGroups []string `yaml:"apiGroups"`
-	Resources []string `yaml:"resources"`
-	Verbs     []string `yaml:"verbs"`
+	APIGroups     []string `yaml:"apiGroups"`
+	Resources     []string `yaml:"resources"`
+	ResourceNames []string `yaml:"resourceNames"`
+	Verbs         []string `yaml:"verbs"`
 }
 
 // clusterRole is a minimal representation of a ClusterRole for YAML parsing.
@@ -44,9 +47,10 @@ type clusterRole struct {
 	Rules      []policyRule `yaml:"rules"`
 }
 
-// crMetadata captures the name field for identifying the right ClusterRole.
+// crMetadata identifies a role or binding and its scope.
 type crMetadata struct {
-	Name string `yaml:"name"`
+	Name      string `yaml:"name"`
+	Namespace string `yaml:"namespace"`
 }
 
 // hubAccessTemplatePath is the path to the hub-access template relative to
@@ -343,29 +347,33 @@ func TestHubAccessWorkloadClusterVerbsAreLimitedToProjection(t *testing.T) {
 	roles := loadHubAccessClusterRoles(t)
 	cr := findMainHubAccessRole(t, roles)
 
-	for _, test := range []struct {
-		resource string
-		want     []string
-	}{
-		{resource: "workloadclusters", want: []string{"create", "delete", "get", "patch"}},
-	} {
-		got, ok := clusterRoleRuleVerbs(cr, "osac.openshift.io", []string{test.resource})
-		if !ok {
-			t.Fatalf("no hub-access rule found for %s", test.resource)
+	verbs := map[string]bool{}
+	for _, rule := range cr.Rules {
+		namesWorkloadClusters := slices.Contains(rule.Resources, "workloadclusters") ||
+			slices.Contains(rule.Resources, "workloadclusters/status")
+		if namesWorkloadClusters && !slices.Equal(rule.APIGroups, []string{"osac.openshift.io"}) {
+			t.Errorf("WorkloadCluster access must be scoped to its OSAC API group: %v", rule)
 		}
-		gotSet, wantSet := toSet(got), toSet(test.want)
-		if len(gotSet) != len(wantSet) {
-			t.Errorf("%s verbs = %v, want only %v", test.resource, got, test.want)
+		if !slices.Contains(rule.APIGroups, "osac.openshift.io") && !slices.Contains(rule.APIGroups, "*") {
 			continue
 		}
-		for verb := range wantSet {
-			if !gotSet[verb] {
-				t.Errorf("%s verbs = %v, missing required %q", test.resource, got, verb)
+		for _, resource := range rule.Resources {
+			switch resource {
+			case "*", "*/status", "workloadclusters/status":
+				t.Errorf("hub-access grants WorkloadCluster status access through %q: %v", resource, rule.Verbs)
+			case "workloadclusters":
+				if len(rule.ResourceNames) != 0 {
+					t.Errorf("projection must cover all registration IDs; restricted rule: %v", rule)
+				}
+				for _, verb := range rule.Verbs {
+					verbs[verb] = true
+				}
 			}
 		}
 	}
-	if _, found := clusterRoleRuleVerbs(cr, "osac.openshift.io", []string{"workloadclusters/status"}); found {
-		t.Error("Fulfillment hub-access must not patch WorkloadCluster status; the MaaS operator owns that status")
+	want := toSet([]string{"create", "delete", "get", "patch"})
+	if !maps.Equal(verbs, want) {
+		t.Errorf("WorkloadCluster projection verbs = %v, want %v", verbs, want)
 	}
 }
 

@@ -8,9 +8,34 @@ source "${SCRIPT_DIR}/demo-env.sh"
 OSAC_CLUSTER_NAME="${OSAC_CLUSTER_NAME:-osac-maas-demo}"
 MAAS_CLUSTER_NAME="${MAAS_CLUSTER_NAME:-aigrid-maas-demo}"
 DEMO_DIR="${OSAC_MAAS_DEMO_DIR:-${TMPDIR:-/tmp}/osac-6488-maas-demo}"
+DEMO_DIR="$(realpath -ms -- "$DEMO_DIR")"
 ENV_FILE="${DEMO_DIR}/demo.env"
 DEMO_MARKER="${DEMO_DIR}/.osac-maas-demo"
+case "${1:-}" in
+  --setup-only|--cleanup-only) maas_demo_lock -x ;;
+  "") maas_demo_lock -s ;;
+esac
 maas_demo_load_env "$DEMO_DIR" "$ENV_FILE" "$DEMO_MARKER" || exit 1
+# The marker stores the two requested names followed by the clusters this
+# setup attempted to create. Reused clusters stay outside cleanup ownership.
+owned_clusters=()
+if [[ -s "$DEMO_MARKER" ]]; then
+  maas_demo_validate_owner "$DEMO_DIR" "$DEMO_MARKER" || exit 1
+  mapfile -t cluster_names <"$DEMO_MARKER"
+  if (( ${#cluster_names[@]} < 2 || ${#cluster_names[@]} > 4 )) || [[ -z "${cluster_names[0]}" || -z "${cluster_names[1]}" ]]; then
+    echo "Error: invalid cluster names in $DEMO_MARKER" >&2
+    exit 1
+  fi
+  OSAC_CLUSTER_NAME="${cluster_names[0]}"
+  MAAS_CLUSTER_NAME="${cluster_names[1]}"
+  owned_clusters=("${cluster_names[@]:2}")
+  for name in "${owned_clusters[@]}"; do
+    if [[ "$name" != "$OSAC_CLUSTER_NAME" && "$name" != "$MAAS_CLUSTER_NAME" ]]; then
+      echo "Error: unexpected cleanup target in $DEMO_MARKER" >&2
+      exit 1
+    fi
+  done
+fi
 OSAC_HOST_KUBECONFIG="${DEMO_DIR}/osac-host.kubeconfig"
 MAAS_HOST_KUBECONFIG="${DEMO_DIR}/maas-host.kubeconfig"
 OSAC_HUB_KUBECONFIG="${DEMO_DIR}/osac-hub-internal.kubeconfig"
@@ -29,6 +54,10 @@ validate_demo_dir() {
   [[ "$(basename -- "$DEMO_DIR")" == "osac-6488-maas-demo" ]] ||
     fail "demo directory must be named osac-6488-maas-demo: $DEMO_DIR"
   [[ ! -L "$DEMO_DIR" ]] || fail "refusing to use a symlink as the demo directory: $DEMO_DIR"
+  local subdir
+  for subdir in bin cli-config; do
+    [[ ! -L "$DEMO_DIR/$subdir" ]] || fail "refusing to use a symlink as a demo subdirectory: $subdir"
+  done
 }
 
 require_command() {
@@ -36,7 +65,9 @@ require_command() {
 }
 
 cluster_exists() {
-  kind get clusters | grep -Fxq "$1"
+  local clusters
+  clusters="$(kind get clusters)" || fail "could not list Kind clusters"
+  grep -Fxq -- "$1" <<<"$clusters"
 }
 
 export_kubeconfig() {
@@ -46,13 +77,36 @@ export_kubeconfig() {
   chmod 600 "$output"
 }
 
+# The read-only marker mount identifies each owned node, including nodes
+# created by a setup that stopped before Kind exported a kubeconfig.
+cluster_owner() {
+  podman inspect --type container --format \
+    '{{range .Mounts}}{{if eq .Destination "/run/osac-maas-demo-owner"}}{{.Source}}{{end}}{{end}}' "$1-control-plane"
+}
+
 create_cluster() {
   local name="$1" kubeconfig="$2" config="$3"
+  local owner
   if cluster_exists "$name"; then
+    owner="$(cluster_owner "$name")"
+    [[ -z "$owner" || "$owner" == "$DEMO_MARKER" ]] || fail "Kind cluster '$name' belongs to a different demo directory"
     echo "Using existing Kind cluster '$name'."
   else
+    # Persist ownership before Kind can leave a partially created node.
+    if ! printf '%s\n' "${owned_clusters[@]}" | grep -Fx -- "$name" >/dev/null; then
+      printf '%s\n' "$name" >>"$DEMO_MARKER"
+      owned_clusters+=("$name")
+    fi
     echo "Creating Podman-backed Kind cluster '$name'."
-    kind create cluster --name "$name" --config "$config" --kubeconfig "$kubeconfig" --wait 120s
+    local owned_config="${DEMO_DIR}/owned-kind-config.yaml"
+    cp -- "$config" "$owned_config"
+    # Both templates define a single control-plane node.
+    {
+      printf '\n    extraMounts:\n      - hostPath: '
+      jq -Rn --arg marker "$DEMO_MARKER" '$marker'
+      printf '        containerPath: /run/osac-maas-demo-owner\n        readOnly: true\n'
+    } >>"$owned_config"
+    kind create cluster --name "$name" --config "$owned_config" --kubeconfig "$kubeconfig" --wait 120s
   fi
   export_kubeconfig "$name" "$kubeconfig"
 }
@@ -71,28 +125,40 @@ make_internal_kubeconfig() {
 }
 
 write_env_file() {
-  mkdir -p "$DEMO_DIR"
-  {
-    printf 'export OSAC_MAAS_DEMO_DIR=%q\n' "$DEMO_DIR"
-    printf 'export OSAC_CLUSTER_NAME=%q\n' "$OSAC_CLUSTER_NAME"
-    printf 'export MAAS_CLUSTER_NAME=%q\n' "$MAAS_CLUSTER_NAME"
-    printf 'export KUBECONFIG=%q\n' "$OSAC_HOST_KUBECONFIG"
-    printf 'export OSAC_NAMESPACE=%q\n' "osac"
-    printf 'export OSAC_CLI_PATH=%q\n' "${DEMO_DIR}/bin/osac"
-    printf 'export OSAC_CONFIG=%q\n' "${DEMO_DIR}/cli-config"
-    printf 'export OSAC_FULFILLMENT_ADDRESS=%q\n' "fulfillment-api.osac.localhost:8443"
-    printf 'export OSAC_FULFILLMENT_PRIVATE_ADDRESS=%q\n' "fulfillment-internal-api.osac.localhost:8443"
-    printf 'export OSAC_HUB_KUBECONFIG=%q\n' "$OSAC_HUB_KUBECONFIG"
-    printf 'export MAAS_HOST_KUBECONFIG=%q\n' "$MAAS_HOST_KUBECONFIG"
-    printf 'export MAAS_OPERATOR_KUBECONFIG=%q\n' "$MAAS_OPERATOR_KUBECONFIG"
-  } >"$ENV_FILE"
-  chmod 600 "$ENV_FILE"
+  local api_port="$1" temporary
+  temporary="$(mktemp --tmpdir="$DEMO_DIR" .demo.env.XXXXXXXX)"
+  printf 'export %s=%q\n' \
+    OSAC_MAAS_DEMO_DIR "$DEMO_DIR" \
+    OSAC_CLUSTER_NAME "$OSAC_CLUSTER_NAME" \
+    MAAS_CLUSTER_NAME "$MAAS_CLUSTER_NAME" \
+    KUBECONFIG "$OSAC_HOST_KUBECONFIG" \
+    OSAC_NAMESPACE "osac" \
+    OSAC_CLI_PATH "${DEMO_DIR}/bin/osac" \
+    OSAC_CONFIG "${DEMO_DIR}/cli-config" \
+    OSAC_FULFILLMENT_ADDRESS "fulfillment-api.osac.localhost:$api_port" \
+    OSAC_FULFILLMENT_PRIVATE_ADDRESS "fulfillment-internal-api.osac.localhost:$api_port" \
+    OSAC_HUB_KUBECONFIG "$OSAC_HUB_KUBECONFIG" \
+    MAAS_HOST_KUBECONFIG "$MAAS_HOST_KUBECONFIG" \
+    MAAS_OPERATOR_KUBECONFIG "$MAAS_OPERATOR_KUBECONFIG" >"$temporary"
+  mv -fT -- "$temporary" "$ENV_FILE"
 }
 
 setup() {
   validate_demo_dir
-  if [[ -e "$DEMO_DIR" && ! -f "$DEMO_MARKER" ]]; then
-    [[ -d "$DEMO_DIR" ]] || fail "demo path exists and is not a directory: $DEMO_DIR"
+  [[ "$OSAC_CLUSTER_NAME" != "$MAAS_CLUSTER_NAME" ]] || fail "OSAC and MaaS need distinct Kind cluster names"
+  maas_demo_validate_parent "$DEMO_DIR"
+  mkdir -p -- "$(dirname -- "$DEMO_DIR")"
+  maas_demo_validate_parent "$DEMO_DIR"
+  for command in kind podman kubectl oc jq go make helm uv; do
+    require_command "$command"
+  done
+  if [[ -e "$DEMO_MARKER" || -L "$DEMO_MARKER" ]]; then
+    maas_demo_validate_owner "$DEMO_DIR" "$DEMO_MARKER" || exit 1
+  elif [[ -e "$DEMO_DIR" || -L "$DEMO_DIR" ]]; then
+    [[ -d "$DEMO_DIR" && ! -L "$DEMO_DIR" && -O "$DEMO_DIR" ]] || fail "untrusted existing demo directory: $DEMO_DIR"
+    local dir_mode
+    dir_mode="$(stat -c '%a' -- "$DEMO_DIR")"
+    (( (8#$dir_mode & 0022) == 0 )) || fail "demo directory is writable by other users: $DEMO_DIR"
     local only_cli_config=false
     if [[ -d "${DEMO_DIR}/cli-config" && ! -L "${DEMO_DIR}/cli-config" &&
       -f "${DEMO_DIR}/cli-config/config.json" && ! -L "${DEMO_DIR}/cli-config/config.json" ]] &&
@@ -106,16 +172,17 @@ setup() {
     else
       echo "Reusing the demo CLI config left by the previous cleanup."
     fi
+  else
+    mkdir -m 700 -- "$DEMO_DIR" || fail "could not exclusively create demo directory: $DEMO_DIR"
   fi
-  for command in kind podman kubectl oc jq go make helm uv; do
-    require_command "$command"
-  done
-  mkdir -p "$DEMO_DIR"
-  [[ -O "$DEMO_DIR" ]] || fail "demo directory is not owned by the current user: $DEMO_DIR"
   chmod 700 "$DEMO_DIR"
-  : >"$DEMO_MARKER"
+  if [[ ! -s "$DEMO_MARKER" ]]; then
+    printf '%s\n' "$OSAC_CLUSTER_NAME" "$MAAS_CLUSTER_NAME" >"$DEMO_MARKER"
+  fi
   chmod 600 "$DEMO_MARKER"
 
+  # A failed repeat setup must not advertise the previous deployment as ready.
+  rm -f -- "$ENV_FILE"
   local osac_kind_config="${OSAC_ROOT}/osac-installer/kind-config.yaml"
   local maas_kind_config="${DEMO_DIR}/maas-kind-config.yaml"
   cat >"$maas_kind_config" <<'EOF'
@@ -126,6 +193,13 @@ nodes:
 EOF
 
   create_cluster "$OSAC_CLUSTER_NAME" "$OSAC_HOST_KUBECONFIG" "$osac_kind_config"
+  local binding api_port
+  binding="$(podman port "${OSAC_CLUSTER_NAME}-control-plane" 30443/tcp)" ||
+    fail "the OSAC Kind cluster must publish TCP port 30443; use osac-installer/kind-config.yaml"
+  # Podman may list IPv4 and IPv6 mappings on separate lines.
+  binding="${binding%%$'\n'*}"
+  api_port="${binding##*:}"
+  [[ "$api_port" =~ ^[0-9]+$ ]] || fail "the OSAC Kind cluster has no published port for 30443/tcp"
   create_cluster "$MAAS_CLUSTER_NAME" "$MAAS_HOST_KUBECONFIG" "$maas_kind_config"
 
   make -C "${OSAC_ROOT}/fulfillment-service" image-build \
@@ -162,27 +236,57 @@ EOF
 
   make_internal_kubeconfig "$OSAC_HOST_KUBECONFIG" "$OSAC_HUB_KUBECONFIG" "$OSAC_CLUSTER_NAME"
   make_internal_kubeconfig "$MAAS_HOST_KUBECONFIG" "$MAAS_OPERATOR_KUBECONFIG" "$MAAS_CLUSTER_NAME"
-  kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" apply \
-    -f "${SCRIPT_DIR}/managedcluster-crd.yaml"
+  local crd
+  crd="$(kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" --request-timeout=10s get \
+    crd managedclusters.cluster.open-cluster-management.io --ignore-not-found -o json)"
+  if [[ -z "$crd" ]]; then
+    kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" create -f "${SCRIPT_DIR}/managedcluster-crd.yaml"
+  elif ! jq -e 'any(.spec.versions[]; .name == "v1" and .served and (.subresources | has("status")))' <<<"$crd" >/dev/null; then
+    fail "existing ManagedCluster CRD must serve v1 with its status subresource"
+  fi
 
-  write_env_file
+  kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" wait --for=condition=Established --timeout=60s \
+    crd/managedclusters.cluster.open-cluster-management.io
+  local deadline=$((SECONDS + 60))
+  until kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" --request-timeout=3s get \
+    --raw '/apis/cluster.open-cluster-management.io/v1/managedclusters?limit=1' >/dev/null; do
+    ((SECONDS < deadline)) || fail "ManagedCluster API did not become ready"
+    sleep 1
+  done
+  local cli="${DEMO_DIR}/bin/osac" token_script
+  printf -v token_script 'kubectl --kubeconfig %q create token admin -n osac --duration=4h' "$OSAC_HOST_KUBECONFIG"
+  deadline=$((SECONDS + 60))
+  until timeout 8s "$cli" --config "${DEMO_DIR}/cli-config" login --private --insecure \
+      --address "fulfillment-internal-api.osac.localhost:$api_port" --token-script "$token_script" >/dev/null &&
+    timeout 8s "$cli" --config "${DEMO_DIR}/cli-config" get hubs --output json >/dev/null; do
+    ((SECONDS < deadline)) || fail "the private Fulfillment API is unavailable on port $api_port"
+    sleep 1
+  done
+  write_env_file "$api_port"
   echo
   echo "Demo environment is ready. In a new shell run:"
-  printf '  source %q\n' "$ENV_FILE"
-  printf '  %q\n' "${SCRIPT_DIR}/demo.sh"
+  printf '  OSAC_MAAS_DEMO_DIR=%q %q add-hub\n' "$DEMO_DIR" "${SCRIPT_DIR}/demo.sh"
   echo "The E2E test also runs here with:"
-  printf '  %q\n' "${SCRIPT_DIR}/run-kind.sh"
+  printf '  OSAC_MAAS_DEMO_DIR=%q %q\n' "$DEMO_DIR" "${SCRIPT_DIR}/run-kind.sh"
 }
 
 cleanup() {
   validate_demo_dir
-  [[ -f "$DEMO_MARKER" ]] || fail "refusing cleanup; demo ownership marker is missing: $DEMO_MARKER"
-  for name in "$OSAC_CLUSTER_NAME" "$MAAS_CLUSTER_NAME"; do
+  [[ -e "$DEMO_DIR" ]] || return 0
+  maas_demo_validate_owner "$DEMO_DIR" "$DEMO_MARKER" || exit 1
+  rm -f -- "$ENV_FILE"
+  local name owner
+  for name in "${owned_clusters[@]}"; do
     if cluster_exists "$name"; then
-      kind delete cluster --name "$name"
+      owner="$(cluster_owner "$name")"
+      if [[ "$owner" == "$DEMO_MARKER" ]]; then
+        kind delete cluster --name "$name"
+      else
+        echo "Preserving Kind cluster '$name': its node has no ownership marker from this directory."
+      fi
     fi
   done
-  rm -f -- "$ENV_FILE" "${DEMO_DIR}/maas-kind-config.yaml" \
+  rm -f -- "${DEMO_DIR}"/.demo.env.???????? "${DEMO_DIR}/owned-kind-config.yaml" "${DEMO_DIR}/maas-kind-config.yaml" \
     "$OSAC_HUB_KUBECONFIG" "$MAAS_OPERATOR_KUBECONFIG" \
     "$OSAC_HOST_KUBECONFIG" "$MAAS_HOST_KUBECONFIG" "${DEMO_DIR}/bin/osac" \
     "${DEMO_DIR}/cli-config/config.json"

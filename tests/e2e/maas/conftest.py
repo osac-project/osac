@@ -58,6 +58,4 @@ def tenant_custom_resources(namespace: str) -> None:
             f"  namespace: {namespace}\n"
             "spec: {}\n"
         )
-        subprocess.run(
-            ["kubectl", "apply", "-f", "-"], input=manifest, text=True, capture_output=True, check=True, timeout=120
-        )
+        subprocess.run(["kubectl", "apply", "-f", "-"], input=manifest, text=True, check=True, timeout=120)

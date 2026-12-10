@@ -38,8 +38,10 @@ const (
 // +kubebuilder:validation:XValidation:rule="!self.clusterTypes.exists(t, t == 'MAAS_SPOKE') || size(self.maasSpokeConfig.maasHub) > 0",message="a MaaS spoke must reference its MaaS Hub WorkloadCluster"
 type WorkloadClusterSpec struct {
 	// +kubebuilder:validation:Required
+	// +kubebuilder:validation:MinLength=1
 	SourceHub string `json:"sourceHub"`
-	Secret    string `json:"secret,omitempty"`
+	// +kubebuilder:validation:MinLength=1
+	Secret string `json:"secret,omitempty"`
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:MaxItems=4
 	// +listType=set
@@ -53,7 +55,6 @@ type MaasHubConfig struct {
 	Namespace string `json:"namespace"`
 }
 
-// +kubebuilder:validation:XValidation:rule="(has(self.autoDiscovered) && self.autoDiscovered) == (has(oldSelf.autoDiscovered) && oldSelf.autoDiscovered)",message="autoDiscovered is immutable"
 type MaasSpokeConfig struct {
 	// +kubebuilder:validation:Required
 	MaasHub              string            `json:"maasHub"`
@@ -64,6 +65,10 @@ type MaasSpokeConfig struct {
 }
 
 type WorkloadClusterStatus struct {
+	// ObservedGeneration identifies the spoke spec used to evaluate LabelsReconciled.
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// WatchID distinguishes Hub status writes across credential replacements.
+	WatchID                string                     `json:"watchID,omitempty"`
 	Conditions             []WorkloadClusterCondition `json:"conditions,omitempty"`
 	ManagedClusterIdentity string                     `json:"managedClusterIdentity,omitempty"`
 }
@@ -79,6 +84,7 @@ type WorkloadClusterCondition struct {
 
 // WorkloadCluster registers a provider-managed Kubernetes cluster for OSAC workloads.
 // +kubebuilder:object:root=true
+// +kubebuilder:validation:XValidation:rule="(has(self.spec) && has(self.spec.maasSpokeConfig) && has(self.spec.maasSpokeConfig.autoDiscovered) && self.spec.maasSpokeConfig.autoDiscovered) == (has(oldSelf.spec) && has(oldSelf.spec.maasSpokeConfig) && has(oldSelf.spec.maasSpokeConfig.autoDiscovered) && oldSelf.spec.maasSpokeConfig.autoDiscovered)",message="autoDiscovered is immutable"
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:scope=Namespaced,shortName=wc
 // +kubebuilder:printcolumn:name="TYPES",type=string,JSONPath=`.spec.clusterTypes`
@@ -87,7 +93,8 @@ type WorkloadCluster struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   WorkloadClusterSpec   `json:"spec,omitempty"`
+	// +kubebuilder:validation:Required
+	Spec   WorkloadClusterSpec   `json:"spec"`
 	Status WorkloadClusterStatus `json:"status,omitempty"`
 }
 

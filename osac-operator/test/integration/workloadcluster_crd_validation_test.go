@@ -21,6 +21,20 @@ import (
 )
 
 var _ = Describe("WorkloadCluster CRD validation", Label("maas", "crd"), func() {
+	It("requires a registration spec", func() {
+		expectCreateRejected(unmanaged(newObject("WorkloadCluster", crdName("wc-no-spec"), nil)), "spec")
+	})
+
+	It("requires nonempty Hub and credential references", func() {
+		expectCreateRejected(unmanaged(newObject("WorkloadCluster", crdName("wc-empty-source"), map[string]any{
+			"sourceHub": "", "clusterTypes": []any{"VMAAS"},
+		})), "sourceHub")
+		expectCreateRejected(unmanaged(newObject("WorkloadCluster", crdName("wc-empty-secret"), map[string]any{
+			"sourceHub": "source-hub-id", "clusterTypes": []any{"MAAS_HUB"},
+			"secret": "", "maasHubConfig": map[string]any{"namespace": "ai-grid"},
+		})), "secret")
+	})
+
 	It("rejects a registration with both MaaS roles", func() {
 		expectCreateRejected(unmanaged(newObject("WorkloadCluster", crdName("wc-role"), map[string]any{
 			"sourceHub":    "source-hub-id",
@@ -34,5 +48,20 @@ var _ = Describe("WorkloadCluster CRD validation", Label("maas", "crd"), func() 
 				"role":    "INFERENCE",
 			},
 		})), "a WorkloadCluster cannot be both a MaaS Hub and a MaaS spoke")
+	})
+
+	It("preserves spoke discovery provenance across config changes", func() {
+		name := crdName("wc-discovered")
+		mustCreate(unmanaged(newObject("WorkloadCluster", name, map[string]any{
+			"sourceHub":    "source-hub-id",
+			"clusterTypes": []any{"MAAS_SPOKE"},
+			"maasSpokeConfig": map[string]any{
+				"maasHub": "hub-id", "role": "INFERENCE", "autoDiscovered": true,
+			},
+		})))
+		expectPatchAccepted("WorkloadCluster", name, `{"spec":{"maasSpokeConfig":{"role":"INGRESS"}}}`)
+		expectPatchRejected("WorkloadCluster", name,
+			`{"spec":{"clusterTypes":["VMAAS"],"maasSpokeConfig":null}}`, "autoDiscovered is immutable")
+		expectPatchRejected("WorkloadCluster", name, `{"spec":null}`, "spec")
 	})
 })

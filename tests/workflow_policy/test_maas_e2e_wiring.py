@@ -26,17 +26,30 @@ def test_maas_e2e_runs_for_approved_prs_and_merge_queue_and_cleans_up() -> None:
     pr_workflow = _load(".github/workflows/e2e-pr-maas.yml")
     assert pr_workflow["name"] == "E2E MaaS PR suite"
     assert pr_workflow["jobs"]["verify"]["uses"].endswith("suite-inputs.yml@26212c8cf3db3613f7f20cf9c96ac0c4071b5048")
-    assert pr_workflow["jobs"]["maas"]["needs"] == "verify"
+    pr_job = pr_workflow["jobs"]["maas"]
+    assert pr_job["needs"] == "verify"
+    assert pr_job["uses"] == "./.github/workflows/e2e-maas-full-install.yml"
+    assert "if" not in pr_workflow["jobs"]["verify"] and "if" not in pr_job
+    for key in ("repo", "sha"):
+        verified_input = pr_workflow["jobs"]["verify"]["with"][key]
+        assert verified_input == "${{ inputs." + key + " }}"
+        assert pr_job["with"][key] == verified_input
 
     assert "E2E MaaS PR suite" in _load(".github/workflows/e2e-pr.yml")[True]["workflow_run"]["workflows"]
     assert "E2E MaaS PR suite" in _load(".github/workflows/e2e-pr-rerun.yml")[True]["workflow_run"]["workflows"]
 
     queue_job = _load(".github/workflows/e2e-queue.yml")["jobs"]["maas"]
-    assert queue_job["uses"] == "./.github/workflows/e2e-maas-full-install.yml"
-    assert '"maas"' in queue_job["if"]
+    assert queue_job["uses"] == pr_job["uses"]
+    assert queue_job["with"] == {"repo": "${{ github.repository }}", "sha": "${{ github.event.merge_group.head_sha }}"}
+    assert queue_job["if"] == (
+        "${{ always() && needs.plan.result == 'success' && "
+        """contains(needs.plan.outputs.suites, '"maas"') }}"""
+    )
 
     reusable = _load(".github/workflows/e2e-maas-full-install.yml")
-    steps = reusable["jobs"]["maas-e2e"]["steps"]
+    job = reusable["jobs"]["maas-e2e"]
+    assert "if" not in job
+    steps = job["steps"]
     checkout = next(step for step in steps if step.get("name") == "Check out the selected commit")
     assert checkout["with"]["ref"] == "${{ inputs.sha }}"
     assert checkout["with"]["repository"] == "${{ inputs.repo }}"
@@ -46,5 +59,7 @@ def test_maas_e2e_runs_for_approved_prs_and_merge_queue_and_cleans_up() -> None:
     test_index = next(i for i, step in enumerate(steps) if step.get("run") == "tests/e2e/maas/run-kind.sh")
     cleanup = next(step for step in steps if step.get("name") == "Clean up Kind clusters")
     assert cleanup["if"] == "always()"
+    assert "tests/e2e/maas/run-kind.sh --cleanup-only" in [line.strip() for line in cleanup["run"].splitlines()]
     cleanup_index = steps.index(cleanup)
     assert setup_index < test_index < cleanup_index
+    assert all("if" not in step for step in (checkout, steps[setup_index], steps[test_index]))

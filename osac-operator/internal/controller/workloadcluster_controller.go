@@ -16,6 +16,7 @@ import (
 	"slices"
 
 	"google.golang.org/grpc"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
@@ -83,18 +84,23 @@ func (r *WorkloadClusterReconciler) SetupWithManager(mgr mcmanager.Manager) erro
 func (r *WorkloadClusterReconciler) Reconcile(ctx context.Context, request ctrl.Request) (ctrl.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, maasReconciliationTimeout)
 	defer cancel()
+	if request.Namespace != r.namespace {
+		return ctrl.Result{}, nil
+	}
 	registration := &v1alpha1.WorkloadCluster{}
 	if err := r.Client.Get(ctx, request.NamespacedName, registration); err != nil {
-		return ctrl.Result{}, clnt.IgnoreNotFound(err)
-	}
-	if registration.Namespace != r.namespace {
-		return ctrl.Result{}, nil
+		if apierrors.IsNotFound(err) {
+			r.maas.forgetHub(request.Name)
+			return ctrl.Result{}, nil
+		}
+		return ctrl.Result{}, err
 	}
 	switch {
 	case hasWorkloadClusterType(registration, v1alpha1.WorkloadClusterTypeMaaSHub),
 		hasWorkloadClusterType(registration, v1alpha1.WorkloadClusterTypeMaaSSpoke):
 		return r.maas.reconcileRegistration(ctx, registration)
 	default:
+		r.maas.forgetHub(registration.Name)
 		return ctrl.Result{}, nil
 	}
 }

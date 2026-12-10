@@ -37,6 +37,8 @@ type Bridge[O clnt.Object, R proto.Message] struct {
 	Client    clnt.Client
 	Finalizer string
 	IDLabel   string
+	// RequireNameMatchesID applies to projections named with the Fulfillment ID.
+	RequireNameMatchesID bool
 
 	// Kind and IDKey are used only for log messages (e.g. "Subnet", "subnetID").
 	Kind  string
@@ -103,7 +105,7 @@ func (b *Bridge[O, R]) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Re
 	// created by the fulfillment service. Remove our finalizer if the CR
 	// is being deleted; otherwise ignore.
 	id, ok := object.GetLabels()[b.IDLabel]
-	if !ok {
+	if !ok || (b.RequireNameMatchesID && id != object.GetName()) {
 		if !object.GetDeletionTimestamp().IsZero() && controllerutil.ContainsFinalizer(object, b.Finalizer) {
 			log.Info("CR without ID label is being deleted, removing feedback finalizer",
 				"kind", b.Kind)

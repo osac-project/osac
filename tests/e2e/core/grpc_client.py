@@ -119,27 +119,6 @@ class GRPCClient:
             run(*self._build_args(service=service, data=data, emit_defaults=emit_defaults), timeout=timeout)
         )
 
-    def list_workloadclusters(self, *, filter_expr: str | None = None) -> list[dict[str, Any]]:
-        """List all private WorkloadCluster registrations, following every page."""
-        items: list[dict[str, Any]] = []
-        offset = 0
-        while True:
-            data: dict[str, Any] = {"offset": offset, "limit": 100}
-            if filter_expr:
-                data["filter"] = filter_expr
-            response = self.call(service=f"{PRIVATE_API}.WorkloadClusters/List", data=data)
-            page = response.get("items", [])
-            if not page:
-                return items
-            items.extend(page)
-            offset += len(page)
-            if offset >= response.get("total", offset):
-                return items
-
-    def list_hubs(self) -> list[dict[str, Any]]:
-        """List private OSAC Hub registrations."""
-        return self.call(service=f"{PRIVATE_API}.Hubs/List").get("items", [])
-
     def create_compute_instance(
         self,
         *,

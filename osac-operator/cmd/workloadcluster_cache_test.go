@@ -13,6 +13,8 @@ package main
 import (
 	"testing"
 
+	"google.golang.org/grpc"
+
 	v1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -48,5 +50,16 @@ func TestMergeCacheOptionsPreservesObjectScopes(t *testing.T) {
 		default:
 			t.Fatalf("unexpected cache object type %T", object)
 		}
+	}
+}
+
+func TestWorkloadClusterControllersSkipUnconfiguredNamespace(t *testing.T) {
+	t.Setenv(envTenantNamespace, "")
+	if err := setupWorkloadClusterControllers(nil, &grpc.ClientConn{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envTenantNamespace, "osac")
+	if err := setupWorkloadClusterControllers(nil, nil); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -55,7 +55,8 @@ func newWorkloadClusterFeedbackReconciler(
 	r.bridge = &feedback.Bridge[*v1alpha1.WorkloadCluster, *privatev1.WorkloadCluster]{
 		Client: hubClient, Finalizer: workloadClusterFeedbackFinalizer,
 		IDLabel: workloadClusterIDLabel, Kind: "WorkloadCluster", IDKey: "workloadClusterID",
-		NewObject: func() *v1alpha1.WorkloadCluster { return &v1alpha1.WorkloadCluster{} },
+		RequireNameMatchesID: true,
+		NewObject:            func() *v1alpha1.WorkloadCluster { return &v1alpha1.WorkloadCluster{} },
 		Fetch: func(ctx context.Context, id string) (*privatev1.WorkloadCluster, error) {
 			response, err := client.Get(ctx, privatev1.WorkloadClustersGetRequest_builder{Id: id}.Build())
 			if err != nil {
@@ -72,14 +73,12 @@ func newWorkloadClusterFeedbackReconciler(
 		},
 		Save: func(ctx context.Context, object *privatev1.WorkloadCluster) error {
 			_, err := client.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
-				Object: object, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+				Object: object, Lock: true, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
 					"status.conditions", "status.managed_cluster_identity",
 				}},
 			}.Build())
-			if err != nil {
-				return err
-			}
-			_, err = client.Signal(ctx, privatev1.WorkloadClustersSignalRequest_builder{Id: object.GetId()}.Build())
+			// The WorkloadCluster database trigger enqueues the update for Fulfillment
+			// reconciliation in the same transaction as the status write.
 			return err
 		},
 		Signal: func(ctx context.Context, id string) error {
@@ -117,13 +116,23 @@ func (r *WorkloadClusterFeedbackReconciler) Reconcile(ctx context.Context, reque
 func syncWorkloadClusterStatus(
 	_ context.Context, object *v1alpha1.WorkloadCluster, remote *privatev1.WorkloadCluster,
 ) error {
+	if object.Name != remote.GetId() {
+		return nil
+	}
 	if len(object.Status.Conditions) == 0 && object.Status.ManagedClusterIdentity == "" {
 		return nil
 	}
 	status := remote.GetStatus()
 	if len(object.Status.Conditions) > 0 {
 		conditions := make([]*privatev1.WorkloadClusterCondition, 0, len(object.Status.Conditions))
+		labelObserved := false
 		for _, condition := range object.Status.Conditions {
+			if condition.Type == labelsReconciledCondition {
+				if object.Status.ObservedGeneration != object.Generation || !workloadClusterMatchesRegistration(object, remote) {
+					continue
+				}
+				labelObserved = true
+			}
 			converted := privatev1.WorkloadClusterCondition_builder{
 				Type: condition.Type, Status: string(condition.Status), Reason: condition.Reason, Message: condition.Message,
 			}.Build()
@@ -134,6 +143,14 @@ func syncWorkloadClusterStatus(
 				converted.SetLastObservedTime(timestamppb.New(condition.LastObservedTime.Time))
 			}
 			conditions = append(conditions, converted)
+		}
+		if !labelObserved {
+			for _, stored := range status.GetConditions() {
+				if stored.GetType() == labelsReconciledCondition {
+					conditions = append(conditions, stored)
+					break
+				}
+			}
 		}
 		status.SetConditions(conditions)
 	}

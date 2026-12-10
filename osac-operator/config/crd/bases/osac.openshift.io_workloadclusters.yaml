@@ -90,13 +90,11 @@ spec:
                 - maasHub
                 - role
                 type: object
-                x-kubernetes-validations:
-                - message: autoDiscovered is immutable
-                  rule: (has(self.autoDiscovered) && self.autoDiscovered) == (has(oldSelf.autoDiscovered)
-                    && oldSelf.autoDiscovered)
               secret:
+                minLength: 1
                 type: string
               sourceHub:
+                minLength: 1
                 type: string
             required:
             - clusterTypes
@@ -142,8 +140,25 @@ spec:
                 type: array
               managedClusterIdentity:
                 type: string
+              observedGeneration:
+                description: ObservedGeneration identifies the spoke spec used to
+                  evaluate LabelsReconciled.
+                format: int64
+                type: integer
+              watchID:
+                description: WatchID distinguishes Hub status writes across credential
+                  replacements.
+                type: string
             type: object
+        required:
+        - spec
         type: object
+        x-kubernetes-validations:
+        - message: autoDiscovered is immutable
+          rule: (has(self.spec) && has(self.spec.maasSpokeConfig) && has(self.spec.maasSpokeConfig.autoDiscovered)
+            && self.spec.maasSpokeConfig.autoDiscovered) == (has(oldSelf.spec) &&
+            has(oldSelf.spec.maasSpokeConfig) && has(oldSelf.spec.maasSpokeConfig.autoDiscovered)
+            && oldSelf.spec.maasSpokeConfig.autoDiscovered)
     served: true
     storage: true
     subresources:

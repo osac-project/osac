@@ -61,10 +61,10 @@ var _ = DescribeMigration("Create WorkloadCluster tables and protect source Hub 
 		Expect(conn.QueryRow(ctx, `select count(*) from changes where "table" = 'workload_clusters'`).Scan(&count)).To(Succeed())
 		Expect(count).To(Equal(1))
 
-		_, err = conn.Exec(ctx, `update workload_clusters set data = '{"spec":{"name":"ai-grid-hub"}}' where id = 'wc-1'`)
+		_, err = conn.Exec(ctx, `update workload_clusters set data = '{"status":{"conditions":[{"type":"Available","status":"True"}]}}' where id = 'wc-1'`)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(conn.QueryRow(ctx, `select count(*) from changes where "table" = 'workload_clusters'`).Scan(&count)).To(Succeed())
-		Expect(count).To(Equal(2))
+		Expect(conn.QueryRow(ctx, `select count(*) from changes where "table" = 'workload_clusters' and op = 'UPDATE'`).Scan(&count)).To(Succeed())
+		Expect(count).To(Equal(1))
 	})
 
 	It("enforces active registration name uniqueness within the shared tenant", func(ctx context.Context) {

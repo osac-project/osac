@@ -12,6 +12,7 @@ package servers
 
 import (
 	"fmt"
+	"slices"
 
 	"buf.build/go/protovalidate"
 	"github.com/google/uuid"
@@ -267,7 +268,7 @@ var _ = Describe("Private WorkloadClusters server", func() {
 				}.Build(),
 				Spec: privatev1.WorkloadClusterSpec_builder{
 					SourceHub:    privatev1.HubLocalReference_builder{Id: source.GetId()}.Build(),
-					ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE},
+					ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE, privatev1.ClusterType_CLUSTER_TYPE_VMAAS},
 					MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
 						MaasHub:            privatev1.WorkloadClusterLocalReference_builder{Id: hub.GetId()}.Build(),
 						Role:               privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
@@ -314,6 +315,23 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		identityUpdated, err := server.Update(operatorCtx, identityRequest)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(identityUpdated.GetObject().GetStatus().GetManagedClusterIdentity()).To(Equal("acm-cluster-identity"))
+		for _, path := range []string{"status", "status.conditions"} {
+			_, err = server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
+				Object: specEdit, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{path}},
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied), path)
+		}
+		metadataEdit, err := server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{Object: specEdit}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(proto.Equal(metadataEdit.GetObject().GetStatus(), identityUpdated.GetObject().GetStatus())).To(BeTrue())
+		specEdit.GetSpec().GetMaasSpokeConfig().SetRole(privatev1.AIGridRole_AI_GRID_ROLE_INGRESS)
+		slices.Reverse(specEdit.GetSpec().GetClusterTypes())
+		fullEdit, err := server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{Object: specEdit}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(fullEdit.GetObject().GetSpec().GetClusterTypes()).To(Equal(spokeResponse.GetObject().GetSpec().GetClusterTypes()))
+		Expect(fullEdit.GetObject().GetSpec().GetMaasSpokeConfig().GetRole()).To(Equal(privatev1.AIGridRole_AI_GRID_ROLE_INGRESS))
+		Expect(fullEdit.GetObject().GetStatus().GetManagedClusterIdentity()).To(Equal("acm-cluster-identity"))
+
 		identityFetched, err := server.Get(ctx, privatev1.WorkloadClustersGetRequest_builder{
 			Id: spokeResponse.GetObject().GetId(),
 		}.Build())
@@ -324,8 +342,8 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		for _, condition := range identityFetched.GetObject().GetStatus().GetConditions() {
 			if condition.GetType() == "LabelsReconciled" {
 				labelsReconciledFound = true
-				Expect(condition.GetStatus()).To(Equal("False"))
-				Expect(condition.GetReason()).To(Equal("LabelPatchForbidden"))
+				Expect(condition.GetStatus()).To(Equal("Unknown"))
+				Expect(condition.GetReason()).To(Equal("ObservationPending"))
 			} else {
 				Expect(condition.GetStatus()).To(Equal("Unknown"))
 			}
@@ -343,11 +361,13 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		roleUpdate.GetSpec().GetMaasSpokeConfig().SetMaasHub(
 			privatev1.WorkloadClusterLocalReference_builder{Id: hub.GetId()}.Build(),
 		)
-		roleUpdate.GetSpec().GetMaasSpokeConfig().SetRole(privatev1.AIGridRole_AI_GRID_ROLE_INGRESS)
+		roleUpdate.GetSpec().GetMaasSpokeConfig().SetRole(privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE)
 		roleUpdated, err := server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{Object: roleUpdate}.Build())
 		Expect(err).ToNot(HaveOccurred(), "equivalent ID-only references must allow a role update")
-		Expect(roleUpdated.GetObject().GetSpec().GetMaasSpokeConfig().GetRole()).To(
-			Equal(privatev1.AIGridRole_AI_GRID_ROLE_INGRESS),
+		storedRole, err := server.Get(ctx, privatev1.WorkloadClustersGetRequest_builder{Id: roleUpdated.GetObject().GetId()}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(storedRole.GetObject().GetSpec().GetMaasSpokeConfig().GetRole()).To(
+			Equal(privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE),
 		)
 		Expect(roleUpdated.GetObject().GetSpec().GetSourceHub().GetName()).To(Equal(source.GetName()))
 		Expect(roleUpdated.GetObject().GetSpec().GetMaasSpokeConfig().GetMaasHub().GetName()).To(
@@ -365,7 +385,17 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		}.Build())
 		_, err = server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{Object: conflictingMaasHub}.Build())
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
-		labelsUpdate := proto.Clone(roleUpdated.GetObject()).(*privatev1.WorkloadCluster)
+		observed := proto.CloneOf(roleUpdated.GetObject())
+		for _, condition := range observed.GetStatus().GetConditions() {
+			if condition.GetType() == "LabelsReconciled" {
+				condition.Status, condition.Reason = "True", "LabelsApplied"
+			}
+		}
+		_, err = server.Update(operatorCtx, privatev1.WorkloadClustersUpdateRequest_builder{
+			Object: observed, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions"}},
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		labelsUpdate := proto.CloneOf(roleUpdated.GetObject())
 		labelsUpdate.GetSpec().GetMaasSpokeConfig().SetManagedClusterLabels(map[string]string{
 			"ai-grid/enabled": "true", "ai-grid/site": "dc2", "location": "east",
 		})
@@ -373,9 +403,23 @@ var _ = Describe("Private WorkloadClusters server", func() {
 			Object: labelsUpdate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.maas_spoke_config.managed_cluster_labels"}},
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		Expect(labelsUpdated.GetObject().GetStatus().GetConditions()).To(ContainElement(SatisfyAll(
+			HaveField("Type", "LabelsReconciled"), HaveField("Status", "Unknown"), HaveField("Reason", "ObservationPending"),
+		)))
 		Expect(labelsUpdated.GetObject().GetSpec().GetMaasSpokeConfig().GetManagedClusterLabels()).To(Equal(map[string]string{
 			"ai-grid/enabled": "true", "ai-grid/site": "dc2", "location": "east",
 		}))
+
+		_, err = server.Update(operatorCtx, privatev1.WorkloadClustersUpdateRequest_builder{
+			Object: observed, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions"}},
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.Aborted), "stale feedback must be rejected even without the optional lock")
+
+		noChange, err := server.Update(operatorCtx, privatev1.WorkloadClustersUpdateRequest_builder{
+			Object: privatev1.WorkloadCluster_builder{Id: observed.GetId()}.Build(), UpdateMask: &fieldmaskpb.FieldMask{},
+		}.Build())
+		Expect(err).NotTo(HaveOccurred(), "an empty mask does not submit conditions or require their version")
+		Expect(proto.Equal(noChange.GetObject(), labelsUpdated.GetObject())).To(BeTrue())
 
 		renamedExplicitSpoke := proto.Clone(labelsUpdated.GetObject()).(*privatev1.WorkloadCluster)
 		renamedExplicitSpoke.GetMetadata().SetName("renamed-explicit-spoke")

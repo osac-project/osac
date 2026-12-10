@@ -776,23 +776,33 @@ func setupStorageController(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 	return nil
 }
 
+func setupWorkloadClusterControllers(mgr mcmanager.Manager, grpcConn grpc.ClientConnInterface) error {
+	if grpcConn == nil {
+		return nil
+	}
+	namespace := os.Getenv(envTenantNamespace)
+	if namespace == "" {
+		setupLog.Info("skipping WorkloadCluster controllers because OSAC_TENANT_NAMESPACE is unset")
+		return nil
+	}
+	client := mgr.GetLocalManager().GetClient()
+	if err := controller.NewWorkloadClusterReconciler(client, grpcConn, namespace).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("WorkloadCluster controller: %w", err)
+	}
+	feedback := controller.NewWorkloadClusterFeedbackReconciler(client, grpcConn, namespace)
+	if err := feedback.SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("WorkloadCluster feedback controller: %w", err)
+	}
+	return nil
+}
+
 // setupControllers registers all enabled controllers with the manager.
 func setupControllers(
 	mgr mcmanager.Manager, grpcConn grpc.ClientConnInterface,
 	flags *controllerFlags, maxJobHistory int, fulfillmentTrustSourceName string,
 ) error {
-	if grpcConn != nil {
-		workloadClusters := controller.NewWorkloadClusterReconciler(
-			mgr.GetLocalManager().GetClient(), grpcConn, os.Getenv(envTenantNamespace),
-		)
-		if err := workloadClusters.SetupWithManager(mgr); err != nil {
-			return fmt.Errorf("WorkloadCluster controller: %w", err)
-		}
-		if err := controller.NewWorkloadClusterFeedbackReconciler(
-			mgr.GetLocalManager().GetClient(), grpcConn, os.Getenv(envTenantNamespace),
-		).SetupWithManager(mgr); err != nil {
-			return fmt.Errorf("WorkloadCluster feedback controller: %w", err)
-		}
+	if err := setupWorkloadClusterControllers(mgr, grpcConn); err != nil {
+		return err
 	}
 	if flags.Cluster || flags.ComputeInstance || flags.BareMetalInstance {
 		if err := controller.RegisterAutoExternalIPAttachmentOwnerIndex(mgr.GetLocalManager().GetFieldIndexer()); err != nil {

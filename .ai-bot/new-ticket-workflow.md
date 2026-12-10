@@ -29,7 +29,7 @@ cd fulfillment-service
 ginkgo run -r internal --focus="<test pattern matching the fix area>"
 ```
 
-Do NOT run integration tests (`ginkgo run it`). They require a kind cluster
+Do NOT run integration tests (`ginkgo run component`). They require a kind cluster
 with specific `/etc/hosts` entries and are validated separately by CI.
 
 ### Repo-Specific Build Commands

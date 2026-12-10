@@ -13,7 +13,7 @@ import (
 	metal3v1 "github.com/metal3-io/baremetal-operator/apis/metal3.io/v1alpha1"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	fulfillmentit "github.com/osac-project/osac/fulfillment-service/it"
+	fulfillmentit "github.com/osac-project/osac/fulfillment-service/component"
 	"google.golang.org/grpc"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"

@@ -74,7 +74,7 @@ vet: ## Run go vet against code.
 
 .PHONY: test
 test: manifests generate fmt vet envtest ## Run tests.
-	GOTOOLCHAIN=$(GOTOOLCHAIN_AUTO) KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v '/test/integration') -coverprofile cover.out
+	GOTOOLCHAIN=$(GOTOOLCHAIN_AUTO) KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v '/test/component') -coverprofile cover.out
 
 .PHONY: helm-lint
 helm-lint: ## Lint Helm charts.
@@ -88,9 +88,9 @@ helm-validate: helm-lint ## Lint and template-render Helm charts.
 
 # Run integration tests against a pre-existing Kind cluster deployed via
 # the root Makefile's `make dev-env` + `make integration-test-operator`.
-.PHONY: integration-tests
-integration-tests: manifests generate helm-crds ## Run integration tests against a Kind cluster.
-	ginkgo run --timeout 30m -v test/integration
+.PHONY: component-tests
+component-tests: manifests generate helm-crds ## Run component tests against a Kind cluster.
+	ginkgo run --timeout 30m -v test/component
 
 .PHONY: lint
 lint: golangci-lint ## Run golangci-lint linter

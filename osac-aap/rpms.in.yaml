@@ -50,7 +50,7 @@ packages:
   # openssl-devel/libffi-devel are cryptography's own native build
   # deps (CFFI bindings, linking against system OpenSSL), confirmed
   # present in Hermeto's own upstream integration test for this exact
-  # scenario (tests/integration/pip/scenarios/pip_e2e_rust_extensions/).
+  # scenario (tests/component/pip/scenarios/pip_e2e_rust_extensions/).
   - rust
   - cargo
   - openssl-devel

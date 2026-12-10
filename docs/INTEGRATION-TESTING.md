@@ -41,6 +41,12 @@ Use these tier names consistently:
   between a component and a provider.
 - **E2E** — a cross-component user journey through the deployed OSAC stack.
 
+Directory and CI naming (OSAC-8611): single-component Kind suites live under
+`*/test/component`, `fulfillment-service/component`, or `osac-aap/tests/component` and
+are labeled **Component test (...)** in CI. The multi-component Kind suite stays under
+`tests/integration/caas` and is labeled **Integration test (CaaS)**. Do not put new
+single-component cases under `tests/integration/`.
+
 Component-specific test labels in a matrix are subtiers of one of these canonical
 tiers. The matrix must make that mapping explicit; a local label does not add
 another tier or satisfy a Contract requirement by itself.

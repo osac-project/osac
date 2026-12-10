@@ -1259,7 +1259,7 @@ test-platform-images: validate-ns ## Build and load the API, metering and operat
 	$(call kind-load-image,localhost/osac-operator:it)
 
 .PHONY: test
-test: validate-ns ## Run integration tests (SUITE= required: all|fulfillment|compute-storage|operator|bmf|caas)
+test: validate-ns ## Run component/integration tests (SUITE= required: all|fulfillment|compute-storage|operator|bmf|caas)
 ifeq ($(SUITE),caas)
 # The suite supplies its defaults when the installer selected the kubeconfig.
 ifeq ($(KUBECONFIG_DEFAULTED),true)
@@ -1284,7 +1284,7 @@ ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 	rm -f $(foreach phase,$(if $(filter fulfillment,$(SUITE)),service-only networking-operator bmaas-disabled) compute-storage,"$(abspath $(JUNIT_REPORT_DIR)/$(phase).xml)")
 endif
 # Exercise event-driven reconciliation without full synchronization in every test phase.
-	python3 -m unittest discover -s ../fulfillment-service/it/testdata -p test_compute_storage_aap.py
+	python3 -m unittest discover -s ../fulfillment-service/component/testdata -p test_compute_storage_aap.py
 	$(MAKE) test-platform-images
 endif
 ifeq ($(SUITE),fulfillment)
@@ -1292,22 +1292,22 @@ ifeq ($(SUITE),fulfillment)
 		EXTRA_HELM_ARGS="--set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=false --set global.networking.provisioningEnabled=false $(MCP_TEST_HELM_ARGS) $(METERING_IT_IMAGE_ARGS)"
 # OSAC and BMF CRDs come from the installed charts. Only HostedCluster is external.
 	kubectl apply --server-side --field-manager=helm --force-conflicts \
-		-f ../fulfillment-service/it/crds/hostedclusters.hypershift.openshift.io.yaml
+		-f ../fulfillment-service/component/crds/hostedclusters.hypershift.openshift.io.yaml
 # No operator runs in this phase: the specs report networking and tenant status
 # through the private API as the operator's feedback controllers would, so a
 # running operator would race them. The networking-operator phase covers it.
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" ginkgo run $(call fulfillment-json-report,service-only) $(call junit-report,service-only) --timeout 1h30m --skip 'Networking with operator|ComputeInstance storage handoff' $(FULFILLMENT_GINKGO_ARGS) it
+	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" ginkgo run $(call fulfillment-json-report,service-only) $(call junit-report,service-only) --timeout 1h30m --skip 'Networking with operator|ComputeInstance storage handoff' $(FULFILLMENT_GINKGO_ARGS) component
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=false --set operator.controllers.volume=false --set operator.controllers.networking=true --set operator.controllers.computeInstance=false --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false $(METERING_IT_IMAGE_ARGS)"
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" ginkgo run $(call fulfillment-json-report,networking-operator) $(call junit-report,networking-operator) --timeout 30m --label-filter 'networking-operator' it
+	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" ginkgo run $(call fulfillment-json-report,networking-operator) $(call junit-report,networking-operator) --timeout 30m --label-filter 'networking-operator' component
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set global.services.bmaas.enabled=false --set operator.enabled=false --set global.networking.provisioningEnabled=false $(METERING_IT_IMAGE_ARGS)"
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=bmaas-disabled ginkgo run $(call fulfillment-json-report,bmaas-disabled) $(call junit-report,bmaas-disabled) --timeout 1h --focus 'Service enablement' it
+	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=bmaas-disabled ginkgo run $(call fulfillment-json-report,bmaas-disabled) $(call junit-report,bmaas-disabled) --timeout 1h --focus 'Service enablement' component
 endif
 ifneq ($(filter $(SUITE),fulfillment compute-storage),)
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=true --set operator.controllers.volume=false --set operator.controllers.networking=false --set operator.controllers.computeInstance=true --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set-string operator.aap.url=http://compute-storage-aap.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false $(METERING_IT_IMAGE_ARGS)"
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=compute-storage ginkgo run $(call fulfillment-json-report,compute-storage) $(call junit-report,compute-storage) --timeout 30m --label-filter 'compute-storage' it
+	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=compute-storage ginkgo run $(call fulfillment-json-report,compute-storage) $(call junit-report,compute-storage) --timeout 30m --label-filter 'compute-storage' component
 endif
 ifeq ($(SUITE),operator)
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
@@ -1323,13 +1323,13 @@ endif
 	# above, so the operator phase needs no extra values file.
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=false --set-string operator.aap.url=http://osac-aap-recorder.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s $(METERING_IT_IMAGE_ARGS)"
-	cd ../osac-operator && IT_TEST_SUITE=operator ginkgo run $(call junit-report,operator) --timeout 30m -v test/integration
+	cd ../osac-operator && IT_TEST_SUITE=operator ginkgo run $(call junit-report,operator) --timeout 30m -v test/component
 	# Provisioning-enabled phase: the operator resolves NetworkClass manager
 	# registrations (chart-rendered netris and cudn_evpn), which
 	# it skips when provider networking is disabled. No AAP or networking CR is needed.
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.fulfillment.serverAddress= --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.fulfillmentTrust.enabled=false --set global.networking.provisioningEnabled=true --set global.networking.fabricManager=netris --set global.networking.k8sManager=cudn_evpn $(METERING_IT_IMAGE_ARGS)"
-	cd ../osac-operator && ginkgo run $(call junit-report,networkclass) --timeout 15m -v --label-filter 'networkclass' test/integration
+	cd ../osac-operator && ginkgo run $(call junit-report,networkclass) --timeout 15m -v --label-filter 'networkclass' test/component
 endif
 ifeq ($(SUITE),bmf)
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
@@ -1342,7 +1342,7 @@ endif
 	kubectl apply --server-side --force-conflicts -f ../bare-metal-fulfillment-operator/test/crds/
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set global.services.bmaas.enabled=true --set bmf.replicaCount=1 --set bmf.image.repository=localhost/bmf-operator --set bmf.image.tag=it --set bmf.image.pullPolicy=Never --set bmf.secretAPI.url= --set operator.enabled=false --set operator.networkManagers.enabled=true --set service.enabled=false --set hubAccess.enabled=false --set validation.enabled=false --set global.networking.provisioningEnabled=true $(METERING_IT_IMAGE_ARGS)"
-	cd ../bare-metal-fulfillment-operator && ginkgo run $(call junit-report,bmf) --timeout 30m -v test/integration
+	cd ../bare-metal-fulfillment-operator && ginkgo run $(call junit-report,bmf) --timeout 30m -v test/component
 endif
 
 ##@ Charts

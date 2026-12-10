@@ -67,7 +67,7 @@
   kind: it-caas
   timeout: 120  # Kind, local image builds, AWX deployment and the 45m Ginkgo suite
   filters: [integration-tests-caas]
-- id: Integration test (fulfillment-service)
+- id: Component test (fulfillment-service)
   group: integration
   kind: it-fulfillment-service
   timeout: 120  # Kind setup, image builds, four serial test phases, and log collection.
@@ -76,17 +76,17 @@
   # caller of tests.yml keep one execution.
   pr_repetitions: 5
   filters: [code, integration-tests-fulfillment-service]
-- id: Integration test (osac-operator)
+- id: Component test (osac-operator)
   group: integration
   kind: it-osac-operator
   timeout: 45  # ginkgo --timeout 30m (Makefile) + ~15m for install, setup and log collection
   filters: [code, integration-tests-osac-operator]
-- id: Integration test (bare-metal-fulfillment-operator)
+- id: Component test (bare-metal-fulfillment-operator)
   group: integration
   kind: it-bare-metal-fulfillment-operator
   timeout: 45  # ginkgo --timeout 30m (Makefile) + ~15m for install, setup and log collection
   filters: [code, integration-tests-bare-metal-fulfillment-operator]
-- id: Integration test (osac-aap)
+- id: Component test (osac-aap)
   group: integration
   kind: it-osac-aap
   filters: [code, integration-tests-osac-aap]

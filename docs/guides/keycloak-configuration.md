@@ -49,7 +49,7 @@ authentication. All OSAC services authenticate against a single realm named
 
 The authoritative realm definition lives in the
 [fulfillment-service](https://github.com/osac-project/osac)
-repository at `fulfillment-service/it/charts/keycloak/files/realm.json`. The
+repository at `fulfillment-service/component/charts/keycloak/files/realm.json`. The
 [osac-installer](https://github.com/osac-project/osac) maintains a
 deployment-ready copy at `osac-installer/charts/osac-prereqs/files/realm.json`.
 

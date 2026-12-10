@@ -68,8 +68,8 @@
 # Tests
 /tests/e2e/caas/ @osac-project/wg-caas
 /tests/integration/caas/ @osac-project/wg-caas
-/osac-aap/tests/integration/targets/cluster_create_caas/ @osac-project/wg-caas
-/osac-aap/tests/integration/targets/cluster_delete_caas/ @osac-project/wg-caas
+/osac-aap/tests/component/targets/cluster_create_caas/ @osac-project/wg-caas
+/osac-aap/tests/component/targets/cluster_delete_caas/ @osac-project/wg-caas
 # CaaS CI installer values
 /osac-installer/values/caas-ci/ @osac-project/wg-caas
 # CaaS cluster templates (HyperShift hosted-cluster provisioning)
@@ -87,8 +87,8 @@
 /fulfillment-service/internal/cmd/cli/create/clusterversion/ @osac-project/wg-caas
 /fulfillment-service/internal/cmd/cli/describe/cluster/ @osac-project/wg-caas
 /fulfillment-service/internal/cmd/cli/describe/clusterversion/ @osac-project/wg-caas
-/fulfillment-service/it/*cluster*.go @osac-project/wg-caas
-/fulfillment-service/it/crds/hostedclusters.hypershift.openshift.io.yaml @osac-project/wg-caas
+/fulfillment-service/component/*cluster*.go @osac-project/wg-caas
+/fulfillment-service/component/crds/hostedclusters.hypershift.openshift.io.yaml @osac-project/wg-caas
 # API contracts
 /proto/*/osac/*/v1/*cluster*.proto @osac-project/wg-caas
 # Operator: ClusterOrder API, CRDs, controllers and tests
@@ -97,7 +97,7 @@
 /osac-operator/config/crd/fakes/hypershift.openshift.io_*.yaml @osac-project/wg-caas
 /osac-operator/internal/controller/clusterorder_*.go @osac-project/wg-caas
 /osac-operator/internal/controller/multicluster_common.go @osac-project/wg-caas
-/osac-operator/test/integration/*clusterorder*.go @osac-project/wg-caas
+/osac-operator/test/component/*clusterorder*.go @osac-project/wg-caas
 # AAP: hosted-cluster playbooks, cluster service roles, fixtures and tests
 /osac-aap/playbook_osac_*hosted_cluster*.yml @osac-project/wg-caas
 /osac-aap/samples/hosted_cluster_extra_vars.yml @osac-project/wg-caas
@@ -106,7 +106,7 @@
 /osac-aap/collections/ansible_collections/osac/service/roles/cluster_settings/ @osac-project/wg-caas
 /osac-aap/collections/ansible_collections/osac/service/roles/cluster_working_namespace/ @osac-project/wg-caas
 /osac-aap/collections/ansible_collections/osac/steps/roles/cluster_infra/ @osac-project/wg-caas
-/osac-aap/tests/integration/fixtures/*clusterorder*.yaml @osac-project/wg-caas
+/osac-aap/tests/component/fixtures/*clusterorder*.yaml @osac-project/wg-caas
 /osac-aap/tests/unit/*hosted_cluster*.py @osac-project/wg-caas
 /osac-aap/tests/unit/test_cluster_infra_agent_namespace.py @osac-project/wg-caas
 /osac-aap/tests/unit/test_server_cluster_identity.py @osac-project/wg-caas
@@ -120,13 +120,13 @@
 ## AAP
 /osac-aap/playbook_osac_*_compute_instance.yml @osac-project/wg-vmaas
 /osac-aap/collections/ansible_collections/osac/templates/roles/ocp_virt_vm/ @osac-project/wg-vmaas
-/osac-aap/tests/integration/targets/compute_instance_*/ @osac-project/wg-vmaas
+/osac-aap/tests/component/targets/compute_instance_*/ @osac-project/wg-vmaas
 ## Operator
 /osac-operator/config/crd/bases/osac.openshift.io_computeinstances.yaml @osac-project/wg-vmaas
 /osac-operator/internal/controller/computeinstance_*.go @osac-project/wg-vmaas
 /osac-operator/api/v1alpha1/computeinstance_*.go @osac-project/wg-vmaas
 ## Fulfillment Integration
-/fulfillment-service/it/it_compute_instance_*.go @osac-project/wg-vmaas
+/fulfillment-service/component/it_compute_instance_*.go @osac-project/wg-vmaas
 /fulfillment-service/internal/cmd/cli/describe/computeinstance/ @osac-project/wg-vmaas
 /fulfillment-service/internal/cmd/cli/create/computeinstance/ @osac-project/wg-vmaas
 /fulfillment-service/internal/cmd/cli/create/computeinstancecatalogitem/ @osac-project/wg-vmaas
@@ -214,12 +214,12 @@
 /fulfillment-service/internal/cmd/cli/describe/subnet/ @osac-project/wg-connectivity
 /fulfillment-service/internal/cmd/cli/describe/virtualnetwork/ @osac-project/wg-connectivity
 /fulfillment-service/internal/cmd/cli/get/externalippool/ @osac-project/wg-connectivity
-/fulfillment-service/it/*networking*.go @osac-project/wg-connectivity
-/fulfillment-service/it/*subnet*.go @osac-project/wg-connectivity
-/fulfillment-service/it/*external_ip*.go @osac-project/wg-connectivity
-/fulfillment-service/it/*nat_gateway*.go @osac-project/wg-connectivity
-/fulfillment-service/it/*fabric_domain*.go @osac-project/wg-connectivity
-/fulfillment-service/it/README.fabric-domain.md @osac-project/wg-connectivity
+/fulfillment-service/component/*networking*.go @osac-project/wg-connectivity
+/fulfillment-service/component/*subnet*.go @osac-project/wg-connectivity
+/fulfillment-service/component/*external_ip*.go @osac-project/wg-connectivity
+/fulfillment-service/component/*nat_gateway*.go @osac-project/wg-connectivity
+/fulfillment-service/component/*fabric_domain*.go @osac-project/wg-connectivity
+/fulfillment-service/component/README.fabric-domain.md @osac-project/wg-connectivity
 ## AAP backends
 /osac-aap/playbook_osac_*network*.yml @osac-project/wg-connectivity
 /osac-aap/playbook_osac_*external_ip*.yml @osac-project/wg-connectivity
@@ -248,12 +248,12 @@
 /osac-aap/collections/ansible_collections/osac/templates/plugins/*/netris_*.py @osac-project/wg-connectivity
 /osac-aap/collections/ansible_collections/osac/templates/plugins/*/agentless_net_*.py @osac-project/wg-connectivity
 /osac-aap/collections/ansible_collections/osac/templates/plugins/*/cudn_*.py @osac-project/wg-connectivity
-/osac-aap/tests/integration/fixtures/netris/ @osac-project/wg-connectivity
-/osac-aap/tests/integration/targets/agentless_net_*/ @osac-project/wg-connectivity
-/osac-aap/tests/integration/targets/cudn_evpn/ @osac-project/wg-connectivity
-/osac-aap/tests/integration/targets/netris_fabric/ @osac-project/wg-connectivity
-/osac-aap/tests/integration/targets/netris_protected_launch/ @osac-project/wg-connectivity
-/osac-aap/tests/integration/targets/network_task_playbook/ @osac-project/wg-connectivity
+/osac-aap/tests/component/fixtures/netris/ @osac-project/wg-connectivity
+/osac-aap/tests/component/targets/agentless_net_*/ @osac-project/wg-connectivity
+/osac-aap/tests/component/targets/cudn_evpn/ @osac-project/wg-connectivity
+/osac-aap/tests/component/targets/netris_fabric/ @osac-project/wg-connectivity
+/osac-aap/tests/component/targets/netris_protected_launch/ @osac-project/wg-connectivity
+/osac-aap/tests/component/targets/network_task_playbook/ @osac-project/wg-connectivity
 /osac-aap/tests/unit/*network*.py @osac-project/wg-connectivity
 /osac-aap/tests/unit/*netris*.py @osac-project/wg-connectivity
 /osac-aap/tests/unit/*agentless_net*.py @osac-project/wg-connectivity

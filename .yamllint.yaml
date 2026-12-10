@@ -1,7 +1,7 @@
 extends: default
 ignore:
   - fulfillment-service/charts/*/templates/
-  - fulfillment-service/it/charts/*/templates/
+  - fulfillment-service/component/charts/*/templates/
   - osac-operator/charts/*/templates/
   - osac-operator/config/
   - osac-aap/vendor/

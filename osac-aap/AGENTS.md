@@ -13,7 +13,7 @@ Under `collections/ansible_collections/osac/`, `workflows` orchestrates,
 
 - Component setup and playbook entry points: [`README.md`](README.md)
 - Role and workflow examples: `collections/ansible_collections/osac/`
-- Integration fixtures and targets: `tests/integration/`
+- Integration fixtures and targets: `tests/component/`
 - Deployment contracts: [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md)
 
 ## Invariants
@@ -80,7 +80,7 @@ uv run --group development ansible-playbook collections/ansible_collections/osac
 ### Component and provider checks
 
 Commands below also run from `osac-aap/`. Read target READMEs under
-`tests/integration/targets/` for fixtures, cluster/runtime prerequisites and
+`tests/component/targets/` for fixtures, cluster/runtime prerequisites and
 focused selections. `make test` creates a Kind environment and tears it down;
 it is not a unit-only command.
 
@@ -91,7 +91,7 @@ it is not a unit-only command.
 | Roles, workflows, hooks, leases, finalizers or Kubernetes resources | Component integration: `make test` |
 | Networking manager tasks and operator wire contracts | Unit plus component contract: `make test`; keep shared `../tests/contract/network-task` goldens in sync with operator consumers |
 | Netris/cudn_evpn task and Python coverage | Measured gate: `make test` fails on gaps; `make role-coverage` runs the focused unit/Kind targets and report |
-| Tenant storage mappings, disk IDs, VM/DataVolume annotations and Secret copying | Unit plus Kind component integration: `make test`; see `tests/integration/targets/compute_instance_create/README.md` |
+| Tenant storage mappings, disk IDs, VM/DataVolume annotations and Secret copying | Unit plus Kind component integration: `make test`; see `tests/component/targets/compute_instance_create/README.md` |
 | Storage providers, including NetApp | `STORAGE_TESTS_ENABLED=true make test`, plus qualifying real-provider coverage |
 | Execution-environment definition or dependencies | `make execution-environment-build`, then applicable `make test` targets |
 | AAP, OpenStack, KubeVirt/RHACM or network/provider behavior | Real-provider Contract/E2E; missing boundaries remain [coverage gaps](../docs/INTEGRATION-TESTING.md#osac-aap) |
@@ -110,7 +110,7 @@ in `tests/coverage/exclusions.yaml`; `netris.controller` roles are reported, not
 - Deployed AgentlessNet VN retry/delete and packet isolation have no qualifying
   tracked runner. HostedCluster transforms do not prove provisioning.
 
-For focused playbooks, run from `tests/integration/`, for example
+For focused playbooks, run from `tests/component/`, for example
 `uv run --group development ansible-playbook targets/cudn_evpn/tasks/baseline.yml -e '@common_vars.yml'`.
 Use `targets/netris_fabric/tasks/baseline.yml` for that manager. Prepare the
 fixtures described in the target README first; invoking a playbook directly

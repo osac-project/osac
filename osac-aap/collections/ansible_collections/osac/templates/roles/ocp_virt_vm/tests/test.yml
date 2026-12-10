@@ -759,7 +759,7 @@
 # The actual sysprep Secret copy, SATA CD-ROM disk/volume injection,
 # destination Secret reference, and byte-identical userdata→Unattend.xml
 # assertions are covered by the Kind-backed sysprep_secret_copy scenario
-# (tests/integration/targets/compute_instance_create/tasks/
+# (tests/component/targets/compute_instance_create/tasks/
 # sysprep_secret_copy.yml), which exercises the real prepare_first_boot.yaml
 # path end-to-end.
 # ──────────────────────────────────────────────────────────────

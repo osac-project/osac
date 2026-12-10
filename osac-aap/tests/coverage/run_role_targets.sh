@@ -1,7 +1,7 @@
 #!/bin/bash
 # The integration targets of the network manager roles, on a Kind cluster of
 # their own. Used by `make role-coverage`; `make test` runs the same targets
-# through tests/integration/run_tests.sh.
+# through tests/component/run_tests.sh.
 set -euo pipefail
 
 CLUSTER="${ROLE_COVERAGE_CLUSTER:-osac-role-coverage}"

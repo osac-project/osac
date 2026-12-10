@@ -69,7 +69,7 @@ For container-input changes, run `make image-build IMG=<registry>/fulfillment-se
 from `fulfillment-service/`. The Makefile supplies the monorepo root build
 context so sibling workspace modules are available.
 
-### Integration tests
+### Component tests
 
 Integration tests run in a local Kind Kubernetes cluster; the installer builds and deploys current images.
 
@@ -79,7 +79,7 @@ make -C ../osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
 make -C ../osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment
 ```
 
-If setup fails with `failed to lookup host '...'`, read [README.md — Running integration tests](README.md#running-integration-tests) for host entries.
+If setup fails with `failed to lookup host '...'`, read [README.md — Running component tests](README.md#running-component-tests) for host entries.
 
 ## Writing tests
 

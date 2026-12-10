@@ -4,7 +4,7 @@
 evidence. Inspect test source for individual cases. Paths are relative to
 `fulfillment-service/` unless marked as repository-root paths.
 
-Touched-area requirements: [component guide](../../fulfillment-service/AGENTS.md#integration-tests).
+Touched-area requirements: [component guide](../../fulfillment-service/AGENTS.md#component-tests).
 
 ## Test tiers
 
@@ -17,7 +17,7 @@ Touched-area requirements: [component guide](../../fulfillment-service/AGENTS.md
 | E2E | `../tests/e2e/` | Deployed cross-component user journeys | Requires the corresponding operators, AAP, and providers. |
 
 For commands, see the
-[component guide](../../fulfillment-service/AGENTS.md#integration-tests) and
+[component guide](../../fulfillment-service/AGENTS.md#component-tests) and
 run `make -C osac-installer help` from the repository root for the installer targets that drive the
 deployed suite.
 
@@ -87,7 +87,7 @@ identity E2E is [OSAC-6614](https://redhat.atlassian.net/browse/OSAC-6614).
   do not prove VM execution; deployed lifecycle behavior belongs to
   [OSAC-5852](https://redhat.atlassian.net/browse/OSAC-5852).
 - FabricDomain setup and focused execution are documented in
-  [the suite README](../../fulfillment-service/it/README.fabric-domain.md).
+  [the suite README](../../fulfillment-service/component/README.fabric-domain.md).
 - Deployed service-account journeys, secret rotation included, are the
   [OSAC-6557](https://redhat.atlassian.net/browse/OSAC-6557) [QE] regression
   suite in `tests/e2e/` (see the [tests/e2e guide](e2e.md)). The UI

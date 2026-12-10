@@ -10,7 +10,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	fulfillmentit "github.com/osac-project/osac/fulfillment-service/it"
+	fulfillmentit "github.com/osac-project/osac/fulfillment-service/component"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 

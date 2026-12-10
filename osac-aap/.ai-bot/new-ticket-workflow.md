@@ -79,7 +79,7 @@ Fix attributable lint failures and report unrelated findings. Common issues:
 
 If the fix touches `collections/ansible_collections/osac/workflows/` or
 `collections/ansible_collections/osac/service/roles/`, inspect the relevant integration targets in
-`tests/integration/targets/`. Source review is not test execution; report
+`tests/component/targets/`. Source review is not test execution; report
 unavailable runtime checks honestly.
 
 ### Phase 4: Self-Review

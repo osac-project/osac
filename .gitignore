@@ -167,10 +167,10 @@ __pycache__
 .plugin-cache.yaml
 /osac-aap/charts/*/charts/
 /osac-aap/charts/*/Chart.lock
-/osac-aap/tests/integration/kubeconfig-*
-/osac-aap/tests/integration/integration_config.yml
-/osac-aap/tests/integration/.mock_vms_pid
-/osac-aap/tests/integration/.storage_env
+/osac-aap/tests/component/kubeconfig-*
+/osac-aap/tests/component/integration_config.yml
+/osac-aap/tests/component/.mock_vms_pid
+/osac-aap/tests/component/.storage_env
 /osac-aap/tests/vast_vms_smoke_test.yml
 
 # osac-aap Python (uv) tooling

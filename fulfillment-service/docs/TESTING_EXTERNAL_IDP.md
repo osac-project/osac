@@ -160,10 +160,10 @@ Wraps a raw JWT into a gRPC connection to the OSAC external API for asserting ac
 cd osac/fulfillment-service
 
 # All IdP login specs (each BeforeEach waits up to 2 minutes for controller reconciliation)
-ginkgo run -v --focus="Identity provider login flow" it
+ginkgo run -v --focus="Identity provider login flow" component
 
 # Single spec
-ginkgo run -v --focus="Scopes IdP user access to their tenant" it
+ginkgo run -v --focus="Scopes IdP user access to their tenant" component
 ```
 
 ---

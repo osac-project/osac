@@ -23,9 +23,9 @@ PASSED_ICON = "\U0001f7e2"  # Green circle.
 # repeats every suite inside one campaign run), the installer's log
 # artifact does not.
 DIAGNOSTIC_PREFIXES = {
-    ("integration", "Integration test (fulfillment-service)"): "osac-logs-it-fulfillment-{run_id}",
-    ("integration", "Integration test (osac-operator)"): "osac-logs-it-operator-{run_id}",
-    ("integration", "Integration test (bare-metal-fulfillment-operator)"): "osac-logs-it-bmf-{run_id}",
+    ("integration", "Component test (fulfillment-service)"): "osac-logs-it-fulfillment-{run_id}",
+    ("integration", "Component test (osac-operator)"): "osac-logs-it-operator-{run_id}",
+    ("integration", "Component test (bare-metal-fulfillment-operator)"): "osac-logs-it-bmf-{run_id}",
     ("integration", "Integration test (CaaS)"): "osac-logs-it-caas-{run_id}",
     ("integration", "Integration test (osac-installer)"): "osac-installer-logs",
 }

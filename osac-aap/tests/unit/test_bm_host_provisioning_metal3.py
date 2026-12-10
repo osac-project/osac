@@ -7,7 +7,7 @@ from pathlib import Path
 OSAC_AAP_ROOT = Path(__file__).resolve().parents[2]
 TARGET_ROOT = (
     OSAC_AAP_ROOT
-    / "tests/integration/targets/bmaas_metal3"
+    / "tests/component/targets/bmaas_metal3"
 )
 TASK_ROOT = TARGET_ROOT / "tasks"
 FAKE_COLLECTIONS = TARGET_ROOT / "test_collections"
@@ -72,13 +72,13 @@ def run_role(tmp_path, task_file, resources, *, instance=None, params=None):
     vars_path.write_text(json.dumps(variables), encoding="utf-8")
 
     env = os.environ.copy()
-    env["ANSIBLE_CONFIG"] = str(OSAC_AAP_ROOT / "tests/integration/ansible.cfg")
+    env["ANSIBLE_CONFIG"] = str(OSAC_AAP_ROOT / "tests/component/ansible.cfg")
     env["ANSIBLE_COLLECTIONS_PATH"] = os.pathsep.join(
         [str(FAKE_COLLECTIONS), str(REAL_COLLECTIONS), str(VENDOR_COLLECTIONS)]
     )
     result = subprocess.run(
         ["ansible-playbook", str(TASK_ROOT / task_file), "-e", f"@{vars_path}"],
-        cwd=OSAC_AAP_ROOT / "tests/integration",
+        cwd=OSAC_AAP_ROOT / "tests/component",
         env=env,
         text=True,
         stdout=subprocess.PIPE,

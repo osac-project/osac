@@ -462,7 +462,7 @@ def test_compute_instance_boot_disk_tier_from_template_default() -> None:
     is written verbatim into the CR and used by AAP as the role name to include
     (playbook_osac_create_compute_instance.yml), and only AAP-published templates have a backing
     role, so the CI can neither provision nor delete. API-only template DiskImage default resolution
-    is covered in fulfillment-service/it/it_disk_images_api_test.go; it does not establish custom
+    is covered in fulfillment-service/component/it_disk_images_api_test.go; it does not establish custom
     template provisioning.
     """
 

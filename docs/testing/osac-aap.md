@@ -3,7 +3,7 @@
 [Shared testing policy](../INTEGRATION-TESTING.md) defines tiers, ownership and
 evidence. Paths are relative to `osac-aap/` unless noted. Touched-area
 requirements: [component guide](../../osac-aap/AGENTS.md#integration-testing).
-Read the [integration harness README](../../osac-aap/tests/integration/README.md)
+Read the [integration harness README](../../osac-aap/tests/component/README.md)
 for target selection and setup. Run the component integration suite from the
 repository root with `make -C osac-aap test`; the remaining targets are listed
 in `osac-aap/Makefile`.
@@ -21,7 +21,7 @@ in `osac-aap/Makefile`.
 ## Focused harness boundaries
 
 - `compute_instance_create` (see its
-  [README](../../osac-aap/tests/integration/targets/compute_instance_create/README.md)):
+  [README](../../osac-aap/tests/component/targets/compute_instance_create/README.md)):
   real Kind StorageClasses, Secrets, VM and DataVolume task execution. The VM
   tenant annotation and VMI template metadata are checked, but VMI creation
   is not exercised. VM readiness may be overridden; synthetic Volume IDs prove no Volume

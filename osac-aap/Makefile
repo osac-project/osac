@@ -15,7 +15,7 @@ ROLE_COVERAGE_PYTEST = --cov --cov-config=tests/coverage/coveragerc --cov-report
 test:
 	rm -rf "$(ROLE_COVERAGE_DIR)" && mkdir -p "$(ROLE_COVERAGE_DIR)"
 	$(ROLE_COVERAGE_ENV) uv run --group development pytest tests/unit $(ROLE_COVERAGE_PYTEST)
-	@cd tests/integration && { \
+	@cd tests/component && { \
 		set -e; \
 		trap './teardown_test_env.sh' EXIT; \
 		echo "=== Setting up test environment ==="; \

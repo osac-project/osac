@@ -12,7 +12,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	fulfillmentit "github.com/osac-project/osac/fulfillment-service/it"
+	fulfillmentit "github.com/osac-project/osac/fulfillment-service/component"
 	"google.golang.org/grpc"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"

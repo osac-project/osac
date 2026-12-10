@@ -54,7 +54,7 @@ func GetProjectDir() (string, error) {
 	if err != nil {
 		return wd, fmt.Errorf("failed to get current working directory: %w", err)
 	}
-	wd = strings.ReplaceAll(wd, "/test/integration", "")
+	wd = strings.ReplaceAll(wd, "/test/component", "")
 	return wd, nil
 }
 

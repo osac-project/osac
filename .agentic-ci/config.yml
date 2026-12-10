@@ -326,7 +326,7 @@ sandbox:
       reason: "uv.lock pins it to a GitHub git source, which is not an overlay egress preset; ansible-lint and tests/unit do not import it"
     - match: "make -C proto generate, make -C proto lint, uv run dev.py lint proto, check-generated-code"
       reason: "buf resolves deps and remote plugins from buf.build, which is not an overlay egress preset"
-    - match: "make integration-tests, fulfillment-service it/, osac-aap make test, osac-installer make test"
+    - match: "make component-tests, fulfillment-service it/, osac-aap make test, osac-installer make test"
       reason: "Need a Kind cluster, kubectl and a deployed OSAC stack"
     - match: "tests/e2e pytest execution (collection runs in e2e-collect)"
       reason: "End-to-end journeys run against a live cluster and services"

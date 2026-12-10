@@ -108,10 +108,10 @@ change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filte
 
 | Directory | Required parts of `CI` |
 |---|---|
-| `fulfillment-service/` | Go and proto checks, Python checks, unit tests, integration test, Helm chart lint |
-| `osac-operator/` | unit tests and image build, integration test, Helm chart lint and CRD sync |
-| `bare-metal-fulfillment-operator/` | unit tests and image build, integration test, Helm chart lint and CRD sync |
-| `osac-aap/` | `ansible-lint`, integration test, Helm chart lint |
+| `fulfillment-service/` | Go and proto checks, Python checks, unit tests, component test, Helm chart lint |
+| `osac-operator/` | unit tests and image build, component test, Helm chart lint and CRD sync |
+| `bare-metal-fulfillment-operator/` | unit tests and image build, component test, Helm chart lint and CRD sync |
+| `osac-aap/` | `ansible-lint`, component test, Helm chart lint |
 | `osac-installer/` | integration test, Helm chart lint |
 | `osac-metering/` | unit tests (service, adapters, schema), Helm chart lint |
 | `osac-ui/` | generated TypeScript types, unit tests, lint (the UI and its Go proxy), typecheck |
@@ -125,7 +125,7 @@ The CaaS Kind integration test is separate from full-install `E2E`.
 ## A leg that repeats on a pull request
 
 A leg in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is
-only the fulfillment-service integration test: five jobs over the same commit, so a test that fails once in a while is
+only the fulfillment-service component test: five jobs over the same commit, so a test that fails once in a while is
 caught before the change merges. Every repetition must pass: one failure fails `CI` like any other leg, and the run
 shows the five as separate rows. The merge queue, the scheduled and manual runs of `integration-tests.yml` and the
 flake-detection campaigns keep one execution per leg.

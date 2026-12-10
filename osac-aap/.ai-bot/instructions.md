@@ -98,7 +98,7 @@ collections/ansible_collections/
   osac/workflows/                      Multi-step workflow playbooks
   osac/config_as_code/                 AAP configuration
   osac/test_overrides/                 Test-only override collection
-tests/integration/                     Kind-based integration tests
+tests/component/                     Kind-based integration tests
 vendor/                                Vendored dependency collections
 charts/aap/                            Helm chart for AAP deployment
 samples/                               Example payloads

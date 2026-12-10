@@ -2,7 +2,7 @@
 
 The isolated bm_host_provisioning scenarios run the real role tasks with
 the file-backed fake Kubernetes modules under
-tests/integration/targets/bm_host_provisioning_patch/test_collections in
+tests/component/targets/bm_host_provisioning_patch/test_collections in
 place of a real API server. The fakes' happy paths are exercised end to
 end by those scenarios; what these tests pin down is the error semantics
 the real API server enforces, so a lenient fake can never silently

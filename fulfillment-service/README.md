@@ -270,7 +270,7 @@ it:
 
     $ podman push quay.io/myuser/fulfillment-service:latest
 
-## Running integration tests
+## Running component tests
 
 The project includes integration tests that run against a real Kubernetes cluster created using
 [kind](https://kind.sigs.k8s.io). These tests verify the end-to-end functionality of the fulfillment
@@ -310,7 +310,7 @@ Or, against a cluster where the fulfillment-service image is already deployed, r
 directly -- it only connects and exercises the suite, it does not build, load, or deploy anything:
 
 ```bash
-$ cd fulfillment-service && ginkgo run it
+$ cd fulfillment-service && ginkgo run component
 ```
 
 ### Secret for passwords and credentials
@@ -321,7 +321,7 @@ you want to use a known value, for example to log in with the CLI afterwards, yo
 `IT_SECRET` environment variable:
 
 ```bash
-$ IT_SECRET=my-secret ginkgo run it
+$ IT_SECRET=my-secret ginkgo run component
 ```
 
 The secret used to run the integration tests is saved to the `random` secret inside the `default`

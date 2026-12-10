@@ -103,7 +103,7 @@ the current image/manifests deployed into an explicitly selected Kind cluster.
 | Go/Helm changes | Static: `make fmt lint helm-lint check-helm-crds` |
 | Helpers, reconciliation, finalizers, status, CRDs, worker recovery or LVMS | Unit/Envtest/Contract: `make test` |
 | Networking task input/result contracts | `make test`; synchronize shared `../tests/contract/network-task` goldens with AAP in the same PR; see `internal/networktask/doc.go` for the bound task surface |
-| Deployment, watches, RBAC, console proxy, networking or Helm wiring | Deploy current image/manifests, then `make integration-tests` against Kind |
+| Deployment, watches, RBAC, console proxy, networking or Helm wiring | Deploy current image/manifests, then `make component-tests` against Kind |
 | Provider-disabled ComputeInstance launches | `make test` and `make -C ../osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=operator` (standalone integration target does not select this phase) |
 | ComputeInstance disk handoff through Fulfillment/operator | `make -C ../osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=compute-storage` |
 | Fulfillment TLS and trust rotation | `make test`, Kind integration, and `make -C ../osac-installer fulfillment-trust-render-test` |
@@ -137,5 +137,5 @@ provider deletion. These remain [Contract gaps](../docs/INTEGRATION-TESTING.md#o
 deployed lifecycle, CAP-Agent/drain and hardware checks are QE E2E.
 LVMS fixture CRDs/status do not prove device provisioning, mounting or CSI I/O.
 
-The console proxy integration tests are under `test/integration/`; E2E suites
+The console proxy integration tests are under `test/component/`; E2E suites
 are under [`../tests/e2e/`](../tests/e2e/).

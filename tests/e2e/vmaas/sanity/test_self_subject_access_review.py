@@ -279,7 +279,7 @@ class TestSelfSubjectAccessReviewAdvisoryNature:
         (e.g., if an admin revokes roles via Keycloak), demonstrating that checks are advisory.
 
         Full permission revocation testing requires Keycloak admin access and is documented
-        for QE manual testing in fulfillment-service/it/SELF_SUBJECT_ACCESS_REVIEW_TESTS.md.
+        for QE manual testing in fulfillment-service/component/SELF_SUBJECT_ACCESS_REVIEW_TESTS.md.
         """
         tenant = "tenant1"
 

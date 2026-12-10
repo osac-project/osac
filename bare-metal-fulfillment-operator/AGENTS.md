@@ -37,7 +37,7 @@ See [suite boundaries and coverage gaps](../docs/INTEGRATION-TESTING.md#bare-met
 |---|---|---|
 | Pure inventory, selection, validation, or client logic | Unit | `make test` |
 | Reconciliation, finalizers, allocation, or status transitions | Envtest | `make test` |
-| Controller deployment, CRDs, pool flows, or Kubernetes wiring | Component integration | Deploy current image/manifests, then `make integration-tests`; [installer alternative](../docs/INTEGRATION-TESTING.md#bare-metal-fulfillment-operator) |
+| Controller deployment, CRDs, pool flows, or Kubernetes wiring | Component integration | Deploy current image/manifests, then `make component-tests`; [installer alternative](../docs/INTEGRATION-TESTING.md#bare-metal-fulfillment-operator) |
 | Networking teardown ownership | Kind component integration | [Isolated installer boundary](../docs/INTEGRATION-TESTING.md#net-clean-08-deployed-bmf-ownership-boundary) |
 | Metal3, BCM, Ironic, BMC, power, or hardware semantics | Contract or real-provider integration | Follow the owning [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843) task |
 | Generated CRDs or Helm CRDs | Envtest plus Kind | `make manifests generate helm-crds check-helm-crds`, then the required test command |
@@ -61,8 +61,8 @@ make build
 
 ### Deployed checks
 
-Run `make integration-tests` from the same directory after deploying the current
+Run `make component-tests` from the same directory after deploying the current
 image and CRDs into a selected Kind cluster. The Ginkgo suite lives under
-`test/integration/`; it does not supply real hardware/provider behavior.
+`test/component/`; it does not supply real hardware/provider behavior.
 Installer orchestration is owned by
 [`../osac-installer/AGENTS.md`](../osac-installer/AGENTS.md).

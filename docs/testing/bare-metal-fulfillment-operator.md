@@ -5,7 +5,7 @@ inspect test source for individual cases. Paths are relative to
 `bare-metal-fulfillment-operator/`; touched-area requirements are in the
 [guide](../../bare-metal-fulfillment-operator/AGENTS.md#integration-testing).
 
-Discover targets with `make help`; `make test` and `make integration-tests` are
+Discover targets with `make help`; `make test` and `make component-tests` are
 the public entry points. The CI job runs the installer's Kind target with the BMF
 suite (repository-root `make -C osac-installer help`, `.github/workflows/`).
 
@@ -15,7 +15,7 @@ suite (repository-root `make -C osac-installer help`, `.github/workflows/`).
 |---|---|---|---|
 | Unit | Co-located Go unit tests | Allocation, lifecycle, client and provider logic in isolation | Kubernetes and provider APIs mocked. |
 | Envtest | `internal/controller/` | Kubernetes API, etcd, OSAC and static Metal3 CRDs | Metal3 controller, Ironic/BMC, hardware and some provider clients faked. |
-| Component integration | Deployed `test/integration/` | Deployed operator, CRDs, API, pool/instance flows, status | Static `BareMetalHost` state and simulated transitions; no real Metal3 operator, Ironic, BMC or hardware. |
+| Component integration | Deployed `test/component/` | Deployed operator, CRDs, API, pool/instance flows, status | Static `BareMetalHost` state and simulated transitions; no real Metal3 operator, Ironic, BMC or hardware. |
 | Component integration (CI) | Installer Kind target, BMF suite | Thin Kind install, installation API endpoint unset | Same static Metal3/provider boundary; installation settings need separate deployed coverage. |
 | Contract | None dedicated | No real provider boundary | Static Metal3 CRDs, patched status and simulated transitions do not exercise a real contract; follow [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843) for qualifying coverage. |
 | E2E | Cross-component suites | Fulfillment-to-operator journeys where available | Real hardware and providers remain environment-dependent. |
@@ -50,7 +50,7 @@ Fabric Manager, or provider power behavior, which remains under
 
 ## Networking cleanup ownership (NET-CLEAN-08)
 
-The deployed `test/integration/` suite exercises the installed BMF manager and
+The deployed `test/component/` suite exercises the installed BMF manager and
 Kubernetes persistence. Metal3 status and OSAC cleanup completion are simulated;
 it does not exercise a real provider or the OSAC operator's cleanup. Run it via
 the installer's Kind target with the BMF suite on its own cluster and ports

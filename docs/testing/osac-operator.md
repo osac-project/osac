@@ -7,7 +7,7 @@ Touched-area requirements:
 [component guide](../../osac-operator/AGENTS.md#integration-testing).
 
 Discover targets with `make help`: `make test` (Unit, Envtest, Contract) and
-`make integration-tests` (pre-existing Kind cluster) are the public entry points.
+`make component-tests` (pre-existing Kind cluster) are the public entry points.
 The CI job runs the installer's Kind target with the operator suite
 (repository-root `make -C osac-installer help`, `.github/workflows/`).
 
@@ -17,7 +17,7 @@ The CI job runs the installer's Kind target with the operator suite
 |---|---|---|---|
 | Unit | Co-located Go unit tests | Helpers, validation, state logic | External APIs/providers mocked. |
 | Envtest | `internal/controller/` | API, etcd, CRDs, in-process reconcile | Provider/fulfillment responses and external progression test-controlled; not a deployed worker. |
-| Component integration | Deployed `test/integration/` | Installed operator, API, CRDs, console proxy, networking, worker RBAC, startup without LVMS/TopoLVM | No AAP/provider/infra; some tests remove finalizers to bypass provider boundaries. |
+| Component integration | Deployed `test/component/` | Installed operator, API, CRDs, console proxy, networking, worker RBAC, startup without LVMS/TopoLVM | No AAP/provider/infra; some tests remove finalizers to bypass provider boundaries. |
 | Component integration (CI) | Installer Kind target, operator suite | Thin Kind install, Fulfillment client disabled | Same provider limits; installation settings need separate deployed coverage. |
 | Component integration ([DEV] [OSAC-6685](https://redhat.atlassian.net/browse/OSAC-6685)) | Installer Kind target, compute-storage suite | Real Fulfillment APIs/PostgreSQL, installed storage and ComputeInstance controllers, and target StorageClass lookup | AAP is a recording double; tenant compute readiness is supplied by the fixture. No provider or VM execution; see the [fulfillment-service guide](fulfillment-service.md#computeinstance-disk-handoff-osac-6685) for the boundary. |
 | Contract | `test/contract/` | Helm RBAC templates vs permission contract | No deployed operator/provider. |

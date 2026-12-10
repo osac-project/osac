@@ -91,7 +91,7 @@ linters:
           deny:
             - pkg: sigs.k8s.io/controller-runtime/pkg/envtest
               desc: Unit suites use fake Kubernetes clients
-            - pkg: github.com/osac-project/osac/fulfillment-service/it
+            - pkg: github.com/osac-project/osac/fulfillment-service/component
               desc: Deployed application setup belongs in integration suites
             - pkg: github.com/osac-project/osac/tests/integration/caas/suites
               desc: Unit suites use package-local fixtures

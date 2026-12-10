@@ -77,7 +77,7 @@ own the infrastructure lifecycle.**
 ClusterOrder, ComputeInstance, and HostPoolOrder CRs at runtime. It does **not**
 isolate the osac-operator integration test suite, which uses a hardcoded
 `operatorNamespace = "osac"` constant
-(`osac-operator/test/integration/integration_suite_test.go`). Concurrent
+(`osac-operator/test/component/integration_suite_test.go`). Concurrent
 integration test runs require separate Kind clusters — changing
 `OSAC_DEV_NAMESPACE` alone is not sufficient.
 

@@ -102,7 +102,7 @@ password, and secret values are redacted. The operator reads the `osac_error` th
 
 - Unit: `uv run pytest tests/unit` (idempotency, ownership, diagnostic, and
   pool-membership filters).
-- Component: `tests/integration/targets/netris_fabric/` runs every Fabric task
+- Component: `tests/component/targets/netris_fabric/` runs every Fabric task
   through the generic playbook against a stateful local Netris HTTP fake. It
   covers create/replay, immutable drift, detail reads, partial create/delete
   recovery, delete ownership, ExternalIP pool membership, port-move retries,

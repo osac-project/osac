@@ -227,10 +227,11 @@ vendors:
       nfs:
         enabled: false
         # Defaults match the vendor chart's node.resources.csiVastPlugin and
-        # node.resources.nfsServices.
+        # node.resources.nfsServices, plus a plugin CPU limit like node.resources.
         resources:
           plugin:
             limits:
+              cpu: 500m
               memory: 500Mi
             requests:
               cpu: 200m

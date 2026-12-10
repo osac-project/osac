@@ -75,12 +75,14 @@ def create_and_wait_for_subnet(
         wait_for_subnet_ready(k8s=k8s_hub_client, name=subnet_cr_name)
         return subnet_id, subnet_cr_name
     except Exception as exc:
-        rollback_confirmed = True
+        rollback_confirmed = False
+        rollback_error: Exception | None = None
         try:
             delete_and_wait_for_subnet(grpc, k8s_hub_client, subnet_id, subnet_cr_name)
-        except Exception as rollback_error:
-            rollback_confirmed = False
-            raise SubnetCreationError(subnet_id, subnet_cr_name, rollback_confirmed, exc, rollback_error) from exc
+            rollback_confirmed = True
+        except Exception as rollback_failure:
+            rollback_error = rollback_failure
+        raise SubnetCreationError(subnet_id, subnet_cr_name, rollback_confirmed, exc, rollback_error) from exc
 
 
 def delete_and_wait_for_subnet(

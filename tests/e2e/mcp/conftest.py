@@ -189,7 +189,7 @@ def mcp_networking(
                 security_group_cleanup = ChildCleanupState.REMOVED
             except Exception as exc:
                 cleanup_errors.append(f"SecurityGroup: {_describe_cleanup_error(exc)}")
-        if subnet_id is not None:
+        if subnet_id is not None and subnet_cleanup != ChildCleanupState.REMOVED:
             try:
                 delete_and_wait_for_subnet(grpc, k8s_hub_client, subnet_id, subnet_cr_name)
                 subnet_cleanup = ChildCleanupState.REMOVED

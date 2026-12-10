@@ -14,6 +14,7 @@ metadata:
     {{- include "bare-metal-fulfillment-operator.labels" . | nindent 4 }}
 type: Opaque
 stringData:
+  client-secret: {{ required "nico.credentials.clientSecret is required" .Values.nico.credentials.clientSecret | quote }}
   management.yaml: |
     name: nico-management
     type: nico
@@ -24,5 +25,5 @@ stringData:
         credentials:
           tokenUrl: {{ .Values.nico.credentials.tokenUrl | quote }}
           clientId: {{ required "nico.credentials.clientId is required" .Values.nico.credentials.clientId | quote }}
-          clientSecret: {{ required "nico.credentials.clientSecret is required" .Values.nico.credentials.clientSecret | quote }}
+          clientSecretFile: "/etc/osac/management/client-secret"
 {{- end }}

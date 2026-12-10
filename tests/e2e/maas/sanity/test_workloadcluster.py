@@ -264,13 +264,14 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             "ai-grid/enabled": "true",
             "location": "west",
         }
-        workloadcluster_table = private_cli.get("workloadclusters")
-        table_rows = workloadcluster_table.splitlines()
-        headers = re.split(r"\s{2,}", table_rows[0].strip())
-        rows = [
-            dict(zip(headers, re.split(r"\s{2,}", row.strip()), strict=True)) for row in table_rows[1:] if row.strip()
-        ]
-        assert [row["LABELS-RECONCILED"] for row in rows if row["NAME"] == manual_spoke_name] == ["True"]
+        header, *rows = private_cli.get("workloadclusters").splitlines()
+        # Use the aligned header widths because Hub rows have an empty LABELS-RECONCILED cell.
+        columns = {m.group(1): slice(*m.span()) for m in re.finditer(r"(\S+) *", header)}
+        assert [
+            row[columns["LABELS-RECONCILED"]].strip()
+            for row in rows
+            if row[columns["NAME"]].strip() == manual_spoke_name
+        ] == ["True"]
         manual_observed = poll_until(
             fn=lambda: _get_managedcluster(maas_host_kubeconfig, manual_managedcluster_name),
             until=lambda item: (

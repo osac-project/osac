@@ -36,6 +36,7 @@ import "osac/private/v1/fabric_domain_type.proto";
 import "osac/private/v1/hub_type.proto";
 import "osac/private/v1/identity_provider_type.proto";
 import "osac/private/v1/instance_type_type.proto";
+import "osac/private/v1/model_type.proto";
 import "osac/private/v1/nat_gateway_type.proto";
 import "osac/private/v1/network_class_type.proto";
 import "osac/private/v1/project_membership_type.proto";
@@ -52,9 +53,11 @@ import "osac/private/v1/service_account_type.proto";
 import "osac/private/v1/storage_backend_type.proto";
 import "osac/private/v1/storage_tier_type.proto";
 import "osac/private/v1/subnet_type.proto";
+import "osac/private/v1/subscription_type.proto";
 import "osac/private/v1/user_type.proto";
 import "osac/private/v1/virtual_network_type.proto";
 import "osac/private/v1/volume_type.proto";
+import "osac/private/v1/workload_cluster_type.proto";
 
 option (cleanapi.file).package = "osac.public.v1";
 
@@ -118,6 +121,11 @@ message Event {
     QuotaDefaultLimit quota_default_limit = 42 [(cleanapi.field).private = true];
     QuotaThreshold quota_threshold = 43 [(cleanapi.field).private = true];
     QuotaLimitRequest quota_limit_request = 44 [(cleanapi.field).private = true];
+    WorkloadCluster workload_cluster = 46 [(cleanapi.field).private = true];
+    // Model affected by the event.
+    Model model = 47 [(cleanapi.field).private = true];
+    // Subscription affected by the event.
+    Subscription subscription = 48 [(cleanapi.field).private = true];
   }
 
   reserved 10;

@@ -239,6 +239,23 @@ bmaas-outside-known-safe:
   - '!tests/e2e/caas/**'
   - '!tests/e2e/networking/**'
   - '!tools/pr-notify/**'
+maas-outside-known-safe:
+  - '**'
+  - '!**/*.md'
+  - '!**/docs/**'
+  - '!**/LICENSE'
+  - '!**/.claude/**'
+  - '!**/.cursor/**'
+  - '!**/.gemini/**'
+  - '!.design/**'
+  - '!.skillsaw.yaml'
+  - '!.pre-commit-config.yaml'
+  - '!tests/e2e/vmaas/**'
+  - '!tests/e2e/caas/**'
+  - '!tests/e2e/bmaas/**'
+  - '!tests/e2e/networking/**'
+  - '!tests/e2e/references/**'
+  - '!tools/pr-notify/**'
 
 # --- Every other cheap-check category ------------------------------------
 # One filter (or a few) per check that ci.yml runs: the unit and integration
@@ -363,7 +380,7 @@ unit-tests-osac-metering-schema:
 # The selector policy tests read this repository's workflow callers and the
 # companion runner/decision implementations used by those callers.
 unit-tests-e2e-policy:
-  - '{.github/AGENTS.md,.github/CI.md,.github/ci-tests.yml,.github/e2e-policy.yml,.github/filters/ci-filters.yml,.github/workflows/e2e-*.yml,.github/workflows/tests.yml,.github/actions/setup-python/**,pyproject.toml,tests/e2e/vmaas/**,tests/workflow_policy/**}'
+  - '{.github/AGENTS.md,.github/CI.md,.github/ci-tests.yml,.github/e2e-policy.yml,.github/filters/ci-filters.yml,.github/workflows/e2e-*.yml,.github/workflows/tests.yml,.github/actions/setup-python/**,pyproject.toml,tests/e2e/vmaas/**,tests/e2e/maas/**,tests/workflow_policy/**}'
 # Offline preflight and metering reader rendering, the preflight harness, and stubbed Kind runner checks.
 # Preflight rendering also covers the osac-aap and osac-csi-driver hook Jobs.
 unit-tests-osac-installer:

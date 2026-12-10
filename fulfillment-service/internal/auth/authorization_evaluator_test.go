@@ -1302,4 +1302,56 @@ var _ = Describe("Role authorization evaluator", func() {
 			}
 		})
 	})
+
+	Describe("Cloud Provider Admin MaaS catalog authorization", func() {
+		It("allows model and subscription management only to the Cloud Provider Admin role", func(ctx context.Context) {
+			evaluator, err := NewEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			makeUser := func(roles []any) *AuthContext {
+				return &AuthContext{
+					Username:     "model-admin-test",
+					AuthMethod:   "jwt",
+					Organization: []any{"acme-corp"},
+					RealmAccess:  map[string]any{"roles": roles},
+					Tenant:       "acme-corp",
+				}
+			}
+			admin := makeUser([]any{"cloud-provider-admin"})
+			ordinaryUser := makeUser([]any{"user"})
+			tenantAdmin := makeUser([]any{"tenant-admin"})
+			tenantReader := makeUser([]any{"tenant-reader"})
+			cloudProviderReader := makeUser([]any{"cloud-provider-reader"})
+			methods := []string{
+				"/osac.public.v1.Models/Create",
+				"/osac.public.v1.Models/Delete",
+				"/osac.public.v1.Models/Get",
+				"/osac.public.v1.Models/List",
+				"/osac.public.v1.Models/ListPlacementClusters",
+				"/osac.public.v1.Models/Update",
+				"/osac.public.v1.Subscriptions/Create",
+				"/osac.public.v1.Subscriptions/Delete",
+				"/osac.public.v1.Subscriptions/Get",
+				"/osac.public.v1.Subscriptions/List",
+				"/osac.public.v1.Subscriptions/Update",
+			}
+
+			for _, method := range methods {
+				decision, err := evaluator.Evaluate(ctx, admin, method)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(decision.Allowed).To(BeTrue(), "CPA on %q", method)
+
+				for role, authContext := range map[string]*AuthContext{
+					"ordinary user":         ordinaryUser,
+					"tenant admin":          tenantAdmin,
+					"tenant reader":         tenantReader,
+					"cloud provider reader": cloudProviderReader,
+				} {
+					decision, err := evaluator.Evaluate(ctx, authContext, method)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(decision.Allowed).To(BeFalse(), "%s on %q", role, method)
+				}
+			}
+		})
+	})
 })

@@ -1,0 +1,45 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "osac-operator.fullname" . }}-workloadcluster
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-operator.labels" . | nindent 4 }}
+rules:
+- apiGroups:
+  - osac.openshift.io
+  resources:
+  - workloadclusters
+  verbs:
+  - get
+  - list
+  - update
+  - watch
+- apiGroups:
+  - osac.openshift.io
+  resources:
+  - workloadclusters/status
+  verbs:
+  - patch
+- apiGroups:
+  - osac.openshift.io
+  resources:
+  - workloadclusters/finalizers
+  verbs:
+  - update
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "osac-operator.fullname" . }}-workloadcluster
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "osac-operator.fullname" . }}-workloadcluster
+subjects:
+- kind: ServiceAccount
+  name: {{ include "osac-operator.serviceAccountName" . }}
+  namespace: {{ .Release.Namespace }}

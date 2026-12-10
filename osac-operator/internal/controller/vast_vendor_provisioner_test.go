@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,6 +36,24 @@ import (
 )
 
 const fixtureVendorPreparedPassword = "prepared-password"
+
+// mismatchedSecretKeys names the keys whose values differ between got and
+// want, so a failing assertion never prints a secret value.
+func mismatchedSecretKeys(got, want map[string]string) []string {
+	var keys []string
+	for k, gv := range got {
+		if wv, ok := want[k]; !ok || wv != gv {
+			keys = append(keys, k)
+		}
+	}
+	for k := range want {
+		if _, ok := got[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
 
 // fakeCSIClient records the last request and returns canned responses/errors.
 type fakeCSIClient struct {
@@ -283,7 +302,7 @@ func TestCreateVolumeNFSMapsRequest(t *testing.T) {
 		"tenant":   "acme",
 	}
 	if got := cli.createReq.GetSecrets(); !maps.Equal(got, wantSecrets) {
-		t.Errorf("secrets = %v, want %v", got, wantSecrets)
+		t.Errorf("secrets differ at keys %v", mismatchedSecretKeys(got, wantSecrets))
 	}
 	caps := cli.createReq.GetVolumeCapabilities()
 	if len(caps) != 1 || caps[0].GetMount() == nil || caps[0].GetBlock() != nil {
@@ -441,10 +460,14 @@ func TestDeleteVolumeNFSRoutesByProtocol(t *testing.T) {
 		t.Errorf("dialed %q, want nfs.svc:50051", cli.dialedEndpoint)
 	}
 	fixture := fullSecret().Data
-	if got := cli.deleteReq.GetSecrets(); got["username"] != string(fixture[secretKeyManagerUsername]) ||
-		got["tenant"] != "acme" || got["password"] != string(fixture[secretKeyManagerPassword]) ||
-		got["endpoint"] != string(fixture[secretKeyVastEndpoint]) {
-		t.Errorf("delete secrets = %v", got)
+	wantDeleteSecrets := map[string]string{
+		"username": string(fixture[secretKeyManagerUsername]),
+		"password": string(fixture[secretKeyManagerPassword]),
+		"endpoint": string(fixture[secretKeyVastEndpoint]),
+		"tenant":   "acme",
+	}
+	if got := cli.deleteReq.GetSecrets(); !maps.Equal(got, wantDeleteSecrets) {
+		t.Errorf("delete secrets differ at keys %v", mismatchedSecretKeys(got, wantDeleteSecrets))
 	}
 
 	p, _ = newProvisionerWithEndpoints(t, &fakeCSIClient{deleteErr: grpcstatus.Error(codes.NotFound, "gone")}, fullSecret(), perProtocolEndpoints())

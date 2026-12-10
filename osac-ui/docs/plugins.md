@@ -41,11 +41,10 @@ rolls out. No separate approval action is required. A fresh page load reads
 server. The UI HTML response's CSP includes the exact origins of configured
 frontend URLs in `script-src`, `style-src`, `font-src`, `img-src`, and
 `connect-src`, and does not add plugin backend origins. Each HTML document also
-gets a per-response `style-src` nonce and a matching
-`<meta name="csp-nonce" content="…">` so federated plugins that inject styles
-(Emotion/MUI, Perses Monitoring) can run under the host CSP. The policy also
-sets `style-src-attr 'unsafe-inline'` so the host's React/PatternFly
-`style={{…}}` attributes keep working when a style nonce is present.
+allowlists plugin origins on `style-src`/`font-src`/`img-src` with
+`style-src 'unsafe-inline'` so the host PatternFly UI and plugin Emotion/MUI
+styles both render. Each HTML document also gets
+`<meta name="csp-nonce" content="…">` for plugins that prefer a nonce.
 
 ## Build a remote and define its descriptor
 

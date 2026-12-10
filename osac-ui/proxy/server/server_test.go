@@ -15,8 +15,7 @@ func TestBuildContentSecurityPolicy(t *testing.T) {
 	wantParts := []string{
 		"default-src 'self'",
 		"script-src 'self' https://plugins.example.com",
-		"style-src 'self' https://plugins.example.com 'nonce-test-nonce'",
-		"style-src-attr 'unsafe-inline'",
+		"style-src 'self' https://plugins.example.com 'unsafe-inline'",
 		"font-src 'self' https://plugins.example.com data:",
 		"img-src 'self' https://plugins.example.com data: blob:",
 		"connect-src 'self' https://plugins.example.com",
@@ -44,7 +43,6 @@ func TestSpaHandlerAppliesCSPToHTMLResponsesOnly(t *testing.T) {
 
 	origins := []string{"https://plugins.example.com"}
 	handler := SpaHandler{Dir: root, PluginOrigins: origins}
-	nonceRe := regexp.MustCompile(`'nonce-([^']+)'`)
 	metaRe := regexp.MustCompile(`<meta name="csp-nonce" content="([^"]+)">`)
 
 	for _, test := range []struct {
@@ -76,17 +74,13 @@ func TestSpaHandlerAppliesCSPToHTMLResponsesOnly(t *testing.T) {
 			if !strings.Contains(csp, "font-src 'self' https://plugins.example.com data:") {
 				t.Fatalf("CSP missing font-src: %q", csp)
 			}
-			nonceMatch := nonceRe.FindStringSubmatch(csp)
-			if len(nonceMatch) != 2 {
-				t.Fatalf("CSP missing style nonce: %q", csp)
+			if !strings.Contains(csp, "style-src 'self' https://plugins.example.com 'unsafe-inline'") {
+				t.Fatalf("CSP missing style-src unsafe-inline: %q", csp)
 			}
 			body := recorder.Body.String()
 			metaMatch := metaRe.FindStringSubmatch(body)
 			if len(metaMatch) != 2 {
 				t.Fatalf("body missing csp-nonce meta: %q", body)
-			}
-			if metaMatch[1] != nonceMatch[1] {
-				t.Fatalf("meta nonce %q != CSP nonce %q", metaMatch[1], nonceMatch[1])
 			}
 		})
 	}

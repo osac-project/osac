@@ -21,22 +21,19 @@ type SpaHandler struct {
 }
 
 // BuildContentSecurityPolicy builds the OSAC UI CSP for an HTML document.
-// nonce must be unique per document and match meta[name=csp-nonce] in the body
-// so federated plugins (Emotion/MUI, Perses) can emit nonce'd <style> tags.
-// style-src-attr keeps React/PatternFly style={{...}} attributes working: a
-// style-src nonce alone makes browsers treat style attributes as blocked.
+// Plugin origins are allowlisted on script/style/font/img/connect. style-src
+// uses 'unsafe-inline' (not a style-src nonce): a style-src nonce alone blocks
+// the host's PatternFly/React <style> tags and style attributes and blanks the
+// UI. nonce is still published via meta[name=csp-nonce] for plugins that read
+// it (Emotion/MUI/Perses); with 'unsafe-inline' those injections also work.
 func BuildContentSecurityPolicy(pluginOrigins []string, nonce string) string {
+	_ = nonce // published separately as meta[name=csp-nonce] in serveHTML
 	sources := append([]string{"'self'"}, pluginOrigins...)
 	joined := strings.Join(sources, " ")
-	style := joined
-	if nonce != "" {
-		style = joined + " 'nonce-" + nonce + "'"
-	}
 	return strings.Join([]string{
 		"default-src 'self'",
 		"script-src " + joined,
-		"style-src " + style,
-		"style-src-attr 'unsafe-inline'",
+		"style-src " + joined + " 'unsafe-inline'",
 		"font-src " + joined + " data:",
 		"img-src " + joined + " data: blob:",
 		"connect-src " + joined,

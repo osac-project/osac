@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/fieldutil"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/metautil"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -158,11 +159,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 
 	diskImage := publicv1.DiskImage_builder{
-		Id: c.name,
-		Metadata: publicv1.Metadata_builder{
-			Name: c.name,
-		}.Build(),
-		Spec: spec.Build(),
+		Id:       c.name,
+		Metadata: metautil.ForCreate(ctx, c.name).Build(),
+		Spec:     spec.Build(),
 	}.Build()
 
 	response, err := client.Create(ctx, publicv1.DiskImagesCreateRequest_builder{

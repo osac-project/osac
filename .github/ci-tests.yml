@@ -25,6 +25,12 @@
   dir: osac-metering/metering-service
   cmd: ginkgo run -r internal ./cmd
   filters: [code, unit-tests-osac-metering]
+- id: Unit tests (osac-notifications)
+  group: unit
+  kind: go-unit
+  dir: osac-notifications
+  cmd: ginkgo run -r ./internal
+  filters: [code, unit-tests-osac-notifications]
 - id: Unit tests (osac-metering/adapters)
   group: unit
   kind: go-unit

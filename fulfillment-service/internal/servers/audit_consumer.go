@@ -46,6 +46,18 @@ type auditConsumer struct {
 	sessionLimit          time.Duration
 }
 
+// AuditConsumerBuilder configures an audit consumer.
+type AuditConsumerBuilder struct {
+	logger                *slog.Logger
+	pool                  *pgxpool.Pool
+	brokers               []string
+	config                *sarama.Config
+	topicPrefix           string
+	groupID               string
+	topicDiscoveryBackoff time.Duration
+	sessionLimit          time.Duration
+}
+
 // auditTenancyLogic allows trusted internal audit writes for any explicitly
 // attributed tenant. The consumer only creates records; it does not use DAO reads.
 type auditTenancyLogic struct{}
@@ -64,43 +76,83 @@ func (auditTenancyLogic) DetermineVisibility(context.Context) (*auth.Visibility,
 	return auth.ZeroVisibility(), nil
 }
 
-// NewAuditConsumer creates a consumer that persists audit records using its database pool.
-func NewAuditConsumer(
-	logger *slog.Logger,
-	pool *pgxpool.Pool,
-	brokers []string,
-	config *sarama.Config,
-	topicPrefix, groupID string,
-	topicDiscoveryBackoff, sessionLimit time.Duration,
-) (AuditConsumer, error) {
+// NewAuditConsumer creates an audit consumer builder.
+func NewAuditConsumer() *AuditConsumerBuilder {
+	return &AuditConsumerBuilder{}
+}
+
+func (b *AuditConsumerBuilder) SetLogger(value *slog.Logger) *AuditConsumerBuilder {
+	b.logger = value
+	return b
+}
+
+func (b *AuditConsumerBuilder) SetPool(value *pgxpool.Pool) *AuditConsumerBuilder {
+	b.pool = value
+	return b
+}
+
+func (b *AuditConsumerBuilder) SetBrokers(value []string) *AuditConsumerBuilder {
+	b.brokers = value
+	return b
+}
+
+func (b *AuditConsumerBuilder) SetConfig(value *sarama.Config) *AuditConsumerBuilder {
+	b.config = value
+	return b
+}
+
+func (b *AuditConsumerBuilder) SetTopicPrefix(value string) *AuditConsumerBuilder {
+	b.topicPrefix = value
+	return b
+}
+
+func (b *AuditConsumerBuilder) SetGroupID(value string) *AuditConsumerBuilder {
+	b.groupID = value
+	return b
+}
+
+func (b *AuditConsumerBuilder) SetTopicDiscoveryBackoff(value time.Duration) *AuditConsumerBuilder {
+	b.topicDiscoveryBackoff = value
+	return b
+}
+
+func (b *AuditConsumerBuilder) SetSessionLimit(value time.Duration) *AuditConsumerBuilder {
+	b.sessionLimit = value
+	return b
+}
+
+// Build creates a consumer that persists audit records using its database pool.
+func (b *AuditConsumerBuilder) Build() (AuditConsumer, error) {
 	switch {
-	case logger == nil:
+	case b.logger == nil:
 		return nil, errors.New("logger is mandatory")
-	case pool == nil:
+	case b.pool == nil:
 		return nil, errors.New("database connection pool is mandatory")
-	case config == nil:
+	case b.config == nil:
 		return nil, errors.New("kafka configuration is mandatory")
-	case len(brokers) == 0:
+	case len(b.brokers) == 0:
 		return nil, errors.New("kafka brokers are mandatory")
-	case topicPrefix == "":
-		return nil, errors.New("audit topic prefix is mandatory")
-	case groupID == "":
-		return nil, errors.New("kafka consumer group ID is mandatory")
-	case topicDiscoveryBackoff <= 0:
+	case b.topicDiscoveryBackoff <= 0:
 		return nil, errors.New("topic discovery backoff must be positive")
-	case sessionLimit <= 0:
+	case b.sessionLimit <= 0:
 		return nil, errors.New("consumer session limit must be positive")
 	}
+	if b.topicPrefix == "" {
+		return nil, errors.New("audit topic prefix is mandatory")
+	}
+	if b.groupID == "" {
+		return nil, errors.New("kafka consumer group ID is mandatory")
+	}
 	txManager, err := database.NewTxManager().
-		SetLogger(logger).
-		SetPool(pool).
+		SetLogger(b.logger).
+		SetPool(b.pool).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create audit record transaction manager: %w", err)
 	}
 	tenancy := auditTenancyLogic{}
 	recordDAO, err := dao.NewGenericDAO[*privatev1.AuditRecord]().
-		SetLogger(logger).
+		SetLogger(b.logger).
 		SetTableName("audit_records").
 		SetTenancyLogic(tenancy).
 		Build()
@@ -108,15 +160,15 @@ func NewAuditConsumer(
 		return nil, fmt.Errorf("failed to create audit record DAO: %w", err)
 	}
 	return &auditConsumer{
-		logger:                logger,
+		logger:                b.logger,
 		recordDAO:             recordDAO,
 		txManager:             txManager,
-		kafkaBrokers:          append([]string(nil), brokers...),
-		kafkaConfig:           config,
-		topicPrefix:           topicPrefix,
-		groupID:               groupID,
-		topicDiscoveryBackoff: topicDiscoveryBackoff,
-		sessionLimit:          sessionLimit,
+		kafkaBrokers:          append([]string(nil), b.brokers...),
+		kafkaConfig:           b.config,
+		topicPrefix:           b.topicPrefix,
+		groupID:               b.groupID,
+		topicDiscoveryBackoff: b.topicDiscoveryBackoff,
+		sessionLimit:          b.sessionLimit,
 	}, nil
 }
 

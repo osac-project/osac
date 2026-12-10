@@ -31,8 +31,10 @@ import (
 )
 
 const (
-	auditTopicPrefix = "osac.audit."
-	auditGroupID     = "osac.audit.fulfillment"
+	auditTopicPrefix      = "osac.audit."
+	auditGroupID          = "osac.audit.fulfillment"
+	topicDiscoveryBackoff = 5 * time.Second
+	consumerSessionLimit  = time.Minute
 )
 
 type runnerContext struct {
@@ -126,16 +128,16 @@ func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
 	}
 	sequence.AddDatabasePool("database", shutdown.LowPriority, pool)
 
-	consumer, err := servers.NewAuditConsumer(
-		c.logger,
-		pool,
-		kafkaTool.Brokers(),
-		kafkaTool.Config(),
-		auditTopicPrefix,
-		auditGroupID,
-		5*time.Second,
-		time.Minute,
-	)
+	consumer, err := servers.NewAuditConsumer().
+		SetLogger(c.logger).
+		SetPool(pool).
+		SetBrokers(kafkaTool.Brokers()).
+		SetConfig(kafkaTool.Config()).
+		SetTopicPrefix(auditTopicPrefix).
+		SetGroupID(auditGroupID).
+		SetTopicDiscoveryBackoff(topicDiscoveryBackoff).
+		SetSessionLimit(consumerSessionLimit).
+		Build()
 	if err != nil {
 		return fmt.Errorf("failed to configure audit consumer: %w", err)
 	}

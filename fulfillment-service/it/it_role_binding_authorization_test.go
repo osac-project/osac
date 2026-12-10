@@ -172,27 +172,20 @@ var _ = Describe("Role binding authorization", func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		bindingID := bindingResponse.GetObject().GetId()
-		bindingDeleted := false
-		deleteRoleBinding := func(requestCtx context.Context) {
-			if bindingID == "" || bindingDeleted {
-				return
-			}
+		deleteRoleBinding := func(requestCtx context.Context, id string) {
+			GinkgoHelper()
 			_, err := roleBindingClient.Delete(requestCtx, privatev1.RoleBindingsDeleteRequest_builder{
-				Id: bindingID,
+				Id: id,
 			}.Build())
-			if err != nil {
-				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
-			}
+			Expect(grpcstatus.Code(err)).To(BeElementOf(grpccodes.OK, grpccodes.NotFound))
 			Eventually(func(g Gomega) {
 				_, getErr := roleBindingClient.Get(requestCtx, privatev1.RoleBindingsGetRequest_builder{
-					Id: bindingID,
+					Id: id,
 				}.Build())
-				g.Expect(getErr).To(HaveOccurred())
 				g.Expect(grpcstatus.Code(getErr)).To(Equal(grpccodes.NotFound))
 			}, time.Minute, time.Second).Should(Succeed())
-			bindingDeleted = true
 		}
-		DeferCleanup(deleteRoleBinding)
+		DeferCleanup(deleteRoleBinding, bindingID)
 
 		Eventually(func(g Gomega) {
 			binding, err := roleBindingClient.Get(ctx, privatev1.RoleBindingsGetRequest_builder{
@@ -239,6 +232,30 @@ var _ = Describe("Role binding authorization", func() {
 			ctx, privatev1.TenantsListRequest_builder{}.Build(),
 		)
 		Expect(err).ToNot(HaveOccurred())
+
+		// The elevated request also provisions a system User and a persistent admin binding.
+		filter := fmt.Sprintf("this.metadata.tenant == 'system' && this.spec.username == %q", username)
+		bootstrapUsers, err := usersClient.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(bootstrapUsers.GetItems()).To(HaveLen(1))
+		bootstrapUser := bootstrapUsers.GetItems()[0]
+		Expect(bootstrapUser.GetStatus().GetKeycloakUserId()).To(Equal(keycloakUserID))
+		bootstrapUserID := bootstrapUser.GetId()
+		DeferCleanup(func(cleanupCtx context.Context) {
+			_, err := usersClient.Delete(cleanupCtx, privatev1.UsersDeleteRequest_builder{Id: bootstrapUserID}.Build())
+			Expect(grpcstatus.Code(err)).To(BeElementOf(grpccodes.OK, grpccodes.NotFound))
+			Eventually(func(g Gomega) {
+				_, err := usersClient.Get(cleanupCtx, privatev1.UsersGetRequest_builder{Id: bootstrapUserID}.Build())
+				g.Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+			}, time.Minute, time.Second).Should(Succeed())
+		})
+		filter = fmt.Sprintf("this.metadata.tenant == 'system' && this.metadata.name == %q", "bootstrap-admin-"+bootstrapUserID)
+		bootstrapBindings, err := roleBindingClient.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(bootstrapBindings.GetItems()).To(HaveLen(1))
+		bootstrapBindingID := bootstrapBindings.GetItems()[0].GetId()
+		DeferCleanup(deleteRoleBinding, bootstrapBindingID)
+
 		platformTenantResponse, err := privatev1.NewTenantsClient(tool.InternalView().AdminConn()).List(
 			ctx, privatev1.TenantsListRequest_builder{}.Build(),
 		)
@@ -253,13 +270,20 @@ var _ = Describe("Role binding authorization", func() {
 		}
 		Expect(groupTenantIDs).To(ConsistOf(platformTenantIDs))
 
-		By("Removing both grants")
-		deleteRoleBinding(ctx)
+		Eventually(func(g Gomega) {
+			binding, err := roleBindingClient.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: bootstrapBindingID}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(binding.GetObject().GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
+		}, time.Minute, time.Second).Should(Succeed())
+
+		By("Removing the tenant-admin binding, admins membership, and bootstrap binding")
+		deleteRoleBinding(ctx, bindingID)
 		Eventually(realmRoleMappingPresent, time.Minute, time.Second).Should(BeFalse())
 		removeAdminsMembership(ctx)
 		Eventually(adminsGroupMembershipPresent, time.Minute, time.Second).Should(BeFalse())
+		deleteRoleBinding(ctx, bootstrapBindingID)
 
-		By("A fresh login after both grants are removed is denied")
+		By("A fresh login after all grants are removed is denied")
 		expectTenantListDenied(newInternalUserConnection())
 	})
 })

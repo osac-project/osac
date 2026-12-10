@@ -156,6 +156,8 @@ def mcp_networking(
                 project=project,
             )
         except SubnetCreationError as exc:
+            subnet_id = exc.subnet_id
+            subnet_cr_name = exc.subnet_cr_name
             subnet_cleanup = ChildCleanupState.REMOVED if exc.rollback_confirmed else ChildCleanupState.UNRESOLVED
             raise
         subnet_cleanup = ChildCleanupState.UNRESOLVED
@@ -208,9 +210,13 @@ def mcp_networking(
             raise RuntimeError(f"MCP networking cleanup failed: {'; '.join(cleanup_errors)}")
 
 
-def _assign_tenant_reader_role(*, keycloak_url: str, admin_token: str, user_id: str) -> None:
+def _assign_tenant_reader_role(*, keycloak_url: str, admin_token: str, user_id: str, ca_certificate: str) -> None:
     status, body = keycloak_admin_request(
-        keycloak_url=keycloak_url, admin_token=admin_token, method="GET", path="/roles/tenant-reader"
+        keycloak_url=keycloak_url,
+        admin_token=admin_token,
+        method="GET",
+        path="/roles/tenant-reader",
+        ca_certificate=ca_certificate,
     )
     if status != 200:
         raise RuntimeError("Keycloak tenant-reader role is unavailable")
@@ -223,6 +229,7 @@ def _assign_tenant_reader_role(*, keycloak_url: str, admin_token: str, user_id: 
         method="POST",
         path=f"/users/{user_id}/role-mappings/realm",
         data=[role],
+        ca_certificate=ca_certificate,
     )
     if status not in {201, 204, 409}:
         raise RuntimeError("Failed to assign the Keycloak tenant-reader role")
@@ -230,12 +237,17 @@ def _assign_tenant_reader_role(*, keycloak_url: str, admin_token: str, user_id: 
 
 @pytest.fixture
 def mcp_reader_credentials(
-    keycloak_url: str, keycloak_admin_password: str, jwt_tenant: str, private_grpc: GRPCClient
+    keycloak_url: str, keycloak_admin_password: str, jwt_tenant: str, private_grpc: GRPCClient, mcp_ca_certificate: str
 ) -> Iterator[dict[str, str]]:
+    _require_https_url(keycloak_url, "Keycloak issuer URL")
     username = unique_name("mcp-reader")
     password = secrets.token_urlsafe(24)
-    admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
-    organization_id = wait_for_organization(keycloak_url=keycloak_url, admin_token=admin_token, org_name=jwt_tenant)
+    admin_token = get_admin_token(
+        keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password, ca_certificate=mcp_ca_certificate
+    )
+    organization_id = wait_for_organization(
+        keycloak_url=keycloak_url, admin_token=admin_token, org_name=jwt_tenant, ca_certificate=mcp_ca_certificate
+    )
     fulfillment_user_id: str | None = None
     try:
         provision_organization_password_user(
@@ -245,9 +257,14 @@ def mcp_reader_credentials(
             org_name=jwt_tenant,
             username=username,
             password=password,
+            ca_certificate=mcp_ca_certificate,
         )
-        user_id = get_user_id(keycloak_url=keycloak_url, admin_token=admin_token, username=username)
-        _assign_tenant_reader_role(keycloak_url=keycloak_url, admin_token=admin_token, user_id=user_id)
+        user_id = get_user_id(
+            keycloak_url=keycloak_url, admin_token=admin_token, username=username, ca_certificate=mcp_ca_certificate
+        )
+        _assign_tenant_reader_role(
+            keycloak_url=keycloak_url, admin_token=admin_token, user_id=user_id, ca_certificate=mcp_ca_certificate
+        )
         response = private_grpc.call(
             service=f"{PRIVATE_API}.Users/Create",
             data={
@@ -269,8 +286,15 @@ def mcp_reader_credentials(
                     if "not found" not in output:
                         raise
         finally:
-            admin_token = get_admin_token(keycloak_url=keycloak_url, username="admin", password=keycloak_admin_password)
-            delete_user_by_username(keycloak_url=keycloak_url, admin_token=admin_token, username=username)
+            admin_token = get_admin_token(
+                keycloak_url=keycloak_url,
+                username="admin",
+                password=keycloak_admin_password,
+                ca_certificate=mcp_ca_certificate,
+            )
+            delete_user_by_username(
+                keycloak_url=keycloak_url, admin_token=admin_token, username=username, ca_certificate=mcp_ca_certificate
+            )
 
 
 @pytest.fixture

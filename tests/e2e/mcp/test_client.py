@@ -264,8 +264,8 @@ def test_get_mcp_token_uses_configured_ca_and_closes_its_session(monkeypatch: py
         ),
     )
     session.close = Mock()
-    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
-    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+    monkeypatch.setenv("SSL_CERT_FILE", "/tmp/environment-ssl-ca.pem")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/tmp/environment-requests-ca.pem")
     monkeypatch.setattr("tests.e2e.mcp.client.requests.Session", lambda: session)
 
     token = get_mcp_token(
@@ -279,6 +279,8 @@ def test_get_mcp_token_uses_configured_ca_and_closes_its_session(monkeypatch: py
 
     assert token == "test-token"
     assert session.verify == "/tmp/osac-ca-bundle.pem"
+    assert session.get.call_args.kwargs["verify"] == "/tmp/osac-ca-bundle.pem"
+    assert all(call.kwargs["verify"] == "/tmp/osac-ca-bundle.pem" for call in session.post.call_args_list)
     assert session.post.call_args_list[-1].kwargs["allow_redirects"] is False
     session.close.assert_called_once()
 
@@ -419,14 +421,19 @@ def test_mcp_client_closes_the_http_session_when_no_mcp_session_was_issued(monke
 
 def test_mcp_client_uses_explicit_ca_certificate(monkeypatch: pytest.MonkeyPatch) -> None:
     session = Mock()
+    session.post.side_effect = [_initialize_response(), _accepted_response()]
+    session.delete.return_value = _deleted_response()
     monkeypatch.setattr("tests.e2e.mcp.client.requests.Session", lambda: session)
-    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
-    monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+    monkeypatch.setenv("SSL_CERT_FILE", "/tmp/environment-ssl-ca.pem")
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", "/tmp/environment-requests-ca.pem")
 
     client = MCPClient(
         endpoint="https://mcp.example", token_factory=lambda: "test-token", ca_certificate="/tmp/osac-ca-bundle.pem"
     )
+    client.connect()
     client.close()
 
     assert session.verify == "/tmp/osac-ca-bundle.pem"
+    assert all(call.kwargs["verify"] == "/tmp/osac-ca-bundle.pem" for call in session.post.call_args_list)
+    assert session.delete.call_args.kwargs["verify"] == "/tmp/osac-ca-bundle.pem"
     session.close.assert_called_once()

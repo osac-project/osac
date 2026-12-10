@@ -88,7 +88,8 @@ class MCPClient:
         self._token_factory = token_factory
         self._token: str | None = None
         self._session = requests.Session()
-        self._session.verify = _tls_verify(ca_certificate)
+        self._verify = _tls_verify(ca_certificate)
+        self._session.verify = self._verify
         self._request_id = 0
         self._session_id: str | None = None
         self._protocol_version = "2025-11-25"
@@ -112,11 +113,15 @@ class MCPClient:
         try:
             if self._session_id is not None:
                 response = self._session.delete(
-                    self._endpoint, headers=self._headers(), timeout=30, allow_redirects=False
+                    self._endpoint, headers=self._headers(), timeout=30, allow_redirects=False, verify=self._verify
                 )
                 if response.status_code == 401:
                     response = self._session.delete(
-                        self._endpoint, headers=self._headers(refresh=True), timeout=30, allow_redirects=False
+                        self._endpoint,
+                        headers=self._headers(refresh=True),
+                        timeout=30,
+                        allow_redirects=False,
+                        verify=self._verify,
                     )
                 if response.status_code not in {200, 202, 204, 404}:
                     response.raise_for_status()
@@ -179,7 +184,12 @@ class MCPClient:
         response: requests.Response | None = None
         for refresh in (False, True):
             response = self._session.post(
-                self._endpoint, json=payload, headers=self._headers(refresh=refresh), timeout=30, allow_redirects=False
+                self._endpoint,
+                json=payload,
+                headers=self._headers(refresh=refresh),
+                timeout=30,
+                allow_redirects=False,
+                verify=self._verify,
             )
             if response.status_code == 401 and not refresh:
                 continue
@@ -216,7 +226,14 @@ class MCPClient:
 
 
 def _get_mcp_token_with_session(
-    *, session: requests.Session, keycloak_url: str, realm: str, username: str, password: str, resource_url: str
+    *,
+    session: requests.Session,
+    verify: str | bool,
+    keycloak_url: str,
+    realm: str,
+    username: str,
+    password: str,
+    resource_url: str,
 ) -> str:
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -237,6 +254,7 @@ def _get_mcp_token_with_session(
         },
         allow_redirects=False,
         timeout=30,
+        verify=verify,
     )
     submitted_credentials = False
     username_submitted = False
@@ -257,7 +275,7 @@ def _get_mcp_token_with_session(
             redirect_destination = urljoin(response.url, location)
             if not _same_keycloak_origin(redirect_destination, keycloak_url):
                 raise RuntimeError("Keycloak MCP login redirected outside the configured origin")
-            response = session.get(redirect_destination, allow_redirects=False, timeout=30)
+            response = session.get(redirect_destination, allow_redirects=False, timeout=30, verify=verify)
             continue
         if response.status_code == 200:
             action, fields = _login_form(response.text)
@@ -280,7 +298,7 @@ def _get_mcp_token_with_session(
                 username_submitted = True
             if "username" not in fields and "password" not in fields:
                 raise RuntimeError("Keycloak did not present an MCP login form")
-            response = session.post(action_url, data=data, allow_redirects=False, timeout=30)
+            response = session.post(action_url, data=data, allow_redirects=False, timeout=30, verify=verify)
             continue
         response.raise_for_status()
         raise RuntimeError("Keycloak MCP login ended unexpectedly")
@@ -299,6 +317,7 @@ def _get_mcp_token_with_session(
         },
         timeout=30,
         allow_redirects=False,
+        verify=verify,
     )
     token_response.raise_for_status()
     token = token_response.json().get("access_token")
@@ -310,10 +329,12 @@ def _get_mcp_token_with_session(
 def get_mcp_token(
     *, keycloak_url: str, realm: str, username: str, password: str, resource_url: str, ca_certificate: str | None = None
 ) -> str:
+    verify = _tls_verify(ca_certificate)
     with requests.Session() as session:
-        session.verify = _tls_verify(ca_certificate)
+        session.verify = verify
         return _get_mcp_token_with_session(
             session=session,
+            verify=verify,
             keycloak_url=keycloak_url,
             realm=realm,
             username=username,

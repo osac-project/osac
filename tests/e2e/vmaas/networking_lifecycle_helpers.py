@@ -19,12 +19,23 @@ from tests.e2e.core.wait_kinds import WaitResourceKind
 
 
 class SubnetCreationError(RuntimeError):
-    def __init__(self, subnet_id: str, subnet_cr_name: str | None, rollback_confirmed: bool, cause: Exception) -> None:
+    def __init__(
+        self,
+        subnet_id: str,
+        subnet_cr_name: str | None,
+        rollback_confirmed: bool,
+        cause: Exception,
+        rollback_error: Exception | None = None,
+    ) -> None:
         rollback = "succeeded" if rollback_confirmed else "failed"
-        super().__init__(f"Subnet creation failed and rollback {rollback}: {cause}")
+        message = f"Subnet creation failed and rollback {rollback}: {cause}"
+        if rollback_error is not None:
+            message = f"{message}; rollback error: {rollback_error}"
+        super().__init__(message)
         self.subnet_id = subnet_id
         self.subnet_cr_name = subnet_cr_name
         self.rollback_confirmed = rollback_confirmed
+        self.rollback_error = rollback_error
 
 
 def create_and_wait_for_virtual_network(
@@ -67,9 +78,9 @@ def create_and_wait_for_subnet(
         rollback_confirmed = True
         try:
             delete_and_wait_for_subnet(grpc, k8s_hub_client, subnet_id, subnet_cr_name)
-        except Exception:
+        except Exception as rollback_error:
             rollback_confirmed = False
-        raise SubnetCreationError(subnet_id, subnet_cr_name, rollback_confirmed, exc) from exc
+            raise SubnetCreationError(subnet_id, subnet_cr_name, rollback_confirmed, exc, rollback_error) from exc
 
 
 def delete_and_wait_for_subnet(

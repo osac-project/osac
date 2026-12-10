@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import re
+import subprocess
 from collections.abc import Callable
 from datetime import datetime
 from typing import Any
@@ -37,6 +39,8 @@ _REQUIRED_TOOLS = {
     "delete_compute_instance",
     "create_network_resource",
 }
+
+_UNKNOWN_CREATE_DETAIL = re.compile(r"^ComputeInstance ID (?P<id>[^ ]+) may exist; use get_resource to check it\.$")
 
 
 def _discover_id(client: MCPClient, resource_type: str, *, by_id: str | None = None, by_name: str | None = None) -> str:
@@ -116,12 +120,40 @@ def _wait_for_labeled_resource_removal(
     poll_until(
         fn=lambda: _labeled_resource_count(k8s, resource=resource, namespace=namespace, label=label),
         until=lambda count: count == 0,
+        retry_on_error=True,
         retries=120,
         delay=5,
         description=description,
         resource_kind=resource_kind,
         resource_id=resource_id,
     )
+
+
+def _candidate_compute_instance_id(error: MCPToolError) -> str | None:
+    if error.envelope.get("category") != "unknown_outcome":
+        return None
+    for detail in error.envelope.get("details", []):
+        if isinstance(detail, str) and (match := _UNKNOWN_CREATE_DETAIL.fullmatch(detail)):
+            return match.group("id")
+    return None
+
+
+def _confirmed_candidate_compute_instance(
+    grpc: GRPCClient, *, candidate_id: str, project: str
+) -> dict[str, Any] | None:
+    try:
+        response = grpc.get_compute_instance(ci_id=candidate_id)
+    except subprocess.CalledProcessError as exc:
+        output = ((exc.stdout or "") + (exc.stderr or "")).lower()
+        if "notfound" in output.replace(" ", ""):
+            return None
+        raise
+
+    instance = response.get("object", {})
+    metadata = instance.get("metadata", {})
+    if instance.get("id") != candidate_id or metadata.get("project") != project:
+        raise RuntimeError(f"Candidate ComputeInstance {candidate_id} did not match the test project")
+    return instance
 
 
 def _wait_for_compute_instance_cr_removal(k8s: K8sClient, *, uuid: str) -> None:
@@ -263,8 +295,14 @@ def test_deployed_vm_lifecycle_and_write_safety(
     guest_snapshot: dict[str, str] = {}
 
     def cleanup_lifecycle_vm() -> None:
+        nonlocal compute_instance_name
         if instance_id is not None and not deleted_with_mcp:
-            grpc.delete_compute_instance(ci_id=instance_id)
+            candidate = _confirmed_candidate_compute_instance(
+                grpc, candidate_id=instance_id, project=mcp_project["name"]
+            )
+            if candidate is not None:
+                compute_instance_name = candidate["metadata"]["name"]
+                grpc.delete_compute_instance(ci_id=instance_id)
         if compute_instance_name is not None:
             _wait_for_compute_instance_cr_removal(k8s_hub_client, uuid=instance_id)
             if provider_vm_namespace is not None:
@@ -353,7 +391,11 @@ def test_deployed_vm_lifecycle_and_write_safety(
 
         try:
             instance_name = unique_name("mcp-lifecycle-vm")
-            created = admin.call_tool("create_compute_instance", {"name": instance_name, **create_arguments})
+            try:
+                created = admin.call_tool("create_compute_instance", {"name": instance_name, **create_arguments})
+            except MCPToolError as create_error:
+                instance_id = _candidate_compute_instance_id(create_error)
+                raise
             instance_id = created["id"]
             guest_snapshot.update(name=instance_id, cr="", vm_namespace="")
             version = created["version"]

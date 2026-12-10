@@ -46,6 +46,7 @@ def test_mcp_networking_deletes_parent_when_security_group_create_fails(monkeypa
     monkeypatch.setattr(mcp_conftest, "wait_for_grpc_virtual_network_ready", lambda **_: None)
     monkeypatch.setattr(mcp_conftest, "create_and_wait_for_subnet", lambda *_, **__: ("subnet-id", "subnet-cr"))
     monkeypatch.setattr(mcp_conftest, "wait_for_grpc_subnet_ready", lambda **_: None)
+
     monkeypatch.setattr(mcp_conftest, "delete_and_wait_for_subnet", lambda *_, **__: deleted.append("subnet"))
     monkeypatch.setattr(mcp_conftest, "delete_and_wait_for_virtual_network", lambda *_, **__: deleted.append("vn"))
 
@@ -62,17 +63,23 @@ def test_mcp_networking_deletes_parent_when_security_group_create_fails(monkeypa
 
 def test_create_and_wait_for_subnet_reports_failed_rollback(monkeypatch: pytest.MonkeyPatch) -> None:
     class _FakeSubnetGRPC:
-        def create_subnet(self, **_: object) -> str:
+        def __init__(self) -> None:
+            self.subnet_name = ""
+
+        def create_subnet(self, *, name: str, **_: object) -> str:
+            self.subnet_name = name
             return "subnet-id"
 
         def list_subnet_ids(self) -> list[str]:
             return ["subnet-id"]
 
         def get_subnet(self, subnet_id: str) -> dict[str, object]:
-            return {"object": {"metadata": {"name": "subnet-cr"}}}
+            return {"object": {"metadata": {"name": self.subnet_name}}}
+
+    readiness_error = RuntimeError("subnet ready failed")
 
     def fail_subnet_ready(**_: object) -> None:
-        raise RuntimeError("subnet ready failed")
+        raise readiness_error
 
     def fail_subnet_rollback(*_: object, **__: object) -> None:
         raise RuntimeError("subnet rollback failed")
@@ -81,12 +88,15 @@ def test_create_and_wait_for_subnet_reports_failed_rollback(monkeypatch: pytest.
     monkeypatch.setattr(networking_lifecycle_helpers, "wait_for_subnet_ready", fail_subnet_ready)
     monkeypatch.setattr(networking_lifecycle_helpers, "delete_and_wait_for_subnet", fail_subnet_rollback)
 
+    fake_grpc = _FakeSubnetGRPC()
     with pytest.raises(networking_lifecycle_helpers.SubnetCreationError) as raised:
-        networking_lifecycle_helpers.create_and_wait_for_subnet(_FakeSubnetGRPC(), object(), "vn-id", "192.0.2.0/24")
+        networking_lifecycle_helpers.create_and_wait_for_subnet(fake_grpc, object(), "vn-id", "192.0.2.0/24")
 
     assert raised.value.subnet_id == "subnet-id"
     assert raised.value.subnet_cr_name == "subnet-cr"
     assert raised.value.rollback_confirmed is False
+    assert raised.value.__cause__ is readiness_error
+    assert raised.value.rollback_error is not None
 
 
 def test_create_and_wait_for_virtual_network_retains_readiness_error_after_failed_rollback(
@@ -153,7 +163,90 @@ def test_mcp_client_factory_validates_keycloak_and_passes_ca(monkeypatch: pytest
     assert captured_token_requests[0]["ca_certificate"] == "/tmp/osac-ca-bundle.pem"
 
 
+def test_mcp_reader_credentials_uses_configured_ca_for_admin_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    certificate = "/tmp/osac-ca-bundle.pem"
+    token_calls: list[str] = []
+    provisioning_calls: list[str] = []
+
+    def fake_get_admin_token(**kwargs: object) -> str:
+        assert kwargs["ca_certificate"] == certificate
+        token_calls.append(str(kwargs["username"]))
+        return "admin-token"
+
+    def fake_wait_for_organization(**kwargs: object) -> str:
+        assert kwargs["ca_certificate"] == certificate
+        return "organization-id"
+
+    def fake_provision_user(**kwargs: object) -> None:
+        assert kwargs["ca_certificate"] == certificate
+        provisioning_calls.append(str(kwargs["username"]))
+
+    def fake_get_user_id(**kwargs: object) -> str:
+        assert kwargs["ca_certificate"] == certificate
+        return "user-id"
+
+    def fake_assign_role(**kwargs: object) -> None:
+        assert kwargs["ca_certificate"] == certificate
+
+    def fake_delete_user(**kwargs: object) -> None:
+        assert kwargs["ca_certificate"] == certificate
+
+    class _FakePrivateGRPC:
+        def call(self, **_: object) -> dict[str, object]:
+            return {"object": {"id": "fulfillment-user-id"}}
+
+    monkeypatch.setattr(mcp_conftest, "get_admin_token", fake_get_admin_token)
+    monkeypatch.setattr(mcp_conftest, "wait_for_organization", fake_wait_for_organization)
+    monkeypatch.setattr(mcp_conftest, "provision_organization_password_user", fake_provision_user)
+    monkeypatch.setattr(mcp_conftest, "get_user_id", fake_get_user_id)
+    monkeypatch.setattr(mcp_conftest, "_assign_tenant_reader_role", fake_assign_role)
+    monkeypatch.setattr(mcp_conftest, "delete_user_by_username", fake_delete_user)
+
+    fixture = mcp_conftest.mcp_reader_credentials.__wrapped__
+    generator = fixture(
+        keycloak_url="https://keycloak.example.test",
+        keycloak_admin_password="password",
+        jwt_tenant="tenant1",
+        private_grpc=_FakePrivateGRPC(),
+        mcp_ca_certificate=certificate,
+    )
+    credentials = next(generator)
+    generator.close()
+
+    assert credentials["username"].startswith("mcp-reader-")
+    assert provisioning_calls == [credentials["username"]]
+    assert token_calls == ["admin", "admin"]
+
+
 def test_mcp_networking_preserves_parent_when_subnet_rollback_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    deleted: list[str] = []
+    readiness_error = RuntimeError("subnet ready failed")
+    creation_error = networking_lifecycle_helpers.SubnetCreationError("subnet-id", "subnet-cr", False, readiness_error)
+
+    def fail_subnet_creation(*_: object, **__: object) -> tuple[str, str]:
+        raise creation_error
+
+    monkeypatch.setattr(mcp_conftest, "allocate_worker_subnet", lambda prefix=24: f"192.0.2.{prefix}.0/24")
+    monkeypatch.setattr(mcp_conftest, "create_and_wait_for_virtual_network", lambda *_, **__: ("vn-id", "vn-cr"))
+    monkeypatch.setattr(mcp_conftest, "wait_for_grpc_virtual_network_ready", lambda **_: None)
+    monkeypatch.setattr(mcp_conftest, "create_and_wait_for_subnet", fail_subnet_creation)
+
+    def fail_subnet_retry(*_: object, **__: object) -> None:
+        raise RuntimeError("subnet retry failed")
+
+    monkeypatch.setattr(mcp_conftest, "delete_and_wait_for_subnet", fail_subnet_retry)
+    monkeypatch.setattr(mcp_conftest, "delete_and_wait_for_virtual_network", lambda *_, **__: deleted.append("vn"))
+
+    fixture = mcp_conftest.mcp_networking.__wrapped__
+    generator = fixture(grpc=_FakeGRPC(), k8s_hub_client=object(), mcp_project={"name": "project"})
+
+    with pytest.raises(RuntimeError, match="Subnet: RuntimeError"):
+        next(generator)
+
+    assert deleted == []
+
+
+def test_mcp_networking_retries_unconfirmed_subnet_rollback(monkeypatch: pytest.MonkeyPatch) -> None:
     deleted: list[str] = []
     readiness_error = RuntimeError("subnet ready failed")
     creation_error = networking_lifecycle_helpers.SubnetCreationError("subnet-id", "subnet-cr", False, readiness_error)
@@ -171,7 +264,7 @@ def test_mcp_networking_preserves_parent_when_subnet_rollback_fails(monkeypatch:
     fixture = mcp_conftest.mcp_networking.__wrapped__
     generator = fixture(grpc=_FakeGRPC(), k8s_hub_client=object(), mcp_project={"name": "project"})
 
-    with pytest.raises(RuntimeError, match="cleanup skipped because a child resource was not removed"):
+    with pytest.raises(RuntimeError, match="subnet ready failed"):
         next(generator)
 
-    assert deleted == []
+    assert deleted == ["subnet", "vn"]

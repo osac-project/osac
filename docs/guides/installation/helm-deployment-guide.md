@@ -748,6 +748,75 @@ resource. Helm 3 does not support `--force-conflicts`.
 reference, and verification steps; see the
 [customer install guide](https://github.com/osac-project/osac/blob/main/docs/guides/installation/customer-install-guide.md).
 
+## Gateway API ingress (experimental)
+
+The default ingress driver is the bundled Envoy proxy. As an alternative,
+`INGRESS_DRIVER=gatewayapi` serves the same traffic through the OpenShift
+Gateway API: the CIO-managed Istio gateway (Sail, no OLM operator) owns
+`openshift-ingress`, and an installer-managed bridge hooks the OSAC Services
+to the Gateway's Service. OpenShift only — on Kind/dev the Envoy Gateway
+above stays.
+
+Prerequisites beyond the usual `oc`, Helm and git:
+
+* **OpenShift 4.22 or later** — the driver renders `BackendTLSPolicy/v1`,
+  which the cluster's Gateway API bundle provides from 4.22.
+* **GNU Make 4.4 or later** — the install-time values gate passes exported
+  variables to `$(shell)` calls, which older makes (RHEL 9 ships 4.3) do
+  not support. The gate stops with an explicit error naming the version.
+* **`uv`** — the gate's values checker (`scripts/check-gateway-address.py`)
+  runs under `uv`, fetching PyYAML from PyPI on first run. Air-gapped hosts
+  need the dependency pre-seeded.
+
+Installation is two steps, one per release:
+
+```bash
+# Phase 1b: enable the Gateway API machinery in osac-infra
+make install-infra PLATFORM=openshift PROFILE=<profile> NS=<ns> \
+  INFRA_VALUES=my-infra-values.yaml \
+  INFRA_HELM_ARGS='--set gatewayapi.enabled=true'
+
+# Phase 2: select the driver
+make install-osac PLATFORM=openshift PROFILE=<profile> NS=<ns> \
+  INFRA_VALUES=my-infra-values.yaml \
+  INSTANCE_VALUES=my-values.yaml INGRESS_DRIVER=gatewayapi
+```
+
+(`<profile>` and `<ns>` are the same values every install target needs;
+see the Makefile's input validation for the accepted spellings. Pass
+`INFRA_VALUES` in Phase 2 as well: the installer's PostgreSQL
+prerequisite check reads it, so it must see the same infra values file
+Phase 1 installed with.)
+
+(Make selects profile values files by default, so pass
+`INFRA_VALUES`/`INSTANCE_VALUES` explicitly when your prepared
+`my-infra-values.yaml`/`my-values.yaml` carries settings such as
+`gatewayapi.enabled: true` — the `--set` form alone is what the preflight
+error suggests when the GatewayClass is missing.)
+
+With an **external Keycloak**, note that the `install-osac` recipe on
+OpenShift always passes `--set ui.auth.oidcIssuerURL` with the bundled
+Keycloak's route URL, and the `--set` wins over `my-values.yaml`. The make
+path therefore suits bundled-Keycloak installs; for an external Keycloak,
+follow the [external services
+guide](external-services-support-guide.md) — its install flow keeps the
+UI's issuer aligned with `service.auth.issuerUrl`.
+
+The Gateway identity comes from installer variables, not the values file:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `INGRESS_DRIVER` | `envoy` | `gatewayapi` selects this driver. |
+| `GATEWAY_NAME` | `osac-gateway-$(NS)` | Gateway name; namespaces longer than 32 characters need an explicit shorter name (the CIO appends the GatewayClass to the Service name, 63-char cap). |
+| `GATEWAY_NAMESPACE` | `openshift-ingress` | Where the CIO runs gateways. |
+| `GATEWAY_CLASS_NAME` | `openshift-default` | The CIO-managed GatewayClass. |
+
+Keep `service.ingress.gatewayapi.gatewayAddress` **empty** in this mode:
+the installer's bridge owns the wiring, and a chart-managed static address
+conflicts with it. The values gate checks every values file and overlay
+before install and fails with the offending file named; the same gate is
+skipped on uninstall so a stale setting cannot block teardown.
+
 ## Phase-1 Parameters
 
 The same values file (`my-infra-values.yaml`) is passed to both `osac-deps`

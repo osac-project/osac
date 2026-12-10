@@ -113,7 +113,7 @@ func upgradeCluster(
 	console *terminal.Console,
 	clusterRef, versionRef string,
 ) error {
-	cluster, err := lookup.Find(clusterRef, "cluster", func(filter string, limit int32) ([]*publicv1.Cluster, error) {
+	cluster, err := lookup.FindScoped(ctx, clusterRef, "cluster", func(filter string, limit int32) ([]*publicv1.Cluster, error) {
 		response, err := clusters.List(ctx, publicv1.ClustersListRequest_builder{
 			Filter: proto.String(filter),
 			Limit:  proto.Int32(limit),
@@ -151,6 +151,12 @@ func upgradeCluster(
 		return fmt.Errorf("failed to upgrade cluster: %w", err)
 	}
 
+	selected := cluster.GetSpec().GetVersion()
+	if selected.GetId() != "" && selected.GetId() == version.GetId() {
+		console.Infof(ctx, "No upgrade was triggered for cluster '%s'; version '%s' is already selected.\n",
+			cluster.GetId(), version.GetSpec().GetVersion())
+		return nil
+	}
 	console.Infof(ctx, "Requested upgrade of cluster '%s' to version '%s'.\n",
 		cluster.GetId(), version.GetSpec().GetVersion())
 	return nil

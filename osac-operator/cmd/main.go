@@ -130,6 +130,10 @@ const (
 	envClusterStorageProvisionTemplate   = "OSAC_STORAGE_CLUSTER_AAP_PROVISION_TEMPLATE"
 	envClusterStorageDeprovisionTemplate = "OSAC_STORAGE_CLUSTER_AAP_DEPROVISION_TEMPLATE"
 
+	// Per-ClusterOrder CSI install job
+	envCSIInstallEnabled           = "OSAC_CSI_INSTALL_ENABLED"
+	envCSIInstallProvisionTemplate = "OSAC_CSI_INSTALL_AAP_PROVISION_TEMPLATE"
+
 	// Job history configuration
 	envMaxJobHistory = "OSAC_MAX_JOB_HISTORY"
 
@@ -486,8 +490,48 @@ func setupAddOnOperatorController(mgr mcmanager.Manager, maxJobHistory int) erro
 	return nil
 }
 
-// setupClusterControllers registers the ClusterOrder and add-on operator controllers and,
-// when grpcConn is set, the cluster Feedback controller.
+// csiInstallEnabled reports whether the operator launches a CSI install job
+// for each Ready ClusterOrder.
+func csiInstallEnabled() bool {
+	return helpers.GetEnvWithDefault(envCSIInstallEnabled, false)
+}
+
+// csiInstallProvisionTemplate returns the AAP template of the CSI install job:
+// OSAC_CSI_INSTALL_AAP_PROVISION_TEMPLATE, or <prefix>-install-cluster-csi.
+func csiInstallProvisionTemplate() string {
+	templatePrefix := helpers.GetEnvWithDefault(envAAPTemplatePrefix, "osac")
+	return helpers.GetEnvWithDefault(envCSIInstallProvisionTemplate,
+		fmt.Sprintf("%s-install-cluster-csi", templatePrefix))
+}
+
+// setupCSIInstallController registers the ClusterOrder CSI install controller.
+// It is registered even when launches are disabled, so install jobs started
+// before the flag was turned off are still cancelled on deletion.
+func setupCSIInstallController(mgr mcmanager.Manager, maxJobHistory int) error {
+	localMgr := mgr.GetLocalManager()
+	provider, pollInterval, err := createAAPProvider(
+		os.Getenv(envAAPURL), os.Getenv(envAAPToken),
+		csiInstallProvisionTemplate(), "", "",
+		helpers.GetEnvWithDefault(envAAPInsecureSkipVerify, false),
+	)
+	if err != nil {
+		return fmt.Errorf("create CSI install provider: %w", err)
+	}
+
+	reconciler := controller.NewCSIInstallReconciler(
+		localMgr.GetClient(), localMgr.GetAPIReader(),
+		os.Getenv(envClusterOrderNamespace), provider, pollInterval,
+		csiInstallEnabled(),
+	)
+	reconciler.MaxJobHistory = maxJobHistory
+	if err := reconciler.SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("CSI install controller: %w", err)
+	}
+	return nil
+}
+
+// setupClusterControllers registers the ClusterOrder, add-on operator and CSI install
+// controllers and, when grpcConn is set, the cluster Feedback controller.
 func setupClusterControllers(
 	mgr mcmanager.Manager, grpcConn grpc.ClientConnInterface,
 	maxJobHistory int, engine *networktask.Engine,
@@ -573,7 +617,10 @@ func setupClusterControllers(
 	); err != nil {
 		return err
 	}
-	return setupAddOnOperatorController(mgr, maxJobHistory)
+	if err := setupAddOnOperatorController(mgr, maxJobHistory); err != nil {
+		return err
+	}
+	return setupCSIInstallController(mgr, maxJobHistory)
 }
 
 func clusterOrderStallThresholdsFromEnv() controller.ClusterOrderStallThresholds {
@@ -765,7 +812,9 @@ func setupStorageController(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 	if grpcConn != nil {
 		reconciler.BackendsClient = privatev1.NewStorageBackendsClient(grpcConn)
 		reconciler.TiersClient = privatev1.NewStorageTiersClient(grpcConn)
-		reconciler.SecretsClient = privatev1.NewSecretsClient(grpcConn)
+		secretsClient := privatev1.NewSecretsClient(grpcConn)
+		reconciler.SecretsClient = secretsClient
+		reconciler.VASTNFSSecretsClient = secretsClient
 	}
 	if err := reconciler.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("storage controller: %w", err)
@@ -897,22 +946,27 @@ func setupVolumeControllers(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 		}
 	}
 
-	if err := controller.NewVolumeReconciler(
+	reconciler := controller.NewVolumeReconciler(
 		mgr,
 		volumeNamespace,
 		provisioners,
-	).SetupWithManager(mgr); err != nil {
+	)
+	if grpcConn != nil {
+		reconciler.TiersClient = privatev1.NewStorageTiersClient(grpcConn)
+		reconciler.BackendsClient = privatev1.NewStorageBackendsClient(grpcConn)
+		reconciler.SecretsClient = privatev1.NewSecretsClient(grpcConn)
+	}
+	if err := reconciler.SetupWithManager(mgr); err != nil {
 		return fmt.Errorf("volume controller: %w", err)
 	}
 	return nil
 }
 
 // newVendorProvisionerRegistry constructs the provider implementations known
-// to this operator. Every configured endpoint key is seeded as a nil entry so
-// that Lookup returns ProviderNotImplementedError for unsupported providers
-// instead of treating the registry as empty (which leaves volumes stuck in
-// Progressing). Supported providers then overwrite their nil entry with a real
-// provisioner.
+// to this operator. Configured provider/protocol routes are normalized to
+// their provider key so Lookup can select a provider provisioner. Unsupported
+// providers retain a nil entry and report ProviderNotImplementedError instead
+// of leaving volumes stuck in Progressing.
 func newVendorProvisionerRegistry(
 	reader client.Reader,
 	writer client.Client,
@@ -926,7 +980,11 @@ func newVendorProvisionerRegistry(
 	// silently treating the registry as empty (→ VolumePhaseFailed, not
 	// Progressing).
 	for key := range endpoints {
-		registry[key] = nil
+		provider := key
+		if providerName, _, protocolScoped := strings.Cut(key, "/"); protocolScoped {
+			provider = providerName
+		}
+		registry[provider] = nil
 	}
 	if _, ok := endpoints["lvms"]; ok {
 		// LVMS is in-cluster and uses Kubernetes resources directly; the
@@ -935,15 +993,15 @@ func newVendorProvisionerRegistry(
 		registry["lvms"] = controller.NewLvmsVendorProvisioner(writer, reader)
 	}
 
-	vastEndpoint, ok := endpoints["vast"]
-	if !ok {
+	vastEndpoints := vastVendorControllerEndpoints(endpoints)
+	if len(vastEndpoints) == 0 {
 		return registry, nil
 	}
 
 	provisioner, err := controller.NewVastVendorProvisioner(
 		reader,
 		configNamespace,
-		map[string]string{"vast": vastEndpoint},
+		vastEndpoints,
 	)
 	if err != nil {
 		return registry, err
@@ -953,11 +1011,20 @@ func newVendorProvisionerRegistry(
 	return registry, nil
 }
 
-// parseVendorControllers parses a comma-separated list of provider=endpoint
-// pairs (e.g. "vast=vast-csi-controller.osac-csi-backends.svc:50051") into a
-// map from provider name to vendor CSI controller gRPC endpoint. The in-cluster
-// LVMS provider uses "lvms=none" as an enablement marker. An empty input yields
-// an empty map, which leaves volume provisioning disabled.
+func vastVendorControllerEndpoints(endpoints map[string]string) map[string]string {
+	result := make(map[string]string, 3)
+	for _, key := range []string{"vast", "vast/block", "vast/nfs"} {
+		if endpoint, ok := endpoints[key]; ok {
+			result[key] = endpoint
+		}
+	}
+	return result
+}
+
+// parseVendorControllers accepts provider=endpoint and
+// provider/protocol=endpoint pairs, then returns a route-to-endpoint map. The
+// in-cluster LVMS provider uses "lvms=none" as an enablement marker. Empty
+// input disables volume provisioning.
 func parseVendorControllers(s string) (map[string]string, error) {
 	result := make(map[string]string)
 	if s == "" {

@@ -27,6 +27,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/kubernetes/labels"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -42,7 +43,7 @@ var _ = Describe("Cluster pull_secret_secret", Label("secrets", "cluster"), func
 		ctx                   context.Context
 		clustersClient        publicv1.ClustersClient
 		privateClustersClient privatev1.ClustersClient
-		network               catalogItemNetworkFixture
+		network               resourceNetworkFixture
 		secretsClient         publicv1.SecretsClient
 		instanceTypesClient   privatev1.BareMetalInstanceTypesClient
 		templatesClient       privatev1.ClusterTemplatesClient
@@ -154,7 +155,7 @@ var _ = Describe("Cluster pull_secret_secret", Label("secrets", "cluster"), func
 
 		clustersClient = publicv1.NewClustersClient(tool.ExternalView().UserConn())
 		privateClustersClient = privatev1.NewClustersClient(tool.InternalView().AdminConn())
-		network = createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network = createNetworkFixture(ctx, usersGroup, "")
 		secretsClient = publicv1.NewSecretsClient(tool.ExternalView().UserConn())
 		instanceTypesClient = privatev1.NewBareMetalInstanceTypesClient(tool.InternalView().AdminConn())
 		templatesClient = privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
@@ -313,8 +314,29 @@ var _ = Describe("Cluster pull_secret_secret", Label("secrets", "cluster"), func
 		Expect(status.Message()).To(ContainSubstring("SECRET_TYPE_PULL_SECRET"))
 	})
 
-	It("Propagates a template default pull_secret_secret into the ClusterOrder", func() {
-		secretId, _ := createSecret(ctx, map[string][]byte{".dockerconfigjson": []byte(dockerConfigJSON)})
+	DescribeTable("Propagates a template default pull_secret_secret into the ClusterOrder", func(shared bool) {
+		data := map[string][]byte{".dockerconfigjson": []byte(dockerConfigJSON)}
+		var secretId string
+		if shared {
+			admin := privatev1.NewSecretsClient(tool.InternalView().AdminConn())
+			response, err := admin.Create(ctx, privatev1.SecretsCreateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Type: privatev1.SecretType_SECRET_TYPE_PULL_SECRET,
+					Metadata: privatev1.Metadata_builder{
+						Tenant: auth.SharedTenant, Name: "shared-pull-" + uuid.New(),
+					}.Build(),
+					Data: data,
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			secretId = response.GetObject().GetId()
+			DeferCleanup(func(ctx context.Context) {
+				_, err := admin.Delete(ctx, privatev1.SecretsDeleteRequest_builder{Id: secretId}.Build())
+				Expect(err).NotTo(HaveOccurred())
+			})
+		} else {
+			secretId, _ = createSecret(ctx, data)
+		}
 		templateId := createTemplate(ctx, privatev1.ClusterTemplateSpecDefaults_builder{
 			PullSecretSecret: privatev1.SecretLocalReference_builder{Id: secretId}.Build(),
 		}.Build())
@@ -345,7 +367,7 @@ var _ = Describe("Cluster pull_secret_secret", Label("secrets", "cluster"), func
 
 		kubeObject := waitForClusterOrder(ctx, clusterId)
 		Expect(kubeObject.Spec.PullSecret).To(Equal(dockerConfigJSON))
-	})
+	}, Entry("tenant Secret", false), Entry("shared Secret", true))
 
 	It("Lets a user pull_secret_secret override a template default", func() {
 		secretId, _ := createSecret(ctx, map[string][]byte{".dockerconfigjson": []byte(dockerConfigJSON)})

@@ -489,8 +489,10 @@ func finalizerTenantCases() []finalizerCase {
 				return privatev1.BareMetalInstance_builder{
 					Metadata: privatev1.Metadata_builder{Name: finalizerName("bmi")}.Build(),
 					Spec: privatev1.BareMetalInstanceSpec_builder{
-						Template:  privatev1.BareMetalInstanceTemplateReference_builder{Id: templateID}.Build(),
-						DiskImage: privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						Template:         privatev1.BareMetalInstanceTemplateReference_builder{Id: templateID}.Build(),
+						DiskImage:        privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						SecureBoot:       privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED,
+						SecureBootPolicy: privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_DISABLED.Enum(),
 					}.Build(),
 				}.Build()
 			},

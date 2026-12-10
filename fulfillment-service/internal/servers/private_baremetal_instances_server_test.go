@@ -677,39 +677,23 @@ var _ = Describe("Private bare metal instances server", func() {
 				Expect(response.GetObject().GetSpec().GetSecureBootPolicy()).To(Equal(secureBootDisabled))
 			})
 
-			It("preserves a legacy omitted policy during unrelated updates", func() {
+			It("rejects updates for instances without a canonical intention", func() {
 				created := createSecureBootInstance()
+				created.GetSpec().SetSecureBoot(secureBootUnspecified)
 				created.GetSpec().ClearSecureBootPolicy()
-				legacy, err := server.generic.dao.Update().SetObject(created).Do(ctx)
+				stored, err := server.generic.dao.Update().SetObject(created).Do(ctx)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(legacy.GetObject().GetSpec().HasSecureBootPolicy()).To(BeFalse())
+				Expect(stored.GetObject().GetSpec().GetSecureBoot()).To(Equal(secureBootUnspecified))
+				Expect(stored.GetObject().GetSpec().HasSecureBootPolicy()).To(BeFalse())
 
+				updated := proto.Clone(stored.GetObject()).(*privatev1.BareMetalInstance)
+				updated.GetSpec().SetRunStrategy(privatev1.BareMetalInstanceRunStrategy_BARE_METAL_INSTANCE_RUN_STRATEGY_HALTED)
 				response, err := server.Update(ctx, privatev1.BareMetalInstancesUpdateRequest_builder{
-					Object: privatev1.BareMetalInstance_builder{
-						Id: legacy.GetObject().GetId(),
-						Spec: privatev1.BareMetalInstanceSpec_builder{
-							RunStrategy: new(privatev1.BareMetalInstanceRunStrategy_BARE_METAL_INSTANCE_RUN_STRATEGY_HALTED),
-						}.Build(),
-					}.Build(),
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.run_strategy"}},
+					Object: updated,
 				}.Build())
-				Expect(err).NotTo(HaveOccurred())
-				Expect(response.GetObject().GetSpec().GetSecureBoot()).To(Equal(secureBootPreferred))
-				Expect(response.GetObject().GetSpec().HasSecureBootPolicy()).To(BeFalse())
-
-				statusResponse, err := server.Update(ctx, privatev1.BareMetalInstancesUpdateRequest_builder{
-					Object: privatev1.BareMetalInstance_builder{
-						Id: response.GetObject().GetId(),
-						Status: privatev1.BareMetalInstanceStatus_builder{
-							SecureBootRequested: new(true),
-						}.Build(),
-					}.Build(),
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.secure_boot_requested"}},
-				}.Build())
-				Expect(err).NotTo(HaveOccurred())
-				Expect(statusResponse.GetObject().GetSpec().GetSecureBoot()).To(Equal(secureBootPreferred))
-				Expect(statusResponse.GetObject().GetSpec().HasSecureBootPolicy()).To(BeFalse())
-				Expect(statusResponse.GetObject().GetStatus().GetSecureBootRequested()).To(BeTrue())
+				Expect(response).To(BeNil())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("secure_boot is immutable"))
 			})
 
 			It("preserves policy while provider decisions transition through true, false, and absent", func() {

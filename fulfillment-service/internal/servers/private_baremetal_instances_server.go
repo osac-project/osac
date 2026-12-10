@@ -1031,9 +1031,12 @@ func validateBareMetalSecureBootImmutability(
 	existingSpec, newSpec *privatev1.BareMetalInstanceSpec,
 	mask *fieldmaskpb.FieldMask,
 ) error {
-	if updateIncludesField(mask, "spec.secure_boot") && existingSpec.GetSecureBoot() != newSpec.GetSecureBoot() {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"cannot change spec.secure_boot: secure_boot is immutable after creation")
+	if updateIncludesField(mask, "spec.secure_boot") {
+		if newSpec.GetSecureBoot() == privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_UNSPECIFIED ||
+			existingSpec.GetSecureBoot() != newSpec.GetSecureBoot() {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"cannot change spec.secure_boot: secure_boot is immutable after creation")
+		}
 	}
 
 	existingPolicyPresent := existingSpec.HasSecureBootPolicy()

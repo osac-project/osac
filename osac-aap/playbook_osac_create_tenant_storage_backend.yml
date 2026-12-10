@@ -8,6 +8,14 @@
     tenant_namespace: "{{ osac_job_vars.resource.metadata.namespace }}"
     tenant_uid: "{{ osac_job_vars.resource.metadata.uid }}"
   pre_tasks:
+    - name: Verify the resource is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: Tenant
+        osac_provisioning_resource: "{{ osac_job_vars.resource }}"
+
     - name: Show resource metadata
       ansible.builtin.debug:
         var: osac_job_vars.resource.metadata

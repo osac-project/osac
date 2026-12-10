@@ -1075,7 +1075,7 @@ func clusterEndpointOrderVars(instance *v1alpha1.ClusterOrder) map[string]any {
 		namespace = instance.Status.ClusterReference.Namespace
 	}
 	return map[string]any{
-		"metadata": map[string]any{fieldName: instance.Name, fieldNamespace: instance.Namespace},
+		fieldMetadata: map[string]any{fieldName: instance.Name, fieldNamespace: instance.Namespace},
 		"status": map[string]any{"clusterReference": map[string]any{
 			fieldNamespace:      namespace,
 			"hostedClusterName": instance.GetClusterReferenceHostedClusterName(),

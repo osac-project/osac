@@ -225,6 +225,13 @@
         state: touch
         mode: "0600"
 
+    - name: Create the active Tenant job fixture
+      ansible.builtin.include_tasks: ../../../common/tasks/create_active_provisioning_resource.yaml
+      vars:
+        provisioning_fixture_kind: Tenant
+        provisioning_fixture_namespace: osac-tenants
+        provisioning_fixture_name: test-tcs-tenant
+
     - name: Set test variables (Tenant dispatch, csi_driver_install stubbed)
       ansible.builtin.set_fact:
         osac_job_vars:
@@ -234,7 +241,7 @@
             metadata:
               name: test-tcs-tenant
               namespace: osac-tenants
-              uid: test-uid-tcs-tenant
+              uid: "{{ active_provisioning_fixture.result.metadata.uid }}"
             spec: {}
           storage_tier_definitions:
             - name: default
@@ -400,6 +407,13 @@
         state: touch
         mode: "0600"
 
+    - name: Create the active Tenant job fixture
+      ansible.builtin.include_tasks: ../../../common/tasks/create_active_provisioning_resource.yaml
+      vars:
+        provisioning_fixture_kind: Tenant
+        provisioning_fixture_namespace: osac-tenants
+        provisioning_fixture_name: test-tcs-selector
+
     - name: Set local-only Tenant dispatch variables
       ansible.builtin.set_fact:
         osac_job_vars:
@@ -409,7 +423,7 @@
             metadata:
               name: test-tcs-selector
               namespace: osac-tenants
-              uid: test-uid-tcs-selector
+              uid: "{{ active_provisioning_fixture.result.metadata.uid }}"
             spec: {}
           storage_tier_definitions:
             - name: local
@@ -563,6 +577,25 @@
         state: touch
         mode: "0600"
 
+    - name: Create the owning Tenant fixture
+      ansible.builtin.include_tasks: ../../../common/tasks/create_active_provisioning_resource.yaml
+      vars:
+        provisioning_fixture_kind: Tenant
+        provisioning_fixture_namespace: osac-tenants
+        provisioning_fixture_name: test-tcs-clusterorder
+
+    - name: Preserve the owning Tenant for the guest storage guard
+      ansible.builtin.set_fact:
+        osac_storage_tenant:
+          metadata: "{{ active_provisioning_fixture.result.metadata }}"
+
+    - name: Create the active ClusterOrder job fixture
+      ansible.builtin.include_tasks: ../../../common/tasks/create_active_provisioning_resource.yaml
+      vars:
+        provisioning_fixture_kind: ClusterOrder
+        provisioning_fixture_namespace: osac-devel
+        provisioning_fixture_name: test-tcs-clusterorder
+
     - name: Set test variables (ClusterOrder/CaaS dispatch, csi_driver_install must not fire)
       ansible.builtin.set_fact:
         osac_job_vars:
@@ -572,7 +605,7 @@
             metadata:
               name: test-tcs-clusterorder
               namespace: osac-devel
-              uid: test-uid-tcs-clusterorder
+              uid: "{{ active_provisioning_fixture.result.metadata.uid }}"
               annotations:
                 osac.openshift.io/tenant: test-tcs-clusterorder
             spec: {}

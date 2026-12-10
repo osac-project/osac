@@ -356,6 +356,25 @@ owns NetworkClass creation; `agentless_net` is selected through the installer
 and is not published as a ComputeClass. The generic
 resource playbooks then include the selected role without changing the API.
 
+## Upgrading provisioning startup checks
+
+Roll out the OSAC operator before refreshing the AAP project to a revision
+with the shared provisioning guard. Guest storage jobs require the owning
+Tenant identity from the updated operator. Let queued guest storage jobs
+with older inputs finish before refreshing. ClusterOrder endpoint jobs
+from older operators already include the original UID in the resource
+snapshot and can use the new guard.
+
+If the hub lookup fails, the provisioning job stops before provider work
+and reports a retryable error. A confirmed missing, replaced or deleting
+resource still stops provisioning.
+
+Install the AAP chart's ClusterOrder reader and refresh the add-on and hosted
+cluster post-install instance groups before enabling their new playbooks.
+Install the chart in the ClusterOrder namespace, as in the standard OSAC install.
+The runner reads ClusterOrders on the hub with this service account and uses
+the job's separate administrator kubeconfig for guest operations.
+
 ## Pre-requisites
 
 This project uses uv to install Ansible and other Python dependencies.

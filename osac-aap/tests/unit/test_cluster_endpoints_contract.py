@@ -214,7 +214,12 @@ def test_route53_dns_task_names_do_not_log_record_names() -> None:
         assert task["no_log"] is True
 
 
-def _run_endpoint_playbook(tmp_path: Path, task: str, inputs: dict, env: dict) -> subprocess.CompletedProcess:
+def _run_endpoint_playbook(tmp_path: Path, task: str, inputs: dict, env: dict, *, include_uid: bool = True) -> subprocess.CompletedProcess:
+    if "cluster_order" in inputs:
+        metadata = dict(inputs["cluster_order"]["metadata"])
+        if include_uid:
+            metadata["uid"] = "endpoint-test-uid"
+        inputs = {**inputs, "resource": {"kind": "ClusterOrder", "metadata": metadata}}
     extra_vars = tmp_path / "extra-vars.json"
     extra_vars.write_text(json.dumps({"osac_job_vars": {"task": task, **inputs}}))
     test_collection_path = TEST_FIXTURES / "collections"
@@ -407,3 +412,45 @@ def test_actual_playbook_rejects_unsupported_dns_publication_and_cleanup(
             assert "EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS" in proc.stdout + proc.stderr
             assert not capture.exists(), f"{task} reached the DNS provider role"
             assert _custom_stats(proc)["osac_error"]["retryable"] is True
+
+
+def test_deleting_cluster_order_blocks_dns_publication(tmp_path: Path) -> None:
+    proc = _run_endpoint_playbook(
+        tmp_path,
+        "publish_public_dns_api",
+        {"cluster_order": {"metadata": {"name": "order-a", "namespace": "osac-system"}}},
+        {"OSAC_TEST_ORDER_DELETING": "1"},
+    )
+    assert proc.returncode != 0
+    assert "is absent, has been replaced, or is being deleted" in proc.stdout
+    assert "Run the endpoint task" not in proc.stdout
+    assert "osac_error" not in _custom_stats(proc)
+
+
+def test_endpoint_payload_without_snapshot_uid_stops_before_lookup(tmp_path: Path) -> None:
+    proc = _run_endpoint_playbook(
+        tmp_path,
+        "publish_public_dns_api",
+        {"cluster_order": {"metadata": {"name": "order-a", "namespace": "osac-system"}}},
+        {},
+        include_uid=False,
+    )
+    assert proc.returncode != 0
+    assert "Resource namespace, name, and UID are required" in proc.stdout
+    assert "Read the current resource before provisioning" not in proc.stdout
+
+
+def test_endpoint_guard_reports_a_retryable_hub_read_failure(tmp_path: Path) -> None:
+    proc = _run_endpoint_playbook(
+        tmp_path,
+        "publish_public_dns_api",
+        {"cluster_order": {"metadata": {"name": "order-a", "namespace": "osac-system"}}},
+        {"OSAC_TEST_ORDER_READ_ERROR": "1"},
+    )
+    assert proc.returncode != 0
+    assert "Run the endpoint task" not in proc.stdout
+    assert "fake hub transport failure" not in proc.stdout + proc.stderr
+    assert _custom_stats(proc)["osac_error"] == {
+        "message": "Could not read the original resource from the hub API.",
+        "retryable": True,
+    }

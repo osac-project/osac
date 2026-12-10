@@ -10,6 +10,7 @@ and is out of scope here.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import subprocess
@@ -21,13 +22,14 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_cudn_evpn_role import SG, job, snapshot  # noqa: E402
 
+from provisioning_guard_fixture import mock_guard_read  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 ANSIBLE_PLAYBOOK = Path(sys.executable).parent / "ansible-playbook"
 
 
 def run(tmp_path: Path, job_vars: dict, env: dict | None = None) -> tuple[int, dict]:
     extra = tmp_path / "extravars.json"
-    extra.write_text(json.dumps({"osac_job_vars": job_vars}))
     kubeconfig = tmp_path / "kubeconfig"
     kubeconfig.write_text(json.dumps({
         "apiVersion": "v1", "kind": "Config", "current-context": "x",
@@ -46,6 +48,10 @@ def run(tmp_path: Path, job_vars: dict, env: dict | None = None) -> tuple[int, d
         "K8S_AUTH_VERIFY_SSL": "false",
     }
     environ.update(env or {})
+    job_vars = mock_guard_read(tmp_path, copy.deepcopy(job_vars), environ)
+    if job_vars["task"].startswith(("delete_", "detach_", "release_")):
+        environ["OSAC_TEST_SKIP_GUARD_READ"] = "1"
+    extra.write_text(json.dumps({"osac_job_vars": job_vars}))
     proc = subprocess.run(
         [str(ANSIBLE_PLAYBOOK), "-i", "localhost,", "-c", "local", "playbook_osac_network_task.yml", "-e", f"@{extra}"],
         cwd=ROOT, env=environ, capture_output=True, text=True, timeout=300,

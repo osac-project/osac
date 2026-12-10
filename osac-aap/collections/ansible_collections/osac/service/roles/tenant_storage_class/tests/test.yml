@@ -244,6 +244,11 @@
 - name: Test tenant_storage_class role and create_compute_instance pre_tasks -- CSP-filtered tiers
   hosts: localhost
   gather_facts: false
+  vars:
+    synthetic_k8s_test_collections_path: >-
+      {{ playbook_dir ~ '/../../../../../../../tests/mocks/collections:'
+         ~ playbook_dir ~ '/../../../../../../../collections:'
+         ~ playbook_dir ~ '/../../../../../../../vendor' }}
 
   tasks:
     - name: Run CSP-filtered multi-disk and playbook pre_tasks validation
@@ -302,7 +307,7 @@
                   {
                     "osac_job_vars": {
                       "resource": {
-                        "metadata": {"name": "vm-csp-test", "namespace": "default"},
+                        "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
                         "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
@@ -324,6 +329,7 @@
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
+            ANSIBLE_COLLECTIONS_PATH: "{{ synthetic_k8s_test_collections_path }}"
           register: _valid_playbook_run
           changed_when: false
           failed_when: false
@@ -351,7 +357,7 @@
                   {
                     "osac_job_vars": {
                       "resource": {
-                        "metadata": {"name": "vm-csp-test", "namespace": "default"},
+                        "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
                         "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
@@ -370,6 +376,7 @@
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
+            ANSIBLE_COLLECTIONS_PATH: "{{ synthetic_k8s_test_collections_path }}"
           register: _missing_tier_playbook_run
           changed_when: false
           failed_when: false
@@ -401,7 +408,7 @@
                   {
                     "osac_job_vars": {
                       "resource": {
-                        "metadata": {"name": "vm-csp-test", "namespace": "default"},
+                        "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
                         "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
@@ -421,6 +428,7 @@
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
+            ANSIBLE_COLLECTIONS_PATH: "{{ synthetic_k8s_test_collections_path }}"
           register: _ambiguous_tier_playbook_run
           changed_when: false
           failed_when: false
@@ -452,7 +460,7 @@
                   {
                     "osac_job_vars": {
                       "resource": {
-                        "metadata": {"name": "vm-csp-test", "namespace": "default"},
+                        "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
                         "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
@@ -471,6 +479,7 @@
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
+            ANSIBLE_COLLECTIONS_PATH: "{{ synthetic_k8s_test_collections_path }}"
           register: _blank_name_playbook_run
           changed_when: false
           failed_when: false
@@ -502,7 +511,7 @@
                   {
                     "osac_job_vars": {
                       "resource": {
-                        "metadata": {"name": "vm-csp-test", "namespace": "default"},
+                        "metadata": {"name": "vm-csp-test", "namespace": "default", "uid": "tenant-storage-test-uid"},
                         "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
@@ -525,6 +534,7 @@
           environment:
             KUBECONFIG: "/dev/null"
             K8S_AUTH_KUBECONFIG: "/dev/null"
+            ANSIBLE_COLLECTIONS_PATH: "{{ synthetic_k8s_test_collections_path }}"
           register: _already_mapped_jit_skip_run
           changed_when: false
           failed_when: false

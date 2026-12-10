@@ -101,6 +101,16 @@
           {{ cac_cluster_endpoints_template }} must run the ClusterOrder endpoint
           playbook in the cluster-fulfillment instance group with label prompting.
 
+    - name: Require guarded jobs to run only in their dedicated reader groups
+      ansible.builtin.assert:
+        that:
+          - cac_by_name[aap_prefix ~ '-' ~ item.template].instance_groups == [aap_prefix ~ '-' ~ item.group]
+          - cac_by_name[aap_prefix ~ '-' ~ item.template].prevent_instance_group_fallback | default(false) | bool
+        fail_msg: "The {{ item.template }} template must use its dedicated reader group with fallback disabled."
+      loop:
+        - {template: install-addon-operator, group: addon-operators-ig}
+        - {template: create-hosted-cluster-post-install, group: create-hosted-cluster-post-install-ig}
+
     - name: Check every expected networking template exists and runs the generic playbook
       ansible.builtin.assert:
         that:

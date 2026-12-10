@@ -140,6 +140,7 @@ controller_templates: # noqa: var-naming[no-role-prefix]
     execution_environment: "{{ aap_prefix }}-ee"
     instance_groups:
       - "{{ aap_prefix }}-create-hosted-cluster-post-install-ig"
+    prevent_instance_group_fallback: true
     allow_simultaneous: true
     ask_variables_on_launch: true
     verbosity: 0
@@ -1017,9 +1018,11 @@ controller_instance_groups: # noqa: var-naming[no-role-prefix]
               name: ca-bundle
   - name: "{{ aap_prefix }}-create-hosted-cluster-post-install-ig"
     is_container_group: true
+    pod_spec_override: "{{ lookup('ansible.builtin.template', 'clusterorder-reader-ig.j2') }}"
 
   - name: "{{ aap_prefix }}-addon-operators-ig"
     is_container_group: true
+    pod_spec_override: "{{ lookup('ansible.builtin.template', 'clusterorder-reader-ig.j2') }}"
     max_concurrent_jobs: "{{ addon_operator_max_concurrent_jobs }}"
 
   # The protected tenant credential is attached to the job at launch.  This

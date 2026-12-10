@@ -10,6 +10,7 @@ Netris double in netris_fake.py.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import subprocess
@@ -177,10 +178,11 @@ def netris():
     server.server_close()
 
 
+from provisioning_guard_fixture import mock_guard_read  # noqa: E402
+
 def run(tmp_path: Path, server, job: dict, env_drop: tuple = ()) -> tuple[int, dict]:
     """Like test_netris_vn_subnet.run, with no wait after a detach and optional unset settings."""
     extra = tmp_path / "extravars.json"
-    extra.write_text(json.dumps({"osac_job_vars": job}))
     environ = {k: v for k, v in os.environ.items() if not k.startswith("NETRIS_")}
     environ.update(GOOD_ENV)
     environ.pop("KUBECONFIG", None)
@@ -198,6 +200,10 @@ def run(tmp_path: Path, server, job: dict, env_drop: tuple = ()) -> tuple[int, d
     })
     for name in env_drop:
         environ.pop(name, None)
+    job = mock_guard_read(tmp_path, copy.deepcopy(job), environ)
+    if job["task"].startswith(("delete_", "detach_", "release_")):
+        environ["OSAC_TEST_SKIP_GUARD_READ"] = "1"
+    extra.write_text(json.dumps({"osac_job_vars": job}))
     proc = subprocess.run(
         [str(ANSIBLE_PLAYBOOK), "-i", "localhost,", "-c", "local", "playbook_osac_network_task.yml", "-e", f"@{extra}"],
         cwd=ROOT, env=environ, capture_output=True, text=True, timeout=300,

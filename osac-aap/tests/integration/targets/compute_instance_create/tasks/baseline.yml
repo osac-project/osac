@@ -10,6 +10,23 @@
       ansible.builtin.set_fact:
         test_compute_instance: "{{ lookup('file', '../../../fixtures/computeinstance-test.yaml') | from_yaml }}"
 
+    - name: Create the live ComputeInstance fixture for the imported AAP workflow
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ test_compute_instance }}"
+
+    - name: Read the server-created ComputeInstance identity
+      kubernetes.core.k8s_info:
+        api_version: osac.openshift.io/v1alpha1
+        kind: ComputeInstance
+        name: "{{ test_compute_instance.metadata.name }}"
+        namespace: "{{ test_compute_instance.metadata.namespace }}"
+      register: _baseline_ci
+
+    - name: Add the server UID to the workflow payload
+      ansible.builtin.set_fact:
+        test_compute_instance: "{{ _baseline_ci.resources[0] | combine({'status': test_compute_instance.status}, recursive=true) }}"
+
     - name: Set test variables for baseline workflow
       ansible.builtin.set_fact:
         osac_job_vars:
@@ -140,3 +157,22 @@
           - vm_memory == "4Gi"
           - vm_boot_disk_size == "20Gi"
         fail_msg: "User spec values should override template defaults."
+
+    - name: Clear ComputeInstance finalizers from the baseline fixture
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: osac.openshift.io/v1alpha1
+          kind: ComputeInstance
+          metadata:
+            name: test-vm
+            namespace: osac-system
+            finalizers: []
+
+    - name: Delete the baseline ComputeInstance fixture
+      kubernetes.core.k8s:
+        state: absent
+        api_version: osac.openshift.io/v1alpha1
+        kind: ComputeInstance
+        name: test-vm
+        namespace: osac-system

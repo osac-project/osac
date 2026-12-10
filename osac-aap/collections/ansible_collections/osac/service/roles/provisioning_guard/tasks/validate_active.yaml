@@ -1,0 +1,50 @@
+---
+- name: Require resource identity for provisioning
+  ansible.builtin.assert:
+    that:
+      - osac_provisioning_resource.metadata.namespace is defined
+      - osac_provisioning_resource.metadata.name is defined
+      - osac_provisioning_resource.metadata.uid is defined
+      - osac_provisioning_resource.metadata.uid | length > 0
+    fail_msg: >-
+      Resource namespace, name, and UID are required to verify that this
+      provisioning request still belongs to a live resource.
+
+- name: Verify that the hub resource can be read
+  block:
+    - name: Read the current resource before provisioning
+      kubernetes.core.k8s_info:
+        api_version: osac.openshift.io/v1alpha1
+        kind: "{{ osac_provisioning_kind }}"
+        namespace: "{{ osac_provisioning_resource.metadata.namespace }}"
+        name: "{{ osac_provisioning_resource.metadata.name }}"
+      # The post-install play sets a guest kubeconfig. Keep this read on the hub.
+      environment:
+        KUBECONFIG: "{{ lookup('ansible.builtin.env', 'KUBECONFIG') }}"
+        K8S_AUTH_KUBECONFIG: "{{ lookup('ansible.builtin.env', 'K8S_AUTH_KUBECONFIG') }}"
+      register: _osac_provisioning_live
+      no_log: true
+  rescue:
+    - name: Report a retryable hub lookup failure
+      ansible.builtin.set_stats:
+        aggregate: false
+        per_host: false
+        data:
+          osac_error:
+            message: Could not read the original resource from the hub API.
+            retryable: true
+
+    - name: Stop before provisioning after a hub lookup failure
+      ansible.builtin.fail:
+        msg: Could not read the original resource from the hub API.
+
+- name: Stop provisioning if the resource is absent, replaced, or deleting
+  ansible.builtin.assert:
+    that:
+      - >-
+        _osac_provisioning_live.resources | length == 1 and
+        _osac_provisioning_live.resources[0].metadata.uid == osac_provisioning_resource.metadata.uid and
+        (_osac_provisioning_live.resources[0].metadata.deletionTimestamp | default(none)) is none
+    fail_msg: >-
+      {{ osac_provisioning_kind }} {{ osac_provisioning_resource.metadata.namespace }}/{{ osac_provisioning_resource.metadata.name }}
+      is absent, has been replaced, or is being deleted. The provisioning job will stop.

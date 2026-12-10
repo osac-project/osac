@@ -8,7 +8,8 @@
 - name: Run AgentlessNet through the generic network task playbook - {{ sft_label }}
   ansible.builtin.command:
     argv:
-      - "{{ ansible_playbook_python | dirname }}/ansible-playbook"
+      - "{{ ansible_playbook_python }}"
+      - "{{ playbook_dir }}/../../../common/run_network_provider_fixture.py"
       - -i
       - "{{ agentless_net_contract_tempdir.path }}/inventory.yaml"
       - "{{ playbook_dir }}/../../../../../playbook_osac_network_task.yml"

@@ -39,6 +39,15 @@
              | reject('match', '^(osac_job_vars$|awx_|tower_)') | list | length) == 0
         fail_msg: "ClusterOrder endpoint jobs accept only osac_job_vars"
 
+    - name: Verify the resource is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: ClusterOrder
+        osac_provisioning_resource: "{{ osac_job_vars.resource }}"
+      when: osac_job_vars.task in ['configure_guest_ingress', 'publish_public_dns_api', 'publish_public_dns_ingress']
+
   tasks:
     - name: Run the endpoint task
       ansible.builtin.include_role:

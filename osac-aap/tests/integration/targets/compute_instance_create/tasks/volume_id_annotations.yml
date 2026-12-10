@@ -13,6 +13,7 @@
             (lookup('file', '../../../fixtures/computeinstance-test.yaml') | from_yaml)
             | combine(
                 {
+                  'metadata': {'name': 'test-vm-volume-ids'},
                   'spec': {
                     'diskVolumeIDs': {
                       'disk-2': 'volume-data-2',
@@ -28,6 +29,27 @@
                 recursive=true
               )
           }}
+
+    - name: Create the live ComputeInstance fixture for the imported workflow
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ test_compute_instance }}"
+
+    - name: Read the server-created ComputeInstance identity
+      kubernetes.core.k8s_info:
+        api_version: osac.openshift.io/v1alpha1
+        kind: ComputeInstance
+        name: "{{ test_compute_instance.metadata.name }}"
+        namespace: "{{ test_compute_instance.metadata.namespace }}"
+      register: _volume_ci_live
+
+    - name: Add server UID to the original ComputeInstance payload
+      ansible.builtin.set_fact:
+        test_compute_instance: >-
+          {{ test_compute_instance | combine(
+             {'metadata': {'uid': _volume_ci_live.resources[0].metadata.uid}},
+             recursive=true
+          ) }}
 
     - name: Set workflow variables for the real resource tasks
       ansible.builtin.set_fact:
@@ -62,7 +84,7 @@
           kubernetes.core.k8s_info:
             api_version: cdi.kubevirt.io/v1beta1
             kind: DataVolume
-            name: test-vm-root-disk
+            name: "{{ test_compute_instance.metadata.name }}-root-disk"
             namespace: test-subnet
           register: root_data_volume
 
@@ -70,7 +92,7 @@
           kubernetes.core.k8s_info:
             api_version: cdi.kubevirt.io/v1beta1
             kind: DataVolume
-            name: test-vm-disk-1
+            name: "{{ test_compute_instance.metadata.name }}-disk-1"
             namespace: test-subnet
           register: disk_1_data_volume
 
@@ -78,7 +100,7 @@
           kubernetes.core.k8s_info:
             api_version: cdi.kubevirt.io/v1beta1
             kind: DataVolume
-            name: test-vm-disk-2
+            name: "{{ test_compute_instance.metadata.name }}-disk-2"
             namespace: test-subnet
           register: disk_2_data_volume
 
@@ -86,7 +108,7 @@
           kubernetes.core.k8s_info:
             api_version: kubevirt.io/v1
             kind: VirtualMachine
-            name: test-vm
+            name: "{{ test_compute_instance.metadata.name }}"
             namespace: test-subnet
           register: virtual_machine
 
@@ -102,7 +124,7 @@
             that:
               - root_data_volume.resources | length == 1
               - root_data_volume.resources[0].metadata.namespace == 'test-subnet'
-              - root_data_volume.resources[0].metadata.labels[compute_instance_label] == 'test-vm'
+              - root_data_volume.resources[0].metadata.labels[compute_instance_label] == test_compute_instance.metadata.name
               - root_data_volume.resources[0].metadata.labels['osac.openshift.io/compute-instance-id'] == '3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12'
               - root_data_volume.resources[0].metadata.annotations | length == 2
               - root_data_volume.resources[0].metadata.annotations['osac.openshift.io/storage-volume-id'] == 'volume-boot'
@@ -117,7 +139,7 @@
             that:
               - disk_1_data_volume.resources | length == 1
               - disk_1_data_volume.resources[0].metadata.namespace == 'test-subnet'
-              - disk_1_data_volume.resources[0].metadata.labels[compute_instance_label] == 'test-vm'
+              - disk_1_data_volume.resources[0].metadata.labels[compute_instance_label] == test_compute_instance.metadata.name
               - disk_1_data_volume.resources[0].metadata.labels['osac.openshift.io/compute-instance-id'] == '3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12'
               - disk_1_data_volume.resources[0].metadata.annotations['osac.openshift.io/storage-volume-id'] == 'volume-data-1'
               - disk_1_data_volume.resources[0].metadata.annotations['osac.openshift.io/tenant'] == 'test-tenant'
@@ -132,7 +154,7 @@
             that:
               - disk_2_data_volume.resources | length == 1
               - disk_2_data_volume.resources[0].metadata.namespace == 'test-subnet'
-              - disk_2_data_volume.resources[0].metadata.labels[compute_instance_label] == 'test-vm'
+              - disk_2_data_volume.resources[0].metadata.labels[compute_instance_label] == test_compute_instance.metadata.name
               - disk_2_data_volume.resources[0].metadata.labels['osac.openshift.io/compute-instance-id'] == '3c0b9d2e-1111-4a5b-9c7d-2e4f6a8b0c12'
               - disk_2_data_volume.resources[0].metadata.annotations['osac.openshift.io/storage-volume-id'] == 'volume-data-2'
               - disk_2_data_volume.resources[0].metadata.annotations['osac.openshift.io/tenant'] == 'test-tenant'
@@ -146,7 +168,7 @@
           kubernetes.core.k8s:
             api_version: kubevirt.io/v1
             kind: VirtualMachine
-            name: test-vm
+            name: "{{ test_compute_instance.metadata.name }}"
             namespace: test-subnet
             state: absent
 
@@ -158,6 +180,26 @@
             namespace: test-subnet
             state: absent
           loop:
-            - test-vm-root-disk
-            - test-vm-disk-1
-            - test-vm-disk-2
+            - "{{ test_compute_instance.metadata.name }}-root-disk"
+            - "{{ test_compute_instance.metadata.name }}-disk-1"
+            - "{{ test_compute_instance.metadata.name }}-disk-2"
+
+
+        - name: Clear the ComputeInstance finalizer from the volume fixture
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: osac.openshift.io/v1alpha1
+              kind: ComputeInstance
+              metadata:
+                name: "{{ test_compute_instance.metadata.name }}"
+                namespace: osac-system
+                finalizers: []
+
+        - name: Delete the volume ComputeInstance fixture
+          kubernetes.core.k8s:
+            state: absent
+            api_version: osac.openshift.io/v1alpha1
+            kind: ComputeInstance
+            name: "{{ test_compute_instance.metadata.name }}"
+            namespace: osac-system

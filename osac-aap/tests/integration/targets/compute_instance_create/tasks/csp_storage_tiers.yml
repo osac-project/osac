@@ -74,6 +74,22 @@
         state: present
         definition: "{{ test_csp_compute_instance }}"
 
+    - name: Read server-created ComputeInstance identity for the AAP payload
+      kubernetes.core.k8s_info:
+        api_version: osac.openshift.io/v1alpha1
+        kind: ComputeInstance
+        name: test-vm-csp-tiers
+        namespace: osac-system
+      register: _csp_ci_live
+
+    - name: Add the server UID to the original ComputeInstance payload
+      ansible.builtin.set_fact:
+        test_csp_compute_instance: >-
+          {{ test_csp_compute_instance | combine(
+             {'metadata': {'uid': _csp_ci_live.resources[0].metadata.uid}},
+             recursive=true
+          ) }}
+
     - name: Run playbook_osac_create_compute_instance.yml with conflicting tier mapping against Kind
       ansible.builtin.command:
         argv:
@@ -359,6 +375,76 @@
             fail_msg: >-
               Expected root disk='custom-gold-sc' and disk-1='osac-integration-tenant-fast',
               got: {{ _mixed_jit_dvs.resources }}
+
+        - name: Request deletion of the ComputeInstance while retaining its finalizer
+          kubernetes.core.k8s:
+            state: absent
+            api_version: osac.openshift.io/v1alpha1
+            kind: ComputeInstance
+            name: test-vm-csp-tiers
+            namespace: osac-system
+            wait: false
+
+        - name: Confirm the ComputeInstance is terminating
+          kubernetes.core.k8s_info:
+            api_version: osac.openshift.io/v1alpha1
+            kind: ComputeInstance
+            name: test-vm-csp-tiers
+            namespace: osac-system
+          register: _csp_ci_deleting
+
+        - name: Assert deletion timestamp is visible to a late provisioning job
+          ansible.builtin.assert:
+            that:
+              - _csp_ci_deleting.resources | length == 1
+              - _csp_ci_deleting.resources[0].metadata.deletionTimestamp is defined
+
+        - name: Run create job with pre-deletion payload after deletion starts
+          ansible.builtin.command:
+            argv:
+              - ansible-playbook
+              - --inventory
+              - localhost,
+              - --connection
+              - local
+              - "{{ playbook_dir }}/../../../../../playbook_osac_create_compute_instance.yml"
+              - -e
+              - "@{{ playbook_dir }}/../../../common_vars.yml"
+              - -e
+              - >-
+                {{
+                  {
+                    "ansible_connection": "local",
+                    "ansible_become": false,
+                    "ansible_python_interpreter": ansible_python_interpreter,
+                    "osac_job_vars": {
+                      "resource": test_csp_compute_instance,
+                      "vm_network": test_csp_vm_network,
+                      "tenant_storage_classes": [
+                        {"name": "netapp-gold-sc", "tier": "gold"},
+                        {"name": "vast-fast-sc", "tier": "fast"}
+                      ],
+                      "storage_tier_definitions": "invalid-test-value"
+                    }
+                  } | to_json
+                }}
+            chdir: "{{ playbook_dir }}/../../../../../"
+          environment:
+            ANSIBLE_JINJA2_NATIVE: "true"
+          register: _late_create_run
+          changed_when: false
+          failed_when: false
+
+        - name: Verify late provisioning exits at the ComputeInstance guard before JIT
+          ansible.builtin.assert:
+            that:
+              - _late_create_run.rc != 0
+              - "'is absent, has been replaced, or is being deleted' in (_late_create_run.stdout + _late_create_run.stderr)"
+              - "'must be an array when provided' not in (_late_create_run.stdout + _late_create_run.stderr)"
+              - "'Display compute instance information' not in (_late_create_run.stdout + _late_create_run.stderr)"
+            fail_msg: >-
+              Expected late create job to stop at the live ComputeInstance guard before JIT or
+              template work. Output: {{ _late_create_run.stdout + _late_create_run.stderr }}
 
       always:
         - name: Remove JIT-created StorageClasses from mixed mapped/unmapped test

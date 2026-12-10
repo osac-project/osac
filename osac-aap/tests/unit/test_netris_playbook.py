@@ -9,6 +9,7 @@ add the per-task cases (unreachable Netris URL, no-ops, task file list).
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import subprocess
@@ -20,6 +21,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_netris_role import GOOD_ENV, job  # noqa: E402
 
+from provisioning_guard_fixture import mock_guard_read  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 ROLE = ROOT / "collections/ansible_collections/osac/templates/roles/netris"
 ANSIBLE_PLAYBOOK = Path(sys.executable).parent / "ansible-playbook"
@@ -27,7 +30,6 @@ ANSIBLE_PLAYBOOK = Path(sys.executable).parent / "ansible-playbook"
 
 def run(tmp_path: Path, job_vars: dict, env: dict | None = None) -> tuple[int, dict]:
     extra = tmp_path / "extravars.json"
-    extra.write_text(json.dumps({"osac_job_vars": job_vars}))
     environ = {k: v for k, v in os.environ.items() if not k.startswith("NETRIS_")}
     environ.update({
         "ANSIBLE_STDOUT_CALLBACK": "ansible.posix.json",
@@ -38,6 +40,10 @@ def run(tmp_path: Path, job_vars: dict, env: dict | None = None) -> tuple[int, d
         "OSAC_LAUNCH_EXTRA_VARS_PATH": str(extra),
     })
     environ.update(env if env is not None else {})
+    job_vars = mock_guard_read(tmp_path, copy.deepcopy(job_vars), environ)
+    if job_vars["task"].startswith(("delete_", "detach_", "release_")):
+        environ["OSAC_TEST_SKIP_GUARD_READ"] = "1"
+    extra.write_text(json.dumps({"osac_job_vars": job_vars}))
     proc = subprocess.run(
         [str(ANSIBLE_PLAYBOOK), "-i", "localhost,", "-c", "local", "playbook_osac_network_task.yml", "-e", f"@{extra}"],
         cwd=ROOT, env=environ, capture_output=True, text=True, timeout=300,
@@ -107,3 +113,14 @@ def test_a_malformed_class_map_does_not_break_tasks_that_do_not_need_it(tmp_path
     rc, stats = run(tmp_path, job("create_subnet", resource={"kind": "Subnet", "id": "x"}),
                     {**GOOD_ENV, "NETRIS_RESOURCE_CLASS_MAP": "{not json"})
     assert "Netris invalid task input" in assert_error(rc, stats, retryable=False)
+
+
+@pytest.mark.parametrize(("task", "expected_status"), [
+    ("create_security_group", 2),
+    ("delete_security_group", 0),
+])
+def test_deleting_resource_blocks_provisioning_but_allows_cleanup(tmp_path, task, expected_status):
+    rc, stats = run(tmp_path, job(task), {**GOOD_ENV, "OSAC_TEST_GUARD_DELETING": "1"})
+    assert rc == expected_status
+    assert not stats
+    assert (tmp_path / "guard-read").exists() == (task == "create_security_group")

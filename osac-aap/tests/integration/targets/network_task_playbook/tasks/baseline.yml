@@ -118,7 +118,11 @@
                 manager: {name: netris, type: fabric, ansible_role: "{{ ntp_real_role }}"}
                 task: create_security_group
                 tenant: "{{ ntp_tenant }}"
-                resource: {kind: SecurityGroup, id: fabric-sg-id, spec: {}}
+                resource:
+                  kind: SecurityGroup
+                  id: fabric-sg-id
+                  metadata: {name: test-sg, namespace: osac-networking, uid: tenant-storage-test-uid}
+                  spec: {}
 
         - name: Reject every Fabric-only task on a Kubernetes Manager as final
           ansible.builtin.include_tasks: run_job.yaml
@@ -232,7 +236,11 @@
                 manager: {name: netris, type: fabric, ansible_role: "{{ ntp_real_role }}"}
                 task: create_security_group
                 tenant: "{{ ntp_tenant }}"
-                resource: {kind: SecurityGroup, id: awx-metadata-id, spec: {}}
+                resource:
+                  kind: SecurityGroup
+                  id: awx-metadata-id
+                  metadata: {name: test-sg, namespace: osac-networking, uid: tenant-storage-test-uid}
+                  spec: {}
               awx_job_id: 42
               awx_job_template_name: osac-create-security-group
               tower_job_id: 42

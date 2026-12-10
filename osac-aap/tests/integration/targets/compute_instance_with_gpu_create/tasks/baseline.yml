@@ -10,6 +10,23 @@
       ansible.builtin.set_fact:
         test_compute_instance: "{{ lookup('file', '../../../fixtures/computeinstance-with-gpu-test.yaml') | from_yaml }}"
 
+    - name: Create the live GPU ComputeInstance fixture
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ test_compute_instance }}"
+
+    - name: Read server-created GPU ComputeInstance identity
+      kubernetes.core.k8s_info:
+        api_version: osac.openshift.io/v1alpha1
+        kind: ComputeInstance
+        name: "{{ test_compute_instance.metadata.name }}"
+        namespace: "{{ test_compute_instance.metadata.namespace }}"
+      register: _gpu_ci_live
+
+    - name: Add server UID to the GPU workflow payload
+      ansible.builtin.set_fact:
+        test_compute_instance: "{{ test_compute_instance | combine({'metadata': {'uid': _gpu_ci_live.resources[0].metadata.uid}}, recursive=true) }}"
+
     - name: Set test variables for baseline workflow
       ansible.builtin.set_fact:
         osac_job_vars:
@@ -101,3 +118,23 @@
         that:
           - hc_matching_gpu_devices | length == 1
         fail_msg: "GPU device not registered in HyperConverged CR: {{ hc_cr.resources }}"
+
+
+    - name: Clear the GPU ComputeInstance finalizer
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: osac.openshift.io/v1alpha1
+          kind: ComputeInstance
+          metadata:
+            name: test-vm-gpu
+            namespace: osac-system
+            finalizers: []
+
+    - name: Delete the GPU ComputeInstance fixture
+      kubernetes.core.k8s:
+        state: absent
+        api_version: osac.openshift.io/v1alpha1
+        kind: ComputeInstance
+        name: test-vm-gpu
+        namespace: osac-system

@@ -123,6 +123,15 @@
           ansible.builtin.fail:
             msg: "The manager role or its task file is not in the execution environment."
 
+    - name: Verify the resource is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: "{{ osac_job_vars.resource.kind }}"
+        osac_provisioning_resource: "{{ osac_job_vars.resource }}"
+      when: not (osac_job_vars.task is match('^(delete_|detach_|release_)'))
+
   tasks:
     - name: Run the manager task
       ansible.builtin.include_role:

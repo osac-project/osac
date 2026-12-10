@@ -33,6 +33,23 @@
     storage_provider_caas_legacy_vast_csi_install_enabled: >-
       {{ osac_job_vars.resource.kind == 'ClusterOrder' }}
   pre_tasks:
+    - name: Verify the resource is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: "{{ osac_job_vars.resource.kind }}"
+        osac_provisioning_resource: "{{ osac_job_vars.resource }}"
+
+    - name: Verify the Tenant is still active before provisioning
+      ansible.builtin.include_role:
+        name: osac.service.provisioning_guard
+        tasks_from: validate_active.yaml
+      vars:
+        osac_provisioning_kind: Tenant
+        osac_provisioning_resource: "{{ osac_storage_tenant }}"
+      when: osac_job_vars.resource.kind == 'ClusterOrder'
+
     - name: Show resource metadata
       tags: [always]
       ansible.builtin.debug:

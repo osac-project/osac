@@ -571,6 +571,14 @@ func (r *StorageReconciler) handleCaaSUpdate(ctx context.Context, tenant *v1alph
 		}
 
 		provCtx := provisioning.WithAdminKubeconfig(ctx, string(kubeconfig))
+		// Tenant deletion can tear down guest storage while the ClusterOrder is still active.
+		provCtx = provisioning.WithAAPExtraVars(provCtx, map[string]any{
+			"osac_storage_tenant": map[string]any{
+				fieldMetadata: map[string]string{
+					"name": tenant.Name, "namespace": tenant.Namespace, "uid": string(tenant.UID),
+				},
+			},
+		})
 
 		provResult, provErr := provisioning.RunProvisioningLifecycle(provCtx, r.ClusterStorageProvider, co,
 			&provisioning.State{Jobs: &co.Status.ClusterStorageJobs},

@@ -590,6 +590,8 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ready).To(BeFalse())
 		orderVars := h.aap.latest("publish_public_dns_api", "none").vars["cluster_order"].(map[string]any)
+		resource := h.aap.latest("publish_public_dns_api", "none").vars["resource"].(map[string]any)
+		Expect(resource["metadata"].(map[string]any)["uid"]).To(Equal(string(instance.UID)))
 		clusterReference := orderVars["status"].(map[string]any)["clusterReference"].(map[string]any)
 		Expect(clusterReference["hostedClusterName"]).To(Equal(hc.Name))
 		Expect(h.aap.latest("publish_public_dns_api", "none").vars["hosted_cluster_name"]).To(Equal(hc.Name))

@@ -640,7 +640,7 @@ describe('TenantWizard billing registration', () => {
     expect(onBillingAccountsList).toHaveBeenCalledTimes(2);
   });
 
-  it('labels inactive, unknown, and linked accounts and keeps unavailable options disabled', async () => {
+  it('shows only active accounts and disables an already-linked account', async () => {
     const inactive = {
       id: 'account-inactive',
       status: {
@@ -680,15 +680,9 @@ describe('TenantWizard billing registration', () => {
     expect(menuContainer?.querySelector('.pf-v6-c-menu__content')?.getAttribute('style')).toContain(
       'min(320px, 50vh)',
     );
-    const inactiveOption = await screen.findByRole('option', {
-      name: /Inactive account.*Billing account inactive/,
-    });
-    const unknownOption = screen.getByRole('option', {
-      name: /Unknown account.*Billing account state unknown/,
-    });
+    expect(screen.queryByRole('option', { name: /Inactive account/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Unknown account/ })).not.toBeInTheDocument();
     const linkedOption = screen.getByRole('option', { name: /Linked account.*Already linked/ });
-    expect(inactiveOption).toBeDisabled();
-    expect(unknownOption).toBeDisabled();
     expect(linkedOption).toBeDisabled();
     expect(screen.getByRole('option', { name: 'Available account' })).not.toBeDisabled();
   });
@@ -955,9 +949,9 @@ describe('TenantWizard billing on edit', () => {
       'billing',
     );
 
-    expect(await screen.findByRole('button', { name: 'Billing account' })).toHaveTextContent(
-      'Current account — Billing account inactive',
-    );
+    const accountSelect = await screen.findByRole('button', { name: 'Billing account' });
+    await waitFor(() => expect(accountSelect).not.toHaveAttribute('aria-busy', 'true'));
+    expect(accountSelect).toHaveTextContent('Select a billing account');
     expect(screen.getAllByRole('radio')).toHaveLength(2);
     expect(screen.getByRole('radio', { name: /Link a billing account now/ })).toBeChecked();
     expect(screen.getByRole('radio', { name: /Set up billing later/ })).toBeEnabled();
@@ -965,11 +959,9 @@ describe('TenantWizard billing on edit', () => {
     expect(assignmentFilters).toEqual(['this.metadata.tenant == "tenant-1"', undefined]);
 
     await user.click(screen.getByRole('button', { name: 'Billing account' }));
-    const currentOption = await screen.findByRole('option', {
-      name: /Current account.*Billing account inactive/,
-    });
-    expect(currentOption).not.toBeDisabled();
-    await user.click(currentOption);
+    expect(screen.queryByRole('option', { name: /Current account/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Replacement account' })).not.toBeDisabled();
+    await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByText('M360')).toBeInTheDocument();
     expect(screen.getByText('Current account')).toBeInTheDocument();

@@ -139,7 +139,7 @@ const TenantBillingStep = ({
   );
   const isLoading = shouldLoadAccounts && (accountsQuery.isLoading || assignmentsQuery.isLoading);
   const hasLoadError = shouldLoadAccounts && (accountsQuery.isError || assignmentsQuery.isError);
-  const isEmpty = shouldLoadAccounts && !isLoading && !hasLoadError && accounts.length === 0;
+  const isEmpty = shouldLoadAccounts && !isLoading && !hasLoadError && accountOptions.length === 0;
 
   const handleAccountSelect = (accountId: string | number) => {
     const selected = accounts.find((account) => account.id === accountId);

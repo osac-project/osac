@@ -49,14 +49,17 @@ export const billingAccountSelectOptions = (
     ? assignments.find((assignment) => assignment.id === ignoredAssignmentId)?.spec?.billingAccount
         ?.id
     : undefined;
-  const accountNames = accounts.map((account) => billingAccountDisplayName(account, t));
+  const activeAccounts = accounts.filter(
+    (account) => account.status?.state === BillingAccountState.ACTIVE,
+  );
+  const accountNames = activeAccounts.map((account) => billingAccountDisplayName(account, t));
   const accountNameCounts = accountNames.reduce((counts, accountName) => {
     if (accountName) {
       counts.set(accountName, (counts.get(accountName) ?? 0) + 1);
     }
     return counts;
   }, new Map<string, number>());
-  return accounts.map((account, index) => {
+  return activeAccounts.map((account, index) => {
     const alreadyLinked = linkedAccountIds.has(account.id);
     const availability = billingAccountAvailabilityLabel(account.status?.state, alreadyLinked, t);
     const accountName = accountNames[index];

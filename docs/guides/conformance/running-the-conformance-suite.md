@@ -352,8 +352,8 @@ Notes:
 | `run` | Computes the plan and runs it. Use `list` first when you want the plan written to a file. Stops with exit code `2` when the plan holds no tests. |
 | `run --plan <file>` | Runs the tests a plan names, after checking that each test exists and the run's profiles select it. |
 
-`run --keep` is accepted but has no effect in this release: the networking
-tests delete the resources they create.
+`run --keep` is accepted but has no effect in this release: the suite's tests
+delete the resources they create.
 
 ### Exit codes
 

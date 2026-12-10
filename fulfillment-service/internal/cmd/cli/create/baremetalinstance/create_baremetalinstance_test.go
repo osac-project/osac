@@ -96,3 +96,77 @@ var _ = Describe("Creating a baremetalinstance with tenant set", func() {
 		Entry("project flag works without a saved project", "", "", "", "", "project-command-line", "project-command-line"),
 	)
 })
+
+var _ = Describe("Creating a baremetalinstance with Secure Boot intention", func() {
+	DescribeTable("should send the selected intention", func(value string, want publicv1.BareMetalInstanceSecureBootIntention) {
+		server := srvtesting.NewServer()
+		DeferCleanup(server.Stop)
+		publicv1.RegisterBareMetalInstanceCatalogItemsServer(server.Registrar(), catalogItemsServer{})
+		instancesServer := &bareMetalInstancesServer{}
+		publicv1.RegisterBareMetalInstancesServer(server.Registrar(), instancesServer)
+		server.Start()
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		configDir := GinkgoT().TempDir()
+		settings, err := config.NewSettings().SetLogger(logger).SetDir(configDir).Build()
+		Expect(err).NotTo(HaveOccurred())
+		settings.SetAddress(server.Address())
+		settings.SetPlaintext(true)
+
+		ctx := logging.LoggerIntoContext(context.Background(), logger)
+		Expect(settings.Save(ctx)).To(Succeed())
+
+		rootCmd, err := cli.Root()
+		Expect(err).NotTo(HaveOccurred())
+		rootCmd.SetArgs([]string{
+			"--config", configDir,
+			"--cache", GinkgoT().TempDir(),
+			"create", "baremetalinstance",
+			"--catalog-item", "catalog-123",
+			"--name", "example",
+			"--secure-boot", value,
+		})
+
+		Expect(rootCmd.ExecuteContext(ctx)).To(Succeed())
+		Expect(instancesServer.latestRequest.GetObject().GetSpec().GetSecureBoot()).To(Equal(want))
+	},
+		Entry("required", "required", publicv1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_REQUIRED),
+		Entry("preferred", "preferred", publicv1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED),
+		Entry("disabled", "disabled", publicv1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_DISABLED),
+		Entry("case insensitive", "ReQuIrEd", publicv1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_REQUIRED),
+	)
+
+	It("should preserve server-side omission canonicalization", func() {
+		server := srvtesting.NewServer()
+		DeferCleanup(server.Stop)
+		publicv1.RegisterBareMetalInstanceCatalogItemsServer(server.Registrar(), catalogItemsServer{})
+		instancesServer := &bareMetalInstancesServer{}
+		publicv1.RegisterBareMetalInstancesServer(server.Registrar(), instancesServer)
+		server.Start()
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		configDir := GinkgoT().TempDir()
+		settings, err := config.NewSettings().SetLogger(logger).SetDir(configDir).Build()
+		Expect(err).NotTo(HaveOccurred())
+		settings.SetAddress(server.Address())
+		settings.SetPlaintext(true)
+		ctx := logging.LoggerIntoContext(context.Background(), logger)
+		Expect(settings.Save(ctx)).To(Succeed())
+
+		rootCmd, err := cli.Root()
+		Expect(err).NotTo(HaveOccurred())
+		rootCmd.SetArgs([]string{
+			"--config", configDir,
+			"--cache", GinkgoT().TempDir(),
+			"create", "baremetalinstance",
+			"--catalog-item", "catalog-123",
+			"--name", "example",
+		})
+
+		Expect(rootCmd.ExecuteContext(ctx)).To(Succeed())
+		Expect(instancesServer.latestRequest.GetObject().GetSpec().GetSecureBoot()).To(Equal(
+			publicv1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_UNSPECIFIED,
+		))
+	})
+
+})

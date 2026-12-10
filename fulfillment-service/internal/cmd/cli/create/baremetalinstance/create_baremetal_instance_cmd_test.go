@@ -220,6 +220,15 @@ var _ = Describe("applyNetworkingFlags", func() {
 })
 
 var _ = Describe("Create baremetalinstance flag registration", func() {
+	It("should register --secure-boot flag", func() {
+		cmd := Cmd()
+		flag := cmd.Flags().Lookup("secure-boot")
+		Expect(flag).NotTo(BeNil())
+		Expect(flag.Usage).To(ContainSubstring("required"))
+		Expect(flag.Usage).To(ContainSubstring("preferred"))
+		Expect(flag.Usage).To(ContainSubstring("disabled"))
+	})
+
 	It("should register --disk-image flag", func() {
 		cmd := Cmd()
 		cmd.SetOut(GinkgoWriter)
@@ -273,6 +282,17 @@ var _ = Describe("Create baremetalinstance flag registration", func() {
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("user-data"))
 		Expect(err.Error()).To(ContainSubstring("user-data-secret"))
+	})
+})
+
+var _ = Describe("Secure Boot intention parsing", func() {
+	It("should reject an invalid Secure Boot intention", func() {
+		c := &runnerContext{}
+		c.args.secureBoot = "sometimes"
+
+		_, err := c.buildSpec("catalog-123", "tenant-123", false)
+
+		Expect(err).To(MatchError(And(ContainSubstring("invalid secure-boot"), ContainSubstring("disabled"), ContainSubstring("preferred"), ContainSubstring("required"))))
 	})
 })
 

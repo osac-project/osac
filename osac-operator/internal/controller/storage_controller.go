@@ -271,7 +271,33 @@ func (r *StorageReconciler) patchTenantStorageStatus(ctx context.Context, key cl
 }
 
 func (r *StorageReconciler) patchClusterOrderStorageStatus(ctx context.Context, key client.ObjectKey, computed v1alpha1.ClusterOrderStatus) error {
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	_, err := r.writeClusterOrderStorageStatus(ctx, key, computed, false)
+	return err
+}
+
+// patchProvisioningClusterOrderStorageStatus is patchClusterOrderStorageStatus
+// for the provisioning path, which runs only once the CSI gate is open or
+// disabled. It also replaces a ClusterStorageReady reason the gate left, which
+// a lagging cached copy may not show, and sets the written ClusterStorageReady
+// condition on co so the Tenant summary matches the ClusterOrder.
+func (r *StorageReconciler) patchProvisioningClusterOrderStorageStatus(ctx context.Context, co *v1alpha1.ClusterOrder) error {
+	written, err := r.writeClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status, true)
+	if err != nil {
+		return err
+	}
+	if written != nil {
+		apimeta.SetStatusCondition(&co.Status.Conditions, *written)
+	}
+	return nil
+}
+
+// writeClusterOrderStorageStatus writes the computed storage jobs and
+// conditions onto the latest ClusterOrder. With clearCSIHold it also replaces a
+// CSI-held ClusterStorageReady reason and returns the ClusterStorageReady
+// condition as written.
+func (r *StorageReconciler) writeClusterOrderStorageStatus(ctx context.Context, key client.ObjectKey, computed v1alpha1.ClusterOrderStatus, clearCSIHold bool) (*metav1.Condition, error) {
+	var written *metav1.Condition
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &v1alpha1.ClusterOrder{}
 		if err := r.APIReader.Get(ctx, key, latest); err != nil {
 			return err
@@ -281,12 +307,17 @@ func (r *StorageReconciler) patchClusterOrderStorageStatus(ctx context.Context, 
 		for _, c := range computed.Conditions {
 			apimeta.SetStatusCondition(&latest.Status.Conditions, c)
 		}
-		// This status is written only once the CSI gate is open or disabled,
-		// so a reason left by the gate, possibly missing from a lagging cached
-		// copy, no longer applies.
-		clearCSIHeldClusterStorageReason(latest)
+		written = nil
+		if clearCSIHold {
+			clearCSIHeldClusterStorageReason(latest)
+			if cond := apimeta.FindStatusCondition(latest.Status.Conditions,
+				string(v1alpha1.ClusterOrderConditionClusterStorageReady)); cond != nil {
+				written = cond.DeepCopy()
+			}
+		}
 		return r.Status().Patch(ctx, latest, client.MergeFrom(base))
 	})
+	return written, err
 }
 
 // handleBackendReadinessWithVASTNFS evaluates backend readiness and updates
@@ -748,7 +779,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		}
 
 		persistStorageStatus := func() error {
-			if err := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); err != nil {
+			if err := r.patchProvisioningClusterOrderStorageStatus(ctx, co); err != nil {
 				return err
 			}
 			r.updateTenantClusterStorage(tenant, co)
@@ -804,7 +835,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 					})
 			},
 			func() error {
-				return r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status)
+				return r.patchProvisioningClusterOrderStorageStatus(ctx, co)
 			},
 		)
 		if provErr != nil {
@@ -869,7 +900,7 @@ const clusterStorageReasonProvisioning = "ClusterStorageProvisioning"
 
 // clearCSIHeldClusterStorageReason replaces a ClusterStorageReady reason set
 // by the CSI gate, so an order no longer reports a CSI wait or failure once its
-// storage path runs. Other reasons are left for the storage path to update.
+// provisioning runs. Other reasons are left for the storage path to update.
 func clearCSIHeldClusterStorageReason(co *v1alpha1.ClusterOrder) {
 	cond := apimeta.FindStatusCondition(co.Status.Conditions, string(v1alpha1.ClusterOrderConditionClusterStorageReady))
 	if cond == nil || (cond.Reason != clusterStorageReasonCSIDriverInstallPending &&

@@ -262,18 +262,20 @@ last successful bootstrap run.
 {{- end }}
 
 {{/*
-Fingerprint of everything the config-as-code playbook reads, except the project
-content, which is only known at run time (see bootstrapIdentityScript): the
-rendered templates that become the config-as-code secrets and the instance
-groups, plus the images the run uses. Bump algorithm= whenever the inputs or the
-way they are folded in change, so existing markers stop matching.
+Fingerprint of everything the config-as-code playbook reads, except the inputs
+that are only known at run time (see bootstrapIdentityScript): the project
+content, the subscription manifest Secret and the external Fulfillment reader
+Secret/ConfigMap. Here: the rendered templates that become the config-as-code
+secrets and the instance groups, plus the images the run uses. Bump algorithm=
+whenever the inputs or the way they are folded in change, so existing markers
+stop matching.
 */}}
 {{- define "osac-aap.bootstrapInputsHash" -}}
 {{- $config := printf "%s\n---\n%s\n---\n%s"
   (include (print $.Template.BasePath "/config-as-code-secret.yaml") .)
   (include (print $.Template.BasePath "/config-as-code-manifest.yaml") .)
   (include (print $.Template.BasePath "/instance-groups.yaml") .) -}}
-{{- $images := printf "algorithm=v1\nbootstrap=%s\nee=%s\neePull=%s"
+{{- $images := printf "algorithm=v2\nbootstrap=%s\nee=%s\neePull=%s"
   .Values.bootstrap.image
   (.Values.configAsCode.eeImage | default "")
   (.Values.configAsCode.eeImagePull | default "") -}}
@@ -289,11 +291,7 @@ bootstrap container, and /state/skip when the playbook can be skipped.
 set -eu
 FORCE_RUN=false
 if [ -n "${AAP_PROJECT_ARCHIVE_URI:-}" ]; then
-  # Log only the host: archive URIs can carry credentials in the userinfo
-  # portion, which must not end up in pod logs.
-  archive_host=$(printf '%s' "${AAP_PROJECT_ARCHIVE_URI:-}" | sed -E 's#^[a-zA-Z]+://([^/?#]+).*$#\1#')
-  archive_host=${archive_host##*@}
-  echo "Fingerprinting the project archive at host ${archive_host}"
+  echo "Fingerprinting the project archive"
   archive_file=$(mktemp)
   if ! curl -fsSL --max-time 300 --max-redirs 5 -o "${archive_file}" "${AAP_PROJECT_ARCHIVE_URI:-}"; then
     echo "ERROR: failed to download the project archive; refusing to record an identity."
@@ -301,7 +299,7 @@ if [ -n "${AAP_PROJECT_ARCHIVE_URI:-}" ]; then
     exit 1
   fi
   if [ ! -s "${archive_file}" ]; then
-    echo "ERROR: the project archive at host ${archive_host} is empty; refusing to record an identity."
+    echo "ERROR: the project archive is empty; refusing to record an identity."
     rm -f "${archive_file}"
     exit 1
   fi
@@ -335,11 +333,31 @@ if [ -z "${manifest_listing}" ]; then
 else
   manifest_fingerprint=$(printf '%s' "${manifest_listing}" | sha256sum | cut -d' ' -f1)
 fi
-identity=$(printf '%s\n%s\n%s\n' "{{ include "osac-aap.bootstrapInputsHash" . }}" "${project}" "manifest:${manifest_fingerprint}" | sha256sum | cut -d' ' -f1)
+# Fold the external Fulfillment reader inputs into the fingerprint too:
+# configure applies their contents to the Controller credential, so rotating
+# the reader client secret or changing its issuer/API URL must re-run
+# configure. bootstrap-job.yaml mounts both as optional, so an absent object
+# is a stable input, but an existing object that cannot be read cannot be
+# proven unchanged, and the playbook always runs.
+reader_configmap_fingerprint="unreadable"
+if reader_configmap_data=$(oc get configmap aap-fulfillment-secret-reader -n "${NAMESPACE}" -o jsonpath='{.data}' --request-timeout=10s --ignore-not-found=true 2>/dev/null); then
+  reader_configmap_fingerprint=$(printf '%s' "${reader_configmap_data}" | sha256sum | cut -d' ' -f1)
+else
+  echo "The Fulfillment reader ConfigMap cannot be read: the playbook will always run."
+  FORCE_RUN=true
+fi
+reader_secret_fingerprint="unreadable"
+if reader_secret_data=$(oc get secret aap-fulfillment-secret-reader -n "${NAMESPACE}" -o jsonpath='{.data}' --request-timeout=10s --ignore-not-found=true 2>/dev/null); then
+  reader_secret_fingerprint=$(printf '%s' "${reader_secret_data}" | sha256sum | cut -d' ' -f1)
+else
+  echo "The Fulfillment reader Secret cannot be read: the playbook will always run."
+  FORCE_RUN=true
+fi
+identity=$(printf '%s\n%s\n%s\n%s\n%s\n' "{{ include "osac-aap.bootstrapInputsHash" . }}" "${project}" "manifest:${manifest_fingerprint}" "reader-configmap:${reader_configmap_fingerprint}" "reader-secret:${reader_secret_fingerprint}" | sha256sum | cut -d' ' -f1)
 printf '%s' "${identity}" > /state/identity
 echo "Bootstrap identity ${identity}"
 if [ "${FORCE_RUN}" = "true" ]; then
-  echo "Cannot prove the subscription manifest is unchanged: running."
+  echo "Cannot prove the bootstrap runtime inputs are unchanged: running."
   exit 0
 fi
 if [ "${BOOTSTRAP_SKIP_WHEN_UNCHANGED}" != "true" ]; then
@@ -389,6 +407,10 @@ oc -n "${NAMESPACE}" patch configmap {{ include "osac-aap.bootstrapStateName" . 
 env:
 - name: HOME
   value: /tmp
+- name: NAMESPACE
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.namespace
 # Both URIs can carry credentials in the userinfo portion, so read them from
 # the config-as-code Secret instead of inlining them in the pod spec. They are
 # optional: unset values are legitimately absent from the Secret.

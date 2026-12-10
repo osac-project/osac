@@ -1871,7 +1871,7 @@ Helm directly; the installation command in Section 4.3 supplies both.
 | `aap.aap.instance.redisMode` | `standalone` or `cluster`. |
 | `aap.aap.instance.routeTlsTerminationMechanism` | `Edge`, `Passthrough`, or `Reencrypt` for the AAP routes. |
 | `aap.bootstrap.enabled`, `aap.bootstrap.image`, `aap.bootstrap.backoffLimit` | The postinstallation bootstrap job that loads config-as-code. Disable the job when AAP is externally managed and bootstrap it separately. `aap.bootstrap.image` is also the base image that a provider builds its execution environment image on. |
-| `aap.bootstrap.skipWhenUnchanged` | Skip the config-as-code playbook when the inputs the last successful run applied are unchanged. The job is a `post-upgrade` hook, so it runs on every Helm upgrade; the playbook is idempotent but takes minutes. Only archive projects can be skipped, because a Git ref cannot be fingerprinted from inside the cluster. Replacing the subscription manifest Secret also invalidates the skip state. The fingerprint is stored in the `<fullname>-bootstrap-state` ConfigMap (`<release>-bootstrap-state` for the default release name; see `osac-aap.bootstrapStateName`). The skip path is not yet verified in a deployed environment (tracked by OSAC-4843 and OSAC-4850). |
+| `aap.bootstrap.skipWhenUnchanged` | Skip the config-as-code playbook when the inputs the last successful run applied are unchanged. The job is a `post-upgrade` hook, so it runs on every Helm upgrade; the playbook is idempotent but takes minutes. Only archive projects can be skipped, because a Git ref cannot be fingerprinted from inside the cluster. Replacing the subscription manifest Secret, the Fulfillment reader Secret or the Fulfillment reader ConfigMap also invalidates the skip state; configure applies their contents to the Controller credential. The fingerprint is stored in the `<fullname>-bootstrap-state` ConfigMap (`<release>-bootstrap-state` for the default release name; see `osac-aap.bootstrapStateName`); only the bootstrap job writes it, so a Helm rollback cannot restore a stale skip. The skip path is not yet verified in a deployed environment (tracked by OSAC-4843 and OSAC-4850). |
 | `aap.apiToken.create` | Creates an API token for Operator provisioning after chart-managed AAP is ready. Set to `false` for externally managed AAP and supply the token Secret yourself. |
 | `aap.configAsCode.eeImage` | The execution environment and job pod image of every OSAC instance group. With a provider Fabric Manager, set the provider's image, built on the release's `aap.bootstrap.image`. See [Section 4.4.3](#443-setting-the-networking-helm-values). |
 | `aap.configAsCode.manifestSecret` | Secret that holds `license.zip`. |
@@ -3610,7 +3610,8 @@ oc delete configmap <fullname>-bootstrap-state -n <namespace>
 ```
 
 The job skips only for an archive project (`aap.configAsCode.projectArchiveUri`);
-with a Git project it always runs. Replacing the subscription manifest Secret
+with a Git project it always runs. Replacing the subscription manifest Secret or
+rotating the Fulfillment reader credentials (the reader Secret or ConfigMap)
 also forces a run. The skip path is not yet verified in a
 deployed environment; the deployed-AAP boundary is tracked by OSAC-4843 and
 OSAC-4850.

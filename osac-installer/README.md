@@ -157,7 +157,9 @@ make helm-deps
 Infrastructure installation and chart validation download the TopoLVM version pinned in
 [`charts/osac-infra/Chart.yaml`](charts/osac-infra/Chart.yaml) if its
 archive is missing. Downloaded chart archives are ignored by Git.
-`make helm-deps` builds only the OSAC and devstack dependencies. Helm requires
+`make helm-deps` builds only the OSAC and devstack dependencies;
+`make helm-component-deps` builds the component chart dependencies used by the
+standalone render checks. Helm requires
 the TopoLVM archive when rendering or installing `osac-infra`, even when
 `topolvm.enabled` is false; the applicable targets prepare it automatically.
 
@@ -225,6 +227,107 @@ runs (the examples in this file quote values for that reason). Unlike
 `EXTRA_HELM_ARGS`, the `INFRA_VALUES_EXTRA` and `INSTANCE_VALUES_EXTRA` values
 file lists are expanded unquoted by the recipe, so a path containing
 whitespace cannot be passed through them.
+
+#### Disconnected installations (mirror registry)
+
+Every Helm-rendered OSAC image can be redirected to a local mirror with
+`global.imageRegistry`. When the value is empty (the default), image
+references are unchanged. When set, the original registry host is replaced
+while the repository path, tag, and digest are preserved:
+
+```text
+ghcr.io/osac-project/osac-operator:0.6.0
+  -> mirror.example.com:8443/osac-project/osac-operator:0.6.0
+
+quay.io/sclorg/postgresql-18-c10s@sha256:...
+  -> mirror.example.com:8443/sclorg/postgresql-18-c10s@sha256:...
+```
+
+On OpenShift, prefer `ImageDigestMirrorSet`/`ImageTagMirrorSet` for
+cluster-wide mirroring, including OLM catalogs and operator images. Use
+`global.imageRegistry` when the Helm release itself must carry the mapping:
+Kind/upstream Kubernetes, standalone charts, tenant-side releases, or
+installations that do not own the cluster-wide image configuration. The two
+can coexist; the default empty value leaves IDMS/ITMS installs unchanged.
+
+The value is a registry host with an optional path and no scheme, for example
+`mirror.example.com:8443` or `mirror.example.com:8443/osac`. Single-label
+hosts require an explicit port (for example `registry:5000`), and repository
+path segments must be lowercase. Keep individual image values at their
+original upstream references and let the chart apply the prefix; pre-applying
+it would double the prefix or break the repository path.
+
+Set it in both installer values files so it reaches every release:
+
+```yaml
+# values/<env>/infra.yaml: osac-infra and osac-deps
+global:
+  imageRegistry: mirror.example.com:8443
+```
+
+```yaml
+# values/<env>/instance.yaml: osac and, for dev-full, osac-devstack
+global:
+  imageRegistry: mirror.example.com:8443
+```
+
+Mirror each image under the same repository path and tag or digest shown in
+the rendered manifests. For a digest-pinned image, mirror by digest as well;
+retagging a digest-pinned image changes its identity and breaks the pull.
+
+The mirror registry must be reachable from every cluster node. Add its CA to
+the cluster-wide trust bundle (`image.config.openshift.io/cluster`
+`additionalTrustedCA` or the node trust store) and add its credentials to the
+cluster pull secret (or link a pull secret to the workload service accounts).
+The charts do not create registry credentials.
+
+Known limitations:
+
+- NetBox (an `osac-infra` dependency) honors `global.imageRegistry`, but its
+  Bitnami subcharts refuse substituted images unless you explicitly opt in to
+  `netbox.global.security.allowInsecureImages=true`. That opt-in disables
+  Bitnami's image-source validation for the whole NetBox release, including
+  its PostgreSQL/Valkey subcharts, so keep the mirror mapping exact and
+  digest-pinned. Keep the flag enabled for as long as the mirrored references
+  are in use; reverting it makes the next NetBox install fail the same
+  image-source validation. NetBox's Helm test pod bypasses the
+  shared image helper; set
+  `netbox.test.image.repository=<registry>/busybox` as well. For example:
+
+  ```yaml
+  netbox:
+    global:
+      security:
+        allowInsecureImages: true
+    test:
+      image:
+        repository: mirror.example.com:8443/busybox
+  ```
+
+- TopoLVM does not honor `global.imageRegistry`. When enabling it, set
+  `topolvm.image.repository=<registry>/topolvm/topolvm-with-sidecar` (and any
+  `topolvm.image.csi.*` sidecar images you override).
+- The AWX operator subchart used by `osac-devstack` hardcodes
+  `quay.io/ansible/awx-operator` and `gcr.io/kubebuilder/kube-rbac-proxy`.
+  Mirror those two images and rewrite the subchart, or install it from a
+  mirrored copy.
+- Prerequisite charts and operators installed outside these charts
+  (cert-manager, trust-manager, Envoy Gateway, Strimzi, AAP, LVMS, CNV, MCE,
+  MetalLB) pull their own images and catalog content. Mirror them with the
+  standard OpenShift disconnected procedure and point their chart values or
+  `CatalogSource` objects at the mirror.
+- User-supplied artifacts are not rewritten, including
+  `DiskImage.spec.source_ref`, OpenShift release images referenced by
+  cluster orders, and operator-generated operand images. Mirror those through
+  the standard OpenShift disconnected workflow.
+- The static manifests under [`prerequisites/`](prerequisites/) are applied
+  directly with `oc`, not rendered by Helm; update their image references to
+  the mirror when using that path instead of the charts.
+
+The render tests verify chart output, not a deployed mirrored installation.
+Real image pulls, `--wait` failures, and post-install hooks through a mirror
+remain an open verification gap tracked in
+[`docs/testing/osac-installer.md`](../docs/testing/osac-installer.md).
 
 #### Two-cluster VMaaS installation (OpenShift)
 

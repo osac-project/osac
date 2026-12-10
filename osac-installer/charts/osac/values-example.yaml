@@ -17,6 +17,10 @@
 # =============================================================================
 
 global:
+  # Mirror registry prefix for OSAC images. Empty leaves image references
+  # unchanged. When set, the original registry host is replaced while the
+  # repository path, tag, and digest are preserved.
+  imageRegistry: ""
   # Enable quota enforcement. The quota APIs stay registered either way.
   quota:
     enabled: false

@@ -222,7 +222,7 @@ sys.stdout.write(token)
 {{- define "osac.waitForFulfillment" -}}
 {{- $url := "https://fulfillment-rest-gateway:8000/healthz" -}}
 - name: wait-for-fulfillment
-  image: {{ .Values.cliImage }}
+  image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" .Values.global) }}"
   command:
     - /bin/bash
     - -euo

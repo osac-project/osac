@@ -51,6 +51,8 @@ make vet
 make lint
 make test                  # Unit and CSI sanity tests
 make build
+helm dependency build charts/csi-driver
+helm dependency build charts/csi-backends
 helm lint charts/csi-driver
 helm lint charts/csi-backends
 ```

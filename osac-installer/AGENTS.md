@@ -29,7 +29,7 @@ Read the applicable references before changing behavior:
 
 ## Generated and dependency files
 
-- After changing chart dependencies, run `make helm-deps` and review `Chart.lock`/packaged dependency diffs.
+- After changing chart dependencies, run `make helm-deps helm-component-deps` and review `Chart.lock`/packaged dependency diffs.
 - `make sync-charts` is an alias for `make helm-deps`, not another generation step.
 
 <a id="integration-testing"></a>

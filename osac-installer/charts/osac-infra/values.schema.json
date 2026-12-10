@@ -4,6 +4,16 @@
   "description": "Configuration values for OSAC shared infrastructure (Phase 2)",
   "type": "object",
   "properties": {
+    "global": {
+      "type": "object",
+      "properties": {
+        "imageRegistry": {
+          "type": "string",
+          "pattern": "^((localhost(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9._-]*\\.[A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9-]*:[0-9]+)(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*/?)?$",
+          "description": "Mirror registry prefix for OSAC images. Empty leaves image references unchanged. When set, the original registry host is replaced while the repository path, tag, and digest are preserved. Single-label hosts require an explicit port; path segments must be lowercase."
+        }
+      }
+    },
     "hookResources": {
       "type": "object",
       "description": "Resource requests and limits applied to every cliImage hook Job. These hooks invoke `oc`, whose peak memory scales with the cluster's CRD count because of API discovery caching, so the limit is shared rather than set per hook. Raise the memory limit on clusters with unusually large CRD counts.",

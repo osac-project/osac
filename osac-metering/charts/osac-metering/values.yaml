@@ -6,6 +6,10 @@ image:
 # Global values are supplied by the umbrella chart. The service validates the
 # identity at startup when this chart is installed standalone.
 global:
+  # Mirror registry prefix for OSAC images. Empty leaves image references
+  # unchanged. When set, the original registry host is replaced while the
+  # repository path, tag, and digest are preserved.
+  imageRegistry: ""
   osacDeploymentId: ""
 
 database:

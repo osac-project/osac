@@ -34,7 +34,7 @@ spec:
       {{- end }}
       containers:
         - name: vast-csi
-          image: "{{ .Values.vast.image.repository }}:{{ .Values.vast.image.tag }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" .Values.vast.image.repository .Values.vast.image.tag) "global" .Values.global) }}"
           args: ["serve", "--plugin", {{ .Values.vast.config.plugin | quote }}]
           env:
             - name: X_CSI_MODE

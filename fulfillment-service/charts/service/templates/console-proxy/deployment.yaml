@@ -50,7 +50,7 @@ spec:
             path: tls.key
       containers:
       - name: console-proxy
-        image: {{ .Values.images.service.repository }}:{{ .Values.images.service.tag }}
+        image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" .Values.images.service.repository .Values.images.service.tag) "global" .Values.global) }}"
         imagePullPolicy: {{ .Values.images.service.pullPolicy }}
         securityContext:
           allowPrivilegeEscalation: false

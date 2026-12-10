@@ -107,7 +107,7 @@ spec:
           defaultMode: 0755
       containers:
       - name: patch-route
-        image: {{ .Values.cliImage }}
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" .Values.global) }}"
         env:
         - name: HOME
           value: /tmp

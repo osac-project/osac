@@ -34,7 +34,7 @@ spec:
       {{- end }}
       containers:
         - name: trident-main
-          image: "{{ .Values.trident.image.repository }}:{{ .Values.trident.image.tag }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" .Values.trident.image.repository .Values.trident.image.tag) "global" .Values.global) }}"
           command: ["/trident_orchestrator"]
           args:
             - "--crd_persistence"

@@ -1,3 +1,9 @@
+global:
+  # Mirror registry prefix for OSAC images. Empty leaves image references
+  # unchanged. When set, the original registry host is replaced while the
+  # repository path, tag, and digest are preserved.
+  imageRegistry: ""
+
 # This defines the hostname for the OpenShift Route. When not set, the hostname is automatically assigned by OpenShift.
 externalHostname:
 

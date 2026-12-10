@@ -13,3 +13,6 @@ dependencies:
     version: "8.3.91"
     repository: https://netbox-community.github.io/netbox-chart/
     condition: netbox.enabled
+  - name: osac-common
+    version: ">=0.0.0-0"
+    repository: "file://../osac-common"

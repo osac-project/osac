@@ -72,12 +72,17 @@ fmt: ## Run go fmt against code.
 vet: ## Run go vet against code.
 	go vet ./...
 
+.PHONY: helm-deps
+helm-deps: ## Build the operator chart's Helm dependencies.
+	rm -f charts/operator/Chart.lock
+	helm dependency build --skip-refresh charts/operator
+
 .PHONY: test
-test: manifests generate fmt vet envtest ## Run tests.
+test: manifests generate fmt vet envtest helm-deps ## Run tests.
 	GOTOOLCHAIN=$(GOTOOLCHAIN_AUTO) KUBEBUILDER_ASSETS="$(shell $(ENVTEST) use $(ENVTEST_K8S_VERSION) --bin-dir $(LOCALBIN) -p path)" go test $$(go list ./... | grep -v '/test/integration') -coverprofile cover.out
 
 .PHONY: helm-lint
-helm-lint: ## Lint Helm charts.
+helm-lint: helm-deps ## Lint Helm charts.
 	helm lint charts/operator/
 	helm lint charts/operator-crds/
 
@@ -89,7 +94,7 @@ helm-validate: helm-lint ## Lint and template-render Helm charts.
 # Run integration tests against a pre-existing Kind cluster deployed via
 # the root Makefile's `make dev-env` + `make integration-test-operator`.
 .PHONY: integration-tests
-integration-tests: manifests generate helm-crds ## Run integration tests against a Kind cluster.
+integration-tests: manifests generate helm-crds helm-deps ## Run integration tests against a Kind cluster.
 	ginkgo run --timeout 30m -v test/integration
 
 .PHONY: lint
@@ -197,7 +202,7 @@ docker-buildx: ## Build and push container image for cross-platform support
 	rm $(CONTAINERFILE).cross
 
 .PHONY: build-installer
-build-installer: manifests generate ## Generate a consolidated YAML with CRDs and deployment.
+build-installer: manifests generate helm-deps ## Generate a consolidated YAML with CRDs and deployment.
 	mkdir -p dist
 	helm template osac-operator-crds charts/operator-crds/ > dist/install.yaml
 	echo "---" >> dist/install.yaml
@@ -218,7 +223,7 @@ uninstall: ## Uninstall CRDs from the K8s cluster specified in ~/.kube/config.
 	helm uninstall osac-operator-crds --ignore-not-found
 
 .PHONY: deploy
-deploy: manifests helm-crds ## Deploy controller to the K8s cluster specified in ~/.kube/config.
+deploy: manifests helm-crds helm-deps ## Deploy controller to the K8s cluster specified in ~/.kube/config.
 	helm upgrade --install osac-operator charts/operator/ --set image.repository=$(firstword $(subst :, ,${IMG})) --set image.tag=$(lastword $(subst :, ,${IMG}))
 
 .PHONY: undeploy

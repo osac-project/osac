@@ -24,7 +24,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: console-proxy
-        image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+        image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" .Values.image.repository .Values.image.tag) "global" .Values.global) }}"
         imagePullPolicy: {{ .Values.image.pullPolicy }}
         command:
         - /usr/local/bin/console-proxy

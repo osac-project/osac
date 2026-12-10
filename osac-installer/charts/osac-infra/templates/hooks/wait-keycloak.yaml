@@ -113,7 +113,7 @@ spec:
             name: osac-infra-hook-scripts
       containers:
         - name: wait-keycloak
-          image: {{ .Values.cliImage }}
+          image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" .Values.global) }}"
           env:
             - name: HOME
               value: /tmp

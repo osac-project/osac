@@ -1,4 +1,8 @@
 global:
+  # Mirror registry prefix for OSAC images. Empty leaves the image references
+  # unchanged. When set, the original registry host is replaced while the
+  # repository path, tag, and digest are preserved.
+  imageRegistry: ""
   networking:
     # Set at installation; when false the operator runs no networking job.
     provisioningEnabled: true

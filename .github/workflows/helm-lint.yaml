@@ -111,6 +111,13 @@ jobs:
       with:
         version: v3.22.0
 
+    - name: Build chart dependencies
+      working-directory: ${{ matrix.component }}
+      run: |
+        if grep -q '^dependencies:' "charts/${{ matrix.chart }}/Chart.yaml"; then
+          helm dependency build "charts/${{ matrix.chart }}/"
+        fi
+
     - name: Lint chart
       working-directory: ${{ matrix.component }}
       run: |
@@ -168,9 +175,9 @@ jobs:
     - name: Prepare devstack Helm charts
       uses: ./.github/actions/prepare-helm-devstack
 
-    - name: Build chart dependencies
+    - name: Test image registry rendering
       working-directory: osac-installer
-      run: helm dependency build charts/osac/
+      run: make image-registry-render-test
 
     - name: Test networking values
       working-directory: osac-installer

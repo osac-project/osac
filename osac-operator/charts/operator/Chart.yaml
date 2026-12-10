@@ -3,3 +3,8 @@ name: osac-operator
 description: OSAC Operator - manages OSAC custom resources
 type: application
 version: 0.0.0
+
+dependencies:
+  - name: osac-common
+    version: ">=0.0.0-0"
+    repository: "file://../../../osac-installer/charts/osac-common"

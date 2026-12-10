@@ -4,10 +4,19 @@
   "description": "Configuration values for Open Sovereign AI Cloud deployment",
   "type": "object",
   "properties": {
+    "osac-common": {
+      "type": "object",
+      "description": "Shared OSAC Helm library chart values (empty)."
+    },
     "global": {
       "type": "object",
       "description": "Values propagated unchanged into every subchart, shared between the umbrella chart's own templates and its subcharts. Use global.networking as the primary networking configuration API.",
       "properties": {
+        "imageRegistry": {
+          "type": "string",
+          "pattern": "^((localhost(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9._-]*\\.[A-Za-z0-9][A-Za-z0-9._-]*(:[0-9]+)?|[A-Za-z0-9][A-Za-z0-9-]*:[0-9]+)(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*/?)?$",
+          "description": "Mirror registry prefix for OSAC images. Empty leaves image references unchanged. When set, the original registry host is replaced while the repository path, tag, and digest are preserved. Set to the registry host and optional path, without a scheme, for example mirror.example.com:8443 or mirror.example.com:8443/osac. Single-label hosts require an explicit port; path segments must be lowercase."
+        },
         "clusterDomain": {
           "type": "string",
           "description": "OpenShift cluster ingress domain (e.g. apps.mycluster.example.com). Backs the tpl-templated defaults for service.auth.issuerUrl, service.idp.url, and service.vault.keycloakIssuerUrl. Set via --set global.clusterDomain=$(oc get ingresses.config/cluster -o jsonpath='{.spec.domain}'). Leave empty on platforms (e.g. kind) that set those three values explicitly instead."
@@ -318,6 +327,10 @@
       "type": "object",
       "description": "OSAC Operator configuration",
       "properties": {
+      "osac-common": {
+        "type": "object",
+        "description": "Shared OSAC Helm library chart values (empty)."
+      },
         "fabricDomainInventory": {
           "type": "object",
           "description": "Admin-managed map of exact Netris hostnames to BareMetalInstanceType ID strings. Creates osac-fabric-domain-inventory in the operator networking (release) namespace only when nonempty. No credentials or template configuration.",
@@ -791,6 +804,10 @@
         "certs"
       ],
       "properties": {
+      "osac-common": {
+        "type": "object",
+        "description": "Shared OSAC Helm library chart values (empty)."
+      },
         "enabled": {
           "type": "boolean",
           "description": "Deploy the fulfillment service",
@@ -1212,6 +1229,10 @@
       "type": "object",
       "description": "AAP bootstrap and instance configuration",
       "properties": {
+        "osac-common": {
+          "type": "object",
+          "description": "Shared OSAC Helm library chart values (empty)."
+        },
         "aap": {
           "type": "object",
           "properties": {
@@ -1671,6 +1692,10 @@
       "type": "object",
       "description": "OSAC UI web console configuration",
       "properties": {
+      "osac-common": {
+        "type": "object",
+        "description": "Shared OSAC Helm library chart values (empty)."
+      },
         "enabled": {
           "type": "boolean",
           "description": "Deploy the OSAC UI web console",
@@ -1848,6 +1873,10 @@
       "type": "object",
       "description": "OSAC Metering Service configuration",
       "properties": {
+      "osac-common": {
+        "type": "object",
+        "description": "Shared OSAC Helm library chart values (empty)."
+      },
         "image": {
           "type": "object",
           "properties": {
@@ -2058,6 +2087,10 @@
       "type": "object",
       "description": "Bare Metal Fulfillment Operator configuration",
       "properties": {
+      "osac-common": {
+        "type": "object",
+        "description": "Shared OSAC Helm library chart values (empty)."
+      },
         "image": {
           "type": "object",
           "properties": {

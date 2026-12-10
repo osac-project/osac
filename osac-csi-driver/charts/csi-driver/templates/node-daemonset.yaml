@@ -20,7 +20,7 @@ spec:
       serviceAccountName: {{ include "csi-driver.nodeServiceAccountName" . }}
       containers:
         - name: osac-csi-driver
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" .Values.image.repository .Values.image.tag) "global" .Values.global) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:
             - "--csi-endpoint=unix:///csi/osac/csi.sock"
@@ -62,7 +62,7 @@ spec:
             runAsUser: 0
 
         - name: csi-node-driver-registrar
-          image: "{{ .Values.sidecars.registrar.image.repository }}:{{ .Values.sidecars.registrar.image.tag }}"
+          image: "{{ include "osac-common.imageRef" (dict "image" (printf "%v:%v" .Values.sidecars.registrar.image.repository .Values.sidecars.registrar.image.tag) "global" .Values.global) }}"
           args:
             - "--csi-address=/csi/osac/csi.sock"
             - "--kubelet-registration-path=/var/lib/kubelet/plugins/{{ .Values.driverName }}/csi.sock"

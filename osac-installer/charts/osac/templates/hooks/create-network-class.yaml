@@ -48,7 +48,7 @@ spec:
       {{- include "osac.waitForFulfillment" . | nindent 6 }}
       containers:
       - name: create-network-class
-        image: {{ .Values.cliImage }}
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" .Values.global) }}"
         command:
           - /bin/bash
           - -euo

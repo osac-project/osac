@@ -181,6 +181,11 @@ sandbox:
             paths+=('osac-operator/pkg/*.go' osac-operator/api)
           fi
           if $everything || changed "${paths[@]}"; then
+            if [ "$m" = osac-operator ]; then
+              # Helm contract tests render the operator chart, which depends on
+              # osac-common; prepare it even when only Go files changed.
+              make -C osac-operator helm-deps
+            fi
             if [ "$m" = osac-operator/api ]; then
               echo "$m: unit tests"
               (cd "$m" && go test -count=1 ./...) || rc=1
@@ -244,6 +249,7 @@ sandbox:
           if changed "$chart"; then
             values=()
             if [ -f "$chart/ci-values.yaml" ]; then values=(-f "$chart/ci-values.yaml"); fi
+            if grep -q '^dependencies:' "$chart/Chart.yaml"; then helm dependency build "$chart"; fi
             helm lint "$chart" "${values[@]}"
             helm template test "$chart" "${values[@]}" >/dev/null
           fi
@@ -279,6 +285,7 @@ sandbox:
           cd osac-aap
           # --offline: collections are vendored and galaxy is not reachable.
           # --no-sync: setup synced .venv without the GitHub-only python-esiclient.
+          make helm-deps
           uv run --no-sync ansible-lint --offline .
           uv run --no-sync pytest -q tests/unit
         fi

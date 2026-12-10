@@ -66,6 +66,7 @@ Use Python/uv from `pyproject.toml`. Run from `osac-aap/`:
 ```bash
 uv sync --all-groups
 make lint
+helm dependency build charts/aap
 helm lint charts/aap
 uv run --group development pytest tests/unit
 ```
@@ -86,7 +87,7 @@ it is not a unit-only command.
 
 | Touched area | Required tier and command |
 |---|---|
-| Ansible or Helm inputs | Static: `make lint`; `helm lint charts/aap` |
+| Ansible or Helm inputs | Static: `make lint`; `helm dependency build charts/aap`; `helm lint charts/aap` |
 | Filters, token/auth wiring, transforms, transport and input validation | Unit: `uv run --group development pytest tests/unit` |
 | Roles, workflows, hooks, leases, finalizers or Kubernetes resources | Component integration: `make test` |
 | Networking manager tasks and operator wire contracts | Unit plus component contract: `make test`; keep shared `../tests/contract/network-task` goldens in sync with operator consumers |

@@ -22,7 +22,7 @@ spec:
       restartPolicy: OnFailure
       containers:
       - name: install-multus
-        image: {{ .Values.cliImage }}
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" .Values.global) }}"
         command: ["/bin/bash", "-c"]
         args:
           - |
@@ -32,7 +32,7 @@ spec:
             kubectl -n kube-system wait --for=condition=Ready pods -l app=multus --timeout=120s || true
             echo "Multus installed"
       - name: install-kubevirt
-        image: {{ .Values.cliImage }}
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" .Values.global) }}"
         command: ["/bin/bash", "-c"]
         args:
           - |
@@ -66,7 +66,7 @@ spec:
 
             echo "KubeVirt installed"
       - name: install-cdi
-        image: {{ .Values.cliImage }}
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.cliImage "global" .Values.global) }}"
         command: ["/bin/bash", "-c"]
         args:
           - |

@@ -311,12 +311,34 @@ HELM_VALIDATION_VALUES := $(OSAC_CHART)/ci/default-values.yaml
 # both.
 unexport INFRA_VALUES_EXTRA INSTANCE_VALUES_EXTRA
 # One archive and repository per external subchart declared in the chart's
-# Chart.yaml; both lists are derived, so adding a dependency to osac-infra or
-# osac-devstack requires no Makefile change.
-INFRA_DEP_ARCHIVES := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    version:/ {gsub(/"/, ""); print "$(INFRA_CHART)/charts/" dep "-" $$2 ".tgz"} deps && /^[^ ]/ {deps = 0}' $(INFRA_CHART)/Chart.yaml)
-INFRA_DEP_REPOS := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(INFRA_CHART)/Chart.yaml)
-DEVSTACK_DEP_ARCHIVES := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    version:/ {gsub(/"/, ""); version = $$2} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print "$(CHARTS)/osac-devstack/charts/" dep "-" version ".tgz"} deps && /^[^ ]/ {deps = 0}' $(CHARTS)/osac-devstack/Chart.yaml)
-DEVSTACK_DEP_REPOS := $(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(CHARTS)/osac-devstack/Chart.yaml)
+# Chart.yaml; both lists are derived, so adding a dependency to osac-infra
+# requires no Makefile change.
+define dep_archives
+$(shell awk '\
+	/^dependencies:/ {deps = 1; next} \
+	deps && /^  - name:/ {dep = $$3; next} \
+	deps && /^    version:/ {gsub(/"/, ""); version = $$2; next} \
+	deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/ && dep != "" && version != "") print "$(1)/charts/" dep "-" version ".tgz"; next} \
+	deps && /^[^ ]/ {deps = 0} \
+' $(1)/Chart.yaml)
+endef
+
+define dep_repos
+$(shell awk '/^dependencies:/ {deps = 1; next} deps && /^  - name:/ {dep = $$3} deps && /^    repository:/ {gsub(/"/, ""); if ($$2 ~ /^https/) print dep "=" $$2} deps && /^[^ ]/ {deps = 0}' $(1)/Chart.yaml)
+endef
+
+define dep_chart_dirs
+$(shell awk '\
+	/^dependencies:/ {deps = 1; next} \
+	deps && /^    repository:/ {gsub(/"/, "", $$2); if ($$2 ~ /^file:\/\//) {sub(/^file:\/\//, "", $$2); print $$2}; next} \
+	deps && /^[^ ]/ {deps = 0} \
+' $(1)/Chart.yaml)
+endef
+
+INFRA_DEP_ARCHIVES := $(call dep_archives,$(INFRA_CHART))
+INFRA_DEP_REPOS := $(call dep_repos,$(INFRA_CHART))
+DEVSTACK_DEP_REPOS := $(call dep_repos,$(CHARTS)/osac-devstack)
+DEVSTACK_DEP_ARCHIVES := $(call dep_archives,$(CHARTS)/osac-devstack)
 # The osac chart only has local file:// dependencies; ignore user Helm repos.
 LOCAL_HELM_REPOSITORY_CONFIG := /dev/null
 
@@ -1129,7 +1151,7 @@ install-osac: install-infra
 endif
 
 .PHONY: install-dry-run
-install-dry-run: validate-ns validate-remote-cluster-identifiers helm-deps validate-osac-chart-oci-ref ## Render every release in make install without connecting to a cluster
+install-dry-run: validate-ns validate-remote-cluster-identifiers helm-deps helm-infra-deps validate-osac-chart-oci-ref ## Render every release in make install without connecting to a cluster
 ifeq ($(PLATFORM),kind)
 	helm template cert-manager oci://quay.io/jetstack/charts/cert-manager \
 		--version v1.20.0 --namespace cert-manager \
@@ -1352,6 +1374,7 @@ ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 # A reused local output directory must not retain old reports for phases a failed run never reaches.
 	rm -f "$(abspath $(JUNIT_REPORT_DIR)/operator.xml)" "$(abspath $(JUNIT_REPORT_DIR)/networkclass.xml)"
 endif
+	$(MAKE) -C ../osac-operator helm-deps
 	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/osac-operator:it -f ../osac-operator/Containerfile ..)
 	$(call kind-load-image,localhost/osac-operator:it)
 	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t $(METERING_IT_IMAGE) -f ../osac-metering/metering-service/Containerfile ..)
@@ -1375,6 +1398,7 @@ ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 		"$(abspath $(JUNIT_REPORT_DIR)/bmaas-networking-enabled.xml)" \
 		"$(abspath $(JUNIT_REPORT_DIR)/bmaas-networking-disabled.xml)"
 endif
+	$(MAKE) -C ../bare-metal-fulfillment-operator helm-deps
 	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/bmf-operator:it -f ../bare-metal-fulfillment-operator/Containerfile ..)
 	$(call kind-load-image,localhost/bmf-operator:it)
 	$(call kind-container-build,--build-arg GODEBUG=$(GODEBUG) -t localhost/osac-operator:it -f ../osac-operator/Containerfile ..)
@@ -1396,17 +1420,43 @@ endif
 .PHONY: sync-charts
 sync-charts: helm-deps ## Rebuild chart dependencies (alias for helm-deps)
 
+.PHONY: helm-component-deps
+helm-component-deps: ## Build component chart dependencies
+	@for dep in $(call dep_chart_dirs,$(OSAC_CHART)); do \
+		chart="$(abspath $(OSAC_CHART))/$$dep"; \
+		if [ ! -f "$$chart/Chart.yaml" ]; then \
+			echo "ERROR: missing chart $$chart" >&2; \
+			exit 1; \
+		fi; \
+		if grep -q '^dependencies:' "$$chart/Chart.yaml"; then \
+			rm -f "$$chart/Chart.lock"; \
+			helm dependency build --skip-refresh "$$chart" || exit 1; \
+		fi; \
+	done
+	@for chart in ../osac-csi-driver/charts/csi-driver ../osac-csi-driver/charts/csi-backends; do \
+		if [ ! -f "$$chart/Chart.yaml" ]; then \
+			echo "ERROR: missing chart $$chart" >&2; \
+			exit 1; \
+		fi; \
+		rm -f "$$chart/Chart.lock"; \
+		helm dependency build --skip-refresh "$$chart" || exit 1; \
+	done
+
 .PHONY: helm-osac-deps
 helm-osac-deps: ## Build just charts/osac's own dependencies (no devstack)
 	rm -rf $(OSAC_CHART)/charts
-	helm --repository-config $(LOCAL_HELM_REPOSITORY_CONFIG) dependency build $(OSAC_CHART)
+	rm -f $(OSAC_CHART)/Chart.lock
+	helm --repository-config $(LOCAL_HELM_REPOSITORY_CONFIG) dependency build --skip-refresh $(OSAC_CHART)
 
 .PHONY: helm-deps
-helm-deps: helm-osac-deps ## Build OSAC and devstack Helm chart dependencies
-	$(MAKE) helm-devstack-deps
+helm-deps: helm-devstack-deps ## Build OSAC and devstack Helm chart dependencies
 
 .PHONY: helm-infra-deps
 helm-infra-deps: $(INFRA_DEP_ARCHIVES) ## Vendor the osac-infra chart dependencies
+	rm -f $(INFRA_CHART)/charts/osac-common-*.tgz $(INFRA_CHART)/Chart.lock
+	helm package $(CHARTS)/osac-common --destination $(INFRA_CHART)/charts
+	rm -f $(DEPS_CHART)/Chart.lock
+	helm dependency build --skip-refresh $(DEPS_CHART)
 
 # One rule for every archive: `helm dependency build` vendors all declared
 # dependencies in a single pass, so any missing archive triggers a full build.
@@ -1417,19 +1467,46 @@ $(INFRA_DEP_ARCHIVES):
 	@for repo in $(INFRA_DEP_REPOS); do \
 		helm repo add "$${repo%%=*}" "$${repo#*=}" --force-update || exit 1; \
 	done
+	rm -f $(INFRA_CHART)/Chart.lock
 	helm dependency build $(INFRA_CHART)
 endif
 
+# The umbrella chart reads the UI chart's lock and charts directory. Build the
+# umbrella dependencies first so the devstack build cannot remove the UI lock
+# while the umbrella build is reading it.
+ifndef OSAC_CHART_OCI_REF
+helm-devstack-deps: helm-osac-deps
+endif
+
 .PHONY: helm-devstack-deps
-helm-devstack-deps: $(DEVSTACK_DEP_ARCHIVES) ## Build osac-devstack Helm dependencies
+helm-devstack-deps: ## Build osac-devstack Helm dependencies
+	rm -f ../osac-ui/charts/ui/Chart.lock
+	helm dependency build --skip-refresh ../osac-ui/charts/ui
 	rm -f $(CHARTS)/osac-devstack/charts/osac-ui-*.tgz
 	helm package ../osac-ui/charts/ui --destination $(CHARTS)/osac-devstack/charts
+	rm -f $(CHARTS)/osac-devstack/charts/osac-common-*.tgz
+	helm package $(CHARTS)/osac-common --destination $(CHARTS)/osac-devstack/charts
+	@missing=""; \
+	for archive in $(DEVSTACK_DEP_ARCHIVES); do \
+		[ -f "$$archive" ] || missing="$$missing $$archive"; \
+	done; \
+	if [ -z "$$missing" ]; then \
+		echo "Using cached AWX chart; skipping dependency download"; \
+		rm -f $(CHARTS)/osac-devstack/Chart.lock; \
+	else \
+		for repo in $(DEVSTACK_DEP_REPOS); do \
+			helm repo add "$${repo%%=*}" "$${repo#*=}" --force-update || exit 1; \
+		done; \
+		rm -f $(CHARTS)/osac-devstack/charts/awx-operator-*.tgz $(CHARTS)/osac-devstack/Chart.lock; \
+		helm dependency build $(CHARTS)/osac-devstack; \
+	fi
 
-$(DEVSTACK_DEP_ARCHIVES):
-	@for repo in $(DEVSTACK_DEP_REPOS); do \
-		helm repo add "$${repo%%=*}" "$${repo#*=}" --force-update || exit 1; \
-	done
-	helm dependency build $(CHARTS)/osac-devstack
+.PHONY: image-registry-render-test
+image-registry-render-test: ## Verify global.imageRegistry rewrites OSAC component images
+	$(MAKE) helm-component-deps
+	$(MAKE) helm-deps
+	$(MAKE) helm-infra-deps
+	@bash scripts/test-image-registry-render.sh
 
 .PHONY: helm-lint
 helm-lint: helm-deps helm-infra-deps ## Lint all charts
@@ -1438,14 +1515,17 @@ helm-lint: helm-deps helm-infra-deps ## Lint all charts
 	helm lint $(OSAC_CHART) --values $(HELM_VALIDATION_VALUES)
 
 .PHONY: helm-template
-helm-template: helm-infra-deps ## Dry-run render all templates
+helm-template: helm-deps helm-infra-deps ## Dry-run render all templates
 	helm template osac-deps $(DEPS_CHART)
 	helm template osac-infra $(INFRA_CHART)
 	helm template osac $(OSAC_CHART) --values $(HELM_VALIDATION_VALUES)
 
 # Schema-error patterns accept Helm 3 dotted paths and Helm 4 JSON pointers.
 .PHONY: csi-render-test
-csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider chart rendering
+csi-render-test: ## Verify CSI and storage-provider chart rendering
+	$(MAKE) helm-component-deps
+	$(MAKE) helm-deps
+	$(MAKE) helm-infra-deps
 	@set -euo pipefail; \
 		caas_render="$$(mktemp)"; \
 		vmaas_render="$$(mktemp)"; \
@@ -1553,7 +1633,7 @@ fulfillment-trust-render-test: helm-deps ## Check verified fulfillment transport
 	python3 scripts/test-fulfillment-trust-render.py
 
 .PHONY: service-account-idp-render-test
-service-account-idp-render-test: helm-infra-deps helm-osac-deps ## Check service-account management credentials and realm permissions
+service-account-idp-render-test: helm-component-deps helm-infra-deps helm-osac-deps ## Check service-account management credentials and realm permissions
 	python3 scripts/test-service-account-idp-render.py
 
 .PHONY: metering-auth-render-test
@@ -1565,7 +1645,7 @@ event-publisher-render-test: helm-deps ## Check the event publisher and metering
 	python3 scripts/test-event-publisher-render.py
 
 .PHONY: billing-render-test
-billing-render-test: helm-osac-deps ## Check billing provider config renders and validates
+billing-render-test: helm-component-deps helm-osac-deps ## Check billing provider config renders and validates
 	uv run --project .. python scripts/test-billing-render.py
 
 .PHONY: mce-render-test
@@ -1619,7 +1699,7 @@ dev-full-fedora-test: ## Check Mac Fedora image build/load and catalog create/up
 	python3 scripts/test-dev-full-fedora.py
 
 .PHONY: bmf-netbox-render-test
-bmf-netbox-render-test: helm-deps ## Check NetBox, Metal3 management, and Secret API Helm wiring
+bmf-netbox-render-test: helm-component-deps helm-deps ## Check NetBox, Metal3 management, and Secret API Helm wiring
 	uv run --project .. python scripts/test-bmf-netbox-render.py
 
 .PHONY: netris-ca-lifecycle-test
@@ -1629,6 +1709,13 @@ netris-ca-lifecycle-test: helm-deps ## Check Netris CA validation and protection
 .PHONY: chart-name-independence-render-test
 chart-name-independence-render-test: helm-osac-deps ## Check cross-chart secret/cert names survive repackaging under a different Chart.yaml name
 	uv run --project .. python scripts/test-chart-name-independence-render.py
+
+# Chart dependency preparation mutates shared chart directories and
+# Chart.lock files. Run the validation targets serially even when make -j is
+# requested; the individual render-test targets already sequence their own
+# preparation. helm-infra-deps is included so its archive prerequisites cannot
+# run two helm dependency builds against the same chart concurrently.
+.NOTPARALLEL: helm-validate helm-infra-deps
 
 .PHONY: helm-validate
 helm-validate: helm-lint service-account-idp-render-test csi-render-test helm-networking-test netris-ca-lifecycle-test network-class-step-test input-validation-test fulfillment-trust-render-test fulfillment-auth-test metering-auth-render-test event-publisher-render-test billing-render-test mce-render-test mcp-keycloak-test lvms-optional-path-render-test evpn-render-test dev-full-render-test openbao-security-context-test bmf-netbox-render-test chart-name-independence-render-test ## Validate all charts (lint + template)

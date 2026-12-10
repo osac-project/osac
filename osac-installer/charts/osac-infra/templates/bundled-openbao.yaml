@@ -308,7 +308,7 @@ spec:
         emptyDir: {}
       containers:
       - name: server
-        image: {{ .Values.bundledVault.image }}
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.bundledVault.image "global" .Values.global) }}"
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
@@ -379,7 +379,7 @@ spec:
           periodSeconds: 5
           failureThreshold: 30
       - name: bootstrap
-        image: {{ .Values.bundledVault.image }}
+        image: "{{ include "osac-common.imageRef" (dict "image" .Values.bundledVault.image "global" .Values.global) }}"
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false

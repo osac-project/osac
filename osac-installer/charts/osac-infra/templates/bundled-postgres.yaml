@@ -237,7 +237,7 @@ spec:
       # "/var/run/postgresql/.s.PGSQL.5432.lock": No such file or directory'.
       initContainers:
       - name: init-run-dir
-        image: {{ .Values.bundledPostgres.image | default "quay.io/sclorg/postgresql-18-c10s@sha256:6be2c9d855f06fb665257a6b0911676a38d740be7022cc61acee1c99a832b1b2" }}
+        image: "{{ include "osac-common.imageRef" (dict "image" (.Values.bundledPostgres.image | default "quay.io/sclorg/postgresql-18-c10s@sha256:6be2c9d855f06fb665257a6b0911676a38d740be7022cc61acee1c99a832b1b2") "global" .Values.global) }}"
         imagePullPolicy: IfNotPresent
         command:
         - sh
@@ -253,7 +253,7 @@ spec:
           mountPath: /run
       containers:
       - name: server
-        image: {{ .Values.bundledPostgres.image | default "quay.io/sclorg/postgresql-18-c10s@sha256:6be2c9d855f06fb665257a6b0911676a38d740be7022cc61acee1c99a832b1b2" }}
+        image: "{{ include "osac-common.imageRef" (dict "image" (.Values.bundledPostgres.image | default "quay.io/sclorg/postgresql-18-c10s@sha256:6be2c9d855f06fb665257a6b0911676a38d740be7022cc61acee1c99a832b1b2") "global" .Values.global) }}"
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false

@@ -6,6 +6,10 @@
 # between the umbrella chart's own templates and its subcharts without
 # duplicating it as separate --set flags per value.
 global:
+  # Mirror registry prefix for OSAC images. Empty leaves the image references
+  # unchanged. When set, the original registry host is replaced while the
+  # repository path, tag, and digest are preserved.
+  imageRegistry: ""
   # Required stable identity for this OSAC/fulfillment-service deployment.
   osacDeploymentId: ""
   # Prefix fulfillment prepends to a tenant name to form that tenant's event

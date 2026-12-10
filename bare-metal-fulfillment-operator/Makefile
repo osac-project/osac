@@ -82,7 +82,7 @@ lint-config: golangci-lint ## Verify golangci-lint linter configuration
 	$(GOLANGCI_LINT) config verify
 
 .PHONY: helm-lint
-helm-lint: ## Lint Helm charts.
+helm-lint: helm-deps ## Lint Helm charts.
 	helm lint charts/operator/
 	helm lint charts/operator-crds/
 
@@ -151,8 +151,13 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 	- $(CONTAINER_TOOL) buildx rm bare-metal-fulfillment-operator-builder
 	rm ${CONTAINERFILE}.cross
 
+.PHONY: helm-deps
+helm-deps: ## Build the operator chart's Helm dependencies.
+	rm -f charts/operator/Chart.lock
+	helm dependency build --skip-refresh charts/operator
+
 .PHONY: build-installer
-build-installer: manifests generate ## Generate a consolidated YAML with CRDs and deployment.
+build-installer: manifests generate helm-deps ## Generate a consolidated YAML with CRDs and deployment.
 	mkdir -p dist
 	helm template bmf-operator-crds charts/operator-crds/ > dist/install.yaml
 	echo "---" >> dist/install.yaml
@@ -173,7 +178,7 @@ uninstall: ## Uninstall CRDs from the K8s cluster specified in ~/.kube/config.
 	helm uninstall bmf-operator-crds --ignore-not-found
 
 .PHONY: deploy
-deploy: manifests helm-crds ## Deploy controller to the K8s cluster specified in ~/.kube/config.
+deploy: manifests helm-crds helm-deps ## Deploy controller to the K8s cluster specified in ~/.kube/config.
 	helm upgrade --install bmf-operator charts/operator/ --set image.repository=$(firstword $(subst :, ,${IMG})) --set image.tag=$(lastword $(subst :, ,${IMG}))
 
 .PHONY: undeploy

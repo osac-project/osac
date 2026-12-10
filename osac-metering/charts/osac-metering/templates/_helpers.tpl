@@ -60,7 +60,7 @@ Args: list of [context, saslSecretName]
 {{- $root := index . 0 -}}
 {{- $saslSecret := index . 1 -}}
 - name: fetch-kafka-secrets
-  image: {{ $root.Values.cliImage | default "quay.io/openshift/origin-cli:4.20.0" }}
+  image: "{{ include "osac-common.imageRef" (dict "image" ($root.Values.cliImage | default "quay.io/openshift/origin-cli:4.20.0") "global" $root.Values.global) }}"
   env:
     - name: HOME
       value: /tmp

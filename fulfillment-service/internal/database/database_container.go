@@ -275,15 +275,6 @@ func (c *Container) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to create database tool for template: %w", err)
 	}
-	_, err = c.adminConn.Exec(ctx, `
-		create role osac_audit_consumer login`)
-	if err != nil {
-		return fmt.Errorf("failed to create audit consumer role: %w", err)
-	}
-	_, err = c.adminConn.Exec(ctx, fmt.Sprintf("grant osac_audit_consumer to %s", containerTemplateUser))
-	if err != nil {
-		return fmt.Errorf("failed to grant audit consumer role to template user: %w", err)
-	}
 	err = templateTool.Migrate(ctx, math.MaxUint)
 	if err != nil {
 		return fmt.Errorf("failed to run migrations on template database: %w", err)
@@ -500,15 +491,6 @@ func (c *Container) Stop(ctx context.Context) error {
 			c.logger.ErrorContext(
 				ctx,
 				"Failed to drop template database",
-				slog.Any("error", err),
-			)
-		}
-		_, err = c.adminConn.Exec(ctx, `
-			drop role if exists osac_audit_consumer`)
-		if err != nil {
-			c.logger.ErrorContext(
-				ctx,
-				"Failed to drop audit consumer role",
 				slog.Any("error", err),
 			)
 		}

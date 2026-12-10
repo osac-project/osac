@@ -1171,7 +1171,7 @@ var _ = Describe("VolumeReconciler", func() {
 
 		mockProv.DeleteErr = nil
 		for range 4 {
-			_ = reconcileVolume()
+			Expect(reconcileVolume()).To(Succeed())
 		}
 		gone := &osacv1alpha1.Volume{}
 		err := k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, gone)

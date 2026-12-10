@@ -25,7 +25,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"buf.build/go/protovalidate"
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/grpc/codes"
@@ -566,7 +565,7 @@ func (s *PrivateBillingAccountsServer) lockLinkedBillingTenants(ctx context.Cont
 	rows, err := tx.Query(ctx, `select t.id from tenants t where exists (
 		select 1 from tenant_billing_assignments a
 		join billing_accounts b on b.id = a.data->'spec'->'billing_account'->>'id'
-		where a.tenant = t.id and a.data->'status'->>'effective_to_timestamp' is null
+		where a.tenant = t.id and a.data`+currentAssignmentPredicate+`
 			and b.data->'status'->>'provider_key' = $1
 	) order by t.id`, providerKey)
 	if err != nil {
@@ -612,7 +611,7 @@ func (s *PrivateBillingAccountsServer) syncLinkedBillingTenants(ctx context.Cont
 		b.data->'status'->>'state', coalesce(b.data->'status'->>'external_billing_account_id', '')
 		from tenant_billing_assignments a
 		join billing_accounts b on b.id = a.data->'spec'->'billing_account'->>'id'
-		where a.tenant = any($1::text[]) and a.data->'status'->>'effective_to_timestamp' is null
+		where a.tenant = any($1::text[]) and a.data`+currentAssignmentPredicate+`
 		order by a.tenant`, tenantIDs)
 	if err != nil {
 		return err
@@ -633,8 +632,7 @@ func (s *PrivateBillingAccountsServer) syncLinkedBillingTenants(ctx context.Cont
 	rows.Close()
 	for _, item := range linked {
 		var externalBillingAccountID string
-		if item.connectionState == privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED.String() &&
-			item.accountState == privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE.String() {
+		if connectedToActiveAccount(item.connectionState, item.accountState) {
 			externalBillingAccountID = item.externalBillingAccount
 		}
 		stored, err := s.tenants.Get().SetId(item.id).Do(ctx)
@@ -642,12 +640,6 @@ func (s *PrivateBillingAccountsServer) syncLinkedBillingTenants(ctx context.Cont
 			return err
 		}
 		if err = s.attribution.PersistExternalBillingID(ctx, stored.GetObject(), externalBillingAccountID); err != nil {
-			var validationErr *protovalidate.ValidationError
-			if errors.As(err, &validationErr) {
-				s.logger.WarnContext(ctx, "Skipping tenant external billing ID sync after validation failure",
-					slog.String("tenant_id", item.id))
-				continue
-			}
 			return err
 		}
 	}

@@ -279,7 +279,7 @@ func (s *PrivateTenantsServer) prepareDefaultRole(ctx context.Context, current, 
 		}
 		var hasCurrentAssignment bool
 		if err = tx.QueryRow(ctx, `select exists (select 1 from tenant_billing_assignments
-			where tenant = $1 and data->'status'->>'effective_to_timestamp' is null)`, current.GetId()).
+			where tenant = $1 and data`+currentAssignmentPredicate+`)`, current.GetId()).
 			Scan(&hasCurrentAssignment); err != nil {
 			s.logger.ErrorContext(ctx, "Failed to check current tenant billing assignment", slog.Any("error", err))
 			return grpcstatus.Error(grpccodes.Internal, "failed to check current tenant billing assignment")
@@ -287,6 +287,26 @@ func (s *PrivateTenantsServer) prepareDefaultRole(ctx context.Context, current, 
 		if hasCurrentAssignment {
 			return grpcstatus.Error(grpccodes.InvalidArgument,
 				"field 'spec.external_billing_id' cannot be changed while tenant has a current billing assignment")
+		}
+	}
+	if candidate.GetSpec().HasExternalBillingId() && (current == nil ||
+		candidate.GetSpec().GetExternalBillingId() != current.GetSpec().GetExternalBillingId()) {
+		tx, err := database.TxFromContext(ctx)
+		if err != nil {
+			return err
+		}
+		var inUse bool
+		if err = tx.QueryRow(ctx, `select exists (select 1 from tenants
+			where id <> $1 and data #>> '{spec,external_billing_id}' = $2)
+			or exists (select 1 from billing_accounts
+			where data->'status'->>'external_billing_account_id' = $2)`,
+			candidate.GetId(), candidate.GetSpec().GetExternalBillingId()).Scan(&inUse); err != nil {
+			s.logger.ErrorContext(ctx, "Failed to check external billing ID uniqueness", slog.Any("error", err))
+			return grpcstatus.Error(grpccodes.Internal, "failed to check external billing ID")
+		}
+		if inUse {
+			return grpcstatus.Error(grpccodes.AlreadyExists,
+				"field 'spec.external_billing_id' is already used by another tenant or billing account")
 		}
 	}
 	ref := candidate.GetSpec().GetDefaultRole()

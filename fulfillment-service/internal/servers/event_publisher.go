@@ -1368,7 +1368,7 @@ func (p *EventPublisher) billingAttributesByTenant(
 		from unnest($1::text[]) as requested(tenant)
 		left join tenants t on t.name = requested.tenant
 		left join tenant_billing_assignments a on a.tenant = requested.tenant
-			and a.data->'status'->>'effective_to_timestamp' is null
+			and a.data`+currentAssignmentPredicate+`
 		left join billing_accounts b
 			on b.id = a.data->'spec'->'billing_account'->>'id'
 	`, tenants)
@@ -1408,7 +1408,7 @@ func (p *EventPublisher) billingStateForAssignment(
 	case privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING.String():
 		return privatev1.TenantBillingState_TENANT_BILLING_STATE_PENDING
 	case privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED.String():
-		if accountState != privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE.String() {
+		if !connectedToActiveAccount(connectionState, accountState) {
 			return privatev1.TenantBillingState_TENANT_BILLING_STATE_ACCOUNT_INACTIVE
 		}
 		return privatev1.TenantBillingState_TENANT_BILLING_STATE_CONNECTED
@@ -1419,7 +1419,9 @@ func (p *EventPublisher) billingStateForAssignment(
 	}
 }
 
-// addDeletedTenantBillingIDs keeps the tenant's attribution token for delete events after its row is removed.
+// addDeletedTenantBillingIDs keeps the tenant's attribution token for delete events after its row is removed. The row
+// is gone, so the state is not assigned: metering keeps the token only when billing is off (BILLING_NOT_CONFIGURED),
+// and drops it when billing is on (NOT_ASSIGNED).
 func (p *EventPublisher) addDeletedTenantBillingIDs(changes []preparedChange, ids map[string]string) {
 	for _, change := range changes {
 		if change.err != nil || change.event == nil || change.change.op != eventPublisherOpDelete {

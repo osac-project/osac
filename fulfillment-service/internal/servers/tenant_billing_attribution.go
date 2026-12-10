@@ -86,6 +86,17 @@ func (b *TenantBillingAttributionBuilder) Build() (result *TenantBillingAttribut
 	return
 }
 
+// currentAssignmentPredicate completes `<alias>.data` in SQL to select a current, not yet closed, assignment. Every
+// lookup of the current assignment uses it, so they cannot disagree.
+const currentAssignmentPredicate = "->'status'->>'effective_to_timestamp' is null"
+
+// connectedToActiveAccount reports whether an assignment is CONNECTED to an ACTIVE billing account, the only state
+// in which the account's attribution token is attributed to the tenant.
+func connectedToActiveAccount(connectionState, accountState string) bool {
+	return connectionState == privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED.String() &&
+		accountState == privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE.String()
+}
+
 // ActiveAssignments reads the tenant's zero or one active assignment across all scopes.
 func (a *TenantBillingAttribution) ActiveAssignments(ctx context.Context, tenantID string,
 ) ([]*privatev1.TenantBillingAssignment, error) {

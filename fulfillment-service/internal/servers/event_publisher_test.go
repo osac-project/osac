@@ -747,7 +747,7 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(tenantDelete.GetExternalBillingId()).To(Equal("acct-gone"))
 		})
 
-		It("Publishes an assignment change as an updated tenant event", func() {
+		publishAssignmentChange := func(accountState string, want privatev1.TenantBillingState) {
 			tenant := "assignment-event-" + uuid.New()
 			accountID := "account-" + uuid.New()
 			assignmentID := "assignment-" + uuid.New()
@@ -763,9 +763,9 @@ var _ = Describe("Event publisher", Ordered, func() {
 						'spec', '{}'::jsonb,
 						'status', jsonb_build_object(
 							'provider_key', 'm360', 'provider_account_reference', $1,
-							'state', 'BILLING_ACCOUNT_STATE_INACTIVE',
+							'state', $2::text,
 							'state_observation_timestamp', '2026-03-01T00:00:00Z')))
-			`, accountID)
+			`, accountID, accountState)
 			Expect(err).NotTo(HaveOccurred())
 			_, err = pool.Exec(encodeCtx, `
 				insert into tenant_billing_assignments (id, name, tenant, creator, annotations, data)
@@ -808,13 +808,39 @@ var _ = Describe("Event publisher", Ordered, func() {
 			Expect(event.GetTenant().GetMetadata().GetTenant()).To(Equal(tenant))
 			Expect(event.GetTenant().GetSpec().GetExternalBillingId()).To(Equal("acct-live"))
 			Expect(event.GetExternalBillingId()).To(Equal("acct-live"))
-			Expect(event.GetBillingState()).To(Equal(
-				privatev1.TenantBillingState_TENANT_BILLING_STATE_ACCOUNT_INACTIVE))
+			Expect(event.GetBillingState()).To(Equal(want))
 			Eventually(func() int {
 				var count int
 				Expect(pool.QueryRow(encodeCtx, "select count(*) from changes").Scan(&count)).To(Succeed())
 				return count
 			}).WithTimeout(5 * time.Second).Should(BeZero())
+		}
+
+		It("publishes CONNECTED for a connected assignment to an active account", func() {
+			publishAssignmentChange("BILLING_ACCOUNT_STATE_ACTIVE", privatev1.TenantBillingState_TENANT_BILLING_STATE_CONNECTED)
+		})
+
+		It("publishes ACCOUNT_INACTIVE for a connected assignment to an inactive account", func() {
+			publishAssignmentChange("BILLING_ACCOUNT_STATE_INACTIVE", privatev1.TenantBillingState_TENANT_BILLING_STATE_ACCOUNT_INACTIVE)
+		})
+
+		It("publishes NOT_ASSIGNED for a tenant token with no assignment when billing is configured", func() {
+			tenant := "not-assigned-" + uuid.New()
+			_, err := pool.Exec(encodeCtx, `
+				insert into tenants (id, name, tenant, creator, data)
+				values ($1, $1, $1, 'system', '{"spec":{"external_billing_id":"acct-manual"}}')
+			`, tenant)
+			Expect(err).NotTo(HaveOccurred())
+			insertChange("projects", tenant, "p-1", "")
+
+			billingPub, err := newTestEventPublisherWithBilling(pool, prometheus.NewRegistry(), true)
+			Expect(err).NotTo(HaveOccurred())
+			cancel, done := startPublisher(billingPub)
+			defer stopPublisher(cancel, done)
+
+			for _, got := range collectKafkaEvents(client, DefaultEventTopicPrefix+tenant, 3) {
+				Expect(got.event.GetBillingState()).To(Equal(privatev1.TenantBillingState_TENANT_BILLING_STATE_NOT_ASSIGNED))
+			}
 		})
 
 		It("Deletes an assignment change when its tenant no longer exists", func() {

@@ -692,6 +692,11 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 	needsPowerUpdate := desiredOn != currentlyOn
 	if !needsPowerUpdate {
 		log.Info("Power state already matches desired", "runStrategy", bareMetalInstance.Spec.RunStrategy, "power_state", powerStatus.State)
+		// A prior write may have completed since the last observation; a
+		// settled match clears any recorded outstanding power request.
+		if err := r.clearPendingPower(ctx, bareMetalInstance); err != nil {
+			log.Info("failed to clear pending power record", "nodeID", bareMetalInstance.Spec.ExternalHostID, "error", err.Error())
+		}
 		return false, nil
 	}
 
@@ -702,8 +707,17 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 		action = "on"
 	}
 
+	// Record the outstanding request before the write: the call may time out
+	// while NICo can still apply the change, and release must wait for it.
+	// The record is best-effort — a failure to persist it must not block the
+	// power operation itself.
+	if err := r.setPendingPower(ctx, bareMetalInstance, targetState); err != nil {
+		log.Info("failed to record pending power request; the write proceeds unprotected",
+			"nodeID", bareMetalInstance.Spec.ExternalHostID, "error", err.Error())
+	}
+
 	log.Info("Powering "+action+" node", "nodeID", bareMetalInstance.Spec.ExternalHostID)
-	if err := r.ManagementClient.SetPowerState(ctx, bareMetalInstance.Spec.ExternalHostID, targetState); err != nil {
+	if err := r.ManagementClient.SetPowerState(management.WithOwnerUID(ctx, string(bareMetalInstance.UID)), bareMetalInstance.Spec.ExternalHostID, targetState); err != nil {
 		if errors.Is(err, management.ErrTransitioning) {
 			log.Info("Node is transitioning (conflict), will retry",
 				"nodeID", bareMetalInstance.Spec.ExternalHostID)
@@ -714,6 +728,56 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 	}
 
 	return true, nil
+}
+
+// PendingPowerAnnotation records an outstanding Machine power request on the
+// BareMetalInstance. A power write can time out while the provider can still
+// apply the change, so the record survives operator restarts and release
+// (deletion) must honor it until the provider can no longer change power.
+const PendingPowerAnnotation = shared.OsacPrefix + "/pending-power"
+
+// setPendingPower records the outstanding power target on the BareMetalInstance.
+// The annotation is set before the write so a timeout mid-flight leaves the
+// record in place.
+func (r *BareMetalInstanceReconciler) setPendingPower(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance, target management.PowerState) error {
+	value := string(target)
+	if bareMetalInstance.Annotations[PendingPowerAnnotation] == value {
+		return nil
+	}
+	if bareMetalInstance.Annotations == nil {
+		bareMetalInstance.Annotations = map[string]string{}
+	}
+	bareMetalInstance.Annotations[PendingPowerAnnotation] = value
+	// The main-resource update response carries the cluster's stored status
+	// subresource, overwriting the reconciler's in-memory status changes from
+	// earlier in this pass. Preserve them.
+	status := *bareMetalInstance.Status.DeepCopy()
+	if err := r.Update(ctx, bareMetalInstance); err != nil {
+		return err
+	}
+	bareMetalInstance.Status = status
+	return nil
+}
+
+// clearPendingPower removes a recorded outstanding power request once the
+// observed state matches the desired state as settled.
+func (r *BareMetalInstanceReconciler) clearPendingPower(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance) error {
+	if bareMetalInstance.Annotations == nil {
+		return nil
+	}
+	if _, present := bareMetalInstance.Annotations[PendingPowerAnnotation]; !present {
+		return nil
+	}
+	delete(bareMetalInstance.Annotations, PendingPowerAnnotation)
+	// The main-resource update response carries the cluster's stored status
+	// subresource, overwriting the reconciler's in-memory status changes from
+	// earlier in this pass. Preserve them.
+	status := *bareMetalInstance.Status.DeepCopy()
+	if err := r.Update(ctx, bareMetalInstance); err != nil {
+		return err
+	}
+	bareMetalInstance.Status = status
+	return nil
 }
 
 // provisionRetryMessagePrefix is the operator-facing prefix for retryable
@@ -1360,7 +1424,7 @@ func (r *BareMetalInstanceReconciler) triggerRestart(ctx context.Context, bareMe
 	hostID := bareMetalInstance.Spec.ExternalHostID
 
 	// Trigger restart through management backend
-	if err := r.ManagementClient.TriggerRestart(ctx, hostID); err != nil {
+	if err := r.ManagementClient.TriggerRestart(management.WithOwnerUID(ctx, string(bareMetalInstance.UID)), hostID); err != nil {
 		if errors.Is(err, management.ErrTransitioning) {
 			// The host is busy transitioning; the restart was NOT triggered. This is
 			// benign backpressure, not a failure — we swallow the error and requeue to

@@ -225,19 +225,20 @@ _infrastructure: _namespace-check _helm-check _agentless-fixture-prepare
 	@$(select-kind-kubeconfig); \
 	$(MAKE) -C $(INSTALLER_DIR) install-infra $(INSTALLER_ARGS) KIND_KUBECONFIG="$$kind_kubeconfig" \
 	  KIND_CONFIG="$(KIND_CONFIG)" KIND_FAKE_CRDS=false
-# Keep host cleanup access while setting up the AWX worker's private state files.
+# Share the fixture directory with the host runner while keeping SQLite private.
 	$(CONTAINER_TOOL) exec --user 0 "$(KIND_CLUSTER_NAME)-control-plane" \
 	  sh -c '\
 	    workspace="$$1"; \
+	    host_gid=$$(stat -c "%g" "$$workspace/.."); \
 	    mkdir -p "$$workspace/dhcp"; \
-	    chown 1000:0 "$$workspace" "$$workspace/dhcp"; \
+	    chown "1000:$$host_gid" "$$workspace" "$$workspace/dhcp"; \
 	    chmod 2770 "$$workspace" "$$workspace/dhcp"; \
 	    chown 1000:0 "$$workspace/network.sqlite3"; \
 	    chmod 0600 "$$workspace/network.sqlite3"; \
 	    find "$$workspace" -maxdepth 1 -type f -name "network.sqlite3*.lock" \
 	      -exec chown 1000:0 {} + -exec chmod 0600 {} +; \
-	    chown 0:0 "$$workspace/switch.json"; \
-	    chmod 0660 "$$workspace/switch.json" \
+	    chown "1000:$$host_gid" "$$workspace/switch.json"; \
+	    chmod 0640 "$$workspace/switch.json" \
 	  ' _ "$(AGENTLESS_FIXTURE_NODE_PATH)/caas"
 	$(MAKE) -C $(INSTALLER_DIR) helm-devstack-deps
 	helm upgrade --install osac-devstack $(INSTALLER_DIR)/charts/osac-devstack \

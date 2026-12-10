@@ -15,10 +15,12 @@ package it
 
 import (
 	"context"
+	"fmt"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
@@ -39,16 +41,16 @@ var _ = Describe("Roles", func() {
 	Describe("Private API", func() {
 		It("Lists only bindable built-in roles", func() {
 			listResponse, err := privateClient.List(ctx, privatev1.RolesListRequest_builder{
-				Filter: new(`
+				Filter: new(fmt.Sprintf(`
 					this.id in [
-						'019dd9f6-36cb-7824-ac1c-6455d8a7a9b5',
+						%q,
 						'019dd9f6-36cc-7a35-bfc5-242833f11c2f',
 						'019dd9f6-36cd-78bf-9fa2-1be4464108b0',
 						'019dd9f6-36ce-78fc-96d8-b87cf58bf14c',
 						'019dd9f6-36cf-77bc-8041-c6a6a415c185',
 						'019dd9f6-d573-beaa-41c5-96965e594cc6',
 					]
-				`),
+				`, auth.CloudProviderAdminRoleID)),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(listResponse).ToNot(BeNil())

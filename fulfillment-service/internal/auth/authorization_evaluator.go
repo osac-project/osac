@@ -148,6 +148,10 @@ func (b *EvaluatorBuilder) SetAAPSecretReaderIssuer(value string) *EvaluatorBuil
 // ResolveAAPSecretReaderIssuer selects a configured OIDC issuer for the reader
 // grant. An empty result disables the grant when there is no unique default.
 func ResolveAAPSecretReaderIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
+	return resolveTrustedIssuer(trustedIssuers, configuredIssuer)
+}
+
+func resolveTrustedIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
 	issuers := make(map[string]struct{}, len(trustedIssuers))
 	for _, issuer := range trustedIssuers {
 		normalized, err := normalizeIssuerURL(issuer)

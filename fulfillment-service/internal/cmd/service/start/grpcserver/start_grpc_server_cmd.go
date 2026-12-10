@@ -590,11 +590,24 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create private users server: %w", err)
 	}
 
+	bootstrapAdminIssuer, err := auth.ResolveBootstrapAdminIssuer(c.args.trustedTokenIssuers)
+	if err != nil {
+		return fmt.Errorf("failed to resolve bootstrap admin issuer: %w", err)
+	}
+	privateRoleBindingsServer, err := newPrivateRoleBindingsServer(ResourceServerDeps{
+		Logger: c.logger, PrivateAttributionLogic: privateAttributionLogic,
+		TenancyLogic: tenancyLogic, MetricsRegisterer: metricsRegisterer,
+	}, permissionCatalog)
+	if err != nil {
+		return err
+	}
+
 	// Create the user provisioner:
 	c.logger.InfoContext(ctx, "Creating user provisioner for JIT provisioning")
 	userProvisioner, err := provisioners.NewUserProvisioner().
 		SetLogger(c.logger).
 		SetUsersServer(privateUsersServer).
+		SetBootstrapAdmin(bootstrapAdminIssuer, privateRoleBindingsServer).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create user provisioner: %w", err)
@@ -868,19 +881,20 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Register all filterable resources' public and private servers:
 	resourceServers, err := RegisterResourceServers(ctx, grpcServer, ResourceServerDeps{
-		Logger:                   c.logger,
-		PrivateAttributionLogic:  privateAttributionLogic,
-		PublicAttributionLogic:   publicAttributionLogic,
-		TenancyLogic:             tenancyLogic,
-		MetricsRegisterer:        metricsRegisterer,
-		HubScheme:                hubScheme,
-		SecretStore:              secretStore,
-		TierResolver:             tierResolver,
-		PrivateUsersServer:       privateUsersServer,
-		PermissionCatalog:        permissionCatalog,
-		Services:                 c.args.services,
-		NetworkingSettings:       networkingSettings,
-		QuotaDefaultLimitScanner: quotaDefaultLimitScanner,
+		Logger:                    c.logger,
+		PrivateAttributionLogic:   privateAttributionLogic,
+		PublicAttributionLogic:    publicAttributionLogic,
+		TenancyLogic:              tenancyLogic,
+		MetricsRegisterer:         metricsRegisterer,
+		HubScheme:                 hubScheme,
+		SecretStore:               secretStore,
+		TierResolver:              tierResolver,
+		PrivateUsersServer:        privateUsersServer,
+		PrivateRoleBindingsServer: privateRoleBindingsServer,
+		PermissionCatalog:         permissionCatalog,
+		Services:                  c.args.services,
+		NetworkingSettings:        networkingSettings,
+		QuotaDefaultLimitScanner:  quotaDefaultLimitScanner,
 	})
 	if err != nil {
 		return err

@@ -17,17 +17,22 @@ import (
 	"context"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/servers"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -79,32 +84,33 @@ var _ = BeforeSuite(func() {
 	Expect(err).ToNot(HaveOccurred())
 })
 
-var _ = BeforeEach(func() {
-	var err error
-
-	// Create a context with a mock transaction:
-	mockTx := database.NewMockTx(ctrl)
-	mockTx.EXPECT().Savepoint(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, fn func(context.Context) error) error {
-			return fn(ctx)
-		},
-	).AnyTimes()
-	ctx = database.TxIntoContext(context.Background(), mockTx)
-
-	// Create mock users server:
-	usersServer = NewMockUsersServer(ctrl)
-
-	// Create provisioner:
-	prov, err = NewUserProvisioner().
-		SetLogger(logger).
-		SetUsersServer(usersServerAdapter{mock: usersServer}).
-		Build()
-	Expect(err).ToNot(HaveOccurred())
-})
-
 var _ = Describe("UserProvisioner", func() {
+	setupMocks := func() {
+		var err error
+
+		// Create a context with a mock transaction:
+		mockTx := database.NewMockTx(ctrl)
+		mockTx.EXPECT().Savepoint(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(ctx context.Context, fn func(context.Context) error) error {
+				return fn(ctx)
+			},
+		).AnyTimes()
+		ctx = database.TxIntoContext(context.Background(), mockTx)
+
+		// Create mock users server:
+		usersServer = NewMockUsersServer(ctrl)
+
+		// Create provisioner:
+		prov, err = NewUserProvisioner().
+			SetLogger(logger).
+			SetUsersServer(usersServerAdapter{mock: usersServer}).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+	}
 
 	Describe("Builder validation", func() {
+		BeforeEach(setupMocks)
+
 		It("Requires users server", func() {
 			_, err := NewUserProvisioner().
 				SetLogger(logger).
@@ -124,6 +130,8 @@ var _ = Describe("UserProvisioner", func() {
 	})
 
 	Describe("Provision", func() {
+		BeforeEach(setupMocks)
+
 		It("Creates a new user with all fields populated", func() {
 			claims := jwt.MapClaims{
 				"email": "alice@example.com",
@@ -332,5 +340,150 @@ var _ = Describe("UserProvisioner", func() {
 			Expect(user.GetSpec().GetUsername()).To(Equal("_user@domain_"))
 		})
 
+	})
+
+	Describe("Bootstrap cloud provider admin provisioning", Ordered, func() {
+		const broker = "https://keycloak.example.test/realms/osac"
+		const username = "bootstrap-admin"
+		const keycloakID = "keycloak-admin"
+
+		var (
+			container   *database.Container
+			observer    *pgx.Conn
+			manager     database.TxManager
+			provisioner *UserProvisioner
+		)
+
+		BeforeAll(func(ctx SpecContext) {
+			var err error
+			container, err = database.NewContainer().SetLogger(logger).Build()
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(func(ctx SpecContext) { Expect(container.Stop(ctx)).To(Succeed()) })
+			Expect(container.Start(ctx)).To(Succeed())
+		}, NodeTimeout(2*time.Minute))
+
+		BeforeEach(func(ctx SpecContext) {
+			db, err := container.NewInstance().Build()
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(db.Close)
+			pool, err := db.Pool(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(pool.Close)
+			observer, err = db.Connection(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			DeferCleanup(func(ctx SpecContext) { Expect(observer.Close(ctx)).To(Succeed()) })
+			manager, err = database.NewTxManager().SetLogger(logger).SetPool(pool).Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			tenancy, err := auth.NewDefaultTenancyLogic().SetLogger(logger).Build()
+			Expect(err).ToNot(HaveOccurred())
+			attribution, err := auth.NewSystemAttributionLogic().SetLogger(logger).Build()
+			Expect(err).ToNot(HaveOccurred())
+			users, err := servers.NewPrivateUsersServer().SetLogger(logger).
+				SetTenancyLogic(tenancy).SetAttributionLogic(attribution).Build()
+			Expect(err).ToNot(HaveOccurred())
+			permissionCatalog, err := catalog.Build(protoregistry.GlobalFiles)
+			Expect(err).ToNot(HaveOccurred())
+			bindings, err := servers.NewPrivateRoleBindingsServer().SetLogger(logger).
+				SetTenancyLogic(tenancy).SetAttributionLogic(attribution).SetPermissionCatalog(permissionCatalog).Build()
+			Expect(err).ToNot(HaveOccurred())
+			provisioner, err = NewUserProvisioner().SetLogger(logger).SetUsersServer(users).
+				SetBootstrapAdmin(broker, bindings).Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		// Invoke the provisioner with the subject and token normally supplied by the interceptors.
+		provision := func(ctx context.Context, bootstrapAdmin bool) error {
+			claims := jwt.MapClaims{
+				"preferred_username": username, "iss": broker, "sub": keycloakID,
+				"aud": auth.Audience,
+			}
+			if bootstrapAdmin {
+				claims["groups"] = []any{"admins"}
+			}
+			ctx = auth.ContextWithToken(ctx, &jwt.Token{Claims: claims})
+			ctx = auth.ContextWithSubject(ctx, &auth.Subject{
+				User: username, Tenant: auth.SystemTenant, Tenants: auth.AllTenants,
+			})
+			return provisioner.Provision(ctx, username, auth.SystemTenant, claims)
+		}
+
+		assertBinding := func(ctx context.Context) {
+			GinkgoHelper()
+			var userID, storedKeycloakID string
+			Expect(observer.QueryRow(ctx, `
+				select id, data #>> '{status,keycloak_user_id}'
+				from users where name = $1 and tenant = 'system'`, username).Scan(&userID, &storedKeycloakID)).To(Succeed())
+			Expect(storedKeycloakID).To(Equal(keycloakID))
+
+			var roleID, roleTenant, boundUserID string
+			Expect(observer.QueryRow(ctx, `
+				select data #>> '{spec,role,id}', data #>> '{spec,role,tenant}', data #>> '{spec,users,0,id}'
+				from role_bindings where name = $1 and tenant = 'system'`, "bootstrap-admin-"+userID).
+				Scan(&roleID, &roleTenant, &boundUserID)).To(Succeed())
+			Expect(roleID).To(Equal(auth.CloudProviderAdminRoleID))
+			Expect(roleTenant).To(Equal(auth.SharedTenant))
+			Expect(boundUserID).To(Equal(userID))
+		}
+
+		assertCounts := func(ctx context.Context, users, bindings int) {
+			GinkgoHelper()
+			var userCount, bindingCount int
+			Expect(observer.QueryRow(ctx, `select
+				(select count(*) from users where name = $1 and tenant = 'system'),
+				(select count(*) from role_bindings where name like 'bootstrap-admin-%')`, username).
+				Scan(&userCount, &bindingCount)).To(Succeed())
+			Expect(userCount).To(Equal(users))
+			Expect(bindingCount).To(Equal(bindings))
+		}
+
+		It("commits one User and binding across concurrent provisioning calls and a repeat", func(ctx SpecContext) {
+			run := func() error { return manager.Run(ctx, provision, true) }
+			start := make(chan struct{})
+			errs := make(chan error, 2)
+			for range 2 {
+				go func() {
+					<-start
+					errs <- run()
+				}()
+			}
+			close(start)
+			Expect(<-errs).To(Succeed())
+			Expect(<-errs).To(Succeed())
+			Expect(run()).To(Succeed())
+			assertCounts(ctx, 1, 1)
+			assertBinding(ctx)
+		}, SpecTimeout(time.Minute))
+
+		It("rolls back its writes after a binding failure and can retry", func(ctx SpecContext) {
+			_, err := observer.Exec(ctx, `alter table role_bindings add constraint reject_bootstrap
+				check (name not like 'bootstrap-admin-%')`)
+			Expect(err).ToNot(HaveOccurred())
+
+			// Commit the surrounding transaction so the savepoint has to undo both writes.
+			var provisionErr error
+			Expect(manager.Run(ctx, func(txCtx context.Context) {
+				provisionErr = provision(txCtx, true)
+			})).To(Succeed())
+			Expect(provisionErr).To(MatchError(ContainSubstring("failed to create bootstrap cloud provider admin RoleBinding")))
+			assertCounts(ctx, 0, 0)
+			var changes int
+			Expect(observer.QueryRow(ctx, `select count(*) from changes where "table" = 'users' and data->>'name' = $1`, username).
+				Scan(&changes)).To(Succeed())
+			Expect(changes).To(BeZero())
+
+			_, err = observer.Exec(ctx, `alter table role_bindings drop constraint reject_bootstrap`)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(manager.Run(ctx, provision, true)).To(Succeed())
+			assertCounts(ctx, 1, 1)
+			assertBinding(ctx)
+		})
+
+		It("creates no binding when a provisioned User later joins the bootstrap group", func(ctx SpecContext) {
+			Expect(manager.Run(ctx, provision, false)).To(Succeed())
+			assertCounts(ctx, 1, 0)
+			Expect(manager.Run(ctx, provision, true)).To(Succeed())
+			assertCounts(ctx, 1, 0)
+		})
 	})
 })

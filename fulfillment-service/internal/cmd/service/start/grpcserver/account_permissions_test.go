@@ -60,7 +60,6 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 	const providerIDPManagerRoleID = "019dd9f6-36d0-7a1a-8e9b-4c7d2f6a1b03"
 	const automationRoleID = "cd33ed2b-5a5f-4b0a-adcb-5a0a567fa511"
 	const reflectionRoleID = "2122939f-a586-499b-bf3d-90f9f10eeb57"
-	const platformRoleID = "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5"
 
 	var (
 		client      *grpc.ClientConn
@@ -584,13 +583,13 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 
 		// Shrinking the provider role's rules must never make its Keycloak assignment delegable.
 		_, err = observer.Exec(ctx, `update roles set data = jsonb_set(data, '{spec,permissions}', '[]')
-			where id = $1`, platformRoleID)
+			where id = $1`, auth.CloudProviderAdminRoleID)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = bindings.Create(admin, publicv1.RoleBindingsCreateRequest_builder{
 			Object: publicv1.RoleBinding_builder{
 				Metadata: publicv1.Metadata_builder{Tenant: tenant, Name: "platform-binding"}.Build(),
 				Spec: publicv1.RoleBindingSpec_builder{
-					Role: publicv1.RoleReference_builder{Id: platformRoleID}.Build(),
+					Role: publicv1.RoleReference_builder{Id: auth.CloudProviderAdminRoleID}.Build(),
 				}.Build(),
 			}.Build(),
 		}.Build())

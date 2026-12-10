@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -276,6 +276,183 @@ describe('BareMetalInstanceCreateWizard', () => {
 
     await user.click(screen.getByRole('radio', { name: 'Select secret' }));
     expect(within(userDataGroup).getByText(authenticationError)).toBeInTheDocument();
+  });
+
+  describe('configuration architecture validation', () => {
+    const AMD64_TYPE_ID = 'bm-type-amd64';
+    const arm64DiskImage = create(DiskImageSchema, {
+      id: 'disk-image-arm64',
+      metadata: { name: 'rhel-arm64' },
+      spec: {
+        lifecycle: DiskImageLifecycle.AVAILABLE,
+        sourceRef: 'quay.io/rhel:arm64',
+        architecture: [Architecture.ARM64],
+      },
+    });
+    const amd64InstanceType = create(BareMetalInstanceTypeSchema, {
+      id: AMD64_TYPE_ID,
+      metadata: { name: 'amd64-standard' },
+      spec: {
+        hardware: {
+          cpu: { architecture: 'amd64', cores: 8, model: 'EPYC', threadsPerCore: 2 },
+          memory: { totalGb: 64n, type: 'DDR4' },
+          disks: [],
+        },
+      },
+    });
+    const architectureApiFixtures = {
+      publicBaremetalInstanceTypes: [
+        amd64InstanceType,
+        create(BareMetalInstanceTypeSchema, {
+          id: 'bm-type-arm64',
+          metadata: { name: 'arm64-standard' },
+          spec: {
+            hardware: {
+              cpu: { architecture: 'arm64', cores: 8, model: 'Neoverse', threadsPerCore: 1 },
+              memory: { totalGb: 64n, type: 'DDR4' },
+              disks: [],
+            },
+          },
+        }),
+      ],
+      diskImages: [
+        create(DiskImageSchema, {
+          id: 'disk-image-amd64',
+          metadata: { name: 'rhel-amd64' },
+          spec: {
+            lifecycle: DiskImageLifecycle.AVAILABLE,
+            sourceRef: 'quay.io/rhel:amd64',
+            architecture: [Architecture.AMD64],
+          },
+        }),
+        arm64DiskImage,
+      ],
+    };
+
+    const goToConfiguration = async (
+      user: ReturnType<typeof renderWizard>['user'],
+      catalogId: string,
+    ) => {
+      await screen.findByText(catalogId);
+      const radio = document.getElementById(`selectedCatalogItem-${catalogId}`);
+      if (!radio) {
+        throw new Error('Catalog item radio input not found');
+      }
+      await user.click(radio);
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-bmi');
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      await screen.findByLabelText(/^Instance type/);
+    };
+
+    it('blocks Next on a type and image mismatch, then proceeds after a compatible image', async () => {
+      const catalogItem = create(BareMetalInstanceCatalogItemSchema, {
+        id: 'catalog-bm-editable-arch',
+        metadata: { name: 'catalog-bm-editable-arch' },
+        published: true,
+        fields: { diskImage: { behavior: { case: 'editable', value: {} } } },
+      });
+      const { user } = renderWithProviders(<BareMetalInstanceCreateWizard onClosed={vi.fn()} />, {
+        apiFixtures: {
+          bareMetalCatalogItems: [catalogItem],
+          ...architectureApiFixtures,
+        },
+        session: { role: 'tenant-user' },
+      });
+
+      await goToConfiguration(user, catalogItem.id);
+      await user.click(screen.getByRole('button', { name: 'Instance type' }));
+      await user.click(screen.getByRole('option', { name: /^amd64-standard$/ }));
+      const diskImageToggle = screen.getByRole('button', { name: 'Select the image reference' });
+      await waitFor(() => expect(diskImageToggle).toBeEnabled());
+      await user.click(diskImageToggle);
+      await user.click(screen.getByRole('option', { name: /rhel-amd64/ }));
+      await user.click(screen.getByRole('button', { name: 'Instance type' }));
+      await user.click(screen.getByRole('option', { name: /^arm64-standard$/ }));
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+
+      expect(
+        await screen.findByText(
+          'Disk image supports amd64, instance type uses arm64. Select a compatible disk image.',
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByLabelText(/^Instance type/)).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: 'Select the image reference' }));
+      await user.click(screen.getByRole('option', { name: /rhel-arm64/ }));
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+
+      await waitFor(() => {
+        expect(screen.getByRole('radio', { name: /Tenant default/ })).toBeInTheDocument();
+      });
+    });
+
+    it('blocks Next while architecture hydrates, then on a mismatch', async () => {
+      let releaseInstanceTypeGet!: () => void;
+      const instanceTypeGetGate = new Promise<void>((resolve) => {
+        releaseInstanceTypeGet = resolve;
+      });
+      const catalogItem = create(BareMetalInstanceCatalogItemSchema, {
+        id: 'catalog-bm-late-arch',
+        metadata: { name: 'catalog-bm-late-arch' },
+        published: true,
+        fields: {
+          instanceType: {
+            behavior: {
+              case: 'locked',
+              value: { id: AMD64_TYPE_ID, name: 'amd64-standard' },
+            },
+          },
+          diskImage: {
+            behavior: {
+              case: 'editable',
+              value: { defaultValue: { id: arm64DiskImage.id, name: 'rhel-arm64' } },
+            },
+          },
+        },
+      });
+      const { user } = renderWithProviders(<BareMetalInstanceCreateWizard onClosed={vi.fn()} />, {
+        apiFixtures: {
+          bareMetalCatalogItems: [catalogItem],
+          ...architectureApiFixtures,
+        },
+        transportOverrides: {
+          onPublicBaremetalInstanceTypeGet: async (req) => {
+            if (req.id !== AMD64_TYPE_ID) {
+              throw new ConnectError('Instance type not found', Code.NotFound);
+            }
+            await instanceTypeGetGate;
+            return { object: amd64InstanceType };
+          },
+        },
+        session: { role: 'tenant-user' },
+      });
+
+      await goToConfiguration(user, catalogItem.id);
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      expect(
+        await screen.findByText(
+          'Instance type and disk image details are still loading. Wait a moment and try again.',
+        ),
+      ).toBeInTheDocument();
+
+      act(() => {
+        releaseInstanceTypeGet();
+      });
+
+      const diskImageToggle = await screen.findByRole('button', {
+        name: 'Select the image reference',
+      });
+      await waitFor(() => expect(diskImageToggle).toBeEnabled());
+      await user.click(diskImageToggle);
+      await user.click(screen.getByRole('option', { name: /rhel-arm64/ }));
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      expect(
+        await screen.findByText(
+          'Disk image supports arm64, instance type uses amd64. Select a compatible disk image.',
+        ),
+      ).toBeInTheDocument();
+    });
   });
 
   it('requires Access again after returning from Review', async () => {

@@ -1,28 +1,26 @@
 import { useEffect } from 'react';
-import { Stack, StackItem } from '@patternfly/react-core';
+import { Alert, Stack, StackItem } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
-import { useHydrateBareMetalCpuArchitectureFields } from '../useHydrateBareMetalCpuArchitectureFields';
+import { getErrorMessage } from '@osac/ui-components/utils/error';
+
 import {
   BM_DISK_IMAGE_FORM_PATH,
   BM_INSTANCE_TYPE_FORM_PATH,
   type BareMetalInstanceWizardValues,
 } from './fields';
 import BareMetalInstanceTypeField from './fields/BareMetalInstanceTypeField';
+import { useHydrateBareMetalCpuArchitectureFields } from './useHydrateBareMetalCpuArchitectureFields';
+import { useTranslation } from '../../../hooks/useTranslation';
 import OsacForm from '../../Form/OsacForm';
 import DiskImageField from '../../ProvisioningWizard/fields/DiskImageField';
 import ProvisioningField from '../../ProvisioningWizard/fields/ProvisioningField';
 
 const BareMetalConfigurationStep = () => {
+  const { t } = useTranslation();
   const { values, setFieldValue } = useFormikContext<BareMetalInstanceWizardValues>();
 
-  useHydrateBareMetalCpuArchitectureFields({
-    instanceTypeId: values.spec.instanceType.value.id,
-    diskImageId: values.spec.diskImage.value.id,
-    instanceTypeArchitecture: values.instanceTypeArchitecture,
-    diskImageArchitectures: values.diskImageArchitectures,
-    setFieldValue,
-  });
+  const { isLoading, error } = useHydrateBareMetalCpuArchitectureFields();
 
   useEffect(() => {
     if (!values.spec.instanceType.value.id) {
@@ -38,13 +36,20 @@ const BareMetalConfigurationStep = () => {
 
   return (
     <Stack hasGutter>
+      {error ? (
+        <StackItem>
+          <Alert variant="danger" isInline title={t('Could not load configuration details')}>
+            {getErrorMessage(error)}
+          </Alert>
+        </StackItem>
+      ) : null}
       <StackItem>
         <OsacForm>
           <ProvisioningField name={BM_INSTANCE_TYPE_FORM_PATH}>
             {({ valueName, isDisabled }) => (
               <BareMetalInstanceTypeField
                 name={valueName}
-                isDisabled={isDisabled}
+                isDisabled={isDisabled || isLoading}
                 onSelectInstanceType={(instanceType) => {
                   void setFieldValue(
                     'instanceTypeArchitecture',
@@ -60,7 +65,7 @@ const BareMetalConfigurationStep = () => {
               <DiskImageField
                 name={valueName}
                 guestOsFamilyName="spec.guestOsFamily"
-                isDisabled={isDisabled}
+                isDisabled={isDisabled || isLoading}
                 instanceTypeCpuArchitecture={values.instanceTypeArchitecture}
                 onSelectDiskImage={(diskImage) => {
                   void setFieldValue(

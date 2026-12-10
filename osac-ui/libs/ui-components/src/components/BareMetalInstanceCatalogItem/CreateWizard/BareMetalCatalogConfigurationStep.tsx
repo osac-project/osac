@@ -6,7 +6,6 @@ import { type BareMetalInstanceType, BareMetalInstanceTypes } from '@osac/types'
 
 import type { BareMetalCatalogItemValues } from './values';
 import { useTranslation } from '../../../hooks/useTranslation';
-import { useHydrateBareMetalCpuArchitectureFields } from '../../BareMetalInstance/useHydrateBareMetalCpuArchitectureFields';
 import CatalogField from '../../CatalogItem/CatalogField';
 import CatalogFieldPolicyDescription from '../../CatalogItem/CatalogFieldPolicyDescription';
 import CatalogUserDataInput from '../../CatalogItem/CatalogUserDataInput';
@@ -17,14 +16,6 @@ import DiskImageField from '../../ProvisioningWizard/fields/DiskImageField';
 const BareMetalCatalogConfigurationStep = () => {
   const { t } = useTranslation();
   const { values, setFieldValue } = useFormikContext<BareMetalCatalogItemValues>();
-
-  useHydrateBareMetalCpuArchitectureFields({
-    instanceTypeId: values.instanceType.value.id,
-    diskImageId: values.diskImage.value.id,
-    instanceTypeArchitecture: values.instanceTypeArchitecture,
-    diskImageArchitectures: values.diskImageArchitectures,
-    setFieldValue,
-  });
 
   useEffect(() => {
     if (!values.instanceType.value.id) {

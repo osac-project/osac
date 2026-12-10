@@ -41,8 +41,7 @@ export interface ResourceSelectFieldProps<TResource extends ResourceListItem = R
   emptyTitle?: string;
   emptyDescription?: string;
   createOption?: { label: string; onSelect: () => void };
-  /** Called after a new resource is selected. Use to trigger cascade resets. */
-  onSelectResource?: (value: ResourceSelectValue, resource?: TResource) => void;
+  onSelectResource?: (value: ResourceSelectValue, resource?: TResource) => void | Promise<void>;
   /** Client-side filter applied after the list response (e.g. GPU-class). */
   filterItems?: (item: TResource) => boolean;
   /** Label for options and the closed toggle. Defaults to metadata.name. */

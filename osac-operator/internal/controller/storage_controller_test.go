@@ -4512,6 +4512,17 @@ var _ = Describe("Storage Controller", func() {
 				Expect(updatedCO.Status.ClusterStorageJobs[0].Type).To(Equal(v1alpha1.JobTypeProvision))
 			}
 
+			// waitForCachedTenantFinalizer waits until the cached client sees the
+			// storage finalizer the first reconcile added, so a second reconcile
+			// does not repeat the finalizer update from a stale Tenant.
+			waitForCachedTenantFinalizer := func(nn types.NamespacedName) {
+				Eventually(func(g Gomega) {
+					cachedTenant := &v1alpha1.Tenant{}
+					g.Expect(indexedClient.Get(ctx, nn, cachedTenant)).To(Succeed())
+					g.Expect(cachedTenant.Finalizers).To(ContainElement(storageFinalizer))
+				}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+			}
+
 			reconcileGated := func(nn types.NamespacedName, csiInstallEnabled bool) *[]string {
 				clusterProvider, triggered := newRecordingProvider()
 				r := newCaaSTierReconciler(clusterProvider)
@@ -4588,6 +4599,7 @@ var _ = Describe("Storage Controller", func() {
 				Expect(r.mapClusterOrderToTenant(ctx, updatedCO)).To(ConsistOf(
 					reconcile.Request{NamespacedName: nn}))
 
+				waitForCachedTenantFinalizer(nn)
 				triggered = reconcileGated(nn, true)
 
 				expectStorageLaunched(co, triggered)
@@ -4643,6 +4655,7 @@ var _ = Describe("Storage Controller", func() {
 
 				setCSIDriverReady(co, metav1.ConditionTrue,
 					v1alpha1.ClusterOrderReasonCSIDriverInstalled, "CSI driver installed")
+				waitForCachedTenantFinalizer(nn)
 				triggered = reconcileGated(nn, true)
 
 				expectStorageLaunched(co, triggered)
@@ -4653,6 +4666,35 @@ var _ = Describe("Storage Controller", func() {
 				Expect(cond).NotTo(BeNil())
 				Expect(cond.Status).To(Equal(metav1.ConditionFalse))
 				Expect(cond.Reason).To(Equal("ClusterStorageProvisioning"))
+
+				tenant := &v1alpha1.Tenant{}
+				Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
+				Expect(tenant.Status.ClusterStorage).To(ContainElement(SatisfyAll(
+					HaveField("ClusterName", co.Name),
+					HaveField("Reason", "ClusterStorageProvisioning"))),
+					"the Tenant summary must match the ClusterOrder's cleared reason")
+			})
+
+			It("keeps a CSI-held reason when a teardown writes storage status", func() {
+				_, co := setupGatedClusterOrder("teardown")
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+				co.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+					metav1.ConditionFalse, "CSI driver install failed: AAP job 42 failed",
+					v1alpha1.ClusterOrderReasonCSIDriverInstallFailed)
+				Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+
+				r := newCaaSTierReconciler(&mockProvisioningProvider{name: "caas-mock"})
+				r.Client = k8sClient
+				r.APIReader = k8sClient
+				Expect(r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status)).To(Succeed())
+
+				updatedCO := &v1alpha1.ClusterOrder{}
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updatedCO)).To(Succeed())
+				cond := apimeta.FindStatusCondition(updatedCO.Status.Conditions,
+					string(v1alpha1.ClusterOrderConditionClusterStorageReady))
+				Expect(cond).NotTo(BeNil())
+				Expect(cond.Reason).To(Equal(v1alpha1.ClusterOrderReasonCSIDriverInstallFailed),
+					"a teardown status write must not report that provisioning started")
 			})
 
 			It("launches the storage job without CSIDriverReady when CSI install is disabled", func() {

@@ -16,6 +16,14 @@
   border-block-end: 0;
 }
 
+.cluster-details__operator-icon {
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  background-color: var(--pf-t--global--background--color--secondary--default);
+}
+
 .cluster-details .cluster-details__ssh-key {
   max-height: 6lh;
   overflow: auto;

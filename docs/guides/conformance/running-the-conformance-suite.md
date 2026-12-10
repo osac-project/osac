@@ -39,9 +39,12 @@ are defined per domain; see
 ## 1. What the suite does
 
 The suite entry point is `osac-conformance`. One suite image covers one OSAC
-release. The suite creates nothing in the target installation; the tests it
-ships read the target installation's hub through the kubeconfig in the
-configuration. The pipeline is described in the
+release. The read-only profiles (`generic`, `netris`) create nothing in the
+target installation; the tests they ship read the target installation's hub
+through the kubeconfig in the configuration. The networking profiles
+(`networking`, `vm`, `baremetal`) create and delete resources in the target
+installation through the fulfillment API; a focused or interrupted run can
+leave resources behind. The pipeline is described in the
 [suite README](../../../tests/conformance/README.md).
 
 ## 2. When to run it
@@ -68,8 +71,9 @@ You need:
   target installation's hub;
 - the target installation's hub kubeconfig;
 - a service-account token for the fulfillment API and the internal API URL.
-  The configuration requires both, even though the tests in this release read
-  the hub and not the fulfillment API.
+  The configuration requires both. The networking profiles use them: their
+  tests create resources through the API and read the target installation's
+  hub through the kubeconfig.
 
 The image runs as UID 1001 by default. Rootless Podman with
 `--userns=keep-id:uid=1001,gid=1001` maps that UID to you, so you can read the
@@ -89,6 +93,11 @@ target:
   kubeconfig: /config/hub.kubeconfig   # target installation hub
   apiURL: https://fulfillment-internal-api-osac.example.com
   tokenFile: /config/suite-token       # service-account token for the API
+  publicTokenFile: /config/suite-public-token  # optional tenant-scoped token for E2E public-API tests
+environment:                            # optional E2E-only settings
+  OSAC_VM_KUBECONFIG: /config/vm.kubeconfig
+  OSAC_BMH_SSH_HOSTS: '{"virtual-bmh-1":"198.51.100.10"}'
+  OSAC_BMI_NETWORK_INTERFACE: eth9
 ```
 
 Paths in `conformance.yaml` are paths inside the container, not on the runner.
@@ -103,7 +112,9 @@ file.
 | `target.namespace` | The namespace that holds the OSAC installation. Defaults to `osac`. |
 | `target.kubeconfig` | The target installation's hub kubeconfig. |
 | `target.apiURL` | An absolute URL for the target installation's internal fulfillment API. |
-| `target.tokenFile` | A file holding a service-account token for the fulfillment API. Create a fresh, time-limited token for the run and delete the file afterwards. |
+| `target.tokenFile` | A file holding a service-account token for the fulfillment API. Create a fresh, time-limited token for the run and delete the file afterwards. The private-API fixtures use this token. |
+| `target.publicTokenFile` | Optional file holding a tenant-scoped token for the public API. The E2E public-API fixtures use it so creates default to that tenant instead of the shared tenant an admin service-account token resolves to. When omitted, those fixtures fall back to Keycloak JWT credentials from `OSAC_KEYCLOAK_URL`, `OSAC_JWT_USERNAME`, and `OSAC_JWT_PASSWORD`. |
+| `environment` | Optional mapping of extra environment variables for the E2E tests. The target namespace, kubeconfig, API address and token files are exported automatically; use this map for the remaining lab-specific settings. Keys starting with `OSAC_CONFORMANCE_` are rejected. |
 
 Unknown keys are ignored. This release defines no per-domain configuration
 section and no `timeouts`, `target.caFile`, or `target.aap` keys. Put the
@@ -341,8 +352,8 @@ Notes:
 | `run` | Computes the plan and runs it. Use `list` first when you want the plan written to a file. Stops with exit code `2` when the plan holds no tests. |
 | `run --plan <file>` | Runs the tests a plan names, after checking that each test exists and the run's profiles select it. |
 
-`run --keep` is accepted but has no effect in this release: the suite creates
-no long-lived resources to keep.
+`run --keep` is accepted but has no effect in this release: the networking
+tests delete the resources they create.
 
 ### Exit codes
 
@@ -369,7 +380,7 @@ report has exactly these top-level keys:
 | `profiles[]` | Each profile in the plan: `id`, `selectors`, `required`, and `result` (`pass`, `fail`, or `skip`). |
 | `tests[]` | Each test: `id`, `name`, `profiles`, `classification` (`blocking` or `non_blocking`), `result`, `durationSeconds`, and `message`. |
 | `checks[]` | The named checks described below. |
-| `leftovers[]` | Always empty in this release. See [Leftovers](#8-leftovers). |
+| `leftovers[]` | Always empty: leftover detection is not implemented in this release. The networking profiles can still leave resources behind. See [Leftovers](#8-leftovers). |
 | `complete` | `true` when the plan held every test the selected profiles' selectors select. `false` for a focused run. |
 | `result` | `conformant` or `in progress`. |
 
@@ -381,7 +392,7 @@ remedy, and a short message that says what it found.
 | Check | Rule | What to do when it fails |
 |---|---|---|
 | `all-blocking-tests-pass` | Every blocking test in the plan passed. | Open the failed test in `tests[]`, then read its evidence. |
-| `no-leftovers` | `leftovers[]` is empty. | See [Leftovers](#8-leftovers). |
+| `no-leftovers` | `leftovers[]` is empty. Leftover detection is not implemented in this release, so this check cannot fail. | See [Leftovers](#8-leftovers). |
 | `complete-plan` | `complete` is `true`. | Run without `--plan`, or rerun the full plan `list` prints. |
 
 The report is `conformant` only when every check passes. Otherwise it is
@@ -434,9 +445,17 @@ result and exit code.
 
 ## 8. Leftovers
 
-`leftovers[]` lists objects the suite could not delete. The tests shipped in
-this release create nothing in the target installation, so `leftovers[]` is
-always empty and the `no-leftovers` check always passes.
+`leftovers[]` is meant to list objects the suite could not delete. Leftover
+detection is not implemented in this release, so `leftovers[]` is always empty
+and the `no-leftovers` check cannot fail.
+
+This matters for the networking profiles (`networking`, `vm`, `baremetal`):
+their tests create and delete VNets, Subnets, SecurityGroups, NAT gateways,
+ExternalIPs, and BareMetalInstances in the target installation. A full run
+deletes what it created during its teardown tests. A focused `run --plan`, or
+a run that is interrupted, can stop before teardown and leave resources
+behind. Inspect the target installation after such a run and delete anything
+it left.
 
 ## 9. Share the report and state support
 
@@ -494,11 +513,63 @@ Unknown keys in `conformance.yaml` are ignored, not rejected.
 The profile-to-selector-to-marker catalog is in the
 [suite README's Catalog section](../../../tests/conformance/README.md#catalog).
 
-This release ships one test: `networking/test_netris_settings.py`, selected by
-`netris` and marked non-blocking. It reads the `network-fulfillment-ig`
-ConfigMap in `target.namespace` and passes when `NETRIS_CONTROLLER_URL` is set.
-The other profiles ship their selectors but no tests yet, so selecting only
-one of them computes an empty plan, and `run` exits `2`.
+This release ships the Netris settings check at
+`conformance/tests/networking/test_netris_settings.py`, selected by `netris`
+and marked non-blocking. It reads the `network-fulfillment-ig` ConfigMap in
+`target.namespace` and passes when `NETRIS_CONTROLLER_URL` is set.
+
+It also ships the networking E2E tests under `e2e/networking/`, selected by
+`networking`, `vm` and `baremetal`. The `e2e/networking/stretched` suite and
+the cross-tenant BMaaS suite (`test_cross_tenant_bmaas_networking.py`) are
+under `e2e/networking/` but carry no conformance marker, so no profile selects
+them in this release. The selected tests still read some lab-specific settings
+from the E2E `environment:` map; see
+[E2E settings for the networking profiles](#e2e-settings-for-the-networking-profiles).
+The `cluster` and `generic` profiles ship their selectors but no tests yet, so
+selecting only one of them computes an empty plan, and `run` exits `2`.
+
+### E2E settings for the networking profiles
+
+The networking profiles select these suites:
+
+| Profile | Suites |
+|---|---|
+| `vm` | VMaaS networking (`tests/e2e/networking/vmaas/`) |
+| `baremetal` | BMaaS networking and external-IP ownership (`tests/e2e/networking/bmaas/`) |
+| `networking` | Both of the above |
+
+Each suite fails during setup when a required setting is missing. Set these
+keys in the `environment:` map of `conformance.yaml`:
+
+| Key | Profiles that need it | Meaning |
+|---|---|---|
+| `OSAC_VM_KUBECONFIG` | `vm`, `networking` | Path, inside the container, to the kubeconfig of the workload cluster that runs the test VMs. |
+| `OSAC_BMH_SSH_HOSTS` | `baremetal`, `networking` | JSON object mapping each BareMetalHost name to the SSH host used to inspect the provisioned guest, for example `{"virtual-bmh-1":"198.51.100.10"}`. |
+| `OSAC_BMI_NETWORK_INTERFACE` | `baremetal`, `networking` | Guest-visible interface the BMaaS networking tests attach to the external network, for example `eth9`. |
+
+The BMaaS suites also read catalog-item and ExternalIP-pool settings, which
+have code defaults (`ci-bm-default`, `ci-bm-auto-eip`, `tenant-external-pool`,
+`198.51.100.24/29`). Override them in `environment:` when your lab uses
+different names or ranges: `OSAC_BMI_CATALOG_ITEM`,
+`OSAC_BMI_AUTO_EIP_CATALOG_ITEM`, `OSAC_EXTERNAL_IP_POOL`,
+`OSAC_EXTERNAL_IP_POOL_CIDR`, `OSAC_BMI_TEMPLATE`, `OSAC_BMI_INSTANCE_TYPE`,
+`OSAC_BMH_NAMESPACE`, `OSAC_VM_TEMPLATE`, and `OSAC_VM_SSH_USER`.
+
+Every path-valued setting is a path inside the container. Mount the directory
+that holds those files read-only at the path the configuration uses, as the
+container commands in [Run the suite](#5-run-the-suite) do:
+
+```sh
+podman run --rm --userns=keep-id:uid=1001,gid=1001 \
+  -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
+  -v "$PWD/config:/config:ro,Z" \
+  -v "$PWD/results/2026-11-29-full:/results:Z" \
+  "$IMAGE@$digest" run
+```
+
+`config/conformance.yaml`, the kubeconfig named by `target.kubeconfig`, the
+token files, and any file named under `environment:` are all resolved inside
+the container, so they must live under the mounted `config/` directory.
 
 ## Related documents
 

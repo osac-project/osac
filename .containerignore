@@ -39,3 +39,7 @@ tests/integration/caas/go.work.sum
 # The conformance harness's own unit tests: they run in CI, not inside the
 # shipped suite image.
 tests/conformance/unit
+
+# Local bytecode caches must never reach the build context.
+**/__pycache__
+**/*.pyc

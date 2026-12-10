@@ -89,16 +89,29 @@ def _hostname(value: object) -> str:
         return ""
 
 
+_SENSITIVE_ENVIRONMENT_PARTS = ("TOKEN", "PASSWORD", "SECRET", "KEY", "CREDENTIAL")
+
+
 def _redactor_from_document(document: Mapping[str, object]) -> Redactor:
     """Build the one redaction boundary from a raw conformance.yaml document."""
     redactor = Redactor()
+    environment = document.get("environment")
+    if isinstance(environment, Mapping):
+        for key, value in environment.items():
+            if (
+                isinstance(key, str)
+                and isinstance(value, str)
+                and any(part in key.upper() for part in _SENSITIVE_ENVIRONMENT_PARTS)
+            ):
+                redactor.add_secret(value)
     target = document.get("target")
     if not isinstance(target, Mapping):
         return redactor
-    token_file = target.get("tokenFile")
-    if isinstance(token_file, str):
-        with contextlib.suppress(OSError):
-            redactor.add_secret(Path(token_file).read_text().strip())
+    for key in ("tokenFile", "publicTokenFile"):
+        token_file = target.get(key)
+        if isinstance(token_file, str):
+            with contextlib.suppress(OSError):
+                redactor.add_secret(Path(token_file).read_text().strip())
     hub: object = None
     kubeconfig = target.get("kubeconfig")
     if isinstance(kubeconfig, str):
@@ -134,7 +147,9 @@ def redactor_for_config(config: Config) -> Redactor:
         "apiURL": config.target_api_url,
         "tokenFile": str(config.target_token_file),
     }
-    return _redactor_from_document({"target": target})
+    if config.target_public_token_file is not None:
+        target["publicTokenFile"] = str(config.target_public_token_file)
+    return _redactor_from_document({"target": target, "environment": dict(config.environment)})
 
 
 def redactor_for_config_path(path: Path) -> Redactor:

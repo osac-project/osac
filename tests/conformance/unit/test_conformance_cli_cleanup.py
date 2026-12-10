@@ -73,6 +73,8 @@ def _runtime(tmp_path: Path, tree: _FakeTree) -> cli.Runtime:
         target_kubeconfig=tmp_path / "hub.kubeconfig",
         target_api_url="https://example.test",
         target_token_file=tmp_path / "token",
+        target_public_token_file=None,
+        environment={},
     )
     redactor = Redactor()
     return cli.Runtime(

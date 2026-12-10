@@ -140,14 +140,21 @@ describe('billingAccountSelectOptions', () => {
     expect(option.label).not.toContain('external-id-not-for-labels');
   });
 
-  it('shows the full ID for active accounts without a label', () => {
+  it('omits active accounts without a display name', () => {
     const unnamed = create(BillingAccountSchema, {
       id: 'billing-account-full-id',
       status: { state: BillingAccountState.ACTIVE },
     });
+    const whitespaceOnly = create(BillingAccountSchema, {
+      id: 'billing-account-whitespace-name',
+      status: { displayName: '  \t ', state: BillingAccountState.ACTIVE },
+    });
 
-    const [option] = billingAccountSelectOptions([unnamed], [], t);
-    expect(option.label).toBe('Unnamed billing account (billing-account-full-id)');
+    expect(
+      billingAccountSelectOptions([unnamed, whitespaceOnly, account('named-account')], [], t).map(
+        ({ value }) => value,
+      ),
+    ).toEqual(['named-account']);
   });
 
   it('appends full IDs to duplicate labels', () => {

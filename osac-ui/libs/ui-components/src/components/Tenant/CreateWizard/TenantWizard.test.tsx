@@ -687,15 +687,19 @@ describe('TenantWizard billing registration', () => {
     expect(screen.getByRole('option', { name: 'Available account' })).not.toBeDisabled();
   });
 
-  it('offers active accounts without a display name with their full ID', async () => {
+  it('omits active accounts without a display name', async () => {
     const unnamed = {
       id: 'account-unnamed',
       status: { state: BillingAccountState.ACTIVE },
     } as BillingAccount;
+    const whitespaceOnly = {
+      id: 'account-whitespace-name',
+      status: { displayName: '  \t ', state: BillingAccountState.ACTIVE },
+    } as BillingAccount;
     const { user } = renderCreateWizard({
       onBillingProviderStatusGet: () => availableBillingStatus,
       onBillingAccountsList: () => ({
-        items: [unnamed, activeAccount('account-1', 'Sample account')],
+        items: [unnamed, whitespaceOnly, activeAccount('account-1', 'Sample account')],
       }),
       onTenantBillingAssignmentsList: () => ({ items: [] }),
     });
@@ -706,10 +710,11 @@ describe('TenantWizard billing registration', () => {
     await user.click(select);
 
     expect(await screen.findByRole('option', { name: 'Sample account' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /account-unnamed/ })).not.toBeInTheDocument();
     expect(
-      screen.getByRole('option', { name: 'Unnamed billing account (account-unnamed)' }),
-    ).toBeInTheDocument();
-    expect(screen.getAllByRole('option')).toHaveLength(2);
+      screen.queryByRole('option', { name: /account-whitespace-name/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.getAllByRole('option')).toHaveLength(1);
   });
 
   it('requires an account for link-now', async () => {

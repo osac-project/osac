@@ -54,13 +54,14 @@ import (
 
 // FunctionBuilder contains the data needed to build instances of the reconciler function.
 type FunctionBuilder struct {
-	provisioningEnabled *bool
-	hubCache            controllers.HubCache
-	logger              *slog.Logger
-	connection          *grpc.ClientConn
-	idpManager          *idp.TenantManager
-	vaultLifecycle      vault.LifecycleClient
-	defaultNetwork      defaultnetworking.Manager
+	provisioningEnabled  *bool
+	hubCache             controllers.HubCache
+	logger               *slog.Logger
+	connection           *grpc.ClientConn
+	idpManager           *idp.TenantManager
+	vaultLifecycle       vault.LifecycleClient
+	defaultNetwork       defaultnetworking.Manager
+	systemProjectCreator privatev1.ProjectsClient
 }
 
 // NewFunction creates a builder that can be used to configure and create reconciler functions.
@@ -77,6 +78,12 @@ func (b *FunctionBuilder) SetLogger(value *slog.Logger) *FunctionBuilder {
 // SetConnection sets the gRPC connection that the reconciler will use to communicate with the API server.
 func (b *FunctionBuilder) SetConnection(value *grpc.ClientConn) *FunctionBuilder {
 	b.connection = value
+	return b
+}
+
+// SetSystemProjectCreator sets the Projects client used to ensure the tenant's system Project.
+func (b *FunctionBuilder) SetSystemProjectCreator(client privatev1.ProjectsClient) *FunctionBuilder {
+	b.systemProjectCreator = client
 	return b
 }
 
@@ -149,6 +156,7 @@ func (b *FunctionBuilder) Build() (result *function, err error) {
 		logger:                   b.logger,
 		tenantsClient:            privatev1.NewTenantsClient(b.connection),
 		projectsClient:           privatev1.NewProjectsClient(b.connection),
+		systemProjectCreator:     b.systemProjectCreator,
 		usersClient:              privatev1.NewUsersClient(b.connection),
 		networkClassesClient:     privatev1.NewNetworkClassesClient(b.connection),
 		virtualNetworksClient:    privatev1.NewVirtualNetworksClient(b.connection),
@@ -176,6 +184,7 @@ type function struct {
 	logger                   *slog.Logger
 	tenantsClient            privatev1.TenantsClient
 	projectsClient           privatev1.ProjectsClient
+	systemProjectCreator     privatev1.ProjectsClient
 	usersClient              privatev1.UsersClient
 	networkClassesClient     privatev1.NetworkClassesClient
 	virtualNetworksClient    privatev1.VirtualNetworksClient
@@ -306,6 +315,12 @@ func (t *task) updateLifecycle(ctx context.Context) error {
 
 	// For synced tenants, update IDP, ensure vault namespace, and check default networking readiness.
 	if state == privatev1.TenantState_TENANT_STATE_SYNCED {
+		// Backfill the system Project for tenants that were already synced before this feature was installed.
+		if t.r.systemProjectCreator != nil && !t.isBuiltin() {
+			if err := t.ensureSystemProject(ctx); err != nil {
+				return controllers.RequeueAfter(err, defaultRetryTimeout)
+			}
+		}
 		if err := t.updateIDP(ctx); err != nil {
 			return err
 		}
@@ -380,6 +395,13 @@ func (t *task) syncToIDP(ctx context.Context) error {
 			t.tenant.GetStatus().SetBreakGlassUserId(credentials.UserID)
 		}
 	}
+	if t.r.systemProjectCreator != nil && !t.isBuiltin() {
+		if err := t.ensureSystemProject(ctx); err != nil {
+			t.tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_PENDING)
+			t.tenant.GetStatus().SetMessage("System project provisioning pending")
+			return controllers.RequeueAfter(err, defaultRetryTimeout)
+		}
+	}
 
 	t.tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_SYNCED)
 	t.tenant.GetStatus().ClearMessage()
@@ -389,6 +411,21 @@ func (t *task) syncToIDP(ctx context.Context) error {
 		slog.String("tenant_name", t.tenant.GetMetadata().GetName()),
 	)
 
+	return nil
+}
+
+func (t *task) ensureSystemProject(ctx context.Context) error {
+	_, err := t.r.systemProjectCreator.Create(ctx, privatev1.ProjectsCreateRequest_builder{
+		Object: privatev1.Project_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name: auth.SystemProjectName, Tenant: t.tenant.GetMetadata().GetName(),
+			}.Build(),
+			Spec: privatev1.ProjectSpec_builder{Title: "System"}.Build(),
+		}.Build(),
+	}.Build())
+	if err != nil {
+		return fmt.Errorf("provision tenant system project: %w", err)
+	}
 	return nil
 }
 

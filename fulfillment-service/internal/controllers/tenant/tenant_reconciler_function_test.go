@@ -276,6 +276,65 @@ var _ = Describe("IDP Sync", func() {
 		}
 	})
 
+	It("retries system project creation without repeating tenant identity setup", func() {
+		projectCreator := NewMockProjectsClient(ctrl)
+		tenants := &readinessTenantsClient{}
+		reconciler.systemProjectCreator = projectCreator
+		reconciler.tenantsClient = tenants
+		reconciler.maskCalculator = masks.NewCalculator().Build()
+		tenant := privatev1.Tenant_builder{
+			Id: "tenant-id",
+			Metadata: privatev1.Metadata_builder{
+				Name: "test-org", Tenant: "test-org",
+				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+			}.Build(),
+		}.Build()
+		mockClient.EXPECT().CreateTenant(gomock.Any(), gomock.Any()).Return(&idp.Tenant{Name: "test-org"}, nil)
+		mockClient.EXPECT().CreateUser(gomock.Any(), "test-org", gomock.Any()).Return(&idp.User{ID: "user-123"}, nil)
+		mockClient.EXPECT().AssignIdpManagerPermissions(gomock.Any(), "user-123").Return(nil)
+		gomock.InOrder(
+			projectCreator.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, req *privatev1.ProjectsCreateRequest, _ ...grpc.CallOption) (*privatev1.ProjectsCreateResponse, error) {
+					metadata := req.GetObject().GetMetadata()
+					Expect(metadata.GetTenant()).To(Equal("test-org"))
+					Expect(metadata.GetName()).To(Equal("system"))
+					Expect(metadata.GetProject()).To(BeEmpty())
+					return nil, grpcstatus.Error(grpccodes.Unavailable, "temporary test failure")
+				}),
+			projectCreator.EXPECT().Create(gomock.Any(), gomock.Any()).Return(&privatev1.ProjectsCreateResponse{}, nil),
+		)
+
+		Expect(controllers.IsRequeueable(reconciler.Run(ctx, tenant))).To(BeTrue())
+		Expect(tenants.updates).To(HaveLen(1))
+		pending := tenants.updates[0].GetObject()
+		Expect(pending.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_PENDING))
+		Expect(pending.GetStatus().GetIdpTenantName()).To(Equal("test-org"))
+
+		Expect(reconciler.Run(ctx, pending)).To(Succeed())
+		Expect(tenants.updates).To(HaveLen(2))
+		Expect(tenants.updates[1].GetObject().GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+	})
+
+	DescribeTable("does not provision projects for built-in tenants",
+		func(name string) {
+			reconciler.systemProjectCreator = NewMockProjectsClient(ctrl)
+			reconciler.tenantsClient = &readinessTenantsClient{}
+			reconciler.maskCalculator = masks.NewCalculator().Build()
+			tenant := privatev1.Tenant_builder{
+				Id: name,
+				Metadata: privatev1.Metadata_builder{
+					Name: name, Tenant: name,
+					Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+				}.Build(),
+				Status: privatev1.TenantStatus_builder{IdpTenantName: name}.Build(),
+			}.Build()
+			Expect(reconciler.Run(ctx, tenant)).To(Succeed())
+			Expect(tenant.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+		},
+		Entry("shared", auth.SharedTenant),
+		Entry("global system", auth.SystemTenant),
+	)
+
 	It("should sync tenant to IDP successfully", func() {
 		tenant := privatev1.Tenant_builder{
 			Id: "org-123",

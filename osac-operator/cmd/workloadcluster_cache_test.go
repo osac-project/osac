@@ -17,8 +17,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-func TestMaaSWorkloadClusterCacheIsNamespaceScoped(t *testing.T) {
-	options := maasWorkloadClusterCacheOptions("osac")
+func TestWorkloadClusterCacheIsNamespaceScoped(t *testing.T) {
+	options := workloadClusterCacheOptions("osac")
 	if len(options.ByObject) != 1 {
 		t.Fatalf("cache objects = %d, want one", len(options.ByObject))
 	}
@@ -36,9 +36,9 @@ func TestMaaSWorkloadClusterCacheIsNamespaceScoped(t *testing.T) {
 }
 
 func TestMergeCacheOptionsPreservesObjectScopes(t *testing.T) {
-	maasOptions := maasWorkloadClusterCacheOptions("osac")
+	workloadClusterOptions := workloadClusterCacheOptions("osac")
 	trustOptions := fulfillmentTrustCacheOptions("osac", "fulfillment-trust", "osac")
-	merged := mergeCacheOptions(maasOptions, trustOptions)
+	merged := mergeCacheOptions(workloadClusterOptions, trustOptions)
 	if len(merged.ByObject) != 2 {
 		t.Fatalf("merged cache objects = %d, want WorkloadCluster and ConfigMap", len(merged.ByObject))
 	}

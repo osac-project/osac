@@ -127,15 +127,14 @@ func (s *PrivateWorkloadClustersServer) Get(ctx context.Context, request *privat
 
 func (s *PrivateWorkloadClustersServer) Create(ctx context.Context, request *privatev1.WorkloadClustersCreateRequest) (*privatev1.WorkloadClustersCreateResponse, error) {
 	object := request.GetObject()
-	if object == nil || object.GetSpec() == nil {
-		return nil, status.Error(codes.InvalidArgument, "WorkloadCluster object and spec are required")
+	metadata := object.GetMetadata()
+	if metadata == nil || object.GetSpec() == nil {
+		return nil, status.Error(codes.InvalidArgument, "WorkloadCluster metadata and spec are required")
 	}
 	// WorkloadClusters are cloud-provider registrations in the shared tenant.
 	// The generic server enforces that tenant; this supplies it when omitted.
-	if object.GetMetadata() == nil {
-		object.SetMetadata(privatev1.Metadata_builder{Tenant: auth.SharedTenant}.Build())
-	} else if object.GetMetadata().GetTenant() == "" {
-		object.GetMetadata().SetTenant(auth.SharedTenant)
+	if metadata.GetTenant() == "" {
+		metadata.SetTenant(auth.SharedTenant)
 	}
 	var response *privatev1.WorkloadClustersCreateResponse
 	err := s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, _, candidate *privatev1.WorkloadCluster) error {

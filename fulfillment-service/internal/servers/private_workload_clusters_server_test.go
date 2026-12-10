@@ -124,6 +124,14 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(status.Convert(err).Message()).To(ContainSubstring("maas_spoke_config is required exactly for the MaaS spoke type"))
 	})
 
+	It("rejects a direct create request without WorkloadCluster metadata", func() {
+		server := &PrivateWorkloadClustersServer{}
+		_, err := server.Create(ctx, privatev1.WorkloadClustersCreateRequest_builder{
+			Object: privatev1.WorkloadCluster_builder{Spec: &privatev1.WorkloadClusterSpec{}}.Build(),
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+	})
+
 	It("returns Unimplemented for WorkloadCluster deletion", func() {
 		server, err := NewPrivateWorkloadClustersServer().
 			SetLogger(logger).

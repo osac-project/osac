@@ -37,9 +37,11 @@
     quiet: true
 
 # set_fact is host-scoped, so a dispatch for another backend in the same play
-# would otherwise inherit a Realm selection and a claim flag it does not own.
-# Reset before anything in the block below can fail, so the rescue only ever
-# releases a claim this dispatch made.
+# would otherwise inherit a Realm selection, a claim flag and a Secret state it
+# does not own. Reset before anything in the block below can fail, so the
+# rescue only ever releases a claim or deletes a Secret this dispatch made.
+# The Secret defaults are the safe side: if the existing-allocation read fails,
+# this dispatch must be treated as re-onboarding so rollback keeps the Secret.
 - name: Reset Realm claim state left by an earlier dispatch
   ansible.builtin.set_fact:
     _pure_selected_realm_name: ""
@@ -48,6 +50,8 @@
     _pure_claimed_realm_lease_name: ""
     _pure_realm_claim_created: false
     _pure_realm_claim_conflicts: []
+    _pure_secret_preexisting: true
+    _pure_hub_secret_created_this_run: false
 
 - name: Provision Pure Storage Realm for tenant
   block:
@@ -343,13 +347,19 @@
       no_log: true
       register: _pure_hub_secret_created
 
+    - name: Record that this dispatch created the hub Secret
+      when:
+        - _pure_hub_secret_created is not failed
+        - not (_pure_secret_preexisting | bool)
+      ansible.builtin.set_fact:
+        _pure_hub_secret_created_this_run: true
+
   rescue:
     # ── Rollback: delete hub Secret if newly created (not pre-existing) ──
     - name: Rollback - delete hub Secret if it was created this run
       when:
-        - not (_pure_secret_preexisting | default(false) | bool)
-        - _pure_hub_secret_created is defined
-        - _pure_hub_secret_created is not failed
+        - not (_pure_secret_preexisting | default(true) | bool)
+        - _pure_hub_secret_created_this_run | default(false) | bool
       kubernetes.core.k8s:
         state: absent
         api_version: v1
@@ -367,7 +377,7 @@
     # claim: that tenant still owns the Realm.
     - name: Rollback - release the Realm claim Lease this run created
       when:
-        - not (_pure_secret_preexisting | default(false) | bool)
+        - not (_pure_secret_preexisting | default(true) | bool)
         - _pure_realm_claim_created | default(false) | bool
         - _pure_claimed_realm_lease_name | default('') | length > 0
       kubernetes.core.k8s:
@@ -404,6 +414,7 @@
         _pure_claimed_realm_lease_name: ""
         _pure_realm_claim_conflicts: []
         _pure_realm_claim_created: false
+        _pure_hub_secret_created_this_run: false
       no_log: true
 
 # ── Return output to dispatcher ──

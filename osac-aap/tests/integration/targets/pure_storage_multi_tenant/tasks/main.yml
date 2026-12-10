@@ -196,7 +196,13 @@
           - _csi_a.resources | length == 1
           - _pure_json_a.FlashBlades[0].MgmtEndPoint is defined
           - _pure_json_a.FlashBlades[0].Realm == "realm-a"
-        fail_msg: "Tenant-a CSI Secret incorrect"
+          - (_pure_json_a.FlashBlades[0].APIToken | default(''))
+            == (pure_test_realm_token_a | default('PLACEHOLDER_DO_NOT_USE_token_a'))
+          - (_pure_json_a.FlashBlades[0].APIToken | default(''))
+            != (pure_test_realm_token_b | default('PLACEHOLDER_DO_NOT_USE_token_b'))
+        fail_msg: >-
+          Tenant-a CSI Secret must carry realm-a's token and not realm-b's;
+          got realm {{ _pure_json_a.FlashBlades[0].Realm | default('unset') }}.
         success_msg: "Tenant-a CSI Secret created with realm-a credentials"
 
 # ── Test: Provision tenant-b ──
@@ -265,7 +271,13 @@
           - _csi_b.resources | length == 1
           - _pure_json_b.FlashBlades[0].MgmtEndPoint is defined
           - _pure_json_b.FlashBlades[0].Realm == "realm-b"
-        fail_msg: "Tenant-b CSI Secret incorrect"
+          - (_pure_json_b.FlashBlades[0].APIToken | default(''))
+            == (pure_test_realm_token_b | default('PLACEHOLDER_DO_NOT_USE_token_b'))
+          - (_pure_json_b.FlashBlades[0].APIToken | default(''))
+            != (pure_test_realm_token_a | default('PLACEHOLDER_DO_NOT_USE_token_a'))
+        fail_msg: >-
+          Tenant-b CSI Secret must carry realm-b's token and not realm-a's;
+          got realm {{ _pure_json_b.FlashBlades[0].Realm | default('unset') }}.
         success_msg: "Tenant-b CSI Secret created with realm-b credentials"
 
 # ── Test: Verify isolation ──

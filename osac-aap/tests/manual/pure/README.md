@@ -13,6 +13,37 @@ The Pure Storage integration follows a **Realm pool** model where:
   Lease as well as the tenant's hub Secret
 - The CSI driver dynamically creates filesystems on-demand when PVCs are provisioned
 
+### Known limitation: one active Realm per CSI controller
+
+PX-CSI 26.2.2 does not read the per-request Secret that a StorageClass names.
+Every `CreateVolume` is provisioned with the `pure.json` the driver loaded
+from the watched Secret `osac-csi/px-pure-secret`, and `PureSecretWatcher`
+hot-reloads that file when the Secret changes. One controller therefore
+serves one Realm at a time, and the request itself carries no tenant or
+Realm identity. The per-tenant `pure-csi-secret-*` Secrets that
+`ensure_storage_class` creates are not consulted for provisioning.
+
+What the tests in this directory show:
+
+- A PVC whose StorageClass names the Realm currently loaded in
+  `px-pure-secret` provisions normally.
+- A PVC whose StorageClass names a different Realm stays `Pending` with
+  `ProvisioningFailed` (`NFS server <realm>::nfs-server does not match any
+  endpoints defined in the px-pure-secret`). It is rejected, not rerouted;
+  see step 1b of `test_pure_realm_switch.yml`.
+- The check compares the endpoint value, not the tenant identity. A
+  StorageClass that names an endpoint present in the loaded `pure.json`
+  (for example a shared, non-Realm-qualified NFS endpoint) would be
+  provisioned against whatever Realm is loaded.
+
+Until request-level Realm support exists, treat each controller as
+single-Realm: serialize credential updates (or run one controller per
+Realm) and expect another tenant's PVC to fail, not silently move, while a
+different Realm is loaded. The switch play keeps
+`osac-csi/px-pure-secret`, `osac-csi/pure-csi-credentials` and
+`osac-csi-backends/pure-csi-credentials` in sync because the startup mount
+and the watched copy must agree.
+
 ## Prerequisites
 
 1. **Environment Variables:**

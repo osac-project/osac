@@ -30,13 +30,21 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-csi-secret
+        name: "pure-csi-secret-{{ test_backend_id }}"
         namespace: "{{ test_namespace }}"
       register: _secret_before
 
-    - name: Show CSI Secret status before teardown
-      ansible.builtin.debug:
-        msg: "CSI Secret exists: {{ _secret_before.resources | length > 0 }}"
+    - name: Assert the CSI Secret exists before teardown
+      ansible.builtin.assert:
+        that:
+          - _secret_before.resources | length == 1
+        fail_msg: >-
+          CSI Secret pure-csi-secret-{{ test_backend_id }} not found in
+          {{ test_namespace }}; the deletion check below would pass without
+          teardown deleting anything.
+        success_msg: >-
+          CSI Secret pure-csi-secret-{{ test_backend_id }} exists before
+          teardown.
 
     - name: Run teardown_cluster_storage through dispatcher
       ansible.builtin.include_role:
@@ -79,7 +87,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-csi-secret
+        name: "pure-csi-secret-{{ test_backend_id }}"
         namespace: "{{ test_namespace }}"
       register: _secret_after
 

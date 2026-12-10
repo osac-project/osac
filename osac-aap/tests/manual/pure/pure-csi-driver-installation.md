@@ -85,8 +85,12 @@ kubectl -n osac-csi-backends create secret generic pure-csi-credentials \
 kubectl -n osac-csi-backends rollout restart deploy/pure-csi-controller
 ```
 
-Keep the three Secrets in sync when the Realm or its token changes, then
-restart the controller so it reloads `pure.json`.
+Keep the three Secrets in sync when the Realm or its token changes. The
+controller hot-reloads `osac-csi/px-pure-secret` through `PureSecretWatcher`,
+so it does not need a restart after that Secret changes;
+`test_pure_realm_switch.yml` exercises that path. The startup-mounted
+`pure-csi-credentials` copies are read when a pod starts, so restart the pods
+that mount them when those copies change.
 
 ## Node Prerequisites (kind clusters only)
 

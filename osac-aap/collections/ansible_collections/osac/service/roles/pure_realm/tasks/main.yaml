@@ -108,6 +108,73 @@
     - _pure_realm_create.status | default(0) != 200
     - "'already exists' not in (_pure_realm_create.content | default(''))"
 
+# The API returns the access ID only when it creates the grant. A run that
+# died between the grant and the revoke below leaves the Realm with array-wide
+# DNS access that no retry can identify, so the grant is looked up and revoked
+# before it is created again. The revoke fails closed: the Realm keeps its
+# access until the stale grant is really gone.
+- name: "List the Realm's resource-access grants"
+  ansible.builtin.uri:
+    url: >-
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/resource-accesses?limit=200
+    method: GET
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200]
+    return_content: true
+  register: _pure_realm_dns_grants
+  no_log: true
+  failed_when: false
+
+- name: "Fail when the Realm's resource-access grants cannot be listed"
+  ansible.builtin.fail:
+    msg: >-
+      Listing resource-accesses for Realm '{{ realm.name }}' failed with HTTP
+      {{ _pure_realm_dns_grants.status | default('no response') }}:
+      {{ _pure_realm_dns_grants.content | default(_pure_realm_dns_grants.msg) | default('') }}
+  when: _pure_realm_dns_grants.status | default(0) != 200
+
+- name: "Record the global DNS grant an interrupted run left behind"
+  ansible.builtin.set_fact:
+    _pure_realm_dns_stale_id: >-
+      {{ ((_pure_realm_dns_grants.json['items'] | default([]))
+          | selectattr('scope', 'defined')
+          | selectattr('scope.name', 'defined')
+          | selectattr('scope.name', 'equalto', realm.name)
+          | selectattr('resource', 'defined')
+          | selectattr('resource.name', 'defined')
+          | selectattr('resource.name', 'equalto', 'management')
+          | map(attribute='id') | first | default('', true)) | string }}
+  no_log: true
+
+- name: "Revoke the global DNS grant an interrupted run left behind"
+  ansible.builtin.uri:
+    url: >-
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/resource-accesses?ids={{ _pure_realm_dns_stale_id }}
+    method: DELETE
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200]
+    return_content: true
+  register: _pure_realm_dns_stale_revoke
+  no_log: true
+  failed_when: false
+  when: _pure_realm_dns_stale_id | length > 0
+
+- name: "Fail when the stale global DNS grant could not be revoked"
+  ansible.builtin.fail:
+    msg: >-
+      Revoking the leftover DNS grant {{ _pure_realm_dns_stale_id }} for Realm
+      '{{ realm.name }}' failed with HTTP
+      {{ _pure_realm_dns_stale_revoke.status | default('no response') }}:
+      {{ _pure_realm_dns_stale_revoke.content | default(_pure_realm_dns_stale_revoke.msg) | default('') }}
+      Remove it by hand before re-running.
+  when:
+    - _pure_realm_dns_stale_id | length > 0
+    - _pure_realm_dns_stale_revoke.status | default(0) != 200
+
 - name: "Make the global DNS accessible to the Realm"
   ansible.builtin.uri:
     url: "https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/resource-accesses/batch"
@@ -134,19 +201,14 @@
     msg: >-
       Granting Realm '{{ realm.name }}' access to the management DNS failed
       with HTTP {{ _pure_realm_dns_access.status | default('no response') }}:
-      {{ _pure_realm_dns_access.content | default(_pure_realm_dns_access.msg) | default('') }}
-  when:
-    - _pure_realm_dns_access.status | default(0) != 200
-    - "'already accessible' not in (_pure_realm_dns_access.content | default(''))"
-    - "'already exists' not in (_pure_realm_dns_access.content | default(''))"
+      {{ _pure_realm_dns_access.content | default(_pure_realm_dns_access.msg) | default('') }}.
+      Re-run once any concurrent provisioning for this Realm has finished so
+      the leftover grant can be revoked first.
+  when: _pure_realm_dns_access.status | default(0) != 200
 
-# Only a grant this run made can be revoked: the API returns the access ID at
-# creation time only. A run that dies between here and the revoke below leaves
-# the Realm holding global DNS access, which an operator must then remove by
-# hand before re-running.
 - name: "Save the DNS resource-access ID for the revocation below"
   ansible.builtin.set_fact:
-    _pure_realm_dns_access_id: "{{ _pure_realm_dns_access.json['items'][0].id }}"
+    _pure_realm_dns_access_id: "{{ _pure_realm_dns_access.json['items'][0].id | string }}"
   when:
     - _pure_realm_dns_access.status | default(0) == 200
     - (_pure_realm_dns_access.json['items'] | default([])) | length > 0

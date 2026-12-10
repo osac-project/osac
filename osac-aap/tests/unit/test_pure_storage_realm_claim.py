@@ -214,6 +214,8 @@ def test_setup_resets_claim_state_before_the_block_can_fail():
     assert facts["_pure_realm_claim_created"] is False
     assert facts["_pure_selected_realm_name"] == ""
     assert facts["_pure_claimed_realm_lease_name"] == ""
+    assert facts["_pure_secret_preexisting"] is True
+    assert facts["_pure_hub_secret_created_this_run"] is False
 
 
 def test_reonboarding_reclaims_the_realm_it_already_records():
@@ -237,7 +239,7 @@ def test_rollback_releases_only_a_claim_this_run_created():
         _setup_tasks(), "Rollback - release the Realm claim Lease this run created"
     )
     assert rollback["when"] == [
-        "not (_pure_secret_preexisting | default(false) | bool)",
+        "not (_pure_secret_preexisting | default(true) | bool)",
         "_pure_realm_claim_created | default(false) | bool",
         "_pure_claimed_realm_lease_name | default('') | length > 0",
     ]
@@ -245,6 +247,30 @@ def test_rollback_releases_only_a_claim_this_run_created():
     assert k8s["state"] == "absent"
     assert k8s["kind"] == "Lease"
     assert k8s["name"] == "{{ _pure_claimed_realm_lease_name }}"
+
+
+def test_rollback_deletes_only_a_secret_this_dispatch_created():
+    """A failed read must not let a stale create result delete the Secret.
+
+    The create task registers _pure_hub_secret_created, a host-scoped name a
+    previous dispatch for another backend can leave behind. Rollback keys off
+    the per-dispatch flag instead, and the pre-existing default is true so a
+    dispatch whose allocation read failed never deletes anything.
+    """
+    rollback = _find_task(
+        _setup_tasks(), "Rollback - delete hub Secret if it was created this run"
+    )
+    assert rollback["when"] == [
+        "not (_pure_secret_preexisting | default(true) | bool)",
+        "_pure_hub_secret_created_this_run | default(false) | bool",
+    ]
+
+    mark = _find_task(_setup_tasks(), "Record that this dispatch created the hub Secret")
+    assert mark["when"] == [
+        "_pure_hub_secret_created is not failed",
+        "not (_pure_secret_preexisting | bool)",
+    ]
+    assert mark["ansible.builtin.set_fact"]["_pure_hub_secret_created_this_run"] is True
 
 
 def test_teardown_releases_the_realm_claim():

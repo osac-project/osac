@@ -45,6 +45,24 @@ var ErrPowerUnconfirmed = errors.New("nico power state is not confirmed")
 // different BareMetalInstance, so no power operation may be issued.
 var ErrNotOwner = errors.New("nico allocation is not owned by the requesting bare metal instance")
 
+// ownerKey types the context key carrying the BareMetalInstance UID on whose
+// behalf BMF performs an operation. The NICo backend reads it before writing
+// power; Metal3 and OpenStack backends do not use it.
+type ownerKey struct{}
+
+// WithOwnerUID returns a context carrying the UID of the BareMetalInstance on
+// whose behalf BMF performs an operation.
+func WithOwnerUID(ctx context.Context, uid string) context.Context {
+	return context.WithValue(ctx, ownerKey{}, uid)
+}
+
+// OwnerUIDFromContext returns the UID of the BareMetalInstance on whose behalf
+// BMF performs an operation.
+func OwnerUIDFromContext(ctx context.Context) (string, bool) {
+	uid, ok := ctx.Value(ownerKey{}).(string)
+	return uid, ok
+}
+
 func init() {
 	newClientFuncs["nico"] = NewNICoManagementClient
 }

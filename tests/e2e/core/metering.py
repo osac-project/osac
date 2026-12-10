@@ -11,18 +11,21 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from http.client import RemoteDisconnected
+from http.client import IncompleteRead, RemoteDisconnected
 from typing import Any
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import StuckState, poll_until
+from tests.e2e.core.runner import StuckState, poll_until, run
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 logger = logging.getLogger(__name__)
 
 HEARTBEAT_TYPE = "osac.resource.heartbeat.v2"
+# v1 and v2 share interval fields. The external billing account field has
+# different semantics, so accepting both does not verify v2 account routing.
+SUPPORTED_HEARTBEAT_TYPES = ("osac.resource.heartbeat.v1", HEARTBEAT_TYPE)
 BILLING_ACCOUNT_FIELD = "external_billing_account_id"
 
 # The resource types the metering engine bills, in the shape heartbeats carry.
@@ -79,6 +82,48 @@ def parse_time(s: str) -> datetime:
 # carry whole seconds, but they come from different clocks: comparisons between
 # the two allow one second of cross-clock truncation.
 CR_STAMP_TOLERANCE = timedelta(seconds=1)
+
+
+def read_echo_snapshot(url: str) -> object:
+    """Read an unfiltered snapshot, retrying transient transport failures only."""
+    for attempt in range(3):
+        try:
+            with urlopen(f"{url.rstrip('/')}/events", timeout=15) as response:
+                return json.load(response)
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, OSError, IncompleteRead) as exc:
+            if attempt == 2:
+                raise
+            logger.warning("Echo snapshot read failed (attempt %d/3): %s", attempt + 1, exc)
+            time.sleep(2)
+
+
+def get_echo_buffer_capacity(k8s: K8sClient, pod_name: str) -> int:
+    """Read the active echo adapter's buffer size, including its default."""
+    value = run(
+        *k8s.base_args(),
+        "-n",
+        k8s.namespace,
+        "exec",
+        pod_name,
+        "-c",
+        "echo-adapter",
+        "--",
+        "sh",
+        "-c",
+        'printf %s "${ECHO_BUFFER_SIZE:-}"',
+    ).strip()
+    if not value:
+        return 1000
+    try:
+        capacity = int(value)
+    except ValueError as exc:
+        raise ValueError(f"INCONCLUSIVE: invalid echo adapter buffer capacity {value!r}") from exc
+    if capacity <= 0:
+        raise ValueError(f"INCONCLUSIVE: invalid echo adapter buffer capacity {value!r}")
+    return capacity
+
 
 # Release observations are taken on the test runner's clock after the resource
 # is confirmed gone, so they include polling delay and cross-clock skew. Allow
@@ -450,7 +495,9 @@ class MeteringCollector:
                 expected_tenant=self._expected_tenant,
             )
 
-    def verify_event(self, event: dict[str, Any], *, resource_id: str) -> None:
+    def verify_event(
+        self, event: dict[str, Any], *, resource_id: str, event_types: tuple[str, ...] = (HEARTBEAT_TYPE,)
+    ) -> None:
         """Validate one event's envelope and dimension set.
 
         Use where the first heartbeat of a resource legitimately lacks a
@@ -468,10 +515,11 @@ class MeteringCollector:
             late_required=set(late),
             expect_no_project=self._expect_no_project,
             expected_tenant=self._expected_tenant,
+            event_types=event_types,
         )
         if event_id := event.get("id", ""):
             self._matched.add(event_id)
-        self._verified[(HEARTBEAT_TYPE, resource_id)] = event
+        self._verified[(event["type"], resource_id)] = event
 
     def get_event(
         self, event_type: str, resource_id: str, *, resource_kind: WaitResourceKind, timeout: int = 60
@@ -645,6 +693,7 @@ class MeteringCollector:
         after: datetime | None = None,
         timeout: int = 300,
         delay: int = 10,
+        event_types: tuple[str, ...] = (HEARTBEAT_TYPE,),
     ) -> dict[str, Any]:
         """Return the first heartbeat of the resource whose dimensions match, waiting for one.
 
@@ -653,12 +702,19 @@ class MeteringCollector:
         starts at or after that moment match, so a check that follows an event
         cannot be satisfied by a heartbeat from before it.
         """
+        if not event_types or any(event_type not in SUPPORTED_HEARTBEAT_TYPES for event_type in event_types):
+            raise ValueError(f"Unsupported heartbeat types: {event_types!r}")
         last_disconnect: RemoteDisconnected | None = None
 
         def find() -> dict[str, Any] | None:
             nonlocal last_disconnect
             try:
-                events = self.get_all_events(HEARTBEAT_TYPE, resource_id)
+                events = [
+                    event
+                    for event_type in event_types
+                    for event in self.get_all_events(event_type, resource_id)
+                    if event.get("type") == event_type
+                ]
             except RemoteDisconnected as exc:
                 last_disconnect = exc
                 return None
@@ -687,6 +743,33 @@ class MeteringCollector:
                 raise StuckState(
                     exc.description, exc.last_value, exc.elapsed_s, f"RemoteDisconnected: {last_disconnect}"
                 ) from last_disconnect
+            # The type-filtered query above cannot reveal an older deployment's
+            # heartbeats. Inspect the unfiltered buffer only after a timeout;
+            # this is diagnostic and must never hide the original failure.
+            if SUPPORTED_HEARTBEAT_TYPES[0] in event_types:
+                raise
+            try:
+                snapshot = read_echo_snapshot(self._base_url)
+                legacy_found = isinstance(snapshot, list) and any(
+                    isinstance(event, dict)
+                    and event.get("type") == "osac.resource.heartbeat.v1"
+                    and (
+                        event.get("osacresourceid") == resource_id
+                        or (isinstance(event.get("data"), dict) and event["data"].get("resource_id") == resource_id)
+                    )
+                    for event in snapshot
+                )
+            except Exception:
+                logger.warning("Could not inspect the unfiltered echo snapshot after the heartbeat timeout")
+                legacy_found = False
+            if legacy_found:
+                raise StuckState(
+                    f"{exc.description}; the echo adapter contains heartbeat.v1 events for this resource, "
+                    f"but this test expects {HEARTBEAT_TYPE}. "
+                    "Check the deployed OSAC release against the test checkout",
+                    exc.last_value,
+                    exc.elapsed_s,
+                ) from exc
             raise
 
     def _fetch_events(self, event_type: str, resource_id: str) -> list[dict[str, Any]]:
@@ -746,10 +829,13 @@ class MeteringCollector:
         late_required: set[str] | None = None,
         expect_no_project: bool = False,
         expected_tenant: str | None = None,
+        event_types: tuple[str, ...] = (HEARTBEAT_TYPE,),
     ) -> None:
         late_required = late_required or set()
         assert event.get("specversion") == "1.0", f"Wrong specversion: {event.get('specversion')}"
-        assert event.get("type") == HEARTBEAT_TYPE, f"Wrong type: {event.get('type')}"
+        assert event.get("type") in event_types and event.get("type") in SUPPORTED_HEARTBEAT_TYPES, (
+            f"Wrong type: {event.get('type')}"
+        )
         assert event.get("source") == "osac-metering", f"Wrong source: {event.get('source')}"
         assert event.get("id"), "Missing event id"
         assert event.get("time"), "Missing event time"

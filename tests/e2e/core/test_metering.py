@@ -19,23 +19,196 @@ import contextlib
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from http.client import RemoteDisconnected
+from http.client import IncompleteRead, RemoteDisconnected
 from io import BytesIO
 from json import dumps
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from urllib.error import HTTPError
 
 import pytest
 
 from tests.e2e.core import metering as metering_core
-from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector, billing_account_id
+from tests.e2e.core.metering import HEARTBEAT_TYPE, SUPPORTED_HEARTBEAT_TYPES, MeteringCollector, billing_account_id
 from tests.e2e.core.runner import StuckState
 from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.vmaas.regression import test_metering_multivm as multivm
+from tests.e2e.vmaas.regression import test_metering_outage as outage
 from tests.e2e.vmaas.sanity import test_compute_instance_creation as creation
 from tests.e2e.vmaas.sanity import test_compute_instance_restart as restart
 from tests.e2e.vmaas.sanity import test_metering_billing as billing
 
 START = datetime(2026, 10, 5, 10, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(("value", "capacity"), [("", 1000), ("500", 500), ("30000", 30000)])
+def test_echo_capacity_uses_runtime_value(monkeypatch: pytest.MonkeyPatch, value: str, capacity: int) -> None:
+    client = SimpleNamespace(namespace="osac", base_args=lambda: ["oc"])
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(*args: str) -> str:
+        calls.append(args)
+        return value
+
+    monkeypatch.setattr(metering_core, "run", fake_run)
+    assert metering_core.get_echo_buffer_capacity(client, "echo-pod") == capacity
+    assert calls[0][3:7] == ("exec", "echo-pod", "-c", "echo-adapter")
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "invalid"])
+def test_echo_capacity_rejects_invalid_value(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    client = SimpleNamespace(namespace="osac", base_args=lambda: ["oc"])
+    monkeypatch.setattr(metering_core, "run", lambda *_args: value)
+    with pytest.raises(ValueError, match="invalid echo adapter buffer capacity"):
+        metering_core.get_echo_buffer_capacity(client, "echo-pod")
+
+
+@pytest.mark.parametrize("collector_kind", ["multivm", "outage"])
+@pytest.mark.parametrize("continuous", [True, False])
+def test_snapshot_retries_transport_failure_without_losing_continuity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, collector_kind: str, continuous: bool
+) -> None:
+    old, new = {"id": "old"}, {"id": "new"}
+    current = [old, new] if continuous else [new]
+    replies = iter([RemoteDisconnected("connection closed"), current])
+    reads = []
+
+    def fetch(_url: str, *, timeout: int) -> BytesIO:
+        reads.append(timeout)
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return BytesIO(dumps(reply).encode())
+
+    monkeypatch.setattr(metering_core, "urlopen", fetch)
+    monkeypatch.setattr(metering_core.time, "sleep", lambda _: None)
+    k8s, identity = object(), ("pod", "uid", ())
+    if collector_kind == "multivm":
+        monkeypatch.setattr(multivm, "_adapter_identity", lambda _: identity)
+        snapshots = [[old]]
+
+        def capture() -> None:
+            multivm._capture("http://echo", tmp_path, snapshots, k8s=k8s, identity=identity, capacity=10)
+    else:
+        monkeypatch.setattr(outage, "_adapter_identity", lambda _: identity)
+        snapshots = object.__new__(outage._Snapshots)
+        snapshots.url, snapshots.k8s, snapshots.path = "http://echo", k8s, tmp_path
+        snapshots.identity, snapshots.capacity = identity, 10
+        snapshots.last, snapshots.events, snapshots.count = [old], {"old": old}, 0
+        capture = snapshots.capture
+    if continuous:
+        capture()
+    else:
+        with pytest.raises((AssertionError, RuntimeError), match="INCONCLUSIVE"):
+            capture()
+    assert reads == [15, 15]
+    assert len(list(tmp_path.glob("events-*.json"))) == int(continuous)
+    if collector_kind == "multivm":
+        assert snapshots == ([[old], current] if continuous else [[old]])
+    else:
+        assert snapshots.last == (current if continuous else [old])
+        assert snapshots.events == ({"old": old, "new": new} if continuous else {"old": old})
+
+
+@pytest.mark.parametrize(
+    ("previous", "current", "complete"),
+    [
+        ([], [{"id": "a"}], True),
+        ([], [{"id": "a"}, {"id": "b"}], False),
+        ([{"id": "a"}], [{"id": "a"}, {"id": "b"}], True),
+        ([{"id": "a"}], [{"id": "b"}, {"id": "c"}], False),
+    ],
+)
+def test_multivm_snapshot_rejects_unprovable_fifo_continuity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, previous: list[dict], current: list[dict], complete: bool
+) -> None:
+    identity = ("pod", "uid", ())
+    monkeypatch.setattr(multivm, "_adapter_identity", lambda _: identity)
+    monkeypatch.setattr(multivm, "read_echo_snapshot", lambda _: current)
+    snapshots = [previous]
+
+    def capture() -> None:
+        multivm._capture("http://echo", tmp_path, snapshots, k8s=object(), identity=identity, capacity=2)
+
+    if complete:
+        capture()
+        assert snapshots[-1] == current
+    else:
+        with pytest.raises(AssertionError, match="INCONCLUSIVE"):
+            capture()
+        assert snapshots == [previous]
+
+
+def test_snapshot_read_does_not_retry_invalid_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = []
+
+    def fetch(_url: str, *, timeout: int) -> BytesIO:
+        reads.append(timeout)
+        return BytesIO(b"not json")
+
+    monkeypatch.setattr(metering_core, "urlopen", fetch)
+    with pytest.raises(ValueError):
+        metering_core.read_echo_snapshot("http://echo")
+    assert reads == [15]
+
+
+def test_snapshot_read_does_not_retry_http_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = []
+
+    def fetch(_url: str, *, timeout: int) -> BytesIO:
+        reads.append(timeout)
+        raise HTTPError("http://echo/events", 403, "forbidden", {}, None)
+
+    monkeypatch.setattr(metering_core, "urlopen", fetch)
+    with pytest.raises(HTTPError):
+        metering_core.read_echo_snapshot("http://echo")
+    assert reads == [15]
+
+
+def test_snapshot_read_retries_truncated_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = []
+
+    class TruncatedResponse(BytesIO):
+        def read(self, *args: object, **kwargs: object) -> bytes:
+            raise IncompleteRead(b'[{"id":')
+
+    def fetch(_url: str, *, timeout: int) -> BytesIO:
+        reads.append(timeout)
+        return TruncatedResponse() if len(reads) == 1 else BytesIO(b'[{"id":"complete"}]')
+
+    monkeypatch.setattr(metering_core, "urlopen", fetch)
+    monkeypatch.setattr(metering_core.time, "sleep", lambda _: None)
+    assert metering_core.read_echo_snapshot("http://echo") == [{"id": "complete"}]
+    assert reads == [15, 15]
+
+
+def test_snapshot_read_stops_after_three_transport_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = []
+
+    def fetch(_url: str, *, timeout: int) -> BytesIO:
+        reads.append(timeout)
+        raise RemoteDisconnected("connection closed")
+
+    monkeypatch.setattr(metering_core, "urlopen", fetch)
+    monkeypatch.setattr(metering_core.time, "sleep", lambda _: None)
+    with pytest.raises(RemoteDisconnected):
+        metering_core.read_echo_snapshot("http://echo")
+    assert reads == [15, 15, 15]
+
+
+def test_settlement_retains_evicted_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    stop = START + timedelta(seconds=20)
+    old = _heartbeat("old", START, START + timedelta(seconds=10), "10.000000")
+    final = _heartbeat("final", START + timedelta(seconds=10), stop, "10.000000")
+    snapshots = [[old]]
+    clock = iter([0.0, 10.0, 170.0])
+    monkeypatch.setattr(multivm, "time", SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None))
+    vm = SimpleNamespace(uuid="vm-7", periods=[[START, stop]])
+
+    multivm._settle(lambda: snapshots.append([final]), snapshots, [vm])
+
+    assert {event["id"] for event in multivm._collect(snapshots, vm)} == {"old", "final"}
 
 
 def _heartbeat(
@@ -95,6 +268,147 @@ def _serve(monkeypatch: pytest.MonkeyPatch, events: list[dict[str, Any]]) -> Met
     collector = MeteringCollector(base_url="http://echo-adapter.example.test")
     monkeypatch.setattr(collector, "_fetch_events", lambda *_args: events)
     return collector
+
+
+@pytest.mark.parametrize("envelope_tenant", ["tenant1", "other-tenant", None])
+def test_multivm_validates_cloud_event_tenant(envelope_tenant: str | None) -> None:
+    end = START + timedelta(seconds=60)
+    event = _heartbeat("vm-event", START, end, "60", project=None)
+    event["osactenant"] = envelope_tenant
+    event["data"]["billing_dimensions"].update(boot_disk_size_gib="20", template="template1", catalog="catalog1")
+    vm = SimpleNamespace(
+        uuid="vm-7",
+        tenant="tenant1",
+        image="rhel-9",
+        template="template1",
+        catalog="catalog1",
+        type_at=START,
+        periods=[[START, end]],
+    )
+
+    if envelope_tenant == vm.tenant:
+        multivm._validate(vm, [event], instance_type="m-small", deployment="test/deployment")
+    else:
+        with pytest.raises(AssertionError, match="wrong envelope tenant"):
+            multivm._validate(vm, [event], instance_type="m-small", deployment="test/deployment")
+
+
+@pytest.mark.parametrize(("start_us", "end_us", "valid"), [(1, 0, True), (2, 0, False), (0, -1, False), (-1, 0, False)])
+def test_multivm_allows_only_one_microsecond_underbilling_at_running_start(
+    start_us: int, end_us: int, valid: bool
+) -> None:
+    end = START + timedelta(seconds=60)
+    billed_start = START + timedelta(microseconds=start_us)
+    billed_end = end + timedelta(microseconds=end_us)
+    quantity = f"{(billed_end - billed_start).total_seconds():.6f}"
+    event = _heartbeat("vm-event", billed_start, billed_end, quantity, project=None)
+    event["data"]["billing_dimensions"].update(boot_disk_size_gib="20", template="template1", catalog="catalog1")
+    vm = SimpleNamespace(
+        uuid="vm-7",
+        tenant="tenant1",
+        image="rhel-9",
+        template="template1",
+        catalog="catalog1",
+        type_at=START,
+        periods=[[START, end]],
+    )
+    if valid:
+        multivm._validate(vm, [event], instance_type="m-small", deployment="test/deployment")
+    else:
+        with pytest.raises(AssertionError, match="billed count"):
+            multivm._validate(vm, [event], instance_type="m-small", deployment="test/deployment")
+
+
+@pytest.mark.parametrize("versions", [(0,), (1,), (0, 1)])
+@pytest.mark.parametrize("validator", ["multivm", "outage"])
+def test_regression_validation_accepts_both_versions_and_cross_version_corrections(
+    versions: tuple[int, ...], validator: str
+) -> None:
+    end = START + timedelta(seconds=60)
+    dimensions = {"boot_disk_size_gib": "20", "template": "template1", "catalog": "catalog1"}
+    positive = _heartbeat("positive", START, end, "60.000000", project=None)
+    positive["data"]["billing_dimensions"].update(dimensions)
+    positive["type"] = SUPPORTED_HEARTBEAT_TYPES[versions[0]]
+    events = [positive]
+    if len(versions) == 2:
+        correction = _heartbeat("correction", START, end, "-60.000000", project=None)
+        replacement = _heartbeat("replacement", START, end, "60.000000", project=None)
+        for event in (correction, replacement):
+            event["type"] = SUPPORTED_HEARTBEAT_TYPES[versions[1]]
+            event["data"]["billing_dimensions"].update(dimensions)
+        events += [correction, replacement]
+    if validator == "multivm":
+        vm = SimpleNamespace(
+            uuid="vm-7",
+            tenant="tenant1",
+            image="rhel-9",
+            template="template1",
+            catalog="catalog1",
+            type_at=START,
+            periods=[[START, end]],
+        )
+        multivm._validate(vm, events, instance_type="m-small", deployment="test/deployment")
+        events[0]["type"] = "osac.resource.heartbeat.v3"
+        with pytest.raises(AssertionError, match="unexpected event type"):
+            multivm._validate(vm, events, instance_type="m-small", deployment="test/deployment")
+    else:
+        kwargs = dict(
+            vm_id="vm-7",
+            tenant="tenant1",
+            running=START,
+            stopping=end,
+            expected_dimensions=dimensions,
+            type_at=START,
+            expected_type="m-small",
+            clock_tolerance=timedelta(0),
+        )
+        outage._validate(events, **kwargs)
+        events[0]["type"] = "osac.resource.heartbeat.v3"
+        with pytest.raises(AssertionError, match="incorrect event type"):
+            outage._validate(events, **kwargs)
+
+
+@pytest.mark.parametrize("event_type", SUPPORTED_HEARTBEAT_TYPES)
+def test_dual_version_poll_and_event_validation(monkeypatch: pytest.MonkeyPatch, event_type: str) -> None:
+    event = _heartbeat("matching", START, START + timedelta(minutes=1), "60.000000")
+    event["type"] = event_type
+    collector = MeteringCollector(base_url="http://echo-adapter.example.test")
+    monkeypatch.setattr(
+        collector, "get_all_events", lambda requested, _resource: [event] if event_type == requested else []
+    )
+    matched = collector.heartbeat_with_dimensions(
+        "vm-7",
+        {"instance_type": "m-small"},
+        resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+        event_types=SUPPORTED_HEARTBEAT_TYPES,
+    )
+    assert matched is event
+    collector.verify_event(matched, resource_id="vm-7", event_types=SUPPORTED_HEARTBEAT_TYPES)
+    if event_type != HEARTBEAT_TYPE:
+        with pytest.raises(AssertionError, match="Wrong type"):
+            collector.verify_event(matched, resource_id="vm-7")
+        assert (HEARTBEAT_TYPE, "vm-7") not in collector._verified
+
+
+def test_dual_version_timeout_does_not_report_legacy_as_unsupported(monkeypatch: pytest.MonkeyPatch) -> None:
+    collector, _ = _script_event_reads(monkeypatch, [], [], [], [])
+    reads = []
+
+    def should_not_read(_url: str) -> object:
+        reads.append(_url)
+        return []
+
+    monkeypatch.setattr(metering_core, "read_echo_snapshot", should_not_read)
+    with pytest.raises(StuckState) as exc:
+        collector.heartbeat_with_dimensions(
+            "vm-7",
+            {"instance_type": "m-small"},
+            resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
+            event_types=SUPPORTED_HEARTBEAT_TYPES,
+            timeout=20,
+        )
+    assert "this test expects" not in str(exc.value)
+    assert not reads
 
 
 def _patch_billing_waits(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -639,6 +953,7 @@ def test_heartbeat_with_dimensions_timeout_distinguishes_disconnected_reads(
 ) -> None:
     responses: list[list[dict[str, Any]] | None] = [None] * 6 if disconnected else [[], []]
     collector, read_times = _script_event_reads(monkeypatch, *responses)
+    monkeypatch.setattr(metering_core, "read_echo_snapshot", lambda _url: [])
 
     with pytest.raises(StuckState, match="heartbeat of vm-7 with dimensions") as error:
         collector.heartbeat_with_dimensions(
@@ -652,6 +967,41 @@ def test_heartbeat_with_dimensions_timeout_distinguishes_disconnected_reads(
     else:
         assert error.value.__cause__ is None
         assert read_times == [0, 10]
+
+
+@pytest.mark.parametrize("resource_matches", [True, False])
+def test_heartbeat_timeout_reports_legacy_events_only_for_the_requested_resource(
+    monkeypatch: pytest.MonkeyPatch, resource_matches: bool
+) -> None:
+    collector, _ = _script_event_reads(monkeypatch, [], [])
+    event = _heartbeat("legacy", START, START + timedelta(minutes=1), "60.000000")
+    event["type"] = "osac.resource.heartbeat.v1"
+    event["osacresourceid"] = "vm-7" if resource_matches else "other-vm"
+    event["data"]["resource_id"] = event["osacresourceid"]
+    monkeypatch.setattr(metering_core, "read_echo_snapshot", lambda _url: [event])
+
+    with pytest.raises(StuckState) as error:
+        collector.heartbeat_with_dimensions(
+            "vm-7", {"instance_type": "m-small"}, resource_kind=WaitResourceKind.COMPUTE_INSTANCE, timeout=20
+        )
+
+    assert ("heartbeat.v1 events for this resource" in str(error.value)) is resource_matches
+    if resource_matches:
+        assert HEARTBEAT_TYPE in str(error.value)
+        assert "deployed OSAC release" in str(error.value)
+
+
+def test_heartbeat_timeout_is_preserved_when_diagnostic_snapshot_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    collector, _ = _script_event_reads(monkeypatch, [], [])
+
+    def unavailable(_url: str) -> object:
+        raise OSError("echo snapshot unavailable")
+
+    monkeypatch.setattr(metering_core, "read_echo_snapshot", unavailable)
+    with pytest.raises(StuckState, match="heartbeat of vm-7 with dimensions"):
+        collector.heartbeat_with_dimensions(
+            "vm-7", {"instance_type": "m-small"}, resource_kind=WaitResourceKind.COMPUTE_INSTANCE, timeout=20
+        )
 
 
 def test_assert_no_events_recovers_after_disconnected_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -687,3 +1037,52 @@ def test_assert_no_events_checks_for_overbilling_after_disconnected_read(
         collector.assert_no_events(HEARTBEAT_TYPE, "vm-7", since=START.isoformat(), within=within)
 
     assert read_times == [0, 2, 4, recovered_at]
+
+
+@pytest.mark.parametrize("recovered", [True, False])
+def test_outage_interruption_attempts_all_restores_and_verifies_recovery(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, recovered: bool
+) -> None:
+    client = SimpleNamespace(
+        namespace="osac", base_args=lambda: ["oc"], get_json=lambda **_kwargs: {"spec": {"replicas": 1}}
+    )
+    calls: list[tuple[str, ...]] = []
+    waits: list[dict[str, int]] = []
+
+    def fake_run(*args: str) -> None:
+        calls.append(args)
+        if args[-2:] == (f"deployment/{outage._DEPLOYMENTS[0]}", "--replicas=1"):
+            raise KeyboardInterrupt("restore interrupted")
+
+    def fake_wait(_client: object, counts: dict[str, int]) -> None:
+        waits.append(counts.copy())
+        if len(waits) == 3 and not recovered:
+            raise RuntimeError("deployment not ready")
+
+    monkeypatch.setattr(outage, "run", fake_run)
+    monkeypatch.setattr(outage, "_wait_deployments", fake_wait)
+    state = {"started": False, "restored": False}
+    with (
+        pytest.raises(KeyboardInterrupt, match="restore interrupted") as raised,
+        outage._fulfillment_outage(client, tmp_path, state),
+    ):
+        pass
+
+    assert [args[-2] for args in calls[-3:]] == [f"deployment/{name}" for name in outage._DEPLOYMENTS]
+    assert len(waits) == 3
+    assert state["restored"] is recovered
+    assert f"verified={recovered}" in raised.value.__notes__[0]
+    if not recovered:
+        assert "deployment not ready" in raised.value.__notes__[0]
+        assert "Restore the original replica counts manually" in raised.value.__notes__[0]
+
+
+def test_outage_partial_result_records_evidence_and_limitation(tmp_path: Path) -> None:
+    node = SimpleNamespace(user_properties=[])
+    outage._record_partial_result(node, tmp_path)
+
+    properties = dict(node.user_properties)
+    assert properties["osac_metering_outage_status"] == "partial_pass"
+    assert properties["osac_metering_outage_evidence"] == str(tmp_path)
+    assert "physical VM stop time" in properties["osac_metering_outage_limitation"]
+    assert "event attribution" in properties["osac_metering_outage_verified"]

@@ -153,6 +153,13 @@ func Cmd() *cobra.Command {
 		grpcAuthnTrustedTokenIssuersFlagHelp,
 	)
 	flags.StringVar(
+		&runner.args.bootstrapAdminIssuer,
+		"bootstrap-admin-issuer",
+		"",
+		"Trusted OIDC issuer for cloud provider admin bootstrap. Defaults to the sole trusted issuer. "+
+			"With multiple trusted issuers, bootstrap requires an explicit selection.",
+	)
+	flags.StringVar(
 		&runner.args.aapSecretReaderIssuer,
 		"aap-secret-reader-issuer",
 		"",
@@ -247,6 +254,7 @@ type runnerContext struct {
 		trustedTokenIssuers      []string
 		aapSecretReaderIssuer    string
 		controllerOAuthIssuer    string
+		bootstrapAdminIssuer     string
 		tenancyLogic             string
 		tokenSignerCrt           string
 		tokenSignerKey           string
@@ -280,6 +288,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err != nil {
 		return fmt.Errorf("failed to resolve controller OAuth issuer: %w", err)
 	}
+	bootstrapAdminIssuer, err := auth.ResolveBootstrapAdminIssuer(c.args.trustedTokenIssuers, c.args.bootstrapAdminIssuer)
+	if err != nil {
+		return fmt.Errorf("invalid --bootstrap-admin-issuer configuration: %w", err)
+	}
 	excludedIPv4CIDRs, err := servers.ParseExcludedIPv4CIDRs(c.args.networkingExcludedIPv4CIDRs)
 	if err != nil {
 		return fmt.Errorf("invalid --networking-excluded-ipv4-cidrs: %w", err)
@@ -302,6 +314,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Get the dependencies from the context:
 	c.logger = logging.LoggerFromContext(ctx)
+	if bootstrapAdminIssuer == "" {
+		c.logger.WarnContext(ctx, "Cloud provider admin bootstrap is disabled because no trusted issuer was selected",
+			slog.String("issuer_flag", "--bootstrap-admin-issuer"))
+	}
 	c.logger.InfoContext(ctx, "Service enablement",
 		slog.Any("enabled", c.args.services.EnabledServices()),
 		slog.Bool("quota", c.args.services.Quota),
@@ -604,11 +620,20 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		return fmt.Errorf("failed to create private users server: %w", err)
 	}
 
+	privateRoleBindingsServer, err := newPrivateRoleBindingsServer(ResourceServerDeps{
+		Logger: c.logger, PrivateAttributionLogic: privateAttributionLogic,
+		TenancyLogic: tenancyLogic, MetricsRegisterer: metricsRegisterer,
+	}, permissionCatalog)
+	if err != nil {
+		return err
+	}
+
 	// Create the user provisioner:
 	c.logger.InfoContext(ctx, "Creating user provisioner for JIT provisioning")
 	userProvisioner, err := provisioners.NewUserProvisioner().
 		SetLogger(c.logger).
 		SetUsersServer(privateUsersServer).
+		SetBootstrapAdmin(bootstrapAdminIssuer, privateRoleBindingsServer).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create user provisioner: %w", err)
@@ -882,20 +907,21 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Register all filterable resources' public and private servers:
 	resourceServers, err := RegisterResourceServers(ctx, grpcServer, ResourceServerDeps{
-		Logger:                   c.logger,
-		PrivateAttributionLogic:  privateAttributionLogic,
-		PublicAttributionLogic:   publicAttributionLogic,
-		TenancyLogic:             tenancyLogic,
-		ControllerOAuthIssuer:    controllerOAuthIssuer,
-		MetricsRegisterer:        metricsRegisterer,
-		HubScheme:                hubScheme,
-		SecretStore:              secretStore,
-		TierResolver:             tierResolver,
-		PrivateUsersServer:       privateUsersServer,
-		PermissionCatalog:        permissionCatalog,
-		Services:                 c.args.services,
-		NetworkingSettings:       networkingSettings,
-		QuotaDefaultLimitScanner: quotaDefaultLimitScanner,
+		Logger:                    c.logger,
+		PrivateAttributionLogic:   privateAttributionLogic,
+		PublicAttributionLogic:    publicAttributionLogic,
+		TenancyLogic:              tenancyLogic,
+		ControllerOAuthIssuer:     controllerOAuthIssuer,
+		MetricsRegisterer:         metricsRegisterer,
+		HubScheme:                 hubScheme,
+		SecretStore:               secretStore,
+		TierResolver:              tierResolver,
+		PrivateUsersServer:        privateUsersServer,
+		PrivateRoleBindingsServer: privateRoleBindingsServer,
+		PermissionCatalog:         permissionCatalog,
+		Services:                  c.args.services,
+		NetworkingSettings:        networkingSettings,
+		QuotaDefaultLimitScanner:  quotaDefaultLimitScanner,
 	})
 	if err != nil {
 		return err

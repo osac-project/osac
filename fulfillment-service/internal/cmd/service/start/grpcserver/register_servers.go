@@ -53,6 +53,9 @@ type ResourceServerDeps struct {
 	// called. It's threaded through here so registration still happens in one place.
 	PrivateUsersServer privatev1.UsersServer
 
+	// PrivateRoleBindingsServer is built early when used by the JIT user provisioner.
+	PrivateRoleBindingsServer privatev1.RoleBindingsServer
+
 	PermissionCatalog *catalog.Catalog
 
 	Services *services.Flags
@@ -76,6 +79,20 @@ type ResourceServers struct {
 	PrivateComputeInstancesServer privatev1.ComputeInstancesServer
 	PrivateSecretsServer          privatev1.SecretsServer
 	HubClientProvider             servers.HubClientProvider
+}
+
+func newPrivateRoleBindingsServer(deps ResourceServerDeps, permissionCatalog *catalog.Catalog) (*servers.PrivateRoleBindingsServer, error) {
+	server, err := servers.NewPrivateRoleBindingsServer().
+		SetLogger(deps.Logger).
+		SetAttributionLogic(deps.PrivateAttributionLogic).
+		SetTenancyLogic(deps.TenancyLogic).
+		SetMetricsRegisterer(deps.MetricsRegisterer).
+		SetPermissionCatalog(permissionCatalog).
+		Build()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create private role bindings server: %w", err)
+	}
+	return server, nil
 }
 
 // registerBillingResourceServers registers the private billing APIs separately from the ordinary resource servers
@@ -793,17 +810,12 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	}
 	publicv1.RegisterRoleBindingsServer(registrar, roleBindingsServer)
 
-	// Create the private role bindings server:
-	deps.Logger.InfoContext(ctx, "Creating private role bindings server")
-	privateRoleBindingsServer, err := servers.NewPrivateRoleBindingsServer().
-		SetLogger(deps.Logger).
-		SetAttributionLogic(deps.PrivateAttributionLogic).
-		SetTenancyLogic(deps.TenancyLogic).
-		SetMetricsRegisterer(deps.MetricsRegisterer).
-		SetPermissionCatalog(permissionCatalog).
-		Build()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create private role bindings server: %w", err)
+	privateRoleBindingsServer := deps.PrivateRoleBindingsServer
+	if privateRoleBindingsServer == nil {
+		privateRoleBindingsServer, err = newPrivateRoleBindingsServer(deps, permissionCatalog)
+		if err != nil {
+			return nil, err
+		}
 	}
 	privatev1.RegisterRoleBindingsServer(registrar, privateRoleBindingsServer)
 

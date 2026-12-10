@@ -105,3 +105,16 @@ jobs:
     suite: vmaas-netris
     workflow: e2e-pr-vmaas-netris.yml
     filters: [connectivity]
+  # The same suite on a deployment with the lab VAST storage endpoint (`storage-enabled`), which adds
+  # tests/e2e/networking/vmaas/test_vmaas_networking_storage.py. Manual only until it has a green
+  # run: `/test vmaas-netris-vast` or its checkbox. Drop `manual_only` then to let the decision pick
+  # it for networking changes and the merge queue run it (its jobs are already in e2e-queue.yml).
+  # The periodic run is osac-test-infra's e2e-vmaas-netris-vast-caller.yml (06:12 UTC), next to the
+  # other Netris schedules.
+  e2e-vmaas-netris-vast:
+    kind: e2e
+    check: "E2E / VMaaS Netris VAST Full Install"
+    suite: vmaas-netris-vast
+    workflow: e2e-pr-vmaas-netris-vast.yml
+    manual_only: true
+    filters: [connectivity]

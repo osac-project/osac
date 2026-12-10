@@ -80,6 +80,17 @@ moved coverage.
 `test_12b`..`test_12d` bill an ExternalIP and a NATGateway on the module's own VMs, network and
 routed pool. They send no traffic and skip when the metering echo adapter cannot be found.
 
+## VMaaS Netris with the VAST storage endpoint
+
+`vmaas-netris-vast` is the same VMaaS Netris suite on a deployment that also has the lab VAST
+endpoint: OSAC is installed with the storage endpoint enabled, `deploy-storage` pulls the published
+golden image, and `prepare-suite` registers the `vast-nfs` / `vast-block` tiers. The extra coverage is
+`tests/e2e/networking/vmaas/test_vmaas_networking_storage.py`, which checks that a ComputeInstance's
+root disk lands on the tier's StorageClass and that the guest reaches the NFS export through the
+tenant NATGateway. It is manual only (`/test vmaas-netris-vast` or its checkbox) until it has a green
+run, and it is scheduled nightly at 06:12 UTC by osac-test-infra's `e2e-vmaas-netris-vast-caller.yml`,
+offset from the plain Netris slots so the two do not compete for a metal host.
+
 ## Stretched VMaaS/BMaaS networking
 
 The stretched networking suite checks shared-subnet connectivity between a

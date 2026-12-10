@@ -244,13 +244,23 @@ var _ = Describe("Totals", func() {
 		Expect(rows[0].Key).NotTo(Equal(rows[1].Key))
 	})
 
+	It("accepts a heartbeat of an older published version", func() {
+		totals := NewTotals()
+
+		v1 := heartbeat("event-v1", "60.000000", smallDimensions)
+		v1.SetType("osac.resource.heartbeat.v1")
+		accepted, err := totals.Add(v1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(accepted).To(BeTrue())
+	})
+
 	It("rejects an event it cannot read", func() {
 		totals := NewTotals()
 
 		unknownType := heartbeat("event-1", "60.000000", smallDimensions)
 		unknownType.SetType("osac.resource.heartbeat.v99")
 		_, err := totals.Add(unknownType)
-		Expect(err).To(MatchError(ContainSubstring("not \"osac.resource.heartbeat.v2\"")))
+		Expect(err).To(MatchError(ContainSubstring("no published schema version names event type \"osac.resource.heartbeat.v99\"")))
 
 		notANumber := heartbeat("event-2", "soon", smallDimensions)
 		_, err = totals.Add(notANumber)

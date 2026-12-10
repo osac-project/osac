@@ -56,7 +56,9 @@ export const BillingPage = () => {
   const providerName = providerStatus?.providerKey
     ? billingProviderDisplayName(providerStatus.providerKey)
     : t('billing provider');
-  const accountList = validBillingAccounts(accounts.data?.items ?? []);
+  const accountList = validBillingAccounts(accounts.data?.items ?? []).filter(
+    (account) => (account.status?.displayName ?? '').trim() !== '',
+  );
   const assignmentList = assignments.data?.items ?? [];
   const currentAssignments = assignmentList.filter(isCurrentAssignment);
   const tenantList = tenants.data?.items ?? [];

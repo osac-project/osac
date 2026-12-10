@@ -721,7 +721,9 @@ func (s *PrivateTenantBillingAssignmentsServer) assign(
 			}
 			var duplicate bool
 			if err := tx.QueryRow(dupCtx, `select exists (select 1 from billing_accounts
-				where data->'status'->>'external_billing_account_id' = $1 and id <> $2)`, value, excludeAccountID).
+				where data->'status'->>'external_billing_account_id' = $1 and id <> $2)
+				or exists (select 1 from tenants where data #>> '{spec,external_billing_id}' = $1 and id <> $3)`,
+				value, excludeAccountID, in.TenantID).
 				Scan(&duplicate); err != nil {
 				return false, err
 			}

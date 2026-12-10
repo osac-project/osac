@@ -1946,6 +1946,19 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 			return response.GetObject()
 		}
 
+		It("Rejects an id that another tenant already uses", func() {
+			createTenant("billing-owner", "acct-taken")
+			spec := &privatev1.TenantSpec{}
+			spec.SetExternalBillingId("acct-taken")
+			_, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Metadata: privatev1.Metadata_builder{Name: "billing-duplicate"}.Build(),
+					Spec:     spec,
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.AlreadyExists), "%v", err)
+		})
+
 		It("Stores the id on create and returns it from Get and List", func() {
 			created := createTenant("billing-tenant", "acct-1")
 			Expect(created.GetSpec().GetExternalBillingId()).To(Equal("acct-1"))

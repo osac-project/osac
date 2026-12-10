@@ -156,6 +156,8 @@ data:
 {{ $.Files.Get "files/hooks/ensure-mcp-exchange-secret.sh" | indent 4 }}
   reconcile-aap-reader-client.sh: |
 {{ $.Files.Get "files/hooks/reconcile-aap-reader-client.sh" | indent 4 }}
+  keycloak-json.py: |
+{{ $.Files.Get "files/hooks/keycloak-json.py" | indent 4 }}
 ---
 apiVersion: v1
 kind: Secret

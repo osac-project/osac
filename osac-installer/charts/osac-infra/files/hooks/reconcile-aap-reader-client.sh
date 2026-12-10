@@ -10,6 +10,11 @@ KEYCLOAK_ADMIN_DIR=/etc/keycloak/admin
 REALM_ADMIN_URL="${KEYCLOAK_URL}/admin/realms/osac"
 CLIENTS_URL="${REALM_ADMIN_URL}/clients"
 REALM_RAW_PATH="${REALM_RAW_PATH:-/realm-raw/realm.json}"
+JSON_HELPER="$(dirname "${BASH_SOURCE[0]}")/keycloak-json.py"
+
+keycloak_json() {
+    python3 "${JSON_HELPER}" "$@"
+}
 
 keycloak_curl() {
     curl --fail --silent --show-error --cacert "${KEYCLOAK_CA_FILE}" \
@@ -22,7 +27,7 @@ admin_token=$(
         --data 'grant_type=password' --data 'client_id=admin-cli' \
         --data-urlencode "username@${KEYCLOAK_ADMIN_DIR}/admin-username" \
         --data-urlencode "password@${KEYCLOAK_ADMIN_DIR}/admin-password" \
-        | jq -er '.access_token'
+        | keycloak_json access-token
 )
 keycloak_admin() {
     keycloak_curl --header @<(printf 'Authorization: Bearer %s\n' "${admin_token}") "$@"
@@ -33,14 +38,12 @@ reconcile_client() {
     local client_secret="$2"
     local client_definition client_uuid method url
 
-    client_definition=$(jq -ce --arg client_id "${client_id}" \
-        'first(.clients[] | select(.clientId == $client_id))' "${REALM_RAW_PATH}")
+    client_definition=$(keycloak_json client-definition "${REALM_RAW_PATH}" "${client_id}")
 
     client_uuid=$(
         keycloak_admin --get "${CLIENTS_URL}" \
             --data-urlencode "clientId=${client_id}" --data 'exact=true' \
-            | jq -r --arg client_id "${client_id}" \
-                '[.[] | select(.clientId == $client_id) | .id][0] // ""'
+            | keycloak_json client-id "${client_id}"
     )
     method=POST
     url="${CLIENTS_URL}"
@@ -50,8 +53,8 @@ reconcile_client() {
     fi
 
     echo "Reconciling Keycloak client ${client_id}..."
-    printf '%s' "${client_definition}" \
-        | jq -c --arg secret "${client_secret}" '.secret = $secret' \
+    printf '%s' "${client_secret}" \
+        | keycloak_json set-secret "${client_definition}" \
         | keycloak_admin --request "${method}" "${url}" \
             --header 'Content-Type: application/json' --data-binary @- >/dev/null
 
@@ -62,31 +65,8 @@ reconcile_client() {
         realm_scopes=$(keycloak_admin "${REALM_ADMIN_URL}/client-scopes")
         default_scopes=$(keycloak_admin "${url}/default-client-scopes")
         optional_scopes=$(keycloak_admin "${url}/optional-client-scopes")
-        scope_changes=$(jq -nr \
-            --argjson client "${client_definition}" \
-            --argjson realm "${realm_scopes}" \
-            --argjson defaults "${default_scopes}" \
-            --argjson optional "${optional_scopes}" '
-                def changes($kind; $desired; $current):
-                    ($desired | sort) as $desired_sorted
-                    | ($current | map(.name)) as $current_names
-                    | (
-                        $current
-                        | map(. as $scope | select(($desired_sorted | index($scope.name)) == null))
-                        | sort_by(.name)[]
-                        | "DELETE \($kind) \(.id)"
-                    ),
-                    (
-                        $desired_sorted[]
-                        | . as $name
-                        | select(($current_names | index($name)) == null)
-                        | ([$realm[] | select(.name == $name) | .id][0]
-                            // error("Required client scope \($name) is missing from the realm.")) as $scope_id
-                        | "PUT \($kind) \($scope_id)"
-                    );
-                changes("default"; $client.defaultClientScopes; $defaults),
-                changes("optional"; $client.optionalClientScopes; $optional)
-            ')
+        scope_changes=$(keycloak_json scope-changes \
+            "${client_definition}" "${realm_scopes}" "${default_scopes}" "${optional_scopes}")
         if [[ -n "${scope_changes}" ]]; then
             while read -r change_method kind scope_id; do
                 keycloak_admin --request "${change_method}" "${url}/${kind}-client-scopes/${scope_id}"

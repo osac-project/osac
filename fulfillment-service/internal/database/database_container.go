@@ -251,6 +251,14 @@ func (c *Container) Start(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to create shared user: %w", err)
 	}
+	_, err = c.adminConn.Exec(ctx, "create role osac_audit_consumer login")
+	if err != nil {
+		return fmt.Errorf("failed to create audit consumer role: %w", err)
+	}
+	_, err = c.adminConn.Exec(ctx, "grant osac_audit_consumer to "+containerTemplateUser)
+	if err != nil {
+		return fmt.Errorf("failed to grant audit consumer role to template user: %w", err)
+	}
 
 	// Create the template database with all migrations applied. New instances that don't request a specific
 	// migration version will be cloned from this template instead of running migrations from scratch.

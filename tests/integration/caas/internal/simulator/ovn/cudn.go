@@ -115,6 +115,11 @@ func (object *VTEP) DeepCopyObject() runtime.Object {
 
 	copy := *object
 	object.DeepCopyInto(&copy.ObjectMeta)
+
+	if object.Spec.CIDRs != nil {
+		copy.Spec.CIDRs = append([]string{}, object.Spec.CIDRs...)
+	}
+
 	copy.Status.Conditions = append([]metav1.Condition(nil), object.Status.Conditions...)
 
 	return &copy

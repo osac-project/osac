@@ -79,11 +79,13 @@
   group: integration
   kind: it-caas
   timeout: 180  # Kind setup, local image builds and both integration suites
+  artifact_suffix: -caas-default
   filters: [integration-tests-caas]
 - id: Integration test (CaaS networking / Netris)
   group: integration
   kind: it-caas
   timeout: 120
+  artifact_suffix: -caas-netris
   extra_values: values/networking/netris.yaml
   test_suites: networking
   ginkgo_label_filter: "caas-it && networking-smoke"
@@ -92,6 +94,7 @@
   group: integration
   kind: it-caas
   timeout: 120
+  artifact_suffix: -caas-agentless-net
   extra_values: values/networking/agentless-net.yaml
   test_suites: networking
   ginkgo_label_filter: "caas-it && networking-smoke"

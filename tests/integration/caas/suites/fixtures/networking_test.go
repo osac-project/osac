@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -39,6 +41,8 @@ var _ = Describe("BMaaS operator availability", func() {
 var _ = Describe("Netris fixture admin access", func() {
 	It("uses the fixture HTTPS certificate for loopback-only admin calls", func(ctx SpecContext) {
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer GinkgoRecover()
+
 			Expect(r.URL.Path).To(Equal("/__admin/state"))
 
 			_, _ = w.Write([]byte(`{"ready":true}`))
@@ -58,6 +62,25 @@ var _ = Describe("Netris fixture admin access", func() {
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(body)).To(Equal(`{"ready":true}`))
+	})
+
+	It("reports early kubectl port-forward failures", func(ctx SpecContext) {
+		kubectl := filepath.Join(GinkgoT().TempDir(), "kubectl")
+		err := os.WriteFile(kubectl, []byte("#!/bin/sh\nprintf '%s\\n' 'fixture kubectl failure' >&2\nexit 42\n"), 0o700)
+		Expect(err).NotTo(HaveOccurred())
+
+		previousPath := os.Getenv("PATH")
+		Expect(os.Setenv("PATH", filepath.Dir(kubectl)+string(os.PathListSeparator)+previousPath)).To(Succeed())
+		DeferCleanup(func() {
+			Expect(os.Setenv("PATH", previousPath)).To(Succeed())
+		})
+
+		port, stop, err := startNetrisAdminPortForward(ctx, "osac")
+		Expect(port).To(BeZero())
+		Expect(stop).To(BeNil())
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("exit status 42"))
+		Expect(err.Error()).To(ContainSubstring("fixture kubectl failure"))
 	})
 
 	It("rejects non-HTTPS, non-loopback, and non-admin URLs", func() {

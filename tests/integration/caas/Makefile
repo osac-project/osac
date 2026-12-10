@@ -62,6 +62,7 @@ AGENTLESS_FIXTURE_MOUNT := $(AGENTLESS_FIXTURE_ROOT)/worker-workspace
 AGENTLESS_FIXTURE_NODE_PATH := /osac-agentless-fixture
 AGENTLESS_FAKE_WORKSPACE := $(AGENTLESS_FIXTURE_MOUNT)/caas
 AGENTLESS_KIND_CONFIG := $(AGENTLESS_FIXTURE_ROOT)/kind-config.yaml
+NETRIS_SECRET_VALUES_FILE := $(AGENTLESS_FIXTURE_ROOT)/netris-secret-values.yaml
 override KIND_CONFIG := $(AGENTLESS_KIND_CONFIG)
 export AGENTLESS_FAKE_WORKSPACE
 INSTALLER_ARGS = PLATFORM=kind PROFILE=dev NS=$(NS) KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" KUBECONFIG="$$KUBECONFIG"
@@ -72,11 +73,16 @@ EXTRA_VALUES ?=
 EXTRA_VALUE_FILES := $(strip $(EXTRA_VALUES))
 $(foreach values_file,$(EXTRA_VALUE_FILES),$(if $(wildcard $(values_file)),,$(error EXTRA_VALUES file does not exist: $(values_file))))
 EXTRA_VALUE_ARGS = $(foreach values_file,$(EXTRA_VALUE_FILES),-f "$(values_file)")
+NETRIS_PROFILE := $(filter netris.yaml,$(notdir $(EXTRA_VALUE_FILES)))
+ifneq ($(NETRIS_PROFILE),)
+NETRIS_SECRET_VALUES_ARG := -f "$(NETRIS_SECRET_VALUES_FILE)"
+NETRIS_SECRET_VALUES_DEP := _netris-secret-values
+endif
 
 BOOTSTRAP_ARGS = $(BOOTSTRAP_IMAGE_ARGS) \
   --set-string networking.agentlessFixtureNodePath=$(AGENTLESS_FIXTURE_NODE_PATH) \
   --set-string "project.url=$$PROJECT_URL" --set-string "project.commit=$$PROJECT_COMMIT"
-OSAC_VALUES := -f $(INSTALLER_DIR)/values/dev/kind-instance.yaml -f values/instance.yaml $(EXTRA_VALUE_ARGS) \
+OSAC_VALUES := -f $(INSTALLER_DIR)/values/dev/kind-instance.yaml -f values/instance.yaml $(EXTRA_VALUE_ARGS) $(NETRIS_SECRET_VALUES_ARG) \
   --set-string global.osacDeploymentId=$(NS)/osac
 OSAC_APPLY = helm upgrade --install osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) \
   --namespace $(NS) --create-namespace --wait --timeout 40m
@@ -124,7 +130,7 @@ help:
 # Lifecycle: persistent preparation completes before integration suites start.
 .PHONY: prepare test fixtures run
 
-prepare: _namespace-check _prepare-check _kubeconfig-check _agentless-fixture-prepare
+prepare: _namespace-check _prepare-check _kubeconfig-check
 	@printf 'AWX commit: %s\n' "$$PROJECT_COMMIT"
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	  if ! GIT_TERMINAL_PROMPT=0 git clone --quiet --bare --filter=tree:0 -- "$$PROJECT_URL" "$$tmp/repo"; then \
@@ -215,14 +221,24 @@ _prepare-platform:
 	$(MAKE) _infrastructure
 	$(MAKE) _go-images
 
-_infrastructure: _namespace-check _helm-check
+_infrastructure: _namespace-check _helm-check _agentless-fixture-prepare
 	@$(select-kind-kubeconfig); \
 	$(MAKE) -C $(INSTALLER_DIR) install-infra $(INSTALLER_ARGS) KIND_KUBECONFIG="$$kind_kubeconfig" \
 	  KIND_CONFIG="$(KIND_CONFIG)" KIND_FAKE_CRDS=false
+# Keep host cleanup access while setting up the AWX worker's private state files.
 	$(CONTAINER_TOOL) exec --user 0 "$(KIND_CLUSTER_NAME)-control-plane" \
-	  chown 1000:1000 "$(AGENTLESS_FIXTURE_NODE_PATH)/caas/network.sqlite3"
-	$(CONTAINER_TOOL) exec --user 0 "$(KIND_CLUSTER_NAME)-control-plane" \
-	  chmod 0600 "$(AGENTLESS_FIXTURE_NODE_PATH)/caas/network.sqlite3"
+	  sh -c '\
+	    workspace="$$1"; \
+	    mkdir -p "$$workspace/dhcp"; \
+	    chown 1000:0 "$$workspace" "$$workspace/dhcp"; \
+	    chmod 2770 "$$workspace" "$$workspace/dhcp"; \
+	    chown 1000:0 "$$workspace/network.sqlite3"; \
+	    chmod 0600 "$$workspace/network.sqlite3"; \
+	    find "$$workspace" -maxdepth 1 -type f -name "network.sqlite3*.lock" \
+	      -exec chown 1000:0 {} + -exec chmod 0600 {} +; \
+	    chown 0:0 "$$workspace/switch.json"; \
+	    chmod 0660 "$$workspace/switch.json" \
+	  ' _ "$(AGENTLESS_FIXTURE_NODE_PATH)/caas"
 	$(MAKE) -C $(INSTALLER_DIR) helm-devstack-deps
 	helm upgrade --install osac-devstack $(INSTALLER_DIR)/charts/osac-devstack \
 	  --namespace $(NS) --create-namespace -f values/awx.yaml --set osacNamespace=$(NS) \
@@ -248,7 +264,7 @@ _ee-image-load: _kubeconfig-check
 	$(call kind-load-image,$(EE_IMAGE))
 
 # Native APIs, AWX inputs and provider infrastructure precede application controller startup.
-_deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check
+_deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check $(NETRIS_SECRET_VALUES_DEP)
 	$(MAKE) _networking-fixture-apis
 	kubectl --namespace $(NS) create configmap caas-it-netris-fake \
 	  --from-file=fake_netris.py=$(ROOT_DIR)/osac-aap/tests/integration/fixtures/netris/fake_netris.py \
@@ -305,7 +321,7 @@ _simulator-image-load: _kubeconfig-check
 	fi
 
 # Internal check helpers; unit execution stays separate from static/chart checks.
-.PHONY: _agentless-fixture-prepare _mod-check _chart-check _helm-check _prepare-check _kubeconfig-check _namespace-check
+.PHONY: _agentless-fixture-prepare _netris-secret-values _mod-check _chart-check _helm-check _prepare-check _kubeconfig-check _namespace-check
 
 _agentless-fixture-prepare:
 	@set -euo pipefail; \
@@ -319,11 +335,23 @@ _agentless-fixture-prepare:
 	  python3 "$(ROOT_DIR)/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" \
 	    --workspace "$(AGENTLESS_FIXTURE_MOUNT)" --job-workspace "$(AGENTLESS_FIXTURE_NODE_PATH)" \
 	    --project-root-in-job /runner/project/osac-aap --tenant caas-it --fixture-name caas >/dev/null; \
-	  chmod 0777 "$(AGENTLESS_FAKE_WORKSPACE)"; \
-	  find "$(AGENTLESS_FAKE_WORKSPACE)" -type f -exec chmod 0666 {} +; \
 	  python3 "$(ROOT_DIR)/tests/integration/caas/scripts/kind_config_with_extra_mount.py" \
 	    "$(BASE_KIND_CONFIG)" "$(AGENTLESS_FIXTURE_MOUNT)" "$(AGENTLESS_FIXTURE_NODE_PATH)" \
 	    "$(KIND_CONFIG)"
+
+ifneq ($(NETRIS_PROFILE),)
+_netris-secret-values:
+	@set -euo pipefail; \
+	  umask 077; \
+	  mkdir -p "$(AGENTLESS_FIXTURE_ROOT)"; \
+	  chmod 0700 "$(AGENTLESS_FIXTURE_ROOT)"; \
+	  rm -f "$(NETRIS_SECRET_VALUES_FILE)"; \
+	  python3 -c 'import json,pathlib,secrets,sys; p=pathlib.Path(sys.argv[1]); data={"aap":{"instanceGroups":{"networkFulfillment":{"secret":{"NETRIS_PASSWORD":secrets.token_urlsafe(32)}}}}}; p.write_text(json.dumps(data) + chr(10), encoding="utf-8"); p.chmod(0o600)' \
+	    "$(NETRIS_SECRET_VALUES_FILE)"
+else
+_netris-secret-values:
+	@:
+endif
 _namespace-check:
 	@if [[ "$(NS)" != "osac" ]]; then \
 	  echo 'ERROR: CaaS integration requires NS=osac; Fulfillment IT and AWX setup use the fixed osac namespace.' >&2; \
@@ -336,7 +364,7 @@ _mod-check:
 
 _chart-check: BOOTSTRAP_CHECK_ARGS := $(BOOTSTRAP_IMAGE_ARGS) \
   --set-string project.commit=0000000000000000000000000000000000000000 --set bootstrap.enabled=true
-_chart-check: _helm-check prepare-crds
+_chart-check: _helm-check prepare-crds $(NETRIS_SECRET_VALUES_DEP)
 	helm lint charts/bootstrap --strict $(BOOTSTRAP_CHECK_ARGS)
 	helm template caas-it charts/bootstrap --namespace $(NS) --include-crds $(BOOTSTRAP_CHECK_ARGS) >/dev/null
 	helm lint charts/providers --strict

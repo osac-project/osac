@@ -14,8 +14,8 @@ on:  # yamllint disable-line rule:truthy
     - cron: '47 */12 * * *'
   # Invoked as a parallel "box" by nightly-build.yaml.
   workflow_call:
-    # Flake detection passes a fixed commit and a label appended to saved log names.
-    # Empty defaults keep other callers' checkout and log names unchanged.
+    # Flake detection can pass a fixed commit and an extra label for its log names.
+    # Each matrix leg also appends its own suffix so parallel artifacts stay distinct.
     inputs:
       commit:
         description: Commit to check out; empty uses the triggering commit
@@ -66,7 +66,7 @@ jobs:
       dir: ${{ matrix.dir || '' }}
       cmd: ${{ matrix.cmd || '' }}
       timeout: ${{ matrix.timeout || 360 }}
-      artifact_suffix: ${{ inputs.artifact_suffix || '' }}
+      artifact_suffix: ${{ format('{0}{1}', matrix.artifact_suffix || '', inputs.artifact_suffix || '') }}
       extra_values: ${{ matrix.extra_values || '' }}
       test_suites: ${{ matrix.test_suites || '' }}
       ginkgo_label_filter: ${{ matrix.ginkgo_label_filter || '' }}

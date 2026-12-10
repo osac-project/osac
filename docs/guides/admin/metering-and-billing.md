@@ -222,9 +222,13 @@ tenant id or a provider-native account id.
 
 The token is limited to 256 characters. An assignment create or update with a
 longer token fails with gRPC `INVALID_ARGUMENT`, and the error names the tenant
-external billing ID field and its limit. During billing account discovery, a tenant whose stored token fails this check is skipped with
-a warning, so one bad token does not stop discovery for other accounts or count
-as a provider outage.
+external billing ID field and its limit. Discovery uses the same limit when it
+copies a linked account's provider token into the tenant. A tenant whose stored
+token fails this check is skipped with a warning and keeps its previous token,
+so one bad token does not stop discovery for other accounts or count as a
+provider outage. The billing provider stays the source of truth: the walk
+completes and stores every account it can, and only the affected tenant's token
+stays behind until the assignment or the provider value is fixed.
 
 Any reader granted the heartbeat topics can read the copied value. Treat it as
 a routing label the billing system uses to route the charge. Reassignment

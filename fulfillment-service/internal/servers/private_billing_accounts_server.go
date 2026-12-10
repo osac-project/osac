@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"buf.build/go/protovalidate"
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/grpc/codes"
@@ -630,6 +631,9 @@ func (s *PrivateBillingAccountsServer) syncLinkedBillingTenants(ctx context.Cont
 		return err
 	}
 	rows.Close()
+	// The provider is the source of truth and the walk must reach the end, so a tenant that cannot hold the
+	// provider's token is skipped with a warning instead of failing discovery for every other account. The stored
+	// tenant token is left unchanged.
 	for _, item := range linked {
 		var externalBillingAccountID string
 		if connectedToActiveAccount(item.connectionState, item.accountState) {
@@ -640,6 +644,12 @@ func (s *PrivateBillingAccountsServer) syncLinkedBillingTenants(ctx context.Cont
 			return err
 		}
 		if err = s.attribution.PersistExternalBillingID(ctx, stored.GetObject(), externalBillingAccountID); err != nil {
+			var validationErr *protovalidate.ValidationError
+			if errors.As(err, &validationErr) {
+				s.logger.WarnContext(ctx, "Skipping tenant external billing ID sync after validation failure",
+					slog.String("tenant_id", item.id))
+				continue
+			}
 			return err
 		}
 	}

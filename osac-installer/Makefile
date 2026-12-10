@@ -1868,6 +1868,7 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 		nfs_node="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
 			--show-only templates/vast-node.yaml)"; \
 		rg -q 'serviceAccountName: csi-driver-vast-node-nfs' <<< "$$nfs_node"; \
+		test "$$(rg -c '^          resources:$$' <<< "$$nfs_node")" -eq 2; \
 		nfs_sockets="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
 			--show-only templates/node-daemonset.yaml \
 			--set node.vendorSockets=vast/NFS=/var/lib/kubelet/custom/csi.sock)"; \

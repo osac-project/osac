@@ -226,6 +226,22 @@ vendors:
       # to it.
       nfs:
         enabled: false
+        # Defaults match the vendor chart's node.resources.csiVastPlugin and
+        # node.resources.nfsServices.
+        resources:
+          plugin:
+            limits:
+              memory: 500Mi
+            requests:
+              cpu: 200m
+              memory: 300Mi
+          nfsServices:
+            limits:
+              cpu: 100m
+              memory: 128Mi
+            requests:
+              cpu: 10m
+              memory: 64Mi
     node:
       socketPath: /var/lib/kubelet/plugins/csi.vast.vastdata.com
 

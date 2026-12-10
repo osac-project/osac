@@ -141,12 +141,16 @@ spec:
       # hostPID is left off: the vendor needs it only for NFS mTLS.
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
+      # No liveness or readiness probes, as in the vendor chart's node
+      # DaemonSet and the other node plugins in this chart.
       containers:
         - name: csi-nfs-services
           image: {{ $image | quote }}
           args:
             - run-nfs-services
             - --services=statd,rpcbind
+          resources:
+            {{- toYaml .Values.vendors.vast.protocols.nfs.resources.nfsServices | nindent 12 }}
           securityContext:
             privileged: true
             allowPrivilegeEscalation: true
@@ -174,6 +178,8 @@ spec:
               value: "false"
             - name: X_CSI_NFS_SERVICES_WAIT
               value: statd,rpcbind
+          resources:
+            {{- toYaml .Values.vendors.vast.protocols.nfs.resources.plugin | nindent 12 }}
           securityContext:
             privileged: true
             capabilities:

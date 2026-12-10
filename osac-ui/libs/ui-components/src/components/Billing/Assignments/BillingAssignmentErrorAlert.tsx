@@ -1,4 +1,4 @@
-import { Alert } from '@patternfly/react-core';
+import { Alert, AlertGroup } from '@patternfly/react-core';
 
 import type { BillingAssignmentAlert } from './billingAssignment';
 import { useTranslation } from '../../../hooks/useTranslation';
@@ -13,16 +13,20 @@ const BillingAssignmentErrorAlert = ({ alert }: BillingAssignmentErrorAlertProps
 
   if (alert.variant === 'warning') {
     return (
-      <Alert variant="warning" title={alert.title} isInline>
-        {alert.message}
-      </Alert>
+      <AlertGroup isLiveRegion>
+        <Alert variant="warning" title={alert.title} isInline>
+          {alert.message}
+        </Alert>
+      </AlertGroup>
     );
   }
 
   return (
-    <Alert variant="danger" title={t('Billing assignment failed')} isInline>
-      {getErrorMessage(alert.error)}
-    </Alert>
+    <AlertGroup isLiveRegion>
+      <Alert variant="danger" title={t('Billing assignment failed')} isInline>
+        {getErrorMessage(alert.error)}
+      </Alert>
+    </AlertGroup>
   );
 };
 

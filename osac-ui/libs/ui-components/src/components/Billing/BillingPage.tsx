@@ -1,5 +1,12 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { Alert, EmptyState, EmptyStateBody, Stack, StackItem } from '@patternfly/react-core';
+import {
+  Alert,
+  AlertGroup,
+  EmptyState,
+  EmptyStateBody,
+  Stack,
+  StackItem,
+} from '@patternfly/react-core';
 
 import {
   BillingAccountState,
@@ -122,7 +129,9 @@ export const BillingPage = () => {
         {operationErrorAlert && <StackItem>{operationErrorAlert}</StackItem>}
         {operationResult && (
           <StackItem>
-            <Alert variant="success" title={operationResult} isInline />
+            <AlertGroup isLiveRegion>
+              <Alert variant="success" title={operationResult} isInline />
+            </AlertGroup>
           </StackItem>
         )}
         <StackItem>

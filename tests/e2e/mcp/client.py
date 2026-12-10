@@ -139,11 +139,11 @@ class MCPClient:
                 envelope = json.loads(text)
             except json.JSONDecodeError:
                 envelope = {"message": text}
-        if not isinstance(envelope, dict):
-            envelope = {"message": text}
-        missing_fields = {"category", "grpc_code", "retryable"} - envelope.keys()
-        if missing_fields:
-            raise MCPProtocolError(f"MCP tool {name} returned an invalid error envelope: {sorted(missing_fields)}")
+            if not isinstance(envelope, dict):
+                envelope = {"message": text}
+            missing_fields = {"category", "grpc_code", "retryable"} - envelope.keys()
+            if missing_fields:
+                raise MCPProtocolError(f"MCP tool {name} returned an invalid error envelope: {sorted(missing_fields)}")
             raise MCPToolError(name, envelope)
         structured_content = result.get("structuredContent")
         if require_structured and not isinstance(structured_content, dict):

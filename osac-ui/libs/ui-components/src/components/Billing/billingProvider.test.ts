@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { billingProviderDisplayName } from './billing-provider';
+import { billingProviderDisplayName } from './billingProvider';
 
 describe('billingProviderDisplayName', () => {
   it('uses the provider display name for M360', () => {

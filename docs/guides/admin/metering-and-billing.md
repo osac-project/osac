@@ -266,9 +266,6 @@ A provider that is named but cannot be used, from incomplete settings to an
 empty or unreadable credential file or a CA bundle with no certificate, stays
 configured and reports `UNAVAILABLE`, as does one whose health check fails.
 
-To exercise the billing console against a provider in a local Kind cluster,
-see [Test the billing UI locally with M360](../developer/billing-ui-local-testing.md).
-
 ## Catalog pricing cache
 
 The fulfillment service keeps two catalog answers in memory for a short time, so

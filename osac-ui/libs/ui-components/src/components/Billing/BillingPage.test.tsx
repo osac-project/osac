@@ -730,10 +730,8 @@ describe('BillingPage', () => {
       await screen.findByText('Assignment re-submitted: Billing connected'),
     ).toBeInTheDocument();
     expect(updateRequest?.object?.id).toBe('assignment-2');
-    expect(updateRequest?.object?.metadata?.name).toBe('tenant-b-billing');
-    expect(updateRequest?.object?.metadata?.tenant).toBe('tenant-b');
     expect(updateRequest?.object?.spec?.billingAccount?.id).toBe('acct-pending');
-    expect(updateRequest?.updateMask?.paths).toEqual(['spec.billing_account']);
+    expect(updateRequest?.updateMask?.paths).toEqual(['spec.billing_account.id']);
     await waitFor(() => expectExternalIdOnlyIn(accountsTable(), linkedTenantsTable()));
   });
 

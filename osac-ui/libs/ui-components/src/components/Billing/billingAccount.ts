@@ -6,12 +6,14 @@ import {
   TenantBillingAssignmentConnectionState,
 } from '@osac/types/private';
 
-export const isValidBillingAccount = (account: BillingAccount): boolean =>
-  (account.status?.displayName ?? '').trim() !== '' ||
-  account.status?.state === BillingAccountState.ACTIVE;
+import { cel } from '../../api/cel';
 
-export const validBillingAccounts = (accounts: BillingAccount[]): BillingAccount[] =>
-  accounts.filter(isValidBillingAccount);
+export const BILLING_ACCOUNT_LIST_FILTER = cel<BillingAccount>((filter) =>
+  filter.or(
+    filter.field('status.displayName').notEquals(''),
+    filter.field('status.state').equals(BillingAccountState.ACTIVE),
+  ),
+);
 
 export const billingAccountDisplayName = (account: BillingAccount, t: TFunction): string =>
   (account.status?.displayName ?? '').trim() !== ''

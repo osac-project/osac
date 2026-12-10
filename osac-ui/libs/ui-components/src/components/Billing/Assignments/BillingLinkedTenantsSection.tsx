@@ -14,7 +14,7 @@ import BillingAssignmentsTable from './BillingAssignmentsTable';
 import PendingBillingAssignmentPanel from './PendingBillingAssignmentPanel';
 import { useTranslation } from '../../../hooks/useTranslation';
 import ListPageBody from '../../Page/ListPageBody';
-import BillingErrorState from '../BillingErrorState';
+import QueryErrorState from '../../Resource/QueryErrorState';
 
 interface BillingLinkedTenantsSectionProps {
   assignments: TenantBillingAssignment[];
@@ -44,7 +44,7 @@ const BillingLinkedTenantsSection = ({
   const renderContent = () => {
     if (assignmentsError) {
       return (
-        <BillingErrorState title={t('Could not load linked tenants')} error={assignmentsError} />
+        <QueryErrorState title={t('Could not load linked tenants')} error={assignmentsError} />
       );
     }
     if (assignmentsLoading) {

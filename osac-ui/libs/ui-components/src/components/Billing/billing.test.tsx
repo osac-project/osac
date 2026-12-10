@@ -165,10 +165,13 @@ describe('billing API hooks', () => {
 
     let updated;
     await act(async () => {
-      updated = await hooks.result.current.update.mutateAsync(assignment);
+      updated = await hooks.result.current.update.mutateAsync({
+        id: assignment.id,
+        spec: { billingAccount: { id: billingAccount.id } },
+      });
     });
     expect(updated).toMatchObject({ object: { id: 'assignment-1' } });
-    expect(updateMaskPaths).toEqual(['spec.billing_account']);
+    expect(updateMaskPaths).toEqual(['spec.billing_account.id']);
     await waitFor(() => expect(calls).toEqual({ accounts: 3, assignments: 3 }));
   });
 });

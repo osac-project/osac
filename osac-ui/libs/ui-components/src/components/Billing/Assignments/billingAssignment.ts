@@ -14,8 +14,7 @@ import {
   billingAccountAvailabilityLabel,
   billingAccountDisplayName,
   isBillingAccountSelectable,
-  validBillingAccounts,
-} from '../../Tenant/billing-account';
+} from '../billingAccount';
 
 export const PENDING_REMEDIATION_REASON = 'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED';
 
@@ -70,6 +69,8 @@ export const billingAccountSelectOptions = (
   });
 };
 
+// The reason has no enum; it is the message prefix.
+// See proto/private/osac/private/v1/tenant_billing_assignment_type.proto:75.
 export const hasPendingRemediation = (assignment: TenantBillingAssignment) =>
   assignment.status?.connectionState === TenantBillingAssignmentConnectionState.PENDING &&
   assignment.status.message?.startsWith(`${PENDING_REMEDIATION_REASON}:`) === true;
@@ -115,7 +116,7 @@ export const refetchBillingLists = async (
   }
   return {
     ok: true as const,
-    accounts: validBillingAccounts(accountsResult.data?.items ?? []),
+    accounts: accountsResult.data?.items ?? [],
     assignments: assignmentsResult.data?.items ?? [],
   };
 };
@@ -151,14 +152,7 @@ export const createAssignmentAfterRevalidation = async (
 
 export const assignmentUpdateObject = (assignment: TenantBillingAssignment, accountId: string) => ({
   id: assignment.id,
-  metadata: {
-    name: assignment.metadata?.name,
-    tenant: assignment.metadata?.tenant,
-    project: assignment.metadata?.project,
-    version: assignment.metadata?.version,
-  },
   spec: { billingAccount: { id: accountId } },
-  status: { effectiveFromTimestamp: assignment.status?.effectiveFromTimestamp },
 });
 
 export const assignmentSelectionMessage = (

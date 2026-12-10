@@ -9,14 +9,13 @@ import {
 } from '@osac/types/private';
 
 import {
+  BILLING_ACCOUNT_LIST_FILTER,
   billingAccountAvailabilityLabel,
   billingAccountDisplayName,
   billingAccountStateLabel,
   isBillingAccountSelectable,
-  isValidBillingAccount,
   tenantBillingAssignmentStateLabel,
-  validBillingAccounts,
-} from './billing-account';
+} from './billingAccount';
 
 const t = ((key: string, options?: Record<string, string>) =>
   options
@@ -29,36 +28,11 @@ const t = ((key: string, options?: Record<string, string>) =>
 const account = (id: string, displayName?: string, state = BillingAccountState.ACTIVE) =>
   create(BillingAccountSchema, { id, status: { displayName, state } });
 
-describe('isValidBillingAccount', () => {
-  it('keeps active accounts with or without a display name', () => {
-    expect(isValidBillingAccount(account('a', 'Production'))).toBe(true);
-    expect(isValidBillingAccount(account('b'))).toBe(true);
-  });
-
-  it('treats a whitespace-only name as missing', () => {
-    expect(isValidBillingAccount(account('c', '   '))).toBe(true);
-    expect(isValidBillingAccount(account('d', ' Production '))).toBe(true);
-  });
-
-  it.each([BillingAccountState.INACTIVE, BillingAccountState.UNKNOWN])(
-    'still drops blank-label account in state %s',
-    (state) => {
-      expect(isValidBillingAccount(account('e', ' ', state))).toBe(false);
-    },
-  );
-});
-
-describe('validBillingAccounts', () => {
-  it('keeps active unnamed accounts and filters blank non-active accounts in order', () => {
-    const named = account('a', 'Alpha');
-    const unnamedActive = account('b', ' ');
-    const unnamedInactive = account('c', undefined, BillingAccountState.INACTIVE);
-    const unnamedUnknown = account('d', undefined, BillingAccountState.UNKNOWN);
-    const namedLast = account('e', 'Gamma');
-
-    expect(
-      validBillingAccounts([named, unnamedInactive, unnamedActive, unnamedUnknown, namedLast]),
-    ).toEqual([named, unnamedActive, namedLast]);
+describe('BILLING_ACCOUNT_LIST_FILTER', () => {
+  it('asks the server for named accounts and active accounts', () => {
+    expect(BILLING_ACCOUNT_LIST_FILTER).toBe(
+      '(this.status.display_name != "" || this.status.state == 1)',
+    );
   });
 });
 

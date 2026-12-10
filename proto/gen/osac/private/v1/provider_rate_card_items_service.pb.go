@@ -52,7 +52,7 @@ type ProviderRateCardItemsListRequest struct {
 	// billing account. A missing or non-connected assignment fails with FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE.
 	// A connected account in state INACTIVE fails with FAILED_PRECONDITION/ACCOUNT_INACTIVE; any other non-ACTIVE state
 	// fails with FAILED_PRECONDITION/ACCOUNT_STATE_UNKNOWN. Both messages include the billing account id. All failures
-	// occur before any provider call.
+	// occur before any provider call. Omitting tenant_id skips these checks and returns the global rates.
 	// The rates are the provider's global rates for each service; no tenant-specific rates apply.
 	// The tenant identifier is never sent to the provider or used as a provider account correlation value.
 	TenantId *string `protobuf:"bytes,5,opt,name=tenant_id,json=tenantId,proto3,oneof" json:"tenant_id,omitempty"`
@@ -260,7 +260,7 @@ type ProviderRateCardItemsListRequest_builder struct {
 	// billing account. A missing or non-connected assignment fails with FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE.
 	// A connected account in state INACTIVE fails with FAILED_PRECONDITION/ACCOUNT_INACTIVE; any other non-ACTIVE state
 	// fails with FAILED_PRECONDITION/ACCOUNT_STATE_UNKNOWN. Both messages include the billing account id. All failures
-	// occur before any provider call.
+	// occur before any provider call. Omitting tenant_id skips these checks and returns the global rates.
 	// The rates are the provider's global rates for each service; no tenant-specific rates apply.
 	// The tenant identifier is never sent to the provider or used as a provider account correlation value.
 	TenantId *string

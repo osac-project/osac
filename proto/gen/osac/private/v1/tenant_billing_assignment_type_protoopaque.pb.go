@@ -97,7 +97,7 @@ func (x TenantBillingAssignmentConnectionState) Number() protoreflect.EnumNumber
 type TenantBillingState int32
 
 const (
-	// Unset. Never reported by the server.
+	// Unset. Also reported for a link row with no or an unrecognized connection state.
 	TenantBillingState_TENANT_BILLING_STATE_UNSPECIFIED TenantBillingState = 0
 	// Billing is configured, but the tenant has no current assignment.
 	TenantBillingState_TENANT_BILLING_STATE_NOT_ASSIGNED TenantBillingState = 1

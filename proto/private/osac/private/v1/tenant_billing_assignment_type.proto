@@ -44,7 +44,7 @@ enum TenantBillingAssignmentConnectionState {
 }
 
 enum TenantBillingState {
-  // Unset. Never reported by the server.
+  // Unset. Also reported for a link row with no or an unrecognized connection state.
   TENANT_BILLING_STATE_UNSPECIFIED = 0;
 
   // Billing is configured, but the tenant has no current assignment.

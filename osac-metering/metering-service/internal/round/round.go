@@ -255,6 +255,10 @@ func (r *Round) Once(ctx context.Context, tenant string, roundTime time.Time) er
 		if !connected && !billingOff {
 			// Heartbeats name the account while the tenant is connected to it, and keep
 			// a tenant-configured token while billing is off and no assignment exists.
+			// A tenant with no stored billing state yet is not attributed until its next
+			// event carries one.
+			r.logger.Info("billing account not attributed: billing state is not connected or billing off",
+				"tenant", tenant, "billing_state", billingState)
 			billingID = ""
 		}
 	}

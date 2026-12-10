@@ -211,6 +211,28 @@ var _ = Describe("upgradeCluster", func() {
 		}.Build()
 	}
 
+	It("scopes the target lookup to the selected tenant", func() {
+		tenantCtx := config.TenantIntoContext(ctx, "tenant-a")
+		clusters := &mockClustersClient{
+			listFunc: func(_ context.Context, req *publicv1.ClustersListRequest, _ ...grpc.CallOption) (*publicv1.ClustersListResponse, error) {
+				Expect(req.GetFilter()).To(Equal(
+					`(this.id == "cluster-id" || this.metadata.name == "cluster-id") && this.metadata.tenant == "tenant-a"`,
+				))
+				return clusterList(cluster("cluster-id")), nil
+			},
+			updateFunc: func(_ context.Context, req *publicv1.ClustersUpdateRequest, _ ...grpc.CallOption) (*publicv1.ClustersUpdateResponse, error) {
+				return publicv1.ClustersUpdateResponse_builder{Object: req.GetObject()}.Build(), nil
+			},
+		}
+		versions := &mockClusterVersionsClient{
+			listFunc: func(_ context.Context, _ *publicv1.ClusterVersionsListRequest, _ ...grpc.CallOption) (*publicv1.ClusterVersionsListResponse, error) {
+				return versionList(version("4-17-0", "4.17.0")), nil
+			},
+		}
+
+		Expect(upgradeCluster(tenantCtx, clusters, versions, console, "cluster-id", "4-17-0")).To(Succeed())
+	})
+
 	It("resolves the target name-first and sends only spec.version", func() {
 		clusters := &mockClustersClient{
 			listFunc: func(_ context.Context, req *publicv1.ClustersListRequest, _ ...grpc.CallOption) (*publicv1.ClustersListResponse, error) {

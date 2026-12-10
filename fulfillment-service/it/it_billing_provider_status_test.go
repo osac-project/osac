@@ -674,16 +674,16 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 
 	It("lists provider rate-card items through the deployed M360 adapter", func(ctx context.Context) {
 		By("seeding a catalog item locked to a known instance type before the first rate-card read")
-		instanceTypeID := createCatalogItemComputeInstanceTypeFixture(ctx)
+		instanceTypeID := createComputeInstanceTypeFixture(ctx)
 		instanceType, err := privatev1.NewInstanceTypesClient(tool.InternalView().AdminConn()).Get(ctx,
 			privatev1.InstanceTypesGetRequest_builder{Id: instanceTypeID}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		instanceTypeName := instanceType.GetObject().GetMetadata().GetName()
 		Expect(instanceTypeName).ToNot(BeEmpty())
-		template := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
+		template := createComputeInstanceTemplateFixture(ctx, nil, nil)
 		item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(),
 			publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: "shared"}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: "shared"}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{

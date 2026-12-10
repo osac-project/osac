@@ -378,6 +378,9 @@ aap:
         DNS_ZONE: ""
         EXTERNAL_ACCESS_BASE_DOMAIN: ""
         EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS: ""
+        # Provider-reserved IPv4 range (first-last) for guest ingress VIPs.
+        # Required by the CI CaaS template (osac.templates.ocp_ci_small).
+        CI_GUEST_INGRESS_IP_RANGE: ""
         EXTERNAL_ACCESS_API_INTERNAL_NETWORK: ""
         HOSTED_CLUSTER_BASE_DOMAIN: ""
         HOSTED_CLUSTER_CONTROLLER_AVAILABILITY_POLICY: ""

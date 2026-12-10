@@ -113,7 +113,7 @@ func upgradeCluster(
 	console *terminal.Console,
 	clusterRef, versionRef string,
 ) error {
-	cluster, err := lookup.Find(clusterRef, "cluster", func(filter string, limit int32) ([]*publicv1.Cluster, error) {
+	cluster, err := lookup.FindScoped(ctx, clusterRef, "cluster", func(filter string, limit int32) ([]*publicv1.Cluster, error) {
 		response, err := clusters.List(ctx, publicv1.ClustersListRequest_builder{
 			Filter: proto.String(filter),
 			Limit:  proto.Int32(limit),

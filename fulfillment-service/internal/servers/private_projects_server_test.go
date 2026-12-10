@@ -226,10 +226,14 @@ var _ = Describe("Private projects server", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// Delete the project:
-		_, err = privateServer.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{
+		deleteResponse, err := privateServer.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{
 			Id: createResp.Object.Id,
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		deleted := deleteResponse.GetObject()
+		Expect(deleted).ToNot(BeNil())
+		Expect(deleted.GetId()).To(Equal(createResp.Object.Id))
+		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 	})
 
 	It("Deletes the project's quota outbox rows with the accepted delete", func() {
@@ -258,10 +262,14 @@ var _ = Describe("Private projects server", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// Delete the project:
-		_, err = privateServer.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{
+		deleteResponse, err := privateServer.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{
 			Id: createResp.Object.Id,
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		deleted := deleteResponse.GetObject()
+		Expect(deleted).ToNot(BeNil())
+		Expect(deleted.GetId()).To(Equal(createResp.Object.Id))
+		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 		// The project's rows are gone, and the tenant's own stayed:
 		var count int
@@ -286,10 +294,14 @@ var _ = Describe("Private projects server", func() {
 		project := projects[0]
 
 		// Delete it:
-		_, err = privateServer.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{
+		deleteResponse, err := privateServer.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{
 			Id: project.GetId(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		deleted := deleteResponse.GetObject()
+		Expect(deleted).ToNot(BeNil())
+		Expect(deleted.GetId()).To(Equal(project.GetId()))
+		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 	})
 
 	It("Can re-create the default project after it was deleted", func() {
@@ -303,10 +315,14 @@ var _ = Describe("Private projects server", func() {
 		project := projects[0]
 
 		// Delete it:
-		_, err = privateServer.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{
+		deleteResponse, err := privateServer.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{
 			Id: project.GetId(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		deleted := deleteResponse.GetObject()
+		Expect(deleted).ToNot(BeNil())
+		Expect(deleted.GetId()).To(Equal(project.GetId()))
+		Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 		// Re-create it:
 		createResponse, err := privateServer.Create(ctx, privatev1.ProjectsCreateRequest_builder{

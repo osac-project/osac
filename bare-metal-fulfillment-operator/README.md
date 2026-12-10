@@ -82,26 +82,11 @@ With `pool: osac`, a claimed Machine uses two of NICo's ten label pairs. The
 second is `osac.openshift.io/bmi-uid`. Each distinct profile
 label, additional pool label and optional logical-port MAC map takes one slot.
 The Instance Type UUID and default manager use no slots. If a claim's labels
-exceed NICo's limit, the assignment fails with an explicit error rather than
-silently skipping the Machine.
+exceed NICo's limit, the assignment fails with an explicit error.
 
 This adapter covers inventory. Running the full operator with NICo also requires
 a management backend. For inventory the NICo identity needs the tenant-admin
 role and effective `targetedInstanceCreation` for the site.
-
-For a live check, prepare a Ready NoDpu host using the
-[Machine-a-Tron guide](https://github.com/kaponco/ncp-dsx-nico-deploy/blob/main/machine-a-tron-testing-guide.md).
-On NICo v2.3.5, `dell_poweredge_r750` supports `dpu_per_host_count = 0`.
-Enable the NICo REST API, assign the Machine to a NICo Instance Type, and give
-it a dedicated test pool label. Create the test tenant’s allocation at that site,
-then grant it `targetedInstanceCreation` there. Run the test from this component.
-
-```bash
-OSAC_NICO_SIMULATOR_CONFIG=/path/to/inventory.yaml \
-OSAC_NICO_SIMULATOR_MACHINE_ID='MACHINE_ID' \
-OSAC_NICO_SIMULATOR_TYPE_ID='INSTANCE_TYPE_UUID' \
-go test ./internal/inventory -run '^TestNICoSimulatorInventory$' -count=1
-```
 
 ### Logical port MAC mappings
 

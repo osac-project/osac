@@ -289,7 +289,7 @@ func (c *NICoClient) AssignHost(ctx context.Context, inventoryHostID string, bar
 	}
 
 	host := nicoToHost(updated, c.hostClass)
-	host.Available = true
+	host.Available = updated.Status == nico.MachineStatusReady
 	return host, nil
 }
 

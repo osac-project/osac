@@ -85,7 +85,7 @@ describe('assignmentNameForTenant', () => {
 });
 
 describe('billingAccountSelectOptions', () => {
-  it('labels each account with its availability and disables unavailable accounts', () => {
+  it('shows only active accounts and disables linked accounts', () => {
     const accounts = [
       account('account-a'),
       account('account-b'),
@@ -108,22 +108,10 @@ describe('billingAccountSelectOptions', () => {
         description: 'Already linked',
         isDisabled: true,
       },
-      {
-        value: 'account-c',
-        label: 'account-c — Billing account inactive',
-        description: 'Billing account inactive',
-        isDisabled: true,
-      },
-      {
-        value: 'account-d',
-        label: 'account-d — Billing account state unknown',
-        description: 'Billing account state unknown',
-        isDisabled: true,
-      },
     ]);
   });
 
-  it('keeps the tenant current account enabled even when its state is inactive', () => {
+  it('omits a tenant current account when its state is inactive', () => {
     const accounts = [account('account-a'), account('account-c', BillingAccountState.INACTIVE)];
     const options = billingAccountSelectOptions(
       accounts,
@@ -134,7 +122,6 @@ describe('billingAccountSelectOptions', () => {
 
     expect(options.map(({ value, isDisabled }) => [value, isDisabled])).toEqual([
       ['account-a', false],
-      ['account-c', false],
     ]);
   });
 

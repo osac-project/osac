@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import itertools
 import shlex
 import time
@@ -699,6 +700,13 @@ def _set_manual_external_billing_id(
     )["object"]
 
 
+def _token_digest(token: str | None) -> str:
+    """Digest an attribution token for messages, so failure output never prints the live token."""
+    if token is None:
+        return "none"
+    return hashlib.sha256(token.encode()).hexdigest()[:12]
+
+
 def _linkable_billing_accounts(private_grpc: GRPCClient) -> tuple[dict[str, Any], dict[str, Any]]:
     """Two unbound ACTIVE accounts whose attribution tokens are unique across the inventory."""
     provider = private_grpc.call(service=f"{PRIVATE_API}.BillingProviderStatuses/Get")["object"]
@@ -800,7 +808,7 @@ def _wait_for_billing_account(
         until=lambda event: event is not None,
         retries=timeout // 10,
         delay=10,
-        description=f"heartbeat of {resource_id} with external_billing_account_id={account!r}",
+        description=f"heartbeat of {resource_id} with external_billing_account_id digest {_token_digest(account)}",
         resource_kind=WaitResourceKind.HEARTBEAT,
         resource_id=resource_id,
     )
@@ -951,7 +959,8 @@ def test_metering_external_billing_account_on_heartbeats(
         )
         metering.verify_event(omitted, resource_id=uuid)
         assert billing_account_id(omitted) is None, (
-            f"heartbeat named billing account {billing_account_id(omitted)!r} before the tenant had one"
+            f"heartbeat named billing account digest {_token_digest(billing_account_id(omitted))} "
+            "before the tenant had one"
         )
 
         seen = _accounts_by_event_id(metering, uuid)
@@ -961,25 +970,31 @@ def test_metering_external_billing_account_on_heartbeats(
         manual = _wait_for_billing_account(metering, uuid, None, excluding=set(seen))
         metering.verify_event(manual, resource_id=uuid)
         assert billing_account_id(manual) is None, (
-            f"heartbeat named billing account {billing_account_id(manual)!r} for a tenant with no assignment"
+            f"heartbeat named billing account digest {_token_digest(billing_account_id(manual))} "
+            "for a tenant with no assignment"
         )
 
         seen = _accounts_by_event_id(metering, uuid)
         assignment = _assign_billing_account(private_grpc, original, first)
         present = _wait_for_billing_account(metering, uuid, first_token, excluding=set(seen))
         metering.verify_event(present, resource_id=uuid)
-        assert billing_account_id(present) == first_token
+        assert _token_digest(billing_account_id(present)) == _token_digest(first_token), (
+            "heartbeat did not name the first assigned billing account"
+        )
 
         published = _accounts_by_event_id(metering, uuid)
         assignment = _assign_billing_account(private_grpc, original, second, current=assignment)
         changed = _wait_for_billing_account(metering, uuid, second_token, excluding=set(published))
         metering.verify_event(changed, resource_id=uuid)
-        assert billing_account_id(changed) == second_token
+        assert _token_digest(billing_account_id(changed)) == _token_digest(second_token), (
+            "heartbeat did not name the reassigned billing account"
+        )
 
         still = _accounts_by_event_id(metering, uuid)
         for event_id, account in published.items():
             assert still.get(event_id) == account, (
-                f"heartbeat {event_id} changed from {account!r} to {still.get(event_id)!r} "
+                f"heartbeat {event_id} changed from digest {_token_digest(account)} "
+                f"to digest {_token_digest(still.get(event_id))} "
                 "after the tenant was reassigned"
             )
     finally:

@@ -70,16 +70,20 @@ const BillingLinkedTenantsSection = ({
             tenantNames={tenantNames}
           />
         </StackItem>
-        {assignments.filter(hasPendingRemediation).map((assignment) => (
-          <StackItem key={`remediation-${assignment.id}`}>
-            <PendingBillingAssignmentPanel
-              assignment={assignment}
-              account={accountsById.get(assignment.spec?.billingAccount?.id ?? '')}
-              isSubmitting={isSubmitting && resubmittingAssignmentId === assignment.id}
-              onResubmit={onResubmit}
-            />
-          </StackItem>
-        ))}
+        {assignments.filter(hasPendingRemediation).map((assignment) => {
+          const tenantId = assignment.metadata?.tenant ?? '';
+          return (
+            <StackItem key={`remediation-${assignment.id}`}>
+              <PendingBillingAssignmentPanel
+                assignment={assignment}
+                account={accountsById.get(assignment.spec?.billingAccount?.id ?? '')}
+                tenantName={tenantId ? tenantNames.get(tenantId) || tenantId : undefined}
+                isSubmitting={isSubmitting && resubmittingAssignmentId === assignment.id}
+                onResubmit={onResubmit}
+              />
+            </StackItem>
+          );
+        })}
       </Stack>
     );
   };

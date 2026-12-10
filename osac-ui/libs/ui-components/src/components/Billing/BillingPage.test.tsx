@@ -227,7 +227,7 @@ const expandAccountsTable = async (user: UserEvent) => {
 };
 
 const remediationPanel = () =>
-  screen.getByRole('region', { name: 'Billing assignment remediation' });
+  screen.getByRole('region', { name: 'Billing assignment remediation for Beta tenant' });
 
 describe('BillingPage', () => {
   it('renders the provider intro, the balance notice, and summary counts when billing is available', async () => {
@@ -723,7 +723,7 @@ describe('BillingPage', () => {
     expect(document.body.textContent).not.toContain(RAW_PROVIDER_TEXT);
     expect(document.body.textContent).not.toMatch(/provider was updated|provider updated/i);
 
-    await user.click(screen.getByRole('button', { name: 'Re-submit assignment' }));
+    await user.click(screen.getByRole('button', { name: 'Re-submit assignment for Beta tenant' }));
 
     expect(updateRequest).toBeDefined();
     expect(
@@ -751,8 +751,10 @@ describe('BillingPage', () => {
       },
     });
 
-    await screen.findByRole('region', { name: 'Billing assignment remediation' });
-    await user.click(screen.getByRole('button', { name: 'Re-submit assignment' }));
+    await screen.findByRole('region', {
+      name: 'Billing assignment remediation for Beta tenant',
+    });
+    await user.click(screen.getByRole('button', { name: 'Re-submit assignment for Beta tenant' }));
 
     const errorText = await screen.findByText(RAW_PROVIDER_TEXT);
     expect(errorText).toBeInTheDocument();
@@ -779,8 +781,10 @@ describe('BillingPage', () => {
       },
     });
 
-    await screen.findByRole('region', { name: 'Billing assignment remediation' });
-    await user.click(screen.getByRole('button', { name: 'Re-submit assignment' }));
+    await screen.findByRole('region', {
+      name: 'Billing assignment remediation for Beta tenant',
+    });
+    await user.click(screen.getByRole('button', { name: 'Re-submit assignment for Beta tenant' }));
 
     expect(await screen.findByText(RAW_PROVIDER_TEXT)).toBeInTheDocument();
     expectExternalIdOnlyIn(accountsTable(), linkedTenantsTable(), remediationPanel());

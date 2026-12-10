@@ -59,6 +59,25 @@ describe('PendingBillingAssignmentPanel', () => {
     expect(onResubmit).toHaveBeenCalledWith(assignment);
   });
 
+  it('uses the tenant name in its accessible names and re-submits the assignment', async () => {
+    const onResubmit = vi.fn();
+    const { user } = renderWithProviders(
+      <PendingBillingAssignmentPanel
+        assignment={assignment}
+        tenantName="Alpha tenant"
+        isSubmitting={false}
+        onResubmit={onResubmit}
+      />,
+    );
+
+    expect(
+      screen.getByRole('region', { name: 'Billing assignment remediation for Alpha tenant' }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Re-submit assignment for Alpha tenant' }));
+
+    expect(onResubmit).toHaveBeenCalledWith(assignment);
+  });
+
   it('disables the action while a re-submission is in flight', () => {
     renderWithProviders(
       <PendingBillingAssignmentPanel assignment={assignment} isSubmitting onResubmit={vi.fn()} />,

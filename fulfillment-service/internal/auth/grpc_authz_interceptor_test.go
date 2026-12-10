@@ -247,33 +247,39 @@ var _ = Describe("Role authorization interceptor", func() {
 			Expect(handled).To(BeTrue())
 		})
 
-		DescribeTable("Allows platform administrators without a tenant delegation decision", func(ctx context.Context, method string) {
-			token := createKeycloakUserToken(SystemTenant, "my-user", jwt.MapClaims{
-				"iss": testRoleIssuer, "sub": CloudProviderAdminRole,
-			})
-			ctx = ContextWithToken(ctx, token)
-			handled := false
-			_, err := interceptor.UnaryServer(
-				ctx,
-				nil,
-				&grpc.UnaryServerInfo{
-					FullMethod: method,
-				},
-				func(ctx context.Context, req any) (any, error) {
-					subject := SubjectFromContext(ctx)
-					Expect(subject.User).To(Equal("my-user"))
-					Expect(subject.Tenant).To(Equal(SystemTenant))
-					Expect(subject.Tenants.Universal()).To(BeTrue())
-					_, scoped := RoleMutationDecisionFromContext(ctx)
-					Expect(scoped).To(BeFalse())
-					handled = true
-					return nil, nil
-				},
-			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(handled).To(BeTrue())
-		}, Entry("reflection", "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"),
-			Entry("public Role Create", publicv1.Roles_Create_FullMethodName),
+		DescribeTable("Allows platform administrators without a tenant delegation decision",
+			func(ctx context.Context, method string, organizations []any, homeTenant string) {
+				token := createKeycloakUserToken(SystemTenant, "my-user", jwt.MapClaims{
+					"iss": testRoleIssuer, "sub": CloudProviderAdminRole, "organization": organizations,
+				})
+				ctx = ContextWithToken(ctx, token)
+				handled := false
+				_, err := interceptor.UnaryServer(
+					ctx,
+					nil,
+					&grpc.UnaryServerInfo{
+						FullMethod: method,
+					},
+					func(ctx context.Context, req any) (any, error) {
+						subject := SubjectFromContext(ctx)
+						Expect(subject.User).To(Equal("my-user"))
+						Expect(subject.Tenant).To(Equal(SystemTenant))
+						Expect(subject.PlatformScoped).To(BeTrue())
+						Expect(subject.HomeTenant).To(Equal(homeTenant))
+						Expect(subject.Tenants.Universal()).To(BeTrue())
+						_, scoped := RoleMutationDecisionFromContext(ctx)
+						Expect(scoped).To(BeFalse())
+						handled = true
+						return nil, nil
+					},
+				)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(handled).To(BeTrue())
+			}, Entry("reflection", "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
+				[]any{SystemTenant}, SystemTenant),
+			Entry("public Role Create", publicv1.Roles_Create_FullMethodName, []any{SystemTenant}, SystemTenant),
+			Entry("public Role Create with an unknown home tenant", publicv1.Roles_Create_FullMethodName,
+				[]any{"tenant-a", "tenant-b"}, ""),
 		)
 
 		DescribeTable("Resolves a home tenant without changing the set of visible tenants",
@@ -741,6 +747,38 @@ var _ = Describe("Role authorization interceptor", func() {
 					"organization": []any{"acme"},
 				}),
 			),
+		)
+
+		DescribeTable(
+			"Classifies Keycloak service accounts on permitted writes",
+			func(ctx context.Context, token *jwt.Token, accountName string) {
+				ctx = ContextWithToken(ctx, token)
+				result, err := interceptor.UnaryServer(ctx, nil,
+					&grpc.UnaryServerInfo{FullMethod: publicv1.Clusters_Create_FullMethodName},
+					func(ctx context.Context, _ any) (any, error) {
+						return SubjectFromContext(ctx), nil
+					},
+				)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result).To(BeAssignableToTypeOf(&Subject{}))
+				subject := result.(*Subject)
+				Expect(subject.ServiceAccountName).To(Equal(accountName))
+				Expect(subject.ManagedServiceAccount).To(BeFalse())
+				Expect(subject.Tenant).To(Equal("acme"))
+			},
+			Entry("An unlisted client", createKeycloakServiceAccountToken("automation", jwt.MapClaims{
+				"organization": []any{"acme"},
+				"client_id":    "automation",
+			}), "service-account-automation"),
+			Entry("A legacy token without the client ID mapper",
+				createKeycloakServiceAccountToken("automation", jwt.MapClaims{"organization": []any{"acme"}}),
+				"service-account-automation"),
+			Entry("A login with only a service-account-shaped username",
+				createKeycloakUserToken("acme", "service-account-automation", nil), ""),
+			Entry("A conflicting client ID", createKeycloakServiceAccountToken("automation", jwt.MapClaims{
+				"organization": []any{"acme"},
+				"client_id":    "other-client",
+			}), ""),
 		)
 
 		DescribeTable(

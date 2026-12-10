@@ -167,10 +167,13 @@ var _ = Describe("Role authorization evaluator", func() {
 			decision, err := evaluator.Evaluate(ctx, identity, getSecret)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(decision).To(Equal(&AuthzDecision{
-				Allowed:        true,
-				SubjectUser:    identity.Username,
-				SubjectTenant:  SystemTenant,
-				SubjectTenants: []string{"*"},
+				Allowed:            true,
+				SubjectUser:        identity.Username,
+				SubjectTenant:      SystemTenant,
+				PlatformScoped:     true,
+				SubjectHomeTenant:  SystemTenant,
+				SubjectTenants:     []string{"*"},
+				ServiceAccountName: identity.Username,
 			}))
 		})
 
@@ -325,11 +328,35 @@ var _ = Describe("Role authorization evaluator", func() {
 			decision, err = evaluator.Evaluate(ctx, controller, method)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(decision.Allowed).To(BeTrue())
+			Expect(decision.ServiceAccountName).To(Equal(controller.Username))
+			Expect(decision.PlatformScoped).To(BeTrue())
+			Expect(decision.SubjectHomeTenant).To(Equal(SystemTenant))
 
 			client := &AuthContext{Username: "ordinary-user", Issuer: testRoleIssuer, TokenSubject: "ordinary", AuthMethod: "jwt", Groups: []any{}, RealmAccess: map[string]any{"roles": []any{"user"}}}
 			decision, err = evaluator.Evaluate(ctx, client, method)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(decision.Allowed).To(BeFalse())
+		})
+
+		It("classifies the CSI client as a service account even with administrator claims", func(ctx context.Context) {
+			evaluator, err := newTestEvaluator().Build()
+			Expect(err).NotTo(HaveOccurred())
+
+			// The administrator group does not change the verified CSI client identity.
+			identity := &AuthContext{
+				Username:        "service-account-osac-csi-driver",
+				AuthorizedParty: "osac-csi-driver",
+				AuthMethod:      "jwt",
+				Groups:          []any{"admins"},
+				Organization:    []any{"tenant-a"},
+				RealmAccess:     map[string]any{"roles": []any{"osac-csi-driver"}},
+			}
+			decision, err := evaluator.Evaluate(ctx, identity, "/osac.private.v1.Volumes/Get")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(decision.ServiceAccountName).To(Equal(identity.Username))
+			Expect(decision.SubjectTenant).To(Equal(SystemTenant))
+			Expect(decision.SubjectHomeTenant).To(Equal("tenant-a"))
+			Expect(decision.SubjectTenants).To(ContainElement("*"))
 		})
 
 		Context("With Kubernetes service account", func() {
@@ -509,6 +536,8 @@ var _ = Describe("Role authorization evaluator", func() {
 					SetManagedServiceAccountResolver(func(_ context.Context, clientID, tenant string) (*serviceaccounts.AuthorizationIdentity, error) {
 						resolverCalls++
 						return &serviceaccounts.AuthorizationIdentity{
+							ID:       "d3c4e3db-95b8-481d-8b5c-963da477da12",
+							Name:     "automation",
 							ClientID: clientID,
 							Tenant:   tenant,
 							Roles:    testBoundRoles(roles),
@@ -535,6 +564,8 @@ var _ = Describe("Role authorization evaluator", func() {
 				Expect(decision.SubjectTenant).To(Equal("tenant-a"))
 				Expect(decision.SubjectTenants).To(Equal([]string{"tenant-a"}))
 				Expect(decision.ManagedServiceAccount).To(BeTrue())
+				Expect(decision.ServiceAccountName).To(Equal("automation"))
+				Expect(decision.ServiceAccountID).To(Equal("d3c4e3db-95b8-481d-8b5c-963da477da12"))
 
 				decision, err = evaluator.Evaluate(ctx, authContext, "/osac.public.v1.Secrets/Get")
 				Expect(err).ToNot(HaveOccurred())
@@ -751,6 +782,29 @@ var _ = Describe("Role authorization evaluator", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(subject.User).To(Equal("john.doe"))
 			Expect(subject.Tenants).To(Equal(collections.NewSet("tenant-a", "tenant-b")))
+		})
+
+		It("Builds a subject that keeps the home tenant and the managed account identity", func() {
+			decision := &AuthzDecision{
+				Allowed:               true,
+				SubjectUser:           "osac-sa-tenant-a-d3c4e3db-95b8-481d-8b5c-963da477da12",
+				SubjectTenant:         SystemTenant,
+				PlatformScoped:        true,
+				SubjectHomeTenant:     "tenant-a",
+				SubjectTenants:        []string{"*"},
+				ManagedServiceAccount: true,
+				ServiceAccountName:    "automation",
+				ServiceAccountID:      "d3c4e3db-95b8-481d-8b5c-963da477da12",
+			}
+
+			subject, err := interceptor.buildSubjectFromDecision(decision)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(subject.Tenant).To(Equal(SystemTenant))
+			Expect(subject.PlatformScoped).To(BeTrue())
+			Expect(subject.HomeTenant).To(Equal("tenant-a"))
+			Expect(subject.ManagedServiceAccount).To(BeTrue())
+			Expect(subject.ServiceAccountName).To(Equal("automation"))
+			Expect(subject.ServiceAccountID).To(Equal("d3c4e3db-95b8-481d-8b5c-963da477da12"))
 		})
 
 		It("Fails when SubjectUser is empty", func() {

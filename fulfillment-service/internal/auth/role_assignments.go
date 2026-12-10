@@ -43,6 +43,8 @@ const CloudProviderAdminRoleID = "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5"
 
 const bootstrapAdminGroup = "admins"
 
+const csiClientID = "osac-csi-driver"
+
 // Canonical IDs from the database seed. An identically named replacement Role
 // must never acquire the additional scope of a built-in Role.
 var humanRoleIDs = map[string]string{
@@ -102,7 +104,15 @@ func (s *authorizationSubject) addReflectionRole(method string) {
 	}
 }
 
-func (s *authorizationSubject) usePlatformScope() {
+func (s *authorizationSubject) usePlatformScope(defaultHomeTenant string) {
+	// Preserve the original home. Only verified deployment clients have a default home.
+	if !s.decision.PlatformScoped {
+		s.decision.SubjectHomeTenant = s.decision.SubjectTenant
+		if s.decision.SubjectHomeTenant == "" {
+			s.decision.SubjectHomeTenant = defaultHomeTenant
+		}
+	}
+	s.decision.PlatformScoped = true
 	s.decision.SubjectTenant = SystemTenant
 	s.decision.SubjectTenants = []string{"*"}
 }
@@ -128,7 +138,8 @@ func (e *RoleEvaluator) assignAAPReaderRole(identity *AuthContext, method string
 	var subject authorizationSubject
 	if method == privatev1.Secrets_Get_FullMethodName && e.isAAPReader(identity) {
 		subject.decision.SubjectUser = identity.Username
-		subject.usePlatformScope()
+		subject.decision.ServiceAccountName = identity.Username
+		subject.usePlatformScope(SystemTenant)
 		subject.addRole(aapSecretReaderRoleID, SystemTenant)
 	}
 	return subject
@@ -145,7 +156,7 @@ func (e *RoleEvaluator) assignKubernetesServiceAccountRoles(username, method str
 	subject.decision.SubjectTenants = []string{namespace}
 
 	if slices.Contains(e.emergencyServiceAccounts, username) {
-		subject.usePlatformScope()
+		subject.usePlatformScope("")
 		subject.addRole(emergencyRoleID, SystemTenant)
 	} else if !projectMembershipMethods.Contains(method) {
 		subject.addRole(humanRoleIDs["tenant-user"], SharedTenant)
@@ -176,17 +187,22 @@ func (e *RoleEvaluator) assignJWT(ctx context.Context, identity *AuthContext, me
 		subject.decision.SubjectTenant = subject.decision.SubjectTenants[0]
 	}
 
+	// Identify client-credentials callers independently of the roles they are assigned.
+	if matchesClient(identity, identity.AuthorizedParty) {
+		subject.decision.ServiceAccountName = identity.Username
+	}
+
 	switch {
 	case matchesClient(identity, "osac-admin"), matchesClient(identity, controllerClientID):
-		subject.usePlatformScope()
+		subject.usePlatformScope(SystemTenant)
 		subject.addRole(platformClientRoleID, SystemTenant)
 	case matchesClient(identity, "osac-ui-backend"):
 		subject.addRole(humanRoleIDs["tenant-user"], SharedTenant)
 		subject.addReflectionRole(method)
-	case matchesClient(identity, "osac-csi-driver"):
+	case matchesClient(identity, csiClientID):
 		realmRoles, _ := identity.RealmAccess["roles"].([]any)
-		if slices.Contains(realmRoles, any("osac-csi-driver")) {
-			subject.usePlatformScope()
+		if slices.Contains(realmRoles, any(csiClientID)) {
+			subject.usePlatformScope(SystemTenant)
 			subject.addRole(csiRoleID, SystemTenant)
 			subject.addReflectionRole(method)
 		}
@@ -211,10 +227,11 @@ func (e *RoleEvaluator) isAAPReader(identity *AuthContext) bool {
 		matchesClient(identity, aapSecretReaderClientID) && slices.Contains(identity.Audiences, Audience)
 }
 
-// matchesClient ties a reserved service-account username to the authorized Keycloak client.
+// matchesClient ties a service-account username to the authorized Keycloak client.
 // Keycloak also includes client_id when the client has the corresponding protocol mapper.
 func matchesClient(identity *AuthContext, client string) bool {
-	return identity.AuthMethod == "jwt" && identity.AuthorizedParty == client && identity.Username == "service-account-"+client &&
+	return client != "" && identity.AuthMethod == "jwt" && identity.AuthorizedParty == client &&
+		identity.Username == "service-account-"+client &&
 		(identity.ClientID == "" || identity.ClientID == client)
 }
 
@@ -315,6 +332,8 @@ func (e *RoleEvaluator) assignManagedRoles(ctx context.Context, identity *AuthCo
 		SubjectTenant:         account.Tenant,
 		SubjectTenants:        []string{account.Tenant},
 		ManagedServiceAccount: true,
+		ServiceAccountName:    account.Name,
+		ServiceAccountID:      account.ID,
 	}
 	for _, binding := range account.Roles {
 		key := authz.RoleKey{Tenant: SharedTenant, ID: humanRoleIDs[binding.Name]}

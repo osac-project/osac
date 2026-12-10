@@ -402,9 +402,9 @@ var _ = Describe("UserProvisioner", func() {
 				claims["groups"] = []any{"admins"}
 			}
 			ctx = auth.ContextWithToken(ctx, &jwt.Token{Claims: claims})
-			ctx = auth.ContextWithSubject(ctx, &auth.Subject{
+			ctx = auth.ContextWithAuthenticationMethod(auth.ContextWithSubject(ctx, &auth.Subject{
 				User: username, Tenant: auth.SystemTenant, Tenants: auth.AllTenants,
-			})
+			}), "jwt")
 			return provisioner.Provision(ctx, username, auth.SystemTenant, claims)
 		}
 

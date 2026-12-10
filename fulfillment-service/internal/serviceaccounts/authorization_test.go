@@ -50,6 +50,7 @@ var _ = Describe("Service account authorization state", func() {
 		tx.EXPECT().QueryRow(gomock.Any(), gomock.Any(), accountID, "tenant-a").Return(authorizationRow{
 			values: []any{
 				accountID,
+				"automation",
 				"tenant-a",
 				[]byte(`{"osac.openshift.io/tenant":"tenant-a"}`),
 				identityJSON,
@@ -64,6 +65,7 @@ var _ = Describe("Service account authorization state", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(identity).ToNot(BeNil())
 		Expect(identity.ID).To(Equal(accountID))
+		Expect(identity.Name).To(Equal("automation"))
 		Expect(identity.Tenant).To(Equal("tenant-a"))
 		Expect(identity.ClientID).To(Equal(clientID))
 		Expect(identity.Roles).To(Equal([]serviceaccounts.BoundRole{{Key: authz.RoleKey{ID: "cd33ed2b-5a5f-4b0a-adcb-5a0a567fa511", Tenant: "shared"}, Name: "tenant-automation"}}))
@@ -79,6 +81,7 @@ var _ = Describe("Service account authorization state", func() {
 		tx.EXPECT().QueryRow(gomock.Any(), gomock.Any(), accountID, "tenant-a").Return(authorizationRow{
 			values: []any{
 				accountID,
+				"automation",
 				"tenant-a",
 				[]byte(`{"osac.openshift.io/tenant":"tenant-b"}`),
 				identityJSON,
@@ -101,6 +104,7 @@ var _ = Describe("Service account authorization state", func() {
 		tx.EXPECT().QueryRow(gomock.Any(), gomock.Any(), accountID, "system").Return(authorizationRow{
 			values: []any{
 				accountID,
+				"csi",
 				"system",
 				[]byte(`{"osac.openshift.io/tenant":"system"}`),
 				identityJSON,
@@ -128,6 +132,7 @@ var _ = Describe("Service account authorization state", func() {
 		tx.EXPECT().QueryRow(gomock.Any(), gomock.Any(), accountID, "tenant-a").Return(authorizationRow{
 			values: []any{
 				accountID,
+				"automation",
 				"tenant-a",
 				[]byte(`{"osac.openshift.io/tenant":"tenant-a"}`),
 				identityJSON,

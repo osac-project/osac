@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import signal
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -73,6 +74,51 @@ def _tree(tmp_path: Path) -> Path:
         "    assert False, 'expected failure'\n"
     )
     return tree
+
+
+def test_run_env_exports_target_and_environment(tmp_path: Path) -> None:
+    config = replace(
+        make_config(tmp_path),
+        target_public_token_file=tmp_path / "public-token",
+        environment={"OSAC_NAMESPACE": "custom", "OSAC_VM_KUBECONFIG": "/config/vm.kubeconfig"},
+    )
+    context = RunContext(run_id="abcdefgh", results_dir=tmp_path / "results", config=config)
+    tree = PytestTestTree(root=tmp_path, python=sys.executable)
+
+    env = tree._run_env(context, tmp_path / "pytest-results.jsonl")
+
+    assert env["KUBECONFIG"] == str(config.target_kubeconfig)
+    assert env["OSAC_NAMESPACE"] == "custom"
+    assert env["OSAC_FULFILLMENT_ADDRESS"] == "fulfillment.example.test:443"
+    assert env["OSAC_FULFILLMENT_PRIVATE_ADDRESS"] == "fulfillment.example.test:443"
+    assert env["OSAC_CONFORMANCE_TARGET"] == "1"
+    assert env["OSAC_CONFORMANCE_TOKEN_FILE"] == str(config.target_token_file)
+    assert env["OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE"] == str(config.target_public_token_file)
+    assert env["OSAC_VM_KUBECONFIG"] == "/config/vm.kubeconfig"
+    assert env["OSAC_CONFORMANCE_CONFIG"] == str(config.path)
+
+
+def test_run_env_brackets_ipv6_target(tmp_path: Path) -> None:
+    config = replace(make_config(tmp_path), target_api_url="https://[2001:db8::10]:443")
+    context = RunContext(run_id="abcdefgh", results_dir=tmp_path / "results", config=config)
+    tree = PytestTestTree(root=tmp_path, python=sys.executable)
+
+    env = tree._run_env(context, tmp_path / "pytest-results.jsonl")
+
+    assert env["OSAC_FULFILLMENT_ADDRESS"] == "[2001:db8::10]:443"
+    assert env["OSAC_FULFILLMENT_PRIVATE_ADDRESS"] == "[2001:db8::10]:443"
+    assert "OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE" not in env
+
+
+def test_run_env_preserves_explicit_target_port(tmp_path: Path) -> None:
+    config = replace(make_config(tmp_path), target_api_url="https://fulfillment.example.test:8443")
+    context = RunContext(run_id="abcdefgh", results_dir=tmp_path / "results", config=config)
+    tree = PytestTestTree(root=tmp_path, python=sys.executable)
+
+    env = tree._run_env(context, tmp_path / "pytest-results.jsonl")
+
+    assert env["OSAC_FULFILLMENT_ADDRESS"] == "fulfillment.example.test:8443"
+    assert env["OSAC_FULFILLMENT_PRIVATE_ADDRESS"] == "fulfillment.example.test:8443"
 
 
 def test_collect_reads_markers_into_identities(tmp_path: Path) -> None:

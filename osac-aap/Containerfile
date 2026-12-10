@@ -167,6 +167,19 @@ COPY --from=galaxy /usr/share/ansible /usr/share/ansible
 
 COPY --from=builder /output/ /output/
 RUN /output/scripts/install-from-bindep && rm -rf /output/wheels
+
+# The builder-stage hash-checked install (above) only fails fast -- final
+# doesn't inherit from builder (it's `FROM base`, builder's own site-packages
+# never ship), and it only COPYs /output/ from builder. The packages that
+# actually ship come from install-from-bindep just above, reading assemble's
+# unhashed /output/requirements.txt, so hash-checking has to happen *here*
+# too to mean anything for the shipped image. --force-reinstall is required:
+# ansible-core/ansible-runner are already pip-installed, unhashed, in the
+# common `base` stage (ANSIBLE_INSTALL_REFS, above) -- pip skips hash
+# verification entirely for a requirement it considers already satisfied.
+COPY osac-aap/execution-environment/requirements-hashed.txt requirements-hashed.txt
+RUN $PYCMD -m pip install --no-cache-dir --require-hashes --force-reinstall -r requirements-hashed.txt
+
 RUN chmod ug+rw /etc/passwd
 RUN mkdir -p /runner && chgrp 0 /runner && chmod -R ug+rwx /runner
 WORKDIR /runner

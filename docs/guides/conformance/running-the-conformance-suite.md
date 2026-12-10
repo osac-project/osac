@@ -39,12 +39,12 @@ are defined per domain; see
 ## 1. What the suite does
 
 The suite entry point is `osac-conformance`. One suite image covers one OSAC
-release. The read-only profiles (`generic`, `netris`) create nothing in the
-target installation; the tests they ship read the target installation's hub
-through the kubeconfig in the configuration. The networking profiles
-(`networking`, `vm`, `baremetal`) create and delete resources in the target
-installation through the fulfillment API; a focused or interrupted run can
-leave resources behind. The pipeline is described in the
+release. Profiles whose tests create resources in the target installation can
+leave those resources behind when a focused or interrupted run stops before
+teardown. In this release the networking profiles (`networking`, `vm`,
+`baremetal`) create and delete resources through the fulfillment API; the
+read-only profiles (`generic`, `netris`) create nothing and read the target
+installation's hub through the kubeconfig. The pipeline is described in the
 [suite README](../../../tests/conformance/README.md).
 
 ## 2. When to run it
@@ -71,9 +71,10 @@ You need:
   target installation's hub;
 - the target installation's hub kubeconfig;
 - a service-account token for the fulfillment API and the internal API URL.
-  The configuration requires both. The networking profiles use them: their
-  tests create resources through the API and read the target installation's
-  hub through the kubeconfig.
+  The configuration requires both. Profiles whose tests use the fulfillment
+  API need them; in this release the networking profiles create resources
+  through the API and read the target installation's hub through the
+  kubeconfig.
 
 The image runs as UID 1001 by default. Rootless Podman with
 `--userns=keep-id:uid=1001,gid=1001` maps that UID to you, so you can read the
@@ -94,7 +95,7 @@ target:
   apiURL: https://fulfillment-internal-api-osac.example.com
   tokenFile: /config/suite-token       # service-account token for the API
   publicTokenFile: /config/suite-public-token  # optional tenant-scoped token for E2E public-API tests
-environment:                            # optional E2E-only settings
+environment:                            # optional, domain-specific E2E settings
   OSAC_VM_KUBECONFIG: /config/vm.kubeconfig
   OSAC_BMH_SSH_HOSTS: '{"virtual-bmh-1":"198.51.100.10"}'
   OSAC_BMI_NETWORK_INTERFACE: eth9
@@ -380,7 +381,7 @@ report has exactly these top-level keys:
 | `profiles[]` | Each profile in the plan: `id`, `selectors`, `required`, and `result` (`pass`, `fail`, or `skip`). |
 | `tests[]` | Each test: `id`, `name`, `profiles`, `classification` (`blocking` or `non_blocking`), `result`, `durationSeconds`, and `message`. |
 | `checks[]` | The named checks described below. |
-| `leftovers[]` | Always empty: leftover detection is not implemented in this release. The networking profiles can still leave resources behind. See [Leftovers](#8-leftovers). |
+| `leftovers[]` | Always empty: leftover detection is not implemented in this release. Profiles whose tests create resources can still leave resources behind; in this release the networking profiles do. See [Leftovers](#8-leftovers). |
 | `complete` | `true` when the plan held every test the selected profiles' selectors select. `false` for a focused run. |
 | `result` | `conformant` or `in progress`. |
 
@@ -449,13 +450,13 @@ result and exit code.
 detection is not implemented in this release, so `leftovers[]` is always empty
 and the `no-leftovers` check cannot fail.
 
-This matters for the networking profiles (`networking`, `vm`, `baremetal`):
-their tests create and delete VNets, Subnets, SecurityGroups, NAT gateways,
-ExternalIPs, and BareMetalInstances in the target installation. A full run
-deletes what it created during its teardown tests. A focused `run --plan`, or
-a run that is interrupted, can stop before teardown and leave resources
-behind. Inspect the target installation after such a run and delete anything
-it left.
+This matters for any profile whose tests create resources. In this release
+those are the networking profiles (`networking`, `vm`, `baremetal`), which
+create and delete VNets, Subnets, SecurityGroups, NAT gateways, ExternalIPs,
+and BareMetalInstances in the target installation. A full run deletes what it
+created during teardown. A focused `run --plan`, or a run that is interrupted,
+can stop before teardown and leave resources behind. Inspect the target
+installation after such a run and delete anything it left.
 
 ## 9. Share the report and state support
 
@@ -513,6 +514,10 @@ Unknown keys in `conformance.yaml` are ignored, not rejected.
 The profile-to-selector-to-marker catalog is in the
 [suite README's Catalog section](../../../tests/conformance/README.md#catalog).
 
+Networking is the first domain shipped in this release. Other domains add
+tests through the same catalog; the entries below describe the current
+release.
+
 This release ships the Netris settings check at
 `conformance/tests/networking/test_netris_settings.py`, selected by `netris`
 and marked non-blocking. It reads the `network-fulfillment-ig` ConfigMap in
@@ -524,13 +529,13 @@ the cross-tenant BMaaS suite (`test_cross_tenant_bmaas_networking.py`) are
 under `e2e/networking/` but carry no conformance marker, so no profile selects
 them in this release. The selected tests still read some lab-specific settings
 from the E2E `environment:` map; see
-[E2E settings for the networking profiles](#e2e-settings-for-the-networking-profiles).
+[E2E settings for the shipped profiles](#e2e-settings-for-the-shipped-profiles).
 The `cluster` and `generic` profiles ship their selectors but no tests yet, so
 selecting only one of them computes an empty plan, and `run` exits `2`.
 
-### E2E settings for the networking profiles
+### E2E settings for the shipped profiles
 
-The networking profiles select these suites:
+The current release ships these profiles and suites:
 
 | Profile | Suites |
 |---|---|

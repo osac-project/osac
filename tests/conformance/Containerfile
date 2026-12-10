@@ -4,14 +4,14 @@
 
 FROM registry.k8s.io/kubectl:v1.32.1@sha256:6ae337221866ae69380cfa08e2b38fa113fd5044cfb5b7a7662f5b0028be23b6 AS kubectl
 
-# The networking E2E suites shell out to grpcurl for every gRPC call.
+# The shipped E2E suites shell out to grpcurl for every gRPC call.
 FROM docker.io/fullstorydev/grpcurl:v1.9.3@sha256:085e183ca334eb4e81ca81ee12cbb2b2737505d1d77f5e33dabc5d066593d998 AS grpcurl
 
 # The E2E session applies Tenant manifests and exposes the metering adapter
 # through oc. Use the same client line as osac-installer's kind devstack.
 FROM quay.io/openshift/origin-cli:4.20.0@sha256:a983a2865a8c82fad779eb362f45e31d8c55c3b8d0d41227f63cbafc1fbe42c6 AS oc
 
-# The VMaaS networking E2E fixtures create resources through the osac CLI.
+# The shipped E2E fixtures create resources through the osac CLI.
 # Build it from the same source tree so the image and the checked-out tests
 # agree on the client behavior.
 FROM registry.access.redhat.com/ubi9/go-toolset:1.26@sha256:0e3894cea4fc077084245e8aa2befc8a7d91a4f60fbf850f0b5b555cbe62ee26 AS osac
@@ -56,7 +56,7 @@ FROM registry.access.redhat.com/ubi9/python-312-minimal:latest
 # Run as root only to install; the entrypoint runs as UID 1001.
 USER 0
 
-# The VMaaS and BMaaS networking suites use ssh and ssh-keygen on the runner.
+# The shipped E2E suites use ssh and ssh-keygen on the runner.
 RUN microdnf install -y openssh-clients && microdnf clean all
 
 COPY --from=builder --chown=1001:0 /runtime/ /opt/app-root/

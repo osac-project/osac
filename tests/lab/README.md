@@ -11,3 +11,13 @@ Bump `CONTRACT_VERSION` only for a breaking change; additions keep the number.
 ## Subcommands
 
 - `contract-version`: print the contract version.
+- `image-values --images-json '{"<var>": "<image>"}'`: print the Helm values (JSON) that point a deployment at the
+  given component images. Empty images are ignored; an unknown var or invalid JSON exits 2 with a message on stderr.
+
+## Component list
+
+`components.json` is the list of images a lab builds for an OSAC checkout: a plain JSON array whose entries carry
+`var`, `image_key`, `containerfile`, `context` (null = the containerfile's directory), `build_type`,
+`build_by_default` and `required_for_branch`. test-infra reads it with jq (build script) and Ansible, and
+`tests/lab/images.py` maps each `var` to Helm values. Adding a component (a new entry plus its mapper in
+`images.py`) is an additive change and does not bump `CONTRACT_VERSION`.

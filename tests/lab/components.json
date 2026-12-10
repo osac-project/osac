@@ -1,0 +1,65 @@
+[
+  {
+    "var": "fulfillment_service_image",
+    "image_key": "service.images.service",
+    "containerfile": "fulfillment-service/Containerfile",
+    "context": ".",
+    "build_type": "containerfile",
+    "build_by_default": true,
+    "required_for_branch": true
+  },
+  {
+    "var": "osac_operator_image",
+    "image_key": "operator.image.repository",
+    "containerfile": "osac-operator/Containerfile",
+    "context": ".",
+    "build_type": "containerfile",
+    "build_by_default": true,
+    "required_for_branch": true
+  },
+  {
+    "var": "osac_aap_image",
+    "image_key": "aap.bootstrap.image",
+    "containerfile": "osac-aap/execution-environment/execution-environment.yaml",
+    "context": null,
+    "build_type": "ansible-builder",
+    "build_by_default": true,
+    "required_for_branch": true
+  },
+  {
+    "var": "bmf_operator_image",
+    "image_key": "bmf.image.repository",
+    "containerfile": "bare-metal-fulfillment-operator/Containerfile",
+    "context": ".",
+    "build_type": "containerfile",
+    "build_by_default": true,
+    "required_for_branch": false
+  },
+  {
+    "var": "metering_service_image",
+    "image_key": "metering.image.repository",
+    "containerfile": "osac-metering/metering-service/Containerfile",
+    "context": ".",
+    "build_type": "containerfile",
+    "build_by_default": true,
+    "required_for_branch": false
+  },
+  {
+    "var": "metering_echo_adapter_image",
+    "image_key": "metering.echoAdapter.image.repository",
+    "containerfile": "osac-metering/adapters/Containerfile.echo-adapter",
+    "context": ".",
+    "build_type": "containerfile",
+    "build_by_default": true,
+    "required_for_branch": false
+  },
+  {
+    "var": "osac_ui_image",
+    "image_key": "ui.images.ui",
+    "containerfile": "osac-ui/Containerfile",
+    "context": ".",
+    "build_type": "containerfile",
+    "build_by_default": false,
+    "required_for_branch": false
+  }
+]

@@ -1056,6 +1056,7 @@ def test_uplink_without_address() -> None:
         infra = render("osac-infra", INFRA_CHART, "--values", str(values_file))
 
     data = config_data(infra)
+    assert not any(key.startswith("mtu-only-") for key in data)
     nncp = named(parse_documents(data["nncp.yaml"]), "NodeNetworkConfigurationPolicy", "osac-evpn-worker-0")
     interfaces = nncp["spec"]["desiredState"]["interfaces"]
     assert all(interface["name"] != "ens6" for interface in interfaces)
@@ -1070,26 +1071,92 @@ def test_uplink_mtu() -> None:
             node(
                 "worker-0",
                 "10.200.255.1",
-                [uplink("ens6", "169.254.133.3", address="169.254.133.2/31"), uplink("ens7", None, unnumbered=True)],
+                [
+                    uplink("ens6", "169.254.133.3", address="169.254.133.2/31"),
+                    uplink("ens7", None, unnumbered=True),
+                ],
             ),
-            node("worker-1", "10.200.255.2", [uplink("ens8", "169.254.134.1")]),
+            node(
+                "worker-1",
+                "10.200.255.2",
+                [uplink("ens8", "169.254.134.1"), uplink("ens9", "169.254.135.1")],
+            ),
         ]
     )
     values["evpn"]["uplinkMTU"] = 9000
     with tempfile.TemporaryDirectory(prefix="evpn-mtu-") as temp:
         values_file = write_values(pathlib.Path(temp), "mtu.yaml", values)
         infra = render("osac-infra", INFRA_CHART, "--values", str(values_file))
+        for limit in (1280, 65535):
+            bounded = render("osac-infra", INFRA_CHART, "-f", str(values_file), "--set", f"evpn.uplinkMTU={limit}")
+            mtu_spec = yaml.safe_load(config_data(bounded)["mtu-only-1.yaml"])["spec"]
+            assert {link["mtu"] for link in mtu_spec["desiredState"]["interfaces"]} == {limit}
 
-    policies = parse_documents(config_data(infra)["nncp.yaml"])
-    for spec in values["evpn"]["nodes"]:
-        policy = named(policies, "NodeNetworkConfigurationPolicy", f"osac-evpn-{spec['name']}")
-        interfaces = {item["name"]: item for item in policy["spec"]["desiredState"]["interfaces"]}
-        assert "mtu" not in interfaces["evpn-vtep0"]
-        for link in spec["uplinks"]:
-            interface = interfaces[link["interface"]]
-            assert interface["mtu"] == 9000
-            if "address" not in link and not link.get("unnumbered"):
-                assert "ipv4" not in interface and "ipv6" not in interface
+    data = config_data(infra)
+    policies = parse_documents(data["nncp.yaml"])
+    first, second = [policy["spec"] for policy in policies]
+    assert "capture" not in first and "capture" not in second
+    managed = {item["name"]: item.get("mtu") for item in first["desiredState"]["interfaces"]}
+    assert managed == {"ens6": 9000, "ens7": 9000, "evpn-vtep0": None}
+    assert [item["name"] for item in second["desiredState"]["interfaces"]] == ["evpn-vtep0"]
+
+    assert [key for key in data if key.startswith("mtu-only-")] == ["mtu-only-1.yaml"]
+    mtu_policy = yaml.safe_load(data["mtu-only-1.yaml"])["spec"]
+    assert mtu_policy["nodeSelector"] == {"kubernetes.io/hostname": "worker-1"}
+    assert mtu_policy["capture"] == {"uplink0": 'interfaces.name=="ens8"', "uplink1": 'interfaces.name=="ens9"'}
+    assert mtu_policy["desiredState"]["interfaces"] == [
+        {"name": name, "type": "ethernet", "mtu": 9000, "state": "{{ capture.uplink%d.interfaces.0.state }}" % index}
+        for index, name in enumerate(("ens8", "ens9"))
+    ]
+    job = named(infra, "Job", "osac-infra-configure-evpn")
+    assert job["spec"]["activeDeadlineSeconds"] == 3600 + 4 * 900 + 990
+
+    if nmstatectl := os.environ.get("NMSTATECTL_BIN"):
+        with tempfile.TemporaryDirectory(prefix="evpn-mtu-policy-") as temp:
+            directory = pathlib.Path(temp)
+            policy_file = write_values(directory, "policy.yaml", {
+                "capture": mtu_policy["capture"], "desiredState": mtu_policy["desiredState"],
+            })
+            for states in (("up", "down"), ("down", "up")):
+                expected = [
+                    {"name": name, "type": "ethernet", "mtu": 9000, "state": state}
+                    for name, state in zip(("ens8", "ens9"), states, strict=True)
+                ]
+                current = [dict(link, mtu=1500, ipv4={"enabled": True, "dhcp": True}) for link in expected]
+                current_file = write_values(directory, "current.yaml", {"interfaces": current})
+                output = subprocess.check_output([nmstatectl, "policy", "--current", current_file, policy_file], text=True)
+                assert yaml.safe_load(output) == {"interfaces": expected}
+
+
+def test_mtu_policy_hook() -> None:
+    """Use a fresh NNCP; delete only after our create succeeds, including when the wait fails."""
+    with tempfile.TemporaryDirectory(prefix="evpn-mtu-hook-") as temp:
+        directory = pathlib.Path(temp)
+        (directory / "settings.env").write_text("CONFIGURE_CLUSTER_NETWORK=false\nWAIT_FOR_ESTABLISHED=false\n")
+        for filename in ("nodes.txt", "peers.txt", "mtu-only-0.yaml"):
+            (directory / filename).touch()
+        mock_oc = directory / "oc"
+        mock_oc.write_text('''#!/usr/bin/env bash
+case "$1 $2" in
+    'get network.operator.openshift.io') echo OVNKubernetes ;;
+    'get pods') echo True ;;
+    'get csv') echo Succeeded ;;
+    'get vtep.k8s.ovn.org') if [[ "$*" == *reason* ]]; then echo Allocated; else echo True; fi ;;
+    'create -f'|'wait nncp/temporary'|'delete nncp/temporary')
+        echo "$1" >> "$CONFIG_DIR/calls"
+        [[ "$1" != "$FAIL_ACTION" ]] || exit 1
+        if [[ "$1" == create ]]; then echo nncp/temporary; fi ;;
+esac
+''', encoding="utf-8")
+        mock_oc.chmod(0o755)
+        calls = directory / "calls"
+        lifecycle = ["create", "wait", "delete"]
+        for failure, expected in (("", lifecycle), ("create", ["create"]), ("wait", lifecycle), ("delete", lifecycle)):
+            calls.write_text("")
+            env = dict(os.environ, CONFIG_DIR=temp, FAIL_ACTION=failure, PATH=f"{temp}:{os.environ['PATH']}")
+            result = subprocess.run(["bash", HOOK_SCRIPT], env=env, capture_output=True, text=True, timeout=15)
+            assert (result.returncode == 0) == (failure == ""), result.stderr
+            assert calls.read_text().splitlines() == expected
 
 
 def test_unnumbered_uplink() -> None:
@@ -1425,6 +1492,7 @@ def main() -> None:
     test_active_backup_is_mutually_exclusive_with_active_active()
     test_uplink_without_address()
     test_uplink_mtu()
+    test_mtu_policy_hook()
     test_unnumbered_uplink()
     test_bfd_profile_is_single_hop()
     test_uplinks_reject_duplicate_interface()

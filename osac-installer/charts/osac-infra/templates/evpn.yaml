@@ -1,4 +1,5 @@
 {{- if .Values.evpn.enabled }}
+{{- $uplinkMTU := int .Values.evpn.uplinkMTU }}
 {{- $bfdProfile := .Values.evpn.bgp.bfdProfile | default "" -}}
 {{- if $bfdProfile }}
   {{- if or
@@ -127,12 +128,12 @@ data:
       desiredState:
         interfaces:
     {{- range $uplink := $node.uplinks }}
-      {{- if or $uplink.unnumbered $uplink.address $.Values.evpn.uplinkMTU }}
+      {{- if or $uplink.unnumbered $uplink.address }}
         - name: {{ $uplink.interface | quote }}
           type: ethernet
           state: up
-        {{- with $.Values.evpn.uplinkMTU }}
-          mtu: {{ int . }}
+        {{- with $uplinkMTU }}
+          mtu: {{ . }}
         {{- end }}
         {{- if $uplink.unnumbered }}
           ipv4:
@@ -180,6 +181,35 @@ data:
       {{- end }}
     {{- end }}
     {{- end }}
+  {{- if $uplinkMTU }}
+  {{- range $nodeIndex, $node := .Values.evpn.nodes }}
+  {{- $captures := dict }}
+  {{- $interfaces := list }}
+  {{- range $index, $uplink := $node.uplinks }}
+  {{- if not (or $uplink.address $uplink.unnumbered) }}
+  {{- $key := printf "uplink%d" $index }}
+  {{- $_ := set $captures $key (printf "interfaces.name==%s" ($uplink.interface | quote)) }}
+  {{- $state := printf "{{ capture.%s.interfaces.0.state }}" $key }}
+  {{- $interfaces = append $interfaces (dict "name" $uplink.interface "type" "ethernet" "state" $state "mtu" $uplinkMTU) }}
+  {{- end }}
+  {{- end }}
+  {{- if $interfaces }}
+  mtu-only-{{ $nodeIndex }}.yaml: |
+    apiVersion: nmstate.io/v1
+    kind: NodeNetworkConfigurationPolicy
+    metadata:
+      name: osac-mtu-once-{{ printf "%s/%s/%s" $.Release.Namespace $.Release.Name $node.name | sha256sum | trunc 24 }}
+      labels:
+        osac.openshift.io/evpn-mtu-once: "true"
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: {{ $node.name | quote }}
+      capture: {{- toYaml $captures | nindent 8 }}
+      desiredState:
+        interfaces: {{- toYaml $interfaces | nindent 10 }}
+  {{- end }}
+  {{- end }}
+  {{- end }}
   vtep.yaml: |
     apiVersion: k8s.ovn.org/v1
     kind: VTEP

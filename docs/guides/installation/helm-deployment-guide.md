@@ -845,7 +845,7 @@ fabric loopback ranges; the installer accepts only /32 routes within them.
 | `evpn.nmstate.install` | Installs the NMState operator subscription; set `false` when it is already installed. |
 | `evpn.nmstate.channel` | NMState operator channel supported by the cluster. |
 | `evpn.configureClusterNetwork` | Applies the cluster network operator settings. It triggers one OVN-Kubernetes restart. |
-| `evpn.uplinkMTU` | Optional MTU in bytes (1280–65535) for every physical interface listed under `evpn.nodes[].uplinks`, including numbered and unnumbered links. Omit it to leave existing MTUs unchanged. For jumbo frames (for example, `9000`), confirm the node NICs and fabric path support the chosen MTU. This does not set the VTEP or tenant network MTU. |
+| `evpn.uplinkMTU` | Optional MTU in bytes (1280–65535) for every physical interface listed under `evpn.nodes[].uplinks`. For a numbered uplink without a chart-supplied `address`, the policy uses the link state captured by NMState and does not specify IPv4 or IPv6 settings. Omit the MTU to leave existing MTUs unchanged. For jumbo frames (for example, `9000`), confirm the node NICs and fabric path support the chosen MTU. This does not set the VTEP or tenant network MTU. |
 | `evpn.vtepCIDR` | Required VTEP address range, assigned with the fabric admin. |
 | `evpn.bgp.asn` | Required default node ASN, assigned with the fabric admin. |
 | `evpn.bgp.acceptPrefixes` | Required fabric loopback IPv4 ranges supplied by the fabric admin. Only /32 routes are accepted. |
@@ -866,6 +866,13 @@ fabric loopback ranges; the installer accepts only /32 routes within them.
 | `evpn.nodes[].uplinks[].unnumbered` | Set `true` to use an interface-based unnumbered BGP neighbor; omit `address` and `peerAddress`. frr-k8s generates the IPv4 unicast `<peer>-in`/`<peer>-out` maps for the interface and they carry the IPv4 policy; the generated IPv6 deny lists apply to IPv6 unicast only, so RFC 5549 IPv4 routes and their IPv6 link-local next hops are unaffected. The chart does not add IPv6 prefix-lists. |
 | `evpn.nodes[].uplinks[].peerASN` | ASN of the connected fabric peer, supplied by the fabric admin. |
 | `evpn.nodes[].uplinks[].role` | `active` or `backup`; required for every uplink when `evpn.bgp.activeBackup` is enabled. |
+
+For numbered uplinks with preconfigured addresses, the EVPN hook creates a temporary
+`NodeNetworkConfigurationPolicy`, waits for it to become Available, and deletes it.
+This keeps its captured link states out of the persistent EVPN policy. If the hook is
+interrupted and a retry reports `AlreadyExists`, inspect the NNCP named in that error
+(label `osac.openshift.io/evpn-mtu-once=true`). After confirming no hook is using it,
+delete only that temporary policy and retry so NMState captures fresh state.
 
 For active/backup mode, assign roles explicitly on each neighbor:
 

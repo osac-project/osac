@@ -32,6 +32,9 @@ describe('cel', () => {
       'this.metadata.name.contains("a\\"b\\\\c")',
     );
     expect(
+      cel<ExampleResource>((filter) => filter.field('metadata.name').notStartsWith('prod')),
+    ).toBe('!this.metadata.name.startsWith("prod")');
+    expect(
       cel<ExampleResource>((filter) =>
         filter.field('spec.tags').someEqualsAny(['control-plane', 'gpu']),
       ),

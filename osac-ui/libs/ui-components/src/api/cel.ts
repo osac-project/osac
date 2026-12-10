@@ -97,6 +97,10 @@ class CelField<Resource, Value> {
   public contains = (value: Value extends string ? string : never): CelFilter<Resource> =>
     asFilter<Resource>(`${this.path}.contains(${toCelLiteral(value)})`);
 
+  /** Matches when a string field does not start with `value`. Emits `!field.startsWith(value)`. */
+  public notStartsWith = (value: Value extends string ? string : never): CelFilter<Resource> =>
+    asFilter<Resource>(`!${this.path}.startsWith(${toCelLiteral(value)})`);
+
   /**
    * Matches when at least one element in an array field equals `value`.
    * Emits CEL such as `this.spec.tags.exists(item, item == "gpu")`.

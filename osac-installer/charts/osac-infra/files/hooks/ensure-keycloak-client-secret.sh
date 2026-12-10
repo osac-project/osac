@@ -17,21 +17,12 @@ ensure_keycloak_client_secret() {
     if [[ -z "${encoded}" ]]; then
         generated=$(openssl rand -base64 18) || return 1
         encoded=$(printf '%s' "${generated}" | base64 | tr -d '\n') || return 1
-        patch=$(printf '%s' "${encoded}" | python3 -c '
-import json
-import sys
-
-resource_version, key = sys.argv[1:]
-encoded = sys.stdin.read()
-print(json.dumps({
-    "metadata": {"resourceVersion": resource_version},
-    "data": {key: encoded},
-}))
-' "${resource_version}" "${key}") || return 1
+        patch=$(printf '{"metadata":{"resourceVersion":"%s"},"data":{"%s":"%s"}}' \
+            "${resource_version}" "${key}" "${encoded}") || return 1
         # A resourceVersion conflict makes the loser retry with the stored key.
         printf '%s' "${patch}" \
             | oc patch secret keycloak-client-secrets -n "${namespace}" \
-                --type=merge --patch-file /dev/stdin >/dev/null || return 1
+                --type=merge --patch-file /dev/stdin || return 1
     fi
     printf '%s' "${encoded}" | base64 -d
 }

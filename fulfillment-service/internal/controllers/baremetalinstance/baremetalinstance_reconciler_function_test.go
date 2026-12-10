@@ -402,6 +402,81 @@ var _ = Describe("mutateBMI", func() {
 		ctx = context.Background()
 	})
 
+	DescribeTable("projects stored Secure Boot policy",
+		func(policy privatev1.BareMetalInstanceSecureBootIntention, expected bmfov1alpha1.BareMetalInstanceSecureBoot) {
+			var storedPolicy *privatev1.BareMetalInstanceSecureBootIntention
+			if policy != privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_UNSPECIFIED {
+				storedPolicy = policy.Enum()
+			}
+
+			t := &task{
+				r: &function{
+					logger:                       logger,
+					bareMetalInstanceTypesClient: defaultFakeBareMetalInstanceTypesClient(),
+				},
+				bareMetalInstance: privatev1.BareMetalInstance_builder{
+					Id: "bmi-test",
+					Spec: privatev1.BareMetalInstanceSpec_builder{
+						Template:         privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+						InstanceType:     privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
+						SecureBootPolicy: storedPolicy,
+					}.Build(),
+				}.Build(),
+			}
+			obj := bmfov1alpha1.BareMetalInstance{
+				Spec: bmfov1alpha1.BareMetalInstanceSpec{SecureBoot: bmfov1alpha1.SecureBootRequired},
+			}
+
+			Expect(t.mutateBMI(ctx, &obj)).To(Succeed())
+			Expect(obj.Spec.SecureBoot).To(Equal(expected))
+		},
+		Entry("legacy absence", privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_UNSPECIFIED, bmfov1alpha1.SecureBootUnspecified),
+		Entry("disabled", privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_DISABLED, bmfov1alpha1.SecureBootDisabled),
+		Entry("preferred", privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED, bmfov1alpha1.SecureBootPreferred),
+		Entry("required", privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_REQUIRED, bmfov1alpha1.SecureBootRequired),
+	)
+
+	It("does not recalculate stored policy when declarations change", func() {
+		policy := privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED
+		instanceType := privatev1.BareMetalInstanceType_builder{
+			Spec: privatev1.BareMetalInstanceTypeSpec_builder{
+				Hardware: privatev1.BareMetalHardwareSpec_builder{UefiSecureBootSupported: new(true)}.Build(),
+				HostLabelSelector: privatev1.BareMetalLabelSelector_builder{
+					MatchLabels: map[string]string{"resourceClass": "compute"},
+				}.Build(),
+			}.Build(),
+		}.Build()
+		client := &fakeBareMetalInstanceTypesClient{
+			getResponse: privatev1.BareMetalInstanceTypesGetResponse_builder{Object: instanceType}.Build(),
+		}
+		t := &task{
+			r: &function{logger: logger, bareMetalInstanceTypesClient: client},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Id: "bmi-test",
+				Spec: privatev1.BareMetalInstanceSpec_builder{
+					Template:         privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+					InstanceType:     privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
+					SecureBootPolicy: policy.Enum(),
+				}.Build(),
+			}.Build(),
+		}
+		first := bmfov1alpha1.BareMetalInstance{}
+		Expect(t.mutateBMI(ctx, &first)).To(Succeed())
+
+		instanceType.GetSpec().GetHardware().SetUefiSecureBootSupported(false)
+		second := bmfov1alpha1.BareMetalInstance{}
+		Expect(t.mutateBMI(ctx, &second)).To(Succeed())
+
+		Expect(first.Spec.SecureBoot).To(Equal(bmfov1alpha1.SecureBootPreferred))
+		Expect(second.Spec.SecureBoot).To(Equal(bmfov1alpha1.SecureBootPreferred))
+	})
+
+	It("rejects an unknown stored policy", func() {
+		mapped, err := mapSecureBootPolicy(privatev1.BareMetalInstanceSecureBootIntention(99))
+		Expect(mapped).To(Equal(bmfov1alpha1.SecureBootUnspecified))
+		Expect(err).To(MatchError(ContainSubstring("unknown stored Secure Boot policy")))
+	})
+
 	It("should use the materialized Template without fetching catalog provenance", func() {
 		catalogItemID := "catalog-item-1"
 		templateID := "osac.templates.gpu_host"
@@ -2054,6 +2129,7 @@ func findProtoCondition(bmi *privatev1.BareMetalInstance, condType privatev1.Bar
 
 var _ = Describe("syncStatus", func() {
 	networkReadyType := privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY
+	boolPtr := func(value bool) *bool { return &value }
 	networkCondition := func(conditionType bmfov1alpha1.BareMetalInstanceConditionType,
 		status metav1.ConditionStatus, reason, message string) metav1.Condition {
 		return metav1.Condition{Type: string(conditionType), Status: status, Reason: reason, Message: message}
@@ -2075,6 +2151,127 @@ var _ = Describe("syncStatus", func() {
 			}.Build(),
 		}
 	}
+
+	DescribeTable("synchronizes the Secure Boot provider decision",
+		func(bmfoDecision *bool, initiallySet bool, expectedSet bool, expected bool) {
+			t := newTask(0)
+			if initiallySet {
+				t.bareMetalInstance.GetStatus().SetSecureBootRequested(true)
+			}
+			t.syncStatus(&bmfov1alpha1.BareMetalInstance{
+				Status: bmfov1alpha1.BareMetalInstanceStatus{SecureBootRequested: bmfoDecision},
+			})
+			Expect(t.bareMetalInstance.GetStatus().HasSecureBootRequested()).To(Equal(expectedSet))
+			if expectedSet {
+				Expect(t.bareMetalInstance.GetStatus().GetSecureBootRequested()).To(Equal(expected))
+			}
+		},
+		Entry("true", boolPtr(true), false, true, true),
+		Entry("false", boolPtr(false), false, true, false),
+		Entry("absence clears a prior decision", nil, true, false, false),
+	)
+
+	It("preserves private policy and unrelated status while synchronizing the decision", func() {
+		policy := privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED
+		t := newTask(0)
+		t.bareMetalInstance.GetSpec().SetSecureBootPolicy(policy)
+		t.bareMetalInstance.GetStatus().SetHub("hub-1")
+		t.bareMetalInstance.GetStatus().SetSecureBootRequested(false)
+
+		t.syncStatus(&bmfov1alpha1.BareMetalInstance{
+			Status: bmfov1alpha1.BareMetalInstanceStatus{SecureBootRequested: boolPtr(true)},
+		})
+
+		Expect(t.bareMetalInstance.GetSpec().GetSecureBootPolicy()).To(Equal(policy))
+		Expect(t.bareMetalInstance.GetStatus().GetHub()).To(Equal("hub-1"))
+		Expect(t.bareMetalInstance.GetStatus().GetSecureBootRequested()).To(BeTrue())
+	})
+
+	It("includes only the boolean decision in the status update mask", func() {
+		policy := privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED
+		before := privatev1.BareMetalInstance_builder{
+			Spec: privatev1.BareMetalInstanceSpec_builder{SecureBootPolicy: policy.Enum()}.Build(),
+			Status: privatev1.BareMetalInstanceStatus_builder{
+				SecureBootRequested: boolPtr(false),
+			}.Build(),
+		}.Build()
+		after := privatev1.BareMetalInstance_builder{
+			Spec: privatev1.BareMetalInstanceSpec_builder{SecureBootPolicy: policy.Enum()}.Build(),
+			Status: privatev1.BareMetalInstanceStatus_builder{
+				SecureBootRequested: boolPtr(true),
+			}.Build(),
+		}.Build()
+
+		mask := masks.NewCalculator().Build().Calculate(before, after)
+		Expect(mask.GetPaths()).To(ContainElement("status.secure_boot_requested"))
+		Expect(mask.GetPaths()).ToNot(ContainElement("spec.secure_boot_policy"))
+	})
+
+	It("captures the decision in the real reconciliation update mask", func() {
+		const (
+			bmiID        = "bmi-secure-boot-mask"
+			hubID        = "hub-1"
+			hubNamespace = "hub-ns"
+		)
+		operatorObject := &bmfov1alpha1.BareMetalInstance{
+			ObjectMeta: metav1.ObjectMeta{
+				Namespace: hubNamespace,
+				Name:      "bmi-existing",
+				Labels:    map[string]string{labels.BareMetalInstanceUuid: bmiID},
+			},
+			Spec:   bmfov1alpha1.BareMetalInstanceSpec{TemplateID: "osac.templates.default"},
+			Status: bmfov1alpha1.BareMetalInstanceStatus{SecureBootRequested: boolPtr(true)},
+		}
+		fakeClient := fake.NewClientBuilder().WithScheme(newFakeScheme()).WithObjects(operatorObject).Build()
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), hubID).Return(&controllers.HubEntry{
+			Namespace: hubNamespace,
+			Client:    fakeClient,
+		}, nil)
+		instances := NewMockBareMetalInstancesClient(ctrl)
+		var updated *privatev1.BareMetalInstancesUpdateRequest
+		instances.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, request *privatev1.BareMetalInstancesUpdateRequest, _ ...grpc.CallOption) (
+				*privatev1.BareMetalInstancesUpdateResponse, error) {
+				updated = request
+				return privatev1.BareMetalInstancesUpdateResponse_builder{}.Build(), nil
+			})
+
+		policy := privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED
+		bmi := privatev1.BareMetalInstance_builder{
+			Id: bmiID,
+			Metadata: privatev1.Metadata_builder{
+				Tenant:     "tenant-a",
+				Finalizers: []string{finalizers.Controller},
+			}.Build(),
+			Spec: privatev1.BareMetalInstanceSpec_builder{
+				Template:         privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+				InstanceType:     privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
+				SecureBootPolicy: policy.Enum(),
+			}.Build(),
+			Status: privatev1.BareMetalInstanceStatus_builder{
+				Hub:                 hubID,
+				State:               privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_PROVISIONING,
+				SecureBootRequested: boolPtr(false),
+			}.Build(),
+		}.Build()
+		f := &function{
+			logger:                       logger,
+			hubCache:                     hubCache,
+			bareMetalInstancesClient:     instances,
+			bareMetalInstanceTypesClient: defaultFakeBareMetalInstanceTypesClient(),
+			maskCalculator:               masks.NewCalculator().Build(),
+		}
+
+		Expect(f.run(context.Background(), bmi)).To(Succeed())
+		Expect(updated).ToNot(BeNil())
+		Expect(updated.GetUpdateMask().GetPaths()).To(ContainElement("status.secure_boot_requested"))
+		Expect(updated.GetUpdateMask().GetPaths()).ToNot(ContainElement("spec.secure_boot_policy"))
+		Expect(updated.GetObject().GetSpec().GetSecureBootPolicy()).To(Equal(policy))
+		Expect(updated.GetObject().GetStatus().GetSecureBootRequested()).To(BeTrue())
+	})
 
 	It("selects the first incomplete network phase in design order, regardless of slice order", func() {
 		t := newTask(0)
@@ -3394,6 +3591,14 @@ var _ = Describe("syncStatus", func() {
 			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionAllocated), Status: metav1.ConditionFalse, Reason: "SomeAllocationError"}},
 			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
 			string(bmfov1alpha1.FailureHostAllocation), "Host allocation failed."),
+		Entry("SecureBootEnforcementUnsupported → PROVISIONED",
+			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionAllocated), Status: metav1.ConditionFalse, Reason: bmfov1alpha1.HostConditionReasonSecureBootEnforcementUnsupported}},
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
+			string(bmfov1alpha1.FailureSecureBootEnforcement), messageFailureSecureBootEnforcement),
+		Entry("SecureBootUnsupported → PROVISIONED",
+			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionAllocated), Status: metav1.ConditionFalse, Reason: bmfov1alpha1.HostConditionReasonSecureBootUnsupported}},
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
+			string(bmfov1alpha1.FailureSecureBootEnforcement), messageFailureSecureBootEnforcement),
 		Entry("ProvisionJobFailed → PROVISIONED",
 			[]metav1.Condition{{Type: string(bmfov1alpha1.HostConditionProvisionTemplateComplete), Status: metav1.ConditionFalse, Reason: "ProvisionFailed"}},
 			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
@@ -3611,6 +3816,7 @@ var _ = Describe("failureMessage", func() {
 		},
 		Entry("NoMatchingHosts", bmfov1alpha1.FailureNoMatchingHosts, "No bare metal host matched the requested profile."),
 		Entry("HostAllocationFailed", bmfov1alpha1.FailureHostAllocation, "Host allocation failed."),
+		Entry("SecureBootEnforcementFailed", bmfov1alpha1.FailureSecureBootEnforcement, "The provider cannot satisfy the requested Secure Boot policy."),
 		Entry("ProvisionJobFailed", bmfov1alpha1.FailureProvisionJob, "OS installation and configuration did not complete; the provisioning job failed."),
 		Entry("NetworkAttachmentFailed", bmfov1alpha1.FailureNetworkAttachment, "Network attachment did not complete."),
 		Entry("NetworkHandoffFailed", bmfov1alpha1.FailureNetworkHandoff, "Network handoff (reboot) did not complete."),

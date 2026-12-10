@@ -73,13 +73,14 @@ const (
 	messageNetworkingDisabled          = "Provider networking is disabled; this operation was skipped."
 
 	// Curated failure messages — exact strings, one per FailureClassification.
-	messageFailureNoMatchingHosts   = "No bare metal host matched the requested profile."
-	messageFailureHostAllocation    = "Host allocation failed."
-	messageFailureProvisionJob      = "OS installation and configuration did not complete; the provisioning job failed."
-	messageFailureNetworkAttachment = "Network attachment did not complete."
-	messageFailureNetworkHandoff    = "Network handoff (reboot) did not complete."
-	messageFailureIPDiscovery       = "IP address discovery did not complete."
-	messageFailureReadyTimeout      = "The instance did not reach its powered-on ready state."
+	messageFailureNoMatchingHosts       = "No bare metal host matched the requested profile."
+	messageFailureHostAllocation        = "Host allocation failed."
+	messageFailureSecureBootEnforcement = "The provider cannot satisfy the requested Secure Boot policy."
+	messageFailureProvisionJob          = "OS installation and configuration did not complete; the provisioning job failed."
+	messageFailureNetworkAttachment     = "Network attachment did not complete."
+	messageFailureNetworkHandoff        = "Network handoff (reboot) did not complete."
+	messageFailureIPDiscovery           = "IP address discovery did not complete."
+	messageFailureReadyTimeout          = "The instance did not reach its powered-on ready state."
 
 	// Controller-side failures that never reach the operator's lifecycle.
 	messageFailureSSHKey   = "The registered SSH-key Secret could not be resolved."
@@ -765,6 +766,11 @@ func (t *task) syncStatus(object *bmfov1alpha1.BareMetalInstance) {
 	if object == nil {
 		return
 	}
+	if object.Status.SecureBootRequested == nil {
+		t.bareMetalInstance.GetStatus().ClearSecureBootRequested()
+	} else {
+		t.bareMetalInstance.GetStatus().SetSecureBootRequested(*object.Status.SecureBootRequested)
+	}
 	// BMF assigns ExternalHostName once. Project it when present; keep the last
 	// value if the CR briefly reports empty during allocation.
 	if object.Spec.ExternalHostName != "" {
@@ -1177,6 +1183,8 @@ func failureMessage(failure bmfov1alpha1.FailureClassification) string {
 		return messageFailureNoMatchingHosts
 	case bmfov1alpha1.FailureHostAllocation:
 		return messageFailureHostAllocation
+	case bmfov1alpha1.FailureSecureBootEnforcement:
+		return messageFailureSecureBootEnforcement
 	case bmfov1alpha1.FailureProvisionJob:
 		return messageFailureProvisionJob
 	case bmfov1alpha1.FailureNetworkAttachment:
@@ -1192,6 +1200,22 @@ func failureMessage(failure bmfov1alpha1.FailureClassification) string {
 	}
 }
 
+func mapSecureBootPolicy(
+	policy privatev1.BareMetalInstanceSecureBootIntention,
+) (bmfov1alpha1.BareMetalInstanceSecureBoot, error) {
+	switch policy {
+	case privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_DISABLED:
+		return bmfov1alpha1.SecureBootDisabled, nil
+	case privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED:
+		return bmfov1alpha1.SecureBootPreferred, nil
+	case privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_REQUIRED:
+		return bmfov1alpha1.SecureBootRequired, nil
+	default:
+		return bmfov1alpha1.SecureBootUnspecified,
+			fmt.Errorf("unknown stored Secure Boot policy %q", policy)
+	}
+}
+
 // mutateBMI sets the fulfillment-service-owned metadata and spec fields, leaving
 // operator-managed fields (ExternalHostID, HostClass, etc.) untouched.
 func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInstance) error {
@@ -1203,6 +1227,14 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 		object.Annotations = make(map[string]string)
 	}
 	object.Annotations[annotations.Tenant] = t.bareMetalInstance.GetMetadata().GetTenant()
+	object.Spec.SecureBoot = bmfov1alpha1.SecureBootUnspecified
+	if t.bareMetalInstance.GetSpec().HasSecureBootPolicy() {
+		secureBoot, err := mapSecureBootPolicy(t.bareMetalInstance.GetSpec().GetSecureBootPolicy())
+		if err != nil {
+			return err
+		}
+		object.Spec.SecureBoot = secureBoot
+	}
 
 	// The API materializes the Template; the catalog reference is provenance only.
 	templateID := t.bareMetalInstance.GetSpec().GetTemplate().GetId()

@@ -2189,8 +2189,9 @@ func TestRoundOmitsExternalBillingAccountIDWithoutBillingState(t *testing.T) {
 }
 
 // TestRoundKeepsBillingAccountOnDeletionReversal bills a VM, then deletes it and
-// the tenant. The tenant delete event still carries the account, which is what the
-// publisher stamps from the archived tenant row. The reversal that takes back the
+// the tenant. The tenant row is gone when its delete event is published, so the
+// publisher stamps no assignment: with billing off that state is
+// BILLING_NOT_CONFIGURED, which keeps the token. The reversal that takes back the
 // minutes billed after the VM was deleted must name that same account.
 func TestRoundKeepsBillingAccountOnDeletionReversal(t *testing.T) {
 	const tenant = "billing-round-reversal"
@@ -2224,7 +2225,7 @@ func TestRoundKeepsBillingAccountOnDeletionReversal(t *testing.T) {
 		},
 	}
 	tenantDeleted.SetExternalBillingId(account)
-	tenantDeleted.SetBillingState(privatev1.TenantBillingState_TENANT_BILLING_STATE_CONNECTED)
+	tenantDeleted.SetBillingState(privatev1.TenantBillingState_TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED)
 	total += testenv.ProduceEvents(t, tenant, []*privatev1.Event{vmDeleted, tenantDeleted})
 	p.FoldAll(t, total)
 	p.RoundAt(t, base.Add(2*time.Minute))

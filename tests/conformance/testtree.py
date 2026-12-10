@@ -12,7 +12,9 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
+from urllib.parse import urlsplit
 
+from tests.conformance.config import Config
 from tests.conformance.errors import ConfigError
 from tests.conformance.interrupt import Interrupted, InterruptGate
 from tests.conformance.model import (
@@ -49,6 +51,29 @@ def _stop(process: subprocess.Popen[str] | None) -> None:
     process.wait()
 
 
+def _target_environment(config: Config) -> dict[str, str]:
+    """Map the common target keys to the variables the E2E fixtures already read."""
+    parsed = urlsplit(config.target_api_url)
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    host = parsed.hostname or ""
+    host = f"[{host}]" if ":" in host else host
+    address = f"{host}:{port or (443 if parsed.scheme == 'https' else 80)}" if host else ""
+    environment = {
+        "KUBECONFIG": str(config.target_kubeconfig),
+        "OSAC_NAMESPACE": config.target_namespace,
+        "OSAC_FULFILLMENT_ADDRESS": address,
+        "OSAC_FULFILLMENT_PRIVATE_ADDRESS": address,
+        "OSAC_CONFORMANCE_TARGET": "1",
+        "OSAC_CONFORMANCE_TOKEN_FILE": str(config.target_token_file),
+    }
+    if config.target_public_token_file is not None:
+        environment["OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE"] = str(config.target_public_token_file)
+    return environment
+
+
 class PytestTestTree:
     def __init__(
         self,
@@ -71,7 +96,11 @@ class PytestTestTree:
         return env
 
     def _run_env(self, context: RunContext, results_path: Path) -> dict[str, str]:
-        env = self._env("OSAC_CONFORMANCE_RESULTS", results_path)
+        env = os.environ.copy()
+        env.update(_target_environment(context.config))
+        # Explicit environment entries override the target-derived defaults.
+        env.update(context.config.environment)
+        env["OSAC_CONFORMANCE_RESULTS"] = str(results_path)
         env["OSAC_CONFORMANCE_RUN_ID"] = context.run_id
         env["OSAC_CONFORMANCE_RESULTS_DIR"] = str(context.results_dir)
         env["OSAC_CONFORMANCE_CONFIG"] = str(context.config.path)

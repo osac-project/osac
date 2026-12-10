@@ -17,10 +17,17 @@ import (
 )
 
 var _ = DescribeMigration("Grant audit runtime access", func() {
-	It("grants only the privileges required by the audit consumer", func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 170)).To(Succeed())
+	BeforeEach(func(ctx context.Context) {
+		_, err := conn.Exec(ctx, `create role osac_audit_consumer login`)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = conn.Exec(ctx, `grant osac_audit_consumer to u`)
+		Expect(err).ToNot(HaveOccurred())
 
-		_, err = conn.Exec(ctx, `set role osac_audit_consumer`)
+		Expect(tool.Migrate(ctx, 170)).To(Succeed())
+	})
+
+	It("grants only the privileges required by the audit consumer", func(ctx context.Context) {
+		_, err := conn.Exec(ctx, `set role osac_audit_consumer`)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = conn.Exec(ctx, `
 			insert into audit_records (id, name, tenant, deletion_timestamp, project, labels, annotations, data)

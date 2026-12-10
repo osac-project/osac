@@ -22,7 +22,7 @@ admin_token=$(
         --data 'grant_type=password' --data 'client_id=admin-cli' \
         --data-urlencode "username@${KEYCLOAK_ADMIN_DIR}/admin-username" \
         --data-urlencode "password@${KEYCLOAK_ADMIN_DIR}/admin-password" \
-        | python3 -c 'import json, sys; print(json.load(sys.stdin)["access_token"])'
+        | jq -er '.access_token'
 )
 keycloak_admin() {
     keycloak_curl --header @<(printf 'Authorization: Bearer %s\n' "${admin_token}") "$@"
@@ -33,19 +33,14 @@ reconcile_client() {
     local client_secret="$2"
     local client_definition client_uuid method url
 
-    client_definition=$(python3 -c '
-import json
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as source:
-    client = next(c for c in json.load(source)["clients"] if c["clientId"] == sys.argv[2])
-json.dump(client, sys.stdout)
-' "${REALM_RAW_PATH}" "${client_id}")
+    client_definition=$(jq -ce --arg client_id "${client_id}" \
+        'first(.clients[] | select(.clientId == $client_id))' "${REALM_RAW_PATH}")
 
     client_uuid=$(
         keycloak_admin --get "${CLIENTS_URL}" \
             --data-urlencode "clientId=${client_id}" --data 'exact=true' \
-            | python3 -c 'import json, sys; print(next((c["id"] for c in json.load(sys.stdin) if c["clientId"] == sys.argv[1]), ""))' "${client_id}"
+            | jq -r --arg client_id "${client_id}" \
+                '[.[] | select(.clientId == $client_id) | .id][0] // ""'
     )
     method=POST
     url="${CLIENTS_URL}"
@@ -55,15 +50,10 @@ json.dump(client, sys.stdout)
     fi
 
     echo "Reconciling Keycloak client ${client_id}..."
-    printf '%s' "${client_secret}" | python3 -c '
-import json
-import sys
-
-client = json.loads(sys.argv[1])
-client["secret"] = sys.stdin.read()
-json.dump(client, sys.stdout)
-' "${client_definition}" | keycloak_admin --request "${method}" "${url}" \
-    --header 'Content-Type: application/json' --data-binary @- >/dev/null
+    printf '%s' "${client_definition}" \
+        | jq -c --arg secret "${client_secret}" '.secret = $secret' \
+        | keycloak_admin --request "${method}" "${url}" \
+            --header 'Content-Type: application/json' --data-binary @- >/dev/null
 
     # Creation applies the scope lists from the representation. Keycloak's
     # client update API ignores those lists, so reconcile existing associations separately.
@@ -72,29 +62,34 @@ json.dump(client, sys.stdout)
         realm_scopes=$(keycloak_admin "${REALM_ADMIN_URL}/client-scopes")
         default_scopes=$(keycloak_admin "${url}/default-client-scopes")
         optional_scopes=$(keycloak_admin "${url}/optional-client-scopes")
-        scope_changes=$(python3 -c '
-import json
-import sys
-
-client, realm, defaults, optional = map(json.loads, sys.argv[1:])
-scope_ids = {scope["name"]: scope["id"] for scope in realm}
-removals, additions = [], []
-for kind, desired, scopes in (
-    ("default", client["defaultClientScopes"], defaults),
-    ("optional", client["optionalClientScopes"], optional),
-):
-    current = {scope["name"]: scope["id"] for scope in scopes}
-    for name in sorted(current.keys() - set(desired)):
-        removals.append(f"DELETE {kind} {current[name]}")
-    for name in sorted(set(desired) - current.keys()):
-        if name not in scope_ids:
-            sys.exit(f"Required client scope {name} is missing from the realm.")
-        additions.append(f"PUT {kind} {scope_ids[name]}")
-print("\n".join(removals + additions))
-' "${client_definition}" "${realm_scopes}" "${default_scopes}" "${optional_scopes}")
+        scope_changes=$(jq -nr \
+            --argjson client "${client_definition}" \
+            --argjson realm "${realm_scopes}" \
+            --argjson defaults "${default_scopes}" \
+            --argjson optional "${optional_scopes}" '
+                def changes($kind; $desired; $current):
+                    ($desired | sort) as $desired_sorted
+                    | ($current | map(.name)) as $current_names
+                    | (
+                        $current
+                        | map(. as $scope | select(($desired_sorted | index($scope.name)) == null))
+                        | sort_by(.name)[]
+                        | "DELETE \($kind) \(.id)"
+                    ),
+                    (
+                        $desired_sorted[]
+                        | . as $name
+                        | select(($current_names | index($name)) == null)
+                        | ([$realm[] | select(.name == $name) | .id][0]
+                            // error("Required client scope \($name) is missing from the realm.")) as $scope_id
+                        | "PUT \($kind) \($scope_id)"
+                    );
+                changes("default"; $client.defaultClientScopes; $defaults),
+                changes("optional"; $client.optionalClientScopes; $optional)
+            ')
         if [[ -n "${scope_changes}" ]]; then
             while read -r change_method kind scope_id; do
-                keycloak_admin --request "${change_method}" "${url}/${kind}-client-scopes/${scope_id}" >/dev/null
+                keycloak_admin --request "${change_method}" "${url}/${kind}-client-scopes/${scope_id}"
             done <<<"${scope_changes}"
         fi
     fi

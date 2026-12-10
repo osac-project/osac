@@ -90,8 +90,12 @@ func (t *Totals) Add(event cloudevents.Event) (bool, error) {
 		t.repeats++
 		return false, nil
 	}
-	if event.Type() != schema.HeartbeatType {
-		return false, fmt.Errorf("event %s has type %q, not %q: keep it and add support for the version", id, event.Type(), schema.HeartbeatType)
+	versions, err := schema.PublishedVersions()
+	if err != nil {
+		return false, err
+	}
+	if _, err := schema.VersionForType(versions, event.Type()); err != nil {
+		return false, fmt.Errorf("event %s: %w: keep it and add support for the version", id, err)
 	}
 
 	var data schema.HeartbeatData

@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -76,8 +77,9 @@ func (f *fakeDeliveries) Update(_ context.Context, req *privatev1.NotificationSu
 }
 
 type fakeSubs struct {
-	sub     *privatev1.NotificationSubscription
-	updates []*privatev1.NotificationSubscriptionsUpdateRequest
+	sub       *privatev1.NotificationSubscription
+	updates   []*privatev1.NotificationSubscriptionsUpdateRequest
+	updateErr error
 }
 
 func (f *fakeSubs) Get(context.Context, *privatev1.NotificationSubscriptionsGetRequest,
@@ -89,6 +91,9 @@ func (f *fakeSubs) Get(context.Context, *privatev1.NotificationSubscriptionsGetR
 
 func (f *fakeSubs) Update(_ context.Context, req *privatev1.NotificationSubscriptionsUpdateRequest,
 	_ ...grpc.CallOption) (*privatev1.NotificationSubscriptionsUpdateResponse, error) {
+	if f.updateErr != nil {
+		return nil, f.updateErr
+	}
 	f.updates = append(f.updates, req)
 	f.sub = req.GetObject()
 	resp := &privatev1.NotificationSubscriptionsUpdateResponse{}
@@ -96,12 +101,24 @@ func (f *fakeSubs) Update(_ context.Context, req *privatev1.NotificationSubscrip
 	return resp, nil
 }
 
-type fakeSecrets struct{}
+type fakeSecrets struct {
+	err   error
+	empty bool
+}
 
-func (fakeSecrets) Get(context.Context, *privatev1.SecretsGetRequest,
+func (f fakeSecrets) Get(context.Context, *privatev1.SecretsGetRequest,
 	...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
-	testWebhookSecret := "whsec_" + base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
+	if f.err != nil {
+		return nil, f.err
+	}
 	resp := &privatev1.SecretsGetResponse{}
+	if f.empty {
+		resp.SetObject(privatev1.Secret_builder{
+			Data: map[string][]byte{},
+		}.Build())
+		return resp, nil
+	}
+	testWebhookSecret := "whsec_" + base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
 	resp.SetObject(privatev1.Secret_builder{
 		Data: map[string][]byte{"value": []byte(testWebhookSecret)},
 	}.Build())
@@ -199,19 +216,6 @@ var _ = Describe("Worker", func() {
 		Expect(s.updates[0].GetUpdateMask().GetPaths()).To(ContainElement("status.last_delivery_status"))
 	})
 
-	It("retries 5xx and schedules next_attempt_time", func() {
-		d := &fakeDeliveries{items: []*privatev1.NotificationSubscriptionDelivery{
-			baseDelivery(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING),
-		}}
-		s := &fakeSubs{sub: baseSub()}
-		w := testWorker(d, s, http.StatusBadGateway)
-		Expect(w.Once(context.Background())).To(Succeed())
-		Expect(d.updates).ToNot(BeEmpty())
-		Expect(d.updates[0].GetStatus().GetState()).To(Equal(
-			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING))
-		Expect(d.updates[0].GetStatus().GetNextAttemptTime()).ToNot(BeEmpty())
-	})
-
 	It("fails permanently on 4xx including 429", func() {
 		d := &fakeDeliveries{items: []*privatev1.NotificationSubscriptionDelivery{
 			baseDelivery(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING),
@@ -224,22 +228,34 @@ var _ = Describe("Worker", func() {
 			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_FAILED))
 	})
 
-	It("auto-pauses after sustained failure without setting spec.paused", func() {
+	It("auto-pauses after sustained failure and retains the delivery", func() {
 		del := baseDelivery(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING)
 		del.GetStatus().SetFirstFailureTime(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC).Format(time.RFC3339))
 		d := &fakeDeliveries{items: []*privatev1.NotificationSubscriptionDelivery{del}}
 		s := &fakeSubs{sub: baseSub()}
 		w := testWorker(d, s, http.StatusBadGateway)
 		Expect(w.Once(context.Background())).To(Succeed())
-		Expect(d.updates).ToNot(BeEmpty())
-		Expect(d.updates[0].GetStatus().GetState()).To(Equal(
-			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_FAILED))
 		Expect(s.updates).ToNot(BeEmpty())
 		mask := s.updates[0].GetUpdateMask()
 		Expect(mask.GetPaths()).To(ContainElements("status.auto_paused", "status.last_delivery_status"))
 		Expect(mask.GetPaths()).ToNot(ContainElement("spec.paused"))
 		Expect(s.sub.GetStatus().GetAutoPaused()).To(BeTrue())
 		Expect(s.sub.GetSpec().GetPaused()).To(BeFalse())
+		Expect(d.updates).ToNot(BeEmpty())
+		Expect(d.updates[0].GetStatus().GetState()).To(Equal(
+			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_RETAINED))
+		Expect(d.updates[0].GetStatus().GetNextAttemptTime()).To(BeEmpty())
+	})
+
+	It("leaves the delivery pending when auto-pause fails after sustained failure", func() {
+		del := baseDelivery(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING)
+		del.GetStatus().SetFirstFailureTime(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC).Format(time.RFC3339))
+		d := &fakeDeliveries{items: []*privatev1.NotificationSubscriptionDelivery{del}}
+		s := &fakeSubs{sub: baseSub(), updateErr: errors.New("subscription update unavailable")}
+		w := testWorker(d, s, http.StatusBadGateway)
+		Expect(w.Once(context.Background())).To(Succeed())
+		Expect(d.updates).To(BeEmpty())
+		Expect(s.sub.GetStatus().GetAutoPaused()).To(BeFalse())
 	})
 
 	It("restarts the sustained window when first_failure_time is corrupt", func() {
@@ -254,6 +270,55 @@ var _ = Describe("Worker", func() {
 			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING))
 		Expect(d.updates[0].GetStatus().GetFirstFailureTime()).To(Equal("2026-11-27T12:00:00Z"))
 	})
+
+	It("retries transient secret RPC failures", func() {
+		d := &fakeDeliveries{items: []*privatev1.NotificationSubscriptionDelivery{
+			baseDelivery(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING),
+		}}
+		s := &fakeSubs{sub: baseSub()}
+		w := testWorker(d, s, http.StatusOK)
+		w.secrets = fakeSecrets{err: errors.New("secrets unavailable")}
+		Expect(w.Once(context.Background())).To(Succeed())
+		Expect(d.updates).ToNot(BeEmpty())
+		Expect(d.updates[0].GetStatus().GetState()).To(Equal(
+			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING))
+		Expect(d.updates[0].GetStatus().GetNextAttemptTime()).ToNot(BeEmpty())
+	})
+
+	It("fails permanently when the signing secret value is missing", func() {
+		d := &fakeDeliveries{items: []*privatev1.NotificationSubscriptionDelivery{
+			baseDelivery(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING),
+		}}
+		s := &fakeSubs{sub: baseSub()}
+		w := testWorker(d, s, http.StatusOK)
+		w.secrets = fakeSecrets{empty: true}
+		Expect(w.Once(context.Background())).To(Succeed())
+		Expect(d.updates).ToNot(BeEmpty())
+		Expect(d.updates[0].GetStatus().GetState()).To(Equal(
+			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_FAILED))
+	})
+
+	It("retries 5xx using a fresh now for backoff", func() {
+		d := &fakeDeliveries{items: []*privatev1.NotificationSubscriptionDelivery{
+			baseDelivery(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING),
+		}}
+		s := &fakeSubs{sub: baseSub()}
+		w := testWorker(d, s, http.StatusBadGateway)
+		calls := 0
+		w.now = func() time.Time {
+			calls++
+			if calls == 1 {
+				return time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+			}
+			return time.Date(2026, 11, 27, 12, 0, 30, 0, time.UTC)
+		}
+		Expect(w.Once(context.Background())).To(Succeed())
+		Expect(d.updates).ToNot(BeEmpty())
+		Expect(d.updates[0].GetStatus().GetState()).To(Equal(
+			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING))
+		// First attempt → NextAttemptDelay(1) = 5s from attempt now, not list now.
+		Expect(d.updates[0].GetStatus().GetNextAttemptTime()).To(Equal("2026-11-27T12:00:35Z"))
+	})
 })
 
 var _ = Describe("duePendingFilter", func() {
@@ -261,6 +326,7 @@ var _ = Describe("duePendingFilter", func() {
 		now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 		filter := duePendingFilter(now)
 		Expect(filter).To(ContainSubstring(`this.status.state == 1`))
+		Expect(filter).To(ContainSubstring(`!has(this.status.next_attempt_time)`))
 		Expect(filter).To(ContainSubstring(`next_attempt_time == ""`))
 		Expect(filter).To(ContainSubstring(`"2026-11-27T12:00:00Z"`))
 

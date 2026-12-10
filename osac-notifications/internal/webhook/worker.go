@@ -16,6 +16,7 @@ package webhook
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -30,6 +31,9 @@ import (
 	"github.com/osac-project/osac/pkg/subscriptionwebhook"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+// errPermanent marks a non-retryable pre-POST failure.
+var errPermanent = errors.New("permanent webhook failure")
 
 const (
 	defaultBatch       = 50
@@ -196,7 +200,8 @@ func (w *Worker) sendPending(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := w.attempt(ctx, delivery, now); err != nil {
+		// Fresh clock per attempt for signatures and backoff.
+		if err := w.attempt(ctx, delivery); err != nil {
 			w.logger.ErrorContext(ctx, "Webhook delivery attempt failed to persist",
 				slog.String("delivery_id", delivery.GetId()),
 				slog.Any("error", err),
@@ -206,17 +211,16 @@ func (w *Worker) sendPending(ctx context.Context) error {
 	return nil
 }
 
-// duePendingFilter selects PENDING deliveries that are due for an attempt.
-// Empty next_attempt_time means "due now"; RFC3339 strings compare lexicographically.
+// duePendingFilter selects due PENDING deliveries.
 func duePendingFilter(now time.Time) string {
 	return fmt.Sprintf(
-		`this.status.state == %d && (this.status.next_attempt_time == "" || this.status.next_attempt_time <= %s)`,
+		`this.status.state == %d && (!has(this.status.next_attempt_time) || this.status.next_attempt_time == "" || this.status.next_attempt_time <= %s)`,
 		int32(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING),
 		strconv.Quote(now.Format(time.RFC3339)),
 	)
 }
 
-func (w *Worker) attempt(ctx context.Context, delivery *privatev1.NotificationSubscriptionDelivery, now time.Time) error {
+func (w *Worker) attempt(ctx context.Context, delivery *privatev1.NotificationSubscriptionDelivery) error {
 	subID := delivery.GetSpec().GetSubscription().GetId()
 	subResp, err := w.subs.Get(ctx, privatev1.NotificationSubscriptionsGetRequest_builder{Id: subID}.Build())
 	if err != nil {
@@ -235,27 +239,29 @@ func (w *Worker) attempt(ctx context.Context, delivery *privatev1.NotificationSu
 
 	url := sub.GetSpec().GetWebhookUrl()
 	if err := w.checkURL(url); err != nil {
-		return w.recordFailure(ctx, delivery, sub, now, 0, err.Error(), false)
+		return w.recordFailure(ctx, delivery, sub, w.now().UTC(), 0, err.Error(),
+			errors.Is(err, subscriptionwebhook.ErrHostLookup))
 	}
 
 	body, err := w.payload(ctx, delivery)
 	if err != nil {
-		return w.recordFailure(ctx, delivery, sub, now, 0, err.Error(), false)
+		return w.recordFailure(ctx, delivery, sub, w.now().UTC(), 0, err.Error(), !errors.Is(err, errPermanent))
 	}
 
 	signingSecret, err := w.signingSecret(ctx, sub)
 	if err != nil {
-		return w.recordFailure(ctx, delivery, sub, now, 0, err.Error(), false)
+		return w.recordFailure(ctx, delivery, sub, w.now().UTC(), 0, err.Error(), !errors.Is(err, errPermanent))
 	}
 	msgID := delivery.GetId()
+	now := w.now().UTC()
 	headers, err := SignHeaders(msgID, signingSecret, now, body)
 	if err != nil {
-		return w.recordFailure(ctx, delivery, sub, now, 0, err.Error(), false)
+		return w.recordFailure(ctx, delivery, sub, w.now().UTC(), 0, err.Error(), false)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return w.recordFailure(ctx, delivery, sub, now, 0, err.Error(), false)
+		return w.recordFailure(ctx, delivery, sub, w.now().UTC(), 0, err.Error(), false)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range headers {
@@ -264,7 +270,7 @@ func (w *Worker) attempt(ctx context.Context, delivery *privatev1.NotificationSu
 
 	resp, err := w.httpClient.Do(req)
 	if err != nil {
-		return w.recordFailure(ctx, delivery, sub, now, 0, err.Error(), true)
+		return w.recordFailure(ctx, delivery, sub, w.now().UTC(), 0, err.Error(), true)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
@@ -280,11 +286,11 @@ func (w *Worker) attempt(ctx context.Context, delivery *privatev1.NotificationSu
 			"status.next_attempt_time", "status.attempt_count"); err != nil {
 			return err
 		}
-		return w.touchSubscriptionStatus(ctx, sub, "delivered")
+		return w.updateSubscriptionStatus(ctx, sub, "delivered")
 	}
 	// Design: retry on timeouts, connection errors, and 5xx only.
 	retryable := resp.StatusCode >= 500
-	return w.recordFailure(ctx, delivery, sub, now, int32(resp.StatusCode),
+	return w.recordFailure(ctx, delivery, sub, w.now().UTC(), int32(resp.StatusCode),
 		fmt.Sprintf("webhook returned HTTP %d", resp.StatusCode), retryable)
 }
 
@@ -297,11 +303,11 @@ func (w *Worker) checkURL(raw string) error {
 
 func (w *Worker) signingSecret(ctx context.Context, sub *privatev1.NotificationSubscription) (string, error) {
 	if w.secrets == nil {
-		return "", fmt.Errorf("secrets client is not configured")
+		return "", fmt.Errorf("%w: secrets client is not configured", errPermanent)
 	}
 	ref := sub.GetStatus().GetSigningSecret()
 	if ref == nil || ref.GetId() == "" {
-		return "", fmt.Errorf("subscription signing secret reference is missing")
+		return "", fmt.Errorf("%w: subscription signing secret reference is missing", errPermanent)
 	}
 	resp, err := w.secrets.Get(ctx, privatev1.SecretsGetRequest_builder{Id: ref.GetId()}.Build())
 	if err != nil {
@@ -310,14 +316,14 @@ func (w *Worker) signingSecret(ctx context.Context, sub *privatev1.NotificationS
 	data := resp.GetObject().GetData()
 	value := data["value"]
 	if len(value) == 0 {
-		return "", fmt.Errorf("signing secret is missing data key %q", "value")
+		return "", fmt.Errorf("%w: signing secret is missing data key %q", errPermanent, "value")
 	}
 	return string(value), nil
 }
 
 func (w *Worker) payload(ctx context.Context, delivery *privatev1.NotificationSubscriptionDelivery) ([]byte, error) {
 	if w.intents == nil {
-		return nil, fmt.Errorf("intent lookup is not configured")
+		return nil, fmt.Errorf("%w: intent lookup is not configured", errPermanent)
 	}
 	tenant := delivery.GetMetadata().GetTenant()
 	source := delivery.GetSpec().GetEvent().GetSource()
@@ -327,7 +333,7 @@ func (w *Worker) payload(ctx context.Context, delivery *privatev1.NotificationSu
 		return nil, err
 	}
 	if !ok {
-		return nil, fmt.Errorf("intent not found for event %s/%s", source, id)
+		return nil, fmt.Errorf("%w: intent not found for event %s/%s", errPermanent, source, id)
 	}
 	return rec.Payload, nil
 }
@@ -348,7 +354,18 @@ func (w *Worker) recordFailure(ctx context.Context, delivery *privatev1.Notifica
 		firstFailure = now
 		status.SetFirstFailureTime(now.Format(time.RFC3339))
 	}
-	if !retryable || SustainedFailure(firstFailure, now) {
+	if SustainedFailure(firstFailure, now) {
+		// Auto-pause first; retain only after it succeeds so a failed pause stays PENDING.
+		if err := w.autoPause(ctx, sub, "failed"); err != nil {
+			return err
+		}
+		status.SetState(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_RETAINED)
+		status.SetNextAttemptTime("")
+		return w.updateDelivery(ctx, delivery,
+			"status.state", "status.attempt_count", "status.last_http_status",
+			"status.last_error", "status.first_failure_time", "status.next_attempt_time")
+	}
+	if !retryable {
 		status.SetState(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_FAILED)
 		status.SetNextAttemptTime("")
 		if err := w.updateDelivery(ctx, delivery,
@@ -356,10 +373,7 @@ func (w *Worker) recordFailure(ctx context.Context, delivery *privatev1.Notifica
 			"status.last_error", "status.first_failure_time", "status.next_attempt_time"); err != nil {
 			return err
 		}
-		if SustainedFailure(firstFailure, now) {
-			return w.autoPause(ctx, sub, "failed")
-		}
-		return w.touchSubscriptionStatus(ctx, sub, "failed")
+		return w.updateSubscriptionStatus(ctx, sub, "failed")
 	}
 
 	delay := NextAttemptDelay(int(status.GetAttemptCount()))
@@ -374,6 +388,8 @@ func (w *Worker) autoPause(ctx context.Context, sub *privatev1.NotificationSubsc
 	if sub.GetStatus() == nil {
 		sub.SetStatus(&privatev1.NotificationSubscriptionStatus{})
 	}
+	prevPaused := sub.GetStatus().GetAutoPaused()
+	prevStatus := sub.GetStatus().GetLastDeliveryStatus()
 	sub.GetStatus().SetAutoPaused(true)
 	sub.GetStatus().SetLastDeliveryStatus(lastStatus)
 	req := privatev1.NotificationSubscriptionsUpdateRequest_builder{
@@ -383,10 +399,15 @@ func (w *Worker) autoPause(ctx context.Context, sub *privatev1.NotificationSubsc
 		}},
 	}.Build()
 	_, err := w.subs.Update(ctx, req)
-	return err
+	if err != nil {
+		sub.GetStatus().SetAutoPaused(prevPaused)
+		sub.GetStatus().SetLastDeliveryStatus(prevStatus)
+		return err
+	}
+	return nil
 }
 
-func (w *Worker) touchSubscriptionStatus(ctx context.Context, sub *privatev1.NotificationSubscription,
+func (w *Worker) updateSubscriptionStatus(ctx context.Context, sub *privatev1.NotificationSubscription,
 	lastStatus string) error {
 	if sub.GetStatus() == nil {
 		sub.SetStatus(&privatev1.NotificationSubscriptionStatus{})

@@ -14,11 +14,15 @@ language governing permissions and limitations under the License.
 package subscriptionwebhook
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"strings"
 )
+
+// ErrHostLookup is a transient DNS failure during SSRF checks.
+var ErrHostLookup = errors.New("webhook_url host lookup failed")
 
 // ValidateURL enforces the subscription webhook SSRF policy: HTTPS only, no
 // userinfo, and the hostname must resolve only to public addresses.
@@ -62,10 +66,10 @@ func LookupPublicIPs(host string) ([]net.IP, error) {
 	}
 	addrs, err := net.LookupIP(host)
 	if err != nil {
-		return nil, fmt.Errorf("webhook_url host lookup failed: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrHostLookup, err)
 	}
 	if len(addrs) == 0 {
-		return nil, fmt.Errorf("webhook_url host did not resolve")
+		return nil, fmt.Errorf("%w: host did not resolve", ErrHostLookup)
 	}
 	out := make([]net.IP, 0, len(addrs))
 	for _, addr := range addrs {

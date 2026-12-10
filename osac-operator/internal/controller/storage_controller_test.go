@@ -278,6 +278,40 @@ func (c *staleCSIDriverReadyClient) List(ctx context.Context, list client.Object
 	return nil
 }
 
+// racingCSIDriverReadyClient makes the CSI install controller win a race: on
+// the first ClusterOrder status patch, it first writes CSIDriverReady=True
+// straight to the API server, as that controller would after the storage
+// reconciler read the ClusterOrder.
+type racingCSIDriverReadyClient struct {
+	client.Client
+	raced bool
+}
+
+func (c *racingCSIDriverReadyClient) Status() client.SubResourceWriter {
+	return &racingCSIDriverReadyStatusWriter{SubResourceWriter: c.Client.Status(), c: c}
+}
+
+type racingCSIDriverReadyStatusWriter struct {
+	client.SubResourceWriter
+	c *racingCSIDriverReadyClient
+}
+
+func (w *racingCSIDriverReadyStatusWriter) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.SubResourcePatchOption) error {
+	if _, ok := obj.(*v1alpha1.ClusterOrder); ok && !w.c.raced {
+		w.c.raced = true
+		current := &v1alpha1.ClusterOrder{}
+		if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(obj), current); err != nil {
+			return err
+		}
+		current.SetStatusCondition(string(v1alpha1.ClusterOrderConditionCSIDriverReady),
+			metav1.ConditionTrue, "CSI driver installed", v1alpha1.ClusterOrderReasonCSIDriverInstalled)
+		if err := k8sClient.Status().Update(ctx, current); err != nil {
+			return err
+		}
+	}
+	return w.SubResourceWriter.Patch(ctx, obj, patch, opts...)
+}
+
 // mockSecretsClient is a test double for SecretsClient. Set getFunc to override the
 // response for password_secret resolution scenarios.
 type mockSecretsClient struct {
@@ -4579,6 +4613,46 @@ var _ = Describe("Storage Controller", func() {
 				Expect(cond).NotTo(BeNil())
 				Expect(cond.Status).To(Equal(metav1.ConditionTrue))
 				Expect(cond.Reason).To(Equal(v1alpha1.ClusterOrderReasonCSIDriverInstalled))
+			})
+
+			It("keeps CSIDriverReady written between the read and the held-status patch", func() {
+				nn, co := setupGatedClusterOrder("race")
+
+				clusterProvider, triggered := newRecordingProvider()
+				r := newCaaSTierReconciler(clusterProvider)
+				r.CSIInstallEnabled = true
+				r.Client = &racingCSIDriverReadyClient{Client: r.Client}
+				_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+				Expect(err).NotTo(HaveOccurred())
+
+				Expect(*triggered).NotTo(ContainElement("ClusterOrder"))
+				updatedCO := &v1alpha1.ClusterOrder{}
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updatedCO)).To(Succeed())
+				cond := apimeta.FindStatusCondition(updatedCO.Status.Conditions,
+					string(v1alpha1.ClusterOrderConditionCSIDriverReady))
+				Expect(cond).NotTo(BeNil(), "the held-status patch must not drop a newer CSIDriverReady")
+				Expect(cond.Status).To(Equal(metav1.ConditionTrue))
+			})
+
+			It("replaces a CSI-held reason once the gate opens and the storage job starts", func() {
+				nn, co := setupGatedClusterOrder("reopened")
+				setCSIDriverReady(co, metav1.ConditionFalse,
+					v1alpha1.ClusterOrderReasonCSIDriverInstallFailed, "AAP job 42 failed")
+				triggered := reconcileGated(nn, true)
+				expectStorageHeld(co, triggered, v1alpha1.ClusterOrderReasonCSIDriverInstallFailed)
+
+				setCSIDriverReady(co, metav1.ConditionTrue,
+					v1alpha1.ClusterOrderReasonCSIDriverInstalled, "CSI driver installed")
+				triggered = reconcileGated(nn, true)
+
+				expectStorageLaunched(co, triggered)
+				updatedCO := &v1alpha1.ClusterOrder{}
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updatedCO)).To(Succeed())
+				cond := apimeta.FindStatusCondition(updatedCO.Status.Conditions,
+					string(v1alpha1.ClusterOrderConditionClusterStorageReady))
+				Expect(cond).NotTo(BeNil())
+				Expect(cond.Status).To(Equal(metav1.ConditionFalse))
+				Expect(cond.Reason).To(Equal("ClusterStorageProvisioning"))
 			})
 
 			It("launches the storage job without CSIDriverReady when CSI install is disabled", func() {

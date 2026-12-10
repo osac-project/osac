@@ -115,6 +115,14 @@ True when the VAST NFS node DaemonSet renders.
 {{- end }}
 
 {{/*
+ServiceAccount of the VAST NFS node plugin. It has its own SCC because the
+plugin needs host networking, which the shared node SCC does not allow.
+*/}}
+{{- define "csi-driver.vastNFSServiceAccountName" -}}
+{{- include "csi-driver.fullname" . }}-vast-node-nfs
+{{- end }}
+
+{{/*
 Socket directory of the VAST NFS node plugin: the block socket directory with
 "-nfs" appended.
 */}}
@@ -125,7 +133,8 @@ Socket directory of the VAST NFS node plugin: the block socket directory with
 {{/*
 Value of the node DaemonSet's --vendor-sockets: node.vendorSockets as given,
 plus "vast/nfs=<NFS socket>" when the VAST NFS node renders and
-node.vendorSockets has no "vast/nfs" entry.
+node.vendorSockets has no "vast/nfs" entry. Protocol suffixes compare
+lowercased, as the driver's parser does, so "vast/NFS" counts.
 */}}
 {{- define "csi-driver.nodeVendorSockets" -}}
 {{- $explicit := .Values.node.vendorSockets | default "" -}}
@@ -136,7 +145,12 @@ node.vendorSockets has no "vast/nfs" entry.
 {{- $keys := dict -}}
 {{- range $pair := splitList "," $explicit -}}
 {{- if trim $pair -}}
-{{- $_ := set $keys (trim (first (splitList "=" $pair))) true -}}
+{{- $key := trim (first (splitList "=" $pair)) -}}
+{{- if contains "/" $key -}}
+{{- $parts := splitList "/" $key -}}
+{{- $key = printf "%s/%s" (first $parts) (lower (join "/" (rest $parts))) -}}
+{{- end -}}
+{{- $_ := set $keys $key true -}}
 {{- end -}}
 {{- end -}}
 {{- if and (include "csi-driver.vastNFSEnabled" .) (not (hasKey $keys "vast/nfs")) -}}

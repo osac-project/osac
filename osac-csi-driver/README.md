@@ -50,7 +50,7 @@ The `csi-driver` chart's `mode` value selects which half it installs:
 |------|----------|-------|
 | `all` (default) | Controller Deployment, node DaemonSet, CSIDriver, vendor node plugins, both RBAC sets, and fulfillment trust when enabled | One cluster |
 | `hubController` | Controller Deployment and its ServiceAccount only | The hosted cluster's control-plane namespace on the hub, with `namespace: ""` |
-| `guestNode` | CSIDriver, node DaemonSet (`--node-only`), vendor node plugins, node RBAC and SCC, and the controller ClusterRole bound to ServiceAccount `osac-csi-hub-controller` | The hosted (guest) cluster, in `controller.guestNamespace` |
+| `guestNode` | CSIDriver, node DaemonSet (`--node-only`), vendor node plugins, node RBAC and SCC, and the controller ClusterRole bound to ServiceAccount `osac-csi-hub-controller` | The hosted (guest) cluster, in `namespace` or else the Helm release namespace; set the hub release's `controller.guestNamespace` to the same namespace |
 
 A hosted cluster uses a `hubController` release and a `guestNode` release,
 following the HyperShift KubeVirt-CSI pattern. The hub controller calls the
@@ -81,7 +81,9 @@ With `vendors.vast.enabled`, the block node DaemonSet `<fullname>-vast-node`
 renders as before from `vendors.vast.config`. Setting
 `vendors.vast.protocols.nfs.enabled` adds `<fullname>-vast-node-nfs`, with its
 socket under `vendors.vast.node.socketPath` plus `-nfs`, host networking, and a
-`csi-nfs-services` sidecar running statd and rpcbind. It never mounts
+`csi-nfs-services` sidecar running statd and rpcbind. It runs as its own
+ServiceAccount `<fullname>-vast-node-nfs` with its own SCC, so host networking
+stays off in the shared node SCC. It never mounts
 `vendors.vast.config.credentialsSecret`. The node DaemonSet's `--vendor-sockets`
 then adds `vast/nfs=<socket>` to `node.vendorSockets`, unless that value already
 has a `vast/nfs` entry. A `controller.vendorControllers` value supplied at

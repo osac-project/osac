@@ -1854,6 +1854,24 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 			--show-only templates/controller-deployment.yaml \
 			--set controller.clusterID=ci-cluster-id)"; \
 		rg -Fq -- '--cluster-id=ci-cluster-id' <<< "$$hub_render"; \
+		nfs_values="--set namespace=osac-csi --set mode=guestNode \
+			--set vendors.vast.enabled=true \
+			--set vendors.vast.protocols.nfs.enabled=true \
+			--api-versions security.openshift.io/v1"; \
+		nfs_scc="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--show-only templates/node-scc.yaml)"; \
+		rg -q '^allowHostNetwork: false$$' <<< "$$nfs_scc"; \
+		nfs_access="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--show-only templates/vast-node-nfs-access.yaml)"; \
+		rg -q '^allowHostNetwork: true$$' <<< "$$nfs_access"; \
+		rg -Fq 'system:serviceaccount:osac-csi:csi-driver-vast-node-nfs' <<< "$$nfs_access"; \
+		nfs_node="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--show-only templates/vast-node.yaml)"; \
+		rg -q 'serviceAccountName: csi-driver-vast-node-nfs' <<< "$$nfs_node"; \
+		nfs_sockets="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--show-only templates/node-daemonset.yaml \
+			--set node.vendorSockets=vast/NFS=/var/lib/kubelet/custom/csi.sock)"; \
+		rg -Fq -- '"--vendor-sockets=vast/NFS=/var/lib/kubelet/custom/csi.sock"' <<< "$$nfs_sockets"; \
 		echo 'CSI render checks passed.'
 
 .PHONY: fulfillment-trust-render-test

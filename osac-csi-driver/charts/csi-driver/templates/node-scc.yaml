@@ -1,5 +1,4 @@
 {{- if and (include "csi-driver.renderNode" .) (.Capabilities.APIVersions.Has "security.openshift.io/v1") }}
-{{- $vastNFS := include "csi-driver.vastNFSEnabled" . }}
 apiVersion: security.openshift.io/v1
 kind: SecurityContextConstraints
 metadata:
@@ -9,8 +8,7 @@ metadata:
     app.kubernetes.io/component: node
 allowPrivilegedContainer: true
 allowHostDirVolumePlugin: true
-{{- /* The VAST NFS node plugin runs with host networking (vast-node.yaml). */}}
-allowHostNetwork: {{ if $vastNFS }}true{{ else }}false{{ end }}
+allowHostNetwork: false
 allowHostPorts: false
 allowHostPID: false
 allowHostIPC: false

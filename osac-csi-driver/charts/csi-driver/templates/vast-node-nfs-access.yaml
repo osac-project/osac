@@ -1,0 +1,45 @@
+{{- /*
+Identity of the VAST NFS node plugin (vast-node.yaml). The vendor's NFS plugin
+needs host networking for its mounts and for statd and rpcbind, so it gets its
+own ServiceAccount and SCC; the shared node SCC keeps host networking off. The
+node ClusterRole is bound to this ServiceAccount in node-clusterrolebinding.yaml.
+*/}}
+{{- if and (include "csi-driver.renderNode" .) .Values.vendors.vast.enabled (include "csi-driver.vastNFSEnabled" .) }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "csi-driver.vastNFSServiceAccountName" . }}
+  namespace: {{ include "csi-driver.namespace" . }}
+  labels:
+    {{- include "csi-driver.labels" . | nindent 4 }}
+    app.kubernetes.io/component: node
+{{- if .Capabilities.APIVersions.Has "security.openshift.io/v1" }}
+---
+apiVersion: security.openshift.io/v1
+kind: SecurityContextConstraints
+metadata:
+  name: {{ include "csi-driver.fullname" . }}-vast-node-nfs
+  labels:
+    {{- include "csi-driver.labels" . | nindent 4 }}
+    app.kubernetes.io/component: node
+allowPrivilegedContainer: true
+allowHostDirVolumePlugin: true
+allowHostNetwork: true
+allowHostPorts: false
+allowHostPID: false
+allowHostIPC: false
+runAsUser:
+  type: RunAsAny
+seLinuxContext:
+  type: RunAsAny
+fsGroup:
+  type: RunAsAny
+supplementalGroups:
+  type: RunAsAny
+volumes:
+  - hostPath
+  - projected
+users:
+  - system:serviceaccount:{{ include "csi-driver.namespace" . }}:{{ include "csi-driver.vastNFSServiceAccountName" . }}
+{{- end }}
+{{- end }}

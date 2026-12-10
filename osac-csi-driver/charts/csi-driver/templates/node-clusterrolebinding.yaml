@@ -14,4 +14,9 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "csi-driver.nodeServiceAccountName" . }}
     namespace: {{ include "csi-driver.namespace" . }}
+  {{- if and .Values.vendors.vast.enabled (include "csi-driver.vastNFSEnabled" .) }}
+  - kind: ServiceAccount
+    name: {{ include "csi-driver.vastNFSServiceAccountName" . }}
+    namespace: {{ include "csi-driver.namespace" . }}
+  {{- end }}
 {{- end }}

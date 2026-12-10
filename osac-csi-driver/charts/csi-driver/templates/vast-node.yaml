@@ -136,7 +136,7 @@ spec:
         app.kubernetes.io/name: vast-csi-node-nfs
         app.kubernetes.io/component: node
     spec:
-      serviceAccountName: {{ include "csi-driver.nodeServiceAccountName" . }}
+      serviceAccountName: {{ include "csi-driver.vastNFSServiceAccountName" . }}
       # NFS mounts and the statd/rpcbind services use the node's network.
       # hostPID is left off: the vendor needs it only for NFS mTLS.
       hostNetwork: true

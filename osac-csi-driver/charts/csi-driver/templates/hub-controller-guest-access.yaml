@@ -14,4 +14,6 @@ metadata:
   labels:
     {{- include "csi-driver.labels" . | nindent 4 }}
     app.kubernetes.io/component: controller
+# No pod runs as this ServiceAccount; the hub controller uses the issued kubeconfig.
+automountServiceAccountToken: false
 {{- end }}

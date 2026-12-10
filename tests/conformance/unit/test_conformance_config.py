@@ -16,6 +16,7 @@ from tests.conformance.errors import ConfigError
 _REDACTION_MARKER_D = "redaction-marker-d"
 _REDACTION_MARKER_B = "redaction-marker-b"
 _REDACTION_MARKER_C = "redaction-marker-c"
+_REDACTION_MARKER_E = "redaction-marker-e"
 
 
 def _write(path: Path, data: dict[str, object]) -> Path:
@@ -201,7 +202,6 @@ def test_redactor_covers_api_and_kubeconfig_credentials(tmp_path: Path) -> None:
 
 def test_redactor_covers_environment_secrets(tmp_path: Path) -> None:
     config = Config(
-        osac_release="1.4.0",
         path=tmp_path / "conformance.yaml",
         profiles=("generic",),
         target_namespace="osac",
@@ -209,12 +209,21 @@ def test_redactor_covers_environment_secrets(tmp_path: Path) -> None:
         target_api_url="https://api.target.example.test",
         target_token_file=tmp_path / "token",
         target_public_token_file=None,
-        environment={"OSAC_JWT_PASSWORD": _REDACTION_MARKER_D, "OSAC_NAMESPACE": "osac"},
+        environment={
+            "OSAC_JWT_PASSWORD": _REDACTION_MARKER_D,
+            "OSAC_API_KEY": _REDACTION_MARKER_E,
+            "OSAC_KEYCLOAK_URL": "https://keycloak.example.test",
+            "OSAC_NAMESPACE": "osac",
+        },
     )
 
-    text = redactor_for_config(config).text(f"{_REDACTION_MARKER_D} osac")
+    text = redactor_for_config(config).text(
+        f"{_REDACTION_MARKER_D} {_REDACTION_MARKER_E} https://keycloak.example.test osac"
+    )
 
     assert _REDACTION_MARKER_D not in text
+    assert _REDACTION_MARKER_E not in text
+    assert "https://keycloak.example.test" in text
     assert "osac" in text
 
 
@@ -258,3 +267,13 @@ def test_a_declared_release_is_ignored(tmp_path: Path) -> None:
     cfg = load_config(_write(tmp_path / "conformance.yaml", data))
 
     assert not hasattr(cfg, "osac_release")
+
+
+def test_target_api_url_rejects_an_invalid_port(tmp_path: Path) -> None:
+    data = _valid_data()
+    data["target"]["apiURL"] = "https://fulfillment.example.test:notaport"  # type: ignore[index]
+
+    with pytest.raises(ConfigError) as exc:
+        load_config(_write(tmp_path / "conformance.yaml", data))
+
+    assert "target.apiURL must have a valid port" in "\n".join(exc.value.checks)

@@ -692,9 +692,11 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 	needsPowerUpdate := desiredOn != currentlyOn
 	if !needsPowerUpdate {
 		log.Info("Power state already matches desired", "runStrategy", bareMetalInstance.Spec.RunStrategy, "power_state", powerStatus.State)
-		// A prior write may have completed since the last observation; a
-		// settled match clears any recorded outstanding power request.
-		if err := r.clearPendingPower(ctx, bareMetalInstance); err != nil {
+		// Clear any recorded outstanding power request when the observed
+		// settled state matches the recorded target. A record for a
+		// superseded target stays until it is observed or superseded by a
+		// new write, because the provider can still apply it.
+		if err := r.clearPendingPower(ctx, bareMetalInstance, powerStatus); err != nil {
 			log.Info("failed to clear pending power record", "nodeID", bareMetalInstance.Spec.ExternalHostID, "error", err.Error())
 		}
 		return false, nil
@@ -759,13 +761,25 @@ func (r *BareMetalInstanceReconciler) setPendingPower(ctx context.Context, bareM
 	return nil
 }
 
-// clearPendingPower removes a recorded outstanding power request once the
-// observed state matches the desired state as settled.
-func (r *BareMetalInstanceReconciler) clearPendingPower(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance) error {
+// clearPendingPower removes a recorded outstanding power request when the
+// observed settled state matches the recorded target. A record whose target
+// differs from the observed state is kept because the provider may still
+// apply that request, and release (OSAC-8778) must wait for it.
+func (r *BareMetalInstanceReconciler) clearPendingPower(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance, powerStatus *management.PowerStatus) error {
 	if bareMetalInstance.Annotations == nil {
 		return nil
 	}
-	if _, present := bareMetalInstance.Annotations[PendingPowerAnnotation]; !present {
+	recorded, present := bareMetalInstance.Annotations[PendingPowerAnnotation]
+	if !present {
+		return nil
+	}
+	// Only clear when the observed state is settled and matches the
+	// recorded target. A still-transitioning host or a mismatched target
+	// means the record must survive: the provider can apply the request.
+	if powerStatus.IsTransitioning {
+		return nil
+	}
+	if string(powerStatus.State) != recorded {
 		return nil
 	}
 	delete(bareMetalInstance.Annotations, PendingPowerAnnotation)

@@ -58,8 +58,6 @@
   "Add cloud-init configuration": "Add cloud-init configuration",
   "Add disk": "Add disk",
   "Add domain": "Add domain",
-  "Add external billing ID": "Add external billing ID",
-  "Add external billing ID for {{name}}": "Add external billing ID for {{name}}",
   "Add host label": "Add host label",
   "Add key": "Add key",
   "Add network port": "Add network port",

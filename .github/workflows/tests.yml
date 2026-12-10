@@ -955,11 +955,12 @@ jobs:
         if: inputs.kind == 'python-unit'
       # `uv sync` rather than `--locked`: the root uv.lock needs a refresh (`uv lock --check` fails), which is a
       # separate change.
-      - name: Run conformance unit tests
+      - name: Run conformance and lab contract unit tests
         if: inputs.kind == 'python-unit'
         run: |
           uv sync
           uv run pytest -q tests/conformance/unit
+          uv run pytest -q -n 0 tests/lab/unit
 
       # --- integration test: osac-installer install preflight on Kind. Helm 3.18.0 is the oldest Helm that prints a
       # failed hook's log (helm.sh/hook-output-log-policy); 4.2.2 is the Helm 4 line.

@@ -282,6 +282,12 @@
           "description": "Enable FRR and route advertisements in the cluster network operator; this restarts OVN-Kubernetes.",
           "default": true
         },
+        "uplinkMTU": {
+          "type": "integer",
+          "minimum": 1280,
+          "maximum": 65535,
+          "description": "Optional MTU in bytes for every node-to-fabric uplink. Omit to leave uplink MTUs unchanged."
+        },
         "vtepCIDR": {
           "type": "string",
           "description": "IPv4 range that contains each configured node VTEP address.",

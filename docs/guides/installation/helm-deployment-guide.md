@@ -845,6 +845,7 @@ fabric loopback ranges; the installer accepts only /32 routes within them.
 | `evpn.nmstate.install` | Installs the NMState operator subscription; set `false` when it is already installed. |
 | `evpn.nmstate.channel` | NMState operator channel supported by the cluster. |
 | `evpn.configureClusterNetwork` | Applies the cluster network operator settings. It triggers one OVN-Kubernetes restart. |
+| `evpn.uplinkMTU` | Optional MTU in bytes (1280–65535) for every physical interface listed under `evpn.nodes[].uplinks`, including numbered and unnumbered links. Omit it to leave existing MTUs unchanged. For jumbo frames (for example, `9000`), confirm the node NICs and fabric path support the chosen MTU. This does not set the VTEP or tenant network MTU. |
 | `evpn.vtepCIDR` | Required VTEP address range, assigned with the fabric admin. |
 | `evpn.bgp.asn` | Required default node ASN, assigned with the fabric admin. |
 | `evpn.bgp.acceptPrefixes` | Required fabric loopback IPv4 ranges supplied by the fabric admin. Only /32 routes are accepted. |

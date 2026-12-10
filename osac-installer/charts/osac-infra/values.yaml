@@ -146,6 +146,8 @@ evpn:
   # Patch the cluster network operator (FRR, route advertisements, routing via
   # host, global IP forwarding). This restarts OVN-Kubernetes once.
   configureClusterNetwork: true
+  # Optional MTU in bytes for every node-to-fabric uplink; omit to preserve existing MTUs.
+  # uplinkMTU: 9000
   # [REQUIRED when enabled] Range holding every node's VTEP IP.
   vtepCIDR: ""
   bgp:

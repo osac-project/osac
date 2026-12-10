@@ -532,6 +532,7 @@ def test_single_node() -> None:
     data = config_data(infra)
     nncp = named(parse_documents(data["nncp.yaml"]), "NodeNetworkConfigurationPolicy", "osac-evpn-worker-0")
     interfaces = nncp["spec"]["desiredState"]["interfaces"]
+    assert all("mtu" not in interface for interface in interfaces)
     ethernet = next(interface for interface in interfaces if interface["name"] == "ens6")
     assert ethernet["ipv4"]["address"] == [{"ip": "169.254.133.2", "prefix-length": 31}]
     vtep_interface = next(interface for interface in interfaces if interface["name"] == "evpn-vtep0")
@@ -1048,7 +1049,7 @@ def test_active_backup_is_mutually_exclusive_with_active_active() -> None:
 
 
 def test_uplink_without_address() -> None:
-    """An uplink without a CIDR leaves the interface unconfigured."""
+    """A numbered uplink without a CIDR or MTU leaves the interface unconfigured."""
     values = base_values([node("worker-0", "10.200.255.1", [uplink("ens6", "169.254.133.1")])])
     with tempfile.TemporaryDirectory(prefix="evpn-values-") as temp:
         values_file = write_values(pathlib.Path(temp), "no-address.yaml", values)
@@ -1060,6 +1061,35 @@ def test_uplink_without_address() -> None:
     assert all(interface["name"] != "ens6" for interface in interfaces)
     underlay = named(parse_documents(data["frr.yaml"]), "FRRConfiguration", "osac-evpn-worker-0")
     assert "sourceaddress" not in underlay["spec"]["bgp"]["routers"][0]["neighbors"][0]
+
+
+def test_uplink_mtu() -> None:
+    """Apply one MTU to all physical uplinks, without taking over preconfigured addresses."""
+    values = base_values(
+        [
+            node(
+                "worker-0",
+                "10.200.255.1",
+                [uplink("ens6", "169.254.133.3", address="169.254.133.2/31"), uplink("ens7", None, unnumbered=True)],
+            ),
+            node("worker-1", "10.200.255.2", [uplink("ens8", "169.254.134.1")]),
+        ]
+    )
+    values["evpn"]["uplinkMTU"] = 9000
+    with tempfile.TemporaryDirectory(prefix="evpn-mtu-") as temp:
+        values_file = write_values(pathlib.Path(temp), "mtu.yaml", values)
+        infra = render("osac-infra", INFRA_CHART, "--values", str(values_file))
+
+    policies = parse_documents(config_data(infra)["nncp.yaml"])
+    for spec in values["evpn"]["nodes"]:
+        policy = named(policies, "NodeNetworkConfigurationPolicy", f"osac-evpn-{spec['name']}")
+        interfaces = {item["name"]: item for item in policy["spec"]["desiredState"]["interfaces"]}
+        assert "mtu" not in interfaces["evpn-vtep0"]
+        for link in spec["uplinks"]:
+            interface = interfaces[link["interface"]]
+            assert interface["mtu"] == 9000
+            if "address" not in link and not link.get("unnumbered"):
+                assert "ipv4" not in interface and "ipv6" not in interface
 
 
 def test_unnumbered_uplink() -> None:
@@ -1223,6 +1253,11 @@ def test_invalid_values() -> None:
     """Schema and template validation reject invalid values."""
     valid_node = node("worker-0", "10.200.255.1", [uplink("ens6", "169.254.133.1")])
     invalid: list[dict[str, Any]] = []
+
+    for mtu in (1279, 65536, "9000"):
+        invalid_mtu = base_values([valid_node])
+        invalid_mtu["evpn"]["uplinkMTU"] = mtu
+        invalid.append(invalid_mtu)
 
     empty_vtep = base_values([valid_node])
     empty_vtep["evpn"]["vtepCIDR"] = ""
@@ -1389,6 +1424,7 @@ def main() -> None:
     test_active_backup_requires_one_active_and_one_backup()
     test_active_backup_is_mutually_exclusive_with_active_active()
     test_uplink_without_address()
+    test_uplink_mtu()
     test_unnumbered_uplink()
     test_bfd_profile_is_single_hop()
     test_uplinks_reject_duplicate_interface()

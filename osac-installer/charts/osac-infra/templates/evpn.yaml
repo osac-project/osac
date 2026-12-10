@@ -127,21 +127,22 @@ data:
       desiredState:
         interfaces:
     {{- range $uplink := $node.uplinks }}
-      {{- if ($uplink.unnumbered | default false) }}
+      {{- if or $uplink.unnumbered $uplink.address $.Values.evpn.uplinkMTU }}
         - name: {{ $uplink.interface | quote }}
           type: ethernet
           state: up
+        {{- with $.Values.evpn.uplinkMTU }}
+          mtu: {{ int . }}
+        {{- end }}
+        {{- if $uplink.unnumbered }}
           ipv4:
             enabled: false
           ipv6:
             enabled: true
             dhcp: false
             autoconf: false
-      {{- else if $uplink.address }}
-      {{- $uplinkAddress := split "/" $uplink.address }}
-        - name: {{ $uplink.interface | quote }}
-          type: ethernet
-          state: up
+        {{- else if $uplink.address }}
+        {{- $uplinkAddress := split "/" $uplink.address }}
           ipv4:
             enabled: true
             dhcp: false
@@ -151,10 +152,7 @@ data:
                 prefix-length: {{ int $uplinkAddress._1 }}
           ipv6:
             enabled: false
-      {{- else if $.Values.evpn.bgp.activeActive }}
-        - name: {{ $uplink.interface | quote }}
-          type: ethernet
-          state: up
+        {{- end }}
       {{- end }}
     {{- end }}
         - name: evpn-vtep0

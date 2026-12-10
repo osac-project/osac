@@ -198,6 +198,7 @@ func (s *SubnetsServer) Get(ctx context.Context,
 
 func (s *SubnetsServer) Create(ctx context.Context,
 	request *publicv1.SubnetsCreateRequest) (response *publicv1.SubnetsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public subnet to private format:
 	publicSubnet := request.GetObject()
 	if publicSubnet == nil {

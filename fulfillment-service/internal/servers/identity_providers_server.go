@@ -118,6 +118,7 @@ func (b *IdentityProvidersServerBuilder) Build() (result *IdentityProvidersServe
 
 func (s *IdentityProvidersServer) Create(ctx context.Context,
 	request *publicv1.IdentityProvidersCreateRequest) (response *publicv1.IdentityProvidersCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map public request to private format:
 	privateObject := &privatev1.IdentityProvider{}
 	err = s.inMapper.Copy(ctx, request.GetObject(), privateObject)

@@ -122,6 +122,25 @@ func ValidateTenantAssignment(ctx context.Context, tenancyLogic TenancyLogic, re
 	return nil
 }
 
+// ValidateProjectAssignment validates whether a user can assign a named project
+// to a resource in the specified tenant. The default project is visible to
+// every visible tenant and does not require an explicit project membership.
+func ValidateProjectAssignment(ctx context.Context, tenancyLogic TenancyLogic, tenant, project string) error {
+	if project == "" {
+		return nil
+	}
+
+	visibility, err := tenancyLogic.DetermineVisibility(ctx)
+	if err != nil {
+		return err
+	}
+	if !visibility.IsProjectVisible(tenant, project) {
+		return &ProjectInvisibleError{Tenant: tenant, Project: project}
+	}
+
+	return nil
+}
+
 // TenantInvisibleError indicates that a tenant doesn't exist from the user's perspective.
 type TenantInvisibleError struct {
 	Tenant string
@@ -134,6 +153,16 @@ func (e *TenantInvisibleError) Error() string {
 // TenantUnassignableError indicates that a user is not a member of the requested tenant.
 type TenantUnassignableError struct {
 	Tenant string
+}
+
+// ProjectInvisibleError indicates that a user cannot access a named project.
+type ProjectInvisibleError struct {
+	Tenant  string
+	Project string
+}
+
+func (e *ProjectInvisibleError) Error() string {
+	return "project '" + e.Project + "' in tenant '" + e.Tenant + "' is not visible"
 }
 
 func (e *TenantUnassignableError) Error() string {

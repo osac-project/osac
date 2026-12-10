@@ -199,6 +199,7 @@ func (s *UsersServer) Get(ctx context.Context,
 
 func (s *UsersServer) Create(ctx context.Context,
 	request *publicv1.UsersCreateRequest) (response *publicv1.UsersCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map public request to private format:
 	privateObject := &privatev1.User{}
 	err = s.inMapper.Copy(ctx, request.GetObject(), privateObject)

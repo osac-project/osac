@@ -111,6 +111,7 @@ func (b *SelfSubjectAccessReviewsServerBuilder) Build() (result *SelfSubjectAcce
 }
 
 func (s *SelfSubjectAccessReviewsServer) Create(ctx context.Context, request *publicv1.SelfSubjectAccessReviewsCreateRequest) (*publicv1.SelfSubjectAccessReviewsCreateResponse, error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public request to private
 	privateObj := &privatev1.SelfSubjectAccessReview{}
 	if request.GetObject() != nil {

@@ -172,10 +172,13 @@ func (s *PrivateQuotaLimitRequestsServer) Create(ctx context.Context,
 		// suffix instead of the dimension alone, which every request of the dimension shares.
 		limitRequest.GetMetadata().SetName(quotaRequestName(limitRequest.GetSpec().GetDimension()))
 	}
-	limitRequest.SetStatus(privatev1.QuotaLimitRequestStatus_builder{
-		State: privatev1.QuotaLimitRequestState_QUOTA_LIMIT_REQUEST_STATE_PENDING,
-	}.Build())
-	err = s.generic.Create(ctx, request, &response)
+	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
+		func(ctx context.Context, _ *privatev1.QuotaLimitRequest, candidate *privatev1.QuotaLimitRequest) error {
+			candidate.SetStatus(privatev1.QuotaLimitRequestStatus_builder{
+				State: privatev1.QuotaLimitRequestState_QUOTA_LIMIT_REQUEST_STATE_PENDING,
+			}.Build())
+			return nil
+		})
 	return
 }
 

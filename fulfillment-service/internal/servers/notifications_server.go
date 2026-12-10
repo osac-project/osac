@@ -230,6 +230,7 @@ func (s *NotificationsServer) Get(ctx context.Context,
 // Create stores an announcement. Event-driven inbox rows are private-API only.
 func (s *NotificationsServer) Create(ctx context.Context,
 	request *publicv1.NotificationsCreateRequest) (response *publicv1.NotificationsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicNotification := request.GetObject()
 	if publicNotification == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

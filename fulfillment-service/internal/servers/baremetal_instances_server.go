@@ -203,6 +203,7 @@ func (s *BareMetalInstancesServer) Get(ctx context.Context,
 
 func (s *BareMetalInstancesServer) Create(ctx context.Context,
 	request *publicv1.BareMetalInstancesCreateRequest) (response *publicv1.BareMetalInstancesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	publicBMI := request.GetObject()
 	if publicBMI == nil {
 		err = grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

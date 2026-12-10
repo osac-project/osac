@@ -197,6 +197,7 @@ func (s *ComputeInstanceTemplatesServer) Get(ctx context.Context,
 
 func (s *ComputeInstanceTemplatesServer) Create(ctx context.Context,
 	request *publicv1.ComputeInstanceTemplatesCreateRequest) (response *publicv1.ComputeInstanceTemplatesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public compute instance template to private format:
 	publicComputeInstanceTemplate := request.GetObject()
 	if publicComputeInstanceTemplate == nil {

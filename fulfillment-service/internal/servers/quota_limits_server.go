@@ -166,6 +166,7 @@ func (s *QuotaLimitsServer) Get(ctx context.Context,
 
 func (s *QuotaLimitsServer) Create(ctx context.Context,
 	request *publicv1.QuotaLimitsCreateRequest) (response *publicv1.QuotaLimitsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	object, err := s.mapLimitIn(ctx, request.GetObject())
 	if err != nil {
 		return nil, err

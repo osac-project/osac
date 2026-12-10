@@ -162,6 +162,7 @@ func (s *QuotaThresholdsServer) Get(ctx context.Context,
 
 func (s *QuotaThresholdsServer) Create(ctx context.Context,
 	request *publicv1.QuotaThresholdsCreateRequest) (response *publicv1.QuotaThresholdsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	object, err := s.mapIn(ctx, request.GetObject())
 	if err != nil {
 		return nil, err

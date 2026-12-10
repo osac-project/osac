@@ -207,6 +207,7 @@ func (s *VirtualNetworksServer) Get(ctx context.Context,
 
 func (s *VirtualNetworksServer) Create(ctx context.Context,
 	request *publicv1.VirtualNetworksCreateRequest) (response *publicv1.VirtualNetworksCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public virtual network to private format:
 	publicVirtualNetwork := request.GetObject()
 	if publicVirtualNetwork == nil {

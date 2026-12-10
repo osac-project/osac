@@ -75,3 +75,27 @@ func convertTenantErrorToGRPC(ctx context.Context, err error, logger *slog.Logge
 	)
 	return grpcstatus.Errorf(grpccodes.Internal, "failed to determine tenant")
 }
+
+func convertProjectErrorToGRPC(ctx context.Context, err error, logger *slog.Logger, tenant, project string) error {
+	if err == nil {
+		return nil
+	}
+
+	var invisibleErr *auth.ProjectInvisibleError
+	if errors.As(err, &invisibleErr) {
+		logger.WarnContext(
+			ctx,
+			"User is trying to use a project that is invisible to them",
+			slog.String("tenant", tenant),
+			slog.String("project", project),
+		)
+		return grpcstatus.Error(grpccodes.PermissionDenied, "you are not authorized to use the specified project")
+	}
+
+	logger.ErrorContext(
+		ctx,
+		"Failed to determine project visibility",
+		slog.Any("error", err),
+	)
+	return grpcstatus.Errorf(grpccodes.Internal, "failed to determine project visibility")
+}

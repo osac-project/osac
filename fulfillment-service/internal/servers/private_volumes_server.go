@@ -207,20 +207,19 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 		}
 	}
 
-	if vol.GetStatus() == nil {
-		vol.SetStatus(&privatev1.VolumeStatus{})
-	}
-	// CSI callers may invoke Create with a status object, but vendor_context is
-	// populated only by the operator feedback path after vendor provisioning.
-	vol.GetStatus().SetVendorContext(nil)
-	vol.GetStatus().SetState(privatev1.VolumeState_VOLUME_STATE_PENDING)
-	vol.GetStatus().SetProvider(resolved.Provider)
-	vol.GetStatus().SetProtocol(resolved.Protocol)
-
 	vol.SetId("")
 
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _ *privatev1.Volume, candidate *privatev1.Volume) error {
+			// CSI callers may provide status, but the server owns the initial
+			// state and provider details. Set them after the generic public
+			// request sanitization has run.
+			candidate.SetStatus(privatev1.VolumeStatus_builder{
+				State:    privatev1.VolumeState_VOLUME_STATE_PENDING,
+				Provider: resolved.Provider,
+				Protocol: resolved.Protocol,
+			}.Build())
+
 			// Resolve the disk image reference to its canonical form before
 			// storing, through the same shared resolution the ComputeInstance
 			// flow uses: a name-only reference selects the image by name

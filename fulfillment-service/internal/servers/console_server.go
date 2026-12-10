@@ -76,6 +76,7 @@ func (b *ConsoleServerBuilder) Build() (publicv1.ConsoleSessionsServer, error) {
 // domain orchestration, and maps the result back to a protobuf response.
 func (s *consoleSessionsServer) Create(ctx context.Context,
 	req *publicv1.ConsoleSessionsCreateRequest) (response *publicv1.ConsoleSessionsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	obj := req.GetObject()
 	resourceType := obj.GetResourceType()
 	resourceID := obj.GetResourceId()

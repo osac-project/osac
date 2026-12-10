@@ -19,6 +19,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	grpcmetadata "google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -31,6 +32,62 @@ import (
 )
 
 var _ = Describe("Generic server", func() {
+	It("authorizes Project mutations by name and checks their parent placement", func() {
+		visibility, err := auth.NewVisibility().
+			AddVisibleProject(testTenant, "visible-project").
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		projectTenancy := auth.NewMockTenancyLogic(ctrl)
+		projectTenancy.EXPECT().DetermineVisibility(gomock.Any()).
+			Return(visibility, nil).
+			AnyTimes()
+		server, err := NewGenericServer[*privatev1.Project]().
+			SetLogger(logger).
+			SetService(privatev1.Projects_ServiceDesc.ServiceName).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(projectTenancy).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		topLevel := privatev1.Project_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name:   "visible-project",
+				Tenant: testTenant,
+			}.Build(),
+		}.Build()
+		Expect(server.validatePublicProject(withPublicAPIView(ctx), topLevel, true, nil)).To(Succeed())
+
+		newProject := privatev1.Project_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name:   "new-project",
+				Tenant: testTenant,
+			}.Build(),
+		}.Build()
+		Expect(server.validatePublicProject(withPublicAPIView(ctx), newProject, false, nil)).To(Succeed())
+
+		storedProject := privatev1.Project_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name:   "visible-project",
+				Tenant: testTenant,
+			}.Build(),
+		}.Build()
+		placedUnderHiddenParent := privatev1.Project_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name:    "visible-project",
+				Tenant:  testTenant,
+				Project: "hidden-parent",
+			}.Build(),
+		}.Build()
+		err = server.validatePublicProject(withPublicAPIView(ctx), placedUnderHiddenParent, true, storedProject)
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+		storedProject.GetMetadata().SetProject("hidden-parent")
+		Expect(server.validatePublicProject(
+			withPublicAPIView(ctx), placedUnderHiddenParent, true, storedProject,
+		)).To(Succeed())
+	})
+
 	It("preserves reserved metadata from the locked object on public updates", func() {
 		server, err := NewGenericServer[*privatev1.BareMetalInstanceTemplate]().
 			SetLogger(logger).

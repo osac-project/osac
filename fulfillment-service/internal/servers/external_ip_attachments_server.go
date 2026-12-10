@@ -194,6 +194,7 @@ func (s *ExternalIPAttachmentsServer) Get(ctx context.Context,
 
 func (s *ExternalIPAttachmentsServer) Create(ctx context.Context,
 	request *publicv1.ExternalIPAttachmentsCreateRequest) (*publicv1.ExternalIPAttachmentsCreateResponse, error) {
+	ctx = withPublicAPIView(ctx)
 	publicAttachment := request.GetObject()
 	if publicAttachment == nil {
 		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")

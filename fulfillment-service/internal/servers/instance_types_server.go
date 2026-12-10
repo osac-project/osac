@@ -219,6 +219,7 @@ func (s *InstanceTypesServer) Get(ctx context.Context,
 
 func (s *InstanceTypesServer) Create(ctx context.Context,
 	request *publicv1.InstanceTypesCreateRequest) (response *publicv1.InstanceTypesCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
 	// Map the public instance type to private format:
 	publicInstanceType := request.GetObject()
 	if publicInstanceType == nil {

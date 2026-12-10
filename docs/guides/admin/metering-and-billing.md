@@ -199,7 +199,7 @@ token when billing is off, the state is `BILLING_NOT_CONFIGURED`, and the
 tenant carries an explicit `spec.external_billing_id`; that case needs no
 assignment. The field is omitted otherwise: when the tenant has no current
 assignment and billing is on (`NOT_ASSIGNED`), when its assignment is
-`PENDING` or `FAILED`, when the account is inactive, when the token is empty,
+`PENDING` or `FAILED`, when the account is not active (inactive or unknown), when the token is empty,
 and when the tenant has no billing state. A manual `spec.external_billing_id`
 without an assignment is omitted when billing is on, because the state is then
 `NOT_ASSIGNED`.
@@ -208,6 +208,14 @@ A current assignment decides the state even when billing is turned off
 afterwards. If a tenant was linked while billing was configured, its
 `CONNECTED` assignment keeps sending the token until the assignment is
 replaced or closed.
+
+Roll out every fulfillment event-publisher pod before metering. An event from a
+pod that predates this change carries no billing state. Metering then clears the
+stored state and drops the token until the tenant's next event carries one.
+
+A manual `spec.external_billing_id` must be unique. The API rejects a value that
+another tenant or a billing account already uses, and an assignment is refused
+when its account's token is already set on another tenant.
 
 The value is the assignment's provider-agnostic attribution token, not the
 tenant id or a provider-native account id.

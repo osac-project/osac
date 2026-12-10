@@ -1,0 +1,9 @@
+{{~val (arrayJoin '' 'netbox-device-' request.pathSegments.[3]) assign='device'~}}
+{{~val (parseJson request.body) assign='patch'~}}
+{{~#jsonMerge (state context=device property='document')~}}
+{
+  "status": {"value":"{{patch.status}}","label":"{{capitalize patch.status}}"}{{#if patch.custom_fields}},
+  "custom_fields": {"osac_instance_id": {{#if patch.custom_fields.osac_instance_id}}{{{toJson patch.custom_fields.osac_instance_id}}}{{else}}null{{/if}} }
+  {{/if}}
+}
+{{~/jsonMerge~}}

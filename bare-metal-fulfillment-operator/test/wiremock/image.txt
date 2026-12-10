@@ -1,0 +1,1 @@
+quay.io/osac-project/wiremock@sha256:0fe228ce743e80c58f872d25ee4a0df23562b4926c35a28a8b0bdab1a1771001

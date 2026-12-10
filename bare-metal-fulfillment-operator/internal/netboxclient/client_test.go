@@ -25,15 +25,20 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
+
+	"github.com/osac-project/osac/bare-metal-fulfillment-operator/test/netboxmock"
 )
 
 const testToken = "nbt_aaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -173,7 +178,7 @@ var _ = Describe("NetBox client", func() {
 			Expect(r.Method).To(Equal(http.MethodGet))
 			Expect(r.URL.Path).To(Equal("/api/dcim/interfaces/"))
 			Expect(r.URL.Query().Get("device_id")).To(Equal("42"))
-			writeJSON(w, http.StatusOK, interfacePage(interfaceResponse("data-0", "52:54:00:16:04:83")))
+			writeJSON(w, http.StatusOK, interfacePage(netboxmock.InterfacePayload(501, 42, "data-0", "52:54:00:16:04:83")))
 		}))
 
 		interfaces, err := client.ListDeviceInterfaces(context.Background(), "42")
@@ -184,7 +189,7 @@ var _ = Describe("NetBox client", func() {
 
 	It("returns an interface without a primary MAC", func() {
 		_, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, http.StatusOK, interfacePage(interfaceResponse("data-0", "")))
+			writeJSON(w, http.StatusOK, interfacePage(netboxmock.InterfacePayload(501, 42, "data-0", "")))
 		}))
 
 		interfaces, err := client.ListDeviceInterfaces(context.Background(), "42")
@@ -195,7 +200,7 @@ var _ = Describe("NetBox client", func() {
 
 	It("encodes status and custom-field filters for device queries", func() {
 		longFieldName := strings.Repeat("x", 51)
-		freeDevicePayload, err := json.Marshal(DevicePayloadForTest(
+		freeDevicePayload, err := json.Marshal(netboxmock.DevicePayload(
 			42, "host-42", "staged",
 			map[string]interface{}{"osac_managed": true, "osac_instance_id": ""},
 		))
@@ -621,18 +626,58 @@ var _ = Describe("NetBox client", func() {
 		Entry("not found", http.StatusNotFound, ErrorKindNotFound),
 	)
 
-	It("stops after three transient GetDevice failures", func() {
+	DescribeTable("stops retrying GetDevice after repeated transient failures",
+		func(statusCode int, wantKind ErrorKind) {
+			var calls atomic.Int32
+			server, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(statusCode)
+				_, _ = fmt.Fprintf(w, "private response body; token=%s", testToken)
+			}))
+
+			_, err := client.GetDevice(context.Background(), "42")
+			expectAPIError(err, wantKind, statusCode)
+			Expect(calls.Load()).To(Equal(int32(maxGETAttempts)))
+			expectDoesNotContain(err.Error(), testToken, "private response body", server.URL)
+		},
+		Entry("internal server error", http.StatusInternalServerError, ErrorKindUnavailable),
+		Entry("service unavailable", http.StatusServiceUnavailable, ErrorKindUnavailable),
+		Entry("rate limited", http.StatusTooManyRequests, ErrorKindRateLimited),
+	)
+
+	It("stops retrying device listing when the NetBox connection is refused", func(ctx SpecContext) {
+		var dialAttempts atomic.Int32
+		httpClient := &http.Client{Transport: &http.Transport{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				dialAttempts.Add(1)
+				return nil, syscall.ECONNREFUSED
+			},
+		}}
+		client := NewClientForTest(httpClient, "https://netbox.example.test", testToken)
+
+		err := client.ForEachDevice(ctx, nil, func(Device) (bool, error) {
+			Fail("visitor called without a NetBox response")
+			return false, nil
+		})
+		expectAPIError(err, ErrorKindTransport, 0)
+		Expect(dialAttempts.Load()).To(Equal(int32(maxGETAttempts)))
+	})
+
+	It("stops device listing at the request deadline when NetBox stalls", func(ctx SpecContext) {
 		var calls atomic.Int32
-		server, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, client := newTrustedClient(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = fmt.Fprintf(w, "private response body; token=%s", testToken)
+			<-r.Context().Done()
 		}))
 
-		_, err := client.GetDevice(context.Background(), "42")
-		expectAPIError(err, ErrorKindUnavailable, http.StatusServiceUnavailable)
-		Expect(calls.Load()).To(Equal(int32(maxGETAttempts)))
-		expectDoesNotContain(err.Error(), testToken, "private response body", server.URL)
+		requestCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		err := client.ForEachDevice(requestCtx, nil, func(Device) (bool, error) {
+			Fail("visitor called without a NetBox response")
+			return false, nil
+		})
+		Expect(err).To(MatchError(context.DeadlineExceeded))
+		Expect(calls.Load()).To(Equal(int32(1)))
 	})
 
 	It("does not retry a PatchDevice failure with an uncertain outcome", func() {
@@ -782,7 +827,7 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func deviceResponse(id int, name, status string) string {
-	payload := DevicePayloadForTest(id, name, status, map[string]interface{}{"osac_instance_id": "instance-42"})
+	payload := netboxmock.DevicePayload(id, name, status, map[string]interface{}{"osac_instance_id": "instance-42"})
 	encoded, err := json.Marshal(payload)
 	Expect(err).NotTo(HaveOccurred())
 	return string(encoded)
@@ -790,23 +835,6 @@ func deviceResponse(id int, name, status string) string {
 
 func interfacePage(results ...map[string]any) map[string]any {
 	return map[string]any{"count": len(results), "next": nil, "previous": nil, "results": results}
-}
-
-func interfaceResponse(name, primaryMAC string) map[string]any {
-	var primary any
-	if primaryMAC != "" {
-		primary = map[string]any{
-			"id": 701, "url": "/api/dcim/mac-addresses/701/", "display": primaryMAC, "mac_address": primaryMAC,
-		}
-	}
-	return map[string]any{
-		"id": 501, "url": "/api/dcim/interfaces/501/", "display": name,
-		"device": map[string]any{"id": 42, "url": "/api/dcim/devices/42/", "display": "host-42"},
-		"name":   name, "type": map[string]any{"value": "1000base-t", "label": "1000BASE-T (1GE)"},
-		"link_peers": []any{}, "connected_endpoints_reachable": false,
-		"count_ipaddresses": 0, "count_fhrp_groups": 0, "_occupied": false,
-		"primary_mac_address": primary,
-	}
 }
 
 func customFieldResult(id int, name string) map[string]any {

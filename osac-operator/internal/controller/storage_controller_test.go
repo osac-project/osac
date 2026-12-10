@@ -4243,6 +4243,50 @@ var _ = Describe("Storage Controller", func() {
 			)))
 		})
 
+		// With every tier skipped no tier definition resolves, yet an existing hub
+		// Secret still reports the backends ready, so the warning must still explain
+		// why CaaS is held back.
+		It("should emit StorageTiersSkipped when every tier definition is skipped", func() {
+			tenantName := "caas-nosc-all-skipped"
+			createReadyTenantForStorage(ctx, tenantName, testNamespace)
+			createCaaSTierHubSecret(tenantName)
+			co := createReadyClusterOrderFor(tenantName, "caas-nosc-co-all-skipped")
+
+			r := newCaaSTierReconciler(&mockProvisioningProvider{name: "caas-mock"})
+			r.TiersClient = &mockStorageTiersLister{
+				listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+					return privatev1.StorageTiersListResponse_builder{
+						Items: []*privatev1.StorageTier{newTestStorageTier("missing", "backend-missing")},
+					}.Build(), nil
+				},
+			}
+			r.BackendsClient = &mockStorageBackendsClient{
+				listFunc: registeredBackendsClient(1).listFunc,
+				getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+					return nil, status.Error(codes.NotFound, "not found")
+				},
+			}
+			fakeRecorder := events.NewFakeRecorder(100)
+			r.Recorder = fakeRecorder
+
+			nn := types.NamespacedName{Name: tenantName, Namespace: testNamespace}
+			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+
+			tenant := &v1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
+			backendCond := tenant.GetStatusCondition(v1alpha1.TenantConditionStorageBackendReady)
+			Expect(backendCond).NotTo(BeNil())
+			Expect(backendCond.Status).To(Equal(metav1.ConditionTrue))
+
+			expectCaaSNotTriggered(co)
+
+			Expect(drainEvents(fakeRecorder)).To(ContainElement(SatisfyAll(
+				ContainSubstring(corev1.EventTypeWarning),
+				ContainSubstring("StorageTiersSkipped"),
+			)))
+		})
+
 		It("should return the VMaaS error when both the VMaaS and the CaaS launches fail", func() {
 			tenantName := "caas-nosc-bothfail"
 			createReadyTenantForStorage(ctx, tenantName, testNamespace)

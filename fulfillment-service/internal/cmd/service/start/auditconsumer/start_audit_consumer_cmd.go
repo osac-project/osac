@@ -30,6 +30,11 @@ import (
 	"github.com/spf13/pflag"
 )
 
+const (
+	auditTopicPrefix = "osac.audit."
+	auditGroupID     = "osac.audit.fulfillment"
+)
+
 type runnerContext struct {
 	logger     *slog.Logger
 	flags      *pflag.FlagSet
@@ -121,15 +126,13 @@ func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
 	}
 	sequence.AddDatabasePool("database", shutdown.LowPriority, pool)
 
-	topicPrefix := "osac.audit."
-	groupID := "osac.audit.fulfillment"
 	consumer, err := servers.NewAuditConsumer(
 		c.logger,
 		pool,
 		kafkaTool.Brokers(),
 		kafkaTool.Config(),
-		topicPrefix,
-		groupID,
+		auditTopicPrefix,
+		auditGroupID,
 		5*time.Second,
 		time.Minute,
 	)

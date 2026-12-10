@@ -1,7 +1,0 @@
-# python-esiclient is pinned to the 1.4 tag's commit, which is not yet
-# released on PyPI (latest there is 1.3.0). It is installed from source
-# via its git ref, so it is kept out of requirements.txt and installed
-# separately: pip's hash-checking mode (triggered by requirements.txt
-# having hashes) refuses any file containing a VCS requirement, hashed
-# or not, so this dependency cannot share a file with hash-pinned ones.
-python-esiclient @ git+https://github.com/cci-moc/python-esiclient.git@b9c4d2971193b6b1c755e0dfdd22fb4eab07f7f7

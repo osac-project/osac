@@ -20,6 +20,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -170,6 +171,12 @@ func (s *PrivateDiskImagesServer) Create(ctx context.Context,
 			if parseErr != nil || (sourceURL.Scheme != "http" && sourceURL.Scheme != "https") ||
 				sourceURL.Hostname() == "" || strings.ContainsRune(ref, ' ') {
 				return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.source_ref' must be a valid HTTP(S) URL")
+			}
+			if port := sourceURL.Port(); port != "" {
+				number, err := strconv.ParseUint(port, 10, 16)
+				if err != nil || number == 0 {
+					return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.source_ref' must use a port between 1 and 65535")
+				}
 			}
 			return nil
 		})

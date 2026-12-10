@@ -146,6 +146,7 @@ var _ = Describe("Private disk images server", func() {
 				},
 				Entry("HTTP URL", "http://images.example.com/fedora.qcow2"),
 				Entry("HTTPS URL with an escaped query", sourceURL+"?artifact=images%2Ffedora.qcow2"),
+				Entry("HTTPS URL with the maximum port", "https://images.example.com:65535/fedora.qcow2"),
 			)
 
 			DescribeTable("rejects invalid HTTP URL image registrations without storing the image",
@@ -165,6 +166,8 @@ var _ = Describe("Private disk images server", func() {
 				Entry("malformed URL", "https://images.example.com/%bad%", new(digest), "source_ref"),
 				Entry("malformed query escape", sourceURL+"?artifact=%zz", new(digest), "source_ref"),
 				Entry("unescaped space", "https://images.example.com/disk image.qcow2", new(digest), "source_ref"),
+				Entry("port above the maximum", "https://images.example.com:65536/fedora.qcow2", new(digest), "source_ref"),
+				Entry("port zero", "https://images.example.com:0/fedora.qcow2", new(digest), "source_ref"),
 				Entry("missing digest", sourceURL, (*string)(nil), "sha256_digest"),
 				Entry("short digest", sourceURL, new("01234567"), "sha256_digest"),
 				Entry("nonhexadecimal digest", sourceURL, new(digest[:63]+"g"), "sha256_digest"),

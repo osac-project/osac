@@ -180,7 +180,7 @@ func (s *PrivateNotificationSubscriptionsServer) Create(ctx context.Context,
 	if err != nil {
 		// Best-effort delete so a later failure during creation
 		// does not leave an orphaned secret.
-		s.deleteSigningSecret(ctx, secretRef)
+		_ = s.deleteSigningSecret(ctx, secretRef)
 		return nil, err
 	}
 	if response != nil {
@@ -217,12 +217,10 @@ func (s *PrivateNotificationSubscriptionsServer) Update(ctx context.Context,
 	if err = s.validateUpdatePaths(object, mask); err != nil {
 		return nil, err
 	}
-	// Clear auto_paused on unpause in prepareCandidate so it survives public status restore after the mask merge.
-	clearAutoPaused := updateIncludesField(mask, "spec.paused") &&
-		object.GetSpec() != nil && !object.GetSpec().GetPaused()
+	// Clear auto_paused from the merged candidate.
 	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response,
 		func(_ context.Context, _, candidate *privatev1.NotificationSubscription) error {
-			if clearAutoPaused {
+			if updateIncludesField(mask, "spec.paused") && !candidate.GetSpec().GetPaused() {
 				if candidate.GetStatus() == nil {
 					candidate.SetStatus(&privatev1.NotificationSubscriptionStatus{})
 				}
@@ -233,7 +231,7 @@ func (s *PrivateNotificationSubscriptionsServer) Update(ctx context.Context,
 	return
 }
 
-// Delete soft-deletes a subscription and best-effort deletes its signing Secret.
+// Delete soft-deletes a subscription and its signing Secret.
 func (s *PrivateNotificationSubscriptionsServer) Delete(ctx context.Context,
 	request *privatev1.NotificationSubscriptionsDeleteRequest) (
 	response *privatev1.NotificationSubscriptionsDeleteResponse, err error) {
@@ -246,7 +244,9 @@ func (s *PrivateNotificationSubscriptionsServer) Delete(ctx context.Context,
 		if err != nil {
 			return
 		}
-		s.deleteSigningSecret(ctx, ref)
+		if cleanupErr := s.deleteSigningSecret(ctx, ref); cleanupErr != nil {
+			err = cleanupErr
+		}
 		return
 	}
 	err = s.generic.Delete(ctx, request, &response)
@@ -313,17 +313,20 @@ func (s *PrivateNotificationSubscriptionsServer) createSigningSecret(ctx context
 }
 
 func (s *PrivateNotificationSubscriptionsServer) deleteSigningSecret(ctx context.Context,
-	ref *privatev1.SecretLocalReference) {
+	ref *privatev1.SecretLocalReference) error {
 	if ref == nil || (ref.GetId() == "" && ref.GetName() == "") {
-		return
+		return nil
 	}
 	id := ref.GetId()
 	if id == "" {
 		req := &privatev1.SecretsListRequest{}
 		req.SetFilter(fmt.Sprintf("this.metadata.name == %s", strconv.Quote(ref.GetName())))
 		list, err := s.secrets.List(ctx, req)
-		if err != nil || list.GetSize() == 0 {
-			return
+		if err != nil {
+			return fmt.Errorf("list signing secret %q: %w", ref.GetName(), err)
+		}
+		if list.GetSize() == 0 {
+			return nil
 		}
 		id = list.GetItems()[0].GetId()
 	}
@@ -333,7 +336,9 @@ func (s *PrivateNotificationSubscriptionsServer) deleteSigningSecret(ctx context
 			slog.String("secret_id", id),
 			slog.Any("error", err),
 		)
+		return err
 	}
+	return nil
 }
 
 func (s *PrivateNotificationSubscriptionsServer) validateUpdatePaths(

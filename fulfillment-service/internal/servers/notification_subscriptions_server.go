@@ -206,6 +206,10 @@ func (s *NotificationSubscriptionsServer) Get(ctx context.Context,
 func (s *NotificationSubscriptionsServer) Create(ctx context.Context,
 	request *publicv1.NotificationSubscriptionsCreateRequest) (
 	response *publicv1.NotificationSubscriptionsCreateResponse, err error) {
+	ctx = withPublicAPIView(ctx)
+	if err := validatePublicObjectMetadata(request.GetObject()); err != nil {
+		return nil, err
+	}
 	publicObject := request.GetObject()
 	if publicObject == nil {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object is mandatory")

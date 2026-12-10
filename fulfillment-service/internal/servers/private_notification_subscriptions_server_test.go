@@ -22,6 +22,7 @@ import (
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -52,7 +53,7 @@ var _ = Describe("Private notification subscriptions server", func() {
 		})
 	})
 
-	Describe("Create signing-secret cleanup", func() {
+	Describe("Signing-secret cleanup", func() {
 		var (
 			server       *PrivateNotificationSubscriptionsServer
 			createdIDs   []string
@@ -147,5 +148,79 @@ var _ = Describe("Private notification subscriptions server", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(deletedIDs).To(BeEmpty())
 		})
+
+		It("deletes the signing secret when the subscription is deleted", func() {
+			created, err := server.Create(ctx, privatev1.NotificationSubscriptionsCreateRequest_builder{
+				Object: subscription("whsub-delete"),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(createdIDs).To(HaveLen(1))
+
+			_, err = server.Delete(ctx, privatev1.NotificationSubscriptionsDeleteRequest_builder{
+				Id: created.GetObject().GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(deletedIDs).To(Equal(createdIDs))
+		})
 	})
+
+	Describe("Update unpause clears auto_paused", func() {
+		It("clears auto_paused on a mask-only spec.paused reset", func() {
+			secretsMock := &mockPrivateSecretsServer{
+				createFunc: func(_ context.Context, req *privatev1.SecretsCreateRequest) (
+					*privatev1.SecretsCreateResponse, error) {
+					obj := req.GetObject()
+					obj.SetId("sec-unpause")
+					if obj.GetMetadata() == nil {
+						obj.SetMetadata(&privatev1.Metadata{})
+					}
+					if obj.GetMetadata().GetName() == "" {
+						obj.GetMetadata().SetName("whsec-unpause")
+					}
+					return privatev1.SecretsCreateResponse_builder{Object: obj}.Build(), nil
+				},
+			}
+			server, err := NewPrivateNotificationSubscriptionsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				SetSecretsServer(secretsMock).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			created, err := server.Create(ctx, privatev1.NotificationSubscriptionsCreateRequest_builder{
+				Object: privatev1.NotificationSubscription_builder{
+					Metadata: privatev1.Metadata_builder{Name: "whsub-unpause"}.Build(),
+					Spec: privatev1.NotificationSubscriptionSpec_builder{
+						WebhookUrl: webhookURL,
+						Filter:     `kind == "event"`,
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			sub := created.GetObject()
+
+			sub.GetStatus().SetAutoPaused(true)
+			_, err = server.Update(ctx, privatev1.NotificationSubscriptionsUpdateRequest_builder{
+				Object:     sub,
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.auto_paused"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			// Mask-only unpause: id + spec.paused, no request spec body.
+			_, err = server.Update(ctx, privatev1.NotificationSubscriptionsUpdateRequest_builder{
+				Object:     privatev1.NotificationSubscription_builder{Id: sub.GetId()}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.paused"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			got, err := server.Get(ctx, privatev1.NotificationSubscriptionsGetRequest_builder{
+				Id: sub.GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(got.GetObject().GetSpec().GetPaused()).To(BeFalse())
+			Expect(got.GetObject().GetStatus().GetAutoPaused()).To(BeFalse())
+		})
+	})
+
 })

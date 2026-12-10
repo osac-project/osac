@@ -55,8 +55,18 @@ func newWorkloadClusterFeedbackReconciler(
 	r.bridge = &feedback.Bridge[*v1alpha1.WorkloadCluster, *privatev1.WorkloadCluster]{
 		Client: hubClient, Finalizer: workloadClusterFeedbackFinalizer,
 		IDLabel: workloadClusterIDLabel, Kind: "WorkloadCluster", IDKey: "workloadClusterID",
-		RequireNameMatchesID: true,
-		NewObject:            func() *v1alpha1.WorkloadCluster { return &v1alpha1.WorkloadCluster{} },
+		SkipReason: func(cr *v1alpha1.WorkloadCluster, id string) string {
+			if cr.Annotations[osacManagementStateAnnotation] == ManagementStateUnmanaged {
+				return "unmanaged"
+			}
+			// Fulfillment names each projection with its registration ID. A stale or
+			// copied ID label must never direct feedback to another registration.
+			if cr.Name != id {
+				return "ID label does not match the CR name"
+			}
+			return ""
+		},
+		NewObject: func() *v1alpha1.WorkloadCluster { return &v1alpha1.WorkloadCluster{} },
 		Fetch: func(ctx context.Context, id string) (*privatev1.WorkloadCluster, error) {
 			response, err := client.Get(ctx, privatev1.WorkloadClustersGetRequest_builder{Id: id}.Build())
 			if err != nil {
@@ -139,7 +149,7 @@ func syncWorkloadClusterStatus(
 			if !condition.LastTransitionTime.IsZero() {
 				converted.SetLastTransitionTime(timestamppb.New(condition.LastTransitionTime.Time))
 			}
-			if !condition.LastObservedTime.IsZero() {
+			if condition.LastObservedTime != nil {
 				converted.SetLastObservedTime(timestamppb.New(condition.LastObservedTime.Time))
 			}
 			conditions = append(conditions, converted)

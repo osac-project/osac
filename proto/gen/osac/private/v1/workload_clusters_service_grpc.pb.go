@@ -51,7 +51,7 @@ type WorkloadClustersClient interface {
 	Get(ctx context.Context, in *WorkloadClustersGetRequest, opts ...grpc.CallOption) (*WorkloadClustersGetResponse, error)
 	Create(ctx context.Context, in *WorkloadClustersCreateRequest, opts ...grpc.CallOption) (*WorkloadClustersCreateResponse, error)
 	Update(ctx context.Context, in *WorkloadClustersUpdateRequest, opts ...grpc.CallOption) (*WorkloadClustersUpdateResponse, error)
-	// WorkloadCluster deletion is not implemented and returns Unimplemented.
+	// Delete returns PermissionDenied for all callers, including cloud provider admins.
 	Delete(ctx context.Context, in *WorkloadClustersDeleteRequest, opts ...grpc.CallOption) (*WorkloadClustersDeleteResponse, error)
 	Signal(ctx context.Context, in *WorkloadClustersSignalRequest, opts ...grpc.CallOption) (*WorkloadClustersSignalResponse, error)
 }
@@ -132,7 +132,7 @@ type WorkloadClustersServer interface {
 	Get(context.Context, *WorkloadClustersGetRequest) (*WorkloadClustersGetResponse, error)
 	Create(context.Context, *WorkloadClustersCreateRequest) (*WorkloadClustersCreateResponse, error)
 	Update(context.Context, *WorkloadClustersUpdateRequest) (*WorkloadClustersUpdateResponse, error)
-	// WorkloadCluster deletion is not implemented and returns Unimplemented.
+	// Delete returns PermissionDenied for all callers, including cloud provider admins.
 	Delete(context.Context, *WorkloadClustersDeleteRequest) (*WorkloadClustersDeleteResponse, error)
 	Signal(context.Context, *WorkloadClustersSignalRequest) (*WorkloadClustersSignalResponse, error)
 	mustEmbedUnimplementedWorkloadClustersServer()

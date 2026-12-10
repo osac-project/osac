@@ -33,7 +33,7 @@ var _ = Describe("WorkloadCluster description", func() {
 		cluster := privatev1.WorkloadCluster_builder{
 			Metadata: privatev1.Metadata_builder{Name: "cluster"}.Build(),
 		}.Build()
-		Expect(RenderWorkloadCluster(errorWriter{err: writeErr}, cluster)).To(MatchError(writeErr))
+		Expect(renderWorkloadCluster(errorWriter{err: writeErr}, cluster)).To(MatchError(writeErr))
 	})
 
 	It("renders a generic non-MaaS WorkloadCluster", func() {
@@ -46,7 +46,7 @@ var _ = Describe("WorkloadCluster description", func() {
 			}.Build(),
 		}.Build()
 		var output bytes.Buffer
-		Expect(RenderWorkloadCluster(&output, cluster)).To(Succeed())
+		Expect(renderWorkloadCluster(&output, cluster)).To(Succeed())
 		Expect(output.String()).To(MatchRegexp(`(?m)^Types:\s+VMaaS$`))
 		Expect(output.String()).To(MatchRegexp(`(?m)^Name:\s+compute-one$`))
 		Expect(output.String()).NotTo(ContainSubstring("MaaS Hub:"))
@@ -73,7 +73,7 @@ var _ = Describe("WorkloadCluster description", func() {
 			}}}.Build(),
 		}.Build()
 		var output bytes.Buffer
-		Expect(RenderWorkloadCluster(&output, cluster)).To(Succeed())
+		Expect(renderWorkloadCluster(&output, cluster)).To(Succeed())
 		Expect(output.String()).To(MatchRegexp(`(?m)^Types:\s+MaaS Spoke$`))
 		Expect(output.String()).To(MatchRegexp(`(?m)^Role:\s+Inference$`))
 		Expect(output.String()).To(ContainSubstring("Desired labels:"))

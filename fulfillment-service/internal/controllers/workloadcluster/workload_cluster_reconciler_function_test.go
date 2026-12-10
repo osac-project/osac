@@ -15,12 +15,18 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	v1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -80,4 +86,27 @@ func TestEnsureCRLeavesObservedStatusOwnedByTheHubOperator(t *testing.T) {
 func TestProjectionErrorsRetryOnlyForTransientFailures(t *testing.T) {
 	require.True(t, isTransientProjectionError(apierrors.NewServiceUnavailable("temporary")))
 	require.False(t, isTransientProjectionError(apierrors.NewBadRequest("invalid")))
+}
+
+func TestCleanupRetriesTemporaryProjectionDeleteFailure(t *testing.T) {
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
+	cr := &v1alpha1.WorkloadCluster{ObjectMeta: metav1.ObjectMeta{Namespace: "osac", Name: "registration-id"}}
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cr).WithInterceptorFuncs(interceptor.Funcs{
+		Delete: func(context.Context, clnt.WithWatch, clnt.Object, ...clnt.DeleteOption) error {
+			return apierrors.NewServiceUnavailable("try again")
+		},
+	}).Build()
+	cache := controllers.NewMockHubCache(gomock.NewController(t))
+	cache.EXPECT().Get(gomock.Any(), "source-hub").Return(&controllers.HubEntry{Client: kube, Namespace: cr.Namespace}, nil)
+	r := &function{hubCache: cache}
+	reg := privatev1.WorkloadCluster_builder{
+		Id: cr.Name, Metadata: privatev1.Metadata_builder{
+			DeletionTimestamp: timestamppb.Now(), Finalizers: []string{finalizers.Controller},
+		}.Build(),
+		Spec: privatev1.WorkloadClusterSpec_builder{SourceHub: privatev1.HubLocalReference_builder{Id: "source-hub"}.Build()}.Build(),
+	}.Build()
+	err := r.run(t.Context(), reg)
+	require.True(t, apierrors.IsServiceUnavailable(err))
+	require.True(t, controllers.IsRequeueable(err))
 }

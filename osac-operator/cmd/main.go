@@ -134,8 +134,9 @@ const (
 	// Job history configuration
 	envMaxJobHistory = "OSAC_MAX_JOB_HISTORY"
 
-	// Tenant configuration
-	envTenantNamespace = "OSAC_TENANT_NAMESPACE"
+	// Resource namespaces
+	envTenantNamespace          = "OSAC_TENANT_NAMESPACE"
+	envWorkloadClusterNamespace = "OSAC_WORKLOAD_CLUSTER_NAMESPACE"
 
 	// Remote cluster (tenant, compute-instance, storage, and networking controllers)
 	envRemoteClusterKubeconfig = "OSAC_REMOTE_CLUSTER_KUBECONFIG"
@@ -780,9 +781,9 @@ func setupWorkloadClusterControllers(mgr mcmanager.Manager, grpcConn grpc.Client
 	if grpcConn == nil {
 		return nil
 	}
-	namespace := os.Getenv(envTenantNamespace)
+	namespace := os.Getenv(envWorkloadClusterNamespace)
 	if namespace == "" {
-		setupLog.Info("skipping WorkloadCluster controllers because OSAC_TENANT_NAMESPACE is unset")
+		setupLog.Info("skipping WorkloadCluster controllers because OSAC_WORKLOAD_CLUSTER_NAMESPACE is unset")
 		return nil
 	}
 	client := mgr.GetLocalManager().GetClient()
@@ -1335,7 +1336,7 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 	}
 	var cacheOptions []cache.Options
 	if fulfillmentServerAddress != "" {
-		if namespace := os.Getenv(envTenantNamespace); namespace != "" {
+		if namespace := os.Getenv(envWorkloadClusterNamespace); namespace != "" {
 			cacheOptions = append(cacheOptions, workloadClusterCacheOptions(namespace))
 		}
 	}

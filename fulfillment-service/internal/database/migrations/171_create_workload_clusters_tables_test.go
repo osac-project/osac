@@ -22,7 +22,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = DescribeMigration("Create WorkloadCluster tables and protect source Hub references", func() {
+var _ = DescribeMigration("Create WorkloadCluster tables and protect Hub and Secret references", func() {
 	BeforeEach(func(ctx context.Context) {
 		Expect(tool.Migrate(ctx, 171)).To(Succeed())
 	})
@@ -151,7 +151,6 @@ var _ = DescribeMigration("Create WorkloadCluster tables and protect source Hub 
 	const deleteHub = `update hubs set deletion_timestamp = now() where id = 'source-hub'`
 
 	checkConcurrentStatements := func(ctx context.Context, firstSQL, secondSQL, expectedCode string) {
-		insertHub(ctx, "source-hub")
 		first, err := db.Connection(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(first.Close)
@@ -195,11 +194,47 @@ var _ = DescribeMigration("Create WorkloadCluster tables and protect source Hub 
 	}
 
 	It("serializes a source Hub deletion that starts before WorkloadCluster creation", func(ctx context.Context) {
+		insertHub(ctx, "source-hub")
 		checkConcurrentStatements(ctx, deleteHub, insertRegistration, "Z0002")
 	})
 
 	It("serializes WorkloadCluster creation that starts before source Hub deletion", func(ctx context.Context) {
+		insertHub(ctx, "source-hub")
 		checkConcurrentStatements(ctx, insertRegistration, deleteHub, "Z0003")
+	})
+
+	const insertWithSecret = `insert into workload_clusters (id, tenant, data)
+        values ('wc', 'shared', '{"spec":{"secret":{"id":"credential"}}}')`
+	const deleteSecret = `update secrets set deletion_timestamp = now() where id = 'credential'`
+	insertSecret := func(ctx context.Context) {
+		_, err := conn.Exec(ctx, `insert into secrets (id, tenant, data) values ('credential','shared','{}')`)
+		Expect(err).NotTo(HaveOccurred())
+	}
+
+	It("rejects missing Secrets and protects them until the registration is inactive", func(ctx context.Context) {
+		_, err := conn.Exec(ctx, insertWithSecret)
+		expectPgCode(err, "Z0002")
+		insertSecret(ctx)
+		_, err = conn.Exec(ctx, insertWithSecret)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = conn.Exec(ctx, `delete from secrets where id = 'credential'`)
+		expectPgCode(err, "Z0003")
+		_, err = conn.Exec(ctx, `update workload_clusters set deletion_timestamp = now() where id = 'wc'`)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = conn.Exec(ctx, deleteSecret)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = conn.Exec(ctx, `update workload_clusters set deletion_timestamp = 'epoch' where id = 'wc'`)
+		expectPgCode(err, "Z0002")
+	})
+
+	It("serializes Secret deletion that starts before registration", func(ctx context.Context) {
+		insertSecret(ctx)
+		checkConcurrentStatements(ctx, deleteSecret, insertWithSecret, "Z0002")
+	})
+
+	It("serializes registration that starts before Secret deletion", func(ctx context.Context) {
+		insertSecret(ctx)
+		checkConcurrentStatements(ctx, insertWithSecret, deleteSecret, "Z0003")
 	})
 
 	It("indexes active WorkloadClusters by source Hub", func(ctx context.Context) {

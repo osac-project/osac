@@ -17,6 +17,8 @@ limitations under the License.
 package main
 
 import (
+	v1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -42,4 +44,24 @@ func fulfillmentTrustCacheOptions(sourceNamespace, sourceName, networkingNamespa
 			},
 		},
 	}
+}
+
+func workloadClusterCacheOptions(namespace string) cache.Options {
+	return cache.Options{
+		ByObject: map[client.Object]cache.ByObject{
+			&v1alpha1.WorkloadCluster{}: {
+				Namespaces: map[string]cache.Config{namespace: {}},
+			},
+		},
+	}
+}
+
+func mergeCacheOptions(options ...cache.Options) cache.Options {
+	merged := cache.Options{ByObject: make(map[client.Object]cache.ByObject)}
+	for _, option := range options {
+		for object, config := range option.ByObject {
+			merged.ByObject[object] = config
+		}
+	}
+	return merged
 }

@@ -203,6 +203,7 @@ vmaas-outside-known-safe:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
+  - '!tests/e2e/maas/**'
   - '!tests/e2e/caas/**'
   - '!tests/e2e/bmaas/**'
   # Netris network tests run only in their separate manual Netris suites.
@@ -220,6 +221,7 @@ caas-outside-known-safe:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
+  - '!tests/e2e/maas/**'
   - '!tests/e2e/vmaas/**'
   - '!tests/e2e/bmaas/**'
   - '!tests/e2e/networking/**'
@@ -235,6 +237,7 @@ bmaas-outside-known-safe:
   - '!.design/**'
   - '!.skillsaw.yaml'
   - '!.pre-commit-config.yaml'
+  - '!tests/e2e/maas/**'
   - '!tests/e2e/vmaas/**'
   - '!tests/e2e/caas/**'
   - '!tests/e2e/networking/**'

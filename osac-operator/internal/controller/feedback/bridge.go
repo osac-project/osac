@@ -37,8 +37,8 @@ type Bridge[O clnt.Object, R proto.Message] struct {
 	Client    clnt.Client
 	Finalizer string
 	IDLabel   string
-	// RequireNameMatchesID applies to projections named with the Fulfillment ID.
-	RequireNameMatchesID bool
+	// SkipReason optionally rejects a labeled projection before remote access.
+	SkipReason func(O, string) string
 
 	// Kind and IDKey are used only for log messages (e.g. "Subnet", "subnetID").
 	Kind  string
@@ -90,6 +90,17 @@ func (b *Bridge[O, R]) isNotFound(err error) bool {
 	return status.Code(err) == codes.NotFound
 }
 
+func (b *Bridge[O, R]) registrationID(object O) (id, skipReason string) {
+	id, present := object.GetLabels()[b.IDLabel]
+	if !present {
+		return id, "missing ID label"
+	}
+	if b.SkipReason != nil {
+		return id, b.SkipReason(object, id)
+	}
+	return id, ""
+}
+
 // Reconcile implements the 6-step feedback reconciliation policy.
 func (b *Bridge[O, R]) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
@@ -101,20 +112,14 @@ func (b *Bridge[O, R]) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Re
 		return result, clnt.IgnoreNotFound(err)
 	}
 
-	// Get the resource ID from labels. Without it the CR was not
-	// created by the fulfillment service. Remove our finalizer if the CR
-	// is being deleted; otherwise ignore.
-	id, ok := object.GetLabels()[b.IDLabel]
-	if !ok || (b.RequireNameMatchesID && id != object.GetName()) {
-		if !object.GetDeletionTimestamp().IsZero() && controllerutil.ContainsFinalizer(object, b.Finalizer) {
-			log.Info("CR without ID label is being deleted, removing feedback finalizer",
-				"kind", b.Kind)
-			if controllerutil.RemoveFinalizer(object, b.Finalizer) {
-				return result, b.Client.Update(ctx, object)
-			}
+	id, reason := b.registrationID(object)
+	if reason != "" {
+		log = log.WithValues("reason", reason, "kind", b.Kind, "label", b.IDLabel, "id", id)
+		if !object.GetDeletionTimestamp().IsZero() && controllerutil.RemoveFinalizer(object, b.Finalizer) {
+			log.Info("Removing feedback finalizer from deleting CR")
+			return result, b.Client.Update(ctx, object)
 		}
-		log.Info("No label containing the resource identifier, ignoring",
-			"kind", b.Kind, "label", b.IDLabel)
+		log.Info("Ignoring CR")
 		return result, nil
 	}
 

@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -92,5 +93,15 @@ func TestWorkloadClusterReconcilerDoesNotApplyMaaSBehaviorToVMaaSOnly(t *testing
 		Namespace: "osac", Name: "vmaas-id",
 	}})
 	require.NoError(t, err)
+	require.Zero(t, fulfillment.getCalls)
+
+	key := types.NamespacedName{Namespace: cr.Namespace, Name: cr.Name}
+	require.NoError(t, kubeClient.Get(t.Context(), key, cr))
+	cr.Finalizers = []string{maasHubObserverFinalizer}
+	require.NoError(t, kubeClient.Update(t.Context(), cr))
+	require.NoError(t, kubeClient.Delete(t.Context(), cr))
+	_, err = reconciler.Reconcile(t.Context(), ctrl.Request{NamespacedName: key})
+	require.NoError(t, err)
+	require.True(t, apierrors.IsNotFound(kubeClient.Get(t.Context(), key, cr)))
 	require.Zero(t, fulfillment.getCalls)
 }

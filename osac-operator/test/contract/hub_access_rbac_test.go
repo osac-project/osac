@@ -359,14 +359,16 @@ func TestHubAccessWorkloadClusterVerbsAreLimitedToProjection(t *testing.T) {
 		}
 		for _, resource := range rule.Resources {
 			switch resource {
-			case "*", "*/status", "workloadclusters/status":
-				t.Errorf("hub-access grants WorkloadCluster status access through %q: %v", resource, rule.Verbs)
 			case "workloadclusters":
 				if len(rule.ResourceNames) != 0 {
 					t.Errorf("projection must cover all registration IDs; restricted rule: %v", rule)
 				}
 				for _, verb := range rule.Verbs {
 					verbs[verb] = true
+				}
+			default:
+				if coversWorkloadCluster(resource) {
+					t.Errorf("hub-access grants unexpected WorkloadCluster access via %q: %v", resource, rule.Verbs)
 				}
 			}
 		}
@@ -423,8 +425,8 @@ func TestHubAccessExpectedResources(t *testing.T) {
 	}
 }
 
-// TestHubAccessStatusResourcesParity verifies that every main OSAC resource
-// Fulfillment may update also has a corresponding /status subresource entry.
+// TestHubAccessStatusResourcesParity checks the subresource grants for resources
+// whose status Fulfillment writes on the Hub.
 func TestHubAccessStatusResourcesParity(t *testing.T) {
 	roles := loadHubAccessClusterRoles(t)
 	cr := findMainHubAccessRole(t, roles)
@@ -448,8 +450,8 @@ func TestHubAccessStatusResourcesParity(t *testing.T) {
 	}
 
 	for res := range mainResources {
-		// WorkloadCluster status is written by the OSAC operator, not by the
-		// Fulfillment hub-access service account.
+		// Fulfillment projects the registration spec. The hub-side operator owns
+		// observed status and has its own namespaced status grant.
 		if res == "workloadclusters" {
 			continue
 		}

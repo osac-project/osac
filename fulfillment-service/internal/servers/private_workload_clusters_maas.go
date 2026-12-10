@@ -16,6 +16,7 @@ package servers
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -37,13 +38,13 @@ func validateMaaSWorkloadCluster(object *privatev1.WorkloadCluster) error {
 	if hasHubType && hasSpokeType {
 		return status.Error(codes.InvalidArgument, "a WorkloadCluster cannot be both a MaaS Hub and a MaaS spoke")
 	}
-	if hasHubType != (spec.GetMaasHubConfig() != nil) {
+	if hasHubType != spec.HasMaasHubConfig() {
 		return status.Error(codes.InvalidArgument, "maas_hub_config is required exactly for the MaaS Hub type")
 	}
-	if hasSpokeType != (spec.GetMaasSpokeConfig() != nil) {
+	if hasSpokeType != spec.HasMaasSpokeConfig() {
 		return status.Error(codes.InvalidArgument, "maas_spoke_config is required exactly for the MaaS spoke type")
 	}
-	if hasHubType != (spec.GetSecret() != nil) {
+	if hasHubType != spec.HasSecret() {
 		return status.Error(codes.InvalidArgument, "a Secret reference is required exactly for the MaaS Hub type")
 	}
 	if hasSpokeType {
@@ -82,7 +83,7 @@ func validateMaaSManagedClusterLabels(spoke *privatev1.MaasSpokeConfig) error {
 func (s *PrivateWorkloadClustersServer) resolveMaaSSpecReferences(ctx context.Context, object *privatev1.WorkloadCluster) error {
 	spec := object.GetSpec()
 	if hasMaaSWorkloadClusterType(spec, privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB) {
-		resolvedSecret, err := resolveAndCanonicalizeLockedReference(ctx, s.secretsDAO, object.GetMetadata(), spec.GetSecret(),
+		resolvedSecret, err := resolveAndCanonicalizeReference(ctx, s.secretsDAO, object.GetMetadata(), spec.GetSecret(),
 			"Secret in spec.secret", codes.InvalidArgument)
 		if err != nil {
 			return err
@@ -104,12 +105,16 @@ func (s *PrivateWorkloadClustersServer) resolveMaaSHubReference(ctx context.Cont
 		return status.Error(codes.InvalidArgument, "spec.maas_spoke_config.maas_hub is required for a MaaS spoke")
 	}
 	reference := spoke.GetMaasHub()
+	if (reference.GetId() != "" && reference.GetId() == object.GetId()) ||
+		(reference.GetId() == "" && reference.GetName() != "" && reference.GetName() == object.GetMetadata().GetName()) {
+		return status.Error(codes.InvalidArgument, "a MaaS spoke cannot reference itself as its MaaS Hub")
+	}
 	hub, err := resolveAndCanonicalizeReference(ctx, s.generic.dao, object.GetMetadata(), reference,
 		"WorkloadCluster in spec.maas_spoke_config.maas_hub", codes.InvalidArgument)
 	if err != nil {
 		return err
 	}
-	if hub.GetId() == object.GetId() || !hasMaaSWorkloadClusterType(hub.GetSpec(), privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB) {
+	if !hasMaaSWorkloadClusterType(hub.GetSpec(), privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB) {
 		return status.Error(codes.InvalidArgument, "spec.maas_spoke_config.maas_hub must reference a MaaS Hub WorkloadCluster")
 	}
 	if hub.GetSpec().GetSourceHub().GetId() != object.GetSpec().GetSourceHub().GetId() {
@@ -129,10 +134,30 @@ func sameMaaSWorkloadClusterIdentity(candidate, current *privatev1.WorkloadClust
 		candidateSpoke.GetAutoDiscovered() == currentSpoke.GetAutoDiscovered()
 }
 
-func copyMaaSWorkloadClusterIdentity(candidate, current *privatev1.WorkloadClusterSpec) {
-	if candidate.GetMaasSpokeConfig() != nil {
-		candidate.GetMaasSpokeConfig().SetMaasHub(current.GetMaasSpokeConfig().GetMaasHub())
+func prepareMaaSSpokeUpdate(candidate, current *privatev1.WorkloadCluster) {
+	spoke := candidate.GetSpec().GetMaasSpokeConfig()
+	if spoke == nil {
+		return
 	}
+	old := current.GetSpec().GetMaasSpokeConfig()
+	spoke.SetMaasHub(old.GetMaasHub())
+	if spoke.GetRole() == old.GetRole() && maps.Equal(spoke.GetManagedClusterLabels(), old.GetManagedClusterLabels()) {
+		return
+	}
+	// The previous label observation describes a different desired state.
+	statusObject := proto.CloneOf(candidate.GetStatus())
+	if statusObject == nil {
+		statusObject = &privatev1.WorkloadClusterStatus{}
+	}
+	conditions := statusObject.GetConditions()
+	index := slices.IndexFunc(conditions, func(c *privatev1.WorkloadClusterCondition) bool { return c.GetType() == "LabelsReconciled" })
+	switch {
+	case index == -1:
+		statusObject.SetConditions(append(conditions, pendingLabelCondition()))
+	case conditions[index].GetStatus() != "Unknown" || conditions[index].GetReason() != "ObservationPending":
+		conditions[index] = pendingLabelCondition()
+	}
+	candidate.SetStatus(statusObject)
 }
 
 func isMaaSObserver(ctx context.Context) bool {

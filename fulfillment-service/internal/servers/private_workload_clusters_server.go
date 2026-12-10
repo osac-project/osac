@@ -18,7 +18,6 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"maps"
 	"slices"
 	"time"
 
@@ -127,14 +126,9 @@ func (s *PrivateWorkloadClustersServer) Get(ctx context.Context, request *privat
 }
 
 func (s *PrivateWorkloadClustersServer) Create(ctx context.Context, request *privatev1.WorkloadClustersCreateRequest) (*privatev1.WorkloadClustersCreateResponse, error) {
-	object := request.GetObject()
-	metadata := object.GetMetadata()
-	if metadata == nil || object.GetSpec() == nil {
-		return nil, status.Error(codes.InvalidArgument, "WorkloadCluster metadata and spec are required")
-	}
 	// WorkloadClusters are cloud-provider registrations in the shared tenant.
 	// The generic server enforces that tenant; this supplies it when omitted.
-	if metadata.GetTenant() == "" {
+	if metadata := request.GetObject().GetMetadata(); metadata != nil && metadata.GetTenant() == "" {
 		metadata.SetTenant(auth.SharedTenant)
 	}
 	var response *privatev1.WorkloadClustersCreateResponse
@@ -162,11 +156,12 @@ func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *pri
 			return err
 		}
 		if candidate.GetMetadata().GetName() != current.GetMetadata().GetName() ||
+			candidate.GetMetadata().GetProject() != current.GetMetadata().GetProject() ||
 			!sameWorkloadClusterReference(candidate.GetSpec().GetSourceHub(), current.GetSpec().GetSourceHub()) ||
 			!sameWorkloadClusterReference(candidate.GetSpec().GetSecret(), current.GetSpec().GetSecret()) ||
 			!sameWorkloadClusterTypes(candidate.GetSpec().GetClusterTypes(), current.GetSpec().GetClusterTypes()) ||
 			!sameMaaSWorkloadClusterIdentity(candidate.GetSpec(), current.GetSpec()) {
-			return status.Error(codes.InvalidArgument, "WorkloadCluster name, source hub, credential Secret, types, MaaS Hub config, ManagedCluster reference, and discovery mode are immutable")
+			return status.Error(codes.InvalidArgument, "WorkloadCluster name, project, source hub, credential Secret, types, MaaS Hub config, ManagedCluster reference, and discovery mode are immutable")
 		}
 		identity := current.GetStatus().GetManagedClusterIdentity()
 		supplied := candidate.GetStatus().GetManagedClusterIdentity()
@@ -201,24 +196,7 @@ func (s *PrivateWorkloadClustersServer) Update(ctx context.Context, request *pri
 		candidate.GetSpec().SetClusterTypes(current.GetSpec().GetClusterTypes())
 		candidate.GetSpec().SetSourceHub(current.GetSpec().GetSourceHub())
 		candidate.GetSpec().SetSecret(current.GetSpec().GetSecret())
-		copyMaaSWorkloadClusterIdentity(candidate.GetSpec(), current.GetSpec())
-		oldSpoke, spoke := current.GetSpec().GetMaasSpokeConfig(), candidate.GetSpec().GetMaasSpokeConfig()
-		if spoke != nil && (spoke.GetRole() != oldSpoke.GetRole() || !maps.Equal(spoke.GetManagedClusterLabels(), oldSpoke.GetManagedClusterLabels())) {
-			// The previous label observation describes a different desired state.
-			statusObject := proto.CloneOf(candidate.GetStatus())
-			if statusObject == nil {
-				statusObject = &privatev1.WorkloadClusterStatus{}
-			}
-			conditions := statusObject.GetConditions()
-			index := slices.IndexFunc(conditions, func(c *privatev1.WorkloadClusterCondition) bool { return c.GetType() == "LabelsReconciled" })
-			switch {
-			case index == -1:
-				statusObject.SetConditions(append(conditions, pendingLabelCondition()))
-			case conditions[index].GetStatus() != "Unknown" || conditions[index].GetReason() != "ObservationPending":
-				conditions[index] = pendingLabelCondition()
-			}
-			candidate.SetStatus(statusObject)
-		}
+		prepareMaaSSpokeUpdate(candidate, current)
 		return nil
 	})
 	return response, err
@@ -248,7 +226,7 @@ func sameWorkloadClusterReference(candidate, current interface {
 }
 
 func (s *PrivateWorkloadClustersServer) Delete(ctx context.Context, request *privatev1.WorkloadClustersDeleteRequest) (*privatev1.WorkloadClustersDeleteResponse, error) {
-	return nil, status.Error(codes.Unimplemented, "WorkloadCluster deletion is not implemented")
+	return nil, status.Error(codes.PermissionDenied, "WorkloadCluster deletion is not permitted")
 }
 
 func (s *PrivateWorkloadClustersServer) Signal(ctx context.Context, request *privatev1.WorkloadClustersSignalRequest) (*privatev1.WorkloadClustersSignalResponse, error) {

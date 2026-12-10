@@ -125,15 +125,60 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(status.Convert(err).Message()).To(ContainSubstring("maas_spoke_config is required exactly for the MaaS spoke type"))
 	})
 
-	It("rejects a direct create request without WorkloadCluster metadata", func() {
-		server := &PrivateWorkloadClustersServer{}
-		_, err := server.Create(ctx, privatev1.WorkloadClustersCreateRequest_builder{
-			Object: privatev1.WorkloadCluster_builder{Spec: &privatev1.WorkloadClusterSpec{}}.Build(),
-		}.Build())
+	DescribeTable("rejects an incomplete WorkloadCluster registration", func(object *privatev1.WorkloadCluster) {
+		server, err := NewPrivateWorkloadClustersServer().SetLogger(logger).
+			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		_, err = server.Create(ctx, privatev1.WorkloadClustersCreateRequest_builder{Object: object}.Build())
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+	},
+		Entry("missing metadata", privatev1.WorkloadCluster_builder{Spec: &privatev1.WorkloadClusterSpec{}}.Build()),
+		Entry("missing spec", privatev1.WorkloadCluster_builder{Metadata: privatev1.Metadata_builder{Name: "hub"}.Build()}.Build()),
+	)
+
+	It("identifies a spoke that references itself by name", func() {
+		spoke := privatev1.WorkloadCluster_builder{
+			Metadata: privatev1.Metadata_builder{Name: "site-a"}.Build(),
+			Spec: privatev1.WorkloadClusterSpec_builder{MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
+				MaasHub: privatev1.WorkloadClusterLocalReference_builder{Name: "site-a"}.Build(),
+			}.Build()}.Build(),
+		}.Build()
+		err := (&PrivateWorkloadClustersServer{}).resolveMaaSHubReference(ctx, spoke)
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(status.Convert(err).Message()).To(ContainSubstring("cannot reference itself"))
 	})
 
-	It("returns Unimplemented for WorkloadCluster deletion", func() {
+	It("preserves the registered kubeconfig in Vault when Secret deletion is rejected", func() {
+		store := newMemorySecretStore()
+		secrets, err := NewPrivateSecretsServer().SetLogger(logger).SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).SetSecretStore(store).Build()
+		Expect(err).NotTo(HaveOccurred())
+		credential, err := secrets.Create(ctx, privatev1.SecretsCreateRequest_builder{Object: privatev1.Secret_builder{
+			Type:     privatev1.SecretType_SECRET_TYPE_KUBECONFIG,
+			Metadata: privatev1.Metadata_builder{Name: "hub-credentials", Tenant: auth.SharedTenant}.Build(),
+			Data:     map[string][]byte{"kubeconfig": []byte("test-kubeconfig")},
+		}.Build()}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		secret := credential.GetObject()
+		registrations, err := dao.NewGenericDAO[*privatev1.WorkloadCluster]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		_, err = registrations.Create().SetObject(privatev1.WorkloadCluster_builder{
+			Metadata: privatev1.Metadata_builder{Name: "hub", Tenant: auth.SharedTenant}.Build(),
+			Spec: privatev1.WorkloadClusterSpec_builder{
+				Secret:        privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build(),
+				ClusterTypes:  []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB},
+				MaasHubConfig: privatev1.MaasHubConfig_builder{Namespace: "ai-grid"}.Build(),
+			}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = secrets.Delete(ctx, privatev1.SecretsDeleteRequest_builder{Id: secret.GetId()}.Build())
+		Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+		metadata := secret.GetMetadata()
+		Expect(store.Fetch(ctx, metadata.GetTenant(), metadata.GetProject(), metadata.GetName())).
+			To(HaveKeyWithValue("kubeconfig", []byte("test-kubeconfig")))
+	})
+
+	It("returns PermissionDenied for WorkloadCluster deletion", func() {
 		server, err := NewPrivateWorkloadClustersServer().
 			SetLogger(logger).
 			SetAttributionLogic(attribution).
@@ -141,7 +186,7 @@ var _ = Describe("Private WorkloadClusters server", func() {
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 		_, err = server.Delete(ctx, privatev1.WorkloadClustersDeleteRequest_builder{Id: "workloadcluster-id"}.Build())
-		Expect(status.Code(err)).To(Equal(codes.Unimplemented))
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 	})
 
 	createMaaSHub := func() (*PrivateWorkloadClustersServer, *privatev1.WorkloadCluster) {
@@ -421,6 +466,12 @@ var _ = Describe("Private WorkloadClusters server", func() {
 		Expect(err).NotTo(HaveOccurred(), "an empty mask does not submit conditions or require their version")
 		Expect(proto.Equal(noChange.GetObject(), labelsUpdated.GetObject())).To(BeTrue())
 
+		moved := proto.CloneOf(labelsUpdated.GetObject())
+		moved.GetMetadata().SetProject("another-project")
+		_, err = server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{
+			Object: moved, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.project"}},
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		renamedExplicitSpoke := proto.Clone(labelsUpdated.GetObject()).(*privatev1.WorkloadCluster)
 		renamedExplicitSpoke.GetMetadata().SetName("renamed-explicit-spoke")
 		_, err = server.Update(ctx, privatev1.WorkloadClustersUpdateRequest_builder{Object: renamedExplicitSpoke}.Build())

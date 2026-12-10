@@ -17,7 +17,8 @@ limitations under the License.
 package integration
 
 import (
-	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega" //nolint:revive,staticcheck
 )
 
 var _ = Describe("WorkloadCluster CRD validation", Label("maas", "crd"), func() {
@@ -60,6 +61,11 @@ var _ = Describe("WorkloadCluster CRD validation", Label("maas", "crd"), func() 
 			},
 		})))
 		expectPatchAccepted("WorkloadCluster", name, `{"spec":{"maasSpokeConfig":{"role":"INGRESS"}}}`)
+		stored, err := getObject("WorkloadCluster", name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stored.Object["spec"]).To(HaveKeyWithValue("maasSpokeConfig", And(
+			HaveKeyWithValue("role", "INGRESS"), HaveKeyWithValue("autoDiscovered", true),
+		)))
 		expectPatchRejected("WorkloadCluster", name,
 			`{"spec":{"clusterTypes":["VMAAS"],"maasSpokeConfig":null}}`, "autoDiscovered is immutable")
 		expectPatchRejected("WorkloadCluster", name, `{"spec":null}`, "spec")

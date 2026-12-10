@@ -80,7 +80,6 @@ func buildDisabledServiceMap(svcFlags *services.Flags) map[string]string {
 		"CaaS":  svcFlags.CaaS,
 		"VMaaS": svcFlags.VMaaS,
 		"BMaaS": svcFlags.BMaaS,
-		"MaaS":  svcFlags.MaaS,
 	}
 	for group, prefixes := range disabledServicePrefixes {
 		if !flagValues[group] {

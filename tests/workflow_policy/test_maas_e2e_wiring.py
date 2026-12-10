@@ -23,6 +23,11 @@ def test_maas_e2e_runs_for_approved_prs_and_merge_queue_and_cleans_up() -> None:
     assert maas_policy["filters"] == ["maas-outside-known-safe"]
     assert maas_policy["filters_any"] == ["e2e-code", "e2e-suite"]
 
+    filters = _load(".github/filters/ci-filters.yml")
+    for suite in ("vmaas", "caas", "bmaas"):
+        assert "!tests/e2e/maas/**" in filters[f"{suite}-outside-known-safe"]
+    assert "!tests/e2e/maas/**" not in filters["maas-outside-known-safe"]
+
     pr_workflow = _load(".github/workflows/e2e-pr-maas.yml")
     assert pr_workflow["name"] == "E2E MaaS PR suite"
     assert pr_workflow["jobs"]["verify"]["uses"].endswith("suite-inputs.yml@26212c8cf3db3613f7f20cf9c96ac0c4071b5048")
@@ -39,6 +44,7 @@ def test_maas_e2e_runs_for_approved_prs_and_merge_queue_and_cleans_up() -> None:
     assert "E2E MaaS PR suite" in _load(".github/workflows/e2e-pr-rerun.yml")[True]["workflow_run"]["workflows"]
 
     queue_job = _load(".github/workflows/e2e-queue.yml")["jobs"]["maas"]
+    assert "plan" in queue_job["needs"]
     assert queue_job["uses"] == pr_job["uses"]
     assert queue_job["with"] == {"repo": "${{ github.repository }}", "sha": "${{ github.event.merge_group.head_sha }}"}
     assert queue_job["if"] == (

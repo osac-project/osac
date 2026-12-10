@@ -12,8 +12,7 @@ DEMO_DIR="$(realpath -ms -- "$DEMO_DIR")"
 ENV_FILE="${DEMO_DIR}/demo.env"
 DEMO_MARKER="${DEMO_DIR}/.osac-maas-demo"
 case "${1:-}" in
-  --setup-only|--cleanup-only) maas_demo_lock -x ;;
-  "") maas_demo_lock -s ;;
+  --setup-only|--cleanup-only|"") maas_demo_lock -x ;;
 esac
 maas_demo_load_env "$DEMO_DIR" "$ENV_FILE" "$DEMO_MARKER" || exit 1
 # The marker stores the two requested names followed by the clusters this
@@ -143,6 +142,14 @@ write_env_file() {
   mv -fT -- "$temporary" "$ENV_FILE"
 }
 
+load_image() (
+  local archive
+  archive="$(mktemp -- "$DEMO_DIR/image.XXXXXXXX.tar")"
+  trap 'rm -f -- "$archive"' EXIT
+  podman save --output "$archive" "$1"
+  kind load image-archive --name "$OSAC_CLUSTER_NAME" "$archive"
+)
+
 setup() {
   validate_demo_dir
   [[ "$OSAC_CLUSTER_NAME" != "$MAAS_CLUSTER_NAME" ]] || fail "OSAC and MaaS need distinct Kind cluster names"
@@ -206,17 +213,15 @@ EOF
     IMG="$FULFILLMENT_IMAGE" CONTAINER_TOOL=podman
   make -C "${OSAC_ROOT}/osac-operator" image-build \
     IMG="$OPERATOR_IMAGE" CONTAINER_TOOL=podman
-  # Load separately: the Podman Kind provider can assign the first image ID to
-  # both local tags when multiple images are loaded in one invocation.
-  kind load docker-image --name "$OSAC_CLUSTER_NAME" "$FULFILLMENT_IMAGE"
-  kind load docker-image --name "$OSAC_CLUSTER_NAME" "$OPERATOR_IMAGE"
+  load_image "$FULFILLMENT_IMAGE"
+  load_image "$OPERATOR_IMAGE"
 
   mkdir -p "${DEMO_DIR}/bin"
   (cd "${OSAC_ROOT}/fulfillment-service" && go build -o "${DEMO_DIR}/bin/osac" ./cmd/osac)
 
+  # Exercise WorkloadCluster import with the dev profile's MaaS service discovery disabled.
   local extra_helm_args
-  extra_helm_args="--set global.services.maas.enabled=true \
---set service.externalHostname=fulfillment-api.osac.localhost \
+  extra_helm_args="--set service.externalHostname=fulfillment-api.osac.localhost \
 --set service.internalHostname=fulfillment-internal-api.osac.localhost \
 --set service.images.service.repository=localhost/osac-fulfillment-service \
 --set service.images.service.tag=maas-demo \
@@ -275,12 +280,14 @@ cleanup() {
   [[ -e "$DEMO_DIR" ]] || return 0
   maas_demo_validate_owner "$DEMO_DIR" "$DEMO_MARKER" || exit 1
   rm -f -- "$ENV_FILE"
-  local name owner
+  local name owner kubeconfig
   for name in "${owned_clusters[@]}"; do
     if cluster_exists "$name"; then
       owner="$(cluster_owner "$name")"
       if [[ "$owner" == "$DEMO_MARKER" ]]; then
-        kind delete cluster --name "$name"
+        kubeconfig="$OSAC_HOST_KUBECONFIG"
+        if [[ "$name" == "$MAAS_CLUSTER_NAME" ]]; then kubeconfig="$MAAS_HOST_KUBECONFIG"; fi
+        kind delete cluster --name "$name" --kubeconfig "$kubeconfig"
       else
         echo "Preserving Kind cluster '$name': its node has no ownership marker from this directory."
       fi
@@ -311,6 +318,11 @@ case "${1:-}" in
     ;;
   "")
     [[ -f "$ENV_FILE" ]] || fail "run --setup-only first; no environment file at $ENV_FILE"
+    require_command grpcurl
+    if ! "$OSAC_CLI_PATH" --config "$OSAC_CONFIG" get workloadclusters --filter 'has(this.spec.maas_hub_config)' -o json |
+      jq -e '. == []' >/dev/null; then
+      fail "MaaS E2E needs a clean deployment; run --cleanup-only and --setup-only first"
+    fi
     cd "$OSAC_ROOT"
     uv run --frozen pytest -n 0 -x --confcutdir=tests/e2e/maas tests/e2e/maas/
     ;;

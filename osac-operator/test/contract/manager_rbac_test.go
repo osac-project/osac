@@ -17,9 +17,11 @@ limitations under the License.
 package contract
 
 import (
-	"os"
+	"maps"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -88,32 +90,38 @@ func TestManagerHelmClusterRoleGrantsStorageClassReadOnly(t *testing.T) {
 func TestWorkloadClusterPermissionsAreNamespaceScoped(t *testing.T) {
 	generatedRolePath := filepath.Join(repoRoot(), "osac-operator/config/rbac/role.yaml")
 	generatedRole := loadClusterRoleFile(t, generatedRolePath)
-	if _, found := clusterRoleRuleVerbs(generatedRole, "osac.openshift.io", []string{"workloadclusters"}); found {
-		t.Fatal("generated manager ClusterRole must not grant WorkloadCluster permissions cluster-wide")
-	}
-
 	clusterRolePath := filepath.Join(repoRoot(), "osac-operator/charts/operator/templates/clusterrole.yaml")
-	clusterRole := loadHelmClusterRoleTemplate(t, clusterRolePath)
-	if _, found := clusterRoleRuleVerbs(clusterRole, "osac.openshift.io", []string{"workloadclusters"}); found {
-		t.Fatal("WorkloadCluster permissions must not be granted cluster-wide")
+	for _, role := range []clusterRole{generatedRole, loadHelmClusterRoleTemplate(t, clusterRolePath)} {
+		for _, rule := range role.Rules {
+			if slices.Contains(rule.APIGroups, "osac.openshift.io") || slices.Contains(rule.APIGroups, "*") {
+				for _, resource := range rule.Resources {
+					if coversWorkloadCluster(resource) {
+						t.Errorf("manager ClusterRole %q grants cluster-wide access via %q", role.Metadata.Name, resource)
+					}
+				}
+			}
+		}
 	}
 
-	rolePath := filepath.Join(repoRoot(), "osac-operator/charts/operator/templates/workloadcluster-role.yaml")
-	role, binding := loadWorkloadClusterRoleTemplate(t, rolePath)
-	for resource, verbs := range map[string][]string{
-		"workloadclusters":            {"get", "list", "update", "watch"},
-		"workloadclusters/status":     {"patch"},
-		"workloadclusters/finalizers": {"update"},
-	} {
-		got, found := clusterRoleRuleVerbs(role, "osac.openshift.io", []string{resource})
-		if !found {
-			t.Fatalf("namespace Role has no rule for %s", resource)
+	role, binding, serviceAccount := renderWorkloadClusterRBAC(t)
+	got := map[string]map[string]bool{}
+	for _, rule := range role.Rules {
+		if !slices.Equal(rule.APIGroups, []string{"osac.openshift.io"}) || len(rule.ResourceNames) != 0 {
+			t.Fatalf("unexpected namespace Role scope: %+v", rule)
 		}
-		sort.Strings(got)
-		sort.Strings(verbs)
-		if !reflect.DeepEqual(got, verbs) {
-			t.Errorf("namespace Role verbs for %s = %v, want %v", resource, got, verbs)
+		for _, resource := range rule.Resources {
+			if got[resource] == nil {
+				got[resource] = map[string]bool{}
+			}
+			maps.Copy(got[resource], toSet(rule.Verbs))
 		}
+	}
+	want := map[string]map[string]bool{
+		"workloadclusters":        toSet([]string{"get", "list", "update", "watch"}),
+		"workloadclusters/status": toSet([]string{"patch"}),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("unexpected WorkloadCluster Role permissions: got %v, want %v", got, want)
 	}
 
 	var parsedBinding struct {
@@ -141,35 +149,51 @@ func TestWorkloadClusterPermissionsAreNamespaceScoped(t *testing.T) {
 		t.Fatalf("unexpected WorkloadCluster RoleBinding roleRef: %+v", parsedBinding)
 	}
 	if len(parsedBinding.Subjects) != 1 || parsedBinding.Subjects[0].Kind != "ServiceAccount" ||
-		parsedBinding.Subjects[0].Name != "template" || parsedBinding.Subjects[0].Namespace != workloadClusterTestNamespace {
+		parsedBinding.Subjects[0].Name != serviceAccount ||
+		parsedBinding.Subjects[0].Namespace != workloadClusterTestNamespace {
 		t.Fatalf("unexpected WorkloadCluster RoleBinding subjects: %+v", parsedBinding.Subjects)
 	}
 }
 
 const workloadClusterTestNamespace = "test-release-namespace"
 
-func loadWorkloadClusterRoleTemplate(t *testing.T, path string) (clusterRole, string) {
+func coversWorkloadCluster(resource string) bool {
+	return resource == "*" || resource == "workloadclusters" ||
+		strings.HasPrefix(resource, "workloadclusters/") || strings.HasPrefix(resource, "*/")
+}
+
+func renderWorkloadClusterRBAC(t *testing.T) (clusterRole, string, string) {
 	t.Helper()
-	raw, err := os.ReadFile(path)
+	const account = "custom-workloadcluster-operator"
+	chart := filepath.Join(repoRoot(), "osac-operator/charts/operator")
+	cmd := exec.Command("helm", "template", "osac-operator", chart, "--namespace", workloadClusterTestNamespace,
+		"--set", "serviceAccount.name="+account,
+		"-s", "templates/workloadcluster-role.yaml", "-s", "templates/deployment.yaml")
+	rendered, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("failed to read WorkloadCluster RBAC template at %s: %v", path, err)
-	}
-	rendered := strings.ReplaceAll(string(raw), "{{ .Release.Namespace }}", workloadClusterTestNamespace)
-	documents := strings.Split(helmTemplateDirectiveRE.ReplaceAllString(rendered, "template"), "---")
-	if len(documents) != 2 {
-		t.Fatalf("WorkloadCluster RBAC template at %s has %d documents, want 2", path, len(documents))
+		t.Fatalf("render operator chart: %v\n%s", err, rendered)
 	}
 	var role clusterRole
-	if err := yaml.Unmarshal([]byte(documents[0]), &role); err != nil {
-		t.Fatalf("failed to parse WorkloadCluster Role at %s: %v", path, err)
+	var binding, deploymentAccount string
+	for _, document := range strings.Split(string(rendered), "---") {
+		var resource clusterRole
+		if err := yaml.Unmarshal([]byte(document), &resource); err != nil {
+			t.Fatal(err)
+		}
+		switch resource.Kind {
+		case "Role":
+			role = resource
+		case "RoleBinding":
+			binding = document
+		case "Deployment":
+			deployment := parseRenderedDeployment(t, []byte(document))
+			deploymentAccount = deployment.Spec.Template.Spec.ServiceAccountName
+		}
 	}
-	if role.Kind != "Role" {
-		t.Fatalf("WorkloadCluster RBAC resource at %s has kind %q, want Role", path, role.Kind)
+	if role.Metadata.Namespace != workloadClusterTestNamespace || deploymentAccount != account {
+		t.Fatalf("unexpected Role namespace %q or Deployment service account %q", role.Metadata.Namespace, deploymentAccount)
 	}
-	if role.Metadata.Namespace != workloadClusterTestNamespace {
-		t.Fatalf("WorkloadCluster Role and RoleBinding at %s must be limited to the release namespace", path)
-	}
-	return role, documents[1]
+	return role, binding, deploymentAccount
 }
 
 // assertClusterRoleRuleVerbs checks that role contains a rule for apiGroup and

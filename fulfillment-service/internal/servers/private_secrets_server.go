@@ -30,7 +30,6 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
-	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/sshkey"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -55,7 +54,6 @@ type PrivateSecretsServer struct {
 
 	logger           *slog.Logger
 	generic          *GenericServer[*privatev1.Secret]
-	workloadClusters *dao.GenericDAO[*privatev1.WorkloadCluster]
 	secretStore      vault.SecretStore
 	hubSecretFetcher HubSecretFetcher
 	tenancyLogic     auth.TenancyLogic
@@ -133,14 +131,6 @@ func (b *PrivateSecretsServerBuilder) Build() (result *PrivateSecretsServer, err
 		SetMetricsRegisterer(b.metricsRegisterer).
 		SetFilterDesc(b.filterDesc).
 		AddAllowedTenants(auth.SharedTenant, auth.SystemTenant).
-		Build()
-	if err != nil {
-		return
-	}
-	s.workloadClusters, err = dao.NewGenericDAO[*privatev1.WorkloadCluster]().
-		SetLogger(b.logger).
-		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer).
 		Build()
 	if err != nil {
 		return
@@ -445,18 +435,10 @@ func (s *PrivateSecretsServer) Delete(ctx context.Context,
 		return
 	}
 	obj := getResponse.GetObject()
-	lockedSecret, err := getLockedReferenceResource(ctx, s.generic.dao, obj.GetId())
-	if err != nil {
-		return nil, ConvertDAOErrorToGRPC(err, "delete", obj.GetId())
-	}
-	obj = lockedSecret
 	if err = s.authorizePlatformSecretManagement(ctx, obj); err != nil {
 		return
 	}
 	if err = s.authorizeProtectedSecret(ctx, obj, true); err != nil {
-		return
-	}
-	if err = s.ensureSecretNotReferencedByWorkloadCluster(ctx, obj); err != nil {
 		return
 	}
 
@@ -479,21 +461,6 @@ func (s *PrivateSecretsServer) Delete(ctx context.Context,
 	}
 
 	return
-}
-
-func (s *PrivateSecretsServer) ensureSecretNotReferencedByWorkloadCluster(
-	ctx context.Context, secret *privatev1.Secret,
-) error {
-	filter := fmt.Sprintf(`has(this.spec.secret) && this.spec.secret.id == %q`, secret.GetId())
-	response, err := s.workloadClusters.List().SetFilter(filter).SetLimit(1).Do(ctx)
-	if err != nil {
-		return fmt.Errorf("check WorkloadCluster Secret references: %w", err)
-	}
-	if len(response.GetItems()) > 0 {
-		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
-			"Secret is in use by WorkloadCluster %q", response.GetItems()[0].GetMetadata().GetName())
-	}
-	return nil
 }
 
 // authorizePlatformSecretManagement requires universal tenant scope to read or mutate shared and

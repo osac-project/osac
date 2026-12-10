@@ -94,7 +94,11 @@ type function struct {
 
 func (r *function) run(ctx context.Context, registration *privatev1.WorkloadCluster) error {
 	if registration.GetMetadata().HasDeletionTimestamp() {
-		return r.delete(ctx, registration)
+		err := r.delete(ctx, registration)
+		if isTransientProjectionError(err) {
+			return controllers.RequeueAfter(err, projectionRetryDelay)
+		}
+		return err
 	}
 	if !slices.Contains(registration.GetMetadata().GetFinalizers(), finalizers.Controller) {
 		return r.updateFinalizers(ctx, registration,

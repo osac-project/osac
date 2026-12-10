@@ -71,10 +71,10 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
-	return RenderWorkloadCluster(console, matched)
+	return renderWorkloadCluster(console, matched)
 }
 
-func RenderWorkloadCluster(w io.Writer, cluster *privatev1.WorkloadCluster) error {
+func renderWorkloadCluster(w io.Writer, cluster *privatev1.WorkloadCluster) error {
 	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	if _, err := fmt.Fprintf(writer, "ID:\t%s\n", cluster.GetId()); err != nil {
 		return err
@@ -91,29 +91,28 @@ func RenderWorkloadCluster(w io.Writer, cluster *privatev1.WorkloadCluster) erro
 	if err := renderMaaSConfig(writer, cluster); err != nil {
 		return err
 	}
-	if err := writer.Flush(); err != nil {
-		return err
-	}
 	if len(cluster.GetStatus().GetConditions()) == 0 && cluster.GetStatus().GetManagedClusterIdentity() == "" {
-		_, err := fmt.Fprintln(w, "Status:  (not observed)")
-		return err
+		if _, err := fmt.Fprintln(writer, "Status:  (not observed)"); err != nil {
+			return err
+		}
+		return writer.Flush()
 	}
-	if _, err := fmt.Fprintln(w, "\nStatus:"); err != nil {
+	if _, err := fmt.Fprintln(writer, "\nStatus:"); err != nil {
 		return err
 	}
 	if identity := cluster.GetStatus().GetManagedClusterIdentity(); identity != "" {
-		if _, err := fmt.Fprintf(w, "  ManagedCluster identity: %s\n", identity); err != nil {
+		if _, err := fmt.Fprintf(writer, "  ManagedCluster identity: %s\n", identity); err != nil {
 			return err
 		}
 	}
 	conditions := append([]*privatev1.WorkloadClusterCondition(nil), cluster.GetStatus().GetConditions()...)
 	sort.Slice(conditions, func(i, j int) bool { return conditions[i].GetType() < conditions[j].GetType() })
 	for _, condition := range conditions {
-		if _, err := fmt.Fprintf(w, "  %s: %s (%s) %s\n", condition.GetType(), condition.GetStatus(), condition.GetReason(), condition.GetMessage()); err != nil {
+		if _, err := fmt.Fprintf(writer, "  %s: %s (%s) %s\n", condition.GetType(), condition.GetStatus(), condition.GetReason(), condition.GetMessage()); err != nil {
 			return err
 		}
 	}
-	return nil
+	return writer.Flush()
 }
 
 func formatTypes(types []privatev1.ClusterType) []string {

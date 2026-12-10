@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
+from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import unique_name
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
@@ -23,12 +23,7 @@ pytestmark = pytest.mark.sanity
 
 
 def _find_registration(client: GRPCClient, name: str) -> dict[str, Any] | None:
-    return _find_workloadcluster(client, f"this.metadata.name == {json.dumps(name)}")
-
-
-def _find_workloadcluster(client: GRPCClient, expression: str) -> dict[str, Any] | None:
-    response = client.call(service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": expression, "limit": 1})
-    return next(iter(response.get("items", [])), None)
+    return client.find_workloadcluster(filter_expr=f"this.metadata.name == {json.dumps(name)}")
 
 
 def _condition(registration: dict[str, Any], condition_type: str) -> dict[str, Any] | None:
@@ -124,7 +119,7 @@ def _assert_crd_rejects_dual_maas_role(kubeconfig: str, namespace: str) -> None:
         json.dump(manifest, file)
         file.flush()
         output, return_code = run_unchecked(
-            "kubectl", "--kubeconfig", kubeconfig, "apply", "-f", file.name, include_stderr=True
+            "kubectl", "--kubeconfig", kubeconfig, "apply", "--dry-run=server", "-f", file.name, include_stderr=True
         )
     assert return_code != 0, "Kubernetes accepted a WorkloadCluster with both MaaS roles"
     assert "cannot be both a MaaS Hub and a MaaS spoke" in output
@@ -199,11 +194,8 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
         _apply_managedcluster(
             maas_host_kubeconfig, manual_managedcluster_name, {"acm.example.com/owner": "acm"}, True, "ManualImport"
         )
-        source_hubs = private_grpc.call(
-            service=f"{PRIVATE_API}.Hubs/List", data={"filter": 'this.metadata.name == "hub"', "limit": 1}
-        )
-        assert source_hubs.get("items"), "expected the installer's default OSAC Hub"
-        source_hub = source_hubs["items"][0]
+        source_hub = private_grpc.find_hub_by_name(name="hub")
+        assert source_hub is not None, "expected the installer's default OSAC Hub"
         source_hub_name = source_hub["metadata"]["name"]
 
         private_cli.create_secret(
@@ -283,7 +275,7 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             delay=3,
             description="manual spoke desired labels on ACM ManagedCluster",
             retry_on_error=True,
-            resource_kind=WaitResourceKind.WORKLOAD_CLUSTER,
+            resource_kind=WaitResourceKind.MANAGED_CLUSTER,
             resource_id=manual_managedcluster_name,
         )
         assert manual_observed["metadata"]["labels"]["acm.example.com/owner"] == "acm"
@@ -392,8 +384,8 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             delay=3,
             description="remote ManagedCluster labels restored before feedback assertions",
             retry_on_error=True,
-            resource_kind=WaitResourceKind.WORKLOAD_CLUSTER,
-            resource_id=discovered_spoke_name,
+            resource_kind=WaitResourceKind.MANAGED_CLUSTER,
+            resource_id=discovered_managedcluster_name,
         )
         observed_after_change = _get_managedcluster(maas_host_kubeconfig, discovered_managedcluster_name)
         assert observed_after_change["metadata"]["labels"]["ai-grid/role"] == "inference"
@@ -431,8 +423,8 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
             delay=3,
             description="reconcile externally removed desired labels",
             retry_on_error=True,
-            resource_kind=WaitResourceKind.WORKLOAD_CLUSTER,
-            resource_id=discovered_spoke_name,
+            resource_kind=WaitResourceKind.MANAGED_CLUSTER,
+            resource_id=discovered_managedcluster_name,
         )
         run("kubectl", "--kubeconfig", maas_host_kubeconfig, "delete", "managedcluster", discovered_managedcluster_name)
         missing_spoke = _wait_for_registration(
@@ -459,10 +451,11 @@ def test_register_maas_hub_and_reconcile_manual_and_discovered_spokes(
 
 
 def _find_discovered_spoke(client: GRPCClient, hub_id: str, managed_cluster_name: str) -> dict[str, Any] | None:
-    return _find_workloadcluster(
-        client,
-        f"has(this.spec.maas_spoke_config) && this.spec.maas_spoke_config.maas_hub.id == {json.dumps(hub_id)}"
-        f" && this.spec.maas_spoke_config.managed_cluster_name == {json.dumps(managed_cluster_name)}",
+    return client.find_workloadcluster(
+        filter_expr=(
+            f"has(this.spec.maas_spoke_config) && this.spec.maas_spoke_config.maas_hub.id == {json.dumps(hub_id)}"
+            f" && this.spec.maas_spoke_config.managed_cluster_name == {json.dumps(managed_cluster_name)}"
+        )
     )
 
 

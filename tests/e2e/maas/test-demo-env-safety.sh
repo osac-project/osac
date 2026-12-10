@@ -24,6 +24,9 @@ chmod 600 "${DEMO_DIR}/demo.env"
 mkdir -p "${TEST_ROOT}/tools"
 printf '#!/usr/bin/env bash\nexit 97\n' >"${TEST_ROOT}/tools/kind"
 chmod 700 "${TEST_ROOT}/tools/kind"
+OSAC_MAAS_DEMO_DIR="$DEMO_DIR" bash "${SCRIPT_DIR}/demo.sh" --help >"$TEST_ROOT/help"
+grep -Fq 'Usage:' "$TEST_ROOT/help"
+[[ ! -e "$SENTINEL" ]]
 for script_args in "demo.sh status" "run-kind.sh --cleanup-only"; do
   read -r script arg <<<"$script_args"
   if PATH="${TEST_ROOT}/tools:$PATH" OSAC_MAAS_DEMO_DIR="$DEMO_DIR" bash "${SCRIPT_DIR}/${script}" "$arg" >"$TEST_ROOT/error" 2>&1; then
@@ -103,7 +106,7 @@ mkdir -m 700 -- "$lock_dir" 2>/dev/null || [[ -d "$lock_dir" ]]
   export OSAC_FULFILLMENT_PRIVATE_ADDRESS=unused OSAC_NAMESPACE=osac
   mkdir -p "$OSAC_CONFIG"
   echo '{}' >"$OSAC_CONFIG/config.json"
-  printf '%s\n' '#!/usr/bin/env bash' 'echo "[{\"id\":\"hub\",\"metadata\":{\"name\":\"maas-demo-hub\"}}]"' >"$OSAC_CLI_PATH"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "[{\"id\":\"hub\",\"metadata\":{\"name\":\"maas-demo-hub\"},\"spec\":{\"cluster_types\":[\"CLUSTER_TYPE_MAAS_HUB\"]}}]"' >"$OSAC_CLI_PATH"
   export DEMO_WRITES="$TEST_ROOT/managedcluster-writes"
   cat >"$TEST_ROOT/tools/kubectl" <<'EOF'
 #!/usr/bin/env bash
@@ -114,11 +117,35 @@ case "$*" in
 esac
 EOF
   chmod 700 "$OSAC_CLI_PATH" "$TEST_ROOT/tools/kubectl"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$TEST_ROOT/tools/grpcurl"
+  chmod 700 "$TEST_ROOT/tools/grpcurl"
+  if bash "$SCRIPT_DIR/run-kind.sh" >"$TEST_ROOT/error" 2>&1; then
+    echo "E2E accepted a deployment with an existing MaaS Hub" >&2
+    exit 1
+  fi
+  grep -Fq "needs a clean deployment" "$TEST_ROOT/error"
+  rm -- "$TEST_ROOT/tools/grpcurl"
   if bash "$SCRIPT_DIR/demo.sh" add-managedcluster >"$TEST_ROOT/error" 2>&1; then
     echo "demo accepted an unowned ManagedCluster" >&2
     exit 1
   fi
   grep -Fq "Could not verify demo ownership" "$TEST_ROOT/error"
+  [[ ! -e "$DEMO_WRITES" ]]
+  # A ready spoke with the same ACM name on a different hub cannot authorize the demo update.
+  cat >"$OSAC_CLI_PATH" <<'EOF'
+#!/usr/bin/env bash
+cat <<'JSON'
+[
+  {"id":"hub","metadata":{"name":"maas-demo-hub"},"spec":{"cluster_types":["CLUSTER_TYPE_MAAS_HUB"]}},
+  {"id":"other-spoke","spec":{"maas_spoke_config":{"managed_cluster_name":"demo-inference-two","maas_hub":{"id":"other"}}}}
+]
+JSON
+EOF
+  if bash "$SCRIPT_DIR/demo.sh" update-managedcluster >"$TEST_ROOT/error" 2>&1; then
+    echo "demo accepted a spoke from a different MaaS Hub" >&2
+    exit 1
+  fi
+  grep -Fq "Run 'add-managedcluster'" "$TEST_ROOT/error"
   [[ ! -e "$DEMO_WRITES" ]]
   rm -- "$TEST_ROOT/tools/kubectl"
 )
@@ -206,8 +233,8 @@ EOF
   fi
   [[ ! -e "$SAFE_DEMO_DIR/demo.env" && -e "$SAFE_DEMO_DIR/.osac-maas-demo" ]]
   bash "$SCRIPT_DIR/run-kind.sh" --cleanup-only
-  grep -Fxq 'delete cluster --name custom-osac' "$KIND_CALLS"
-  grep -Fxq 'delete cluster --name custom-acm' "$KIND_CALLS"
+  grep -Fxq "delete cluster --name custom-osac --kubeconfig $SAFE_DEMO_DIR/osac-host.kubeconfig" "$KIND_CALLS"
+  grep -Fxq "delete cluster --name custom-acm --kubeconfig $SAFE_DEMO_DIR/maas-host.kubeconfig" "$KIND_CALLS"
   [[ "$(kind get clusters)" == existing-dev ]]
   [[ ! -e "$SAFE_DEMO_DIR" ]]
 
@@ -223,9 +250,9 @@ EOF
   OSAC_CLUSTER_NAME=fail-osac MAAS_CLUSTER_NAME=existing-dev \
     bash "$SCRIPT_DIR/run-kind.sh" --setup-only && exit 1
   bash "$SCRIPT_DIR/run-kind.sh" --cleanup-only
-  grep -Fxq 'delete cluster --name fail-osac' "$KIND_CALLS"
+  grep -Fxq "delete cluster --name fail-osac --kubeconfig $SAFE_DEMO_DIR/osac-host.kubeconfig" "$KIND_CALLS"
   [[ "$(kind get clusters)" == existing-dev ]]
-  if grep -Fxq 'delete cluster --name existing-dev' "$KIND_CALLS"; then
+  if grep -Fq 'delete cluster --name existing-dev ' "$KIND_CALLS"; then
     echo "cleanup deleted a pre-existing cluster" >&2
     exit 1
   fi

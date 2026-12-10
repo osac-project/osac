@@ -8,12 +8,6 @@ DEMO_DIR="$(realpath -ms -- "$DEMO_DIR")"
 ENV_FILE="${DEMO_DIR}/demo.env"
 DEMO_MARKER="${DEMO_DIR}/.osac-maas-demo"
 
-case "${1:-help}" in
-  status) maas_demo_lock -s ;;
-  add-hub|manual-add-spoke|add-managedcluster|update-managedcluster) maas_demo_lock -x ;;
-esac
-maas_demo_load_env "$DEMO_DIR" "$ENV_FILE" "$DEMO_MARKER" || exit 1
-
 OSAC_SOURCE_HUB="hub"
 MAAS_HUB_NAME="maas-demo-hub"
 MAAS_SECRET_NAME="maas-demo-kubeconfig"
@@ -38,6 +32,8 @@ show_command() {
 }
 
 require_demo_env() {
+  maas_demo_lock "$1"
+  maas_demo_load_env "$DEMO_DIR" "$ENV_FILE" "$DEMO_MARKER" || return 1
   [[ -f "$ENV_FILE" ]] || { echo "Error: run run-kind.sh --setup-only first" >&2; return 1; }
   : "${OSAC_CLI_PATH:?Run run-kind.sh --setup-only first}"
   : "${OSAC_CONFIG:?Run run-kind.sh --setup-only first}"
@@ -48,44 +44,40 @@ require_demo_env() {
   : "${OSAC_NAMESPACE:?Run run-kind.sh --setup-only first}"
   command -v jq >/dev/null 2>&1 || { echo "Error: jq is required" >&2; return 1; }
 
-  # The demo uses the private API with a short-lived token from the local
-  # cluster's admin service account. Keep the token script in the CLI config
-  # so each CLI invocation can refresh it as needed.
-  if [[ ! -s "${OSAC_CONFIG}/config.json" ]]; then
-    local token_script
-    printf -v token_script 'kubectl --kubeconfig %q create token admin -n %q --duration=4h' \
-      "$KUBECONFIG" "$OSAC_NAMESPACE"
-    show_run osac login \
-      --address "$OSAC_FULFILLMENT_PRIVATE_ADDRESS" --insecure \
-      --token-script "$token_script" --private
-  fi
+  [[ -s "${OSAC_CONFIG}/config.json" ]] || {
+    echo "Missing demo CLI config; run run-kind.sh --setup-only first." >&2
+    return 1
+  }
 }
 
-workloadcluster_id() {
+# A spoke's ACM name is unique only within its MaaS Hub.
+demo_registration() {
   osac get workloadclusters --output json |
-    jq -r --arg name "$1" '
+    jq -c --arg name "$1" --arg hub_id "${2:-}" '
       def resources: if type == "array" then . elif has("items") then (.items // []) else [.] end;
-      [resources[]? | select(
-        .metadata.name == $name or .spec.maas_spoke_config.managed_cluster_name == $name
-      )][0].id // empty
+      first(resources[]? | select(
+        if $hub_id == "" then
+          .metadata.name == $name and any(.spec.cluster_types[]?; . == "CLUSTER_TYPE_MAAS_HUB")
+        else
+          .spec.maas_spoke_config.maas_hub.id == $hub_id and
+          (.spec.maas_spoke_config.managed_cluster_name // .metadata.name) == $name
+        end
+      )) // null
     '
 }
 
+workloadcluster_id() {
+  demo_registration "$@" | jq -r '.id // empty'
+}
+
 wait_for_registration() {
-  local name="$1" expected_status="$2" managed_cluster="${3:-}" expected_role="${4:-}" expected_reason="${5:-}"
+  local name="$1" expected_status="$2" hub_id="${3:-}" expected_role="${4:-}" expected_reason="${5:-}"
   show_command "osac get workloadclusters --output json  # waiting for $name availability=$expected_status reason=$expected_reason"
   for _ in $(seq 1 60); do
-    if osac get workloadclusters --output json 2>/dev/null |
-      jq -e --arg name "$name" --arg status "$expected_status" \
-        --arg managed_cluster "$managed_cluster" --arg role "$expected_role" --arg reason "$expected_reason" '
-        def resources: if type == "array" then . elif has("items") then (.items // []) else [.] end;
-        any(resources[]?;
-          (.metadata.name == $name or .spec.maas_spoke_config.managed_cluster_name == $name) and
-          ($managed_cluster == "" or
-            .spec.maas_spoke_config.managed_cluster_name == $managed_cluster or
-            (.spec.maas_spoke_config.managed_cluster_name == null and .metadata.name == $managed_cluster)) and
-          ($role == "" or .spec.maas_spoke_config.role == ({inference:"AI_GRID_ROLE_INFERENCE", ingress:"AI_GRID_ROLE_INGRESS", combined:"AI_GRID_ROLE_COMBINED"}[$role] // $role)) and
-          any(.status.conditions[]?; .type == "Available" and .status == $status and ($reason == "" or .reason == $reason)))
+    if demo_registration "$name" "$hub_id" |
+      jq -e --arg status "$expected_status" --arg role "$expected_role" --arg reason "$expected_reason" '
+        . != null and ($role == "" or .spec.maas_spoke_config.role == ("AI_GRID_ROLE_" + ($role | ascii_upcase))) and
+        any(.status.conditions[]?; .type == "Available" and .status == $status and ($reason == "" or .reason == $reason))
       ' >/dev/null; then
       return 0
     fi
@@ -100,7 +92,7 @@ patch_demo_managedcluster() {
   local name="$1" patch="$2" uid="" object version current_uid versioned_patch result
   shift 2
   for _ in 1 2 3; do
-    object="$(kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" get managedcluster "$name" -o json)"
+    object="$(kubectl --request-timeout=10s --kubeconfig "$MAAS_HOST_KUBECONFIG" get managedcluster "$name" -o json)"
     current_uid="$(jq -er 'select(.metadata.labels["osac.openshift.io/maas-demo"] == "true") | .metadata.uid' <<<"$object")" || {
       echo "Could not verify demo ownership of ManagedCluster '$name'." >&2
       return 1
@@ -112,7 +104,7 @@ patch_demo_managedcluster() {
     uid="$current_uid"
     version="$(jq -er '.metadata.resourceVersion' <<<"$object")"
     versioned_patch="$(jq -c --arg version "$version" '.metadata.resourceVersion = $version' <<<"$patch")"
-    if result="$(show_run kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" patch managedcluster "$name" \
+    if result="$(show_run kubectl --request-timeout=10s --kubeconfig "$MAAS_HOST_KUBECONFIG" patch managedcluster "$name" \
       --type=merge --patch "$versioned_patch" "$@" 2>&1)"; then
       printf '%s\n\n' "$result"
       return 0
@@ -157,7 +149,7 @@ wait_for_projected_workloadcluster() {
   show_command "kubectl --kubeconfig \$KUBECONFIG -n $OSAC_NAMESPACE get workloadcluster <Fulfillment-ID>  # waiting for projection"
   printf 'Waiting for the projected WorkloadCluster CR' >&2
   for attempt in $(seq 1 60); do
-    if id="$(workloadcluster_id "$name")" && [[ -n "$id" ]] && kubectl --request-timeout=5s --kubeconfig "$KUBECONFIG" -n "$OSAC_NAMESPACE" \
+    if id="$(workloadcluster_id "$@")" && [[ -n "$id" ]] && kubectl --request-timeout=5s --kubeconfig "$KUBECONFIG" -n "$OSAC_NAMESPACE" \
       get workloadcluster "$id" >/dev/null 2>&1; then
       printf ' done\n\n' >&2
       return 0
@@ -175,7 +167,7 @@ wait_for_projected_workloadcluster() {
 show_projected_workloadcluster() {
   local name="$1" id
   show_command "osac get workloadclusters --output json  # resolve the Fulfillment ID for $name"
-  id="$(workloadcluster_id "$name")"
+  id="$(workloadcluster_id "$@")"
   if [[ -z "$id" ]]; then
     echo "WorkloadCluster '$name' was not found in Fulfillment" >&2
     return 1
@@ -215,7 +207,7 @@ ensure_maas_secret() {
 }
 
 add_hub() {
-  require_demo_env
+  require_demo_env -x
   require_default_source_hub
   show_run kubectl --kubeconfig "$KUBECONFIG" get crd workloadclusters.osac.openshift.io
 
@@ -240,20 +232,22 @@ add_hub() {
   wait_for_projected_workloadcluster "$MAAS_HUB_NAME"
   show_projected_workloadcluster "$MAAS_HUB_NAME"
   wait_for_registration "$MAAS_HUB_NAME" True
-  wait_for_registration "$FIRST_MANAGED_CLUSTER" True "$FIRST_MANAGED_CLUSTER" inference
+  hub_id="$(workloadcluster_id "$MAAS_HUB_NAME")"
+  [[ -n "$hub_id" ]] || return 1
+  wait_for_registration "$FIRST_MANAGED_CLUSTER" True "$hub_id" inference
   echo "Hub observation and initial spoke discovery have reported back to Fulfillment."
   show_run osac get workloadclusters
 }
 
 show_status() {
-  require_demo_env
+  require_demo_env -s
   show_run kubectl --kubeconfig "$MAAS_HOST_KUBECONFIG" get managedclusters --show-labels
   show_run osac get workloadclusters
   show_run kubectl --kubeconfig "$KUBECONFIG" -n "$OSAC_NAMESPACE" get workloadclusters
 }
 
 manual_add_spoke() {
-  require_demo_env
+  require_demo_env -x
   show_command "osac get workloadclusters --output json  # confirm the MaaS Hub exists"
   local registration_id
   registration_id="$(workloadcluster_id "$MAAS_HUB_NAME")"
@@ -263,7 +257,7 @@ manual_add_spoke() {
   fi
   show_command "osac get workloadclusters --output json  # check for existing manual spoke"
   local spoke_id
-  spoke_id="$(workloadcluster_id "$MANUAL_MANAGED_CLUSTER")"
+  spoke_id="$(workloadcluster_id "$MANUAL_MANAGED_CLUSTER" "$registration_id")"
   if [[ -z "$spoke_id" ]]; then
     create_managedcluster "$MANUAL_MANAGED_CLUSTER"
     show_run osac create workloadcluster \
@@ -272,13 +266,13 @@ manual_add_spoke() {
   else
     echo "Manual spoke '$MANUAL_MANAGED_CLUSTER' is already registered."
   fi
-  wait_for_registration "$MANUAL_MANAGED_CLUSTER" True "$MANUAL_MANAGED_CLUSTER"
-  wait_for_projected_workloadcluster "$MANUAL_MANAGED_CLUSTER"
-  show_projected_workloadcluster "$MANUAL_MANAGED_CLUSTER"
+  wait_for_registration "$MANUAL_MANAGED_CLUSTER" True "$registration_id"
+  wait_for_projected_workloadcluster "$MANUAL_MANAGED_CLUSTER" "$registration_id"
+  show_projected_workloadcluster "$MANUAL_MANAGED_CLUSTER" "$registration_id"
 }
 
 add_managedcluster() {
-  require_demo_env
+  require_demo_env -x
   show_command "osac get workloadclusters --output json  # confirm the MaaS Hub exists"
   local registration_id
   registration_id="$(workloadcluster_id "$MAAS_HUB_NAME")"
@@ -287,28 +281,28 @@ add_managedcluster() {
     return 1
   fi
   create_managedcluster "$SECOND_MANAGED_CLUSTER" inference
-  wait_for_registration "$SECOND_MANAGED_CLUSTER" True "$SECOND_MANAGED_CLUSTER" inference
-  wait_for_projected_workloadcluster "$SECOND_MANAGED_CLUSTER"
-  show_projected_workloadcluster "$SECOND_MANAGED_CLUSTER"
+  wait_for_registration "$SECOND_MANAGED_CLUSTER" True "$registration_id" inference
+  wait_for_projected_workloadcluster "$SECOND_MANAGED_CLUSTER" "$registration_id"
+  show_projected_workloadcluster "$SECOND_MANAGED_CLUSTER" "$registration_id"
 }
 
 update_managedcluster() {
-  require_demo_env
+  require_demo_env -x
   show_command "osac get workloadclusters --output json  # confirm the second spoke exists"
   local registration_id
-  registration_id="$(workloadcluster_id "$SECOND_MANAGED_CLUSTER")"
-  if [[ -z "$registration_id" ]]; then
+  registration_id="$(workloadcluster_id "$MAAS_HUB_NAME")"
+  if [[ -z "$registration_id" || -z "$(workloadcluster_id "$SECOND_MANAGED_CLUSTER" "$registration_id")" ]]; then
     echo "Run 'add-managedcluster' before updating it." >&2
     return 1
   fi
   patch_demo_managedcluster "$SECOND_MANAGED_CLUSTER" '{"metadata":{"labels":{"ai-grid/role":"ingress","ai-grid/region":"demo"}}}'
   set_demo_availability "$SECOND_MANAGED_CLUSTER" False DemoUnavailable "Set unavailable for the demo."
-  wait_for_registration "$SECOND_MANAGED_CLUSTER" False "$SECOND_MANAGED_CLUSTER" inference DemoUnavailable
+  wait_for_registration "$SECOND_MANAGED_CLUSTER" False "$registration_id" inference DemoUnavailable
   show_command "kubectl --kubeconfig \$MAAS_HOST_KUBECONFIG get managedcluster $SECOND_MANAGED_CLUSTER -o json  # confirm OSAC restored the desired role"
   for _ in $(seq 1 60); do
     if kubectl --request-timeout=5s --kubeconfig "$MAAS_HOST_KUBECONFIG" get managedcluster "$SECOND_MANAGED_CLUSTER" -o json 2>/dev/null |
       jq -e '.metadata.labels["ai-grid/role"] == "inference"' >/dev/null; then
-      show_projected_workloadcluster "$SECOND_MANAGED_CLUSTER"
+      show_projected_workloadcluster "$SECOND_MANAGED_CLUSTER" "$registration_id"
       return
     fi
     sleep 3

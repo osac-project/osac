@@ -54,11 +54,11 @@ func TestMergeCacheOptionsPreservesObjectScopes(t *testing.T) {
 }
 
 func TestWorkloadClusterControllersSkipUnconfiguredNamespace(t *testing.T) {
-	t.Setenv(envTenantNamespace, "")
+	t.Setenv(envWorkloadClusterNamespace, "")
 	if err := setupWorkloadClusterControllers(nil, &grpc.ClientConn{}); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(envTenantNamespace, "osac")
+	t.Setenv(envWorkloadClusterNamespace, "osac")
 	if err := setupWorkloadClusterControllers(nil, nil); err != nil {
 		t.Fatal(err)
 	}

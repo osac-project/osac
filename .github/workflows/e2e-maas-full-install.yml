@@ -24,8 +24,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      OPENSHIFT_CLIENT_VERSION: 4.20.0
-      OPENSHIFT_CLIENT_SHA256: 84cc58e1abff5d9f7d07b2a1c07326b16d4df160a50a815961b89fc866705bc4
+      # OpenShift 4.22 uses the same Kubernetes minor as this Kind job (1.35).
+      OPENSHIFT_CLIENT_VERSION: 4.22.25
+      OPENSHIFT_CLIENT_SHA256: baa53b0831e8be6df3bec254a87f52bcbff8b42ec2ef5e7c493f1440fcaf900b
     steps:
       - name: Check out the selected commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -38,6 +39,11 @@ jobs:
         uses: ./.github/actions/setup-go
         with:
           working-directory: osac-operator
+
+      - name: Install grpcurl
+        run: |
+          go install github.com/fullstorydev/grpcurl/cmd/grpcurl@v1.9.3
+          grpcurl -version
 
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0

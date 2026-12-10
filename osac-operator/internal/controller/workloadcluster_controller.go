@@ -96,7 +96,8 @@ func (r *WorkloadClusterReconciler) Reconcile(ctx context.Context, request ctrl.
 		return ctrl.Result{}, err
 	}
 	switch {
-	case hasWorkloadClusterType(registration, v1alpha1.WorkloadClusterTypeMaaSHub),
+	case registration.DeletionTimestamp != nil && slices.Contains(registration.Finalizers, maasHubObserverFinalizer),
+		hasWorkloadClusterType(registration, v1alpha1.WorkloadClusterTypeMaaSHub),
 		hasWorkloadClusterType(registration, v1alpha1.WorkloadClusterTypeMaaSSpoke):
 		return r.maas.reconcileRegistration(ctx, registration)
 	default:

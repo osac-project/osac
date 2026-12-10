@@ -10,7 +10,11 @@ You may obtain a copy of the License at
 
 package v1alpha1
 
-import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+import (
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
 
 // +kubebuilder:validation:Enum=MAAS_HUB;MAAS_SPOKE;VMAAS;CLAAS
 type WorkloadClusterType string
@@ -74,12 +78,24 @@ type WorkloadClusterStatus struct {
 }
 
 type WorkloadClusterCondition struct {
-	Type               string                 `json:"type"`
-	Status             metav1.ConditionStatus `json:"status"`
-	Reason             string                 `json:"reason,omitempty"`
-	Message            string                 `json:"message,omitempty"`
-	LastTransitionTime metav1.Time            `json:"lastTransitionTime,omitempty"`
-	LastObservedTime   metav1.Time            `json:"lastObservedTime,omitempty"`
+	Type               string                          `json:"type"`
+	Status             metav1.ConditionStatus          `json:"status"`
+	Reason             string                          `json:"reason,omitempty"`
+	Message            string                          `json:"message,omitempty"`
+	LastTransitionTime metav1.Time                     `json:"lastTransitionTime,omitempty"`
+	LastObservedTime   *WorkloadClusterObservationTime `json:"lastObservedTime,omitempty"`
+}
+
+// WorkloadClusterObservationTime orders observations that complete within the same second.
+// time.Time accepts both legacy whole-second values and fractional RFC3339 timestamps.
+// +kubebuilder:validation:Type=string
+// +kubebuilder:validation:Format=date-time
+type WorkloadClusterObservationTime struct {
+	time.Time
+}
+
+func (in *WorkloadClusterObservationTime) DeepCopyInto(out *WorkloadClusterObservationTime) {
+	*out = *in
 }
 
 // WorkloadCluster registers a provider-managed Kubernetes cluster for OSAC workloads.

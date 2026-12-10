@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -1169,6 +1170,15 @@ def test_netapp_integration_runner_reports_sanitized_failure_outside_log_tail(tm
         stub.write_text("#!/bin/sh\nexit 0\n")
         stub.chmod(0o700)
 
+    # The runner invokes the discovered interpreter directly for this check.
+    python_stub = tmp_path / "python-stub"
+    python_stub.write_text(
+        "#!/bin/sh\n"
+        '[ "$#" -eq 1 ] && '
+        '[ "$1" = targets/compute_instance_create/files/user_data_api.py ]\n'
+    )
+    python_stub.chmod(0o700)
+
     summary = _terminal_summary(
         _TBC_KEEP_POOLS_CASE, "update/patch", 5, 409, "Conflict"
     )
@@ -1176,7 +1186,10 @@ def test_netapp_integration_runner_reports_sanitized_failure_outside_log_tail(tm
     uv.write_text(
         f"""#!/bin/sh
 case "$*" in
-  *targets/netapp_storage_provider/tasks/main.yml*)
+  "run python -c import sys; print(sys.executable)")
+    printf '%s\\n' {shlex.quote(str(python_stub))}
+    ;;
+  "run ansible-playbook "*targets/netapp_storage_provider/tasks/main.yml*)
     [ "$ANSIBLE_STRATEGY" = netapp_tbc_diagnostics ] || exit 90
     [ "$ANSIBLE_STRATEGY_PLUGINS" = "{tmp_path}/strategy_plugins" ] || exit 91
     cat > "$OSAC_NETAPP_TBC_DIAGNOSTICS" <<'SUMMARY'
@@ -1186,9 +1199,12 @@ SUMMARY
     seq 61
     exit 2
     ;;
-  *)
+  "run ansible-playbook "*)
     [ -z "$OSAC_NETAPP_TBC_DIAGNOSTICS" ] || exit 92
     echo 'ok=1'
+    ;;
+  *)
+    exit 93
     ;;
 esac
 """

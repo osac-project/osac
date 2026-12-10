@@ -958,6 +958,64 @@
             }
           }
         },
+        "audit": {
+          "type": "object",
+          "description": "Audit services configuration",
+          "properties": {
+            "consumer": {
+              "type": "object",
+              "properties": {
+                "enabled": {"type": "boolean", "default": true},
+                "database": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {"type": "array"}
+                  },
+                  "additionalProperties": false
+                },
+                "kafka": {
+                  "type": "object",
+                  "required": ["connection"],
+                  "properties": {
+                    "connection": {"type": "array"}
+                  },
+                  "additionalProperties": false
+                },
+                "resources": {
+                  "type": "object",
+                  "description": "CPU and memory requests and limits for the audit consumer",
+                  "required": ["requests", "limits"],
+                  "properties": {
+                    "requests": {
+                      "type": "object",
+                      "required": ["cpu", "memory"],
+                      "properties": {
+                        "cpu": {"type": "string", "minLength": 1},
+                        "memory": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    },
+                    "limits": {
+                      "type": "object",
+                      "required": ["cpu", "memory"],
+                      "properties": {
+                        "cpu": {"type": "string", "minLength": 1},
+                        "memory": {"type": "string", "minLength": 1}
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["enabled", "database", "kafka"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["consumer"],
+          "additionalProperties": false
+        },
         "certs": {
           "type": "object",
           "description": "TLS certificate configuration",

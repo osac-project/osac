@@ -52,8 +52,9 @@ Command line:
       [--host HOST] [--port N]
 
 writes the chosen port to the port file once it listens, and a JSON snapshot of
-the state to the state file after every write request. The snapshot omits fault
-response bodies; the in-memory state keeps them for the redaction tests.
+the state to the state file after every write request. A restart restores that
+snapshot. It omits fault response bodies; the in-memory state keeps them for
+the redaction tests.
 
 The cookie file holds the session cookie clients must present. Without it the
 cookie comes from NF_SESSION_COOKIE or is generated per run.
@@ -104,6 +105,25 @@ def empty_state() -> dict:
         "vni": {"vpc": {"next": 10001, "free": []}, "vnet": {"next": 5000001, "free": []}},
         "next_id": {"vpc": 101, "alloc": 201, "ipam": 301, "vnet": 401, "nat": 501, "sc": 601},
     }
+
+
+def load_state(state_file: str | None) -> dict:
+    """Restore a prior provider snapshot or create a fresh state for a new cluster."""
+    if not state_file:
+        return empty_state()
+
+    path = Path(state_file)
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return empty_state()
+    except json.JSONDecodeError as error:
+        raise ValueError("Netris fixture state file is not valid JSON") from error
+
+    if not isinstance(state, dict) or set(state) != set(empty_state()):
+        raise ValueError("Netris fixture state file has an unsupported structure")
+
+    return state
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -375,9 +395,9 @@ class Netris(ThreadingHTTPServer):
         if tls_context:
             self.socket = tls_context.wrap_socket(self.socket, server_side=True)
         self.lock = threading.RLock()
-        self.state = empty_state()
-        self.calls: list[list] = []
         self.state_file = state_file
+        self.state = load_state(state_file)
+        self.calls: list[list] = []
 
     def dump(self) -> None:
         """Write a snapshot without credential-bearing fault response bodies."""

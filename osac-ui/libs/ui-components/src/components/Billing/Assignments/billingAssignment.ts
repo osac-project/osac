@@ -50,7 +50,9 @@ export const billingAccountSelectOptions = (
         ?.id
     : undefined;
   const activeAccounts = accounts.filter(
-    (account) => account.status?.state === BillingAccountState.ACTIVE,
+    (account) =>
+      account.status?.state === BillingAccountState.ACTIVE &&
+      (account.status.displayName ?? '').trim() !== '',
   );
   const accountNames = activeAccounts.map((account) => billingAccountDisplayName(account, t));
   const accountNameCounts = accountNames.reduce((counts, accountName) => {

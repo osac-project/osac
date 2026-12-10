@@ -1,3 +1,4 @@
+import contextlib
 import fcntl
 import importlib
 import ipaddress
@@ -3738,6 +3739,33 @@ def test_management_upgrade_rolls_back_and_is_repeatable(tmp_path, monkeypatch):
     assert StateStore(store.path).prepare_management_attachment_state() is False
 
 
+def test_read_only_lookup_during_management_schema_upgrade(tmp_path, monkeypatch):
+    store = prepare_attachment_state(tmp_path, monkeypatch)
+    expected_subnet = store.get_subnet(UID_TWO, TENANT_ONE)
+    assert expected_subnet is not None
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+
+    real_layout = StateStore._attachments_layout
+    migrate = {"done": False}
+
+    def layout_with_migration(connection):
+        layout = real_layout(connection)
+        if not migrate["done"]:
+            migrate["done"] = True
+            assert StateStore(store.path).prepare_management_attachment_state() is True
+        return layout
+
+    monkeypatch.setattr(
+        StateStore, "_attachments_layout", staticmethod(layout_with_migration)
+    )
+
+    assert store.get_subnet(UID_TWO, TENANT_ONE) == expected_subnet
+    assert migrate["done"] is True
+    assert attachment_column_notnull(store)["virtual_network_uid"] == 0
+    assert attachment_column_notnull(store)["subnet_uid"] == 0
+
+
 def test_management_attachment_reserves_and_reloads_without_tenant_state(tmp_path, monkeypatch):
     store = prepare_management_attachment_state(tmp_path, monkeypatch)
     context = external_ip_attachment_context(store, management=True)
@@ -3776,6 +3804,55 @@ def test_management_attachment_reserves_and_reloads_without_tenant_state(tmp_pat
     )
     assert changed is False
     assert retried == attachment
+
+
+def test_management_reservation_check_mode_returns_saved_ready_row(tmp_path, monkeypatch):
+    store = prepare_management_attachment_state(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    original_database = store.path.read_bytes()
+
+    requested, changed = store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+        check_mode=True,
+    )
+    assert changed is True
+    assert requested["phase"] == "provisioning"
+    assert store.path.read_bytes() == original_database
+    assert store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) is None
+
+    saved, changed = store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+    )
+    assert changed is True
+    ready, changed = store.mark_management_external_ip_attachment_ready(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )
+    assert changed is True
+    assert ready["phase"] == "ready"
+    assert saved["phase"] == "provisioning"
+    saved_database = store.path.read_bytes()
+
+    predicted, changed = store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+        check_mode=True,
+    )
+    assert changed is False
+    assert predicted == ready
+    assert store.path.read_bytes() == saved_database
 
 
 @pytest.mark.parametrize(
@@ -4095,18 +4172,21 @@ def test_management_actions_require_prepared_state(tmp_path, monkeypatch):
 def test_management_actions_check_mode_does_not_write(tmp_path, monkeypatch):
     store = prepare_management_attachment_state(tmp_path, monkeypatch)
     context = external_ip_attachment_context(store, management=True)
-    store.reserve_management_external_ip_attachment(
+    provisioning, changed = store.reserve_management_external_ip_attachment(
         ATTACHMENT_UID,
         ATTACHMENT_FULFILLMENT_ID,
         TENANT_ONE,
         context,
         management_provider(),
     )
+    assert changed is True
     original_database = store.path.read_bytes()
 
-    store.mark_management_external_ip_attachment_ready(
+    predicted, changed = store.mark_management_external_ip_attachment_ready(
         ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, check_mode=True
     )
+    assert changed is True
+    assert predicted == {**provisioning, "phase": "ready"}
     store.begin_delete_management_external_ip_attachment(
         ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, check_mode=True
     )
@@ -4114,6 +4194,20 @@ def test_management_actions_check_mode_does_not_write(tmp_path, monkeypatch):
     assert store.get_management_external_ip_attachment(
         ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
     )["phase"] == "provisioning"
+
+    ready, changed = store.mark_management_external_ip_attachment_ready(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )
+    assert changed is True
+    assert ready["phase"] == "ready"
+    ready_database = store.path.read_bytes()
+
+    predicted, changed = store.mark_management_external_ip_attachment_ready(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, check_mode=True
+    )
+    assert changed is False
+    assert predicted == ready
+    assert store.path.read_bytes() == ready_database
 
 
 @pytest.mark.parametrize("include_context", [True, False], ids=["context", "no-context"])
@@ -4145,6 +4239,63 @@ def test_tenant_attachment_actions_reject_management_state(
             context,
             "eth0",
         )
+
+
+def test_tenant_delete_rechecks_destination_after_reload(tmp_path, monkeypatch):
+    store = prepare_attachment_state(tmp_path, monkeypatch)
+    assert store.prepare_management_attachment_state() is True
+    management_context = external_ip_attachment_context(store, management=True)
+    tenant_context = external_ip_attachment_context(store)
+
+    original_lock = StateStore._resource_locked
+    inject = {"done": False}
+
+    @contextlib.contextmanager
+    def lock_with_racing_management_reservation(self, uid):
+        if not inject["done"]:
+            inject["done"] = True
+            StateStore(store.path).reserve_management_external_ip_attachment(
+                ATTACHMENT_UID,
+                ATTACHMENT_FULFILLMENT_ID,
+                TENANT_ONE,
+                management_context,
+                management_provider(),
+            )
+        with original_lock(self, uid):
+            yield
+
+    monkeypatch.setattr(
+        StateStore,
+        "_resource_locked",
+        lock_with_racing_management_reservation,
+    )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "delete_external_ip_attachment",
+        lambda *_args, **_kwargs: pytest.fail(
+            "tenant cleanup must not run for a management row"
+        ),
+    )
+
+    with pytest.raises(StateError, match="management state actions"):
+        store.delete_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            tenant_context,
+        )
+
+    assert inject["done"] is True
+    saved = StateStore(store.path).get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )
+    assert saved["phase"] == "provisioning"
+    assert saved["external_address"] == management_context["external_ip"]["address"]
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM deleted_resources WHERE kind = ? AND uid = ?",
+            ("ExternalIPAttachment", ATTACHMENT_UID),
+        ).fetchone() == (0,)
 
 
 def test_management_lookup_rejects_tenant_attachment(tmp_path, monkeypatch):

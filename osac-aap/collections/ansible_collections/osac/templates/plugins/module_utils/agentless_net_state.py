@@ -955,7 +955,15 @@ class StateStore:
             self._validate_subnet_table(connection)
             self._validate_external_ip_pool_schema(connection)
             self._validate_external_ip_schema(connection)
-            self._validate_external_ip_attachment_schema(connection)
+            if read_only:
+                connection.execute("BEGIN")
+                try:
+                    self._validate_external_ip_attachment_schema(connection)
+                finally:
+                    if connection.in_transaction:
+                        connection.rollback()
+            else:
+                self._validate_external_ip_attachment_schema(connection)
             self._validate_nat_gateway_schema(connection)
             self._validate_network_attachment_schema(connection)
             self._validate_network_attachment_ports_schema(connection)
@@ -3470,8 +3478,9 @@ class StateStore:
             with self._locked_database(create=True) as connection:
                 connection.execute("BEGIN IMMEDIATE")
                 try:
-                    self._record_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
                     deleting = self._attachment_for_uid(connection, uid)
+                    self._reject_management_attachment(existing=deleting)
+                    self._record_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
                     if deleting is None:
                         connection.commit()
                         return None, False
@@ -3572,7 +3581,9 @@ class StateStore:
                         connection, requested, existing=existing
                     )
                     if check_mode:
-                        return requested, existing is None
+                        if existing is not None:
+                            return existing, False
+                        return requested, True
                     if existing is not None:
                         connection.rollback()
                         return existing, False
@@ -3648,7 +3659,7 @@ class StateStore:
                     if check_mode or existing["phase"] == "ready":
                         if not check_mode:
                             connection.rollback()
-                        return {**existing, "phase": "ready"}, False
+                        return {**existing, "phase": "ready"}, existing["phase"] != "ready"
                     ready = self._write_attachment_phase(
                         connection, uid, existing, "ready"
                     )

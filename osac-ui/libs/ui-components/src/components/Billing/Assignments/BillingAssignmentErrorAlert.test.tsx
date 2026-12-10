@@ -13,7 +13,7 @@ describe('BillingAssignmentErrorAlert', () => {
     );
 
     expect(screen.getByText('Billing assignment failed')).toBeInTheDocument();
-    expect(screen.getByText('backend message')).toBeInTheDocument();
+    expect(screen.getByText('backend message').closest('[aria-live="polite"]')).not.toBeNull();
   });
 
   it('shows client-side outcomes as warning alerts', () => {
@@ -29,7 +29,9 @@ describe('BillingAssignmentErrorAlert', () => {
 
     expect(screen.getByText('Billing assignment changed')).toBeInTheDocument();
     expect(
-      screen.getByText('The assignment changed. Review the current assignment and try again.'),
-    ).toBeInTheDocument();
+      screen
+        .getByText('The assignment changed. Review the current assignment and try again.')
+        .closest('[aria-live="polite"]'),
+    ).not.toBeNull();
   });
 });

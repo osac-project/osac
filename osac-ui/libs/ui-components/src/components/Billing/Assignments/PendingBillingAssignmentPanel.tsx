@@ -17,6 +17,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 interface PendingBillingAssignmentPanelProps {
   assignment: TenantBillingAssignment;
   account?: BillingAccount;
+  tenantName?: string;
   isSubmitting: boolean;
   onResubmit: (assignment: TenantBillingAssignment) => void;
 }
@@ -24,6 +25,7 @@ interface PendingBillingAssignmentPanelProps {
 const PendingBillingAssignmentPanel = ({
   assignment,
   account,
+  tenantName,
   isSubmitting,
   onResubmit,
 }: PendingBillingAssignmentPanelProps) => {
@@ -31,7 +33,14 @@ const PendingBillingAssignmentPanel = ({
   const externalBillingAccountId = account?.status?.externalBillingAccountId;
 
   return (
-    <Card component="section" aria-label={t('Billing assignment remediation')}>
+    <Card
+      component="section"
+      aria-label={
+        tenantName
+          ? t('Billing assignment remediation for {{tenant}}', { tenant: tenantName })
+          : t('Billing assignment remediation')
+      }
+    >
       <CardTitle>{t('Billing verification requires action')}</CardTitle>
       <CardBody>
         <Content component="p">
@@ -49,6 +58,11 @@ const PendingBillingAssignmentPanel = ({
         </DescriptionList>
         <Button
           variant="primary"
+          aria-label={
+            tenantName
+              ? t('Re-submit assignment for {{tenant}}', { tenant: tenantName })
+              : t('Re-submit assignment')
+          }
           onClick={() => onResubmit(assignment)}
           isDisabled={isSubmitting}
           isLoading={isSubmitting}

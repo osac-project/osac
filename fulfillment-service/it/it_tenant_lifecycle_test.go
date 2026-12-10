@@ -677,7 +677,7 @@ var _ = Describe("Tenant lifecycle", func() {
 		Expect(err).NotTo(HaveOccurred())
 		admin := tool.InternalView().AdminConn()
 		bindings := privatev1.NewRoleBindingsClient(admin)
-		filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.name == 'osac-break-glass'", name)
+		filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.name == %q", name, "osac-break-glass-"+id)
 		list, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(list.GetItems()).To(HaveLen(1))
@@ -707,12 +707,24 @@ var _ = Describe("Tenant lifecycle", func() {
 		Expect(ok).To(BeTrue())
 		Expect(status.Code()).To(Equal(grpccodes.PermissionDenied))
 
+		By("Provisioning another tenant while the first tenant still has its binding")
+		secondName := fmt.Sprintf("test-%s", uuid.New())
+		secondID := createTenant(ctx, tenantsClient, secondName)
+		waitForTenantSynced(ctx, tenantsClient, secondID)
+		filter = fmt.Sprintf("this.metadata.tenant == %q && this.metadata.name == %q", secondName, "osac-break-glass-"+secondID)
+		list, err = bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list.GetItems()).To(HaveLen(1))
+		secondBindingID := list.GetItems()[0].GetId()
+
 		By("Verifying tenant deletion archives the binding and User")
 		deleteTenant(ctx, tenantsClient, projectsClient, id, name)
 		_, err = bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: binding.GetId()}.Build())
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
 		_, err = users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		_, err = bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: secondBindingID}.Build())
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("Persists the break-glass credentials as a Secret", func(ctx context.Context) {

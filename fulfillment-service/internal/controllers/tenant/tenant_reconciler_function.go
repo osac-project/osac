@@ -443,21 +443,22 @@ const breakGlassResourceName = "osac-break-glass"
 
 func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) error {
 	tenant := t.tenant.GetMetadata().GetName()
-	username := tenant + "-osac-break-glass"
-	metadata := privatev1.Metadata_builder{Name: breakGlassResourceName, Tenant: tenant}.Build()
+	username := idp.BreakGlassUsername(tenant)
+	// RoleBinding names are globally unique, unlike User names.
+	bindingName := breakGlassResourceName + "-" + t.tenant.GetId()
+	const liveRecordFilter = "this.metadata.tenant == %q && this.metadata.name == %q && this.metadata.deletion_timestamp == null"
 	created, err := t.r.usersClient.Create(ctx, privatev1.UsersCreateRequest_builder{
 		Object: privatev1.User_builder{
-			Metadata: metadata,
+			Metadata: privatev1.Metadata_builder{Name: breakGlassResourceName, Tenant: tenant}.Build(),
 			Spec: privatev1.UserSpec_builder{
-				Username: username, Email: fmt.Sprintf("break-glass@%s.osac.local", tenant), Enabled: true,
+				Username: username, Email: idp.BreakGlassEmail(tenant), Enabled: true,
 			}.Build(),
 			Status: privatev1.UserStatus_builder{KeycloakUserId: keycloakID}.Build(),
 		}.Build(),
 	}.Build())
 	user := created.GetObject()
 	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
-		filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.name == %q && this.metadata.deletion_timestamp == null",
-			tenant, breakGlassResourceName)
+		filter := fmt.Sprintf(liveRecordFilter, tenant, breakGlassResourceName)
 		response, listErr := t.r.usersClient.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
 		if listErr != nil {
 			return fmt.Errorf("find existing break-glass User: %w", listErr)
@@ -477,7 +478,7 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 
 	_, err = t.r.roleBindingsClient.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
 		Object: privatev1.RoleBinding_builder{
-			Metadata: metadata,
+			Metadata: privatev1.Metadata_builder{Name: bindingName, Tenant: tenant}.Build(),
 			Spec: privatev1.RoleBindingSpec_builder{
 				Role:  privatev1.RoleReference_builder{Name: tenantIDPManagerRole, Tenant: auth.SharedTenant}.Build(),
 				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: user.GetId()}.Build()},
@@ -485,8 +486,7 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 		}.Build(),
 	}.Build())
 	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
-		filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.name == %q && this.metadata.deletion_timestamp == null",
-			tenant, breakGlassResourceName)
+		filter := fmt.Sprintf(liveRecordFilter, tenant, bindingName)
 		bindings, listErr := t.r.roleBindingsClient.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
 		if listErr != nil {
 			return fmt.Errorf("find existing break-glass RoleBinding: %w", listErr)
@@ -563,7 +563,7 @@ func (t *task) getBreakGlassSecretPassword(ctx context.Context) (string, error) 
 	if len(data["username"]) == 0 || len(data["password"]) == 0 {
 		return "", errors.New("break-glass credentials secret is missing username or password")
 	}
-	expectedUsername := fmt.Sprintf("%s-osac-break-glass", t.tenant.GetMetadata().GetName())
+	expectedUsername := idp.BreakGlassUsername(t.tenant.GetMetadata().GetName())
 	if string(data["username"]) != expectedUsername {
 		return "", fmt.Errorf("break-glass credentials secret username must be %q", expectedUsername)
 	}
@@ -595,7 +595,7 @@ func (t *task) createBreakGlassSecret(ctx context.Context, password string) erro
 			}.Build(),
 			Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 			Data: map[string][]byte{
-				"username": []byte(fmt.Sprintf("%s-osac-break-glass", tenantName)),
+				"username": []byte(idp.BreakGlassUsername(tenantName)),
 				"password": []byte(password),
 			},
 		}.Build(),

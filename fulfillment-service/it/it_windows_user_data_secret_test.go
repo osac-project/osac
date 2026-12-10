@@ -198,7 +198,7 @@ var _ = Describe("Windows user-data Secret workload admission", Label("compute-i
 		conn := tool.ExternalView().UserConn()
 		secrets := publicv1.NewSecretsClient(conn)
 		instances := publicv1.NewComputeInstancesClient(conn)
-		network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network := createNetworkFixture(ctx, usersGroup, "")
 		templateID := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 		windowsImage := createWindowsUserDataDiskImageFixture(ctx,
 			privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS)
@@ -499,14 +499,14 @@ var _ = Describe("Windows user-data Secret workload admission", Label("compute-i
 		}
 		Expect(err).ToNot(HaveOccurred())
 
-		network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network := createNetworkFixture(ctx, usersGroup, "")
 		image := createWindowsUserDataDiskImageFixture(ctx,
 			privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX)
 		template := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)
 		instanceType := createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup)
 		item := createBareMetalInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(),
 			publicv1.BareMetalInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.BareMetalInstanceCatalogItemFields_builder{
@@ -648,7 +648,7 @@ func createWindowsUserDataDiskImageFixture(
 	}.Build())
 	Expect(err).ToNot(HaveOccurred())
 	image := response.GetObject()
-	deferCatalogItemFixtureDeletion(func(ctx context.Context) error {
+	deferResourceFixtureDeletion(func(ctx context.Context) error {
 		_, err := client.Delete(ctx,
 			privatev1.DiskImagesDeleteRequest_builder{Id: image.GetId()}.Build())
 		return err
@@ -658,7 +658,7 @@ func createWindowsUserDataDiskImageFixture(
 
 func windowsUserDataComputeSpec(
 	templateID, imageID string,
-	network catalogItemNetworkFixture,
+	network resourceNetworkFixture,
 	secret *publicv1.SecretLocalReference,
 ) *publicv1.ComputeInstanceSpec {
 	return publicv1.ComputeInstanceSpec_builder{

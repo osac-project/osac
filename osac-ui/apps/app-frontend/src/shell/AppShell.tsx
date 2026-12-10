@@ -1,7 +1,8 @@
 import { type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
-import { Page, SkipToContent } from '@patternfly/react-core';
+import { Bullseye, Page, PageSection, SkipToContent, Spinner } from '@patternfly/react-core';
 
+import { isRoute, useExtensions } from '@osac/extensions';
 import { ServiceTier } from '@osac/types';
 import AddOnOperatorDetailsPage from '@osac/ui-components/components/AddOnOperator/AddOnOperatorDetailsPage';
 import AddOnOperatorsPage from '@osac/ui-components/components/AddOnOperator/AddOnOperatorsPage';
@@ -23,6 +24,7 @@ import VmCatalogLaunchPage from '@osac/ui-components/components/vm/CreateWizard/
 import VMCatalogItemDetailPage from '@osac/ui-components/components/VMCatalogItem/Details/VMCatalogItemDetailPage';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+import ProviderQuotasPage from '@osac/ui-components/pages/admin/ProviderQuotasPage';
 import AttachNatGatewayWizardPage from '@osac/ui-components/pages/networking/AttachNatGatewayWizardPage';
 import { SecurityGroupCreatePage } from '@osac/ui-components/pages/networking/SecurityGroupCreatePage';
 import { SecurityGroupDetailPage } from '@osac/ui-components/pages/networking/SecurityGroupDetailPage';
@@ -36,6 +38,7 @@ import { VirtualNetworksListPage } from '@osac/ui-components/pages/networking/Vi
 import { BareMetalRoutes } from '@osac/ui-components/pages/tenant/BareMetalRoutes';
 import CatalogPage from '@osac/ui-components/pages/tenant/CatalogPage';
 import { ClusterRoutes } from '@osac/ui-components/pages/tenant/ClusterRoutes';
+import TenantQuotasPage from '@osac/ui-components/pages/tenant/TenantQuotasPage';
 import { VmRoutes } from '@osac/ui-components/pages/tenant/VmRoutes';
 import { VolumeRoutes } from '@osac/ui-components/pages/tenant/VolumeRoutes';
 
@@ -48,6 +51,7 @@ import { defaultRouteForRole } from './shellRoutes';
 import { ShellSidebar } from './ShellSidebar';
 import { StorageRoutes } from './StorageRoutes';
 import { TenantRoutes } from './TenantRoutes';
+import LazyComponent from '../extensions/LazyComponent';
 
 const MAIN_CONTENT_ID = 'osac-main-content';
 
@@ -60,6 +64,7 @@ const ShellRoute = ({ children }: { children: ReactNode }) => {
 export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
   const { role } = useSession();
   const { t } = useTranslation();
+  const [federatedRoutes, federatedRoutesLoading] = useExtensions(isRoute);
 
   const defaultRoute = defaultRouteForRole(role);
 
@@ -82,6 +87,30 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             </ShellRoute>
           }
         />
+        {federatedRoutes.map((route) => {
+          const { path } = route.properties;
+          return (
+            <Route
+              key={route.id}
+              path={path}
+              element={
+                <LazyComponent
+                  codeRef={route.properties.component}
+                  componentProps={{}}
+                  pluginId={route.pluginId}
+                  extensionId={route.id}
+                  fallback={
+                    <PageSection>
+                      <Bullseye>
+                        <Spinner aria-label={t('Loading route')} />
+                      </Bullseye>
+                    </PageSection>
+                  }
+                />
+              }
+            />
+          );
+        })}
         <Route
           path="/catalog/vms"
           element={
@@ -440,7 +469,36 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             </ShellRoute>
           }
         />
-        <Route path="*" element={<Navigate to={defaultRoute} replace />} />
+        {role === 'admin' ? (
+          <Route
+            path="/admin/quotas"
+            element={
+              <ShellRoute>
+                <ProviderQuotasPage />
+              </ShellRoute>
+            }
+          />
+        ) : null}
+        {role === 'tenant-admin' ? (
+          <Route
+            path="/quotas"
+            element={
+              <ShellRoute>
+                <TenantQuotasPage />
+              </ShellRoute>
+            }
+          />
+        ) : null}
+        <Route
+          path="*"
+          element={
+            federatedRoutesLoading ? (
+              <Spinner aria-label={t('Loading extensions')} />
+            ) : (
+              <Navigate to={defaultRoute} replace />
+            )
+          }
+        />
       </Routes>
     </Page>
   );

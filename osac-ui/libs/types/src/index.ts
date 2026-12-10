@@ -97,3 +97,13 @@ export * from './osac/public/v1/baremetal_instance_common_type_pb.js';
 
 export * from './osac/public/v1/self_subject_access_review_type_pb.js';
 export * from './osac/public/v1/self_subject_access_review_service_pb.js';
+
+export * from './osac/public/v1/quota_limit_type_pb.js';
+export * from './osac/public/v1/quota_limits_service_pb.js';
+export * from './osac/public/v1/quota_default_limits_service_pb.js';
+export * from './osac/public/v1/quota_threshold_type_pb.js';
+export * from './osac/public/v1/quota_thresholds_service_pb.js';
+export * from './osac/public/v1/quota_limit_request_type_pb.js';
+export * from './osac/public/v1/quota_limit_requests_service_pb.js';
+export * from './osac/public/v1/quota_usage_type_pb.js';
+export * from './osac/public/v1/quota_usage_service_pb.js';

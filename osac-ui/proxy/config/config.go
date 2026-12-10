@@ -16,6 +16,11 @@ var (
 	FulfillmentTlsCaFile = getEnvVar("FULFILLMENT_TLS_CA_FILE", "")
 	// FulfillmentTlsInsecure disables TLS certificate verification for Fulfillment service
 	FulfillmentTlsInsecure = getEnvVar("FULFILLMENT_TLS_INSECURE", "") == "1"
+	// PluginsConfig is the path to the YAML file containing runtime plugin descriptors
+	// and optional plugin backend routes.
+	PluginsConfig = getEnvVar("PLUGINS_CONFIG", "")
+	// PluginsInsecure allows HTTP plugin frontend and plugin backend URLs when set to "1".
+	PluginsInsecure = getEnvVar("PLUGINS_INSECURE", "") == "1"
 	// OIDCClientID is the client_id registered in the IdP for this UI application.
 	OIDCClientID = getEnvVar("OIDC_CLIENT_ID", "osac-ui")
 	// OIDCIssuerURL is the OIDC issuer URL (e.g. https://keycloak.example.com/realms/osac).

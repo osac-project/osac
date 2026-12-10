@@ -401,11 +401,35 @@ cannot become replacements.
 Each provisioning attempt has one durable registration clock.
 `status.workers[].attemptStartedAt` is persisted with the reservation, and before
 the `Create` of a legacy ID-less attempt or a due retry, then never refreshed by
-an error, Get or re-observation. The agent registration timeout is measured from
-that origin, not from the parent ClusterOrder's age or a failure timestamp, so a
-worker added to an old order and a retry attempt each get their full interval.
-A pre-existing worker is migrated once from the backing BareMetalInstance's
-creation timestamp when usable, otherwise from one observation-time origin.
+an error, Get or re-observation. A pre-existing worker is migrated once from the
+backing BareMetalInstance's creation timestamp when usable, otherwise from one
+observation-time origin.
+
+Replacing a reserved host is reserved for the one failure a replacement can fix:
+the host never presented itself. The registration bound is evaluated in three
+classes from durable status only.
+
+| Situation | Clock | Bound | Result | Host replaced |
+| --- | --- | --- | --- | --- |
+| No Agent observed | `registrationDeadline`, derived from management publication, network handoff and API DNS publication | 30m | `Failed` / `AgentRegistrationTimeout` | yes |
+| Agent observed, a binding prerequisite is unmet | none | none | stays `WaitingForAgent`, `WorkersStalled=True` with `BindingPrerequisiteUnmet:<reason>` | no |
+| Prerequisites never observable | `attemptStartedAt` | 60m | stays `WaitingForAgent`, `WorkersStalled=True` with `PrerequisitesNotObservable` | no |
+
+The registration deadline therefore starts only after the prerequisites are
+observable, and no clock is derived from the parent ClusterOrder's age or a
+failure timestamp, so a worker added to an old order and a retry attempt each get
+their full interval. Once recorded, the deadline is monotonic: a later
+prerequisite regression does not stop it counting. Non-CaaS (legacy) orders keep
+the single 30m window from `attemptStartedAt`.
+
+An observed Agent keeps the host because management publication, API DNS,
+network proof, NMState and the registry probe are cluster-side gates that another
+host cannot satisfy. The waiting worker records `stallReason` and `stalledSince`,
+the ClusterOrder reports the `WorkersStalled` condition, and one warning event is
+emitted, so a stalled worker is bounded and visible instead of silent. Binding
+prerequisites are still evaluated on every pass, and an Agent that becomes
+bindable after the bound is approved normally: the bound decides whether the host
+is replaced, not whether a late registration is refused.
 `readySince` is a continuous interval: entering Ready starts it, and every
 demotion, failure or cleanup transition clears it, so the healthy-history reset
 requires uninterrupted readiness.

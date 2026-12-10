@@ -77,7 +77,10 @@ Physical interface names and NIC ordering do not supply a logical mapping.
 ### Management
 
 The operator reads management configuration to connect to backend management
-systems for power control operations (e.g., Ironic for OpenStack bare metal).
+systems for day-2 host operations such as power control (e.g., Ironic for
+OpenStack bare metal). Current provisioning paths use the same provider API and
+credential contract as day-2 management, so the management client also reports
+the provider capabilities used for pre-allocation admission.
 
 **Configuration file:** `/etc/osac/management/management.yaml` (default)
 

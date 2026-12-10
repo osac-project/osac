@@ -122,6 +122,13 @@ COPY osac-aap/execution-environment/bindep.txt bindep.txt
 RUN $PYCMD /output/scripts/introspect.py introspect --user-pip=requirements.txt --user-bindep=bindep.txt --write-bindep=/tmp/src/bindep.txt --write-pip=/tmp/src/requirements.txt
 RUN /output/scripts/assemble
 
+# python-esiclient is pinned to a commit not yet released on PyPI, so it's
+# installed from its git ref rather than hash-pinned above -- pip's
+# hash-checking mode (triggered by requirements.txt having hashes) refuses
+# any file containing a VCS requirement, so it can't share that file.
+COPY osac-aap/execution-environment/requirements-vcs.txt requirements-vcs.txt
+RUN $PYCMD -m pip install --no-cache-dir -r requirements-vcs.txt
+
 # Final build stage
 FROM base AS final
 # Stamped to the real release version on osac-build-and-publish.yaml's

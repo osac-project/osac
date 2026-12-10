@@ -380,6 +380,7 @@ LOCAL_HELM_REPOSITORY_CONFIG := /dev/null
 # where Keycloak needs it for the osac-ui client's redirectUris (OSAC-3884).
 # Recursively expanded on purpose -- DOMAIN is $(eval)'d inside the recipes.
 UI_HOSTNAME     = osac-ui-$(NS).$(DOMAIN)
+INSTALL_CLUSTER_DOMAIN = $(DOMAIN)
 
 # Values file selection: kind uses kind-specific files, OpenShift uses profile files.
 # dev-full reuses the dev control-plane values, plus an overlay that disables
@@ -407,10 +408,10 @@ INSTANCE_VALUES_EXTRA := -f values/bmaas-netbox-ci/instance.yaml
 else ifeq ($(PLATFORM)/$(PROFILE),openshift/vmaas-ci)
 INFRA_VALUES    := values/$(PROFILE)/infra.yaml
 INSTANCE_VALUES := values/$(PROFILE)/instance.yaml
-INFRA_HELM_ARGS = --set-string keycloak.devFixtures.mcpResourceURL=https://fulfillment-mcp-server-$(NS).$(DOMAIN)/
+INFRA_HELM_ARGS = --set-string keycloak.devFixtures.mcpResourceURL=https://fulfillment-mcp-server-$(NS).$(INSTALL_CLUSTER_DOMAIN)/
 INSTANCE_HELM_ARGS = --set service.mcp.enabled=true \
-	--set-string service.mcp.externalHostname=fulfillment-mcp-server-$(NS).$(DOMAIN) \
-	--set-string service.mcp.exchangeClientId=https://fulfillment-mcp-server-$(NS).$(DOMAIN)/
+	--set-string service.mcp.externalHostname=fulfillment-mcp-server-$(NS).$(INSTALL_CLUSTER_DOMAIN) \
+	--set-string service.mcp.exchangeClientId=https://fulfillment-mcp-server-$(NS).$(INSTALL_CLUSTER_DOMAIN)/
 else ifdef PROFILE
 INFRA_VALUES    := values/$(PROFILE)/infra.yaml
 INSTANCE_VALUES := values/$(PROFILE)/instance.yaml
@@ -1398,6 +1399,7 @@ install-osac: install-infra
 endif
 
 .PHONY: install-dry-run
+install-dry-run: INSTALL_CLUSTER_DOMAIN = $(DRY_RUN_CLUSTER_DOMAIN)
 install-dry-run: validate-ns validate-remote-cluster-identifiers helm-deps validate-osac-chart-oci-ref ## Render every release in make install without connecting to a cluster
 ifeq ($(PLATFORM),kind)
 	helm template cert-manager oci://quay.io/jetstack/charts/cert-manager \

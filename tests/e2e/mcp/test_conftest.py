@@ -60,31 +60,38 @@ def test_mcp_networking_deletes_parent_when_security_group_create_fails(monkeypa
 
 def test_create_and_wait_for_subnet_reports_failed_rollback(monkeypatch: pytest.MonkeyPatch) -> None:
     class _FakeSubnetGRPC:
-        def create_subnet(self, **_: object) -> str:
+        def __init__(self) -> None:
+            self.subnet_name = ""
+
+        def create_subnet(self, *, name: str, **_: object) -> str:
+            self.subnet_name = name
             return "subnet-id"
 
         def list_subnet_ids(self) -> list[str]:
             return ["subnet-id"]
 
         def get_subnet(self, subnet_id: str) -> dict[str, object]:
-            return {"object": {"metadata": {"name": "subnet-cr"}}}
+            return {"object": {"metadata": {"name": self.subnet_name}}}
 
     def fail_subnet_ready(**_: object) -> None:
-        raise RuntimeError("subnet ready failed")
+        raise readiness_error
 
     def fail_subnet_rollback(*_: object, **__: object) -> None:
         raise RuntimeError("subnet rollback failed")
 
+    fake_grpc = _FakeSubnetGRPC()
+    readiness_error = RuntimeError("subnet ready failed")
     monkeypatch.setattr(networking_lifecycle_helpers, "wait_for_subnet_cr", lambda **_: "subnet-cr")
     monkeypatch.setattr(networking_lifecycle_helpers, "wait_for_subnet_ready", fail_subnet_ready)
     monkeypatch.setattr(networking_lifecycle_helpers, "delete_and_wait_for_subnet", fail_subnet_rollback)
 
     with pytest.raises(networking_lifecycle_helpers.SubnetCreationError) as raised:
-        networking_lifecycle_helpers.create_and_wait_for_subnet(_FakeSubnetGRPC(), object(), "vn-id", "192.0.2.0/24")
+        networking_lifecycle_helpers.create_and_wait_for_subnet(fake_grpc, object(), "vn-id", "192.0.2.0/24")
 
     assert raised.value.subnet_id == "subnet-id"
     assert raised.value.subnet_cr_name == "subnet-cr"
     assert raised.value.rollback_confirmed is False
+    assert raised.value.__cause__ is readiness_error
 
 
 def test_mcp_networking_preserves_parent_when_subnet_rollback_fails(monkeypatch: pytest.MonkeyPatch) -> None:

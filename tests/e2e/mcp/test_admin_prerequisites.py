@@ -22,7 +22,7 @@ from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.mcp.client import MCPClient, MCPToolError
 from tests.e2e.mcp.helpers import discover_id
 
-pytestmark = [pytest.mark.regression, pytest.mark.requires_vmaas]
+pytestmark = [pytest.mark.mcp, pytest.mark.regression, pytest.mark.requires_vmaas]
 
 _REQUIRED_TOOLS = {
     "list_resources",
@@ -436,7 +436,7 @@ def test_project_and_catalog_administration_across_roles(
         public_spec = public_instance["spec"]
         catalog_reference = public_spec.get("catalogItem", public_spec.get("catalog_item", {}))
         assert catalog_reference["id"] == tenant1_offering_id
-        assert public_spec["project"]["id"] == project_id
+        assert public_instance["metadata"]["project"] == project_name
 
         compute_instance_name = wait_for_cr(k8s=k8s_hub_client, uuid=compute_instance_id)
         wait_for_provision(k8s=k8s_hub_client, name=compute_instance_name)

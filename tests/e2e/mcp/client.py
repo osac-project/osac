@@ -265,16 +265,19 @@ def _get_mcp_token_with_session(
             action_url = urljoin(response.url, action)
             if not _same_keycloak_origin(action_url, keycloak_url):
                 raise RuntimeError("Keycloak MCP login form targets a different origin")
-            if "username" in fields:
+            if "password" in fields:
+                if submitted_credentials:
+                    raise RuntimeError("Keycloak did not accept the MCP login")
+                if "username" in fields:
+                    data["username"] = username
+                    username_submitted = True
+                data["password"] = password
+                submitted_credentials = True
+            elif "username" in fields:
                 if username_submitted:
                     raise RuntimeError("Keycloak did not accept the MCP login")
                 data["username"] = username
                 username_submitted = True
-            if "password" in fields:
-                if submitted_credentials:
-                    raise RuntimeError("Keycloak did not accept the MCP login")
-                data["password"] = password
-                submitted_credentials = True
             if "username" not in fields and "password" not in fields:
                 raise RuntimeError("Keycloak did not present an MCP login form")
             response = session.post(action_url, data=data, allow_redirects=False, timeout=30)

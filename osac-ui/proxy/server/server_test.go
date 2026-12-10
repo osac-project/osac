@@ -16,6 +16,7 @@ func TestBuildContentSecurityPolicy(t *testing.T) {
 		"default-src 'self'",
 		"script-src 'self' https://plugins.example.com",
 		"style-src 'self' https://plugins.example.com 'nonce-test-nonce'",
+		"style-src-attr 'unsafe-inline'",
 		"font-src 'self' https://plugins.example.com data:",
 		"img-src 'self' https://plugins.example.com data: blob:",
 		"connect-src 'self' https://plugins.example.com",

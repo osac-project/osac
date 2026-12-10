@@ -43,7 +43,9 @@ frontend URLs in `script-src`, `style-src`, `font-src`, `img-src`, and
 `connect-src`, and does not add plugin backend origins. Each HTML document also
 gets a per-response `style-src` nonce and a matching
 `<meta name="csp-nonce" content="…">` so federated plugins that inject styles
-(Emotion/MUI, Perses Monitoring) can run under the host CSP.
+(Emotion/MUI, Perses Monitoring) can run under the host CSP. The policy also
+sets `style-src-attr 'unsafe-inline'` so the host's React/PatternFly
+`style={{…}}` attributes keep working when a style nonce is present.
 
 ## Build a remote and define its descriptor
 

@@ -1,0 +1,279 @@
+# SNO full-stack instance values: VMaaS + CaaS + BMaaS
+# Instance values for the osac umbrella chart (phase 2).
+
+# --- Service Enablement ---
+global:
+  osacDeploymentId: "sno/osac"
+  fulfillmentTrust:
+    enabled: false
+  services:
+    caas:
+      enabled: true
+    vmaas:
+      enabled: true
+    bmaas:
+      enabled: true
+    maas:
+      enabled: false
+  # Set provisioningEnabled: true and configure fabricManager/k8sManager
+  # when a physical fabric manager (Netris or equivalent) is connected.
+  # With provisioningEnabled: false, networking resources reach READY
+  # without provider work — suitable for initial bring-up.
+  networking:
+    provisioningEnabled: false
+    fabricManager: netris
+    k8sManager: cudn_evpn
+
+# --- Operator ---
+operator:
+  image:
+    repository: ghcr.io/osac-project/osac-operator
+    # 0.5.0-rc.1 release-pinned image tag (matches osac-chart-v0.5.0-rc.1)
+    tag: sha-a48f36e
+    pullPolicy: IfNotPresent
+  provisioning:
+    provider: "aap"
+  vendorControllers:
+    lvms: none
+  aap:
+    insecureSkipVerify: "true"
+    tokenSecret:
+      name: osac-aap-api-token
+      key: token
+  fulfillment:
+    serverAddress: "fulfillment-internal-api:8001"
+    credentials:
+      secretName: fulfillment-controller-credentials
+      clientIdKey: client-id
+      clientSecretKey: client-secret
+  controllers:
+    tenant: true
+    networking: true
+    storage: true
+  # MCE's Assisted Service ignition URL uses the OpenShift ingress Route;
+  # trust its cluster-managed CA instead of bypassing TLS verification.
+  ignition:
+    trustIngressCA: true
+  hubAccess:
+    enabled: true
+  tenants:
+    - name: shared
+
+# --- Fulfillment Service ---
+service:
+  externalHostname: ""   # set dynamically by make install-osac
+  internalHostname: ""   # set dynamically by make install-osac
+  variant: openshift
+  images:
+    service:
+      repository: ghcr.io/osac-project/fulfillment-service
+      # 0.5.0-rc.1 release-pinned image tag (matches osac-chart-v0.5.0-rc.1)
+      tag: sha-a48f36e
+      pullPolicy: IfNotPresent
+    envoy:
+      repository: ghcr.io/osac-project/envoy
+      tag: v1.33.0
+      pullPolicy: IfNotPresent
+  certs:
+    issuerRef:
+      kind: ClusterIssuer
+      name: default-ca
+    caBundle:
+      configMap: ca-bundle
+  auth:
+    emergencyServiceAccounts:
+      - admin
+      - template-publisher
+      - osac-metering
+    controllerCredentials:
+      - secret:
+          name: fulfillment-controller-credentials
+          items:
+            - key: client-id
+              param: client-id
+            - key: client-secret
+              param: client-secret
+  idp:
+    provider: keycloak
+    credentials:
+      - secret:
+          name: fulfillment-controller-credentials
+          items:
+            - key: client-id
+              param: client-id
+            - key: client-secret
+              param: client-secret
+  database:
+    connection:
+      - secret:
+          name: osac-db-config
+          items:
+            - key: url
+              param: url
+      - secret:
+          name: osac-db-client-cert
+          items:
+            - key: tls.crt
+              param: sslcert
+            - key: tls.key
+              param: sslkey
+            - key: ca.crt
+              param: sslrootcert
+  log:
+    level: info
+  vault:
+    namespace: osac
+    kvMountPath: secret
+    lifecycleRole: lifecycle
+    lifecycleMountPath: jwt
+    keycloakClientId: osac-controller
+    keycloakAudience: osac-api
+    caBundle:
+      configMap: ca-bundle
+    credentials:
+      - secret:
+          name: fulfillment-controller-credentials
+          items:
+            - key: client-secret
+              param: client-secret
+
+# --- UI ---
+ui:
+  enabled: true
+  images:
+    # 0.5.0-rc.1 release-pinned image tag (matches osac-chart-v0.5.0-rc.1)
+    ui: ghcr.io/osac-project/osac-ui:sha-a48f36e
+  api:
+    fulfillment:
+      certs:
+        caBundle:
+          configMap: ca-bundle
+  auth:
+    certs:
+      caBundle:
+        configMap: ca-bundle
+
+# --- AAP ---
+aap:
+  aap:
+    instance:
+      enabled: true
+      name: "osac-aap"
+  bootstrap:
+    enabled: true
+    # Custom EE with the dns.rfc2136 collection (built from the dns-rfc2136
+    # branch); not part of the 0.5.0-rc.1 release.
+    # Pinned by digest so a re-tag of the mutable dns-rfc2136 tag cannot
+    # change what runs in staging (CodeRabbit, PR #2238).
+    image: quay.io/mlorenzofr/osac-aap@sha256:f1c836d47aec4feed31d4b1b4b4e9967c97678ad3dbd15524e44fb83e401c962
+    backoffLimit: 15
+  configAsCode:
+    manifestSecret: "config-as-code-manifest-ig"
+    secret: "config-as-code-ig"
+    # Custom EE with the dns.rfc2136 collection (built from the dns-rfc2136 branch).
+    # Digest-pinned; see the bootstrap image comment above.
+    eeImage: "quay.io/mlorenzofr/osac-aap@sha256:f1c836d47aec4feed31d4b1b4b4e9967c97678ad3dbd15524e44fb83e401c962"
+    # The project must carry the release-0.5 playbooks (e.g. bare-metal-pool,
+    # removed from main by OSAC-7259) plus the OSAC-7921 DNS wiring, so it
+    # points at this install branch pushed to the fork.
+    projectGitUri: "https://github.com/mlorenzofr/osac"
+    # Commit, not the mutable branch name: a force-push to the fork branch
+    # cannot change which playbooks AAP runs (CodeRabbit, PR #2238).
+    projectGitBranch: "c07fefff23f9aa628e79bd2e8c207ad66d105b19"
+  instanceGroups:
+    clusterFulfillment:
+      enabled: true
+      config:
+        HOSTED_CLUSTER_CONTROLLER_AVAILABILITY_POLICY: "SingleReplica"
+        HOSTED_CLUSTER_INFRASTRUCTURE_AVAILABILITY_POLICY: "SingleReplica"
+        # Bare metal: no Route 53. OSAC manages the three records per cluster
+        # (api, api-int, *.apps) with RFC 2136 dynamic updates signed with a
+        # TSIG key; see osac-installer/docs/dns-backend.md.
+        # Fixed at installation — do not change while any Cluster exists.
+        DNS_CLASS: "dns.rfc2136.dns"
+        DNS_ZONE: ""                              # set in values/stg/instance-secrets.yaml
+        DNS_RFC2136_SERVER: ""                    # set in values/stg/instance-secrets.yaml
+        DNS_RFC2136_PORT: "53"
+        DNS_RFC2136_PROTOCOL: "tcp"
+        DNS_RFC2136_KEY_NAME: ""                  # set in values/stg/instance-secrets.yaml
+        DNS_RFC2136_KEY_ALGORITHM: "hmac-sha256"
+        # DNS_SERVER: set in values/stg/instance-secrets.yaml if the zone is not delegated
+        EXTERNAL_ACCESS_BASE_DOMAIN: ""           # set in values/stg/instance-secrets.yaml
+        HOSTED_CLUSTER_BASE_DOMAIN: ""            # set in values/stg/instance-secrets.yaml
+        EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS: "" # set in values/stg/instance-secrets.yaml
+    networkFulfillment:
+      enabled: true
+    storageFulfillment:
+      enabled: true
+
+# --- Validation ---
+validation:
+  enabled: true
+
+# --- Hub Access ---
+hubAccess:
+  enabled: true
+
+# --- Bare Metal Fulfillment Operator ---
+bmf:
+  image:
+    repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
+    # 0.5.0-rc.1 release-pinned image tag (matches osac-chart-v0.5.0-rc.1)
+    tag: sha-a48f36e
+    pullPolicy: IfNotPresent
+  env:
+    aapUrl: "http://osac-aap/api/controller"
+    aapInsecureSkipVerify: "true"
+  metal3:
+    enabled: true
+    namespace: host-inventory
+    hostClass: metal3
+
+# --- LVMS StorageBackend + StorageTier registration ---
+lvms:
+  enabled: true
+
+# --- CaaS cluster versions ---
+# Update version/image/diskImage to match the OCP release you plan to provision.
+clusterVersions:
+  enabled: true
+  versions:
+    - version: "4.22.0"
+      image: "quay.io/openshift-release-dev/ocp-release:4.22.0-multi"
+      default: true
+      diskImage:
+        name: rhcos-4-22
+        sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
+
+# --- Metering ---
+metering:
+  image:
+    repository: ghcr.io/osac-project/metering-service
+    # 0.5.0-rc.1 release-pinned image tag (matches osac-chart-v0.5.0-rc.1)
+    tag: sha-a48f36e
+    pullPolicy: IfNotPresent
+  database:
+    connection:
+      - secret:
+          name: osac-db-metering-config
+          items:
+            - key: url
+              param: url
+      - secret:
+          name: osac-db-metering-client-cert
+          items:
+            - key: tls.crt
+              param: sslcert
+            - key: tls.key
+              param: sslkey
+            - key: ca.crt
+              param: sslrootcert
+  echoAdapter:
+    enabled: true
+    image:
+      repository: ghcr.io/osac-project/metering-echo-adapter
+      # 0.5.0-rc.1 release-pinned image tag (matches osac-chart-v0.5.0-rc.1)
+      tag: sha-a48f36e
+      pullPolicy: IfNotPresent
+  m360Adapter:
+    enabled: false

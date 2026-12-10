@@ -19,6 +19,8 @@ metadata:
   name: fulfillment-audit-consumer
 spec:
   replicas: 1
+  strategy:
+    type: {{ if .Values.debug }}Recreate{{ else }}RollingUpdate{{ end }}
   selector:
     matchLabels:
       app: fulfillment-audit-consumer
@@ -86,6 +88,13 @@ spec:
         - name: health
           containerPort: 8003
           protocol: TCP
+        {{- if .Values.debug }}
+        - name: debug
+          containerPort: 30005
+          hostPort: 30005
+          protocol: TCP
+        {{- end }}
+        {{- if not .Values.debug }}
         livenessProbe:
           httpGet:
             path: /healthz
@@ -102,6 +111,7 @@ spec:
           periodSeconds: 10
           timeoutSeconds: 5
           failureThreshold: 5
+        {{- end }}
         securityContext:
           runAsNonRoot: true
           allowPrivilegeEscalation: false
@@ -122,7 +132,19 @@ spec:
         resources:
           {{- toYaml .Values.audit.consumer.resources | nindent 10 }}
         command:
+        {{- if .Values.debug }}
+        - dlv
+        - exec
         - /usr/local/bin/fulfillment-service
+        - --headless
+        - --api-version=2
+        - --listen=:30005
+        - --accept-multiclient
+        - --continue
+        - --
+        {{- else }}
+        - /usr/local/bin/fulfillment-service
+        {{- end }}
         - start
         - audit-consumer
         - --db-url-file=/etc/fulfillment-audit-consumer/db

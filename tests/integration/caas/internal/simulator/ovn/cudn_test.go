@@ -16,6 +16,20 @@ import (
 )
 
 var _ = Describe("Kind OVN status fixture", func() {
+	It("deep-copies VTEP CIDRs for objects and lists", func() {
+		object := VTEPObject()
+		object.Spec.CIDRs = []string{"100.64.0.0/16"}
+
+		objectCopy := object.DeepCopyObject().(*VTEP)
+		objectCopy.Spec.CIDRs[0] = "100.65.0.0/16"
+		Expect(object.Spec.CIDRs).To(Equal([]string{"100.64.0.0/16"}))
+
+		list := &VTEPList{Items: []VTEP{*object}}
+		listCopy := list.DeepCopyObject().(*VTEPList)
+		listCopy.Items[0].Spec.CIDRs[0] = "100.66.0.0/16"
+		Expect(list.Items[0].Spec.CIDRs).To(Equal([]string{"100.64.0.0/16"}))
+	})
+
 	It("reports accepted CUDN status", func(ctx SpecContext) {
 		scheme := runtime.NewScheme()
 		Expect(AddToScheme(scheme)).To(Succeed())

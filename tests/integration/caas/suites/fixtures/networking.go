@@ -4,6 +4,7 @@
 package fixtures
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -870,16 +871,28 @@ func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, fu
 		"port-forward", "--address", "127.0.0.1", "service/caas-it-netris-fake", fmt.Sprintf("%d:8080", port))
 
 	command.Stdout = io.Discard
-	command.Stderr = io.Discard
+
+	var stderr bytes.Buffer
+
+	command.Stderr = &stderr
 	if err := command.Start(); err != nil {
 		cancel()
 		return 0, nil, fmt.Errorf("start kubectl port-forward: %w", err)
 	}
 
+	waitCh := make(chan error, 1)
+	waitDone := make(chan struct{})
+
+	go func() {
+		waitCh <- command.Wait()
+
+		close(waitDone)
+	}()
+
 	stop := func() {
 		cancel()
 
-		_ = command.Wait()
+		<-waitDone
 	}
 
 	deadline := time.NewTimer(10 * time.Second)
@@ -899,11 +912,30 @@ func startNetrisAdminPortForward(ctx context.Context, namespace string) (int, fu
 		}
 
 		select {
+		case waitErr := <-waitCh:
+			cancel()
+
+			stderrText := strings.TrimSpace(stderr.String())
+			if stderrText != "" {
+				return 0, nil, fmt.Errorf("netris fixture port-forward exited: %w: %s", waitErr, stderrText)
+			}
+
+			if waitErr != nil {
+				return 0, nil, fmt.Errorf("netris fixture port-forward exited: %w", waitErr)
+			}
+
+			return 0, nil, fmt.Errorf("netris fixture port-forward exited before becoming ready")
 		case <-ctx.Done():
 			stop()
 			return 0, nil, ctx.Err()
 		case <-deadline.C:
 			stop()
+
+			stderrText := strings.TrimSpace(stderr.String())
+			if stderrText != "" {
+				return 0, nil, fmt.Errorf("netris fixture port-forward did not become ready: %s", stderrText)
+			}
+
 			return 0, nil, fmt.Errorf("netris fixture port-forward did not become ready")
 		case <-ticker.C:
 		}

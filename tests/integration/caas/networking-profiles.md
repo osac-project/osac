@@ -23,6 +23,10 @@ make -C tests/integration/caas prepare EXTRA_VALUES=values/networking/agentless-
 make -C tests/integration/caas run EXTRA_VALUES=values/networking/agentless-net.yaml TEST_SUITES=networking
 ```
 
+The Netris profile generates a random password for the fake controller during
+deployment. It writes the value to a mode-`0600` temporary Helm values file
+under `.tmp/`; `destroy` removes that file with the fixture workspace.
+
 Use a fresh Kind cluster when changing the networking configuration because the
 installed `NetworkClass` is immutable. `prepare` deploys the provider fixtures
 as part of the environment; `run` exercises the selected configuration through

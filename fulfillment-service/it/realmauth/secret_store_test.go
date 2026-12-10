@@ -52,8 +52,8 @@ case "$2" in
     printf 'resourceVersion=1 osac-mcp-exchange='
     secret="${REALM_TEST_MCP_SECRET}"
     ;;
-  'jsonpath={.metadata.resourceVersion}{" "}{.data.osac-aap-secret-reader}')
-    printf '1 '
+  'jsonpath={.metadata.resourceVersion}{"|"}{.data.osac-aap-secret-reader}')
+    printf '1|'
     secret="${REALM_TEST_AAP_SECRET}"
     ;;
   *) exit 1 ;;
@@ -133,7 +133,7 @@ var _ = Describe("Realm secret-store fixture", func() {
 	It("supports the shipped AAP reader's versioned lookup without writes", func(ctx SpecContext) {
 		command := exec.CommandContext(ctx, "bash", "-c",
 			`source "$1"; ensure_aap_reader_secret keycloak`, "--",
-			"../../../osac-installer/charts/osac-infra/files/hooks/ensure-aap-reader-secret.sh")
+			"../../../osac-installer/charts/osac-infra/files/hooks/ensure-keycloak-client-secret.sh")
 		command.Env = append(fixture.environment(),
 			"PATH="+filepath.Dir(fixture.path)+string(os.PathListSeparator)+os.Getenv("PATH"))
 		output, err := command.Output()
@@ -204,7 +204,7 @@ var _ = Describe("Realm secret-store fixture", func() {
 		}),
 		Entry("unknown versioned JSONPath key", []string{
 			"get", "secret", "keycloak-client-secrets", "-n", "keycloak", "-o",
-			`jsonpath={.metadata.resourceVersion}{" "}{.data.unknown}`,
+			`jsonpath={.metadata.resourceVersion}{"|"}{.data.unknown}`,
 		}),
 		Entry("unknown named versioned JSONPath key", []string{
 			"get", "secret", "keycloak-client-secrets", "-n", "keycloak", "-o",

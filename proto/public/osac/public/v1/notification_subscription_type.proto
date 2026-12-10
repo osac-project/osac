@@ -20,12 +20,38 @@ import "google/api/field_behavior.proto";
 import "osac/public/v1/metadata_type.proto";
 import "osac/public/v1/secret_type.proto";
 
-// Desired state of a Tenant Admin webhook subscription.
-message NotificationSubscriptionSpec {
-  // HTTPS webhook endpoint. Validated against the SSRF policy on create and update.
-  string webhook_url = 1 [
+// Delivery channel kind for a Tenant Admin subscription.
+enum NotificationSubscriptionChannelType {
+  // The channel type is unspecified.
+  NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_UNSPECIFIED = 0;
+
+  // HTTPS webhook delivery (v1).
+  NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK = 1;
+}
+
+// Destination for subscription delivery.
+message NotificationSubscriptionChannel {
+  // Channel kind.
+  NotificationSubscriptionChannelType type = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
+
+  // Type-specific destination locator.
+  string target = 2 [
     (google.api.field_behavior) = REQUIRED,
     (buf.validate.field).string.min_len = 1
+  ];
+}
+
+// Desired state of a Tenant Admin subscription.
+message NotificationSubscriptionSpec {
+  NotificationSubscriptionChannel channel = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (buf.validate.field).required = true
   ];
 
   // CEL filter evaluated against incoming CloudEvent attributes (kind, severity, event_type, …).
@@ -38,7 +64,7 @@ message NotificationSubscriptionSpec {
   bool paused = 3;
 }
 
-// Observed state of a webhook subscription.
+// Observed state of a subscription.
 message NotificationSubscriptionStatus {
   // Last terminal delivery outcome observed for this subscription (for example delivered or failed).
   string last_delivery_status = 1;
@@ -51,7 +77,7 @@ message NotificationSubscriptionStatus {
   SecretLocalReference signing_secret = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
-// A Tenant Admin webhook subscription.
+// A Tenant Admin subscription.
 message NotificationSubscription {
   // Unique identifier of the subscription.
   string id = 1;

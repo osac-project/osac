@@ -192,7 +192,7 @@ func (s *PrivateNotificationSubscriptionsServer) Create(ctx context.Context,
 	return
 }
 
-// Update changes mutable subscription fields (filter, webhook_url, paused).
+// Update changes mutable subscription fields (filter, channel, paused).
 func (s *PrivateNotificationSubscriptionsServer) Update(ctx context.Context,
 	request *privatev1.NotificationSubscriptionsUpdateRequest) (
 	response *privatev1.NotificationSubscriptionsUpdateResponse, err error) {
@@ -283,13 +283,33 @@ func validateSubscriptionCreate(ctx context.Context, object *privatev1.Notificat
 	if spec == nil {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "object spec is mandatory")
 	}
-	if err := subscriptionwebhook.ValidateURL(ctx, spec.GetWebhookUrl()); err != nil {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
+	if err := validateSubscriptionChannel(ctx, spec.GetChannel()); err != nil {
+		return err
 	}
 	if err := subscriptionwebhook.ValidateFilter(spec.GetFilter()); err != nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 	}
 	return nil
+}
+
+// validateSubscriptionChannel enforces v1 webhook-only channel rules.
+func validateSubscriptionChannel(ctx context.Context,
+	channel *privatev1.NotificationSubscriptionChannel) error {
+	if channel == nil {
+		return grpcstatus.Error(grpccodes.InvalidArgument, "spec.channel is required")
+	}
+	switch channel.GetType() {
+	case privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK:
+		if channel.GetTarget() == "" {
+			return grpcstatus.Error(grpccodes.InvalidArgument, "spec.channel.target is required")
+		}
+		if err := subscriptionwebhook.ValidateURL(ctx, channel.GetTarget()); err != nil {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
+		}
+		return nil
+	default:
+		return grpcstatus.Error(grpccodes.InvalidArgument, "spec.channel.type must be webhook")
+	}
 }
 
 func (s *PrivateNotificationSubscriptionsServer) createSigningSecret(ctx context.Context,
@@ -363,11 +383,24 @@ func (s *PrivateNotificationSubscriptionsServer) validateUpdatePaths(ctx context
 	spec := object.GetSpec()
 	for _, path := range mask.GetPaths() {
 		switch normalizeFieldMaskPath(path) {
-		case "spec.webhook_url":
-			if spec == nil || spec.GetWebhookUrl() == "" {
-				return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.webhook_url' is required")
+		case "spec.channel":
+			if err := validateSubscriptionChannel(ctx, spec.GetChannel()); err != nil {
+				return err
 			}
-			if err := subscriptionwebhook.ValidateURL(ctx, spec.GetWebhookUrl()); err != nil {
+		case "spec.channel.type":
+			if spec == nil || spec.GetChannel() == nil {
+				return grpcstatus.Error(grpccodes.InvalidArgument, "spec.channel is required")
+			}
+			if spec.GetChannel().GetType() !=
+				privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK {
+				return grpcstatus.Error(grpccodes.InvalidArgument, "spec.channel.type must be webhook")
+			}
+		case "spec.channel.target":
+			if spec == nil || spec.GetChannel() == nil || spec.GetChannel().GetTarget() == "" {
+				return grpcstatus.Error(grpccodes.InvalidArgument, "spec.channel.target is required")
+			}
+			// v1 only supports webhook; target is always an HTTPS URL.
+			if err := subscriptionwebhook.ValidateURL(ctx, spec.GetChannel().GetTarget()); err != nil {
 				return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 			}
 		case "spec.filter":

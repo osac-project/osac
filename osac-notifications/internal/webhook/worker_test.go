@@ -145,8 +145,11 @@ func baseSub() *privatev1.NotificationSubscription {
 			Tenant: "acme",
 		}.Build(),
 		Spec: privatev1.NotificationSubscriptionSpec_builder{
-			WebhookUrl: "https://example.com/hook",
-			Filter:     `true`,
+			Channel: privatev1.NotificationSubscriptionChannel_builder{
+				Type:   privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+				Target: "https://example.com/hook",
+			}.Build(),
+			Filter: `true`,
 		}.Build(),
 		Status: privatev1.NotificationSubscriptionStatus_builder{
 			SigningSecret: privatev1.SecretLocalReference_builder{Id: "sec-1", Name: "whsec-sub-1"}.Build(),

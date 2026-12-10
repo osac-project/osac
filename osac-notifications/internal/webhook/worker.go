@@ -237,7 +237,7 @@ func (w *Worker) attempt(ctx context.Context, delivery *privatev1.NotificationSu
 		return w.updateDelivery(ctx, delivery, "status.state")
 	}
 
-	url := sub.GetSpec().GetWebhookUrl()
+	url := sub.GetSpec().GetChannel().GetTarget()
 	if err := w.checkURL(ctx, url); err != nil {
 		return w.recordFailure(ctx, delivery, sub, w.now().UTC(), 0, err.Error(),
 			errors.Is(err, subscriptionwebhook.ErrHostLookup))

@@ -67,7 +67,7 @@ create trigger check_immutable_columns
   before update on notification_subscriptions
   for each row execute function check_immutable_columns('id', 'name', 'tenant', 'project');
 
--- Spec (webhook_url, filter, paused) and status.last_delivery_status / auto_paused
+-- Spec (channel, filter, paused) and status.last_delivery_status / auto_paused
 -- are mutable via Update. status.signing_secret is set once on Create.
 create trigger check_immutable_data_fields
   before update on notification_subscriptions

@@ -102,8 +102,11 @@ var _ = Describe("Private notification subscriptions server", func() {
 				return privatev1.NotificationSubscription_builder{
 					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
 					Spec: privatev1.NotificationSubscriptionSpec_builder{
-						WebhookUrl: webhookURL,
-						Filter:     `kind == "event"`,
+						Channel: privatev1.NotificationSubscriptionChannel_builder{
+							Type:   privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+							Target: webhookURL,
+						}.Build(),
+						Filter: `kind == "event"`,
 					}.Build(),
 				}.Build()
 			}
@@ -192,8 +195,11 @@ var _ = Describe("Private notification subscriptions server", func() {
 				Object: privatev1.NotificationSubscription_builder{
 					Metadata: privatev1.Metadata_builder{Name: "whsub-unpause"}.Build(),
 					Spec: privatev1.NotificationSubscriptionSpec_builder{
-						WebhookUrl: webhookURL,
-						Filter:     `kind == "event"`,
+						Channel: privatev1.NotificationSubscriptionChannel_builder{
+							Type:   privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+							Target: webhookURL,
+						}.Build(),
+						Filter: `kind == "event"`,
 					}.Build(),
 				}.Build(),
 			}.Build())

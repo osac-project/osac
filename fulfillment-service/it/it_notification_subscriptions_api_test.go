@@ -41,8 +41,11 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 			Object: publicv1.NotificationSubscription_builder{
 				Metadata: publicv1.Metadata_builder{Name: name}.Build(),
 				Spec: publicv1.NotificationSubscriptionSpec_builder{
-					WebhookUrl: subscriptionWebhookURL,
-					Filter:     `kind == "event" && severity == "warning"`,
+					Channel: publicv1.NotificationSubscriptionChannel_builder{
+						Type:   publicv1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+						Target: subscriptionWebhookURL,
+					}.Build(),
+					Filter: `kind == "event" && severity == "warning"`,
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -72,7 +75,7 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 
 		got, err := subs.Get(ctx, publicv1.NotificationSubscriptionsGetRequest_builder{Id: id}.Build())
 		Expect(err).ToNot(HaveOccurred())
-		Expect(got.GetObject().GetSpec().GetWebhookUrl()).To(Equal(subscriptionWebhookURL))
+		Expect(got.GetObject().GetSpec().GetChannel().GetTarget()).To(Equal(subscriptionWebhookURL))
 		Expect(got.GetObject().GetStatus().GetSigningSecret().GetId()).To(Equal(ref.GetId()))
 
 		paused, err := subs.Update(ctx, publicv1.NotificationSubscriptionsUpdateRequest_builder{
@@ -103,8 +106,11 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 					Name: fmt.Sprintf("whsub-deny-%s", uuid.New()[:8]),
 				}.Build(),
 				Spec: publicv1.NotificationSubscriptionSpec_builder{
-					WebhookUrl: subscriptionWebhookURL,
-					Filter:     `kind == "event"`,
+					Channel: publicv1.NotificationSubscriptionChannel_builder{
+						Type:   publicv1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+						Target: subscriptionWebhookURL,
+					}.Build(),
+					Filter: `kind == "event"`,
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -121,8 +127,11 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 					Name: fmt.Sprintf("whsub-bad-filter-%s", uuid.New()[:8]),
 				}.Build(),
 				Spec: publicv1.NotificationSubscriptionSpec_builder{
-					WebhookUrl: subscriptionWebhookURL,
-					Filter:     "kind ==",
+					Channel: publicv1.NotificationSubscriptionChannel_builder{
+						Type:   publicv1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+						Target: subscriptionWebhookURL,
+					}.Build(),
+					Filter: "kind ==",
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -134,8 +143,11 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 					Name: fmt.Sprintf("whsub-bad-url-%s", uuid.New()[:8]),
 				}.Build(),
 				Spec: publicv1.NotificationSubscriptionSpec_builder{
-					WebhookUrl: "http://8.8.8.8/osac-hooks/it",
-					Filter:     `kind == "event"`,
+					Channel: publicv1.NotificationSubscriptionChannel_builder{
+						Type:   publicv1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+						Target: "http://8.8.8.8/osac-hooks/it",
+					}.Build(),
+					Filter: `kind == "event"`,
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -153,9 +165,12 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 			Object: publicv1.NotificationSubscription_builder{
 				Metadata: publicv1.Metadata_builder{Name: subName}.Build(),
 				Spec: publicv1.NotificationSubscriptionSpec_builder{
-					WebhookUrl: subscriptionWebhookURL,
-					Filter:     `kind == "event"`,
-					Paused:     true,
+					Channel: publicv1.NotificationSubscriptionChannel_builder{
+						Type:   publicv1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+						Target: subscriptionWebhookURL,
+					}.Build(),
+					Filter: `kind == "event"`,
+					Paused: true,
 				}.Build(),
 			}.Build(),
 		}.Build())

@@ -345,8 +345,11 @@ func finalizerTenantCases() []finalizerCase {
 				return privatev1.NotificationSubscription_builder{
 					Metadata: privatev1.Metadata_builder{Name: finalizerName("whsub")}.Build(),
 					Spec: privatev1.NotificationSubscriptionSpec_builder{
-						WebhookUrl: "https://8.8.8.8/osac-hooks/finalizer-cas",
-						Filter:     `true`,
+						Channel: privatev1.NotificationSubscriptionChannel_builder{
+							Type:   privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+							Target: "https://8.8.8.8/osac-hooks/finalizer-cas",
+						}.Build(),
+						Filter: `true`,
 					}.Build(),
 				}.Build()
 			},

@@ -33,8 +33,45 @@ from tests.e2e.core.runner import StuckState
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas.sanity import test_compute_instance_creation as creation
 from tests.e2e.vmaas.sanity import test_metering_billing as billing
+from tests.e2e.vmaas.sanity import test_metering_multivm as multivm
 
 START = datetime(2026, 10, 5, 10, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(("value", "capacity"), [("", 1000), ("500", 500), ("30000", 30000)])
+def test_echo_capacity_uses_runtime_value(monkeypatch: pytest.MonkeyPatch, value: str, capacity: int) -> None:
+    client = SimpleNamespace(namespace="osac", base_args=lambda: ["oc"])
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(*args: str) -> str:
+        calls.append(args)
+        return value
+
+    monkeypatch.setattr(metering_core, "run", fake_run)
+    assert metering_core.get_echo_buffer_capacity(client, "echo-pod") == capacity
+    assert calls[0][3:7] == ("exec", "echo-pod", "-c", "echo-adapter")
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "invalid"])
+def test_echo_capacity_rejects_invalid_value(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    client = SimpleNamespace(namespace="osac", base_args=lambda: ["oc"])
+    monkeypatch.setattr(metering_core, "run", lambda *_args: value)
+    with pytest.raises(ValueError, match="invalid echo adapter buffer capacity"):
+        metering_core.get_echo_buffer_capacity(client, "echo-pod")
+
+
+def test_settlement_retains_evicted_events(monkeypatch: pytest.MonkeyPatch) -> None:
+    stop = START + timedelta(seconds=20)
+    old = _heartbeat("old", START, START + timedelta(seconds=10), "10.000000")
+    final = _heartbeat("final", START + timedelta(seconds=10), stop, "10.000000")
+    snapshots = [[old]]
+    clock = iter([0.0, 10.0, 170.0])
+    monkeypatch.setattr(multivm, "time", SimpleNamespace(monotonic=lambda: next(clock), sleep=lambda _: None))
+    vm = SimpleNamespace(uuid="vm-7", periods=[[START, stop]])
+
+    multivm._settle(lambda: snapshots.append([final]), snapshots, [vm])
+
+    assert {event["id"] for event in multivm._collect(snapshots, vm)} == {"old", "final"}
 
 
 def _heartbeat(

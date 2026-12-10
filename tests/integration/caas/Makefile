@@ -58,13 +58,11 @@ else
 BASE_KIND_CONFIG := $(value KIND_CONFIG)
 endif
 AGENTLESS_FIXTURE_ROOT := $(CURDIR)/.tmp/$(KIND_CLUSTER_NAME)/agentless-net
-AGENTLESS_FIXTURE_MOUNT := $(AGENTLESS_FIXTURE_ROOT)/worker-workspace
 AGENTLESS_FIXTURE_NODE_PATH := /osac-agentless-fixture
-AGENTLESS_FAKE_WORKSPACE := $(AGENTLESS_FIXTURE_MOUNT)/caas
-AGENTLESS_KIND_CONFIG := $(AGENTLESS_FIXTURE_ROOT)/kind-config.yaml
 NETRIS_SECRET_VALUES_FILE := $(AGENTLESS_FIXTURE_ROOT)/netris-secret-values.yaml
-override KIND_CONFIG := $(AGENTLESS_KIND_CONFIG)
-export AGENTLESS_FAKE_WORKSPACE
+NETRIS_SECRET_VALUES_ARG := -f "$(NETRIS_SECRET_VALUES_FILE)"
+NETRIS_SECRET_VALUES_DEP := _netris-secret-values
+export AGENTLESS_FIXTURE_NODE_PATH
 INSTALLER_ARGS = PLATFORM=kind PROFILE=dev NS=$(NS) KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" KUBECONFIG="$$KUBECONFIG"
 BOOTSTRAP_IMAGE_ARGS := --set-string images.ee=$(EE_IMAGE) --set images.eePullPolicy=Never
 
@@ -73,11 +71,6 @@ EXTRA_VALUES ?=
 EXTRA_VALUE_FILES := $(strip $(EXTRA_VALUES))
 $(foreach values_file,$(EXTRA_VALUE_FILES),$(if $(wildcard $(values_file)),,$(error EXTRA_VALUES file does not exist: $(values_file))))
 EXTRA_VALUE_ARGS = $(foreach values_file,$(EXTRA_VALUE_FILES),-f "$(values_file)")
-NETRIS_PROFILE := $(filter netris.yaml,$(notdir $(EXTRA_VALUE_FILES)))
-ifneq ($(NETRIS_PROFILE),)
-NETRIS_SECRET_VALUES_ARG := -f "$(NETRIS_SECRET_VALUES_FILE)"
-NETRIS_SECRET_VALUES_DEP := _netris-secret-values
-endif
 
 BOOTSTRAP_ARGS = $(BOOTSTRAP_IMAGE_ARGS) \
   --set-string networking.agentlessFixtureNodePath=$(AGENTLESS_FIXTURE_NODE_PATH) \
@@ -221,25 +214,11 @@ _prepare-platform:
 	$(MAKE) _infrastructure
 	$(MAKE) _go-images
 
-_infrastructure: _namespace-check _helm-check _agentless-fixture-prepare
+_infrastructure: _namespace-check _helm-check
 	@$(select-kind-kubeconfig); \
 	$(MAKE) -C $(INSTALLER_DIR) install-infra $(INSTALLER_ARGS) KIND_KUBECONFIG="$$kind_kubeconfig" \
-	  KIND_CONFIG="$(KIND_CONFIG)" KIND_FAKE_CRDS=false
-# Share the fixture directory with the host runner while keeping SQLite private.
-	$(CONTAINER_TOOL) exec --user 0 "$(KIND_CLUSTER_NAME)-control-plane" \
-	  sh -c '\
-	    workspace="$$1"; \
-	    host_gid=$$(stat -c "%g" "$$workspace/.."); \
-	    mkdir -p "$$workspace/dhcp"; \
-	    chown "1000:$$host_gid" "$$workspace" "$$workspace/dhcp"; \
-	    chmod 2770 "$$workspace" "$$workspace/dhcp"; \
-	    chown 1000:0 "$$workspace/network.sqlite3"; \
-	    chmod 0600 "$$workspace/network.sqlite3"; \
-	    find "$$workspace" -maxdepth 1 -type f -name "network.sqlite3*.lock" \
-	      -exec chown 1000:0 {} + -exec chmod 0600 {} +; \
-	    chown "1000:$$host_gid" "$$workspace/switch.json"; \
-	    chmod 0640 "$$workspace/switch.json" \
-	  ' _ "$(AGENTLESS_FIXTURE_NODE_PATH)/caas"
+	  KIND_CONFIG="$(BASE_KIND_CONFIG)" KIND_FAKE_CRDS=false
+	$(MAKE) _agentless-fixture-prepare
 	$(MAKE) -C $(INSTALLER_DIR) helm-devstack-deps
 	helm upgrade --install osac-devstack $(INSTALLER_DIR)/charts/osac-devstack \
 	  --namespace $(NS) --create-namespace -f values/awx.yaml --set osacNamespace=$(NS) \
@@ -265,7 +244,7 @@ _ee-image-load: _kubeconfig-check
 	$(call kind-load-image,$(EE_IMAGE))
 
 # Native APIs, AWX inputs and provider infrastructure precede application controller startup.
-_deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check $(NETRIS_SECRET_VALUES_DEP)
+_deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check _agentless-fixture-prepare $(NETRIS_SECRET_VALUES_DEP)
 	$(MAKE) _networking-fixture-apis
 	kubectl --namespace $(NS) create configmap caas-it-netris-fake \
 	  --from-file=fake_netris.py=$(ROOT_DIR)/osac-aap/tests/integration/fixtures/netris/fake_netris.py \
@@ -324,35 +303,55 @@ _simulator-image-load: _kubeconfig-check
 # Internal check helpers; unit execution stays separate from static/chart checks.
 .PHONY: _agentless-fixture-prepare _netris-secret-values _mod-check _chart-check _helm-check _prepare-check _kubeconfig-check _namespace-check
 
+# Initialize the Kind-node provider workspace once and preserve it on reruns.
 _agentless-fixture-prepare:
 	@set -euo pipefail; \
-	  mkdir -p "$(AGENTLESS_FIXTURE_MOUNT)"; \
-	  chmod 0700 "$(AGENTLESS_FIXTURE_ROOT)"; \
-	  chmod 0755 "$(AGENTLESS_FIXTURE_MOUNT)"; \
-	  if [[ -e "$(AGENTLESS_FAKE_WORKSPACE)" ]]; then \
-	    python3 "$(ROOT_DIR)/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" \
-	      --cleanup-workspace "$(AGENTLESS_FAKE_WORKSPACE)"; \
-	  fi; \
-	  python3 "$(ROOT_DIR)/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" \
-	    --workspace "$(AGENTLESS_FIXTURE_MOUNT)" --job-workspace "$(AGENTLESS_FIXTURE_NODE_PATH)" \
-	    --project-root-in-job /runner/project/osac-aap --tenant caas-it --fixture-name caas >/dev/null; \
-	  python3 "$(ROOT_DIR)/tests/integration/caas/scripts/kind_config_with_extra_mount.py" \
-	    "$(BASE_KIND_CONFIG)" "$(AGENTLESS_FIXTURE_MOUNT)" "$(AGENTLESS_FIXTURE_NODE_PATH)" \
-	    "$(KIND_CONFIG)"
+  node="$(KIND_CLUSTER_NAME)-control-plane"; \
+  node_path="$(AGENTLESS_FIXTURE_NODE_PATH)"; \
+  marker="$$node_path/caas/.agentless-net-awx-fixture"; \
+  if $(CONTAINER_TOOL) exec --user 0 "$$node" test -f "$$marker"; then \
+    echo 'Preserving the existing AgentlessNet fixture state.'; \
+  elif $(CONTAINER_TOOL) exec --user 0 "$$node" test -e "$$node_path/caas"; then \
+    echo 'ERROR: AgentlessNet workspace exists without its fixture ownership marker.' >&2; \
+    exit 1; \
+  else \
+    mkdir -p "$(AGENTLESS_FIXTURE_ROOT)"; \
+    staging_dir=$$(mktemp -d "$(AGENTLESS_FIXTURE_ROOT)/seed.XXXXXX"); \
+    trap 'rm -rf -- "$$staging_dir"' EXIT; \
+    python3 "$(ROOT_DIR)/osac-aap/tests/integration/common/agentless_net_awx_fixture.py" \
+      --workspace "$$staging_dir" --job-workspace "$$node_path" \
+      --project-root-in-job /runner/project/osac-aap --tenant caas-it --fixture-name caas >/dev/null; \
+    mkdir "$$staging_dir/netris"; \
+    $(CONTAINER_TOOL) exec --user 0 "$$node" mkdir -p "$$node_path"; \
+    $(CONTAINER_TOOL) cp "$$staging_dir/caas" "$$node:$$node_path/"; \
+    $(CONTAINER_TOOL) cp "$$staging_dir/netris" "$$node:$$node_path/"; \
+  fi; \
+  $(CONTAINER_TOOL) exec --user 0 "$$node" sh -ceu '\
+    root="$$1"; \
+    mkdir -p "$$root/netris" "$$root/caas/dhcp"; \
+    chown -R 1000:1000 "$$root"; \
+    chmod 0750 "$$root/netris"; \
+    chmod 0700 "$$root/caas"; \
+    chmod 0600 "$$root/caas/network.sqlite3"; \
+    chmod 0640 "$$root/caas/switch.json"; \
+    chmod 2770 "$$root/caas/dhcp" \
+  ' _ "$$node_path"
 
-ifneq ($(NETRIS_PROFILE),)
+# Keep one generated, private test credential per cluster across reruns.
 _netris-secret-values:
 	@set -euo pipefail; \
 	  umask 077; \
 	  mkdir -p "$(AGENTLESS_FIXTURE_ROOT)"; \
 	  chmod 0700 "$(AGENTLESS_FIXTURE_ROOT)"; \
-	  rm -f "$(NETRIS_SECRET_VALUES_FILE)"; \
-	  python3 -c 'import json,pathlib,secrets,sys; p=pathlib.Path(sys.argv[1]); data={"aap":{"instanceGroups":{"networkFulfillment":{"secret":{"NETRIS_PASSWORD":secrets.token_urlsafe(32)}}}}}; p.write_text(json.dumps(data) + chr(10), encoding="utf-8"); p.chmod(0o600)' \
-	    "$(NETRIS_SECRET_VALUES_FILE)"
-else
-_netris-secret-values:
-	@:
-endif
+	  if [[ ! -f "$(NETRIS_SECRET_VALUES_FILE)" ]]; then \
+	    secret_file=$$(mktemp "$(AGENTLESS_FIXTURE_ROOT)/.netris-secret-values.XXXXXX"); \
+	    trap 'rm -f -- "$$secret_file"' EXIT; \
+	    python3 -c 'import json,pathlib,secrets,sys; p=pathlib.Path(sys.argv[1]); data={"aap":{"instanceGroups":{"networkFulfillment":{"secret":{"NETRIS_PASSWORD":secrets.token_urlsafe(32)}}}}}; p.write_text(json.dumps(data) + chr(10), encoding="utf-8")' \
+	      "$$secret_file"; \
+	    chmod 0600 "$$secret_file"; \
+	    mv -n "$$secret_file" "$(NETRIS_SECRET_VALUES_FILE)"; \
+	  fi; \
+	  chmod 0600 "$(NETRIS_SECRET_VALUES_FILE)"
 _namespace-check:
 	@if [[ "$(NS)" != "osac" ]]; then \
 	  echo 'ERROR: CaaS integration requires NS=osac; Fulfillment IT and AWX setup use the fixed osac namespace.' >&2; \

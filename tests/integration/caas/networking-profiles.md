@@ -23,9 +23,9 @@ make -C tests/integration/caas prepare EXTRA_VALUES=values/networking/agentless-
 make -C tests/integration/caas run EXTRA_VALUES=values/networking/agentless-net.yaml TEST_SUITES=networking
 ```
 
-The Netris profile generates a random password for the fake controller during
-deployment. It writes the value to a mode-`0600` temporary Helm values file
-under `.tmp/`; `destroy` removes that file with the fixture workspace.
+Preparation generates one random test password per Kind cluster and stores it
+in a mode-`0600` Helm values file under `.tmp/`. It is reused on reruns and
+`destroy` removes it with the fixture workspace.
 
 Use a fresh Kind cluster when changing the networking configuration because the
 installed `NetworkClass` is immutable. `prepare` deploys the provider fixtures
@@ -45,9 +45,11 @@ gate is tracked by [OSAC-7927](https://redhat.atlassian.net/browse/OSAC-7927).
 
 - The providers chart deploys the Netris fake behind an HTTPS Service. The
   networking test reads its recorded state through a local port-forward.
-- The AgentlessNet fixture creates per-cluster shared state under `.tmp/`, mounts
-  its workspace into the Kind node, and exposes it to AWX workers through the
-  bootstrap chart. The test checks state written by production network jobs.
+- AgentlessNet state is initialized once inside the Kind node and mounted into
+  AWX workers through the bootstrap chart. Netris stores its fake controller
+  state in the same node-local directory, so pod recreation preserves provider
+  state. `destroy` removes both states with the cluster. The tests inspect
+  provider records by the API IDs of the tenant they create and delete.
 - The local CUDN and VTEP APIs and simulator provide the status boundary needed
   by the test. They do not run OVN traffic or prove VTEP dataplane allocation.
 - The external IP pool seeded during preparation is a prerequisite for tenant

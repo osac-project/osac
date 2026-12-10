@@ -35,5 +35,6 @@ var _ = Describe("Persistent application fixtures", func() {
 		By("preparing shared identities and application prerequisites")
 		Expect(tool.Setup(ctx)).To(Succeed())
 		fixtures.EnsureExternalIPPoolPrerequisite(ctx, environment, tool, executions)
+		fixtures.Tenant(ctx, tool)
 	}, SpecTimeout(20*time.Minute))
 })

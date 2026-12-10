@@ -43,9 +43,13 @@ var _ = Describe("installed networking managers", Label("caas-it"), func() {
 
 			var resources []osacv1.NetworkResourceObject
 
+			agentlessVLAN := 0
+
 			DeferCleanup(func(cleanupCtx SpecContext) {
 				fixtures.DeleteNetworkingTenant(cleanupCtx, tool, tenantID)
-				fixtures.ExpectNetworkingTenantCleanup(cleanupCtx, environment, executions, pods, tenantID, resources)
+				fixtures.ExpectNetworkingTenantCleanup(
+					cleanupCtx, environment, executions, pods, tenantID, resources, agentlessVLAN,
+				)
 			}, NodeTimeout(25*time.Minute))
 
 			fixtures.WaitForTenantReady(ctx, tool, tenantID)
@@ -53,7 +57,7 @@ var _ = Describe("installed networking managers", Label("caas-it"), func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resources).NotTo(BeEmpty(), "the test tenant must own its default networking resources")
 
-			fixtures.ExpectTenantNetworkJobs(ctx, environment, executions, pods, tenantID, class)
+			agentlessVLAN = fixtures.ExpectTenantNetworkJobs(ctx, environment, executions, pods, tenantID, class)
 
 			if executions.NetworkingEnabled && class.Spec.K8sManager == "cudn_evpn" {
 				fixtures.ExpectCUDNManagerReady(ctx, environment, tenantID)

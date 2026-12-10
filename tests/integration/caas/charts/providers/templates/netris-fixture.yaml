@@ -124,7 +124,9 @@ spec:
               - key: fake_netris.py
                 path: fake_netris.py
         - name: state
-          emptyDir: {}
+          hostPath:
+            path: /osac-agentless-fixture/netris
+            type: Directory
         - name: tls
           secret:
             secretName: caas-it-netris-fake-tls

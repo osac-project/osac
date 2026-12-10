@@ -372,7 +372,7 @@ func ExpectTenantNetworkJobs(
 	pods *awx.JobPodObserver,
 	tenantID string,
 	class *osacv1.NetworkClass,
-) {
+) int {
 	GinkgoHelper()
 
 	expectedResources := 3
@@ -405,13 +405,17 @@ func ExpectTenantNetworkJobs(
 		ExpectNetworkManagerJobs(ctx, executions, resource)
 	}
 
+	agentlessVLAN := 0
+
 	if executions.NetworkingEnabled && class.Spec.FabricManager == "netris" {
-		ExpectNetrisFixtureState(ctx, environment)
+		ExpectNetrisFixtureState(ctx, environment, resources)
 	}
 
 	if executions.NetworkingEnabled && class.Spec.FabricManager == "agentless_net" {
-		ExpectAgentlessFixtureState()
+		agentlessVLAN = ExpectAgentlessFixtureState(ctx, resources)
 	}
+
+	return agentlessVLAN
 }
 
 // ExpectNetworkingTenantCleanup verifies manager delete jobs and natural hub resource cleanup.
@@ -422,6 +426,7 @@ func ExpectNetworkingTenantCleanup(
 	pods *awx.JobPodObserver,
 	tenantID string,
 	resources []osacv1.NetworkResourceObject,
+	agentlessVLAN int,
 ) {
 	GinkgoHelper()
 
@@ -440,6 +445,27 @@ func ExpectNetworkingTenantCleanup(
 		g.Expect(remaining).To(BeEmpty(), "tenant networking resources must be removed after tenant deletion")
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3*time.Minute).
 		Should(Succeed(), "OSAC must naturally remove the deleted tenant's networking resources")
+
+	switch networkFabricManager(resources) {
+	case "netris":
+		ExpectNetrisFixtureCleanup(ctx, environment, resources)
+	case "agentless_net":
+		ExpectAgentlessFixtureCleanup(ctx, resources, agentlessVLAN)
+	}
+}
+
+// networkFabricManager returns the Fabric Manager recorded on a tenant's resources.
+func networkFabricManager(resources []osacv1.NetworkResourceObject) string {
+	GinkgoHelper()
+
+	for _, resource := range resources {
+		managers := resource.GetNetworkManagers()
+		if managers != nil && managers.Fabric != nil {
+			return managers.Fabric.Name
+		}
+	}
+
+	return ""
 }
 
 func expectNoNetworkJobs(ctx SpecContext, executions *awx.Installation, resource osacv1.NetworkResourceObject) {
@@ -672,31 +698,40 @@ func cudnEvpnHasNoTask(resource osacv1.NetworkResourceObject) bool {
 	}
 }
 
-// ExpectAgentlessFixtureState confirms successful AWX jobs mutated the shared fake switch state.
-func ExpectAgentlessFixtureState() {
+// ExpectAgentlessFixtureState verifies test-owned resources and returns their assigned Subnet VLAN.
+func ExpectAgentlessFixtureState(ctx SpecContext, resources []osacv1.NetworkResourceObject) int {
 	GinkgoHelper()
 
-	workspace := os.Getenv("AGENTLESS_FAKE_WORKSPACE")
-	Expect(workspace).NotTo(BeEmpty(), "the Makefile must prepare the AgentlessNet fixture workspace")
+	providerIDs := agentlessResourceIDs(resources)
+	database := readAgentlessFixtureFile(ctx, "caas/network.sqlite3")
+	providerState := inspectAgentlessProviderState(ctx, database, providerIDs)
 
-	fixtureRoot, err := os.OpenRoot(workspace)
-	Expect(err).NotTo(HaveOccurred(), "open the per-run AgentlessNet fixture directory")
-
-	defer fixtureRoot.Close()
-
-	readFixtureFile := func(name string) []byte {
-		file, err := fixtureRoot.Open(name)
-		Expect(err).NotTo(HaveOccurred(), "open AgentlessNet fixture file %s", name)
-
-		defer file.Close()
-
-		body, err := io.ReadAll(file)
-		Expect(err).NotTo(HaveOccurred(), "read AgentlessNet fixture file %s", name)
-
-		return body
+	for id, ready := range providerState.VirtualNetworks {
+		Expect(ready).To(BeTrue(), "AgentlessNet must retain the test VirtualNetwork %s", id)
 	}
 
-	body := readFixtureFile("switch.json")
+	for id, state := range providerState.Subnets {
+		Expect(state).NotTo(BeNil(), "AgentlessNet must retain the test Subnet %s", id)
+		Expect(state.Phase).To(Equal("ready"), "AgentlessNet Subnet %s must be ready", id)
+	}
+
+	for id, exists := range providerState.ExternalIPs {
+		Expect(exists).To(BeTrue(), "AgentlessNet must retain the test ExternalIP %s", id)
+	}
+
+	for id, exists := range providerState.NATGateways {
+		Expect(exists).To(BeTrue(), "AgentlessNet must retain the test NATGateway %s", id)
+	}
+
+	var subnetVLAN int
+
+	for _, state := range providerState.Subnets {
+		subnetVLAN = state.VLANID
+	}
+
+	Expect(subnetVLAN).To(BeNumerically(">", 0), "the test Subnet must receive an AgentlessNet VLAN")
+
+	body := readAgentlessFixtureFile(ctx, "caas/switch.json")
 
 	var state struct {
 		Ports      map[string][]int `json:"ports"`
@@ -709,91 +744,385 @@ func ExpectAgentlessFixtureState() {
 	Expect(state.Ports).To(Equal(map[string][]int{
 		"swp1": {30}, "swp2": {30}, "swp3": {200},
 	}), "default Subnet setup must preserve the seeded access-port VLANs")
-	Expect(state.VLANs).To(ContainElement(1), "default Subnet setup must create its reserved VLAN")
+	Expect(state.VLANs).To(ContainElement(subnetVLAN), "default Subnet setup must create its allocated VLAN")
 	Expect(state.TrunkPorts).To(Equal([]string{"swp100"}), "default Subnet setup must configure the declared trunk")
-	Expect(state.TrunkVLANs).To(Equal(map[string][]int{"swp100": {1}}),
-		"the declared trunk must carry the VLAN assigned to the default Subnet")
+	Expect(state.TrunkVLANs["swp100"]).To(ContainElement(subnetVLAN),
+		"the declared trunk must carry the VLAN assigned to the test Subnet")
 
 	AddReportEntry("AgentlessNet fixture switch state", map[string]any{
-		"vlans": state.VLANs, "trunkPorts": state.TrunkPorts, "trunkVlans": state.TrunkVLANs,
+		"testSubnetVLAN": subnetVLAN, "vlans": state.VLANs,
+		"trunkPorts": state.TrunkPorts, "trunkVlans": state.TrunkVLANs,
 	})
-	AddReportEntry("AgentlessNet fixture workspace", workspace)
+
+	return subnetVLAN
 }
 
-// ExpectNetrisFixtureState confirms successful AWX jobs changed the chart-installed fake controller.
-func ExpectNetrisFixtureState(ctx SpecContext, environment *harness.Environment) {
+type agentlessProviderIDs struct {
+	VirtualNetworks []string `json:"virtual_networks"`
+	Subnets         []string `json:"subnets"`
+	ExternalIPs     []string `json:"external_ips"`
+	NATGateways     []string `json:"nat_gateways"`
+}
+
+type agentlessSubnetState struct {
+	VLANID int    `json:"vlan_id"`
+	Phase  string `json:"phase"`
+}
+
+type agentlessProviderState struct {
+	VirtualNetworks map[string]bool                  `json:"virtual_networks"`
+	Subnets         map[string]*agentlessSubnetState `json:"subnets"`
+	ExternalIPs     map[string]bool                  `json:"external_ips"`
+	NATGateways     map[string]bool                  `json:"nat_gateways"`
+}
+
+// agentlessResourceIDs collects API IDs from the tenant resources under test.
+func agentlessResourceIDs(resources []osacv1.NetworkResourceObject) agentlessProviderIDs {
 	GinkgoHelper()
 
+	var ids agentlessProviderIDs
+
+	for _, resource := range resources {
+		switch resource.(type) {
+		case *osacv1.VirtualNetwork:
+			ids.VirtualNetworks = append(ids.VirtualNetworks, networkResourceID(resource, "virtualnetwork"))
+		case *osacv1.Subnet:
+			ids.Subnets = append(ids.Subnets, networkResourceID(resource, "subnet"))
+		case *osacv1.ExternalIP:
+			ids.ExternalIPs = append(ids.ExternalIPs, networkResourceID(resource, "externalip"))
+		case *osacv1.NATGateway:
+			ids.NATGateways = append(ids.NATGateways, networkResourceID(resource, "natgateway"))
+		}
+	}
+
+	Expect(ids.VirtualNetworks).NotTo(BeEmpty(), "the tenant must have a test VirtualNetwork")
+	Expect(ids.Subnets).To(HaveLen(1), "the tenant must have one test Subnet")
+	Expect(ids.ExternalIPs).NotTo(BeEmpty(), "the tenant must have a test ExternalIP")
+	Expect(ids.NATGateways).NotTo(BeEmpty(), "the tenant must have a test NATGateway")
+
+	return ids
+}
+
+// networkResourceID returns a networking API ID from the label OSAC puts on its hub resource.
+func networkResourceID(resource osacv1.NetworkResourceObject, kind string) string {
+	GinkgoHelper()
+
+	id := resource.GetLabels()["osac.openshift.io/"+kind+"-uuid"]
+	Expect(id).NotTo(BeEmpty(), "%s must carry its OSAC API ID label", resource.GetName())
+
+	return id
+}
+
+// readAgentlessFixtureFile reads shared provider state from the selected Kind node.
+func readAgentlessFixtureFile(ctx context.Context, relativePath string) []byte {
+	GinkgoHelper()
+
+	containerTool := os.Getenv("CONTAINER_TOOL")
+	clusterName := os.Getenv("KIND_CLUSTER_NAME")
+	nodePath := os.Getenv("AGENTLESS_FIXTURE_NODE_PATH")
+
+	Expect(containerTool).To(BeElementOf("podman", "docker"),
+		"CONTAINER_TOOL must select podman or docker")
+	Expect(clusterName).To(MatchRegexp(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`),
+		"the Makefile must select a valid Kind cluster name")
+	Expect(nodePath).To(Equal("/osac-agentless-fixture"),
+		"the Makefile must set the fixed AgentlessNet node path")
+	Expect(relativePath).To(BeElementOf("caas/network.sqlite3", "caas/switch.json"),
+		"only known AgentlessNet fixture files may be read")
+
+	switch containerTool {
+	case "podman":
+		return readAgentlessFixtureFileWithRuntime(ctx, "podman", clusterName, nodePath, relativePath)
+	case "docker":
+		return readAgentlessFixtureFileWithRuntime(ctx, "docker", clusterName, nodePath, relativePath)
+	default:
+		Fail("CONTAINER_TOOL must select podman or docker")
+		return nil
+	}
+}
+
+func readAgentlessFixtureFileWithRuntime(
+	ctx context.Context,
+	runtime string,
+	clusterName string,
+	nodePath string,
+	relativePath string,
+) []byte {
+	GinkgoHelper()
+
+	// #nosec G204 G702 -- fixed runtime, validated data arguments, and no shell are used.
+	command := exec.CommandContext(ctx, runtime, "exec", "--user", "0",
+		clusterName+"-control-plane", "cat", "--", nodePath+"/"+relativePath)
+	body, err := command.Output()
+	Expect(err).NotTo(HaveOccurred(), "read AgentlessNet provider state from the Kind node")
+
+	return body
+}
+
+// inspectAgentlessProviderState reads the requested API IDs from the provider's SQLite database.
+func inspectAgentlessProviderState(
+	ctx context.Context,
+	database []byte,
+	ids agentlessProviderIDs,
+) agentlessProviderState {
+	GinkgoHelper()
+
+	idsJSON, err := json.Marshal(ids)
+	Expect(err).NotTo(HaveOccurred(), "encode test resource IDs for the AgentlessNet state query")
+
+	const query = `
+import json, sqlite3, sys, tempfile
+ids = json.loads(sys.argv[1])
+with tempfile.NamedTemporaryFile() as file:
+    file.write(sys.stdin.buffer.read())
+    file.flush()
+    db = sqlite3.connect(file.name)
+    result = {}
+    for table, resource_ids in (
+        ("virtual_networks", ids["virtual_networks"]),
+        ("subnets", ids["subnets"]),
+        ("external_ips", ids["external_ips"]),
+        ("nat_gateways", ids["nat_gateways"]),
+    ):
+        result[table] = {}
+        for resource_id in resource_ids:
+            columns = "vlan_id, phase" if table == "subnets" else "1"
+            row = db.execute(f"SELECT {columns} FROM {table} WHERE uid = ?", (resource_id,)).fetchone()
+            if table == "subnets":
+                result[table][resource_id] = None if row is None else {"vlan_id": row[0], "phase": row[1]}
+            else:
+                result[table][resource_id] = row is not None
+    print(json.dumps(result))
+`
+
+	// #nosec G204 -- the script is fixed; resource IDs are data and SQL uses bound parameters.
+	command := exec.CommandContext(ctx, "python3", "-c", query, string(idsJSON))
+	command.Stdin = bytes.NewReader(database)
+	output, err := command.Output()
+	Expect(err).NotTo(HaveOccurred(), "query AgentlessNet state for the test resource IDs")
+
+	var state agentlessProviderState
+
+	Expect(json.Unmarshal(output, &state)).To(Succeed(), "decode the AgentlessNet provider state query")
+
+	return state
+}
+
+// ExpectAgentlessFixtureCleanup verifies test-owned rows and switch VLANs were removed.
+func ExpectAgentlessFixtureCleanup(
+	ctx SpecContext,
+	resources []osacv1.NetworkResourceObject,
+	subnetVLAN int,
+) {
+	GinkgoHelper()
+
+	database := readAgentlessFixtureFile(ctx, "caas/network.sqlite3")
+	providerState := inspectAgentlessProviderState(ctx, database, agentlessResourceIDs(resources))
+
+	for id, exists := range providerState.VirtualNetworks {
+		Expect(exists).To(BeFalse(), "AgentlessNet must remove the test VirtualNetwork %s", id)
+	}
+
+	for id, state := range providerState.Subnets {
+		Expect(state).To(BeNil(), "AgentlessNet must remove the test Subnet %s", id)
+	}
+
+	for id, exists := range providerState.ExternalIPs {
+		Expect(exists).To(BeFalse(), "AgentlessNet must remove the test ExternalIP %s", id)
+	}
+
+	for id, exists := range providerState.NATGateways {
+		Expect(exists).To(BeFalse(), "AgentlessNet must remove the test NATGateway %s", id)
+	}
+
+	if subnetVLAN == 0 {
+		return
+	}
+
+	body := readAgentlessFixtureFile(ctx, "caas/switch.json")
+
+	var state struct {
+		TrunkVLANs map[string][]int `json:"trunk_vlans"`
+	}
+
+	Expect(json.Unmarshal(body, &state)).To(Succeed())
+	Expect(state.TrunkVLANs["swp100"]).NotTo(ContainElement(subnetVLAN),
+		"the declared trunk must release the test Subnet's VLAN after tenant deletion")
+}
+
+// ExpectNetrisFixtureState confirms test-owned resources exist in the fake controller.
+func ExpectNetrisFixtureState(
+	ctx SpecContext,
+	environment *harness.Environment,
+	resources []osacv1.NetworkResourceObject,
+) {
+	GinkgoHelper()
+
+	state, err := readNetrisFixtureState(ctx, environment)
+	Expect(err).NotTo(HaveOccurred(), "read the Netris fixture's recorded state")
+
+	if err != nil {
+		return
+	}
+
+	expected := netrisResourceNames(resources)
+	actual, err := matchingNetrisResourceNames(state, expected)
+	Expect(err).NotTo(HaveOccurred(), "decode Netris objects for the test resources")
+
+	if err != nil {
+		return
+	}
+
+	for collection, names := range expected {
+		Expect(actual[collection]).To(HaveLen(len(names)),
+			"successful Netris jobs must create one of this test's %s objects per resource", collection)
+
+		for _, name := range names {
+			Expect(actual[collection]).To(ContainElement(name),
+				"successful Netris jobs must create %s for this test", name)
+		}
+	}
+
+	AddReportEntry("Netris fixture resources", expected)
+}
+
+// ExpectNetrisFixtureCleanup verifies provider objects created for this tenant were removed.
+func ExpectNetrisFixtureCleanup(
+	ctx SpecContext,
+	environment *harness.Environment,
+	resources []osacv1.NetworkResourceObject,
+) {
+	GinkgoHelper()
+
+	expected := netrisResourceNames(resources)
+
+	Eventually(func(g Gomega) {
+		state, err := readNetrisFixtureState(ctx, environment)
+		g.Expect(err).NotTo(HaveOccurred(), "read Netris state after the tenant delete")
+
+		if err != nil {
+			return
+		}
+
+		actual, err := matchingNetrisResourceNames(state, expected)
+		g.Expect(err).NotTo(HaveOccurred(), "decode Netris objects for the test resources")
+
+		if err != nil {
+			return
+		}
+
+		for collection := range expected {
+			g.Expect(actual[collection]).To(BeEmpty(),
+				"Netris must remove this tenant's %s objects", collection)
+		}
+	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3*time.Minute).
+		Should(Succeed(), "Netris must remove this tenant's provider objects")
+}
+
+type netrisFixtureObject struct {
+	Name string `json:"name"`
+}
+
+// netrisResourceNames maps the test resources to the Netris names produced from their API IDs.
+func netrisResourceNames(resources []osacv1.NetworkResourceObject) map[string][]string {
+	GinkgoHelper()
+
+	expected := map[string][]string{
+		"vpcs":         {},
+		"allocations":  {},
+		"ipam_subnets": {},
+		"vnets":        {},
+		"nats":         {},
+	}
+
+	for _, resource := range resources {
+		switch resource := resource.(type) {
+		case *osacv1.VirtualNetwork:
+			id := networkResourceID(resource, "virtualnetwork")
+			expected["vpcs"] = append(expected["vpcs"], "osac-vn-"+id)
+			expected["allocations"] = append(expected["allocations"], "osac-vn-"+id)
+		case *osacv1.Subnet:
+			id := networkResourceID(resource, "subnet")
+			expected["ipam_subnets"] = append(expected["ipam_subnets"], "osac-sn-"+id)
+			expected["vnets"] = append(expected["vnets"], "osac-sn-"+id)
+		case *osacv1.ExternalIP:
+			id := networkResourceID(resource, "externalip")
+			expected["ipam_subnets"] = append(expected["ipam_subnets"], "osac-eip-"+id)
+		case *osacv1.NATGateway:
+			id := networkResourceID(resource, "natgateway")
+			expected["nats"] = append(expected["nats"], "osac-natgw-"+id)
+		}
+	}
+
+	for collection, names := range expected {
+		Expect(names).NotTo(BeEmpty(), "test resources must identify Netris %s objects", collection)
+	}
+
+	return expected
+}
+
+// matchingNetrisResourceNames returns only provider names derived from the test resources.
+func matchingNetrisResourceNames(
+	state map[string]json.RawMessage,
+	expected map[string][]string,
+) (map[string][]string, error) {
+	actual := make(map[string][]string, len(expected))
+	for collection, expectedNames := range expected {
+		var objects []netrisFixtureObject
+
+		if err := json.Unmarshal(state[collection], &objects); err != nil {
+			return nil, fmt.Errorf("read Netris %s: %w", collection, err)
+		}
+
+		for _, object := range objects {
+			for _, name := range expectedNames {
+				if object.Name == name {
+					actual[collection] = append(actual[collection], object.Name)
+				}
+			}
+		}
+	}
+
+	return actual, nil
+}
+
+// readNetrisFixtureState returns the fake controller's current resource collections.
+func readNetrisFixtureState(
+	ctx context.Context,
+	environment *harness.Environment,
+) (map[string]json.RawMessage, error) {
 	tlsSecret, err := environment.Kube.CoreV1().Secrets(environment.Namespace).Get(
 		ctx, "caas-it-netris-fake-tls", metav1.GetOptions{},
 	)
-	Expect(err).NotTo(HaveOccurred(), "the providers chart must install the Netris fixture TLS certificate")
+	if err != nil {
+		return nil, fmt.Errorf("get the Netris fixture TLS Secret: %w", err)
+	}
 
 	caPEM := tlsSecret.Data["ca.crt"]
-	Expect(caPEM).NotTo(BeEmpty(), "the Netris fixture TLS Secret must contain its CA certificate")
+	if len(caPEM) == 0 {
+		return nil, fmt.Errorf("the Netris fixture TLS Secret has no CA certificate")
+	}
 
 	port, stopPortForward, err := startNetrisAdminPortForward(ctx, environment.Namespace)
-	Expect(err).NotTo(HaveOccurred(), "forward the chart-installed Netris fixture admin endpoint")
-	DeferCleanup(stopPortForward)
+	if err != nil {
+		return nil, fmt.Errorf("forward the Netris fixture admin endpoint: %w", err)
+	}
+	defer stopPortForward()
 
 	serverName := fmt.Sprintf("caas-it-netris-fake.%s.svc.cluster.local", environment.Namespace)
+
 	stateBody, err := getNetrisFixtureAdmin(ctx, port, serverName, caPEM, "/__admin/state")
-	Expect(err).NotTo(HaveOccurred(), "read the Netris fixture's recorded state")
+	if err != nil {
+		return nil, fmt.Errorf("get the Netris fixture state: %w", err)
+	}
 
 	var state map[string]json.RawMessage
 
-	Expect(json.Unmarshal(stateBody, &state)).To(Succeed())
-
-	counts := map[string]int{}
-
-	for _, collection := range []string{"vpcs", "allocations", "ipam_subnets", "vnets", "nats"} {
-		var objects []json.RawMessage
-
-		Expect(json.Unmarshal(state[collection], &objects)).To(Succeed(), "fixture state must include %s", collection)
-		Expect(objects).NotTo(BeEmpty(), "production manager jobs must create %s in the fixture", collection)
-		counts[collection] = len(objects)
+	if err := json.Unmarshal(stateBody, &state); err != nil {
+		return nil, fmt.Errorf("decode the Netris fixture state: %w", err)
 	}
 
-	AddReportEntry("Netris fixture resource counts", counts)
-
-	callsBody, err := getNetrisFixtureAdmin(ctx, port, serverName, caPEM, "/__admin/calls")
-	Expect(err).NotTo(HaveOccurred(), "read Netris fixture operation history")
-
-	var calls [][]json.RawMessage
-
-	Expect(json.Unmarshal(callsBody, &calls)).To(Succeed())
-
-	observedCalls := map[string]bool{}
-
-	for _, call := range calls {
-		if len(call) < 2 {
-			continue
-		}
-
-		var method, path string
-
-		if json.Unmarshal(call[0], &method) == nil && json.Unmarshal(call[1], &path) == nil {
-			observedCalls[method+" "+path] = true
-		}
-	}
-
-	for _, operation := range []string{
-		"POST /api/v2/vpc",
-		"POST /api/v2/ipam/allocation",
-		"POST /api/v2/ipam/subnet",
-		"POST /api/v2/vnet",
-		"POST /api/v2/nat",
-	} {
-		Expect(observedCalls).To(HaveKey(operation), "production Netris jobs must issue %s", operation)
-	}
-
-	AddReportEntry("Netris fixture operations", []string{
-		"POST /api/v2/vpc",
-		"POST /api/v2/ipam/allocation",
-		"POST /api/v2/ipam/subnet",
-		"POST /api/v2/vnet",
-		"POST /api/v2/nat",
-	})
+	return state, nil
 }
 
 // getNetrisFixtureAdmin calls one of the loopback-only fake-controller endpoints.

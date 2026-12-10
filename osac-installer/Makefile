@@ -1869,8 +1869,8 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 			--show-only templates/vast-node.yaml)"; \
 		rg -q 'serviceAccountName: csi-driver-vast-node-nfs' <<< "$$nfs_node"; \
 		test "$$(rg -c '^          resources:$$' <<< "$$nfs_node")" -eq 2; \
-		rg -Uq 'name: csi-nfs-services(\n.*)*?\n {10}resources:\n {12}limits:\n {14}cpu: 100m\n {14}memory: 128Mi' <<< "$$nfs_node"; \
-		rg -Uq 'name: vast-csi-node(\n.*)*?\n {10}resources:\n {12}limits:\n {14}cpu: 500m\n {14}memory: 500Mi' <<< "$$nfs_node"; \
+		rg -Uq 'name: csi-nfs-services(\n {10,}.*)*?\n {10}resources:\n {12}limits:\n {14}cpu: 100m\n {14}memory: 128Mi' <<< "$$nfs_node"; \
+		rg -Uq 'name: vast-csi-node(\n {10,}.*)*?\n {10}resources:\n {12}limits:\n {14}cpu: 500m\n {14}memory: 500Mi' <<< "$$nfs_node"; \
 		nfs_sockets="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
 			--show-only templates/node-daemonset.yaml \
 			--set node.vendorSockets=vast/NFS=/var/lib/kubelet/custom/csi.sock)"; \

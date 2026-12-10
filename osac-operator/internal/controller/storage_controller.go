@@ -1313,8 +1313,15 @@ func (r *StorageReconciler) handleCaaSDelete(ctx context.Context, tenant *v1alph
 		} else {
 			provCtx := provisioning.WithAdminKubeconfig(ctx, string(kubeconfig))
 
-			result, done, err := provisioning.RunDeprovisioningLifecycle(provCtx, r.ClusterStorageProvider, co,
-				&co.Status.ClusterStorageJobs, r.MaxJobHistory, r.StatusPollInterval)
+			var result ctrl.Result
+			var done bool
+			if canLaunchCaaSDeprovisioning(ctx) {
+				result, done, err = provisioning.RunDeprovisioningLifecycle(provCtx, r.ClusterStorageProvider, co,
+					&co.Status.ClusterStorageJobs, r.MaxJobHistory, r.StatusPollInterval)
+			} else {
+				result, done, err = provisioning.PollDeprovisioningWithoutLaunch(provCtx, r.ClusterStorageProvider, co,
+					&co.Status.ClusterStorageJobs, r.StatusPollInterval)
+			}
 			if err != nil {
 				if updateErr := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); updateErr != nil {
 					log.Error(updateErr, "failed to update ClusterOrder status after teardown error", "clusterOrder", co.Name)
@@ -1359,18 +1366,20 @@ func canDeprovisionConnectionlessVASTNFS(ctx context.Context) bool {
 }
 
 func shouldSkipCaaSDeprovisioningWithoutConnections(ctx context.Context, jobs []v1alpha1.JobStatus) bool {
-	return len(provisioning.StorageBackendConnectionsFromContext(ctx)) == 0 &&
-		!canDeprovisionConnectionlessVASTNFS(ctx) && !hasActiveDeprovisionJob(jobs)
+	return !canLaunchCaaSDeprovisioning(ctx) && !hasActiveDeprovisionJob(jobs)
 }
 
 func shouldDeferCaaSDeprovisioningWithoutConnections(ctx context.Context, jobs []v1alpha1.JobStatus) bool {
-	if len(provisioning.StorageBackendConnectionsFromContext(ctx)) != 0 ||
-		canDeprovisionConnectionlessVASTNFS(ctx) {
+	if canLaunchCaaSDeprovisioning(ctx) {
 		return false
 	}
 	latestJob := provisioning.FindLatestJobByType(jobs, v1alpha1.JobTypeDeprovision)
 	return latestJob != nil && latestJob.State.IsTerminal() &&
 		!latestJob.State.IsSuccessful() && latestJob.BlockDeletionOnFailure
+}
+
+func canLaunchCaaSDeprovisioning(ctx context.Context) bool {
+	return len(provisioning.StorageBackendConnectionsFromContext(ctx)) != 0 || canDeprovisionConnectionlessVASTNFS(ctx)
 }
 
 func (r *StorageReconciler) removeTenantClusterStorageEntry(tenant *v1alpha1.Tenant, clusterName string) {

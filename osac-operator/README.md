@@ -161,10 +161,15 @@ the issuing CA PEM, then set `vendorCSI.tls.caBundle.configMap` and
 
 Deployments outside the operator Helm chart must mount the issuing CA and set
 `OSAC_VENDOR_CSI_CA_FILE` to its file path. Mount the containing directory so the
-operator can read the current bundle on every NFS operation. If NFS create or
-delete waits for trust, check the mounted CA file and make sure the Service
-certificate matches the configured route. The operator retries once trust is
-available.
+operator can read the current bundle on every NFS operation. Add the
+`osac.openshift.io/vast-nfs-client: "true"` label to the operator's Pod template
+so the NFS NetworkPolicy allows ingress from it. If the operator runs outside
+the `osac` namespace, set `vast.protocols.nfs.networkPolicy.operatorNamespace`
+in the `csi-backends` chart to the operator's namespace.
+
+If NFS create or delete waits for trust, check the mounted CA file and make sure
+the Service certificate matches the configured route. The operator retries once
+trust is available.
 
 ### Namespaces
 

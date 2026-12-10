@@ -56,7 +56,8 @@ def check_service_client_reconciliation(infra, clients):
                 assert set(patch["data"]) == {"osac-aap-secret-reader"}
                 reader_secret = base64.b64decode(patch["data"]["osac-aap-secret-reader"]).decode()
                 assert len(reader_secret) == 24
-                (state / "reader-created").write_text("true")
+                (state / "reader-secret").write_text(reader_secret)
+                print("secret/keycloak-client-secrets patched")
             sys.exit()
 
         url = next(arg for arg in args if arg.startswith("https://"))
@@ -80,7 +81,7 @@ def check_service_client_reconciliation(infra, clients):
                 if os.environ.get("READER_TEST_EXISTING"):
                     assert client_secret == "existing-reader-fixture"
                 else:
-                    assert len(client_secret) == 24
+                    assert client_secret == (state / "reader-secret").read_text()
             elif os.environ.get("READER_TEST_EXISTING"):
                 raise AssertionError(f"unexpected client {client['clientId']}")
             else:
@@ -113,7 +114,7 @@ def check_service_client_reconciliation(infra, clients):
         assert result.returncode != 0 and not calls.exists()
 
         subprocess.run(hook, env=env, check=True, timeout=30)
-        assert (state / "reader-created").read_text() == "true"
+        assert (state / "reader-secret").is_file()
         for client in clients:
             expected = {key: value for key, value in client.items() if key != "secret"}
             actual = json.loads((state / ("client-" + client["clientId"])).read_text())

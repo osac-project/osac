@@ -152,7 +152,12 @@ spec:
           resources:
             {{- toYaml .Values.vendors.vast.protocols.nfs.resources.nfsServices | nindent 12 }}
           securityContext:
+            # rpcbind and rpc.statd run as root on the host network, bind port
+            # 111 and other ports below 1024, and register with the host's
+            # portmapper for NFSv3 locking. The vendor chart runs this
+            # container privileged for the same reason.
             privileged: true
+            # Kubernetes rejects privileged: true with this set to false.
             allowPrivilegeEscalation: true
         - name: vast-csi-node
           image: {{ $image | quote }}
@@ -181,9 +186,15 @@ spec:
           resources:
             {{- toYaml .Values.vendors.vast.protocols.nfs.resources.plugin | nindent 12 }}
           securityContext:
+            # The plugin mounts NFS exports into kubelet pod directories on
+            # the host; Bidirectional mount propagation on kubelet-dir below
+            # requires a privileged container.
             privileged: true
             capabilities:
+              # mount(2) and umount(2) need CAP_SYS_ADMIN. It is implied by
+              # privileged and listed explicitly as in the vendor chart.
               add: ["SYS_ADMIN"]
+            # Kubernetes rejects privileged: true with this set to false.
             allowPrivilegeEscalation: true
           volumeMounts:
             - name: vast-socket-dir

@@ -83,7 +83,12 @@ renders as before from `vendors.vast.config`. Setting
 socket under `vendors.vast.node.socketPath` plus `-nfs`, host networking, and a
 `csi-nfs-services` sidecar running statd and rpcbind. It runs as its own
 ServiceAccount `<fullname>-vast-node-nfs` with its own SCC, so host networking
-stays off in the shared node SCC. It never mounts
+stays off in the shared node SCC. Both containers run privileged and as root,
+as in the vendor chart: the plugin mounts NFS exports into kubelet pod
+directories with Bidirectional mount propagation (`SYS_ADMIN` for mount(2)),
+and the sidecar's rpcbind and rpc.statd bind privileged ports on the host
+network. `allowPrivilegeEscalation` stays true because Kubernetes rejects
+`privileged: true` without it. It never mounts
 `vendors.vast.config.credentialsSecret`. The node DaemonSet's `--vendor-sockets`
 then adds `vast/nfs=<socket>` to `node.vendorSockets`, unless that value already
 has a `vast/nfs` entry. A `controller.vendorControllers` value supplied at

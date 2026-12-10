@@ -22,12 +22,19 @@ metadata:
   labels:
     {{- include "csi-driver.labels" . | nindent 4 }}
     app.kubernetes.io/component: node
+# Both containers run privileged: the plugin mounts NFS into kubelet pod
+# directories with Bidirectional propagation, and the sidecar runs rpcbind and
+# rpc.statd on privileged host ports (vast-node.yaml).
 allowPrivilegedContainer: true
+# The kubelet directory and the plugin socket directory are host paths.
 allowHostDirVolumePlugin: true
+# NFS mounts and statd/rpcbind use the node's network.
 allowHostNetwork: true
 allowHostPorts: false
 allowHostPID: false
 allowHostIPC: false
+# The vendor image runs as root, which mount(2) and rpcbind require, so the
+# containers set no runAsNonRoot or fixed UID.
 runAsUser:
   type: RunAsAny
 seLinuxContext:

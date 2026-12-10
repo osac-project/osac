@@ -16,7 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func maasWorkloadClusterCacheOptions(namespace string) cache.Options {
+func workloadClusterCacheOptions(namespace string) cache.Options {
 	return cache.Options{
 		ByObject: map[client.Object]cache.ByObject{
 			&v1alpha1.WorkloadCluster{}: {

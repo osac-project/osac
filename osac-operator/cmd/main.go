@@ -1326,7 +1326,7 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 	var cacheOptions []cache.Options
 	if fulfillmentServerAddress != "" {
 		if namespace := os.Getenv(envTenantNamespace); namespace != "" {
-			cacheOptions = append(cacheOptions, maasWorkloadClusterCacheOptions(namespace))
+			cacheOptions = append(cacheOptions, workloadClusterCacheOptions(namespace))
 		}
 	}
 	if helpers.GetEnvWithDefault(envEnableFulfillmentTrust, false) && ctrlFlags.Cluster {

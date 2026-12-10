@@ -409,7 +409,6 @@ oc get nodes
 - **Snapshot-based** — each cluster is a copy-on-write clone with unique certs
 - **Transactional** — failed boots auto-rollback, no orphaned VMs
 - **Parallel** — boot multiple clusters simultaneously
-- **Refresh** — update the OSAC stack to latest with `refresh-after-snapshot.py`
 
 ---
 

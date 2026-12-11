@@ -66,16 +66,27 @@ def modes_allowed(condition, config, modes_of_job):
         comparison = COMPARISON.fullmatch(term)
         if comparison:
             key, operator, value = comparison.groups()
-            if key in config:
-                allowed &= {
-                    mode
-                    for mode in MODES
-                    if (config[key][mode] == value) == (operator == "==")
-                }
+            if key not in config:
+                raise ValueError(f"`{key}` is not a configuration key (in `{term}`)")
+            allowed &= {
+                mode
+                for mode in MODES
+                if (config[key][mode] == value) == (operator == "==")
+            }
             continue
         succeeded = JOB_SUCCEEDED.fullmatch(term)
         if succeeded and succeeded.group(1) in jobs_known(modes_of_job):
             allowed &= modes_of_job(succeeded.group(1))
+            continue
+        # A term that reads a configuration key in any other form would be
+        # taken as true. A group in parentheses is left alone, as documented.
+        if not term.startswith("(") and any(
+            key in config for key in CONFIG_READ.findall(term)
+        ):
+            raise ValueError(
+                f"unsupported condition `{term}`: compare the key with == or != "
+                "to a quoted string"
+            )
     return allowed
 
 
@@ -147,6 +158,14 @@ def main():
     for key in sorted(set(config) - used):
         errors.append(f"config.{key}: nothing in the workflow reads it")
 
+    # A misspelled `needs.prepare.outputs.<name>` reads as an empty string.
+    prepare_outputs = set(jobs["prepare"].get("outputs") or {})
+    for name, job in jobs.items():
+        for text in strings(job):
+            for key in re.findall(r"needs\.prepare\.outputs\.([a-z-]+)", text):
+                if key not in prepare_outputs:
+                    errors.append(f"{name}: reads `needs.prepare.outputs.{key}`, which prepare does not define")
+
     # The mode is compared in one place only.
     for name, job in jobs.items():
         for index, step in enumerate(job.get("steps") or []):
@@ -161,10 +180,17 @@ def main():
     # Modes per job, following `needs.<job>.result == 'success'` terms.
     job_modes = {}
 
+    def safe_modes(name, condition):
+        try:
+            return modes_allowed(condition, config, resolve)
+        except ValueError as error:
+            errors.append(f"{name}: {error}")
+            return set(MODES)
+
     def resolve(name):
         if name not in job_modes:
             job_modes[name] = set(MODES)  # guards a cycle; GitHub rejects one anyway
-            job_modes[name] = modes_allowed(jobs[name].get("if"), config, resolve)
+            job_modes[name] = safe_modes(name, jobs[name].get("if"))
         return job_modes[name]
 
     resolve.known = jobs.keys()
@@ -173,7 +199,7 @@ def main():
         modes = resolve(name)
         rows.append((name, modes))
         for step in job.get("steps") or []:
-            step_modes = modes & modes_allowed(step.get("if"), config, resolve)
+            step_modes = modes & safe_modes(name, step.get("if"))
             if step_modes != modes:
                 rows.append((f"{name}::{step.get('name', step.get('id', '?'))}", step_modes))
 

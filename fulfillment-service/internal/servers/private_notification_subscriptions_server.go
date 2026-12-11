@@ -255,18 +255,22 @@ func (s *PrivateNotificationSubscriptionsServer) Delete(ctx context.Context,
 	getRequest := &privatev1.NotificationSubscriptionsGetRequest{}
 	getRequest.SetId(request.GetId())
 	var getResponse *privatev1.NotificationSubscriptionsGetResponse
-	if getErr := s.generic.Get(ctx, getRequest, &getResponse); getErr == nil {
-		ref := getResponse.GetObject().GetStatus().GetSigningSecret()
-		err = s.generic.Delete(ctx, request, &response)
-		if err != nil {
+	getErr := s.generic.Get(ctx, getRequest, &getResponse)
+	if getErr != nil {
+		if grpcstatus.Code(getErr) == grpccodes.NotFound {
+			err = s.generic.Delete(ctx, request, &response)
 			return
 		}
-		if cleanupErr := s.deleteSigningSecret(ctx, ref); cleanupErr != nil {
-			err = cleanupErr
-		}
+		return nil, getErr
+	}
+	ref := getResponse.GetObject().GetStatus().GetSigningSecret()
+	err = s.generic.Delete(ctx, request, &response)
+	if err != nil {
 		return
 	}
-	err = s.generic.Delete(ctx, request, &response)
+	if cleanupErr := s.deleteSigningSecret(ctx, ref); cleanupErr != nil {
+		err = cleanupErr
+	}
 	return
 }
 

@@ -18,7 +18,7 @@ import (
 	"sync"
 
 	"github.com/google/cel-go/cel"
-	"github.com/google/cel-go/checker"
+	celast "github.com/google/cel-go/common/ast"
 )
 
 // AttrNames are the string CEL variables available in subscription filters.
@@ -34,8 +34,6 @@ var AttrNames = []string{
 const (
 	// MaxFilterLength rejects oversized filter text before compile.
 	MaxFilterLength = 2048
-	// FilterCostLimit bounds estimated and runtime CEL cost.
-	FilterCostLimit = 100_000
 )
 
 var (
@@ -44,18 +42,11 @@ var (
 	envErr  error
 )
 
-type filterCostEstimator struct{}
-
-func (filterCostEstimator) EstimateSize(checker.AstNode) *checker.SizeEstimate { return nil }
-
-func (filterCostEstimator) EstimateCallCost(string, string, *checker.AstNode, []checker.AstNode) *checker.CallEstimate {
-	return nil
-}
-
 // NewEnv returns the shared CEL environment for subscription webhook filters.
 func NewEnv() (*cel.Env, error) {
 	envOnce.Do(func() {
-		opts := make([]cel.EnvOption, 0, len(AttrNames))
+		opts := make([]cel.EnvOption, 0, len(AttrNames)+1)
+		opts = append(opts, cel.ClearMacros())
 		for _, name := range AttrNames {
 			opts = append(opts, cel.Variable(name, cel.StringType))
 		}
@@ -64,7 +55,7 @@ func NewEnv() (*cel.Env, error) {
 	return env, envErr
 }
 
-// CompileFilter compiles a subscription CEL filter with cost limits.
+// CompileFilter compiles a subscription CEL filter.
 func CompileFilter(filter string) (cel.Program, error) {
 	if filter == "" {
 		return nil, fmt.Errorf("filter is required")
@@ -83,17 +74,10 @@ func CompileFilter(filter string) (cel.Program, error) {
 	if ast.OutputType() != cel.BoolType {
 		return nil, fmt.Errorf("filter must evaluate to bool")
 	}
-	est, err := celEnv.EstimateCost(ast, filterCostEstimator{})
-	if err != nil {
-		return nil, fmt.Errorf("invalid filter: %w", err)
+	if err := rejectComprehensions(ast); err != nil {
+		return nil, err
 	}
-	if est.Max > FilterCostLimit {
-		return nil, fmt.Errorf("filter exceeds cost limit of %d", FilterCostLimit)
-	}
-	prg, err := celEnv.Program(ast,
-		cel.CostLimit(FilterCostLimit),
-		cel.InterruptCheckFrequency(100),
-	)
+	prg, err := celEnv.Program(ast)
 	if err != nil {
 		return nil, fmt.Errorf("invalid filter: %w", err)
 	}
@@ -104,4 +88,12 @@ func CompileFilter(filter string) (cel.Program, error) {
 func ValidateFilter(filter string) error {
 	_, err := CompileFilter(filter)
 	return err
+}
+
+func rejectComprehensions(parsed *cel.Ast) error {
+	root := celast.NavigateAST(parsed.NativeRep())
+	if len(celast.MatchDescendants(root, celast.KindMatcher(celast.ComprehensionKind))) > 0 {
+		return fmt.Errorf("filter must not use loops or comprehensions")
+	}
+	return nil
 }

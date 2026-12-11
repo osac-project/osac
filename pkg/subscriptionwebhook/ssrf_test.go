@@ -58,15 +58,24 @@ func TestIsBlockedIP(t *testing.T) {
 }
 
 func TestLookupPublicIPsHonorsCanceledContext(t *testing.T) {
+	orig := lookupIPAddr
+	t.Cleanup(func() { lookupIPAddr = orig })
+	lookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := LookupPublicIPs(ctx, "example.invalid")
+	_, err := LookupPublicIPs(ctx, "unused.example")
 	if err == nil {
 		t.Fatal("expected canceled context to fail lookup")
 	}
-	if !errorsIsHostLookup(err) && ctx.Err() == nil {
-		// Lookup should surface cancellation via ErrHostLookup wrap or ctx err.
-		t.Fatalf("unexpected error: %v", err)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+	if !errors.Is(err, ErrHostLookup) {
+		t.Fatalf("expected ErrHostLookup wrap, got %v", err)
 	}
 }
 
@@ -80,9 +89,4 @@ func TestWithDNSDeadlineAddsTimeout(t *testing.T) {
 	if time.Until(deadline) > dnsLookupTimeout {
 		t.Fatalf("deadline too far: %v", time.Until(deadline))
 	}
-}
-
-func errorsIsHostLookup(err error) bool {
-	return err != nil && (errors.Is(err, ErrHostLookup) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, context.DeadlineExceeded))
 }

@@ -166,7 +166,10 @@ func (w *Worker) promoteRetained(ctx context.Context) error {
 			}
 			delivery.GetStatus().SetState(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING)
 			delivery.GetStatus().SetNextAttemptTime("")
-			if err := w.updateDelivery(ctx, delivery, "status.state", "status.next_attempt_time"); err != nil {
+			// Unpause starts a new sustained-failure window.
+			delivery.GetStatus().SetFirstFailureTime("")
+			if err := w.updateDelivery(ctx, delivery,
+				"status.state", "status.next_attempt_time", "status.first_failure_time"); err != nil {
 				w.logger.ErrorContext(ctx, "Failed to promote retained delivery",
 					slog.String("delivery_id", delivery.GetId()),
 					slog.Any("error", err),
@@ -354,6 +357,18 @@ func (w *Worker) recordFailure(ctx context.Context, delivery *privatev1.Notifica
 		firstFailure = now
 		status.SetFirstFailureTime(now.Format(time.RFC3339))
 	}
+	// Permanent failures (4xx) must fail the delivery even after the sustained window;
+	// otherwise auto-pause+retain would retry them after unpause.
+	if !retryable {
+		status.SetState(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_FAILED)
+		status.SetNextAttemptTime("")
+		if err := w.updateDelivery(ctx, delivery,
+			"status.state", "status.attempt_count", "status.last_http_status",
+			"status.last_error", "status.first_failure_time", "status.next_attempt_time"); err != nil {
+			return err
+		}
+		return w.updateSubscriptionStatus(ctx, sub, "failed")
+	}
 	if SustainedFailure(firstFailure, now) {
 		// Auto-pause first; retain only after it succeeds so a failed pause stays PENDING.
 		if err := w.autoPause(ctx, sub, "failed"); err != nil {
@@ -364,16 +379,6 @@ func (w *Worker) recordFailure(ctx context.Context, delivery *privatev1.Notifica
 		return w.updateDelivery(ctx, delivery,
 			"status.state", "status.attempt_count", "status.last_http_status",
 			"status.last_error", "status.first_failure_time", "status.next_attempt_time")
-	}
-	if !retryable {
-		status.SetState(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_FAILED)
-		status.SetNextAttemptTime("")
-		if err := w.updateDelivery(ctx, delivery,
-			"status.state", "status.attempt_count", "status.last_http_status",
-			"status.last_error", "status.first_failure_time", "status.next_attempt_time"); err != nil {
-			return err
-		}
-		return w.updateSubscriptionStatus(ctx, sub, "failed")
 	}
 
 	delay := NextAttemptDelay(int(status.GetAttemptCount()))

@@ -22,6 +22,9 @@ func TestValidateFilter(t *testing.T) {
 	if err := ValidateFilter(`kind == "event" && severity == "warning"`); err != nil {
 		t.Fatalf("expected valid filter: %v", err)
 	}
+	if err := ValidateFilter(`title == "warning"`); err != nil {
+		t.Fatalf("expected title equality filter: %v", err)
+	}
 	if err := ValidateFilter(""); err == nil {
 		t.Fatal("expected empty filter error")
 	}
@@ -36,14 +39,9 @@ func TestValidateFilter(t *testing.T) {
 	}
 }
 
-func TestValidateFilterRejectsExpensiveComprehensions(t *testing.T) {
-	// Five nested 10-element all() comprehensions exceed FilterCostLimit.
-	expr := "true"
-	for i := 0; i < 5; i++ {
-		expr = "[1,2,3,4,5,6,7,8,9,10].all(x" + strings.Repeat("x", i) + ", " + expr + ")"
-	}
-	if err := ValidateFilter(expr); err == nil {
-		t.Fatal("expected expensive filter error")
+func TestValidateFilterRejectsComprehensions(t *testing.T) {
+	if err := ValidateFilter(`[1, 2, 3].all(x, true)`); err == nil {
+		t.Fatal("expected comprehension filter error")
 	}
 }
 

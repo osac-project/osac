@@ -147,7 +147,7 @@ func baseSub() *privatev1.NotificationSubscription {
 		Spec: privatev1.NotificationSubscriptionSpec_builder{
 			Channel: privatev1.NotificationSubscriptionChannel_builder{
 				Type:   privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
-				Target: "https://example.com/hook",
+				Target: "https://8.8.8.8/osac-hooks/unit",
 			}.Build(),
 			Filter: `true`,
 		}.Build(),
@@ -194,14 +194,30 @@ func testWorker(d *fakeDeliveries, s *fakeSubs, status int) *Worker {
 
 var _ = Describe("Worker", func() {
 	It("promotes retained deliveries when the subscription is unpaused", func() {
-		d := &fakeDeliveries{items: []*privatev1.NotificationSubscriptionDelivery{
-			baseDelivery(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_RETAINED),
-		}}
+		del := baseDelivery(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_RETAINED)
+		del.GetStatus().SetFirstFailureTime(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC).Format(time.RFC3339))
+		d := &fakeDeliveries{items: []*privatev1.NotificationSubscriptionDelivery{del}}
 		s := &fakeSubs{sub: baseSub()}
 		w := testWorker(d, s, http.StatusOK)
 		Expect(w.promoteRetained(context.Background())).To(Succeed())
 		Expect(d.updates).ToNot(BeEmpty())
 		Expect(d.updates[0].GetStatus().GetState()).To(Equal(
+			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING))
+		Expect(d.updates[0].GetStatus().GetFirstFailureTime()).To(BeEmpty())
+	})
+
+	It("does not re-auto-pause on the first retryable failure after promotion", func() {
+		del := baseDelivery(privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_RETAINED)
+		del.GetStatus().SetFirstFailureTime(time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC).Format(time.RFC3339))
+		d := &fakeDeliveries{items: []*privatev1.NotificationSubscriptionDelivery{del}}
+		s := &fakeSubs{sub: baseSub()}
+		w := testWorker(d, s, http.StatusBadGateway)
+		Expect(w.promoteRetained(context.Background())).To(Succeed())
+		Expect(del.GetStatus().GetFirstFailureTime()).To(BeEmpty())
+		Expect(w.Once(context.Background())).To(Succeed())
+		Expect(s.sub.GetStatus().GetAutoPaused()).To(BeFalse())
+		Expect(d.updates).ToNot(BeEmpty())
+		Expect(d.updates[len(d.updates)-1].GetStatus().GetState()).To(Equal(
 			privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING))
 	})
 

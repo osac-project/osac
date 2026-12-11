@@ -29,6 +29,11 @@ var ErrHostLookup = errors.New("webhook_url host lookup failed")
 // dnsLookupTimeout bounds DNS when the caller context has no deadline.
 const dnsLookupTimeout = 5 * time.Second
 
+// lookupIPAddr resolves hostnames; overridden in tests.
+var lookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+	return net.DefaultResolver.LookupIPAddr(ctx, host)
+}
+
 // ValidateURL enforces the subscription webhook SSRF policy: HTTPS only, no
 // userinfo, and the hostname must resolve only to public addresses.
 func ValidateURL(ctx context.Context, raw string) error {
@@ -71,7 +76,7 @@ func LookupPublicIPs(ctx context.Context, host string) ([]net.IP, error) {
 	}
 	ctx, cancel := withDNSDeadline(ctx)
 	defer cancel()
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	addrs, err := lookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHostLookup, err)
 	}

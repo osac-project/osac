@@ -79,4 +79,12 @@ begin
 end;
 $$ language plpgsql;
 
+-- Backfill open PENDING assignments that predate status.reason. Closed history is immutable.
+update tenant_billing_assignments
+  set data = jsonb_set(data, '{status,reason}', '"TENANT_BILLING_ASSIGNMENT_REASON_PROVIDER_CORRELATION_WRITE_UNSUPPORTED"'),
+      version = version + 1
+  where data->'status'->>'connection_state' = 'TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING'
+    and starts_with(data->'status'->>'message', 'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED:')
+    and data->'status'->>'effective_to_timestamp' is null;
+
 commit;

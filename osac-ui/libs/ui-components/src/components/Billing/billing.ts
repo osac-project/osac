@@ -7,29 +7,9 @@ import {
   TenantBillingAssignments,
 } from '@osac/types/private';
 
-import {
-  useCreateResource,
-  useInvalidateServiceQueries,
-  useUpdateResource,
-} from '../../api/use-resource';
+import { useInvalidateServiceQueries, useUpdateResource } from '../../api/use-resource';
 
 type TenantBillingAssignmentInit = MessageInitShape<typeof TenantBillingAssignmentSchema>;
-
-export const useCreateTenantBillingAssignment = () => {
-  const invalidateServiceQueries = useInvalidateServiceQueries();
-  const create = useCreateResource(TenantBillingAssignments, {
-    onSuccess: () => invalidateServiceQueries(BillingAccounts),
-  });
-  const { mutate, mutateAsync } = create;
-  return {
-    ...create,
-    mutate: useCallback((object: TenantBillingAssignmentInit) => mutate({ object }), [mutate]),
-    mutateAsync: useCallback(
-      (object: TenantBillingAssignmentInit) => mutateAsync({ object }),
-      [mutateAsync],
-    ),
-  };
-};
 
 export const useUpdateTenantBillingAssignment = () => {
   const invalidateServiceQueries = useInvalidateServiceQueries();

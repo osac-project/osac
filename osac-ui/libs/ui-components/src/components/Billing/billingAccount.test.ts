@@ -10,10 +10,8 @@ import {
 
 import {
   BILLING_ACCOUNT_LIST_FILTER,
-  billingAccountAvailabilityLabel,
   billingAccountDisplayName,
   billingAccountStateLabel,
-  isBillingAccountSelectable,
   tenantBillingAssignmentStateLabel,
 } from './billingAccount';
 
@@ -56,53 +54,6 @@ describe('billingAccountStateLabel', () => {
     [undefined, 'Unknown'],
   ])('labels state %s with only the state word %s', (state, label) => {
     expect(billingAccountStateLabel(state, t)).toBe(label);
-  });
-});
-
-describe('isBillingAccountSelectable', () => {
-  it('allows an active account only when it is not already linked', () => {
-    expect(isBillingAccountSelectable(BillingAccountState.ACTIVE, false)).toBe(true);
-    expect(isBillingAccountSelectable(BillingAccountState.ACTIVE, true)).toBe(false);
-  });
-
-  it.each([BillingAccountState.INACTIVE, BillingAccountState.UNKNOWN, undefined])(
-    'does not allow non-active account state %s',
-    (state) => {
-      expect(isBillingAccountSelectable(state, false)).toBe(false);
-    },
-  );
-});
-
-describe('billingAccountAvailabilityLabel', () => {
-  it('labels an already-linked active account', () => {
-    expect(billingAccountAvailabilityLabel(BillingAccountState.ACTIVE, true, t)).toBe(
-      'Already linked',
-    );
-  });
-
-  it('labels an inactive account with text', () => {
-    expect(billingAccountAvailabilityLabel(BillingAccountState.INACTIVE, false, t)).toBe(
-      'Billing account inactive',
-    );
-  });
-
-  it('labels an inactive account as inactive even if it is already linked', () => {
-    expect(billingAccountAvailabilityLabel(BillingAccountState.INACTIVE, true, t)).toBe(
-      'Billing account inactive',
-    );
-  });
-
-  it('labels an unknown or absent state with text', () => {
-    expect(billingAccountAvailabilityLabel(BillingAccountState.UNKNOWN, false, t)).toBe(
-      'Billing account state unknown',
-    );
-    expect(billingAccountAvailabilityLabel(undefined, false, t)).toBe(
-      'Billing account state unknown',
-    );
-  });
-
-  it('does not add a disabled-state label to an available account', () => {
-    expect(billingAccountAvailabilityLabel(BillingAccountState.ACTIVE, false, t)).toBeUndefined();
   });
 });
 

@@ -16,7 +16,8 @@ It uses the OSAC CLI for all OSAC operations.
   provisioning requires an image with a complete partition table, all required
   partitions, and a bootloader; root-partition-only images are not supported.
 - A registered SSH public-key Secret is available, or user data supplies the
-  instance's access credentials.
+  instance's access credentials. The registered Secret may hold a single key
+  or a bundle of several keys.
 
 ## 1. Publish the disk artifact
 
@@ -97,7 +98,10 @@ CatalogItem; it has no `--image` or `--image-source-type` flags. For this exampl
 images. If the image is locked, omit `--disk-image`, even for the same image.
 
 Register an SSH public key as a Secret before using it. The required data key is
-`public_key`; Secret data remains immutable after creation.
+`public_key`; Secret data remains immutable after creation. The value may hold
+one key or a bundle of up to 10 OpenSSH public keys, one per line, at most
+16 KiB total — every non-blank line must parse as a complete supported key
+(`ssh-rsa`, `ssh-ed25519`, `ecdsa-sha2-nistp256/384/521`).
 
 ```bash
 osac create secret \
@@ -170,7 +174,12 @@ public-key bytes. The Secret must have type `SSH_PUBLIC_KEY` and a non-empty
 `public_key` value, and it must live in the instance's tenant: an empty
 reference project selects the tenant's default (root) project, and an
 explicit reference project selects any project of that tenant, including
-projects other than the instance's own. Shared SSH-key Secrets are rejected.
+projects other than the instance's own. Shared
+SSH-key Secrets are rejected. A Secret holding a bundle of keys is admitted
+when the instance type's effective template is the bare-metal host
+provisioning template (`osac.templates.bm_host_provisioning`) — every key is
+rendered onto the host, one metadata entry per key — while instance types
+resolving to any other template require a Secret with a single public key.
 Deleting a referenced
 Secret is allowed, but a future reconciliation can then fail permanently
 unless the instance already has materialized `sshPublicKey` data in its BMFO

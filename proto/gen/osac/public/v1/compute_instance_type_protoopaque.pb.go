@@ -849,8 +849,11 @@ type ComputeInstanceSpec_builder struct {
 	// Reference to a DiskImage resource. Required after template/catalog item
 	// defaults are applied. The server validates existence, lifecycle, and tenant visibility.
 	DiskImage *DiskImageReference
-	// Reference to a tenant-scoped Secret containing an OpenSSH public key used to configure cloud-init access.
-	// The referenced Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty data["public_key"] entry.
+	// Reference to a tenant-scoped Secret containing a single OpenSSH public
+	// key used to configure cloud-init access.
+	// The referenced Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty data["public_key"] entry
+	// holding exactly one public key; multi-key bundles are rejected for
+	// compute instances.
 	// The reference is resolved to its canonical ID, name, and project during creation and cannot be changed afterwards.
 	SshKey *SecretReference
 	// Inline user data or a Secret containing a non-empty `userdata` entry.

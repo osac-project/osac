@@ -991,7 +991,9 @@ const sshKeyFlagHelp = `
 _REFERENCE_ - Registered SSH public-key Secret to install on cluster worker
 nodes. Use a bare Secret name for the tenant's default project, or
 {{ bt }}name=<name>,project=<project>{{ bt }}. Register one with {{ bt }}osac
-create secret --type ssh-public-key{{ bt }}.
+create secret --type ssh-public-key{{ bt }}; its {{ bt }}public_key{{ bt }} value
+may hold a bundle of up to 10 OpenSSH public keys, one per line, at most
+16 KiB total, and every worker accepts all of them.
 `
 
 const versionFlagHelp = `

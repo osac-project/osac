@@ -518,7 +518,9 @@ type ClusterSpec struct {
 	// `authorized_keys` file on cluster worker nodes.
 	//
 	// The Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty
-	// `data["public_key"]` entry.
+	// `data["public_key"]` entry. That entry may hold a bundle of up to 10
+	// OpenSSH public keys, one per line, at most 16 KiB total; every key of
+	// the bundle is installed on every worker node.
 	// If not provided, the provider's default SSH key is used.
 	SshKey *SecretReference `protobuf:"bytes,15,opt,name=ssh_key,json=sshKey,proto3" json:"ssh_key,omitempty"`
 	// Reference to the ClusterVersion requested for the cluster.
@@ -886,7 +888,9 @@ type ClusterSpec_builder struct {
 	// `authorized_keys` file on cluster worker nodes.
 	//
 	// The Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty
-	// `data["public_key"]` entry.
+	// `data["public_key"]` entry. That entry may hold a bundle of up to 10
+	// OpenSSH public keys, one per line, at most 16 KiB total; every key of
+	// the bundle is installed on every worker node.
 	// If not provided, the provider's default SSH key is used.
 	SshKey *SecretReference
 	// Reference to the ClusterVersion requested for the cluster.

@@ -184,8 +184,11 @@ message ComputeInstanceSpec {
   reserved 20;
   reserved "user_data_secret";
 
-  // Reference to a tenant-scoped Secret containing an OpenSSH public key used to configure cloud-init access.
-  // The referenced Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty data["public_key"] entry.
+  // Reference to a tenant-scoped Secret containing a single OpenSSH public
+  // key used to configure cloud-init access.
+  // The referenced Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty data["public_key"] entry
+  // holding exactly one public key; multi-key bundles are rejected for
+  // compute instances.
   // The reference is resolved to its canonical ID, name, and project during creation and cannot be changed afterwards.
   SecretReference ssh_key = 21 [(google.api.field_behavior) = IMMUTABLE];
 

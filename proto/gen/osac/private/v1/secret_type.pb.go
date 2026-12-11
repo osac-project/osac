@@ -56,7 +56,9 @@ const (
 	SecretType_SECRET_TYPE_OPAQUE SecretType = 4
 	// Represents a single value of any kind. Requires a `value` data key.
 	SecretType_SECRET_TYPE_VALUE SecretType = 5
-	// An OpenSSH public key. Requires a `public_key` data key.
+	// An OpenSSH public key. Requires a `public_key` data key; the value may
+	// hold a bundle of up to 10 keys, one per line, at most 16 KiB total.
+	// Consumers that require a single key reject bundles.
 	SecretType_SECRET_TYPE_SSH_PUBLIC_KEY SecretType = 6
 	// A managed service-account client credential. Tenant administrators may retrieve its data; platform
 	// administrators and controllers may retrieve or mutate its data.

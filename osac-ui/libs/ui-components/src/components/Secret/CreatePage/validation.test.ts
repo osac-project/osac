@@ -160,6 +160,45 @@ describe('getSecretValidationSchema', () => {
     ).resolves.toBe(false);
   });
 
+  it('accepts a two-key SSH bundle, one per line', async () => {
+    const keyOne =
+      'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo ci-osac-multi-key-one@example.com';
+    const keyTwo =
+      'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC80pJWfdJzXvo3SIsL+85IOpR+bK4+LRpIJxtPBqfIz+c2ILqSbMdhNt3pjl9j1YcjEa9HRWVLqryY5MYFKnsaFZWnLGBImPe7OQyIBn5gCsDLjiayH3cFo3ogCiqhyOVQUhl+x84zJXaWv/+acL571DENvu4PD/v8gR/MimVOt/jSWBs1RjecTEvCP8xdDdWqNioU3q0yzCDnRt9MHhDq1xbNyjo03TGSju8jCZeZJDtcebCSjzVYfmFfvBLBGhOyGCGU3Nf46EplEf87s/Zf6GwUzUSpICNLcflCnC8mRw9C1Q4Qg57jKfqYZIETuxFfLzZ96bsw19sFZ4sIKlPr ci-osac-multi-key-two@example.com';
+    await expect(
+      schema.isValid({
+        ...validValues,
+        type: SecretType.SSH_PUBLIC_KEY,
+        data: [{ key: 'public_key', value: new TextEncoder().encode(`${keyOne}\n${keyTwo}`) }],
+      }),
+    ).resolves.toBe(true);
+  });
+
+  it('rejects an SSH bundle whose second line is not a key', async () => {
+    const keyOne =
+      'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo ci-osac-multi-key-one@example.com';
+    await expect(
+      schema.isValid({
+        ...validValues,
+        type: SecretType.SSH_PUBLIC_KEY,
+        data: [{ key: 'public_key', value: new TextEncoder().encode(`${keyOne}\nnot-a-key`) }],
+      }),
+    ).resolves.toBe(false);
+  });
+
+  it('rejects an SSH bundle with more than ten keys', async () => {
+    const keyOne =
+      'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo ci-osac-multi-key-one@example.com';
+    const bundle = Array.from({ length: 11 }, () => keyOne).join('\n');
+    await expect(
+      schema.isValid({
+        ...validValues,
+        type: SecretType.SSH_PUBLIC_KEY,
+        data: [{ key: 'public_key', value: new TextEncoder().encode(bundle) }],
+      }),
+    ).resolves.toBe(false);
+  });
+
   it('rejects SSH public key values that are not valid UTF-8', async () => {
     await expect(
       schema.isValid({

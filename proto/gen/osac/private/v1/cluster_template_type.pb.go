@@ -454,7 +454,9 @@ type ClusterTemplateSpecDefaults struct {
 	// Default Secret reference for the cluster's registered SSH public key.
 	//
 	// When set, clusters created from this template will use this key unless the
-	// user provides an explicit `ssh_key` reference.
+	// user provides an explicit `ssh_key` reference. The referenced Secret's
+	// `public_key` entry may hold a bundle of up to 10 OpenSSH public keys,
+	// one per line, at most 16 KiB total.
 	SshKey *SecretReference `protobuf:"bytes,7,opt,name=ssh_key,json=sshKey,proto3" json:"ssh_key,omitempty"`
 	// Default cluster networking configuration.
 	Network *ClusterNetwork `protobuf:"bytes,4,opt,name=network,proto3,oneof" json:"network,omitempty"`
@@ -591,7 +593,9 @@ type ClusterTemplateSpecDefaults_builder struct {
 	// Default Secret reference for the cluster's registered SSH public key.
 	//
 	// When set, clusters created from this template will use this key unless the
-	// user provides an explicit `ssh_key` reference.
+	// user provides an explicit `ssh_key` reference. The referenced Secret's
+	// `public_key` entry may hold a bundle of up to 10 OpenSSH public keys,
+	// one per line, at most 16 KiB total.
 	SshKey *SecretReference
 	// Default cluster networking configuration.
 	Network *ClusterNetwork

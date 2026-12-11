@@ -655,6 +655,11 @@ type BareMetalInstanceSpec_builder struct {
 	UserDataSource *UserDataSource
 	// Reference to a tenant-scoped Secret containing an OpenSSH public key for bare metal access.
 	// The Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty data["public_key"] entry.
+	// That entry may hold a bundle of up to 10 OpenSSH public keys, one per line,
+	// at most 16 KiB total; bundles are admitted when the instance type's
+	// effective template is the bare-metal host provisioning template, and
+	// every key is rendered onto the host. Instance types resolving to any
+	// other template require a Secret with a single public key.
 	// The reference is resolved to its canonical values and is immutable after creation.
 	SshKey *SecretReference
 }

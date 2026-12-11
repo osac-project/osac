@@ -11,7 +11,7 @@ import {
   type SecretValues,
   decodeSecretValue,
 } from './values';
-import { isValidSshPublicKey } from '../../ProvisioningWizard/credentialValidation';
+import { isValidSshPublicKeyBundle } from '../../ProvisioningWizard/credentialValidation';
 
 const getByteLength = (value: unknown): number | undefined => {
   if (!value || typeof value !== 'object') {
@@ -128,20 +128,20 @@ export const getSecretValidationSchema = (t: TFunction, _isEdit: boolean) =>
 
             if (type === SecretType.SSH_PUBLIC_KEY && index === 0 && entry.value) {
               const decoded = decodeSecretValue(entry.value);
+              const keyMessage = t(
+                'Enter a valid OpenSSH public key (ssh-rsa, ssh-ed25519, or ' +
+                  'ecdsa-sha2-nistp*) or a bundle of up to 10 keys, one per line.',
+              );
               if (decoded === undefined || decoded.trim() === '') {
                 return this.createError({
                   path: `${this.path}[${index}].value`,
-                  message: t(
-                    'Enter a valid OpenSSH public key (ssh-rsa, ssh-ed25519, or ecdsa-sha2-nistp*).',
-                  ),
+                  message: keyMessage,
                 });
               }
-              if (!isValidSshPublicKey(decoded)) {
+              if (!isValidSshPublicKeyBundle(decoded)) {
                 return this.createError({
                   path: `${this.path}[${index}].value`,
-                  message: t(
-                    'Enter a valid OpenSSH public key (ssh-rsa, ssh-ed25519, or ecdsa-sha2-nistp*).',
-                  ),
+                  message: keyMessage,
                 });
               }
             }

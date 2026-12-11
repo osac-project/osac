@@ -269,3 +269,26 @@ var _ = Describe("Command registration", func() {
 		Expect(cmd.Aliases).To(ContainElement("osac.public.v1.Secret"))
 	})
 })
+
+var _ = Describe("SSH public-key bundle authoring", func() {
+	It("stores a two-key file byte-identical in one entry", func() {
+		bundle := "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo one@example.com\n" +
+			"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCZeO8Rg30F9PI507edpoKStXLZA8NgArfKYb6PJbaxL1uJ7w9Yy1j  two@example.com\n"
+		dir := GinkgoT().TempDir()
+		path := filepath.Join(dir, "public_key")
+		Expect(os.WriteFile(path, []byte(bundle), 0o600)).To(Succeed())
+
+		data, err := parseFromFileFlags([]string{"public_key=" + path})
+		Expect(err).NotTo(HaveOccurred())
+		// No collapsing or cross-line trimming: the registration path
+		// receives both lines as one public_key value.
+		Expect(data).To(HaveKeyWithValue("public_key", []byte(bundle)))
+	})
+
+	It("documents the bundle limits in the type flag help", func() {
+		Expect(typeFlagHelp).To(ContainSubstring("ssh-public-key"))
+		Expect(typeFlagHelp).To(ContainSubstring("bundle"))
+		Expect(typeFlagHelp).To(ContainSubstring("10"))
+		Expect(typeFlagHelp).To(ContainSubstring("16"))
+	})
+})

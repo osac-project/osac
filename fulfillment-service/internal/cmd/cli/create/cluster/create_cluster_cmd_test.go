@@ -484,3 +484,12 @@ var _ = Describe("Create cluster add-on operators", func() {
 		Expect(operators[1].GetName()).To(Equal("gpu-operator"))
 	})
 })
+
+var _ = Describe("SSH key flag help", func() {
+	It("documents that the referenced secret may hold a key bundle", func() {
+		Expect(sshKeyFlagHelp).To(ContainSubstring("bundle"))
+		// The registered Secret may hold one key or a bundle of several;
+		// the approval limits are worth restating where authoring is taught.
+		Expect(sshKeyFlagHelp).To(ContainSubstring("10"))
+	})
+})

@@ -124,9 +124,35 @@ The ClusterOrder CRD spec defines:
 - `sshKey.id`: Canonical fulfillment Secret ID of the cluster's registered SSH
   public key (optional, immutable, and defaults to the provider's). Key material
   is resolved by the operator only when launching provisioning jobs and creating
-  bare-metal workers; it is never persisted in the ClusterOrder.
+  bare-metal workers; it is never persisted in the ClusterOrder. The registered
+  Secret's `public_key` value may hold one key or a bundle of up to 10
+  OpenSSH public keys, one per line, at most 16 KiB total; every worker of the
+  cluster authorizes every key of the bundle. An explicit reference replaces
+  the provider default; keys are never merged across Secrets, and editing a
+  registered Secret is not a key-rotation mechanism — already-provisioned
+  workers keep the keys they booted with.
 - `releaseImage`: OCP release image URL controlling the OpenShift version (optional, defaults to template's)
 - `network`: Cluster networking configuration with `podCIDR` and `serviceCIDR` (optional)
+
+The provider default the `sshKey.id` bullet falls back to is the `ssh_public_key`
+entry of the deployment's cluster-credentials Secret. It accepts the same
+bundle format; each non-blank line must be a complete OpenSSH public key:
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: default-cluster-credentials
+  namespace: fulfillment-aap
+stringData:
+  ssh_public_key: |-
+    ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo admin@example.com
+    ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAAQCZeO8Rg30F9PI507edpoKStXLZA8NgArfKYb6PJbaxL1uJ7w9Yy1j ops@example.com
+```
+
+(`example.com` placeholder material; CRLF line endings are accepted and
+normalized at parse time. The Secret's name and namespace are the cluster
+settings defaults shown here; a deployment can pin its own.)
 
 The ClusterOrder CRD status tracks:
 - `phase`: Overall state (Progressing, Failed, Ready, Deleting)
@@ -275,6 +301,16 @@ When worker nodes are provisioned on bare metal:
 2. The template includes tasks to allocate physical servers from inventory
 3. Network isolation is applied (L2/L3 networking, VLANs, etc.)
 4. Nodes are joined to the hosted control plane
+
+The registered SSH-key Secret (or the provider default when no reference is
+set) travels to the workers as resolved key material: one key ships unchanged,
+a bundle is rendered one entry per key. On Metal3 the provisioning tasks build
+the per-key `public_keys` map for the worker's metadata (first key under the
+historical `osac` name, the rest as `osac-2` .. `osac-N`). Registration,
+admission, rendering, and per-identity login are proven by unit, Kind, and
+Envtest tiers; the connected end-to-end evidence for the multi-key stack is
+tracked separately under the OSAC-4843 live gates.
+
 
 **Virtual Machine Workers**:
 This workflow is still being created.

@@ -332,5 +332,7 @@ _KEY=VALUE_ - Label to set on the secret. Can be specified multiple times.
 const typeFlagHelp = `
 _TYPE_ - Secret type. One of {{ bt }}opaque{{ bt }}, {{ bt }}pull-secret{{ bt }},
 {{ bt }}kubeconfig{{ bt }}, {{ bt }}user-data{{ bt }}, {{ bt }}windows-user-data{{ bt }},
-{{ bt }}value{{ bt }}, or {{ bt }}ssh-public-key{{ bt }}.
+{{ bt }}value{{ bt }}, or {{ bt }}ssh-public-key{{ bt }}. An {{ bt }}ssh-public-key{{ bt }}
+secret stores its {{ bt }}public_key{{ bt }} entry unmodified; the value may be a
+bundle of up to 10 OpenSSH public keys, one per line, at most 16 KiB total.
 `

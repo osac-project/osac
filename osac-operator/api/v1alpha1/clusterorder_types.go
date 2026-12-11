@@ -69,9 +69,11 @@ type ClusterOrderSpec struct {
 	// +kubebuilder:validation:MaxLength=262144
 	PullSecret string `json:"pullSecret,omitempty"`
 	// SSHKey references the fulfillment Secret holding the cluster's registered
-	// SSH public key. Only the canonical Secret ID is stored here; key material
-	// is resolved by the operator when launching provisioning jobs and creating
-	// bare-metal worker instances.
+	// SSH public key. The Secret's `public_key` entry may hold a single key
+	// or a bundle of up to 10 OpenSSH public keys, one per line, at most 16 KiB
+	// total; workers authorize every key of the bundle. Only the canonical
+	// Secret ID is stored here; key material is resolved by the operator when
+	// launching provisioning jobs and creating bare-metal worker instances.
 	// +kubebuilder:validation:Optional
 	SSHKey *FulfillmentSecretReference `json:"sshKey,omitempty"`
 	// ReleaseImage is the OCP release image URL that controls the OpenShift version.

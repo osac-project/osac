@@ -249,7 +249,11 @@ BareMetalHost.
 4. The Metal3 provisioning tasks:
    - Parse the BareMetalHost namespace and name from `externalHostID`
    - Apply image, SSH key, userData, and networkData configuration to the
-     BareMetalHost
+     BareMetalHost. The resolved `sshPublicKey` parameter may carry a single
+     key or a bundle, one key per line; the tasks render every key — the
+     first under the historical `osac` entry, the rest as `osac-2` .. `osac-N`
+     — into the worker's metadata, so a bundle never overwrites an earlier
+     key
    - Wait for the BareMetalHost to reach the `provisioned` state (up to 60
      minutes)
 
@@ -265,7 +269,7 @@ string:
 | `imageChecksum` | Conditional | — | Checksum of the image. Required for non-OCI images. |
 | `checksumType` | Conditional | — | Checksum algorithm (e.g., `sha256`). Required when `imageChecksum` is set. |
 | `imageSourceType` | No | — | Set to `registry` for OCI images to skip checksum validation. |
-| `sshPublicKey` | No | — | SSH public key to inject into the host for remote access. |
+| `sshPublicKey` | No | — | SSH public key to inject into the host for remote access. Accepts a bundle of up to 10 OpenSSH public keys, one per line (16 KiB limit); every key is injected, as described above. See [the developer guide](../developer/baremetalinstance-guide.md#3-create-the-baremetalinstance-with-the-osac-cli) for authoring and precedence. |
 | `userDataSecret` | No | — | Name of a Kubernetes Secret in the BareMetalInstance namespace containing cloud-init userdata. |
 | `networkData` | No | — | Network configuration data (cloud-init network config format). |
 

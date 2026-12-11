@@ -15,27 +15,14 @@ specific language governing permissions and limitations under the License.
 // helm install.
 package main
 
-import (
-	"errors"
-	"fmt"
-	"os"
-)
+import "os"
 
 // version is set at build time with -ldflags.
 var version = "dev"
 
 func main() {
-	err := newRootCommand().Execute()
-	if err == nil {
-		return
+	root := newRootCommand()
+	if err := root.Execute(); err != nil {
+		os.Exit(reportError(os.Stderr, outputFormat(root), newStyle(colorMode(root), os.Stderr), err))
 	}
-	var exit *exitError
-	if errors.As(err, &exit) {
-		if exit.err != nil {
-			fmt.Fprintln(os.Stderr, "Error:", exit.err)
-		}
-		os.Exit(exit.code)
-	}
-	fmt.Fprintln(os.Stderr, "Error:", err)
-	os.Exit(exitCannotRun)
 }

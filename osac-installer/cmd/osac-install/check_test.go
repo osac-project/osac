@@ -15,6 +15,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -31,14 +34,84 @@ func TestParseSkips(t *testing.T) {
 }
 
 func TestFlagValidation(t *testing.T) {
-	for _, o := range []checkOptions{{phase: "later", output: "text"}, {phase: check.PhasePreInstall, output: "yaml"}} {
-		if err := o.validate(); err == nil {
-			t.Errorf("%+v should be rejected", o)
-		}
+	if err := (&checkOptions{phase: "later"}).validate(); err == nil {
+		t.Error("an unknown phase should be rejected")
 	}
-	ok := checkOptions{phase: check.PhasePostInstall, output: "json"}
-	if err := ok.validate(); err != nil {
+	if err := (&checkOptions{phase: check.PhasePostInstall}).validate(); err != nil {
 		t.Error(err)
+	}
+}
+
+func execute(t *testing.T, args ...string) (stdout string, root *cobra.Command, err error) {
+	t.Helper()
+	var out bytes.Buffer
+	root = newRootCommand()
+	root.SetOut(&out)
+	root.SetErr(&bytes.Buffer{})
+	root.SetArgs(args)
+	err = root.Execute()
+	return out.String(), root, err
+}
+
+func TestOutputFlagIsGlobal(t *testing.T) {
+	if _, _, err := execute(t, "version", "-o", "yaml"); err == nil || !strings.Contains(err.Error(), "--output must be") {
+		t.Errorf("an unknown format must be rejected on every command, got %v", err)
+	}
+	if _, _, err := execute(t, "check", "-o", "yaml"); err == nil || !strings.Contains(err.Error(), "--output must be") {
+		t.Errorf("check must reject an unknown format too, got %v", err)
+	}
+}
+
+func TestJSONShorthand(t *testing.T) {
+	out, _, err := execute(t, "version", "--json")
+	if err != nil || !strings.Contains(out, `"version"`) {
+		t.Errorf("--json must behave like -o json, got %q (%v)", out, err)
+	}
+	if _, _, err := execute(t, "version", "--json", "-o", "text"); err == nil || !strings.Contains(err.Error(), "conflicts") {
+		t.Errorf("--json with -o text must be rejected, got %v", err)
+	}
+	if out, _, err := execute(t, "version", "--json", "-o", "json"); err != nil || !strings.Contains(out, `"version"`) {
+		t.Errorf("--json with -o json is redundant but fine, got %q (%v)", out, err)
+	}
+}
+
+func TestVersionJSON(t *testing.T) {
+	out, _, err := execute(t, "version", "-o", "json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Version string }
+	if err := json.Unmarshal([]byte(out), &got); err != nil || got.Version != version {
+		t.Errorf("want {\"version\": %q}, got %q (%v)", version, out, err)
+	}
+	if text, _, _ := execute(t, "version"); strings.TrimSpace(text) != version {
+		t.Errorf("text version = %q", text)
+	}
+}
+
+func TestErrorsAreJSONWhenAsked(t *testing.T) {
+	_, root, err := execute(t, "check", "-o", "json")
+	if err == nil {
+		t.Fatal("missing required flags must fail")
+	}
+	var buf bytes.Buffer
+	if code := reportError(&buf, outputFormat(root), style{}, err); code != exitCannotRun {
+		t.Errorf("exit code = %d", code)
+	}
+	var got struct {
+		Error    string
+		ExitCode int
+	}
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil || got.Error == "" || got.ExitCode != exitCannotRun {
+		t.Errorf("want a JSON error, got %q (%v)", buf.String(), err)
+	}
+
+	buf.Reset()
+	if code := reportError(&buf, outputJSON, style{}, &exitError{code: exitBlocking}); code != exitBlocking || buf.Len() != 0 {
+		t.Errorf("a blocking result prints nothing extra, got code %d and %q", code, buf.String())
+	}
+	if code := reportError(&buf, outputText, style{}, errors.New("boom")); code != exitCannotRun || buf.String() != "Error: boom\n" {
+		t.Errorf("text errors stay plain, got code %d and %q", code, buf.String())
 	}
 }
 
@@ -65,7 +138,7 @@ func TestTextReportShowsFixesAndVerdict(t *testing.T) {
 		},
 	}
 	var out bytes.Buffer
-	if err := render(&out, r, "text"); err != nil {
+	if err := render(&out, r, "text", style{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"FAIL", "CRD not found", "Fix: Install it", "Verdict: not-ready"} {
@@ -120,4 +193,47 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+func TestColorOnlyWhenAsked(t *testing.T) {
+	r := check.Report{
+		Phase: "pre-install", Chart: check.ChartRef{Name: "osac", Version: "0.0.70"}, Verdict: check.VerdictNotReady,
+		Summary: check.Summary{Pass: 1, Fail: 1, Blocking: 1},
+		Results: []check.Result{
+			{Title: "ok one", Status: check.StatusPass},
+			{Title: "bad one", Status: check.StatusFail, Message: "broken", Remediation: "Fix it"},
+		},
+	}
+	var plain, colored bytes.Buffer
+	if err := render(&plain, r, "text", style{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := render(&colored, r, "text", style{enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain.String(), "\x1b[") {
+		t.Errorf("plain output must carry no escape codes:\n%q", plain.String())
+	}
+	for _, want := range []string{"\x1b[1;31m✗ FAIL", "\x1b[1;32m✓ PASS", "\x1b[36mFix:", "\x1b[1;31mnot-ready"} {
+		if !strings.Contains(colored.String(), want) {
+			t.Errorf("colored output lacks %q:\n%q", want, colored.String())
+		}
+	}
+	if ansi := regexp.MustCompile("\x1b\\[[0-9;]*m"); ansi.ReplaceAllString(colored.String(), "") == plain.String() {
+		t.Error("colored output should differ from plain beyond escapes (status symbols)")
+	}
+}
+
+func TestColorModes(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	var buf bytes.Buffer
+	if newStyle(colorAuto, &buf).enabled || newStyle(colorNever, &buf).enabled {
+		t.Error("a buffer is not a terminal and never means never")
+	}
+	if !newStyle(colorAlways, &buf).enabled {
+		t.Error("--color always must color a pipe")
+	}
+	if _, _, err := execute(t, "version", "--color", "rainbow"); err == nil || !strings.Contains(err.Error(), "--color must be") {
+		t.Errorf("an unknown color mode must be rejected, got %v", err)
+	}
 }

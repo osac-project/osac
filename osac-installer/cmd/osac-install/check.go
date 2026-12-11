@@ -15,8 +15,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -40,7 +38,6 @@ type checkOptions struct {
 	namespace  string
 	release    string
 	phase      string
-	output     string
 	skip       []string
 	kubeconfig string
 	context    string
@@ -67,7 +64,6 @@ Exit codes: 0 no blocking result, 1 at least one blocking result, 2 the run coul
 	f.StringVarP(&o.namespace, "namespace", "n", "", "The namespace OSAC is or will be installed in")
 	f.StringVar(&o.release, "release", "osac", "The Helm release name")
 	f.StringVar(&o.phase, "phase", check.PhasePreInstall, "Which checks to run: pre-install or post-install")
-	f.StringVarP(&o.output, "output", "o", "text", "Output format: text or json")
 	f.StringArrayVar(&o.skip, "skip", nil, "Skip a check by id, optionally with a reason: id or id=reason; repeatable")
 	f.StringVar(&o.kubeconfig, "kubeconfig", "", "Path to the kubeconfig file")
 	f.StringVar(&o.context, "context", "", "The kubeconfig context to use")
@@ -77,7 +73,6 @@ Exit codes: 0 no blocking result, 1 at least one blocking result, 2 the run coul
 	_ = cmd.MarkFlagDirname("chart")
 
 	_ = cmd.RegisterFlagCompletionFunc("phase", staticCompletion(check.PhasePreInstall, check.PhasePostInstall))
-	_ = cmd.RegisterFlagCompletionFunc("output", staticCompletion("text", "json"))
 	_ = cmd.RegisterFlagCompletionFunc("skip", o.completeSkip)
 	_ = cmd.RegisterFlagCompletionFunc("namespace", o.completeNamespace)
 	return cmd
@@ -86,9 +81,6 @@ Exit codes: 0 no blocking result, 1 at least one blocking result, 2 the run coul
 func (o *checkOptions) validate() error {
 	if o.phase != check.PhasePreInstall && o.phase != check.PhasePostInstall {
 		return fmt.Errorf("--phase must be %s or %s", check.PhasePreInstall, check.PhasePostInstall)
-	}
-	if o.output != "text" && o.output != "json" {
-		return errors.New("--output must be text or json")
 	}
 	return nil
 }
@@ -148,7 +140,7 @@ func (o *checkOptions) run(cmd *cobra.Command) error {
 		return &exitError{exitCannotRun, fmt.Errorf("no check in chart %s %s applies to phase %s",
 			ch.Name, ch.Version, o.phase)}
 	}
-	if err := render(cmd.OutOrStdout(), report, o.output); err != nil {
+	if err := render(cmd.OutOrStdout(), report, outputFormat(cmd.Root()), newStyle(colorMode(cmd.Root()), cmd.OutOrStdout())); err != nil {
 		return &exitError{exitCannotRun, err}
 	}
 	if report.Summary.Blocking > 0 {
@@ -166,28 +158,33 @@ func parseSkips(skips []string) map[string]string {
 	return out
 }
 
-func render(w io.Writer, r check.Report, format string) error {
-	if format == "json" {
-		enc := json.NewEncoder(w)
-		enc.SetIndent("", "  ")
-		return enc.Encode(r)
+func render(w io.Writer, r check.Report, format string, st style) error {
+	if format == outputJSON {
+		return writeJSON(w, r)
 	}
-	fmt.Fprintf(w, "OSAC %s check: chart %s %s, namespace %s\n\n", r.Phase, r.Chart.Name, r.Chart.Version, r.Release.Namespace)
+	fmt.Fprintf(w, "%s %s\n\n", st.paint(bold, fmt.Sprintf("OSAC %s check", r.Phase)),
+		st.paint(dim, fmt.Sprintf("chart %s %s, namespace %s", r.Chart.Name, r.Chart.Version, r.Release.Namespace)))
+	indent := strings.Repeat(" ", 8) // under the result title
+	if st.enabled {
+		indent += "  " // the status symbol and its space
+	}
 	for _, res := range r.Results {
 		if res.Status == check.StatusSkipped {
 			continue
 		}
-		fmt.Fprintf(w, "%-8s %s\n", strings.ToUpper(res.Status), res.Title)
+		fmt.Fprintf(w, "%s %s\n", st.badge(res.Status), st.paint(bold, res.Title))
 		if res.Status != check.StatusPass {
-			fmt.Fprintf(w, "         %s\n", res.Message)
+			fmt.Fprintf(w, "%s%s\n", indent, st.paint(dim, res.Message))
 			if res.Remediation != "" {
-				fmt.Fprintf(w, "         Fix: %s\n", res.Remediation)
+				fmt.Fprintf(w, "%s%s %s\n", indent, st.paint(cyan, "Fix:"), res.Remediation)
 			}
 		}
 	}
 	s := r.Summary
-	fmt.Fprintf(w, "\n%d passed, %d failed, %d warnings, %d unknown, %d skipped, %d blocking\nVerdict: %s\n",
-		s.Pass, s.Fail, s.Warn, s.Unknown, s.Skipped, s.Blocking, r.Verdict)
+	fmt.Fprintf(w, "\n%s, %s, %s, %s, %s, %s\n%s %s\n",
+		st.count(s.Pass, green, "passed"), st.count(s.Fail, red, "failed"), st.count(s.Warn, yellow, "warnings"),
+		st.count(s.Unknown, magenta, "unknown"), st.count(s.Skipped, dim, "skipped"),
+		st.count(s.Blocking, boldRed, "blocking"), st.paint(bold, "Verdict:"), st.verdict(r.Verdict))
 	return nil
 }
 

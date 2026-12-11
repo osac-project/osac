@@ -40,8 +40,9 @@ Read the applicable references before changing behavior:
 - Failed ExternalIP release retains the object, address and finalizer for retry;
   dispatch allocation with the Fulfillment API ID.
 - Reject networking results when dependency identity or tenant snapshots change.
-  ComputeInstance feedback preserves disk correlation/registration lists while
-  excluding them from outgoing update masks.
+  ComputeInstance feedback preserves disk correlation/registration lists;
+  status.volume_registration stays excluded from outgoing update masks while
+  status.volumes is carried on the CI-status path.
 - LVMS resumes preserve authoritative volume identity across stale snapshots,
   status conflicts and terminating-resource replacement; absence of TopoLVM
   must not prevent the Volume controller from becoming ready.

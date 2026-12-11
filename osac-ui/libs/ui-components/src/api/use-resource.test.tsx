@@ -31,7 +31,7 @@ import {
   useUpdateResource,
 } from './use-resource';
 import { createMockConnectTransport } from '../test-utils/createMockConnectTransport';
-import { UnauthorizedError } from '../utils/unauthorizedError';
+import { UnauthorizedError, unauthenticatedEvent } from '../utils/unauthorizedError';
 
 i18n.use(initReactI18next).init({
   initImmediate: false,
@@ -289,21 +289,32 @@ describe('resource mutations', () => {
     expect(onSuccess).toHaveBeenCalled();
   });
 
-  it('converts an unauthenticated response to UnauthorizedError', async () => {
-    const terminal = vi.fn(() =>
-      Promise.reject(new ConnectError('session expired', Code.Unauthenticated)),
-    );
-    const chained = connectErrorInterceptor(
-      terminal as unknown as Parameters<Interceptor>[0],
-    ) as unknown as (request: unknown) => Promise<unknown>;
+  it.each([
+    [Code.Unauthenticated, UnauthorizedError, 1],
+    [Code.PermissionDenied, ConnectError, 0],
+  ] as const)(
+    'signals reauthentication only for unauthenticated responses (code %s)',
+    async (code, expectedError, events) => {
+      const listener = vi.fn();
+      window.addEventListener(unauthenticatedEvent, listener);
+      try {
+        const terminal = vi.fn(() => Promise.reject(new ConnectError('request rejected', code)));
+        const chained = connectErrorInterceptor(
+          terminal as unknown as Parameters<Interceptor>[0],
+        ) as unknown as (request: unknown) => Promise<unknown>;
 
-    await expect(
-      chained({
-        service: { typeName: ComputeInstances.typeName },
-        method: { name: 'Update' },
-      }),
-    ).rejects.toBeInstanceOf(UnauthorizedError);
-  });
+        await expect(
+          chained({
+            service: { typeName: ComputeInstances.typeName },
+            method: { name: 'Update' },
+          }),
+        ).rejects.toBeInstanceOf(expectedError);
+        expect(listener).toHaveBeenCalledTimes(events);
+      } finally {
+        window.removeEventListener(unauthenticatedEvent, listener);
+      }
+    },
+  );
 
   it('calls create, update, and delete and invalidates every query for the service', async () => {
     const transport = createMockConnectTransport();
@@ -332,5 +343,22 @@ describe('resource mutations', () => {
     expect(result.current.create.data?.object?.id).toBe('created');
     expect(result.current.update.data?.object?.id).toBe('updated');
     expect(result.current.delete.isSuccess).toBe(true);
+  });
+
+  it('invalidates other services named by the mutation', async () => {
+    const transport = createMockConnectTransport();
+    const { wrapper, queryClient } = makeWrapper(transport);
+    const tenantKey = [Tenants.typeName, 'list', {}] as const;
+    queryClient.setQueryData(tenantKey, { items: [] });
+    const { result } = renderHook(
+      () => useUpdateResource(IdentityProviders, { invalidate: [Tenants] }),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await result.current.mutateAsync({ object: makeIdentityProvider('updated') });
+    });
+
+    expect(queryClient.getQueryState(tenantKey)?.isInvalidated).toBe(true);
   });
 });

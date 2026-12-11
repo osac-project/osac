@@ -5,6 +5,17 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export KUBECONFIG="${SCRIPT_DIR}/kubeconfig-osac-test"
 
+# shellcheck source-path=SCRIPTDIR
+source "${SCRIPT_DIR}/release_manifest_urls.sh"
+
+apply_release_manifest() {
+  local manifest="$1"
+  if [ -n "${OSAC_AAP_MANIFEST_DIR:-}" ]; then
+    manifest="${OSAC_AAP_MANIFEST_DIR}/${manifest##*/}"
+  fi
+  kubectl apply -f "$manifest"
+}
+
 echo "=== Setting up test environment ==="
 
 # 0. Delete existing cluster if it exists
@@ -31,13 +42,13 @@ kubectl apply -f "${REPO_ROOT}/osac-operator/config/crd/bases/"
 
 # 2.1. Install external CRDs needed by workflows
 echo "Installing KubeVirt operator..."
-kubectl apply -f https://github.com/kubevirt/kubevirt/releases/download/v1.1.0/kubevirt-operator.yaml
+apply_release_manifest "$KUBEVIRT_OPERATOR_URL"
 
 echo "Waiting for KubeVirt operator to be ready..."
 kubectl wait --for=condition=Available --timeout=120s -n kubevirt deployment/virt-operator || echo "KubeVirt operator not ready yet"
 
 echo "Installing KubeVirt CR to trigger CRD creation..."
-kubectl apply -f https://github.com/kubevirt/kubevirt/releases/download/v1.1.0/kubevirt-cr.yaml
+apply_release_manifest "$KUBEVIRT_CR_URL"
 
 echo "Waiting for VirtualMachine CRD to be created..."
 timeout 60 bash -c 'until kubectl get crd virtualmachines.kubevirt.io 2>/dev/null; do echo "Waiting for VirtualMachine CRD..."; sleep 2; done' || {
@@ -47,13 +58,13 @@ timeout 60 bash -c 'until kubectl get crd virtualmachines.kubevirt.io 2>/dev/nul
 kubectl wait --for=condition=Established --timeout=60s crd/virtualmachines.kubevirt.io
 
 echo "Installing CDI operator for DataVolume support..."
-kubectl apply -f https://github.com/kubevirt/containerized-data-importer/releases/download/v1.58.0/cdi-operator.yaml
+apply_release_manifest "$CDI_OPERATOR_URL"
 
 echo "Waiting for CDI operator to be ready..."
 kubectl wait --for=condition=Available --timeout=120s -n cdi deployment/cdi-operator || echo "CDI operator not ready yet"
 
 echo "Installing CDI CR to trigger DataVolume CRD creation..."
-kubectl apply -f https://github.com/kubevirt/containerized-data-importer/releases/download/v1.58.0/cdi-cr.yaml
+apply_release_manifest "$CDI_CR_URL"
 
 echo "Waiting for DataVolume CRD to be created..."
 timeout 60 bash -c 'until kubectl get crd datavolumes.cdi.kubevirt.io 2>/dev/null; do echo "Waiting for DataVolume CRD..."; sleep 2; done' || {

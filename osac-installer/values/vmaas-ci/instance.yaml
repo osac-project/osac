@@ -5,6 +5,8 @@ global:
   osacDeploymentId: "ci/osac"
   fulfillmentTrust:
     enabled: false
+  quota:
+    enabled: true
   services:
     caas:
       enabled: false
@@ -192,6 +194,10 @@ hubAccess:
 
 # --- Metering ---
 metering:
+  # Bill a heartbeat round every 5s instead of the 60s default, so E2E
+  # assertions wait seconds for the next round, not minutes.
+  heartbeat:
+    interval: "5s"
   # Echo adapter -- test/development tool only. Consumes metering events from
   # Kafka and exposes them via HTTP for E2E test assertions.
   echoAdapter:

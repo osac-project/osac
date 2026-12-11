@@ -16,6 +16,7 @@ package baremetalinstancetype
 import (
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/pflag"
 )
 
 var _ = Describe("create baremetalinstancetype command", func() {
@@ -128,6 +129,51 @@ var _ = Describe("create baremetalinstancetype command", func() {
 			flag := cmd.Flags().Lookup("host-label")
 			Expect(flag).NotTo(BeNil())
 			Expect(flag.Usage).To(ContainSubstring("LABEL"))
+		})
+
+		It("should register optional --uefi-secure-boot-supported flag", func() {
+			cmd := Cmd()
+			flag := cmd.Flags().Lookup("uefi-secure-boot-supported")
+			Expect(flag).NotTo(BeNil())
+			Expect(flag.Usage).To(ContainSubstring("BOOLEAN"))
+		})
+	})
+
+	Context("UEFI Secure Boot declaration", func() {
+		newFlags := func(runner *runnerContext) *pflag.FlagSet {
+			flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
+			flags.BoolVar(&runner.uefiSecureBootSupported, "uefi-secure-boot-supported", false, "")
+			return flags
+		}
+
+		It("should create no declaration when the flag is omitted", func() {
+			runner := &runnerContext{}
+			flags := newFlags(runner)
+			Expect(runner.uefiSecureBootDeclaration(flags)).To(BeNil())
+		})
+
+		It("should declare support when the flag is true", func() {
+			runner := &runnerContext{}
+			flags := newFlags(runner)
+			Expect(flags.Set("uefi-secure-boot-supported", "true")).To(Succeed())
+			declaration := runner.uefiSecureBootDeclaration(flags)
+			Expect(declaration).NotTo(BeNil())
+			Expect(*declaration).To(BeTrue())
+		})
+
+		It("should declare no support when the flag is false", func() {
+			runner := &runnerContext{}
+			flags := newFlags(runner)
+			Expect(flags.Set("uefi-secure-boot-supported", "false")).To(Succeed())
+			declaration := runner.uefiSecureBootDeclaration(flags)
+			Expect(declaration).NotTo(BeNil())
+			Expect(*declaration).To(BeFalse())
+		})
+
+		It("should reject invalid flag values", func() {
+			cmd := Cmd()
+			err := cmd.Flags().Set("uefi-secure-boot-supported", "not-a-bool")
+			Expect(err).To(HaveOccurred())
 		})
 	})
 

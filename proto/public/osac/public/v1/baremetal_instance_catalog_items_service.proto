@@ -76,33 +76,59 @@ message BareMetalInstanceCatalogItemsDeleteRequest {
   string id = 1;
 }
 
-message BareMetalInstanceCatalogItemsDeleteResponse {}
+message BareMetalInstanceCatalogItemsDeleteResponse { BareMetalInstanceCatalogItem object = 1; }
 
 service BareMetalInstanceCatalogItems {
   rpc List(BareMetalInstanceCatalogItemsListRequest) returns (BareMetalInstanceCatalogItemsListResponse) {
-    option (google.api.http) = {get: "/api/fulfillment/v1/baremetal_instance_catalog_items"};
+    option (google.api.http) = {
+      get: "/api/fulfillment/v1/bare_metal_instance_catalog_items"
+      additional_bindings {
+        get: "/api/fulfillment/v1/baremetal_instance_catalog_items"
+      }
+    };
   }
   rpc Get(BareMetalInstanceCatalogItemsGetRequest) returns (BareMetalInstanceCatalogItemsGetResponse) {
     option (google.api.http) = {
-      get: "/api/fulfillment/v1/baremetal_instance_catalog_items/{id}"
+      get: "/api/fulfillment/v1/bare_metal_instance_catalog_items/{id}"
       response_body: "object"
+      additional_bindings {
+        get: "/api/fulfillment/v1/baremetal_instance_catalog_items/{id}"
+        response_body: "object"
+      }
     };
   }
   rpc Create(BareMetalInstanceCatalogItemsCreateRequest) returns (BareMetalInstanceCatalogItemsCreateResponse) {
     option (google.api.http) = {
-      post: "/api/fulfillment/v1/baremetal_instance_catalog_items"
+      post: "/api/fulfillment/v1/bare_metal_instance_catalog_items"
       body: "object"
       response_body: "object"
+      additional_bindings {
+        post: "/api/fulfillment/v1/baremetal_instance_catalog_items"
+        body: "object"
+        response_body: "object"
+      }
     };
   }
   rpc Update(BareMetalInstanceCatalogItemsUpdateRequest) returns (BareMetalInstanceCatalogItemsUpdateResponse) {
     option (google.api.http) = {
-      patch: "/api/fulfillment/v1/baremetal_instance_catalog_items/{object.id}"
+      patch: "/api/fulfillment/v1/bare_metal_instance_catalog_items/{object.id}"
       body: "object"
       response_body: "object"
+      additional_bindings {
+        patch: "/api/fulfillment/v1/baremetal_instance_catalog_items/{object.id}"
+        body: "object"
+        response_body: "object"
+      }
     };
   }
   rpc Delete(BareMetalInstanceCatalogItemsDeleteRequest) returns (BareMetalInstanceCatalogItemsDeleteResponse) {
-    option (google.api.http) = {delete: "/api/fulfillment/v1/baremetal_instance_catalog_items/{id}"};
+    option (google.api.http) = {
+      delete: "/api/fulfillment/v1/bare_metal_instance_catalog_items/{id}"
+      response_body: "object"
+      additional_bindings {
+        delete: "/api/fulfillment/v1/baremetal_instance_catalog_items/{id}"
+        response_body: "object"
+      }
+    };
   }
 }

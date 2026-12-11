@@ -49,7 +49,10 @@ const FETCH_ALL_PAGE_SIZE = 100;
 type ResourceMutationOptions<Data extends DescMessage, Variables> = Omit<
   UseMutationOptions<MessageShape<Data>, Error, Variables>,
   'mutationFn'
->;
+> & {
+  /** Other services to refresh after the mutation, such as usage after a limit. */
+  invalidate?: readonly { typeName: string }[];
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object';
@@ -162,13 +165,17 @@ export const useCreateResource = <Input extends DescMessage, Output extends Desc
 ) => {
   const client = useApiFetch(service);
   const queryClient = useQueryClient();
+  const { invalidate = [], onSuccess, ...mutationOptions } = options;
 
   return useMutation({
-    ...options,
+    ...mutationOptions,
     mutationFn: (request) => client.create(request),
     onSuccess: async (...args) => {
       await queryClient.invalidateQueries({ queryKey: [service.typeName] });
-      await options.onSuccess?.(...args);
+      for (const target of invalidate) {
+        await queryClient.invalidateQueries({ queryKey: [target.typeName] });
+      }
+      await onSuccess?.(...args);
     },
   });
 };
@@ -179,16 +186,20 @@ export const useUpdateResource = <Input extends DescMessage, Output extends Desc
 ) => {
   const client = useApiFetch(service);
   const queryClient = useQueryClient();
+  const { invalidate = [], onSuccess, ...mutationOptions } = options;
 
   return useMutation({
-    ...options,
+    ...mutationOptions,
     mutationFn: (request) => {
       const updateRequest = buildUpdateRequest(service, request);
       return client.update(updateRequest);
     },
     onSuccess: async (...args) => {
       await queryClient.invalidateQueries({ queryKey: [service.typeName] });
-      await options.onSuccess?.(...args);
+      for (const target of invalidate) {
+        await queryClient.invalidateQueries({ queryKey: [target.typeName] });
+      }
+      await onSuccess?.(...args);
     },
   });
 };
@@ -199,13 +210,17 @@ export const useDeleteResource = <Input extends DescMessage, Output extends Desc
 ) => {
   const client = useApiFetch(service);
   const queryClient = useQueryClient();
+  const { invalidate = [], onSuccess, ...mutationOptions } = options;
 
   return useMutation({
-    ...options,
+    ...mutationOptions,
     mutationFn: (request) => client.delete(request),
     onSuccess: async (...args) => {
       await queryClient.invalidateQueries({ queryKey: [service.typeName] });
-      await options.onSuccess?.(...args);
+      for (const target of invalidate) {
+        await queryClient.invalidateQueries({ queryKey: [target.typeName] });
+      }
+      await onSuccess?.(...args);
     },
   });
 };

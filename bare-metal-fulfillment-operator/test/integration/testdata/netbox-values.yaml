@@ -1,0 +1,29 @@
+global:
+  services:
+    bmaas:
+      enabled: true
+  networking:
+    provisioningEnabled: false
+service:
+  enabled: false
+hubAccess:
+  enabled: false
+bmf:
+  replicaCount: 1
+  image:
+    repository: localhost/bmf-operator
+    tag: it
+    pullPolicy: Never
+  testBackend:
+    metal3:
+      enabled: false
+  secrets:
+    inventoryConfig: osac-inventory-config
+    managementConfig: osac-management-config
+    netboxToken: bmf-netbox-fixture-token
+  netbox:
+    enabled: true
+operator:
+  enabled: false
+  networkManagers:
+    enabled: false

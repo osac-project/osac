@@ -19,11 +19,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -389,8 +391,8 @@ func loginAsBreakGlass(
 	name, id string,
 ) (*grpc.ClientConn, auth.TokenSource) {
 	var breakGlassUserId string
-	var breakGlassUsername string
-	var breakGlassPassword string
+	var testBreakGlassUsername string
+	var testBreakGlassPassword string
 	Eventually(
 		func(g Gomega) {
 			getResponse, err := client.Get(ctx, privatev1.TenantsGetRequest_builder{
@@ -403,26 +405,21 @@ func loginAsBreakGlass(
 			)
 			g.Expect(status.GetBreakGlassUserId()).ToNot(BeEmpty())
 			breakGlassUserId = status.GetBreakGlassUserId()
-			creds := status.GetBreakGlassCredentials()
-			if creds != nil {
-				breakGlassUsername = creds.GetUsername()
-				breakGlassPassword = creds.GetPassword()
-			}
 		},
 		time.Minute,
 		time.Second,
 	).Should(Succeed())
 
-	if breakGlassPassword == "" {
-		breakGlassPassword = "test-break-glass-pass-123!"
-		breakGlassUsername = fmt.Sprintf("%s-osac-break-glass", name)
+	if testBreakGlassPassword == "" {
+		testBreakGlassPassword = "test-break-glass-pass-123!"
+		testBreakGlassUsername = fmt.Sprintf("%s-osac-break-glass", name)
 	}
 
 	code, _, err := tool.KeycloakAdminRequest(ctx, http.MethodPut,
 		fmt.Sprintf("/users/%s/reset-password", breakGlassUserId),
 		map[string]any{
 			"type":      "password",
-			"value":     breakGlassPassword,
+			"value":     testBreakGlassPassword,
 			"temporary": false,
 		})
 	Expect(err).ToNot(HaveOccurred())
@@ -436,7 +433,7 @@ func loginAsBreakGlass(
 	Expect(err).ToNot(HaveOccurred())
 	Expect(code).To(Equal(http.StatusNoContent))
 
-	tokenSource, err := tool.makeKeycloakTokenSource(ctx, breakGlassUsername, breakGlassPassword)
+	tokenSource, err := tool.makeKeycloakTokenSource(ctx, testBreakGlassUsername, testBreakGlassPassword)
 	Expect(err).ToNot(HaveOccurred())
 
 	conn, err := tool.makeGrpcConn(internalServiceAddr, tokenSource)
@@ -675,16 +672,62 @@ var _ = Describe("Tenant lifecycle", func() {
 		By(fmt.Sprintf("Creating tenant %q", name))
 		id := createTenant(ctx, tenantsClient, name)
 
+		By("Verifying the break-glass identity and binding were created")
+		waitForTenantSynced(ctx, tenantsClient, id)
+		tenant, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		admin := tool.InternalView().AdminConn()
+		bindings := privatev1.NewRoleBindingsClient(admin)
+		findBinding := func(tenantName string) *privatev1.RoleBinding {
+			filter := fmt.Sprintf("this.metadata.tenant == %q", tenantName)
+			list, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			matches := slices.DeleteFunc(list.GetItems(), func(binding *privatev1.RoleBinding) bool {
+				role := binding.GetSpec().GetRole()
+				return role.GetName() != "tenant-idp-manager" || role.GetTenant() != auth.SharedTenant
+			})
+			Expect(matches).To(HaveLen(1), "tenant %q must have one break-glass binding", tenantName)
+			return matches[0]
+		}
+		binding := findBinding(name)
+		Expect(binding.GetSpec().GetUsers()).To(HaveLen(1))
+		userID := binding.GetSpec().GetUsers()[0].GetId()
+		users := privatev1.NewUsersClient(admin)
+		user, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(user.GetObject().GetSpec().GetEnabled()).To(BeTrue())
+		Expect(user.GetObject().GetStatus().GetKeycloakUserId()).To(Equal(tenant.GetObject().GetStatus().GetBreakGlassUserId()))
+
 		By("Logging in as break-glass user")
 		bgConn, _ := loginAsBreakGlass(ctx, tenantsClient, name, id)
 
+		By("Verifying the existing Keycloak grant still enables tenant identity provider access")
+		_, err = publicv1.NewIdentityProvidersClient(bgConn).List(ctx, &publicv1.IdentityProvidersListRequest{})
+		Expect(err).NotTo(HaveOccurred())
+
 		By("Verifying break-glass user cannot list orgs on private API")
 		bgPrivateClient := privatev1.NewTenantsClient(bgConn)
-		_, err := bgPrivateClient.List(ctx, privatev1.TenantsListRequest_builder{}.Build())
+		_, err = bgPrivateClient.List(ctx, privatev1.TenantsListRequest_builder{}.Build())
 		Expect(err).To(HaveOccurred())
 		status, ok := grpcstatus.FromError(err)
 		Expect(ok).To(BeTrue())
 		Expect(status.Code()).To(Equal(grpccodes.PermissionDenied))
+
+		By("Provisioning another tenant while the first tenant still has its binding")
+		secondName := fmt.Sprintf("test-%s", uuid.New())
+		secondID := createTenant(ctx, tenantsClient, secondName)
+		waitForTenantSynced(ctx, tenantsClient, secondID)
+		secondBinding := findBinding(secondName)
+		Expect(secondBinding.GetMetadata().GetName()).NotTo(Equal(binding.GetMetadata().GetName()))
+
+		By("Verifying tenant deletion archives the binding and User")
+		deleteTenant(ctx, tenantsClient, projectsClient, id, name)
+		_, err = bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: binding.GetId()}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		_, err = users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		_, err = bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: secondBinding.GetId()}.Build())
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("Persists the break-glass credentials as a Secret", func(ctx context.Context) {
@@ -712,7 +755,6 @@ var _ = Describe("Tenant lifecycle", func() {
 		Expect(ref.GetName()).To(Equal(breakGlassSecretName))
 
 		By("Verifying inline break-glass credentials are not present in status")
-		Expect(object.GetStatus().GetBreakGlassCredentials()).To(BeNil())
 		Expect(object.GetStatus().GetBreakGlassUserId()).ToNot(BeEmpty())
 
 		By("Fetching the referenced secret and verifying it contains the password")
@@ -1058,7 +1100,7 @@ var _ = Describe("Tenant edge cases and resilience", func() {
 		Expect(status.Code()).To(Equal(grpccodes.InvalidArgument))
 	})
 
-	It("Re-create after delete succeeds with same name", func(ctx context.Context) {
+	It("Re-create after delete is denied because the name remains reserved", func(ctx context.Context) {
 		name := fmt.Sprintf("test-%s", uuid.New())
 
 		By(fmt.Sprintf("Creating tenant %q", name))
@@ -1083,29 +1125,24 @@ var _ = Describe("Tenant edge cases and resilience", func() {
 			time.Second,
 		).Should(Succeed())
 
-		By("Re-creating tenant with the same name")
-		createResponse, err := tenantsClient.Create(ctx, privatev1.TenantsCreateRequest_builder{
+		// The deleted identity is permanent: billing history is not required to reserve the name.
+		By("Attempting to re-create a tenant with the same name")
+		_, err := tenantsClient.Create(ctx, privatev1.TenantsCreateRequest_builder{
 			Object: privatev1.Tenant_builder{
 				Metadata: privatev1.Metadata_builder{
 					Name: name,
 				}.Build(),
 			}.Build(),
 		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		newId := createResponse.GetObject().GetId()
-		DeferCleanup(func() {
-			_, _ = tenantsClient.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
-				Id: newId,
-			}.Build())
-			status, ok := grpcstatus.FromError(err)
-			if ok && status.Code() == grpccodes.NotFound {
-				return
-			}
-			Expect(err).ToNot(HaveOccurred())
-		})
-
-		By("Verifying the re-created tenant reaches SYNCED")
-		waitForTenantSynced(ctx, tenantsClient, newId)
+		Expect(err).To(HaveOccurred())
+		rejected, ok := grpcstatus.FromError(err)
+		Expect(ok).To(BeTrue())
+		Expect(rejected.Code()).To(Equal(grpccodes.FailedPrecondition))
+		details := rejected.Details()
+		Expect(details).To(HaveLen(1))
+		info, ok := details[0].(*errdetails.ErrorInfo)
+		Expect(ok).To(BeTrue())
+		Expect(info.GetReason()).To(Equal("TENANT_IDENTITY_RETAINED"))
 	})
 
 	It("Delete during sync is handled gracefully", func(ctx context.Context) {

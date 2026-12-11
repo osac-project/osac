@@ -1,3 +1,4 @@
+import { Route, Routes } from 'react-router-dom';
 import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -49,16 +50,26 @@ type RenderOptions = {
 };
 
 const renderPage = (options?: RenderOptions) =>
-  renderWithProviders(<SecurityGroupsListPage />, {
-    apiFixtures: {
-      virtualNetworks: options?.virtualNetworks ?? mockVirtualNetworks,
-      securityGroups: options?.securityGroups ?? mockSecurityGroups,
+  renderWithProviders(
+    <Routes>
+      <Route path="/networking/security-groups" element={<SecurityGroupsListPage />} />
+      <Route
+        path="/networking/security-groups/create"
+        element={<div>create-security-group-page</div>}
+      />
+      <Route path="/" element={<SecurityGroupsListPage />} />
+    </Routes>,
+    {
+      apiFixtures: {
+        virtualNetworks: options?.virtualNetworks ?? mockVirtualNetworks,
+        securityGroups: options?.securityGroups ?? mockSecurityGroups,
+      },
+      transportOverrides: {
+        onSecurityGroupList: options?.onSecurityGroupList,
+      },
+      routerEntries: options?.routerEntries ?? ['/networking/security-groups'],
     },
-    transportOverrides: {
-      onSecurityGroupList: options?.onSecurityGroupList,
-    },
-    routerEntries: options?.routerEntries,
-  });
+  );
 
 const getTableCellByLabel = (row: HTMLElement, label: string) => {
   const cell = within(row)
@@ -207,11 +218,11 @@ describe('SecurityGroupsListPage', () => {
     expect(screen.getByRole('link', { name: 'sg-web' })).toBeInTheDocument();
   });
 
-  it('opens create modal when Create button is clicked', async () => {
+  it('opens the create page when Create is clicked', async () => {
     const { user } = renderPage();
 
     await screen.findByRole('link', { name: 'sg-web' });
     await user.click(screen.getByRole('button', { name: 'Create security group' }));
-    expect(screen.getByRole('heading', { name: 'Create security group' })).toBeInTheDocument();
+    expect(screen.getByText('create-security-group-page')).toBeInTheDocument();
   });
 });

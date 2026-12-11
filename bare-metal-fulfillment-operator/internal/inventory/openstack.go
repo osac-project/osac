@@ -196,9 +196,7 @@ func (c *OpenStackClient) FindFreeHost(ctx context.Context, matchExpressions map
 				continue
 			}
 
-			bareMetalPoolID, _ := getNestedLabel(node, shared.OsacBareMetalPoolIDLabel)
 			foundHost = &Host{
-				BareMetalPoolID:     bareMetalPoolID,
 				BareMetalInstanceID: bareMetalInstanceID,
 				InventoryHostID:     node.UUID,
 				Name:                node.Name,
@@ -280,13 +278,7 @@ func (c *OpenStackClient) AssignHost(ctx context.Context, inventoryHostID string
 		managedBy = shared.OsacDefaultManagedByValue
 	}
 
-	bareMetalPoolID, ok := getNestedLabel(node, shared.OsacBareMetalPoolIDLabel)
-	if !ok {
-		bareMetalPoolID = ""
-	}
-
 	return &Host{
-		BareMetalPoolID:     bareMetalPoolID,
 		BareMetalInstanceID: bareMetalInstanceID,
 		InventoryHostID:     node.UUID,
 		Name:                node.Name,

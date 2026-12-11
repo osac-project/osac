@@ -1,4 +1,4 @@
-import { toJson } from '@bufbuild/protobuf';
+import { create, toJson } from '@bufbuild/protobuf';
 import { Code, ConnectError, createRouterTransport } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
@@ -73,12 +73,11 @@ const gpuNegative = {
 } as InstanceType;
 
 const vm = (state: ComputeInstanceState, instanceTypeId: string): ComputeInstance =>
-  ({
+  create(ComputeInstanceSchema, {
     id: 'vm-1',
     metadata: { name: 'web-01' },
     status: {
       state,
-      internalIpAddress: '10.0.0.5',
       computeNetworkAttachmentStatuses: [{ subnetRef: 'subnet-1', ipAddress: '10.0.0.5' }],
     },
     spec: {
@@ -86,7 +85,7 @@ const vm = (state: ComputeInstanceState, instanceTypeId: string): ComputeInstanc
       networkAttachments: [{ subnet: { id: 'subnet-1' }, securityGroups: [{ id: 'sg-1' }] }],
       autoExternalIpAttachment: true,
     },
-  }) as ComputeInstance;
+  });
 
 const renderWrapper = ({
   instance = vm(ComputeInstanceState.RUNNING, 'cpu-1'),

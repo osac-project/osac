@@ -25,7 +25,6 @@ specific language governing permissions and limitations under the License.
 {{- end }}
 {{- $vaultCredentials := required "vault.credentials is required" .Values.vault.credentials }}
 {{- $vaultIssuerURL := tpl (required "vault.keycloakIssuerUrl is required" .Values.vault.keycloakIssuerUrl) . }}
-{{- $vaultClientID := required "vault.keycloakClientId is required" .Values.vault.keycloakClientId }}
 {{- $vaultLifecycleRole := required "vault.lifecycleRole is required" .Values.vault.lifecycleRole }}
 {{- $globalValues := index .Values "global" | default dict }}
 {{- $networkingValues := index $globalValues "networking" | default dict }}
@@ -192,7 +191,7 @@ spec:
         - --vault-transit-mount-path={{ $vaultTransitMountPath }}
         - --vault-lifecycle-role={{ $vaultLifecycleRole }}
         - --vault-lifecycle-mount-path={{ .Values.vault.lifecycleMountPath }}
-        - --vault-keycloak-client-id={{ $vaultClientID }}
+        - {{ include "fulfillment-service.vaultClientIdArg" (dict "vault" .Values.vault "mount" "/etc/fulfillment-controller/vault") | quote }}
         - --vault-keycloak-client-secret-file=/etc/fulfillment-controller/vault/client-secret
         - --vault-keycloak-issuer-url={{ $vaultIssuerURL }}
         - --vault-keycloak-audience={{ .Values.vault.keycloakAudience }}

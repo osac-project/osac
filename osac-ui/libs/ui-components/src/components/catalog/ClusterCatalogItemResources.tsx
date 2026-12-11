@@ -24,6 +24,7 @@ import {
   formatClusterCatalogVersionRow,
   primaryClusterCatalogNodeSet,
 } from './clusterCatalogItemResourceDisplay';
+import CatalogAddOnOperatorSummary from '../ClusterCatalogItem/CatalogAddOnOperatorSummary';
 import { GuestOsIcon } from '../shared/GuestOsIcon';
 
 interface ClusterCatalogItemResourcesProps {
@@ -54,8 +55,7 @@ const ClusterCatalogItemResources = ({
   const versionLabel = formatClusterCatalogVersionRow(fields, clusterVersion, versionReference);
   const showClusterVersionIcon = Boolean(versionReference || clusterVersion);
   const nodeSetLabel = formatClusterCatalogNodeSetRow(nodeSetsPolicy, primaryNodeSet);
-  const hostTypeLabel = primaryNodeSet?.nodeSet.baremetalInstanceType?.name;
-
+  const hostTypeLabel = primaryNodeSet?.nodeSet.worker.value?.instanceType?.name;
   return (
     <DescriptionList isHorizontal isCompact>
       <DescriptionListGroup>
@@ -98,6 +98,12 @@ const ClusterCatalogItemResources = ({
               <CatalogFieldEditabilityLabel behavior={nodeSetsPolicyBehavior} />
             </FlexItem>
           </Flex>
+        </DescriptionListDescription>
+      </DescriptionListGroup>
+      <DescriptionListGroup>
+        <DescriptionListTerm>{t('Add-on operators')}</DescriptionListTerm>
+        <DescriptionListDescription>
+          <CatalogAddOnOperatorSummary item={catalogItem} />
         </DescriptionListDescription>
       </DescriptionListGroup>
     </DescriptionList>

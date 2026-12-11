@@ -42,7 +42,7 @@ def _create_cluster_or_skip(grpc: GRPCClient, *, catalog_item: str, name: str, v
                     "spec": {
                         "catalog_item": {"name": catalog_item, "shared": True},
                         "version": {"name": version, "shared": True},
-                        "node_sets": {"workers": {"size": 1, "baremetal_instance_type": {"name": hardware_type}}},
+                        "node_sets": {"workers": {"size": 1, "bare_metal": {"instance_type": {"name": hardware_type}}}},
                     },
                 }
             },
@@ -191,9 +191,7 @@ class TestClusterBareMetalReferences:
         )
         bmi_id: str | None = None
         try:
-            with registered_ssh_key_secret(
-                jwt_cli_user, _TEST_SSH_PUBLIC_KEY, f"e2e-ref-bmi-key-{tag}"
-            ) as key_name:
+            with registered_ssh_key_secret(jwt_cli_user, _TEST_SSH_PUBLIC_KEY, f"e2e-ref-bmi-key-{tag}") as key_name:
                 try:
                     cat_response: dict[str, Any] = private_grpc.call(
                         service=f"{PRIVATE_API}.BareMetalInstanceCatalogItems/Get", data={"id": cat_id}
@@ -308,13 +306,17 @@ class TestClusterBareMetalReferences:
                             "spec": {
                                 "template": {"name": cluster_template, "shared": True},
                                 "version": {"name": cluster_version, "shared": True},
-                                "node_sets": {"workers": {"size": 1, "baremetal_instance_type": {"name": type_name}}},
+                                "node_sets": {
+                                    "workers": {"size": 1, "bare_metal": {"instance_type": {"name": type_name}}}
+                                },
                             },
                         }
                     },
                 )
                 cluster_id = response["object"]["id"]
-            assert_grpc_field_violation(exc_info, field_path='object.spec.node_sets["workers"].baremetal_instance_type')
+            assert_grpc_field_violation(
+                exc_info, field_path='object.spec.node_sets["workers"].bare_metal.instance_type'
+            )
         finally:
             if cluster_id:
                 jwt_grpc_tenant1.call(service=f"{PUBLIC_API}.Clusters/Delete", data={"id": cluster_id})

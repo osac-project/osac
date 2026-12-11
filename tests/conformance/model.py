@@ -8,9 +8,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from tests.conformance.cleaner import Cleaner
     from tests.conformance.config import Config
     from tests.conformance.output import OutputSink
     from tests.conformance.redact import Redactor
+
+
+# Pytest markers that the core reads by name. Selection markers come from the
+# catalog; these two spell the family prefix and the one classification marker
+# a test can carry (a failure is reported but never fails a check).
+MARKER_PREFIX = "conformance_"
+NON_BLOCKING_MARKER = f"{MARKER_PREFIX}non_blocking"
 
 
 class Result(StrEnum):
@@ -31,7 +39,21 @@ class CheckResult(StrEnum):
 
 class Classification(StrEnum):
     BLOCKING = "blocking"
-    INFORMING = "informing"
+    NON_BLOCKING = "non_blocking"
+
+
+class CreationPath(StrEnum):
+    API = "api"
+    JOB = "job"
+
+
+class ObjectState(StrEnum):
+    PENDING = "pending"
+    CREATED = "created"
+    REJECTED = "rejected"
+    DELETED = "deleted"
+    KEPT = "kept"
+    FAILED = "failed"
 
 
 @dataclass(frozen=True)
@@ -49,6 +71,7 @@ class RunContext:
     tenant: str | None = None
     redactor: Redactor | None = None
     output: OutputSink | None = None
+    cleaner: Cleaner | None = None
 
 
 @dataclass(frozen=True)
@@ -101,6 +124,29 @@ class ProfileResult:
 
 
 @dataclass(frozen=True)
+class ObjectRecord:
+    record_id: str
+    creation_path: CreationPath
+    object: str
+    name: str
+    owner: str
+    state: ObjectState
+    api_id: str = ""
+
+
+def record_document(record: ObjectRecord) -> dict[str, object]:
+    return {
+        "recordId": record.record_id,
+        "creationPath": record.creation_path.value,
+        "object": record.object,
+        "name": record.name,
+        "owner": record.owner,
+        "state": record.state.value,
+        "apiId": record.api_id,
+    }
+
+
+@dataclass(frozen=True)
 class Report:
     osac_release: str
     suite_image_digest: str
@@ -108,6 +154,6 @@ class Report:
     profiles: tuple[ProfileResult, ...]
     tests: tuple[TestOutcome, ...]
     checks: tuple[Check, ...]
-    leftovers: tuple[str, ...]
+    leftovers: tuple[ObjectRecord, ...]
     complete: bool
     result: Verdict

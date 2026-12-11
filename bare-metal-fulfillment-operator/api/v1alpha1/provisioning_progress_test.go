@@ -248,6 +248,12 @@ var _ = Describe("DeriveProvisioningProgress", func() {
 		Entry("Allocated False+Retrying -> generic host allocation failure",
 			[]metav1.Condition{condFalse(HostConditionAllocated, HostConditionReasonRetrying)},
 			ProvisioningProgress{State: StateFailed, Step: StepHostAllocation, Failure: FailureHostAllocation}),
+		Entry("Allocated False+SecureBootEnforcementUnsupported -> Secure Boot enforcement failure",
+			[]metav1.Condition{condFalse(HostConditionAllocated, HostConditionReasonSecureBootEnforcementUnsupported)},
+			ProvisioningProgress{State: StateFailed, Step: StepHostAllocation, Failure: FailureSecureBootEnforcement}),
+		Entry("Allocated False+SecureBootUnsupported -> Secure Boot enforcement failure",
+			[]metav1.Condition{condFalse(HostConditionAllocated, HostConditionReasonSecureBootUnsupported)},
+			ProvisioningProgress{State: StateFailed, Step: StepHostAllocation, Failure: FailureSecureBootEnforcement}),
 		Entry("ProvisionTemplateComplete False+TemplateFailed -> provision job failure",
 			[]metav1.Condition{
 				condTrue(HostConditionAllocated),

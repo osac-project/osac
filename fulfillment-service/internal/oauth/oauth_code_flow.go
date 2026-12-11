@@ -91,7 +91,7 @@ func (f *codeFlow) run(ctx context.Context) (result *auth.Token, err error) {
 
 	// Calculate the authorization URL and open it in the browser:
 	authRequest := authEndpointRequest{
-		ClientId:            f.source.clientId,
+		ClientId:            f.source.clientId.Value,
 		CodeChallenge:       challenge,
 		CodeChallengeMethod: "S256",
 		RedirectUri:         redirectUri,
@@ -180,7 +180,7 @@ func (f *codeFlow) run(ctx context.Context) (result *auth.Token, err error) {
 
 	// Exchange the authorization code for the access token::
 	tokenResponse, err := f.source.sendTokenForm(ctx, tokenEndpointRequest{
-		ClientId:     f.source.clientId,
+		ClientId:     f.source.clientId.Value,
 		Code:         code,
 		CodeVerifier: verifier,
 		GrantType:    "authorization_code",

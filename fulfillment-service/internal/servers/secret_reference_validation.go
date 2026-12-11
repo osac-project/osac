@@ -17,6 +17,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
+	"strings"
 
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -97,18 +99,22 @@ func validateResolvedSecretType(
 }
 
 // validateResolvedSecretLifecycleAndType checks a Secret that has already been loaded.
-func validateResolvedSecretLifecycleAndType(secret *privatev1.Secret, identifier, field string, expected privatev1.SecretType) error {
+func validateResolvedSecretLifecycleAndType(secret *privatev1.Secret, identifier, field string, expected ...privatev1.SecretType) error {
 	if err := validateResourceNotDeleted("secret", identifier, " referenced by "+field, secret.GetMetadata()); err != nil {
 		return err
 	}
-	return validateSecretType(secret, identifier, field, expected)
+	return validateSecretType(secret, identifier, field, expected...)
 }
 
-func validateSecretType(secret *privatev1.Secret, identifier, field string, expected privatev1.SecretType) error {
-	if secret.GetType() != expected {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"secret '%s' referenced by %s has type %s; expected %s",
-			identifier, field, secret.GetType(), expected)
+func validateSecretType(secret *privatev1.Secret, identifier, field string, expected ...privatev1.SecretType) error {
+	if slices.Contains(expected, secret.GetType()) {
+		return nil
 	}
-	return nil
+	names := make([]string, len(expected))
+	for i, secretType := range expected {
+		names[i] = secretType.String()
+	}
+	return grpcstatus.Errorf(grpccodes.InvalidArgument,
+		"secret '%s' referenced by %s has type %s; expected %s",
+		identifier, field, secret.GetType(), strings.Join(names, " or "))
 }

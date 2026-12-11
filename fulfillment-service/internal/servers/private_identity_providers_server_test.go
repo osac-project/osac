@@ -245,10 +245,14 @@ var _ = Describe("Private identity providers server", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// Delete the identity provider:
-			_, err = server.Delete(ctx, privatev1.IdentityProvidersDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.IdentityProvidersDeleteRequest_builder{
 				Id: createResp.Object.Id,
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResp.Object.Id))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Updates an identity provider", func() {

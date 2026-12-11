@@ -8,7 +8,7 @@ import { useDeleteResource } from '@osac/ui-components/api/use-resource';
 import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 
-import { tenantEditPath } from './routes';
+import { tenantDetailsPath, tenantEditPath } from './routes';
 import { useTranslation } from '../../hooks/useTranslation';
 
 interface TenantActionsMenuProps {
@@ -53,6 +53,12 @@ const TenantActionsMenu = ({ tenant }: TenantActionsMenuProps) => {
         popperProps={{ position: 'right' }}
       >
         <DropdownList>
+          <DropdownItem
+            component={(props) => <Link {...props} to={tenantDetailsPath(tenant.id)} />}
+            onClick={() => setOpen(false)}
+          >
+            {t('View details')}
+          </DropdownItem>
           <DropdownItem
             component={(props) => <Link {...props} to={tenantEditPath(tenant.id)} />}
             onClick={() => setOpen(false)}

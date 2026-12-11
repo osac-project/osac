@@ -63,7 +63,7 @@ def grpc_server(extra: list[str]) -> str:
 
 
 def check_disabled() -> None:
-    """Without provider values no billing environment renders in any profile."""
+    """Without provider values no billing environment renders, but the caches do."""
     for profile in PROFILES:
         doc = select_one(
             render(profile), lambda d: GRPC_SOURCE in d, f"gRPC server Deployment for {profile}"
@@ -124,12 +124,14 @@ def check_ca_secret() -> None:
     assert "billing-ca" not in doc and "OSAC_BILLING_CA_FILE" not in doc, "CA rendered unset"
 
 
-def standalone_result(extra: list[str]) -> subprocess.CompletedProcess[str]:
-    """Render the service subchart alone with the provider set, without check."""
+def standalone_result(
+    extra: list[str], provider: bool = True
+) -> subprocess.CompletedProcess[str]:
+    """Render the service subchart alone, with the provider set unless provider=False."""
     return subprocess.run(
         ["helm", "template", "t", str(SERVICE_CHART)]
         + ["-f", str(SERVICE_CHART / "ci-values.yaml")]
-        + provider_args()
+        + (provider_args() if provider else [])
         + extra,
         capture_output=True,
         text=True,
@@ -137,15 +139,15 @@ def standalone_result(extra: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-def standalone(extra: list[str]) -> str:
-    """Render the service subchart alone with the provider set and return the manifest."""
-    result = standalone_result(extra)
+def standalone(extra: list[str], provider: bool = True) -> str:
+    """Render the service subchart alone and return the manifest."""
+    result = standalone_result(extra, provider)
     assert result.returncode == 0, result.stderr
     return result.stdout
 
 
 def check_standalone_subchart() -> None:
-    """Provider set without any tuning: the subchart falls back to its own defaults."""
+    """The subchart alone renders the billing environment with the default retry and breaker values."""
     docs = [d for d in standalone([]).split("\n---\n") if "OSAC_BILLING_PROVIDER" in d]
     assert len(docs) == 1, len(docs)
     check_grpc_env(docs[0])

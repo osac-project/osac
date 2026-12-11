@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	vaultapi "github.com/hashicorp/vault/api"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
@@ -176,6 +177,7 @@ var _ = Describe("Service-account infrastructure failure boundaries", Serial, fu
 		secretStore := vault.NewMockSecretStore(ctrl)
 		var secretStoreMu sync.Mutex
 		storedSecrets := map[string]map[string][]byte{}
+		secretVersions := map[string]int{}
 		secretStore.EXPECT().Store(gomock.Any(), gomock.Any(), "", gomock.Any(), gomock.Any()).DoAndReturn(
 			func(_ context.Context, secretTenant, _, name string, data map[string][]byte) error {
 				Expect(secretTenant).To(Or(Equal(tenant), Equal(auth.SystemTenant)))
@@ -185,6 +187,35 @@ var _ = Describe("Service-account infrastructure failure boundaries", Serial, fu
 				for key, value := range data {
 					storedSecrets[name][key] = append([]byte(nil), value...)
 				}
+				secretVersions[name]++
+				return nil
+			}).AnyTimes()
+		secretStore.EXPECT().FetchVersion(gomock.Any(), gomock.Any(), "", gomock.Any()).DoAndReturn(
+			func(_ context.Context, secretTenant, _, name string) (int, error) {
+				Expect(secretTenant).To(Or(Equal(tenant), Equal(auth.SystemTenant)))
+				secretStoreMu.Lock()
+				defer secretStoreMu.Unlock()
+				if _, ok := storedSecrets[name]; !ok {
+					return 0, vaultapi.ErrSecretNotFound
+				}
+				return secretVersions[name], nil
+			}).AnyTimes()
+		secretStore.EXPECT().StoreCAS(gomock.Any(), gomock.Any(), "", gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, secretTenant, _, name string, data map[string][]byte, version int) error {
+				Expect(secretTenant).To(Or(Equal(tenant), Equal(auth.SystemTenant)))
+				secretStoreMu.Lock()
+				defer secretStoreMu.Unlock()
+				if secretVersions[name] != version {
+					return &vaultapi.ResponseError{
+						StatusCode: http.StatusBadRequest,
+						Errors:     []string{"check-and-set parameter did not match the current version"},
+					}
+				}
+				storedSecrets[name] = map[string][]byte{}
+				for key, value := range data {
+					storedSecrets[name][key] = append([]byte(nil), value...)
+				}
+				secretVersions[name]++
 				return nil
 			}).AnyTimes()
 		secretStore.EXPECT().Fetch(gomock.Any(), gomock.Any(), "", gomock.Any()).DoAndReturn(
@@ -208,6 +239,7 @@ var _ = Describe("Service-account infrastructure failure boundaries", Serial, fu
 				secretStoreMu.Lock()
 				defer secretStoreMu.Unlock()
 				delete(storedSecrets, name)
+				delete(secretVersions, name)
 				return nil
 			}).AnyTimes()
 		api, err := servers.NewPrivateServiceAccountsServer().SetLogger(capture).SetTenancyLogic(tenancy).SetAttributionLogic(attribution).

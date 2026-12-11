@@ -47,6 +47,7 @@ The following table lists the configurable parameters of the chart and their def
 | `database.connection`      | List of sources for database connection parameters (see below)                    | `[]` (must be configured)                                      |
 | `kafka.connection`         | List of sources for Kafka connection parameters (see below)                       | `[]` (must be configured when the event publisher is enabled)  |
 | `global.networking.provisioningEnabled` | Provider networking (ExternalIPs, NATGateways, automatic external access); fixed at installation | `true` |
+| `global.quota.enabled` | Enforce quota limits. | `false` |
 | `global.networking.excludedIpv4Cidrs` | IPv4 ranges that no VirtualNetwork, ExternalIPPool, Cluster network or NetworkClass default may overlap; the service refuses to start when an existing resource overlaps one | `[]` |
 
 Connection details are provided via `kafka.connection`, a list of ConfigMap and Secret sources that

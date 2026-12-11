@@ -263,7 +263,7 @@ def _validate_parent(parent: dict[str, Any], gateway: dict[str, Any]) -> None:
         or str(next_hop) != provider["next_hop"]
         or not isinstance(transit, ipaddress.IPv4Network)
         or not isinstance(vn_network, ipaddress.IPv4Network)
-        or not transit.subnet_of(vn_network)
+        or transit.overlaps(vn_network)
         or next_hop.network != transit
         or str(transit) != parent["transit"]["cidr"]
     ):

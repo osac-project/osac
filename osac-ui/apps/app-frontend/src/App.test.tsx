@@ -33,10 +33,10 @@ describe('App', () => {
     ]);
   });
 
-  it('renders the VM console outside the application shell', () => {
+  it('renders the VM console outside the application shell', async () => {
     renderWithProviders(<App />, { routerEntries: ['/vms/vm-1/console'] });
 
-    expect(screen.getByText('Standalone VM console page')).toBeInTheDocument();
+    expect(await screen.findByText('Standalone VM console page')).toBeInTheDocument();
     expect(screen.queryByText('App shell')).not.toBeInTheDocument();
   });
 });

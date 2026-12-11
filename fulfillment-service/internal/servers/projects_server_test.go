@@ -212,10 +212,14 @@ var _ = Describe("Public projects server", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// Delete the project:
-			_, err = publicServer.Delete(ctx, publicv1.ProjectsDeleteRequest_builder{
+			deleteResponse, err := publicServer.Delete(ctx, publicv1.ProjectsDeleteRequest_builder{
 				Id: createResponse.Object.Id,
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResponse.Object.Id))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Filters projects by parent", func() {

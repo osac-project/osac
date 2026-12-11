@@ -35,4 +35,8 @@ var _ = Describe("gRPC server command", func() {
 			Expect(command.Flags().Lookup(name)).To(BeNil())
 		}
 	})
+
+	It("exposes the trusted issuer for the controller OAuth client", func() {
+		Expect(Cmd().Flags().Lookup("controller-oauth-issuer")).NotTo(BeNil())
+	})
 })

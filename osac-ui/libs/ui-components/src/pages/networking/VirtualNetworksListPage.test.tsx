@@ -107,7 +107,6 @@ describe('VirtualNetworksListPage', () => {
     expect(screen.getByRole('heading', { name: 'Virtual networks' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create virtual network' })).toBeInTheDocument();
     await screen.findByRole('link', { name: 'vn-prod' });
-    expect(await screen.findByText('2 virtual networks')).toBeInTheDocument();
   });
 
   it('renders virtual network names as details links', async () => {

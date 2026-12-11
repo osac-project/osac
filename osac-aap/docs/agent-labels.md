@@ -7,8 +7,8 @@ the Agent for its ClusterOrder and NodePool. There is no AAP-maintained pool of
 pre-booted Agents or periodic BMH/BCM Agent importer.
 
 Assisted Service owns Agent registration and its InfraEnv association and owner
-reference. OSAC owns approval, the preliminary `spec.clusterDeploymentName`
-reference, and the labels below; CAP-Agent records the subsequent Machine claim.
+reference. OSAC owns approval and the labels below; CAP-Agent sets
+`spec.clusterDeploymentName` and records the subsequent Machine claim.
 An Agent does not require an `osac.openshift.io/tenant` annotation: OSAC verifies
 tenant ownership through the authoritative ClusterOrder and Fulfillment BMI,
 then correlates the Agent by namespace, worker association, and MAC address.

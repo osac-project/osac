@@ -80,6 +80,9 @@ message BareMetalHardwareSpec {
 
   // Freeform capability tags for additional hardware metadata.
   map<string, string> capabilities = 6;
+
+  // UEFI Secure Boot support declaration. Absence means unsupported.
+  optional bool uefi_secure_boot_supported = 7;
 }
 
 // Describes the CPU specifications of a bare metal instance type.

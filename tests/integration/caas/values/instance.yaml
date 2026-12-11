@@ -1,6 +1,9 @@
 ---
 # Overlay values/dev/kind-instance.yaml, including its VMaaS-owned DiskImages API.
 global:
+  # This suite seeds quota defaults and needs enforcement to observe refusals.
+  quota:
+    enabled: true
   # Kind dev marks networking resources ready without provider operations.
   networking:
     provisioningEnabled: false

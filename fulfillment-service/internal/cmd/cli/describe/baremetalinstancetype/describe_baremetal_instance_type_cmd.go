@@ -151,10 +151,25 @@ func renderBareMetalInstanceType(w io.Writer, bmiType *publicv1.BareMetalInstanc
 				capInfo := formatCapabilities(capabilities)
 				fmt.Fprintf(writer, "  Capabilities:\t%s\n", capInfo)
 			}
+
+			// UEFI Secure Boot support declaration:
+			fmt.Fprintf(writer, "  UEFI Secure Boot:\t%s\n", formatSecureBootDeclaration(hardware))
 		}
 	}
 
 	writer.Flush()
+}
+
+// formatSecureBootDeclaration renders the UEFI Secure Boot hardware support
+// declaration, distinguishing declared true, declared false, and absent.
+func formatSecureBootDeclaration(hardware *publicv1.BareMetalHardwareSpec) string {
+	if hardware.UefiSecureBootSupported == nil {
+		return "undeclared (unsupported)"
+	}
+	if *hardware.UefiSecureBootSupported {
+		return "supported"
+	}
+	return "not supported"
 }
 
 // formatCPU formats CPU specification into human-readable string

@@ -19,6 +19,7 @@
 - [Flow 2 — Break-glass created automatically](#flow-2--break-glass-created-automatically)
 - [Flow 3 — Tenant onboarding automatic](#flow-3--tenant-onboarding-automatic)
 - [Flow 4 — Configure IdP (OIDC)](#flow-4--configure-idp-oidc)
+  - [Request MFA or another authentication context](#request-mfa-or-another-authentication-context)
 - [Flow 5 — IdP users auto-join the tenant](#flow-5--idp-users-auto-join-the-tenant)
 - [Flow 6 — RoleBinding tenant-admin](#flow-6--rolebinding-tenant-admin)
 - [Read-only API access](#read-only-api-access)
@@ -234,36 +235,18 @@ Save that password immediately — it is not available from later `get` calls.
 osac login --address "$OSAC" --insecure --private \
   --token-script "oc create token -n ${NS} admin"
 
-cat > /tmp/osac-demo/tenant.yaml <<EOF
+osac create -f - <<EOF
 "@type": type.googleapis.com/osac.private.v1.Tenant
 metadata:
   name: ${TENANT}
 EOF
 
-# Break-glass password prints once — copy it now; do not save to a file
-osac create -f /tmp/osac-demo/tenant.yaml
-osac get tenants
 ```
 
 **Expected output (create):**
 
 ```text
 Created tenant with name 'osac-corp' and identifier 'osac-corp'.
-
-Break-glass account credentials (shown only once, save them now):
-  Username: osac-corp-osac-break-glass
-  Password: <generated>
-
-This is a temporary password that must be changed on first login.
-```
-
-**Expected output (`osac get tenants`):**
-
-```text
-PROJECT  DELETING  ID         NAME       STATE
--        -         osac-corp  osac-corp  SYNCED
--        -         shared     shared     SYNCED
--        -         system     system     SYNCED
 ```
 
 ---
@@ -271,8 +254,7 @@ PROJECT  DELETING  ID         NAME       STATE
 ## Flow 2 — Break-glass created automatically
 
 **What this flow does:** Confirms the tenant is `SYNCED` and that a break-glass user id
-exists. The password is intentionally **not** stored on the tenant object after create
-(it was shown in Flow 1 only).
+exists. The password is intentionally **not** stored on the tenant object after create.
 
 ```bash
 osac login --address "$OSAC" --insecure --private \
@@ -289,8 +271,29 @@ osac get tenant "${TENANT}" -o yaml | grep -E 'state:|break_glass_user_id|idp_te
   state: TENANT_STATE_SYNCED
 ```
 
-Username is always `{tenant}-osac-break-glass` (here `osac-corp-osac-break-glass`).
-Do **not** expect `break_glass_credentials.password` on `get`.
+The username and password can be found in the breakglass credentials Secret.
+
+```bash
+osac get tenant ${TENANT} -oyaml | grep break_glass_credentials_secret -A2
+```
+
+**Expected output:**
+
+```text
+  break_glass_credentials_secret:
+    id: 01a20ac6-06b5-78cd-b8dd-9fb951574ca5
+    name: break-glass-credentials
+```
+
+Get the Secret
+
+```bash
+osac get secret 01a20ac6-06b5-78cd-b8dd-9fb951574ca5 -oyaml
+```
+
+The secret contains the username and temporary password of the breakglass account.
+The values are base64 encoded. The password of the breakglass account must be changed
+on first login, and will not updated in this secret thereafter.
 
 ---
 
@@ -411,7 +414,7 @@ export CLIENT_SECRET_NAME="${TENANT}-oidc-secret"
 
 # create the client secret
 CLIENT_SECRET=$(printf "%s" "$OIDC_CLIENT_SECRET" | base64 -w 0)
-cat > /tmp/osac-demo/client-secret.yaml <<EOF
+osac create -f - <<EOF
 "@type": type.googleapis.com/osac.private.v1.Secret
 metadata:
   name: "${CLIENT_SECRET_NAME}"
@@ -421,10 +424,7 @@ data:
 type: SECRET_TYPE_VALUE
 EOF
 
-osac create -f /tmp/osac-demo/client-secret.yaml
-rm -rf /tmp/osac-demo/client-secret.yaml
-
-cat > /tmp/osac-demo/idp.yaml <<EOF
+osac create -f - <<EOF
 "@type": type.googleapis.com/osac.private.v1.IdentityProvider
 metadata:
   name: oidc
@@ -441,7 +441,6 @@ spec:
     issuer: "${OIDC_ISSUER}"
 EOF
 
-osac create -f /tmp/osac-demo/idp.yaml
 osac get identityprovider oidc --output yaml | grep -E 'phase:|message:|client_id:|alias:'
 ```
 
@@ -454,6 +453,23 @@ osac get identityprovider oidc --output yaml | grep -E 'phase:|message:|client_i
 
 The **alias** (for example `osac-corp-oidc`) must match the `<idp-alias>` in the
 redirect URI you set on the IdP. That alias is the login button in Flows 5, 7, 10, and 12.
+
+### Request MFA or another authentication context
+
+To request multi-factor authentication (MFA) or another authentication context,
+add the OIDC `acr_values` query parameter to the IdP's **Authorization URL**
+(`spec.oidc.authorization_url` in the API). Use a value documented by your IdP,
+for example:
+`https://idp.example.com/authorize?acr_values=urn%3Aexample%3Amfa`.
+Here, `urn:example:mfa` is a placeholder, not a universal MFA value.
+
+The server accepts only `acr_values` as a query parameter in the configured
+Authorization URL. To request multiple values, separate them with URL-encoded
+spaces (`%20`) within a single `acr_values` parameter.
+
+The broker includes the configured parameter in the authorization request to
+the IdP. The IdP decides whether and how to honor it; OSAC does not enforce MFA.
+Seeing `acr_values` in the request does not prove MFA occurred.
 
 ### Lab note (mock IdP)
 
@@ -559,7 +575,7 @@ ALICE_ID=$(osac get users | awk '$3=="alice" {print $1; exit}')
 echo "ALICE_ID=$ALICE_ID"
 # Must be a UUID. If empty, inspect the table headers and adjust the awk field.
 
-cat > /tmp/osac-demo/rolebinding.yaml <<EOF
+osac create -f - <<EOF
 "@type": type.googleapis.com/osac.public.v1.RoleBinding
 metadata:
   name: tenant-admin-binding
@@ -571,7 +587,6 @@ spec:
     - id: ${ALICE_ID}
 EOF
 
-osac create -f /tmp/osac-demo/rolebinding.yaml
 osac get rolebinding -o yaml | grep -E 'name:|role:|state:|message:'
 ```
 
@@ -713,7 +728,7 @@ export BOB_OSAC_USER_ID
 echo "BOB_OSAC_USER_ID=$BOB_OSAC_USER_ID"
 # Must be a UUID — wrong column → FAILED membership
 
-cat > /tmp/osac-demo/bob-membership.yaml <<EOF
+osac create -f - <<EOF
 "@type": type.googleapis.com/osac.public.v1.ProjectMembership
 metadata:
   tenant: ${TENANT}
@@ -724,7 +739,6 @@ spec:
     - id: ${BOB_OSAC_USER_ID}
 EOF
 
-osac create -f /tmp/osac-demo/bob-membership.yaml
 osac get projectmemberships
 ```
 

@@ -1,4 +1,4 @@
-"""Service suites have full variants that run sanity and regression together on a pull request."""
+"""E2E workflow contracts for service tiers and Netris path selection."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from _workflow_selector import evaluate_selector
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -19,6 +18,14 @@ SERVICES = {
     "caas": FULL_MARKER,
     "bmaas": "sanity or regression or serial or requires_bmaas or reference_common or reference_networking",
 }
+NETRIS_SUITES = {"bmaas-netris", "vmaas-netris"}
+AGENTLESS_PR_FILES = (
+    "osac-aap/collections/ansible_collections/osac/templates/plugins/module_utils/agentless_net_network.py",
+    "osac-aap/collections/ansible_collections/osac/templates/plugins/module_utils/agentless_net_subnet.py",
+    "osac-aap/tests/unit/test_agentless_net_network.py",
+    "osac-aap/tests/unit/test_agentless_net_subnet.py",
+    "osac-aap/tests/unit/test_agentless_network_state.py",
+)
 
 
 def _load(path: str) -> dict:
@@ -138,6 +145,52 @@ def test_the_policy_loads_with_the_shared_rules_and_the_decision_never_chooses_t
     # The Netris suites are automatic too, for networking changes (their own filter).
     automatic = [s.name for s in e2e_start.automatic(suites.values())]
     assert automatic == ["vmaas", "caas", "bmaas", "bmaas-netris", "vmaas-netris"]
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        pytest.param(AGENTLESS_PR_FILES, set(), id="pr-2592"),
+        pytest.param(
+            ("osac-aap/collections/ansible_collections/agentless_net/ipam/roles/ip/tasks/allocate.yaml",),
+            set(),
+            id="standalone-agentless-collection",
+        ),
+        pytest.param(
+            ("osac-installer/charts/osac/templates/networking/agentless-net-registration.yaml",),
+            set(),
+            id="agentless-registration",
+        ),
+        pytest.param(("osac-aap/tests/unit/plugins/filter/test_find_template_roles.py",), set(), id="unrelated-aap"),
+        pytest.param(
+            (*AGENTLESS_PR_FILES, "osac-operator/internal/controller/natgateway_contract.go"),
+            NETRIS_SUITES,
+            id="mixed-shared-operator",
+        ),
+        pytest.param(
+            (*AGENTLESS_PR_FILES, "osac-aap/playbook_osac_network_task.yml"), NETRIS_SUITES, id="mixed-shared-aap"
+        ),
+        pytest.param(
+            ("osac-aap/tests/unit/test_network_task_wire_contract.py",), NETRIS_SUITES, id="shared-aap-unit-test"
+        ),
+        pytest.param(
+            ("osac-aap/collections/ansible_collections/netris/controller/plugins/action/protected_uri.py",),
+            NETRIS_SUITES,
+            id="netris-collection",
+        ),
+        pytest.param(
+            ("osac-installer/charts/osac/templates/networking/netris-registration.yaml",),
+            NETRIS_SUITES,
+            id="netris-registration",
+        ),
+    ],
+)
+def test_netris_suite_path_selection(files: tuple[str, ...], expected: set[str]) -> None:
+    """Use the shared PR and merge-queue policy matcher on changed file lists."""
+    osac_ci = pytest.importorskip("osac_ci.policy")
+    e2e_start = pytest.importorskip("osac_ci.e2e_start")
+    policy = osac_ci.load_policy(ROOT / ".github/e2e-policy.yml")
+    assert NETRIS_SUITES.intersection(e2e_start.suites_for_files(policy, files)) == expected
 
 
 @pytest.mark.parametrize("service", SERVICES)

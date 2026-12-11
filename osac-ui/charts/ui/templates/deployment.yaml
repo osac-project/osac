@@ -14,6 +14,10 @@ spec:
   replicas: 1
   template:
     metadata:
+      {{- if .Values.plugins }}
+      annotations:
+        checksum/plugins: {{ toYaml .Values.plugins | sha256sum }}
+      {{- end }}
       labels:
         app: osac-ui
     spec:
@@ -25,6 +29,11 @@ spec:
       - name: auth-ca-bundle
         configMap:
           name: {{ $authCaBundleCM }}
+      {{- if .Values.plugins }}
+      - name: plugin-config
+        configMap:
+          name: osac-ui-plugins
+      {{- end }}
       containers:
       - name: osac-ui
         image: {{ .Values.images.ui }}
@@ -40,10 +49,20 @@ spec:
           mountPath: /etc/osac-ui/tls/api
         - name: auth-ca-bundle
           mountPath: /etc/osac-ui/tls/auth
+        {{- if .Values.plugins }}
+        - name: plugin-config
+          mountPath: /etc/osac-ui/plugins.yaml
+          subPath: plugins.yaml
+          readOnly: true
+        {{- end }}
         envFrom:
         - configMapRef:
             name: osac-ui
         env:
+        {{- if .Values.plugins }}
+        - name: PLUGINS_CONFIG
+          value: /etc/osac-ui/plugins.yaml
+        {{- end }}
         - name: OIDC_SERVICE_CLIENT_ID
           valueFrom:
             secretKeyRef:

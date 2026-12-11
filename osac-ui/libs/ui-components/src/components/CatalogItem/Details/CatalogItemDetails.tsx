@@ -28,6 +28,7 @@ interface CatalogItemDetailsProps {
   item: CatalogItem;
   children: ReactNode;
   onDelete: VoidFunction;
+  canEdit?: boolean;
   showStatus?: boolean;
   titleAddon?: ReactNode;
   titlePrefix?: ReactNode;
@@ -37,6 +38,7 @@ const CatalogItemDetails = ({
   item,
   children,
   onDelete,
+  canEdit = true,
   showStatus = true,
   titleAddon,
   titlePrefix,
@@ -85,7 +87,7 @@ const CatalogItemDetails = ({
               </FlexItem>
               <FlexItem>
                 <Flex spaceItems={{ default: 'spaceItemsSm' }}>
-                  {canManage ? (
+                  {canManage && canEdit ? (
                     <FlexItem>
                       <Button
                         variant="secondary"

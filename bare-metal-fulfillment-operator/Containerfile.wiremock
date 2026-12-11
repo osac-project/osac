@@ -1,0 +1,6 @@
+FROM quay.io/osac-project/wiremock@sha256:11ff6e92424b8f274de8703b9e6ec48f9990805b18983f117bb63dbf06dedc94
+
+# Load gRPC only in the Secret API fixture. NetBox uses the State extension.
+ADD --chmod=0444 --checksum=sha256:f1e1f822abe07eaff012e059dec5c0aec1e23c8fb3bb3978064a894849e82840 \
+    https://repo.maven.apache.org/maven2/org/wiremock/wiremock-grpc-extension-standalone/0.11.0/wiremock-grpc-extension-standalone-0.11.0.jar \
+    /var/wiremock/grpc.jar

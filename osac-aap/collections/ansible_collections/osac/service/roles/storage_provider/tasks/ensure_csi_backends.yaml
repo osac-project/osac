@@ -67,6 +67,11 @@
           namespace: "{{ storage_provider_csi_backends_namespace }}"
           vast:
             enabled: "{{ 'vast' in _csi_backends_enabled_vendors }}"
+            protocols:
+              block:
+                enabled: "{{ 'vast' in _csi_backends_enabled_vendors }}"
+              nfs:
+                enabled: false
           trident:
             enabled: "{{ 'trident' in _csi_backends_enabled_vendors }}"
           pure:

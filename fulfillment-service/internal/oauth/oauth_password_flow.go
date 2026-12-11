@@ -27,7 +27,7 @@ type passwordFlow struct {
 
 func (f *passwordFlow) run(ctx context.Context) (result *auth.Token, err error) {
 	tokenRequest := tokenEndpointRequest{
-		ClientId:     f.source.clientId,
+		ClientId:     f.source.clientId.Value,
 		ClientSecret: f.source.clientSecret,
 		GrantType:    "password",
 		Username:     f.source.username,

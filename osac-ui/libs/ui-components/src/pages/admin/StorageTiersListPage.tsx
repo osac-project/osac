@@ -46,15 +46,15 @@ export const StorageTiersListPage = () => {
 
   const filter = useMemo(() => buildStorageTierListFilter(search.trim()), [search]);
 
-  const { data, isLoading, isPlaceholderData, error } = useListResource(StorageTiers, { filter });
-
-  const { data: totalsData, error: totalsError } = useListResource(StorageTiers, {
-    limit: 0,
-  });
+  const {
+    data,
+    isLoading: dataLoading,
+    isPlaceholderData,
+    error,
+  } = useListResource(StorageTiers, { filter });
 
   const items = useMemo(() => data?.items ?? [], [data?.items]);
-  const totalItems = totalsData?.total ?? 0;
-  const hasTotals = totalsData !== undefined && !totalsError;
+  const isLoading = dataLoading || isPlaceholderData;
 
   const backendIds = useMemo(() => uniqueBackendIds(items), [items]);
 
@@ -84,30 +84,20 @@ export const StorageTiersListPage = () => {
     );
   };
 
-  const emptyState =
-    totalItems === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No storage tiers found')} headingLevel="h2">
-        <EmptyStateBody>{t('No storage tiers are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No storage tiers match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText = hasTotals
-    ? items.length === totalItems
-      ? t('{{count}} storage tier', { count: totalItems })
-      : t('{{shown}} of {{count}} storage tier', {
-          shown: items.length,
-          count: totalItems,
-        })
-    : undefined;
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No storage tiers found')} headingLevel="h2">
+      <EmptyStateBody>{t('No storage tiers are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No storage tiers match your filters')} headingLevel="h2">
+      <EmptyStateBody>
+        {t('Try a different search term.')}{' '}
+        <Button variant="link" isInline onClick={clearAllFilters}>
+          {t('Clear all filters')}
+        </Button>
+      </EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <ListPage
@@ -123,9 +113,8 @@ export const StorageTiersListPage = () => {
       <Stack hasGutter>
         <StackItem>
           <ListPageToolbar
-            filteredText={showEmptyState ? undefined : filteredText}
             isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
+            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
           >
             <Toolbar>
               <ToolbarContent>
@@ -150,7 +139,7 @@ export const StorageTiersListPage = () => {
           </ListPageToolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={isLoading || isPlaceholderData} error={error}>
+          <ListPageBody isLoading={isLoading} error={error}>
             {showEmptyState ? (
               emptyState
             ) : (

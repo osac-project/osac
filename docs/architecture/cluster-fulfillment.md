@@ -45,18 +45,14 @@ lifecycle operations:
 A cluster request includes:
 - `template` or `catalog_item`: The provisioning template or published catalog offering
 - `template_parameters`: A map of parameters specific to the selected template
-- `node_sets`: A required effective map of worker groups, keyed by node set identifier, each containing:
-  - `baremetal_instance_type`: Reference to a BareMetalInstanceType hardware profile
+- `node_sets`: A nonempty map of worker groups, keyed by node-set identifier, each containing:
   - `size`: Positive number of nodes in the set
+  - Either `bare_metal.instance_type` (BareMetalInstanceType hardware profile) or
+    `virtual_machine.instance_type` (InstanceType virtual-machine profile)
 
-The caller supplies node sets directly or a catalog item supplies the whole map through a locked or
-editable default `fields.node_sets` policy. Templates never supply hardware selections. Fulfillment
-validates and canonicalizes each effective CaaS hardware reference in the shared tenant after
-catalog policy application; an absent map or invalid shared type fails before provisioning.
-Catalog policy hardware references use the same shared-only rule, even when the catalog item
-belongs to a tenant. Tenant-local BMITs still work for other resources; CaaS tenant-scoped
-selection and same-name precedence remain undecided. A concrete network attachment requires
-each selected type to have a fabric port.
+Specify node sets in your request, or use a catalog item that provides them. Cluster templates do
+not supply node sets. Bare-metal workers must use BareMetalInstanceTypes from the shared tenant.
+When attaching a network, each selected bare-metal type must have a fabric port.
 
 **Public API Operations** (`proto/public/osac/public/v1/clusters_service.proto`):
 
@@ -239,7 +235,7 @@ A cluster catalog item includes:
 - `template`: Reference to the underlying cluster template ID
 - `published`: Whether this item is visible in the public API (only published items appear in public List/Get responses)
 - `metadata.tenant` and `metadata.project`: Ownership and visibility scope
-- `fields`: Typed locked/editable policies, including a complete `node_sets` map with BMIT references
+- `fields`: Typed locked/editable policies, including a complete `node_sets` map
 
 **Field Policies**:
 
@@ -279,9 +275,6 @@ When worker nodes are provisioned on bare metal:
 2. The template includes tasks to allocate physical servers from inventory
 3. Network isolation is applied (L2/L3 networking, VLANs, etc.)
 4. Nodes are joined to the hosted control plane
-
-The independent BareMetalPool API still uses `hostSets[].hostType`; only the AAP pool adapter
-translates the selected instance type into that field.
 
 **Virtual Machine Workers**:
 This workflow is still being created.
@@ -383,9 +376,10 @@ unique in both directions. An already-labelled or bound Agent is never a MAC
 fallback, an incompatible candidate fails closed as an observable error, and
 ambiguity or unreadable inventory never authorizes an Agent patch or deletion.
 
-After initial OSAC correlation, CAP-Agent owns the installation binding and may
-replace `spec.clusterDeploymentName` with its ClusterDeployment reference. That
-deployment has `status.clusterReference.hostedClusterName` as its name and lives
+OSAC labels and approves the correlated Agent without setting
+`spec.clusterDeploymentName`. CAP-Agent claims the unbound Agent and sets that
+reference together with the Ignition settings. The ClusterDeployment has
+`status.clusterReference.hostedClusterName` as its name and lives
 in the hosted-control-plane namespace formed as
 `status.clusterReference.namespace + "-" + hostedClusterName`, not the Agent's
 namespace. OSAC accepts only this exact reference for an Agent already carrying
@@ -407,11 +401,35 @@ cannot become replacements.
 Each provisioning attempt has one durable registration clock.
 `status.workers[].attemptStartedAt` is persisted with the reservation, and before
 the `Create` of a legacy ID-less attempt or a due retry, then never refreshed by
-an error, Get or re-observation. The agent registration timeout is measured from
-that origin, not from the parent ClusterOrder's age or a failure timestamp, so a
-worker added to an old order and a retry attempt each get their full interval.
-A pre-existing worker is migrated once from the backing BareMetalInstance's
-creation timestamp when usable, otherwise from one observation-time origin.
+an error, Get or re-observation. A pre-existing worker is migrated once from the
+backing BareMetalInstance's creation timestamp when usable, otherwise from one
+observation-time origin.
+
+Replacing a reserved host is reserved for the one failure a replacement can fix:
+the host never presented itself. The registration bound is evaluated in three
+classes from durable status only.
+
+| Situation | Clock | Bound | Result | Host replaced |
+| --- | --- | --- | --- | --- |
+| No Agent observed | `registrationDeadline`, derived from management publication, network handoff and API DNS publication | 30m | `Failed` / `AgentRegistrationTimeout` | yes |
+| Agent observed, a binding prerequisite is unmet | none | none | stays `WaitingForAgent`, `WorkersStalled=True` with `BindingPrerequisiteUnmet:<reason>` | no |
+| Prerequisites never observable | `attemptStartedAt` | 60m | stays `WaitingForAgent`, `WorkersStalled=True` with `PrerequisitesNotObservable` | no |
+
+The registration deadline therefore starts only after the prerequisites are
+observable, and no clock is derived from the parent ClusterOrder's age or a
+failure timestamp, so a worker added to an old order and a retry attempt each get
+their full interval. Once recorded, the deadline is monotonic: a later
+prerequisite regression does not stop it counting. Non-CaaS (legacy) orders keep
+the single 30m window from `attemptStartedAt`.
+
+An observed Agent keeps the host because management publication, API DNS,
+network proof, NMState and the registry probe are cluster-side gates that another
+host cannot satisfy. The waiting worker records `stallReason` and `stalledSince`,
+the ClusterOrder reports the `WorkersStalled` condition, and one warning event is
+emitted, so a stalled worker is bounded and visible instead of silent. Binding
+prerequisites are still evaluated on every pass, and an Agent that becomes
+bindable after the bound is approved normally: the bound decides whether the host
+is replaced, not whether a late registration is refused.
 `readySince` is a continuous interval: entering Ready starts it, and every
 demotion, failure or cleanup transition clears it, so the healthy-history reset
 requires uninterrupted readiness.

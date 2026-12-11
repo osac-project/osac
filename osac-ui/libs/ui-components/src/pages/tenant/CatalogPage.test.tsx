@@ -5,11 +5,15 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import {
+  AddOnOperator,
+  AddOnOperatorSchema,
+  AddOnOperators,
   BareMetalInstanceCatalogItem,
   BareMetalInstanceCatalogItems,
   BareMetalInstanceTypes,
   Capabilities,
   ClusterCatalogItem,
+  ClusterCatalogItemSchema,
   ClusterCatalogItems,
   ClusterTemplateReferenceSchema,
   ClusterVersions,
@@ -24,9 +28,10 @@ import {
   SelfSubjectAccessReviews,
   ServiceTier,
 } from '@osac/types';
+import { CATALOG_ITEMS_VIEW_KEY } from '@osac/ui-components/components/catalog/catalogItemDisplay';
 import { getViewTypePrefKey } from '@osac/ui-components/hooks/use-view-type';
 
-import CatalogPage, { CATALOG_ITEMS_VIEW_KEY } from './CatalogPage';
+import CatalogPage from './CatalogPage';
 import BareMetalInstanceCatalogItemDetailPage from '../../components/BareMetalInstanceCatalogItem/Details/BareMetalInstanceCatalogItemDetailPage';
 import ClusterCatalogItemDetailPage from '../../components/ClusterCatalogItem/Details/ClusterCatalogItemDetailPage';
 import VMCatalogItemDetailPage from '../../components/VMCatalogItem/Details/VMCatalogItemDetailPage';
@@ -149,6 +154,8 @@ const bareMetalCatalogItem: BareMetalInstanceCatalogItem = {
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type CatalogTransportOptions = {
+  operatorItems?: AddOnOperator[];
+  allowClusterUpdate?: boolean;
   enabledServices?: ServiceTier[];
   capabilitiesError?: Error;
   capabilitiesDelayMs?: number;
@@ -193,13 +200,24 @@ const toCatalogListResponse = <T extends CatalogListFilterableItem>(
   };
 };
 
-const toServiceTierFilterButtonId = (serviceTier: ServiceTier) =>
-  `catalog-type-filter-${serviceTier}`;
+const catalogResourceTypeTabs = () => screen.getByRole('region', { name: 'catalog resource type' });
+
+type CatalogTabServiceTier = ServiceTier.BMAAS | ServiceTier.CAAS | ServiceTier.VMAAS;
+
+const catalogTypeTabName: Record<CatalogTabServiceTier, RegExp> = {
+  [ServiceTier.BMAAS]: /Bare Metal Machines/,
+  [ServiceTier.CAAS]: /Clusters/,
+  [ServiceTier.VMAAS]: /Virtual Machines/,
+};
+
+const catalogTypeTab = (name: RegExp) => screen.getByRole('tab', { name });
 
 const catalogListPathForKind = (kind: string) =>
   kind === 'bm' ? '/catalog/bare-metal' : kind === 'cluster' ? '/catalog/clusters' : '/catalog/vms';
 
 const createCatalogPageTransport = ({
+  operatorItems = [],
+  allowClusterUpdate = true,
   enabledServices = [ServiceTier.CAAS, ServiceTier.VMAAS, ServiceTier.BMAAS],
   capabilitiesError,
   capabilitiesDelayMs = 0,
@@ -232,7 +250,27 @@ const createCatalogPageTransport = ({
       });
 
       router.service(SelfSubjectAccessReviews, {
-        create: () => ({ object: { status: { allowed: true } } }),
+        create: (req) => ({
+          object: {
+            status: {
+              allowed:
+                allowClusterUpdate ||
+                req.object?.spec?.service !== ClusterCatalogItems.typeName ||
+                req.object?.spec?.method !== ClusterCatalogItems.method.update.name,
+            },
+          },
+        }),
+      });
+
+      router.service(AddOnOperators, {
+        list: (req) => {
+          const items = operatorItems.slice(
+            req.offset ?? 0,
+            (req.offset ?? 0) + (req.limit ?? operatorItems.length),
+          );
+          return { items, size: items.length, total: operatorItems.length };
+        },
+        get: (req) => ({ object: operatorItems.find((item) => item.id === req.id) }),
       });
 
       router.service(ComputeInstanceCatalogItems, {
@@ -408,6 +446,56 @@ describe('CatalogPage', () => {
     localStorage.clear();
   });
 
+  it('previews included operators and policy in the cluster list table', async () => {
+    localStorage.setItem(catalogItemsViewPrefKey, 'list');
+    const configured = {
+      ...clusterCatalogItem,
+      fields: create(ClusterCatalogItemSchema, {
+        fields: {
+          addOnOperators: {
+            behavior: {
+              case: 'locked',
+              value: { items: [{ id: 'gpu', name: 'gpu-stored' }] },
+            },
+          },
+        },
+      }).fields,
+    };
+    const empty = create(ClusterCatalogItemSchema, {
+      id: 'empty',
+      metadata: { name: 'empty', tenant: 'foo' },
+      published: true,
+    });
+    renderCatalogPage(
+      createCatalogPageTransport({
+        clusterItems: [configured, empty],
+        operatorItems: [create(AddOnOperatorSchema, { id: 'gpu', title: 'GPU operator' })],
+      }),
+      allCatalogServiceTiers,
+      ['/catalog/clusters'],
+      'tenant-user',
+    );
+
+    const table = await screen.findByRole('grid', { name: 'Catalog items' });
+    expect(await within(table).findByText('gpu-stored')).toBeInTheDocument();
+    const rows = within(table).getAllByRole('row');
+    expect(rows[1]).toHaveTextContent('Locked');
+    expect(rows[2]).toHaveTextContent('No operators configured');
+    expect(rows[2]).toHaveTextContent('Editable');
+  });
+
+  it('does not offer cluster Edit from the list when method permission is denied', async () => {
+    const { user } = renderCatalogPage(
+      createCatalogPageTransport({ allowClusterUpdate: false }),
+      allCatalogServiceTiers,
+      ['/catalog/clusters'],
+      'admin',
+    );
+    await screen.findByRole('link', { name: 'catalog-openshift-4' });
+    await user.click(screen.getByRole('button', { name: 'Actions for catalog-openshift-4' }));
+    expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument();
+  });
+
   it('keeps type filter toggles in the DOM when catalog queries return 401', async () => {
     renderCatalogPage();
 
@@ -415,18 +503,12 @@ describe('CatalogPage', () => {
       expect(screen.getByText('Unauthorized')).toBeInTheDocument();
     });
 
-    expect(
-      screen.getByRole('group', { name: 'Filter catalog by resource type' }),
-    ).toBeInTheDocument();
+    expect(catalogResourceTypeTabs()).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Filter catalog by publication status' }),
     ).toBeInTheDocument();
-    expect(
-      document.getElementById(toServiceTierFilterButtonId(ServiceTier.VMAAS)),
-    ).toBeInTheDocument();
-    expect(
-      document.getElementById(toServiceTierFilterButtonId(ServiceTier.CAAS)),
-    ).toBeInTheDocument();
+    expect(catalogTypeTab(catalogTypeTabName[ServiceTier.VMAAS])).toBeInTheDocument();
+    expect(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS])).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Filter catalog by keyword' })).toBeInTheDocument();
   });
 
@@ -437,40 +519,30 @@ describe('CatalogPage', () => {
       expect(screen.getByText('Unauthorized')).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: /Clusters/ }));
+    await user.click(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS]));
 
-    expect(screen.getByRole('button', { name: /Clusters/ })).toHaveAttribute(
-      'aria-pressed',
+    expect(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS])).toHaveAttribute(
+      'aria-selected',
       'true',
     );
     expect(screen.getByText('Unauthorized')).toBeInTheDocument();
   });
 
-  it('disables search while catalog queries are loading', async () => {
+  it('shows loading indicators on catalog tabs while totals are loading', async () => {
     renderCatalogPage(
       createCatalogPageTransport({ vmDelayMs: 250, clusterItems: [] }),
       allCatalogServiceTiers,
       ['/catalog/vms'],
     );
 
-    expect(screen.getByRole('progressbar')).toBeInTheDocument();
+    expect(within(catalogResourceTypeTabs()).getAllByRole('progressbar').length).toBeGreaterThan(0);
     const searchInput = await screen.findByRole('textbox', { name: 'Filter catalog by keyword' });
-    expect(searchInput).toBeDisabled();
+    expect(searchInput).toBeEnabled();
 
     await waitFor(() => {
       expect(screen.getByText(vmCatalogItem.metadata?.name ?? '')).toBeInTheDocument();
     });
     expect(searchInput).toBeEnabled();
-  });
-
-  it('disables search when a catalog query is in error', async () => {
-    renderCatalogPage();
-
-    await waitFor(() => {
-      expect(screen.getByText('Unauthorized')).toBeInTheDocument();
-    });
-
-    expect(screen.getByRole('textbox', { name: 'Filter catalog by keyword' })).toBeDisabled();
   });
 
   it('selects Bare Metal by default (first in priority order) and shows only its items', async () => {
@@ -481,8 +553,8 @@ describe('CatalogPage', () => {
     });
     expect(screen.queryByText(vmCatalogItem.metadata?.name ?? '')).not.toBeInTheDocument();
     expect(screen.queryByText(clusterCatalogItem.metadata?.name ?? '')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Bare Metal/ })).toHaveAttribute(
-      'aria-pressed',
+    expect(catalogTypeTab(catalogTypeTabName[ServiceTier.BMAAS])).toHaveAttribute(
+      'aria-selected',
       'true',
     );
   });
@@ -494,8 +566,8 @@ describe('CatalogPage', () => {
       expect(screen.getByText(clusterCatalogItem.metadata?.name ?? '')).toBeInTheDocument();
     });
     expect(screen.queryByText(vmCatalogItem.metadata?.name ?? '')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Clusters/ })).toHaveAttribute(
-      'aria-pressed',
+    expect(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS])).toHaveAttribute(
+      'aria-selected',
       'true',
     );
   });
@@ -506,23 +578,29 @@ describe('CatalogPage', () => {
       title: clusterCatalogItem.metadata?.name ?? '',
       enabledRequest: 'cluster',
       disabledRequests: ['vm', 'bm'],
-      disabledFilters: [ServiceTier.VMAAS, ServiceTier.BMAAS],
+      disabledFilters: [ServiceTier.VMAAS, ServiceTier.BMAAS] as const,
     },
     {
       service: ServiceTier.VMAAS,
       title: vmCatalogItem.metadata?.name ?? '',
       enabledRequest: 'vm',
       disabledRequests: ['cluster', 'bm'],
-      disabledFilters: [ServiceTier.CAAS, ServiceTier.BMAAS],
+      disabledFilters: [ServiceTier.CAAS, ServiceTier.BMAAS] as const,
     },
     {
       service: ServiceTier.BMAAS,
       title: bareMetalCatalogItem.metadata?.name ?? '',
       enabledRequest: 'bm',
       disabledRequests: ['vm', 'cluster'],
-      disabledFilters: [ServiceTier.VMAAS, ServiceTier.CAAS],
+      disabledFilters: [ServiceTier.VMAAS, ServiceTier.CAAS] as const,
     },
-  ])(
+  ] as const satisfies ReadonlyArray<{
+    service: CatalogTabServiceTier;
+    title: string;
+    enabledRequest: string;
+    disabledRequests: readonly string[];
+    disabledFilters: readonly CatalogTabServiceTier[];
+  }>)(
     'renders only the $service service surface and queries its catalog',
     async ({ service, title, enabledRequest, disabledRequests, disabledFilters }) => {
       const requestCounts = createRequestCounts();
@@ -545,7 +623,7 @@ describe('CatalogPage', () => {
       }
       for (const filter of disabledFilters) {
         expect(
-          document.getElementById(toServiceTierFilterButtonId(filter)),
+          screen.queryByRole('tab', { name: catalogTypeTabName[filter] }),
         ).not.toBeInTheDocument();
       }
     },
@@ -568,17 +646,15 @@ describe('CatalogPage', () => {
       bm: 0,
       resourceLookups: 0,
     });
+    expect(screen.queryByRole('region', { name: 'catalog resource type' })).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('group', { name: 'Filter catalog by resource type' }),
-    ).toBeInTheDocument();
-    expect(
-      document.getElementById(toServiceTierFilterButtonId(ServiceTier.VMAAS)),
+      screen.queryByRole('tab', { name: catalogTypeTabName[ServiceTier.VMAAS] }),
     ).not.toBeInTheDocument();
     expect(
-      document.getElementById(toServiceTierFilterButtonId(ServiceTier.CAAS)),
+      screen.queryByRole('tab', { name: catalogTypeTabName[ServiceTier.CAAS] }),
     ).not.toBeInTheDocument();
     expect(
-      document.getElementById(toServiceTierFilterButtonId(ServiceTier.BMAAS)),
+      screen.queryByRole('tab', { name: catalogTypeTabName[ServiceTier.BMAAS] }),
     ).not.toBeInTheDocument();
   });
 
@@ -600,17 +676,15 @@ describe('CatalogPage', () => {
       bm: 0,
       resourceLookups: 0,
     });
+    expect(screen.queryByRole('region', { name: 'catalog resource type' })).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('group', { name: 'Filter catalog by resource type' }),
-    ).toBeInTheDocument();
-    expect(
-      document.getElementById(toServiceTierFilterButtonId(ServiceTier.VMAAS)),
+      screen.queryByRole('tab', { name: catalogTypeTabName[ServiceTier.VMAAS] }),
     ).not.toBeInTheDocument();
     expect(
-      document.getElementById(toServiceTierFilterButtonId(ServiceTier.CAAS)),
+      screen.queryByRole('tab', { name: catalogTypeTabName[ServiceTier.CAAS] }),
     ).not.toBeInTheDocument();
     expect(
-      document.getElementById(toServiceTierFilterButtonId(ServiceTier.BMAAS)),
+      screen.queryByRole('tab', { name: catalogTypeTabName[ServiceTier.BMAAS] }),
     ).not.toBeInTheDocument();
   });
 
@@ -624,27 +698,12 @@ describe('CatalogPage', () => {
     });
     expect(screen.queryByText(clusterCatalogItem.metadata?.name ?? '')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /Clusters/ }));
+    await user.click(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS]));
 
     await waitFor(() => {
       expect(screen.getByText(clusterCatalogItem.metadata?.name ?? '')).toBeInTheDocument();
     });
     expect(screen.queryByText(vmCatalogItem.metadata?.name ?? '')).not.toBeInTheDocument();
-  });
-
-  it('uses the selected service count for the catalog summary', async () => {
-    renderCatalogPage(
-      createCatalogPageTransport({ clusterItems: [clusterCatalogItem] }),
-      allCatalogServiceTiers,
-      ['/catalog/vms'],
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(vmCatalogItem.metadata?.name ?? '')).toBeInTheDocument();
-    });
-
-    expect(screen.getByText('1 catalog item')).toBeInTheDocument();
-    expect(screen.queryByText(/of 2 catalog items/)).not.toBeInTheDocument();
   });
 
   it('filters catalog items by publication status', async () => {
@@ -748,11 +807,11 @@ describe('CatalogPage', () => {
     // must not replace the selected catalog with an error state.
     expect(screen.queryByText('Unauthorized')).not.toBeInTheDocument();
     expect(screen.queryByText(clusterCatalogItem.metadata?.name ?? '')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Virtual Machines/ })).toHaveTextContent('1');
-    expect(screen.getByRole('button', { name: /Clusters/ })).not.toHaveTextContent('1');
+    expect(catalogTypeTab(catalogTypeTabName[ServiceTier.VMAAS])).toHaveTextContent('1');
+    expect(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS])).not.toHaveTextContent('1');
   });
 
-  it('uses the selected catalog total from its list response without a count query', async () => {
+  it('loads enabled catalog tabs', async () => {
     const requestCounts = createRequestCounts();
     renderCatalogPage(
       createCatalogPageTransport({
@@ -766,8 +825,7 @@ describe('CatalogPage', () => {
       expect(screen.getByText(vmCatalogItem.metadata?.name ?? '')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('1 catalog item')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Virtual Machines/ })).toHaveTextContent('1');
+    expect(catalogTypeTab(catalogTypeTabName[ServiceTier.VMAAS])).toHaveTextContent('1');
     expect(requestCounts.vm).toBe(1);
     expect(requestCounts.cluster).toBe(1);
     expect(requestCounts.bm).toBe(1);
@@ -785,7 +843,7 @@ describe('CatalogPage', () => {
     });
 
     expect(screen.queryByText('Unauthorized')).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Filter catalog by keyword' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Filter catalog by keyword' })).toBeEnabled();
   });
 
   it('shows an empty state when no catalog items are returned', async () => {
@@ -889,8 +947,8 @@ describe('CatalogPage', () => {
       ).toBeInTheDocument();
     });
 
-    expect(screen.getByRole('button', { name: /Clusters/ })).toHaveAttribute(
-      'aria-pressed',
+    expect(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS])).toHaveAttribute(
+      'aria-selected',
       'true',
     );
     expect(
@@ -908,8 +966,8 @@ describe('CatalogPage', () => {
       expect(screen.getByText(clusterCatalogItem.metadata?.name || 'N/A')).toBeInTheDocument();
     });
 
-    expect(screen.getByRole('button', { name: /Clusters/ })).toHaveAttribute(
-      'aria-pressed',
+    expect(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS])).toHaveAttribute(
+      'aria-selected',
       'true',
     );
     expect(
@@ -1022,7 +1080,7 @@ describe('CatalogPage', () => {
       screen.getByRole('link', { name: vmCatalogItemWithReferences.metadata?.name }),
     ).toHaveAttribute('href', `/catalog/vms/${vmCatalogItemWithReferences.id}`);
 
-    await user.click(screen.getByRole('button', { name: /Clusters/ }));
+    await user.click(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS]));
 
     await waitFor(() => {
       expect(screen.getByRole('link', { name: clusterCatalogItem.metadata?.name })).toHaveAttribute(
@@ -1064,6 +1122,12 @@ describe('CatalogPage', () => {
   });
 
   describe('Create catalog item action', () => {
+    const openCreateCatalogDropdown = async (user: {
+      click: (element: Element) => Promise<void>;
+    }) => {
+      await user.click(await screen.findByRole('button', { name: 'Create catalog item' }));
+    };
+
     it.each([
       { kind: 'bm', item: bareMetalCatalogItem, label: 'Create bare metal catalog item' },
       { kind: 'cluster', item: clusterCatalogItem, label: 'Create cluster catalog item' },
@@ -1082,7 +1146,8 @@ describe('CatalogPage', () => {
         expect(screen.getByText(item.metadata?.name ?? '')).toBeInTheDocument();
       });
 
-      const createLink = screen.getByRole('link', { name: label });
+      await openCreateCatalogDropdown(user);
+      const createLink = screen.getByRole('menuitem', { name: label });
       await waitFor(() => expect(createLink).not.toHaveAttribute('aria-disabled', 'true'));
       expect(createLink).toHaveAttribute('href', `/catalog/${kind}/create`);
 
@@ -1091,7 +1156,7 @@ describe('CatalogPage', () => {
       expect(screen.getByText('Create catalog item page')).toBeInTheDocument();
     });
 
-    it('updates the label when the selected type changes', async () => {
+    it('lists every enabled create action regardless of the selected type tab', async () => {
       const { user } = renderCatalogPageWithCreateRoute(
         createCatalogPageTransport({
           vmItems: [vmCatalogItem],
@@ -1101,25 +1166,39 @@ describe('CatalogPage', () => {
         ['/catalog/vms'],
       );
 
-      expect(
-        await screen.findByRole('link', { name: 'Create VM catalog item' }),
-      ).toBeInTheDocument();
+      await screen.findByText(vmCatalogItem.metadata?.name ?? '');
+      await openCreateCatalogDropdown(user);
 
-      await user.click(screen.getByRole('button', { name: /Clusters/ }));
-
+      expect(screen.getByRole('menuitem', { name: 'Create VM catalog item' })).toBeInTheDocument();
       expect(
-        await screen.findByRole('link', { name: 'Create cluster catalog item' }),
+        screen.getByRole('menuitem', { name: 'Create cluster catalog item' }),
       ).toBeInTheDocument();
       expect(
-        screen.queryByRole('link', { name: 'Create VM catalog item' }),
-      ).not.toBeInTheDocument();
+        screen.getByRole('menuitem', { name: 'Create bare metal catalog item' }),
+      ).toBeInTheDocument();
+
+      await user.click(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS]));
+
+      await waitFor(() => {
+        expect(screen.getByText(clusterCatalogItem.metadata?.name ?? '')).toBeInTheDocument();
+      });
+
+      await openCreateCatalogDropdown(user);
+      expect(screen.getByRole('menuitem', { name: 'Create VM catalog item' })).toBeInTheDocument();
+      expect(
+        screen.getByRole('menuitem', { name: 'Create cluster catalog item' }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('menuitem', { name: 'Create bare metal catalog item' }),
+      ).toBeInTheDocument();
     });
 
     it('is shown for tenant-admin', async () => {
-      renderCatalogPageWithCreateRoute(undefined, ['/catalog'], 'tenant-admin');
+      const { user } = renderCatalogPageWithCreateRoute(undefined, ['/catalog'], 'tenant-admin');
 
+      await openCreateCatalogDropdown(user);
       expect(
-        await screen.findByRole('link', { name: 'Create bare metal catalog item' }),
+        screen.getByRole('menuitem', { name: 'Create bare metal catalog item' }),
       ).toBeInTheDocument();
     });
 
@@ -1127,13 +1206,9 @@ describe('CatalogPage', () => {
       renderCatalogPageWithCreateRoute(undefined, ['/catalog'], 'tenant-user');
 
       await waitFor(() => {
-        expect(
-          screen.getByRole('group', { name: 'Filter catalog by resource type' }),
-        ).toBeInTheDocument();
+        expect(catalogResourceTypeTabs()).toBeInTheDocument();
       });
-      expect(
-        screen.queryByRole('link', { name: 'Create bare metal catalog item' }),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Create catalog item' })).not.toBeInTheDocument();
     });
 
     it('is hidden when no catalog services are enabled', async () => {
@@ -1142,9 +1217,7 @@ describe('CatalogPage', () => {
       expect(
         await screen.findByRole('heading', { name: 'No catalog items found' }),
       ).toBeInTheDocument();
-      expect(
-        screen.queryByRole('link', { name: 'Create bare metal catalog item' }),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Create catalog item' })).not.toBeInTheDocument();
     });
   });
 });

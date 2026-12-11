@@ -23,9 +23,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/events"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	clientfake "sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -45,7 +47,7 @@ type stubWorkerSecretsClient struct {
 func (s *stubWorkerSecretsClient) Get(_ context.Context, in *privatev1.SecretsGetRequest, _ ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
 	s.requests = append(s.requests, in.GetId())
 	if s.err != nil {
-		return nil, status.Error(codes.NotFound, s.err.Error())
+		return nil, s.err
 	}
 	return privatev1.SecretsGetResponse_builder{
 		Object: privatev1.Secret_builder{
@@ -100,6 +102,18 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			Expect(secrets.requests).To(ConsistOf("key-id"))
 		})
 
+		It("trims whitespace from the registered public key", func() {
+			r, _, co, cluster := sshFlowHarness(
+				privatev1.SecretReference_builder{Id: "key-id"}.Build(),
+				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			secrets := &stubWorkerSecretsClient{key: "\n  " + sshFlowKeyMaterial + " \r\n"}
+			r.SetSecretsClient(secrets)
+
+			key, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(key).To(Equal(sshFlowKeyMaterial))
+		})
+
 		It("returns an empty key when the Cluster has no reference", func() {
 			r, _, co, cluster := sshFlowHarness(nil, nil)
 			r.SetSecretsClient(&stubWorkerSecretsClient{})
@@ -113,7 +127,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			r, _, co, cluster := sshFlowHarness(
 				privatev1.SecretReference_builder{Id: "missing-key"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "missing-key"})
-			r.SetSecretsClient(&stubWorkerSecretsClient{err: errors.New("ssh key secret 'missing-key' not found")})
+			r.SetSecretsClient(&stubWorkerSecretsClient{err: status.Error(codes.NotFound, "missing-key not found")})
 
 			_, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
 			Expect(err).To(MatchError(ContainSubstring("missing-key")))
@@ -124,7 +138,7 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			r, _, co, cluster := sshFlowHarness(
 				privatev1.SecretReference_builder{Id: "empty-key"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "empty-key"})
-			r.SetSecretsClient(&stubWorkerSecretsClient{})
+			r.SetSecretsClient(&stubWorkerSecretsClient{key: " \r\n\t"})
 
 			_, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
 			Expect(err).To(MatchError(ContainSubstring("empty-key")))
@@ -199,21 +213,71 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(request.GetSpec().GetSshKey().GetId()).To(Equal("rotated-key"))
 		})
+
+		It("canonicalizes legacy name-valued order network references", func() {
+			r, _, co, cluster := sshFlowHarness(nil, nil)
+			r.NetworkingProvisioningEnabled = true
+			cluster.GetSpec().SetNetworkAttachment(privatev1.ClusterNetworkAttachment_builder{
+				Subnet: privatev1.SubnetLocalReference_builder{Id: "subnet-id", Name: "subnet-name"}.Build(),
+				SecurityGroups: []*privatev1.SecurityGroupLocalReference{
+					privatev1.SecurityGroupLocalReference_builder{Id: "sg-id", Name: "sg-name"}.Build(),
+				},
+			}.Build())
+			co.Spec.NetworkAttachment = &v1alpha1.ClusterNetworkAttachment{
+				SubnetRef: "subnet-name", SecurityGroupRefs: []string{"sg-name"},
+			}
+			co.Spec.NodeRequests[0].BareMetal.FabricInterface = "fabric0"
+
+			request, err := r.buildBMICreateRequest(co, "tenant", cluster,
+				co.Spec.NodeRequests[0], "worker-slot-1", nil, "{}")
+			Expect(err).NotTo(HaveOccurred())
+			attachment := request.GetSpec().GetNetworkAttachments()[0]
+			Expect(attachment.GetSubnet().GetId()).To(Equal("subnet-id"))
+			Expect(attachment.GetSecurityGroups()[0].GetId()).To(Equal("sg-id"))
+		})
+
+		It("prefers a security group id over a group named like it", func() {
+			r, _, co, cluster := sshFlowHarness(nil, nil)
+			r.NetworkingProvisioningEnabled = true
+			cluster.GetSpec().SetNetworkAttachment(privatev1.ClusterNetworkAttachment_builder{
+				Subnet: privatev1.SubnetLocalReference_builder{Id: "subnet-id", Name: "subnet-name"}.Build(),
+				SecurityGroups: []*privatev1.SecurityGroupLocalReference{
+					privatev1.SecurityGroupLocalReference_builder{Id: "shadow-id", Name: "sg-real-id"}.Build(),
+					privatev1.SecurityGroupLocalReference_builder{Id: "sg-real-id", Name: "sg-real"}.Build(),
+				},
+			}.Build())
+			co.Spec.NetworkAttachment = &v1alpha1.ClusterNetworkAttachment{
+				SubnetRef: "subnet-name", SecurityGroupRefs: []string{"sg-real-id"},
+			}
+			co.Spec.NodeRequests[0].BareMetal.FabricInterface = "fabric0"
+
+			request, err := r.buildBMICreateRequest(co, "tenant", cluster,
+				co.Spec.NodeRequests[0], "worker-slot-1", nil, "{}")
+			Expect(err).NotTo(HaveOccurred())
+			attachment := request.GetSpec().GetNetworkAttachments()[0]
+			Expect(attachment.GetSecurityGroups()[0].GetId()).To(Equal("sg-real-id"),
+				"a group named like another group's id must not shadow it")
+		})
 	})
 
 	Describe("createMissingInfraEnv", func() {
 		It("holds InfraEnv creation with a recoverable condition when the Secret is missing", func() {
-			r, _, co, cluster := sshFlowHarness(
+			r, _, co, _ := sshFlowHarness(
 				privatev1.SecretReference_builder{Id: "missing-key"}.Build(),
 				&v1alpha1.FulfillmentSecretReference{ID: "missing-key"})
-			r.SetSecretsClient(&stubWorkerSecretsClient{err: errors.New("ssh key secret 'missing-key' not found")})
+			secrets := &stubWorkerSecretsClient{err: status.Error(codes.NotFound, "missing-key not found")}
+			r.SetSecretsClient(secrets)
 			// The pull secret must resolve so the SSH key is the only blocker.
 			co.Spec.PullSecret = `{"auths":{}}`
 
-			evidence, result, _, err := r.createMissingInfraEnv(context.Background(), co, cluster)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(evidence.err).To(MatchError(ContainSubstring("missing-key")))
-			Expect(result.RequeueAfter).To(BeNumerically(">", 0))
+			ctx := context.Background()
+			co.Finalizers = []string{bmWorkerFinalizer}
+			Expect(r.Update(ctx, co)).To(Succeed())
+			for range 2 {
+				result, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.RequeueAfter).To(Equal(sshKeyResolutionRetry))
+			}
 
 			// The condition is persisted on the stored order; read it back.
 			stored := &v1alpha1.ClusterOrder{}
@@ -224,6 +288,17 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			Expect(cond.Reason).To(Equal(v1alpha1.ReasonSSHKeyResolutionPending))
 			Expect(cond.Message).To(ContainSubstring("missing-key"))
 			Expect(cond.Message).NotTo(ContainSubstring(sshFlowKeyMaterial))
+
+			secrets.err = status.Error(codes.PermissionDenied, "read denied")
+			res, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
+			Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+			Expect(res.IsZero()).To(BeTrue())
+
+			secrets.err = nil // An existing Secret still has no key data.
+			r.Client = &bmiConflictClient{Client: r.Client, beforePatch: func() {}}
+			res, err = r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(co)})
+			Expect(apierrors.IsConflict(err)).To(BeTrue(), "must not swallow a failed pending-condition write")
+			Expect(res.IsZero()).To(BeTrue())
 		})
 
 		It("creates the InfraEnv with the resolved key when the Secret resolves", func() {

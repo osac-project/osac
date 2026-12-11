@@ -1,5 +1,10 @@
 ---
 # Remove CaaS DNS records. The NetworkClass owns networking resources.
+- name: Reject RFC 2136 for legacy DNS cleanup
+  ansible.builtin.fail:
+    msg: RFC 2136 requires a generation-aware ClusterOrder DNS job.
+  when: dns_class | default('dns.route53.dns') == 'dns.rfc2136.dns'
+
 - name: Delete DNS records
   when: >-
     external_access_base_domain in external_access_supported_base_domains | default([])

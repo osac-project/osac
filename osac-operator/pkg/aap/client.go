@@ -49,6 +49,11 @@ const (
 	WorkflowJobTemplatesEndpoint = "workflow_job_templates"
 )
 
+// BareMetalHostProvisioningTemplateID is the fixed shared Bare Metal InstanceType
+// catalog template used to create CaaS worker BMIs. It must match the AAP
+// bm_host_provisioning template catalog entry.
+const BareMetalHostProvisioningTemplateID = "osac.templates.bm_host_provisioning"
+
 // Client provides an HTTP client for interacting with AAP (Ansible Automation Platform) REST API.
 type Client struct {
 	baseURL       string
@@ -217,8 +222,21 @@ func (c *Client) LaunchWorkflowTemplate(ctx context.Context, req LaunchWorkflowT
 	return &launchResp, nil
 }
 
+// validateJobID rejects job IDs that do not match the numeric AAP job ID
+// format produced by LaunchJobTemplate/LaunchWorkflowTemplate. Job IDs are
+// interpolated into request URLs; anything else could alter the request path.
+func validateJobID(jobID string) error {
+	if _, err := strconv.Atoi(jobID); err != nil {
+		return fmt.Errorf("invalid job ID %q", jobID)
+	}
+	return nil
+}
+
 // GetJob retrieves job status by job ID.
 func (c *Client) GetJob(ctx context.Context, jobID string) (*Job, error) {
+	if err := validateJobID(jobID); err != nil {
+		return nil, err
+	}
 	url := fmt.Sprintf("%s/%s/jobs/%s/", c.baseURL, APIVersion, jobID)
 
 	resp, err := c.doRequest(ctx, http.MethodGet, url, nil)
@@ -377,6 +395,9 @@ type CanCancelJobResponse struct {
 // CanCancelJob checks if a job can be canceled.
 // Returns true if the job is in a state that allows cancellation (pending/running).
 func (c *Client) CanCancelJob(ctx context.Context, jobID string) (bool, error) {
+	if err := validateJobID(jobID); err != nil {
+		return false, err
+	}
 	url := fmt.Sprintf("%s/%s/jobs/%s/cancel/", c.baseURL, APIVersion, jobID)
 
 	resp, err := c.doRequest(ctx, http.MethodGet, url, nil)
@@ -398,6 +419,9 @@ func (c *Client) CanCancelJob(ctx context.Context, jobID string) (bool, error) {
 // which causes Ansible to stop dispatching new tasks. Tasks already dispatched to
 // remote hosts will run to completion.
 func (c *Client) CancelJob(ctx context.Context, jobID string) error {
+	if err := validateJobID(jobID); err != nil {
+		return err
+	}
 	url := fmt.Sprintf("%s/%s/jobs/%s/cancel/", c.baseURL, APIVersion, jobID)
 
 	_, err := c.doRequest(ctx, http.MethodPost, url, nil)

@@ -17,6 +17,7 @@ import {
 } from '../../../../libs/test-utils/src/tenants.page';
 import {
   expectVmDetailsPage,
+  instanceTypeOptionName,
   waitForVmToBeRunning,
 } from '../../../../libs/test-utils/src/vms.page';
 import {
@@ -91,9 +92,7 @@ export const createVmFromCatalog = async (
     await selectOption(
       page,
       VmCreatePage.instanceType,
-      `${instanceTypeTestData.name.normalize('NFC')} — ${instanceTypeTestData.vcpus} vCPUs, ${instanceTypeTestData.memoryGib} GiB`,
-      0,
-      true,
+      instanceTypeOptionName(instanceTypeTestData),
     );
     await page.getByRole(...VmCreatePage.next).click();
   });
@@ -146,10 +145,10 @@ export const createVmFromCatalog = async (
     await expect(page.getByText('Tenant default', { exact: true })).toBeVisible();
     await expect(page.getByText('Yes', { exact: true })).toBeVisible();
     await expect(
-      page.getByText(`100 GB, ${storageTierTestData.name}`, { exact: true }),
+      page.getByText(`100 GiB, ${storageTierTestData.name}`, { exact: true }),
     ).toBeVisible();
     await expect(
-      page.getByText(`30 GB, ${storageTierTestData.name}`, { exact: true }),
+      page.getByText(`30 GiB, ${storageTierTestData.name}`, { exact: true }),
     ).toBeVisible();
     await expect(page.getByText(...VmCreatePage.userDataProvided)).toBeVisible();
   });

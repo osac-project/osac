@@ -47,3 +47,15 @@ images:
   ui: ghcr.io/osac-project/osac-ui:main  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
   # "auto" leaves the field unset so Kubernetes selects its tag-based default.
   pullPolicy: auto
+
+# Plugin base URLs and optional plugin backend upstream URLs. A plugin backend
+# is served at /api/plugin/<id>, derived from the unique plugin ID. Use HTTPS
+# for both URLs; HTTP frontend or plugin backend URLs require
+# PLUGINS_INSECURE=1 in the proxy env.
+plugins: []
+#  - id: federation-demo
+#    url: https://plugins.example.com/
+#  - id: ai-grid-provider-console
+#    url: https://plugins.example.com/
+#    backend:
+#      url: https://ai-grid-provider-console.ai-grid.svc:8443

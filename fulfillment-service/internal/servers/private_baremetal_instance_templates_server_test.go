@@ -199,10 +199,14 @@ var _ = Describe("Private bare metal instance templates server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := createResponse.GetObject()
 
-			_, err = server.Delete(ctx, privatev1.BareMetalInstanceTemplatesDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.BareMetalInstanceTemplatesDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResponse, err := server.Get(ctx, privatev1.BareMetalInstanceTemplatesGetRequest_builder{
 				Id: object.GetId(),

@@ -71,16 +71,15 @@ const ExternalIpListPage = () => {
     [projectFilter, stateEnumValues, search],
   );
 
-  const { data, isLoading, error } = useListResource(ExternalIPs, { filter });
-
-  const { data: totalsData, error: totalsError } = useListResource(ExternalIPs, {
-    filter: projectFilter,
-    limit: 0,
-  });
+  const {
+    data,
+    isLoading: dataLoading,
+    isPlaceholderData,
+    error,
+  } = useListResource(ExternalIPs, { filter });
+  const isLoading = dataLoading || isPlaceholderData;
 
   const items = data?.items ?? [];
-  const totalItems = totalsData?.total ?? 0;
-  const hasTotals = totalsData !== undefined && !totalsError;
   const hasDisplayedIps = items.length > 0;
   const {
     poolsById,
@@ -110,30 +109,20 @@ const ExternalIpListPage = () => {
     });
   };
 
-  const emptyState =
-    totalItems === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No external IPs found')} headingLevel="h2">
-        <EmptyStateBody>{t('No external IPs are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No external IPs match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different project, state, or search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText = hasTotals
-    ? items.length === totalItems
-      ? t('{{count}} external IP', { count: totalItems })
-      : t('{{shown}} of {{total}} external IPs', {
-          shown: items.length,
-          total: totalItems,
-        })
-    : undefined;
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No external IPs found')} headingLevel="h2">
+      <EmptyStateBody>{t('No external IPs are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No external IPs match your filters')} headingLevel="h2">
+      <EmptyStateBody>
+        {t('Try a different project, state, or search term.')}{' '}
+        <Button variant="link" isInline onClick={clearAllFilters}>
+          {t('Clear all filters')}
+        </Button>
+      </EmptyStateBody>
+    </EmptyState>
+  );
 
   const bodyLoading = isLoading || (hasDisplayedIps && joinsLoading);
   const bodyError = error ?? joinsError;
@@ -154,9 +143,8 @@ const ExternalIpListPage = () => {
       <Stack hasGutter>
         <StackItem>
           <ListPageToolbar
-            filteredText={showEmptyState ? undefined : filteredText}
             isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
+            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
           >
             <Toolbar>
               <ToolbarContent>

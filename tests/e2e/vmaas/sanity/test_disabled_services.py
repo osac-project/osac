@@ -64,7 +64,7 @@ def test_disabled_service_rest_not_registered(fulfillment_address: str, grpc: GR
         "-",
         "-w",
         "\n%{http_code}",
-        f"https://{host}/api/fulfillment/v1/baremetal_instances",
+        f"https://{host}/api/fulfillment/v1/bare_metal_instances",
     )
     lines = output.strip().splitlines()
     status_code = lines[-1] if lines else ""

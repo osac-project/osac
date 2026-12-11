@@ -351,13 +351,15 @@ func decodeUserDataSourcePolicy(policy *privatev1.UserDataSourceFieldPolicy) (po
 
 // validateCatalogItemUserDataSourcePolicy checks inline content with the supplied validator
 // and resolves Secret sources in the Catalog Item's exact tenant/project, storing their canonical
-// ID and name. Shared offerings may provide inline content or leave the source editable.
+// ID and name. The caller supplies the allowed Secret types. Shared offerings may provide
+// inline content or leave the source editable.
 func validateCatalogItemUserDataSourcePolicy(
 	ctx context.Context,
 	scope referenceScope,
 	policy *privatev1.UserDataSourceFieldPolicy,
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
 	validateInline func([]byte) error,
+	expectedSecretTypes ...privatev1.SecretType,
 ) error {
 	state, err := decodeUserDataSourcePolicy(policy)
 	if err != nil {
@@ -385,7 +387,7 @@ func validateCatalogItemUserDataSourcePolicy(
 			return err
 		}
 		if err := validateResolvedSecretLifecycleAndType(resolved, refKey(ref), "fields.user_data_source.secret",
-			privatev1.SecretType_SECRET_TYPE_USER_DATA); err != nil {
+			expectedSecretTypes...); err != nil {
 			return err
 		}
 		source.SetSecret(canonicalSecretLocalReference(resolved))

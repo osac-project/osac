@@ -39,11 +39,12 @@ var _ = Describe("MCP network resources", func() {
 		securityGroups        privatev1.SecurityGroupsClient
 		publicVirtualNetworks publicv1.VirtualNetworksClient
 
-		virtualNetworkID string
-		subnetID         string
-		securityGroupID  string
-		networkClassID   string
-		mcpHTTPServer    *httptest.Server
+		virtualNetworkID               string
+		subnetID                       string
+		securityGroupID                string
+		networkClassID                 string
+		mcpHTTPServer                  *httptest.Server
+		virtualNetworkMutationRecorder *recordingVirtualNetworksClient
 	)
 
 	BeforeEach(func() {
@@ -51,6 +52,7 @@ var _ = Describe("MCP network resources", func() {
 		virtualNetworkID, subnetID, securityGroupID = "", "", ""
 		networkClassID = ""
 		mcpHTTPServer = nil
+		virtualNetworkMutationRecorder = nil
 		adminConn := tool.InternalView().AdminConn()
 		networkClassesClient = privatev1.NewNetworkClassesClient(adminConn)
 		virtualNetworks = privatev1.NewVirtualNetworksClient(adminConn)
@@ -69,7 +71,9 @@ var _ = Describe("MCP network resources", func() {
 		Expect(err).ToNot(HaveOccurred())
 		waitForNetworkClassReady(ctx, networkClassesClient, networkClassID)
 
-		mcpHTTPServer = startInProcessMCPServer(ctx, "fulfillment-mcp-network-it")
+		mcpHTTPServer, virtualNetworkMutationRecorder = startInProcessMCPServerWithVirtualNetworkRecorder(
+			ctx, "fulfillment-mcp-network-it",
+		)
 
 		DeferCleanup(func(cleanupCtx context.Context) {
 			if securityGroupID != "" {
@@ -196,6 +200,23 @@ var _ = Describe("MCP network resources", func() {
 		)
 		expectMCPSafeError(err, "authorization", "PermissionDenied", "not authorized")
 
+		By("rejecting same-tenant exposure creates without a RoleBinding")
+		unauthorizedExternalIPName := ndUniqueName("mcp-eip-unauthorized")
+		_, err = callMCPTool[mcpserver.ExposeNetworkResourceOutput](
+			ctx, unauthorizedSession, "expose_network_resource", mcpserver.ExposeNetworkResourceInput{
+				ResourceType:     mcpserver.NetworkResourceTypeExternalIP,
+				Name:             unauthorizedExternalIPName,
+				ExternalIPPoolID: "external-ip-pool-unauthorized",
+			},
+		)
+		expectMCPSafeError(err, "authorization", "PermissionDenied", "not authorized")
+		externalIPs := privatev1.NewExternalIPsClient(tool.InternalView().AdminConn())
+		externalIPResponse, listErr := externalIPs.List(ctx, privatev1.ExternalIPsListRequest_builder{
+			Filter: proto.String(fmt.Sprintf("this.metadata.name == %q", unauthorizedExternalIPName)),
+		}.Build())
+		Expect(listErr).ToNot(HaveOccurred())
+		Expect(externalIPResponse.GetItems()).To(BeEmpty())
+
 		By("rejecting cross-tenant SecurityGroup creates and deletes")
 		otherSession := connectMCPCaller(ctx, mcpHTTPServer.URL, "it-mcp-other-sg", "ben")
 		crossTenantSecurityGroupName := ndUniqueName("mcp-other-sg")
@@ -267,7 +288,7 @@ var _ = Describe("MCP network resources", func() {
 		templateID := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 		_, err = createComputeInstanceFixture(ctx, tool.ExternalView().UserConn(),
 			publicv1.ComputeInstanceSpec_builder{
-				Template: publicv1.ComputeInstanceTemplateReference_builder{Id: templateID}.Build(),
+				Template: publicv1.ComputeInstanceTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
 				NetworkAttachments: []*publicv1.ComputeNetworkAttachment{
 					publicv1.ComputeNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetID}.Build(),
@@ -285,7 +306,7 @@ var _ = Describe("MCP network resources", func() {
 				ID:           subnetID,
 			},
 		)
-		expectMCPSafeError(err, "conflict", "Aborted", "active dependencies")
+		expectMCPSafeError(err, "conflict", "FailedPrecondition", "active dependencies")
 		subnetResponse, err := subnets.Get(ctx, privatev1.SubnetsGetRequest_builder{Id: subnetID}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(subnetResponse.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeFalse())
@@ -296,7 +317,7 @@ var _ = Describe("MCP network resources", func() {
 				ID:           securityGroupID,
 			},
 		)
-		expectMCPSafeError(err, "conflict", "Aborted", "active dependencies")
+		expectMCPSafeError(err, "conflict", "FailedPrecondition", "active dependencies")
 		securityGroupResponse, err := securityGroups.Get(ctx,
 			privatev1.SecurityGroupsGetRequest_builder{Id: securityGroupID}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -331,22 +352,66 @@ var _ = Describe("MCP network resources", func() {
 		Expect(virtualNetwork.GetMetadata().GetTenant()).To(Equal(usersGroup))
 		Expect(virtualNetwork.GetSpec().GetIpv4Cidr()).To(Equal(virtualNetworkCIDR))
 
-		_, err = callMCPTool[mcpserver.CreateNetworkResourceOutput](
+		replacementVirtualNetworkName := ndUniqueName("mcp-vn-replacement")
+		replacementVirtualNetworkCIDR := ndVirtualNetworkCIDR()
+		replacementVirtualNetworkID := createMCPVirtualNetworkReplacement(
+			ctx, session, virtualNetworks, virtualNetworkID,
+			replacementVirtualNetworkName, replacementVirtualNetworkCIDR,
+		)
+		replacementResponse, err := publicVirtualNetworks.Get(ctx,
+			publicv1.VirtualNetworksGetRequest_builder{Id: replacementVirtualNetworkID}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(replacementResponse.GetObject().GetMetadata().GetName()).To(Equal(replacementVirtualNetworkName))
+		Expect(replacementResponse.GetObject().GetSpec().GetIpv4Cidr()).To(Equal(replacementVirtualNetworkCIDR))
+
+		virtualNetworkResponse, err = publicVirtualNetworks.Get(ctx,
+			publicv1.VirtualNetworksGetRequest_builder{Id: virtualNetworkID}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(virtualNetworkResponse.GetObject().GetId()).To(Equal(virtualNetworkID))
+		Expect(virtualNetworkResponse.GetObject().GetMetadata().GetName()).To(Equal(virtualNetworkName))
+		Expect(virtualNetworkResponse.GetObject().GetSpec().GetIpv4Cidr()).To(Equal(virtualNetworkCIDR))
+		Expect(virtualNetworkResponse.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeFalse())
+
+		assertMCPResourceDiscoverable(ctx, session, mcpserver.ResourceTypeVirtualNetwork, virtualNetworkID)
+		assertMCPResourceDiscoverable(ctx, session, mcpserver.ResourceTypeVirtualNetwork, replacementVirtualNetworkID)
+
+		setComputeInstanceFixtureVirtualNetworkReady(ctx, virtualNetworks, replacementVirtualNetworkID)
+		replacementParentPrefix := netip.MustParsePrefix(replacementVirtualNetworkCIDR)
+		replacementAttachedSubnetCIDR := netip.PrefixFrom(replacementParentPrefix.Addr(), 24).String()
+		replacementAttachedSubnetName := ndUniqueName("mcp-subnet-replacement-attached")
+		createdReplacementAttachedSubnet, err := callMCPTool[mcpserver.CreateNetworkResourceOutput](
 			ctx, session, "create_network_resource", mcpserver.CreateNetworkResourceInput{
-				ID:           virtualNetworkID,
-				ResourceType: mcpserver.NetworkResourceTypeVirtualNetwork,
-				Name:         virtualNetworkName,
-				IPv4Cidr:     "10.201.0.0/16",
+				ResourceType:     mcpserver.NetworkResourceTypeSubnet,
+				Name:             replacementAttachedSubnetName,
+				VirtualNetworkID: replacementVirtualNetworkID,
+				IPv4Cidr:         replacementAttachedSubnetCIDR,
 			},
 		)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("unsupported_in_place"))
-		Expect(err.Error()).To(ContainSubstring(`"category":"invalid_request"`))
-		Expect(err.Error()).To(ContainSubstring(`"grpc_code":"InvalidArgument"`))
-		virtualNetworkResponse, err = publicVirtualNetworks.Get(ctx, publicv1.VirtualNetworksGetRequest_builder{
-			Id: virtualNetworkID,
-		}.Build())
 		Expect(err).ToNot(HaveOccurred())
+		replacementAttachedSubnetID := createdReplacementAttachedSubnet.ID
+		DeferCleanup(func(cleanupCtx context.Context) {
+			if replacementAttachedSubnetID != "" {
+				Expect(cleanupSubnetFixture(cleanupCtx, subnets, replacementAttachedSubnetID)).To(Succeed())
+			}
+		})
+		replacementAttachedSubnetResponse, err := subnets.Get(
+			ctx, privatev1.SubnetsGetRequest_builder{Id: replacementAttachedSubnetID}.Build(),
+		)
+		Expect(err).ToNot(HaveOccurred())
+		replacementAttachedSubnet := replacementAttachedSubnetResponse.GetObject()
+		Expect(replacementAttachedSubnet.GetId()).To(Equal(replacementAttachedSubnetID))
+		Expect(replacementAttachedSubnet.GetMetadata().GetName()).To(Equal(replacementAttachedSubnetName))
+		Expect(replacementAttachedSubnet.GetMetadata().GetAnnotations()).To(HaveKeyWithValue(
+			"osac.openshift.io/owner-reference", replacementVirtualNetworkID,
+		))
+		Expect(replacementAttachedSubnet.GetSpec().GetVirtualNetwork().GetId()).To(Equal(replacementVirtualNetworkID))
+		Expect(replacementAttachedSubnet.GetSpec().GetIpv4Cidr()).To(Equal(replacementAttachedSubnetCIDR))
+
+		virtualNetworkResponse, err = publicVirtualNetworks.Get(ctx,
+			publicv1.VirtualNetworksGetRequest_builder{Id: virtualNetworkID}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(virtualNetworkResponse.GetObject().GetId()).To(Equal(virtualNetworkID))
+		Expect(virtualNetworkResponse.GetObject().GetMetadata().GetName()).To(Equal(virtualNetworkName))
 		Expect(virtualNetworkResponse.GetObject().GetSpec().GetIpv4Cidr()).To(Equal(virtualNetworkCIDR))
 		Expect(virtualNetworkResponse.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeFalse())
 
@@ -368,6 +433,12 @@ var _ = Describe("MCP network resources", func() {
 		Expect(invalidNetworks.GetItems()).To(BeEmpty())
 
 		setComputeInstanceFixtureVirtualNetworkReady(ctx, virtualNetworks, virtualNetworkID)
+		virtualNetworkResponse, err = publicVirtualNetworks.Get(ctx, publicv1.VirtualNetworksGetRequest_builder{
+			Id: virtualNetworkID,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		virtualNetwork = virtualNetworkResponse.GetObject()
+		originalVirtualNetworkVersion := virtualNetwork.GetMetadata().GetVersion()
 		parentPrefix := netip.MustParsePrefix(virtualNetworkCIDR)
 		subnetCIDR := netip.PrefixFrom(parentPrefix.Addr(), 24).String()
 		subnetName := ndUniqueName("mcp-subnet")
@@ -391,6 +462,50 @@ var _ = Describe("MCP network resources", func() {
 		))
 		Expect(subnet.GetSpec().GetVirtualNetwork().GetId()).To(Equal(virtualNetworkID))
 		Expect(subnet.GetSpec().GetIpv4Cidr()).To(Equal(subnetCIDR))
+		setSubnetReady(ctx, subnets, subnetID)
+
+		By("rejecting an edit-shaped VirtualNetwork create without mutation")
+		subnetResponse, err = subnets.Get(ctx, privatev1.SubnetsGetRequest_builder{Id: subnetID}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		subnet = subnetResponse.GetObject()
+		originalSubnetVersion := subnet.GetMetadata().GetVersion()
+		originalSubnetState := subnet.GetStatus().GetState()
+		mutationCallsBeforeRejectedEdit := virtualNetworkMutationRecorder.mutationCallCount()
+		_, err = callMCPTool[mcpserver.CreateNetworkResourceOutput](
+			ctx, session, "create_network_resource", mcpserver.CreateNetworkResourceInput{
+				ID:           virtualNetworkID,
+				ResourceType: mcpserver.NetworkResourceTypeVirtualNetwork,
+				Name:         virtualNetworkName,
+				IPv4Cidr:     "10.201.0.0/16",
+			},
+		)
+		expectMCPSafeError(
+			err, "invalid_request", "InvalidArgument", "unsupported_in_place",
+			"spec.ipv4_cidr", "Subnets",
+		)
+		virtualNetworkResponse, err = publicVirtualNetworks.Get(ctx, publicv1.VirtualNetworksGetRequest_builder{
+			Id: virtualNetworkID,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		virtualNetwork = virtualNetworkResponse.GetObject()
+		Expect(virtualNetwork.GetId()).To(Equal(virtualNetworkID))
+		Expect(virtualNetwork.GetMetadata().GetName()).To(Equal(virtualNetworkName))
+		Expect(virtualNetwork.GetMetadata().GetVersion()).To(Equal(originalVirtualNetworkVersion))
+		Expect(virtualNetwork.GetSpec().GetIpv4Cidr()).To(Equal(virtualNetworkCIDR))
+		Expect(virtualNetwork.GetMetadata().HasDeletionTimestamp()).To(BeFalse())
+
+		subnetResponse, err = subnets.Get(ctx, privatev1.SubnetsGetRequest_builder{Id: subnetID}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		subnet = subnetResponse.GetObject()
+		Expect(subnet.GetId()).To(Equal(subnetID))
+		Expect(subnet.GetMetadata().GetName()).To(Equal(subnetName))
+		Expect(subnet.GetMetadata().GetVersion()).To(Equal(originalSubnetVersion))
+		Expect(subnet.GetMetadata().GetAnnotations()).To(HaveKeyWithValue(
+			"osac.openshift.io/owner-reference", virtualNetworkID,
+		))
+		Expect(subnet.GetSpec().GetVirtualNetwork().GetId()).To(Equal(virtualNetworkID))
+		Expect(subnet.GetStatus().GetState()).To(Equal(originalSubnetState))
+		Expect(virtualNetworkMutationRecorder.mutationCallCount()).To(Equal(mutationCallsBeforeRejectedEdit))
 
 		securityGroupName := ndUniqueName("mcp-sg")
 		port := int32(443)
@@ -410,6 +525,7 @@ var _ = Describe("MCP network resources", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(createdSecurityGroup.State).To(Equal("SECURITY_GROUP_STATE_PENDING"))
 		securityGroupID = createdSecurityGroup.ID
+		setSecurityGroupReady(ctx, securityGroups, securityGroupID)
 		securityGroupResponse, err := securityGroups.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{
 			Id: securityGroupID,
 		}.Build())
@@ -422,6 +538,78 @@ var _ = Describe("MCP network resources", func() {
 		Expect(securityGroup.GetSpec().GetVirtualNetwork().GetId()).To(Equal(virtualNetworkID))
 		Expect(securityGroup.GetSpec().GetIngress()).To(HaveLen(1))
 		Expect(securityGroup.GetSpec().GetIngress()[0].GetPortFrom()).To(Equal(int32(443)))
+		originalSecurityGroupVersion := securityGroup.GetMetadata().GetVersion()
+		originalSecurityGroupState := securityGroup.GetStatus().GetState()
+
+		By("rejecting edit-shaped Subnet and SecurityGroup creates without mutation")
+		replacementSubnetName := ndUniqueName("mcp-subnet-replacement")
+		replacementSubnetCIDR := netip.PrefixFrom(parentPrefix.Addr(), 25).String()
+		_, err = callMCPTool[mcpserver.CreateNetworkResourceOutput](
+			ctx, session, "create_network_resource", mcpserver.CreateNetworkResourceInput{
+				ID:               subnetID,
+				ResourceType:     mcpserver.NetworkResourceTypeSubnet,
+				Name:             replacementSubnetName,
+				VirtualNetworkID: virtualNetworkID,
+				IPv4Cidr:         replacementSubnetCIDR,
+			},
+		)
+		expectMCPSafeError(
+			err, "invalid_request", "InvalidArgument", "unsupported_in_place",
+			"metadata.name, spec.virtual_network, and spec.ipv4_cidr are immutable",
+			"ComputeInstances, Clusters, or BaremetalInstances",
+		)
+		subnetResponse, err = subnets.Get(ctx, privatev1.SubnetsGetRequest_builder{Id: subnetID}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		subnet = subnetResponse.GetObject()
+		Expect(subnet.GetId()).To(Equal(subnetID))
+		Expect(subnet.GetMetadata().GetName()).To(Equal(subnetName))
+		Expect(subnet.GetMetadata().GetVersion()).To(Equal(originalSubnetVersion))
+		Expect(subnet.GetMetadata().GetAnnotations()).To(HaveKeyWithValue(
+			"osac.openshift.io/owner-reference", virtualNetworkID,
+		))
+		Expect(subnet.GetSpec().GetVirtualNetwork().GetId()).To(Equal(virtualNetworkID))
+		Expect(subnet.GetSpec().GetIpv4Cidr()).To(Equal(subnetCIDR))
+		Expect(subnet.GetStatus().GetState()).To(Equal(originalSubnetState))
+		Expect(subnet.GetMetadata().HasDeletionTimestamp()).To(BeFalse())
+
+		replacementSecurityGroupName := ndUniqueName("mcp-sg-replacement")
+		replacementPort := int32(8443)
+		_, err = callMCPTool[mcpserver.CreateNetworkResourceOutput](
+			ctx, session, "create_network_resource", mcpserver.CreateNetworkResourceInput{
+				ID:               securityGroupID,
+				ResourceType:     mcpserver.NetworkResourceTypeSecurityGroup,
+				Name:             replacementSecurityGroupName,
+				VirtualNetworkID: virtualNetworkID,
+				IngressRules: []mcpserver.NetworkSecurityRuleInput{{
+					Protocol: "tcp",
+					PortFrom: &replacementPort,
+					PortTo:   &replacementPort,
+					IPv4Cidr: "0.0.0.0/0",
+				}},
+			},
+		)
+		expectMCPSafeError(
+			err, "invalid_request", "InvalidArgument", "unsupported_in_place",
+			"metadata.name and spec.virtual_network are immutable in this MCP tool",
+			"ingress and egress rule lists",
+			"ComputeInstances, Clusters, or BaremetalInstances",
+		)
+		securityGroupResponse, err = securityGroups.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{
+			Id: securityGroupID,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		securityGroup = securityGroupResponse.GetObject()
+		Expect(securityGroup.GetId()).To(Equal(securityGroupID))
+		Expect(securityGroup.GetMetadata().GetName()).To(Equal(securityGroupName))
+		Expect(securityGroup.GetMetadata().GetVersion()).To(Equal(originalSecurityGroupVersion))
+		Expect(securityGroup.GetMetadata().GetAnnotations()).To(HaveKeyWithValue(
+			"osac.openshift.io/owner-reference", virtualNetworkID,
+		))
+		Expect(securityGroup.GetSpec().GetVirtualNetwork().GetId()).To(Equal(virtualNetworkID))
+		Expect(securityGroup.GetSpec().GetIngress()).To(HaveLen(1))
+		Expect(securityGroup.GetSpec().GetIngress()[0].GetPortFrom()).To(Equal(int32(443)))
+		Expect(securityGroup.GetStatus().GetState()).To(Equal(originalSecurityGroupState))
+		Expect(securityGroup.GetMetadata().HasDeletionTimestamp()).To(BeFalse())
 
 		otherSession := connectMCPCaller(ctx, mcpHTTPServer.URL, "it-mcp-other-network", "ben")
 
@@ -465,13 +653,18 @@ var _ = Describe("MCP network resources", func() {
 		)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring(`"category":"conflict"`))
-		Expect(err.Error()).To(ContainSubstring(`"grpc_code":"Aborted"`))
+		Expect(err.Error()).To(ContainSubstring(`"grpc_code":"FailedPrecondition"`))
 		Expect(err.Error()).To(ContainSubstring("active dependencies"))
 		virtualNetworkResponse, err = publicVirtualNetworks.Get(ctx, publicv1.VirtualNetworksGetRequest_builder{
 			Id: virtualNetworkID,
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(virtualNetworkResponse.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeFalse())
+		Expect(virtualNetworkResponse.GetObject().GetId()).To(Equal(virtualNetworkID))
+		Expect(virtualNetworkResponse.GetObject().GetMetadata().GetName()).To(Equal(virtualNetworkName))
+		Expect(virtualNetworkResponse.GetObject().GetSpec().GetIpv4Cidr()).To(Equal(virtualNetworkCIDR))
+		assertMCPResourceDiscoverable(ctx, session, mcpserver.ResourceTypeVirtualNetwork, virtualNetworkID)
+		assertMCPResourceDiscoverable(ctx, session, mcpserver.ResourceTypeVirtualNetwork, replacementVirtualNetworkID)
 
 		deletedSecurityGroup, err := callMCPTool[mcpserver.DeleteNetworkResourceOutput](
 			ctx, session, "delete_network_resource", mcpserver.DeleteNetworkResourceInput{
@@ -480,10 +673,9 @@ var _ = Describe("MCP network resources", func() {
 			},
 		)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(deletedSecurityGroup).To(Equal(mcpserver.DeleteNetworkResourceOutput{
-			ResourceType: mcpserver.NetworkResourceTypeSecurityGroup,
-			ID:           securityGroupID,
-		}))
+		Expect(deletedSecurityGroup.RequestID).ToNot(BeEmpty())
+		Expect(deletedSecurityGroup.ResourceType).To(Equal(mcpserver.NetworkResourceTypeSecurityGroup))
+		Expect(deletedSecurityGroup.ID).To(Equal(securityGroupID))
 		Expect(cleanupSecurityGroupFixture(ctx, securityGroups, securityGroupID)).To(Succeed())
 		securityGroupID = ""
 
@@ -508,6 +700,27 @@ var _ = Describe("MCP network resources", func() {
 		Expect(deletedVirtualNetwork.ID).To(Equal(virtualNetworkID))
 		Expect(cleanupVirtualNetworkFixture(ctx, virtualNetworks, virtualNetworkID)).To(Succeed())
 		virtualNetworkID = ""
+
+		deletedReplacementAttachedSubnet, err := callMCPTool[mcpserver.DeleteNetworkResourceOutput](
+			ctx, session, "delete_network_resource", mcpserver.DeleteNetworkResourceInput{
+				ResourceType: mcpserver.NetworkResourceTypeSubnet,
+				ID:           replacementAttachedSubnetID,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(deletedReplacementAttachedSubnet.ID).To(Equal(replacementAttachedSubnetID))
+		Expect(cleanupSubnetFixture(ctx, subnets, replacementAttachedSubnetID)).To(Succeed())
+		replacementAttachedSubnetID = ""
+
+		deletedReplacementVirtualNetwork, err := callMCPTool[mcpserver.DeleteNetworkResourceOutput](
+			ctx, session, "delete_network_resource", mcpserver.DeleteNetworkResourceInput{
+				ResourceType: mcpserver.NetworkResourceTypeVirtualNetwork,
+				ID:           replacementVirtualNetworkID,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(deletedReplacementVirtualNetwork.ID).To(Equal(replacementVirtualNetworkID))
+		Expect(cleanupVirtualNetworkFixture(ctx, virtualNetworks, replacementVirtualNetworkID)).To(Succeed())
 	})
 
 	It("rejects an oversized SecurityGroup rule request without mutation", func() {
@@ -544,5 +757,196 @@ var _ = Describe("MCP network resources", func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(securityGroupList.GetItems()).To(BeEmpty())
+	})
+
+	It("creates and deletes public exposure resources through the public API", func() {
+		ndSkipUnlessProviderNetworkingEnabled(ctx, "MCP public exposure resources")
+		session := connectMCPCaller(ctx, mcpHTTPServer.URL, "it-mcp-exposure-client", userUsername)
+		networking := newNDClients()
+
+		virtualNetworkCIDR := ndVirtualNetworkCIDR()
+		createdVirtualNetwork, err := callMCPTool[mcpserver.CreateNetworkResourceOutput](
+			ctx, session, "create_network_resource", mcpserver.CreateNetworkResourceInput{
+				ResourceType: mcpserver.NetworkResourceTypeVirtualNetwork,
+				Name:         ndUniqueName("mcp-exposure-vn"),
+				IPv4Cidr:     virtualNetworkCIDR,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		virtualNetworkID = createdVirtualNetwork.ID
+		setComputeInstanceFixtureVirtualNetworkReady(ctx, virtualNetworks, virtualNetworkID)
+
+		pool := ndCreatePool(ctx, networking, ndPoolBase()+"/28")
+		ndSetPoolState(ctx, networking, pool.GetId(), privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_READY)
+		DeferCleanup(func(cleanupCtx context.Context) {
+			Expect(cleanupExternalIPsForPool(cleanupCtx, networking, pool.GetId())).To(Succeed())
+		})
+		poolList, err := callMCPTool[mcpserver.ListResourcesOutput](
+			ctx, session, "list_resources", mcpserver.ListResourcesInput{
+				ResourceType: mcpserver.ResourceTypeExternalIPPool,
+				Filter:       fmt.Sprintf("this.id == %q", pool.GetId()),
+				PageSize:     1,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(poolList.Items).To(ConsistOf(HaveField("ID", pool.GetId())))
+		poolResource, err := callMCPTool[mcpserver.GetResourceOutput](
+			ctx, session, "get_resource", mcpserver.GetResourceInput{
+				ResourceType: mcpserver.ResourceTypeExternalIPPool,
+				ID:           poolList.Items[0].ID,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(poolResource.Resource).To(HaveKeyWithValue("id", pool.GetId()))
+
+		externalIPName := ndUniqueName("mcp-eip")
+		createdExternalIP, err := callMCPTool[mcpserver.ExposeNetworkResourceOutput](
+			ctx, session, "expose_network_resource", mcpserver.ExposeNetworkResourceInput{
+				ResourceType:     mcpserver.NetworkResourceTypeExternalIP,
+				Name:             externalIPName,
+				ExternalIPPoolID: poolList.Items[0].ID,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(createdExternalIP.ResourceType).To(Equal(mcpserver.NetworkResourceTypeExternalIP))
+		Expect(createdExternalIP.ID).ToNot(BeEmpty())
+		Expect(createdExternalIP.Version).To(BeNumerically(">=", 0))
+		Expect(createdExternalIP.State).To(Equal("EXTERNAL_IP_STATE_PENDING"))
+		externalIPID := createdExternalIP.ID
+		DeferCleanup(func(cleanupCtx context.Context) {
+			if externalIPID != "" {
+				Expect(cleanupExternalIPFixture(cleanupCtx, networking.externalIPs, externalIPID)).To(Succeed())
+			}
+		})
+
+		externalIPResponse, err := networking.publicExternalIPs.Get(ctx, publicv1.ExternalIPsGetRequest_builder{
+			Id: externalIPID,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		externalIP := externalIPResponse.GetObject()
+		Expect(externalIP.GetMetadata().GetName()).To(Equal(externalIPName))
+		Expect(externalIP.GetMetadata().GetTenant()).To(Equal(usersGroup))
+		Expect(externalIP.GetSpec().GetPool().GetId()).To(Equal(poolList.Items[0].ID))
+
+		externalIPList, err := callMCPTool[mcpserver.ListResourcesOutput](
+			ctx, session, "list_resources", mcpserver.ListResourcesInput{
+				ResourceType: mcpserver.ResourceTypeExternalIP,
+				Filter:       fmt.Sprintf("this.id == %q", externalIPID),
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(externalIPList.Items).To(ConsistOf(HaveField("ID", externalIPID)))
+		externalIPResource, err := callMCPTool[mcpserver.GetResourceOutput](
+			ctx, session, "get_resource", mcpserver.GetResourceInput{
+				ResourceType: mcpserver.ResourceTypeExternalIP,
+				ID:           externalIPID,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(externalIPResource.Resource).To(HaveKeyWithValue("id", externalIPID))
+
+		expectNetworkingResourceHub(ctx, hubId, func(getCtx context.Context) (string, error) {
+			response, getErr := networking.externalIPs.Get(getCtx,
+				privatev1.ExternalIPsGetRequest_builder{Id: externalIPID}.Build())
+			if getErr != nil {
+				return "", getErr
+			}
+			return response.GetObject().GetStatus().GetHub(), nil
+		})
+
+		Expect(setExternalIPFixtureState(
+			ctx, networking.externalIPs, externalIPID, privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED,
+		)).To(Succeed())
+
+		natGatewayName := ndUniqueName("mcp-nat")
+		createdNATGateway, err := callMCPTool[mcpserver.ExposeNetworkResourceOutput](
+			ctx, session, "expose_network_resource", mcpserver.ExposeNetworkResourceInput{
+				ResourceType:     mcpserver.NetworkResourceTypeNATGateway,
+				Name:             natGatewayName,
+				VirtualNetworkID: virtualNetworkID,
+				ExternalIPID:     externalIPID,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(createdNATGateway.ResourceType).To(Equal(mcpserver.NetworkResourceTypeNATGateway))
+		Expect(createdNATGateway.State).To(Equal("NAT_GATEWAY_STATE_PENDING"))
+		natGatewayID := createdNATGateway.ID
+		DeferCleanup(func(cleanupCtx context.Context) {
+			if natGatewayID != "" {
+				Expect(cleanupNATGatewayFixture(
+					cleanupCtx, networking.publicNATGateways, networking.natGateways, natGatewayID,
+				)).To(Succeed())
+			}
+		})
+
+		natGatewayResponse, err := networking.publicNATGateways.Get(ctx, publicv1.NATGatewaysGetRequest_builder{
+			Id: natGatewayID,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		natGateway := natGatewayResponse.GetObject()
+		Expect(natGateway.GetMetadata().GetName()).To(Equal(natGatewayName))
+		Expect(natGateway.GetMetadata().GetTenant()).To(Equal(usersGroup))
+		Expect(natGateway.GetSpec().GetVirtualNetwork().GetId()).To(Equal(virtualNetworkID))
+		Expect(natGateway.GetSpec().GetExternalIp().GetId()).To(Equal(externalIPID))
+
+		natGatewayList, err := callMCPTool[mcpserver.ListResourcesOutput](
+			ctx, session, "list_resources", mcpserver.ListResourcesInput{
+				ResourceType: mcpserver.ResourceTypeNATGateway,
+				Filter:       fmt.Sprintf("this.id == %q", natGatewayID),
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(natGatewayList.Items).To(ConsistOf(HaveField("ID", natGatewayID)))
+		natGatewayResource, err := callMCPTool[mcpserver.GetResourceOutput](
+			ctx, session, "get_resource", mcpserver.GetResourceInput{
+				ResourceType: mcpserver.ResourceTypeNATGateway,
+				ID:           natGatewayID,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(natGatewayResource.Resource).To(HaveKeyWithValue("id", natGatewayID))
+
+		attachmentName := ndUniqueName("mcp-missing-eipa")
+		_, err = callMCPTool[mcpserver.ExposeNetworkResourceOutput](
+			ctx, session, "expose_network_resource", mcpserver.ExposeNetworkResourceInput{
+				ResourceType:    mcpserver.NetworkResourceTypeExternalIPAttachment,
+				Name:            attachmentName,
+				ExternalIPID:    "mcp-missing-eip",
+				ClusterID:       "mcp-missing-cluster",
+				ClusterEndpoint: mcpserver.NetworkClusterEndpointAPI,
+			},
+		)
+		expectMCPSafeError(
+			err, "not_found", "NotFound", "ExternalIP mcp-missing-eip is missing",
+		)
+		attachments, err := networking.attachments.List(ctx, privatev1.ExternalIPAttachmentsListRequest_builder{
+			Filter: proto.String(fmt.Sprintf("this.metadata.name == %q", attachmentName)),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(attachments.GetItems()).To(BeEmpty())
+
+		deletedNATGateway, err := callMCPTool[mcpserver.DeleteNetworkResourceOutput](
+			ctx, session, "delete_network_resource", mcpserver.DeleteNetworkResourceInput{
+				ResourceType: mcpserver.NetworkResourceTypeNATGateway,
+				ID:           natGatewayID,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(deletedNATGateway.ID).To(Equal(natGatewayID))
+		Expect(cleanupNATGatewayFixture(
+			ctx, networking.publicNATGateways, networking.natGateways, natGatewayID,
+		)).To(Succeed())
+		natGatewayID = ""
+
+		deletedExternalIP, err := callMCPTool[mcpserver.DeleteNetworkResourceOutput](
+			ctx, session, "delete_network_resource", mcpserver.DeleteNetworkResourceInput{
+				ResourceType: mcpserver.NetworkResourceTypeExternalIP,
+				ID:           externalIPID,
+			},
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(deletedExternalIP.ID).To(Equal(externalIPID))
+		Expect(cleanupExternalIPFixture(ctx, networking.externalIPs, externalIPID)).To(Succeed())
+		externalIPID = ""
 	})
 })

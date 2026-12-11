@@ -1,4 +1,9 @@
 ---
+- name: Reject RFC 2136 for legacy ingress DNS publication
+  ansible.builtin.fail:
+    msg: RFC 2136 requires a generation-aware ClusterOrder DNS job.
+  when: dns_class | default('dns.route53.dns') == 'dns.rfc2136.dns'
+
 - name: Set ingress DNS publication inputs
   ansible.builtin.set_fact:
     _cluster_endpoint_dns_domain: "{{ hosted_cluster_base_domain }}"
@@ -27,32 +32,11 @@
     dns_record_overwrite: true
   no_log: true
 
-- name: Resolve authoritative nameserver for the ingress DNS zone
-  ansible.builtin.command: >-
-    dig +short NS {{ _cluster_endpoint_dns_zone }}
-  register: _cluster_endpoint_zone_ns
-  changed_when: false
-  failed_when: false
-  no_log: true
-  when: >-
-    _cluster_endpoint_dns_domain in _cluster_endpoint_dns_supported_domains
-    and external_access_dns_wait_use_authoritative | default(false) | bool
-    and (dns_server | default('') | length == 0)
-
 - name: Wait for ingress DNS record
   when: _cluster_endpoint_dns_domain in _cluster_endpoint_dns_supported_domains
-  ansible.builtin.include_role:
-    name: osac.service.wait_for
-    tasks_from: wait_for_dns
+  ansible.builtin.include_tasks: wait_public_dns.yaml
   vars:
-    wait_for_dns_record: >-
-      default-router.apps.{{ hosted_cluster_name }}.{{ _cluster_endpoint_dns_domain }}
-    wait_for_dns_expected_value: "{{ external_ip.address }}"
-    wait_for_dns_server: >-
-      {{
-        dns_server if (dns_server | default('') | length > 0)
-        else (
-          (_cluster_endpoint_zone_ns.stdout_lines | default([]))
-          | first | default('') | regex_replace('\\.$', '')
-        )
-      }}
+    _cluster_endpoint_wait_records:
+      - "default-router.apps.{{ hosted_cluster_name }}.{{ _cluster_endpoint_dns_domain }}"
+    _cluster_endpoint_wait_address: "{{ external_ip.address }}"
+  no_log: true

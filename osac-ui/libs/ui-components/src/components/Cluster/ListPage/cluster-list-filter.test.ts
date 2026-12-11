@@ -6,33 +6,33 @@ import { buildClusterListFilter } from './cluster-list-filter';
 
 describe('buildClusterListFilter', () => {
   it('returns undefined when no criteria are set', () => {
-    expect(buildClusterListFilter({})).toBeUndefined();
+    expect(buildClusterListFilter(undefined, {})).toBeUndefined();
   });
 
   it('builds a search filter', () => {
-    const filter = buildClusterListFilter({ search: 'prod' });
+    const filter = buildClusterListFilter(undefined, { search: 'prod' });
     expect(filter).toContain('this.metadata.name.contains("prod")');
     expect(filter).toContain('this.id.contains("prod")');
   });
 
   it('builds a status filter', () => {
-    const filter = buildClusterListFilter({ status: 'ready' });
+    const filter = buildClusterListFilter(undefined, { status: 'ready' });
     expect(filter).toBe(`this.status.state == ${ClusterState.READY}`);
   });
 
   it('builds a filter for the observed cluster version', () => {
-    const filter = buildClusterListFilter({ observedVersions: ['4.17.0', '4.15.0'] });
+    const filter = buildClusterListFilter(undefined, { observedVersions: ['4.17.0', '4.15.0'] });
     expect(filter).toBe('this.status.observed_version in ["4.17.0", "4.15.0"]');
   });
 
   it('matches no clusters when selected catalog versions cannot be resolved', () => {
-    expect(buildClusterListFilter({ observedVersions: [] })).toBe(
+    expect(buildClusterListFilter(undefined, { observedVersions: [] })).toBe(
       'this.status.observed_version in []',
     );
   });
 
   it('combines search, status, and version filters', () => {
-    const filter = buildClusterListFilter({
+    const filter = buildClusterListFilter(undefined, {
       search: 'dev',
       status: 'progressing',
       observedVersions: ['4.17.0'],

@@ -1,0 +1,55 @@
+---
+- name: Validate tenant annotation for sysprep Secret
+  when:
+    - guest_os_family == 'windows'
+    - vm_has_user_data
+  ansible.builtin.assert:
+    that:
+      - vm_user_data_tenant | length > 0
+    fail_msg: >-
+      ComputeInstance must have a non-empty 'osac.openshift.io/tenant'
+      annotation before creating a sysprep Secret
+
+- name: Determine whether to reuse the workload user data Secret
+  when: vm_has_user_data
+  block:
+    - name: Find the existing Fulfillment-backed Secret in the VM namespace
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
+        api_version: v1
+        kind: Secret
+        name: "{{ vm_user_data_workload_secret_name }}"
+        namespace: "{{ compute_instance_target_namespace }}"
+      when: vm_user_data_fulfillment_secret_id | default('') | length > 0
+      register: vm_user_data_workload_lookup
+      no_log: true
+
+    - name: Check the workload Secret source and payload
+      ansible.builtin.set_fact:
+        vm_reuse_user_data_secret: >-
+          {{ vm_user_data_fulfillment_secret_id | default('') | length > 0
+             and vm_user_data_tenant | trim | length > 0
+             and vm_user_data_owner | length > 0
+             and existing_secret.metadata.deletionTimestamp is not defined
+             and (existing_annotations | combine(vm_user_data_workload_annotations)) == existing_annotations
+             and existing_secret.data[vm_user_data_workload_key] | default('', true) | length > 0 }}
+      vars:
+        existing_secret: "{{ vm_user_data_workload_lookup.resources | default([]) | first | default({}) }}"
+        existing_annotations: "{{ existing_secret.metadata.annotations | default({}, true) }}"
+      no_log: true
+
+- name: Read guest user data for a new workload copy
+  ansible.builtin.include_tasks: read_user_data.yaml
+  when:
+    - vm_has_user_data
+    - not vm_reuse_user_data_secret
+
+- name: Prepare Windows sysprep
+  ansible.builtin.include_tasks: prepare_windows_sysprep.yaml
+  when:
+    - guest_os_family == 'windows'
+    - vm_has_user_data
+
+- name: Prepare ConfigDrive for non-Windows guests
+  ansible.builtin.include_tasks: prepare_linux_config_drive.yaml
+  when: guest_os_family != 'windows'

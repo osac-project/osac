@@ -38,8 +38,10 @@ jobs:
           # fulfillment-service's chart guards most values with
           # `required "..." .Values.X` (auth/certs/idp config), so it needs its
           # CI-only charts/service/ci-values.yaml passed via -f to lint and
-          # template cleanly. osac-operator's and osac-aap's charts have no such
-          # guards and lint fine bare.
+          # template cleanly. csi-backends disables all vendors by default, so
+          # its ci-values.yaml enables VAST block and NFS to exercise rendering.
+          # osac-operator's and osac-aap's charts have no such guards and lint
+          # fine bare.
           lint='[
             {"component": "osac-operator", "chart": "operator-crds"},
             {"component": "osac-operator", "chart": "operator"},
@@ -48,7 +50,7 @@ jobs:
             {"component": "fulfillment-service", "chart": "service", "values-file": "ci-values.yaml"},
             {"component": "osac-aap", "chart": "aap"},
             {"component": "osac-csi-driver", "chart": "csi-driver"},
-            {"component": "osac-csi-driver", "chart": "csi-backends"},
+            {"component": "osac-csi-driver", "chart": "csi-backends", "values-file": "ci-values.yaml"},
             {"component": "osac-metering", "chart": "osac-metering"}
           ]'
           pick() {
@@ -162,12 +164,15 @@ jobs:
     - name: Set up chart-testing
       uses: helm/chart-testing-action@6ec842c01de15ebb84c8627d2744a0c2f2755c9f  # v2.8.0
 
+    - name: Prepare infrastructure Helm charts
+      uses: ./.github/actions/prepare-helm-infra
+
+    - name: Prepare devstack Helm charts
+      uses: ./.github/actions/prepare-helm-devstack
+
     - name: Build chart dependencies
       working-directory: osac-installer
-      run: |
-        make helm-infra-deps
-        make helm-devstack-deps
-        helm dependency build charts/osac/
+      run: helm dependency build charts/osac/
 
     - name: Test networking values
       working-directory: osac-installer
@@ -225,7 +230,7 @@ jobs:
 
     - name: Run chart-testing lint
       working-directory: osac-installer
-      run: ct lint --all --config ct.yaml
+      run: ct lint --all --config ct.yaml --skip-helm-dependencies
 
     - name: Template with CI values
       working-directory: osac-installer

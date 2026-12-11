@@ -56,10 +56,10 @@ const runningVm: ComputeInstance = {
     $typeName: 'osac.public.v1.ComputeInstanceStatus',
     conditions: [],
     state: ComputeInstanceState.RUNNING,
-    internalIpAddress: '10.0.0.5',
     externalIpAddress: '203.0.113.1',
     computeNetworkAttachmentStatuses: [],
     volumes: [],
+    interfaces: [],
   },
 };
 

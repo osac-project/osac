@@ -14,8 +14,16 @@ language governing permissions and limitations under the License.
 package netutil
 
 import (
+	"context"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	testutils "github.com/osac-project/osac/fulfillment-service/internal/testing"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 var _ = Describe("ExtractSecurityGroupListSuffix", func() {
@@ -77,4 +85,75 @@ var _ = Describe("ParseNetworkAttachmentFlag", func() {
 		Entry("primary keyword removed", "subnet=a,primary", true),
 		Entry("empty security groups", "subnet=a,security-groups=", false),
 	)
+})
+
+type tenantSubnetsServer struct {
+	publicv1.UnimplementedSubnetsServer
+	filter string
+	items  []*publicv1.Subnet
+}
+
+func (s *tenantSubnetsServer) List(
+	_ context.Context, request *publicv1.SubnetsListRequest,
+) (*publicv1.SubnetsListResponse, error) {
+	s.filter = request.GetFilter()
+	return publicv1.SubnetsListResponse_builder{
+		Items: s.items,
+		Size:  int32(len(s.items)),
+		Total: int32(len(s.items)),
+	}.Build(), nil
+}
+
+type tenantSecurityGroupsServer struct {
+	publicv1.UnimplementedSecurityGroupsServer
+	filter string
+	items  []*publicv1.SecurityGroup
+}
+
+func (s *tenantSecurityGroupsServer) List(
+	_ context.Context, request *publicv1.SecurityGroupsListRequest,
+) (*publicv1.SecurityGroupsListResponse, error) {
+	s.filter = request.GetFilter()
+	return publicv1.SecurityGroupsListResponse_builder{
+		Items: s.items,
+		Size:  int32(len(s.items)),
+		Total: int32(len(s.items)),
+	}.Build(), nil
+}
+
+var _ = Describe("ResolveNetworkAttachment", func() {
+	It("scopes subnet and security-group lookups to the selected tenant", func() {
+		server := testutils.NewServer()
+		DeferCleanup(server.Stop)
+		subnets := &tenantSubnetsServer{
+			items: []*publicv1.Subnet{publicv1.Subnet_builder{Id: "subnet-id"}.Build()},
+		}
+		groups := &tenantSecurityGroupsServer{
+			items: []*publicv1.SecurityGroup{publicv1.SecurityGroup_builder{Id: "sg-id"}.Build()},
+		}
+		publicv1.RegisterSubnetsServer(server.Registrar(), subnets)
+		publicv1.RegisterSecurityGroupsServer(server.Registrar(), groups)
+		server.Start()
+
+		conn, err := grpc.NewClient(server.Address(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(conn.Close)
+
+		ctx := config.TenantIntoContext(context.Background(), "tenant-a")
+		subnet, securityGroups, err := ResolveNetworkAttachment(ctx, conn, NetworkAttachmentFlag{
+			Subnet:         "tenant-subnet",
+			SecurityGroups: []string{"tenant-sg"},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(subnets.filter).To(Equal(
+			`(this.id == "tenant-subnet" || this.metadata.name == "tenant-subnet") && this.metadata.tenant == "tenant-a"`,
+		))
+		Expect(groups.filter).To(Equal(
+			`(this.id == "tenant-sg" || this.metadata.name == "tenant-sg") && this.metadata.tenant == "tenant-a"`,
+		))
+		Expect(subnet.GetId()).To(Equal("subnet-id"))
+		Expect(securityGroups).To(HaveLen(1))
+		Expect(securityGroups[0].GetId()).To(Equal("sg-id"))
+	})
 })

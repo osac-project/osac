@@ -14,6 +14,7 @@ language governing permissions and limitations under the License.
 package mcpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,7 +105,7 @@ var _ = Describe("newServer", func() {
 
 		response, err := clientSession.ListTools(ctx, nil)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(response.Tools).To(HaveLen(16))
+		Expect(response.Tools).To(HaveLen(18))
 
 		tools := make(map[string]*mcp.Tool, len(response.Tools))
 		for _, tool := range response.Tools {
@@ -121,7 +122,10 @@ var _ = Describe("newServer", func() {
 		))
 		Expect(tools).To(HaveKey("list_resources"))
 		Expect(tools).To(HaveKey("get_resource"))
+		Expect(tools).To(HaveKey("get_resource_outcome"))
+		expectResourceTypeSchema(tools["get_resource_outcome"].InputSchema, newResourceRegistry(ServerDeps{}).resourceTypes())
 		Expect(tools).To(HaveKey("create_network_resource"))
+		Expect(tools).To(HaveKey("expose_network_resource"))
 		Expect(tools).To(HaveKey("delete_network_resource"))
 		Expect(tools).To(HaveKey("create_compute_instance"))
 		Expect(tools).To(HaveKey("update_compute_instance"))
@@ -138,7 +142,23 @@ var _ = Describe("newServer", func() {
 		Expect(tools["get_resource"].Description).To(ContainSubstring("Use this tool to inspect"))
 		Expect(tools["create_network_resource"].Description).To(ContainSubstring("only after the user confirms"))
 		Expect(tools["create_network_resource"].Description).To(ContainSubstring("canonical IPv4"))
+		Expect(tools["expose_network_resource"].Description).To(ContainSubstring("only after the user confirms"))
+		Expect(tools["expose_network_resource"].Description).To(ContainSubstring("external_ip"))
+		Expect(tools["expose_network_resource"].Description).To(ContainSubstring("nat_gateway"))
+		Expect(tools["create_network_resource"].Description).To(ContainSubstring("replacement"))
+		Expect(tools["create_network_resource"].Description).To(ContainSubstring("omit id from the create input"))
+		Expect(tools["create_network_resource"].Description).To(ContainSubstring("Create response returns the new resource ID"))
+		Expect(tools["create_network_resource"].Description).To(ContainSubstring("one write at a time"))
+		Expect(tools["create_network_resource"].Description).To(ContainSubstring("Never infer deletion"))
+		Expect(tools["create_network_resource"].Description).To(
+			ContainSubstring("Tenant default resources cannot be deleted individually"),
+		)
 		Expect(tools["delete_network_resource"].Description).To(ContainSubstring("only when the user explicitly requests"))
+		Expect(tools["delete_network_resource"].Description).To(ContainSubstring("never inferred from a replacement"))
+		Expect(tools["delete_network_resource"].Description).To(
+			ContainSubstring("Tenant default resources cannot be deleted individually"),
+		)
+		Expect(tools).ToNot(HaveKey("update_network_resource"))
 		Expect(tools["get_resource"].Description).To(ContainSubstring("Only resource types with Get support are accepted"))
 		Expect(tools["create_compute_instance"].Description).To(ContainSubstring("only after the user confirms"))
 		Expect(tools["create_compute_instance"].Description).To(ContainSubstring("get_resource"))
@@ -157,11 +177,13 @@ var _ = Describe("newServer", func() {
 		Expect(tools["update_project"].Description).To(ContainSubstring("description"))
 		Expect(tools["delete_compute_instance"].Description).To(ContainSubstring("only when the user explicitly requests"))
 		Expect(tools["create_catalog_offering"].Description).To(ContainSubstring("unpublished catalog offering"))
+		Expect(tools["create_catalog_offering"].Description).To(ContainSubstring("template_tenant"))
 		Expect(tools["publish_catalog_offering"].Description).To(ContainSubstring("separate from update and delete"))
 		expectToolAnnotations(tools["check_connection"], "Check OSAC MCP connection", true, false, true, true)
 		expectToolAnnotations(tools["list_resources"], "List OSAC deployment resources", true, false, true, true)
 		expectToolAnnotations(tools["get_resource"], "Get OSAC deployment resource", true, false, true, true)
 		expectToolAnnotations(tools["create_network_resource"], "Create OSAC network resource", false, false, false, true)
+		expectToolAnnotations(tools["expose_network_resource"], "Expose OSAC network resource", false, true, false, true)
 		expectToolAnnotations(tools["delete_network_resource"], "Delete OSAC network resource", false, true, false, true)
 		expectToolAnnotations(tools["create_compute_instance"], "Create OSAC compute instance", false, false, false, true)
 		expectToolAnnotations(tools["update_compute_instance"], "Update OSAC compute instance", false, true, false, true)
@@ -177,6 +199,7 @@ var _ = Describe("newServer", func() {
 		expectComputeInstanceCreateSchema(tools["create_compute_instance"].InputSchema)
 		expectTypedWriteSchema(tools["create_network_resource"].InputSchema, "resource_type", "name")
 		expectNetworkCreateSchema(tools["create_network_resource"].InputSchema)
+		expectTypedWriteSchema(tools["expose_network_resource"].InputSchema, "resource_type", "name")
 		expectTypedWriteSchema(tools["delete_network_resource"].InputSchema, "resource_type", "id")
 		expectComputeInstanceUpdateSchema(tools["update_compute_instance"].InputSchema)
 		expectComputeInstancePowerSchema(tools["set_compute_instance_power"].InputSchema)
@@ -189,6 +212,10 @@ var _ = Describe("newServer", func() {
 		expectTypedWriteSchema(tools["create_project"].InputSchema, "name")
 		expectTypedWriteSchema(tools["update_project"].InputSchema, "id")
 		expectTypedWriteSchema(tools["create_catalog_offering"].InputSchema, "kind", "name", "template_id")
+		createOfferingSchema := tools["create_catalog_offering"].InputSchema.(map[string]any)
+		createOfferingProperties := createOfferingSchema["properties"].(map[string]any)
+		templateTenant := createOfferingProperties["template_tenant"].(map[string]any)
+		Expect(templateTenant["type"]).To(Equal("string"))
 		expectTypedWriteSchema(tools["update_catalog_offering"].InputSchema, "kind", "id", "version")
 		expectTypedWriteSchema(tools["publish_catalog_offering"].InputSchema, "kind", "id", "version")
 		expectTypedWriteSchema(tools["delete_catalog_offering"].InputSchema, "kind", "id")
@@ -221,6 +248,10 @@ var _ = Describe("newServer", func() {
 			ResourceTypeSubnet,
 			ResourceTypeSecurityGroup,
 			ResourceTypeComputeInstance,
+			ResourceTypeExternalIP,
+			ResourceTypeExternalIPPool,
+			ResourceTypeExternalIPAttachment,
+			ResourceTypeNATGateway,
 			ResourceTypeProject,
 			ResourceTypeSecretReference,
 		})
@@ -239,6 +270,10 @@ var _ = Describe("newServer", func() {
 			ResourceTypeSubnet,
 			ResourceTypeSecurityGroup,
 			ResourceTypeComputeInstance,
+			ResourceTypeExternalIP,
+			ResourceTypeExternalIPPool,
+			ResourceTypeExternalIPAttachment,
+			ResourceTypeNATGateway,
 			ResourceTypeProject,
 		})
 	})
@@ -313,6 +348,10 @@ var _ = Describe("newServer", func() {
 			ResourceTypeSubnet,
 			ResourceTypeSecurityGroup,
 			ResourceTypeComputeInstance,
+			ResourceTypeExternalIP,
+			ResourceTypeExternalIPPool,
+			ResourceTypeExternalIPAttachment,
+			ResourceTypeNATGateway,
 			ResourceTypeProject,
 		})
 	})
@@ -757,6 +796,35 @@ var _ = Describe("forwardAPIToken", func() {
 		md, ok := metadata.FromOutgoingContext(result)
 		Expect(ok).To(BeTrue())
 		Expect(md.Get("authorization")).To(Equal([]string{"Bearer api-bearer-value"}))
+	})
+
+	It("logs a safe exchange failure reason correlated with the tool error", func() {
+		var output bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&output, nil))
+		delegate := TokenExchangerFunc(func(context.Context, string, *jwt.Token) (string, error) {
+			return "", errOAuthTokenExchangeCallerPermissionsChanged
+		})
+		exchanger := withTokenExchangeLogging(delegate, logger)
+		req := &mcp.CallToolRequest{
+			Extra: &mcp.RequestExtra{
+				TokenInfo: &sdkauth.TokenInfo{
+					Extra: map[string]any{
+						exchangeTokenExtraKey: apiTokenSource(func(ctx context.Context) (string, error) {
+							return exchanger.Exchange(ctx, "sensitive-subject-token", nil)
+						}),
+					},
+				},
+			},
+		}
+
+		_, err := forwardAPIToken(context.Background(), req)
+		Expect(err).To(HaveOccurred())
+		envelope := decodeToolError(err)
+		Expect(envelope.Message).To(Equal("MCP authentication failed. Sign in again and retry."))
+		Expect(output.String()).To(ContainSubstring(`"request_id":"` + envelope.RequestID + `"`))
+		Expect(output.String()).To(ContainSubstring(`"reason_category":"caller_permissions_mismatch"`))
+		Expect(output.String()).NotTo(ContainSubstring("sensitive-subject-token"))
+		Expect(output.String()).NotTo(ContainSubstring("OAuth token exchange changed the caller permissions"))
 	})
 
 	It("Fails closed when the request has no Extra", func() {

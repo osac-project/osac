@@ -65,15 +65,15 @@ export const ExternalIpPoolsListPage = () => {
     [stateEnumValues, search],
   );
 
-  const { data, isLoading, error } = useListResource(ExternalIPPools, { filter });
-
-  const { data: totalsData, error: totalsError } = useListResource(ExternalIPPools, {
-    limit: 0,
-  });
+  const {
+    data,
+    isLoading: dataLoading,
+    isPlaceholderData,
+    error,
+  } = useListResource(ExternalIPPools, { filter });
 
   const items = data?.items ?? [];
-  const totalItems = totalsData?.total ?? 0;
-  const hasTotals = totalsData !== undefined && !totalsError;
+  const isLoading = dataLoading || isPlaceholderData;
 
   const isFiltered = Boolean(search || stateEnumValues.length);
   const showEmptyState = !isLoading && !error && items.length === 0;
@@ -91,30 +91,20 @@ export const ExternalIpPoolsListPage = () => {
     );
   };
 
-  const emptyState =
-    items.length === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No external IP pools found')} headingLevel="h2">
-        <EmptyStateBody>{t('No external IP pools are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No external IP pools match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different state, or search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText = hasTotals
-    ? items.length === totalItems
-      ? t('{{count}} external IP pool', { count: totalItems })
-      : t('{{shown}} of {{total}} external IP pools', {
-          shown: items.length,
-          total: totalItems,
-        })
-    : undefined;
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No external IP pools found')} headingLevel="h2">
+      <EmptyStateBody>{t('No external IP pools are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No external IP pools match your filters')} headingLevel="h2">
+      <EmptyStateBody>
+        {t('Try a different state, or search term.')}{' '}
+        <Button variant="link" isInline onClick={clearAllFilters}>
+          {t('Clear all filters')}
+        </Button>
+      </EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <ListPage
@@ -130,9 +120,8 @@ export const ExternalIpPoolsListPage = () => {
       <Stack hasGutter>
         <StackItem>
           <ListPageToolbar
-            filteredText={showEmptyState ? undefined : filteredText}
             isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
+            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
           >
             <Toolbar>
               <ToolbarContent>

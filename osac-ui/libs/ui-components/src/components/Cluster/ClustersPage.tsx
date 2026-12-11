@@ -16,8 +16,7 @@ import {
 
 import { type Cluster, type ClusterVersion, ClusterVersions, Clusters } from '@osac/types';
 import { type CelFilter } from '@osac/ui-components/api/cel';
-import { useListAllResources } from '@osac/ui-components/api/use-resource';
-import { useClusters } from '@osac/ui-components/api/v1/cluster';
+import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
 import { CLUSTER_VERSION_ALL_STATES_LIST_FILTER } from '@osac/ui-components/api/v1/cluster-versions';
 import { buildClusterListFilter } from '@osac/ui-components/components/Cluster/ListPage/cluster-list-filter';
 import ClusterCard from '@osac/ui-components/components/Cluster/ListPage/ClusterCard';
@@ -35,6 +34,7 @@ import {
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter';
+import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { PROJECT_FILTER_PARAM, useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -82,24 +82,28 @@ export const ClustersPage = () => {
     return versions;
   }, [clusterVersions, hasVersionFilter, versionFilterParams]);
 
+  const projectFilter = useProjectFilterQuery<Cluster>();
+
   const listFilter = useMemo(
     (): CelFilter<Cluster> | undefined =>
-      buildClusterListFilter({
+      buildClusterListFilter(projectFilter, {
         search,
         status: statusFilter,
         observedVersions,
       }),
-    [observedVersions, search, statusFilter],
+    [observedVersions, search, statusFilter, projectFilter],
   );
 
   const {
-    clusters,
-    totalItems,
+    data,
     isLoading: clustersLoading,
+    isPlaceholderData,
     error: clusterError,
-  } = useClusters(listFilter);
+  } = useListResource(Clusters, { filter: listFilter });
+
+  const clusters = data?.items ?? [];
   const pageError = clusterError || (hasVersionFilter ? versionLoadError : undefined);
-  const pageLoading = clustersLoading || (hasVersionFilter && versionsLoading);
+  const pageLoading = clustersLoading || isPlaceholderData || (hasVersionFilter && versionsLoading);
 
   const clusterVersionBySemver = useMemo(() => {
     const versionsBySemver = new Map<string, ClusterVersion>();
@@ -144,30 +148,20 @@ export const ClustersPage = () => {
     });
   };
 
-  const emptyState =
-    totalItems === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No clusters found')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('No clusters are provisioned for your organization yet.')}
-        </EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No clusters match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different project, status, cluster version, or search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText = !isFiltered
-    ? t('{{count}} cluster', { count: totalItems })
-    : t('{{shown}} of {{count}} cluster', {
-        shown: clusters.length,
-        count: totalItems,
-      });
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No clusters found')} headingLevel="h2">
+      <EmptyStateBody>{t('No clusters are provisioned for your organization yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No clusters match your filters')} headingLevel="h2">
+      <EmptyStateBody>
+        {t('Try a different project, status, cluster version, or search term.')}{' '}
+        <Button variant="link" isInline onClick={clearAllFilters}>
+          {t('Clear all filters')}
+        </Button>
+      </EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <ListPage
@@ -183,11 +177,8 @@ export const ClustersPage = () => {
       <Stack hasGutter>
         <StackItem>
           <ListPageToolbar
-            filteredText={
-              !pageLoading && !pageError && clusters.length > 0 ? filteredText : undefined
-            }
             isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
+            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
           >
             <Toolbar>
               <ToolbarContent>

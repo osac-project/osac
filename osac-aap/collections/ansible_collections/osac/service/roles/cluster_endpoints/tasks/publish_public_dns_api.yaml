@@ -1,4 +1,9 @@
 ---
+- name: Reject RFC 2136 for legacy API DNS publication
+  ansible.builtin.fail:
+    msg: RFC 2136 requires a generation-aware ClusterOrder DNS job.
+  when: dns_class | default('dns.route53.dns') == 'dns.rfc2136.dns'
+
 - name: Set API DNS publication inputs
   ansible.builtin.set_fact:
     _cluster_endpoint_dns_domain: "{{ hosted_cluster_base_domain }}"
@@ -33,35 +38,10 @@
     label: api-dns-record
   no_log: true
 
-- name: Resolve authoritative nameserver for the API DNS zone
-  ansible.builtin.command: >-
-    dig +short NS {{ _cluster_endpoint_dns_zone }}
-  register: _cluster_endpoint_zone_ns
-  changed_when: false
-  failed_when: false
-  no_log: true
-  when: >-
-    _cluster_endpoint_dns_domain in _cluster_endpoint_dns_supported_domains
-    and external_access_dns_wait_use_authoritative | default(false) | bool
-    and (dns_server | default('') | length == 0)
-
 - name: Wait for API DNS records
   when: _cluster_endpoint_dns_domain in _cluster_endpoint_dns_supported_domains
-  ansible.builtin.include_role:
-    name: osac.service.wait_for
-    tasks_from: wait_for_dns
+  ansible.builtin.include_tasks: wait_public_dns.yaml
   vars:
-    wait_for_dns_record: "{{ item }}"
-    wait_for_dns_expected_value: "{{ external_ip.address }}"
-    wait_for_dns_server: >-
-      {{
-        dns_server if (dns_server | default('') | length > 0)
-        else (
-          (_cluster_endpoint_zone_ns.stdout_lines | default([]))
-          | first | default('') | regex_replace('\\.$', '')
-        )
-      }}
-  loop: "{{ _cluster_endpoint_api_records }}"
-  loop_control:
-    label: api-dns-wait
+    _cluster_endpoint_wait_records: "{{ _cluster_endpoint_api_records }}"
+    _cluster_endpoint_wait_address: "{{ external_ip.address }}"
   no_log: true

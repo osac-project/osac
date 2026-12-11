@@ -84,7 +84,6 @@ describe('StorageTiersListPage', () => {
     });
     expect(screen.getByText('Fast NVMe')).toBeInTheDocument();
     expect(screen.getByText('NFS')).toBeInTheDocument();
-    expect(screen.getByText('2 storage tiers')).toBeInTheDocument();
   });
 
   it('renders comma-separated backend names for a tier with multiple backend associations, falling back to the raw id when a backend cannot be resolved', async () => {

@@ -78,10 +78,9 @@ type NetBoxAPI interface {
 
 // NetBoxClientConfig contains the mounted-file and endpoint settings for NetBox.
 type NetBoxClientConfig struct {
-	URL                     string `json:"url"`
-	TokenFile               string `json:"tokenFile"`
-	CAFile                  string `json:"caFile"`
-	ClientAllowInsecureHTTP bool   `json:"clientAllowInsecureHTTP"`
+	URL       string `json:"url"`
+	TokenFile string `json:"tokenFile"`
+	CAFile    string `json:"caFile"`
 	// EnableBMCCertificateVerification defaults BMC certificate verification for
 	// created BareMetalHosts. A nil pointer resolves to enabled; the per-device
 	// osac_bmc_certificate_verification field overrides it.
@@ -152,10 +151,9 @@ func NewNetBoxAPI(config *Config) (NetBoxAPI, error) {
 	}
 
 	api, err := netboxclient.New(netboxclient.Config{
-		Endpoint:                netBoxConfig.URL,
-		TokenFile:               netBoxConfig.TokenFile,
-		CAFile:                  netBoxConfig.CAFile,
-		ClientAllowInsecureHTTP: netBoxConfig.ClientAllowInsecureHTTP,
+		Endpoint:  netBoxConfig.URL,
+		TokenFile: netBoxConfig.TokenFile,
+		CAFile:    netBoxConfig.CAFile,
 	})
 	if err != nil {
 		return nil, err

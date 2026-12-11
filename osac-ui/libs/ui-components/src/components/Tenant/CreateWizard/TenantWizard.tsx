@@ -14,14 +14,13 @@ import { getTenantSchema, tenantStepHasErrors } from './validation';
 import { type TenantValues, getTenantValues } from './values';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { OSACWizardFooter } from '../../Wizard/OSACWizardFooter';
-import { TENANTS_LIST_PATH } from '../routes';
+import { TENANTS_LIST_PATH, tenantDetailsPath } from '../routes';
 
 export type TenantWizardStartStep = 'general' | 'billing';
 
 interface TenantWizardProps {
   tenant?: Tenant;
   startStep?: TenantWizardStartStep;
-  onCreated?: (tenant: Tenant) => void;
 }
 
 const START_INDEX: Record<TenantWizardStartStep, number> = {
@@ -29,7 +28,7 @@ const START_INDEX: Record<TenantWizardStartStep, number> = {
   billing: 2,
 };
 
-const TenantWizard = ({ tenant, startStep = 'general', onCreated }: TenantWizardProps) => {
+const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [currentStep, setCurrentStep] = useState<string>(
@@ -69,8 +68,10 @@ const TenantWizard = ({ tenant, startStep = 'general', onCreated }: TenantWizard
       }
 
       const created = await createTenant({ object: buildTenantCreatePayload(values) });
-      if (created.object) {
-        onCreated?.(created.object);
+      if (created.object?.id) {
+        navigate(tenantDetailsPath(created.object.id));
+      } else {
+        navigate(TENANTS_LIST_PATH);
       }
     } catch {
       // The footer alert shows the mutation error.

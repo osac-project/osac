@@ -23,7 +23,7 @@ spec:
   - name: revision
     value: '{{revision}}'
   - name: output-image
-    value: quay.io/redhat-user-workloads/osac-tenant/osac-metering-chart:{{revision}}
+    value: quay.io/redhat-user-workloads/osac-tenant/rhce-metering-chart:{{revision}}
   - name: chart-context
     value: osac-metering/charts/osac-metering
   # Same reasoning as the pull-request variant's chart-version: a plain

@@ -28,6 +28,13 @@ the decision runs it through `workflows/e2e-pr-bmaas-netris.yml`, which calls `w
 ("E2E BMaaS Netris Full Install", Run workflow, with the pull request's number, repository, branch and commit). A label no longer
 starts it. A new commit does not cancel a run that is already going.
 
+## BMaaS AgentlessNet
+
+The BMaaS AgentlessNet suite deploys the SNO management cluster, OSAC with the BMaaS profile, and the containerlab fabric.
+Start it on a pull request with `/test bmaas-agentless`; it is manual-only and does not block the regular `E2E` check.
+The suite has its own `E2E / BMaaS Agentless Full Install` line and uses the AgentlessNet deploy workflow from
+osac-test-infra. It stops after confirming the lab is ready; creating a BareMetalInstance is a separate follow-up suite.
+
 ## A merge queue entry that fails
 
 The merge queue runs `CI` and the E2E suites on the same commit. When something that is required fails there, everything
@@ -80,16 +87,36 @@ moved coverage.
 `test_12b`..`test_12d` bill an ExternalIP and a NATGateway on the module's own VMs, network and
 routed pool. They send no traffic and skip when the metering echo adapter cannot be found.
 
-## Optional: Stretched VMaaS/BMaaS Netris
+## Stretched VMaaS/BMaaS networking
 
 The stretched networking suite checks shared-subnet connectivity between a
-ComputeInstance and a BareMetalInstance. Start it with `/test stretched-netris`
-or its checkbox in the pull request's E2E comment. It has a separate
-`E2E / Stretched Netris Full Install` line and uses the `full-ci`
-profile with `values/full-ci/netris.yaml`. The workflow provisions the Netris/EVPN infrastructure; the test
-itself checks OSAC networking behavior and is not backend-specific. The broad
-Netris `full` suite excludes `tests/e2e/networking/vmaas` and
-`tests/e2e/networking/bmaas` and includes this test.
+ComputeInstance and a BareMetalInstance. It has no GitHub Actions workflow and
+no line on the pull request: run it by hand against a Netris lab with
+`make e2e INFRA=netris DEPLOY_SUITE=full TEST_SUITE=stretched` in
+osac-test-infra, which uses the `full-ci` profile with
+`values/full-ci/netris.yaml`. The broad Netris `full` suite excludes
+`tests/e2e/networking/vmaas` and `tests/e2e/networking/bmaas` and includes
+this test.
+
+## Skipping the tests of one pull request (fast track)
+
+For a change that cannot wait, a member of the team named in `fast_track.team` of `.github/e2e-policy.yml` can skip every test
+of one pull request: Actions, **Fast track**, **Run workflow**, with the number of the pull request and a reason. Until the
+policy has that key nobody may, and the workflow refuses. The refusals, what it does and what it does not are in osac-ci's
+`docs/CALLERS.md` ("Fast track"); in short:
+
+- The `E2E` check of the head commit passes, titled `Fast track: skipped by <login>: <reason>`; the suites that run are
+  cancelled. The `CI` check is written as passed too, the same way (`fast_track.ci_check`: the form writes it with its own
+  token, so GitHub attributes it to GitHub Actions, as the ruleset requires), after the runs of this workflow (`ci.yml`)
+  for the commit are stopped: no CI run is needed, so with the review the pull request can be queued at once. The Jira
+  check is not skipped. (Without `ci_check` the form runs `ci.yml` again, and its `plan` job finds the fast track and runs
+  no leg.)
+- The merge queue entry of the pull request is not tested either (`e2e-queue.yml`, and the `plan` job of `ci.yml`).
+- The emergency override (`CI_GATING_ENABLED == 'false'`, which runs every check) wins over a fast track: the plan runs
+  everything while it is on.
+- It is for the commit it was run for: a new commit has no fast track. It does not approve the pull request, and a change to
+  `.github/` or `CODEOWNERS` is never fast-tracked.
+- The run belongs to the default branch, so it adds no row to a pull request; the title of the `E2E` check is the trace.
 
 ## Approvals after a rebase, and pull requests from forks
 
@@ -114,7 +141,7 @@ change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filte
 | `osac-aap/` | `ansible-lint`, integration test, Helm chart lint |
 | `osac-installer/` | integration test, Helm chart lint |
 | `osac-metering/` | unit tests (service, adapters, schema), Helm chart lint |
-| `osac-ui/` | generated TypeScript types, unit tests, lint (the UI and its Go proxy), typecheck |
+| `osac-ui/` | generated TypeScript types, unit tests, lint (the UI and its Go proxy), typecheck; installer Helm chart lint for `osac-ui/charts/` |
 | `osac-csi-driver/` | Helm chart lint only (its Go tests are not run in CI yet) |
 | `proto/` | generated-code check, and the tests of the components that use it |
 | `tests/integration/caas/` | static and chart checks with internal unit tests, deployed CaaS Kind integration test |
@@ -172,20 +199,24 @@ comes within about a quarter of an hour). Anything else gets a person.
   `e2e-queue.yml` (copy the `vmaas` job) and, for pull requests, a run-of-its-own workflow `e2e-pr-<suite>.yml` (copy
   `e2e-pr-vmaas.yml`, see below). The line on the pull request follows that run (waiting for a runner, running, then passed
   or failed, with a link to its log); a suite the policy did not pick does not run and has no line.
+- A `manual_only` suite is never selected automatically and has no merge-queue job: it starts only from `/test <suite id>`
+  or its checkbox. Its pull-request workflow still goes in both `workflow_run` allowlists below.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
-  `e2e-pr-bmaas-netris.yml`, `e2e-pr-vmaas-netris.yml`, `e2e-pr-stretched-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
+  `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
+  `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
   and `fork-pr-author-association`, which the decision also sends), names its run
   `"E2E suite · <suite id> · #<pr> · <sha>"` (the format is how its end is recognised), starts with the shared `verify` job
   of osac-ci (`suite-inputs.yml`: the commit must be the head of the pull request; the fork author and association come
   from the pull request) and calls the suite's `e2e-<suite>-full-install.yml` with `needs: verify`. Its name goes into the
-  `workflow_run` list of `e2e-pr.yml` and of `e2e-pr-rerun.yml`. The merge queue still runs the suite as a job of `e2e-queue.yml`. To add a suite, copy
+  `workflow_run` list of `e2e-pr.yml` and of `e2e-pr-rerun.yml`. Automatic suites also run in the merge queue; manual-only
+  suites do not. To add a suite, copy
   `e2e-pr-vmaas.yml` (CaaS has the `tier` input to copy), add `workflow:` to its policy job, list the workflow's name in
-  `e2e-pr.yml` and `e2e-pr-rerun.yml` and give `e2e-queue.yml` its job. Step (3) of "Add an E2E suite" above then means the queue job only.
+  `e2e-pr.yml` and `e2e-pr-rerun.yml`, and add its `e2e-queue.yml` job unless it is `manual_only`.
 - **Run again with GitHub's button:** the new attempt of a suite's run sends `workflow_run` `in_progress` and no `requested`, so
   `e2e-pr.yml` never hears of it. `e2e-pr-rerun.yml` (a workflow of its own, because `in_progress` is also sent for every job
-  of CI) listens to `in_progress` of the six suite workflows and calls the shared workflow of osac-ci: the suite's line says
+  of CI) listens to `in_progress` of the eight suite workflows and calls the shared workflow of osac-ci: the suite's line says
   `Running`, linked to the job of the new attempt, and a failed `E2E` check says `Waiting: <suite> running again` until the
   attempt ends, which `e2e-pr.yml` adds up as before. The first attempt of each suite also starts it; it ignores that.
 - **The decision and the `E2E` check** (approval, CI result, the wording above) and the queue plan are the shared
@@ -194,13 +225,13 @@ comes within about a quarter of an hour). Anything else gets a person.
   `/test vmaas caas` (those suites), or from the comment the decision keeps on a pull request written by a member
   (a checkbox per suite; any approval state, a draft and a fork of a member included; a pull
   request by someone outside the organization gets no comment). `/test bmaas-netris` starts the BMaaS Netris suite;
-  `/test vmaas-netris` starts the separate VMaaS Netris suite; `/test stretched-netris` starts the shared-subnet
-  connectivity test. Each requires a dedicated Netris lab. The rules they apply
+  `/test bmaas-agentless` starts the BMaaS AgentlessNet deployment; `/test vmaas-netris` starts the separate VMaaS Netris suite.
+  Each suite requires its dedicated lab. The rules they apply
   are one page:
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group
   `osac-ci` opens one pull request per release, reviewed by wg-infra.
 - **Emergency:** setting the repository variable `CI_GATING_ENABLED` to `false` makes `CI` run every part.
-- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the six `E2E <Suite> PR suite` workflows
-  (`e2e-pr-rerun.yml` lists the six); renaming any of them needs the lists changed.
+- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the eight `E2E <Suite> PR suite` workflows
+  (`e2e-pr-rerun.yml` lists the same eight); renaming any of them needs both lists changed.
 - Changes to `.github/workflows`, `.github/actions`, `.github/scripts`, `.github/filters` and `CODEOWNERS` need a code
   owner's approval.

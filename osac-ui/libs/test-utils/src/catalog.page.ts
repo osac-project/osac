@@ -9,15 +9,15 @@ const getCatalogItemCard = (page: Page, name: string): Locator =>
   });
 
 /**
- * The Catalog page groups items by resource type and defaults to the first
- * enabled tier, so VM items and the VM create action are only shown after
- * selecting the Virtual Machines type filter.
+ * The Catalog page groups items by resource type and may open on a different
+ * tab, so select Virtual Machines before working with VM catalog items.
  */
 const selectVmCatalogTab = async (page: Page): Promise<void> => {
-  const tab = page.locator(...CatalogMainPage.vmTypeFilterTab);
-  if ((await tab.getAttribute('aria-pressed')) !== 'true') {
+  const tab = page.getByRole(...CatalogMainPage.vmTypeFilterTab);
+  if ((await tab.getAttribute('aria-selected')) !== 'true') {
     await tab.click();
   }
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
 };
 
 export interface ExpectedCatalogItemResources {
@@ -28,6 +28,7 @@ export interface ExpectedCatalogItemResources {
 /** Open the VM catalog item creation wizard. */
 export const openCreateCatalogItemPage = async (page: Page): Promise<void> => {
   await selectVmCatalogTab(page);
+  await page.getByRole(...CatalogMainPage.createCatalogItem).click();
   await page.getByRole(...CatalogMainPage.createVmCatalogItem).click();
   await expect(page).toHaveURL((url) => url.pathname === '/catalog/vm/create');
   await expect(page.getByRole(...CatalogCreatePage.pageTitle)).toBeVisible();

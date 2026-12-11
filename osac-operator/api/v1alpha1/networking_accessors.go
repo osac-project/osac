@@ -85,6 +85,12 @@ func (o *ComputeInstance) GetNetworkJobs() []NetworkJobStatus { return o.Status.
 func (o *ComputeInstance) SetNetworkJobs(jobs []NetworkJobStatus) { o.Status.Jobs = jobs }
 
 // GetTaskInput returns status.taskInput.
+func (o *ClusterOrder) GetTaskInput() *runtime.RawExtension { return o.Status.TaskInput }
+
+// SetTaskInput replaces status.taskInput.
+func (o *ClusterOrder) SetTaskInput(input *runtime.RawExtension) { o.Status.TaskInput = input }
+
+// GetTaskInput returns status.taskInput.
 func (o *VirtualNetwork) GetTaskInput() *runtime.RawExtension { return o.Status.TaskInput }
 
 // SetTaskInput replaces status.taskInput.
@@ -241,12 +247,6 @@ func (o *ClusterOrder) GetNetworkJobs() []NetworkJobStatus { return o.Status.Job
 // SetNetworkJobs replaces status.jobs.
 func (o *ClusterOrder) SetNetworkJobs(jobs []NetworkJobStatus) { o.Status.Jobs = jobs }
 
-// GetTaskInput returns status.taskInput.
-func (o *ClusterOrder) GetTaskInput() *runtime.RawExtension { return o.Status.TaskInput }
-
-// SetTaskInput replaces status.taskInput.
-func (o *ClusterOrder) SetTaskInput(input *runtime.RawExtension) { o.Status.TaskInput = input }
-
 var (
 	_ NetworkResourceObject = &VirtualNetwork{}
 
@@ -267,6 +267,4 @@ var (
 	_ NetworkResourceObject = &NetworkAttachment{}
 
 	_ NetworkTaskObject = &ComputeInstance{}
-
-	_ NetworkInputObject = &ClusterOrder{}
 )

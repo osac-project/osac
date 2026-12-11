@@ -18,6 +18,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -169,5 +170,35 @@ var _ = Describe("Disk image rendering", func() {
 		Expect(output).NotTo(ContainSubstring("Deprecated At:"))
 		Expect(output).NotTo(ContainSubstring("Obsolete At:"))
 	})
+
+	DescribeTable("renders the UEFI Secure Boot declaration distinctly",
+		func(uefiSecureBootCompatible *bool, want string, notWant string) {
+			di := publicv1.DiskImage_builder{
+				Id: "secure-boot",
+				Metadata: publicv1.Metadata_builder{
+					Name: "secure-boot",
+				}.Build(),
+				Spec: publicv1.DiskImageSpec_builder{
+					SourceType: publicv1.SourceType_SOURCE_TYPE_REGISTRY,
+					SourceRef:  "quay.io/test:v1",
+					Architecture: []publicv1.Architecture{
+						publicv1.Architecture_ARCHITECTURE_AMD64,
+					},
+					Lifecycle:                publicv1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
+					UefiSecureBootCompatible: uefiSecureBootCompatible,
+				}.Build(),
+			}.Build()
+
+			output := formatDiskImage(di)
+			Expect(output).To(ContainSubstring("UEFI Secure Boot:"))
+			Expect(output).To(ContainSubstring(want))
+			if notWant != "" {
+				Expect(output).NotTo(ContainSubstring(notWant))
+			}
+		},
+		Entry("declared compatible", proto.Bool(true), "compatible", "incompatible"),
+		Entry("declared incompatible", proto.Bool(false), "incompatible", "not declared"),
+		Entry("absent declaration is interpreted as incompatible", nil, "not declared (incompatible)", ""),
+	)
 
 })

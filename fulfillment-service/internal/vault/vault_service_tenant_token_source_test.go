@@ -14,25 +14,34 @@ language governing permissions and limitations under the License.
 package vault
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/gomega"
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 var _ = Describe("ServiceTenantTokenSource", func() {
 	var (
-		ctx context.Context
+		ctx        context.Context
+		secretFile string
 	)
 
 	BeforeEach(func() {
 		ctx = context.Background()
+		secretFile = filepath.Join(GinkgoT().TempDir(), "client-secret")
+		Expect(os.WriteFile(secretFile, []byte("secret"), 0o600)).To(Succeed())
 	})
 
 	newKeycloakServer := func(returnToken string) *httptest.Server {
@@ -86,7 +95,7 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 				SetParentNamespace("osac").
 				SetKeycloakIssuerURL("http://keycloak/realms/osac").
 				SetKeycloakClientID("client").
-				SetKeycloakClientSecret("secret").
+				SetKeycloakClientSecretFile(secretFile).
 				Build()
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("logger"))
@@ -98,7 +107,7 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 				SetParentNamespace("osac").
 				SetKeycloakIssuerURL("http://keycloak/realms/osac").
 				SetKeycloakClientID("client").
-				SetKeycloakClientSecret("secret").
+				SetKeycloakClientSecretFile(secretFile).
 				Build()
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("vault address"))
@@ -110,7 +119,7 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 				SetVaultAddress("http://localhost:8200").
 				SetKeycloakIssuerURL("http://keycloak/realms/osac").
 				SetKeycloakClientID("client").
-				SetKeycloakClientSecret("secret").
+				SetKeycloakClientSecretFile(secretFile).
 				Build()
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("parent namespace"))
@@ -122,7 +131,7 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 				SetVaultAddress("http://localhost:8200").
 				SetParentNamespace("osac").
 				SetKeycloakClientID("client").
-				SetKeycloakClientSecret("secret").
+				SetKeycloakClientSecretFile(secretFile).
 				Build()
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("keycloak issuer URL"))
@@ -137,13 +146,13 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 				SetVaultAddress("http://localhost:8200").
 				SetParentNamespace("osac").
 				SetKeycloakIssuerURL(keycloakServer.URL).
-				SetKeycloakClientSecret("secret").
+				SetKeycloakClientSecretFile(secretFile).
 				Build()
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("keycloak client ID"))
 		})
 
-		It("fails without keycloak client secret", func() {
+		It("fails without a keycloak client secret file path", func() {
 			keycloakServer := newKeycloakServer("kc-jwt")
 			DeferCleanup(keycloakServer.Close)
 
@@ -155,29 +164,41 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 				SetKeycloakClientID("client").
 				Build()
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("keycloak client secret"))
+			Expect(err.Error()).To(ContainSubstring("keycloak client secret file"))
 		})
 	})
 
 	Describe("VaultToken", func() {
-		It("performs keycloak and vault authentication for a tenant", func() {
+		It("uses the configured file on first login and caches the tenant token", func() {
 			keycloakServer := newKeycloakServer("kc-jwt-token")
 			DeferCleanup(keycloakServer.Close)
 
 			vaultServer := httptest.NewServer(newVaultHandler("kc-jwt-token", "osac/tenant-a", "vault-tenant-token", 3600))
 			DeferCleanup(vaultServer.Close)
 
-			source, err := NewServiceTenantTokenSource().
-				SetLogger(logger).
-				SetVaultAddress(vaultServer.URL).
-				SetParentNamespace("osac").
-				SetKeycloakIssuerURL(keycloakServer.URL).
-				SetKeycloakClientID("my-client").
-				SetKeycloakClientSecret("my-secret").
-				Build()
+			path := filepath.Join(GinkgoT().TempDir(), "projected-secret")
+			source, err := NewServiceTenantTokenSourceFromConfig(logger, BaseConfig{
+				Endpoint:                 vaultServer.URL,
+				Namespace:                "osac",
+				KVMountPath:              "secret",
+				KeycloakIssuerURL:        keycloakServer.URL,
+				KeycloakClientIDFile:     path + ".id",
+				KeycloakClientSecretFile: path,
+			}, nil)
 			Expect(err).ToNot(HaveOccurred())
 
+			_, err = source.VaultToken(ctx, "tenant-a")
+			Expect(err).To(MatchError(ContainSubstring("failed to read client identifier file")))
+			Expect(os.WriteFile(path+".id", []byte("my-client"), 0o600)).To(Succeed())
+			_, err = source.VaultToken(ctx, "tenant-a")
+			Expect(err).To(MatchError(ContainSubstring("failed to read client secret file")))
+			Expect(os.WriteFile(path, []byte("my-secret"), 0o600)).To(Succeed())
 			token, err := source.VaultToken(ctx, "tenant-a")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(token).To(Equal("vault-tenant-token"))
+
+			Expect(os.Remove(path)).To(Succeed())
+			token, err = source.VaultToken(ctx, "tenant-a")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(token).To(Equal("vault-tenant-token"))
 		})
@@ -206,7 +227,7 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 				SetParentNamespace("osac").
 				SetKeycloakIssuerURL(keycloakServer.URL).
 				SetKeycloakClientID("client").
-				SetKeycloakClientSecret("secret").
+				SetKeycloakClientSecretFile(secretFile).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
@@ -245,7 +266,7 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 				SetParentNamespace("osac").
 				SetKeycloakIssuerURL(keycloakServer.URL).
 				SetKeycloakClientID("client").
-				SetKeycloakClientSecret("secret").
+				SetKeycloakClientSecretFile(secretFile).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
@@ -273,7 +294,7 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 				SetParentNamespace("osac").
 				SetKeycloakIssuerURL(keycloakServer.URL).
 				SetKeycloakClientID("client").
-				SetKeycloakClientSecret("secret").
+				SetKeycloakClientSecretFile(secretFile).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
@@ -283,6 +304,9 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 		})
 
 		It("returns error when keycloak fails", func() {
+			const testClientSecret = "test-oauth-credential-marker"
+			const responseMarker = "test-oauth-response-marker"
+			Expect(os.WriteFile(secretFile, []byte(testClientSecret), 0o600)).To(Succeed())
 			var keycloakServer *httptest.Server
 			mux := http.NewServeMux()
 			mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
@@ -293,26 +317,37 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 				})
 			})
 			mux.HandleFunc("/protocol/openid-connect/token", func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusBadRequest)
-				w.Write([]byte(`{"error": "invalid_client", "error_description": "Invalid client credentials"}`))
+				Expect(json.NewEncoder(w).Encode(map[string]string{
+					"error":             "invalid_client",
+					"error_description": responseMarker,
+				})).To(Succeed())
 			})
 			keycloakServer = httptest.NewServer(mux)
 			DeferCleanup(keycloakServer.Close)
 
+			var logs bytes.Buffer
 			source, err := NewServiceTenantTokenSource().
-				SetLogger(logger).
+				SetLogger(slog.New(slog.NewTextHandler(&logs, nil))).
 				SetVaultAddress("http://localhost:8200").
 				SetParentNamespace("osac").
 				SetKeycloakIssuerURL(keycloakServer.URL).
 				SetKeycloakClientID("client").
-				SetKeycloakClientSecret("secret").
+				SetKeycloakClientSecretFile(secretFile).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
 			_, err = source.VaultToken(ctx, "tenant-a")
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("keycloak"))
+			Expect(logs.String()).To(ContainSubstring("msg=\"Failed to obtain Keycloak token for Vault\" tenant=tenant-a\n"))
+			Expect(logs.String()).NotTo(ContainSubstring(testClientSecret))
+			Expect(logs.String()).NotTo(ContainSubstring(responseMarker))
+			status := grpcstatus.Convert(ToGrpcError(err))
+			Expect(status.Code()).To(Equal(grpccodes.Internal))
+			Expect(status.Message()).To(Equal("vault operation failed"))
 		})
 
 		It("returns error when vault login fails", func() {
@@ -320,24 +355,32 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 			DeferCleanup(keycloakServer.Close)
 
 			vaultServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
 				w.WriteHeader(http.StatusForbidden)
-				w.Write([]byte(`{"errors":["permission denied"]}`))
+				_, err := w.Write([]byte(`{"errors":["vault-login-body-marker"]}`))
+				Expect(err).To(Succeed())
 			}))
 			DeferCleanup(vaultServer.Close)
 
+			var logs bytes.Buffer
 			source, err := NewServiceTenantTokenSource().
-				SetLogger(logger).
+				SetLogger(slog.New(slog.NewTextHandler(&logs, nil))).
 				SetVaultAddress(vaultServer.URL).
 				SetParentNamespace("osac").
 				SetKeycloakIssuerURL(keycloakServer.URL).
 				SetKeycloakClientID("client").
-				SetKeycloakClientSecret("secret").
+				SetKeycloakClientSecretFile(secretFile).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 
 			_, err = source.VaultToken(ctx, "tenant-a")
 			Expect(err).To(HaveOccurred())
-			Expect(err.Error()).To(ContainSubstring("vault"))
+			Expect(err.Error()).NotTo(ContainSubstring("vault-login-body-marker"))
+			Expect(logs.String()).To(ContainSubstring("msg=\"Failed to log in to Vault\" tenant=tenant-a http_status=403\n"))
+			Expect(logs.String()).NotTo(ContainSubstring("vault-login-body-marker"))
+			status := grpcstatus.Convert(ToGrpcError(err))
+			Expect(status.Code()).To(Equal(grpccodes.Internal))
+			Expect(status.Message()).To(Equal("vault operation failed"))
 		})
 
 		It("is safe for concurrent access", func() {
@@ -353,7 +396,7 @@ var _ = Describe("ServiceTenantTokenSource", func() {
 				SetParentNamespace("osac").
 				SetKeycloakIssuerURL(keycloakServer.URL).
 				SetKeycloakClientID("client").
-				SetKeycloakClientSecret("secret").
+				SetKeycloakClientSecretFile(secretFile).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 

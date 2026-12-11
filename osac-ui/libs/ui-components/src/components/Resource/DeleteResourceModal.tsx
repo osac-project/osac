@@ -25,6 +25,8 @@ interface DeleteResourceModalProps<TVariables> {
   resourceName: string;
   label: ReactNode;
   errorLabel: string;
+  title?: string;
+  confirmLabel?: string;
   onClose: () => void;
   onSuccess?: () => void;
   mutation: DeleteMutation<TVariables>;
@@ -35,6 +37,8 @@ const DeleteResourceModal = <TVariables,>({
   resourceName,
   label,
   errorLabel,
+  title,
+  confirmLabel,
   onClose,
   onSuccess,
   mutation,
@@ -56,7 +60,7 @@ const DeleteResourceModal = <TVariables,>({
       aria-labelledby={deleteResourceModalIds.title}
     >
       <ModalHeader
-        title={t('Delete {{name}}?', { name: resourceName })}
+        title={title ?? t('Delete {{name}}?', { name: resourceName })}
         titleIconVariant="warning"
         labelId={deleteResourceModalIds.title}
       />
@@ -82,7 +86,7 @@ const DeleteResourceModal = <TVariables,>({
           isDisabled={isPending}
           isLoading={isPending}
         >
-          {t('Delete')}
+          {confirmLabel ?? t('Delete')}
         </Button>
         <Button variant="link" onClick={() => handleClosing(onClose)} isDisabled={isPending}>
           {t('Cancel')}

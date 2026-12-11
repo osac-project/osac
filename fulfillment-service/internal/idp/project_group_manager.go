@@ -148,7 +148,7 @@ func (m *ProjectGroupManager) getGroupIDByPath(ctx context.Context, tenantName, 
 
 // CreateProjectGroups creates Keycloak tenant groups for a project.
 // Creates hierarchical groups: /{project-name}/system:viewers and /{project-name}/system:managers
-// These groups are used by Authorino OPA policies for authorization.
+// Fulfillment uses these groups to assign project-scoped permissions.
 // Returns the managers group ID for immediate use (avoids timing issues with group lookup).
 func (m *ProjectGroupManager) CreateProjectGroups(ctx context.Context, tenant, projectPath string) (string, error) {
 	if tenant == "" {

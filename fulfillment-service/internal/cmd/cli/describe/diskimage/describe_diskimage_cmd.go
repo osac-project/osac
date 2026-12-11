@@ -68,7 +68,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	client := publicv1.NewDiskImagesClient(conn)
 
-	matched, err := lookup.Find(ref, "disk image", func(filter string, limit int32) ([]*publicv1.DiskImage, error) {
+	matched, err := lookup.FindScoped(ctx, ref, "disk image", func(filter string, limit int32) ([]*publicv1.DiskImage, error) {
 		resp, err := client.List(ctx, publicv1.DiskImagesListRequest_builder{
 			Filter: proto.String(filter),
 			Limit:  proto.Int32(limit),
@@ -111,6 +111,16 @@ func renderDiskImage(w io.Writer, di *publicv1.DiskImage) {
 		lifecycle := strings.TrimPrefix(spec.GetLifecycle().String(), "DISK_IMAGE_LIFECYCLE_")
 		fmt.Fprintf(writer, "Lifecycle:\t%s\n", lifecycle)
 
+		secureBoot := "not declared (incompatible)"
+		if spec.HasUefiSecureBootCompatible() {
+			if spec.GetUefiSecureBootCompatible() {
+				secureBoot = "compatible"
+			} else {
+				secureBoot = "incompatible"
+			}
+		}
+		fmt.Fprintf(writer, "UEFI Secure Boot:\t%s\n", secureBoot)
+
 		if dep := spec.GetDeprecation(); dep != nil {
 			hasContent := dep.GetDeprecationTimestamp() != nil ||
 				dep.GetObsolescenceTimestamp() != nil
@@ -134,7 +144,7 @@ const longHelp = `
 Describe a disk image.
 
 Displays detailed information about a disk image, including its source reference, guest OS family,
-architecture, lifecycle state, and deprecation details if applicable.
+architecture, lifecycle state, UEFI Secure Boot compatibility, and deprecation details if applicable.
 
 To describe a disk image by name:
 

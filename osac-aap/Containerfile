@@ -40,13 +40,13 @@
 # every COPY path below is relative to the repo root, not this
 # directory.
 
-ARG EE_BASE_IMAGE="registry.access.redhat.com/ubi10:10.2"
-ARG PYCMD="/usr/bin/python3.12"
-ARG PYPKG="python3.12"
+ARG EE_BASE_IMAGE="registry.access.redhat.com/ubi10:10.3"
+ARG PYCMD="/usr/bin/python3.14"
+ARG PYPKG="python3.14"
 ARG PKGMGR_PRESERVE_CACHE=""
 ARG ANSIBLE_GALAXY_CLI_COLLECTION_OPTS=""
 ARG ANSIBLE_GALAXY_CLI_ROLE_OPTS=""
-ARG ANSIBLE_INSTALL_REFS="ansible-core ansible-runner"
+ARG ANSIBLE_INSTALL_REFS="ansible-core==2.20.10 ansible-runner==2.4.3"
 ARG PKGMGR="/usr/bin/dnf"
 
 # Base build stage
@@ -64,8 +64,7 @@ ARG PKGMGR
 
 COPY osac-aap/execution-environment/ansible-builder-scripts/ /output/scripts/
 COPY osac-aap/execution-environment/ansible-builder-scripts/entrypoint /opt/builder/bin/entrypoint
-RUN dnf update -y --allowerasing glibc glibc-minimal-langpack && dnf clean all
-RUN dnf install -y gcc gcc-c++ python3.12-devel rust cargo openssl-devel libffi-devel && dnf clean all
+RUN dnf install -y gcc gcc-c++ python3.14-devel rust cargo openssl-devel libffi-devel && dnf clean all
 RUN $PKGMGR install $PYPKG -y ; if [ -z $PKGMGR_PRESERVE_CACHE ]; then $PKGMGR clean all; fi
 RUN /output/scripts/pip_install $PYCMD
 RUN $PYCMD -m pip install --no-cache-dir $ANSIBLE_INSTALL_REFS
@@ -92,10 +91,10 @@ RUN mkdir -p /usr/share/ansible
 # ansible-builder's own generated equivalent) -- collections/requirements.yml
 # has no roles, and every collection it lists is already fully present via
 # the two COPY lines above (kept up to date by the documented
-# `rm -rf vendor && ansible-galaxy collection install -r collections/
-# requirements.yml` process in osac-aap/AGENTS.md). ansible-galaxy has no
-# Cachi2/Hermeto prefetch type, so a live install call here would simply
-# fail outright under hermetic: true (no network) -- confirmed live by
+# `rm -rf vendor && ansible-galaxy collection install --no-deps -r
+# collections/requirements.yml` process in osac-aap/AGENTS.md).
+# ansible-galaxy has no Cachi2/Hermeto prefetch type, so a live install call
+# here would fail outright under hermetic: true (no network) -- confirmed live by
 # this exact repo's own earlier hermetic rework, which is why
 # generate-ee-context used to pre-resolve collections outside the
 # hermetic sandbox and strip these lines from the generated Containerfile
@@ -117,6 +116,18 @@ ARG PKGMGR
 RUN $PYCMD -m pip install --no-cache-dir bindep pyyaml packaging
 
 COPY --from=galaxy /usr/share/ansible /usr/share/ansible
+
+# Hash-verified install of the same packages requirements.txt pins below,
+# run *before* introspect/assemble so it never touches their merge of
+# python deps declared by installed Ansible collections (e.g. amazon.aws's
+# own unpinned botocore>=... floor) -- introspect.py injects those into
+# whatever file it's given, and pip's hash-checking mode rejects any file
+# containing an unpinned or VCS requirement (python-esiclient, below,
+# is both -- it's pinned to a commit not yet released on PyPI). Once
+# installed here, assemble's own unhashed install of requirements.txt is
+# a no-op for everything this already satisfies.
+COPY osac-aap/execution-environment/requirements-hashed.txt requirements-hashed.txt
+RUN $PYCMD -m pip install --no-cache-dir --require-hashes -r requirements-hashed.txt
 
 COPY osac-aap/execution-environment/requirements.txt requirements.txt
 COPY osac-aap/execution-environment/bindep.txt bindep.txt
@@ -156,6 +167,19 @@ COPY --from=galaxy /usr/share/ansible /usr/share/ansible
 
 COPY --from=builder /output/ /output/
 RUN /output/scripts/install-from-bindep && rm -rf /output/wheels
+
+# The builder-stage hash-checked install (above) only fails fast -- final
+# doesn't inherit from builder (it's `FROM base`, builder's own site-packages
+# never ship), and it only COPYs /output/ from builder. The packages that
+# actually ship come from install-from-bindep just above, reading assemble's
+# unhashed /output/requirements.txt, so hash-checking has to happen *here*
+# too to mean anything for the shipped image. --force-reinstall is required:
+# ansible-core/ansible-runner are already pip-installed, unhashed, in the
+# common `base` stage (ANSIBLE_INSTALL_REFS, above) -- pip skips hash
+# verification entirely for a requirement it considers already satisfied.
+COPY osac-aap/execution-environment/requirements-hashed.txt requirements-hashed.txt
+RUN $PYCMD -m pip install --no-cache-dir --require-hashes --force-reinstall -r requirements-hashed.txt
+
 RUN chmod ug+rw /etc/passwd
 RUN mkdir -p /runner && chgrp 0 /runner && chmod -R ug+rwx /runner
 WORKDIR /runner

@@ -108,6 +108,8 @@ type runnerContext struct {
 
 // ServerDeps contains the downstream clients used by MCP tool handlers.
 type ServerDeps struct {
+	Logger *slog.Logger
+
 	ComputeInstanceCatalogItemsClient   publicv1.ComputeInstanceCatalogItemsClient
 	ClusterCatalogItemsClient           publicv1.ClusterCatalogItemsClient
 	BareMetalInstanceCatalogItemsClient publicv1.BareMetalInstanceCatalogItemsClient
@@ -121,6 +123,10 @@ type ServerDeps struct {
 	VirtualNetworksClient               publicv1.VirtualNetworksClient
 	SubnetsClient                       publicv1.SubnetsClient
 	SecurityGroupsClient                publicv1.SecurityGroupsClient
+	ExternalIPsClient                   publicv1.ExternalIPsClient
+	ExternalIPPoolsClient               publicv1.ExternalIPPoolsClient
+	ExternalIPAttachmentsClient         publicv1.ExternalIPAttachmentsClient
+	NATGatewaysClient                   publicv1.NATGatewaysClient
 	ComputeInstancesClient              publicv1.ComputeInstancesClient
 	SecretsClient                       publicv1.SecretsClient
 	TenantsClient                       publicv1.TenantsClient
@@ -144,6 +150,10 @@ func NewServerDeps(conn grpc.ClientConnInterface) ServerDeps {
 		VirtualNetworksClient:               publicv1.NewVirtualNetworksClient(conn),
 		SubnetsClient:                       publicv1.NewSubnetsClient(conn),
 		SecurityGroupsClient:                publicv1.NewSecurityGroupsClient(conn),
+		ExternalIPsClient:                   publicv1.NewExternalIPsClient(conn),
+		ExternalIPPoolsClient:               publicv1.NewExternalIPPoolsClient(conn),
+		ExternalIPAttachmentsClient:         publicv1.NewExternalIPAttachmentsClient(conn),
+		NATGatewaysClient:                   publicv1.NewNATGatewaysClient(conn),
 		ComputeInstancesClient:              publicv1.NewComputeInstancesClient(conn),
 		SecretsClient:                       publicv1.NewSecretsClient(conn),
 		TenantsClient:                       publicv1.NewTenantsClient(conn),
@@ -254,6 +264,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	if err != nil {
 		return err
 	}
+	exchanger = withTokenExchangeLogging(exchanger, c.logger)
 
 	// Calculate the user agent:
 	userAgent := fmt.Sprintf("%s/%s", userAgent, version.Get())
@@ -272,8 +283,10 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error {
 	defer grpcClient.Close()
 
 	// Build the MCP server and wrap it with bearer-token authentication:
+	serverDeps := NewServerDeps(grpcClient)
+	serverDeps.Logger = c.logger
 	handler, err := NewHandler(
-		NewServerDeps(grpcClient), jwtValidator, c.args.oauthAuthorizationServer, c.args.oauthResourceURL, exchanger,
+		serverDeps, jwtValidator, c.args.oauthAuthorizationServer, c.args.oauthResourceURL, exchanger,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create MCP handler: %w", err)
@@ -374,6 +387,7 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 	resources := newResourceRegistry(deps)
 	listResourceTypes := resources.listResourceTypes()
 	getResourceTypes := resources.getResourceTypes()
+	outcomeResourceTypes := resources.resourceTypes()
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "osac-deployment-mcp",
 		Version: version.Get(),
@@ -381,6 +395,11 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Instructions: serverInstructions,
 	})
 	registry := newTypedToolRegistry(server)
+	if deps.Logger == nil {
+		deps.Logger = slog.Default()
+	}
+	registry.logger = deps.Logger
+	server.AddReceivingMiddleware(registry.writeDiagnosticsMiddleware())
 	registerReadTool(registry, &mcp.Tool{
 		Name:        "check_connection",
 		Description: "Use this tool to report the signed-in caller's identity and ComputeInstances List, Create, and Update permissions. It does not verify Get or Delete permissions.",
@@ -427,12 +446,33 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		OutputSchema: compatibleToolSchema[GetResourceOutput](),
 	}
 	registerGetResourceTool(registry, getResourceTool, resources)
+	registerReadTool(registry, &mcp.Tool{
+		Name: "get_resource_outcome",
+		Description: "Use this tool to inspect the current public outcome of one selected resource after a session ends. " +
+			"It reports normalized lifecycle state, public conditions, timing, safe facts, explicit unknowns, and next actions. " +
+			"Acceptance of an earlier request is never reported as readiness.",
+		Annotations: &mcp.ToolAnnotations{
+			Title:           "Get OSAC resource outcome",
+			ReadOnlyHint:    true,
+			DestructiveHint: toolAnnotationBool(false),
+			IdempotentHint:  true,
+			OpenWorldHint:   toolAnnotationBool(true),
+		},
+		InputSchema:  resourceToolSchema[GetResourceOutcomeInput](outcomeResourceTypes),
+		OutputSchema: compatibleToolSchema[GetResourceOutcomeOutput](),
+	}, handleGetResourceOutcome(resources))
 	registerWriteTool(registry, &mcp.Tool{
 		Name: "create_network_resource",
 		Description: "Use this tool only after the user confirms the requested resource. Create a virtual_network with ipv4_cidr, " +
 			"a subnet with virtual_network_id and ipv4_cidr, or a security_group with virtual_network_id and optional typed rules. " +
 			"Use IDs from list_resources, canonical IPv4 CIDRs only, and snake_case fields. Supplying id requests an unsupported " +
-			"in-place edit. Creation is asynchronous and acceptance does not mean the resource is ready.",
+			"in-place edit and never triggers Create, Update, or Delete. For a replacement, omit id from the create input; the " +
+			"Create response returns the new resource ID. Make " +
+			"each create, workload attachment, and delete a separate write so the host can review one write at a time. Workload " +
+			"network attachments are immutable, so create a replacement workload to use a new attachment. Never infer deletion " +
+			"of the old resource; delete_network_resource requires a separate explicit request after its dependents are removed. " +
+			"Tenant default resources cannot be deleted individually; Fulfillment removes them only with the Tenant. " +
+			"Creation is asynchronous and acceptance does not mean the resource is ready.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create OSAC network resource",
 			ReadOnlyHint:    false,
@@ -446,9 +486,32 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		deps.VirtualNetworksClient, deps.SubnetsClient, deps.SecurityGroupsClient,
 	))
 	registerWriteTool(registry, &mcp.Tool{
+		Name: "expose_network_resource",
+		Description: "Use this tool only after the user confirms the exact public exposure or outbound NAT change. " +
+			"Create an external_ip from a provider-managed external_ip_pool_id, an external_ip_attachment for inbound " +
+			"DNAT to exactly one compute_instance, cluster, or baremetal_instance, or a nat_gateway for outbound SNAT " +
+			"from a virtual_network. Cluster attachments require cluster_endpoint api or ingress. Use IDs from " +
+			"list_resources, snake_case fields, and canonical IPv4-capable resources only. Supplying id requests an " +
+			"unsupported in-place edit. Creation is asynchronous and acceptance does not mean exposure is ready.",
+		Annotations: &mcp.ToolAnnotations{
+			Title:           "Expose OSAC network resource",
+			ReadOnlyHint:    false,
+			DestructiveHint: toolAnnotationBool(true),
+			IdempotentHint:  false,
+			OpenWorldHint:   toolAnnotationBool(true),
+		},
+		InputSchema:  compatibleToolSchema[ExposeNetworkResourceInput](),
+		OutputSchema: compatibleToolSchema[ExposeNetworkResourceOutput](),
+	}, writeToolContract{Destructive: true, Idempotent: false}, handleExposeNetworkResource(
+		deps.ExternalIPsClient, deps.ExternalIPAttachmentsClient, deps.NATGatewaysClient,
+	))
+	registerWriteTool(registry, &mcp.Tool{
 		Name: "delete_network_resource",
-		Description: "Use this tool only when the user explicitly requests deletion or cleanup. Deletes exactly one named " +
-			"virtual_network, subnet, or security_group by ID. Dependencies must be removed first; this tool never cascades.",
+		Description: "Use this tool only when the user explicitly requests deletion or cleanup; deletion is never inferred from a replacement. " +
+			"Deletes exactly one named virtual_network, subnet, security_group, external_ip, external_ip_attachment, or nat_gateway by ID. " +
+			"Dependencies must be removed first; " +
+			"a dependency conflict leaves the resource available for inspection, and this tool never cascades. " +
+			"Tenant default resources cannot be deleted individually; Fulfillment removes them only with the Tenant.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Delete OSAC network resource",
 			ReadOnlyHint:    false,
@@ -460,6 +523,7 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		OutputSchema: compatibleToolSchema[DeleteNetworkResourceOutput](),
 	}, writeToolContract{Destructive: true, Idempotent: false}, handleDeleteNetworkResource(
 		deps.VirtualNetworksClient, deps.SubnetsClient, deps.SecurityGroupsClient,
+		deps.ExternalIPsClient, deps.ExternalIPAttachmentsClient, deps.NATGatewaysClient,
 	))
 	registerWriteTool(registry, &mcp.Tool{
 		Name: "create_compute_instance",
@@ -577,7 +641,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 		Name: "create_catalog_offering",
 		Description: "Use this tool only after the user confirms the requested unpublished catalog offering. " +
 			"Supported kinds are compute_instance, cluster, and bare_metal_instance; the template ID must be " +
-			"caller-visible. Publication is a separate tool.",
+			"caller-visible. Set template_tenant to shared for a shared template; omit it for a template " +
+			"in the caller's tenant. " +
+			"Publication is a separate tool.",
 		Annotations: &mcp.ToolAnnotations{
 			Title:           "Create OSAC catalog offering",
 			ReadOnlyHint:    false,
@@ -635,7 +701,9 @@ func newServer(deps ServerDeps, endpoint string) *mcp.Server {
 
 type typedToolRegistry struct {
 	server     *mcp.Server
+	logger     *slog.Logger
 	registered map[string]struct{}
+	writeTools map[string]struct{}
 }
 
 type toolAnnotationContract struct {
@@ -650,7 +718,11 @@ type writeToolContract struct {
 }
 
 func newTypedToolRegistry(server *mcp.Server) typedToolRegistry {
-	return typedToolRegistry{server: server, registered: make(map[string]struct{})}
+	return typedToolRegistry{
+		server:     server,
+		registered: make(map[string]struct{}),
+		writeTools: make(map[string]struct{}),
+	}
 }
 
 func (r typedToolRegistry) toolNames() []string {
@@ -680,10 +752,12 @@ func registerGetResourceTool(registry typedToolRegistry, tool *mcp.Tool, resourc
 func registerWriteTool[In any, Out any](
 	registry typedToolRegistry, tool *mcp.Tool, contract writeToolContract, handler mcp.ToolHandlerFor[In, Out],
 ) {
+	handler = withWriteDiagnostics(registry.logger, tool.Name, handler)
 	registerTypedTool(registry, tool, toolAnnotationContract{
 		destructive: contract.Destructive,
 		idempotent:  contract.Idempotent,
 	}, handler)
+	registry.writeTools[tool.Name] = struct{}{}
 }
 
 func registerTypedTool[In any, Out any](
@@ -926,9 +1000,6 @@ func NewHandler(
 	if exchanger == nil {
 		return nil, errors.New("MCP token exchanger is required")
 	}
-	if expiringExchanger, ok := exchanger.(expiringTokenExchanger); ok {
-		exchanger = newCachingTokenExchanger(expiringExchanger)
-	}
 	if (oauthAuthorizationServer == "") != (oauthResourceURL == "") {
 		return nil, errors.New(
 			"'--oauth-authorization-server' and '--oauth-resource-url' must be set together, or not at all",
@@ -1011,19 +1082,24 @@ func newTokenVerifier(validator auth.JwtValidator, exchanger TokenExchanger) sdk
 
 // forwardAPIToken exchanges the caller's MCP token once for this tool call and attaches only the API token.
 func forwardAPIToken(ctx context.Context, req *mcp.CallToolRequest) (context.Context, error) {
+	requestID := newToolRequestID()
 	if req == nil || req.Extra == nil || req.Extra.TokenInfo == nil {
-		return nil, safeTokenExchangeError(errors.New("MCP caller token is missing"))
+		return nil, safeTokenExchangeErrorWithRequestID(errors.New("MCP caller token is missing"), requestID)
 	}
 	source, ok := req.Extra.TokenInfo.Extra[exchangeTokenExtraKey].(apiTokenSource)
 	if !ok || source == nil {
-		return nil, safeTokenExchangeError(errors.New("MCP caller token exchange is unavailable"))
+		return nil, safeTokenExchangeErrorWithRequestID(
+			errors.New("MCP caller token exchange is unavailable"), requestID,
+		)
 	}
-	apiToken, err := source(ctx)
+	apiToken, err := source(withToolRequestID(ctx, requestID))
 	if err != nil {
-		return nil, safeTokenExchangeError(err)
+		return nil, safeTokenExchangeErrorWithRequestID(err, requestID)
 	}
 	if apiToken == "" {
-		return nil, safeTokenExchangeError(errors.New("OAuth token exchange returned no API token"))
+		return nil, safeTokenExchangeErrorWithRequestID(
+			errors.New("OAuth token exchange returned no API token"), requestID,
+		)
 	}
 	return metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+apiToken), nil
 }

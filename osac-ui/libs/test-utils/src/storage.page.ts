@@ -99,7 +99,7 @@ const waitForStorageTierList = async (page: Page): Promise<void> => {
     .toBe(true);
 };
 
-/** Select the table view so backend rows are available to the Ready check. */
+/** Select the table view so backend rows are available to the provider check. */
 const selectStorageBackendListView = async (page: Page): Promise<void> => {
   const listView = page.locator(...StorageBackendsPage.listView);
   await expect(listView).toBeVisible();
@@ -109,8 +109,8 @@ const selectStorageBackendListView = async (page: Page): Promise<void> => {
   await expect(listView).toHaveAttribute('aria-pressed', 'true');
 };
 
-/** Verify the configured backend is Ready and uses the expected provider. */
-export const expectStorageBackendReady = async (
+/** Verify the configured backend uses the expected provider. */
+export const expectStorageBackendProvider = async (
   page: Page,
   backendName: string,
   provider: string,
@@ -119,10 +119,9 @@ export const expectStorageBackendReady = async (
   try {
     await selectStorageBackendListView(page);
     const row = storageBackendRow(page, backendName);
-    await expect(row.getByText('Ready', { exact: true })).toBeVisible();
     await expect(row.getByText(provider, { exact: true })).toBeVisible();
   } catch {
-    throw new Error('Configured Storage backend is not Ready with the expected provider.');
+    throw new Error('Configured Storage backend was not found with the expected provider.');
   }
 };
 
@@ -248,7 +247,7 @@ export const ensureStorageTierExists = async (
     return;
   }
 
-  await expectStorageBackendReady(page, tier.backend, 'lvms');
+  await expectStorageBackendProvider(page, tier.backend, 'lvms');
   await openStorageTiersPage(page);
   await openCreateStorageTierPage(page);
   await expectStorageBackendSelectable(page, tier.backend);

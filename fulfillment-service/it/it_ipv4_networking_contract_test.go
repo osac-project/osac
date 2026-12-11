@@ -973,9 +973,9 @@ var _ = Describe("IPv4-only controller endpoint gRPC contract", Label("ipv4-netw
 			for _, value := range invalidCreateValues {
 				object := privatev1.Cluster_builder{
 					Id:       uuid.New(),
-					Metadata: privatev1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: usersGroup}.Build(),
+					Metadata: privatev1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
-						Template: privatev1.ClusterTemplateReference_builder{Id: "missing-template"}.Build(),
+						Template: privatev1.ClusterTemplateReference_builder{Id: "missing-template", Tenant: "shared"}.Build(),
 					}.Build(),
 					Status: privatev1.ClusterStatus_builder{}.Build(),
 				}.Build()
@@ -997,13 +997,13 @@ var _ = Describe("IPv4-only controller endpoint gRPC contract", Label("ipv4-netw
 		By("creating a real cluster and accepting canonical IPv4 controller updates")
 		bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 		template := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
-		network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network := createNetworkFixture(ctx, usersGroup, "")
 		cluster, err := createClusterFixture(ctx, tool.ExternalView().UserConn(), publicv1.ClusterSpec_builder{
-			Template: publicv1.ClusterTemplateReference_builder{Id: template}.Build(),
+			Template: publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),
 			NodeSets: map[string]*publicv1.ClusterNodeSet{
 				"workers": publicv1.ClusterNodeSet_builder{
-					Size:                  new(int32(1)),
-					BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Shared: true}.Build(),
+					Size:      new(int32(1)),
+					BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bmit, Tenant: "shared"}.Build()}.Build(),
 				}.Build(),
 			},
 			NetworkAttachment: network.clusterAttachment(),

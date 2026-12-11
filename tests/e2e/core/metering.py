@@ -7,16 +7,17 @@ import logging
 import re
 import time
 import urllib.error
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from http.client import RemoteDisconnected
 from typing import Any
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import poll_until
+from tests.e2e.core.runner import StuckState, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 logger = logging.getLogger(__name__)
@@ -78,6 +79,11 @@ def parse_time(s: str) -> datetime:
 # carry whole seconds, but they come from different clocks: comparisons between
 # the two allow one second of cross-clock truncation.
 CR_STAMP_TOLERANCE = timedelta(seconds=1)
+
+# Release observations are taken on the test runner's clock after the resource
+# is confirmed gone, so they include polling delay and cross-clock skew. Allow
+# two minutes before calling a later billing end an overrun.
+RELEASE_STAMP_TOLERANCE = timedelta(minutes=2)
 
 
 def usage_interval(event: dict[str, Any]) -> tuple[datetime, datetime, Decimal]:
@@ -489,21 +495,32 @@ class MeteringCollector:
 
         The window is polled, not slept through: a late round whose correction
         lands after one final fetch would otherwise pass, and a round that
-        overruns the window would be missed entirely.
+        overruns the window would be missed entirely. A disconnected read can
+        be retried before the deadline, but success requires a read that
+        completes at or after it.
         """
         since_dt = parse_time(since)
         deadline = time.monotonic() + within
         while True:
-            events = self._fetch_events(event_type, resource_id)
-            matching = [ev for ev in events if _matches(ev, event_type, resource_id)]
-            nets = net_usage_past_by_dimension(matching, past=since_dt)
-            if any(abs(net) > _NET_USAGE_TOLERANCE for net in nets.values()):
-                raise AssertionError(
-                    f"Expected no {event_type} events for {resource_id} billing past {since}, "
-                    f"but net usage past it is {nets}"
-                )
-            if time.monotonic() >= deadline:
-                return
+            try:
+                events = self._fetch_events(event_type, resource_id)
+            except RemoteDisconnected as exc:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"Could not verify no {event_type} events for {resource_id} billing past {since}: "
+                        f"metering event read failed at the {within}s deadline: {exc}"
+                    ) from exc
+            else:
+                sampled_at = time.monotonic()
+                matching = [ev for ev in events if _matches(ev, event_type, resource_id)]
+                nets = net_usage_past_by_dimension(matching, past=since_dt)
+                if any(abs(net) > _NET_USAGE_TOLERANCE for net in nets.values()):
+                    raise AssertionError(
+                        f"Expected no {event_type} events for {resource_id} billing past {since}, "
+                        f"but net usage past it is {nets}"
+                    )
+                if sampled_at >= deadline:
+                    return
             time.sleep(min(5, max(1, deadline - time.monotonic())))
 
     def get_all_events(self, event_type: str, resource_id: str) -> list[dict[str, Any]]:
@@ -528,7 +545,13 @@ class MeteringCollector:
         return typed
 
     def wait_for_billing_end(
-        self, resource_id: str, *, deletion: datetime, quiet: int = 150, timeout: int = 600
+        self,
+        resource_id: str,
+        *,
+        deletion: datetime,
+        late_meters: Collection[str] = (),
+        quiet: int = 150,
+        timeout: int = 600,
     ) -> datetime:
         """The end of the resource's billed life: the latest net interval end
         across its meters, read only once every meter reaches the recorded
@@ -544,23 +567,47 @@ class MeteringCollector:
         correction lands reads as billing past the anchor. The whole net
         interval state, not just the latest end, must be unchanged for the
         quiet window, because a correction can change billed usage inside
-        the life without moving the end. Each meter is tracked separately,
-        so one meter's final piece landing does not end the wait for another
-        meter's.
+        the life without moving the end. Each meter's last end must sit
+        within the clock tolerance of the deletion: a final interval that
+        ends a little early is still the recorded boundary, while a larger
+        overrun is an uncorrected overshoot and keeps the wait open. A meter
+        named in ``late_meters`` may end after the deletion: BMaaS allocation
+        bills the host until it is released, which can follow the CR deletion
+        request. Every other meter stays inside the clock tolerance. Each
+        meter is tracked separately, so one meter's final piece landing does
+        not end the wait for another meter's.
         """
         deadline = time.monotonic() + timeout
         latest: dict[str, list[tuple[datetime, datetime, Decimal]]] = {}
         unchanged_since: float | None = None
         while True:
-            intervals = self._latest_net_intervals(resource_id)
+            try:
+                intervals = self._latest_net_intervals(resource_id)
+            except (OSError, json.JSONDecodeError) as exc:
+                now = time.monotonic()
+                if now >= deadline:
+                    raise TimeoutError(
+                        f"billing of {resource_id}: metering events stayed unreachable "
+                        f"until the {timeout}s deadline: {exc}"
+                    ) from exc
+                # A missed observation cannot count toward the quiet window: restart it
+                # when the next fetch succeeds.
+                unchanged_since = None
+                logger.warning("Transient error fetching events during billing-end wait: %s", exc)
+                time.sleep(10)
+                continue
             now = time.monotonic()
-            if intervals != latest:
+            if intervals != latest or unchanged_since is None:
                 latest, unchanged_since = intervals, now
             if (
                 latest
                 and unchanged_since is not None
                 and now - unchanged_since >= quiet
-                and all(net[-1][1] >= deletion - CR_STAMP_TOLERANCE for net in latest.values())
+                and all(
+                    net[-1][1] >= deletion - CR_STAMP_TOLERANCE
+                    and (meter in late_meters or net[-1][1] <= deletion + CR_STAMP_TOLERANCE)
+                    for meter, net in latest.items()
+                )
             ):
                 return max(net[-1][1] for net in latest.values())
             if now >= deadline:
@@ -606,9 +653,17 @@ class MeteringCollector:
         starts at or after that moment match, so a check that follows an event
         cannot be satisfied by a heartbeat from before it.
         """
+        last_disconnect: RemoteDisconnected | None = None
 
         def find() -> dict[str, Any] | None:
-            for event in self.get_all_events(HEARTBEAT_TYPE, resource_id):
+            nonlocal last_disconnect
+            try:
+                events = self.get_all_events(HEARTBEAT_TYPE, resource_id)
+            except RemoteDisconnected as exc:
+                last_disconnect = exc
+                return None
+            last_disconnect = None
+            for event in events:
                 dimensions = event.get("data", {}).get("billing_dimensions", {})
                 if not all(dimensions.get(key) == value for key, value in wanted.items()):
                     continue
@@ -617,15 +672,22 @@ class MeteringCollector:
                 return event
             return None
 
-        return poll_until(
-            fn=find,
-            until=lambda event: event is not None,
-            retries=timeout // delay,
-            delay=delay,
-            description=f"heartbeat of {resource_id} with dimensions {wanted}",
-            resource_kind=resource_kind,
-            resource_id=resource_id,
-        )
+        try:
+            return poll_until(
+                fn=find,
+                until=lambda event: event is not None,
+                retries=timeout // delay,
+                delay=delay,
+                description=f"heartbeat of {resource_id} with dimensions {wanted}",
+                resource_kind=resource_kind,
+                resource_id=resource_id,
+            )
+        except StuckState as exc:
+            if last_disconnect is not None:
+                raise StuckState(
+                    exc.description, exc.last_value, exc.elapsed_s, f"RemoteDisconnected: {last_disconnect}"
+                ) from last_disconnect
+            raise
 
     def _fetch_events(self, event_type: str, resource_id: str) -> list[dict[str, Any]]:
         # Resource IDs are unique per test resource. Avoid filtering by a

@@ -21,10 +21,13 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/internal/controller/registryprobe"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 const eventReasonWorkerCreated = "WorkerCreated"
+
+const maxInlineUserDataBytes = 64 * 1024
 
 // eventReasonBMICreateRejected is both the rejection checkpoint's failure
 // reason and its warning-event reason, mirroring the registration-timeout
@@ -67,10 +70,20 @@ func (r *Reconciler) reconcileWorkerLifecycle(
 		}
 		return workerBoundaryRequeue(), nil
 	}
+	beforeProbeCleanup := co.DeepCopy()
+	if err := r.cleanupRetiringWorkerRegistryProbes(ctx, co); err != nil {
+		return ctrl.Result{}, err
+	}
+	if !workerSlicesEqual(beforeProbeCleanup.Status.Workers, co.Status.Workers) {
+		if err := r.updateWorkerStatus(ctx, beforeProbeCleanup, co.Status.Workers); err != nil {
+			return ctrl.Result{}, err
+		}
+		return workerBoundaryRequeue(), nil
+	}
 	failed := co.DeepCopy()
 	if err := r.handleFailedWorkers(ctx, failed); err != nil {
 		// Publish failure summaries without advancing to another external action.
-		if statusErr := r.updateWorkerStatusWithAgent(ctx, co, co.Status.Workers); statusErr != nil {
+		if statusErr := r.updateWorkerStatusWithAgent(ctx, co, failed.Status.Workers); statusErr != nil {
 			return ctrl.Result{}, statusErr
 		}
 		return ctrl.Result{}, err
@@ -134,15 +147,32 @@ func (r *Reconciler) resolveWorkerCreationInputs(
 // unrelated event. A prerequisite wait/error is reported without created so the
 // caller can still converge teardown, Agents and NodePool replicas.
 func (r *Reconciler) reconcileWorkerCreation(
-	ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster, observed *workerObservation, infra infraEnvEvidence,
+	ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster, observed *workerObservation, infra infraEnvEvidence, infraWait ctrl.Result,
 ) (bool, ctrl.Result, error) {
-	if _, prev := selectDueSlot(co, time.Now()); prev == nil && !workerCreationDue(co) {
+	if co.Spec.SupportsAutomaticCaaSEndpoints &&
+		r.NetworkingProvisioningEnabled &&
+		(co.Status.ClusterReference == nil || co.Status.APIURL == "" ||
+			!apimeta.IsStatusConditionTrue(co.Status.Conditions,
+				string(v1alpha1.ClusterOrderConditionManagementPublicationReady))) {
+		return false, ctrl.Result{RequeueAfter: agentRequeueInterval}, nil
+	}
+	initialNodeSet := ""
+	if initial, prev := selectDueSlot(co, time.Now()); prev != nil {
+		initialNodeSet = initial.NodeSet
+	}
+	if initialNodeSet == "" && !workerCreationDue(co) {
 		res, err := r.refreshWorkerReadiness(ctx, co, infra)
 		if err != nil || !res.IsZero() {
 			return false, res, err
 		}
-		res, err = r.reconcileDueWorkerCreation(ctx, co, cluster, workerCreationInputs{}, observed)
-		return false, res, err
+		// A retry becoming due during refresh needs a fresh pass to resolve its inputs.
+		if err := r.reconcileIdleWorkerCapacity(ctx, co); err != nil {
+			return false, ctrl.Result{}, err
+		}
+		return false, infraWait, nil
+	}
+	if !infraWait.IsZero() {
+		return false, infraWait, nil
 	}
 	expected := co.DeepCopy()
 	inputs, res, err := r.resolveWorkerCreationInputs(ctx, co, infra)
@@ -156,6 +186,10 @@ func (r *Reconciler) reconcileWorkerCreation(
 	}
 	if !sameCapacityPlan(expected, co) {
 		return false, ctrl.Result{}, errWorkerObservationChanged
+	}
+	if current, due := selectDueSlot(co, time.Now()); due != nil &&
+		initialNodeSet != "" && current.NodeSet != initialNodeSet {
+		return false, workerBoundaryRequeue(), nil
 	}
 	return r.reconcileDueWorkerCapacity(ctx, co, cluster, inputs, observed)
 }
@@ -209,34 +243,21 @@ func (r *Reconciler) reconcileDueWorkerCapacity(
 	}
 	nr, prev := selectDueSlot(co, time.Now())
 	if prev == nil {
-		res, err := r.reconcileDueWorkerCreation(ctx, co, cluster, inputs, observed)
-		return false, res, err
+		return false, ctrl.Result{}, r.reconcileIdleWorkerCapacity(ctx, co)
 	}
 	res, err := r.createSelectedWorker(ctx, co, cluster, nr, prev, inputs, observed)
 	return true, res, err
 }
 
-// reconcileDueWorkerCreation selects the due slot and creates it with already
-// resolved inputs. Without a due slot it only revalidates the capacity plan and
-// clears a recovered fulfillment-service condition.
-func (r *Reconciler) reconcileDueWorkerCreation(
-	ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster,
-	inputs workerCreationInputs, observed *workerObservation,
-) (ctrl.Result, error) {
-	nr, prev := selectDueSlot(co, time.Now())
-	if prev == nil {
-		if err := r.checkCurrentCapacityPlan(ctx, co); err != nil {
-			return ctrl.Result{}, err
-		}
-		if apimeta.IsStatusConditionTrue(co.Status.Conditions, v1alpha1.ConditionFulfillmentServiceUnavailable) {
-			if err := r.setFulfillmentServiceUnavailable(ctx, co, metav1.ConditionFalse,
-				reasonFulfillmentAvailable, "fulfillment service recovered"); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		return ctrl.Result{}, nil
+func (r *Reconciler) reconcileIdleWorkerCapacity(ctx context.Context, co *v1alpha1.ClusterOrder) error {
+	if err := r.checkCurrentCapacityPlan(ctx, co); err != nil {
+		return err
 	}
-	return r.createSelectedWorker(ctx, co, cluster, nr, prev, inputs, observed)
+	if apimeta.IsStatusConditionTrue(co.Status.Conditions, v1alpha1.ConditionFulfillmentServiceUnavailable) {
+		return r.setFulfillmentServiceUnavailable(ctx, co, metav1.ConditionFalse,
+			reasonFulfillmentAvailable, "fulfillment service recovered")
+	}
+	return nil
 }
 
 // selectDueSlot returns the first slot that may create or retry a BMI in
@@ -251,7 +272,8 @@ func selectDueSlot(co *v1alpha1.ClusterOrder, now time.Time) (*v1alpha1.NodeRequ
 		}
 		for _, prev := range plan.selected {
 			if prev.NodeSet != nr.NodeSet || prev.BareMetalInstance.ID != "" ||
-				(prev.Phase == workerPhaseFailed && !isRetryDue(prev, now)) {
+				(prev.Phase == workerPhaseFailed &&
+					(prev.NextRetryTime == nil || !isRetryDue(prev, now))) {
 				continue
 			}
 			candidate := prev
@@ -273,12 +295,23 @@ func (r *Reconciler) createSelectedWorker(
 	if err != nil || !res.IsZero() {
 		return res, err
 	}
-	if na := co.Spec.NetworkAttachment; na != nil && na.SubnetRef != "" && nr.FabricInterface == "" {
+	if na := co.Spec.NetworkAttachment; na != nil && na.SubnetRef != "" && nr.BareMetal.FabricInterface == "" {
 		return ctrl.Result{}, fmt.Errorf("node request %q has no stored fabric interface for network attachment", nr.NodeSet)
 	}
 	filter := fmt.Sprintf(`this.metadata.labels["%s"] == "%s"`, clusterOrderLabel, co.Name)
 	if err := r.checkCurrentCapacityPlan(ctx, co); err != nil {
 		return ctrl.Result{}, err
+	}
+	ignitionRaw := string(inputs.ignition)
+	// Recover a BMI accepted before its Create response or identity checkpoint
+	// was observed. Probe preparation must not block name recovery on the guest
+	// API; a prepared attempt retains its durable probe identity.
+	recovered, err := r.recoverSelectedWorker(ctx, co, cluster, prev, observed)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if recovered {
+		return workerBoundaryRequeue(), nil
 	}
 	// Persist the durable attempt origin before the first external Create for this
 	// attempt. A lost acknowledgement or lost identity write then recovers the same
@@ -292,6 +325,20 @@ func (r *Reconciler) createSelectedWorker(
 		}
 		return workerBoundaryRequeue(), nil
 	}
+	if co.Spec.SupportsAutomaticCaaSEndpoints && r.NetworkingProvisioningEnabled {
+		var result ctrl.Result
+		var err error
+		ignitionRaw, result, err = r.prepareSelectedWorkerRegistryProbe(ctx, co, prev, nodeRequestFabricInterface(nr), ignitionRaw)
+		if err != nil || !result.IsZero() {
+			return result, err
+		}
+	}
+	if result, err := r.ensureManagementPublicationBeforeCreate(ctx, co); err != nil || !result.IsZero() {
+		return result, err
+	}
+	if err := r.checkCurrentCapacityPlan(ctx, co); err != nil {
+		return ctrl.Result{}, err
+	}
 	// Only this invocation's Reserved -> Attempted transition can be undone
 	// by its rejected RPC. A later rejection says nothing about an earlier
 	// unknown outcome (including a legacy slot without an explicit journal).
@@ -300,11 +347,11 @@ func (r *Reconciler) createSelectedWorker(
 		return ctrl.Result{}, err
 	}
 	if prev.Phase == workerPhaseFailed {
-		res, err = r.retryFailedWorker(ctx, co, cluster, nr, prev, inputs.image, string(inputs.ignition), filter)
+		res, err = r.retryFailedWorker(ctx, co, cluster, nr, prev, inputs.image, ignitionRaw, filter)
 	} else {
 		var ws v1alpha1.WorkerStatus
 		ws, res, err = r.ensureWorkerBMI(ctx, co, cluster, nr, prev.BareMetalInstance.Name, observed,
-			inputs.image, string(inputs.ignition), filter)
+			inputs.image, ignitionRaw, filter)
 		if err == nil && res.IsZero() {
 			workerCreated(prev, ws.BareMetalInstance.Name, ws.BareMetalInstance.ID)
 		}
@@ -326,6 +373,149 @@ func (r *Reconciler) createSelectedWorker(
 	}
 	// Observe the external action next time, even if its response was a no-op.
 	return workerBoundaryRequeue(), nil
+}
+
+// ensureManagementPublicationBeforeCreate re-reads status after probe
+// preparation. A status-only publication transition must not authorize an
+// Attempted slot to create a BMI after management connectivity was withdrawn.
+func (r *Reconciler) ensureManagementPublicationBeforeCreate(
+	ctx context.Context, co *v1alpha1.ClusterOrder,
+) (ctrl.Result, error) {
+	if !co.Spec.SupportsAutomaticCaaSEndpoints || !r.NetworkingProvisioningEnabled {
+		return ctrl.Result{}, nil
+	}
+	latest := &v1alpha1.ClusterOrder{}
+	reader := r.apiReader
+	if reader == nil {
+		reader = r.Client
+	}
+	if err := reader.Get(ctx, client.ObjectKeyFromObject(co), latest); err != nil {
+		return ctrl.Result{}, err
+	}
+	if latest.Generation != co.Generation || !reflect.DeepEqual(latest.Spec, co.Spec) {
+		return ctrl.Result{}, errWorkerObservationChanged
+	}
+	// Probe preparation embeds Status.APIURL in the ignition. A status-only URL
+	// change must re-prepare the callback instead of creating a BMI that reports
+	// to the superseded endpoint.
+	if latest.Status.APIURL != co.Status.APIURL {
+		return workerBoundaryRequeue(), nil
+	}
+	if _, ready := workerManagementPublicationReady(latest); !ready || !workerAPIRecordsPublished(latest) {
+		return workerBoundaryRequeue(), nil
+	}
+	return ctrl.Result{}, nil
+}
+
+func (r *Reconciler) prepareSelectedWorkerRegistryProbe(
+	ctx context.Context, co *v1alpha1.ClusterOrder, worker *v1alpha1.WorkerStatus,
+	interfaceName, ignitionRaw string,
+) (string, ctrl.Result, error) {
+	image := registryprobe.Image(co, worker)
+	if image == "" {
+		err := fmt.Errorf("ClusterOrder has no ClusterVersion release image for worker registry probe")
+		if writeErr := r.recordRegistryProbePreparationFailure(ctx, co, worker, image, err); writeErr != nil {
+			return ignitionRaw, ctrl.Result{}, writeErr
+		}
+		return ignitionRaw, workerBoundaryRequeue(), nil
+	}
+	if worker.RegistryProbeImage == "" {
+		worker.RegistryProbeImage = image
+	}
+	credentials, result, err := r.registryProbes().Prepare(ctx, co, worker, image, interfaceName)
+	if err != nil {
+		if writeErr := r.recordRegistryProbePreparationFailure(ctx, co, worker, image, err); writeErr != nil {
+			return ignitionRaw, ctrl.Result{}, writeErr
+		}
+		return ignitionRaw, workerBoundaryRequeue(), nil
+	}
+	if !result.IsZero() {
+		return ignitionRaw, result, nil
+	}
+	pullSecret, err := registryprobe.PullSecret(co)
+	if err != nil {
+		if writeErr := r.recordRegistryProbePreparationFailure(ctx, co, worker, image, err); writeErr != nil {
+			return ignitionRaw, ctrl.Result{}, writeErr
+		}
+		return ignitionRaw, workerBoundaryRequeue(), nil
+	}
+	ignitionRaw, err = registryprobe.InjectIgnition(ignitionRaw, credentials, pullSecret)
+	if err != nil {
+		if writeErr := r.recordRegistryProbePreparationFailure(ctx, co, worker, image, err); writeErr != nil {
+			return ignitionRaw, ctrl.Result{}, writeErr
+		}
+		return ignitionRaw, workerBoundaryRequeue(), nil
+	}
+	if len(ignitionRaw) > maxInlineUserDataBytes {
+		err := fmt.Errorf("expanded discovery ignition is %d bytes, exceeding the %d-byte inline user-data limit",
+			len(ignitionRaw), maxInlineUserDataBytes)
+		if writeErr := r.recordRegistryProbePreparationFailure(ctx, co, worker, image, err); writeErr != nil {
+			return ignitionRaw, ctrl.Result{}, writeErr
+		}
+		return ignitionRaw, workerBoundaryRequeue(), nil
+	}
+	if !worker.RegistryProbePrepared {
+		worker.RegistryProbePrepared = true
+		if err := r.writeSelectedWorker(ctx, co, worker); err != nil {
+			return ignitionRaw, ctrl.Result{}, err
+		}
+		return ignitionRaw, workerBoundaryRequeue(), nil
+	}
+	return ignitionRaw, ctrl.Result{}, nil
+}
+
+func (r *Reconciler) recordRegistryProbePreparationFailure(
+	ctx context.Context, co *v1alpha1.ClusterOrder, worker *v1alpha1.WorkerStatus,
+	image string, cause error,
+) error {
+	// An Attempted Create with no observed BMI has an unknown provider outcome.
+	// Keep that reservation active and retry probe preparation; moving it into
+	// failed-incarnation cleanup would treat an empty provider lookup as proof
+	// that the Create never happened and permanently strand the slot.
+	unknownCreate := worker.BMICreateState == v1alpha1.WorkerBMICreateStateAttempted &&
+		worker.BareMetalInstance.ID == ""
+	if unknownCreate {
+		worker.Phase = workerPhaseProvisioning
+		// Probe ignition may already have reached an accepted BMI whose identity
+		// we could not observe. Keep a persisted gate so a later name recovery
+		// still requires a successful pull instead of skipping ReconcileResult.
+	} else {
+		worker.Phase = workerPhaseFailed
+		worker.RegistryProbePrepared = true
+	}
+	worker.RegistryProbeImage = image
+	worker.LastFailureReason = eventReasonRegistryProbePreparationFailed
+	worker.LastFailureMessage = cause.Error()
+	now := metav1.Now()
+	worker.LastFailureTime = &now
+	// Keep BMICreateState unchanged: an Attempted state records an unknown
+	// external Create outcome and must not be re-armed by probe failure.
+	worker.NextRetryTime = nil
+	return r.writeSelectedWorker(ctx, co, worker)
+}
+
+func (r *Reconciler) recoverSelectedWorker(
+	ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster,
+	worker *v1alpha1.WorkerStatus, observed *workerObservation,
+) (bool, error) {
+	if worker.BareMetalInstance.ID != "" {
+		return false, nil
+	}
+	bmi, nameErr := observed.exactOwnedName(co, cluster.GetMetadata().GetTenant(), worker.BareMetalInstance.Name)
+	if nameErr != nil {
+		return false, r.rejectWorkerIdentity(co, nameErr.Error())
+	}
+	if bmi == nil {
+		return false, nil
+	}
+	if err := checkBMIRecoveryCandidate(bmi); err != nil {
+		return false, err
+	}
+	workerCreated(worker, worker.BareMetalInstance.Name, bmi.GetId())
+	if err := r.writeSelectedWorker(ctx, co, worker); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // recordBMICreateAttempt fences Create against cancellation on the same
@@ -518,14 +708,14 @@ func (r *Reconciler) ensureWorkerBMI(
 		if err := checkBMIRecoveryCandidate(bmi); err != nil {
 			return v1alpha1.WorkerStatus{}, ctrl.Result{}, err
 		}
-		log.Info("worker BMI already exists, skipping create", "name", workerName)
+		log.Info("worker BMI already exists, skipping create", jsonNameField, workerName)
 		return newWorkerStatus(nr.NodeSet, nr.BareMetal.InstanceType, workerName, bmi.GetId(), workerPhaseWaitingForAgent), ctrl.Result{}, nil
 	}
 	bmi, res, err := r.ensureBMI(ctx, co, cluster, *nr, workerName, image, ignitionRaw, filter)
 	if err != nil || !res.IsZero() {
 		return v1alpha1.WorkerStatus{}, res, err
 	}
-	log.Info("created BMI", "name", workerName, "id", bmi.GetId())
+	log.Info("created BMI", jsonNameField, workerName, "id", bmi.GetId())
 	r.recorder.Eventf(co, nil, corev1.EventTypeNormal, eventReasonWorkerCreated, "CreateWorker",
 		"worker %s: BMI %s created", workerName, bmi.GetId())
 	return newWorkerStatus(nr.NodeSet, nr.BareMetal.InstanceType, workerName, bmi.GetId(), workerPhaseWaitingForAgent), ctrl.Result{}, nil

@@ -25,6 +25,9 @@ columns:
 - header: MEMORY
   value: "has(this.spec.hardware.memory) ? string(this.spec.hardware.memory.total_gb) + ' GB' : '-'"
 
+- header: SECURE BOOT
+  value: "has(this.spec.hardware.uefi_secure_boot_supported) ? (this.spec.hardware.uefi_secure_boot_supported ? 'supported' : 'not supported') : 'undeclared (unsupported)'"
+
 - header: ACCELERATORS
   value: "size(this.spec.hardware.accelerators) > 0 ? (this.spec.hardware.accelerators.map(a, a.model).filter(m, m != '').size() > 0 ? this.spec.hardware.accelerators.map(a, a.model).filter(m, m != '')[0] + (size(this.spec.hardware.accelerators) > 1 ? ' +' + string(size(this.spec.hardware.accelerators) - 1) : '') : string(size(this.spec.hardware.accelerators)) + ' accel') : '-'"
 

@@ -27,7 +27,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/quota_limit_type.proto.
  */
 export const file_osac_public_v1_quota_limit_type: GenFile = /*@__PURE__*/
-  fileDesc("CiVvc2FjL3B1YmxpYy92MS9xdW90YV9saW1pdF90eXBlLnByb3RvEg5vc2FjLnB1YmxpYy52MSKqAQoKUXVvdGFMaW1pdBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEiwKBHNwZWMYAyABKAsyHi5vc2FjLnB1YmxpYy52MS5RdW90YUxpbWl0U3BlYxI2CgZzdGF0dXMYBCABKAsyIC5vc2FjLnB1YmxpYy52MS5RdW90YUxpbWl0U3RhdHVzQgTiQQEDIqwBCg5RdW90YUxpbWl0U3BlYxIiCglkaW1lbnNpb24YASABKAlCD+JBAgIFukgHcgUQARiAAhIeCgV2YWx1ZRgCIAEoA0IKukgHyAEBIgIoAEgAiAEBEkIKBXNjb3BlGAMgASgOMhoub3NhYy5wdWJsaWMudjEuUXVvdGFTY29wZUIS4kECAgW6SArIAQGCAQQQASAASAGIAQFCCAoGX3ZhbHVlQggKBl9zY29wZSISChBRdW90YUxpbWl0U3RhdHVzIr8BChFRdW90YURlZmF1bHRMaW1pdBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEjMKBHNwZWMYAyABKAsyJS5vc2FjLnB1YmxpYy52MS5RdW90YURlZmF1bHRMaW1pdFNwZWMSPQoGc3RhdHVzGAQgASgLMicub3NhYy5wdWJsaWMudjEuUXVvdGFEZWZhdWx0TGltaXRTdGF0dXNCBOJBAQMiZQoVUXVvdGFEZWZhdWx0TGltaXRTcGVjEiIKCWRpbWVuc2lvbhgBIAEoCUIP4kECAgW6SAdyBRABGIACEh4KBXZhbHVlGAIgASgDQgq6SAfIAQEiAigASACIAQFCCAoGX3ZhbHVlIhkKF1F1b3RhRGVmYXVsdExpbWl0U3RhdHVzKloKClF1b3RhU2NvcGUSGwoXUVVPVEFfU0NPUEVfVU5TUEVDSUZJRUQQABIWChJRVU9UQV9TQ09QRV9URU5BTlQQARIXChNRVU9UQV9TQ09QRV9QUk9KRUNUEAJiBnByb3RvMw", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
+  fileDesc("CiVvc2FjL3B1YmxpYy92MS9xdW90YV9saW1pdF90eXBlLnByb3RvEg5vc2FjLnB1YmxpYy52MSKqAQoKUXVvdGFMaW1pdBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEiwKBHNwZWMYAyABKAsyHi5vc2FjLnB1YmxpYy52MS5RdW90YUxpbWl0U3BlYxI2CgZzdGF0dXMYBCABKAsyIC5vc2FjLnB1YmxpYy52MS5RdW90YUxpbWl0U3RhdHVzQgTiQQEDIqwBCg5RdW90YUxpbWl0U3BlYxIiCglkaW1lbnNpb24YASABKAlCD+JBAgIFukgHcgUQARiAAhIeCgV2YWx1ZRgCIAEoA0IKukgHyAEBIgIoAEgAiAEBEkIKBXNjb3BlGAMgASgOMhoub3NhYy5wdWJsaWMudjEuUXVvdGFTY29wZUIS4kECAgW6SArIAQGCAQQQASAASAGIAQFCCAoGX3ZhbHVlQggKBl9zY29wZSISChBRdW90YUxpbWl0U3RhdHVzIr8BChFRdW90YURlZmF1bHRMaW1pdBIKCgJpZBgBIAEoCRIqCghtZXRhZGF0YRgCIAEoCzIYLm9zYWMucHVibGljLnYxLk1ldGFkYXRhEjMKBHNwZWMYAyABKAsyJS5vc2FjLnB1YmxpYy52MS5RdW90YURlZmF1bHRMaW1pdFNwZWMSPQoGc3RhdHVzGAQgASgLMicub3NhYy5wdWJsaWMudjEuUXVvdGFEZWZhdWx0TGltaXRTdGF0dXNCBOJBAQMiZQoVUXVvdGFEZWZhdWx0TGltaXRTcGVjEiIKCWRpbWVuc2lvbhgBIAEoCUIP4kECAgW6SAdyBRABGIACEh4KBXZhbHVlGAIgASgDQgq6SAfIAQEiAigASACIAQFCCAoGX3ZhbHVlIhkKF1F1b3RhRGVmYXVsdExpbWl0U3RhdHVzKnwKClF1b3RhU2NvcGUSGwoXUVVPVEFfU0NPUEVfVU5TUEVDSUZJRUQQABIWChJRVU9UQV9TQ09QRV9URU5BTlQQARIXChNRVU9UQV9TQ09QRV9QUk9KRUNUEAISIAocUVVPVEFfU0NPUEVfQU5DRVNUT1JfUFJPSkVDVBADYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_osac_public_v1_metadata_type]);
 
 /**
  * Represents the limit of one quota dimension at one scope.
@@ -234,7 +234,8 @@ export const QuotaDefaultLimitStatusSchema: GenMessage<QuotaDefaultLimitStatus> 
   messageDesc(file_osac_public_v1_quota_limit_type, 5);
 
 /**
- * The scope a quota object covers: the whole tenant or one project.
+ * The scope a quota object covers: the whole tenant or one project. A refused request also names
+ * the scope that refused it, which can be a project's ancestor.
  *
  * The scope is explicit in the spec and agrees with the metadata: a tenant scope keeps the empty
  * project name, and a project scope names its project. The empty project name is the tenant's
@@ -264,6 +265,15 @@ export enum QuotaScope {
    * @generated from enum value: QUOTA_SCOPE_PROJECT = 2;
    */
   PROJECT = 2,
+
+  /**
+   * A project above the request's project refused it. Only a `QuotaFailure` reports this
+   * scope: a limit or threshold always caps a concrete project or the tenant, because an
+   * ancestor's limit is that project's own limit.
+   *
+   * @generated from enum value: QUOTA_SCOPE_ANCESTOR_PROJECT = 3;
+   */
+  ANCESTOR_PROJECT = 3,
 }
 
 /**

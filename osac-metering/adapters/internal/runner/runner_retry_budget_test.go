@@ -88,8 +88,8 @@ func (g *retryBudgetGroup) recordFinished() bool {
 // session-spanning state the budget resets on every restart, the record never
 // reaches the DLQ, and it blocks every later record on its partition indefinitely.
 //
-// Clocks are scaled: the session lifetime and the retry backoffs shrink by
-// the same factor, so the full attempt budget spans several sessions.
+// Retry backoffs shrink by the scale factor. The session interval expires
+// during the second backoff, so the full attempt budget spans sessions.
 func TestRetryBudgetSurvivesDiscoverySessions(t *testing.T) {
 	const scale = 1000
 	originalSleep := sleepFunc
@@ -113,7 +113,7 @@ func TestRetryBudgetSurvivesDiscoverySessions(t *testing.T) {
 	dlq := &mockDLQSender{}
 	r := NewRunner(adapter, RunnerConfig{
 		TopicsProvider:  func(context.Context) ([]string, error) { return []string{testTopic}, nil },
-		SessionInterval: defaultSessionInterval / scale,
+		SessionInterval: 1500 * time.Microsecond,
 		FlushInterval:   time.Hour,
 	}, logr.Discard(), WithDLQ(dlq))
 

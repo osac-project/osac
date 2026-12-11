@@ -35,12 +35,94 @@ on:
         required: false
 
 concurrency:
-  group: nightly-build
+  # One group per ref: a nightly on a release branch and the scheduled
+  # nightly on main must not cancel each other.
+  group: nightly-build-${{ github.ref }}
   cancel-in-progress: true
 
 permissions: {}
 
 jobs:
+  # GitHub only runs a schedule from the default branch, so a release branch
+  # never gets a scheduled nightly of its own. The scheduled run on main
+  # dispatches one for each release branch.
+  dispatch-release-nightlies:
+    name: Dispatch release-branch nightlies
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      # Optional override: space-separated release branches. Unset means the
+      # highest release-X.Y branch, the one being stabilised.
+      BRANCHES: ${{ vars.NIGHTLY_RELEASE_BRANCHES }}
+    steps:
+    - name: Dispatch a nightly on each release branch
+      run: |
+        set -euo pipefail
+        if [[ -z "${BRANCHES// }" ]]; then
+          # Let an API failure fail the job; only "no matching branch" is
+          # an expected empty result.
+          all_branches="$(gh api --paginate "repos/${REPO}/branches?per_page=100" --jq '.[].name')"
+          BRANCHES="$(grep -E '^release-[0-9]+\.[0-9]+$' <<<"${all_branches}" | sort -V | tail -1 || true)"
+        fi
+        if [[ -z "${BRANCHES// }" ]]; then
+          echo "No release branch to dispatch a nightly on"
+          exit 0
+        fi
+        # GitHub expands the opening of an expression in this script before
+        # bash runs, so the value this job looks for is built in two pieces.
+        expected='nightly-build-$''{{ github.ref }}'
+        if ! command -v yq >/dev/null; then
+          echo "::error::yq is not available on this runner"
+          exit 1
+        fi
+        failed=0
+        for branch in ${BRANCHES}; do
+          if [[ ! "${branch}" =~ ^release-[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Not a release branch name: ${branch}"
+            failed=1
+            continue
+          fi
+          # The dispatched run uses the workflow file of that branch. With the
+          # old global concurrency group it would cancel this run (which is in
+          # the same group), so skip a branch that does not have the per-ref
+          # group yet.
+          lookup_err="$(mktemp)"
+          if ! workflow="$(gh api -H 'Accept: application/vnd.github.raw' \
+            "repos/${REPO}/contents/.github/workflows/nightly-build.yaml?ref=${branch}" 2>"${lookup_err}")"; then
+            if grep -q 'HTTP 404' "${lookup_err}"; then
+              echo "::warning::${branch} has no nightly-build.yaml. Skipping."
+            else
+              echo "::error::Could not read nightly-build.yaml on ${branch}: $(head -c 200 "${lookup_err}")"
+              failed=1
+            fi
+            continue
+          fi
+          # Compare the parsed value, so a quoted value matches and a mention
+          # in a comment does not.
+          if ! group="$(yq -r '.concurrency.group // ""' <<<"${workflow}" 2>"${lookup_err}")"; then
+            echo "::error::Could not parse nightly-build.yaml on ${branch}: $(head -c 200 "${lookup_err}")"
+            failed=1
+            continue
+          fi
+          if [[ "${group}" != "${expected}" ]]; then
+            echo "::warning::${branch} does not have the per-ref nightly concurrency group (found: ${group:-none}); cherry-pick it to that branch first. Skipping."
+            continue
+          fi
+          if gh workflow run nightly-build.yaml --repo "${REPO}" --ref "${branch}"; then
+            echo "Dispatched nightly-build.yaml on ${branch}"
+          else
+            echo "::error::Could not dispatch a nightly on ${branch}"
+            failed=1
+          fi
+        done
+        exit "${failed}"
+
   # The actual build/test/publish/tag pipeline lives in
   # osac-build-and-publish.yaml, shared with osac-release.yaml -- see that
   # file's module header and OSAC-5337 for why. This workflow only owns the
@@ -68,8 +150,6 @@ jobs:
     secrets:
       OSAC_CI_APP_PRIVATE_KEY: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}
       CI_OBSERVE_OTLP_PASSWORD: ${{ secrets.CI_OBSERVE_OTLP_PASSWORD }}
-      BUF_TOKEN: ${{ secrets.BUF_TOKEN }}
-      KONFLUX_SA_TOKEN: ${{ secrets.KONFLUX_SA_TOKEN }}
     with:
       mode: nightly
       skip_e2e: ${{ github.event.inputs.skip_e2e == 'true' }}

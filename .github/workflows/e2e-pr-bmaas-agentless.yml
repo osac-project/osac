@@ -1,0 +1,67 @@
+---
+# Runs BMaaS AgentlessNet as its own pull request suite when osac-ci starts the
+# requested commit. This creates a separate result line so the lab
+# deployment can be requested with /test bmaas-agentless and rerun by itself.
+# The suite verifies its inputs, deploys the lab through the reusable wrapper,
+# and stops before any BareMetalInstance is created.
+name: E2E BMaaS Agentless PR suite
+run-name: "E2E suite · bmaas-agentless · #${{ inputs.pr-number }} · ${{ inputs.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: Repository that holds the pull request commit (owner/name)
+        required: true
+        type: string
+      sha:
+        description: Immutable pull request commit selected by osac-ci
+        required: true
+        type: string
+      pr-number:
+        description: Pull request number for this deployment
+        required: true
+        type: string
+      # osac-ci sends these for each suite, but verification reads them from
+      # the pull request itself so dispatch inputs cannot claim membership.
+      fork-pr-author:
+        description: Ignored; the fork author is read from the pull request
+        required: false
+        type: string
+        default: ""
+      fork-pr-author-association:
+        description: Ignored; the author association is read from the pull request
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  # Confirm the PR still points to the requested commit before lab resources
+  # are allocated, and obtain fork authorization metadata from osac-ci.
+  verify:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: osac-project/osac-ci/.github/workflows/suite-inputs.yml@26212c8cf3db3613f7f20cf9c96ac0c4071b5048  # v1.3.18
+    with:
+      repo: ${{ inputs.repo }}
+      sha: ${{ inputs.sha }}
+      pr-number: ${{ inputs.pr-number }}
+
+  # Keep this job ID aligned with the bmaas-agentless policy suite ID.
+  bmaas-agentless:
+    needs: verify
+    permissions:
+      contents: read
+      id-token: write
+      checks: write
+      pull-requests: read
+    uses: ./.github/workflows/e2e-bmaas-agentless-full-install.yml
+    with:
+      repo: ${{ inputs.repo }}
+      sha: ${{ inputs.sha }}
+      pr-number: ${{ inputs.pr-number }}
+      fork-pr-author: ${{ needs.verify.outputs.fork-author }}
+      fork-pr-author-association: ${{ needs.verify.outputs.fork-association }}

@@ -19,6 +19,30 @@ Return the hostname for the fulfillment API. Fails if 'externalHostname' is not 
 {{- end -}}
 
 {{/*
+Select exactly one Vault client ID source from the existing values and volume
+projections.
+*/}}
+{{- define "fulfillment-service.vaultClientIdArg" -}}
+{{- $count := 0 -}}
+{{- range .vault.credentials -}}
+  {{- range list .secret .configMap -}}
+    {{- with . -}}
+      {{- range .items -}}
+        {{- if eq .param "client-id" -}}{{- $count = add1 $count -}}{{- end -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- if and .vault.keycloakClientId (eq (int $count) 0) -}}
+--vault-keycloak-client-id={{ .vault.keycloakClientId }}
+{{- else if and (not .vault.keycloakClientId) (eq (int $count) 1) -}}
+--vault-keycloak-client-id-file={{ .mount }}/client-id
+{{- else -}}
+{{- fail "set vault.keycloakClientId or project exactly one client-id in vault.credentials, not both" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Generate the token issuer URL for JWT signing and JWKS discovery.
 
 On OpenShift a Route provides TLS passthrough on port 443, so the URL omits the port. In the kind
@@ -82,6 +106,21 @@ Returns non-empty string for enabled, empty for disabled (for use in {{- if incl
 {{- end }}
 
 {{/*
+Check if quota is enabled.
+*/}}
+{{- define "fulfillment-service.quotaEnabled" -}}
+{{- $enabled := false -}}
+{{- with .Values.global -}}
+{{- with .quota -}}
+{{- if hasKey . "enabled" -}}
+{{- $enabled = .enabled -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $enabled -}}
+{{- end }}
+
+{{/*
 Networking installation settings, from global.networking:
 - provisioningEnabled (default true): whether OSAC runs provider networking jobs. It can't change after installation.
 - excludedIpv4Cidrs (default empty): canonical IPv4 CIDRs that the provider's infrastructure uses.
@@ -96,8 +135,33 @@ Renders the command line arguments shared by the gRPC server and the controllers
 {{- if hasKey $networking "provisioningEnabled" -}}
 {{- $enabled = $networking.provisioningEnabled -}}
 {{- end }}
+{{- $excluded := $networking.excludedIpv4Cidrs | default list -}}
+{{- $agentless := $networking.agentlessNet | default dict -}}
+{{- if and (eq ($networking.fabricManager | default "") "agentless_net") $agentless.transitPoolCidr -}}
+{{- $excluded = append $excluded $agentless.transitPoolCidr -}}
+{{- end }}
 - --networking-provisioning-enabled={{ $enabled }}
-{{- with $networking.excludedIpv4Cidrs }}
+{{- with ($excluded | uniq) }}
 - --networking-excluded-ipv4-cidrs={{ join "," . }}
 {{- end }}
 {{- end }}
+
+{{/*
+Gateway API identity for the gatewayapi ingress driver. The Gateway, its
+Certificate and the TLS Secret live in the shared gateway namespace, so the
+defaults carry the release namespace: two gatewayapi releases on one cluster
+would otherwise fight over the same objects. An explicitly configured
+ingress.gatewayapi.gatewayName wins unchanged.
+*/}}
+{{- define "fulfillment-api.gatewayName" -}}
+{{- .Values.ingress.gatewayapi.gatewayName | default (printf "osac-gateway-%s" .Release.Namespace) -}}
+{{- end -}}
+
+{{/*
+Name of the frontend TLS Secret in the gateway namespace (distinct from the
+release-namespace envoy secret of the same base name; the gateway copy must
+also be unique per release).
+*/}}
+{{- define "fulfillment-api.gatewaySecretName" -}}
+{{- printf "fulfillment-api-tls-%s" .Release.Namespace -}}
+{{- end -}}

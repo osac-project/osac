@@ -32,7 +32,7 @@ test('deletes the requested tenant', async ({ page }) => {
   }
   const createdTenant = await readTenantRunState(catalogTestRunId);
   const fullMode = (process.env.OSAC_VM_FLOW_MODE ?? 'full') === 'full';
-  if (!createdTenant && fullMode && process.env.OSAC_E2E_TENANT_BOOTSTRAP_CONFIG) {
+  if (!createdTenant && fullMode) {
     logProgress('tenant-delete', 'No tenant creation was recorded for this run.');
     return;
   }

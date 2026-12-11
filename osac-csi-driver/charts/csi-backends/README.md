@@ -61,18 +61,27 @@ Values:
 ```yaml
 vast:
   enabled: true
+  protocols:
+    block:
+      enabled: true        # vast-csi-controller, --plugin block
+    nfs:
+      enabled: true        # vast-csi-controller-nfs, --plugin nfs
   config:
-    plugin: block          # block (raw-block) | csi (NFS/filesystem)
     mode: controller       # controller (controller-only) | controller_and_node
     vmsHost: "<vms-management-ip>"
     vipPoolName: "<vip-pool>"
     credentialsSecret: vast-credentials
 ```
 
-The VAST driver serves a **single plugin per process**, so this controller
-handles one protocol at a time. It defaults to `block` (the current priority).
-NFS/filesystem needs its own separate deployment — and object storage likewise
-when it lands — rather than reconfiguring this one; those follow OSAC-4262. Use
+The VAST driver serves a **single plugin per process**, so the chart runs one
+controller per enabled protocol: `vast-csi-controller` (Deployment and Service)
+for block and `vast-csi-controller-nfs` for NFS. The plugin name is the protocol
+key; this chart supports `block` and `nfs` (the image also accepts `cosi`). Both
+protocols are disabled by default; enabling `vast` requires enabling at least
+one protocol. The Services listen on port 50051
+(`vast-csi-controller.osac-csi-backends.svc:50051` for block and
+`vast-csi-controller-nfs.osac-csi-backends.svc:50051` for NFS; operator endpoint
+keys `vast` and `vast/nfs`). Use
 `mode: controller` for the vendor path: the operator issues only controller
 RPCs, so node-side NVMe probes (which require the host FS at `/host`) are
 skipped, avoiding the block plugin's CrashLoopBackOff under `controller_and_node`.
@@ -143,7 +152,7 @@ A CSI `CreateVolume` request that successfully provisions on VAST:
 | `volume_capabilities[0].access_mode.mode` | `MULTI_NODE_MULTI_WRITER` | NFS shared access; maps to `AccessMode` |
 | `parameters.root_export` | e.g. `/k8s` | export root under which the view path is created |
 | `parameters.view_policy` | **a uniquely-named per-tenant view policy** | see multi-tenancy note below |
-| `parameters.vip_pool_name` | e.g. `osac-shared` | VIP pool serving the NFS mount |
+| `parameters.vip_pool_fqdn` | e.g. `pool.vast.example` | DNS name of the VIP pool serving the NFS mount. `vip_pool_fqdn_random_prefix` is a boolean that defaults to `true` when omitted: each mount then uses a random label under the FQDN, which needs wildcard DNS. Set it to `"false"` to mount the FQDN itself |
 | `secrets.username` / `secrets.password` | VMS management credentials | the same credentials held in the `vast-credentials` secret above — passed **per-request** as CSI secrets |
 | `secrets.endpoint` | VMS host | **required** in secrets whenever credentials are in secrets; the `X_CSI_VMS_HOST` env fallback does **not** apply to per-request credentials |
 | `secrets.tenant` | *(omit)* | only for the tenant-scoped-auth model — see below |

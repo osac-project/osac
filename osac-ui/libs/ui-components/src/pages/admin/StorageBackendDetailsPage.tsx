@@ -21,7 +21,6 @@ import { ResourceDetailHeader } from '../../components/Resource/ResourceDetailHe
 import { ResourceDetailsPageError } from '../../components/Resource/ResourceDetailsPageError';
 import { ResourceDetailsPageLoading } from '../../components/Resource/ResourceDetailsPageLoading';
 import StorageBackendDetailsActionButtons from '../../components/Storage/StorageBackendDetailsActionButtons';
-import StorageBackendStatusLabel from '../../components/Storage/StorageBackendStatusLabel';
 import { useTranslation } from '../../hooks/useTranslation';
 import { displayValue } from '../../utils/detailFormatters';
 import { getStorageBackendProviderLabel } from '../../utils/storageBackendProvider';
@@ -87,7 +86,6 @@ export const StorageBackendDetailsPage = () => {
                     },
                   ]}
                   resourceName={backend.metadata?.name || backend.id}
-                  titleAddon={<StorageBackendStatusLabel state={backend.status?.state} />}
                 />
               </FlexItem>
               <FlexItem>
@@ -129,12 +127,6 @@ export const StorageBackendDetailsPage = () => {
                   {displayValue(backend.spec?.description)}
                 </DescriptionListDescription>
               </DescriptionListGroup>
-              {backend.status?.message && (
-                <DescriptionListGroup>
-                  <DescriptionListTerm>{t('Status message')}</DescriptionListTerm>
-                  <DescriptionListDescription>{backend.status.message}</DescriptionListDescription>
-                </DescriptionListGroup>
-              )}
             </DescriptionList>
           </CardBody>
         </Card>

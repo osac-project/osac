@@ -99,16 +99,18 @@ The OSAC platform chart is published as an OCI artifact at
 the [OSAC releases page](https://github.com/osac-project/osac/releases) by
 selecting a release with an `osac/v<VERSION>` tag. The repository also lists
 individual component releases, such as `osac-operator`; use the `osac/v` tag
-prefix to identify the umbrella chart. If its release page is not yet
-available, select the matching `osac/v<VERSION>` tag from the
-[OSAC tags page](https://github.com/osac-project/osac/tags), then confirm
-that the chart is available in OCI using `helm show chart` as described in
-[Section 3](#3-osac-component-versions).
+prefix to identify the umbrella chart. In the OSAC `0.5.0` release, the
+umbrella chart and every subchart it bundles share one version, so the
+component releases carry the same version as the umbrella chart. If its
+release page is not yet available, select the matching `osac/v<VERSION>` tag
+from the [OSAC tags page](https://github.com/osac-project/osac/tags), then
+confirm that the chart is available in OCI using `helm show chart` as
+described in [Section 3](#3-osac-component-versions).
 
 An umbrella release's `osac-release/v<VERSION>` tag and matching
 `osac/v<VERSION>` source tag point to the same commit. The source checkout
 and download commands below use `osac/v`; nightly source tags also use this
-prefix. This guide targets the OSAC `0.4.0` release.
+prefix. This guide targets the OSAC `0.5.0` release.
 
 For evaluation builds, check the
 [OSAC Nightly Build workflow](https://github.com/osac-project/osac/actions/workflows/nightly-build.yaml)
@@ -117,22 +119,21 @@ tag alone does not mean that the full pipeline succeeded. The chart
 includes a `values.schema.json` file and a `values-example.yaml` file.
 
 Select the final umbrella chart version from the release links above and
-export it once. The following example uses version `0.4.0`:
+export it once. The following example uses version `0.5.0`:
 
 ```console
-export OSAC_RELEASE_VERSION="0.4.0"
+export OSAC_RELEASE_VERSION="0.5.0"
 export OSAC_CHART="oci://ghcr.io/osac-project/charts/osac"
 ```
 
 The preflight described in
 [Section 11.1](#111-the-install-preflight-stops-the-installation) requires a
-chart containing `templates/preflight/_engine.tpl`, as in version `0.4.0`.
+chart containing `templates/preflight/_engine.tpl`, as in version `0.5.0`.
 Older charts can have a different schema and validation workflow. Keep the
 selected chart's pinned image and AAP content defaults; remove stale image or
 Ansible revision overrides from an older values file. The bundled example
 values, combined with the documented external-service and separate-workload
-settings, were rendered successfully with `helm template` against the `0.4.0`
-chart contents.
+settings, were rendered successfully with `helm template`.
 
 Use only the chart version, without either tag prefix. For evaluation, set
 `OSAC_RELEASE_VERSION` to the exact nightly version from that successful run.
@@ -244,9 +245,9 @@ To install with provider networking, see
   machine where you run Helm, with your `kubeconfig`, so that machine needs
   `cluster-admin` access to the cluster (see
   [Section 11.1](#111-the-install-preflight-stops-the-installation)).
-- The `osac` CLI matching the selected chart's `fulfillment-service` version,
-  for postinstallation verification, hub registration, and day-2 operations
-  (see [Section 8.2](#82-installing-the-osac-cli)). Nightly component versions
+- The `osac` CLI matching the selected chart version, for postinstallation
+  verification, hub registration, and day-2 operations
+  (see [Section 8.2](#82-installing-the-osac-cli)). Nightly chart versions
   require Git and Go to build the CLI from source. The CLI is not required
   for the Helm installation.
 - `curl` and `jq`, for the private API calls that set up networking (see
@@ -454,7 +455,7 @@ Required for networking, for every service:
   provider networking disabled, OSAC reads no registration, and you need none
   of these. See [Section 4.4](#44-installing-with-provider-networking) and the
   [Fabric Manager Guide](../networking/customer-fabric-manager-guide.md).
-- **A connected deployment for OSAC `0.4.0`.** The networking procedures in
+- **A connected deployment for OSAC `0.5.0`.** The networking procedures in
   this guide require the hub, the AAP job pods, and the provider's networking
   services and APIs to reach each other. This guide does not cover air-gapped
   or disconnected deployments.
@@ -687,6 +688,21 @@ provider VNI range are fixed after setup. Include the VTEP, fabric loopback,
 and uplink ranges in `global.networking.excludedIpv4Cidrs` before installing
 OSAC ([Section 4.4.1](#441-choosing-the-networking-settings)).
 
+Agree on the BGP mode as well. In the Helm example,
+`evpn.bgp.activeActive: true` enables up to 16 eligible IPv4-unicast paths.
+Alternatively, `evpn.bgp.activeBackup: true` applies VTEP-route and L2VPN EVPN
+route preferences using exactly one uplink with `role: active` and at least one
+with `role: backup` per node. Both settings default to `false` and cannot be
+enabled together. Unnumbered uplinks are supported in either mode. Set
+`evpn.bgp.bfdProfile` to add single-hop BFD to every peer; with the default
+`waitForEstablished`, the install then waits for BFD to come up as well as for
+BGP to establish. These settings
+configure the OpenShift FRR side; the fabric administrator configures the
+corresponding leaf behavior and BFD mode. The
+[Helm Deployment Guide](helm-deployment-guide.md#evpn-host-networking-vmaas)
+contains the values plus active-active, active-backup, unnumbered, and BFD
+examples.
+
 Platform administrators own the host-network values, BGP readiness checks,
 node additions and removals, and cleanup. Follow the administrator procedure
 for your environment. For the example setup using Helm, lifecycle procedures,
@@ -724,13 +740,17 @@ that channel resolved to on OpenShift Container Platform 4.22.6 in September
 | Envoy (Fulfillment Service sidecar) | `v1.33.0` (fixed) | `v1.33.0` |
 | OpenBao (secret store) | `2.6.2` | `2.6.2` |
 | Keycloak | Not applicable | `26.6.4` |
-| OSAC web console chart | Pinned by the selected umbrella chart | Release-specific |
+| Bundled OSAC subcharts (operator, fulfillment service, AAP, web console, metering, BMaaS operator) | At the umbrella version in `0.5.0`; confirm in `Chart.lock` | Release-specific |
 | PostgreSQL | 18 or later | `18` (Keycloak database) |
 | Kubernetes NMState Operator | `stable` (`evpn.nmstate.channel`) | Not recorded |
 
-The selected `osac` chart pins its subcharts through its `Chart.lock` file.
-Consult the release's dependency inventory for their exact versions. You can
-also inspect the published chart metadata:
+Starting with OSAC `0.4.0`, the `osac` umbrella chart and every subchart it
+bundles share one version, so the `0.5.0` release reports `0.5.0` for the
+umbrella chart and each bundled subchart. The chart's `Chart.lock` pins each
+subchart, and a later patch release can keep an older
+subchart version, so record the versions that the selected release reports
+instead of assuming they always match the umbrella version. Confirm them in
+the published chart metadata:
 
 ```console
 helm show chart "$OSAC_CHART" --version "$OSAC_RELEASE_VERSION"
@@ -968,9 +988,11 @@ bmf:
     aapInsecureSkipVerify: "false"
 ```
 
-Before installation, create `osac-aap-api-token` in the OSAC release namespace
-with the external AAP API token under the `token` key. For example, store the
-token in a protected local file and create the Secret with:
+**Externally managed AAP only:** before installation, create
+`osac-aap-api-token` in the OSAC release namespace with the external AAP API
+token under the `token` key. With chart-managed AAP, skip this step: the
+`create-api-token` hook creates the Secret. For example, store the token in a
+protected local file and create the Secret with:
 
 ```console
 oc create secret generic osac-aap-api-token \
@@ -1754,6 +1776,7 @@ subchart's own `values.yaml` file.
 | `global.services.caas.enabled` | schema | Enables the CaaS tier. | `true` |
 | `global.services.bmaas.enabled` | schema | Enables the BMaaS tier and gates the `bmf` subchart. | `true` |
 | `global.services.maas.enabled` | schema | Enables the MaaS tier. | `true` |
+| `global.quota.enabled` | schema | Enables quota enforcement. | `false` |
 
 **Table 5.2. OSAC Operator (`operator.*`)**
 
@@ -1788,17 +1811,17 @@ prepared by your platform administrators
 ([Section 2.6](#26-evpn-host-networking-for-vmaas)). See
 [Section 4.4](#44-installing-with-provider-networking).
 
-For chart `0.4.0`, configure `global.networking` directly. The chart creates
+For chart `0.5.0`, configure `global.networking` directly. The chart creates
 the deployment NetworkClass through the Fulfillment API. Manager selection,
 NetworkClass defaults, capabilities, and address plan are fixed at installation;
 an upgrade rejects changes to the existing NetworkClass spec. The provider
 provisioning switch is also fixed at installation.
 
 Normal deployments configure `global.networking`; Helm derives the AAP
-backend, manager registrations, and NetworkClass from it. Chart `0.4.0`
+backend, manager registrations, and NetworkClass from it. Chart `0.5.0`
 configures CUDN EVPN through `global.networking`, as shown in
 [Section 6.1](#cudn-evpn-with-netris). The legacy top-level `networkClass` and
-`global.expertOverrides` paths are not part of the `0.4.0` chart schema.
+`global.expertOverrides` paths are not part of the `0.5.0` chart schema.
 
 | Parameter | Source | Description | Default |
 |---|---|---|---|
@@ -1814,7 +1837,7 @@ configures CUDN EVPN through `global.networking`, as shown in
 
 When migrating an older values file, remove `k8s_only`, the top-level
 `networkClass` and `global.expertOverrides` blocks, and
-`global.networking.networkClass.title` / `description`. The `0.4.0` schema
+`global.networking.networkClass.title` / `description`. The `0.5.0` schema
 does not accept these configuration paths. There is no default-class flag to
 set. Move Netris connection settings from `global.networking.netris` to the
 AAP instance groups shown in [Section 6](#6-installation-workflows-by-service).
@@ -1854,7 +1877,6 @@ Helm directly; the installation command in Section 4.3 supplies both.
 | `aap.configAsCode.secret` | Secret with config-as-code runtime flags. |
 | `aap.configAsCode.projectGitUri`, `aap.configAsCode.projectGitBranch` | Git source for the Ansible content that the bootstrap job imports. |
 | `aap.configAsCode.remoteClusterKubeconfigSecretName`, `aap.configAsCode.remoteClusterKubeconfigSecretKey` | Secret name and key that AAP config-as-code uses for VM operations on a separate workload cluster. The key defaults to `kubeconfig`. This scenario is not fully supported in this release; see [Section 9.4](#94-not-supported). |
-| `aap.configAsCode.importAgentsEnabled`, `aap.configAsCode.importBcmAgentsEnabled` | Enable bare-metal agent import and the BCM inventory backend. |
 | `aap.instanceGroups.clusterFulfillment.enabled`, `aap.instanceGroups.clusterFulfillment.config`, `aap.instanceGroups.clusterFulfillment.secret` | The `cluster-fulfillment` instance group for CaaS provisioning. See [Section 6.2](#62-installing-osac-for-caas). |
 | `aap.instanceGroups.networkFulfillment.enabled`, `aap.instanceGroups.networkFulfillment.config`, `aap.instanceGroups.networkFulfillment.secret` | The Fabric Manager settings (`config`) and secrets (`secret`) exposed to networking jobs as environment variables. With chart-managed AAP, the chart writes the `network-fulfillment-ig` ConfigMap and Secret at every rollout. With external AAP, maintain copies in the external job cluster as described in [Section 4.4.3](#443-setting-the-networking-helm-values). Leave `enabled: true` (the default); `false` renders empty local resources and is rejected with provider networking enabled. |
 | `aap.instanceGroups.storageFulfillment.config.STORAGE_SNAPSHOTS_ENABLED` | Snapshot toggle for the `storage-operations` instance group. |
@@ -1942,7 +1964,7 @@ override; publish the required templates to Fulfillment separately.
 **Procedure**
 
 1. In `my-values.yaml`, enable the VMaaS tier and select its Fabric Manager
-   and CUDN EVPN Kubernetes Manager. Chart `0.4.0` requires a nonempty
+   and CUDN EVPN Kubernetes Manager. Chart `0.5.0` requires a nonempty
    Fabric Manager and `k8sManager: cudn_evpn`; the older fabric-less
    `k8s_only` example is not accepted.
 
@@ -2104,7 +2126,7 @@ use that VirtualNetwork's VPC instead. Use a Netris endpoint whose certificate
 is trusted by the execution environment; coordinate private CA trust with
 your platform administrators.
 
-In `0.4.0`, `global.networking.fabricManager: netris` and
+In `0.5.0`, `global.networking.fabricManager: netris` and
 `global.networking.k8sManager: cudn_evpn` directly select the two managers.
 The chart supplies their registration roles, network types, and capabilities.
 The old expert NetworkClass block and manual `capabilities: [ipv4]`
@@ -2397,6 +2419,17 @@ configure endpoint routes and DNS outside OSAC.
    published by this hook. Set `bmf.metal3.namespace` to the
    namespace where your `BareMetalHost` resources live.
 
+   With the NetBox or BCM backend, the chart creates the namespace set
+   in `bmf.netbox.bmhNamespace` or `bmf.bcm.bmhNamespace` only when it
+   does not exist; a namespace that already exists is left untouched.
+   Once created it is never deleted by Helm: it holds `BareMetalHost`
+   resources and their BMC Secrets, so it carries
+   `helm.sh/resource-policy: keep` through uninstall, rollback and
+   later upgrades that no longer render it. The one exception is an
+   upgrade run with `--cleanup-on-fail`: on failure Helm deletes what
+   that upgrade created without honoring the keep policy, so do not
+   use the flag on an upgrade that creates this namespace.
+
    If CaaS or VMaaS is also enabled with chart-managed AAP, set
    `aap.instanceGroups.publishTemplates.enabled: true` or remove this
    BMaaS-only `false` override so the hook publishes their required templates.
@@ -2434,7 +2467,7 @@ configure endpoint routes and DNS outside OSAC.
   oc get baremetalhosts -A
   ```
 
-- Create a `BareMetalPool` or `BareMetalInstance` custom resource and confirm
+- Create a `BareMetalInstance` custom resource and confirm
   that the Bare Metal Fulfillment Operator reconciles it.
 
 ---
@@ -2845,14 +2878,33 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
     ```
 
     `READY` means the managers accepted the configuration, not that traffic
-    flows, and the install preflight checks no networking. With provider
-    networking enabled, prove the data path with test VMs: traffic between two
-    VMs, a VM reaching its gateway, NAT egress through a NATGateway, and
-    ingress through an attached ExternalIP.
+    flows, and the install preflight checks no networking. See
+    [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md)
+    for what step 15's report proves. With provider networking and VMaaS
+    enabled, prove the data path with test VMs: traffic between two VMs, a VM
+    reaching its gateway, NAT egress through a NATGateway, ingress through an
+    attached ExternalIP, and recovery of a create that stayed PENDING while
+    the backend was unreachable. If your fabric enforces SecurityGroups, also
+    verify that a rule allows traffic, its absence denies it, and a rule
+    update takes effect. When standard CaaS is enabled, also create a cluster
+    and confirm its ingress reservation is stable across retries and is
+    released when the cluster is deleted, including a repeated release. When
+    VMaaS is disabled, the VM checks do not apply: for a CaaS-only
+    installation, verify the cluster checks above and confirm the cluster's
+    API and `*.apps` endpoints answer and pod egress uses the NATGateway.
 
 14. Run a service smoke test, as described in the Verification section of the
     workflow in [Section 6](#6-installation-workflows-by-service) for your
     service.
+
+15. When the release ships tests for your service, run the conformance suite
+    against this installation and read its report and named checks, as
+    described in
+    [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md).
+    If the selected profiles have no tests, the suite exits `2` and writes no
+    report; that is not a pass. A `conformant` report does not replace the
+    data-path verification in step 13. For every other service, step 14
+    remains the smoke test.
 
 ---
 
@@ -2893,20 +2945,22 @@ oc get route -n <namespace>
 
 ### 8.2 Installing the `osac` CLI
 
-Use the CLI version matching the `fulfillment-service` subchart pinned by
-your selected `osac` chart. Find its version in the dependency inventory
-or chart metadata shown in [Section 3](#3-osac-component-versions), then set
-`FULFILLMENT_SERVICE_VERSION` to that value below. Component versions are
-independent of `OSAC_RELEASE_VERSION`:
+The `osac` CLI version must match the `fulfillment-service` subchart. In
+the `0.5.0` release every bundled subchart, including `fulfillment-service`,
+uses the same version as the umbrella chart (see
+[Section 3](#3-osac-component-versions)), so set
+`FULFILLMENT_SERVICE_VERSION` to `OSAC_RELEASE_VERSION`. If `helm show chart`
+reports a different `fulfillment-service` version for a later patch release,
+use that value instead:
 
 ```console
-export FULFILLMENT_SERVICE_VERSION="<fulfillment_service_version>"
+export FULFILLMENT_SERVICE_VERSION="$OSAC_RELEASE_VERSION"
 ```
 
-**Stable component version**
+**Stable chart version**
 
-For a stable `fulfillment-service` version, download its published CLI
-binary from the monorepo release. The following example is for Linux
+For a stable chart version, download the `fulfillment-service` CLI binary
+from the matching monorepo release. The following example is for Linux
 x86_64:
 
 ```console
@@ -2915,7 +2969,7 @@ curl --fail --location --show-error -o osac "https://github.com/osac-project/osa
   sudo mv osac /usr/local/bin/
 ```
 
-**Nightly component version**
+**Nightly chart version**
 
 Nightly builds publish charts and images, but no CLI binary release assets.
 If `FULFILLMENT_SERVICE_VERSION` contains `-nightly.`, build the CLI from
@@ -3124,7 +3178,7 @@ reconciles the `ConfigMap` from those values.
 
 ### 8.5 Additional resources
 
-- Fabric Manager build, handover, and lab verification:
+- Fabric Manager build, handover, and conformance run:
   [Fabric Manager Guide](../networking/customer-fabric-manager-guide.md)
 - EVPN host networking: "EVPN host networking (VMaaS)" in the
   [Helm Deployment Guide](https://github.com/osac-project/osac/blob/main/docs/guides/installation/helm-deployment-guide.md#evpn-host-networking-vmaas)
@@ -3158,12 +3212,16 @@ reconciles the `ConfigMap` from those values.
 - Networking in a connected deployment, with one `NetworkClass`, IPv4 only.
   Provider networking supports VMaaS and the standard CaaS endpoint lifecycle
   only with a Fabric Manager that passes the networking conformance suite
-  profiles for each enabled service against this OSAC release. For CaaS, the
-  verification must include `reserve_cluster_ingress_ip` and
-  `release_cluster_ingress_ip`. Until the conformance suite covers those tasks,
-  the provider's lab verification stands in for it (see part 6 of the
-  [Fabric Manager Guide](../networking/customer-fabric-manager-guide.md#6-verify-in-a-lab-and-go-live)).
-  OSAC does not enforce this.
+  profiles for each enabled service in a `conformant` report for this OSAC
+  release. See
+  [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md)
+  for the suite's current coverage. This release does not ship those profile
+  tests, so that report is not available yet and the production support
+  condition for provider networking is not met. The lab checks in step 13 of
+  [Section 7](#7-verifying-the-installation) are readiness checks, not support
+  evidence. For a CaaS-only installation, step 13 covers the cluster checks
+  instead of the VM checks. The report is self-reported, and OSAC does not
+  enforce this.
 
 ### 9.2 Evaluation only
 

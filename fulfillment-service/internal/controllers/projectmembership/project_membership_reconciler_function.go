@@ -31,6 +31,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
@@ -183,19 +184,22 @@ func (t *task) update(ctx context.Context) error {
 	return t.syncProjectMembership(ctx, existingProject)
 }
 
-// getProjectByNameOrID fetches a project by ID or name. If the provided value is not found as an ID,
-// it attempts to find the project by name.
-func (t *task) getProjectByNameOrID(ctx context.Context, nameOrID string) (*privatev1.Project, error) {
+// getProjectByNameOrID fetches a project by ID or name, scoped to tenant when provided.
+func (t *task) getProjectByNameOrID(ctx context.Context, nameOrID, tenant string) (*privatev1.Project, error) {
 	// Try fetching by ID first
 	projectResponse, err := t.r.projectsClient.Get(ctx, privatev1.ProjectsGetRequest_builder{
 		Id: nameOrID,
 	}.Build())
+	project := projectResponse.GetObject()
 	if err == nil {
-		return projectResponse.GetObject(), nil
+		if tenant != "" && project.GetMetadata().GetTenant() != tenant {
+			return nil, status.Errorf(codes.NotFound, "project with name or ID '%s' not found", nameOrID)
+		}
+		return project, nil
 	}
 
 	// Only retry by name if the error was NotFound
-	if status.Code(err) != codes.NotFound {
+	if err != nil && status.Code(err) != codes.NotFound {
 		return nil, fmt.Errorf("failed to get project: %w", err)
 	}
 
@@ -204,9 +208,10 @@ func (t *task) getProjectByNameOrID(ctx context.Context, nameOrID string) (*priv
 		slog.String("!name_or_id", nameOrID),
 	)
 
-	// Escape single quotes in the name to prevent CEL injection
-	escapedName := strings.ReplaceAll(nameOrID, "'", "\\'")
-	filter := fmt.Sprintf("this.metadata.name == '%s'", escapedName)
+	filter := fmt.Sprintf("this.metadata.name == %q", nameOrID)
+	if tenant != "" {
+		filter += fmt.Sprintf(" && this.metadata.tenant == %q", tenant)
+	}
 	listResponse, err := t.r.projectsClient.List(ctx, privatev1.ProjectsListRequest_builder{
 		Filter: &filter,
 	}.Build())
@@ -223,6 +228,20 @@ func (t *task) getProjectByNameOrID(ctx context.Context, nameOrID string) (*priv
 	}
 
 	return projects[0], nil
+}
+
+func (t *task) getProjectForGrant(ctx context.Context, nameOrID string) (*privatev1.Project, error) {
+	tenant := t.membership.GetMetadata().GetTenant()
+	project, err := t.getProjectByNameOrID(ctx, nameOrID, tenant)
+	if err != nil {
+		return nil, err
+	}
+	meta := project.GetMetadata()
+	if auth.IsReservedSystemProject(meta.GetTenant(), meta.GetName(), meta.GetProject()) ||
+		auth.IsInReservedSystemProjectScope(meta.GetTenant(), meta.GetProject()) {
+		return nil, status.Errorf(codes.NotFound, "project with name or ID '%s' not found", nameOrID)
+	}
+	return project, nil
 }
 
 func (t *task) addFinalizer() bool {
@@ -261,7 +280,7 @@ func (t *task) isTerminalFailure(ctx context.Context) (bool, string, *privatev1.
 		return true, fmt.Sprintf("Unknown project membership role: %v", role), nil
 	}
 
-	project, err := t.getProjectByNameOrID(ctx, projectNameOrID)
+	project, err := t.getProjectForGrant(ctx, projectNameOrID)
 	if err != nil {
 		code := status.Code(err)
 		if code == codes.NotFound || code == codes.FailedPrecondition {
@@ -290,7 +309,7 @@ func (t *task) syncProjectMembership(ctx context.Context, existingProject *priva
 		return nil
 	}
 
-	_, organizationName, groupID, err := t.resolveProjectGroup(ctx, existingProject)
+	_, organizationName, groupID, err := t.resolveProjectGroup(ctx, existingProject, false)
 	if err != nil {
 		return nil
 	}
@@ -352,11 +371,6 @@ func (t *task) handleUserListChange(ctx context.Context, existingProject *privat
 		return nil
 	}
 
-	_, organizationName, groupID, err := t.resolveProjectGroup(ctx, existingProject)
-	if err != nil {
-		return nil
-	}
-
 	// Track the actual synced user set so partial progress is preserved on failure.
 	actualUsers := make(map[string]*privatev1.UserReference)
 	for _, u := range syncedUsers {
@@ -364,22 +378,47 @@ func (t *task) handleUserListChange(ctx context.Context, existingProject *privat
 	}
 
 	var syncErrors []string
-
-	for _, userID := range usersToRemove {
-		if err := t.removeUserFromGroup(ctx, userID, organizationName, groupID); err != nil {
-			syncErrors = append(syncErrors, fmt.Sprintf("remove user %s: %v", userID, err))
+	var err error
+	var removalOrganizationName, removalGroupID string
+	var canRemove bool
+	if len(usersToRemove) > 0 {
+		_, removalOrganizationName, removalGroupID, err = t.resolveProjectGroup(ctx, existingProject, true)
+		if err != nil {
+			syncErrors = append(syncErrors, fmt.Sprintf("resolve project for removal: %v", err))
 		} else {
-			delete(actualUsers, userID)
+			canRemove = true
+		}
+	}
+	var additionOrganizationName, additionGroupID string
+	var canAdd bool
+	if len(usersToAdd) > 0 {
+		_, additionOrganizationName, additionGroupID, err = t.resolveProjectGroup(ctx, existingProject, false)
+		if err != nil {
+			syncErrors = append(syncErrors, fmt.Sprintf("resolve project for addition: %v", err))
+		} else {
+			canAdd = true
 		}
 	}
 
-	for _, u := range desiredUsers {
-		key := controllers.RefKeyStr(u)
-		if !syncedSet[key] {
-			if err := t.addUserToGroup(ctx, key, organizationName, groupID); err != nil {
-				syncErrors = append(syncErrors, fmt.Sprintf("add user %s: %v", key, err))
+	if canRemove {
+		for _, userID := range usersToRemove {
+			if err := t.removeUserFromGroup(ctx, userID, removalOrganizationName, removalGroupID); err != nil {
+				syncErrors = append(syncErrors, fmt.Sprintf("remove user %s: %v", userID, err))
 			} else {
-				actualUsers[key] = u
+				delete(actualUsers, userID)
+			}
+		}
+	}
+
+	if canAdd {
+		for _, u := range desiredUsers {
+			key := controllers.RefKeyStr(u)
+			if !syncedSet[key] {
+				if err := t.addUserToGroup(ctx, key, additionOrganizationName, additionGroupID); err != nil {
+					syncErrors = append(syncErrors, fmt.Sprintf("add user %s: %v", key, err))
+				} else {
+					actualUsers[key] = u
+				}
 			}
 		}
 	}
@@ -406,7 +445,9 @@ func (t *task) handleUserListChange(ctx context.Context, existingProject *privat
 
 // resolveProjectGroup resolves the project, organization, and group ID for the membership.
 // On failure, it sets the membership status to FAILED and returns a non-nil error.
-func (t *task) resolveProjectGroup(ctx context.Context, existingProject *privatev1.Project) (
+func (t *task) resolveProjectGroup(
+	ctx context.Context, existingProject *privatev1.Project, allowReservedProject bool,
+) (
 	project *privatev1.Project, organizationName string, groupID string, err error,
 ) {
 	if existingProject != nil {
@@ -420,7 +461,13 @@ func (t *task) resolveProjectGroup(ctx context.Context, existingProject *private
 			return
 		}
 
-		project, err = t.getProjectByNameOrID(ctx, projectNameOrID)
+		if allowReservedProject {
+			// Removals may target the reserved project, but stay within the membership tenant.
+			tenant := t.membership.GetMetadata().GetTenant()
+			project, err = t.getProjectByNameOrID(ctx, projectNameOrID, tenant)
+		} else {
+			project, err = t.getProjectForGrant(ctx, projectNameOrID)
+		}
 		if err != nil {
 			t.membership.GetStatus().SetState(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED)
 			t.membership.GetStatus().SetMessage(fmt.Sprintf("Failed to fetch project: %v", err))
@@ -450,6 +497,13 @@ func (t *task) resolveProjectGroup(ctx context.Context, existingProject *private
 		t.membership.GetStatus().SetState(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED)
 		t.membership.GetStatus().SetMessage(fmt.Sprintf("Failed to build project hierarchy path: %v", pathErr))
 		err = pathErr
+		return
+	}
+	if !allowReservedProject && auth.IsReservedSystemProject(organizationName, auth.SystemProjectName, "") &&
+		strings.HasPrefix(groupPath, "/"+auth.SystemProjectName+"/") {
+		err = status.Error(codes.NotFound, "project is unavailable")
+		t.membership.GetStatus().SetState(privatev1.ProjectMembershipState_PROJECT_MEMBERSHIP_STATE_FAILED)
+		t.membership.GetStatus().SetMessage("Project is unavailable")
 		return
 	}
 
@@ -552,7 +606,8 @@ func (t *task) buildProjectGroupPath(ctx context.Context, project *privatev1.Pro
 		// Fetch the parent project
 		parentNameOrID := currentProject.GetMetadata().GetProject()
 		var err error
-		currentProject, err = t.getProjectByNameOrID(ctx, parentNameOrID)
+		parentTenant := currentProject.GetMetadata().GetTenant()
+		currentProject, err = t.getProjectByNameOrID(ctx, parentNameOrID, parentTenant)
 		if err != nil {
 			return "", fmt.Errorf("failed to fetch parent project %s: %w", parentNameOrID, err)
 		}
@@ -625,7 +680,8 @@ func (t *task) cleanupProjectMembership(ctx context.Context) error {
 		return nil
 	}
 
-	project, err := t.getProjectByNameOrID(ctx, projectNameOrID)
+	tenant := t.membership.GetMetadata().GetTenant()
+	project, err := t.getProjectByNameOrID(ctx, projectNameOrID, tenant)
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
 			t.r.logger.DebugContext(ctx, "Project not found during cleanup, skipping")
@@ -675,7 +731,8 @@ func (t *task) signalProject(ctx context.Context) {
 	if projectName == "" {
 		return
 	}
-	project, err := t.getProjectByNameOrID(ctx, projectName)
+	tenant := t.membership.GetMetadata().GetTenant()
+	project, err := t.getProjectByNameOrID(ctx, projectName, tenant)
 	if err != nil {
 		t.r.logger.WarnContext(ctx, "Failed to look up project for signaling",
 			slog.String("project_name", projectName),

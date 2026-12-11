@@ -36,9 +36,15 @@ it belongs in the PRD. If no, it belongs in the design.
   lets a user declare a property is not prior art for changing it.
 
 ### Design EP Expectations
-- All template sections must be present, even if marked "TBD" or "N/A"
-- Implementation details should cover the affected contracts and lifecycle; scale depth to the change
-- Test plans should describe strategy, not just "tests will be added"
+- The design template is
+  [design_template.md](https://github.com/osac-project/enhancement-proposals/blob/main/guidelines/design_template.md),
+  named in `AGENTS.md`. Its rules live in the section guidance that ships with
+  the workflow.
+- A section that does not apply gets one line, "N/A: {reason}".
+- A feature dimension that does not apply is skipped silently, as
+  `osac-dimensions.md` says, and adds no line
+- The detailed test plan is `testplan.md`, not a section of the design.
+  Open questions must be empty before the design merges
 
 ### Clarity
 - Technical terms should be defined upfront (see Networking EP's Terminology section)
@@ -81,7 +87,7 @@ current implementation or networking support. Verify the latest accepted design
 and source code before adopting an example. In particular, historical IPv6 and
 dual-stack examples do not override [networking decisions](networking-decisions.md).
 
-Existing EPs as quality benchmarks:
+Existing EPs as structure examples. Length is not a quality signal:
 
 | Slug | Description | Lines | Notable Patterns |
 |------|-------------|-------|------------------|
@@ -93,7 +99,7 @@ Existing EPs as quality benchmarks:
 | `computeinstance-phase-condition-expansion` | ComputeInstance status and lifecycle updates | ~200 | API evolution pattern for existing resources |
 
 Key takeaways:
-- All EPs follow the template structure exactly (no skipped sections)
+- EPs keep the template headers. Sections that do not apply are one line
 - Successful EPs define terminology upfront and use it consistently
 
 ## Review Process

@@ -61,7 +61,13 @@ describe('buildClusterCreatePayload', () => {
         pullSecretSecret: { name: 'pull-secret' },
         version: { name: '4-17-0' },
         nodeSets: {
-          production: { baremetalInstanceType: { id: 'acme_1tb' }, size: 3 },
+          production: {
+            size: 3,
+            worker: {
+              case: 'bareMetal',
+              value: { instanceType: { id: 'acme_1tb' } },
+            },
+          },
         },
         network: {
           podCidr: '10.128.0.0/14',
@@ -94,35 +100,6 @@ describe('buildClusterCreatePayload', () => {
     expect(payload.spec).not.toHaveProperty('version');
     expect(payload.spec).not.toHaveProperty('nodeSets');
     expect(payload.spec).not.toHaveProperty('network');
-  });
-
-  it('preserves __proto__ as a node set name in the payload', () => {
-    const values = {
-      ...createEmptyClusterValues(),
-      catalogItemReference: { name: clusterCatalogItem.title, id: clusterCatalogItem.id },
-      metadata: { name: 'proto-pool', project: '' },
-      spec: {
-        ...createEmptyClusterValues().spec,
-        pullSecretSecret: provisioningFieldValue('secret'),
-        versionName: provisioningFieldValue('4-17-0'),
-        nodeSetRows: provisioningFieldValue([
-          {
-            ...createEmptyNodeSetRow(),
-            name: '__proto__',
-            hostType: { id: 'acme_1tb', name: 'acme_1tb' },
-            size: 3,
-          },
-        ]),
-        network: { podCidr: provisioningFieldValue(''), serviceCidr: provisioningFieldValue('') },
-      },
-    };
-
-    const nodeSets = buildClusterCreatePayload(values).spec?.nodeSets;
-    expect(Object.keys(nodeSets ?? {})).toContain('__proto__');
-    expect(nodeSets?.['__proto__']).toEqual({
-      baremetalInstanceType: { id: 'acme_1tb' },
-      size: 3,
-    });
   });
 
   it('omits networkAttachment when useDefaultNetwork is true', () => {

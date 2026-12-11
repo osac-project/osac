@@ -25,6 +25,34 @@
 - name: Determine target namespace for VM resources
   ansible.builtin.include_tasks: resolve_target_namespace.yaml
 
+- name: Read target namespace
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ remote_cluster_kubeconfig | default(omit) }}"
+    api_version: v1
+    kind: Namespace
+    name: "{{ compute_instance_target_namespace }}"
+  register: target_namespace_info
+
+- name: Handle a missing VM namespace
+  when: target_namespace_info.resources | length == 0
+  block:
+    - name: Mark a missing namespace as retryable
+      ansible.builtin.set_stats:
+        aggregate: false
+        per_host: false
+        data:
+          osac_error:
+            message: >-
+              VM target namespace '{{ compute_instance_target_namespace }}' does not exist
+              on the target cluster.
+            retryable: true
+
+    - name: Require target namespace to exist
+      ansible.builtin.fail:
+        msg: >-
+          VM target namespace '{{ compute_instance_target_namespace }}' does not exist
+          on the target cluster.
+
 - name: Log namespace selection
   ansible.builtin.debug:
     msg: "VM will be created in namespace: {{ compute_instance_target_namespace }}"
@@ -39,7 +67,7 @@
   ansible.builtin.set_fact:
     create_step_secrets_default:
       name: osac.templates.ocp_virt_vm
-      tasks_from: create_secrets.yaml
+      tasks_from: prepare_first_boot.yaml
     create_step_modify_vm_spec_default:
       name: osac.templates.ocp_virt_vm
       tasks_from: create_modify_vm_spec.yaml
@@ -72,7 +100,7 @@
     tasks_from: configure_permitted_host_devices.yaml
   when: compute_instance.spec.gpu is defined
 
-- name: Step - Create secrets (user-data, SSH) and add to spec
+- name: Step - Prepare guest first boot
   ansible.builtin.include_role:
     name: "{{ (create_step_secrets_override | default(create_step_secrets_default)).name }}"
     tasks_from: "{{ (create_step_secrets_override | default(create_step_secrets_default)).tasks_from }}"

@@ -62,7 +62,7 @@ Mark individual RPC methods as private-only. This is commonly used for the `Sign
 ```protobuf
 service BareMetalInstances {
   rpc List(BareMetalInstancesListRequest) returns (BareMetalInstancesListResponse) {
-    option (google.api.http) = {get: "/api/private/v1/baremetal_instances"};
+    option (google.api.http) = {get: "/api/private/v1/bare_metal_instances"};
   }
 
   // This method only appears in the private API

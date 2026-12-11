@@ -31,7 +31,6 @@ type Config struct {
 
 // Host is the common return type all clients must use
 type Host struct {
-	BareMetalPoolID     string
 	BareMetalInstanceID string
 	InventoryHostID     string
 	Name                string

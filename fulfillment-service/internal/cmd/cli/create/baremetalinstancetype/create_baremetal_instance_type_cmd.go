@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
@@ -125,24 +126,41 @@ func Cmd() *cobra.Command {
 		[]string{},
 		hostLabelFlagHelp,
 	)
+	// UEFI Secure Boot flag
+	flags.BoolVar(
+		&runner.uefiSecureBootSupported,
+		"uefi-secure-boot-supported",
+		false,
+		uefiSecureBootSupportedFlagHelp,
+	)
 	return result
 }
 
 type runnerContext struct {
-	console           *terminal.Console
-	name              string
-	description       string
-	cpuCores          int32
-	cpuArchitecture   string
-	cpuModel          string
-	cpuThreadsPerCore int32
-	memoryTotalGb     int64
-	memoryType        string
-	diskSpecs         []string
-	acceleratorSpecs  []string
-	networkPortSpecs  []string
-	capabilitySpecs   []string
-	hostLabelSpecs    []string
+	console                 *terminal.Console
+	name                    string
+	description             string
+	cpuCores                int32
+	cpuArchitecture         string
+	cpuModel                string
+	cpuThreadsPerCore       int32
+	memoryTotalGb           int64
+	memoryType              string
+	diskSpecs               []string
+	acceleratorSpecs        []string
+	networkPortSpecs        []string
+	capabilitySpecs         []string
+	hostLabelSpecs          []string
+	uefiSecureBootSupported bool
+}
+
+// uefiSecureBootDeclaration returns the declared UEFI Secure Boot hardware
+// support, or nil when the flag was omitted so that no declaration is created.
+func (c *runnerContext) uefiSecureBootDeclaration(flags *pflag.FlagSet) *bool {
+	if !flags.Changed("uefi-secure-boot-supported") {
+		return nil
+	}
+	return proto.Bool(c.uefiSecureBootSupported)
 }
 
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
@@ -260,12 +278,13 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	// Build hardware specification:
 	hardwareSpec := privatev1.BareMetalHardwareSpec_builder{
-		Cpu:          cpuSpec.Build(),
-		Memory:       memorySpec.Build(),
-		Disks:        diskSpecs,
-		Accelerators: acceleratorSpecs,
-		NetworkPorts: networkPortSpecs,
-		Capabilities: capabilities,
+		Cpu:                     cpuSpec.Build(),
+		Memory:                  memorySpec.Build(),
+		Disks:                   diskSpecs,
+		Accelerators:            acceleratorSpecs,
+		NetworkPorts:            networkPortSpecs,
+		Capabilities:            capabilities,
+		UefiSecureBootSupported: c.uefiSecureBootDeclaration(cmd.Flags()),
 	}.Build()
 
 	// Build host label selector:
@@ -326,8 +345,8 @@ To create a bare metal instance type:
   --accelerator GPU:A100:NVIDIA:80 \
   --network-port data-0:fabric:Ethernet:100Gbps \
   --network-port mgmt-0:management:Ethernet:1Gbps \
-  --capability secure-boot=enabled \
   --capability tpm-version=2.0 \
+  --uefi-secure-boot-supported=true \
   --host-label rack=r1 \
   --host-label zone=us-west-1a
 {{ bt 3 }}
@@ -386,12 +405,17 @@ Example: {{ bt }}--network-port data-0:fabric:Ethernet:100Gbps --network-port mg
 
 const capabilityFlagHelp = `
 _CAPABILITY_ - Capability key-value pair in format {{ bt }}key=value{{ bt }}. Can be specified multiple times.
-Example: {{ bt }}--capability secure-boot=enabled --capability tpm-version=2.0{{ bt }}
+Example: {{ bt }}--capability tpm-version=2.0 --capability sr-iov=enabled{{ bt }}
 `
 
 const hostLabelFlagHelp = `
 _LABEL_ - Host label selector key-value pair in format {{ bt }}key=value{{ bt }}. Can be specified multiple times. At least one is required.
 Example: {{ bt }}--host-label rack=r1 --host-label zone=us-west-1a{{ bt }}
+`
+
+const uefiSecureBootSupportedFlagHelp = `
+_[BOOLEAN]_ - Whether the hardware supports UEFI Secure Boot. Optional. Omitting it creates no
+declaration, which is interpreted as unsupported.
 `
 
 // parseDiskFlag parses a disk specification in format "type:capacity_gb:interface"

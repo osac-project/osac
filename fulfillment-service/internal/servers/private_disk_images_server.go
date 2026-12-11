@@ -242,7 +242,11 @@ func (s *PrivateDiskImagesServer) validateArchitectureUpdate(ctx context.Context
 
 func (s *PrivateDiskImagesServer) Delete(ctx context.Context,
 	request *privatev1.DiskImagesDeleteRequest) (response *privatev1.DiskImagesDeleteResponse, err error) {
-	err = s.generic.Delete(ctx, request, &response)
+	object, err := s.generic.deleteObject(ctx, request)
+	if err != nil {
+		return
+	}
+	response = &privatev1.DiskImagesDeleteResponse{Object: object}
 	return
 }
 
@@ -278,6 +282,8 @@ func applyDiskImageUpdate(base, update *privatev1.DiskImage, mask *fieldmaskpb.F
 			base.GetSpec().SetLifecycle(update.GetSpec().GetLifecycle())
 		case "spec.architecture":
 			base.GetSpec().SetArchitecture(update.GetSpec().GetArchitecture())
+		case "spec.uefi_secure_boot_compatible":
+			base.GetSpec().SetUefiSecureBootCompatible(update.GetSpec().GetUefiSecureBootCompatible())
 		case "spec.deprecation":
 			base.GetSpec().SetDeprecation(update.GetSpec().GetDeprecation())
 		case "spec.deprecation.deprecation_timestamp":

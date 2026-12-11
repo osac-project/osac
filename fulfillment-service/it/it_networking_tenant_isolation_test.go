@@ -283,7 +283,7 @@ var _ = Describe("Networking tenant isolation", func() {
 		})
 
 		clusterID := fmt.Sprintf("cluster-%s", uuid.New())
-		network := createCatalogItemNetworkInClassFixture(ctx, tenant, "", networkClassId)
+		network := createNetworkInClassFixture(ctx, tenant, "", networkClassId)
 		_, err = clustersClient.Create(ctx, privatev1.ClustersCreateRequest_builder{
 			Object: privatev1.Cluster_builder{
 				Id: clusterID,
@@ -296,8 +296,8 @@ var _ = Describe("Networking tenant isolation", func() {
 					NetworkAttachment: network.privateClusterAttachment(),
 					NodeSets: map[string]*privatev1.ClusterNodeSet{
 						"workers": privatev1.ClusterNodeSet_builder{
-							BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: instanceTypeName, Shared: true}.Build(),
-							Size:                  new(int32(1)),
+							BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: instanceTypeName, Tenant: "shared"}.Build()}.Build(),
+							Size:      new(int32(1)),
 						}.Build(),
 					},
 				}.Build(),

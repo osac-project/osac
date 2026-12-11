@@ -37,7 +37,6 @@
     - name: Verify CI delete uses CI-owned external access orchestration
       ansible.builtin.assert:
         that:
-          - delete_step_cluster_infra_default is not defined
           - delete_step_external_access_default is defined
           - delete_step_external_access_default.name == "ci.steps.external_access"
           - delete_step_external_access_default.tasks_from == "delete.yaml"

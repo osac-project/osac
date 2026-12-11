@@ -2,8 +2,8 @@
 
 Never edit this file except for minor corrections. Do not append new content.
 
-Kubernetes controllers for `BareMetalPool` and `BareMetalInstance` resources,
-including inventory allocation, power management, and profile workflows.
+Kubernetes controller for `BareMetalInstance` resources,
+including inventory allocation and power management.
 
 ## Required context
 
@@ -15,7 +15,7 @@ Read the applicable references before changing behavior:
 
 ## Invariants
 
-- Preserve the pool-to-instance ownership, finalizer, provisioning, and status lifecycle.
+- Preserve the instance finalizer, provisioning, and status lifecycle.
 - Keep `internal/inventory/` allocation separate from `internal/management/`
   power-management abstractions; controllers use their client interfaces.
 - BareMetalInstance host teardown waits while the OSAC networking cleanup
@@ -37,7 +37,7 @@ See [suite boundaries and coverage gaps](../docs/INTEGRATION-TESTING.md#bare-met
 |---|---|---|
 | Pure inventory, selection, validation, or client logic | Unit | `make test` |
 | Reconciliation, finalizers, allocation, or status transitions | Envtest | `make test` |
-| Controller deployment, CRDs, pool flows, or Kubernetes wiring | Component integration | Deploy current image/manifests, then `make integration-tests`; [installer alternative](../docs/INTEGRATION-TESTING.md#bare-metal-fulfillment-operator) |
+| Controller deployment, CRDs, or Kubernetes wiring | Component integration | Deploy current image/manifests, then `make integration-tests`; [installer alternative](../docs/INTEGRATION-TESTING.md#bare-metal-fulfillment-operator) |
 | Networking teardown ownership | Kind component integration | [Isolated installer boundary](../docs/INTEGRATION-TESTING.md#net-clean-08-deployed-bmf-ownership-boundary) |
 | Metal3, BCM, Ironic, BMC, power, or hardware semantics | Contract or real-provider integration | Follow the owning [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843) task |
 | Generated CRDs or Helm CRDs | Envtest plus Kind | `make manifests generate helm-crds check-helm-crds`, then the required test command |

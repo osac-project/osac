@@ -78,7 +78,7 @@ def test_caas_cluster_storage_lifecycle(
         cluster_uuid = cli.create_cluster(
             name=name,
             template=cluster_template,
-            node_sets={"workers": {"size": 1, "baremetal_instance_type": {"name": "ci-worker-bm"}}},
+            node_sets={"workers": {"size": 1, "bare_metal": {"instance_type": {"name": "ci-worker-bm"}}}},
             pull_secret=pull_secret_name,
             ssh_key=ssh_key_secret,
         )

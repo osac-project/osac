@@ -1,4 +1,5 @@
-// Package management provides a backend-agnostic interface for bare metal power control.
+// Package management provides a backend-agnostic interface to the bare metal
+// host-management plane.
 package management
 
 import (
@@ -32,6 +33,8 @@ type Client interface {
 	SetPowerState(ctx context.Context, hostID string, target PowerState) error
 	TriggerRestart(ctx context.Context, hostID string) error
 	IsRestartComplete(ctx context.Context, hostID string) (bool, error)
+	// Capabilities returns the provider's capabilities.
+	Capabilities() ProviderCapabilities
 }
 
 type NewClientFunc func(ctx context.Context, cfg *Config) (Client, error)

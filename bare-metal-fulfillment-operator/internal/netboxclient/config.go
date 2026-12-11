@@ -28,10 +28,9 @@ import (
 const netBoxAuthorizationScheme = "Bearer "
 
 var (
-	errInvalidEndpoint        = errors.New("NetBox endpoint must be an HTTP or HTTPS origin")
-	errInsecureHTTPNotAllowed = errors.New("NetBox HTTP endpoints require ClientAllowInsecureHTTP")
-	errInvalidToken           = errors.New("NetBox API token file is missing or invalid")
-	errInvalidCA              = errors.New("NetBox CA file is missing or invalid")
+	errInvalidEndpoint = errors.New("NetBox endpoint must be an HTTP or HTTPS origin")
+	errInvalidToken    = errors.New("NetBox API token file is missing or invalid")
+	errInvalidCA       = errors.New("NetBox CA file is missing or invalid")
 )
 
 // Config contains the filesystem and endpoint settings for the NetBox API.
@@ -39,11 +38,9 @@ type Config struct {
 	Endpoint  string
 	TokenFile string
 	CAFile    string
-	// ClientAllowInsecureHTTP allows NetBox connections over unencrypted HTTP.
-	ClientAllowInsecureHTTP bool
 }
 
-func normalizeEndpoint(endpoint string, clientAllowInsecureHTTP bool) (string, error) {
+func normalizeEndpoint(endpoint string) (string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(endpoint))
 	if err != nil ||
 		parsed == nil ||
@@ -57,8 +54,10 @@ func normalizeEndpoint(endpoint string, clientAllowInsecureHTTP bool) (string, e
 		return "", errInvalidEndpoint
 	}
 
-	if err := validateEndpointTransport(parsed, clientAllowInsecureHTTP); err != nil {
-		return "", err
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+	default:
+		return "", errInvalidEndpoint
 	}
 
 	if path := strings.TrimSuffix(parsed.EscapedPath(), "/"); path != "" {
@@ -69,24 +68,6 @@ func normalizeEndpoint(endpoint string, clientAllowInsecureHTTP bool) (string, e
 	parsed.Path = ""
 	parsed.RawPath = ""
 	return strings.TrimRight(parsed.String(), "/"), nil
-}
-
-func validateEndpointTransport(endpoint *url.URL, clientAllowInsecureHTTP bool) error {
-	if endpoint == nil {
-		return errInvalidEndpoint
-	}
-
-	switch strings.ToLower(endpoint.Scheme) {
-	case "https":
-		return nil
-	case "http":
-		if clientAllowInsecureHTTP {
-			return nil
-		}
-		return errInsecureHTTPNotAllowed
-	default:
-		return errInvalidEndpoint
-	}
 }
 
 func readToken(tokenFile string) (string, error) {

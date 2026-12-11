@@ -114,7 +114,6 @@ describe('IdentityProviderListPage', () => {
       expect(screen.getByText('Corporate OIDC')).toBeInTheDocument();
     });
     expect(screen.getByText('GitHub SSO')).toBeInTheDocument();
-    expect(screen.getByText('2 identity providers')).toBeInTheDocument();
   });
 
   it('renders status labels for each identity provider', async () => {

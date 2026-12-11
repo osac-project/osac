@@ -141,7 +141,6 @@ not modify them manually.
 | Field | Type | Purpose |
 |-------|------|---------|
 | `osac.openshift.io/managed-by` | Label | Used by profiles to track host provisioning state. Hosts without this label are treated as `managed-by=baremetal`. Do not set manually — it is managed by profile configuration. |
-| `osac.openshift.io/pool-id` | Label | Identifies the BareMetalPool that owns the host |
 | `spec.consumerRef` | Spec field | Marks the host as claimed by a BareMetalInstance (prevents double-booking by the BareMetalOperator) |
 
 ### Host eligibility

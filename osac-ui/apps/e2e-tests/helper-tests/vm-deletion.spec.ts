@@ -99,6 +99,26 @@ test('verifies absence without filters when the initial list hides the VM', asyn
   expect(new URL(page.url()).searchParams.has('project')).toBe(true);
 });
 
+test('checks for an absent VM after a launch wizard failure', async ({ page }) => {
+  test.setTimeout(10_000);
+  await page.route('**/catalog/vms/item-1/launch', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<nav aria-label="Primary navigation"><button aria-expanded="true">Services</button>
+        <a href="/vms" onclick="event.preventDefault()">Virtual Machines</a></nav>
+        <h1>Create a virtual machine</h1>`,
+    }),
+  );
+  await page.route('**/vms?*', (route) =>
+    route.fulfill({
+      body: listPage('<h2>No virtual machines found</h2>'),
+      contentType: 'text/html',
+    }),
+  );
+  await page.goto('/catalog/vms/item-1/launch');
+  expect(await deleteVmIfPresent(page, 'test-vm')).toBe(false);
+});
+
 test('deletes a VM hidden by persisted project and URL filters', async ({ page }) => {
   test.setTimeout(10_000);
   let deleted = false;

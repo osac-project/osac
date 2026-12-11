@@ -748,7 +748,8 @@ includes the following clients:
 - `osac-admin` - A confidential service account client used by administrative tooling.
 - `osac-controller` - A confidential service account client used by the controller. This client
 needs the following roles from the `realm-management` client: `manage-realm`, `manage-users`,
-`view-realm`, and `view-users`.
+`view-realm`, and `view-users`. The tenant reconciler also uses this existing controller identity
+to create each tenant's reserved `system` Project during onboarding.
 
 The realm must also be configured so that access tokens include the `username` and `groups` claims.
 The service uses these claims to identify the user and determine group membership for authorization
@@ -914,6 +915,7 @@ spec:
         - manage-users
         - view-realm
         - view-users
+
 .
 ```
 
@@ -932,8 +934,9 @@ oc delete keycloakrealmimport -n keycloak osac
 
 ## Create the service secrets
 
-The service needs two secrets in its namespace: one for the database connection and one
-for the controller's OAuth credentials.
+The service needs two Secrets in its namespace: one for the database connection and one
+for the controller's OAuth credentials. Tenant onboarding uses the existing controller
+credentials to provision the system Project; it does not need a separate Secret.
 
 Create the namespace first:
 

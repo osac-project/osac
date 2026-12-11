@@ -319,10 +319,14 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := createResponse.GetObject()
 
-			_, err = server.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResponse, err := server.Get(ctx, privatev1.BareMetalInstanceCatalogItemsGetRequest_builder{
 				Id: object.GetId(),
@@ -366,10 +370,14 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 			).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
 				Id: catalogItem.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(catalogItem.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Creates object with typed fields", func() {
@@ -504,6 +512,36 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 		},
 			Entry("missing", privatev1.SecretReference_builder{Name: "missing-catalog-key"}.Build(), grpccodes.NotFound),
 			Entry("missing id and name pair", privatev1.SecretReference_builder{Id: "missing-id", Name: "different-name"}.Build(), grpccodes.NotFound),
+		)
+
+		DescribeTable("keeps bare-metal catalog user-data Secrets restricted to USER_DATA", func(secretType privatev1.SecretType, invalid bool) {
+			secrets, err := dao.NewGenericDAO[*privatev1.Secret]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+			Expect(err).NotTo(HaveOccurred())
+			secret, err := secrets.Create().SetObject(privatev1.Secret_builder{
+				Metadata: privatev1.Metadata_builder{Name: "bare-metal-userdata", Tenant: testTenant}.Build(),
+				Type:     secretType, Data: map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")},
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = server.Create(ctx, privatev1.BareMetalInstanceCatalogItemsCreateRequest_builder{
+				Object: privatev1.BareMetalInstanceCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: "bare-metal-secret-catalog", Tenant: testTenant}.Build(),
+					Template: privatev1.BareMetalInstanceTemplateReference_builder{Id: "my-template-id"}.Build(),
+					Fields: privatev1.BareMetalInstanceCatalogItemFields_builder{
+						UserDataSource: privatev1.UserDataSourceFieldPolicy_builder{Locked: privatev1.UserDataSource_builder{
+							Secret: privatev1.SecretLocalReference_builder{Id: secret.GetObject().GetId()}.Build(),
+						}.Build()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			if invalid {
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("expected SECRET_TYPE_USER_DATA"))
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+			}
+		},
+			Entry("accepts regular user data", privatev1.SecretType_SECRET_TYPE_USER_DATA, false),
+			Entry("rejects Windows user data", privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, true),
 		)
 
 		DescribeTable("validates user-data policy on Create", func(policy *privatev1.UserDataSourceFieldPolicy, invalid bool) {

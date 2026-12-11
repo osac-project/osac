@@ -777,15 +777,18 @@ func startDatabase(t *testing.T) (*database.Container, *pgxpool.Pool) {
 		t.Fatalf("creating database container: %v", err)
 	}
 	ctx := context.Background()
+	t.Cleanup(func() {
+		if err := container.Stop(ctx); err != nil {
+			t.Errorf("stopping database container: %v", err)
+		}
+	})
 	if err := container.Start(ctx); err != nil {
 		t.Fatalf("starting database container: %v", err)
 	}
 	instance := container.NewInstance()
 	pool, err := instance.Pool(ctx)
 	if err != nil {
-		_ = container.Stop(ctx)
 		t.Fatalf("creating pool: %v", err)
 	}
-	t.Cleanup(func() { _ = container.Stop(ctx) })
 	return container, pool
 }

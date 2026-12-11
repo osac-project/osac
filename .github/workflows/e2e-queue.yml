@@ -12,10 +12,12 @@ permissions: {}
 
 jobs:
   plan:
-    uses: osac-project/osac-ci/.github/workflows/e2e-queue-plan.yml@728d1b064cdbfa429c68ce5bc5a35b47b6c127d7  # v1.3.10
+    uses: osac-project/osac-ci/.github/workflows/e2e-queue-plan.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
     permissions:
       contents: read
       actions: write
+      pull-requests: read  # the pull request of the entry, for a fast track
+      checks: read  # and its E2E check
 
   # The pull request of the entry, for the ci-observe capture. A merge_group event carries no pull request number: the
   # only place GitHub exposes it is the temporary branch it creates for the entry,
@@ -170,7 +172,7 @@ jobs:
   result:
     needs: plan
     if: always()
-    uses: osac-project/osac-ci/.github/workflows/e2e-queue-result.yml@728d1b064cdbfa429c68ce5bc5a35b47b6c127d7  # v1.3.10
+    uses: osac-project/osac-ci/.github/workflows/e2e-queue-result.yml@e26fd8d066c1d734fa1ca40bf3b544b8a4a45fde  # v1.3.19
     permissions:
       actions: write
       contents: read
@@ -179,5 +181,6 @@ jobs:
       branch: ${{ github.event.merge_group.base_ref }}
       plan-result: ${{ needs.plan.result }}
       suites: ${{ needs.plan.outputs.suites }}
+      fast-track: ${{ needs.plan.outputs.fast-track }}
     secrets:
       OSAC_CI_APP_PRIVATE_KEY: ${{ secrets.OSAC_CI_APP_PRIVATE_KEY }}

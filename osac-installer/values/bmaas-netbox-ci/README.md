@@ -77,7 +77,6 @@ options:
   netbox:
     url: "http://osac-infra-netbox.osac-infra.svc.cluster.local"
     tokenFile: "<path where netbox-api-token is mounted>"
-    clientAllowInsecureHTTP: true
 hostClass: metal3
 ```
 

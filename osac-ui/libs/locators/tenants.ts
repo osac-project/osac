@@ -32,10 +32,10 @@ export const TenantsCreatePage = {
 } as const satisfies Record<string, TenantsLocator>;
 
 export const TenantsCredentialsPage = {
-  breakGlassDialog: ['dialog', { name: 'Break-glass credentials', exact: true }],
-  breakGlassWarning: ['Save these credentials now — they cannot be retrieved later.'],
-  copyableInput: ['textbox', { name: 'Copyable input', exact: true }],
-  savedCredentials: ['button', { name: 'I have saved the credentials', exact: true }],
+  revealValues: ['button', { name: 'Reveal values', exact: true }],
+  hideValues: ['button', { name: 'Hide values', exact: true }],
+  username: ['textbox', { name: 'Username', exact: true }],
+  password: ['textbox', { name: 'Password', exact: true }],
 } as const satisfies Record<string, TenantsLocator>;
 
 export const TenantsDeletePage = {

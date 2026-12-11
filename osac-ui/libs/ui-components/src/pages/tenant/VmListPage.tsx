@@ -84,19 +84,15 @@ export const VmListPage = () => {
 
   const {
     data: vmResponse,
-    isLoading,
+    isLoading: dataLoading,
+    isPlaceholderData,
     error,
   } = useListResource(ComputeInstances, {
     filter: listFilter,
   });
-  const vms = vmResponse?.items ?? EMPTY_VMS;
 
-  const {
-    data: totalsResponse,
-    isLoading: totalsLoading,
-    error: totalsError,
-  } = useListResource(ComputeInstances, { limit: 0, filter: projectFilter });
-  const totalItems = !totalsLoading && !totalsError ? (totalsResponse?.total ?? 0) : 0;
+  const vms = vmResponse?.items ?? EMPTY_VMS;
+  const isLoading = dataLoading || isPlaceholderData;
 
   const isFiltered = Boolean(
     search || projects.length || powerStateFilter || instanceTypeFilter || diskImageFilter,
@@ -122,29 +118,20 @@ export const VmListPage = () => {
     });
   };
 
-  const emptyState =
-    totalItems === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No virtual machines found')} headingLevel="h2">
-        <EmptyStateBody>{t('No virtual machines are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No virtual machines match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different project, power state, instance type, disk image, or search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText =
-    totalsLoading || totalsError || vms.length === totalItems
-      ? t('{{count}} virtual machine', { count: vms.length })
-      : t('{{shown}} of {{count}} virtual machine', {
-          shown: vms.length,
-          count: totalItems,
-        });
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No virtual machines found')} headingLevel="h2">
+      <EmptyStateBody>{t('No virtual machines are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No virtual machines match your filters')} headingLevel="h2">
+      <EmptyStateBody>
+        {t('Try a different project, power state, instance type, disk image, or search term.')}{' '}
+        <Button variant="link" isInline onClick={clearAllFilters}>
+          {t('Clear all filters')}
+        </Button>
+      </EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <ListPage
@@ -160,9 +147,8 @@ export const VmListPage = () => {
       <Stack hasGutter>
         <StackItem>
           <ListPageToolbar
-            filteredText={!isLoading && !error && !showEmptyState ? filteredText : undefined}
             isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
+            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
           >
             <Toolbar>
               <ToolbarContent>

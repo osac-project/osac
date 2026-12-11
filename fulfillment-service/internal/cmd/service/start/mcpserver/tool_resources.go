@@ -40,6 +40,10 @@ const (
 	ResourceTypeVirtualNetwork               ResourceType = "virtual_network"
 	ResourceTypeSubnet                       ResourceType = "subnet"
 	ResourceTypeSecurityGroup                ResourceType = "security_group"
+	ResourceTypeExternalIP                   ResourceType = "external_ip"
+	ResourceTypeExternalIPPool               ResourceType = "external_ip_pool"
+	ResourceTypeExternalIPAttachment         ResourceType = "external_ip_attachment"
+	ResourceTypeNATGateway                   ResourceType = "nat_gateway"
 	ResourceTypeComputeInstance              ResourceType = "compute_instance"
 	ResourceTypeSecretReference              ResourceType = "secret_reference"
 )
@@ -54,6 +58,7 @@ type ListResourcesInput struct {
 type ResourceSummary struct {
 	ID      string `json:"id"`
 	Name    string `json:"name,omitempty"`
+	Tenant  string `json:"tenant,omitempty"`
 	Version int32  `json:"version"`
 	State   string `json:"state,omitempty"`
 	Type    string `json:"type,omitempty"`

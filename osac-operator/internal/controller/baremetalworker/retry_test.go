@@ -89,6 +89,7 @@ var _ = It("schedules worker rechecks at the earliest pending deadline", func() 
 	futureRetry.NextRetryTime = &future
 	healthyReset := bmi("ready", "ready-id", workerPhaseReady)
 	healthyReset.AttemptCount = 1
+	healthyReset.RetryCount = 1
 	healthyReset.ReadySince = &readySince
 	tests := []struct {
 		name    string

@@ -52,7 +52,7 @@ var _ = Describe("Discovery-data delivery and recovery", Label("caas-it", "lifec
 			Consistently(
 				func(g Gomega) { s.checkDiscoveryBlocked(ctx, g) },
 			).WithContext(ctx).
-				WithTimeout(8 * time.Second).
+				WithTimeout(stateHoldDuration).
 				Should(Succeed())
 
 			By("restoring valid discovery data and observing the served bytes")
@@ -104,7 +104,7 @@ func (s *clusterFixture) serveInvalidIgnition(ctx context.Context) []byte {
 func (s *clusterFixture) checkDiscoveryBlocked(ctx context.Context, g Gomega) {
 	GinkgoHelper()
 	// Bound all reads in this monitoring sample independently of the spec deadline.
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, stateCheckTimeout)
 	defer cancel()
 	order, err := getClusterOrder(ctx, environment, s.order.Name)
 	g.Expect(err).NotTo(HaveOccurred())

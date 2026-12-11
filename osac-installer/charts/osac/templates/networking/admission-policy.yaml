@@ -20,6 +20,14 @@ resources are matched in every namespace.
 {{- $networking := list "networkclasses" "externalippools" "virtualnetworks" "subnets" "securitygroups" "externalips" "externalipattachments" "natgateways" "fabricdomains" "networkattachments" }}
 {{- $resources := list }}
 {{- range $networking }}{{ $resources = append (append $resources .) (printf "%s/status" .) }}{{ end }}
+{{/*
+The VM target annotation tells Kubernetes Manager jobs where to act. It is set
+once, when Fulfillment creates the CR, and is immutable afterwards for every
+identity, including the OSAC controllers allowed to write these CRs (OSAC-7305
+design §4.1.2). Adding it later would retarget an existing network, and removing
+it would drop the only record of the target.
+*/}}
+{{- $vmTargetKinds := list "virtualnetworks" "subnets" "securitygroups" "networkattachments" }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -39,9 +47,28 @@ spec:
     expression: {{ printf "request.userInfo.username in %s" (toJson $allowed) | quote }}
   - name: networking
     expression: {{ printf "request.resource.resource in %s" (toJson $networking) | quote }}
+  - name: vmTargetKind
+    expression: {{ printf "request.resource.resource in %s" (toJson $vmTargetKinds) | quote }}
+  - name: vmTargetAfterSet
+    expression: >-
+      request.operation == 'UPDATE' && has(object.metadata.annotations) &&
+      'osac.openshift.io/vm-cluster' in object.metadata.annotations
+  - name: vmTargetBeforeSet
+    expression: >-
+      request.operation == 'UPDATE' && has(oldObject.metadata.annotations) &&
+      'osac.openshift.io/vm-cluster' in oldObject.metadata.annotations
+  - name: vmTargetUnchanged
+    expression: >-
+      variables.vmTargetAfterSet == variables.vmTargetBeforeSet &&
+      (!variables.vmTargetAfterSet ||
+       object.metadata.annotations['osac.openshift.io/vm-cluster'] ==
+       oldObject.metadata.annotations['osac.openshift.io/vm-cluster'])
   validations:
   - expression: "variables.osacIdentity || !variables.networking"
     message: "OSAC manages this resource; change it through the fulfillment API"
+    reason: Forbidden
+  - expression: "!variables.vmTargetKind || variables.vmTargetUnchanged"
+    message: "osac.openshift.io/vm-cluster is immutable after creation"
     reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1

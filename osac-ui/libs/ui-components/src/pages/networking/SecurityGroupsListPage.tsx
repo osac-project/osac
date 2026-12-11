@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -18,6 +18,7 @@ import { SecurityGroup, SecurityGroups, type VirtualNetwork, VirtualNetworks } f
 import { cel } from '@osac/ui-components/api/cel';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import {
+  SECURITY_GROUPS_LIST_PATH,
   buildSecurityGroupListFilter,
   uniqueVirtualNetworkIds,
 } from '@osac/ui-components/components/networking/security-group-list-utils';
@@ -35,18 +36,16 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import { SecurityGroupCreateModal } from '../../components/networking/SecurityGroupCreateModal';
-
 const SECURITY_GROUPS_VIEW_KEY = 'security-groups';
 
 export const SecurityGroupsListPage = () => {
   const { t } = useTranslation();
   const { projects, setProjects } = useSession();
+  const navigate = useNavigate();
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [viewType] = useViewType(SECURITY_GROUPS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   const projectFilter = useProjectFilterQuery<SecurityGroup>();
 
@@ -112,7 +111,10 @@ export const SecurityGroupsListPage = () => {
         description={t('Manage firewall rules for your virtual networks.')}
         error={error}
         actions={
-          <CreateButton service={SecurityGroups} onClick={() => setIsCreateModalOpen(true)}>
+          <CreateButton
+            service={SecurityGroups}
+            onClick={() => navigate(`${SECURITY_GROUPS_LIST_PATH}/create`)}
+          >
             {t('Create security group')}
           </CreateButton>
         }
@@ -168,10 +170,6 @@ export const SecurityGroupsListPage = () => {
           </StackItem>
         </Stack>
       </ListPage>
-
-      {isCreateModalOpen && (
-        <SecurityGroupCreateModal onClose={() => setIsCreateModalOpen(false)} />
-      )}
     </>
   );
 };

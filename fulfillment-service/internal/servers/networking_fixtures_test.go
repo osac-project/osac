@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
@@ -50,8 +51,10 @@ func newAdminTenancy() *auth.MockTenancyLogic {
 }
 
 // controllerContext returns the suite context as seen by the fulfillment controller service account.
-func controllerContext() context.Context {
-	return auth.ContextWithSubject(ctx, &auth.Subject{User: "service-account-osac-controller"})
+func controllerContext(ctx context.Context) context.Context {
+	const username = "service-account-osac-controller"
+	ctx = auth.ContextWithSubject(ctx, &auth.Subject{User: username})
+	return auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{"preferred_username": username, "azp": "osac-controller"}})
 }
 
 // fixtureAddressPlan is the default address plan: shares 12/16, 2/16 and 2/16, so the prefix limit is /25.

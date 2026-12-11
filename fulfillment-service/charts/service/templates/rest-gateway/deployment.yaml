@@ -80,6 +80,7 @@ spec:
         - --enable-vmaas={{ include "fulfillment-service.serviceEnabled" (list . "vmaas") }}
         - --enable-bmaas={{ include "fulfillment-service.serviceEnabled" (list . "bmaas") }}
         - --enable-maas={{ include "fulfillment-service.serviceEnabled" (list . "maas") }}
+        - --enable-quota={{ include "fulfillment-service.quotaEnabled" . }}
         ports:
         - name: api
           containerPort: 8000

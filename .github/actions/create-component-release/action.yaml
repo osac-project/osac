@@ -51,10 +51,37 @@ runs:
         RELEASES=$(gh api --paginate --slurp "repos/${REPO}/releases?per_page=100")
         EXISTS=$(jq -r --arg tag "${TAG}" 'any(.[][]; .tag_name == $tag)' <<<"${RELEASES}")
         OPERATION=create
-        NOTES_ARGS=(--generate-notes)
+        NOTES_ARGS=()
         if [[ "${EXISTS}" == "true" ]]; then
+          # Retitle only: never overwrite the notes of an existing release.
           OPERATION=edit
-          NOTES_ARGS=()
+        else
+          # Generate the notes here, not with --generate-notes, because GitHub
+          # rejects a release body over 125000 characters with HTTP 422. The
+          # first release of a new line spans every change since the previous
+          # line's last release, which can exceed that (0.5.0-rc.1: 391
+          # commits, 157000 characters). Short notes pass through unchanged.
+          NOTES_FILE="$(mktemp)"
+          gh api -X POST "repos/${REPO}/releases/generate-notes" -f tag_name="${TAG}" --jq .body > "${NOTES_FILE}"
+          python3 - "${NOTES_FILE}" <<'PY'
+        import re
+        import sys
+
+        LIMIT = 120000  # characters, with room below GitHub's 125000
+        path = sys.argv[1]
+        with open(path, encoding="utf-8") as f:
+            body = f.read()
+        if len(body) > LIMIT:
+            # The generated notes end with a link to the exact tag range.
+            link = re.search(r"\*\*Full Changelog\*\*: (\S+)", body)
+            notice = "\n\n---\nThese notes were cut to fit GitHub's release size limit."
+            notice += f" Full list: {link.group(1)}\n" if link else "\n"
+            body = body[: LIMIT - len(notice)].rsplit("\n", 1)[0] + notice
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(body)
+            print(f"Release notes were cut to {len(body)} characters")
+        PY
+          NOTES_ARGS=(--notes-file "${NOTES_FILE}")
         fi
         PRERELEASE=false
         [[ "${VERSION%%+*}" != *-* ]] || PRERELEASE=true

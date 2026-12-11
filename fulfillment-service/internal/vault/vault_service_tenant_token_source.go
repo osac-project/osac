@@ -31,14 +31,14 @@ import (
 )
 
 type ServiceTenantTokenSourceBuilder struct {
-	logger               *slog.Logger
-	vaultAddress         string
-	parentNamespace      string
-	keycloakIssuerURL    string
-	keycloakClientID     string
-	keycloakClientSecret string
-	keycloakAudience     string
-	caPool               *trust.CertPool
+	logger                   *slog.Logger
+	vaultAddress             string
+	parentNamespace          string
+	keycloakIssuerURL        string
+	keycloakClientID         oauth.ClientID
+	keycloakClientSecretFile string
+	keycloakAudience         string
+	caPool                   *trust.CertPool
 }
 
 type ServiceTenantTokenSource struct {
@@ -84,12 +84,17 @@ func (b *ServiceTenantTokenSourceBuilder) SetKeycloakIssuerURL(value string) *Se
 }
 
 func (b *ServiceTenantTokenSourceBuilder) SetKeycloakClientID(value string) *ServiceTenantTokenSourceBuilder {
-	b.keycloakClientID = value
+	b.keycloakClientID.Value = value
 	return b
 }
 
-func (b *ServiceTenantTokenSourceBuilder) SetKeycloakClientSecret(value string) *ServiceTenantTokenSourceBuilder {
-	b.keycloakClientSecret = value
+func (b *ServiceTenantTokenSourceBuilder) SetKeycloakClientIDFile(path string) *ServiceTenantTokenSourceBuilder {
+	b.keycloakClientID.File = path
+	return b
+}
+
+func (b *ServiceTenantTokenSourceBuilder) SetKeycloakClientSecretFile(path string) *ServiceTenantTokenSourceBuilder {
+	b.keycloakClientSecretFile = path
 	return b
 }
 
@@ -120,12 +125,11 @@ func (b *ServiceTenantTokenSourceBuilder) Build() (result *ServiceTenantTokenSou
 		err = errors.New("keycloak issuer URL is mandatory")
 		return
 	}
-	if b.keycloakClientID == "" {
-		err = errors.New("keycloak client ID is mandatory")
+	if err = b.keycloakClientID.Validate("keycloak client ID"); err != nil {
 		return
 	}
-	if b.keycloakClientSecret == "" {
-		err = errors.New("keycloak client secret is mandatory")
+	if b.keycloakClientSecretFile == "" {
+		err = errors.New("keycloak client secret file is mandatory")
 		return
 	}
 
@@ -137,12 +141,14 @@ func (b *ServiceTenantTokenSourceBuilder) Build() (result *ServiceTenantTokenSou
 		return
 	}
 
+	// Log token acquisition failures here because OAuth errors can include credential material.
 	oauthTokenSource, oauthErr := oauth.NewTokenSource().
-		SetLogger(b.logger).
+		SetLogger(slog.New(slog.DiscardHandler)).
 		SetFlow(oauth.CredentialsFlow).
 		SetIssuer(b.keycloakIssuerURL).
-		SetClientId(b.keycloakClientID).
-		SetClientSecret(b.keycloakClientSecret).
+		SetClientId(b.keycloakClientID.Value).
+		SetClientIdFile(b.keycloakClientID.File).
+		SetClientSecretFile(b.keycloakClientSecretFile).
 		SetAudience(b.keycloakAudience).
 		SetCaPool(b.caPool).
 		SetStore(tokenStore).
@@ -185,6 +191,7 @@ func (s *ServiceTenantTokenSource) VaultToken(ctx context.Context, tenant string
 	result, err, _ := s.sfGroup.Do(tenant, func() (any, error) {
 		keycloakToken, kcErr := s.oauthTokenSource.Token(ctx)
 		if kcErr != nil {
+			s.logger.ErrorContext(ctx, "Failed to obtain Keycloak token for Vault", slog.String("tenant", tenant))
 			return "", fmt.Errorf("failed to obtain keycloak token: %w", kcErr)
 		}
 
@@ -199,6 +206,12 @@ func (s *ServiceTenantTokenSource) VaultToken(ctx context.Context, tenant string
 			keycloakToken.Access,
 		)
 		if loginErr != nil {
+			attrs := []slog.Attr{slog.String("tenant", tenant)}
+			var statusErr *vaultLoginStatusError
+			if errors.As(loginErr, &statusErr) {
+				attrs = append(attrs, slog.Int("http_status", statusErr.statusCode))
+			}
+			s.logger.LogAttrs(ctx, slog.LevelError, "Failed to log in to Vault", attrs...)
 			return "", fmt.Errorf("failed to login to vault for tenant %q: %w", tenant, loginErr)
 		}
 

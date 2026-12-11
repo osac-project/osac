@@ -26,6 +26,8 @@ const (
 	ConditionControlPlaneCreated = "ControlPlaneCreated"
 	// ConditionControlPlaneAvailable indicates the hosted control plane is available.
 	ConditionControlPlaneAvailable = "ControlPlaneAvailable"
+	// ConditionWorkersReady indicates every requested node set has joined and is healthy.
+	ConditionWorkersReady = "WorkersReady"
 	// ConditionClusterAvailable indicates the cluster has reached a fully available state.
 	ConditionClusterAvailable = "ClusterAvailable"
 	// ConditionProgressing indicates the resource is actively being provisioned.
@@ -52,6 +54,13 @@ const (
 	// ConditionWorkersFailed indicates that worker provisioning has exhausted all
 	// retry attempts and the cluster cannot reach a healthy worker state.
 	ConditionWorkersFailed = "WorkersFailed"
+
+	// ConditionWorkersStalled indicates that one or more workers exceeded their
+	// registration bound without being replaced. The bound is exceeded either
+	// because the host presented an Agent and a binding prerequisite stayed
+	// unmet, or because the prerequisites never became observable. The reserved
+	// host is retained; the condition makes the stall visible.
+	ConditionWorkersStalled = "WorkersStalled"
 
 	// ConditionFulfillmentServiceUnavailable indicates that a transient gRPC error
 	// prevented communication with the fulfillment service. These errors do not

@@ -57,6 +57,10 @@ global:
     # Enable only when tenant CSI trust support is deployed.
     enabled: false
     tenantNamespace: osac-csi
+  # --- Quota ---
+  # Enable quota enforcement. The quota APIs stay registered either way.
+  quota:
+    enabled: false
   # --- Service Enablement ---
   # Controls which service tiers are active across all OSAC components.
   # When all are true (the default), OSAC operates as a full-stack cloud.
@@ -89,6 +93,14 @@ global:
     fabricManager: ""
     # OSAC Kubernetes Manager; required with VMaaS. "" or cudn_evpn.
     k8sManager: ""
+    # [AgentlessNet only] Provider-owned IPv4 pool that every VirtualNetwork
+    # transit /31 is allocated from. Required when fabricManager is
+    # agentless_net and provisioningEnabled is true. /19 or shorter: it must
+    # hold two addresses for each of the 4094 provider VLANs. It may not
+    # overlap the tenant address plan or any excluded IPv4 range, and it
+    # cannot change while VirtualNetworks exist.
+    agentlessNet:
+      transitPoolCidr: ""
     # Groups allowed to create, update, or delete the customer-managed Netris
     # CA ConfigMap named by
     # aap.instanceGroups.networkFulfillment.config.NETRIS_CA_CONFIGMAP.
@@ -191,6 +203,10 @@ operator:
   # Provider-to-endpoint map consumed by the Volume controller. Node-local
   # providers such as LVMS use "none" because they do not dial a vendor gRPC endpoint.
   vendorControllers: {}
+  # Launch one AAP job per Ready ClusterOrder that installs the OSAC CSI driver
+  # for that cluster.
+  csiInstall:
+    enabled: false
   configSecret:
     name: "osac-config"
     optional: true
@@ -212,6 +228,41 @@ service:
   externalHostname: ""
   # [REQUIRED] Hostname for the internal API Route (e.g. fulfillment-internal-api-osac.apps.mycluster.example.com)
   internalHostname: ""
+  # Ingress driver for the public/internal APIs. envoy (default) deploys the
+  # bundled fulfillment-ingress-proxy; gatewayapi uses the OpenShift
+  # CIO-managed Gateway API and skips the bundled Envoy. gatewayapi requires
+  # the cluster-scoped GatewayClass prerequisite (osac-infra gatewayapi.enabled)
+  # and OpenShift 4.22+ (BackendTLSPolicy/v1 GA). In gatewayapi mode every cross-origin browser caller
+  # (the UI origin) MUST be listed in httpCorsAllowedOrigins below -- the
+  # gateway has no CORS filter, so app-side CORS is the only enforcement.
+  ingress:
+    driver: envoy
+    gatewayapi:
+      # Namespace of the CIO-managed Gateway (where istiod/Envoy run).
+      gatewayNamespace: openshift-ingress
+      # GatewayClass installed as a cluster prerequisite by osac-infra.
+      gatewayClassName: openshift-default
+      # Empty defaults to osac-gateway-<release-namespace> in the service chart
+      # (gateway-namespace objects must not collide between releases).
+      gatewayName: ""
+      # In-cluster reachable address of the gateway (a Pod IP; an
+      # EndpointSlice address may NOT be another Service's ClusterIP —
+      # the API server rejects it for non-privileged identities). Leave
+      # empty: the installer's scripts/gateway-bridge.sh resolves
+      # the ready gateway Pod IPs and maintains the bridge EndpointSlices.
+      gatewayAddress: ""
+      # Request timeouts. gRPC stream routes MUST stay 0s (uncapped).
+      grpcRequestTimeout: "0s"
+      restRequestTimeout: "300s"
+      jwksRequestTimeout: "10s"
+      # ConfigMap (keyed ca.crt) for BackendTLSPolicy upstream validation.
+      # Empty defaults to osac-backend-ca-<release-namespace> in the service
+      # chart (the Bundle is cluster-scoped; the name must be unique per
+      # release).
+      backendCaConfigMap: ""
+      # trust-manager Bundle source: the ClusterIssuer CA Secret. Defaults to
+      # service.certs.issuerRef.name when empty.
+      backendCaSecret: ""
   mcp:
     enabled: false
     externalHostname: ""
@@ -347,6 +398,8 @@ aap:
     eeImage: ""
     projectGitUri: ""
     projectGitBranch: ""
+    # Override with the internal API Route when AAP runs on a separate cluster.
+    fulfillmentInternalApiUrl: "https://fulfillment-internal-api:8001"
     remoteClusterKubeconfigSecretName: ""
     remoteClusterKubeconfigSecretKey: kubeconfig
   instanceGroups:
@@ -357,6 +410,9 @@ aap:
         DNS_ZONE: ""
         EXTERNAL_ACCESS_BASE_DOMAIN: ""
         EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS: ""
+        # Provider-reserved IPv4 range (first-last) for guest ingress VIPs.
+        # Required by the CI CaaS template (osac.templates.ocp_ci_small).
+        CI_GUEST_INGRESS_IP_RANGE: ""
         EXTERNAL_ACCESS_API_INTERNAL_NETWORK: ""
         HOSTED_CLUSTER_BASE_DOMAIN: ""
         HOSTED_CLUSTER_CONTROLLER_AVAILABILITY_POLICY: ""
@@ -483,8 +539,6 @@ bmf:
       secretNames:
         inventoryConfig: "osac-inventory-config-metal3-test"
         managementConfig: "osac-management-config-metal3-test"
-  configMaps:
-    profiles: "osac-profiles"
   env:
     aapInsecureSkipVerify: "true"
   bcm:
@@ -510,7 +564,6 @@ bmf:
     tokenSecretKey: "token"
     tokenValue: ""
     caCert: ""
-    clientAllowInsecureHTTP: false
     # Verify BMC TLS certificates on the BareMetalHosts the NetBox inventory
     # backend creates. The NetBox device custom field
     # osac_bmc_certificate_verification overrides it per device.

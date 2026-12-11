@@ -14,10 +14,14 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kubernetesfake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/internal/controller/registryprobe"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -250,4 +254,39 @@ var _ = It("resets Create authorization only after retry cleanup confirms absenc
 	Expect(w.BMICreateState).To(Equal(v1alpha1.WorkerBMICreateStateReserved), "retry not safely reserved: %+v", w)
 	Expect(w.BareMetalInstance.ID).To(Equal(""), "retry not safely reserved: %+v", w)
 	Expect(w.NextRetryTime).NotTo(BeNil(), "retry not safely reserved: %+v", w)
+})
+
+var _ = It("removes a reserved worker's probe resources before releasing the slot", func() {
+	r, _, co := workerReadHarness()
+	ctx := context.Background()
+	guest := kubernetesfake.NewSimpleClientset()
+	r.registryProbeGuestResolver = probeResolverFunc(func(context.Context, *v1alpha1.ClusterOrder) (registryprobe.GuestAPI, error) {
+		return registryprobe.GuestAPI{Client: guest}, nil
+	})
+	co.Spec.SupportsAutomaticCaaSEndpoints = true
+	Expect(r.Update(ctx, co)).To(Succeed())
+	co.Status.Workers[0].BareMetalInstance.ID = ""
+	co.Status.Workers[0].BMICreateState = v1alpha1.WorkerBMICreateStateReserved
+	co.Status.Workers[0].RegistryProbePrepared = true
+	Expect(r.Status().Update(ctx, co)).To(Succeed())
+
+	names, err := registryprobe.NamesFor(co, co.Status.Workers[0].Name, co.Status.Workers[0].AttemptCount)
+	Expect(err).NotTo(HaveOccurred())
+	_, err = guest.CoreV1().ConfigMaps(names.Namespace()).Create(ctx, &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: names.ConfigMapName(), Namespace: names.Namespace(),
+			Labels: map[string]string{clusterOrderIDLabel: co.Labels[clusterOrderIDLabel]},
+			Annotations: map[string]string{
+				tenantAnnotationKey:      tenantOf(co),
+				ownerReferenceAnnotation: "ClusterOrder/" + co.Name,
+			},
+		},
+	}, metav1.CreateOptions{})
+	Expect(err).NotTo(HaveOccurred())
+
+	gone, err := r.cleanupWorker(ctx, co, &co.Status.Workers[0])
+	Expect(err).NotTo(HaveOccurred())
+	Expect(gone).To(BeTrue())
+	_, err = guest.CoreV1().ConfigMaps(names.Namespace()).Get(ctx, names.ConfigMapName(), metav1.GetOptions{})
+	Expect(apierrors.IsNotFound(err)).To(BeTrue(), "reserved worker probe resources were not removed")
 })

@@ -96,6 +96,7 @@ type Tool struct {
 	kubeClient      crclient.Client
 	kubeClientSet   *kubernetes.Clientset
 	caPool          *trust.CertPool
+	caFiles         []string
 	kubeConfig      clientcmd.ClientConfig
 	internalView    *ToolView
 	externalView    *ToolView
@@ -215,9 +216,7 @@ func (b *ToolBuilder) findProjectDir() (result string, err error) {
 // Setup prepares the integration test environment. Assumes a pre-existing Kind cluster with
 // infrastructure (cert-manager, Keycloak, Envoy Gateway) and OSAC services already deployed
 // via `make dev-env`. Creates test users, tenants, service accounts, and gRPC/HTTP clients.
-func (t *Tool) Setup(ctx context.Context) error {
-	var err error
-
+func (t *Tool) Setup(ctx context.Context) (err error) {
 	// Check that the required host names are resolvable:
 	err = t.checkAddress(ctx, keycloakAddr)
 	if err != nil {
@@ -303,12 +302,19 @@ func (t *Tool) Setup(ctx context.Context) error {
 		return err
 	}
 
+	// Seed the quota defaults before the first tenant is created: the tenant reconciler gives
+	// each new tenant default networking, and the quota check refuses that VirtualNetwork
+	// create when the dimension has no default:
+	err = t.seedQuotaDefaults(ctx)
+	if err != nil {
+		return err
+	}
+
 	// Create the hub namespace:
 	err = t.createHubNamespace(ctx)
 	if err != nil {
 		return err
 	}
-
 	// Create the test tenants:
 	err = t.createTenants(ctx)
 	if err != nil {
@@ -619,6 +625,7 @@ func (t *Tool) loadCaBundle(ctx context.Context) error {
 		}
 		caFiles = append(caFiles, caFile)
 	}
+	t.caFiles = caFiles
 
 	// Create the CA pool:
 	t.caPool, err = trust.NewCertPool().
@@ -1470,7 +1477,10 @@ func (t *Tool) MakeUserConnection(ctx context.Context, username, password string
 	return t.makeGrpcConn(externalServiceAddr, tokenSource)
 }
 
-// makeGrpcConn creates a gRPC connection that automatically adds the token to the request.
+// makeGrpcConn creates a gRPC connection that automatically adds the token to the request. The
+// connection also seeds the quota defaults of the templated dimensions when the suite creates
+// a storage tier, a bare metal instance type or a GPU instance type through it (see
+// seedQuotaDefaultsForType).
 func (t *Tool) makeGrpcConn(addr string, tokenSource auth.TokenSource) (result *grpc.ClientConn, err error) {
 	userAgent := fmt.Sprintf("%s/%s", userAgent, version.Get())
 	result, err = network.NewGrpcClient().
@@ -1479,6 +1489,7 @@ func (t *Tool) makeGrpcConn(addr string, tokenSource auth.TokenSource) (result *
 		SetAddress(addr).
 		SetTokenSource(tokenSource).
 		SetUserAgent(userAgent).
+		AddUnaryInterceptor(t.seedQuotaDefaultsForType).
 		Build()
 	return
 }
@@ -1997,6 +2008,10 @@ func (t *Tool) UserTokenSource() auth.TokenSource {
 // CaPool returns the CA pool used by the integration clients.
 func (t *Tool) CaPool() *trust.CertPool {
 	return t.caPool
+}
+
+func (t *Tool) CAFiles() []string {
+	return t.caFiles
 }
 
 // Names of the command line tools:

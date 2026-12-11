@@ -101,11 +101,31 @@ def _ws_recv(ws: websocket.WebSocket, timeout: float) -> str | None:
     ws.settimeout(timeout)
     try:
         data = ws.recv()
+        if data == "":
+            raise websocket.WebSocketConnectionClosedException("Console WebSocket closed")
         if isinstance(data, bytes):
             return data.decode(errors="replace")
-        return data if data else None
+        return data
     except websocket.WebSocketTimeoutException:
         return None
+
+
+def _ws_verify_alive(ws: websocket.WebSocket, timeout: float = 10.0) -> None:
+    """Require a fresh pong so buffered console output cannot hide a closed session."""
+    payload = os.urandom(16)
+    ws.ping(payload)
+    deadline = time.monotonic() + timeout
+    while (remaining := deadline - time.monotonic()) > 0:
+        ws.settimeout(remaining)
+        try:
+            opcode, data = ws.recv_data(control_frame=True)
+        except websocket.WebSocketTimeoutException as exc:
+            raise AssertionError("Console WebSocket did not respond to ping with a pong") from exc
+        if opcode == websocket.ABNF.OPCODE_CLOSE:
+            raise websocket.WebSocketConnectionClosedException("Console WebSocket closed before pong")
+        if opcode == websocket.ABNF.OPCODE_PONG and data == payload:
+            return
+    raise AssertionError("Console WebSocket did not respond to ping with a pong")
 
 
 def _ws_try_connect(url: str, ticket: str) -> bool:
@@ -293,12 +313,13 @@ def _wait_for_login_prompt(
     recv: Callable[[float], str | None],
     timeout: float = 300.0,
     enter_interval: float = 15.0,
-) -> str:
+) -> None:
     """Send enter periodically and wait for 'login' prompt in console output.
 
-    Returns accumulated console output. Raises AssertionError on timeout.
+    Raises AssertionError on timeout.
     """
-    accumulated = ""
+    suffix = ""
+    received = 0
     deadline = time.monotonic() + timeout
     next_enter = time.monotonic()
 
@@ -312,15 +333,16 @@ def _wait_for_login_prompt(
         chunk = recv(min(remaining, 5.0))
 
         if chunk:
-            accumulated += chunk
-            truncated = chunk[:1024]
-            logger.info("Received %d bytes: %s%s", len(chunk), truncated, "..." if len(chunk) > 1024 else "")
-            if "login" in accumulated.lower():
-                logger.info("Found login prompt (%d bytes total)", len(accumulated))
-                return accumulated
+            received += len(chunk)
+            text = suffix + chunk
+            if "login" in text.lower():
+                logger.info("Found login prompt (%d characters total)", received)
+                return
+            # Keep just enough to recognize a prompt split across messages.
+            suffix = text[-4:]
 
     raise AssertionError(
-        f"Console did not show login prompt within {timeout:.0f}s. Received {len(accumulated)} bytes total."
+        f"Console did not show login prompt within {timeout:.0f}s. Received {received} characters total."
     )
 
 
@@ -336,6 +358,7 @@ def test_console_serial_websocket(console_vm: dict[str, str], grpc: GRPCClient, 
     ws = _ws_connect(url, session["ticket"])
     try:
         _wait_for_login_prompt(send=ws.send_binary, recv=lambda t, _ws=ws: _ws_recv(_ws, t))
+        _ws_verify_alive(ws)
     finally:
         with contextlib.suppress(Exception):
             ws.close()

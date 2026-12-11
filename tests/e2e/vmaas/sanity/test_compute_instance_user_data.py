@@ -74,20 +74,29 @@ def _wait_for_first_boot_banner(
 
 # Follow upstream updates within each guest's release series or stream.
 IMAGES = [
-    pytest.param("quay.io/containerdisks/ubuntu:24.04", cloud_config, id="ubuntu-24.04-cloud-init"),
-    pytest.param("quay.io/containerdisks/debian:12", cloud_config, id="debian-12-cloud-init"),
-    pytest.param("quay.io/containerdisks/almalinux:9", cloud_config, id="almalinux-9-cloud-init"),
-    pytest.param("quay.io/containerdisks/opensuse-leap:16.0", cloud_config, id="opensuse-leap-16-cloud-init"),
-    pytest.param("quay.io/fedora/fedora-coreos-kubevirt:stable", ignition_config, id="fedora-coreos-ignition"),
+    pytest.param("quay.io/containerdisks/ubuntu:24.04", cloud_config, None, id="ubuntu-24.04-cloud-init"),
+    pytest.param("quay.io/containerdisks/debian:12", cloud_config, None, id="debian-12-cloud-init"),
+    pytest.param("quay.io/containerdisks/almalinux:9", cloud_config, None, id="almalinux-9-cloud-init"),
+    pytest.param("quay.io/containerdisks/opensuse-leap:16.0", cloud_config, None, id="opensuse-leap-16-cloud-init"),
+    pytest.param("quay.io/fedora/fedora-coreos-kubevirt:stable", ignition_config, None, id="fedora-coreos-ignition"),
+    # OSAC-8912: Pin the standalone image and digest from the Fedora release archive.
+    pytest.param(
+        "https://dl.fedoraproject.org/pub/archive/fedora/linux/releases/41/Cloud/x86_64/images/"
+        "Fedora-Cloud-Base-Generic-41-1.4.x86_64.qcow2",
+        cloud_config,
+        "6205ae0c524b4d1816dbd3573ce29b5c44ed26c9fbc874fbe48c41c89dd0bac2",
+        id="fedora-41-https-qcow2",
+    ),
 ]
 if rhcos := os.environ.get("OSAC_E2E_RHCOS_IMAGE"):
-    IMAGES.append(pytest.param(rhcos, ignition_config, id="rhcos-ignition"))
+    IMAGES.append(pytest.param(rhcos, ignition_config, None, id="rhcos-ignition"))
 
 
-@pytest.mark.parametrize(("source_ref", "config"), IMAGES)
+@pytest.mark.parametrize(("source_ref", "config", "sha256_digest"), IMAGES)
 def test_compute_instance_applies_user_data(
     source_ref: str,
     config: Callable[[str], str],
+    sha256_digest: str | None,
     cli: OsacCLI,
     grpc: GRPCClient,
     k8s_hub_client: K8sClient,
@@ -97,8 +106,15 @@ def test_compute_instance_applies_user_data(
     tmp_path: Path,
     request: pytest.FixtureRequest,
 ) -> None:
+    is_http = sha256_digest is not None
+    k8s_virt_client: K8sClient | None = request.getfixturevalue("k8s_virt_client") if is_http else None
     image = unique_name("e2e-image")
-    image_id = grpc.create_disk_image(name=image, source_ref=source_ref)
+    image_id = grpc.create_disk_image(
+        name=image,
+        source_type="SOURCE_TYPE_HTTP_URL" if is_http else "SOURCE_TYPE_REGISTRY",
+        source_ref=source_ref,
+        sha256_digest=sha256_digest,
+    )
     request.addfinalizer(lambda: grpc.delete_disk_image(disk_image_id=image_id))
 
     banner = unique_name("osac-first-boot")
@@ -126,6 +142,16 @@ def test_compute_instance_applies_user_data(
     request.addfinalizer(delete_instance)
     cr = wait_for_cr(k8s=k8s_hub_client, uuid=instance)
     wait_for_running(k8s=k8s_hub_client, name=cr)
+    if k8s_virt_client is not None:
+        vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=cr)
+        assert vm_namespace, f"ComputeInstance {cr} did not report its VM namespace"
+        boot_dv = f"{cr}-root-disk"
+        dv = k8s_virt_client.get_json(resource="datavolume", name=boot_dv, namespace=vm_namespace)
+        assert dv["spec"]["source"]["http"]["url"] == source_ref
+        vmi = k8s_virt_client.get_json(resource="vmi", name=cr, namespace=vm_namespace)
+        boot_volume = next(volume for volume in vmi["spec"]["volumes"] if volume["name"] == "root-disk")
+        assert boot_volume["dataVolume"]["name"] == boot_dv
+
     # The console resolver reads Fulfillment state, which can lag the hub CR.
     poll_until(
         fn=lambda: grpc.get_compute_instance(ci_id=instance)["object"].get("status", {}).get("state"),

@@ -257,7 +257,9 @@ var _ = Describe("buildSpec", func() {
 			Expect(spec.UserDataSecretRef.Name).To(Equal("test-explicit-fields-user-data"))
 		})
 
-		It("Maps GuestOSFamily WINDOWS to 'windows' on CRD spec", func() {
+		DescribeTable("Projects the resolved DiskImage to the CRD spec", func(sourceType privatev1.SourceType, sourceRef string,
+			guestOS privatev1.GuestOSFamily, wantSourceType, wantGuestOS string,
+		) {
 			ctx := context.Background()
 			ctrl := gomock.NewController(GinkgoT())
 			DeferCleanup(ctrl.Finish)
@@ -297,11 +299,11 @@ var _ = Describe("buildSpec", func() {
 				Get(gomock.Any(), gomock.Any()).
 				Return(privatev1.DiskImagesGetResponse_builder{
 					Object: privatev1.DiskImage_builder{
-						Id: "windows-image",
+						Id: "resolved-image",
 						Spec: privatev1.DiskImageSpec_builder{
-							SourceType:    privatev1.SourceType_SOURCE_TYPE_REGISTRY,
-							SourceRef:     "quay.io/osac/win2022:latest",
-							GuestOsFamily: privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS,
+							SourceType:    sourceType,
+							SourceRef:     sourceRef,
+							GuestOsFamily: guestOS,
 						}.Build(),
 					}.Build(),
 				}.Build(), nil)
@@ -313,11 +315,11 @@ var _ = Describe("buildSpec", func() {
 					diskImagesClient:    mockDiskImagesClient,
 				},
 				computeInstance: privatev1.ComputeInstance_builder{
-					Id: "test-windows-guest",
+					Id: "test-guest-image",
 					Spec: privatev1.ComputeInstanceSpec_builder{
 						Template:     &privatev1.ComputeInstanceTemplateReference{Name: template},
 						InstanceType: &privatev1.InstanceTypeReference{Name: "standard-4-8"},
-						DiskImage:    &privatev1.DiskImageReference{Id: "windows-image"},
+						DiskImage:    &privatev1.DiskImageReference{Id: "resolved-image"},
 						NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
 							privatev1.ComputeNetworkAttachment_builder{Subnet: &privatev1.SubnetLocalReference{Id: subnetID}}.Build(),
 						},
@@ -329,10 +331,15 @@ var _ = Describe("buildSpec", func() {
 
 			spec, err := task.buildSpec(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(spec.GuestOSFamily).To(Equal("windows"))
-			Expect(spec.Image.SourceType).To(Equal(osacv1alpha1.ImageSourceTypeRegistry))
-			Expect(spec.Image.SourceRef).To(Equal("quay.io/osac/win2022:latest"))
-		})
+			Expect(spec.GuestOSFamily).To(Equal(wantGuestOS))
+			Expect(string(spec.Image.SourceType)).To(Equal(wantSourceType))
+			Expect(spec.Image.SourceRef).To(Equal(sourceRef))
+		},
+			Entry("registry Windows image", privatev1.SourceType_SOURCE_TYPE_REGISTRY, "quay.io/osac/win2022:latest",
+				privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, "registry", "windows"),
+			Entry("HTTPS Linux image", privatev1.SourceType_SOURCE_TYPE_HTTP_URL, "https://images.example.com/fedora.qcow2",
+				privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, "http-url", "linux"),
+		)
 
 		It("Returns error when DiskImage Get fails", func() {
 			ctx := context.Background()

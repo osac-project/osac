@@ -1069,6 +1069,8 @@ func mapSourceType(st privatev1.SourceType) osacv1alpha1.ImageSourceType {
 	switch st {
 	case privatev1.SourceType_SOURCE_TYPE_REGISTRY:
 		return osacv1alpha1.ImageSourceTypeRegistry
+	case privatev1.SourceType_SOURCE_TYPE_HTTP_URL:
+		return osacv1alpha1.ImageSourceTypeHTTPURL
 	default:
 		return osacv1alpha1.ImageSourceTypeRegistry
 	}

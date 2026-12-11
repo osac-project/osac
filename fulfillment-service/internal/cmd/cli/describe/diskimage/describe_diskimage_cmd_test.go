@@ -15,18 +15,41 @@ package diskimage
 
 import (
 	"bytes"
+	"context"
+	"io"
+	"log/slog"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	"github.com/osac-project/osac/fulfillment-service/internal/testing"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
+type diskImagesListServer struct {
+	publicv1.UnimplementedDiskImagesServer
+	image *publicv1.DiskImage
+}
+
+func (s *diskImagesListServer) List(context.Context, *publicv1.DiskImagesListRequest) (*publicv1.DiskImagesListResponse, error) {
+	return publicv1.DiskImagesListResponse_builder{Items: []*publicv1.DiskImage{s.image}}.Build(), nil
+}
+
+type closedOutput struct{}
+
+func (closedOutput) Write([]byte) (int, error) {
+	return 0, io.ErrClosedPipe
+}
+
 func formatDiskImage(di *publicv1.DiskImage) string {
+	GinkgoHelper()
 	var buf bytes.Buffer
-	renderDiskImage(&buf, di)
+	Expect(renderDiskImage(&buf, di)).To(Succeed())
 	return buf.String()
 }
 
@@ -40,6 +63,39 @@ var _ = Describe("Describe diskimage command", func() {
 	It("should have diskimages alias", func() {
 		cmd := Cmd()
 		Expect(cmd.Aliases).To(ContainElement("diskimages"))
+	})
+
+	It("reports stdout failures when describing an HTTP URL image", func() {
+		image := publicv1.DiskImage_builder{
+			Metadata: publicv1.Metadata_builder{Name: "http-url-image"}.Build(),
+			Spec: publicv1.DiskImageSpec_builder{
+				SourceType:   publicv1.SourceType_SOURCE_TYPE_HTTP_URL,
+				SourceRef:    "https://images.example.com/fedora.qcow2",
+				Sha256Digest: new("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"),
+			}.Build(),
+		}.Build()
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		publicv1.RegisterDiskImagesServer(server.Registrar(), &diskImagesListServer{image: image})
+		server.Start()
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
+		Expect(err).NotTo(HaveOccurred())
+		settings.SetAddress(server.Address())
+		settings.SetPlaintext(true)
+		console, err := terminal.NewConsole().SetLogger(logger).SetStdout(closedOutput{}).SetStderr(io.Discard).Build()
+		Expect(err).NotTo(HaveOccurred())
+		ctx := logging.LoggerIntoContext(context.Background(), logger)
+		ctx = config.SettingsIntoContext(ctx, settings)
+		ctx = terminal.ConsoleIntoContext(ctx, console)
+
+		cmd := Cmd()
+		cmd.SetContext(ctx)
+		cmd.SetArgs([]string{image.GetMetadata().GetName()})
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		Expect(cmd.Execute()).To(MatchError(io.ErrClosedPipe))
 	})
 })
 

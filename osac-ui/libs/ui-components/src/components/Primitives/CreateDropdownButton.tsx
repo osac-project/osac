@@ -3,12 +3,12 @@ import { Link } from 'react-router-dom';
 import { Dropdown, DropdownItem, DropdownList, MenuToggle } from '@patternfly/react-core';
 import PlusIcon from '@patternfly/react-icons/dist/esm/icons/plus-icon';
 
-export interface CreateDropdownButtonItem {
+interface CreateDropdownButtonItem {
   to: string;
   title: string;
 }
 
-export interface CreateDropdownButtonProps extends Omit<
+interface CreateDropdownButtonProps extends Omit<
   ComponentPropsWithRef<typeof MenuToggle>,
   'children' | 'isExpanded' | 'icon' | 'variant' | 'onClick'
 > {

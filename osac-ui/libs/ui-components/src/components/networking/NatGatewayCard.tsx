@@ -30,7 +30,7 @@ import { defaultResourceDeleteReason } from '../../utils/networking';
 import { Timestamp } from '../Primitives/Timestamp';
 import QueryErrorState from '../Resource/QueryErrorState';
 
-export interface NatGatewayCardProps {
+interface NatGatewayCardProps {
   natAddress?: string;
   natGateway?: NATGateway;
   isLoading?: boolean;

@@ -1,7 +1,7 @@
 import { useSession } from './use-session';
 import { type CelFilter, cel } from '../api/cel';
 
-export interface ProjectScopedResource {
+interface ProjectScopedResource {
   metadata?: {
     project: string;
   };

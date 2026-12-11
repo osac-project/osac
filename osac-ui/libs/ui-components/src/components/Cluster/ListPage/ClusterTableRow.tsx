@@ -9,13 +9,7 @@ import ClusterActionsMenu from '../ClusterActionsMenu';
 import { formatClusterCreatedAt } from './clusterDisplay';
 import { ClusterStatusLabel } from './ClusterStatusLabel';
 
-export type ClusterTableColumn =
-  | 'name'
-  | 'status'
-  | 'project'
-  | 'configuration'
-  | 'created'
-  | 'actions';
+type ClusterTableColumn = 'name' | 'status' | 'project' | 'configuration' | 'created' | 'actions';
 
 interface ClusterTableRowProps {
   cluster: Cluster;

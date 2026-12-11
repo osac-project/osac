@@ -20,7 +20,7 @@ export interface ExternalIpAttachedTarget {
   href: string;
 }
 
-export const uniqueIds = (values: Array<string | undefined>): string[] => [
+const uniqueIds = (values: Array<string | undefined>): string[] => [
   ...new Set(values.filter((id): id is string => Boolean(id))),
 ];
 
@@ -50,7 +50,7 @@ export const natGatewayExternalIpIdsFilter = (ids: readonly string[]) =>
 export const externalIpPoolId = (externalIp: ExternalIP): string | undefined =>
   externalIp.spec?.pool?.id;
 
-export const attachedTargetFromAttachment = (
+const attachedTargetFromAttachment = (
   attachment: ExternalIPAttachment,
 ): ExternalIpAttachedTarget | undefined => {
   const target = attachment.spec?.target;
@@ -78,7 +78,7 @@ export const attachedTargetFromAttachment = (
   return undefined;
 };
 
-export const attachedTargetFromNatGateway = (
+const attachedTargetFromNatGateway = (
   natGateway: NATGateway,
 ): ExternalIpAttachedTarget | undefined => {
   const virtualNetworkId = natGateway.spec?.virtualNetwork?.id;
@@ -115,7 +115,7 @@ export const buildAttachedTargetsByExternalIpId = (
   return byExternalIpId;
 };
 
-export const buildPoolsById = (pools: readonly ExternalIPPool[]): Record<string, ExternalIPPool> =>
+const buildPoolsById = (pools: readonly ExternalIPPool[]): Record<string, ExternalIPPool> =>
   Object.fromEntries(pools.map((pool) => [pool.id, pool]));
 
 export const useExternalIpJoins = (externalIps: readonly ExternalIP[]) => {

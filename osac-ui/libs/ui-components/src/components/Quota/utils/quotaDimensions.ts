@@ -184,7 +184,7 @@ export const filterQuotaDimensions = <T extends { id: string }>(
   enabledServices: readonly ServiceTier[],
 ): T[] => dimensions.filter((dimension) => isQuotaDimensionEnabled(dimension.id, enabledServices));
 
-export type QuotaTone = 'danger' | 'warning' | 'success' | 'info';
+type QuotaTone = 'danger' | 'warning' | 'success' | 'info';
 
 /** Percentage of a limit in use, or undefined when no limit applies. */
 export const quotaPercent = (usage: bigint, limit: bigint): number | undefined => {
@@ -212,10 +212,10 @@ export const quotaTone = (usage: bigint, limit: bigint): QuotaTone => {
   return 'success';
 };
 
-export type QuotaStatus = 'blocked' | 'over' | 'at' | 'critical' | 'near' | 'ok';
+type QuotaStatus = 'blocked' | 'over' | 'at' | 'critical' | 'near' | 'ok';
 
 /** The one status model every quota table uses; the tone bands agree with it. */
-export const quotaStatus = (usage: bigint, limit: bigint): QuotaStatus => {
+const quotaStatus = (usage: bigint, limit: bigint): QuotaStatus => {
   if (limit <= 0n) {
     return usage > 0n ? 'over' : 'blocked';
   }
@@ -271,7 +271,7 @@ export const projectQuotaCeilings = (
  * The usage a project limit is enforced against: the project's own usage plus
  * every descendant's. A parent project covers its whole subtree.
  */
-export const projectSubtreeUsage = (
+const projectSubtreeUsage = (
   usage: QuotaUsageReport | undefined,
   project: string,
 ): Map<string, bigint> => {

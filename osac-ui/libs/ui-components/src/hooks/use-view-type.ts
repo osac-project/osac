@@ -1,12 +1,12 @@
 import { useUserPreferences } from '@osac/ui-components/hooks/use-user-preferences';
 
-export const VIEW_TYPE_PREF = 'view-type';
+const VIEW_TYPE_PREF = 'view-type';
 
-export type ViewType = 'cards' | 'list';
+type ViewType = 'cards' | 'list';
 
-export const DEFAULT_VIEW_TYPE: ViewType = 'cards';
+const DEFAULT_VIEW_TYPE: ViewType = 'cards';
 
-export const isViewType = (value?: string | null): value is ViewType =>
+const isViewType = (value?: string | null): value is ViewType =>
   value === 'cards' || value === 'list';
 
 export const getViewTypePrefKey = (pageKey: string) => `${pageKey}-${VIEW_TYPE_PREF}`;

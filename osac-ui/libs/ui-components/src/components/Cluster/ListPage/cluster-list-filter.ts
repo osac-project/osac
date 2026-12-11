@@ -3,7 +3,7 @@ import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 
 import { type ClusterStatusFilter, clusterStatusFilterToState } from './clusterDisplay';
 
-export type ClusterListFilterCriteria = {
+type ClusterListFilterCriteria = {
   search?: string;
   status?: ClusterStatusFilter;
   observedVersions?: readonly string[];

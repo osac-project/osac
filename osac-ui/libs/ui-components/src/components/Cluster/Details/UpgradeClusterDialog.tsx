@@ -26,7 +26,7 @@ import { SelectField } from '../../Form/SelectField';
 import ExternalLink from '../../Primitives/ExternalLink';
 import { isDeprecatedVersion, versionDisplayName } from '../CreateWizard/versionUtils';
 
-export interface UpgradeClusterDialogProps {
+interface UpgradeClusterDialogProps {
   clusterId: string;
   currentVersion?: string;
   eligibleVersions: ClusterVersion[];

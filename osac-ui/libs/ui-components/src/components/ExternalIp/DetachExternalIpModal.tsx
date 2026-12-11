@@ -7,7 +7,7 @@ import { useDeleteResource, useInvalidateServiceQueries } from '../../api/use-re
 import { useTranslation } from '../../hooks/useTranslation';
 import DeleteResourceModal from '../Resource/DeleteResourceModal';
 
-export interface ExternalIpDetachModalProps {
+interface ExternalIpDetachModalProps {
   attachment: ExternalIPAttachment;
   label: ReactNode;
   onClose: () => void;

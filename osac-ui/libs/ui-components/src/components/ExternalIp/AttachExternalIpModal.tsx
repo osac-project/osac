@@ -16,7 +16,7 @@ import {
   emptyResourceSelectValue,
 } from '../Form/ResourceSelectField';
 
-export interface ExternalIpAttachModalProps {
+interface ExternalIpAttachModalProps {
   title: string;
   emptyDescription: string;
   project?: string;

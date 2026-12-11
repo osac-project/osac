@@ -9,7 +9,7 @@ import ResourceDetailsPage from '../Resource/ResourceDetailsPage';
 
 import './VmConsolePage.css';
 
-export const VmConsolePage = () => {
+const VmConsolePage = () => {
   const { t } = useTranslation();
   const { id = '' } = useParams<{ id: string }>();
   const query = useGetResource(ComputeInstances, { id }, { enabled: Boolean(id) });

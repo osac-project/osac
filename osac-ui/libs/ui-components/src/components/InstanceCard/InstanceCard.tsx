@@ -18,7 +18,7 @@ interface InstanceCardProps {
   actionButton?: ReactNode;
 }
 
-export const InstanceTypeIcon: FC<{ kind?: InstanceKind }> = ({ kind }) => {
+const InstanceTypeIcon: FC<{ kind?: InstanceKind }> = ({ kind }) => {
   switch (kind) {
     case 'cluster':
       return <RhUiClusterIcon />;

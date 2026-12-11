@@ -4,7 +4,6 @@ import * as yup from 'yup';
 import { buildNetworkAttachmentSchemas } from '@osac/ui-components/validation/network-attachment';
 import { resourceNameSchema } from '@osac/ui-components/validation/resource-name';
 
-import type { ClusterNodeSetRow } from './fields';
 import { buildCidrSchema } from '../../../validation/cidr-validation';
 import type { ProvisioningFieldValue } from '../../ProvisioningWizard/fields/provisioningFieldValue';
 import {
@@ -112,5 +111,3 @@ export const buildClusterStepSchema = (
       return undefined;
   }
 };
-
-export type { ClusterNodeSetRow };

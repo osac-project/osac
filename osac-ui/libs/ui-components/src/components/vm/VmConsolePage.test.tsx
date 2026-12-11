@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComputeInstance } from '@osac/types';
 import { ComputeInstanceState, ComputeInstances } from '@osac/types';
 
-import { VmConsolePage } from './VmConsolePage';
+import VmConsolePage from './VmConsolePage';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
 const mocks = vi.hoisted(() => ({ useGetResource: vi.fn() }));

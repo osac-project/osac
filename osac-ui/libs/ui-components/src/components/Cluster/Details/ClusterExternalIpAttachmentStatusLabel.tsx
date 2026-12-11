@@ -54,7 +54,7 @@ const resolveAttachmentStatus = (
     : statusMap[ExternalIPAttachmentState.EXTERNAL_IP_ATTACHMENT_STATE_UNSPECIFIED];
 };
 
-export interface ClusterExternalIpAttachmentStatusLabelProps {
+interface ClusterExternalIpAttachmentStatusLabelProps {
   attachment?: ExternalIPAttachment;
   autoAttachmentRequested: boolean;
 }

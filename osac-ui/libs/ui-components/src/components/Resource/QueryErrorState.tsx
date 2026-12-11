@@ -12,7 +12,7 @@ import UnauthorizedErrorState from './UnauthorizedErrorState';
 import { getErrorMessage } from '../../utils/error';
 import { isUnauthorizedError } from '../../utils/unauthorizedError';
 
-export interface QueryErrorAction {
+interface QueryErrorAction {
   label: string;
   onClick: () => void;
   variant?: 'primary' | 'link';

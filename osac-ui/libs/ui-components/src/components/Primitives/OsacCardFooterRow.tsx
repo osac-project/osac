@@ -1,7 +1,7 @@
 import { ReactNode } from 'react';
 import { Flex, FlexItem } from '@patternfly/react-core';
 
-export interface OsacCardFooterRowProps {
+interface OsacCardFooterRowProps {
   term: ReactNode;
   description?: ReactNode;
 }

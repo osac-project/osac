@@ -19,7 +19,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import CatalogFieldEditabilityLabel from '../catalog/CatalogFieldEditabilityLabel';
 import type { ProvisioningFieldValue } from '../ProvisioningWizard/fields/provisioningFieldValue';
 
-export interface CatalogReviewChange {
+interface CatalogReviewChange {
   after: string;
   before: string;
   label: string;

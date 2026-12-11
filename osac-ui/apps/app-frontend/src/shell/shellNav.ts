@@ -22,9 +22,9 @@ export type NavSection = {
   children: NavLink[];
 };
 
-export type NavRow = NavSection | NavLink;
+type NavRow = NavSection | NavLink;
 
-export const filterNavRowsByServices = (
+const filterNavRowsByServices = (
   rows: NavRow[],
   enabledServices: readonly ServiceTier[],
 ): NavRow[] =>

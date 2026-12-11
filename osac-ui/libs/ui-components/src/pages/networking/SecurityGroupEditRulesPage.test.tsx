@@ -13,7 +13,7 @@ import {
   SecurityGroupsUpdateResponseSchema,
 } from '@osac/types';
 
-import { SecurityGroupEditRulesPage } from './SecurityGroupEditRulesPage';
+import SecurityGroupEditRulesPage from './SecurityGroupEditRulesPage';
 import type { MockTransportOverrides } from '../../test-utils/createMockConnectTransport';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 

@@ -33,7 +33,7 @@ export const adminInstanceTypeLifecycleFilterLabel = (
   }
 };
 
-export type AdminInstanceTypeListFilterCriteria = {
+type AdminInstanceTypeListFilterCriteria = {
   search?: string;
   lifecycles?: readonly AdminInstanceTypeLifecycleFilter[];
 };

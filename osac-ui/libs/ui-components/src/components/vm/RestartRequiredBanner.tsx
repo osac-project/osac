@@ -9,7 +9,7 @@ import {
 
 import { useTranslation } from '../../hooks/useTranslation';
 
-export const hasRestartRequiredCondition = (vm: ComputeInstance): boolean =>
+const hasRestartRequiredCondition = (vm: ComputeInstance): boolean =>
   (vm.status?.conditions ?? []).some(
     (condition) =>
       condition.type === ComputeInstanceConditionType.RESTART_REQUIRED &&

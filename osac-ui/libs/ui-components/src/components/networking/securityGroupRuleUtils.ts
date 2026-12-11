@@ -13,7 +13,7 @@ import { intSchema } from '@osac/ui-components/validation/number';
 
 import { buildCidrSchema } from '../../validation/cidr-validation';
 
-export interface RuleFormValues {
+interface RuleFormValues {
   protocol: number;
   portFrom?: number;
   portTo?: number;

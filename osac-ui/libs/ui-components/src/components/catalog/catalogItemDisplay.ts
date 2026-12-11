@@ -99,7 +99,7 @@ export const selectCatalogItemValue = <TVm, TBm, TCluster>(
   }
 };
 
-export const searchableCatalogItemText = (item: CatalogItem): string => {
+const searchableCatalogItemText = (item: CatalogItem): string => {
   const labels = item.metadata?.labels ?? {};
 
   return [item.metadata?.name, ...Object.entries(labels).map(([key, value]) => `${key} ${value}`)]

@@ -22,9 +22,10 @@ in `osac-aap/Makefile`.
 
 - `fulfillment_trust_sync` ([OSAC-7593](https://redhat.atlassian.net/browse/OSAC-7593))
   uses a fresh disposable Kind cluster for each invocation. It checks exact
-  ConfigMap data and annotations, a hash-triggered rollout of the selected
-  Deployment, repeat execution, and rejection of an unapproved ConfigMap name
-  before mutation. From `tests/integration/`, point `KUBECONFIG` and
+  ConfigMap data and annotations, the selected Deployment's template hash and
+  replica convergence, repeat execution, and rejection of an unapproved
+  ConfigMap name before mutation. Verifying replacement of a pre-existing Pod
+  requires a separate test. From `tests/integration/`, point `KUBECONFIG` and
   `K8S_AUTH_KUBECONFIG` at the same disposable cluster and run:
 
   ```bash

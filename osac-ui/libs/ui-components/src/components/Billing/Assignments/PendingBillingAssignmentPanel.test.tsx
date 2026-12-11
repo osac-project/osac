@@ -29,6 +29,7 @@ describe('PendingBillingAssignmentPanel', () => {
     );
 
     expect(screen.getByText('Billing verification requires action')).toBeInTheDocument();
+    expect(screen.getByText('BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED')).toBeInTheDocument();
     expect(screen.getByText('native-42')).toBeInTheDocument();
   });
 

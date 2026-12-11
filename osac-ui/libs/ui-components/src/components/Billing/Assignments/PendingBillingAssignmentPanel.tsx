@@ -12,6 +12,7 @@ import {
 
 import type { BillingAccount, TenantBillingAssignment } from '@osac/types/private';
 
+import { PENDING_REMEDIATION_REASON } from './billingAssignment';
 import { useTranslation } from '../../../hooks/useTranslation';
 
 interface PendingBillingAssignmentPanelProps {
@@ -49,6 +50,10 @@ const PendingBillingAssignmentPanel = ({
           )}
         </Content>
         <DescriptionList>
+          <DescriptionListGroup>
+            <DescriptionListTerm>{t('Reason')}</DescriptionListTerm>
+            <DescriptionListDescription>{PENDING_REMEDIATION_REASON}</DescriptionListDescription>
+          </DescriptionListGroup>
           <DescriptionListGroup>
             <DescriptionListTerm>{t('External billing account ID')}</DescriptionListTerm>
             <DescriptionListDescription>

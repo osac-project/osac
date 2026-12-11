@@ -20,6 +20,10 @@ import {
   createMockConnectTransport,
 } from '@osac/ui-components/test-utils/createMockConnectTransport';
 
+import {
+  BILLING_ASSIGNMENT_CURRENT_LIST_FILTER,
+  isCurrentAssignment,
+} from './Assignments/billingAssignment';
 import { BillingPage } from './BillingPage';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
@@ -185,7 +189,13 @@ const renderBillingPage = (
       },
       onTenantBillingAssignmentsList: (req) => {
         calls.assignments += 1;
-        return overrides.onTenantBillingAssignmentsList?.(req) ?? { items: assignments };
+        return (
+          overrides.onTenantBillingAssignmentsList?.(req) ?? {
+            items: assignments.filter(
+              (assignment) => !req.filter || isCurrentAssignment(assignment),
+            ),
+          }
+        );
       },
       onTenantBillingAssignmentUpdate: (req) =>
         overrides.onTenantBillingAssignmentUpdate?.(req) ?? { object: req.object },
@@ -461,6 +471,19 @@ describe('BillingPage', () => {
     expect(within(table).queryByRole('columnheader', { name: 'Actions' })).not.toBeInTheDocument();
     expect(within(table).queryByRole('columnheader', { name: 'Approval' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Assign tenant' })).not.toBeInTheDocument();
+  });
+
+  it('requests current assignments with the documented CEL filter', async () => {
+    const requestFilters: (string | undefined)[] = [];
+    renderBillingPage({
+      onTenantBillingAssignmentsList: (request) => {
+        requestFilters.push(request.filter);
+        return { items: assignments.filter(isCurrentAssignment) };
+      },
+    });
+
+    await screen.findByRole('grid', { name: 'Linked tenants' });
+    expect(requestFilters).toEqual([BILLING_ASSIGNMENT_CURRENT_LIST_FILTER]);
   });
 
   it('shows a loading state while the provider status is pending', () => {

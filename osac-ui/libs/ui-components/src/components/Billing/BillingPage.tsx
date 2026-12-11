@@ -20,7 +20,7 @@ import {
 
 import BillingAccountsSection from './AccountsList/BillingAccountsSection';
 import BillingSummaryCards from './AccountsList/BillingSummaryCards';
-import { isCurrentAssignment } from './Assignments/billingAssignment';
+import { BILLING_ASSIGNMENT_CURRENT_LIST_FILTER } from './Assignments/billingAssignment';
 import BillingAssignmentErrorAlert from './Assignments/BillingAssignmentErrorAlert';
 import BillingLinkedTenantsSection from './Assignments/BillingLinkedTenantsSection';
 import { useBillingAssignmentActions } from './Assignments/useBillingAssignmentActions';
@@ -50,7 +50,11 @@ export const BillingPage = () => {
     { filter: BILLING_ACCOUNT_LIST_FILTER },
     { enabled: billingConfigured },
   );
-  const assignments = useListResource(TenantBillingAssignments, {}, { enabled: billingConfigured });
+  const assignments = useListResource(
+    TenantBillingAssignments,
+    { filter: BILLING_ASSIGNMENT_CURRENT_LIST_FILTER },
+    { enabled: billingConfigured },
+  );
   const tenants = useListResource(Tenants, {}, { enabled: billingConfigured });
   const actions = useBillingAssignmentActions({
     refetchAccounts: accounts.refetch,
@@ -71,8 +75,7 @@ export const BillingPage = () => {
   const accountList = (accounts.data?.items ?? []).filter(
     (account) => (account.status?.displayName ?? '').trim() !== '',
   );
-  const assignmentList = assignments.data?.items ?? [];
-  const currentAssignments = assignmentList.filter(isCurrentAssignment);
+  const currentAssignments = assignments.data?.items ?? [];
   const tenantList = tenants.data?.items ?? [];
   const accountsById = new Map(accountList.map((account) => [account.id, account]));
   const tenantNames = new Map(

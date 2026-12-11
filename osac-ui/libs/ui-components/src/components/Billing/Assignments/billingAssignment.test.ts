@@ -8,6 +8,7 @@ import {
 } from '@osac/types/private';
 
 import {
+  BILLING_ASSIGNMENT_CURRENT_LIST_FILTER,
   assignmentUpdateObject,
   hasPendingRemediation,
   isCurrentAssignment,
@@ -55,6 +56,12 @@ describe('assignmentUpdateObject', () => {
       id: 'assignment-1',
       spec: { billingAccount: { id: 'account-new' } },
     });
+  });
+});
+
+describe('BILLING_ASSIGNMENT_CURRENT_LIST_FILTER', () => {
+  it('asks the server for assignments without an effective-to timestamp', () => {
+    expect(BILLING_ASSIGNMENT_CURRENT_LIST_FILTER).toBe('!has(this.status.effective_to_timestamp)');
   });
 });
 

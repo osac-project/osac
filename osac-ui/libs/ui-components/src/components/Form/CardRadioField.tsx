@@ -15,7 +15,7 @@ import { getVisibleFieldError } from './fieldError';
 import { useShowFieldValidationErrors } from './FieldValidationContext';
 import { FormFieldHelper } from './FormFieldHelper';
 
-export interface CardRadioFieldOption<T extends string = string> {
+interface CardRadioFieldOption<T extends string = string> {
   value: T;
   title: string;
   description: string;

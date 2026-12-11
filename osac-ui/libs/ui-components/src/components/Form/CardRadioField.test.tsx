@@ -3,9 +3,9 @@ import userEvent from '@testing-library/user-event';
 import { Formik } from 'formik';
 import { describe, expect, it, vi } from 'vitest';
 
-import CardRadioField, { type CardRadioFieldOption } from './CardRadioField';
+import CardRadioField from './CardRadioField';
 
-const options: CardRadioFieldOption<'link' | 'later'>[] = [
+const options: { value: 'link' | 'later'; title: string; description: string }[] = [
   { value: 'link', title: 'Link now', description: 'Choose an account.' },
   { value: 'later', title: 'Set up later', description: 'Link an account another time.' },
 ];

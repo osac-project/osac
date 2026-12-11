@@ -6,7 +6,7 @@ import { billingAccountDisplayName } from '../../Billing/billingAccount';
 
 export const EXTERNAL_BILLING_ID_MAX_LENGTH = 256;
 
-export type TenantBillingChoice = 'link' | 'later';
+type TenantBillingChoice = 'link' | 'later';
 
 export interface TenantValues {
   name: string;

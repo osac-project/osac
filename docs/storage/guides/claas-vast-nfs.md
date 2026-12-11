@@ -1,0 +1,352 @@
+# VAST NFS storage on CLaaS clusters
+
+How a VAST-backed NFS StorageTier reaches a tenant's hosted (CLaaS) cluster,
+what happens between a PersistentVolumeClaim and a mounted share, and where to
+look when a step fails.
+
+"Hub" is the management cluster. "Hosted cluster" is the tenant's CLaaS
+cluster. The Cloud Provider Admin (CSP) works on the hub and on VAST. The
+tenant works on the hosted cluster only.
+
+## Who does what
+
+```mermaid
+flowchart LR
+    subgraph vast [VAST, prepared by the CSP]
+        policy[VAST tenant, tenant-admin account,<br/>VIP pool, NFS view policy]
+        share[One view, quota and directory<br/>per volume]
+    end
+    subgraph hub [Hub]
+        api[Fulfillment API<br/>backend, tier, tenant VAST settings]
+        op[osac-operator]
+        ctrl[OSAC CSI controller<br/>one per hosted cluster]
+        vendor[VAST NFS controller]
+    end
+    subgraph hosted [Hosted cluster]
+        sc[StorageClass<br/>osac-TENANT-TIER]
+        pvc[PVC, PV, pods]
+        node[OSAC CSI node plugin<br/>VAST NFS node plugin]
+    end
+    pvc -- claim --> ctrl
+    ctrl -- create Volume --> api
+    api --> op
+    op -- tenant credential --> vendor
+    vendor -- create and delete --> share
+    node -- NFS mount, no credential --> share
+```
+
+| Responsibility | Where | Uses the tenant's VAST credential |
+|---|---|---|
+| Hold the tenant's VAST settings and credential | Hub, SecretsService | Stores it |
+| Create and delete the share (view, quota, directory) | Hub: operator and VAST NFS controller | Yes, sent with each request |
+| Turn a PVC into an OSAC Volume | Hub: OSAC CSI controller for that cluster | No |
+| Create the StorageClass | Hub automation, writing to the hosted cluster | No |
+| Mount the share into a pod | Hosted cluster: OSAC CSI and VAST NFS node plugins | No |
+
+No VAST credential is placed on the hosted cluster. The StorageClass and the
+PV carry no secret.
+
+## Setup
+
+### On VAST
+
+The CSP prepares a VAST tenant, a tenant-admin account, a VIP pool with a
+DNS name, and an NFS view policy, and turns on trash folder access. The
+[CSP prerequisites](claas-vast-file-prerequisites.md) list each item, how to
+check it, and [what to hand over](claas-vast-file-prerequisites.md#what-to-hand-over-to-osac).
+
+### In OSAC
+
+All of these are done by the CSP.
+
+| Step | How |
+|---|---|
+| Register the VAST StorageBackend with its management endpoint | [StorageBackend](../concepts/storagebackend.md) |
+| Create an NFS StorageTier on that backend | [StorageTier](../concepts/storagetier.md) |
+| Supply the tenant's VAST settings and credential | [VAST NFS preparation for CLaaS](tenant-onboarding.md#vast-nfs-preparation-for-claas) |
+| Only when quota enforcement is on: give the tenant storage limits | [Quota limits](#quota-limits) |
+| Turn on the per-cluster CSI install | `osac` chart value `operator.csiInstall.enabled: true` |
+| Route NFS volumes to the hub VAST NFS controller | `osac` chart value `operator.vendorControllers`, key `vast/nfs`, value `vast-csi-controller-nfs.osac-csi-backends.svc:50051` |
+| Have the CSI install job add the VAST NFS pieces | AAP configuration: `OSAC_CLUSTER_CSI_INSTALL_VAST_NFS_ENABLED=true` |
+| Run the hub VAST NFS controller | Either install the `csi-backends` chart with `vast.protocols.nfs.enabled`, or let the install job manage it: `OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_ENABLED=true` and `OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_CHART_VERSION` |
+
+The tenant's settings are one Secret per OSAC tenant and backend, named
+`<tenant>--<backend>`. Use placeholders like the ones in the onboarding
+guide; never put a real password in a file you keep.
+
+### Quota limits
+
+Quota enforcement is off by default (`global.quota.enabled: false`). When it
+is on, a tenant with no limit has a limit of 0 and every volume is refused
+with `FailedPrecondition`, reason `QUOTA_EXCEEDED`. Give the tenant two
+limits, one for the number of volumes and one for the tier's capacity in GiB.
+Create each with the private QuotaLimits API (`QuotaLimits/Create`, or `POST
+/api/private/v1/quota_limits`):
+
+```json
+{
+  "metadata": {"name": "acme-storage-volumes", "tenant": "acme"},
+  "spec": {"dimension": "storage.volumes", "value": 10, "scope": "QUOTA_SCOPE_TENANT"}
+}
+```
+
+```json
+{
+  "metadata": {"name": "acme-storage-gold-gib", "tenant": "acme"},
+  "spec": {"dimension": "storage.gold.gib", "value": 100, "scope": "QUOTA_SCOPE_TENANT"}
+}
+```
+
+### Network
+
+| From | To | Why |
+|---|---|---|
+| Hub | VAST management endpoint, HTTPS | Create and delete shares |
+| Hosted cluster workers | The mount address in `endpoints.data`: TCP 2049, and the NFSv3 mount port when the view policy serves NFSv3 | Mount the share |
+| Hosted cluster workers | DNS that resolves the mount address, when it is a name | Mount the share |
+
+Workers never call the VAST management endpoint.
+
+## How a tier becomes a StorageClass
+
+```mermaid
+sequenceDiagram
+    participant CO as ClusterOrder
+    participant O as osac-operator
+    participant A as AAP
+    participant H as Hub
+    participant G as Hosted cluster
+    CO->>O: Phase is Ready
+    O->>A: CSI install job
+    A->>G: OSAC CSI node plugin, VAST NFS node plugin, CSIDriver
+    A->>H: OSAC CSI controller for this cluster
+    A-->>O: job succeeded
+    O->>CO: CSIDriverReady is True
+    O->>A: cluster storage job
+    A->>G: StorageClass osac-TENANT-TIER
+    A-->>O: job succeeded
+    O->>CO: ClusterStorageReady is True
+```
+
+The storage job waits for `CSIDriverReady`. It also waits for the tenant's
+VAST settings: until the Secret exists, `ClusterStorageReady` is `False` with
+reason `VASTNFSPreparationNotReady`.
+
+The StorageClass names the tier and the tenant and nothing about VAST:
+
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: osac-acme-gold
+  labels:
+    osac.openshift.io/tenant: acme
+    osac.openshift.io/storage-tier: gold
+    osac.openshift.io/storage-protocol: nfs
+provisioner: csi.osac.openshift.io
+parameters:
+  tier: gold
+  tenant: acme
+  osac.openshift.io/tenant: acme
+  osac.openshift.io/storage-tier: gold
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+```
+
+## Lifecycle of a volume
+
+```mermaid
+sequenceDiagram
+    participant T as Tenant
+    participant G as Hosted cluster
+    participant C as OSAC CSI controller (hub)
+    participant F as Fulfillment API and operator (hub)
+    participant V as VAST NFS controller (hub)
+    participant S as VAST
+    T->>G: Create PVC
+    G->>C: CreateVolume (tier, tenant)
+    C->>F: Create Volume
+    F->>V: CreateVolume with the tenant's credential
+    V->>S: View, quota, directory
+    F-->>C: Volume available
+    C-->>G: PV with volume id, root_export, mount address
+    Note over G: PVC is Bound
+    T->>G: Create pod
+    G->>S: Node plugins mount the share, no credential
+    T->>G: Delete PVC
+    G->>C: DeleteVolume
+    C->>F: Delete Volume
+    F->>V: DeleteVolume with the tenant's credential
+    V->>S: Remove view, quota, directory
+    Note over G: PV is removed
+```
+
+- The OSAC CSI controller refuses a StorageClass that names a tenant other
+  than the cluster's.
+- The share is `<root_export>/<volume id>` on the mount address. Both come
+  from the tenant's VAST settings.
+- Attach does nothing for NFS. The OSAC CSI node plugin hands the mount to
+  the VAST NFS node plugin.
+
+## Example: ReadWriteMany across two workers
+
+Run as the tenant, logged in to the hosted cluster with rights to create a
+project. Replace the StorageClass name and the two worker names.
+
+```shell
+oc new-project nfs-demo
+oc get nodes -l node-role.kubernetes.io/worker
+```
+
+Save as `nfs-demo.yaml`:
+
+```yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shared
+  namespace: nfs-demo
+spec:
+  accessModes: ["ReadWriteMany"]
+  storageClassName: osac-acme-gold
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: writer
+  namespace: nfs-demo
+spec:
+  nodeName: <worker-1>
+  containers:
+    - name: c
+      image: docker.io/library/busybox:1.36
+      command: ["sh", "-c", "echo hello-from-writer > /data/demo.txt && sync && sleep 3600"]
+      volumeMounts:
+        - name: data
+          mountPath: /data
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: shared
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: reader
+  namespace: nfs-demo
+spec:
+  nodeName: <worker-2>
+  containers:
+    - name: c
+      image: docker.io/library/busybox:1.36
+      command: ["sleep", "3600"]
+      volumeMounts:
+        - name: data
+          mountPath: /data
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: shared
+```
+
+Bind the claim, then read on one worker what the other wrote:
+
+```shell
+oc apply -f nfs-demo.yaml
+oc -n nfs-demo wait pvc/shared --for=jsonpath='{.status.phase}'=Bound --timeout=120s
+oc -n nfs-demo wait pod/writer pod/reader --for=condition=Ready --timeout=300s
+oc -n nfs-demo exec reader -- cat /data/demo.txt
+```
+
+Expected: `hello-from-writer`. The mount inside either pod is the share:
+
+```shell
+oc -n nfs-demo exec reader -- grep ' /data ' /proc/mounts
+# <mount address>:<root_export>/<volume id> /data nfs rw,...
+```
+
+### Check the tenant and tier (CSP)
+
+Get the volume id from the PV, on the hosted cluster:
+
+```shell
+PV=$(oc -n nfs-demo get pvc shared -o jsonpath='{.spec.volumeName}')
+oc get pv "$PV" -o jsonpath='{.spec.csi.volumeAttributes.osac\.volume-id}{"\n"}'
+```
+
+On the hub, the Volume with that name shows the tier, and its annotation shows
+the tenant. Use the namespace where the operator keeps Volumes:
+
+```shell
+oc -n <osac-namespace> get vol <volume id> -o wide
+oc -n <osac-namespace> get vol <volume id> \
+  -o jsonpath='{.metadata.annotations.osac\.openshift\.io/tenant}{"\n"}'
+```
+
+On VAST, as the tenant admin, find the view whose path is
+`<root_export>/<volume id>`. Its `tenant_name` is the VAST tenant from the
+tenant's settings, and a quota exists for the same path.
+
+### Delete and confirm cleanup
+
+As the tenant:
+
+```shell
+oc -n nfs-demo delete pod writer reader
+oc -n nfs-demo delete pvc shared
+oc get pv "$PV"
+```
+
+Expected: the PV is not found. As the CSP, the Volume is gone from the hub,
+and VAST has no view or quota left for that path:
+
+```shell
+oc -n <osac-namespace> get vol <volume id>
+```
+
+Then remove the project with `oc delete project nfs-demo`.
+
+## Where to look
+
+Tenant checks run on the hosted cluster. Provider checks run on the hub or on
+VAST.
+
+| Question | Who | Check |
+|---|---|---|
+| Is the CSI driver installed for this cluster? | CSP | `oc get cord <cluster> -o jsonpath='{.status.conditions}'`, condition `CSIDriverReady`. Job history is in `status.csiInstallJobs` |
+| Is the StorageClass ready? | CSP | Same command, condition `ClusterStorageReady`. Job history is in `status.clusterStorageJobs` |
+| Is the StorageClass there? | Tenant | `oc get storageclass -l osac.openshift.io/tenant=<tenant>` |
+| Why is my claim Pending? | Tenant | `oc describe pvc <name>`. Events come from `csi.osac.openshift.io` |
+| Why did provisioning fail? | CSP | `oc -n <osac-namespace> get vol`, then `oc describe vol <name>`: condition `VendorProvisioned`. Then the `vast-csi-controller-nfs` logs in `osac-csi-backends` |
+| Why does my pod not start? | Tenant | `oc describe pod <name>`, `FailedMount` events |
+| Are the node plugins running? | Tenant | `oc -n osac-csi get daemonset` |
+| Did cleanup finish? | Tenant | `oc get pv <name>` returns not found |
+| Did cleanup finish on the backend? | CSP | `oc -n <osac-namespace> get vol <volume id>` returns not found, and VAST has no view at the path |
+
+Common failures:
+
+| Symptom | Cause | Who fixes it |
+|---|---|---|
+| `ClusterStorageReady=False`, reason `VASTNFSPreparationNotReady` | The tenant's `<tenant>--<backend>` Secret is missing or invalid | CSP: [create it](tenant-onboarding.md#vast-nfs-preparation-for-claas) |
+| `ClusterStorageReady=False`, reason `CSIDriverInstallPending` or `CSIDriverInstallFailed` | The CSI install job has not finished, or failed | CSP: read the `CSIDriverReady` message |
+| Storage job fails at "Fail if the CSIDriver object is absent" | The CSI driver is not on the hosted cluster | CSP: check `CSIDriverReady` |
+| Claim Pending, `ProvisioningFailed` with `InvalidArgument` naming the tenant | The StorageClass names a tenant other than the cluster's | Tenant: use the StorageClass OSAC created |
+| Claim Pending, `ProvisioningFailed` with `NotFound: volume provisioning failed` | The tier does not exist or cannot be provisioned. The claim event does not say which | CSP: check the Volume on the hub |
+| Pod stuck, `FailedMount` with `connection refused` on a `csi.vast.vastdata.com-nfs` socket | The VAST NFS node plugin is not running on that worker | Tenant: `oc -n osac-csi get daemonset`. CSP if it stays down |
+| Pod stuck, `FailedMount` with `Unavailable`, "storage endpoint is not reachable" | The worker cannot reach or resolve the mount address | CSP: fix routing or DNS. See [driver troubleshooting](../../../osac-csi-driver/README.md#troubleshooting) |
+
+## Limits
+
+- NFS only. VAST block tiers are not offered on CLaaS clusters.
+- Network isolation between tenants is the CSP's to set up on VAST and on the
+  network. A tenant is cluster admin on its own hosted cluster.
+
+## See also
+
+- [Tenant storage onboarding](tenant-onboarding.md)
+- [Storage control plane](../architecture/control-plane.md)
+- [OSAC CSI driver](../../../osac-csi-driver/README.md)
+- [csi-backends chart](../../../osac-csi-driver/charts/csi-backends/README.md)

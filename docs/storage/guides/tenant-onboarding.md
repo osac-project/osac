@@ -162,7 +162,8 @@ OSAC tenant or backend name.
 | Workload creation fails on a tier that previously worked | The tier's class changed or was removed after onboarding | Re-check `status.storageClasses`; provisioning uses the current resolved classes |
 
 For NetApp-specific diagnostics, see
-[guides/csp-managed-netapp-shared.md](csp-managed-netapp-shared.md).
+[guides/csp-managed-netapp-shared.md](csp-managed-netapp-shared.md). For VAST
+NFS on CLaaS clusters, see [guides/claas-vast-nfs.md](claas-vast-nfs.md).
 
 ## See also
 

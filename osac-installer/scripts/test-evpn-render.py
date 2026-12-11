@@ -640,36 +640,9 @@ def test_active_active_bgp() -> None:
     }
     assert interfaces["ens6"]["ipv4"]["prefix-route-metric"] == 100
     assert interfaces["ens7"]["ipv4"]["prefix-route-metric"] == 100
-    assert nncp["spec"]["desiredState"]["routes"]["config"] == [
-        {
-            "destination": "169.254.133.1/32",
-            "metric": 100,
-            "next-hop-interface": "ens6",
-            "table-id": 254,
-            "state": "absent",
-        },
-        {
-            "destination": "169.254.133.0/31",
-            "metric": 100,
-            "next-hop-interface": "ens6",
-            "table-id": 254,
-            "state": "absent",
-        },
-        {
-            "destination": "169.254.134.1/32",
-            "metric": 100,
-            "next-hop-interface": "ens7",
-            "table-id": 254,
-            "state": "absent",
-        },
-        {
-            "destination": "169.254.134.2/30",
-            "metric": 100,
-            "next-hop-interface": "ens7",
-            "table-id": 254,
-            "state": "absent",
-        },
-    ]
+    # The connected route to each peer has metric 100. A matching "absent"
+    # route would make NMState delete it, and FRR then has no path to the peer.
+    assert "routes" not in nncp["spec"]["desiredState"]
 
     raw = named(
         parse_documents(config_data(infra)["frr.yaml"]),
@@ -689,7 +662,7 @@ def test_active_active_bgp() -> None:
 
 
 def test_non_active_active_resets_connected_route_metric() -> None:
-    """Remove old metric routes and restore NMState's default metric."""
+    """Restore NMState's default metric and keep the connected routes."""
     values = base_values(
         [
             node(
@@ -717,36 +690,9 @@ def test_non_active_active_resets_connected_route_metric() -> None:
     }
     assert interfaces["ens6"]["ipv4"]["prefix-route-metric"] == -1
     assert interfaces["ens7"]["ipv4"]["prefix-route-metric"] == -1
-    assert nncp["spec"]["desiredState"]["routes"]["config"] == [
-        {
-            "destination": "169.254.133.1/32",
-            "metric": 100,
-            "next-hop-interface": "ens6",
-            "table-id": 254,
-            "state": "absent",
-        },
-        {
-            "destination": "169.254.133.0/31",
-            "metric": 100,
-            "next-hop-interface": "ens6",
-            "table-id": 254,
-            "state": "absent",
-        },
-        {
-            "destination": "169.254.134.1/32",
-            "metric": 100,
-            "next-hop-interface": "ens7",
-            "table-id": 254,
-            "state": "absent",
-        },
-        {
-            "destination": "169.254.134.2/30",
-            "metric": 100,
-            "next-hop-interface": "ens7",
-            "table-id": 254,
-            "state": "absent",
-        },
-    ]
+    # The connected route to each peer has metric 100. A matching "absent"
+    # route would make NMState delete it, and FRR then has no path to the peer.
+    assert "routes" not in nncp["spec"]["desiredState"]
 
 
 def test_active_active_numbered_uplink_requires_address() -> None:

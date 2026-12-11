@@ -260,3 +260,6 @@ m360-local.yaml
 
 # Task coverage runs of the osac-aap make targets
 osac-aap/tests/coverage/.runs/
+
+# osac-install build output
+/osac-installer/bin/

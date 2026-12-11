@@ -80,6 +80,10 @@ SUITES: dict[str, Suite] = {
     "storage": Suite(runs=(PytestRun("storage", ("tests/e2e/storage/",), ("-v",)),)),
     "metering": Suite(runs=(PytestRun("metering", ("tests/e2e/",), ("-m", "metering", "-v")),)),
     "references": Suite(runs=(PytestRun("references", ("tests/e2e/references/",), ("-v",)),)),
+    # Names the lab accepts whose tests do not exist yet; run-tests fails on them.
+    "maas": Suite(runs=()),
+    "caas_networking": Suite(runs=()),
+    "maas_networking": Suite(runs=()),
 }
 
 

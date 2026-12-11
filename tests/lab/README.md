@@ -19,7 +19,7 @@ Bump `CONTRACT_VERSION` only for a breaking change; additions keep the number.
   JUnit XML in `DIR`. Every run executes even after a failure; the exit code is the first non-zero one. `--filter` is
   a pytest `-k` expression (for `full` it is wrapped as `(EXPR) and <base filter>`). `vmaas` is one ordered module, so
   a filter on it exits 2. A test path listed in `suites.py` must exist (unit-tested), so no lab ever skips a missing
-  file.
+  file. A suite with no runs is a name the lab accepts whose tests do not exist yet; run-tests fails on it.
 
 ## Component list
 

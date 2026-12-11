@@ -48,6 +48,9 @@ def _run_tests(args: argparse.Namespace) -> int:
     if suite is None:
         print(f"run-tests: unknown suite {args.suite!r}; known: {', '.join(sorted(SUITES))}", file=sys.stderr)
         return 2
+    if not suite.runs:
+        print(f"{args.suite} has no tests in this osac checkout", file=sys.stderr)
+        return 2
     try:
         return run_suite(suite, Path(args.reports).resolve(), args.filter, _pytest_runner)
     except ValueError:

@@ -76,3 +76,15 @@ def test_unknown_suite_exits_2():
 def test_run_tests_vmaas_filter_exits_2(capsys: pytest.CaptureFixture[str], tmp_path: Path):
     assert main(["run-tests", "vmaas", "--reports", str(tmp_path), "--filter", "x"]) == 2
     assert "must not slice it" in capsys.readouterr().err
+
+
+def test_required_env_empty_suite_name(capsys: pytest.CaptureFixture[str]):
+    assert main(["required-env", "maas"]) == 0
+    assert capsys.readouterr().out == "\n"
+
+
+def test_run_tests_suite_without_runs_exits_2(capsys: pytest.CaptureFixture[str], tmp_path: Path):
+    reports = tmp_path / "r"
+    assert main(["run-tests", "maas_networking", "--reports", str(reports)]) == 2
+    assert "has no tests in this osac checkout" in capsys.readouterr().err
+    assert not reports.exists()

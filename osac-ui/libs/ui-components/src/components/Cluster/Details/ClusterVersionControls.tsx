@@ -54,7 +54,6 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
   const activeTarget = getActiveClusterUpgradeTarget(cluster);
   const upgradePending = latestClusterUpgrade?.state === ClusterUpgradeState.PENDING;
   const upgradeProgressing = latestClusterUpgrade?.state === ClusterUpgradeState.PROGRESSING;
-  const upgradeFailed = latestClusterUpgrade?.state === ClusterUpgradeState.FAILED;
   const upgradeTimedOut = latestClusterUpgrade?.state === ClusterUpgradeState.TIMED_OUT;
   const upgradeInProgress = upgradePending || upgradeProgressing;
   const timedOut = upgradeTimedOut;
@@ -79,7 +78,7 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
       kind: 'blocked',
       reason: latestClusterUpgrade?.message || t('No definitive result within the timeout.'),
     };
-  } else if (!configuredVersionId || (upgradeFailed && !observedVersion)) {
+  } else if (!configuredVersionId || (upgradeTimedOut && !observedVersion)) {
     action = { kind: 'blocked', reason: t('Upgrade eligibility is unavailable.') };
   } else if (
     configuredVersionQuery.isLoading ||
@@ -92,7 +91,7 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
   } else {
     const failedVersions = new Set(
       clusterUpgradeHistory
-        .filter((entry) => entry.state === ClusterUpgradeState.FAILED)
+        .filter((entry) => entry.state === ClusterUpgradeState.TIMED_OUT)
         .map((entry) => entry.targetVersion),
     );
     const candidates = (catalogQuery.data?.items ?? []).filter(
@@ -102,7 +101,7 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
       configuredVersion,
       candidates,
       t,
-      upgradeFailed ? observedVersion : undefined,
+      upgradeTimedOut ? observedVersion : undefined,
     );
     action = choices.blockedReason
       ? { kind: 'blocked', reason: choices.blockedReason }
@@ -114,8 +113,6 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
     upgradeLabel = <Label color="blue">{t('Upgrade pending')}</Label>;
   } else if (upgradeProgressing) {
     upgradeLabel = <Label color="blue">{t('Upgrade in progress')}</Label>;
-  } else if (upgradeFailed) {
-    upgradeLabel = <ResourceStatusLabel status="failed" text={t('Upgrade failed')} />;
   } else if (upgradeTimedOut) {
     upgradeLabel = <ResourceStatusLabel status="unspecified" text={t('Upgrade timed out')} />;
   } else if (action.kind === 'in-progress') {
@@ -127,10 +124,7 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
   }
 
   let explanation: string | undefined;
-  if (upgradeFailed) {
-    explanation =
-      latestClusterUpgrade?.message || t('HyperShift reported a terminal error and stopped.');
-  } else if (timedOut) {
+  if (timedOut) {
     explanation = t('HyperShift may still complete the upgrade.');
   } else if (upgradeInProgress) {
     explanation = latestClusterUpgrade?.message || undefined;

@@ -25,8 +25,6 @@ const ClusterUpgradeHistoryModal = ({ attempts, onClose }: ClusterUpgradeHistory
         return { text: t('In progress'), status: 'progressing' };
       case ClusterUpgradeState.SUCCEEDED:
         return { text: t('Succeeded'), status: 'ready' };
-      case ClusterUpgradeState.FAILED:
-        return { text: t('Failed'), status: 'failed' };
       case ClusterUpgradeState.TIMED_OUT:
         return {
           text: t('Timed out'),
@@ -60,7 +58,7 @@ const ClusterUpgradeHistoryModal = ({ attempts, onClose }: ClusterUpgradeHistory
               {attempts.map((attempt, index) => {
                 const completed =
                   attempt.state === ClusterUpgradeState.SUCCEEDED ||
-                  attempt.state === ClusterUpgradeState.FAILED;
+                  attempt.state === ClusterUpgradeState.TIMED_OUT;
                 return (
                   <Tr key={index}>
                     <Td dataLabel={t('Upgrade')}>

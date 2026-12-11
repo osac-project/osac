@@ -122,6 +122,11 @@ type StorageReconciler struct {
 	// nil, backends that rely on password_secret are skipped (see resolveTierDefinitions);
 	// backends with an inline password are unaffected.
 	SecretsClient SecretsClient
+	// CSIInstallEnabled reports whether the CSIInstallReconciler launches a
+	// CSI install job for each Ready ClusterOrder. When true, handleCaaSUpdate
+	// launches no cluster storage job for a ClusterOrder until its
+	// CSIDriverReady condition is True.
+	CSIInstallEnabled bool
 	// VASTNFSSecretsClient resolves the tenant's VAST NFS configuration bundle.
 	// It is separate from SecretsClient because backend password resolution only
 	// needs Get, while the tenant bundle lookup requires a bounded List followed
@@ -266,7 +271,33 @@ func (r *StorageReconciler) patchTenantStorageStatus(ctx context.Context, key cl
 }
 
 func (r *StorageReconciler) patchClusterOrderStorageStatus(ctx context.Context, key client.ObjectKey, computed v1alpha1.ClusterOrderStatus) error {
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	_, err := r.writeClusterOrderStorageStatus(ctx, key, computed, false)
+	return err
+}
+
+// patchProvisioningClusterOrderStorageStatus is patchClusterOrderStorageStatus
+// for the provisioning path, which runs only once the CSI gate is open or
+// disabled. It also replaces a ClusterStorageReady reason the gate left, which
+// a lagging cached copy may not show, and sets the written ClusterStorageReady
+// condition on co so the Tenant summary matches the ClusterOrder.
+func (r *StorageReconciler) patchProvisioningClusterOrderStorageStatus(ctx context.Context, co *v1alpha1.ClusterOrder) error {
+	written, err := r.writeClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status, true)
+	if err != nil {
+		return err
+	}
+	if written != nil {
+		apimeta.SetStatusCondition(&co.Status.Conditions, *written)
+	}
+	return nil
+}
+
+// writeClusterOrderStorageStatus writes the computed storage jobs and
+// conditions onto the latest ClusterOrder. With clearCSIHold it also replaces a
+// CSI-held ClusterStorageReady reason and returns the ClusterStorageReady
+// condition as written.
+func (r *StorageReconciler) writeClusterOrderStorageStatus(ctx context.Context, key client.ObjectKey, computed v1alpha1.ClusterOrderStatus, clearCSIHold bool) (*metav1.Condition, error) {
+	var written *metav1.Condition
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &v1alpha1.ClusterOrder{}
 		if err := r.APIReader.Get(ctx, key, latest); err != nil {
 			return err
@@ -276,8 +307,17 @@ func (r *StorageReconciler) patchClusterOrderStorageStatus(ctx context.Context, 
 		for _, c := range computed.Conditions {
 			apimeta.SetStatusCondition(&latest.Status.Conditions, c)
 		}
+		written = nil
+		if clearCSIHold {
+			clearCSIHeldClusterStorageReason(latest)
+			if cond := apimeta.FindStatusCondition(latest.Status.Conditions,
+				string(v1alpha1.ClusterOrderConditionClusterStorageReady)); cond != nil {
+				written = cond.DeepCopy()
+			}
+		}
 		return r.Status().Patch(ctx, latest, client.MergeFrom(base))
 	})
+	return written, err
 }
 
 // handleBackendReadinessWithVASTNFS evaluates backend readiness and updates
@@ -717,6 +757,17 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			continue
 		}
 
+		// The storage job needs the CSI driver on the cluster. A CSIDriverReady
+		// change requeues the Tenant through mapClusterOrderToTenant.
+		if r.CSIInstallEnabled {
+			if reason, message, ready := csiDriverGate(co); !ready {
+				if err := r.patchClusterStorageHeld(ctx, client.ObjectKeyFromObject(co), reason, message); err != nil {
+					return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
+				}
+				continue
+			}
+		}
+
 		log.Info("processing CaaS cluster storage", "clusterOrder", co.Name, "tenant", tenantName)
 
 		process, err := r.ensureCaaSStorageFinalizer(ctx, co, tenantName, preparationMissing)
@@ -728,7 +779,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		}
 
 		persistStorageStatus := func() error {
-			if err := r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status); err != nil {
+			if err := r.patchProvisioningClusterOrderStorageStatus(ctx, co); err != nil {
 				return err
 			}
 			r.updateTenantClusterStorage(tenant, co)
@@ -784,7 +835,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 					})
 			},
 			func() error {
-				return r.patchClusterOrderStorageStatus(ctx, client.ObjectKeyFromObject(co), co.Status)
+				return r.patchProvisioningClusterOrderStorageStatus(ctx, co)
 			},
 		)
 		if provErr != nil {
@@ -836,6 +887,65 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	}
 
 	return ctrl.Result{}, nil
+}
+
+// clusterStorageReasonCSIDriverInstallPending is the ClusterStorageReady
+// reason while the ClusterOrder's CSI install job has not succeeded or failed.
+const clusterStorageReasonCSIDriverInstallPending = "CSIDriverInstallPending"
+
+// clusterStorageReasonProvisioning is the ClusterStorageReady reason that
+// replaces a CSI-held reason once the CSI gate opens, until the storage job
+// result or StorageClass discovery sets the condition.
+const clusterStorageReasonProvisioning = "ClusterStorageProvisioning"
+
+// clearCSIHeldClusterStorageReason replaces a ClusterStorageReady reason set
+// by the CSI gate, so an order no longer reports a CSI wait or failure once its
+// provisioning runs. Other reasons are left for the storage path to update.
+func clearCSIHeldClusterStorageReason(co *v1alpha1.ClusterOrder) {
+	cond := apimeta.FindStatusCondition(co.Status.Conditions, string(v1alpha1.ClusterOrderConditionClusterStorageReady))
+	if cond == nil || (cond.Reason != clusterStorageReasonCSIDriverInstallPending &&
+		cond.Reason != v1alpha1.ClusterOrderReasonCSIDriverInstallFailed) {
+		return
+	}
+	co.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+		metav1.ConditionFalse, "Provisioning cluster storage", clusterStorageReasonProvisioning)
+}
+
+// csiDriverGate reports whether the ClusterOrder's CSIDriverReady condition
+// is True and, when it is not, the ClusterStorageReady reason and message.
+func csiDriverGate(co *v1alpha1.ClusterOrder) (reason, message string, ready bool) {
+	cond := apimeta.FindStatusCondition(co.Status.Conditions, string(v1alpha1.ClusterOrderConditionCSIDriverReady))
+	switch {
+	case cond != nil && cond.Status == metav1.ConditionTrue:
+		return "", "", true
+	case cond != nil && cond.Reason == v1alpha1.ClusterOrderReasonCSIDriverInstallFailed:
+		return v1alpha1.ClusterOrderReasonCSIDriverInstallFailed,
+			fmt.Sprintf("CSI driver install failed: %s", cond.Message), false
+	default:
+		return clusterStorageReasonCSIDriverInstallPending,
+			"Waiting for the CSI install job to install the CSI driver", false
+	}
+}
+
+// patchClusterStorageHeld sets ClusterStorageReady=False on the latest
+// ClusterOrder read from the API server. It writes only that condition, so a
+// lagging cached copy cannot overwrite CSIDriverReady, which the
+// CSIInstallReconciler owns. The patch carries the read's resourceVersion, so
+// a CSIDriverReady written after the read causes a conflict and a reread
+// instead of being replaced. It skips the write when nothing changes.
+func (r *StorageReconciler) patchClusterStorageHeld(ctx context.Context, key client.ObjectKey, reason, message string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		latest := &v1alpha1.ClusterOrder{}
+		if err := r.APIReader.Get(ctx, key, latest); err != nil {
+			return err
+		}
+		base := latest.DeepCopy()
+		if !latest.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+			metav1.ConditionFalse, message, reason) {
+			return nil
+		}
+		return r.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
+	})
 }
 
 func shouldProcessCaaSStorageCluster(co *v1alpha1.ClusterOrder, tenantName string, preparationMissing bool) bool {

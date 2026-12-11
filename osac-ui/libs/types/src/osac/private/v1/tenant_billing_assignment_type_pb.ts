@@ -32,7 +32,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/tenant_billing_assignment_type.proto.
  */
 export const file_osac_private_v1_tenant_billing_assignment_type: GenFile = /*@__PURE__*/
-  fileDesc("CjRvc2FjL3ByaXZhdGUvdjEvdGVuYW50X2JpbGxpbmdfYXNzaWdubWVudF90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEimQEKG1RlbmFudEJpbGxpbmdBc3NpZ25tZW50U3BlYxJNCg9iaWxsaW5nX2FjY291bnQYAiABKAsyKC5vc2FjLnByaXZhdGUudjEuQmlsbGluZ0FjY291bnRSZWZlcmVuY2VCCuJBAQK6SAPIAQFKBAgBEAJSBnRlbmFudFIJdGVuYW50X2lkUhJiaWxsaW5nX2FjY291bnRfaWQiswIKHVRlbmFudEJpbGxpbmdBc3NpZ25tZW50U3RhdHVzElcKEGNvbm5lY3Rpb25fc3RhdGUYASABKA4yNy5vc2FjLnByaXZhdGUudjEuVGVuYW50QmlsbGluZ0Fzc2lnbm1lbnRDb25uZWN0aW9uU3RhdGVCBOJBAQMSQgoYZWZmZWN0aXZlX2Zyb21fdGltZXN0YW1wGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIE4kEBAxJAChZlZmZlY3RpdmVfdG9fdGltZXN0YW1wGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIE4kEBAxIVCgdtZXNzYWdlGAQgASgJQgTiQQEDUg5lZmZlY3RpdmVfZnJvbVIMZWZmZWN0aXZlX3RvItQBChdUZW5hbnRCaWxsaW5nQXNzaWdubWVudBIKCgJpZBgBIAEoCRIrCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YRI6CgRzcGVjGAMgASgLMiwub3NhYy5wcml2YXRlLnYxLlRlbmFudEJpbGxpbmdBc3NpZ25tZW50U3BlYxJECgZzdGF0dXMYBCABKAsyLi5vc2FjLnByaXZhdGUudjEuVGVuYW50QmlsbGluZ0Fzc2lnbm1lbnRTdGF0dXNCBOJBAQMqjQIKJlRlbmFudEJpbGxpbmdBc3NpZ25tZW50Q29ubmVjdGlvblN0YXRlEjoKNlRFTkFOVF9CSUxMSU5HX0FTU0lHTk1FTlRfQ09OTkVDVElPTl9TVEFURV9VTlNQRUNJRklFRBAAEjYKMlRFTkFOVF9CSUxMSU5HX0FTU0lHTk1FTlRfQ09OTkVDVElPTl9TVEFURV9QRU5ESU5HEAESOAo0VEVOQU5UX0JJTExJTkdfQVNTSUdOTUVOVF9DT05ORUNUSU9OX1NUQVRFX0NPTk5FQ1RFRBACEjUKMVRFTkFOVF9CSUxMSU5HX0FTU0lHTk1FTlRfQ09OTkVDVElPTl9TVEFURV9GQUlMRUQQA0IWirUYEggBEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_billing_account_type, file_osac_private_v1_metadata_type]);
+  fileDesc("CjRvc2FjL3ByaXZhdGUvdjEvdGVuYW50X2JpbGxpbmdfYXNzaWdubWVudF90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEimQEKG1RlbmFudEJpbGxpbmdBc3NpZ25tZW50U3BlYxJNCg9iaWxsaW5nX2FjY291bnQYAiABKAsyKC5vc2FjLnByaXZhdGUudjEuQmlsbGluZ0FjY291bnRSZWZlcmVuY2VCCuJBAQK6SAPIAQFKBAgBEAJSBnRlbmFudFIJdGVuYW50X2lkUhJiaWxsaW5nX2FjY291bnRfaWQi+QIKHVRlbmFudEJpbGxpbmdBc3NpZ25tZW50U3RhdHVzElcKEGNvbm5lY3Rpb25fc3RhdGUYASABKA4yNy5vc2FjLnByaXZhdGUudjEuVGVuYW50QmlsbGluZ0Fzc2lnbm1lbnRDb25uZWN0aW9uU3RhdGVCBOJBAQMSQgoYZWZmZWN0aXZlX2Zyb21fdGltZXN0YW1wGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIE4kEBAxJAChZlZmZlY3RpdmVfdG9fdGltZXN0YW1wGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIE4kEBAxIVCgdtZXNzYWdlGAQgASgJQgTiQQEDEkQKBnJlYXNvbhgFIAEoDjIuLm9zYWMucHJpdmF0ZS52MS5UZW5hbnRCaWxsaW5nQXNzaWdubWVudFJlYXNvbkIE4kEBA1IOZWZmZWN0aXZlX2Zyb21SDGVmZmVjdGl2ZV90byLUAQoXVGVuYW50QmlsbGluZ0Fzc2lnbm1lbnQSCgoCaWQYASABKAkSKwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGESOgoEc3BlYxgDIAEoCzIsLm9zYWMucHJpdmF0ZS52MS5UZW5hbnRCaWxsaW5nQXNzaWdubWVudFNwZWMSRAoGc3RhdHVzGAQgASgLMi4ub3NhYy5wcml2YXRlLnYxLlRlbmFudEJpbGxpbmdBc3NpZ25tZW50U3RhdHVzQgTiQQEDKo0CCiZUZW5hbnRCaWxsaW5nQXNzaWdubWVudENvbm5lY3Rpb25TdGF0ZRI6CjZURU5BTlRfQklMTElOR19BU1NJR05NRU5UX0NPTk5FQ1RJT05fU1RBVEVfVU5TUEVDSUZJRUQQABI2CjJURU5BTlRfQklMTElOR19BU1NJR05NRU5UX0NPTk5FQ1RJT05fU1RBVEVfUEVORElORxABEjgKNFRFTkFOVF9CSUxMSU5HX0FTU0lHTk1FTlRfQ09OTkVDVElPTl9TVEFURV9DT05ORUNURUQQAhI1CjFURU5BTlRfQklMTElOR19BU1NJR05NRU5UX0NPTk5FQ1RJT05fU1RBVEVfRkFJTEVEEAMqkwEKHVRlbmFudEJpbGxpbmdBc3NpZ25tZW50UmVhc29uEjAKLFRFTkFOVF9CSUxMSU5HX0FTU0lHTk1FTlRfUkVBU09OX1VOU1BFQ0lGSUVEEAASQAo8VEVOQU5UX0JJTExJTkdfQVNTSUdOTUVOVF9SRUFTT05fTUFOVUFMX1BST1ZJREVSX1JFTUVESUFUSU9OEAFCFoq1GBIIARIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_billing_account_type, file_osac_private_v1_metadata_type]);
 
 /**
  * Desired tenant and billing-account association for one assignment interval.
@@ -86,12 +86,19 @@ export type TenantBillingAssignmentStatus = Message<"osac.private.v1.TenantBilli
   effectiveToTimestamp?: Timestamp | undefined;
 
   /**
-   * Optional detail, such as the PENDING remediation and its stable reason
-   * (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED), or the tenant-deletion tombstone. Empty on connected success.
+   * Optional human-readable detail for pending remediation or the tenant-deletion tombstone. Use reason for
+   * machine-readable classification. Empty on connected success.
    *
    * @generated from field: string message = 4;
    */
   message: string;
+
+  /**
+   * Machine-readable reason for a PENDING assignment. Computed from connection_state and effective_to_timestamp; not stored.
+   *
+   * @generated from field: osac.private.v1.TenantBillingAssignmentReason reason = 5;
+   */
+  reason: TenantBillingAssignmentReason;
 };
 
 /**
@@ -187,4 +194,31 @@ export enum TenantBillingAssignmentConnectionState {
  */
 export const TenantBillingAssignmentConnectionStateSchema: GenEnum<TenantBillingAssignmentConnectionState> = /*@__PURE__*/
   enumDesc(file_osac_private_v1_tenant_billing_assignment_type, 0);
+
+/**
+ * Machine-readable classification for a tenant billing assignment.
+ *
+ * @generated from enum osac.private.v1.TenantBillingAssignmentReason
+ */
+export enum TenantBillingAssignmentReason {
+  /**
+   * No reason was specified.
+   *
+   * @generated from enum value: TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The assignment needs manual provider-side remediation before it can connect.
+   *
+   * @generated from enum value: TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION = 1;
+   */
+  MANUAL_PROVIDER_REMEDIATION = 1,
+}
+
+/**
+ * Describes the enum osac.private.v1.TenantBillingAssignmentReason.
+ */
+export const TenantBillingAssignmentReasonSchema: GenEnum<TenantBillingAssignmentReason> = /*@__PURE__*/
+  enumDesc(file_osac_private_v1_tenant_billing_assignment_type, 1);
 

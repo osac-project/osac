@@ -889,7 +889,7 @@
   "No bare metal instances are available yet.": "No bare metal instances are available yet.",
   "No bare metal instances found": "No bare metal instances found",
   "No bare metal instances match your filters": "No bare metal instances match your filters",
-  "No billing accounts are linked to a tenant yet. Link an account during tenant onboarding, or open a billing platform to manage linking.": "No billing accounts are linked to a tenant yet. Link an account during tenant onboarding, or open a billing platform to manage linking.",
+  "No billing accounts are linked to a tenant yet. Link an account during tenant onboarding.": "No billing accounts are linked to a tenant yet. Link an account during tenant onboarding.",
   "No billing accounts found": "No billing accounts found",
   "No catalog items are available yet.": "No catalog items are available yet.",
   "No catalog items found": "No catalog items found",

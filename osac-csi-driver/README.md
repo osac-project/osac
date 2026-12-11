@@ -31,7 +31,9 @@ The driver runs in two modes controlled by Kubernetes deployment topology:
 
 Vendor socket and controller maps are keyed `<backend>/<protocol>` (for example
 `vast/nfs`), with a bare `<backend>` key serving every protocol that has no
-protocol-specific entry.
+protocol-specific entry. The chart's default controller map sets
+`vast/nfs=none`, which makes controller attach and detach a no-op for VAST NFS
+while VAST block still goes to the `vast` controller.
 
 A vendor socket or controller mapping must stay unchanged and available while
 volumes routed to it are active, until they drain. Do not add a

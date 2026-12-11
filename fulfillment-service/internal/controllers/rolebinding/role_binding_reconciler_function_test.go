@@ -26,6 +26,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
@@ -136,6 +137,19 @@ func newMockUsersClient(userIDs ...string) *mockUsersClient {
 	return &mockUsersClient{users: users}
 }
 
+func seededTestRole(name string) *privatev1.Role {
+	const tenantAdminID = "019dd9f6-36cd-78bf-9fa2-1be4464108b0"
+	const tenantReaderID = "019dd9f6-36ce-78fc-96d8-b87cf58bf14c"
+	ids := map[string]string{
+		auth.TenantAdminRole:  tenantAdminID,
+		auth.TenantReaderRole: tenantReaderID,
+	}
+	return privatev1.Role_builder{
+		Id:       ids[name],
+		Metadata: privatev1.Metadata_builder{Name: name, Tenant: auth.SharedTenant}.Build(),
+	}.Build()
+}
+
 var _ = Describe("RoleBinding Reconciler", func() {
 	var (
 		ctx  context.Context
@@ -197,10 +211,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 
 	Describe("Run", func() {
 		It("should call update and persist changes", func() {
-			role := privatev1.Role_builder{
-				Id:       "role-run",
-				Metadata: privatev1.Metadata_builder{Name: "custom-role"}.Build(),
-			}.Build()
+			role := seededTestRole(auth.TenantReaderRole)
 
 			rolesClient := &mockRolesClient{
 				getResponse: &privatev1.RolesGetResponse{Object: role},
@@ -232,7 +243,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 					Finalizers: []string{finalizers.Controller},
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role:  privatev1.RoleReference_builder{Name: "custom-role"}.Build(),
+					Role:  privatev1.RoleReference_builder{Name: "tenant-reader"}.Build(),
 					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build()},
 				}.Build(),
 				Status: privatev1.RoleBindingStatus_builder{
@@ -247,10 +258,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 		})
 
 		It("should call delete for bindings with deletion timestamp", func() {
-			role := privatev1.Role_builder{
-				Id:       "role-delete-run",
-				Metadata: privatev1.Metadata_builder{Name: "custom-role"}.Build(),
-			}.Build()
+			role := seededTestRole(auth.TenantReaderRole)
 
 			rolesClient := &mockRolesClient{
 				getResponse: &privatev1.RolesGetResponse{Object: role},
@@ -282,7 +290,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 					DeletionTimestamp: deletionTime,
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role:  privatev1.RoleReference_builder{Name: "custom-role"}.Build(),
+					Role:  privatev1.RoleReference_builder{Name: "tenant-reader"}.Build(),
 					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build()},
 				}.Build(),
 				Status: privatev1.RoleBindingStatus_builder{
@@ -383,38 +391,30 @@ var _ = Describe("RoleBinding Reconciler", func() {
 	})
 
 	Describe("mapRoleToKeycloak", func() {
-		var t *task
+		It("maps the canonical platform admin only in the system tenant", func() {
+			role := privatev1.Role_builder{
+				Id:       "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5",
+				Metadata: privatev1.Metadata_builder{Name: auth.CloudProviderAdminRole, Tenant: auth.SharedTenant}.Build(),
+			}.Build()
+			binding := privatev1.RoleBinding_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: auth.SystemTenant}.Build(),
+			}.Build()
+			t := &task{binding: binding}
+			roles, clientID := t.mapRoleToKeycloak(role)
+			Expect(clientID).To(BeEmpty())
+			Expect(roles).To(Equal([]*idp.Role{{Name: auth.CloudProviderAdminRole}}))
 
-		BeforeEach(func() {
-			f := &function{logger: logger}
-			t = &task{r: f}
+			binding.GetMetadata().SetTenant("test-org")
+			roles, _ = t.mapRoleToKeycloak(role)
+			Expect(roles).To(BeEmpty())
 		})
 
-		It("should map tenant-admin to realm-level role", func() {
-			roles, clientID := t.mapRoleToKeycloak("tenant-admin")
-
-			Expect(clientID).To(Equal(""))
-			Expect(roles).To(HaveLen(1))
-			Expect(roles[0].Name).To(Equal("tenant-admin"))
-			Expect(roles[0].ClientRole).To(BeFalse())
-		})
-
-		It("should map cloud-provider-admin to realm-level role", func() {
-			roles, clientID := t.mapRoleToKeycloak("cloud-provider-admin")
-
-			Expect(clientID).To(Equal(""))
-			Expect(roles).To(HaveLen(1))
-			Expect(roles[0].Name).To(Equal("cloud-provider-admin"))
-			Expect(roles[0].ClientRole).To(BeFalse())
-		})
-
-		It("should map any custom role to realm-level role", func() {
-			roles, clientID := t.mapRoleToKeycloak("custom-role")
-
-			Expect(clientID).To(Equal(""))
-			Expect(roles).To(HaveLen(1))
-			Expect(roles[0].Name).To(Equal("custom-role"))
-			Expect(roles[0].ClientRole).To(BeFalse())
+		It("skips a same-named replacement for a built-in role", func() {
+			role := seededTestRole(auth.TenantAdminRole)
+			role.SetId("replacement")
+			t := &task{}
+			roles, _ := t.mapRoleToKeycloak(role)
+			Expect(roles).To(BeEmpty())
 		})
 	})
 
@@ -523,11 +523,41 @@ var _ = Describe("RoleBinding Reconciler", func() {
 	})
 
 	Describe("syncRoleAssignments", func() {
-		It("should assign realm-level roles to all users", func() {
+		It("skips Keycloak for a custom Role at creation, update, and deletion", func() {
 			role := privatev1.Role_builder{
-				Id:       "role-789",
-				Metadata: privatev1.Metadata_builder{Name: "custom-role"}.Build(),
+				Id:       "custom-role",
+				Metadata: privatev1.Metadata_builder{Name: "custom-role", Tenant: auth.SharedTenant}.Build(),
 			}.Build()
+			binding := privatev1.RoleBinding_builder{
+				Metadata: privatev1.Metadata_builder{Finalizers: []string{finalizers.Controller}}.Build(),
+				Spec: privatev1.RoleBindingSpec_builder{
+					Role:  privatev1.RoleReference_builder{Id: role.GetId()}.Build(),
+					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build()},
+				}.Build(),
+				Status: &privatev1.RoleBindingStatus{},
+			}.Build()
+			t := &task{
+				r: &function{
+					rolesClient: &mockRolesClient{getResponse: &privatev1.RolesGetResponse{Object: role}},
+					idpClient:   idp.NewMockClientInterface(ctrl),
+				},
+				binding: binding,
+			}
+
+			Expect(t.update(ctx)).To(Succeed())
+			Expect(binding.GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
+			Expect(binding.GetStatus().GetUsers()).To(BeEmpty())
+
+			binding.GetSpec().SetUsers([]*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-2"}.Build()})
+			Expect(t.update(ctx)).To(Succeed())
+			Expect(binding.GetStatus().GetUsers()).To(BeEmpty())
+
+			Expect(t.delete(ctx)).To(Succeed())
+			Expect(hasFinalizer(binding)).To(BeFalse())
+		})
+
+		It("should assign realm-level roles to all users", func() {
+			role := seededTestRole(auth.TenantReaderRole)
 
 			rolesClient := &mockRolesClient{
 				getResponse: &privatev1.RolesGetResponse{Object: role},
@@ -538,13 +568,13 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			idpClient := idp.NewMockClientInterface(ctrl)
 			idpClient.EXPECT().
 				AssignTenantRolesToUser(ctx, "test-org", "keycloak-user-1", gomock.Eq([]*idp.Role{{
-					Name:       "custom-role",
+					Name:       "tenant-reader",
 					ClientRole: false,
 				}})).
 				Return(nil)
 			idpClient.EXPECT().
 				AssignTenantRolesToUser(ctx, "test-org", "keycloak-user-2", gomock.Eq([]*idp.Role{{
-					Name:       "custom-role",
+					Name:       "tenant-reader",
 					ClientRole: false,
 				}})).
 				Return(nil)
@@ -555,7 +585,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 					Tenant: "test-org",
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role:  privatev1.RoleReference_builder{Name: "custom-role"}.Build(),
+					Role:  privatev1.RoleReference_builder{Name: "tenant-reader"}.Build(),
 					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build(), privatev1.UserReference_builder{Id: "user-2"}.Build()},
 				}.Build(),
 				Status: privatev1.RoleBindingStatus_builder{
@@ -581,10 +611,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 		})
 
 		It("should assign tenant-admin role as realm-level role", func() {
-			role := privatev1.Role_builder{
-				Id:       "role-admin",
-				Metadata: privatev1.Metadata_builder{Name: "tenant-admin"}.Build(),
-			}.Build()
+			role := seededTestRole(auth.TenantAdminRole)
 
 			rolesClient := &mockRolesClient{
 				getResponse: &privatev1.RolesGetResponse{Object: role},
@@ -630,10 +657,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 		})
 
 		It("should set FAILED state when role assignment fails", func() {
-			role := privatev1.Role_builder{
-				Id:       "role-fail",
-				Metadata: privatev1.Metadata_builder{Name: "custom-role"}.Build(),
-			}.Build()
+			role := seededTestRole(auth.TenantReaderRole)
 
 			rolesClient := &mockRolesClient{
 				getResponse: &privatev1.RolesGetResponse{Object: role},
@@ -652,7 +676,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 					Tenant: "test-org",
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role:  privatev1.RoleReference_builder{Name: "custom-role"}.Build(),
+					Role:  privatev1.RoleReference_builder{Name: "tenant-reader"}.Build(),
 					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build()},
 				}.Build(),
 				Status: privatev1.RoleBindingStatus_builder{
@@ -709,10 +733,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 
 	Describe("handleUserListChange", func() {
 		It("should add new users when users are added to spec", func() {
-			role := privatev1.Role_builder{
-				Id:       "role-change",
-				Metadata: privatev1.Metadata_builder{Name: "custom-role"}.Build(),
-			}.Build()
+			role := seededTestRole(auth.TenantReaderRole)
 
 			rolesClient := &mockRolesClient{
 				getResponse: &privatev1.RolesGetResponse{Object: role},
@@ -731,7 +752,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 					Tenant: "test-org",
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role:  privatev1.RoleReference_builder{Name: "custom-role"}.Build(),
+					Role:  privatev1.RoleReference_builder{Name: "tenant-reader"}.Build(),
 					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build(), privatev1.UserReference_builder{Id: "user-2"}.Build(), privatev1.UserReference_builder{Id: "user-3"}.Build()},
 				}.Build(),
 				Status: privatev1.RoleBindingStatus_builder{
@@ -757,10 +778,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 		})
 
 		It("should remove users when users are removed from spec", func() {
-			role := privatev1.Role_builder{
-				Id:       "role-remove",
-				Metadata: privatev1.Metadata_builder{Name: "custom-role"}.Build(),
-			}.Build()
+			role := seededTestRole(auth.TenantReaderRole)
 
 			rolesClient := &mockRolesClient{
 				getResponse: &privatev1.RolesGetResponse{Object: role},
@@ -779,7 +797,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 					Tenant: "test-org",
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role:  privatev1.RoleReference_builder{Name: "custom-role"}.Build(),
+					Role:  privatev1.RoleReference_builder{Name: "tenant-reader"}.Build(),
 					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build(), privatev1.UserReference_builder{Id: "user-2"}.Build()},
 				}.Build(),
 				Status: privatev1.RoleBindingStatus_builder{
@@ -806,10 +824,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 		})
 
 		It("should handle both additions and removals", func() {
-			role := privatev1.Role_builder{
-				Id:       "role-both",
-				Metadata: privatev1.Metadata_builder{Name: "tenant-admin"}.Build(),
-			}.Build()
+			role := seededTestRole(auth.TenantAdminRole)
 
 			rolesClient := &mockRolesClient{
 				getResponse: &privatev1.RolesGetResponse{Object: role},
@@ -909,10 +924,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 		})
 
 		It("should set FAILED state when assignment fails during update", func() {
-			role := privatev1.Role_builder{
-				Id:       "role-fail-update",
-				Metadata: privatev1.Metadata_builder{Name: "custom-role"}.Build(),
-			}.Build()
+			role := seededTestRole(auth.TenantReaderRole)
 
 			rolesClient := &mockRolesClient{
 				getResponse: &privatev1.RolesGetResponse{Object: role},
@@ -931,7 +943,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 					Tenant: "test-org",
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role:  privatev1.RoleReference_builder{Name: "custom-role"}.Build(),
+					Role:  privatev1.RoleReference_builder{Name: "tenant-reader"}.Build(),
 					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build(), privatev1.UserReference_builder{Id: "user-2"}.Build()},
 				}.Build(),
 				Status: privatev1.RoleBindingStatus_builder{
@@ -956,10 +968,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 		})
 
 		It("should set FAILED state when removal fails during update", func() {
-			role := privatev1.Role_builder{
-				Id:       "role-fail-remove",
-				Metadata: privatev1.Metadata_builder{Name: "custom-role"}.Build(),
-			}.Build()
+			role := seededTestRole(auth.TenantReaderRole)
 
 			rolesClient := &mockRolesClient{
 				getResponse: &privatev1.RolesGetResponse{Object: role},
@@ -978,7 +987,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 					Tenant: "test-org",
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role:  privatev1.RoleReference_builder{Name: "custom-role"}.Build(),
+					Role:  privatev1.RoleReference_builder{Name: "tenant-reader"}.Build(),
 					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build()},
 				}.Build(),
 				Status: privatev1.RoleBindingStatus_builder{
@@ -1005,10 +1014,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 
 	Describe("delete", func() {
 		It("should remove roles from all users and remove finalizer", func() {
-			role := privatev1.Role_builder{
-				Id:       "role-delete",
-				Metadata: privatev1.Metadata_builder{Name: "custom-role"}.Build(),
-			}.Build()
+			role := seededTestRole(auth.TenantReaderRole)
 
 			rolesClient := &mockRolesClient{
 				getResponse: &privatev1.RolesGetResponse{Object: role},
@@ -1019,13 +1025,13 @@ var _ = Describe("RoleBinding Reconciler", func() {
 			idpClient := idp.NewMockClientInterface(ctrl)
 			idpClient.EXPECT().
 				RemoveTenantRolesFromUser(ctx, "test-org", "keycloak-user-1", gomock.Eq([]*idp.Role{{
-					Name:       "custom-role",
+					Name:       "tenant-reader",
 					ClientRole: false,
 				}})).
 				Return(nil)
 			idpClient.EXPECT().
 				RemoveTenantRolesFromUser(ctx, "test-org", "keycloak-user-2", gomock.Eq([]*idp.Role{{
-					Name:       "custom-role",
+					Name:       "tenant-reader",
 					ClientRole: false,
 				}})).
 				Return(nil)
@@ -1037,7 +1043,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 					Finalizers: []string{finalizers.Controller},
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role:  privatev1.RoleReference_builder{Name: "custom-role"}.Build(),
+					Role:  privatev1.RoleReference_builder{Name: "tenant-reader"}.Build(),
 					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build(), privatev1.UserReference_builder{Id: "user-2"}.Build()},
 				}.Build(),
 				Status: privatev1.RoleBindingStatus_builder{
@@ -1113,10 +1119,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 		})
 
 		It("should continue removing from other users if one fails", func() {
-			role := privatev1.Role_builder{
-				Id:       "role-partial-delete",
-				Metadata: privatev1.Metadata_builder{Name: "custom-role"}.Build(),
-			}.Build()
+			role := seededTestRole(auth.TenantReaderRole)
 
 			rolesClient := &mockRolesClient{
 				getResponse: &privatev1.RolesGetResponse{Object: role},
@@ -1139,7 +1142,7 @@ var _ = Describe("RoleBinding Reconciler", func() {
 					Finalizers: []string{finalizers.Controller},
 				}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
-					Role:  privatev1.RoleReference_builder{Name: "custom-role"}.Build(),
+					Role:  privatev1.RoleReference_builder{Name: "tenant-reader"}.Build(),
 					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-1"}.Build(), privatev1.UserReference_builder{Id: "user-2"}.Build()},
 				}.Build(),
 				Status: privatev1.RoleBindingStatus_builder{

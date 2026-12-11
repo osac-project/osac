@@ -27,28 +27,39 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-// CloudProviderAdminRole is the Keycloak assignment that confers platform administrator scope.
-const CloudProviderAdminRole = "cloud-provider-admin"
-
-// CloudProviderIDPManagerRole grants provider-wide identity management.
-const CloudProviderIDPManagerRole = "cloud-provider-idp-manager"
+// Built-in human role names
+const (
+	CloudProviderAdminRole      = "cloud-provider-admin"
+	CloudProviderIDPManagerRole = "cloud-provider-idp-manager"
+	CloudProviderReaderRole     = "cloud-provider-reader"
+	TenantAdminRole             = "tenant-admin"
+	TenantReaderRole            = "tenant-reader"
+	TenantIDPManagerRole        = "tenant-idp-manager"
+	TenantUser                  = "tenant-user"
+)
 
 // Canonical IDs from the database seed. An identically named replacement Role
 // must never acquire the permissions associated with a Keycloak assignment.
 var humanRoleIDs = map[string]string{
 	CloudProviderAdminRole:      "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5",
 	CloudProviderIDPManagerRole: "019dd9f6-36d0-7a1a-8e9b-4c7d2f6a1b03",
-	"cloud-provider-reader":     "019dd9f6-36cc-7a35-bfc5-242833f11c2f",
-	"tenant-admin":              "019dd9f6-36cd-78bf-9fa2-1be4464108b0",
-	"tenant-reader":             "019dd9f6-36ce-78fc-96d8-b87cf58bf14c",
-	"tenant-user":               "019dd9f6-36cf-77bc-8041-c6a6a415c185",
-	"tenant-idp-manager":        "019dd9f6-d573-beaa-41c5-96965e594cc6",
+	CloudProviderReaderRole:     "019dd9f6-36cc-7a35-bfc5-242833f11c2f",
+	TenantAdminRole:             "019dd9f6-36cd-78bf-9fa2-1be4464108b0",
+	TenantReaderRole:            "019dd9f6-36ce-78fc-96d8-b87cf58bf14c",
+	TenantUser:                  "019dd9f6-36cf-77bc-8041-c6a6a415c185",
+	TenantIDPManagerRole:        "019dd9f6-d573-beaa-41c5-96965e594cc6",
 }
 
 // IsBuiltInHumanRoleName reports whether a name is reserved for a built-in human Role.
 func IsBuiltInHumanRoleName(name string) bool {
 	_, found := humanRoleIDs[name]
 	return found
+}
+
+// IsBuiltInHumanRole reports whether the key identifies the canonical shared Role.
+func IsBuiltInHumanRole(key authz.RoleKey, name string) bool {
+	id, found := humanRoleIDs[name]
+	return found && key.ID == id && key.Tenant == SharedTenant
 }
 
 const (
@@ -204,22 +215,22 @@ func matchesClient(identity *AuthContext, client string) bool {
 func (s *authorizationSubject) assignHumanRoles(identity *AuthContext, realmRoles []any, method string) {
 	s.delegate = true
 	scoped := projectMembershipMethods.Contains(method)
-	reader := slices.Contains(realmRoles, any("tenant-reader")) || slices.Contains(realmRoles, any("cloud-provider-reader"))
-	tenantAdmin := slices.Contains(realmRoles, any("tenant-admin"))
-	idpManager := slices.Contains(realmRoles, any("tenant-idp-manager"))
+	reader := slices.Contains(realmRoles, any(TenantReaderRole)) || slices.Contains(realmRoles, any(CloudProviderReaderRole))
+	tenantAdmin := slices.Contains(realmRoles, any(TenantAdminRole))
+	idpManager := slices.Contains(realmRoles, any(TenantIDPManagerRole))
 	providerIDPManager := slices.Contains(realmRoles, any(CloudProviderIDPManagerRole))
 	if !reader || tenantAdmin || idpManager {
 		s.addReflectionRole(method)
 	}
 	if tenantAdmin {
-		s.addRole(humanRoleIDs["tenant-admin"], SharedTenant)
+		s.addRole(humanRoleIDs[TenantAdminRole], SharedTenant)
 	}
 	if !scoped {
 		if providerIDPManager {
 			s.globalTenantRole = authz.RoleKey{ID: humanRoleIDs[CloudProviderIDPManagerRole], Tenant: SharedTenant}
 			s.roles = append(s.roles, roleAssignment{key: s.globalTenantRole})
 		}
-		for _, name := range []string{"tenant-idp-manager", "tenant-reader", "cloud-provider-reader"} {
+		for _, name := range []string{TenantIDPManagerRole, TenantReaderRole, CloudProviderReaderRole} {
 			if slices.Contains(realmRoles, any(name)) {
 				s.addRole(humanRoleIDs[name], SharedTenant)
 			}
@@ -285,9 +296,9 @@ func (e *RoleEvaluator) assignManagedRoles(ctx context.Context, identity *AuthCo
 		key := authz.RoleKey{Tenant: SharedTenant, ID: humanRoleIDs[binding.Name]}
 		var limit authz.RoleKey
 		switch binding.Name {
-		case "tenant-admin":
+		case TenantAdminRole:
 			limit = authz.RoleKey{ID: managedTenantAdminLimitID, Tenant: SystemTenant}
-		case "tenant-idp-manager":
+		case TenantIDPManagerRole:
 			limit = authz.RoleKey{ID: managedIDPManagerLimitID, Tenant: SystemTenant}
 		case "tenant-automation":
 			key.ID = tenantAutomationRoleID

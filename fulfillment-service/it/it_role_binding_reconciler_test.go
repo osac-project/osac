@@ -37,14 +37,13 @@ import (
 
 const keycloakFixtureTimeout = 30 * time.Second
 const userCleanupRPCTimeout = 10 * time.Second
+const testRoleName = auth.TenantAdminRole
 
 var _ = Describe("Role binding reconciler", func() {
 	var (
 		ctx            context.Context
 		client         privatev1.RoleBindingsClient
-		rolesClient    privatev1.RolesClient
 		usersClient    privatev1.UsersClient
-		testRoleName   string
 		testUserID     string
 		testKeycloakID string
 	)
@@ -52,42 +51,28 @@ var _ = Describe("Role binding reconciler", func() {
 	BeforeEach(func() {
 		ctx = context.Background()
 		client = privatev1.NewRoleBindingsClient(tool.InternalView().AdminConn())
-		rolesClient = privatev1.NewRolesClient(tool.InternalView().AdminConn())
 		usersClient = privatev1.NewUsersClient(tool.InternalView().AdminConn())
-		testRoleName = fmt.Sprintf("test-role-%s", uuid.New())
+		testUserID, testKeycloakID = createRoleBindingTestUser(ctx, usersClient, "my-user", nil)
+	})
 
-		// Create a role in OSAC that will also be created in Keycloak
-		roleResponse, err := rolesClient.Create(ctx, privatev1.RolesCreateRequest_builder{
+	It("completes a custom RoleBinding without a Keycloak counterpart", func() {
+		roles := privatev1.NewRolesClient(tool.InternalView().AdminConn())
+		name := "api-role-" + uuid.New()
+		role, err := roles.Create(ctx, privatev1.RolesCreateRequest_builder{
 			Object: privatev1.Role_builder{
-				Metadata: privatev1.Metadata_builder{
-					Name: testRoleName,
-				}.Build(),
+				Metadata: privatev1.Metadata_builder{Name: name, Tenant: auth.SharedTenant}.Build(),
 			}.Build(),
 		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-
-		// Clean up the role after the test
-		DeferCleanup(func() {
-			_, _ = rolesClient.Delete(ctx, privatev1.RolesDeleteRequest_builder{
-				Id: roleResponse.GetObject().GetId(),
-			}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx context.Context) {
+			_, err := roles.Delete(ctx, privatev1.RolesDeleteRequest_builder{Id: role.GetObject().GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
 		})
 
-		// Create the corresponding role in Keycloak
-		rolePayload := map[string]any{
-			"name":        testRoleName,
-			"description": fmt.Sprintf("Test role %s", testRoleName),
-		}
-		code, _, err := tool.KeycloakAdminRequest(ctx, "POST", "/roles", rolePayload)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(code).To(Equal(201)) // HTTP 201 Created
-
-		// Clean up the Keycloak role after the test
-		DeferCleanup(func() {
-			_, _, _ = tool.KeycloakAdminRequest(ctx, "DELETE", fmt.Sprintf("/roles/%s", testRoleName), nil)
-		})
-
-		testUserID, testKeycloakID = createRoleBindingTestUser(ctx, usersClient, "my-user", nil)
+		id := createReaderRoleBinding(ctx, testUserID, auth.SharedTenant, name)
+		binding, err := client.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(binding.GetObject().GetStatus().GetUsers()).To(BeEmpty())
 	})
 
 	It("Adds the finalizer and sets the default state when a role binding is created", func() {

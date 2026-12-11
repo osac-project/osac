@@ -28,7 +28,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/osac-notifications/internal/intent"
-	"github.com/osac-project/osac/pkg/subscriptionwebhook"
+	"github.com/osac-project/osac/osac-notifications/internal/ssrf"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -71,16 +71,17 @@ type IntentLookup interface {
 
 // Worker sends pending webhook deliveries and promotes retained ones after unpause.
 type Worker struct {
-	logger      *slog.Logger
-	deliveries  DeliveriesAPI
-	subs        SubscriptionsAPI
-	secrets     SecretsAPI
-	intents     IntentLookup
-	httpClient  *http.Client
-	validateURL func(string) error
-	batch       int32
-	interval    time.Duration
-	now         func() time.Time
+	logger       *slog.Logger
+	deliveries   DeliveriesAPI
+	subs         SubscriptionsAPI
+	secrets      SecretsAPI
+	intents      IntentLookup
+	urlValidator *ssrf.URLValidator
+	httpClient   *http.Client
+	validateURL  func(string) error
+	batch        int32
+	interval     time.Duration
+	now          func() time.Time
 }
 
 // NewWorker builds a webhook delivery worker.
@@ -92,16 +93,22 @@ func NewWorker(logger *slog.Logger, deliveries DeliveriesAPI, subs Subscriptions
 	if interval <= 0 {
 		interval = 5 * time.Second
 	}
+	urlValidator, err := ssrf.NewURLValidator().Build()
+	if err != nil {
+		// Defaults always build successfully.
+		panic(err)
+	}
 	return &Worker{
-		logger:     logger,
-		deliveries: deliveries,
-		subs:       subs,
-		secrets:    secrets,
-		intents:    intents,
-		httpClient: NewHTTPClient(defaultHTTPTimeout),
-		batch:      defaultBatch,
-		interval:   interval,
-		now:        time.Now,
+		logger:       logger,
+		deliveries:   deliveries,
+		subs:         subs,
+		secrets:      secrets,
+		intents:      intents,
+		urlValidator: urlValidator,
+		httpClient:   urlValidator.NewHTTPClient(defaultHTTPTimeout),
+		batch:        defaultBatch,
+		interval:     interval,
+		now:          time.Now,
 	}
 }
 
@@ -243,7 +250,7 @@ func (w *Worker) attempt(ctx context.Context, delivery *privatev1.NotificationSu
 	url := sub.GetSpec().GetChannel().GetTarget()
 	if err := w.checkURL(ctx, url); err != nil {
 		return w.recordFailure(ctx, delivery, sub, w.now().UTC(), 0, err.Error(),
-			errors.Is(err, subscriptionwebhook.ErrHostLookup))
+			errors.Is(err, ssrf.ErrHostLookup))
 	}
 
 	body, err := w.payload(ctx, delivery)
@@ -301,7 +308,7 @@ func (w *Worker) checkURL(ctx context.Context, raw string) error {
 	if w.validateURL != nil {
 		return w.validateURL(raw)
 	}
-	return subscriptionwebhook.ValidateURL(ctx, raw)
+	return w.urlValidator.ValidateURL(ctx, raw)
 }
 
 func (w *Worker) signingSecret(ctx context.Context, sub *privatev1.NotificationSubscription) (string, error) {

@@ -5,10 +5,10 @@ go 1.26.3
 require (
 	github.com/IBM/sarama v1.60.2
 	github.com/cloudevents/sdk-go/v2 v2.16.2
+	github.com/google/cel-go v0.30.0
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/onsi/ginkgo/v2 v2.33.1
 	github.com/onsi/gomega v1.42.1
-	github.com/osac-project/osac/pkg/subscriptionwebhook v0.0.0-00010101000000-000000000000
 	github.com/osac-project/osac/proto v0.0.0-00010101000000-000000000000
 	github.com/xdg-go/scram v1.4.0
 	golang.org/x/oauth2 v0.36.0
@@ -26,7 +26,6 @@ require (
 	github.com/eapache/go-resiliency v1.7.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-task/slim-sprig/v3 v3.0.0 // indirect
-	github.com/google/cel-go v0.30.0 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/pprof v0.0.0-20260402051712-545e8a4df936 // indirect
 	github.com/google/uuid v1.6.0 // indirect
@@ -62,7 +61,4 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260911204522-f61a6ca850bd // indirect
 )
 
-replace (
-	github.com/osac-project/osac/pkg/subscriptionwebhook => ../pkg/subscriptionwebhook
-	github.com/osac-project/osac/proto => ../proto
-)
+replace github.com/osac-project/osac/proto => ../proto

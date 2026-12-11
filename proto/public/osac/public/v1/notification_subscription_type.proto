@@ -54,7 +54,8 @@ message NotificationSubscriptionSpec {
     (buf.validate.field).required = true
   ];
 
-  // CEL filter evaluated against incoming CloudEvent attributes (kind, severity, event_type, …).
+  // CEL bool expression over a Notification bound as this. Matching activates
+  // this from the CloudEvent.
   string filter = 2 [
     (google.api.field_behavior) = REQUIRED,
     (buf.validate.field).string.min_len = 1

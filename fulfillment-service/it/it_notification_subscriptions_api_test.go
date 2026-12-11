@@ -45,7 +45,7 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 						Type:   publicv1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
 						Target: subscriptionWebhookURL,
 					}.Build(),
-					Filter: `kind == "event" && severity == "warning"`,
+					Filter: `this.spec.kind == NOTIFICATION_KIND_EVENT && this.spec.severity == NOTIFICATION_SEVERITY_WARNING`,
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -110,7 +110,7 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 						Type:   publicv1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
 						Target: subscriptionWebhookURL,
 					}.Build(),
-					Filter: `kind == "event"`,
+					Filter: `this.spec.kind == NOTIFICATION_KIND_EVENT`,
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -131,7 +131,7 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 						Type:   publicv1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
 						Target: subscriptionWebhookURL,
 					}.Build(),
-					Filter: "kind ==",
+					Filter: "this.spec.kind ==",
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -147,7 +147,7 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 						Type:   publicv1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
 						Target: "http://8.8.8.8/osac-hooks/it",
 					}.Build(),
-					Filter: `kind == "event"`,
+					Filter: `this.spec.kind == NOTIFICATION_KIND_EVENT`,
 				}.Build(),
 			}.Build(),
 		}.Build())
@@ -169,7 +169,7 @@ var _ = Describe("NotificationSubscriptions API", Label("notifications", "vault"
 						Type:   publicv1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
 						Target: subscriptionWebhookURL,
 					}.Build(),
-					Filter: `kind == "event"`,
+					Filter: `this.spec.kind == NOTIFICATION_KIND_EVENT`,
 					Paused: true,
 				}.Build(),
 			}.Build(),

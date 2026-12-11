@@ -11,6 +11,5 @@ use (
 	./osac-operator
 	./osac-operator/api
 	./osac-ui/proxy
-	./pkg/subscriptionwebhook
 	./proto
 )

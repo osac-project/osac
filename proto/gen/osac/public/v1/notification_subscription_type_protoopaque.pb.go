@@ -289,7 +289,8 @@ type NotificationSubscriptionSpec_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Channel *NotificationSubscriptionChannel
-	// CEL filter evaluated against incoming CloudEvent attributes (kind, severity, event_type, …).
+	// CEL bool expression over a Notification bound as this. Matching activates
+	// this from the CloudEvent.
 	Filter string
 	// When true, matches create retained deliveries and no HTTP POST is sent until unpaused.
 	Paused bool

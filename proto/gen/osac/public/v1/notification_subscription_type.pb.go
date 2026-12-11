@@ -212,7 +212,8 @@ func (b0 NotificationSubscriptionChannel_builder) Build() *NotificationSubscript
 type NotificationSubscriptionSpec struct {
 	state   protoimpl.MessageState           `protogen:"hybrid.v1"`
 	Channel *NotificationSubscriptionChannel `protobuf:"bytes,1,opt,name=channel,proto3" json:"channel,omitempty"`
-	// CEL filter evaluated against incoming CloudEvent attributes (kind, severity, event_type, …).
+	// CEL bool expression over a Notification bound as this. Matching activates
+	// this from the CloudEvent.
 	Filter string `protobuf:"bytes,2,opt,name=filter,proto3" json:"filter,omitempty"`
 	// When true, matches create retained deliveries and no HTTP POST is sent until unpaused.
 	Paused        bool `protobuf:"varint,3,opt,name=paused,proto3" json:"paused,omitempty"`
@@ -293,7 +294,8 @@ type NotificationSubscriptionSpec_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Channel *NotificationSubscriptionChannel
-	// CEL filter evaluated against incoming CloudEvent attributes (kind, severity, event_type, …).
+	// CEL bool expression over a Notification bound as this. Matching activates
+	// this from the CloudEvent.
 	Filter string
 	// When true, matches create retained deliveries and no HTTP POST is sent until unpaused.
 	Paused bool

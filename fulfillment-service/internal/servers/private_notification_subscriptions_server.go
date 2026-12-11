@@ -33,7 +33,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
-	"github.com/osac-project/osac/pkg/subscriptionwebhook"
+	"github.com/osac-project/osac/fulfillment-service/internal/ssrf"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -45,6 +45,7 @@ type PrivateNotificationSubscriptionsServerBuilder struct {
 	metricsRegisterer prometheus.Registerer
 	filterDesc        protoreflect.MessageDescriptor
 	secrets           privatev1.SecretsServer
+	urlValidator      *ssrf.URLValidator
 }
 
 var _ privatev1.NotificationSubscriptionsServer = (*PrivateNotificationSubscriptionsServer)(nil)
@@ -53,9 +54,10 @@ var _ privatev1.NotificationSubscriptionsServer = (*PrivateNotificationSubscript
 type PrivateNotificationSubscriptionsServer struct {
 	privatev1.UnimplementedNotificationSubscriptionsServer
 
-	logger  *slog.Logger
-	generic *GenericServer[*privatev1.NotificationSubscription]
-	secrets privatev1.SecretsServer
+	logger       *slog.Logger
+	generic      *GenericServer[*privatev1.NotificationSubscription]
+	secrets      privatev1.SecretsServer
+	urlValidator *ssrf.URLValidator
 }
 
 // NewPrivateNotificationSubscriptionsServer creates a builder.
@@ -105,6 +107,13 @@ func (b *PrivateNotificationSubscriptionsServerBuilder) SetSecretsServer(
 	return b
 }
 
+// SetURLValidator sets the webhook URL SSRF validator.
+func (b *PrivateNotificationSubscriptionsServerBuilder) SetURLValidator(
+	value *ssrf.URLValidator) *PrivateNotificationSubscriptionsServerBuilder {
+	b.urlValidator = value
+	return b
+}
+
 // Build creates the private notification subscriptions server.
 func (b *PrivateNotificationSubscriptionsServerBuilder) Build() (
 	result *PrivateNotificationSubscriptionsServer, err error) {
@@ -120,6 +129,13 @@ func (b *PrivateNotificationSubscriptionsServerBuilder) Build() (
 		err = errors.New("secrets server is mandatory")
 		return
 	}
+	urlValidator := b.urlValidator
+	if urlValidator == nil {
+		urlValidator, err = ssrf.NewURLValidator().Build()
+		if err != nil {
+			return
+		}
+	}
 
 	generic, err := NewGenericServer[*privatev1.NotificationSubscription]().
 		SetLogger(b.logger).
@@ -133,9 +149,10 @@ func (b *PrivateNotificationSubscriptionsServerBuilder) Build() (
 		return
 	}
 	result = &PrivateNotificationSubscriptionsServer{
-		logger:  b.logger,
-		generic: generic,
-		secrets: b.secrets,
+		logger:       b.logger,
+		generic:      generic,
+		urlValidator: urlValidator,
+		secrets:      b.secrets,
 	}
 	return
 }
@@ -165,7 +182,7 @@ func (s *PrivateNotificationSubscriptionsServer) Create(ctx context.Context,
 	if object == nil {
 		return nil, grpcstatus.Error(grpccodes.InvalidArgument, "object is mandatory")
 	}
-	if err = validateSubscriptionCreate(ctx, object); err != nil {
+	if err = s.validateSubscriptionCreate(ctx, object); err != nil {
 		return nil, err
 	}
 
@@ -282,23 +299,24 @@ func (s *PrivateNotificationSubscriptionsServer) Signal(ctx context.Context,
 	return
 }
 
-func validateSubscriptionCreate(ctx context.Context, object *privatev1.NotificationSubscription) error {
+func (s *PrivateNotificationSubscriptionsServer) validateSubscriptionCreate(
+	ctx context.Context, object *privatev1.NotificationSubscription) error {
 	spec := object.GetSpec()
 	if spec == nil {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "object spec is mandatory")
 	}
-	if err := validateSubscriptionChannel(ctx, spec.GetChannel()); err != nil {
+	if err := s.validateSubscriptionChannel(ctx, spec.GetChannel()); err != nil {
 		return err
 	}
-	if err := subscriptionwebhook.ValidateFilter(spec.GetFilter()); err != nil {
+	if err := validateSubscriptionFilter(spec.GetFilter()); err != nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 	}
 	return nil
 }
 
 // validateSubscriptionChannel enforces v1 webhook-only channel rules.
-func validateSubscriptionChannel(ctx context.Context,
-	channel *privatev1.NotificationSubscriptionChannel) error {
+func (s *PrivateNotificationSubscriptionsServer) validateSubscriptionChannel(
+	ctx context.Context, channel *privatev1.NotificationSubscriptionChannel) error {
 	if channel == nil {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "spec.channel is required")
 	}
@@ -307,7 +325,7 @@ func validateSubscriptionChannel(ctx context.Context,
 		if channel.GetTarget() == "" {
 			return grpcstatus.Error(grpccodes.InvalidArgument, "spec.channel.target is required")
 		}
-		if err := subscriptionwebhook.ValidateURL(ctx, channel.GetTarget()); err != nil {
+		if err := s.urlValidator.ValidateURL(ctx, channel.GetTarget()); err != nil {
 			return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 		}
 		return nil
@@ -388,7 +406,7 @@ func (s *PrivateNotificationSubscriptionsServer) validateUpdatePaths(ctx context
 	for _, path := range mask.GetPaths() {
 		switch normalizeFieldMaskPath(path) {
 		case "spec.channel":
-			if err := validateSubscriptionChannel(ctx, spec.GetChannel()); err != nil {
+			if err := s.validateSubscriptionChannel(ctx, spec.GetChannel()); err != nil {
 				return err
 			}
 		case "spec.channel.type":
@@ -404,14 +422,14 @@ func (s *PrivateNotificationSubscriptionsServer) validateUpdatePaths(ctx context
 				return grpcstatus.Error(grpccodes.InvalidArgument, "spec.channel.target is required")
 			}
 			// v1 only supports webhook; target is always an HTTPS URL.
-			if err := subscriptionwebhook.ValidateURL(ctx, spec.GetChannel().GetTarget()); err != nil {
+			if err := s.urlValidator.ValidateURL(ctx, spec.GetChannel().GetTarget()); err != nil {
 				return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 			}
 		case "spec.filter":
 			if spec == nil || spec.GetFilter() == "" {
 				return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.filter' is required")
 			}
-			if err := subscriptionwebhook.ValidateFilter(spec.GetFilter()); err != nil {
+			if err := validateSubscriptionFilter(spec.GetFilter()); err != nil {
 				return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 			}
 		case "spec.paused", "status.last_delivery_status", "status.auto_paused":

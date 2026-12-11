@@ -7,11 +7,11 @@ License. You may obtain a copy of the License at
   http://www.apache.org/licenses/LICENSE-2.0
 
 Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on an
-"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific
+    10|"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the specific
 language governing permissions and limitations under the License.
 */
 
-package subscriptionwebhook
+package ssrf
 
 import (
 	"context"
@@ -26,23 +26,71 @@ import (
 // ErrHostLookup is a transient DNS failure during SSRF checks.
 var ErrHostLookup = errors.New("webhook_url host lookup failed")
 
-// dnsLookupTimeout bounds DNS when the caller context has no deadline.
-const dnsLookupTimeout = 5 * time.Second
+const defaultDNSLookupTimeout = 5 * time.Second
 
-// lookupIPAddr resolves hostnames; overridden in tests.
-var lookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
-	return net.DefaultResolver.LookupIPAddr(ctx, host)
+type lookupIPAddrFunc func(ctx context.Context, host string) ([]net.IPAddr, error)
+
+// URLValidatorBuilder contains the data and logic needed to create a URLValidator.
+type URLValidatorBuilder struct {
+	lookupIPAddr lookupIPAddrFunc
+	dnsTimeout   time.Duration
 }
 
-// ValidateURL enforces the subscription webhook SSRF policy: HTTPS only, no
-// userinfo, and the hostname must resolve only to public addresses.
-func ValidateURL(ctx context.Context, raw string) error {
-	_, err := LookupPublicIPsForURL(ctx, raw)
+// URLValidator enforces the subscription webhook SSRF policy.
+type URLValidator struct {
+	lookupIPAddr lookupIPAddrFunc
+	dnsTimeout   time.Duration
+}
+
+// NewURLValidator creates a builder.
+func NewURLValidator() *URLValidatorBuilder {
+	return &URLValidatorBuilder{}
+}
+
+// SetLookupIPAddr sets the hostname resolver.
+func (b *URLValidatorBuilder) SetLookupIPAddr(value lookupIPAddrFunc) *URLValidatorBuilder {
+	b.lookupIPAddr = value
+	return b
+}
+
+// SetDNSLookupTimeout sets the DNS lookup timeout when the parent context has no
+// deadline.
+func (b *URLValidatorBuilder) SetDNSLookupTimeout(value time.Duration) *URLValidatorBuilder {
+	b.dnsTimeout = value
+	return b
+}
+
+// Build creates the URL validator.
+func (b *URLValidatorBuilder) Build() (*URLValidator, error) {
+	if b == nil {
+		return nil, errors.New("builder is required")
+	}
+	lookup := b.lookupIPAddr
+	if lookup == nil {
+		lookup = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+			return net.DefaultResolver.LookupIPAddr(ctx, host)
+		}
+	}
+	timeout := b.dnsTimeout
+	if timeout <= 0 {
+		timeout = defaultDNSLookupTimeout
+	}
+	return &URLValidator{
+		lookupIPAddr: lookup,
+		dnsTimeout:   timeout,
+	}, nil
+}
+
+// ValidateURL enforces the subscription webhook SSRF policy.
+func (v *URLValidator) ValidateURL(ctx context.Context, raw string) error {
+	if v == nil {
+		return fmt.Errorf("URL validator is required")
+	}
+	_, err := v.lookupPublicIPsForURL(ctx, raw)
 	return err
 }
 
-// LookupPublicIPsForURL parses a webhook URL and returns its public resolved IPs.
-func LookupPublicIPsForURL(ctx context.Context, raw string) ([]net.IP, error) {
+func (v *URLValidator) lookupPublicIPsForURL(ctx context.Context, raw string) ([]net.IP, error) {
 	if strings.TrimSpace(raw) == "" {
 		return nil, fmt.Errorf("webhook_url is required")
 	}
@@ -63,20 +111,19 @@ func LookupPublicIPsForURL(ctx context.Context, raw string) ([]net.IP, error) {
 	if host == "" {
 		return nil, fmt.Errorf("webhook_url host is required")
 	}
-	return LookupPublicIPs(ctx, host)
+	return v.lookupPublicIPs(ctx, host)
 }
 
-// LookupPublicIPs resolves host and rejects any blocked address.
-func LookupPublicIPs(ctx context.Context, host string) ([]net.IP, error) {
+func (v *URLValidator) lookupPublicIPs(ctx context.Context, host string) ([]net.IP, error) {
 	if ip := net.ParseIP(host); ip != nil {
-		if IsBlockedIP(ip) {
+		if v.isBlockedIP(ip) {
 			return nil, fmt.Errorf("webhook_url host is not a public address")
 		}
 		return []net.IP{ip}, nil
 	}
-	ctx, cancel := withDNSDeadline(ctx)
+	ctx, cancel := v.withDNSDeadline(ctx)
 	defer cancel()
-	addrs, err := lookupIPAddr(ctx, host)
+	addrs, err := v.lookupIPAddr(ctx, host)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHostLookup, err)
 	}
@@ -85,7 +132,7 @@ func LookupPublicIPs(ctx context.Context, host string) ([]net.IP, error) {
 	}
 	out := make([]net.IP, 0, len(addrs))
 	for _, addr := range addrs {
-		if IsBlockedIP(addr.IP) {
+		if v.isBlockedIP(addr.IP) {
 			return nil, fmt.Errorf("webhook_url host resolves to a non-public address")
 		}
 		out = append(out, addr.IP)
@@ -93,19 +140,17 @@ func LookupPublicIPs(ctx context.Context, host string) ([]net.IP, error) {
 	return out, nil
 }
 
-func withDNSDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
+func (v *URLValidator) withDNSDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if _, ok := ctx.Deadline(); ok {
 		return context.WithCancel(ctx)
 	}
-	return context.WithTimeout(ctx, dnsLookupTimeout)
+	return context.WithTimeout(ctx, v.dnsTimeout)
 }
 
-// IsBlockedIP reports whether ip is unsuitable as a webhook destination
-// (loopback, private, link-local, multicast, unspecified, CGNAT, cloud metadata).
-func IsBlockedIP(ip net.IP) bool {
+func (v *URLValidator) isBlockedIP(ip net.IP) bool {
 	if ip == nil {
 		return true
 	}

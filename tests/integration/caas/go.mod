@@ -147,8 +147,6 @@ replace github.com/osac-project/osac/fulfillment-service => ../../../fulfillment
 
 replace github.com/osac-project/osac/bare-metal-fulfillment-operator => ../../../bare-metal-fulfillment-operator
 
-replace github.com/osac-project/osac/pkg/subscriptionwebhook => ../../../pkg/subscriptionwebhook
-
 replace github.com/osac-project/osac/proto => ../../../proto
 
 replace github.com/osac-project/osac/osac-operator/api => ../../../osac-operator/api

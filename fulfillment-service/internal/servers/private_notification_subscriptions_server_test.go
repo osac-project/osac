@@ -106,7 +106,7 @@ var _ = Describe("Private notification subscriptions server", func() {
 							Type:   privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
 							Target: webhookURL,
 						}.Build(),
-						Filter: `kind == "event"`,
+						Filter: `this.spec.kind == NOTIFICATION_KIND_EVENT`,
 					}.Build(),
 				}.Build()
 			}
@@ -199,7 +199,7 @@ var _ = Describe("Private notification subscriptions server", func() {
 							Type:   privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
 							Target: webhookURL,
 						}.Build(),
-						Filter: `kind == "event"`,
+						Filter: `this.spec.kind == NOTIFICATION_KIND_EVENT`,
 					}.Build(),
 				}.Build(),
 			}.Build())

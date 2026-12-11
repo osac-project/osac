@@ -32,6 +32,15 @@ import (
 // unknown lookups fail closed.
 const secretStore = `#!/usr/bin/env bash
 set -euo pipefail
+if [[ -n "${REALM_TEST_OC_TRACE:-}" ]]; then
+  call=other
+  if [[ $# -eq 7 && "$1" == get && "$2" == secret && "$3" == keycloak-client-secrets &&
+        "$4" == -n && "$5" == keycloak && "$6" == -o &&
+        "$7" == 'jsonpath=resourceVersion={.metadata.resourceVersion} osac-mcp-exchange={.data.osac-mcp-exchange}' ]]; then
+    call=mcp-versioned-read
+  fi
+  printf '%s\n' "$call" >> "$REALM_TEST_OC_TRACE"
+fi
 [[ $# -ge 3 ]] || exit 1
 [[ "$1" == get && "$2" == secret && "$3" == keycloak-client-secrets ]] || exit 1
 shift 3
@@ -87,6 +96,7 @@ func newSecretStoreFixture(dir string) secretStoreFixture {
 
 func (f secretStoreFixture) environment() []string {
 	return append(os.Environ(),
+		"REALM_TEST_OC_TRACE=",
 		"REALM_TEST_CONTROLLER_SECRET="+f.clients["osac-controller"],
 		"REALM_TEST_ADMIN_SECRET="+f.clients["osac-admin"],
 		"REALM_TEST_CSI_SECRET="+f.clients["osac-csi-driver"],
@@ -153,12 +163,18 @@ var _ = Describe("Realm secret-store fixture", func() {
 	})
 
 	It("supports the shipped MCP exchange helper's versioned lookup without writes", func(ctx SpecContext) {
+		trace := filepath.Join(filepath.Dir(fixture.path), "oc-calls")
+		Expect(os.WriteFile(trace, nil, 0600)).To(Succeed())
 		command := exec.CommandContext(ctx, "bash", "-c",
 			`source "$1"; ensure_mcp_exchange_secret keycloak keycloak-client-secrets`, "--",
 			"../../../osac-installer/charts/osac-infra/files/hooks/ensure-mcp-exchange-secret.sh")
-		command.Env = append(fixture.environment(),
+		command.Env = append(fixture.environment(), "REALM_TEST_OC_TRACE="+trace,
 			"PATH="+filepath.Dir(fixture.path)+string(os.PathListSeparator)+os.Getenv("PATH"))
-		if command.Run() != nil {
+		runErr := command.Run()
+		calls, err := os.ReadFile(trace)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(string(calls)).To(Equal("mcp-versioned-read\n"), "the shipped MCP helper must attempt exactly one versioned read")
+		if runErr != nil {
 			Fail("the shipped MCP helper must use the seeded lookup without mutations (output withheld)")
 		}
 	})

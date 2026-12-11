@@ -1172,25 +1172,20 @@ class GRPCClient:
         response: dict[str, Any] = self.call(service=f"{PRIVATE_API}.StorageBackends/List")
         return response.get("items", [])
 
-    def create_storage_backend(self, *, name: str, provider: str, endpoint: str, username: str, password: str) -> str:
+    def create_storage_backend(
+        self, *, name: str, provider: str, endpoint: str, username: str = "", password: str = ""
+    ) -> str:
         """Register an OSAC-managed storage backend and return its id.
 
         A failure here carries the password in the request grpcurl echoes, so callers that
         report it must redact it (see lab_setup.ensure_lab_storage).
         """
         __tracebackhide__ = True
+        spec: dict[str, Any] = {"provider": provider, "endpoint": endpoint}
+        if username or password:
+            spec["credentials"] = {"username": username, "password": password}
         response: dict[str, Any] = self.call(
-            service=f"{PRIVATE_API}.StorageBackends/Create",
-            data={
-                "object": {
-                    "metadata": {"name": name},
-                    "spec": {
-                        "provider": provider,
-                        "endpoint": endpoint,
-                        "credentials": {"username": username, "password": password},
-                    },
-                }
-            },
+            service=f"{PRIVATE_API}.StorageBackends/Create", data={"object": {"metadata": {"name": name}, "spec": spec}}
         )
         return response["object"]["id"]
 

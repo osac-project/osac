@@ -182,6 +182,7 @@ def _quota_default_dimensions(default_storage_tier: str) -> tuple[str, ...]:
 @pytest.fixture(scope="session")
 def lab_storage(private_grpc: GRPCClient) -> None:
     """Register the lab's storage backend and tiers; a no-op unless OSAC_STORAGE_BACKEND_ENDPOINT is set."""
+    __tracebackhide__ = True  # the frame's locals hold the password
     endpoint = os.environ.get("OSAC_STORAGE_BACKEND_ENDPOINT", "").strip()
     if not endpoint:
         return

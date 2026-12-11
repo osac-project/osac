@@ -996,6 +996,7 @@ jobs:
         run: |
           uv sync
           uv run pytest -q tests/conformance/unit
+          uv run pytest -q -n 0 tests/unit/test_lab_setup.py
       - name: Test MCP Keycloak reconciliation
         if: inputs.kind == 'helm-unit'
         working-directory: osac-installer

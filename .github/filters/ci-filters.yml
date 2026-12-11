@@ -374,7 +374,7 @@ unit-tests-caas-integration:
 # (tests/e2e/core/**), so their changes need it too. The build metadata and the container allowlist decide what goes into
 # the suite image, so they are included as well.
 unit-tests-conformance:
-  - '{tests/conformance/**,tests/e2e/core/**,pyproject.toml,uv.lock,.containerignore,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{tests/conformance/**,tests/e2e/core/**,tests/unit/test_lab_setup.py,pyproject.toml,uv.lock,.containerignore,.github/workflows/tests.yml,.github/ci-tests.yml}'
 
 # The CaaS Kind suite builds the platform and simulator images, installs the
 # dev infrastructure and AWX, and runs the API-led cluster scenarios.

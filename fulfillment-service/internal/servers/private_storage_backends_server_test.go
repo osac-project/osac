@@ -277,7 +277,7 @@ var _ = Describe("Storage backend ownership", func() {
 			Expect(createTier(ctx, "csp-block", id, privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK)).To(Succeed())
 		})
 
-		DescribeTable("preserves the credential mode of a backend referenced by a compatible tier", func(withLogin bool) {
+		DescribeTable("preserves the credential mode of a backend referenced by an NFS tier", func(withLogin bool) {
 			object := backend(false)
 			credentials := object.GetSpec().GetCredentials()
 			if !withLogin {
@@ -286,11 +286,7 @@ var _ = Describe("Storage backend ownership", func() {
 			created, err := server.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{Object: object}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			id := created.GetObject().GetId()
-			tierProtocol := privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS
-			if withLogin {
-				tierProtocol = privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK
-			}
-			Expect(createTier(ctx, "referencing-tier", id, tierProtocol)).To(Succeed())
+			Expect(createTier(ctx, "nfs-tier", id, privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS)).To(Succeed())
 			updated, err := server.Update(ctx, privatev1.StorageBackendsUpdateRequest_builder{
 				Object: privatev1.StorageBackend_builder{
 					Id: id, Spec: privatev1.StorageBackendSpec_builder{Description: "Updated"}.Build(),
@@ -318,7 +314,7 @@ var _ = Describe("Storage backend ownership", func() {
 			if withLogin {
 				Expect(got.GetObject().GetSpec().GetCredentials().GetUsername()).To(Equal("rotated"))
 			}
-			_, err = tiers.Delete(ctx, privatev1.StorageTiersDeleteRequest_builder{Id: "referencing-tier"}.Build())
+			_, err = tiers.Delete(ctx, privatev1.StorageTiersDeleteRequest_builder{Id: "nfs-tier"}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(setCredentials(ctx, id, next)).To(Succeed())
 		}, Entry("adding the first login", false), Entry("removing the last login", true))

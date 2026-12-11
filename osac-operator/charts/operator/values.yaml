@@ -82,6 +82,7 @@ csiInstall:
 # VAST uses separate controller processes for block and NFS. When
 # csiInstall.enabled is true and no vast/nfs entry is set, vast/nfs is routed
 # to the csi-backends chart's NFS controller; null turns that default off.
+# The NFS Service requires TLS.
 #   vendorControllers:
 #     vast: vast-csi-controller.osac-csi-backends.svc:50051
 #     "vast/nfs": vast-csi-controller-nfs.osac-csi-backends.svc:50051

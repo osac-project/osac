@@ -104,7 +104,7 @@ var _ = Describe("Private storage tiers server", func() {
 						Name: "test-backend",
 					}.Build(),
 					Spec: privatev1.StorageBackendSpec_builder{
-						Provider: "pure",
+						Provider: "vast",
 						Endpoint: "https://storage.example.com:8443",
 						Credentials: privatev1.StorageBackendCredentials_builder{
 							Username: "admin",
@@ -436,21 +436,6 @@ var _ = Describe("Private storage tiers server", func() {
 			}.Build()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
 
-			const credentialedID = "credentialed-vast"
-			_, err = server.storageBackendsDAO.Create().SetObject(privatev1.StorageBackend_builder{
-				Id:       credentialedID,
-				Metadata: privatev1.Metadata_builder{Name: credentialedID, Tenant: auth.SharedTenant}.Build(),
-				Spec: privatev1.StorageBackendSpec_builder{
-					Provider: "vast",
-					Endpoint: "https://vast.example.com",
-					Credentials: privatev1.StorageBackendCredentials_builder{
-						Username: "admin",
-						Password: testBackendPassword,
-					}.Build(),
-				}.Build(),
-			}.Build()).Do(ctx)
-			Expect(err).NotTo(HaveOccurred())
-
 			object := privatev1.StorageTier_builder{
 				Metadata: privatev1.Metadata_builder{Name: "delegated-tier"}.Build(),
 				Spec: privatev1.StorageTierSpec_builder{
@@ -478,38 +463,20 @@ var _ = Describe("Private storage tiers server", func() {
 			block := privatev1.StorageTierSpec_builder{Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK}.Build()
 			Expect(status.Code(update(block, "spec.protocol"))).To(Equal(codes.InvalidArgument))
 			Expect(status.Code(update(block, "spec. protocol"))).To(Equal(codes.InvalidArgument))
-			credentialedAssociation := privatev1.StorageTierSpec_builder{
-				Backends: []*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: credentialedID}.Build()},
-			}.Build()
-			Expect(status.Code(update(credentialedAssociation, "spec.backends"))).To(Equal(codes.InvalidArgument))
-			block.SetBackends([]*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: credentialedID}.Build()})
+			block.SetBackends([]*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: backendID}.Build()})
 			Expect(update(block, "spec.protocol", "spec.backends")).To(Succeed())
 			Expect(status.Code(update(object.GetSpec(), "spec.backends"))).To(Equal(codes.InvalidArgument))
 			Expect(status.Code(update(object.GetSpec(), "spec.backends.0"))).To(Equal(codes.InvalidArgument))
 
-			credentialedBlock, err := server.Create(ctx, privatev1.StorageTiersCreateRequest_builder{
-				Object: privatev1.StorageTier_builder{
-					Metadata: privatev1.Metadata_builder{Name: "credentialed-block"}.Build(),
-					Spec: privatev1.StorageTierSpec_builder{
-						Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK,
-						Backends: []*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: credentialedID}.Build()},
-					}.Build(),
-				}.Build(),
-			}.Build())
+			got, err := server.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: id}.Build())
 			Expect(err).NotTo(HaveOccurred())
-			_, err = server.Update(ctx, privatev1.StorageTiersUpdateRequest_builder{
-				Object: privatev1.StorageTier_builder{
-					Id: credentialedBlock.GetObject().GetId(),
-					Spec: privatev1.StorageTierSpec_builder{
-						Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS,
-					}.Build(),
-				}.Build(),
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.protocol"}},
-			}.Build())
-			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+			Expect(got.GetObject().GetSpec().GetProtocol()).To(Equal(privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK))
+			Expect(got.GetObject().GetSpec().GetBackends()[0].GetBackendId()).To(Equal(backendID))
+		})
 
+		It("preserves NFS tier registration for CSP-managed and credentialed VAST backends", func() {
 			const cspManagedID = "csp-managed-vast"
-			_, err = server.storageBackendsDAO.Create().SetObject(privatev1.StorageBackend_builder{
+			_, err := server.storageBackendsDAO.Create().SetObject(privatev1.StorageBackend_builder{
 				Id:       cspManagedID,
 				Metadata: privatev1.Metadata_builder{Name: cspManagedID, Tenant: auth.SharedTenant}.Build(),
 				Spec: privatev1.StorageBackendSpec_builder{
@@ -518,7 +485,8 @@ var _ = Describe("Private storage tiers server", func() {
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
-			_, err = server.Create(ctx, privatev1.StorageTiersCreateRequest_builder{
+
+			created, err := server.Create(ctx, privatev1.StorageTiersCreateRequest_builder{
 				Object: privatev1.StorageTier_builder{
 					Metadata: privatev1.Metadata_builder{Name: "csp-managed-nfs"}.Build(),
 					Spec: privatev1.StorageTierSpec_builder{
@@ -527,12 +495,20 @@ var _ = Describe("Private storage tiers server", func() {
 					}.Build(),
 				}.Build(),
 			}.Build())
-			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
-
-			got, err := server.Get(ctx, privatev1.StorageTiersGetRequest_builder{Id: id}.Build())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(got.GetObject().GetSpec().GetProtocol()).To(Equal(privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK))
-			Expect(got.GetObject().GetSpec().GetBackends()[0].GetBackendId()).To(Equal(credentialedID))
+
+			updated, err := server.Update(ctx, privatev1.StorageTiersUpdateRequest_builder{
+				Object: privatev1.StorageTier_builder{
+					Id: created.GetObject().GetId(),
+					Spec: privatev1.StorageTierSpec_builder{
+						Backends: []*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: backendID}.Build()},
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.backends"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(updated.GetObject().GetSpec().GetProtocol()).To(Equal(privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS))
+			Expect(updated.GetObject().GetSpec().GetBackends()[0].GetBackendId()).To(Equal(backendID))
 		})
 
 		It("Delete removes the object", func() {

@@ -48,13 +48,15 @@ func TestVASTNFSRequiresVerifiedTLS(t *testing.T) {
 	_, otherCA := vendorCSITestCertificate(t, "localhost", time.Now().Add(time.Hour))
 
 	for _, tc := range []struct {
-		name    string
-		cert    *tls.Certificate
-		ca      []byte
-		wantRPC bool
-		rotate  bool
+		name       string
+		cert       *tls.Certificate
+		ca         []byte
+		maxVersion uint16
+		wantRPC    bool
+		rotate     bool
 	}{
 		{name: "trusted", cert: &serverCert, ca: ca, wantRPC: true},
+		{name: "TLS 1.2 only", cert: &serverCert, ca: ca, maxVersion: tls.VersionTLS12},
 		{name: "untrusted CA", cert: &serverCert, ca: otherCA},
 		{name: "wrong name", cert: &wrongHostCert, ca: wrongHostCA},
 		{name: "expired", cert: &expiredCert, ca: expiredCA},
@@ -66,7 +68,7 @@ func TestVASTNFSRequiresVerifiedTLS(t *testing.T) {
 		{name: "trust rotation", cert: &serverCert, ca: otherCA, rotate: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			endpoint, receiver := startVendorCSITestServer(t, tc.cert)
+			endpoint, receiver := startVendorCSITestServer(t, tc.cert, tc.maxVersion)
 			caFile := filepath.Join(t.TempDir(), "ca.crt")
 			if tc.ca != nil {
 				if err := os.WriteFile(caFile, tc.ca, 0600); err != nil {
@@ -111,7 +113,7 @@ func TestVASTNFSRequiresVerifiedTLS(t *testing.T) {
 					t.Errorf("CSI receiver saw %d requests, want %d", calls, wantCalls)
 				}
 				if receiver.invalid.Load() {
-					t.Error("CSI receiver saw a request without TLS or the expected fixture credentials")
+					t.Error("CSI receiver saw a request without TLS 1.3 or the expected fixture credentials")
 				}
 			}
 			run(tc.wantRPC)
@@ -139,7 +141,7 @@ func (r *vendorCSITestReceiver) record(ctx context.Context, requestSecrets map[s
 		return
 	}
 	tlsInfo, ok := p.AuthInfo.(credentials.TLSInfo)
-	if !ok || tlsInfo.State.NegotiatedProtocol != "h2" ||
+	if !ok || tlsInfo.State.Version != tls.VersionTLS13 || tlsInfo.State.NegotiatedProtocol != "h2" ||
 		requestSecrets["username"] != "fixture-user" || requestSecrets["password"] != fixtureVendorPreparedPassword {
 		r.invalid.Store(true)
 	}
@@ -155,7 +157,7 @@ func (r *vendorCSITestReceiver) DeleteVolume(ctx context.Context, req *csi.Delet
 	return &csi.DeleteVolumeResponse{}, nil
 }
 
-func startVendorCSITestServer(t *testing.T, cert *tls.Certificate) (string, *vendorCSITestReceiver) {
+func startVendorCSITestServer(t *testing.T, cert *tls.Certificate, maxVersion uint16) (string, *vendorCSITestReceiver) {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -163,7 +165,7 @@ func startVendorCSITestServer(t *testing.T, cert *tls.Certificate) (string, *ven
 	}
 	var options []grpc.ServerOption
 	if cert != nil {
-		config := &tls.Config{MinVersion: tls.VersionTLS12}
+		config := &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: maxVersion}
 		if len(cert.Certificate) != 0 {
 			config.Certificates = []tls.Certificate{*cert}
 		}

@@ -1,4 +1,4 @@
-"""Idempotent setup of lab objects that the E2E session creates before the suites run."""
+"""Idempotent setup of the shared networking objects the E2E session needs, and the Netris install checks."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def ensure_external_ip_pool(
 ) -> str:
     """Return the id of a READY ExternalIPPool for ``cidr``, creating it when absent.
 
-    A pool that already has the CIDR is adopted whatever its name, so a re-run or a lab
+    A pool that already has the CIDR is adopted whatever its name, so a re-run or a pool
     created by older tooling does not get a duplicate. A pool with the same name but a
     different CIDR is a conflict and fails the run.
     """
@@ -115,10 +115,10 @@ def ensure_bmi_catalog_item(private_grpc: GRPCClient, *, name: str, template: st
             raise RuntimeError(f"Failed to create BareMetalInstance catalog item '{name}': {output}") from e
 
 
-def ensure_lab_bmi_instance_type(
+def ensure_shared_bmi_instance_type(
     private_grpc: GRPCClient, *, name: str, host_label: str, cores: int, memory_gb: int, network_interface: str
 ) -> None:
-    """Ensure the lab's BareMetalInstanceType: one fabric Ethernet 100Gbps port on ``network_interface``."""
+    """Ensure the shared BareMetalInstanceType: one fabric Ethernet 100Gbps port on ``network_interface``."""
     key, sep, value = host_label.partition("=")
     if not sep or not key:
         raise ValueError(f"host label must be key=value, got '{host_label}'")
@@ -129,74 +129,6 @@ def ensure_lab_bmi_instance_type(
         network_ports=[{"name": network_interface, "role": "fabric", "type": "Ethernet", "speed": "100Gbps"}],
         host_label_selector={key: value},
     )
-
-
-def _is_already_exists(error: subprocess.CalledProcessError) -> bool:
-    return bool(re.search(r"Code:\s*AlreadyExists", (error.stdout or "") + (error.stderr or "")))
-
-
-def _redacted_output(error: subprocess.CalledProcessError, secret: str) -> str:
-    output = (error.stderr or "") + (error.stdout or "")
-    return output.replace(secret, "***") if secret else output
-
-
-def _find_backend_id(private_grpc: GRPCClient, name: str) -> str | None:
-    for item in private_grpc.list_storage_backends():
-        if item.get("metadata", {}).get("name") == name:
-            return item["id"]
-    return None
-
-
-def ensure_lab_storage(
-    private_grpc: GRPCClient,
-    *,
-    backend_name: str,
-    provider: str,
-    endpoint: str,
-    username: str,
-    password: str,
-    nfs_tier: str | None,
-    block_tier: str | None,
-) -> None:
-    """Register the lab's storage backend and its NFS and BLOCK tiers, tolerating ones that already exist.
-
-    The password is redacted from every error raised here: grpcurl echoes the request, credentials
-    included, in the failed command and its output, so none of that is re-raised.
-    Empty username and password register a backend without credentials; one without the other is refused.
-    """
-    __tracebackhide__ = True  # the frame's locals hold the password
-    if bool(username) != bool(password):
-        raise ValueError(f"Storage backend '{backend_name}' needs both username and password, or neither")
-    backend_id = _find_backend_id(private_grpc, backend_name)
-    if backend_id is None:
-        try:
-            backend_id = private_grpc.create_storage_backend(
-                name=backend_name, provider=provider, endpoint=endpoint, username=username, password=password
-            )
-        except subprocess.CalledProcessError as e:
-            if not _is_already_exists(e):
-                detail = _redacted_output(e, password)
-                raise RuntimeError(f"Failed to create storage backend '{backend_name}': {detail}") from None
-            backend_id = _find_backend_id(private_grpc, backend_name)
-            if backend_id is None:
-                raise RuntimeError(
-                    f"Storage backend '{backend_name}' reported AlreadyExists but is not listed"
-                ) from None
-
-    for tier, protocol in ((nfs_tier, "STORAGE_PROTOCOL_NFS"), (block_tier, "STORAGE_PROTOCOL_BLOCK")):
-        if not tier:
-            continue
-        try:
-            private_grpc.get_storage_tier(name=tier)
-            continue
-        except ValueError:
-            pass
-        try:
-            private_grpc.create_storage_tier(name=tier, backend_id=backend_id, protocol=protocol)
-        except subprocess.CalledProcessError as e:
-            if not _is_already_exists(e):
-                detail = _redacted_output(e, password)
-                raise RuntimeError(f"Failed to create storage tier '{tier}': {detail}") from None
 
 
 FABRIC_MANAGER_CONFIGMAP = "osac-network-fabric-manager-netris"
@@ -293,23 +225,3 @@ def wait_for_ready_network_class(
         f"NetworkClass status.network_type is {status.get('network_type')!r}, expected {network_type!r}"
     )
     return item
-
-
-def wait_for_cluster_template(private_grpc: GRPCClient, *, name: str, retries: int = 40, delay: int = 15) -> None:
-    """Wait until AAP has published the ClusterTemplate ``name``."""
-
-    def listed() -> bool:
-        items: list[dict[str, Any]] = private_grpc.call(service=f"{PRIVATE_API}.ClusterTemplates/List").get("items", [])
-        return any(item.get("metadata", {}).get("name") == name for item in items)
-
-    poll_until(
-        fn=listed,
-        until=bool,
-        retries=retries,
-        delay=delay,
-        description=(
-            f"ClusterTemplate '{name}' to be published by AAP (check the osac-publish-templates AAP job output)"
-        ),
-        resource_kind=WaitResourceKind.CLUSTER_TEMPLATE,
-        resource_id=name,
-    )

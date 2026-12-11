@@ -1,0 +1,76 @@
+"""Idempotent registration of the storage backend and tiers the E2E session needs."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+
+from tests.e2e.core.grpc_client import GRPCClient
+
+
+def _is_already_exists(error: subprocess.CalledProcessError) -> bool:
+    return bool(re.search(r"Code:\s*AlreadyExists", (error.stdout or "") + (error.stderr or "")))
+
+
+def _redacted_output(error: subprocess.CalledProcessError, secret: str) -> str:
+    output = (error.stderr or "") + (error.stdout or "")
+    return output.replace(secret, "***") if secret else output
+
+
+def _find_backend_id(private_grpc: GRPCClient, name: str) -> str | None:
+    for item in private_grpc.list_storage_backends():
+        if item.get("metadata", {}).get("name") == name:
+            return item["id"]
+    return None
+
+
+def ensure_storage_backend_and_tiers(
+    private_grpc: GRPCClient,
+    *,
+    backend_name: str,
+    provider: str,
+    endpoint: str,
+    username: str,
+    password: str,
+    nfs_tier: str | None,
+    block_tier: str | None,
+) -> None:
+    """Register the storage backend and its NFS and BLOCK tiers, tolerating ones that already exist.
+
+    The password is redacted from every error raised here: grpcurl echoes the request, credentials
+    included, in the failed command and its output, so none of that is re-raised.
+    Empty username and password register a backend without credentials; one without the other is refused.
+    """
+    __tracebackhide__ = True  # the frame's locals hold the password
+    if bool(username) != bool(password):
+        raise ValueError(f"Storage backend '{backend_name}' needs both username and password, or neither")
+    backend_id = _find_backend_id(private_grpc, backend_name)
+    if backend_id is None:
+        try:
+            backend_id = private_grpc.create_storage_backend(
+                name=backend_name, provider=provider, endpoint=endpoint, username=username, password=password
+            )
+        except subprocess.CalledProcessError as e:
+            if not _is_already_exists(e):
+                detail = _redacted_output(e, password)
+                raise RuntimeError(f"Failed to create storage backend '{backend_name}': {detail}") from None
+            backend_id = _find_backend_id(private_grpc, backend_name)
+            if backend_id is None:
+                raise RuntimeError(
+                    f"Storage backend '{backend_name}' reported AlreadyExists but is not listed"
+                ) from None
+
+    for tier, protocol in ((nfs_tier, "STORAGE_PROTOCOL_NFS"), (block_tier, "STORAGE_PROTOCOL_BLOCK")):
+        if not tier:
+            continue
+        try:
+            private_grpc.get_storage_tier(name=tier)
+            continue
+        except ValueError:
+            pass
+        try:
+            private_grpc.create_storage_tier(name=tier, backend_id=backend_id, protocol=protocol)
+        except subprocess.CalledProcessError as e:
+            if not _is_already_exists(e):
+                detail = _redacted_output(e, password)
+                raise RuntimeError(f"Failed to create storage tier '{tier}': {detail}") from None

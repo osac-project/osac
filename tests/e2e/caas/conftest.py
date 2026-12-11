@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 
 from tests.e2e.caas.acm_registration import assert_auto_import_disabled
+from tests.e2e.caas.setup import wait_for_cluster_template
 from tests.e2e.core import failure_snapshot
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import registered_ssh_key_secret
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.lab_setup import wait_for_cluster_template
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env
 

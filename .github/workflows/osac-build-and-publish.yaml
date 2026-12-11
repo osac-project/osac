@@ -1928,13 +1928,158 @@ jobs:
         uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py
 
   # -------------------------------------------------------------------
+  # Suite status — one place that turns the result of every build, test and
+  # publish stage into a table (run summary) and a one-line text (Slack), and
+  # that notices a job killed by its timeout.
+  #
+  # Why the timeout check: a job that exceeds timeout-minutes ends as
+  # `cancelled`, not `failure`. `failure()` is false for it, so notify-failure
+  # stayed silent and the run ended as "cancelled" with nothing published
+  # (the nightly of 2026-12-06 lost this way). A user or concurrency cancel
+  # ends the same way, so the two are told apart by the check-run annotation
+  # GitHub writes for a timeout ("exceeded the maximum execution time").
+  # A timeout fails this job on purpose, so the run shows as failed too.
+  #
+  # `if: always()`, not `!cancelled()`: it must still run when an upstream job
+  # was cancelled. It only alerts for a timeout, so a deliberate cancel stays
+  # quiet. A cancelled job with no timeout annotation is shown as cancelled
+  # in the table and nothing more; a runner lost mid-job looks the same.
+  # -------------------------------------------------------------------
+  suite-status:
+    name: Suite status
+    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # List this run's jobs and read their check-run annotations. Both are
+      # granted by nightly-build.yaml and osac-release.yaml.
+      actions: read
+      checks: read
+    outputs:
+      suites-text: ${{ steps.status.outputs.suites-text }}
+      timed-out: ${{ steps.status.outputs.timed-out }}
+      timed-out-text: ${{ steps.status.outputs.timed-out-text }}
+    steps:
+    - name: Summarise suite results and detect timeouts
+      id: status
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        RUN_ID: ${{ github.run_id }}
+        RUN_ATTEMPT: ${{ github.run_attempt }}
+        # Label|result|skipped by an input. A skipped job with no input
+        # behind it did not run because something before it failed.
+        STAGES: |
+          Prepare|${{ needs.prepare.result }}|false
+          Build|${{ needs.build.result }}|false
+          Unit|${{ needs.unit-tests.result }}|${{ inputs.skip_unit }}
+          Integration|${{ needs.integration-tests.result }}|${{ inputs.skip_integration }}
+          CodeQL|${{ needs.security-tests.result }}|false
+          E2E vmaas|${{ needs.e2e-vmaas-test.result }}|${{ inputs.skip_e2e }}
+          E2E caas|${{ needs.e2e-caas-test.result }}|${{ inputs.skip_e2e }}
+          E2E bmaas|${{ needs.e2e-bmaas-test.result }}|${{ inputs.skip_e2e }}
+          Publish|${{ needs.promote-and-publish.result }}|false
+          Umbrella|${{ needs.publish-umbrella.result }}|false
+          Tag|${{ needs.tag.result }}|false
+      run: |
+        set -euo pipefail
+
+        # Slack mrkdwn treats these three characters as markup.
+        slack_escape() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
+
+        cancelled=false
+        while IFS='|' read -r label result skipped_by_input; do
+          [[ "${result}" == "cancelled" ]] && cancelled=true
+        done <<<"${STAGES}"
+
+        # Only look at the jobs when something was cancelled, so a healthy
+        # run makes no API calls. A failed lookup must not fail the run: the
+        # table is still worth publishing, so the result is noted instead.
+        timed_out_names=()
+        lookup_failed=false
+        if [[ "${cancelled}" == "true" ]]; then
+          if cancelled_jobs="$(gh api --paginate \
+            "repos/${REPO}/actions/runs/${RUN_ID}/attempts/${RUN_ATTEMPT}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "cancelled") | [.id, .name] | @tsv')"; then
+            while IFS=$'\t' read -r job_id job_name; do
+              [[ -n "${job_id}" ]] || continue
+              if messages="$(gh api "repos/${REPO}/check-runs/${job_id}/annotations" --jq '.[].message')"; then
+                if grep -qi 'exceeded the maximum execution time' <<<"${messages}"; then
+                  timed_out_names+=("$(printf '%s' "${job_name}" | tr -cd '[:print:]')")
+                fi
+              else
+                lookup_failed=true
+              fi
+            done <<<"${cancelled_jobs}"
+          else
+            lookup_failed=true
+          fi
+        fi
+
+        suites_text=""
+        {
+          echo "### Suite status"
+          echo
+          echo "| Stage | Result |"
+          echo "|---|---|"
+        } >> "${GITHUB_STEP_SUMMARY}"
+        while IFS='|' read -r label result skipped_by_input; do
+          case "${result}" in
+            success)   icon=":white_check_mark:"; text="passed" ;;
+            failure)   icon=":x:";                text="failed" ;;
+            cancelled) icon=":no_entry:";         text="cancelled" ;;
+            skipped)
+              if [[ "${skipped_by_input}" == "true" ]]; then
+                icon=":fast_forward:"; text="skipped by input"
+              else
+                icon=":white_circle:"; text="not run"
+              fi ;;
+            *)         icon=":grey_question:";    text="${result:-unknown}" ;;
+          esac
+          echo "| ${label} | ${text} |" >> "${GITHUB_STEP_SUMMARY}"
+          suites_text+="${suites_text:+ · }${label} ${icon}"
+        done <<<"${STAGES}"
+
+        timed_out=false
+        timed_out_text=""
+        if [[ "${#timed_out_names[@]}" -gt 0 ]]; then
+          timed_out=true
+          joined="$(printf '%s, ' "${timed_out_names[@]}")"
+          timed_out_text="Timed out: ${joined%, }"
+          {
+            echo
+            echo "**Timed out (counted as a failure):**"
+            for name in "${timed_out_names[@]}"; do echo "- ${name}"; done
+          } >> "${GITHUB_STEP_SUMMARY}"
+        fi
+        if [[ "${lookup_failed}" == "true" ]]; then
+          echo >> "${GITHUB_STEP_SUMMARY}"
+          echo "_Could not read every cancelled job's annotations; a timeout may be missing from this list._" >> "${GITHUB_STEP_SUMMARY}"
+        fi
+
+        {
+          echo "suites-text=$(printf '%s' "${suites_text}" | slack_escape)"
+          echo "timed-out=${timed_out}"
+          echo "timed-out-text=$(printf '%s' "${timed_out_text}" | slack_escape)"
+        } >> "${GITHUB_OUTPUT}"
+
+    - name: Fail the run when a job timed out
+      if: always() && steps.status.outputs.timed-out == 'true'
+      env:
+        TIMED_OUT: ${{ steps.status.outputs.timed-out-text }}
+      run: |
+        echo "::error title=Job timed out::${TIMED_OUT}"
+        exit 1
+
+  # -------------------------------------------------------------------
   # Announce GHCR/GitHub publication after those jobs finish. In release
   # mode this is an intermediate status: Konflux is reported separately by
   # notify-konflux after every image/chart staging job has finished.
   # -------------------------------------------------------------------
   notify-release:
     name: Notify GHCR publication
-    needs: [prepare, tag, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, create-umbrella-release]
+    needs: [prepare, tag, suite-status, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, create-umbrella-release]
     runs-on: osac-ci
     timeout-minutes: 10
     if: |
@@ -1988,6 +2133,7 @@ jobs:
         SKIP_E2E: ${{ inputs.skip_e2e }}
         SKIP_INTEGRATION: ${{ inputs.skip_integration }}
         SKIP_UNIT: ${{ inputs.skip_unit }}
+        SUITES_TEXT: ${{ needs.suite-status.outputs.suites-text }}
       run: |
         set -euo pipefail
         source osac-installer/scripts/nightly-charts.sh
@@ -2025,6 +2171,7 @@ jobs:
           --arg header "${HEADER_TEXT}" \
           --arg status "${STATUS_TEXT}" \
           --arg summary "${SUMMARY_TEXT}" \
+          --arg suites "${SUITES_TEXT}" \
           --arg images "${IMAGES_TEXT}" \
           --arg skipped_deps "${SKIPPED_DEPS_TEXT}" \
           --arg workflow_url "${WORKFLOW_URL}" \
@@ -2044,6 +2191,9 @@ jobs:
                   "text": {"type": "mrkdwn", "text": $summary}
                 }
               ]
+              # Same omit-if-empty rule for the suite line: suite-status
+              # publishes nothing if it could not run.
+              + (if $suites != "" then [{"type": "section", "text": {"type": "mrkdwn", "text": ("*Suites:* " + $suites)}}] else [] end)
               # Slack rejects a section with empty text -- omit it entirely
               # rather than send one if images.txt was somehow unavailable.
               + (if $images != "" then [{"type": "section", "text": {"type": "mrkdwn", "text": $images}}] else [] end)
@@ -2072,10 +2222,13 @@ jobs:
   # -------------------------------------------------------------------
   notify-failure:
     name: Notify failure
-    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, create-umbrella-release, notify-release]
+    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag, suite-status, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, create-umbrella-release, notify-release]
     runs-on: osac-ci
     timeout-minutes: 10
-    if: failure() && !cancelled()
+    # A job killed by its timeout ends as cancelled, which failure() does not
+    # count, so suite-status reports it. It may also make cancelled() true,
+    # hence the separate clause.
+    if: (failure() && !cancelled()) || needs.suite-status.outputs.timed-out == 'true'
     permissions:
       # Only needed for the checkout step below (resolves the local
       # vault-slack-webhook composite action) -- least privilege.
@@ -2100,6 +2253,8 @@ jobs:
         REF_NAME: ${{ github.ref_name }}
         MODE: ${{ inputs.mode }}
         RELEASE_VERSION: ${{ inputs.release_version }}
+        SUITES_TEXT: ${{ needs.suite-status.outputs.suites-text }}
+        TIMED_OUT_TEXT: ${{ needs.suite-status.outputs.timed-out-text }}
       run: |
         set -euo pipefail
         WORKFLOW_URL="${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID}"
@@ -2113,6 +2268,8 @@ jobs:
         jq -n \
           --arg header "${HEADER_TEXT}" \
           --arg branch "${REF_NAME}" \
+          --arg suites "${SUITES_TEXT}" \
+          --arg timed_out "${TIMED_OUT_TEXT}" \
           --arg workflow_url "${WORKFLOW_URL}" \
           '{
             "blocks": [
@@ -2122,7 +2279,11 @@ jobs:
               },
               {
                 "type": "section",
-                "text": {"type": "mrkdwn", "text": ("*Branch:* `" + $branch + "`\nPlease investigate the failure.")}
+                "text": {"type": "mrkdwn", "text": (
+                  "*Branch:* `" + $branch + "`"
+                  + (if $suites != "" then "\n*Suites:* " + $suites else "" end)
+                  + (if $timed_out != "" then "\n*" + $timed_out + "*" else "" end)
+                  + "\nPlease investigate the failure.")}
               },
               {
                 "type": "actions",

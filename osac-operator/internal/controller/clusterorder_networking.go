@@ -956,6 +956,36 @@ func endpointDNSHostedClusterNameForPublication(
 	return hc.Name, ""
 }
 
+func (r *ClusterOrderReconciler) resumeMarkerDNSCleanup(
+	ctx context.Context, instance *v1alpha1.ClusterOrder,
+) (map[string]bool, error) {
+	resumed := make(map[string]bool)
+	// The old attachment can disappear before we install the hold or after
+	// we remove it. Resume cleanup from the checkpoint, not the attachment.
+	for _, spec := range clusterEndpointDNSJobSpecs() {
+		state := *markerDNSSlot(instance, spec.endpoint)
+		if state == nil {
+			continue
+		}
+		resume := state.Phase == dnsVerified
+		if state.Phase == dnsReserved || state.Phase == dnsDeleting {
+			attachment := &v1alpha1.ExternalIPAttachment{}
+			err := r.apiReader.Get(ctx, client.ObjectKey{Namespace: state.AttachmentNS, Name: state.AttachmentName}, attachment)
+			if err != nil && !apierrors.IsNotFound(err) {
+				return nil, err
+			}
+			resume = apierrors.IsNotFound(err) || string(attachment.UID) != state.AttachmentUID
+		}
+		if resume {
+			if _, err := r.cleanupMarkerDNSEndpoint(ctx, instance, state); err != nil {
+				return nil, err
+			}
+			resumed[spec.endpoint] = true
+		}
+	}
+	return resumed, nil
+}
+
 // reconcileDeletingAutomaticEndpointDNS holds each deleting automatic endpoint
 // attachment until that endpoint's published DNS records have been removed.
 func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
@@ -964,20 +994,15 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
 	if !clusterOrderUsesEndpointLifecycle(instance) {
 		return false, ctrl.Result{}, nil
 	}
-	// The old attachment can disappear after we remove the hold but before
-	// the Released status write succeeds. Resume from durable cleanup proof.
-	for _, spec := range clusterEndpointDNSJobSpecs() {
-		state := *markerDNSSlot(instance, spec.endpoint)
-		if state != nil && state.Phase == dnsVerified {
-			_, err := r.cleanupMarkerDNSEndpoint(ctx, instance, state)
-			return true, ctrl.Result{RequeueAfter: r.StatusPollInterval}, err
-		}
+	resumed, err := r.resumeMarkerDNSCleanup(ctx, instance)
+	if err != nil {
+		return true, ctrl.Result{}, err
 	}
 	attachments, err := r.listAutomaticEndpointAttachments(ctx, instance)
 	if err != nil {
 		return true, ctrl.Result{}, err
 	}
-	deleting := false
+	deleting := len(resumed) != 0
 	deletingEndpoints := make(map[string]struct{})
 	for i := range attachments {
 		attachment := &attachments[i]
@@ -991,6 +1016,9 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
 				if controllerutil.ContainsFinalizer(attachment, clusterEndpointDNSFinalizer) {
 					return true, ctrl.Result{}, fmt.Errorf("deleting attachment does not match the persisted %s DNS hold", endpoint)
 				}
+				continue
+			}
+			if resumed[endpoint] {
 				continue
 			}
 			if _, err := r.cleanupMarkerDNSEndpoint(ctx, instance, state); err != nil {

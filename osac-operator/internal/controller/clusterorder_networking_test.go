@@ -241,6 +241,48 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		Expect(order.Status.APIDNS.ActivationConfirmed).To(BeFalse())
 	})
 
+	It("revokes a reservation whose attachment disappeared before the hold was installed", func() {
+		Expect(step()).To(BeFalse())
+		Expect(order.Status.APIDNS.Phase).To(Equal(dnsReserved))
+		Expect(held()).To(BeFalse())
+		Expect(h.aap.tasks("")).To(BeEmpty())
+
+		replacement := &v1alpha1.ExternalIPAttachment{
+			ObjectMeta: metav1.ObjectMeta{Name: attachment.Name, Namespace: attachment.Namespace,
+				Labels: attachment.Labels, Annotations: attachment.Annotations},
+			Spec: attachment.Spec,
+		}
+		conditions := attachment.Status.Conditions
+		attachment.Finalizers = nil
+		Expect(k8sClient.Update(ctx, attachment)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, attachment)).To(Succeed())
+		restart()
+		reconcileDelete := func() {
+			GinkgoHelper()
+			handled, _, err := r.reconcileDeletingAutomaticEndpointDNS(ctx, order)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(handled).To(BeTrue())
+		}
+		reconcileDelete()
+		Expect(order.Status.APIDNS.Phase).To(Equal(dnsDeleting))
+
+		Expect(k8sClient.Create(ctx, replacement)).To(Succeed())
+		replacement.Status.Conditions = conditions
+		Expect(k8sClient.Status().Update(ctx, replacement)).To(Succeed())
+		reconcileDelete()
+		Expect(h.aap.tasks("")).To(Equal([]string{revokeTask + "/none"}))
+		finish(revokeTask, "cleanup_verified", false, nil)
+		reconcileDelete()
+		reconcileDelete()
+		Expect(order.Status.APIDNS.Phase).To(Equal(dnsReleased))
+		ready, reason, message, err := r.publishClusterAPIEndpointDNS(ctx, order, hc)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ready).To(BeFalse())
+		Expect(reason).To(Equal(endpointReasonDNSPublishFailed))
+		Expect(message).To(ContainSubstring("fresh cluster name"))
+		Expect(h.aap.tasks("")).To(Equal([]string{revokeTask + "/none"}))
+	})
+
 	It("advances only a released and activated predecessor", func() {
 		Expect(step()).To(BeFalse())
 		Expect(step()).To(BeFalse())

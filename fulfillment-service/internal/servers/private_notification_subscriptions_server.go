@@ -26,6 +26,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/cel-go/cel"
+	celast "github.com/google/cel-go/common/ast"
+	"github.com/google/cel-go/common/types"
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -35,6 +38,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/ssrf"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 // PrivateNotificationSubscriptionsServerBuilder builds PrivateNotificationSubscriptionsServer.
@@ -50,6 +54,8 @@ type PrivateNotificationSubscriptionsServerBuilder struct {
 
 var _ privatev1.NotificationSubscriptionsServer = (*PrivateNotificationSubscriptionsServer)(nil)
 
+const subscriptionMaxFilterLength = 2048
+
 // PrivateNotificationSubscriptionsServer implements private NotificationSubscriptions.
 type PrivateNotificationSubscriptionsServer struct {
 	privatev1.UnimplementedNotificationSubscriptionsServer
@@ -58,6 +64,7 @@ type PrivateNotificationSubscriptionsServer struct {
 	generic      *GenericServer[*privatev1.NotificationSubscription]
 	secrets      privatev1.SecretsServer
 	urlValidator *ssrf.URLValidator
+	filterEnv    *cel.Env
 }
 
 // NewPrivateNotificationSubscriptionsServer creates a builder.
@@ -107,7 +114,8 @@ func (b *PrivateNotificationSubscriptionsServerBuilder) SetSecretsServer(
 	return b
 }
 
-// SetURLValidator sets the webhook URL SSRF validator.
+// SetURLValidator sets the URL SSRF validator. Optional. Defaults to a standard
+// public-address policy validator.
 func (b *PrivateNotificationSubscriptionsServerBuilder) SetURLValidator(
 	value *ssrf.URLValidator) *PrivateNotificationSubscriptionsServerBuilder {
 	b.urlValidator = value
@@ -136,7 +144,6 @@ func (b *PrivateNotificationSubscriptionsServerBuilder) Build() (
 			return
 		}
 	}
-
 	generic, err := NewGenericServer[*privatev1.NotificationSubscription]().
 		SetLogger(b.logger).
 		SetService(privatev1.NotificationSubscriptions_ServiceDesc.ServiceName).
@@ -153,6 +160,12 @@ func (b *PrivateNotificationSubscriptionsServerBuilder) Build() (
 		generic:      generic,
 		urlValidator: urlValidator,
 		secrets:      b.secrets,
+	}
+	result.filterEnv, err = result.buildSubscriptionFilterEnv()
+	if err != nil {
+		err = fmt.Errorf("subscription filter environment: %w", err)
+		result = nil
+		return
 	}
 	return
 }
@@ -308,7 +321,7 @@ func (s *PrivateNotificationSubscriptionsServer) validateSubscriptionCreate(
 	if err := s.validateSubscriptionChannel(ctx, spec.GetChannel()); err != nil {
 		return err
 	}
-	if err := validateSubscriptionFilter(spec.GetFilter()); err != nil {
+	if err := s.validateSubscriptionFilter(spec.GetFilter()); err != nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 	}
 	return nil
@@ -336,12 +349,12 @@ func (s *PrivateNotificationSubscriptionsServer) validateSubscriptionChannel(
 
 func (s *PrivateNotificationSubscriptionsServer) createSigningSecret(ctx context.Context,
 	subscription *privatev1.NotificationSubscription) (plaintext string, err error) {
-	plaintext, err = generateWebhookSigningSecret()
+	plaintext, err = s.generateWebhookSigningSecret()
 	if err != nil {
 		return "", grpcstatus.Error(grpccodes.Internal, "failed to generate signing secret")
 	}
 	tenant := subscription.GetMetadata().GetTenant()
-	name := signingSecretName(subscription.GetMetadata().GetName())
+	name := s.signingSecretName(subscription.GetMetadata().GetName())
 	secretResp, err := s.secrets.Create(ctx, privatev1.SecretsCreateRequest_builder{
 		Object: privatev1.Secret_builder{
 			Metadata: privatev1.Metadata_builder{
@@ -429,7 +442,7 @@ func (s *PrivateNotificationSubscriptionsServer) validateUpdatePaths(ctx context
 			if spec == nil || spec.GetFilter() == "" {
 				return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.filter' is required")
 			}
-			if err := validateSubscriptionFilter(spec.GetFilter()); err != nil {
+			if err := s.validateSubscriptionFilter(spec.GetFilter()); err != nil {
 				return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err.Error())
 			}
 		case "spec.paused", "status.last_delivery_status", "status.auto_paused":
@@ -443,7 +456,80 @@ func (s *PrivateNotificationSubscriptionsServer) validateUpdatePaths(ctx context
 	return nil
 }
 
-func generateWebhookSigningSecret() (string, error) {
+func (s *PrivateNotificationSubscriptionsServer) buildSubscriptionFilterEnv() (*cel.Env, error) {
+	var model *publicv1.Notification
+	options := []cel.EnvOption{
+		cel.ClearMacros(),
+		cel.Types(model),
+		cel.Variable("this", cel.ObjectType(string(model.ProtoReflect().Descriptor().FullName()))),
+	}
+	options = s.appendSubscriptionNotificationEnumConstants(options,
+		publicv1.NotificationKind_NOTIFICATION_KIND_UNSPECIFIED.Descriptor(),
+		publicv1.NotificationSeverity_NOTIFICATION_SEVERITY_UNSPECIFIED.Descriptor(),
+		publicv1.NotificationScope_NOTIFICATION_SCOPE_UNSPECIFIED.Descriptor(),
+		publicv1.NotificationState_NOTIFICATION_STATE_UNSPECIFIED.Descriptor(),
+	)
+	return cel.NewEnv(options...)
+}
+
+func (s *PrivateNotificationSubscriptionsServer) appendSubscriptionNotificationEnumConstants(
+	options []cel.EnvOption, enums ...protoreflect.EnumDescriptor,
+) []cel.EnvOption {
+	for _, enumDesc := range enums {
+		values := enumDesc.Values()
+		for i := range values.Len() {
+			valueDesc := values.Get(i)
+			options = append(options, cel.Constant(
+				string(valueDesc.Name()),
+				cel.IntType,
+				types.Int(valueDesc.Number()),
+			))
+		}
+	}
+	return options
+}
+
+// validateSubscriptionFilter compiles a subscription CEL filter. Filters compile
+// against a Notification bound as this. Evaluation activates this from the
+// CloudEvent in osac-notifications.
+func (s *PrivateNotificationSubscriptionsServer) validateSubscriptionFilter(filter string) error {
+	if filter == "" {
+		return fmt.Errorf("filter is required")
+	}
+	if len(filter) > subscriptionMaxFilterLength {
+		return fmt.Errorf("filter exceeds maximum length of %d", subscriptionMaxFilterLength)
+	}
+	if s.filterEnv == nil {
+		return fmt.Errorf("subscription filter environment is required")
+	}
+	ast, issues := s.filterEnv.Compile(filter)
+	if issues != nil && issues.Err() != nil {
+		return fmt.Errorf("invalid filter: %w", issues.Err())
+	}
+	if ast.OutputType() != cel.BoolType {
+		return fmt.Errorf("filter must evaluate to bool")
+	}
+	if err := s.rejectSubscriptionFilterComprehensions(ast); err != nil {
+		return err
+	}
+	_, err := s.filterEnv.Program(ast)
+	if err != nil {
+		return fmt.Errorf("invalid filter: %w", err)
+	}
+	return nil
+}
+
+func (s *PrivateNotificationSubscriptionsServer) rejectSubscriptionFilterComprehensions(
+	parsed *cel.Ast,
+) error {
+	root := celast.NavigateAST(parsed.NativeRep())
+	if len(celast.MatchDescendants(root, celast.KindMatcher(celast.ComprehensionKind))) > 0 {
+		return fmt.Errorf("filter must not use loops or comprehensions")
+	}
+	return nil
+}
+
+func (s *PrivateNotificationSubscriptionsServer) generateWebhookSigningSecret() (string, error) {
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
 		return "", err
@@ -451,7 +537,7 @@ func generateWebhookSigningSecret() (string, error) {
 	return "whsec_" + base64.StdEncoding.EncodeToString(buf), nil
 }
 
-func signingSecretName(subscriptionName string) string {
+func (s *PrivateNotificationSubscriptionsServer) signingSecretName(subscriptionName string) string {
 	base := cmp.Or(strings.ToLower(strings.TrimSpace(subscriptionName)), "subscription")
 	name := "whsec-" + base
 	if len(name) <= 63 {

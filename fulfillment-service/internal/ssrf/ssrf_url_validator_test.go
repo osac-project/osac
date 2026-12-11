@@ -23,21 +23,18 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-func newTestValidator(opts ...func(*URLValidatorBuilder)) *URLValidator {
-	b := NewURLValidator()
-	for _, opt := range opts {
-		opt(b)
-	}
-	v, err := b.Build()
-	Expect(err).ToNot(HaveOccurred())
-	return v
-}
+var _ = Describe("URL validator", func() {
+	var validator *URLValidator
 
-var _ = Describe("URLValidator", func() {
+	BeforeEach(func() {
+		var err error
+		validator, err = NewURLValidator().Build()
+		Expect(err).ToNot(HaveOccurred())
+	})
+
 	DescribeTable("rejects unsafe URLs",
 		func(raw string) {
-			err := newTestValidator().ValidateURL(context.Background(), raw)
-			Expect(err).To(HaveOccurred())
+			Expect(validator.ValidateURL(context.Background(), raw)).To(HaveOccurred())
 		},
 		Entry("empty", ""),
 		Entry("http", "http://hooks.example.com/osac"),
@@ -50,39 +47,40 @@ var _ = Describe("URLValidator", func() {
 	)
 
 	It("accepts a public IP URL", func() {
-		err := newTestValidator().ValidateURL(context.Background(), "https://8.8.8.8/osac")
+		err := validator.ValidateURL(context.Background(), "https://8.8.8.8/osac")
 		Expect(err).ToNot(HaveOccurred())
 	})
 
-	It("blocks non-public IPs", func() {
-		v := newTestValidator()
-		Expect(v.isBlockedIP(net.ParseIP("127.0.0.1"))).To(BeTrue())
-		Expect(v.isBlockedIP(net.ParseIP("198.18.0.1"))).To(BeTrue())
-		Expect(v.isBlockedIP(net.ParseIP("8.8.8.8"))).To(BeFalse())
-	})
-
 	It("honors a canceled context during lookup", func() {
-		v := newTestValidator(func(b *URLValidatorBuilder) {
-			b.SetLookupIPAddr(func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		v, err := NewURLValidator().
+			SetDNSLookupFunc(func(ctx context.Context, host string) ([]net.IPAddr, error) {
 				<-ctx.Done()
 				return nil, ctx.Err()
-			})
-		})
+			}).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
 
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		_, err := v.lookupPublicIPs(ctx, "unused.example")
+		err = v.ValidateURL(ctx, "https://unused.example/hook")
 		Expect(err).To(HaveOccurred())
 		Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 		Expect(errors.Is(err, ErrHostLookup)).To(BeTrue())
 	})
 
-	It("adds a DNS deadline when the parent has none", func() {
-		v := newTestValidator()
-		ctx, cancel := v.withDNSDeadline(context.Background())
-		DeferCleanup(cancel)
-		deadline, ok := ctx.Deadline()
-		Expect(ok).To(BeTrue())
-		Expect(time.Until(deadline)).To(BeNumerically("<=", v.dnsTimeout))
+	It("applies a DNS lookup timeout when the parent context has none", func() {
+		v, err := NewURLValidator().
+			SetDNSLookupTimeout(50 * time.Millisecond).
+			SetDNSLookupFunc(func(ctx context.Context, host string) ([]net.IPAddr, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		err = v.ValidateURL(context.Background(), "https://unused.example/hook")
+		Expect(err).To(HaveOccurred())
+		Expect(errors.Is(err, context.DeadlineExceeded)).To(BeTrue())
+		Expect(errors.Is(err, ErrHostLookup)).To(BeTrue())
 	})
 })

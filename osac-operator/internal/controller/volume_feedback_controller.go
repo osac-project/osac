@@ -212,15 +212,16 @@ func syncVolumePhase(obj *v1alpha1.Volume, remote *privatev1.Volume) error {
 	return nil
 }
 
-// syncVolumeStatusMessage copies the VendorProvisioned condition message to
-// the fulfillment API when the volume failed, so the provisioning failure
-// reason (for example an out-of-capacity vendor error) stays visible to volume
-// consumers. The condition message is copied as-is; the generic text is only
-// a fallback for a Failed volume without a usable condition. Clear stale
-// messages once a volume is no longer failed.
+// syncVolumeStatusMessage projects volume feedback into the tenant-visible API.
+// VAST NFS configuration and recovery details stay on the Volume conditions.
 func syncVolumeStatusMessage(obj *v1alpha1.Volume, remote *privatev1.Volume) {
+	status := remote.GetStatus()
 	if obj.Status.Phase == v1alpha1.VolumePhaseFailed {
-		remote.GetStatus().SetMessage(failedProvisioningMessage(obj.Status.Conditions))
+		if isVASTNFSVolume(obj) {
+			status.SetMessage(volumeProvisioningFailedMessage)
+		} else {
+			status.SetMessage(failedProvisioningMessage(obj.Status.Conditions))
+		}
 		return
 	}
 	for i := range obj.Status.Conditions {
@@ -228,21 +229,32 @@ func syncVolumeStatusMessage(obj *v1alpha1.Volume, remote *privatev1.Volume) {
 		if condition.Status != metav1.ConditionFalse || condition.Message == "" {
 			continue
 		}
-		if condition.Type == string(v1alpha1.VolumeConditionVASTNFSPreparationReady) {
-			remote.GetStatus().SetMessage(condition.Message)
-			return
-		}
-		if condition.Type == string(v1alpha1.VolumeConditionVendorProvisioned) {
+		switch condition.Type {
+		case string(v1alpha1.VolumeConditionVASTNFSPreparationReady):
+		case string(v1alpha1.VolumeConditionVendorProvisioned):
 			switch condition.Reason {
 			case vastNFSReasonCreateOutcomeUnknown, vastNFSReasonCleanupBlocked, vendorDeletionRetryingReason,
 				vastNFSReasonVendorControllerNotConfigured, vastNFSReasonDeletionConfigInvalid, vendorCSITrustUnavailableReason:
-				remote.GetStatus().SetMessage(condition.Message)
-				return
+			default:
+				continue
 			}
+		default:
+			continue
 		}
+		switch status.GetState() {
+		case privatev1.VolumeState_VOLUME_STATE_CREATING:
+			status.SetMessage("Volume provisioning is waiting for storage.")
+			return
+		case privatev1.VolumeState_VOLUME_STATE_DELETING:
+			status.SetMessage("Volume deletion is waiting for storage.")
+			return
+		}
+		break
 	}
-	remote.GetStatus().ClearMessage()
+	status.ClearMessage()
 }
+
+const volumeProvisioningFailedMessage = "volume provisioning failed"
 
 // failedProvisioningMessage returns the message of the VendorProvisioned
 // condition when it reports False, copied as-is without parsing. It falls
@@ -255,7 +267,7 @@ func failedProvisioningMessage(conditions []metav1.Condition) string {
 			return conditions[i].Message
 		}
 	}
-	return "volume provisioning failed"
+	return volumeProvisioningFailedMessage
 }
 
 // syncVolumeVendorFields copies the vendor-assigned identifiers (and vendor

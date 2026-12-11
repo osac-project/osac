@@ -79,12 +79,11 @@ csiInstall:
 
 # vendorControllers maps provider routes to vendor CSI controller gRPC
 # endpoints, rendered into OSAC_VENDOR_CONTROLLERS for the Volume controller.
-# VAST uses separate controller processes for block and NFS. The current
-# csi-backends chart creates only the block controller; `vast/nfs` must target
-# a separately deployed NFS controller (tracked by OSAC-4262).
+# The csi-backends chart deploys separate VAST controllers for block and NFS
+# when their protocols are enabled. The NFS Service requires TLS.
 #   vendorControllers:
 #     vast: vast-csi-controller.osac-csi-backends.svc:50051
-#     "vast/nfs": <separately-deployed-nfs-controller-service>:50051
+#     "vast/nfs": vast-csi-controller-nfs.osac-csi-backends.svc:50051
 # For non-production LVMS/dev, use the same provider key as the CSI route:
 #   vendorControllers:
 #     lvms: none

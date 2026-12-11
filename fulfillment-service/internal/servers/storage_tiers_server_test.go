@@ -110,7 +110,7 @@ var _ = Describe("Storage tiers server", func() {
 						Name: "test-backend",
 					}.Build(),
 					Spec: privatev1.StorageBackendSpec_builder{
-						Provider: "pure",
+						Provider: "vast",
 						Endpoint: "https://storage.example.com:8443",
 						Credentials: privatev1.StorageBackendCredentials_builder{
 							Username: "admin",
@@ -131,7 +131,7 @@ var _ = Describe("Storage tiers server", func() {
 						Name: "test-backend-2",
 					}.Build(),
 					Spec: privatev1.StorageBackendSpec_builder{
-						Provider: "pure",
+						Provider: "vast",
 						Endpoint: "https://storage2.example.com:8443",
 						Credentials: privatev1.StorageBackendCredentials_builder{
 							Username: "admin",

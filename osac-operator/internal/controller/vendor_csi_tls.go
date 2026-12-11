@@ -58,7 +58,7 @@ func (p *VastVendorProvisioner) transportCredentials(endpoint string, protocol v
 		return nil, err
 	}
 	return credentials.NewTLS(&tls.Config{
-		MinVersion: tls.VersionTLS12,
+		MinVersion: tls.VersionTLS13,
 		RootCAs:    roots,
 		ServerName: host,
 	}), nil

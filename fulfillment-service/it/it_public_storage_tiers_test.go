@@ -34,10 +34,10 @@ const testBackendPassword = "secret"
 
 var _ = Describe("Public storage tiers", func() {
 	var (
-		ctx               context.Context
-		publicClient      publicv1.StorageTiersClient
-		privateClient     privatev1.StorageTiersClient
-		privateBackendIDs map[privatev1.StorageProtocol]string
+		ctx              context.Context
+		publicClient     publicv1.StorageTiersClient
+		privateClient    privatev1.StorageTiersClient
+		privateBackendID string
 	)
 
 	BeforeEach(func() {
@@ -45,53 +45,36 @@ var _ = Describe("Public storage tiers", func() {
 		publicClient = publicv1.NewStorageTiersClient(tool.ExternalView().UserConn())
 		privateClient = privatev1.NewStorageTiersClient(tool.InternalView().AdminConn())
 
-		// VAST NFS tiers use an endpoint-only backend; block tiers use backend credentials.
+		// Seed one real StorageBackend for backend reference validation:
 		backendsClient := privatev1.NewStorageBackendsClient(tool.InternalView().AdminConn())
-		privateBackendIDs = make(map[privatev1.StorageProtocol]string)
-		for _, backend := range []struct {
-			protocol    privatev1.StorageProtocol
-			suffix      string
-			credentials *privatev1.StorageBackendCredentials
-		}{
-			{protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS, suffix: "nfs"},
-			{
-				protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK,
-				suffix:   "block",
-				credentials: privatev1.StorageBackendCredentials_builder{
-					Username: "admin",
-					Password: testBackendPassword,
+		backendResp, err := backendsClient.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{
+			Object: privatev1.StorageBackend_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name: fmt.Sprintf("it-pub-st-backend-%s", uuid.New()),
 				}.Build(),
-			},
-		} {
-			backendResp, err := backendsClient.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{
-				Object: privatev1.StorageBackend_builder{
-					Metadata: privatev1.Metadata_builder{
-						Name: fmt.Sprintf("it-pub-st-%s-backend-%s", backend.suffix, uuid.New()),
-					}.Build(),
-					Spec: privatev1.StorageBackendSpec_builder{
-						Provider:    "vast",
-						Endpoint:    "https://storage.example.com:8443",
-						Credentials: backend.credentials,
+				Spec: privatev1.StorageBackendSpec_builder{
+					Provider: "vast",
+					Endpoint: "https://storage.example.com:8443",
+					Credentials: privatev1.StorageBackendCredentials_builder{
+						Username: "admin",
+						Password: testBackendPassword,
 					}.Build(),
 				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		privateBackendID = backendResp.GetObject().GetId()
+		DeferCleanup(func() {
+			_, _ = backendsClient.Delete(ctx, privatev1.StorageBackendsDeleteRequest_builder{
+				Id: privateBackendID,
 			}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			backendID := backendResp.GetObject().GetId()
-			privateBackendIDs[backend.protocol] = backendID
-			DeferCleanup(func() {
-				_, _ = backendsClient.Delete(ctx, privatev1.StorageBackendsDeleteRequest_builder{
-					Id: backendID,
-				}.Build())
-			})
-		}
+		})
 	})
 
 	// createViaPrivate seeds a StorageTier through the private admin API with a single backend
 	// association, and returns its ID. Registers a DeferCleanup to delete it afterwards.
 	createViaPrivate := func(suffix string, protocol privatev1.StorageProtocol) string {
 		name := fmt.Sprintf("it-pub-st-%s-%s", suffix, uuid.New())
-		backendID, ok := privateBackendIDs[protocol]
-		Expect(ok).To(BeTrue(), "test fixture must provide a backend for protocol %s", protocol)
 		response, err := privateClient.Create(ctx, privatev1.StorageTiersCreateRequest_builder{
 			Object: privatev1.StorageTier_builder{
 				Metadata: privatev1.Metadata_builder{
@@ -102,7 +85,7 @@ var _ = Describe("Public storage tiers", func() {
 					Protocol:    protocol,
 					Backends: []*privatev1.BackendAssociation{
 						privatev1.BackendAssociation_builder{
-							BackendId:            backendID,
+							BackendId:            privateBackendID,
 							MaxReadBandwidthMbs:  1000,
 							MaxWriteBandwidthMbs: 500,
 							EncryptionEnabled:    true,
@@ -243,8 +226,7 @@ var _ = Describe("Public storage tiers", func() {
 	It("Rejects a filter referencing a field excluded from the public schema", func() {
 		createViaPrivate("excluded", privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS)
 
-		filter := fmt.Sprintf("this.spec.backends[0].backend_id == '%s'",
-			privateBackendIDs[privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS])
+		filter := fmt.Sprintf("this.spec.backends[0].backend_id == '%s'", privateBackendID)
 		_, err := publicClient.List(ctx, publicv1.StorageTiersListRequest_builder{
 			Filter: &filter,
 		}.Build())
@@ -293,7 +275,7 @@ var _ = Describe("Public storage tiers", func() {
 					Description: "Public IT test storage tier.",
 					Backends: []*privatev1.BackendAssociation{
 						privatev1.BackendAssociation_builder{
-							BackendId: privateBackendIDs[privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS],
+							BackendId: privateBackendID,
 						}.Build(),
 					},
 				}.Build(),

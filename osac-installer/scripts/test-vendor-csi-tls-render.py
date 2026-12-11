@@ -78,7 +78,7 @@ def check_vendor() -> None:
     chain = envoy["static_resources"]["listeners"][0]["filter_chains"][0]
     tls = chain["transport_socket"]["typed_config"]["common_tls_context"]
     assert tls["alpn_protocols"] == ["h2"]
-    assert tls["tls_params"]["tls_minimum_protocol_version"] == "TLSv1_2"
+    assert tls["tls_params"]["tls_minimum_protocol_version"] == "TLSv1_3"
     assert tls["tls_certificate_sds_secret_configs"][0]["sds_config"]["path_config_source"]["path"].endswith(
         "/sds.yaml"
     )

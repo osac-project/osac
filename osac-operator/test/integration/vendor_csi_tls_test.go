@@ -64,6 +64,21 @@ if not result:
     sys.exit(2)
 `
 
+const rejectTLS12Probe = `
+import socket, ssl, sys
+context = ssl.create_default_context(cadata=sys.stdin.read())
+context.minimum_version = context.maximum_version = ssl.TLSVersion.TLSv1_2
+context.set_alpn_protocols(["h2"])
+host, port = sys.argv[1].rsplit(":", 1)
+with socket.create_connection((host, int(port)), timeout=3) as connection:
+    try:
+        with context.wrap_socket(connection, server_hostname=host):
+            sys.exit("the NFS Service accepted TLS 1.2")
+    except ssl.SSLError as error:
+        if error.reason != "TLSV1_ALERT_PROTOCOL_VERSION":
+            raise
+`
+
 func TestVASTNFSCSITransport(t *testing.T) {
 	if os.Getenv("OSAC_TEST_VENDOR_CSI_TLS") != "1" {
 		t.Skip("enable against a dedicated Kind cluster with the pinned VAST and Envoy images")
@@ -210,6 +225,10 @@ func TestVASTNFSCSITransport(t *testing.T) {
 	}
 	waitForTLS(firstCA, 30*time.Second)
 	t.Log("the verified Service accepts CSI Identity")
+	if err := kubectl(ctx, firstCA, "exec", "-i", "pod/"+probePod.Name,
+		"--", "/root/.venv/bin/python", "-c", rejectTLS12Probe, serviceEndpoint); err != nil {
+		t.Fatalf("verify the NFS Service rejects TLS 1.2: %v", err)
+	}
 	for _, endpoint := range []string{serviceEndpoint, net.JoinHostPort(vendorPod().Status.PodIP, "50052")} {
 		if err := probe(ctx, endpoint, nil); !vastNFSProbeUnreachable(err) {
 			t.Fatalf("plaintext CSI to %s should fail: %v", endpoint, err)

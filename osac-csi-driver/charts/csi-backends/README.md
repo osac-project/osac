@@ -97,7 +97,7 @@ omits it, and the chart rejects the upgrade.
 
 #### VAST NFS CSI TLS
 
-The NFS Service accepts TLS gRPC on its configured Service port. Envoy presents
+The NFS Service requires TLS 1.3 for gRPC on its configured port. Envoy presents
 the Service certificate and forwards gRPC to VAST CSI on pod loopback.
 On OpenShift the Service requests a certificate for
 `vast-csi-controller-nfs.<namespace>.svc` from the service CA.

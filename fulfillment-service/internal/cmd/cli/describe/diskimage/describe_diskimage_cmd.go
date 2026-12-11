@@ -98,6 +98,9 @@ func renderDiskImage(w io.Writer, di *publicv1.DiskImage) {
 		fmt.Fprintf(writer, "Source Type:\t%s\n", sourceType)
 
 		fmt.Fprintf(writer, "Source Ref:\t%s\n", spec.GetSourceRef())
+		if spec.HasSha256Digest() {
+			fmt.Fprintf(writer, "SHA-256 Digest:\t%s\n", spec.GetSha256Digest())
+		}
 
 		guestOsFamily := strings.TrimPrefix(spec.GetGuestOsFamily().String(), "GUEST_OS_FAMILY_")
 		fmt.Fprintf(writer, "Guest OS Family:\t%s\n", guestOsFamily)
@@ -143,8 +146,9 @@ const shortHelp = `Describe a disk image`
 const longHelp = `
 Describe a disk image.
 
-Displays detailed information about a disk image, including its source reference, guest OS family,
-architecture, lifecycle state, UEFI Secure Boot compatibility, and deprecation details if applicable.
+Displays detailed information about a disk image, including its source reference, SHA-256 digest,
+guest OS family, architecture, lifecycle state, UEFI Secure Boot compatibility, and deprecation
+details when available.
 
 To describe a disk image by name:
 

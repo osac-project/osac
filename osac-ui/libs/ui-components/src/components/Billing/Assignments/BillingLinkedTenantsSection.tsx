@@ -55,7 +55,7 @@ const BillingLinkedTenantsSection = ({
         <EmptyState titleText={t('No tenants are linked')} headingLevel="h3">
           <EmptyStateBody>
             {t(
-              'No billing accounts are linked to a tenant yet. Link an account during tenant onboarding, or open a billing platform to manage linking.',
+              'No billing accounts are linked to a tenant yet. Link an account during tenant onboarding.',
             )}
           </EmptyStateBody>
         </EmptyState>

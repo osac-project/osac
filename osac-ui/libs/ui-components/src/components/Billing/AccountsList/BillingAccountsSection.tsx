@@ -23,14 +23,16 @@ const BillingAccountsSection = ({
 }: BillingAccountsSectionProps) => {
   const { t } = useTranslation();
   const [isExpanded, setIsExpanded] = useState(false);
-  const countLabel = accountsLoading || accountsError ? undefined : accounts.length;
+
+  if (accountsError) {
+    return <QueryErrorState title={t('Could not load billing accounts')} error={accountsError} />;
+  }
+
+  const countLabel = accountsLoading ? undefined : accounts.length;
   const toggleText =
     countLabel === undefined ? t('Billing accounts') : `${t('Billing accounts')} (${countLabel})`;
 
   const renderContent = () => {
-    if (accountsError) {
-      return <QueryErrorState title={t('Could not load billing accounts')} error={accountsError} />;
-    }
     if (accountsLoading) {
       return <ListPageBody isLoading />;
     }

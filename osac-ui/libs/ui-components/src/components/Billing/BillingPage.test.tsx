@@ -531,31 +531,41 @@ describe('BillingPage', () => {
     expect(await screen.findByText('No billing accounts found')).toBeInTheDocument();
   });
 
-  it('shows an account list failure as the backend returns it', async () => {
-    const user = userEvent.setup();
+  it('shows an account list failure inline as the backend returns it', async () => {
     renderBillingPage({
       onBillingAccountsList: () => {
         throw billingError(Code.Unavailable);
       },
     });
 
-    await expandAccountsSection(user);
     expect(
       await screen.findByRole('heading', { name: 'Could not load billing accounts' }),
     ).toBeInTheDocument();
     expect(screen.getByText(RAW_PROVIDER_TEXT)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Billing accounts/ })).not.toBeInTheDocument();
   });
 
-  it('shows an unlisted account list failure as the backend returns it', async () => {
-    const user = userEvent.setup();
+  it('shows an unlisted account list failure inline as the backend returns it', async () => {
     renderBillingPage({
       onBillingAccountsList: () => {
         throw new ConnectError(RAW_PROVIDER_TEXT, Code.Internal);
       },
     });
 
-    await expandAccountsSection(user);
     expect(await screen.findByText(RAW_PROVIDER_TEXT)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Billing accounts/ })).not.toBeInTheDocument();
+  });
+
+  it('points admins at tenant onboarding when no tenants are linked', async () => {
+    renderBillingPage({ onTenantBillingAssignmentsList: () => ({ items: [] }) });
+
+    expect(await screen.findByText('No tenants are linked')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'No billing accounts are linked to a tenant yet. Link an account during tenant onboarding.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/open a billing platform/)).not.toBeInTheDocument();
   });
 
   it('shows the raw status error when the provider status cannot be read', async () => {

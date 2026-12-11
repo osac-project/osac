@@ -146,6 +146,7 @@ jobs:
       components-to-tag: ${{ steps.versions.outputs.components-to-tag }}
       version: ${{ steps.umbrella-version.outputs.version }}
       base-version: ${{ steps.umbrella-version.outputs.base-version }}
+      release-line: ${{ steps.versions.outputs.release-line }}
 
     steps:
     # BUF_TOKEN and KONFLUX_SA_TOKEN are optional in workflow_call so a
@@ -1928,6 +1929,86 @@ jobs:
         uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py
 
   # -------------------------------------------------------------------
+  # Rolling nightly pre-release (OSAC-8623). A release attaches the osac
+  # CLI and fulfillment-service binaries to a GitHub Release; a nightly
+  # attached nothing, so there was no page to find a nightly's binaries on.
+  # One pre-release per release line, nightly-X.Y, is updated in place by
+  # every nightly that passed all its gates (it needs tag), so nightlies
+  # never pile up as releases. Only main and the branch that owns the line
+  # may update it: a manual run on any other ref would overwrite the line's
+  # binaries with someone's experiment.
+  # -------------------------------------------------------------------
+  publish-nightly-binaries:
+    name: Build binaries (nightly pre-release)
+    needs: [prepare, tag]
+    if: >-
+      always() && inputs.mode == 'nightly' && needs.tag.result == 'success'
+      && (github.ref_name == 'main'
+          || github.ref_name == format('release-{0}', needs.prepare.outputs.release-line))
+    # What publish-binaries.yaml's job declares, which a caller must grant.
+    # With assets-artifact set it only builds and signs, it releases nothing.
+    permissions:
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/publish-binaries.yaml
+    with:
+      version: v${{ fromJSON(needs.prepare.outputs.component-versions)['fulfillment-service'] }}
+      ref: ${{ needs.prepare.outputs.temp-branch }}
+      assets-artifact: nightly-binaries-${{ needs.prepare.outputs.version }}
+
+  update-nightly-prerelease:
+    name: Update rolling nightly pre-release
+    needs: [prepare, tag, publish-umbrella, publish-nightly-binaries]
+    if: >-
+      always() && !cancelled() && inputs.mode == 'nightly'
+      && needs.tag.result == 'success'
+      && needs.publish-umbrella.result == 'success'
+      && needs.publish-nightly-binaries.result == 'success'
+    # Two nightlies of one line (the schedule and a manual run) must not
+    # interleave their file replacement.
+    concurrency:
+      group: osac-nightly-prerelease-${{ needs.prepare.outputs.release-line }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+
+    steps:
+    - name: Checkout release automation
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+      with:
+        persist-credentials: false
+
+    - name: Download umbrella package
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+      with:
+        name: nightly-${{ env.VERSION }}
+        path: umbrella-artifacts
+
+    - name: Download binaries
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+      with:
+        name: nightly-binaries-${{ env.VERSION }}
+        path: release-assets
+
+    - name: Update the pre-release
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        REPO: ${{ github.repository }}
+        RELEASE_LINE: ${{ needs.prepare.outputs.release-line }}
+        SOURCE_SHA: ${{ github.sha }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        ASSET_DIR: release-assets
+      run: |
+        set -euo pipefail
+        cp -- "umbrella-artifacts/osac-installer/osac-${VERSION}.tgz" release-assets/
+        .github/scripts/update-rolling-prerelease.sh
+
+  # -------------------------------------------------------------------
   # Announce GHCR/GitHub publication after those jobs finish. In release
   # mode this is an intermediate status: Konflux is reported separately by
   # notify-konflux after every image/chart staging job has finished.
@@ -2072,7 +2153,7 @@ jobs:
   # -------------------------------------------------------------------
   notify-failure:
     name: Notify failure
-    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, create-umbrella-release, notify-release]
+    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, create-umbrella-release, publish-nightly-binaries, update-nightly-prerelease, notify-release]
     runs-on: osac-ci
     timeout-minutes: 10
     if: failure() && !cancelled()
@@ -3939,7 +4020,7 @@ jobs:
     # this job deletes, and without a direct needs: entry they'd run as
     # concurrent dependency-graph siblings (both only directly need
     # trigger-konflux-staging-release) instead of rollback finishing first.
-    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, notify-release, notify-failure, wait-for-konflux-build, trigger-konflux-staging-release, rollback-tags-on-failure, stamp-and-release-charts, wait-for-konflux-chart-build, trigger-konflux-chart-staging-release, notify-konflux]
+    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, publish-nightly-binaries, update-nightly-prerelease, notify-release, notify-failure, wait-for-konflux-build, trigger-konflux-staging-release, rollback-tags-on-failure, stamp-and-release-charts, wait-for-konflux-chart-build, trigger-konflux-chart-staging-release, notify-konflux]
     runs-on: ubuntu-latest
     # notify-failure (and now notify-release, create-component-releases,
     # publish-fulfillment-service-binaries/-proto, rollback-tags-on-failure)

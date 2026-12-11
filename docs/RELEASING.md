@@ -122,8 +122,18 @@ Every night at 03:00 UTC (or via a manual `workflow_dispatch` on
    `osac/v<base>-nightly.<date>.<sha>.<run>.<attempt>` — also throwaway,
    never a clean `osac/vX.Y.Z`.
 
+5. A nightly on `main`, or on the `release-X.Y` branch that owns the line,
+   also updates one rolling GitHub pre-release per release line,
+   `nightly-X.Y`: it carries that night's `osac` and `fulfillment-service`
+   binaries (signed like a release's) and the umbrella chart package, and the
+   `nightly-X.Y` tag moves to the nightly's commit. Each night replaces the
+   previous night's files, so nightlies do not accumulate as releases. It is
+   never the repository's Latest release. Nightlies on other refs leave it
+   alone.
+
 Nightly never creates a permanent component tag. It exists to catch
-integration breakage early, not to produce a shippable artifact.
+integration breakage early, not to produce a shippable artifact. The rolling
+pre-release is only for finding that night's build; pin nothing to it.
 
 ## Releasing a new OSAC version
 
@@ -350,7 +360,8 @@ not make a new full dispatch for an already-published version valid: the
 existing immutable-version guard in `prepare` remains in place.
 
 Release-job retries cannot move Latest back to an older stable umbrella.
-Nightly mode creates no GitHub Release; a release-mode version with a
+Nightly mode creates no GitHub Release of its own (it only updates the
+rolling `nightly-X.Y` pre-release described above); a release-mode version with a
 prerelease suffix, including a nightly suffix, is marked prerelease and
 explicitly excluded from Latest. Cancellation prevents the umbrella release
 and success notification jobs from starting; a release publication failure

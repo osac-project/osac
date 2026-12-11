@@ -54,7 +54,7 @@ export const useBillingAssignmentActions = ({
           variant: 'warning',
           title: t('Billing assignment changed'),
           message: t(
-            'This assignment is no longer current. Refresh the billing page before re-submitting it.',
+            'This assignment is no longer current. Reload the billing page before re-submitting it.',
           ),
         });
         return;

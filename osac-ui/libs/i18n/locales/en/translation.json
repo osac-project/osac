@@ -1354,7 +1354,7 @@
   "The tenant can ask for this dimension again later.": "The tenant can ask for this dimension again later.",
   "The virtual machine reports an external IP, but its attachment resource is missing.": "The virtual machine reports an external IP, but its attachment resource is missing.",
   "The Virtual Machine service is not enabled on this server.": "The Virtual Machine service is not enabled on this server.",
-  "This assignment is no longer current. Refresh the billing page before re-submitting it.": "This assignment is no longer current. Refresh the billing page before re-submitting it.",
+  "This assignment is no longer current. Reload the billing page before re-submitting it.": "This assignment is no longer current. Reload the billing page before re-submitting it.",
   "This console is already open in another tab in this browser. Take over to continue here, or switch to that tab.": "This console is already open in another tab in this browser. Take over to continue here, or switch to that tab.",
   "This deletes every tenant-level warning threshold and returns all dimensions to the 80% default.": "This deletes every tenant-level warning threshold and returns all dimensions to the 80% default.",
   "This detaches the external IP from the API endpoint.": "This detaches the external IP from the API endpoint.",

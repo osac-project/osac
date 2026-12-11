@@ -314,3 +314,43 @@ def test_create_storage_backend_body_uses_proto_fields() -> None:
             "spec": {"provider": "vast", "endpoint": "e", "credentials": {"username": "u", "password": "p"}},
         }
     }
+
+
+def test_create_storage_backend_omits_empty_credentials() -> None:
+    grpc = GRPCClient(address="h:1", token="t")
+    sent: dict[str, Any] = {}
+
+    def fake_call(*, service: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
+        sent.update(data=data)
+        return {"object": {"id": "b1"}}
+
+    grpc.call = fake_call  # type: ignore[method-assign]
+
+    grpc.create_storage_backend(name="vast-lab", provider="vast", endpoint="e", username="", password="")
+    assert "credentials" not in sent["data"]["object"]["spec"]
+
+
+@pytest.mark.parametrize(("username", "password"), [("admin", ""), ("", PASSWORD)])
+def test_only_one_credential_is_refused(username: str, password: str) -> None:
+    grpc = _storage_grpc([])
+
+    with pytest.raises(ValueError, match="both username and password") as exc_info:
+        ensure_lab_storage(
+            grpc, **{**BACKEND, "username": username, "password": password}, nfs_tier=None, block_tier=None
+        )
+
+    assert PASSWORD not in str(exc_info.value)
+    grpc.create_storage_backend.assert_not_called()
+
+
+def test_empty_password_error_not_garbled() -> None:
+    grpc = _storage_grpc([])
+    grpc.create_storage_backend.side_effect = subprocess.CalledProcessError(
+        1, "grpcurl", output="", stderr="Code: Internal"
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        ensure_lab_storage(grpc, **{**BACKEND, "username": "", "password": ""}, nfs_tier=None, block_tier=None)
+
+    assert str(exc_info.value).endswith("Code: Internal")
+    assert "***" not in str(exc_info.value)

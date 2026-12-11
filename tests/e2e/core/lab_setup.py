@@ -120,6 +120,11 @@ def _is_already_exists(error: subprocess.CalledProcessError) -> bool:
     return bool(re.search(r"Code:\s*AlreadyExists", (error.stdout or "") + (error.stderr or "")))
 
 
+def _redacted_output(error: subprocess.CalledProcessError, secret: str) -> str:
+    output = (error.stderr or "") + (error.stdout or "")
+    return output.replace(secret, "***") if secret else output
+
+
 def _find_backend_id(private_grpc: GRPCClient, name: str) -> str | None:
     for item in private_grpc.list_storage_backends():
         if item.get("metadata", {}).get("name") == name:
@@ -142,7 +147,11 @@ def ensure_lab_storage(
 
     The password is redacted from every error raised here: grpcurl echoes the request, credentials
     included, in the failed command and its output, so none of that is re-raised.
+    Empty username and password register a backend without credentials; one without the other is refused.
     """
+    __tracebackhide__ = True  # the frame's locals hold the password
+    if bool(username) != bool(password):
+        raise ValueError(f"Storage backend '{backend_name}' needs both username and password, or neither")
     backend_id = _find_backend_id(private_grpc, backend_name)
     if backend_id is None:
         try:
@@ -151,7 +160,7 @@ def ensure_lab_storage(
             )
         except subprocess.CalledProcessError as e:
             if not _is_already_exists(e):
-                detail = ((e.stderr or "") + (e.stdout or "")).replace(password, "***")
+                detail = _redacted_output(e, password)
                 raise RuntimeError(f"Failed to create storage backend '{backend_name}': {detail}") from None
             backend_id = _find_backend_id(private_grpc, backend_name)
             if backend_id is None:
@@ -171,5 +180,5 @@ def ensure_lab_storage(
             private_grpc.create_storage_tier(name=tier, backend_id=backend_id, protocol=protocol)
         except subprocess.CalledProcessError as e:
             if not _is_already_exists(e):
-                detail = ((e.stderr or "") + (e.stdout or "")).replace(password, "***")
+                detail = _redacted_output(e, password)
                 raise RuntimeError(f"Failed to create storage tier '{tier}': {detail}") from None

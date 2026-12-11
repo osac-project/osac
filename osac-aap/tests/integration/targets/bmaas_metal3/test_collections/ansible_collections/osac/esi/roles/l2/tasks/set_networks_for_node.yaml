@@ -1,0 +1,7 @@
+---
+# Fake boundary actor for the osac.esi.l2 role used by the bm_host_provisioning
+# OpenStack unit tests: network attachment is out of scope for config-drive
+# assertions.
+- name: Report network attachment in the controlled test boundary
+  ansible.builtin.debug:
+    msg: "esi.l2 set_networks_for_node noop for node {{ node | default('') }}"

@@ -2668,6 +2668,22 @@ var _ = Describe("ClusterOrder Controller", func() {
 			Expect(result.RequeueAfter).To(Equal(time.Minute))
 		})
 
+		It("launches with a resolved key bundle as one ssh_public_key value", func() {
+			provider := &extraVarsCaptureProvider{JobID: "job-bundle"}
+			instance := newSSHKeyTestOrder(&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+
+			reconciler := newSSHKeyTestReconciler(provider, &stubSSHKeyClient{key: launchTestKeyBundle})
+
+			result, err := reconciler.handleProvisioning(context.Background(), instance)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(provider.launched).To(BeTrue())
+			// The whole multi-line bundle travels as a single value; the
+			// AAP cluster_settings role normalizes it per line downstream.
+			Expect(provider.extraVars).To(HaveKeyWithValue("ssh_public_key", launchTestKeyBundle))
+			Expect(provider.extraVars["ssh_public_key"]).To(ContainSubstring("\n"))
+			Expect(result.RequeueAfter).To(Equal(time.Minute))
+		})
+
 		It("launches without the ssh_public_key variable when no reference is set", func() {
 			provider := &extraVarsCaptureProvider{JobID: "job-2"}
 			instance := newSSHKeyTestOrder(nil)
@@ -2941,6 +2957,9 @@ func (p *extraVarsCaptureProvider) GetProvisionStatusWithExtraVars(_ context.Con
 // launchTestKey is a short stand-in for already-validated material returned by
 // Fulfillment for transient AAP launch input.
 const launchTestKey = "ssh-ed25519 launch-key"
+const launchTestKeyOne = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo ci-osac-multi-key-one@example.com"
+const launchTestKeyTwo = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC80pJWfdJzXvo3SIsL+85IOpR+bK4+LRpIJxtPBqfIz+c2ILqSbMdhNt3pjl9j1YcjEa9HRWVLqryY5MYFKnsaFZWnLGBImPe7OQyIBn5gCsDLjiayH3cFo3ogCiqhyOVQUhl+x84zJXaWv/+acL571DENvu4PD/v8gR/MimVOt/jSWBs1RjecTEvCP8xdDdWqNioU3q0yzCDnRt9MHhDq1xbNyjo03TGSju8jCZeZJDtcebCSjzVYfmFfvBLBGhOyGCGU3Nf46EplEf87s/Zf6GwUzUSpICNLcflCnC8mRw9C1Q4Qg57jKfqYZIETuxFfLzZ96bsw19sFZ4sIKlPr ci-osac-multi-key-two@example.com"
+const launchTestKeyBundle = launchTestKeyOne + "\n" + launchTestKeyTwo
 
 // stubSSHKeyClient resolves any requested ID to a fixed key or error.
 type stubSSHKeyClient struct {

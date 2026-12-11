@@ -9,6 +9,15 @@
     ssh_key: "{{ template_params.sshPublicKey | default('') }}"
     user_data_secret_ref: "{{ template_params.userDataSecret | default('') }}"
 
+- name: Normalize the SSH public key into validated per-key lines
+  # Single-key deployments keep working with the same material; a bundle of
+  # LF/CRLF-separated keys is validated per line. The filter rejects options,
+  # private keys and mismatched key types with line-numbered errors and
+  # never echoes the material.
+  when: ssh_key | length > 0
+  ansible.builtin.set_fact:
+    ssh_key_lines: "{{ ssh_key | osac.service.ssh_public_key_bundle('sshPublicKey') }}"
+
 - name: Get BareMetalHost
   kubernetes.core.k8s_info:
     api_version: metal3.io/v1alpha1
@@ -98,8 +107,8 @@
               data:
                 userData: "{{ user_data_secret_result.resources[0].data.userdata }}"
 
-    - name: Create metaData Secret with SSH public key
-      when: ssh_key | length > 0
+    - name: Create metaData Secret with the SSH public key bundle
+      when: ssh_key_lines | default([]) | length > 0
       kubernetes.core.k8s:
         state: present
         definition:
@@ -109,7 +118,14 @@
             name: "{{ bmh_name }}-meta-data"
             namespace: "{{ bmh_namespace }}"
           stringData:
-            metaData: "{{ {'public_keys': {'osac': ssh_key}} | to_nice_yaml }}"
+            # The first entry keeps the historical 'osac' name so a single key
+            # deploys exactly as before; bundles add deterministic
+            # 'osac-2' .. 'osac-N' entries in bundle order.
+            metaData: >-
+              {{ {'public_keys': dict(
+                   (['osac'] + (range(2, (ssh_key_lines | length) + 1)
+                     | map('string') | map('regex_replace', '^', 'osac-') | list))
+                   | zip(ssh_key_lines)) } | to_nice_yaml }}
 
     - name: Create networkData Secret
       when: template_params.networkData | default('') | length > 0

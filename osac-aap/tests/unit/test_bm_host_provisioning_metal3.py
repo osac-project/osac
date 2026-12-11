@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import yaml
+
 OSAC_AAP_ROOT = Path(__file__).resolve().parents[2]
 TARGET_ROOT = (
     OSAC_AAP_ROOT
@@ -17,6 +19,20 @@ VENDOR_COLLECTIONS = OSAC_AAP_ROOT / "vendor"
 BMH_KEY = "metal3.io/v1alpha1|BareMetalHost|metal3-test|test-bmh"
 SOURCE_SECRET_KEY = "v1|Secret|tenant-test|source-user-data"
 IMAGE_URL = "oci://registry.example.test/osac/test-image:latest"
+
+# Synthetic SSH keys generated for these tests; not usable credentials.
+SSH_KEY_ONE = (
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo"
+    " ci-osac-multi-key-one@example.com"
+)
+SSH_KEY_TWO = (
+    "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC80pJWfdJzXvo3SIsL+85IOpR+bK4+LRpIJxtPBqfIz"
+    "+c2ILqSbMdhNt3pjl9j1YcjEa9HRWVLqryY5MYFKnsaFZWnLGBImPe7OQyIBn5gCsDLjiayH3cFo3ogCiq"
+    "hyOVQUhl+x84zJXaWv/+acL571DENvu4PD/v8gR/MimVOt/jSWBs1RjecTEvCP8xdDdWqNioU3q0yzCDn"
+    "Rt9MHhDq1xbNyjo03TGSju8jCZeZJDtcebCSjzVYfmFfvBLBGhOyGCGU3Nf46EplEf87s/Zf6GwUzUSpIC"
+    "NLcflCnC8mRw9C1Q4Qg57jKfqYZIETuxFfLzZ96bsw19sFZ4sIKlPr ci-osac-multi-key-two@example.com"
+)
+SSH_KEY_BUNDLE = SSH_KEY_ONE + "\n" + SSH_KEY_TWO
 
 
 def bmh_resource(*, state="available", image_url=None):
@@ -153,18 +169,79 @@ def test_create_copies_userdata_to_bmh_namespace(tmp_path):
     assert operations[0]["definition"]["data"]["userData"] == "I2Nsb3VkLWNvbmZpZwo="
 
 
+def metadata_public_keys(state):
+    operations = secret_operations(state, "test-bmh-meta-data", "present")
+    assert len(operations) == 1, operations
+    metadata = yaml.safe_load(operations[0]["definition"]["stringData"]["metaData"])
+    return metadata["public_keys"]
+
+
+def bmh_patch_operation(state):
+    patches = [
+        op for op in k8s_operations(state)
+        if op["kind"] == "BareMetalHost" and op["state"] == "present"
+    ]
+    assert len(patches) == 1, patches
+    return patches[0]["definition"]
+
+
 def test_create_writes_metadata_secret_when_ssh_key_is_present(tmp_path):
     result, state = run_role(
         tmp_path,
         "unit_create.yml",
         {BMH_KEY: bmh_resource()},
-        params=template_params(sshPublicKey="ssh-ed25519 TESTKEY osac-test"),
+        params=template_params(sshPublicKey=SSH_KEY_ONE),
     )
 
     assert result.returncode == 0, result.stdout
-    operations = secret_operations(state, "test-bmh-meta-data", "present")
-    assert len(operations) == 1
-    assert "ssh-ed25519 TESTKEY osac-test" in operations[0]["definition"]["stringData"]["metaData"]
+    # A single entry keeps the historical 'osac' name.
+    assert metadata_public_keys(state) == {"osac": SSH_KEY_ONE}
+    assert bmh_patch_operation(state)["spec"]["metaData"] == {
+        "name": "test-bmh-meta-data",
+        "namespace": "metal3-test",
+    }
+
+
+def test_create_names_each_bundle_entry_in_the_metadata_secret(tmp_path):
+    result, state = run_role(
+        tmp_path,
+        "unit_create.yml",
+        {BMH_KEY: bmh_resource()},
+        params=template_params(sshPublicKey=SSH_KEY_BUNDLE),
+    )
+
+    assert result.returncode == 0, result.stdout
+    assert metadata_public_keys(state) == {"osac": SSH_KEY_ONE, "osac-2": SSH_KEY_TWO}
+    assert bmh_patch_operation(state)["spec"]["metaData"] == {
+        "name": "test-bmh-meta-data",
+        "namespace": "metal3-test",
+    }
+
+
+def test_create_normalizes_crlf_bundle_lines_in_the_metadata_secret(tmp_path):
+    result, state = run_role(
+        tmp_path,
+        "unit_create.yml",
+        {BMH_KEY: bmh_resource()},
+        params=template_params(sshPublicKey=SSH_KEY_ONE + "\r\n" + SSH_KEY_TWO),
+    )
+
+    assert result.returncode == 0, result.stdout
+    assert metadata_public_keys(state) == {"osac": SSH_KEY_ONE, "osac-2": SSH_KEY_TWO}
+
+
+def test_create_rejects_an_invalid_key_line_in_the_bundle(tmp_path):
+    result, state = run_role(
+        tmp_path,
+        "unit_create.yml",
+        {BMH_KEY: bmh_resource()},
+        params=template_params(sshPublicKey=SSH_KEY_ONE + "\nnot-an-ssh-key"),
+    )
+
+    assert result.returncode != 0
+    assert "line 2: invalid OpenSSH public key" in result.stdout
+    assert "not-an-ssh-key" not in result.stdout
+    assert secret_operations(state, "test-bmh-meta-data") == []
 
 
 def test_create_omits_metadata_secret_without_ssh_key(tmp_path):
@@ -177,6 +254,7 @@ def test_create_omits_metadata_secret_without_ssh_key(tmp_path):
 
     assert result.returncode == 0, result.stdout
     assert secret_operations(state, "test-bmh-meta-data") == []
+    assert "metaData" not in bmh_patch_operation(state)["spec"]
 
 
 def test_create_writes_networkdata_secret_when_data_is_present(tmp_path):

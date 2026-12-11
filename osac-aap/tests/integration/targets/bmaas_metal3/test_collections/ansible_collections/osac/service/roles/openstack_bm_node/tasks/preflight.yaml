@@ -1,0 +1,13 @@
+---
+# Fake boundary actor for the osac.service.openstack_bm_node role used by the
+# bm_host_provisioning OpenStack unit tests: node discovery is served by the
+# fake openstack.cloud collection and the real parameter parsing and state
+# assertions are covered by the production suite.
+- name: Get bare metal node information
+  openstack.cloud.baremetal_node_info:
+    name: "{{ bare_metal_instance.spec.externalHostID }}"
+  register: baremetal_node_result
+
+- name: Set node info
+  ansible.builtin.set_fact:
+    node_info: "{{ baremetal_node_result.nodes[0] }}"

@@ -37,6 +37,11 @@ import (
 
 const sshFlowKeyMaterial = "ssh-ed25519 flow-key"
 
+// Synthetic bundle fixtures generated for these tests; not usable credentials.
+const sshFlowKeyOne = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo ci-osac-multi-key-one@example.com"
+const sshFlowKeyTwo = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC80pJWfdJzXvo3SIsL+85IOpR+bK4+LRpIJxtPBqfIz+c2ILqSbMdhNt3pjl9j1YcjEa9HRWVLqryY5MYFKnsaFZWnLGBImPe7OQyIBn5gCsDLjiayH3cFo3ogCiqhyOVQUhl+x84zJXaWv/+acL571DENvu4PD/v8gR/MimVOt/jSWBs1RjecTEvCP8xdDdWqNioU3q0yzCDnRt9MHhDq1xbNyjo03TGSju8jCZeZJDtcebCSjzVYfmFfvBLBGhOyGCGU3Nf46EplEf87s/Zf6GwUzUSpICNLcflCnC8mRw9C1Q4Qg57jKfqYZIETuxFfLzZ96bsw19sFZ4sIKlPr ci-osac-multi-key-two@example.com"
+const sshFlowKeyBundle = sshFlowKeyOne + "\n" + sshFlowKeyTwo
+
 // stubWorkerSecretsClient resolves any requested ID to fixed material or an error.
 type stubWorkerSecretsClient struct {
 	key      string
@@ -114,6 +119,21 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			Expect(key).To(Equal(sshFlowKeyMaterial))
 		})
 
+		It("passes a two-line key bundle through unchanged", func() {
+			r, _, co, cluster := sshFlowHarness(
+				privatev1.SecretReference_builder{Id: "key-id"}.Build(),
+				&v1alpha1.FulfillmentSecretReference{ID: "key-id"})
+			secrets := &stubWorkerSecretsClient{key: sshFlowKeyBundle}
+			r.SetSecretsClient(secrets)
+
+			key, err := r.resolveClusterSSHAuthorizedKey(context.Background(), co, cluster)
+			Expect(err).NotTo(HaveOccurred())
+			// One field, both lines: the worker path must not truncate,
+			// collapse or split a registered bundle.
+			Expect(key).To(Equal(sshFlowKeyBundle))
+			Expect(key).To(ContainSubstring("\n"))
+		})
+
 		It("returns an empty key when the Cluster has no reference", func() {
 			r, _, co, cluster := sshFlowHarness(nil, nil)
 			r.SetSecretsClient(&stubWorkerSecretsClient{})
@@ -164,6 +184,17 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(found).To(BeTrue())
 			Expect(key).To(Equal(sshFlowKeyMaterial))
+		})
+
+		It("materializes a key bundle into one sshAuthorizedKey field", func() {
+			r, _, co, _ := sshFlowHarness(nil, nil)
+
+			infraEnv, err := r.buildInfraEnv(co, co.Name+infraEnvNameSuffix, sshFlowKeyBundle)
+			Expect(err).NotTo(HaveOccurred())
+			key, found, err := unstructuredString(infraEnv.Object, "spec", "sshAuthorizedKey")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found).To(BeTrue())
+			Expect(key).To(Equal(sshFlowKeyBundle))
 		})
 
 		It("omits sshAuthorizedKey when no key was resolved", func() {

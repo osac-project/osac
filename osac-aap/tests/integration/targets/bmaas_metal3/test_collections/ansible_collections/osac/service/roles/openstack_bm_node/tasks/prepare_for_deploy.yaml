@@ -1,0 +1,6 @@
+---
+# Fake boundary actor: the reported node is already available, so no manage
+# transitions or provisioning-network changes are needed in unit tests.
+- name: Report node preparation in the controlled test boundary
+  ansible.builtin.debug:
+    msg: "openstack_bm_node prepare_for_deploy noop for {{ bare_metal_instance.spec.externalHostID }}"

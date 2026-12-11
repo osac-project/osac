@@ -53,7 +53,7 @@
          }, recursive=True) }}
 
 - name: Add metaData to BMH patch
-  when: ssh_key | length > 0
+  when: ssh_key_lines | default([]) | length > 0
   ansible.builtin.set_fact:
     bmh_patch: >-
       {{ bmh_patch | combine({

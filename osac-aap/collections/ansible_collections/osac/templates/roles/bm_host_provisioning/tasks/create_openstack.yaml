@@ -59,16 +59,36 @@
 
     - name: Build config_drive for deploy
       vars:
-        _ssh_keys: "{{ template_params.get('sshKeys', []) }}"
+        _legacy_ssh_keys: "{{ template_params.get('sshKeys', []) }}"
+        _typed_ssh_key: "{{ template_params.sshPublicKey | default('') }}"
+        # A typed sshPublicKey value (validated at BMI admission, normalized
+        # per line here) fully replaces a co-present legacy sshKeys list so a
+        # key can never deploy twice. The first entry keeps the historical
+        # 'osac' name; bundles add deterministic 'osac-2' .. 'osac-N'.
+        _typed_ssh_key_lines: >-
+          {{ _typed_ssh_key | osac.service.ssh_public_key_bundle('sshPublicKey')
+             if _typed_ssh_key | length > 0 else [] }}
+        _ssh_public_keys: >-
+          {{ (_typed_ssh_key_lines | length > 0) | ternary(
+               {'public_keys': dict(
+                  (['osac'] + (range(2, (_typed_ssh_key_lines | length) + 1)
+                    | map('string') | map('regex_replace', '^', 'osac-') | list))
+                  | zip(_typed_ssh_key_lines))},
+               (_legacy_ssh_keys | length > 0) | ternary(
+                 {'public_keys': dict(
+                    range(_legacy_ssh_keys | length) | map('string') | zip(_legacy_ssh_keys))},
+                 {}
+               )
+             ) }}
         _user_data: "{{ _user_data_content | default('') }}"
       ansible.builtin.set_fact:
         node_config_drive: >-
           {{
             {}
             | combine(
-                (_ssh_keys | length > 0)
+                (_ssh_public_keys | length > 0)
                 | ternary(
-                    {'meta_data': {'public_keys': dict(range(_ssh_keys | length) | map('string') | zip(_ssh_keys))}},
+                    {'meta_data': _ssh_public_keys},
                     {}
                   )
               )

@@ -322,6 +322,93 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		Expect(order.Status.APIDNS.Phase).To(Equal(dnsDeleting))
 	})
 
+	It("fails closed when the automatic attachment is not provably owned", func() {
+		attachment.Annotations[ownerReferenceAnnotation] = "another-cluster"
+		Expect(k8sClient.Update(ctx, attachment)).To(Succeed())
+		_, reason, _, err := r.publishClusterAPIEndpointDNS(ctx, order, hc)
+		Expect(err).To(MatchError(ContainSubstring("cannot prove ownership of the automatic api attachment")))
+		Expect(reason).To(Equal(endpointReasonProgressing))
+		Expect(order.Status.APIDNS).To(BeNil())
+		Expect(h.aap.tasks("")).To(BeEmpty())
+
+		// The referenced ExternalIP is checked with the same ownership rules.
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(attachment), attachment)).To(Succeed())
+		attachment.Annotations[ownerReferenceAnnotation] = order.Labels[osacClusterOrderIDLabel]
+		Expect(k8sClient.Update(ctx, attachment)).To(Succeed())
+		ip := &v1alpha1.ExternalIP{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: h.ns, Name: "marker-ip"}, ip)).To(Succeed())
+		ip.Annotations[ownerReferenceAnnotation] = "another-cluster"
+		Expect(k8sClient.Update(ctx, ip)).To(Succeed())
+		_, _, _, err = r.publishClusterAPIEndpointDNS(ctx, order, hc)
+		Expect(err).To(MatchError(ContainSubstring("cannot prove ownership of the automatic api address")))
+		Expect(order.Status.APIDNS).To(BeNil())
+		Expect(h.aap.tasks("")).To(BeEmpty())
+	})
+
+	It("fails closed when the DNS hold vanished after a launch was authorized", func() {
+		Expect(step()).To(BeFalse())
+		Expect(step()).To(BeFalse())
+		Expect(step()).To(BeFalse())
+		Expect(order.Status.APIDNS.AttemptID).NotTo(BeEmpty())
+
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(attachment), attachment)).To(Succeed())
+		attachment.Finalizers = []string{"test.provider/finalizer"}
+		Expect(k8sClient.Update(ctx, attachment)).To(Succeed())
+		ready, reason, _, err := r.publishClusterAPIEndpointDNS(ctx, order, hc)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ready).To(BeFalse())
+		Expect(reason).To(Equal(endpointReasonDNSPublishFailed))
+		launches := len(h.aap.tasks(""))
+		Expect(launches).To(Equal(1), "no new job may launch while the hold is missing")
+	})
+
+	It("rejects a predecessor this order did not activate", func() {
+		Expect(step()).To(BeFalse())
+		Expect(step()).To(BeFalse())
+		Expect(step()).To(BeFalse())
+		finish(initTask, "active", false, nil)
+		cleanup()
+		cleanup()
+		finish(revokeTask, "cleanup_verified", false, nil)
+		cleanup()
+		cleanup()
+		Expect(held()).To(BeFalse())
+		// Recreate the attachment with a new UID, then simulate a checkpoint
+		// whose revocation was verified but whose activation cannot be
+		// attributed to this order.
+		replacement := &v1alpha1.ExternalIPAttachment{
+			ObjectMeta: metav1.ObjectMeta{Name: attachment.Name, Namespace: attachment.Namespace,
+				Labels: attachment.Labels, Annotations: attachment.Annotations},
+			Spec: attachment.Spec, Status: attachment.Status,
+		}
+		attachment.Finalizers = nil
+		Expect(k8sClient.Update(ctx, attachment)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, attachment)).To(Succeed())
+		Expect(k8sClient.Create(ctx, replacement)).To(Succeed())
+		replacement.Status.Conditions = attachment.Status.Conditions
+		Expect(k8sClient.Status().Update(ctx, replacement)).To(Succeed())
+		order.Status.APIDNS.ActivationConfirmed = false
+		Expect(k8sClient.Status().Update(ctx, order)).To(Succeed())
+		restart()
+		ready, reason, _, err := r.publishClusterAPIEndpointDNS(ctx, order, hc)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ready).To(BeFalse())
+		Expect(reason).To(Equal(endpointReasonDNSPublishFailed))
+		Expect(order.Status.APIDNS.Phase).NotTo(Equal(dnsActive))
+		Expect(h.aap.tasks("")).NotTo(ContainElement("activate_replacement_public_dns_api/none"))
+	})
+
+	It("refuses to clean up another order's DNS checkpoint", func() {
+		Expect(step()).To(BeFalse())
+		Expect(step()).To(BeFalse())
+		order.Status.APIDNS.OrderUID = "unknown-order"
+		Expect(k8sClient.Status().Update(ctx, order)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, attachment)).To(Succeed())
+		_, _, err := r.reconcileDeletingAutomaticEndpointDNS(ctx, order)
+		Expect(err).To(MatchError(ContainSubstring("cannot prove ownership of the persisted api DNS endpoint")))
+		Expect(h.aap.tasks("")).NotTo(ContainElement(revokeTask + "/none"))
+	})
+
 	DescribeTable("releases without revocation only for a sole first-init rejection",
 		func(lost bool) {
 			Expect(step()).To(BeFalse())

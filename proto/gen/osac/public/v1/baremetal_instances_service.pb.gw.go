@@ -631,7 +631,7 @@ func RegisterBareMetalInstancesHandlerServer(ctx context.Context, mux *runtime.S
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_BareMetalInstances_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+		forward_BareMetalInstances_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Delete_0{resp.(*BareMetalInstancesDeleteResponse)}, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodDelete, pattern_BareMetalInstances_Delete_1, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
@@ -651,7 +651,7 @@ func RegisterBareMetalInstancesHandlerServer(ctx context.Context, mux *runtime.S
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_BareMetalInstances_Delete_1(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+		forward_BareMetalInstances_Delete_1(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Delete_1{resp.(*BareMetalInstancesDeleteResponse)}, mux.GetForwardResponseOptions()...)
 	})
 
 	return nil
@@ -844,7 +844,7 @@ func RegisterBareMetalInstancesHandlerClient(ctx context.Context, mux *runtime.S
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_BareMetalInstances_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+		forward_BareMetalInstances_Delete_0(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Delete_0{resp.(*BareMetalInstancesDeleteResponse)}, mux.GetForwardResponseOptions()...)
 	})
 	mux.Handle(http.MethodDelete, pattern_BareMetalInstances_Delete_1, func(w http.ResponseWriter, req *http.Request, pathParams map[string]string) {
 		ctx, cancel := context.WithCancel(req.Context())
@@ -861,7 +861,7 @@ func RegisterBareMetalInstancesHandlerClient(ctx context.Context, mux *runtime.S
 			runtime.HTTPError(annotatedContext, mux, outboundMarshaler, w, req, err)
 			return
 		}
-		forward_BareMetalInstances_Delete_1(annotatedContext, mux, outboundMarshaler, w, req, resp, mux.GetForwardResponseOptions()...)
+		forward_BareMetalInstances_Delete_1(annotatedContext, mux, outboundMarshaler, w, req, response_BareMetalInstances_Delete_1{resp.(*BareMetalInstancesDeleteResponse)}, mux.GetForwardResponseOptions()...)
 	})
 	return nil
 }
@@ -911,6 +911,22 @@ type response_BareMetalInstances_Update_1 struct {
 }
 
 func (m response_BareMetalInstances_Update_1) XXX_ResponseBody() interface{} {
+	return m.Object
+}
+
+type response_BareMetalInstances_Delete_0 struct {
+	*BareMetalInstancesDeleteResponse
+}
+
+func (m response_BareMetalInstances_Delete_0) XXX_ResponseBody() interface{} {
+	return m.Object
+}
+
+type response_BareMetalInstances_Delete_1 struct {
+	*BareMetalInstancesDeleteResponse
+}
+
+func (m response_BareMetalInstances_Delete_1) XXX_ResponseBody() interface{} {
 	return m.Object
 }
 

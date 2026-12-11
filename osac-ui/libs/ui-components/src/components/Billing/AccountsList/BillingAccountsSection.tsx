@@ -40,9 +40,12 @@ const BillingAccountsSection = ({
       return (
         <EmptyState titleText={t('No billing accounts found')} headingLevel="h3">
           <EmptyStateBody>
-            {t('No accounts were discovered from {{provider}}. Refresh to check again.', {
-              provider: providerName,
-            })}
+            {t(
+              'No accounts were discovered from {{provider}}. This list refreshes automatically.',
+              {
+                provider: providerName,
+              },
+            )}
           </EmptyStateBody>
         </EmptyState>
       );

@@ -1,11 +1,4 @@
-import {
-  Button,
-  EmptyState,
-  EmptyStateBody,
-  Stack,
-  StackItem,
-  Title,
-} from '@patternfly/react-core';
+import { EmptyState, EmptyStateBody, Stack, StackItem, Title } from '@patternfly/react-core';
 
 import type { BillingAccount, TenantBillingAssignment } from '@osac/types/private';
 
@@ -24,7 +17,6 @@ interface BillingLinkedTenantsSectionProps {
   tenantNames: ReadonlyMap<string, string>;
   isSubmitting: boolean;
   resubmittingAssignmentId: string;
-  onRefresh: () => void;
   onResubmit: (assignment: TenantBillingAssignment) => void;
 }
 
@@ -36,7 +28,6 @@ const BillingLinkedTenantsSection = ({
   tenantNames,
   isSubmitting,
   resubmittingAssignmentId,
-  onRefresh,
   onResubmit,
 }: BillingLinkedTenantsSectionProps) => {
   const { t } = useTranslation();
@@ -94,11 +85,6 @@ const BillingLinkedTenantsSection = ({
         <Title headingLevel="h2" size="xl">
           {t('Linked tenants')}
         </Title>
-      </StackItem>
-      <StackItem>
-        <Button variant="secondary" onClick={onRefresh} isDisabled={isSubmitting}>
-          {t('Refresh')}
-        </Button>
       </StackItem>
       <StackItem>{renderContent()}</StackItem>
     </Stack>

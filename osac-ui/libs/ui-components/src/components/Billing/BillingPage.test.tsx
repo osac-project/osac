@@ -460,32 +460,7 @@ describe('BillingPage', () => {
     ).not.toBeInTheDocument();
     expect(within(table).queryByRole('columnheader', { name: 'Actions' })).not.toBeInTheDocument();
     expect(within(table).queryByRole('columnheader', { name: 'Approval' })).not.toBeInTheDocument();
-  });
-
-  it('refreshes accounts and linked tenants when Refresh is pressed', async () => {
-    const calls = renderBillingPage();
-    const user = userEvent.setup();
-    await screen.findByRole('grid', { name: 'Linked tenants' });
-    expect(calls.accounts).toBe(1);
-    expect(calls.assignments).toBe(1);
-
-    await user.click(screen.getByRole('button', { name: 'Refresh' }));
-
-    await waitFor(() => {
-      expect(calls.accounts).toBe(2);
-      expect(calls.assignments).toBe(2);
-    });
-  });
-
-  it('places Refresh below the Linked tenants heading with no page-level assignment action', async () => {
-    renderBillingPage();
-
-    const heading = await screen.findByRole('heading', { name: 'Linked tenants', level: 2 });
-    const refresh = screen.getByRole('button', { name: 'Refresh' });
-    expect(heading.compareDocumentPosition(refresh)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(screen.queryByRole('button', { name: 'Assign tenant' })).not.toBeInTheDocument();
-    const table = await screen.findByRole('grid', { name: 'Linked tenants' });
-    expect(refresh.compareDocumentPosition(table)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it('shows a loading state while the provider status is pending', () => {

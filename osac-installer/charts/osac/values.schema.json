@@ -1413,6 +1413,11 @@
               "default": 3,
               "minimum": 1
             },
+            "skipWhenUnchanged": {
+              "type": "boolean",
+              "description": "Skip the config-as-code playbook when the inputs the last successful run applied are unchanged",
+              "default": true
+            },
             "gateway": {
               "type": "object",
               "properties": {
@@ -1458,6 +1463,10 @@
             "projectGitBranch": {
               "type": "string",
               "description": "Git branch for config-as-code project"
+            },
+            "projectArchiveUri": {
+              "type": "string",
+              "description": "Tar or zip archive URI used as the config-as-code project source instead of git"
             },
             "fulfillmentInternalApiUrl": {
               "type": "string",

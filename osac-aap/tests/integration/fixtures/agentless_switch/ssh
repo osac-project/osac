@@ -56,8 +56,8 @@ def port_entry(state, port):
     if not access and not trunk and not explicit:
         return None
     memberships = [access_membership(vlan) for vlan in access]
-    inherited = {int(vlan) for vlan in state["vlans"]} if trunk else set()
-    for vlan in sorted((inherited | explicit) - set(access)):
+    # A globally defined VLAN is not automatically a member of this port.
+    for vlan in sorted(explicit - set(access)):
         memberships.append(tagged_membership(vlan))
     return {"ifname": port, "vlans": memberships}
 

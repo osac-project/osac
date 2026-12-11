@@ -16,6 +16,7 @@ package auth
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,7 +67,7 @@ var _ = BeforeSuite(func() {
 func newTestEvaluator() *EvaluatorBuilder {
 	permissions, err := catalog.Build(protoregistry.GlobalFiles)
 	Expect(err).NotTo(HaveOccurred())
-	return NewEvaluator().SetRolePermissions(func(ctx context.Context, keys []authz.RoleKey) (map[authz.RoleKey][]*privatev1.PermissionRule, error) {
+	return NewEvaluator().SetHumanRoleBindings(testRoleIssuer, testHumanRoleBindings).SetRolePermissions(func(ctx context.Context, keys []authz.RoleKey) (map[authz.RoleKey][]*privatev1.PermissionRule, error) {
 		ctx = database.TxManagerIntoContext(ctx, testRoleTxManager)
 		return database.WithNewTx(ctx, func(txCtx context.Context) (map[authz.RoleKey][]*privatev1.PermissionRule, error) {
 			return database.LoadRolePermissions(txCtx, keys)
@@ -89,4 +90,34 @@ func testBoundRoles(names []string) []serviceaccounts.BoundRole {
 		roles = append(roles, serviceaccounts.BoundRole{Key: key, Name: name})
 	}
 	return roles
+}
+
+const testRoleIssuer = "https://keycloak.example/realms/osac"
+
+func testHumanRoleBindings(_ context.Context, tenants []string, _, subject string) (map[string][]authz.RoleKey, error) {
+	result := make(map[string][]authz.RoleKey)
+	for _, role := range strings.Split(subject, ",") {
+		key := authz.RoleKey{ID: humanRoleIDs[role], Tenant: SharedTenant}
+		if key.ID == "" {
+			continue
+		}
+		for _, tenant := range tenants {
+			result[tenant] = append(result[tenant], key)
+		}
+	}
+	return result, nil
+}
+
+func testRoleIdentity(identity *AuthContext, assignedRoles []any) *AuthContext {
+	identity.Issuer = testRoleIssuer
+	var roles []string
+	for _, role := range assignedRoles {
+		name := role.(string)
+		roles = append(roles, name)
+		if name == CloudProviderAdminRole {
+			identity.Organization = []any{SystemTenant}
+		}
+	}
+	identity.TokenSubject = "subject," + strings.Join(roles, ",")
+	return identity
 }

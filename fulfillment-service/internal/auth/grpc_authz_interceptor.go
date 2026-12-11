@@ -454,9 +454,11 @@ func (i *GrpcAuthzInterceptor) buildSubjectFromDecision(decision *AuthzDecision)
 	}
 
 	result = &Subject{
-		User:                  decision.SubjectUser,
-		Tenant:                decision.SubjectTenant,
-		ManagedServiceAccount: decision.ManagedServiceAccount,
+		User:                     decision.SubjectUser,
+		Tenant:                   decision.SubjectTenant,
+		ManagedServiceAccount:    decision.ManagedServiceAccount,
+		TenantAdminTenants:       decision.TenantAdminTenants,
+		RestrictSharedVisibility: decision.RestrictSharedVisibility,
 	}
 	// Check for the universal tenant marker "*".
 	for _, tenant := range decision.SubjectTenants {

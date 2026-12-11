@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"strings"
 
@@ -54,6 +55,7 @@ import (
 var _ = Describe("PostgreSQL RPC permissions", func() {
 	const tenant = "authz-tenant"
 	const foreign = "authz-other"
+	const broker = "https://issuer.example.test"
 	const tenantUserRoleID = "019dd9f6-36cf-77bc-8041-c6a6a415c185"
 	const tenantAdminRoleID = "019dd9f6-36cd-78bf-9fa2-1be4464108b0"
 	const tenantIDPManagerRoleID = "019dd9f6-d573-beaa-41c5-96965e594cc6"
@@ -93,7 +95,8 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		Expect(err).ToNot(HaveOccurred())
 		evaluator, err := auth.NewEvaluator().
 			AddEmergencyServiceAccounts([]string{"emergency"}).
-			SetAAPSecretReaderIssuer("https://issuer.example.test").
+			SetAAPSecretReaderIssuer(broker).
+			SetHumanRoleBindings(broker, database.LoadHumanRoleBindings).
 			SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).
 			SetRolePermissions(database.LoadRolePermissions, permissionCatalog).Build()
 		Expect(err).ToNot(HaveOccurred())
@@ -116,7 +119,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 				return nil, fmt.Errorf("unknown fixture token")
 			}).AnyTimes()
 		newCaller = func(claims jwt.MapClaims) context.Context {
-			token := itesting.MakeTokenObject(nil, claims)
+			token := itesting.MakeTokenObject(nil, maps.Clone(claims))
 			tokens[token.Raw] = token
 			return metadata.NewOutgoingContext(ctx, metadata.Pairs(auth.Authorization, "Bearer "+token.Raw))
 		}
@@ -167,10 +170,46 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		DeferCleanup(client.Close)
 	})
 
+	storeUser := func(username, tenantName, subject string) string {
+		GinkgoHelper()
+		id := tenantName + "-" + username
+		_, err := observer.Exec(ctx, `insert into users (id, name, tenant, data)
+			values ($1, $1, $2, jsonb_build_object(
+				'spec', jsonb_build_object('username', $3::text, 'enabled', true),
+				'status', jsonb_build_object('keycloak_user_id', $4::text)))
+			on conflict (id) do nothing`, id, tenantName, username, subject)
+		Expect(err).NotTo(HaveOccurred())
+		return id
+	}
+
+	storeBinding := func(id, tenantName, userID, roleName string) {
+		GinkgoHelper()
+		tag, err := observer.Exec(ctx, `insert into role_bindings (id, name, tenant, data)
+			select $1, $1, $2, jsonb_build_object('spec', jsonb_build_object('role', jsonb_build_object('id', id),
+				'users', jsonb_build_array(jsonb_build_object('id', $3::text))))
+			from roles where name = $4 on conflict (id) do update set deletion_timestamp = 'epoch'`,
+			id, tenantName, userID, roleName)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tag.RowsAffected()).To(Equal(int64(1)))
+	}
+
 	caller := func(role string) context.Context {
+		if role == "osac-csi-driver" {
+			return newCaller(jwt.MapClaims{"preferred_username": "service-account-osac-csi-driver", "azp": role,
+				"realm_access": map[string]any{"roles": []any{role}}})
+		}
+		tenantName := tenant
+		if role == auth.CloudProviderAdminRole || role == auth.CloudProviderIDPManagerRole {
+			tenantName = auth.SystemTenant
+		}
+		username := "test-user"
+		if role != "" {
+			username += "-" + role
+			user := storeUser(username, tenantName, username)
+			storeBinding(username+"-binding", tenantName, user, role)
+		}
 		return newCaller(jwt.MapClaims{
-			"username": "test-user", "organization": []any{tenant},
-			"realm_access": map[string]any{"roles": []any{role}},
+			"username": username, "organization": []any{tenantName}, "iss": broker, "sub": username,
 		})
 	}
 
@@ -194,7 +233,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 
 	It("applies committed edits and deletion to a live RPC and its review using the same JWT", func() {
 		user := caller("")
-		admin := newCaller(jwt.MapClaims{"username": "platform-admin", "groups": []any{"admins"}})
+		admin := caller(auth.CloudProviderAdminRole)
 		roles := publicv1.NewRolesClient(client)
 		seeded, err := roles.Get(admin, publicv1.RolesGetRequest_builder{Id: tenantUserRoleID}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -254,10 +293,13 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 	})
 
 	It("revokes a deleted Role in live RPCs and reviews even after a same-named replacement", func() {
-		reader := newCaller(jwt.MapClaims{
-			"preferred_username": "reader-and-idp-manager", "organization": []any{tenant},
-			"realm_access": map[string]any{"roles": []any{"tenant-reader", "tenant-idp-manager"}},
-		})
+		const username = "reader-and-idp-manager"
+		user := storeUser(username, tenant, username)
+		storeBinding("reader-binding", tenant, user, "tenant-reader")
+		storeBinding("idp-manager-binding", tenant, user, "tenant-idp-manager")
+		reader := newCaller(jwt.MapClaims{"preferred_username": username, "organization": []any{tenant},
+			"iss": broker, "sub": username})
+
 		check := func(want bool) {
 			GinkgoHelper()
 			_, err := publicv1.NewUsersClient(client).List(reader, &publicv1.UsersListRequest{})
@@ -277,6 +319,84 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
       '{"spec":{"permissions":[{"service":"*","methods":["*"]}]}}')`)
 		Expect(err).NotTo(HaveOccurred())
 		check(false)
+	})
+
+	It("suppresses the baseline until the last live binding is removed", func() {
+		userID := storeUser("bound-user", tenant, "broker-user")
+		token := newCaller(jwt.MapClaims{"iss": broker, "sub": "broker-user", "username": "bound-user", "organization": []any{tenant}})
+		list := func() codes.Code {
+			_, err := publicv1.NewRolesClient(client).List(token, &publicv1.RolesListRequest{})
+			return status.Code(err)
+		}
+		Expect(list()).To(Equal(codes.OK))
+		_, err := observer.Exec(ctx, `insert into roles (id, name, tenant, data)
+			values ('empty', 'empty', $1, '{"spec":{"permissions":[]}}')`, tenant)
+		Expect(err).NotTo(HaveOccurred())
+		storeBinding("empty-binding", tenant, userID, "empty")
+		Expect(list()).To(Equal(codes.PermissionDenied))
+		_, err = observer.Exec(ctx, "update roles set deletion_timestamp = now() where id = 'empty'")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list()).To(Equal(codes.PermissionDenied))
+		_, err = observer.Exec(ctx, "update role_bindings set deletion_timestamp = now() where id = 'empty-binding'")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list()).To(Equal(codes.OK))
+	})
+
+	It("scopes live human bindings by tenant, issuer and subject using one token", func() {
+		const username = "multi-tenant-user"
+		user := storeUser(username, tenant, "keycloak-subject")
+		foreignUser := storeUser(username, foreign, "keycloak-subject")
+		storeBinding("foreign-reader", foreign, foreignUser, "tenant-reader")
+		claims := jwt.MapClaims{"iss": broker, "sub": "keycloak-subject", "preferred_username": username,
+			"groups": []any{"admins"}, "organization": map[string]any{
+				tenant:  map[string]any{"groups": []any{}},
+				foreign: map[string]any{"groups": []any{"/other/system:managers"}},
+			},
+			"realm_access": map[string]any{"roles": []any{"tenant-admin", "cloud-provider-admin"}}}
+		token := newCaller(claims)
+		users := publicv1.NewUsersClient(client)
+		_, err := users.List(token, &publicv1.UsersListRequest{})
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+		storeBinding("admin-binding", tenant, user, "tenant-admin")
+		response, err := users.List(token, &publicv1.UsersListRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(response.GetItems()).To(HaveLen(1))
+		Expect(response.GetItems()[0].GetMetadata().GetTenant()).To(Equal(tenant))
+		Expect(review(token, publicv1.Users_List_FullMethodName, tenant, "")).To(BeTrue())
+		Expect(review(token, publicv1.Users_List_FullMethodName, foreign, "")).To(BeFalse())
+		Expect(review(token, publicv1.RoleBindings_Create_FullMethodName, tenant, "")).To(BeTrue())
+		Expect(review(token, publicv1.RoleBindings_Create_FullMethodName, foreign, "")).To(BeFalse())
+
+		_, err = observer.Exec(ctx, `insert into secrets (id, name, tenant, data) values
+			('protected-one', 'one', $1, '{"type":"SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL"}'),
+			('protected-two', 'two', $2, '{"type":"SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL"}'),
+			('regular-two', 'ordinary', $2, '{"type":"SECRET_TYPE_OPAQUE"}')`, tenant, foreign)
+		Expect(err).NotTo(HaveOccurred())
+		list, err := publicv1.NewSecretsClient(client).List(token, &publicv1.SecretsListRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		var visibleSecrets []string
+		for _, item := range list.GetItems() {
+			visibleSecrets = append(visibleSecrets, item.GetId())
+		}
+		Expect(visibleSecrets).To(ConsistOf("protected-one", "regular-two"))
+
+		claims["preferred_username"] = "renamed-user"
+		_, err = users.List(newCaller(claims), &publicv1.UsersListRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		claims["preferred_username"] = username
+		claims["sub"] = "different-subject"
+		_, err = users.List(newCaller(claims), &publicv1.UsersListRequest{})
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		claims["sub"], claims["iss"] = "keycloak-subject", "https://other.example.test"
+		_, err = users.List(newCaller(claims), &publicv1.UsersListRequest{})
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+
+		_, err = observer.Exec(ctx, "update role_bindings set deletion_timestamp = now() where id = 'admin-binding'")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = users.List(token, &publicv1.UsersListRequest{})
+		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+		Expect(review(token, publicv1.Users_List_FullMethodName, tenant, "")).To(BeFalse())
 	})
 
 	It("requires the matching Keycloak client for private Capabilities and keeps public discovery anonymous", func() {
@@ -468,10 +588,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 	})
 
 	It("grants the provider IdP manager access to system identity providers", func() {
-		manager := newCaller(jwt.MapClaims{
-			"username":     "provider-idp-manager",
-			"realm_access": map[string]any{"roles": []any{auth.CloudProviderIDPManagerRole}},
-		})
+		manager := caller(auth.CloudProviderIDPManagerRole)
 		providers := publicv1.NewIdentityProvidersClient(client)
 		response, err := providers.Create(manager, publicv1.IdentityProvidersCreateRequest_builder{
 			Object: publicv1.IdentityProvider_builder{
@@ -502,10 +619,12 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 	})
 
 	It("keeps combined provider IdP manager and tenant admin grants scoped by RPC", func() {
+		const username = "provider-and-tenant-admin"
+		user := storeUser(username, tenant, username)
+		storeBinding("provider-manager", tenant, user, auth.CloudProviderIDPManagerRole)
+		storeBinding("tenant-admin", tenant, user, auth.TenantAdminRole)
 		manager := newCaller(jwt.MapClaims{
-			"username":     "provider-and-tenant-admin",
-			"organization": []any{tenant},
-			"realm_access": map[string]any{"roles": []any{auth.CloudProviderIDPManagerRole, "tenant-admin"}},
+			"username": username, "organization": []any{tenant}, "iss": broker, "sub": username,
 		})
 		Expect(review(manager, publicv1.IdentityProviders_Create_FullMethodName, auth.SystemTenant, "")).To(BeTrue())
 		Expect(review(manager, publicv1.QuotaLimits_Create_FullMethodName, tenant, "")).To(BeTrue())
@@ -567,22 +686,24 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		_, err = roles.Delete(admin, publicv1.RolesDeleteRequest_builder{Id: tenantUserRoleID}.Build())
 		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
 		bindings := publicv1.NewRoleBindingsClient(client)
-		_, err = bindings.Create(admin, publicv1.RoleBindingsCreateRequest_builder{
+		userID := storeUser("local-binding-user", tenant, "local-binding-user")
+		binding, err := bindings.Create(admin, publicv1.RoleBindingsCreateRequest_builder{
 			Object: publicv1.RoleBinding_builder{
 				Metadata: publicv1.Metadata_builder{Tenant: tenant, Name: "local-binding"}.Build(),
 				Spec: publicv1.RoleBindingSpec_builder{
 					Role:  publicv1.RoleReference_builder{Id: role.GetId()}.Build(),
-					Users: []*publicv1.UserReference{publicv1.UserReference_builder{Id: "user-id"}.Build()},
+					Users: []*publicv1.UserReference{publicv1.UserReference_builder{Id: userID}.Build()},
 				}.Build(),
 			}.Build(),
 		}.Build())
-		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
-		Expect(status.Convert(err).Message()).To(ContainSubstring("tenant-defined Role"))
+		Expect(err).To(Succeed())
+		_, err = bindings.Delete(admin, publicv1.RoleBindingsDeleteRequest_builder{Id: binding.GetObject().GetId()}.Build())
+		Expect(err).To(Succeed())
 
 		_, err = roles.Delete(admin, publicv1.RolesDeleteRequest_builder{Id: role.GetId()}.Build())
 		Expect(err).ToNot(HaveOccurred())
 
-		// Shrinking the provider role's rules must never make its Keycloak assignment delegable.
+		// Shrinking the provider role's rules must never make its platform assignment delegable.
 		_, err = observer.Exec(ctx, `update roles set data = jsonb_set(data, '{spec,permissions}', '[]')
 			where id = $1`, platformRoleID)
 		Expect(err).ToNot(HaveOccurred())
@@ -622,7 +743,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		Expect(err).ToNot(HaveOccurred())
 		member := func(group string) context.Context {
 			return newCaller(jwt.MapClaims{
-				"username": "team-" + group, "organization": map[string]any{
+				"iss": broker, "sub": "team-" + group, "username": "team-" + group, "organization": map[string]any{
 					tenant: map[string]any{"groups": []any{"/team/system:" + group}},
 				},
 			})
@@ -633,7 +754,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		Expect(review(member("managers"), publicv1.Projects_Update_FullMethodName, tenant, "team")).To(BeTrue())
 		Expect(review(member("managers"), publicv1.Projects_Update_FullMethodName, foreign, "team")).To(BeFalse())
 		manager := newCaller(jwt.MapClaims{
-			"username": "manager-in-one-tenant",
+			"iss": broker, "sub": "manager-in-one-tenant", "username": "manager-in-one-tenant",
 			"organization": map[string]any{
 				tenant:  map[string]any{"groups": []any{"/team/system:managers"}},
 				foreign: map[string]any{"groups": []any{}},

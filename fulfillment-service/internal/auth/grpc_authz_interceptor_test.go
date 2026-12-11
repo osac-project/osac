@@ -118,7 +118,7 @@ var _ = Describe("Role authorization interceptor", func() {
 				"email_verified": true,
 				"exp":            now.Add(time.Hour).Unix(),
 				"iat":            now.Unix(),
-				"iss":            "https://keycloak.keycloak.svc.cluster.local:8000/realms/osac",
+				"iss":            testRoleIssuer,
 				"jti":            uuid.New(),
 				"scope":          "openid email profile",
 				"sub":            uuid.New(),
@@ -140,7 +140,7 @@ var _ = Describe("Role authorization interceptor", func() {
 					tenant,
 				},
 				"iat":      now.Unix(),
-				"iss":      "https://keycloak.keycloak.svc.cluster.local:8000/realms/osac",
+				"iss":      testRoleIssuer,
 				"jti":      uuid.New(),
 				"scope":    "openid organization",
 				"sid":      uuid.New(),
@@ -248,11 +248,8 @@ var _ = Describe("Role authorization interceptor", func() {
 		})
 
 		DescribeTable("Allows platform administrators without a tenant delegation decision", func(ctx context.Context, method string) {
-			token := createKeycloakUserToken("", "my-user", jwt.MapClaims{
-				"organization": []any{"tenant-a", "tenant-b"},
-				"groups": []any{
-					"admins",
-				},
+			token := createKeycloakUserToken(SystemTenant, "my-user", jwt.MapClaims{
+				"iss": testRoleIssuer, "sub": CloudProviderAdminRole,
 			})
 			ctx = ContextWithToken(ctx, token)
 			handled := false
@@ -853,14 +850,17 @@ var _ = Describe("Role authorization interceptor", func() {
 			},
 			Entry("Tenant user", createKeycloakUserToken("my-tenant", "my-user", nil), false),
 			Entry("Tenant admin", createKeycloakUserToken("my-tenant", "tenant-admin", jwt.MapClaims{
-				"realm_access": map[string]any{"roles": []any{"tenant-admin"}},
+				"iss": testRoleIssuer, "sub": "tenant-admin",
 			}), false),
 			Entry("Tenant IdP manager", createKeycloakUserToken("my-tenant", "idp-manager", jwt.MapClaims{
-				"realm_access": map[string]any{"roles": []any{"tenant-idp-manager"}},
+				"iss": testRoleIssuer, "sub": "tenant-idp-manager",
 			}), false),
-			Entry("Admin group", createKeycloakUserToken("my-tenant", "platform-admin", jwt.MapClaims{
-				"groups": []any{"admins"},
+			Entry("Platform binding", createKeycloakUserToken(SystemTenant, "platform-admin", jwt.MapClaims{
+				"iss": testRoleIssuer, "sub": CloudProviderAdminRole,
 			}), true),
+			Entry("Legacy admin group", createKeycloakUserToken("my-tenant", "legacy-admin", jwt.MapClaims{
+				"groups": []any{"admins"},
+			}), false),
 			Entry("Admin service account", createKeycloakServiceAccountToken("osac-admin", nil), true),
 			Entry("Controller service account", createKeycloakServiceAccountToken("osac-controller", nil), true),
 			Entry("Emergency service account", createKubernetesToken(testNamespace, "admin", nil), true),
@@ -1042,11 +1042,7 @@ var _ = Describe("Role authorization interceptor", func() {
 
 		It("Allows tenant admin to manage users", func(ctx context.Context) {
 			token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{
-				"realm_access": map[string]any{
-					"roles": []any{
-						"tenant-admin",
-					},
-				},
+				"iss": testRoleIssuer, "sub": "tenant-admin",
 			})
 			ctx = ContextWithToken(ctx, token)
 			handled := false
@@ -1097,7 +1093,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			Expect(handled).To(BeFalse())
 		})
 
-		It("Grants admin privileges when groups include the admins group", func(ctx context.Context) {
+		It("Denies elevated API privileges from the admins group", func(ctx context.Context) {
 			token := createKeycloakUserToken("", "my-user", jwt.MapClaims{
 				"organization": nil,
 				"groups": []any{
@@ -1120,17 +1116,13 @@ var _ = Describe("Role authorization interceptor", func() {
 					return nil, nil
 				},
 			)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(handled).To(BeTrue())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+			Expect(handled).To(BeFalse())
 		})
 
 		It("Allows tenant admin to manage project memberships", func(ctx context.Context) {
 			token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{
-				"realm_access": map[string]any{
-					"roles": []any{
-						"tenant-admin",
-					},
-				},
+				"iss": testRoleIssuer, "sub": "tenant-admin",
 			})
 			ctx = ContextWithToken(ctx, token)
 			handled := false
@@ -1232,7 +1224,7 @@ var _ = Describe("Role authorization interceptor", func() {
 		})
 
 		It("does not let a reserved project group distinguish an ID from a missing one", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().Build()
+			evaluator, err := newTestEvaluator().Build()
 			Expect(err).NotTo(HaveOccurred())
 			fetch := func(_ context.Context, id string) *ObjectMetadata {
 				if id == "hidden" {
@@ -1396,11 +1388,7 @@ var _ = Describe("Role authorization interceptor", func() {
 			"Allows tenant admin to manage catalog items",
 			func(ctx context.Context, method string) {
 				token := createKeycloakUserToken("my-tenant", "my-user", jwt.MapClaims{
-					"realm_access": map[string]any{
-						"roles": []any{
-							"tenant-admin",
-						},
-					},
+					"iss": testRoleIssuer, "sub": "tenant-admin",
 				})
 				ctx = ContextWithToken(ctx, token)
 				handled := false
@@ -1490,12 +1478,9 @@ var _ = Describe("Role authorization interceptor", func() {
 				"/osac.public.v1.ComputeInstanceCatalogItems/Delete"),
 		)
 
-		It("Grants admin via groups access to private API", func(ctx context.Context) {
-			token := createKeycloakUserToken("", "my-user", jwt.MapClaims{
-				"organization": nil,
-				"groups": []any{
-					"admins",
-				},
+		It("Grants private API access to platform bindings", func(ctx context.Context) {
+			token := createKeycloakUserToken(SystemTenant, "my-user", jwt.MapClaims{
+				"iss": testRoleIssuer, "sub": CloudProviderAdminRole,
 			})
 			ctx = ContextWithToken(ctx, token)
 			handled := false

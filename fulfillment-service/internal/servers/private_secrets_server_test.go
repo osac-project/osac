@@ -1867,9 +1867,9 @@ var _ = Describe("Private secrets server", func() {
 				mockStore.EXPECT().
 					Fetch(gomock.Any(), testTenant, "", "service-account-credential-admin").
 					Return(map[string][]byte{"client_secret": []byte("credential")}, nil)
-				tenantAdminCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
-					"realm_access": map[string]any{"roles": []any{"tenant-admin"}},
-				}})
+				subject := *auth.SubjectFromContext(ctx)
+				subject.TenantAdminTenants = []string{testTenant}
+				tenantAdminCtx := auth.ContextWithSubject(ctx, &subject)
 
 				response, err := newTenantUserServer().Get(tenantAdminCtx,
 					privatev1.SecretsGetRequest_builder{Id: created.GetId()}.Build())

@@ -465,9 +465,8 @@ def _wait_for_default_networking_ready(
 
 
 @pytest.fixture(scope="session", autouse=True)
-def ensure_jwt_users(ensure_tenants: None, private_grpc: GRPCClient) -> None:
-    """Pre-create users that JWT fixtures authenticate as, so JIT provisioning
-    doesn't race on concurrent first requests from xdist workers."""
+def ensure_jwt_users(setup_organization_memberships: None, private_grpc: GRPCClient) -> None:
+    """Provision JWT fixtures and bind the sample tenant administrators before tests log in."""
     for username, tenant in [
         ("tenant1_admin", "tenant1"),
         ("tenant1_user", "tenant1"),
@@ -484,6 +483,50 @@ def ensure_jwt_users(ensure_tenants: None, private_grpc: GRPCClient) -> None:
                     }
                 },
             )
+
+        if username.endswith("_admin"):
+            name = username.replace("_", "-")
+            binding_name = f"e2e-{name}"
+            user_filter = f'this.spec.username == "{username}" && this.metadata.tenant == "{tenant}"'
+            users = poll_until(
+                fn=lambda user_filter=user_filter: private_grpc.call(
+                    service=f"{PRIVATE_API}.Users/List", data={"filter": user_filter}
+                ),
+                until=lambda response: any(
+                    user.get("status", {}).get("keycloak_user_id") or user.get("status", {}).get("keycloakUserId")
+                    for user in response.get("items", [])
+                ),
+                retries=30,
+                delay=2,
+                description=f"Keycloak identity for {username}",
+                resource_kind=WaitResourceKind.USER,
+                resource_id=username,
+            )
+            user_id = users["items"][0]["id"]
+            payload = {
+                "object": {
+                    "metadata": {"name": binding_name, "tenant": tenant},
+                    "spec": {"role": {"name": "tenant-admin", "tenant": "shared"}, "users": [{"id": user_id}]},
+                }
+            }
+            try:
+                private_grpc.call(service=f"{PRIVATE_API}.RoleBindings/Create", data=payload)
+            except subprocess.CalledProcessError:
+                existing = private_grpc.call(
+                    service=f"{PRIVATE_API}.RoleBindings/List",
+                    data={"filter": f'this.metadata.name == "{binding_name}" && this.metadata.tenant == "{tenant}"'},
+                )
+                items = existing.get("items", [])
+                if len(items) != 1:
+                    raise
+                spec = items[0].get("spec", {})
+                role = spec.get("role", {})
+                if (
+                    role.get("name") != "tenant-admin"
+                    or role.get("tenant") != "shared"
+                    or [user.get("id") for user in spec.get("users", [])] != [user_id]
+                ):
+                    raise
 
 
 @pytest.fixture(scope="session")

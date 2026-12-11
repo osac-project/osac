@@ -18,7 +18,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -209,40 +208,25 @@ var _ = Describe("MCP authorized discovery", Label("area:ai-sdlc"), func() {
 func grantMCPDiscoveryTenantAdmin(ctx context.Context, username string) func(context.Context) {
 	GinkgoHelper()
 
-	role := getOrCreateKeycloakTenantAdminRole(ctx)
-	roleID, ok := role["id"].(string)
-	Expect(ok).To(BeTrue())
-	Expect(roleID).ToNot(BeEmpty())
-
-	keycloakUserID, err := tool.keycloakEnsureUserReady(ctx, username)
-	Expect(err).ToNot(HaveOccurred())
-	mappingPath := fmt.Sprintf("/users/%s/role-mappings/realm", keycloakUserID)
-	mappingStatus, mappingBody, err := tool.KeycloakAdminRequest(ctx, http.MethodGet, mappingPath, nil)
-	Expect(err).ToNot(HaveOccurred())
-	Expect(mappingStatus).To(Equal(http.StatusOK))
-
-	var mappings []map[string]any
-	Expect(json.Unmarshal(mappingBody, &mappings)).To(Succeed())
-	for _, mapping := range mappings {
-		mappingID, ok := mapping["id"].(string)
-		if ok && mappingID == roleID {
-			return func(context.Context) {}
-		}
-	}
-
-	code, _, err := tool.KeycloakAdminRequest(ctx, http.MethodPost, mappingPath, []map[string]any{role})
-	Expect(err).ToNot(HaveOccurred())
-	Expect(code).To(Equal(http.StatusNoContent))
+	conn := tool.InternalView().AdminConn()
+	tenant := OIDCTenants[username][0]
+	Expect(tool.ensureHumanRole(ctx, conn, tenant, username, "tenant-admin")).To(Succeed())
+	bindings := privatev1.NewRoleBindingsClient(conn)
+	name := fmt.Sprintf("it-%s-%s-tenant-admin", tenant, username)
+	filter := fmt.Sprintf("this.metadata.name == %q && this.metadata.deletion_timestamp == null", name)
+	page, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	Expect(page.GetItems()).To(HaveLen(1))
+	id := page.GetItems()[0].GetId()
 
 	var revoked bool
 	revoke := func(ctx context.Context) {
 		if revoked {
 			return
 		}
+		_, err := bindings.Delete(ctx, privatev1.RoleBindingsDeleteRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
 		revoked = true
-		code, _, err := tool.KeycloakAdminRequest(ctx, http.MethodDelete, mappingPath, []map[string]any{role})
-		Expect(err).ToNot(HaveOccurred())
-		Expect(code).To(Equal(http.StatusNoContent))
 	}
 	DeferCleanup(revoke)
 	return revoke

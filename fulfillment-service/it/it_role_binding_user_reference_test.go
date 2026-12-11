@@ -53,22 +53,10 @@ var _ = Describe("RoleBinding UserReference authorization", Label("area:core"), 
 
 		actorName = "user-ref-actor-" + uuid.New()[24:]
 		actorMetadata := privatev1.Metadata_builder{Name: actorName, Tenant: usersGroup}.Build()
-		var actorKeycloakID string
-		actorID, actorKeycloakID = createRoleBindingTestUser(ctx, usersAdmin, actorName, actorMetadata)
+		actorID, _ = createRoleBindingTestUser(ctx, usersAdmin, actorName, actorMetadata)
 		Expect(tool.ensureUserInOrg(ctx, actorName, usersGroup)).To(Succeed())
 
-		roleCode, roleBody, err := tool.KeycloakAdminRequest(ctx, http.MethodGet, "/roles/tenant-admin", nil)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(roleCode).To(Equal(http.StatusOK))
-		var tenantAdminRole map[string]any
-		Expect(json.Unmarshal(roleBody, &tenantAdminRole)).To(Succeed())
-		roleCode, _, err = tool.KeycloakAdminRequest(
-			ctx, http.MethodPost,
-			fmt.Sprintf("/users/%s/role-mappings/realm", actorKeycloakID),
-			[]map[string]any{tenantAdminRole},
-		)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(roleCode).To(Equal(http.StatusNoContent))
+		createReaderRoleBinding(ctx, actorID, usersGroup, "tenant-admin")
 
 		tokenSource, err := tool.makeKeycloakTokenSource(ctx, actorName, usersPassword)
 		Expect(err).ToNot(HaveOccurred())

@@ -15,6 +15,7 @@ package servers
 
 import (
 	"context"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 
 	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2"
@@ -133,8 +134,9 @@ var _ = Describe("SelfSubjectAccessReviews Server", func() {
 				mockEvaluator.EXPECT().
 					Evaluate(gomock.Any(), gomock.Any(), "/osac.public.v1.Clusters/Create").
 					Return(&auth.AuthzDecision{
-						Allowed: true,
-						Reason:  "user has permission",
+						Allowed:        true,
+						Reason:         "user has permission",
+						SubjectTenants: []string{"default-tenant"},
 					}, nil)
 
 				request := publicv1.SelfSubjectAccessReviewsCreateRequest_builder{
@@ -311,8 +313,9 @@ var _ = Describe("SelfSubjectAccessReviews Server", func() {
 				mockEvaluator.EXPECT().
 					Evaluate(gomock.Any(), gomock.Any(), "/osac.public.v1.Clusters/Create").
 					Return(&auth.AuthzDecision{
-						Allowed: true,
-						Reason:  "user has permission",
+						Allowed:        true,
+						Reason:         "user has permission",
+						SubjectTenants: []string{"default-tenant"},
 					}, nil)
 
 				request := privatev1.SelfSubjectAccessReviewsCreateRequest_builder{
@@ -522,6 +525,7 @@ var _ = Describe("SelfSubjectAccessReviews Server", func() {
 
 			It("Allows project viewers to check Get for a dotted project name", func() {
 				evaluator, err := auth.NewEvaluator().
+					SetHumanRoleBindings("https://broker.example", database.LoadHumanRoleBindings).
 					AddEmergencyServiceAccounts([]string{}).
 					Build()
 				Expect(err).ToNot(HaveOccurred())
@@ -536,7 +540,7 @@ var _ = Describe("SelfSubjectAccessReviews Server", func() {
 				token := &jwt.Token{
 					Valid: true,
 					Claims: jwt.MapClaims{
-						"preferred_username": "project-viewer",
+						"iss": "https://broker.example", "sub": "viewer-id", "preferred_username": "project-viewer",
 						"organization": map[string]any{
 							"my-tenant": map[string]any{
 								"groups": []any{"/parent/child/system:viewers"},

@@ -78,7 +78,8 @@ func ExtractAuthContext(token *jwt.Token) (*AuthContext, error) {
 		authContext.Groups = claimAsAnySlice(claims, "groups")
 	} else {
 		authContext.AuthMethod = "jwt"
-		authContext.Issuer, _ = claims["iss"].(string)
+		authContext.Issuer, _ = claims.GetIssuer()
+		authContext.TokenSubject, _ = claims.GetSubject()
 		authContext.AuthorizedParty, _ = claims["azp"].(string)
 		authContext.ClientID, _ = claims["client_id"].(string)
 		if audiences, err := claims.GetAudience(); err == nil {

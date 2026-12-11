@@ -157,8 +157,8 @@ func Cmd() *cobra.Command {
 		&runner.args.bootstrapAdminIssuer,
 		"bootstrap-admin-issuer",
 		"",
-		"Trusted OIDC issuer for cloud provider admin bootstrap. Defaults to the sole trusted issuer. "+
-			"With multiple trusted issuers, bootstrap requires an explicit selection.",
+		"Trusted Keycloak issuer for human RoleBindings and cloud provider admin bootstrap. Defaults to the sole trusted issuer. "+
+			"With multiple trusted issuers, human authorization requires an explicit selection.",
 	)
 	flags.StringVar(
 		&runner.args.aapSecretReaderIssuer,
@@ -323,7 +323,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	// Get the dependencies from the context:
 	c.logger = logging.LoggerFromContext(ctx)
 	if bootstrapAdminIssuer == "" {
-		c.logger.WarnContext(ctx, "Cloud provider admin bootstrap is disabled because no trusted issuer was selected",
+		c.logger.WarnContext(ctx, "Human RoleBinding authorization and cloud provider admin bootstrap are disabled because no trusted issuer was selected",
 			slog.String("issuer_flag", "--bootstrap-admin-issuer"))
 	}
 	c.logger.InfoContext(ctx, "Service enablement",
@@ -586,6 +586,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	evaluator, err := auth.NewEvaluator().
 		AddEmergencyServiceAccounts(c.args.emergencyServiceAccounts).
 		SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).
+		SetHumanRoleBindings(bootstrapAdminIssuer, database.LoadHumanRoleBindings).
 		SetRolePermissions(database.LoadRolePermissions, permissionCatalog).
 		SetAAPSecretReaderIssuer(aapSecretReaderIssuer).
 		Build()
@@ -651,6 +652,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	jitProvisioningInterceptor, err := auth.NewGrpcJitProvisioningInterceptor().
 		SetLogger(c.logger).
 		SetProvisioner(userProvisioner).
+		SetBootstrapAdminIssuer(bootstrapAdminIssuer).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create JIT provisioning interceptor: %w", err)
@@ -751,6 +753,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 			validationInterceptor.UnaryServer,
 			txInterceptor.UnaryServer,
 			authnInterceptor.UnaryServer,
+			jitProvisioningInterceptor.BootstrapUnaryServer,
 			authzInterceptor.UnaryServer,
 			jitProvisioningInterceptor.UnaryServer,
 			billingAvailabilityInterceptor,

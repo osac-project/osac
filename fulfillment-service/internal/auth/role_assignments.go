@@ -44,7 +44,7 @@ const CloudProviderAdminRoleID = "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5"
 const bootstrapAdminGroup = "admins"
 
 // Canonical IDs from the database seed. An identically named replacement Role
-// must never acquire the permissions associated with a Keycloak assignment.
+// must never acquire the additional scope of a built-in Role.
 var humanRoleIDs = map[string]string{
 	CloudProviderAdminRole:      CloudProviderAdminRoleID,
 	CloudProviderIDPManagerRole: "019dd9f6-36d0-7a1a-8e9b-4c7d2f6a1b03",
@@ -118,7 +118,7 @@ func (e *RoleEvaluator) assignRoles(ctx context.Context, identity *AuthContext, 
 	case identity.AuthMethod == "serviceaccount":
 		return e.assignKubernetesServiceAccountRoles(identity.Username, method), nil
 	case identity.AuthMethod == "jwt" && identity.Username != "":
-		return assignKeycloakRoles(identity, method), nil
+		return e.assignJWT(ctx, identity, method)
 	default:
 		return authorizationSubject{}, nil
 	}
@@ -165,7 +165,7 @@ func parseKubernetesServiceAccountUsername(username string) (namespace, name str
 	return namespace, name, true
 }
 
-func assignKeycloakRoles(identity *AuthContext, method string) authorizationSubject {
+func (e *RoleEvaluator) assignJWT(ctx context.Context, identity *AuthContext, method string) (authorizationSubject, error) {
 	var subject authorizationSubject
 	subject.decision.SubjectUser = identity.Username
 	tenants, _ := OrganizationNames(identity.Organization)
@@ -176,31 +176,32 @@ func assignKeycloakRoles(identity *AuthContext, method string) authorizationSubj
 		subject.decision.SubjectTenant = subject.decision.SubjectTenants[0]
 	}
 
-	if matchesClient(identity, "osac-admin") || matchesClient(identity, controllerClientID) {
+	switch {
+	case matchesClient(identity, "osac-admin"), matchesClient(identity, controllerClientID):
 		subject.usePlatformScope()
 		subject.addRole(platformClientRoleID, SystemTenant)
-		return subject
-	}
-	if matchesClient(identity, "osac-ui-backend") {
+	case matchesClient(identity, "osac-ui-backend"):
 		subject.addRole(humanRoleIDs["tenant-user"], SharedTenant)
 		subject.addReflectionRole(method)
-		return subject
-	}
-
-	realmRoles, _ := identity.RealmAccess["roles"].([]any)
-	switch {
-	case slices.Contains(identity.Groups, any(bootstrapAdminGroup)) || slices.Contains(realmRoles, any(CloudProviderAdminRole)):
-		subject.usePlatformScope()
-		subject.addRole(humanRoleIDs[CloudProviderAdminRole], SharedTenant)
-	case slices.Contains(realmRoles, any("osac-csi-driver")):
-		// The shared platform CSI client manages volumes across tenants.
-		subject.usePlatformScope()
-		subject.addRole(csiRoleID, SystemTenant)
-		subject.addReflectionRole(method)
+	case matchesClient(identity, "osac-csi-driver"):
+		realmRoles, _ := identity.RealmAccess["roles"].([]any)
+		if slices.Contains(realmRoles, any("osac-csi-driver")) {
+			subject.usePlatformScope()
+			subject.addRole(csiRoleID, SystemTenant)
+			subject.addReflectionRole(method)
+		}
 	default:
-		subject.assignHumanRoles(identity, realmRoles, method)
+		issuer, err := normalizeIssuerURL(identity.Issuer)
+		if err != nil || e.humanRoleResolver == nil || issuer == "" || issuer != e.humanRoleIssuer || identity.TokenSubject == "" {
+			return subject, nil
+		}
+		bindings, err := e.humanRoleResolver(ctx, append(tenants, SystemTenant), identity.Username, identity.TokenSubject)
+		if err != nil {
+			return subject, fmt.Errorf("resolve human RoleBindings: %w", err)
+		}
+		subject.assignHumanRoles(identity, bindings, method)
 	}
-	return subject
+	return subject, nil
 }
 
 // isAAPReader validates all claims required by the dedicated issuer-bound grant.
@@ -217,35 +218,53 @@ func matchesClient(identity *AuthContext, client string) bool {
 		(identity.ClientID == "" || identity.ClientID == client)
 }
 
-func (s *authorizationSubject) assignHumanRoles(identity *AuthContext, realmRoles []any, method string) {
-	s.delegate = true
-	scoped := projectMembershipMethods.Contains(method)
-	reader := slices.Contains(realmRoles, any(TenantReaderRole)) || slices.Contains(realmRoles, any(CloudProviderReaderRole))
-	tenantAdmin := slices.Contains(realmRoles, any(TenantAdminRole))
-	idpManager := slices.Contains(realmRoles, any(TenantIDPManagerRole))
-	providerIDPManager := slices.Contains(realmRoles, any(CloudProviderIDPManagerRole))
-	if !reader || tenantAdmin || idpManager {
-		s.addReflectionRole(method)
+func (s *authorizationSubject) assignHumanRoles(identity *AuthContext, bindings map[string][]authz.RoleKey, method string) {
+	s.human = true
+	projectMethod := projectMembershipMethods.Contains(method)
+	tenants := s.decision.SubjectTenants
+	if len(tenants) == 0 {
+		// The empty scope admits the fallback RPC while leaving only shared visibility.
+		tenants = []string{""}
 	}
-	if tenantAdmin {
-		s.addRole(humanRoleIDs[TenantAdminRole], SharedTenant)
-	}
-	if !scoped {
-		if providerIDPManager {
-			s.globalTenantRole = authz.RoleKey{ID: humanRoleIDs[CloudProviderIDPManagerRole], Tenant: SharedTenant}
-			s.roles = append(s.roles, roleAssignment{key: s.globalTenantRole})
-		}
-		for _, name := range []string{TenantIDPManagerRole, TenantReaderRole, CloudProviderReaderRole} {
-			if slices.Contains(realmRoles, any(name)) {
-				s.addRole(humanRoleIDs[name], SharedTenant)
+	// A bootstrap admin's system User can be outside the token's organizations.
+	if !slices.Contains(tenants, SystemTenant) {
+		for _, key := range bindings[SystemTenant] {
+			if IsBuiltInHumanRole(key, CloudProviderAdminRole) {
+				s.roles = append(s.roles, roleAssignment{key: key, tenant: SystemTenant})
 			}
 		}
-		if !reader && !tenantAdmin && !idpManager && !providerIDPManager {
-			s.addRole(humanRoleIDs["tenant-user"], SharedTenant)
-		}
-		return
 	}
+	for _, tenant := range tenants {
+		keys, bound := bindings[tenant]
+		if !bound {
+			keys = []authz.RoleKey{{ID: humanRoleIDs["tenant-user"], Tenant: SharedTenant}}
+		}
+		for _, key := range keys {
+			isPlatformAdmin := IsBuiltInHumanRole(key, CloudProviderAdminRole)
+			if (isPlatformAdmin && tenant != SystemTenant) || (key.Tenant == SystemTenant && key.ID == csiRoleID) {
+				continue
+			}
+			isAdmin := IsBuiltInHumanRole(key, TenantAdminRole)
+			if projectMethod && !isAdmin && !isPlatformAdmin {
+				continue
+			}
+			s.roles = append(s.roles, roleAssignment{key: key, tenant: tenant})
+			if method == reflectionv1.ServerReflection_ServerReflectionInfo_FullMethodName &&
+				(IsBuiltInHumanRole(key, TenantUser) || isAdmin || IsBuiltInHumanRole(key, TenantIDPManagerRole)) {
+				s.roles = append(s.roles, roleAssignment{key: authz.RoleKey{ID: reflectionRoleID, Tenant: SystemTenant}, tenant: tenant, limit: key})
+			}
+		}
+	}
+	if projectMethod {
+		s.assignProjectRoles(identity, method)
+	}
+}
 
+func (s *authorizationSubject) addScopedRole(id, roleTenant, scope string) {
+	s.roles = append(s.roles, roleAssignment{key: authz.RoleKey{ID: id, Tenant: roleTenant}, tenant: scope})
+}
+
+func (s *authorizationSubject) assignProjectRoles(identity *AuthContext, method string) {
 	tenant := identity.Tenant
 	project := identity.Project
 	switch method {
@@ -269,10 +288,10 @@ func (s *authorizationSubject) assignHumanRoles(identity *AuthContext, realmRole
 		groups = identity.Groups
 	}
 	if slices.Contains(groups, any("/"+project+"/system:managers")) {
-		s.addRole(projectManagerRoleID, SystemTenant)
+		s.addScopedRole(projectManagerRoleID, SystemTenant, tenant)
 	}
 	if slices.Contains(groups, any("/"+project+"/system:viewers")) {
-		s.addRole(projectViewerRoleID, SystemTenant)
+		s.addScopedRole(projectViewerRoleID, SystemTenant, tenant)
 	}
 }
 

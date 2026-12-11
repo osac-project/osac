@@ -861,6 +861,55 @@ func (t *Tool) createKeycloakTestUsers(ctx context.Context) error {
 	return nil
 }
 
+// ensureHumanRole creates test fixture grants through the API, independently of production bootstrap.
+func (t *Tool) ensureHumanRole(ctx context.Context, conn *grpc.ClientConn, tenant, username, role string) error {
+	users := privatev1.NewUsersClient(conn)
+	filter := fmt.Sprintf("this.metadata.tenant == %q && this.spec.username == %q", tenant, username)
+	page, err := users.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
+	if err != nil {
+		return err
+	}
+	var user *privatev1.User
+	if len(page.GetItems()) > 0 {
+		user = page.GetItems()[0]
+	} else {
+		keycloakID, err := t.keycloakUserID(ctx, username)
+		if err != nil {
+			return err
+		}
+		response, err := users.Create(ctx, privatev1.UsersCreateRequest_builder{
+			Object: privatev1.User_builder{
+				Metadata: privatev1.Metadata_builder{Name: strings.ReplaceAll(username, "_", "-"), Tenant: tenant}.Build(),
+				Spec:     privatev1.UserSpec_builder{Username: username, Enabled: true}.Build(),
+				Status:   privatev1.UserStatus_builder{KeycloakUserId: keycloakID}.Build(),
+			}.Build(),
+		}.Build())
+		if err != nil {
+			return err
+		}
+		user = response.GetObject()
+	}
+	_, err = createHumanRoleBinding(ctx, conn, tenant, user.GetId(), role, "it-"+tenant+"-"+strings.ReplaceAll(username, "_", "-")+"-"+role)
+	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
+		return nil
+	}
+	return err
+}
+
+func createHumanRoleBinding(ctx context.Context, conn *grpc.ClientConn, tenant, userID, role, name string) (string, error) {
+	bindings := privatev1.NewRoleBindingsClient(conn)
+	response, err := bindings.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+		Object: privatev1.RoleBinding_builder{
+			Metadata: privatev1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
+			Spec: privatev1.RoleBindingSpec_builder{
+				Role:  privatev1.RoleReference_builder{Name: role, Tenant: auth.SharedTenant}.Build(),
+				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: userID}.Build()},
+			}.Build(),
+		}.Build(),
+	}.Build())
+	return response.GetObject().GetId(), err
+}
+
 // keycloakEnsureUserReady updates a Keycloak user to have email, emailVerified, and resets
 // their password. Needed because POST /users with 409 Conflict doesn't update attributes.
 func (t *Tool) keycloakEnsureUserReady(ctx context.Context, username string) (string, error) {

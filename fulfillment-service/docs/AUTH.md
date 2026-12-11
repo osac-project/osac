@@ -161,7 +161,7 @@ The realm includes the **osac-cli** (Public) client:
 
 ### Pre-configured Realm Roles
 
-The realm includes the following roles used by the authorization policy:
+The realm includes the following roles used by browser clients:
 
 | Role | Description |
 |------|-------------|
@@ -172,10 +172,11 @@ The realm includes the following roles used by the authorization policy:
 The tenant-visible shared Role catalog offers `cloud-provider-reader`, `tenant-idp-manager`,
 `tenant-admin`, `tenant-reader`, and `tenant-automation` for explicit RoleBindings. The
 `osac-csi-driver` Role is stored in the system tenant and is visible only to cloud administrators.
-Regular authenticated users receive tenant user permissions by default; no RoleBinding is needed
-for those permissions.
-
-Assign these roles to users by creating a RoleBinding for them.
+Fulfillment resolves human API permissions from live RoleBindings. In a tenant where a human
+has no binding, the shared `tenant-user` Role supplies baseline permissions. An explicit binding
+replaces that baseline, including when its Role grants no methods. Removing the last binding
+restores the baseline on the next request with the same token. For example, removing a user's
+only `tenant-reader` binding restores ordinary tenant writes.
 
 ### Token Audience (`aud` Claim)
 
@@ -442,8 +443,7 @@ The fulfillment service's authentication and authorization interceptors set the 
 to the visible tenants separately.
 
 For JWT-authenticated users, the `user` is taken from the `preferred_username` claim (falling back
-to `username` if not present). The `tenants` are resolved from the **`organization` claim** (from
-Keycloak Organizations when the user belongs to an organization). This claim can be in two formats:
+to `username` if not present). The **`organization` claim** identifies candidate tenants. The subject includes the tenants that grant the requested method. This claim can be in two formats:
 - Array format: `["org-name"]`
 - Object format: `{"org-name": {"groups": [...]}}`
 
@@ -487,9 +487,7 @@ To configure organization membership:
 3. **Add Users to Organizations**:
    - Go to **Organizations** → Select an organization → **Members** tab
    - Click **Add member** and select users to add
-   - **Note**: Regular tenant users, including tenant admins, can belong to only
-     one Keycloak organization at a time. Cloud Provider Admins are the only users
-     who may belong to multiple tenant organizations.
+   - Fulfillment evaluates each organization in the token separately.
 
 The `organization` claim will be automatically included in JWT tokens for users who are members of
 organizations.
@@ -536,12 +534,8 @@ fulfillment service. Valid values are `default` and `guest`.
    This is used internally for system-level resources. As with the `shared` tenant, tenant-scoped
    resources cannot be created in the `system` tenant.
 
-3. **Organization Membership**: Regular users, including tenant admins, can
-   belong to only one Keycloak organization at a time. Cloud Provider Admins are
-   the only users who may belong to multiple tenant organizations. For a
-   regular tenant user, the organization claim identifies their single tenant;
-   shared tenant visibility is added separately. Each resource is assigned to
-   exactly one tenant.
+3. **Organization Membership**: A user can have different permissions in each organization.
+   Each resource belongs to one tenant. Shared definitions are visible for reference lookups.
 
 4. **Tenant Assignment**: When a user creates a resource:
 
@@ -638,14 +632,14 @@ from PostgreSQL, and expands each Role's permission rules against the permission
 
 | Principal | Assignment and scope |
 |------------|----------------------|
-| Platform administrator | The `admins` group or `cloud-provider-admin` realm role selects the shared `cloud-provider-admin` Role with universal tenant scope. |
-| Cloud provider IdP manager | The `cloud-provider-idp-manager` realm role selects the shared Role of the same name. Its grants give the caller global scope for IdP management, including the `system` tenant, and for reading Roles, RoleBindings, and users. Role and RoleBinding mutations follow the caller's tenant and delegation checks. Platform administrators assign this role. |
-| Tenant administrator, IdP manager, or reader | Signed realm roles select the matching shared Roles. The JWT organization claim determines the tenants visible to the caller. |
+| Platform administrator | A system User bound to the canonical shared `cloud-provider-admin` Role has universal tenant scope. |
+| Cloud provider IdP manager | A binding to the shared `cloud-provider-idp-manager` Role provides this assignment. Its grants give the caller global scope for IdP management, including the `system` tenant, and for reading Roles, RoleBindings, and users. Role and RoleBinding mutations follow the caller's tenant and delegation checks. Platform administrators assign this role. |
+| Tenant administrator, IdP manager, or reader | Active bindings in the organization tenant select Roles by ID. The evaluator combines their permission rules for that tenant. |
 | Standard client | The shared `tenant-user` Role supplies standard public API permissions. The UI backend uses this Role for its service-client requests. |
 | Platform service client | The Keycloak `osac-admin` and `osac-controller` clients select the system `platform-service` Role. The authorized client and service-account username must match. |
 | Kubernetes service account | An account listed by `--emergency-service-accounts` in the server namespace selects the system `kubernetes-emergency` Role. Other Kubernetes service accounts have standard permissions scoped to their namespace. |
 | AAP Secret reader | The dedicated Keycloak client selects the system `aap-secret-reader` Role for private `Secrets/Get`. Fulfillment verifies the issuer, audience, client claims, and service-account username. The Secret server enforces its type and ownership restrictions. |
-| Platform CSI driver | The `osac-csi-driver` realm role selects the system `osac-csi-driver` Role with private Volume permissions across tenants. |
+| Platform CSI driver | The matching `osac-csi-driver` service client with the `osac-csi-driver` realm role selects the system `osac-csi-driver` Role with private Volume permissions across tenants. |
 | Managed service account | The live account, credential Secret, and RoleBindings determine the Role assignment and tenant. |
 
 Managed service-account candidates and the dedicated AAP client use their dedicated
@@ -682,7 +676,12 @@ The authorization system enforces several additional constraints beyond role-bas
   access in their home tenant. Provisioning is skipped for managed service accounts
   and for subjects whose home tenant is unknown, `system`, or `shared`.
 
-The JIT provisioning interceptor (`grpc_jit_provisioning_interceptor.go`) runs after authentication and authorization, creating user records in the database for users who have been granted access.
+Ordinary JIT creates a User after authorization of a unary request. Before authorization,
+the provider-admin bootstrap checks the verified broker identity and the `admins` group.
+On first provisioning it creates the system User and its admin binding together. Removing the
+binding revokes administrator access even while the user remains in the group. Subsequent
+requests resolve assignments by the broker subject, username, canonical User ID and Role ID.
+The broker is selected with `--bootstrap-admin-issuer` and defaults to the sole trusted issuer.
 
 ### Project access
 
@@ -724,7 +723,7 @@ The fulfillment service uses built-in gRPC interceptors for authentication and a
    - Receives a JWT access token containing:
      - Username (`preferred_username` claim, falling back to `username`)
      - Tenant membership from the `organization` claim (from Keycloak Organizations)
-     - Realm roles (`realm_access.roles`) — used for tenant-admin / IdP-manager authorization
+     - Broker subject (`sub`) — matched to the User’s Keycloak ID
      - Audience (`aud: "osac-api"`) — API audience claim
 
 2. **Request Initiation**:
@@ -791,7 +790,7 @@ The fulfillment service uses built-in gRPC interceptors for authentication and a
 
 #### Scenario 3b: Tenant Admin Managing Users
 
-1. User `bob` (realm roles: `["tenant-admin"]`, organization: `["team-a"]`) sends:
+1. User `bob`, with a `tenant-admin` binding in organization `team-a`, sends:
    `POST /osac.public.v1.Users/Create` with JWT token
 2. **Authorization checks**:
    - Is `bob` authenticated? ✅ Yes
@@ -816,18 +815,12 @@ The fulfillment service uses built-in gRPC interceptors for authentication and a
    - **Result**: Returns only clusters from `team-a` and `shared`
      tenants ✅
 
-### Applying Roles in Keycloak
+### Assigning a human Role
 
-The pre-configured realm includes the roles needed by the authorization policy. To assign roles:
-
-1. **Assign Roles to Users**:
-   - Go to **Users** → Select user → **Role mapping** tab
-   - Click **Assign role**
-   - Select one of: `tenant-admin`, `tenant-idp-manager`
-
-2. **Roles are included in tokens automatically**: The `roles` client scope (included in
-   `osac-cli` default scopes) maps realm roles into the `realm_access.roles` claim in access
-   tokens. No additional mapper configuration is needed.
+Create a Fulfillment RoleBinding in the User's tenant that references the User and Role.
+API requests and `osac can-i` read committed assignments immediately. For allowlisted built-in
+Roles the reconciler also projects the realm role to Keycloak for the UI. A refreshed token
+reflects that projection. Custom Roles take effect through the API without a Keycloak role.
 
 ## Verification
 
@@ -935,7 +928,7 @@ Test that authorization rules are working:
    - Verify denial of admin-only methods (e.g., hub operations)
 
 2. **Test as a tenant admin** (should have client + user management access):
-   - Login with a user that has the `tenant-admin` realm role
+   - Login with a user that has a `tenant-admin` RoleBinding in the target tenant
    - Verify access to user management: `osac get user`
 
 3. **Test as an admin** (should have full access):

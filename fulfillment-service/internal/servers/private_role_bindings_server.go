@@ -27,6 +27,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
@@ -240,13 +241,14 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	if !platformAdmin && (roleName == auth.CloudProviderAdminRole || roleName == auth.CloudProviderIDPManagerRole) {
 		return status.Errorf(codes.PermissionDenied, "only platform administrators may delegate %s", roleName)
 	}
-	// The controller synchronizes user bindings by realm role name. Tenant-defined
-	// Role names cannot authorize a tenant caller to assign an existing realm role.
-	if auth.TokenFromContext(ctx) != nil && !platformAdmin && role.GetMetadata().GetTenant() != auth.SharedTenant &&
-		len(candidate.GetSpec().GetUsers()) != 0 {
-		return status.Error(codes.PermissionDenied, "only platform administrators may bind a tenant-defined Role to users")
-	}
 	if grants != nil {
+		// A human Tenant Admin can see every project and protected credentials
+		// in the binding tenant. The RPC method ceiling alone cannot delegate that access.
+		key := authz.RoleKey{ID: role.GetId(), Tenant: role.GetMetadata().GetTenant()}
+		if auth.IsBuiltInHumanRole(key, auth.TenantAdminRole) && len(candidate.GetSpec().GetUsers()) != 0 &&
+			!auth.IsTenantAdmin(ctx, tenant) {
+			return status.Error(codes.PermissionDenied, "only tenant or platform administrators may delegate tenant-admin to users")
+		}
 		if err := validateRoleRules(s.permissionCatalog, grants, role.GetSpec().GetPermissions()); err != nil {
 			return err
 		}

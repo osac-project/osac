@@ -97,7 +97,7 @@ describe('useBillingAssignmentActions', () => {
       variant: 'warning',
       title: 'Billing assignment changed',
       message:
-        'This assignment is no longer current. Refresh the billing page before re-submitting it.',
+        'This assignment is no longer current. Reload the billing page before re-submitting it.',
     });
     expect(result.current.isSubmitting).toBe(false);
   });

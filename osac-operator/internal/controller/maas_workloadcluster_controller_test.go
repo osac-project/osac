@@ -566,6 +566,7 @@ func TestDiscoveryBindsDesiredLabelsToObservedManagedCluster(t *testing.T) {
 	require.NoError(t, reconciler.createDiscoveredSpoke(ctx, hub, managedCluster))
 	request := client.createRequest
 	require.NotNil(t, request)
+	require.Equal(t, "source-hub-id", request.GetObject().GetSpec().GetSourceHub().GetId())
 	require.Equal(t, "original-identity", request.GetObject().GetStatus().GetManagedClusterIdentity())
 	spoke := request.GetObject().GetSpec().GetMaasSpokeConfig()
 	require.Equal(t, privatev1.AIGridRole_AI_GRID_ROLE_INGRESS, spoke.GetRole())

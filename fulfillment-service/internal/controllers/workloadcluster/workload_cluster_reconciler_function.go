@@ -19,6 +19,7 @@ import (
 	"net"
 	"reflect"
 	"slices"
+	"strconv"
 	"time"
 
 	"google.golang.org/grpc"
@@ -36,6 +37,7 @@ import (
 )
 
 const workloadClusterIDLabel = "osac.openshift.io/workload-cluster-id"
+const labelFeedbackRequestAnnotation = "osac.openshift.io/label-feedback-request"
 
 const projectionRetryDelay = time.Second
 
@@ -185,6 +187,17 @@ func workloadClusterAnnotations(registration *privatev1.WorkloadCluster) map[str
 	}
 	for key, value := range controllers.AutomaticCRAnnotations(registration.GetMetadata()) {
 		result[key] = value
+	}
+	delete(result, labelFeedbackRequestAnnotation)
+	if registration.GetSpec().HasMaasSpokeConfig() {
+		for _, condition := range registration.GetStatus().GetConditions() {
+			if condition.GetType() == "LabelsReconciled" && condition.GetReason() == "ObservationPending" && condition.GetStatus() == "Unknown" {
+				// Wake feedback even if an edit was reverted before projection. An
+				// annotation-only update preserves the CR's observed generation.
+				result[labelFeedbackRequestAnnotation] = strconv.Itoa(int(registration.GetMetadata().GetVersion()))
+				break
+			}
+		}
 	}
 	return result
 }

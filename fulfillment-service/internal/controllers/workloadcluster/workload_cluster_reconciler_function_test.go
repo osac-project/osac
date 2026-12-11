@@ -83,6 +83,54 @@ func TestEnsureCRLeavesObservedStatusOwnedByTheHubOperator(t *testing.T) {
 	require.Equal(t, "Reachable", projected.Status.Conditions[0].Reason)
 }
 
+func TestProjectionWakesFeedbackForRevertedSpokeLabels(t *testing.T) {
+	ctx := t.Context()
+	reg := privatev1.WorkloadCluster_builder{
+		Id: "spoke", Metadata: privatev1.Metadata_builder{Version: 3}.Build(),
+		Spec: privatev1.WorkloadClusterSpec_builder{
+			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
+				ManagedClusterLabels: map[string]string{"location": "west"},
+			}.Build(),
+		}.Build(),
+		Status: privatev1.WorkloadClusterStatus_builder{Conditions: []*privatev1.WorkloadClusterCondition{
+			{Type: "LabelsReconciled", Status: "Unknown", Reason: "ObservationPending"},
+		}}.Build(),
+	}.Build()
+	cr := &v1alpha1.WorkloadCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: reg.GetId(), Namespace: "osac", Generation: 2},
+		Spec:       workloadClusterSpec(reg.GetSpec()),
+		Status:     v1alpha1.WorkloadClusterStatus{ObservedGeneration: 2},
+	}
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(cr).WithObjects(cr).Build()
+	project := func() *v1alpha1.WorkloadCluster {
+		t.Helper()
+		require.NoError(t, (&function{}).ensureCR(ctx, kube, cr.Namespace, reg))
+		got := &v1alpha1.WorkloadCluster{}
+		require.NoError(t, kube.Get(ctx, clnt.ObjectKeyFromObject(cr), got))
+		return got
+	}
+	before := project()
+	// Two edits coalesce before projection: west -> east -> west. The database
+	// can still be pending from an earlier edit, while the CR already matches.
+	reg.GetMetadata().SetVersion(5)
+	after := project()
+	require.NotEqual(t, before.ResourceVersion, after.ResourceVersion, "feedback needs a CR update event")
+	require.Equal(t, before.Spec, after.Spec)
+	require.Equal(t, before.Generation, after.Generation)
+	require.Equal(t, after.Generation, after.Status.ObservedGeneration)
+	require.Equal(t, after.ResourceVersion, project().ResourceVersion, "retrying the same version must be idempotent")
+
+	reg.GetStatus().SetConditions([]*privatev1.WorkloadClusterCondition{
+		{Type: "LabelsReconciled", Status: "True", Reason: "LabelsApplied"},
+	})
+	reg.GetMetadata().SetVersion(6)
+	settled := project()
+	reg.GetMetadata().SetVersion(7)
+	require.Equal(t, settled.ResourceVersion, project().ResourceVersion, "settled labels need no further feedback request")
+}
+
 func TestProjectionErrorsRetryOnlyForTransientFailures(t *testing.T) {
 	require.True(t, isTransientProjectionError(apierrors.NewServiceUnavailable("temporary")))
 	require.False(t, isTransientProjectionError(apierrors.NewBadRequest("invalid")))

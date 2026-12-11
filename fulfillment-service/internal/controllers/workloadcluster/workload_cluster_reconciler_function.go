@@ -23,6 +23,8 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -39,6 +41,7 @@ import (
 const workloadClusterIDLabel = "osac.openshift.io/workload-cluster-id"
 const labelFeedbackRequestAnnotation = "osac.openshift.io/label-feedback-request"
 
+const projectionTimeout = 30 * time.Second
 const projectionRetryDelay = time.Second
 
 var (
@@ -95,34 +98,54 @@ type function struct {
 }
 
 func (r *function) run(ctx context.Context, registration *privatev1.WorkloadCluster) error {
-	if registration.GetMetadata().HasDeletionTimestamp() {
-		err := r.delete(ctx, registration)
-		if isTransientProjectionError(err) {
-			return controllers.RequeueAfter(err, projectionRetryDelay)
-		}
+	attempt, cancel := context.WithTimeout(ctx, projectionTimeout)
+	defer cancel()
+	err := r.reconcile(attempt, registration)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err == nil || controllers.IsRequeueable(err) {
 		return err
 	}
-	if !slices.Contains(registration.GetMetadata().GetFinalizers(), finalizers.Controller) {
+	if attempt.Err() == context.DeadlineExceeded || isTransientProjectionError(err) {
+		return controllers.RequeueAfter(err, projectionRetryDelay)
+	}
+	return err
+}
+
+func (r *function) reconcile(ctx context.Context, registration *privatev1.WorkloadCluster) error {
+	metadata := registration.GetMetadata()
+	if !slices.Contains(metadata.GetFinalizers(), finalizers.Controller) {
+		if metadata.HasDeletionTimestamp() {
+			return nil
+		}
 		return r.updateFinalizers(ctx, registration,
-			append(slices.Clone(registration.GetMetadata().GetFinalizers()), finalizers.Controller))
+			append(slices.Clone(metadata.GetFinalizers()), finalizers.Controller))
 	}
 
 	hubID := registration.GetSpec().GetSourceHub().GetId()
+	if hubID == "" {
+		return errors.New("WorkloadCluster has no source Hub ID")
+	}
+	// An entry cached before registration could still name the Hub's old namespace.
 	hub, err := r.hubCache.Get(ctx, hubID)
 	if err != nil {
 		return controllers.RequeueAfter(fmt.Errorf("get source Hub %q: %w", hubID, err), projectionRetryDelay)
 	}
+	if metadata.HasDeletionTimestamp() {
+		return r.delete(ctx, registration, hub)
+	}
 	if err := r.ensureCR(ctx, hub.Client, hub.Namespace, registration); err != nil {
-		wrapped := fmt.Errorf("project WorkloadCluster %q: %w", registration.GetId(), err)
-		if isTransientProjectionError(err) {
-			return controllers.RequeueAfter(wrapped, projectionRetryDelay)
-		}
-		return wrapped
+		return fmt.Errorf("project WorkloadCluster %q: %w", registration.GetId(), err)
 	}
 	return nil
 }
 
 func isTransientProjectionError(err error) bool {
+	switch status.Code(err) {
+	case codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted:
+		return true
+	}
 	if apierrors.IsTimeout(err) || apierrors.IsServerTimeout(err) || apierrors.IsTooManyRequests(err) ||
 		apierrors.IsServiceUnavailable(err) || apierrors.IsInternalError(err) {
 		return true
@@ -160,9 +183,6 @@ func (r *function) ensureCR(ctx context.Context, client clnt.Client, namespace s
 		if objectChanged {
 			if err := client.Patch(ctx, updated, clnt.MergeFrom(cr)); err != nil {
 				return fmt.Errorf("update WorkloadCluster CR: %w", err)
-			}
-			if err := client.Get(ctx, key, cr); err != nil {
-				return fmt.Errorf("refresh WorkloadCluster CR: %w", err)
 			}
 		}
 	}
@@ -241,28 +261,20 @@ func workloadClusterSpec(spec *privatev1.WorkloadClusterSpec) osacv1alpha1.Workl
 	return result
 }
 
-func (r *function) delete(ctx context.Context, registration *privatev1.WorkloadCluster) error {
-	if !slices.Contains(registration.GetMetadata().GetFinalizers(), finalizers.Controller) {
-		return nil
-	}
-	if hubID := registration.GetSpec().GetSourceHub().GetId(); hubID != "" {
-		hub, err := r.hubCache.Get(ctx, hubID)
-		if err == nil {
-			cr := &osacv1alpha1.WorkloadCluster{}
-			key := types.NamespacedName{Name: registration.GetId(), Namespace: hub.Namespace}
-			if getErr := hub.Client.Get(ctx, key, cr); getErr == nil {
-				if cr.DeletionTimestamp == nil {
-					if deleteErr := hub.Client.Delete(ctx, cr); deleteErr != nil && !apierrors.IsNotFound(deleteErr) {
-						return fmt.Errorf("delete WorkloadCluster CR: %w", deleteErr)
-					}
-				}
-				return controllers.RequeueAfterKubernetesDeletion("WorkloadCluster")
-			} else if !apierrors.IsNotFound(getErr) {
-				return fmt.Errorf("get WorkloadCluster CR during delete: %w", getErr)
+func (r *function) delete(ctx context.Context, registration *privatev1.WorkloadCluster, hub *controllers.HubEntry) error {
+	cr := &osacv1alpha1.WorkloadCluster{}
+	key := types.NamespacedName{Name: registration.GetId(), Namespace: hub.Namespace}
+	err := hub.Client.Get(ctx, key, cr)
+	if err == nil {
+		if cr.DeletionTimestamp == nil {
+			if err := hub.Client.Delete(ctx, cr); err != nil && !apierrors.IsNotFound(err) {
+				return fmt.Errorf("delete WorkloadCluster CR: %w", err)
 			}
-		} else if !errors.Is(err, controllers.ErrHubNotFound) {
-			return fmt.Errorf("get source Hub during delete: %w", err)
 		}
+		return controllers.RequeueAfterKubernetesDeletion("WorkloadCluster")
+	}
+	if !apierrors.IsNotFound(err) {
+		return fmt.Errorf("get WorkloadCluster CR during delete: %w", err)
 	}
 	finalizerList := slices.DeleteFunc(slices.Clone(registration.GetMetadata().GetFinalizers()),
 		func(value string) bool { return value == finalizers.Controller })

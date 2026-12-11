@@ -149,6 +149,31 @@ var _ = DescribeMigration("Create WorkloadCluster tables and protect Hub and Sec
 	const insertRegistration = `insert into workload_clusters (id, tenant, data)
 		values ('wc', 'shared', '{"spec":{"source_hub":{"id":"source-hub"}}}')`
 	const deleteHub = `update hubs set deletion_timestamp = now() where id = 'source-hub'`
+	const changeHubNamespace = `update hubs set data = data || '{"spec":{"namespace":"new-osac"}}' where id = 'source-hub'`
+
+	It("keeps the Hub and its projection namespace until the controller releases its finalizer", func(ctx context.Context) {
+		insertHub(ctx, "source-hub")
+		Expect(insertWorkloadCluster(ctx, "wc", "source-hub")).To(Succeed())
+		_, err := conn.Exec(ctx, changeHubNamespace)
+		expectPgCode(err, "Z0003")
+		_, err = conn.Exec(ctx, `update hubs set data = data || '{"status":{}}' where id = 'source-hub'`)
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = conn.Exec(ctx, `update workload_clusters set deletion_timestamp = now(),
+			finalizers = '{fulfillment-controller,other}' where id = 'wc'`)
+		Expect(err).NotTo(HaveOccurred())
+		for _, statement := range []string{changeHubNamespace, deleteHub, `delete from hubs where id = 'source-hub'`} {
+			_, err = conn.Exec(ctx, statement)
+			expectPgCode(err, "Z0003")
+		}
+
+		_, err = conn.Exec(ctx, `update workload_clusters set finalizers = '{other}' where id = 'wc'`)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = conn.Exec(ctx, changeHubNamespace)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = conn.Exec(ctx, deleteHub)
+		Expect(err).NotTo(HaveOccurred())
+	})
 
 	checkConcurrentStatements := func(ctx context.Context, firstSQL, secondSQL, expectedCode string) {
 		first, err := db.Connection(ctx)
@@ -201,6 +226,11 @@ var _ = DescribeMigration("Create WorkloadCluster tables and protect Hub and Sec
 	It("serializes WorkloadCluster creation that starts before source Hub deletion", func(ctx context.Context) {
 		insertHub(ctx, "source-hub")
 		checkConcurrentStatements(ctx, insertRegistration, deleteHub, "Z0003")
+	})
+
+	It("serializes a Hub namespace edit against an uncommitted WorkloadCluster registration", func(ctx context.Context) {
+		insertHub(ctx, "source-hub")
+		checkConcurrentStatements(ctx, insertRegistration, changeHubNamespace, "Z0003")
 	})
 
 	const insertWithSecret = `insert into workload_clusters (id, tenant, data)

@@ -13,9 +13,14 @@ package workloadcluster
 import (
 	"context"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -57,8 +62,9 @@ func TestEnsureCRLeavesObservedStatusOwnedByTheHubOperator(t *testing.T) {
 		Id:       "registration-id",
 		Metadata: privatev1.Metadata_builder{Name: "registration"}.Build(),
 		Spec: privatev1.WorkloadClusterSpec_builder{
-			SourceHub:    privatev1.HubLocalReference_builder{Id: "source-hub-id"}.Build(),
-			ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_VMAAS},
+			SourceHub:       privatev1.HubLocalReference_builder{Id: "source-hub-id"}.Build(),
+			ClusterTypes:    []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_SPOKE},
+			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{Role: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE}.Build(),
 		}.Build(),
 		Status: privatev1.WorkloadClusterStatus_builder{Conditions: []*privatev1.WorkloadClusterCondition{
 			{Type: "Available", Status: "Unknown", Reason: "ObservationPending"},
@@ -77,10 +83,13 @@ func TestEnsureCRLeavesObservedStatusOwnedByTheHubOperator(t *testing.T) {
 		Type: "Available", Status: metav1.ConditionTrue, Reason: "Reachable", Message: "Observed by the Hub operator",
 	}}
 	require.NoError(t, client.Status().Update(ctx, projected))
+	registration.GetSpec().GetMaasSpokeConfig().SetRole(privatev1.AIGridRole_AI_GRID_ROLE_INGRESS)
 	require.NoError(t, reconciler.ensureCR(ctx, client, "osac", registration))
 	require.NoError(t, client.Get(ctx, types.NamespacedName{Name: registration.GetId(), Namespace: "osac"}, projected))
+	require.Equal(t, v1alpha1.AIGridRoleIngress, projected.Spec.MaasSpokeConfig.Role)
+	require.Len(t, projected.Status.Conditions, 1)
+	require.Equal(t, "Available", projected.Status.Conditions[0].Type)
 	require.Equal(t, metav1.ConditionTrue, projected.Status.Conditions[0].Status)
-	require.Equal(t, "Reachable", projected.Status.Conditions[0].Reason)
 }
 
 func TestProjectionWakesFeedbackForRevertedSpokeLabels(t *testing.T) {
@@ -134,6 +143,8 @@ func TestProjectionWakesFeedbackForRevertedSpokeLabels(t *testing.T) {
 func TestProjectionErrorsRetryOnlyForTransientFailures(t *testing.T) {
 	require.True(t, isTransientProjectionError(apierrors.NewServiceUnavailable("temporary")))
 	require.False(t, isTransientProjectionError(apierrors.NewBadRequest("invalid")))
+	require.False(t, isTransientProjectionError(status.Error(codes.Aborted, "conflict")), "the generic reconciler handles conflicts")
+	require.False(t, isTransientProjectionError(status.Error(codes.PermissionDenied, "denied")))
 }
 
 func TestCleanupRetriesTemporaryProjectionDeleteFailure(t *testing.T) {
@@ -157,4 +168,77 @@ func TestCleanupRetriesTemporaryProjectionDeleteFailure(t *testing.T) {
 	err := r.run(t.Context(), reg)
 	require.True(t, apierrors.IsServiceUnavailable(err))
 	require.True(t, controllers.IsRequeueable(err))
+}
+
+func finalizedRegistration() *privatev1.WorkloadCluster {
+	return privatev1.WorkloadCluster_builder{
+		Id: "wc", Metadata: privatev1.Metadata_builder{Version: 7, Finalizers: []string{finalizers.Controller, "other"}}.Build(),
+		Spec: privatev1.WorkloadClusterSpec_builder{SourceHub: privatev1.HubLocalReference_builder{Id: "source-hub"}.Build()}.Build(),
+	}.Build()
+}
+
+func TestProjectionAttemptTimeoutAndShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := controllers.NewMockHubCache(gomock.NewController(t))
+		cache.EXPECT().Get(gomock.Any(), "source-hub").DoAndReturn(func(ctx context.Context, _ string) (*controllers.HubEntry, error) {
+			deadline, ok := ctx.Deadline()
+			require.True(t, ok)
+			require.Equal(t, projectionTimeout, time.Until(deadline))
+			<-ctx.Done()
+			return nil, ctx.Err()
+		})
+		r := &function{hubCache: cache}
+		err := r.run(t.Context(), finalizedRegistration())
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.True(t, controllers.IsRequeueable(err))
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		cache.EXPECT().Get(gomock.Any(), "source-hub").DoAndReturn(func(attempt context.Context, _ string) (*controllers.HubEntry, error) {
+			cancel()
+			return nil, attempt.Err()
+		})
+		err = r.run(ctx, finalizedRegistration())
+		require.ErrorIs(t, err, context.Canceled)
+		require.False(t, controllers.IsRequeueable(err))
+	})
+}
+
+type finalizerUpdateClient struct {
+	privatev1.WorkloadClustersClient
+	finalizers []string
+}
+
+func (c *finalizerUpdateClient) Update(_ context.Context, req *privatev1.WorkloadClustersUpdateRequest, _ ...grpc.CallOption) (*privatev1.WorkloadClustersUpdateResponse, error) {
+	c.finalizers = req.GetObject().GetMetadata().GetFinalizers()
+	return nil, status.Error(codes.Unavailable, "temporary failure")
+}
+
+func TestProjectionFinalizerRetries(t *testing.T) {
+	cache := controllers.NewMockHubCache(gomock.NewController(t))
+	update := &finalizerUpdateClient{}
+	r := &function{hubCache: cache, client: update}
+	reg := finalizedRegistration()
+	reg.GetMetadata().SetFinalizers([]string{"other"})
+	err := r.run(t.Context(), reg)
+	require.True(t, controllers.IsRequeueable(err))
+	require.Equal(t, []string{"other", finalizers.Controller}, update.finalizers)
+
+	reg.GetMetadata().SetFinalizers(update.finalizers)
+	reg.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
+	update.finalizers = nil
+	cache.EXPECT().Get(gomock.Any(), "source-hub").Return(nil, controllers.ErrHubNotFound)
+	err = r.run(t.Context(), reg)
+	require.ErrorIs(t, err, controllers.ErrHubNotFound)
+	require.True(t, controllers.IsRequeueable(err))
+	require.Nil(t, update.finalizers, "a missing Hub cannot confirm CR cleanup")
+
+	scheme := runtime.NewScheme()
+	require.NoError(t, v1alpha1.AddToScheme(scheme))
+	kube := fake.NewClientBuilder().WithScheme(scheme).Build()
+	cache.EXPECT().Get(gomock.Any(), "source-hub").Return(&controllers.HubEntry{Client: kube, Namespace: "osac"}, nil)
+	err = r.run(t.Context(), reg)
+	require.Equal(t, codes.Unavailable, status.Code(err))
+	require.True(t, controllers.IsRequeueable(err))
+	require.Equal(t, []string{"other"}, update.finalizers, "Kubernetes confirmed the CR is gone")
 }

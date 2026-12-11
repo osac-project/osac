@@ -76,6 +76,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	"github.com/osac-project/osac/fulfillment-service/internal/version"
+	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	_ "github.com/osac-project/osac/proto/gen/cleanapi"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -950,7 +951,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	workloadClusterFunction, err := workloadcluster.NewFunction().
 		SetLogger(r.logger).
 		SetConnection(r.client).
-		SetHubCache(hubCache).
+		SetHubCache(hubCache.FreshFor(osacv1alpha1.GroupVersion.WithKind("WorkloadCluster"))).
 		Build()
 	if err != nil {
 		return fmt.Errorf("failed to create WorkloadCluster reconciler function: %w", err)

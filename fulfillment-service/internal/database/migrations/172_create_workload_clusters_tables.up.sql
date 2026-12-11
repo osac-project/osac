@@ -80,8 +80,7 @@ create trigger enqueue_change
 
 create index workload_clusters_by_source_hub
   on workload_clusters ((data->'spec'->'source_hub'->>'id'))
-  where deletion_timestamp = 'epoch'
-    and data->'spec'->'source_hub'->>'id' is not null;
+  where data->'spec'->'source_hub'->>'id' is not null;
 
 create index workload_clusters_by_secret
   on workload_clusters ((data->'spec'->'secret'->>'id'))
@@ -119,16 +118,19 @@ create trigger check_workload_cluster_refs
   for each row when (new.deletion_timestamp = 'epoch')
   execute function check_workload_cluster_refs();
 
--- Check the reverse reference for both soft deletion and physical removal.
+-- Keep the projection namespace and its Hub available until CR cleanup finishes.
 create function check_workload_cluster_ref_in_use() returns trigger as $$
 begin
-  if tg_op = 'UPDATE' and not (old.deletion_timestamp = 'epoch' and new.deletion_timestamp <> 'epoch') then
+  if tg_op = 'UPDATE'
+    and not (old.deletion_timestamp = 'epoch' and new.deletion_timestamp <> 'epoch')
+    and (tg_table_name <> 'hubs' or old.data#>>'{spec,namespace}' is not distinct from new.data#>>'{spec,namespace}') then
     return new;
   end if;
 
   if tg_table_name = 'hubs' then
     perform 1 from workload_clusters
-    where deletion_timestamp = 'epoch' and data->'spec'->'source_hub'->>'id' = old.id limit 1;
+    where data->'spec'->'source_hub'->>'id' = old.id
+      and (deletion_timestamp = 'epoch' or 'fulfillment-controller' = any(finalizers)) limit 1;
   else
     perform 1 from workload_clusters
     where deletion_timestamp = 'epoch' and data->'spec'->'secret'->>'id' = old.id limit 1;
@@ -145,7 +147,7 @@ end;
 $$ language plpgsql;
 
 create trigger check_hub_not_referenced_by_workload_clusters
-  before delete or update of deletion_timestamp on hubs
+  before delete or update of deletion_timestamp, data on hubs
   for each row execute function check_workload_cluster_ref_in_use();
 
 create trigger check_secret_not_referenced_by_workload_clusters

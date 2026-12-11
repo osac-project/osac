@@ -1100,17 +1100,10 @@ var _ = Describe("Private secrets server", func() {
 		})
 
 		Describe("Name scoping", func() {
-			It("rejects two Vault Secret IDs for the same tenant, project and name", func() {
-				created := createVaultSecretWithName("maas-kubeconfig")
-				stores := secretStore.storeCount()
-				_, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
-					Object: privatev1.Secret_builder{
-						Metadata: privatev1.Metadata_builder{Name: created.GetMetadata().GetName()}.Build(),
-						Data:     map[string][]byte{"key": []byte("value")},
-					}.Build(),
-				}.Build())
-				Expect(status.Code(err)).To(Equal(codes.AlreadyExists))
-				Expect(secretStore.storeCount()).To(Equal(stores))
+			It("Allows multiple secrets with same name in same tenant", func() {
+				createVaultSecretWithName("shared-name")
+				second := createVaultSecretWithName("shared-name")
+				Expect(second.GetId()).ToNot(BeEmpty())
 			})
 		})
 

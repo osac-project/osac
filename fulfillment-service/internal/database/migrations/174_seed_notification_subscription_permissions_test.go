@@ -28,7 +28,7 @@ var _ = DescribeMigration("Seed notification subscription permissions", func() {
 			where name = 'tenant-admin' and tenant = 'shared'`)
 		Expect(err).ToNot(HaveOccurred())
 
-		Expect(tool.Migrate(ctx, 173)).To(Succeed())
+		Expect(tool.Migrate(ctx, 174)).To(Succeed())
 
 		var subMethods []string
 		Expect(conn.QueryRow(ctx, `select array(select method

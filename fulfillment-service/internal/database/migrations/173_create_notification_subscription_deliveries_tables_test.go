@@ -25,7 +25,7 @@ import (
 
 var _ = DescribeMigration("Create notification_subscription_deliveries tables", func() {
 	BeforeEach(func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 172)).To(Succeed())
+		Expect(tool.Migrate(ctx, 173)).To(Succeed())
 		_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
             values ('del-tenant-a', 'del-tenant-a', 'del-tenant-a', 'system', '{}')
             on conflict do nothing`)

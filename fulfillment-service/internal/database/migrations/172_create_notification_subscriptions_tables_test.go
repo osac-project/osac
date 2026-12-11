@@ -25,7 +25,7 @@ import (
 
 var _ = DescribeMigration("Create notification_subscriptions tables", func() {
 	BeforeEach(func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 171)).To(Succeed())
+		Expect(tool.Migrate(ctx, 172)).To(Succeed())
 		_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
             values ('sub-tenant-a', 'sub-tenant-a', 'sub-tenant-a', 'system', '{}'),
                    ('sub-tenant-b', 'sub-tenant-b', 'sub-tenant-b', 'system', '{}')
@@ -52,7 +52,7 @@ var _ = DescribeMigration("Create notification_subscriptions tables", func() {
 	It("allows updating spec.paused, filter, and channel.target", func(ctx context.Context) {
 		_, err := conn.Exec(ctx, `insert into notification_subscriptions (id, name, tenant, data) values (
 			's1', 'quota-warn', 'sub-tenant-a',
-			'{"spec":{"channel":{"type":"NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK","target":"https://hooks.example/osac"},"filter":"kind == \"quota\"","paused":false},"status":{"signing_secret":{"id":"sec-1","name":"whsec-quota-warn"}}}'
+			'{"spec":{"channel":{"type":"NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK","target":"https://hooks.example/osac"},"filter":"event.kind == \"quota\"","paused":false},"status":{"signing_secret":{"id":"sec-1","name":"whsec-quota-warn"}}}'
 		)`)
 		Expect(err).ToNot(HaveOccurred())
 
@@ -60,7 +60,7 @@ var _ = DescribeMigration("Create notification_subscriptions tables", func() {
 			`update notification_subscriptions set data = jsonb_set(data, '{spec,paused}', 'true') where id = 's1'`)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = conn.Exec(ctx,
-			`update notification_subscriptions set data = jsonb_set(data, '{spec,filter}', '"severity == \"critical\""') where id = 's1'`)
+			`update notification_subscriptions set data = jsonb_set(data, '{spec,filter}', '"event.severity == \"critical\""') where id = 's1'`)
 		Expect(err).ToNot(HaveOccurred())
 		_, err = conn.Exec(ctx,
 			`update notification_subscriptions set data = jsonb_set(data, '{spec,channel,target}', '"https://hooks.example/other"') where id = 's1'`)

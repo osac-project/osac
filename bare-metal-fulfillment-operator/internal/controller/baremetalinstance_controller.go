@@ -323,6 +323,30 @@ func (r *BareMetalInstanceReconciler) handleUpdate(ctx context.Context, bareMeta
 	return r.reconcileManagement(ctx, bareMetalInstance)
 }
 
+// terminateAllocation records a terminal allocation failure on the
+// BareMetalInstance status and reports whether err was terminal. Terminal
+// errors cannot succeed on retry, so callers stop reconciling without
+// requeue.
+func terminateAllocation(bareMetalInstance *v1alpha1.BareMetalInstance, err error) bool {
+	reason := ""
+	switch {
+	case errors.Is(err, inventory.ErrInvalidSelector):
+		reason = v1alpha1.HostConditionReasonInvalidSelector
+	case errors.Is(err, inventory.ErrInvalidInventoryLabels):
+		reason = v1alpha1.HostConditionReasonInvalidInventoryLabels
+	default:
+		return false
+	}
+	bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
+	bareMetalInstance.SetStatusCondition(
+		v1alpha1.HostConditionAllocated,
+		metav1.ConditionFalse,
+		reason,
+		err.Error(),
+	)
+	return true
+}
+
 func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance) (ctrl.Result, error) {
 	log := logf.FromContext(ctx)
 	log.Info("Reconciling inventory")
@@ -368,6 +392,9 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 
 		inventoryHost, err := r.InventoryClient.FindFreeHost(ctx, matchExpressions)
 		if err != nil {
+			if terminateAllocation(bareMetalInstance, err) {
+				return ctrl.Result{}, nil
+			}
 			log.Error(err, "Failed to find a free host", "matchExpressions", matchExpressions)
 			return ctrl.Result{}, err
 		}
@@ -408,27 +435,21 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 	}
 	defer inventory.Unlock(hostID)
 
-	// Build combined labels from spec fields
-	// Persistent labels override non-persistent labels with the same key
-	combinedLabels := make(map[string]string)
-
-	// First, copy inventory labels
-	if bareMetalInstance.Spec.InventoryLabels != nil {
-		maps.Copy(combinedLabels, bareMetalInstance.Spec.InventoryLabels)
-	}
-
-	// Then copy persistent labels (will override any duplicates)
-	if bareMetalInstance.Spec.InventoryPersistentLabels != nil {
-		maps.Copy(combinedLabels, bareMetalInstance.Spec.InventoryPersistentLabels)
-	}
+	claimLabels := make(map[string]string)
+	maps.Copy(claimLabels, bareMetalInstance.Spec.InventoryLabels)
+	// Persistent labels override non-persistent labels with the same key.
+	maps.Copy(claimLabels, bareMetalInstance.Spec.InventoryPersistentLabels)
 
 	inventoryHost, err := r.InventoryClient.AssignHost(
 		ctx,
 		bareMetalInstance.Spec.ExternalHostID,
 		string(bareMetalInstance.UID),
-		combinedLabels,
+		claimLabels,
 	)
 	if err != nil {
+		if terminateAllocation(bareMetalInstance, err) {
+			return ctrl.Result{}, nil
+		}
 		log.Error(err, "Failed to assign host", "InventoryHostID", bareMetalInstance.Spec.ExternalHostID)
 		return ctrl.Result{}, err
 	}

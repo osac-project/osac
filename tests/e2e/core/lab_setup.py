@@ -182,3 +182,119 @@ def ensure_lab_storage(
             if not _is_already_exists(e):
                 detail = _redacted_output(e, password)
                 raise RuntimeError(f"Failed to create storage tier '{tier}': {detail}") from None
+
+
+FABRIC_MANAGER_CONFIGMAP = "osac-network-fabric-manager-netris"
+K8S_MANAGER_CONFIGMAP = "osac-network-k8s-manager-cudn-evpn"
+NETWORK_CLASS_READY = "NETWORK_CLASS_STATE_READY"
+
+
+def _manager_configmap_problems(cm: dict[str, Any] | None, *, name: str, label: str, manager: str) -> list[str]:
+    if cm is None:
+        return [f"ConfigMap {name} is missing"]
+    problems: list[str] = []
+    data: dict[str, Any] = cm.get("data") or {}
+    if cm.get("metadata", {}).get("labels", {}).get(label) != "true":
+        problems.append(f"{name}: label {label} must be 'true'")
+    if data.get("name") != manager:
+        problems.append(f"{name}: data.name is {data.get('name')!r}, expected {manager!r}")
+    if not cm.get("immutable"):
+        problems.append(f"{name}: immutable must be true")
+    return problems
+
+
+def netris_evpn_install_problems(*, fabric_cm: dict[str, Any] | None, k8s_cm: dict[str, Any] | None) -> list[str]:
+    """What is wrong with the installer-rendered Netris and cudn_evpn manager ConfigMaps (empty when fine)."""
+    problems = _manager_configmap_problems(
+        fabric_cm, name=FABRIC_MANAGER_CONFIGMAP, label="osac.openshift.io/network-fabric-manager", manager="netris"
+    )
+    if fabric_cm is not None:
+        data: dict[str, Any] = fabric_cm.get("data") or {}
+        if data.get("ansible_role") != "osac.templates.netris":
+            problems.append(
+                f"{FABRIC_MANAGER_CONFIGMAP}: data.ansible_role is {data.get('ansible_role')!r}, "
+                "expected 'osac.templates.netris'"
+            )
+        network_types = [part.strip() for part in str(data.get("network_types") or "").split(",")]
+        if "evpn" not in network_types:
+            problems.append(
+                f"{FABRIC_MANAGER_CONFIGMAP}: data.network_types {data.get('network_types')!r} must contain 'evpn'"
+            )
+        if (data.get("capabilities") or "") != "eastWestEthernet,security_group_icmp":
+            problems.append(
+                f"{FABRIC_MANAGER_CONFIGMAP}: data.capabilities is {data.get('capabilities')!r}, "
+                "expected 'eastWestEthernet,security_group_icmp'"
+            )
+    problems += _manager_configmap_problems(
+        k8s_cm, name=K8S_MANAGER_CONFIGMAP, label="osac.openshift.io/network-k8s-manager", manager="cudn_evpn"
+    )
+    if k8s_cm is not None and "capabilities" in (k8s_cm.get("data") or {}):
+        problems.append(f"{K8S_MANAGER_CONFIGMAP}: data must not have a capabilities key")
+    return problems
+
+
+def wait_for_ready_network_class(
+    private_grpc: GRPCClient,
+    *,
+    fabric_manager: str = "netris",
+    k8s_manager: str = "cudn_evpn",
+    network_type: str = "evpn",
+    retries: int = 30,
+    delay: int = 10,
+) -> dict[str, Any]:
+    """Wait for exactly one READY NetworkClass and require it to select the given managers.
+
+    The installer creates the NetworkClass; the operator sets READY once it resolved the managers' registrations.
+    """
+
+    def states() -> str:
+        return ",".join(
+            str(item.get("status", {}).get("state", "UNSET")) for item in private_grpc.list_network_classes()
+        )
+
+    poll_until(
+        fn=states,
+        until=lambda found: found.split(",").count(NETWORK_CLASS_READY) == 1,
+        retries=retries,
+        delay=delay,
+        description=f"exactly one NetworkClass in state {NETWORK_CLASS_READY} (states found are shown on timeout)",
+        resource_kind=WaitResourceKind.NETWORK_CLASS,
+        resource_id=f"{fabric_manager}/{k8s_manager}",
+    )
+
+    items = private_grpc.list_network_classes()
+    observed = [item.get("status") for item in items]
+    assert len(items) == 1, f"expected exactly one NetworkClass, observed statuses: {observed}"
+    item = items[0]
+    status: dict[str, Any] = item.get("status", {})
+    assert item.get("fabric_manager") == fabric_manager, (
+        f"NetworkClass fabric_manager is {item.get('fabric_manager')!r}, expected {fabric_manager!r}; "
+        f"observed: {observed}"
+    )
+    assert item.get("k8s_manager") == k8s_manager, (
+        f"NetworkClass k8s_manager is {item.get('k8s_manager')!r}, expected {k8s_manager!r}; observed: {observed}"
+    )
+    assert status.get("network_type", network_type) == network_type, (
+        f"NetworkClass status.network_type is {status.get('network_type')!r}, expected {network_type!r}"
+    )
+    return item
+
+
+def wait_for_cluster_template(private_grpc: GRPCClient, *, name: str, retries: int = 40, delay: int = 15) -> None:
+    """Wait until AAP has published the ClusterTemplate ``name``."""
+
+    def listed() -> bool:
+        items: list[dict[str, Any]] = private_grpc.call(service=f"{PRIVATE_API}.ClusterTemplates/List").get("items", [])
+        return any(item.get("metadata", {}).get("name") == name for item in items)
+
+    poll_until(
+        fn=listed,
+        until=bool,
+        retries=retries,
+        delay=delay,
+        description=(
+            f"ClusterTemplate '{name}' to be published by AAP (check the osac-publish-templates AAP job output)"
+        ),
+        resource_kind=WaitResourceKind.CLUSTER_TEMPLATE,
+        resource_id=name,
+    )

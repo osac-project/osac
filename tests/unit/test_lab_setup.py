@@ -16,7 +16,10 @@ from tests.e2e.core.lab_setup import (
     ensure_external_ip_pool,
     ensure_lab_bmi_instance_type,
     ensure_lab_storage,
+    netris_evpn_install_problems,
     wait_for_bmi_template,
+    wait_for_cluster_template,
+    wait_for_ready_network_class,
 )
 
 NAME = "netris-lab-public"
@@ -354,3 +357,181 @@ def test_empty_password_error_not_garbled() -> None:
 
     assert str(exc_info.value).endswith("Code: Internal")
     assert "***" not in str(exc_info.value)
+
+
+def _fabric_cm(**overrides: object) -> dict[str, Any]:
+    cm: dict[str, Any] = {
+        "metadata": {"labels": {"osac.openshift.io/network-fabric-manager": "true"}},
+        "immutable": True,
+        "data": {
+            "name": "netris",
+            "ansible_role": "osac.templates.netris",
+            "network_types": "evpn",
+            "capabilities": "eastWestEthernet,security_group_icmp",
+        },
+    }
+    for key, value in overrides.items():
+        if key.startswith("data_"):
+            cm["data"][key.removeprefix("data_")] = value
+        else:
+            cm[key] = value
+    return cm
+
+
+def _k8s_cm(**overrides: object) -> dict[str, Any]:
+    cm: dict[str, Any] = {
+        "metadata": {"labels": {"osac.openshift.io/network-k8s-manager": "true"}},
+        "immutable": True,
+        "data": {"name": "cudn_evpn"},
+    }
+    cm.update(overrides)
+    return cm
+
+
+def test_netris_install_ok() -> None:
+    assert netris_evpn_install_problems(fabric_cm=_fabric_cm(), k8s_cm=_k8s_cm()) == []
+
+
+def test_netris_install_network_types_list_with_spaces_ok() -> None:
+    fabric = _fabric_cm(data_network_types="vlan, evpn")
+    assert netris_evpn_install_problems(fabric_cm=fabric, k8s_cm=_k8s_cm()) == []
+
+
+@pytest.mark.parametrize(
+    ("fabric", "k8s", "field"),
+    [
+        (_fabric_cm(metadata={"labels": {}}), _k8s_cm(), "network-fabric-manager"),
+        (_fabric_cm(data_name="other"), _k8s_cm(), "data.name"),
+        (_fabric_cm(immutable=False), _k8s_cm(), "immutable"),
+        (_fabric_cm(data_ansible_role="x"), _k8s_cm(), "ansible_role"),
+        (_fabric_cm(data_network_types="vlan"), _k8s_cm(), "network_types"),
+        (_fabric_cm(data_capabilities="eastWestEthernet"), _k8s_cm(), "capabilities"),
+        (_fabric_cm(), _k8s_cm(metadata={"labels": {}}), "network-k8s-manager"),
+        (_fabric_cm(), _k8s_cm(data={"name": "other"}), "data.name"),
+        (_fabric_cm(), _k8s_cm(immutable=False), "immutable"),
+        (_fabric_cm(), _k8s_cm(data={"name": "cudn_evpn", "capabilities": "x"}), "capabilities"),
+    ],
+)
+def test_netris_install_each_deviation_is_named(fabric: dict[str, Any], k8s: dict[str, Any], field: str) -> None:
+    problems = netris_evpn_install_problems(fabric_cm=fabric, k8s_cm=k8s)
+
+    assert len(problems) == 1
+    assert field in problems[0]
+
+
+def test_netris_install_missing_configmaps() -> None:
+    problems = netris_evpn_install_problems(fabric_cm=None, k8s_cm=None)
+
+    assert len(problems) == 2
+    assert all("missing" in problem for problem in problems)
+    assert "osac-network-fabric-manager-netris" in problems[0]
+    assert "osac-network-k8s-manager-cudn-evpn" in problems[1]
+
+
+NETWORK_CLASS_SERVICE = f"{PRIVATE_API}.NetworkClasses/List"
+
+
+def _network_class(
+    state: str = "NETWORK_CLASS_STATE_READY",
+    fabric: str = "netris",
+    k8s: str = "cudn_evpn",
+    network_type: str | None = "evpn",
+) -> dict[str, Any]:
+    status: dict[str, Any] = {"state": state}
+    if network_type is not None:
+        status["network_type"] = network_type
+    return {"id": "nc", "fabric_manager": fabric, "k8s_manager": k8s, "status": status}
+
+
+def _nc_grpc(items: list[dict[str, Any]]) -> Mock:
+    grpc = Mock(spec=GRPCClient)
+    grpc.list_network_classes.return_value = items
+    return grpc
+
+
+def test_network_class_wait_returns_the_ready_class() -> None:
+    item = _network_class()
+
+    assert wait_for_ready_network_class(_nc_grpc([item]), retries=2, delay=0) == item
+
+
+def test_network_class_wait_polls_until_ready() -> None:
+    grpc = Mock(spec=GRPCClient)
+    grpc.list_network_classes.side_effect = [
+        [_network_class("NETWORK_CLASS_STATE_PENDING")],
+        [_network_class()],
+        [_network_class()],
+    ]
+
+    wait_for_ready_network_class(grpc, retries=3, delay=0)
+
+    assert grpc.list_network_classes.call_count == 3
+
+
+def test_network_class_wait_two_ready_fails_naming_states() -> None:
+    grpc = _nc_grpc([_network_class(), _network_class()])
+
+    with pytest.raises(Exception, match="NETWORK_CLASS_STATE_READY"):
+        wait_for_ready_network_class(grpc, retries=2, delay=0)
+
+
+def test_network_class_wait_none_ready_fails_naming_states() -> None:
+    grpc = _nc_grpc([_network_class("NETWORK_CLASS_STATE_PENDING")])
+
+    with pytest.raises(Exception, match="NETWORK_CLASS_STATE_PENDING"):
+        wait_for_ready_network_class(grpc, retries=2, delay=0)
+
+
+@pytest.mark.parametrize(
+    ("item", "field"),
+    [
+        (_network_class(fabric="other"), "fabric_manager"),
+        (_network_class(k8s="other"), "k8s_manager"),
+        (_network_class(network_type="vlan"), "network_type"),
+    ],
+)
+def test_network_class_wait_rejects_wrong_managers(item: dict[str, Any], field: str) -> None:
+    with pytest.raises(AssertionError, match=field):
+        wait_for_ready_network_class(_nc_grpc([item]), retries=2, delay=0)
+
+
+def test_network_class_wait_missing_network_type_is_evpn() -> None:
+    wait_for_ready_network_class(_nc_grpc([_network_class(network_type=None)]), retries=2, delay=0)
+
+
+def test_network_class_wait_rejects_extra_non_ready_class() -> None:
+    grpc = _nc_grpc([_network_class(), _network_class("NETWORK_CLASS_STATE_PENDING")])
+
+    with pytest.raises(AssertionError, match="exactly one"):
+        wait_for_ready_network_class(grpc, retries=2, delay=0)
+
+
+CLUSTER_TEMPLATE = "ocp-ci-small"
+CLUSTER_TEMPLATE_SERVICE = f"{PRIVATE_API}.ClusterTemplates/List"
+
+
+def _cluster_template_grpc(responses: list[list[dict[str, Any]]]) -> Mock:
+    grpc = Mock(spec=GRPCClient)
+    pending = list(responses)
+
+    def call(*, service: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
+        assert service == CLUSTER_TEMPLATE_SERVICE
+        return {"items": pending.pop(0) if len(pending) > 1 else pending[0]}
+
+    grpc.call.side_effect = call
+    return grpc
+
+
+def test_cluster_template_wait_polls_until_listed() -> None:
+    grpc = _cluster_template_grpc([[], [{"id": "t", "metadata": {"name": CLUSTER_TEMPLATE}}]])
+
+    wait_for_cluster_template(grpc, name=CLUSTER_TEMPLATE, retries=5, delay=0)
+
+    assert grpc.call.call_count == 2
+
+
+def test_cluster_template_wait_times_out_naming_template() -> None:
+    grpc = _cluster_template_grpc([[{"id": "x", "metadata": {"name": "other"}}]])
+
+    with pytest.raises(Exception, match=CLUSTER_TEMPLATE):
+        wait_for_cluster_template(grpc, name=CLUSTER_TEMPLATE, retries=2, delay=0)

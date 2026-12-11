@@ -136,6 +136,11 @@ var _ = Describe("DiskImage API", Label("disk-images"), func() {
 		code, rejected = quotaRESTRequest(ctx, client, http.MethodPost, path, body)
 		Expect(code).To(Equal(http.StatusBadRequest), "response: %v", rejected)
 		Expect(rejected["message"]).To(ContainSubstring("sha256_digest"))
+
+		spec["sha256_digest"] = digest[:63] + "g"
+		code, rejected = quotaRESTRequest(ctx, client, http.MethodPost, path, body)
+		Expect(code).To(Equal(http.StatusBadRequest), "response: %v", rejected)
+		Expect(rejected["message"]).To(ContainSubstring("sha256_digest"))
 	})
 
 	It("registers and describes an HTTP URL image with the CLI", func(ctx context.Context) {

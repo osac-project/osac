@@ -116,14 +116,14 @@ var _ = Describe("Private disk images server", func() {
 			const otherDigest = "1123456789abcdef0123456789abcdef0123456789abcdef0123456789ABCDEF"
 			const sourceURL = "https://images.example.com/fedora.qcow2"
 
-			create := func(sourceRef string, checksum *string) (*privatev1.DiskImage, error) {
+			create := func(sourceRef string) (*privatev1.DiskImage, error) {
 				response, err := server.Create(ctx, privatev1.DiskImagesCreateRequest_builder{
 					Object: privatev1.DiskImage_builder{
 						Metadata: privatev1.Metadata_builder{Name: "registered-image"}.Build(),
 						Spec: privatev1.DiskImageSpec_builder{
 							SourceType:   privatev1.SourceType_SOURCE_TYPE_HTTP_URL,
 							SourceRef:    sourceRef,
-							Sha256Digest: checksum,
+							Sha256Digest: new(digest),
 							Architecture: []privatev1.Architecture{
 								privatev1.Architecture_ARCHITECTURE_AMD64,
 							},
@@ -135,7 +135,7 @@ var _ = Describe("Private disk images server", func() {
 
 			DescribeTable("persists the registered source and digest",
 				func(sourceRef string) {
-					image, err := create(sourceRef, new(digest))
+					image, err := create(sourceRef)
 					Expect(err).NotTo(HaveOccurred())
 					got, err := server.Get(ctx, privatev1.DiskImagesGetRequest_builder{Id: image.GetId()}.Build())
 					Expect(err).NotTo(HaveOccurred())
@@ -150,32 +150,29 @@ var _ = Describe("Private disk images server", func() {
 			)
 
 			DescribeTable("rejects invalid HTTP URL image registrations without storing the image",
-				func(sourceRef string, checksum *string, field string) {
-					_, err := create(sourceRef, checksum)
+				func(sourceRef, reason string) {
+					_, err := create(sourceRef)
 					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(field))
+					Expect(grpcstatus.Convert(err).Message()).To(Equal("field 'spec.source_ref' " + reason))
 					response, err := server.List(ctx, privatev1.DiskImagesListRequest_builder{
 						Filter: new(`this.metadata.name == "registered-image"`),
 					}.Build())
 					Expect(err).NotTo(HaveOccurred())
 					Expect(response.GetItems()).To(BeEmpty())
 				},
-				Entry("missing URL", "", new(digest), "source_ref"),
-				Entry("non-HTTP scheme", "ftp://images.example.com/fedora.qcow2", new(digest), "source_ref"),
-				Entry("missing hostname", "https:///fedora.qcow2", new(digest), "source_ref"),
-				Entry("malformed URL", "https://images.example.com/%bad%", new(digest), "source_ref"),
-				Entry("malformed query escape", sourceURL+"?artifact=%zz", new(digest), "source_ref"),
-				Entry("unescaped space", "https://images.example.com/disk image.qcow2", new(digest), "source_ref"),
-				Entry("port above the maximum", "https://images.example.com:65536/fedora.qcow2", new(digest), "source_ref"),
-				Entry("port zero", "https://images.example.com:0/fedora.qcow2", new(digest), "source_ref"),
-				Entry("missing digest", sourceURL, (*string)(nil), "sha256_digest"),
-				Entry("short digest", sourceURL, new("01234567"), "sha256_digest"),
-				Entry("nonhexadecimal digest", sourceURL, new(digest[:63]+"g"), "sha256_digest"),
+				Entry("missing URL", "", "must use an HTTP or HTTPS scheme"),
+				Entry("non-HTTP scheme", "ftp://images.example.com/fedora.qcow2", "must use an HTTP or HTTPS scheme"),
+				Entry("missing hostname", "https:///fedora.qcow2", "must include a hostname"),
+				Entry("malformed URL", "https://images.example.com/%bad%", "is not a valid URL"),
+				Entry("malformed query escape", sourceURL+"?artifact=%zz", "contains an invalid escape sequence in the query"),
+				Entry("unescaped space", "https://images.example.com/disk image.qcow2", "must not contain unescaped spaces"),
+				Entry("port above the maximum", "https://images.example.com:65536/fedora.qcow2", "must use a port between 1 and 65535"),
+				Entry("port zero", "https://images.example.com:0/fedora.qcow2", "must use a port between 1 and 65535"),
 			)
 
 			DescribeTable("rejects digest changes without changing the stored image",
 				func(mask *fieldmaskpb.FieldMask, checksum *string) {
-					image, err := create(sourceURL, new(digest))
+					image, err := create(sourceURL)
 					Expect(err).NotTo(HaveOccurred())
 					spec := proto.CloneOf(image.GetSpec())
 					if checksum == nil {
@@ -201,7 +198,7 @@ var _ = Describe("Private disk images server", func() {
 
 			DescribeTable("preserves an omitted digest when editing architecture",
 				func(mask *fieldmaskpb.FieldMask) {
-					image, err := create(sourceURL, new(digest))
+					image, err := create(sourceURL)
 					Expect(err).NotTo(HaveOccurred())
 					response, err := server.Update(ctx, privatev1.DiskImagesUpdateRequest_builder{
 						Object: privatev1.DiskImage_builder{

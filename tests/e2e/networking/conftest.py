@@ -10,6 +10,7 @@ import pytest
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient, host_quota_dimension
 from tests.e2e.core.helpers import registered_ssh_key_secret
 from tests.e2e.core.k8s_client import K8sClient
+from tests.e2e.core.lab_setup import ensure_bmi_catalog_item, ensure_lab_bmi_instance_type, wait_for_bmi_template
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env
 from tests.e2e.networking.bmaas import bmi_ssh
@@ -26,8 +27,16 @@ def external_ip_pool_cidr() -> str:
 
 
 @pytest.fixture(scope="session")
-def auto_eip_catalog_item_name() -> str:
-    return env("OSAC_BMI_AUTO_EIP_CATALOG_ITEM", "ci-bm-auto-eip")
+def _bmi_template_published(private_grpc: GRPCClient, bmi_template: str) -> None:
+    """Wait once per session for AAP to publish the BareMetalInstance template."""
+    wait_for_bmi_template(private_grpc, template=bmi_template)
+
+
+@pytest.fixture(scope="session")
+def auto_eip_catalog_item_name(private_grpc: GRPCClient, bmi_template: str, _bmi_template_published: None) -> str:
+    name = env("OSAC_BMI_AUTO_EIP_CATALOG_ITEM", "ci-bm-auto-eip")
+    ensure_bmi_catalog_item(private_grpc, name=name, template=bmi_template, auto_external_ip=True)
+    return name
 
 
 @pytest.fixture(scope="session")
@@ -93,8 +102,10 @@ def bmh_ssh_hosts() -> dict[str, str]:
 
 
 @pytest.fixture(scope="session")
-def catalog_item_name() -> str:
-    return env("OSAC_BMI_CATALOG_ITEM", "ci-bm-default")
+def catalog_item_name(private_grpc: GRPCClient, bmi_template: str, _bmi_template_published: None) -> str:
+    name = env("OSAC_BMI_CATALOG_ITEM", "ci-bm-default")
+    ensure_bmi_catalog_item(private_grpc, name=name, template=bmi_template, auto_external_ip=False)
+    return name
 
 
 @pytest.fixture(scope="session")
@@ -119,7 +130,17 @@ def bmi_instance_type(private_grpc: GRPCClient) -> str:
     items = private_grpc.call(service="osac.private.v1.BareMetalInstanceTypes/List").get("items") or []
     names = {str((item.get("metadata") or {}).get("name") or "") for item in items}
     if requested not in names:
-        return ""
+        host_label = os.environ.get("OSAC_BMI_INSTANCE_TYPE_HOST_LABEL", "").strip()
+        if not host_label:
+            return ""
+        ensure_lab_bmi_instance_type(
+            private_grpc,
+            name=requested,
+            host_label=host_label,
+            cores=int(env("OSAC_BMI_INSTANCE_TYPE_CORES", "4")),
+            memory_gb=int(env("OSAC_BMI_INSTANCE_TYPE_MEMORY_GB", "8")),
+            network_interface=env("OSAC_BMI_NETWORK_INTERFACE"),
+        )
     private_grpc.set_quota_default(dimension=host_quota_dimension(requested))
     return requested
 

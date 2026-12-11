@@ -1,0 +1,116 @@
+---
+# OSAC-4843: a malformed provider-default bundle must fail the create path
+# with a line-numbered error before any SSH Secret is written, and the
+# hosted_cluster create task must reject the same material defensively.
+# Non-create callers are covered by the cluster_settings role tests.
+
+- name: Cluster SSH bundle - malformed default setup
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../../../common_vars.yml
+
+  vars:
+    cluster_ssh_bundle_default_secret: cluster-credentials-ssh-bundle
+    cluster_ssh_bundle_key_one: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo ci-osac-multi-key-one@example.com
+    cluster_ssh_bundle_bad_second_line: ssh-ed25519 Zm9yLXRoZS1yZWNvcmQ= not-the-actual-key ci-broken@example.com
+    cluster_ssh_bundle_malformed: "{{ cluster_ssh_bundle_key_one ~ '\n' ~ cluster_ssh_bundle_bad_second_line }}"
+    cluster_ssh_bundle_pull_secret: '{"auths":{"ssh-bundle.invalid":{"auth":"c2gtYnVuZGxlOmZpeHR1cmU="}}}'
+
+  tasks:
+    - name: Ensure the working namespace exists
+      # The hosted_cluster defensive run writes a pull-secret Secret before
+      # reaching the SSH entry validation; unlike the full workflow it does
+      # not create the namespace itself.
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: cluster-test-cluster-work
+
+    - name: Create the dedicated default credentials Secret with a malformed bundle
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ cluster_ssh_bundle_default_secret }}"
+            namespace: default
+          data:
+            pull_secret: "{{ cluster_ssh_bundle_pull_secret | b64encode }}"
+            ssh_public_key: "{{ cluster_ssh_bundle_malformed | b64encode }}"
+      no_log: true
+
+    - name: Provide an order without inline credentials
+      ansible.builtin.set_fact:
+        cluster_order:
+          metadata:
+            name: test-ssh-bundle-broken
+          spec: {}
+      no_log: true
+
+    - name: Reject the malformed default in cluster settings
+      block:
+        - name: Resolve cluster settings with the malformed default
+          ansible.builtin.include_role:
+            name: osac.service.cluster_settings
+          vars:
+            cluster_settings_default_credentials_secret_name: "{{ cluster_ssh_bundle_default_secret }}"
+            cluster_settings_validate_ssh_key: true
+
+        - name: Failsafe - the malformed default must not have been accepted
+          ansible.builtin.fail:
+            msg: cluster_settings accepted a malformed provider-default bundle on the create path
+
+      rescue:
+        - name: Verify the failure names line 2 without echoing material
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result is failed
+              - ansible_failed_result.msg is search('line 2: invalid OpenSSH public key')
+              - ansible_failed_result.msg is not search('not-the-actual-key')
+
+    - name: Reject the malformed value defensively in the hosted cluster create
+      block:
+        - name: Run the hosted cluster create tasks with the malformed value
+          ansible.builtin.include_role:
+            name: osac.service.hosted_cluster
+            tasks_from: create_hosted_cluster.yaml
+          vars:
+            hosted_cluster_name: test-ssh-bundle-broken
+            hosted_cluster_namespace: cluster-test-cluster-work
+            hosted_cluster_settings:
+              ocp_release_image: quay.io/example/ocp-release:ci
+              pull_secret: "{{ cluster_ssh_bundle_pull_secret }}"
+              ssh_public_key: "{{ cluster_ssh_bundle_malformed }}"
+            hosted_cluster_node_requests: []
+
+        - name: Failsafe - the malformed value must not have been written
+          ansible.builtin.fail:
+            msg: hosted_cluster accepted a malformed SSH bundle before writing the Secret
+
+      rescue:
+        - name: Verify the defensive failure also names line 2
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result is failed
+              - ansible_failed_result.msg is search('line 2: invalid OpenSSH public key')
+              - ansible_failed_result.msg is not search('not-the-actual-key')
+
+    - name: Assert no SSH key Secret was created for the broken cluster
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        namespace: cluster-test-cluster-work
+        name: sshkey-cluster-test-ssh-bundle-broken
+      register: cluster_ssh_broken_secret
+
+    - name: Verify no Secret leaked for the rejected bundle
+      ansible.builtin.assert:
+        that:
+          - cluster_ssh_broken_secret.resources | length == 0
+        success_msg: "No SSH key Secret was written for the malformed bundle"
+        fail_msg: "A Secret was written despite the malformed bundle"

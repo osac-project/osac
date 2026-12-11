@@ -247,6 +247,54 @@ for scenario in test_happy_path test_tier_not_available test_empty_list test_dup
 done
 echo ""
 
+echo "=== Running Cluster Settings Role Tests ==="
+echo ""
+
+CLUSTER_SETTINGS_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/service/roles/cluster_settings/tests/test.yml"
+
+# The unparametrized run covers the existing resolution plays; each scenario
+# run passes exactly one variable, matching the other role-test loops.
+if run_ansible_playbook "${CLUSTER_SETTINGS_TEST}"; then
+  echo "  ✓ cluster_settings baseline passed"
+  PASSED+=("cluster_settings:baseline")
+else
+  echo "  ✗ cluster_settings baseline failed"
+  FAILED+=("cluster_settings:baseline")
+fi
+
+for scenario in test_ssh_bundle_launch_two_keys test_ssh_bundle_launch_single_key \
+    test_ssh_bundle_invalid_launch test_ssh_bundle_delete_unvalidated; do
+  echo "Testing cluster_settings: ${scenario}"
+  if run_ansible_playbook "${CLUSTER_SETTINGS_TEST}" -e "${scenario}=true"; then
+    PASSED+=("cluster_settings:${scenario}")
+  else
+    FAILED+=("cluster_settings:${scenario}")
+  fi
+done
+echo ""
+
+echo "=== Running Cluster SSH bundle Target ==="
+echo ""
+
+# The target runs the real create workflow against a dedicated credentials
+# Secret. common_vars.yml pins the shared 'cluster-credentials' name through
+# extra vars (which beat host facts), so each invocation must re-pin the
+# dedicated name through extra vars as well.
+CLUSTER_SSH_BUNDLE_EXTRA="-e cluster_settings_default_credentials_secret_name=cluster-credentials-ssh-bundle -e cluster_settings_default_credentials_secret_namespace=default"
+
+for scenario in baseline launch_override no_ssh malformed_default; do
+  echo "Testing cluster_ssh_bundle: ${scenario}"
+  if run_ansible_playbook "targets/cluster_ssh_bundle/tasks/${scenario}.yml" \
+      -e "@common_vars.yml" ${CLUSTER_SSH_BUNDLE_EXTRA} -v; then
+    echo "  ✓ Passed"
+    PASSED+=("cluster_ssh_bundle:${scenario}")
+  else
+    echo "  ✗ Failed"
+    FAILED+=("cluster_ssh_bundle:${scenario}")
+  fi
+done
+echo ""
+
 echo "=== Running Config-as-Code Role Tests ==="
 echo ""
 

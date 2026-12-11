@@ -69,8 +69,43 @@
     - name: Set ssh_public_key from provider default
       when: not cluster_settings_ssh_public_key
       ansible.builtin.set_fact:
-        cluster_settings_ssh_public_key: "{{ default_cluster_credentials.resources[0].data.ssh_public_key | b64decode }}"
+        # The provider default may omit the SSH key entirely (a cluster with
+        # no SSH access configured); resolve to an empty selection rather
+        # than failing on the missing Secret entry.
+        cluster_settings_ssh_public_key: >-
+          {{ (default_cluster_credentials.resources[0].data.ssh_public_key
+              | default('', true)) | b64decode }}
       no_log: true
+
+# Validate the selected SSH public key on the create path only (the create
+# workflow sets cluster_settings_validate_ssh_key). Delete and post-install
+# include this role without the flag and must never fail on credential
+# values they do not consume. Errors name the offending line number but
+# never the key material.
+- name: Reject an invalid SSH public key bundle on the create path
+  when: >-
+    cluster_settings_validate_ssh_key | default(false) | bool
+    and (cluster_settings_ssh_public_key | default('', true) | length > 0)
+    and (cluster_settings_ssh_public_key
+         | osac.service.ssh_public_key_bundle_error('ssh_public_key') | length > 0)
+  ansible.builtin.fail:
+    msg: >-
+      {{ cluster_settings_ssh_public_key
+         | osac.service.ssh_public_key_bundle_error('ssh_public_key') }}
+
+# Normalize the selected value to LF-separated lines without a trailing
+# newline so downstream roles (HostedCluster secret, template parameters)
+# carry a canonical bundle. The join separator is spelled through a
+# double-quoted YAML scalar so it is a real newline, never a literal
+# backslash-n from Jinja.
+- name: Normalize the selected SSH public key on the create path
+  when: >-
+    cluster_settings_validate_ssh_key | default(false) | bool
+    and (cluster_settings_ssh_public_key | default('', true) | length > 0)
+  ansible.builtin.set_fact:
+    cluster_settings_ssh_public_key: "{{ cluster_settings_ssh_public_key
+      | osac.service.ssh_public_key_bundle | join('\n') }}"
+  no_log: true
 
 - name: Fail if pull_secret could not be resolved
   ansible.builtin.fail:

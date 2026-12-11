@@ -1,0 +1,143 @@
+---
+# OSAC-4843: with no registered Cluster SSH key and no ssh_public_key entry
+# in the provider-default credentials Secret, cluster provisioning continues
+# (SSH is optional) and the HostedCluster ssh key Secret keeps the current
+# empty-entry behavior.
+
+- name: Cluster SSH bundle - no SSH setup
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../../../common_vars.yml
+
+  vars:
+    cluster_ssh_bundle_default_secret: cluster-credentials-ssh-bundle
+    cluster_ssh_bundle_node_release_image: fixture-release.example.com/osac-bundle-fixture/osac:fixture
+    cluster_ssh_bundle_pull_secret: '{"auths":{"ssh-bundle.invalid":{"auth":"c2gtYnVuZGxlOmZpeHR1cmU="}}}'
+
+  tasks:
+    - name: Ensure the working namespace exists
+      # setup_test_env.sh pre-provisions this namespace; the create workflow
+      # only resolves its name, so a standalone scenario run recreates it.
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: cluster-test-cluster-work
+
+    - name: Delete leftover resources from a previous scenario run
+      # Each scenario must observe the bytes its own workflow run wrote, not
+      # an identical-resource idempotent no-op from an earlier scenario. The
+      # shared namespace itself is left in place.
+      kubernetes.core.k8s:
+        state: absent
+        wait: true
+        definition: >-
+          {{ {'apiVersion': item[0], 'kind': item[1],
+              'metadata': {'name': item[2], 'namespace': 'cluster-test-cluster-work'}} }}
+      loop:
+        - [v1, Secret, sshkey-cluster-test-cluster]
+        - [v1, Secret, pullsecret-cluster-test-cluster]
+        - [hypershift.openshift.io/v1beta1, HostedCluster, test-cluster]
+        - [hypershift.openshift.io/v1beta1, NodePool, nodepool-test-cluster-workers]
+
+    - name: Delete the dedicated default credentials Secret
+      # k8s merges never remove an existing ssh_public_key entry, so each
+      # scenario must recreate the Secret to observe its own arrangement.
+      kubernetes.core.k8s:
+        state: absent
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ cluster_ssh_bundle_default_secret }}"
+            namespace: default
+
+    - name: Apply HostedCluster and NodePool fixture CRDs
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.file', '../files/' ~ item) }}"
+      loop:
+        - hostedclusters.crd.yaml
+        - nodepools.crd.yaml
+
+    - name: Ensure the HyperShift agent namespace exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: hardware-inventory
+
+    - name: Create the dedicated default credentials Secret without an SSH key
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ cluster_ssh_bundle_default_secret }}"
+            namespace: default
+          data:
+            pull_secret: "{{ cluster_ssh_bundle_pull_secret | b64encode }}"
+      no_log: true
+
+    - name: Read CaaS ClusterOrder fixture
+      ansible.builtin.set_fact:
+        test_cluster_order_raw: "{{ lookup('file', '../../../fixtures/clusterorder-ci-test.yaml') | from_yaml }}"
+
+    - name: Give every requested NodeSet a fixture release image
+      # The create workflow mandates an explicit release image per NodeSet
+      # (the control-plane image is intentionally not a fallback), so the
+      # fixture ClusterOrder is enriched before being handed to the flow.
+      ansible.builtin.set_fact:
+        test_cluster_order: >-
+          {{ test_cluster_order_raw | combine({'spec': {'nodeRequests':
+              test_cluster_order_raw.spec.nodeRequests
+              | map('combine', {'releaseImage': cluster_ssh_bundle_node_release_image})
+              | list}}, recursive=true) }}
+
+    - name: Set test variables for the no-SSH workflow run
+      ansible.builtin.set_fact:
+        osac_job_vars:
+          resource: "{{ test_cluster_order }}"
+        cluster_working_namespace: cluster-test-cluster-work
+        cluster_settings_default_credentials_secret_name: "{{ cluster_ssh_bundle_default_secret }}"
+        install_step_external_access_override:
+          name: osac.workflows.workflow_helpers
+          tasks_from: noop.yml
+        install_step_retrieve_kubeconfig_override:
+          name: osac.workflows.workflow_helpers
+          tasks_from: noop.yml
+        agent_instance_type_label: osac.openshift.io/instance_type
+        agent_node_set_label: osac.openshift.io/node-set
+        install_step_wait_for_cluster_operators_override:
+          name: osac.workflows.workflow_helpers
+          tasks_from: noop.yml
+
+- name: Import CaaS cluster create workflow (no SSH key anywhere)
+  ansible.builtin.import_playbook: osac.workflows.cluster.create
+
+- name: Verify the empty SSH entry behavior is preserved
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Read back the HostedCluster SSH key Secret
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        namespace: cluster-test-cluster-work
+        name: sshkey-cluster-test-cluster
+      register: cluster_ssh_bundle_secret
+
+    - name: Assert the entry is empty, not a failure
+      ansible.builtin.assert:
+        that:
+          - cluster_ssh_bundle_secret.resources | length == 1
+          - cluster_ssh_bundle_secret.resources[0].data['id_rsa.pub'] is defined
+          - cluster_ssh_bundle_secret.resources[0].data['id_rsa.pub'] | b64decode == ''
+        success_msg: "No-key provisioning keeps the empty SSH entry"
+        fail_msg: "No-key provisioning no longer writes the empty SSH entry"

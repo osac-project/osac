@@ -154,3 +154,128 @@
       ansible.builtin.assert:
         that:
           - ocp_release_image == 'quay.io/example/ocp-release:parameter'
+
+# ──────────────────────────────────────────────────────────────
+# SSH public-key bundle scenarios (OSAC-4843). Each scenario is
+# guarded by a `when` condition -- pass exactly one variable per
+# invocation, like the ocp_virt_vm role tests.
+# ──────────────────────────────────────────────────────────────
+- name: Cluster settings SSH key bundle scenarios
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    fixture_pull_secret: >-
+      {{ lookup('ansible.builtin.password', '/dev/null length=32 chars=ascii_letters,digits') }}
+    fixture_key_one: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo ci-osac-multi-key-one@example.com"
+    fixture_key_two: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC80pJWfdJzXvo3SIsL+85IOpR+bK4+LRpIJxtPBqfIz+c2ILqSbMdhNt3pjl9j1YcjEa9HRWVLqryY5MYFKnsaFZW\
+      nLGBImPe7OQyIBn5gCsDLjiayH3cFo3ogCiqhyOVQUhl+x84zJXaWv/+acL571DENvu4PD/v8gR/MimVOt/jSWBs1RjecTEvCP8xdDdWqNioU3q0yzCDnRt9MHhDq1xbNyjo03TGSju8jCZ\
+      eZJDtcebCSjzVYfmFfvBLBGhOyGCGU3Nf46EplEf87s/Zf6GwUzUSpICNLcflCnC8mRw9C1Q4Qg57jKfqYZIETuxFfLzZ96bsw19sFZ4sIKlPr ci-osac-multi-key-two@example.co\
+      m"
+    fixture_bad_second_line: ssh-ed25519 Zm9yLXRoZS1yZWNvcmQ= not-the-actual-key ci-broken@example.com
+    fixture_malformed: ssh-ed25519 Zm9yLXRoZS1yZWNvcmQ= still-not-a-key ci@example.com
+    fixture_bundle_joined: "{{ fixture_key_one ~ '\n' ~ fixture_key_two }}"
+
+  tasks:
+    - name: Create validates and normalizes a two-key launch bundle
+      when: test_ssh_bundle_launch_two_keys | default(false) | bool
+      block:
+        - name: Provide an order that carries only a pull secret
+          ansible.builtin.set_fact:
+            cluster_order:
+              spec:
+                templateParameters: >-
+                  {{ {'pull_secret': fixture_pull_secret} | to_json }}
+          no_log: true
+
+        - name: Resolve cluster settings with a two-key launch bundle
+          ansible.builtin.include_role:
+            name: osac.service.cluster_settings
+          vars:
+            ssh_public_key: "{{ fixture_key_one ~ '\r\n' ~ fixture_key_two ~ '\r\n' }}"
+            cluster_settings_validate_ssh_key: true
+
+        - name: Verify the create path validates and normalizes the bundle
+          ansible.builtin.assert:
+            that:
+              - cluster_settings_ssh_public_key == fixture_bundle_joined
+              - cluster_settings_template_parameters.ssh_public_key == fixture_bundle_joined
+
+    - name: Create normalizes a single launch key without changing it
+      when: test_ssh_bundle_launch_single_key | default(false) | bool
+      block:
+        - name: Provide an order that carries only a pull secret
+          ansible.builtin.set_fact:
+            cluster_order:
+              spec:
+                templateParameters: >-
+                  {{ {'pull_secret': fixture_pull_secret} | to_json }}
+          no_log: true
+
+        - name: Resolve cluster settings with a padded single launch key
+          ansible.builtin.include_role:
+            name: osac.service.cluster_settings
+          vars:
+            ssh_public_key: " \t{{ fixture_key_one }} \t"
+            cluster_settings_validate_ssh_key: true
+
+        - name: Verify the create path trimmed the single key
+          ansible.builtin.assert:
+            that:
+              - cluster_settings_ssh_public_key == fixture_key_one
+              - cluster_settings_template_parameters.ssh_public_key == fixture_key_one
+
+    - name: Create rejects a malformed launch-variable bundle
+      when: test_ssh_bundle_invalid_launch | default(false) | bool
+      block:
+        - name: Provide an order that carries only a pull secret
+          ansible.builtin.set_fact:
+            cluster_order:
+              spec:
+                templateParameters: >-
+                  {{ {'pull_secret': fixture_pull_secret} | to_json }}
+          no_log: true
+
+        - name: Resolve cluster settings with the malformed bundle
+          ansible.builtin.include_role:
+            name: osac.service.cluster_settings
+          vars:
+            ssh_public_key: "{{ fixture_key_one ~ '\n' ~ fixture_bad_second_line }}"
+            cluster_settings_validate_ssh_key: true
+
+        - name: Failsafe - the malformed bundle must not have been accepted
+          ansible.builtin.fail:
+            msg: cluster_settings accepted a malformed SSH bundle on the create path
+
+      rescue:
+        - name: Verify the failure names line 2 without echoing material
+          ansible.builtin.assert:
+            that:
+              - ansible_failed_result is failed
+              - >-
+                ansible_failed_result.msg is search('line 2: invalid OpenSSH public key')
+              - >-
+                ansible_failed_result.msg is not search('not-the-actual-key')
+
+    - name: Non-create invocations leave an unvalidated value untouched
+      when: test_ssh_bundle_delete_unvalidated | default(false) | bool
+      block:
+        - name: Provide an order that carries only a pull secret
+          ansible.builtin.set_fact:
+            cluster_order:
+              spec:
+                templateParameters: >-
+                  {{ {'pull_secret': fixture_pull_secret} | to_json }}
+          no_log: true
+
+        - name: Resolve cluster settings without the create validation flag
+          ansible.builtin.include_role:
+            name: osac.service.cluster_settings
+          vars:
+            ssh_public_key: "{{ fixture_malformed }}"
+
+        - name: Verify the non-create path does not validate SSH values
+          ansible.builtin.assert:
+            that:
+              - cluster_settings_ssh_public_key == fixture_malformed
+              - cluster_settings_template_parameters.ssh_public_key == fixture_malformed

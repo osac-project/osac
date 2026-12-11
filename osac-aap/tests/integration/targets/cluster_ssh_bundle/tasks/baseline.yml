@@ -1,0 +1,186 @@
+---
+# OSAC-4843: the provider-default credentials Secret can carry a bundle of
+# SSH public keys. This baseline runs the real cluster create workflow with
+# the hosted-cluster step live (HostedCluster/NodePool fixture CRDs, no
+# HyperShift) against a dedicated default credentials Secret, then asserts
+# the exact decoded id_rsa.pub bytes written for the HostedCluster.
+
+- name: Cluster SSH bundle - baseline setup
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../../../common_vars.yml
+
+  vars:
+    cluster_ssh_bundle_default_secret: cluster-credentials-ssh-bundle
+    cluster_ssh_bundle_key_one: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo ci-osac-multi-key-one@example.com"
+    cluster_ssh_bundle_key_two: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC80pJWfdJzXvo3SIsL+85IOpR+bK4+LRpIJxtPBqfIz+c2ILqSbMdhNt3pjl9j1YcjEa9HRWVLqryY\
+      5MYFKnsaFZWnLGBImPe7OQyIBn5gCsDLjiayH3cFo3ogCiqhyOVQUhl+x84zJXaWv/+acL571DENvu4PD/v8gR/MimVOt/jSWBs1RjecTEvCP8xdDdWqNioU3q0yzCDnRt9MHhDq1xbNyjo\
+      03TGSju8jCZeZJDtcebCSjzVYfmFfvBLBGhOyGCGU3Nf46EplEf87s/Zf6GwUzUSpICNLcflCnC8mRw9C1Q4Qg57jKfqYZIETuxFfLzZ96bsw19sFZ4sIKlPr ci-osac-multi-key-two\
+      @example.com"
+    cluster_ssh_bundle_node_release_image: fixture-release.example.com/osac-bundle-fixture/osac:fixture
+    cluster_ssh_bundle_pull_secret: '{"auths":{"ssh-bundle.invalid":{"auth":"c2gtYnVuZGxlOmZpeHR1cmU="}}}'
+
+  tasks:
+    - name: Ensure the working namespace exists
+      # setup_test_env.sh pre-provisions this namespace; the create workflow
+      # only resolves its name, so a standalone scenario run recreates it.
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: cluster-test-cluster-work
+
+    - name: Delete leftover resources from a previous scenario run
+      # Each scenario must observe the bytes its own workflow run wrote, not
+      # an identical-resource idempotent no-op from an earlier scenario. The
+      # shared namespace itself is left in place.
+      kubernetes.core.k8s:
+        state: absent
+        wait: true
+        definition: >-
+          {{ {'apiVersion': item[0], 'kind': item[1],
+              'metadata': {'name': item[2], 'namespace': 'cluster-test-cluster-work'}} }}
+      loop:
+        - [v1, Secret, sshkey-cluster-test-cluster]
+        - [v1, Secret, pullsecret-cluster-test-cluster]
+        - [hypershift.openshift.io/v1beta1, HostedCluster, test-cluster]
+        - [hypershift.openshift.io/v1beta1, NodePool, nodepool-test-cluster-workers]
+
+    - name: Delete the dedicated default credentials Secret
+      # k8s merges never remove an existing ssh_public_key entry, so each
+      # scenario must recreate the Secret to observe its own arrangement.
+      kubernetes.core.k8s:
+        state: absent
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ cluster_ssh_bundle_default_secret }}"
+            namespace: default
+
+    - name: Apply HostedCluster and NodePool fixture CRDs
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.file', '../files/' ~ item) }}"
+      loop:
+        - hostedclusters.crd.yaml
+        - nodepools.crd.yaml
+
+    - name: Ensure the HyperShift agent namespace exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: hardware-inventory
+
+    - name: Create the dedicated default credentials Secret with a two-key bundle
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ cluster_ssh_bundle_default_secret }}"
+            namespace: default
+          data:
+            # `data` plus explicit b64encode (not `stringData`): JSON-shaped
+            # string values are parsed into mappings on this ansible-core and
+            # stringData would ship an object to the API server. This also
+            # matches how kubectl --from-file creates the real Secret.
+            # CRLF line endings and a trailing LF are intentional: the role
+            # must normalize the selected default to canonical LF form.
+            pull_secret: "{{ cluster_ssh_bundle_pull_secret | b64encode }}"
+            ssh_public_key: "{{ (cluster_ssh_bundle_key_one ~ '\r\n'
+              ~ cluster_ssh_bundle_key_two ~ '\r\n') | b64encode }}"
+      no_log: true
+
+    - name: Read CaaS ClusterOrder fixture
+      ansible.builtin.set_fact:
+        test_cluster_order_raw: "{{ lookup('file', '../../../fixtures/clusterorder-ci-test.yaml') | from_yaml }}"
+
+    - name: Give every requested NodeSet a fixture release image
+      # The create workflow mandates an explicit release image per NodeSet
+      # (the control-plane image is intentionally not a fallback), so the
+      # fixture ClusterOrder is enriched before being handed to the flow.
+      ansible.builtin.set_fact:
+        test_cluster_order: >-
+          {{ test_cluster_order_raw | combine({'spec': {'nodeRequests':
+              test_cluster_order_raw.spec.nodeRequests
+              | map('combine', {'releaseImage': cluster_ssh_bundle_node_release_image})
+              | list}}, recursive=true) }}
+
+    - name: Set test variables for the baseline workflow run
+      ansible.builtin.set_fact:
+        osac_job_vars:
+          resource: "{{ test_cluster_order }}"
+        cluster_working_namespace: cluster-test-cluster-work
+        cluster_settings_default_credentials_secret_name: "{{ cluster_ssh_bundle_default_secret }}"
+        install_step_external_access_override:
+          name: osac.workflows.workflow_helpers
+          tasks_from: noop.yml
+        install_step_retrieve_kubeconfig_override:
+          name: osac.workflows.workflow_helpers
+          tasks_from: noop.yml
+        agent_instance_type_label: osac.openshift.io/instance_type
+        agent_node_set_label: osac.openshift.io/node-set
+        install_step_wait_for_cluster_operators_override:
+          name: osac.workflows.workflow_helpers
+          tasks_from: noop.yml
+
+- name: Import CaaS cluster create workflow (ssh bundle baseline)
+  ansible.builtin.import_playbook: osac.workflows.cluster.create
+
+- name: Verify the provider-default bundle bytes
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    cluster_ssh_bundle_key_one: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo ci-osac-multi-key-one@example.com"
+    cluster_ssh_bundle_key_two: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC80pJWfdJzXvo3SIsL+85IOpR+bK4+LRpIJxtPBqfIz+c2ILqSbMdhNt3pjl9j1YcjEa9HRWVLqryY\
+      5MYFKnsaFZWnLGBImPe7OQyIBn5gCsDLjiayH3cFo3ogCiqhyOVQUhl+x84zJXaWv/+acL571DENvu4PD/v8gR/MimVOt/jSWBs1RjecTEvCP8xdDdWqNioU3q0yzCDnRt9MHhDq1xbNyjo\
+      03TGSju8jCZeZJDtcebCSjzVYfmFfvBLBGhOyGCGU3Nf46EplEf87s/Zf6GwUzUSpICNLcflCnC8mRw9C1Q4Qg57jKfqYZIETuxFfLzZ96bsw19sFZ4sIKlPr ci-osac-multi-key-two\
+      @example.com"
+    cluster_ssh_bundle_bundle_joined: "{{ cluster_ssh_bundle_key_one ~ '\n' ~ cluster_ssh_bundle_key_two }}"
+
+  tasks:
+    - name: Read back the HostedCluster SSH key Secret
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        namespace: cluster-test-cluster-work
+        name: sshkey-cluster-test-cluster
+      register: cluster_ssh_bundle_secret
+
+    - name: Assert the decoded entry equals the exact LF-joined bundle
+      ansible.builtin.assert:
+        that:
+          - cluster_ssh_bundle_secret.resources | length == 1
+          - cluster_ssh_bundle_secret.resources[0].data['id_rsa.pub'] is defined
+          - >-
+            cluster_ssh_bundle_secret.resources[0].data['id_rsa.pub'] | b64decode
+            == cluster_ssh_bundle_bundle_joined
+        success_msg: "Provider-default bundle reached the HostedCluster Secret byte-for-byte"
+        fail_msg: >-
+          sshkey-cluster-test-cluster does not hold the exact LF-joined
+          provider-default bundle
+
+    - name: Read back the HostedCluster
+      kubernetes.core.k8s_info:
+        api_version: hypershift.openshift.io/v1beta1
+        kind: HostedCluster
+        namespace: cluster-test-cluster-work
+        name: test-cluster
+      register: cluster_ssh_bundle_hosted
+
+    - name: Assert the HostedCluster references the SSH key Secret
+      ansible.builtin.assert:
+        that:
+          - cluster_ssh_bundle_hosted.resources | length == 1
+          - cluster_ssh_bundle_hosted.resources[0].spec.sshKey.name == 'sshkey-cluster-test-cluster'
+        success_msg: "HostedCluster spec.sshKey references the bundle Secret"
+        fail_msg: "HostedCluster was not created or does not reference the bundle Secret"

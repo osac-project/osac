@@ -106,7 +106,7 @@ def run_tasks(
                 },
                 "vars": {
                     "ocp_release_image": "quay.io/example/control-plane:4.20",
-                    "hosted_cluster_settings": {"pull_secret": "{}", "ssh_public_key": "fixture-key"},
+                    "hosted_cluster_settings": {"pull_secret": "{}", "ssh_public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJZ/AiBRbCDpLOYLUSaMGOsb9eV09S5GShf6y/G4h1Ag unit-acm-workflow@example.com"},
                 },
             }
         ]

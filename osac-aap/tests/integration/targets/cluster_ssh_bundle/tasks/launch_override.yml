@@ -1,0 +1,181 @@
+---
+# OSAC-4843: an SSH key supplied by the operator launch variable (resolved
+# from the Cluster's registered SSH-key Secret) must replace the entire
+# provider-default bundle, never merge with it. The default credentials
+# Secret still carries the two-key bundle; the launch input is a single
+# different key.
+
+- name: Cluster SSH bundle - launch override setup
+  hosts: localhost
+  gather_facts: false
+  vars_files:
+    - ../../../common_vars.yml
+
+  vars:
+    cluster_ssh_bundle_default_secret: cluster-credentials-ssh-bundle
+    cluster_ssh_bundle_key_one: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo ci-osac-multi-key-one@example.com"
+    cluster_ssh_bundle_key_two: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC80pJWfdJzXvo3SIsL+85IOpR+bK4+LRpIJxtPBqfIz+c2ILqSbMdhNt3pjl9j1YcjEa9HRWVLqryY\
+      5MYFKnsaFZWnLGBImPe7OQyIBn5gCsDLjiayH3cFo3ogCiqhyOVQUhl+x84zJXaWv/+acL571DENvu4PD/v8gR/MimVOt/jSWBs1RjecTEvCP8xdDdWqNioU3q0yzCDnRt9MHhDq1xbNyjo\
+      03TGSju8jCZeZJDtcebCSjzVYfmFfvBLBGhOyGCGU3Nf46EplEf87s/Zf6GwUzUSpICNLcflCnC8mRw9C1Q4Qg57jKfqYZIETuxFfLzZ96bsw19sFZ4sIKlPr ci-osac-multi-key-two\
+      @example.com"
+    cluster_ssh_bundle_launch_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJZ/AiBRbCDpLOYLUSaMGOsb9eV09S5GShf6y/G4h1Ag ci-osac-launch-override@example.\
+      com"
+    cluster_ssh_bundle_node_release_image: fixture-release.example.com/osac-bundle-fixture/osac:fixture
+    cluster_ssh_bundle_pull_secret: '{"auths":{"ssh-bundle.invalid":{"auth":"c2gtYnVuZGxlOmZpeHR1cmU="}}}'
+
+  tasks:
+    - name: Ensure the working namespace exists
+      # setup_test_env.sh pre-provisions this namespace; the create workflow
+      # only resolves its name, so a standalone scenario run recreates it.
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: cluster-test-cluster-work
+
+    - name: Delete leftover resources from a previous scenario run
+      # Each scenario must observe the bytes its own workflow run wrote, not
+      # an identical-resource idempotent no-op from an earlier scenario. The
+      # shared namespace itself is left in place.
+      kubernetes.core.k8s:
+        state: absent
+        wait: true
+        definition: >-
+          {{ {'apiVersion': item[0], 'kind': item[1],
+              'metadata': {'name': item[2], 'namespace': 'cluster-test-cluster-work'}} }}
+      loop:
+        - [v1, Secret, sshkey-cluster-test-cluster]
+        - [v1, Secret, pullsecret-cluster-test-cluster]
+        - [hypershift.openshift.io/v1beta1, HostedCluster, test-cluster]
+        - [hypershift.openshift.io/v1beta1, NodePool, nodepool-test-cluster-workers]
+
+    - name: Delete the dedicated default credentials Secret
+      # k8s merges never remove an existing ssh_public_key entry, so each
+      # scenario must recreate the Secret to observe its own arrangement.
+      kubernetes.core.k8s:
+        state: absent
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ cluster_ssh_bundle_default_secret }}"
+            namespace: default
+
+    - name: Keep the launch override key as a host fact
+      # Play-level vars do not survive the play boundary: the import's lazy
+      # reference would resolve to an empty launch variable mid-workflow.
+      # Host facts persist into the imported workflow play.
+      ansible.builtin.set_fact:
+        cluster_ssh_bundle_launch_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJZ/AiBRbCDpLOYLUSaMGOsb9eV09S5GShf6y/G4h1Ag ci-osac-launch-override@example.com"
+
+    - name: Apply HostedCluster and NodePool fixture CRDs
+      kubernetes.core.k8s:
+        state: present
+        definition: "{{ lookup('ansible.builtin.file', '../files/' ~ item) }}"
+      loop:
+        - hostedclusters.crd.yaml
+        - nodepools.crd.yaml
+
+    - name: Ensure the HyperShift agent namespace exists
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: hardware-inventory
+
+    - name: Create the dedicated default credentials Secret with the two-key bundle
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Secret
+          metadata:
+            name: "{{ cluster_ssh_bundle_default_secret }}"
+            namespace: default
+          data:
+            pull_secret: "{{ cluster_ssh_bundle_pull_secret | b64encode }}"
+            ssh_public_key: "{{ (cluster_ssh_bundle_key_one ~ '\n'
+              ~ cluster_ssh_bundle_key_two) | b64encode }}"
+      no_log: true
+
+    - name: Read CaaS ClusterOrder fixture
+      ansible.builtin.set_fact:
+        test_cluster_order_raw: "{{ lookup('file', '../../../fixtures/clusterorder-ci-test.yaml') | from_yaml }}"
+
+    - name: Give every requested NodeSet a fixture release image
+      # The create workflow mandates an explicit release image per NodeSet
+      # (the control-plane image is intentionally not a fallback), so the
+      # fixture ClusterOrder is enriched before being handed to the flow.
+      ansible.builtin.set_fact:
+        test_cluster_order: >-
+          {{ test_cluster_order_raw | combine({'spec': {'nodeRequests':
+              test_cluster_order_raw.spec.nodeRequests
+              | map('combine', {'releaseImage': cluster_ssh_bundle_node_release_image})
+              | list}}, recursive=true) }}
+
+    - name: Set test variables for the launch override workflow run
+      ansible.builtin.set_fact:
+        osac_job_vars:
+          resource: "{{ test_cluster_order }}"
+        cluster_working_namespace: cluster-test-cluster-work
+        cluster_settings_default_credentials_secret_name: "{{ cluster_ssh_bundle_default_secret }}"
+        install_step_external_access_override:
+          name: osac.workflows.workflow_helpers
+          tasks_from: noop.yml
+        install_step_retrieve_kubeconfig_override:
+          name: osac.workflows.workflow_helpers
+          tasks_from: noop.yml
+        agent_instance_type_label: osac.openshift.io/instance_type
+        agent_node_set_label: osac.openshift.io/node-set
+        install_step_wait_for_cluster_operators_override:
+          name: osac.workflows.workflow_helpers
+          tasks_from: noop.yml
+
+- name: Import CaaS cluster create workflow (launch key replaces the default)
+  ansible.builtin.import_playbook: osac.workflows.cluster.create
+  vars:
+    ssh_public_key: "{{ cluster_ssh_bundle_launch_key }}"
+
+- name: Verify only the launch key reached the HostedCluster Secret
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    cluster_ssh_bundle_key_one: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHPBQN+RDM8RDva2iiZjnuOYGGdFUI4t4bX1JefSZWgo ci-osac-multi-key-one@example.com"
+    cluster_ssh_bundle_key_two: "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC80pJWfdJzXvo3SIsL+85IOpR+bK4+LRpIJxtPBqfIz+c2ILqSbMdhNt3pjl9j1YcjEa9HRWVLqryY\
+      5MYFKnsaFZWnLGBImPe7OQyIBn5gCsDLjiayH3cFo3ogCiqhyOVQUhl+x84zJXaWv/+acL571DENvu4PD/v8gR/MimVOt/jSWBs1RjecTEvCP8xdDdWqNioU3q0yzCDnRt9MHhDq1xbNyjo\
+      03TGSju8jCZeZJDtcebCSjzVYfmFfvBLBGhOyGCGU3Nf46EplEf87s/Zf6GwUzUSpICNLcflCnC8mRw9C1Q4Qg57jKfqYZIETuxFfLzZ96bsw19sFZ4sIKlPr ci-osac-multi-key-two\
+      @example.com"
+    cluster_ssh_bundle_launch_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJZ/AiBRbCDpLOYLUSaMGOsb9eV09S5GShf6y/G4h1Ag ci-osac-launch-override@example.\
+      com"
+
+  tasks:
+    - name: Read back the HostedCluster SSH key Secret
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        namespace: cluster-test-cluster-work
+        name: sshkey-cluster-test-cluster
+      register: cluster_ssh_bundle_secret
+
+    - name: Assert the entry holds exactly the launch key
+      ansible.builtin.assert:
+        that:
+          - cluster_ssh_bundle_secret.resources | length == 1
+          - >-
+            cluster_ssh_bundle_secret.resources[0].data['id_rsa.pub'] | b64decode
+            == cluster_ssh_bundle_launch_key
+          - >-
+            cluster_ssh_bundle_secret.resources[0].data['id_rsa.pub'] | b64decode
+            is not search('ci-osac-multi-key-one@example.com')
+          - >-
+            cluster_ssh_bundle_secret.resources[0].data['id_rsa.pub'] | b64decode
+            is not search('ci-osac-multi-key-two@example.com')
+        success_msg: "The launch key replaced the entire default bundle"
+        fail_msg: >-
+          The launch key did not fully replace the provider-default bundle in
+          sshkey-cluster-test-cluster

@@ -48,6 +48,11 @@
       name: osac.service.cluster_settings
       tasks_from: main.yml
 
+    # The create workflow owns SSH public-key validation: cluster_settings
+    # must never fail delete or post-install jobs on credential values they
+    # do not consume, so validation is opt-in from the create path only.
+    cluster_settings_validate_ssh_key: true
+
   collections:
     - osac.workflows
     - osac.service

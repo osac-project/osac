@@ -624,6 +624,8 @@ provider-enabled cluster and are not exercised by Kind dev-full.
 
 **Prerequisites** (`dev-full` checks these with `scripts/dev-full/kind-runtime.sh check`):
 
+- **Both Kind profiles** require Kubernetes >= 1.30 (`ValidatingAdmissionPolicy`
+  v1); the dev config pins `kindest/node:v1.32.2` to enforce this floor.
 - **Both Kind profiles** need `python3` on `PATH` for `make install-infra` and
   full deployments.
 - A **rootful** container runtime, because KubeVirt chowns `/dev/kvm`:

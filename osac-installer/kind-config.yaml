@@ -5,6 +5,7 @@ kind: Cluster
 name: osac-dev
 nodes:
   - role: control-plane
+    image: kindest/node:v1.32.2
     extraPortMappings:
       # Envoy Gateway ingress (HTTPS) — mapped to NodePort 30443
       - containerPort: 30443

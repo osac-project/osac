@@ -576,6 +576,7 @@ func TestFindFreeHost(t *testing.T) {
 			"hostType":  "gpu-node",
 			"managedBy": "agent",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -635,6 +636,7 @@ func TestFindFreeHost(t *testing.T) {
 			"hostType":  "gpu-node",
 			"managedBy": "agent",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -818,6 +820,7 @@ func TestFindFreeHost(t *testing.T) {
 		host, err := m.FindFreeHost(ctx, map[string]string{
 			"osac.openshift.io/hardware-profile": "gpu-large",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -853,6 +856,7 @@ func TestFindFreeHost(t *testing.T) {
 			"osac.openshift.io/hardware-profile": "gpu-large",
 			"datacenter":                         "dc-west",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -973,6 +977,7 @@ func TestAssignHost(t *testing.T) {
 			"osac.openshift.io/hardware-profile": "gpu-large",
 			"datacenter":                         "dc-west",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error during FindFreeHost: %v", err)
 		}

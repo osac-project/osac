@@ -115,6 +115,54 @@ Catalog items also assume the relevant **artifacts** are already available:
 - **OpenShift artifacts** — release images and operators required for
   provisioning tenant clusters
 
+### Register a VM image with a minimum boot-volume size
+
+A Cloud Provider Admin with permission to publish disk images in the target
+tenant can set `spec.minimum_boot_volume_size_gib` at registration. Supply a
+whole number from 1 through 2,147,483,647 GiB, or omit the field. The value or
+its absence is immutable after registration. Older images without a minimum
+remain usable and require no backfill.
+
+Before registering an image with a minimum, finish rolling out Fulfillment
+with both VM creation and catalog save validation on every replica. Older
+replicas can skip enforcement or drop the field when rewriting an image. Use
+an `osac` CLI built with the updated API descriptor.
+
+Log into the public API with image publishing permissions. Save the following
+manifest as `boot-image.yaml`, substituting the image name, tenant and source
+reference for your deployment.
+
+```yaml
+'@type': type.googleapis.com/osac.public.v1.DiskImage
+metadata:
+  name: fedora-with-boot-minimum
+  tenant: shared
+spec:
+  source_type: SOURCE_TYPE_REGISTRY
+  source_ref: quay.io/containerdisks/fedora:41
+  guest_os_family: GUEST_OS_FAMILY_LINUX
+  architecture:
+    - ARCHITECTURE_AMD64
+  minimum_boot_volume_size_gib: 30
+```
+
+Run the command from the directory containing the saved manifest.
+
+```bash
+osac create -f boot-image.yaml
+```
+
+The direct command also accepts the minimum.
+
+```bash
+osac --tenant shared create diskimage --name fedora-with-boot-minimum \
+  --source-ref quay.io/containerdisks/fedora:41 --architecture amd64 \
+  --minimum-boot-volume-size-gib 30
+```
+
+Use `osac get diskimage` to see the minimum in the `MINIMUM_BOOT_VOLUME_SIZE_GIB`
+column, or `osac describe diskimage fedora-with-boot-minimum` to see it in the
+image details.
 
 ### File format
 

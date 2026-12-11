@@ -159,6 +159,30 @@ var _ = Describe("Table renderer", func() {
 		Entry("absent declaration is interpreted as incompatible", nil, "not declared (incompatible)", ""),
 	)
 
+	DescribeTable("Renders the DiskImage boot volume minimum",
+		func(ctx context.Context, minimum *int32, want string) {
+			items := []proto.Message{
+				publicv1.DiskImage_builder{
+					Id:       "di-123",
+					Metadata: publicv1.Metadata_builder{Tenant: "shared"}.Build(),
+					Spec:     publicv1.DiskImageSpec_builder{MinimumBootVolumeSizeGib: minimum}.Build(),
+				}.Build(),
+				privatev1.DiskImage_builder{
+					Id:       "di-123",
+					Metadata: privatev1.Metadata_builder{Tenant: "shared"}.Build(),
+					Spec:     privatev1.DiskImageSpec_builder{MinimumBootVolumeSizeGib: minimum}.Build(),
+				}.Build(),
+			}
+			for _, item := range items {
+				output := renderDiskImage(ctx, item)
+				Expect(output).To(MatchRegexp(`(?m)^NAME.*\bMINIMUM_BOOT_VOLUME_SIZE_GIB[ \t]+TENANT[ \t]*$`))
+				Expect(output).To(MatchRegexp(`(?m)^di-123\b.*[ \t]+` + want + `[ \t]+shared[ \t]*$`))
+			}
+		},
+		Entry("renders a registered minimum", proto.Int32(30), "30"),
+		Entry("renders an unset minimum as a dash", nil, "-"),
+	)
+
 	Describe("DELETING column", func() {
 		renderSubnets := func(ctx context.Context, items []*publicv1.Subnet) string {
 			// Create the object helpers for the type of the table and for lookups:

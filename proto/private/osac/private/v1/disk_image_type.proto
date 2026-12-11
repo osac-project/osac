@@ -114,8 +114,8 @@ message DiskImage {
 // Defines the desired configuration for a DiskImage.
 //
 // The spec contains admin-specified parameters that define the disk image. The `source_type`, `source_ref`,
-// and `guest_os_family` fields are immutable after creation. The `architecture`, `lifecycle`, `deprecation`,
-// and `uefi_secure_boot_compatible` fields may be updated.
+// `guest_os_family`, and `minimum_boot_volume_size_gib` fields are immutable after creation. The `architecture`,
+// `lifecycle`, `deprecation`, and `uefi_secure_boot_compatible` fields may be updated.
 message DiskImageSpec {
   // Type of source reference. Immutable after creation.
   SourceType source_type = 1 [(buf.validate.field).enum.defined_only = true];
@@ -143,6 +143,9 @@ message DiskImageSpec {
 
   // Whether the disk image is compatible with UEFI Secure Boot. Absence means incompatible.
   optional bool uefi_secure_boot_compatible = 7;
+
+  // Minimum boot-volume size in GiB, if declared. Immutable after creation.
+  optional int32 minimum_boot_volume_size_gib = 8 [(buf.validate.field).int32.gt = 0];
 }
 
 // Contains the system-provided status of a DiskImage.

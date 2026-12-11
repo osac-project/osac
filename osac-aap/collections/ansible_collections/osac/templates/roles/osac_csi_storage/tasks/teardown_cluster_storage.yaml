@@ -35,6 +35,7 @@
   kubernetes.core.k8s_info:
     kubeconfig: "{{ _remote_kubeconfig }}"
     validate_certs: "{{ false if (_remote_kubeconfig_insecure | default(false) | bool) else omit }}"
+    api_version: storage.k8s.io/v1
     kind: StorageClass
     label_selectors:
       - "osac.openshift.io/tenant={{ tenant_name }}"

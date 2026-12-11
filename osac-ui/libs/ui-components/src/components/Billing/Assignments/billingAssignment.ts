@@ -3,7 +3,7 @@ import {
   TenantBillingAssignmentConnectionState,
 } from '@osac/types/private';
 
-const PENDING_REMEDIATION_REASON = 'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED';
+export const PENDING_REMEDIATION_REASON = 'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED';
 
 export const isCurrentAssignment = (assignment: TenantBillingAssignment) =>
   !assignment.status?.effectiveToTimestamp;

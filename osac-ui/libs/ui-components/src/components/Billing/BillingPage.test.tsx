@@ -694,12 +694,12 @@ describe('BillingPage', () => {
       },
     });
 
-    expect(screen.queryByText(new RegExp(PENDING_REASON))).not.toBeInTheDocument();
     expect(
       await screen.findByText(
         "Set the account's native external ID field in the billing provider to the value shown below, then re-submit the assignment to re-verify.",
       ),
     ).toBeInTheDocument();
+    expect(screen.getByText(PENDING_REASON)).toBeInTheDocument();
     expect(screen.getByText('External billing account ID')).toBeInTheDocument();
     expectExternalIdOnlyIn(accountsTable(), linkedTenantsTable(), remediationPanel());
     expect(

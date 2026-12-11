@@ -1110,6 +1110,7 @@
   "ReadWriteOnce": "ReadWriteOnce",
   "ReadWriteOncePod": "ReadWriteOncePod",
   "Ready": "Ready",
+  "Reason": "Reason",
   "Red Hat": "Red Hat",
   "Refresh virtual networks": "Refresh virtual networks",
   "Register tenant": "Register tenant",

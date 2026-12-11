@@ -156,7 +156,7 @@ operator:
   enabled: true
   image:
     repository: ghcr.io/osac-project/osac-operator
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-b6f0a19
     pullPolicy: Always
   replicaCount: 1
   resources:
@@ -281,7 +281,7 @@ service:
   images:
     service:
       repository: ghcr.io/osac-project/fulfillment-service
-      tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+      tag: sha-b6f0a19
       pullPolicy: Always
     envoy:
       repository: ghcr.io/osac-project/envoy
@@ -383,7 +383,7 @@ aap:
       imagePullPolicy: IfNotPresent
   bootstrap:
     enabled: true
-    image: ghcr.io/osac-project/osac-aap:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    image: ghcr.io/osac-project/osac-aap:sha-b6f0a19
     backoffLimit: 15
     readinessConsecutiveSuccesses: 3
     gateway:
@@ -395,9 +395,9 @@ aap:
     secret: "config-as-code-ig"
     # Maximum number of add-on operator jobs allowed to run concurrently.
     addonOperatorMaxConcurrentJobs: 50
-    eeImage: ""
-    projectGitUri: ""
-    projectGitBranch: ""
+    eeImage: ghcr.io/osac-project/osac-aap:sha-b6f0a19
+    projectGitUri: https://github.com/osac-project/osac
+    projectGitBranch: b6f0a19c97a0cc192f25949482db4622a1790994
     # Override with the internal API Route when AAP runs on a separate cluster.
     fulfillmentInternalApiUrl: "https://fulfillment-internal-api:8001"
     remoteClusterKubeconfigSecretName: ""
@@ -462,7 +462,7 @@ ui:
   log:
     level: info
   images:
-    ui: ghcr.io/osac-project/osac-ui:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    ui: ghcr.io/osac-project/osac-ui:sha-b6f0a19
     pullPolicy: auto
 
 # --- Metering ---
@@ -473,7 +473,7 @@ ui:
 metering:
   image:
     repository: ghcr.io/osac-project/metering-service
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-b6f0a19
     pullPolicy: Always
   # Outside systems that read every tenant's heartbeat topics with their own
   # credentials. Each entry names one reader and no tenant; the reader name is
@@ -507,7 +507,7 @@ bmfCrds: {}
 bmf:
   image:
     repository: ghcr.io/osac-project/bare-metal-fulfillment-operator
-    tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    tag: sha-b6f0a19
     pullPolicy: Always
   replicaCount: 1
   resources:

@@ -114,3 +114,62 @@ def ensure_lab_bmi_instance_type(
         network_ports=[{"name": network_interface, "role": "fabric", "type": "Ethernet", "speed": "100Gbps"}],
         host_label_selector={key: value},
     )
+
+
+def _is_already_exists(error: subprocess.CalledProcessError) -> bool:
+    return bool(re.search(r"Code:\s*AlreadyExists", (error.stdout or "") + (error.stderr or "")))
+
+
+def _find_backend_id(private_grpc: GRPCClient, name: str) -> str | None:
+    for item in private_grpc.list_storage_backends():
+        if item.get("metadata", {}).get("name") == name:
+            return item["id"]
+    return None
+
+
+def ensure_lab_storage(
+    private_grpc: GRPCClient,
+    *,
+    backend_name: str,
+    provider: str,
+    endpoint: str,
+    username: str,
+    password: str,
+    nfs_tier: str | None,
+    block_tier: str | None,
+) -> None:
+    """Register the lab's storage backend and its NFS and BLOCK tiers, tolerating ones that already exist.
+
+    The password is redacted from every error raised here: grpcurl echoes the request, credentials
+    included, in the failed command and its output, so none of that is re-raised.
+    """
+    backend_id = _find_backend_id(private_grpc, backend_name)
+    if backend_id is None:
+        try:
+            backend_id = private_grpc.create_storage_backend(
+                name=backend_name, provider=provider, endpoint=endpoint, username=username, password=password
+            )
+        except subprocess.CalledProcessError as e:
+            if not _is_already_exists(e):
+                detail = ((e.stderr or "") + (e.stdout or "")).replace(password, "***")
+                raise RuntimeError(f"Failed to create storage backend '{backend_name}': {detail}") from None
+            backend_id = _find_backend_id(private_grpc, backend_name)
+            if backend_id is None:
+                raise RuntimeError(
+                    f"Storage backend '{backend_name}' reported AlreadyExists but is not listed"
+                ) from None
+
+    for tier, protocol in ((nfs_tier, "STORAGE_PROTOCOL_NFS"), (block_tier, "STORAGE_PROTOCOL_BLOCK")):
+        if not tier:
+            continue
+        try:
+            private_grpc.get_storage_tier(name=tier)
+            continue
+        except ValueError:
+            pass
+        try:
+            private_grpc.create_storage_tier(name=tier, backend_id=backend_id, protocol=protocol)
+        except subprocess.CalledProcessError as e:
+            if not _is_already_exists(e):
+                detail = ((e.stderr or "") + (e.stdout or "")).replace(password, "***")
+                raise RuntimeError(f"Failed to create storage tier '{tier}': {detail}") from None

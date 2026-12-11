@@ -31,7 +31,7 @@ from tests.e2e.core.keycloak_admin import (
     get_user_id,
     wait_for_organization,
 )
-from tests.e2e.core.lab_setup import ensure_external_ip_pool
+from tests.e2e.core.lab_setup import ensure_external_ip_pool, ensure_lab_storage
 from tests.e2e.core.metering import MeteringCollector
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env, poll_until, run, run_unchecked
@@ -179,8 +179,31 @@ def _quota_default_dimensions(default_storage_tier: str) -> tuple[str, ...]:
     )
 
 
+@pytest.fixture(scope="session")
+def lab_storage(private_grpc: GRPCClient) -> None:
+    """Register the lab's storage backend and tiers; a no-op unless OSAC_STORAGE_BACKEND_ENDPOINT is set."""
+    endpoint = os.environ.get("OSAC_STORAGE_BACKEND_ENDPOINT", "").strip()
+    if not endpoint:
+        return
+
+    def tier(var: str) -> str | None:
+        value = os.environ.get(var, "").strip()
+        return None if value in ("", "local") else value
+
+    ensure_lab_storage(
+        private_grpc,
+        backend_name=env("OSAC_STORAGE_BACKEND_NAME", "vast-lab"),
+        provider=env("OSAC_STORAGE_BACKEND_PROVIDER", "vast"),
+        endpoint=endpoint,
+        username=env("OSAC_STORAGE_BACKEND_USERNAME", ""),
+        password=env("OSAC_STORAGE_BACKEND_PASSWORD", ""),
+        nfs_tier=tier("OSAC_STORAGE_TIER"),
+        block_tier=tier("OSAC_STORAGE_BLOCK_TIER"),
+    )
+
+
 @pytest.fixture(scope="session", autouse=True)
-def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str) -> None:
+def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str, lab_storage: None) -> None:
     """Set generous default quota limits before the suite creates anything.
 
     Quota is enforced in the request path when the deployment enables it: a

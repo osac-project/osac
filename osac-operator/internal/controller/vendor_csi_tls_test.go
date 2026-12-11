@@ -174,8 +174,14 @@ func startVendorCSITestServer(t *testing.T, cert *tls.Certificate, maxVersion ui
 	server := grpc.NewServer(options...)
 	receiver := &vendorCSITestReceiver{}
 	csi.RegisterControllerServer(server, receiver)
-	go func() { _ = server.Serve(listener) }()
-	t.Cleanup(server.Stop)
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		server.Stop()
+		if err := <-serveErr; err != nil && err != grpc.ErrServerStopped {
+			t.Errorf("serve vendor CSI test: %v", err)
+		}
+	})
 	return net.JoinHostPort("localhost", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)), receiver
 }
 

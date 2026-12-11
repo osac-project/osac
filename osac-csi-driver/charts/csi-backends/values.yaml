@@ -35,10 +35,10 @@ vast:
       tls:
         # Leave empty for an OpenShift service-serving certificate.
         existingSecret: ""
-      envoy:
+      haproxy:
         image:
-          repository: docker.io/envoyproxy/envoy
-          tag: v1.40.2
+          repository: registry.access.redhat.com/hi/haproxy
+          tag: 3.0.32-1796945064
           pullPolicy: IfNotPresent
         resources:
           requests:

@@ -65,28 +65,27 @@ def check_vendor() -> None:
     ]
     pod = nfs["spec"]["template"]["spec"]
     containers = {c["name"]: c for c in pod["containers"]}
-    assert set(containers) == {"vast-csi", "envoy"}
+    assert set(containers) == {"vast-csi", "haproxy"}
     vendor = containers["vast-csi"]
     assert not vendor.get("ports")
     upstream = "tcp://127.0.0.1:50052"
     assert {"name": "CSI_ENDPOINT", "value": upstream} in vendor["env"]
     assert "csi-serving-cert" not in {m["name"] for m in vendor.get("volumeMounts", [])}
-    assert any(m["name"] == "csi-serving-cert" for m in containers["envoy"]["volumeMounts"])
+    haproxy = containers["haproxy"]
+    assert haproxy["image"] == "registry.access.redhat.com/hi/haproxy:3.0.32-1796945064"
+    assert haproxy["ports"] == [{"name": "csi-grpc-tls", "containerPort": 8443, "protocol": "TCP"}]
+    assert haproxy["securityContext"]["readOnlyRootFilesystem"]
+    mounts = {mount["name"]: mount for mount in haproxy["volumeMounts"]}
+    assert mounts["csi-serving-cert"] == {
+        "name": "csi-serving-cert", "mountPath": "/etc/haproxy/tls", "readOnly": True,
+    }
+    assert mounts["csi-haproxy-runtime"]["mountPath"] == "/run/haproxy"
+    assert "csi-haproxy-runtime" not in {m["name"] for m in vendor.get("volumeMounts", [])}
+    assert not pod["automountServiceAccountToken"]
 
-    config = resource(mixed, "ConfigMap", NFS + "-envoy")["data"]
-    envoy = yaml.safe_load(config["envoy.yaml"])
-    chain = envoy["static_resources"]["listeners"][0]["filter_chains"][0]
-    tls = chain["transport_socket"]["typed_config"]["common_tls_context"]
-    assert tls["alpn_protocols"] == ["h2"]
-    assert tls["tls_params"]["tls_minimum_protocol_version"] == "TLSv1_3"
-    assert tls["tls_certificate_sds_secret_configs"][0]["sds_config"]["path_config_source"]["path"].endswith(
-        "/sds.yaml"
-    )
-    sds = yaml.safe_load(config["sds.yaml"])["resources"][0]["tls_certificate"]
-    assert sds["watched_directory"]["path"] == "/etc/envoy/tls"
-    assert envoy["static_resources"]["clusters"][0]["load_assignment"]["endpoints"][0]["lb_endpoints"][0][
-        "endpoint"
-    ]["address"]["socket_address"] == {"address": "127.0.0.1", "port_value": 50052}
+    config = resource(mixed, "ConfigMap", NFS + "-haproxy")["data"]
+    assert "rotate-cert.lua" in config
+    assert nfs["spec"]["template"]["metadata"]["annotations"]["checksum/haproxy-config"]
 
     nfs_only = render(
         BACKENDS,
@@ -112,7 +111,7 @@ def check_vendor() -> None:
         raise AssertionError("legacy VAST NFS plugin must fail with migration instructions")
     legacy_nfs = render(
         BACKENDS, *block_values, "vast.protocols.nfs.enabled=true",
-        "vast.protocols.nfs.tls=null", "vast.protocols.nfs.envoy=null",
+        "vast.protocols.nfs.tls=null", "vast.protocols.nfs.haproxy=null",
     )
     assert legacy_nfs == mixed
 

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Callable
 from uuid import uuid4
 
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
+    _GRPCURL_NOT_FOUND_EXIT_CODE,
     wait_for_grpc_absence,
     wait_for_security_group_deletion,
     wait_for_subnet_cr,
@@ -88,6 +90,13 @@ def create_and_wait_for_subnet(
 def delete_and_wait_for_subnet(
     grpc: GRPCClient, k8s_hub_client: K8sClient, subnet_id: str, subnet_cr_name: str | None
 ) -> None:
+    def delete_subnet() -> None:
+        try:
+            grpc.delete_subnet(subnet_id=subnet_id)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != _GRPCURL_NOT_FOUND_EXIT_CODE:
+                raise
+
     wait_for_cr_deletion: Callable[[], None] | None = None
     if subnet_cr_name is not None:
 
@@ -98,7 +107,7 @@ def delete_and_wait_for_subnet(
     _delete_and_wait_for_network_resource(
         resource_id=subnet_id,
         resource_kind=WaitResourceKind.SUBNET,
-        delete=lambda: grpc.delete_subnet(subnet_id=subnet_id),
+        delete=delete_subnet,
         wait_for_cr_deletion=wait_for_cr_deletion,
         get_resource=lambda: grpc.get_subnet(subnet_id=subnet_id),
     )

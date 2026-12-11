@@ -231,6 +231,21 @@ def test_network_cleanup_waits_for_exact_id(
     grpc.list_security_group_ids.assert_not_called()
 
 
+def test_subnet_cleanup_continues_when_repeated_delete_returns_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    grpc = Mock()
+    not_found = runner.CommandFailed(69, ["grpcurl"], stderr="Code: NotFound")
+    grpc.delete_subnet.side_effect = not_found
+    grpc.get_subnet.side_effect = not_found
+    sleep = Mock()
+    monkeypatch.setattr(runner.time, "sleep", sleep)
+
+    networking_lifecycle_helpers.delete_and_wait_for_subnet(grpc, Mock(), "subnet-id", None)
+
+    grpc.delete_subnet.assert_called_once_with(subnet_id="subnet-id")
+    grpc.get_subnet.assert_called_once_with(subnet_id="subnet-id")
+    sleep.assert_not_called()
+
+
 @pytest.mark.parametrize("phase", ["attachment_delete", "attachment_get", "ip_delete", "ip_get"])
 @pytest.mark.parametrize("returncode", [1, 69, 71])
 def test_external_ssh_cleanup_requires_grpc_not_found_exit_code(

@@ -11,6 +11,7 @@ import pytest
 
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
+    _GRPCURL_NOT_FOUND_EXIT_CODE,
     unique_name,
     wait_for_cr,
     wait_for_deletion,
@@ -21,7 +22,7 @@ from tests.e2e.core.helpers import (
     wait_for_subnet_grpc_removal,
 )
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import poll_until, run
+from tests.e2e.core.runner import poll_until, run, time
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.mcp.client import MCPClient, MCPToolError
 from tests.e2e.networking.vmaas import stack
@@ -41,6 +42,8 @@ _REQUIRED_TOOLS = {
 }
 
 _UNKNOWN_CREATE_DETAIL = re.compile(r"^ComputeInstance ID (?P<id>[^ ]+) may exist; use get_resource to check it\.$")
+_CONFIRMATION_RETRIES = 3
+_CONFIRMATION_RETRY_DELAY = 2
 
 
 def _discover_id(client: MCPClient, resource_type: str, *, by_id: str | None = None, by_name: str | None = None) -> str:
@@ -141,19 +144,29 @@ def _candidate_compute_instance_id(error: MCPToolError) -> str | None:
 def _confirmed_candidate_compute_instance(
     grpc: GRPCClient, *, candidate_id: str, project: str
 ) -> dict[str, Any] | None:
-    try:
-        response = grpc.get_compute_instance(ci_id=candidate_id)
-    except subprocess.CalledProcessError as exc:
-        output = ((exc.stdout or "") + (exc.stderr or "")).lower()
-        if "notfound" in output.replace(" ", ""):
-            return None
-        raise
+    for attempt in range(_CONFIRMATION_RETRIES):
+        try:
+            response = grpc.get_compute_instance(ci_id=candidate_id)
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE:
+                return None
+            if attempt == _CONFIRMATION_RETRIES - 1:
+                raise
+            time.sleep(_CONFIRMATION_RETRY_DELAY)
+            continue
 
-    instance = response.get("object", {})
-    metadata = instance.get("metadata", {})
-    if instance.get("id") != candidate_id or metadata.get("project") != project:
-        raise RuntimeError(f"Candidate ComputeInstance {candidate_id} did not match the test project")
-    return instance
+        instance = response.get("object", {})
+        metadata = instance.get("metadata", {})
+        if instance.get("id") != candidate_id or metadata.get("project") != project:
+            raise RuntimeError(f"Candidate ComputeInstance {candidate_id} did not match the test project")
+        return instance
+    raise RuntimeError(f"Could not confirm ComputeInstance {candidate_id}")
+
+
+def _compute_instance_cleanup_cr_name(k8s: K8sClient, *, uuid: str, current_name: str | None) -> str | None:
+    if current_name is not None:
+        return current_name
+    return k8s.get_compute_instance_name(uuid=uuid, checked=False) or None
 
 
 def _wait_for_compute_instance_cr_removal(k8s: K8sClient, *, uuid: str) -> None:
@@ -301,7 +314,9 @@ def test_deployed_vm_lifecycle_and_write_safety(
                 grpc, candidate_id=instance_id, project=mcp_project["name"]
             )
             if candidate is not None:
-                compute_instance_name = candidate["metadata"]["name"]
+                compute_instance_name = _compute_instance_cleanup_cr_name(
+                    k8s_hub_client, uuid=instance_id, current_name=compute_instance_name
+                )
                 grpc.delete_compute_instance(ci_id=instance_id)
         if compute_instance_name is not None:
             _wait_for_compute_instance_cr_removal(k8s_hub_client, uuid=instance_id)

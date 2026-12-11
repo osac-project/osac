@@ -13,6 +13,10 @@ image:
 
 replicaCount: 1
 
+# Optional pod hostAliases (e.g. resolve an imported hub API hostname that
+# CoreDNS cannot see, while keeping the kubeconfig server name for TLS SANs).
+hostAliases: []
+
 resources:
   limits:
     cpu: 500m

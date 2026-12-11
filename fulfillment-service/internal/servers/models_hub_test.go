@@ -127,6 +127,105 @@ func TestIsEligibleModelPlacement(t *testing.T) {
 	}
 }
 
+func TestIsEligibleModelPlacementFallsBackToSpecWhenUnobserved(t *testing.T) {
+	conditions := []*privatev1.WorkloadClusterCondition{
+		privatev1.WorkloadClusterCondition_builder{Type: "Available", Status: "True"}.Build(),
+		privatev1.WorkloadClusterCondition_builder{Type: "Unreachable", Status: "False"}.Build(),
+		privatev1.WorkloadClusterCondition_builder{Type: "LabelsReconciled", Status: "True"}.Build(),
+	}
+	specCluster := func(labels map[string]string, role privatev1.AIGridRole, observed *privatev1.MaasSpokeObservation) *privatev1.WorkloadCluster {
+		spec := privatev1.WorkloadClusterSpec_builder{
+			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
+				ManagedClusterLabels: labels, Role: role,
+			}.Build(),
+		}
+		status := privatev1.WorkloadClusterStatus_builder{Conditions: conditions}
+		if observed != nil {
+			status.MaasSpoke = observed
+		}
+		return privatev1.WorkloadCluster_builder{
+			Id: "spoke-a", Metadata: privatev1.Metadata_builder{Name: "spoke-a"}.Build(),
+			Spec: spec.Build(), Status: status.Build(),
+		}.Build()
+	}
+	inference := privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE
+	tests := []struct {
+		name    string
+		cluster *privatev1.WorkloadCluster
+		want    bool
+	}{
+		{
+			name:    "unobserved spoke falls back to spec labels and role",
+			cluster: specCluster(map[string]string{"ai-grid/enabled": "true"}, inference, nil),
+			want:    true,
+		},
+		{
+			name:    "unobserved spoke without enabled label is not eligible",
+			cluster: specCluster(map[string]string{"ai-grid/site": "dc1"}, inference, nil),
+		},
+		{
+			name: "explicitly observed disabled state wins over spec",
+			cluster: specCluster(map[string]string{"ai-grid/enabled": "true"}, inference,
+				privatev1.MaasSpokeObservation_builder{AiGridEnabled: false, AiGridRole: inference}.Build()),
+		},
+		{
+			name: "observed enabled spoke ignores spec",
+			cluster: specCluster(map[string]string{"ai-grid/enabled": "false"}, inference,
+				privatev1.MaasSpokeObservation_builder{AiGridEnabled: true, AiGridRole: inference}.Build()),
+			want: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isEligibleModelPlacement(tt.cluster); got != tt.want {
+				t.Fatalf("isEligibleModelPlacement() = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIsEligibleModelPlacementSpecFallbackCanBeDisabled(t *testing.T) {
+	// With AI_GRID_SPOKE_SPEC_FALLBACK=0 (spokeSpecFallbackEnabled false),
+	// eligibility must come from controller observations only: unobserved
+	// spokes are ineligible even when their spec declares inference intent.
+	saved := spokeSpecFallbackEnabled
+	spokeSpecFallbackEnabled = false
+	defer func() { spokeSpecFallbackEnabled = saved }()
+
+	unobserved := privatev1.WorkloadCluster_builder{
+		Id:       "spoke-a",
+		Metadata: privatev1.Metadata_builder{Name: "spoke-a"}.Build(),
+		Spec: privatev1.WorkloadClusterSpec_builder{
+			MaasSpokeConfig: privatev1.MaasSpokeConfig_builder{
+				ManagedClusterLabels: map[string]string{"ai-grid/enabled": "true"},
+				Role:                 privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
+			}.Build(),
+		}.Build(),
+		Status: privatev1.WorkloadClusterStatus_builder{Conditions: []*privatev1.WorkloadClusterCondition{
+			privatev1.WorkloadClusterCondition_builder{Type: "Available", Status: "True"}.Build(),
+			privatev1.WorkloadClusterCondition_builder{Type: "Unreachable", Status: "False"}.Build(),
+			privatev1.WorkloadClusterCondition_builder{Type: "LabelsReconciled", Status: "True"}.Build(),
+		}}.Build(),
+	}.Build()
+	if isEligibleModelPlacement(unobserved) {
+		t.Fatal("unobserved spoke eligible while spec fallback is disabled, want false")
+	}
+	// Observed spokes keep working regardless of the gate.
+	observed := privatev1.WorkloadCluster_builder{
+		Id:       "spoke-b",
+		Metadata: privatev1.Metadata_builder{Name: "spoke-b"}.Build(),
+		Status: privatev1.WorkloadClusterStatus_builder{
+			MaasSpoke: privatev1.MaasSpokeObservation_builder{
+				AiGridEnabled: true, AiGridRole: privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE,
+			}.Build(),
+			Conditions: unobserved.GetStatus().GetConditions(),
+		}.Build(),
+	}.Build()
+	if !isEligibleModelPlacement(observed) {
+		t.Fatal("observed inference spoke ineligible while spec fallback is disabled, want true")
+	}
+}
+
 func placementWorkloadCluster(
 	name, role string, enabled bool, available, reachable, labelsReconciled, location, site string,
 ) *privatev1.WorkloadCluster {

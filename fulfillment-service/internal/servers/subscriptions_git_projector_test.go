@@ -46,6 +46,47 @@ func testPrivateSubscription() *privatev1.Subscription {
 	}.Build()
 }
 
+func TestSubscriptionsStatusObserverReportsSavedToGitWhenObservationsMissing(t *testing.T) {
+	ctx := context.Background()
+	// Lab condition: the registered MaaS Hub exists but never populates
+	// status.catalog_applications. Status must surface SavedToGit, not a
+	// permanent Pending HubUnavailable.
+	observer, err := NewSubscriptionsStatusObserver(staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
+		maasHubWorkloadClusterWithObservations("hub-id", nil),
+	}}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	if err != nil {
+		t.Fatalf("create status observer: %v", err)
+	}
+	statusValue, err := observer.Observe(ctx, "hub-id", testPrivateSubscription())
+	if err != nil {
+		t.Fatalf("observe Subscription status: %v", err)
+	}
+	if statusValue.GetPhase() != "Active" || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
+		t.Fatalf("status = %v, want Active/SavedToGit", statusValue)
+	}
+	if mirrored := statusValue.GetConditions()[1]; mirrored.GetType() != "Mirrored" || mirrored.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE || mirrored.GetReason() != "ObservationsUnavailable" {
+		t.Fatalf("Mirrored condition = %v, want False/ObservationsUnavailable", mirrored)
+	}
+}
+
+func TestSubscriptionsStatusObserverReportsHubUnavailableOnRealErrors(t *testing.T) {
+	ctx := context.Background()
+	// A real read failure (hub listing fails) must still surface
+	// Pending/HubUnavailable: SavedToGit is reserved for the soft
+	// no-hub/no-observations condition.
+	observer, err := NewSubscriptionsStatusObserver(failingWorkloadClustersLister{err: context.DeadlineExceeded}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	if err != nil {
+		t.Fatalf("create status observer: %v", err)
+	}
+	statusValue, err := observer.Observe(ctx, "hub-id", testPrivateSubscription())
+	if err != nil {
+		t.Fatalf("observe Subscription status: %v", err)
+	}
+	if statusValue.GetPhase() != "Pending" || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
+		t.Fatalf("status = %v, want Pending/HubUnavailable", statusValue)
+	}
+}
+
 func TestSubscriptionsGitProjectorReconcilesAndDeletesProjection(t *testing.T) {
 	ctx := context.Background()
 	writer := gitops.NewMemoryWriter(map[string][]byte{modelDeploymentPath("granite-3b"): []byte("kind: Deployment\n")})
@@ -65,8 +106,11 @@ func TestSubscriptionsGitProjectorReconcilesAndDeletesProjection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("observe Subscription status: %v", err)
 	}
-	if statusValue.GetPhase() != "Pending" || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
-		t.Fatalf("status = %v, want Pending/HubUnavailable", statusValue)
+	if statusValue.GetPhase() != "Active" || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
+		t.Fatalf("status = %v, want Active/SavedToGit", statusValue)
+	}
+	if mirrored := statusValue.GetConditions()[1]; mirrored.GetType() != "Mirrored" || mirrored.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_FALSE || mirrored.GetReason() != "ObservationsUnavailable" {
+		t.Fatalf("Mirrored condition = %v, want False/ObservationsUnavailable", mirrored)
 	}
 	if len(statusValue.GetAuthPolicies()) != 1 || statusValue.GetAuthPolicies()[0].GetId() != "tenant-a-access-policy" {
 		t.Fatalf("AuthPolicy status = %v", statusValue.GetAuthPolicies())

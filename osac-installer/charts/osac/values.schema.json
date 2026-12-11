@@ -777,6 +777,24 @@
         "global": {
           "type": "object",
           "description": "Helm-injected global values (passed automatically to subcharts)"
+        },
+        "hostAliases": {
+          "type": "array",
+          "description": "Optional pod hostAliases so the operator can resolve imported hub API hostnames CoreDNS cannot see while preserving TLS SANs.",
+          "default": [],
+          "items": {
+            "type": "object",
+            "required": ["ip", "hostnames"],
+            "additionalProperties": false,
+            "properties": {
+              "ip": {"type": "string", "description": "IP address for the host alias"},
+              "hostnames": {
+                "type": "array",
+                "minItems": 1,
+                "items": {"type": "string", "minLength": 1}
+              }
+            }
+          }
         }
       },
       "additionalProperties": false

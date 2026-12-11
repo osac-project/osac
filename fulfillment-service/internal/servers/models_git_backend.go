@@ -58,15 +58,22 @@ type gitModelsBackend struct {
 	modelsNamespace       string
 	gridNamespace         string
 	subscriptionNamespace string
+	// catalogOwnershipSoftFail gates the lab soft-fail that skips the
+	// Model ownership check when MaaS Hub catalog observations are
+	// missing/stale (errCatalogObservationsUnavailable). Default on; set
+	// AI_GRID_CATALOG_OWNERSHIP_SOFT_FAIL=0 to make missing observations
+	// block creates again in environments that rely on collision detection.
+	catalogOwnershipSoftFail bool
 }
 
 func newGitModelsBackend(writer gitops.Writer, logger *slog.Logger) *gitModelsBackend {
 	return &gitModelsBackend{
-		writer:                writer,
-		logger:                logger,
-		modelsNamespace:       envOrDefault("AI_GRID_MODELS_NAMESPACE", "ai-grid-internal-models"),
-		gridNamespace:         envOrDefault("AI_GRID_GRID_NAMESPACE", "redhat-ai-grid"),
-		subscriptionNamespace: envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", "models-as-a-service"),
+		writer:                   writer,
+		logger:                   logger,
+		modelsNamespace:          envOrDefault("AI_GRID_MODELS_NAMESPACE", "ai-grid-internal-models"),
+		gridNamespace:            envOrDefault("AI_GRID_GRID_NAMESPACE", "redhat-ai-grid"),
+		subscriptionNamespace:    envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", "models-as-a-service"),
+		catalogOwnershipSoftFail: envBoolOrDefault("AI_GRID_CATALOG_OWNERSHIP_SOFT_FAIL", true),
 	}
 }
 
@@ -561,12 +568,29 @@ func (b *gitModelsBackend) create(ctx context.Context, maasHubID string, model b
 	return created, err
 }
 
+// checkModelObjectsAvailable rejects Model creates whose Git objects would
+// collide with objects an Application outside the AI Grid catalog already
+// delivers. It reads the MaaS Hub's persisted catalog Application
+// observations; soft-fail policy: when those observations are simply
+// unavailable (errCatalogObservationsUnavailable) the check is skipped with a
+// warning so Git projection proceeds, while any other read failure still
+// blocks the create.
 func (b *gitModelsBackend) checkModelObjectsAvailable(ctx context.Context, maasHubID, id string) error {
 	if b.workloadClusters == nil {
 		return nil
 	}
 	reader, err := b.catalogReaderForMaaSHub(ctx, maasHubID)
 	if err != nil {
+		if errors.Is(err, errCatalogObservationsUnavailable) && b.catalogOwnershipSoftFail {
+			// Lab soft-fail: the only thing observations feed here is collision
+			// detection. Missing/stale observations (MaaS Hub observer not
+			// populating WorkloadCluster.status.catalog_applications) must not
+			// block Git projection — same intent as the SavedToGit observer
+			// path. Every other error is a real failure and still blocks.
+			b.logger.WarnContext(ctx, "skipping catalog ownership check; Application observations unavailable",
+				"model", id, "maas_hub_workload_cluster", maasHubID, "error", err)
+			return nil
+		}
 		return status.Errorf(codes.Unavailable, "could not check persisted catalog Application status for model %q", id)
 	}
 	owners, err := reader.SharedResources(ctx, []ObjectKey{

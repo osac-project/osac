@@ -159,6 +159,8 @@ operator:
     tag: latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
     pullPolicy: Always
   replicaCount: 1
+  # Optional pod hostAliases for imported hub API hostnames CoreDNS cannot resolve.
+  hostAliases: []
   resources:
     limits:
       cpu: 500m

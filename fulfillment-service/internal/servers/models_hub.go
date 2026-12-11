@@ -114,6 +114,28 @@ func RegisteredMaaSHubID(ctx context.Context, client privatev1.WorkloadClustersC
 	return registeredMaaSHubID(ctx, workloadClustersClientLister{client: client})
 }
 
+// errCatalogObservationsUnavailable reports that the registered MaaS Hub
+// WorkloadCluster carries no (or stale) catalog Application observations, e.g.
+// on lab clusters whose WorkloadCluster CRD never populates
+// status.catalog_applications. Callers that only need observations for
+// best-effort checks may soft-fail (log and continue) on this sentinel; every
+// other error from catalogStatusReaderForMaaSHub is a real failure and must
+// be surfaced.
+var errCatalogObservationsUnavailable = status.Error(codes.Unavailable, "AI Grid catalog Application observations are not available from Fulfillment")
+
+// aiGridSpokeEnabledLabel is the managed-cluster label, mirrored into
+// spec.maas_spoke_config.managed_cluster_labels (and observed as
+// status.maas_spoke.ai_grid_enabled by the hub controller), that marks a
+// spoke eligible for Model placement.
+const aiGridSpokeEnabledLabel = "ai-grid/enabled"
+
+// spokeSpecFallbackEnabled gates the lab soft-fail that infers Model
+// placement eligibility from spec.maas_spoke_config when the controller has
+// not observed status.maas_spoke. Enabled by default so lab clusters without
+// the spoke reconciler stay usable; set AI_GRID_SPOKE_SPEC_FALLBACK=0 in
+// environments where eligibility must come from controller observations only.
+var spokeSpecFallbackEnabled = envBoolOrDefault("AI_GRID_SPOKE_SPEC_FALLBACK", true)
+
 func catalogStatusReaderForMaaSHub(ctx context.Context, client workloadClustersLister, maasHubID string) (*CatalogStatusReader, error) {
 	hub, err := registeredMaaSHub(ctx, client)
 	if err != nil {
@@ -125,7 +147,7 @@ func catalogStatusReaderForMaaSHub(ctx context.Context, client workloadClustersL
 	observation := hub.GetStatus().GetCatalogApplications()
 	if observation == nil || observation.GetObservedAt() == nil ||
 		time.Since(observation.GetObservedAt().AsTime()) > catalogApplicationsObservationMaxAge {
-		return nil, status.Error(codes.Unavailable, "AI Grid catalog Application observations are not available from Fulfillment")
+		return nil, errCatalogObservationsUnavailable
 	}
 	return NewCatalogStatusReader(observation.GetApplications(), CatalogApps{
 		Namespace:     envOrDefault("AI_GRID_CATALOG_APP_NAMESPACE", DefaultCatalogAppNamespace),
@@ -173,11 +195,28 @@ func listMaaSSpokes(ctx context.Context, client workloadClustersLister, maasHubI
 }
 
 func isEligibleModelPlacement(cluster *privatev1.WorkloadCluster) bool {
-	spoke := cluster.GetStatus().GetMaasSpoke()
-	if spoke == nil || !spoke.GetAiGridEnabled() {
+	// Prefer status.maas_spoke (the controller's observation); it is
+	// authoritative once present, including an explicitly observed disabled
+	// state, which spec.maas_spoke_config cannot override. Lab soft-fail,
+	// gated by spokeSpecFallbackEnabled: when the observation is empty (spoke
+	// reconciler not deployed), fall back to declared spec.maas_spoke_config
+	// intent so Models can place on discovered inference spokes (Deploy stays
+	// enabled in the UI).
+	enabled := false
+	role := privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED
+	if spoke := cluster.GetStatus().GetMaasSpoke(); spoke != nil && (spoke.GetAiGridEnabled() || spoke.GetAiGridRole() != privatev1.AIGridRole_AI_GRID_ROLE_UNSPECIFIED) {
+		enabled = spoke.GetAiGridEnabled()
+		role = spoke.GetAiGridRole()
+	} else if cfg := cluster.GetSpec().GetMaasSpokeConfig(); cfg != nil && spokeSpecFallbackEnabled {
+		if labels := cfg.GetManagedClusterLabels(); labels[aiGridSpokeEnabledLabel] == "true" {
+			enabled = true
+		}
+		role = cfg.GetRole()
+	}
+	if !enabled {
 		return false
 	}
-	if role := spoke.GetAiGridRole(); role != privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE && role != privatev1.AIGridRole_AI_GRID_ROLE_COMBINED {
+	if role != privatev1.AIGridRole_AI_GRID_ROLE_INFERENCE && role != privatev1.AIGridRole_AI_GRID_ROLE_COMBINED {
 		return false
 	}
 	available, reachable, labelsReconciled := false, false, false

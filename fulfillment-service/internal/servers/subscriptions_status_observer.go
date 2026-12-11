@@ -103,13 +103,38 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 		statusValue = &publicv1.SubscriptionStatus{}
 	}
 	if reportErr != nil {
-		statusValue.Phase = "Pending"
-		statusValue.Conditions = []*publicv1.SubscriptionCondition{{
-			Type: "Ready", Status: publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
-			Reason:  proto.String("HubUnavailable"),
-			Message: proto.String("Git state is saved, but MaaS status could not be read from the registered MAAS_HUB WorkloadCluster."),
-		}}
-		o.logger.WarnContext(ctx, "cannot read AI Grid subscription status", "maas_hub_workload_cluster", maasHubID, "error", reportErr)
+		if isSoftStatusErr(reportErr) {
+			// Catalog Application observations are not populated on this lab's
+			// (or no) MaaS Hub, so Hub status cannot be mirrored. Desired state
+			// is already in Git; surface SavedToGit instead of a permanent
+			// Pending HubUnavailable that makes the UI look stuck. The
+			// companion Mirrored=False condition makes the unverified state
+			// machine-readable, and Auth policies / model registrations are
+			// left untouched: their live state is unverifiable and must not be
+			// reported as healthy.
+			saved := &publicv1.SubscriptionCondition{
+				Type: "Ready", Status: publicv1.ConditionStatus_CONDITION_STATUS_TRUE,
+				Reason:  proto.String("SavedToGit"),
+				Message: proto.String("Saved to Git; MaaS Hub catalog observations are unavailable, so live status cannot be mirrored."),
+			}
+			statusValue.Phase = "Active"
+			statusValue.Conditions = []*publicv1.SubscriptionCondition{saved, {
+				Type:   "Mirrored",
+				Status: publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
+				Reason: proto.String("ObservationsUnavailable"),
+				Message: proto.String("Live MaaS Hub status is not mirrored because catalog Application observations are unavailable; " +
+					"SavedToGit reflects Git persistence only, not reconciliation on the cluster."),
+			}}
+			o.logger.WarnContext(ctx, "cannot read AI Grid subscription status; reporting SavedToGit", "maas_hub_workload_cluster", maasHubID, "error", reportErr)
+		} else {
+			statusValue.Phase = "Pending"
+			statusValue.Conditions = []*publicv1.SubscriptionCondition{{
+				Type: "Ready", Status: publicv1.ConditionStatus_CONDITION_STATUS_FALSE,
+				Reason:  proto.String("HubUnavailable"),
+				Message: proto.String("Git state is saved, but MaaS status could not be read from the registered MAAS_HUB WorkloadCluster."),
+			}}
+			o.logger.WarnContext(ctx, "cannot read AI Grid subscription status", "maas_hub_workload_cluster", maasHubID, "error", reportErr)
+		}
 	}
 	privateStatus := &privatev1.SubscriptionStatus{}
 	if err := o.statusMapper.Copy(ctx, statusValue, privateStatus); err != nil {
@@ -134,9 +159,22 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 	return privateStatus, nil
 }
 
+// errMaaSHubUnavailable reports that no MaaS Hub WorkloadCluster could be
+// resolved at all, so there is nothing to mirror. Like
+// errCatalogObservationsUnavailable it soft-fails to SavedToGit in the
+// observer, because desired state is still saved to Git.
+var errMaaSHubUnavailable = status.Error(codes.Unavailable, "registered MAAS_HUB WorkloadCluster is unavailable")
+
+// isSoftStatusErr reports whether err means "no MaaS Hub / no catalog
+// observations to mirror" rather than a real read failure. Only the former
+// may be reported as SavedToGit; real failures surface HubUnavailable.
+func isSoftStatusErr(err error) bool {
+	return err != nil && (errors.Is(err, errCatalogObservationsUnavailable) || errors.Is(err, errMaaSHubUnavailable))
+}
+
 func (o *SubscriptionsStatusObserver) statusReports(ctx context.Context, maasHubID string) (map[string]ObjectReports, error) {
 	if maasHubID == "" {
-		return nil, status.Error(codes.Unavailable, "registered MAAS_HUB WorkloadCluster is unavailable")
+		return nil, errMaaSHubUnavailable
 	}
 	reader, err := catalogStatusReaderForMaaSHub(ctx, o.workloadClusters, maasHubID)
 	if err != nil {

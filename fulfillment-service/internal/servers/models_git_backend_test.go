@@ -11,6 +11,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"sigs.k8s.io/yaml"
 )
 
@@ -334,3 +335,98 @@ func testBackendModel(id string) backendModel {
 }
 
 func modelsInt32Ptr(value int32) *int32 { return &value }
+
+type staticWorkloadClustersLister struct {
+	items []*privatev1.WorkloadCluster
+}
+
+func (l staticWorkloadClustersLister) List(context.Context, *privatev1.WorkloadClustersListRequest) (*privatev1.WorkloadClustersListResponse, error) {
+	return privatev1.WorkloadClustersListResponse_builder{Total: int32(len(l.items)), Items: l.items}.Build(), nil
+}
+
+func maasHubWorkloadClusterWithObservations(id string, observation *privatev1.CatalogApplicationsObservation) *privatev1.WorkloadCluster {
+	status := privatev1.WorkloadClusterStatus_builder{}
+	if observation != nil {
+		status.CatalogApplications = observation
+	}
+	return privatev1.WorkloadCluster_builder{
+		Id:       id,
+		Metadata: privatev1.Metadata_builder{Name: id}.Build(),
+		Spec: privatev1.WorkloadClusterSpec_builder{
+			ClusterTypes: []privatev1.ClusterType{privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB},
+		}.Build(),
+		Status: status.Build(),
+	}.Build()
+}
+
+func TestGitModelsBackendCreateSoftFailsWhenCatalogObservationsMissing(t *testing.T) {
+	// Lab condition: a registered MaaS Hub whose WorkloadCluster status never
+	// populates catalog_applications. The ownership check must be skipped, not
+	// block the Git projection.
+	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), slog.New(slog.DiscardHandler))
+	backend.workloadClusters = staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
+		maasHubWorkloadClusterWithObservations("hub-id", nil),
+	}}
+	if _, err := backend.create(context.Background(), "hub-id", testBackendModel("granite-3b")); err != nil {
+		t.Fatalf("create with missing catalog observations: %v", err)
+	}
+}
+
+func TestGitModelsBackendCreateBlocksMissingObservationsWhenSoftFailDisabled(t *testing.T) {
+	// With AI_GRID_CATALOG_OWNERSHIP_SOFT_FAIL=0 (catalogOwnershipSoftFail
+	// false), missing observations must block the create again: environments
+	// that rely on collision detection cannot silently lose the check.
+	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), slog.New(slog.DiscardHandler))
+	backend.catalogOwnershipSoftFail = false
+	backend.workloadClusters = staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
+		maasHubWorkloadClusterWithObservations("hub-id", nil),
+	}}
+	_, err := backend.create(context.Background(), "hub-id", testBackendModel("granite-3b"))
+	if err == nil {
+		t.Fatal("create succeeded with missing observations while soft-fail is disabled, want Unavailable")
+	}
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("create error = %v, want Unavailable", err)
+	}
+}
+
+func TestGitModelsBackendCreateFailsWhenWorkloadClusterListFails(t *testing.T) {
+	// A real read failure (hub unreachable, permission error) must still block
+	// the create: soft-fail applies only to missing catalog observations.
+	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), slog.New(slog.DiscardHandler))
+	backend.workloadClusters = failingWorkloadClustersLister{err: context.DeadlineExceeded}
+	_, err := backend.create(context.Background(), "hub-id", testBackendModel("granite-3b"))
+	if err == nil {
+		t.Fatal("create succeeded while hub status could not be read, want Unavailable")
+	}
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("create error = %v, want Unavailable", err)
+	}
+}
+
+func TestGitModelsBackendCreateRejectsObjectsOwnedOutsideCatalog(t *testing.T) {
+	inference := "ai-grid-internal-models"
+	observation := privatev1.CatalogApplicationsObservation_builder{
+		ObservedAt: timestamppb.Now(),
+		Applications: []*privatev1.CatalogApplicationObservation{privatev1.CatalogApplicationObservation_builder{
+			Name: "tenant-operator", ApplicationSet: "tenant-operator", Cluster: "spoke-a",
+			Resources: []*privatev1.CatalogResourceObservation{privatev1.CatalogResourceObservation_builder{
+				Kind: "LLMInferenceService", Namespace: inference, Name: "granite-3b",
+			}.Build()},
+		}.Build()},
+	}.Build()
+	backend := newGitModelsBackend(gitops.NewMemoryWriter(nil), slog.New(slog.DiscardHandler))
+	backend.workloadClusters = staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
+		maasHubWorkloadClusterWithObservations("hub-id", observation),
+	}}
+	_, err := backend.create(context.Background(), "hub-id", testBackendModel("granite-3b"))
+	if err == nil {
+		t.Fatal("create succeeded for objects an outside Application already delivers, want AlreadyExists")
+	}
+	if status.Code(err) != codes.AlreadyExists {
+		t.Fatalf("create error = %v, want AlreadyExists", err)
+	}
+	if _, err := backend.create(context.Background(), "hub-id", testBackendModel("merlinite-7b")); err != nil {
+		t.Fatalf("create for a non-colliding model with live observations: %v", err)
+	}
+}

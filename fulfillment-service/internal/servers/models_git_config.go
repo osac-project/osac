@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -80,6 +81,17 @@ func NewModelsGitWriterFromEnv() (gitops.Writer, error) {
 
 func envOrDefault(name, fallback string) string {
 	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+// envBoolOrDefault reads a boolean setting from name, falling back when unset.
+// Recognized true values: 1, t, T, true, TRUE, True; false values: 0, f, F,
+// false, FALSE, False (strconv.ParseBool semantics). Any other value also
+// falls back, so a typo never silently disables a safety check.
+func envBoolOrDefault(name string, fallback bool) bool {
+	if value, err := strconv.ParseBool(strings.TrimSpace(os.Getenv(name))); err == nil {
 		return value
 	}
 	return fallback

@@ -21,6 +21,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
+	"os/exec"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,6 +53,7 @@ func TestRealmAuthorization(t *testing.T) {
 }
 
 var _ = Describe("Client credentials from a shipped realm", func() {
+	var tool string
 	for _, source := range []string{"chart", "prerequisites"} {
 		Context(source, Ordered, ContinueOnFailure, func() {
 			var (
@@ -66,13 +69,16 @@ var _ = Describe("Client credentials from a shipped realm", func() {
 			// each owns its tokens, RPC connection, server and handler counters.
 			// SpecTimeout includes BeforeAll, including when a single case is selected.
 			BeforeAll(func(ctx SpecContext) {
+				if tool == "" {
+					tool = realmContainerTool()
+				}
 				var err error
 				// Only explicit status/contract proof below reaches the test log.
 				// Validator diagnostics on unexpected claims must not disclose values.
 				logger, err = logging.NewLogger().SetWriter(io.Discard).Build()
 				Expect(err).ToNot(HaveOccurred())
-				txManager = startAuthorizationDatabase(ctx, logger)
-				fixture = startKeycloak(ctx, source)
+				txManager = startAuthorizationDatabase(ctx, tool, logger)
+				fixture = startKeycloak(ctx, tool, source)
 				caPool, err = trust.NewCertPool().SetLogger(logger).AddFile(fixture.certFile).Build()
 				Expect(err).ToNot(HaveOccurred())
 				tlsConfig = tlsconfig.NewClientTLSConfig()
@@ -231,11 +237,24 @@ var _ = Describe("Client credentials from a shipped realm", func() {
 	}
 })
 
+func realmContainerTool() string {
+	GinkgoHelper()
+	if tool := os.Getenv("CONTAINER_TOOL"); tool != "" {
+		return tool
+	}
+	tool, err := exec.LookPath("podman")
+	if err != nil {
+		tool, err = exec.LookPath("docker")
+		Expect(err).ToNot(HaveOccurred(), "Podman or Docker is required; this contract must not skip")
+	}
+	return tool
+}
+
 // Use the shipped database migrations and default role loader, as the service does.
 // No test-specific Role permissions or bindings are inserted into this fresh database.
-func startAuthorizationDatabase(ctx context.Context, logger *slog.Logger) database.TxManager {
+func startAuthorizationDatabase(ctx context.Context, tool string, logger *slog.Logger) database.TxManager {
 	GinkgoHelper()
-	container, err := database.NewContainer().SetLogger(logger).Build()
+	container, err := database.NewContainer().SetLogger(logger).SetTool(tool).Build()
 	if err != nil {
 		Fail("build disposable authorization database (details withheld)")
 	}

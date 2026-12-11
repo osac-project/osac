@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"unicode/utf8"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -29,6 +30,7 @@ import (
 
 const realmArtifactDrift = "shipped realm artifacts must have identical JSON content"
 const shippedRealmArtifactDrift = "shipped realms must match apart from the exact Helm-only AAP records"
+const realmArtifactParseError = "realm artifact must contain one valid JSON document without duplicate keys"
 
 // OSAC-7892 adds the AAP reader only to Helm. Insert its complete reviewed
 // records at their shipped positions in the expected prerequisites document,
@@ -126,6 +128,10 @@ func readRealmArtifact(path string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// encoding/json replaces invalid UTF-8 with U+FFFD.
+	if !utf8.Valid(data) {
+		return nil, errors.New(realmArtifactParseError)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	value, err := realmJSONValue(decoder)
@@ -136,7 +142,7 @@ func readRealmArtifact(path string) (any, error) {
 		}
 	}
 	// Do not format the document, its keys or decoder errors into test output.
-	return nil, errors.New("realm artifact must contain one valid JSON document without duplicate keys")
+	return nil, errors.New(realmArtifactParseError)
 }
 
 // encoding/json normally accepts duplicate object keys, which could hide drift.
@@ -311,6 +317,17 @@ var _ = Describe("Raw shipped realm equivalence", func() {
 		Expect(os.WriteFile(path, data, 0600)).To(Succeed())
 		Expect(equivalentRealmArtifacts(chart, path)).To(MatchError(realmArtifactDrift))
 		Expect(compatibleShippedRealmArtifacts(path, prerequisites)).To(MatchError(shippedRealmArtifactDrift))
+	})
+
+	It("rejects invalid UTF-8 and accepts a literal replacement character", func() {
+		dir := GinkgoT().TempDir()
+		invalid, valid := filepath.Join(dir, "invalid.json"), filepath.Join(dir, "valid.json")
+		Expect(os.WriteFile(invalid, []byte("{\"value\":\"\xff\"}"), 0600)).To(Succeed())
+		Expect(os.WriteFile(valid, []byte("{\"value\":\"\uFFFD\"}"), 0600)).To(Succeed())
+		Expect(equivalentRealmArtifacts(invalid, valid)).To(MatchError(realmArtifactParseError))
+		realm, err := readRealmArtifact(valid)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(realm).To(Equal(map[string]any{"value": "\uFFFD"}))
 	})
 
 	DescribeTable("compares strict JSON without normalizing values", func(left, right string, equivalent bool) {

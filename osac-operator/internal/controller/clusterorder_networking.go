@@ -964,6 +964,15 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
 	if !clusterOrderUsesEndpointLifecycle(instance) {
 		return false, ctrl.Result{}, nil
 	}
+	// The old attachment can disappear after we remove the hold but before
+	// the Released status write succeeds. Resume from durable cleanup proof.
+	for _, spec := range clusterEndpointDNSJobSpecs() {
+		state := *markerDNSSlot(instance, spec.endpoint)
+		if state != nil && state.Phase == dnsVerified {
+			_, err := r.cleanupMarkerDNSEndpoint(ctx, instance, state)
+			return true, ctrl.Result{RequeueAfter: r.StatusPollInterval}, err
+		}
+	}
 	attachments, err := r.listAutomaticEndpointAttachments(ctx, instance)
 	if err != nil {
 		return true, ctrl.Result{}, err

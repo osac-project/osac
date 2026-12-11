@@ -613,7 +613,8 @@ func observePreWriteRejection(req Request, job *aap.Job) {
 		return
 	}
 	artifacts := readArtifacts(job.Artifacts)
-	if artifacts.osacError != nil && !artifacts.osacError.Retryable && !isNull(artifacts.preWriteRejection) {
+	if artifacts.osacError != nil && !artifacts.osacError.Retryable &&
+		len(artifacts.preWriteRejection) > 0 && !isNull(artifacts.preWriteRejection) {
 		req.AcceptPreWriteRejection(artifacts.preWriteRejection)
 	}
 }

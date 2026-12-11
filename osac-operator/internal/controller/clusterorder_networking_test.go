@@ -255,7 +255,13 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		Expect(step()).To(BeFalse())
 		Expect(held()).To(BeTrue())
 		Expect(h.aap.tasks("")).NotTo(ContainElement("activate_replacement_public_dns_api/none"))
-		cleanup()
+		// A concurrent order update conflicts with the Released status write
+		// but does not prevent removal of the attachment's DNS hold.
+		latest := order.DeepCopy()
+		latest.Annotations["test.example/release-conflict"] = "true"
+		Expect(k8sClient.Update(ctx, latest)).To(Succeed())
+		_, err := r.cleanupMarkerDNSEndpoint(ctx, order, order.Status.APIDNS)
+		Expect(apierrors.IsConflict(err)).To(BeTrue())
 		Expect(held()).To(BeFalse())
 
 		replacement := &v1alpha1.ExternalIPAttachment{
@@ -266,6 +272,12 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		attachment.Finalizers = nil
 		Expect(k8sClient.Update(ctx, attachment)).To(Succeed())
 		Expect(k8sClient.Delete(ctx, attachment)).To(Succeed())
+		restart()
+		Expect(order.Status.APIDNS.Phase).To(Equal(dnsVerified))
+		handled, _, err := r.reconcileDeletingAutomaticEndpointDNS(ctx, order)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		Expect(order.Status.APIDNS.Phase).To(Equal(dnsReleased))
 		Expect(k8sClient.Create(ctx, replacement)).To(Succeed())
 		replacement.Status.Conditions = attachment.Status.Conditions
 		Expect(k8sClient.Status().Update(ctx, replacement)).To(Succeed())

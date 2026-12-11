@@ -19,7 +19,7 @@ on:  # yamllint disable-line rule:truthy
       kind:
         description: >-
           Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas, it-fulfillment-service, it-osac-operator,
-          it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer, helm-unit, python-unit or
+          it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer, helm-unit, python-unit, lab-contract-unit or
           it-osac-installer-preflight-helm3/-helm322/-helm4 or e2e-workflow-policy
         required: true
         type: string
@@ -955,11 +955,23 @@ jobs:
         if: inputs.kind == 'python-unit'
       # `uv sync` rather than `--locked`: the root uv.lock needs a refresh (`uv lock --check` fails), which is a
       # separate change.
-      - name: Run conformance and lab contract unit tests
+      - name: Run conformance unit tests
         if: inputs.kind == 'python-unit'
         run: |
           uv sync
           uv run pytest -q tests/conformance/unit
+      # --- unit tests of the lab contract (tests/lab): suite selection, required env, component image list
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        if: inputs.kind == 'lab-contract-unit'
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+        if: inputs.kind == 'lab-contract-unit'
+      - name: Run lab contract unit tests
+        if: inputs.kind == 'lab-contract-unit'
+        run: |
+          uv sync
           uv run pytest -q -n 0 tests/lab/unit
 
       # --- integration test: osac-installer install preflight on Kind. Helm 3.18.0 is the oldest Helm that prints a

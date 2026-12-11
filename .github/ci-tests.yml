@@ -69,6 +69,14 @@
   kind: python-unit
   timeout: 10
   filters: [code, unit-tests-conformance]
+# The lab contract's unit tests (tests/lab/unit): suite selection, required env and the component image list. They read
+# tests/e2e suite paths and the containerfiles named by tests/lab/components.json (see unit-tests-lab-contract in
+# ci-filters.yml).
+- id: Unit tests (lab contract)
+  group: unit
+  kind: lab-contract-unit
+  timeout: 10
+  filters: [unit-tests-lab-contract]  # not `code`: that filter leaves osac-ui out, and osac-ui/Containerfile is an input
 - id: Integration test (CaaS)
   group: integration
   kind: it-caas

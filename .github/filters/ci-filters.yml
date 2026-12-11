@@ -369,6 +369,10 @@ unit-tests-caas-integration:
 # the suite image, so they are included as well.
 unit-tests-conformance:
   - '{tests/conformance/**,tests/e2e/core/**,pyproject.toml,uv.lock,.containerignore,.github/workflows/tests.yml,.github/ci-tests.yml}'
+# The lab contract's unit tests (tests/lab/unit/**). They read the E2E suite layout (tests/e2e/**) and the containerfiles
+# that tests/lab/components.json names, so a change to any of those needs them too.
+unit-tests-lab-contract:
+  - '{tests/lab/**,tests/e2e/**,fulfillment-service/Containerfile,osac-operator/Containerfile,osac-aap/execution-environment/execution-environment.yaml,bare-metal-fulfillment-operator/Containerfile,osac-metering/metering-service/Containerfile,osac-metering/adapters/Containerfile.echo-adapter,osac-ui/Containerfile,pyproject.toml,uv.lock,.github/workflows/tests.yml,.github/ci-tests.yml,.github/filters/ci-filters.yml}'
 
 # The CaaS Kind suite builds the platform and simulator images, installs the
 # dev infrastructure and AWX, and runs the API-led cluster scenarios.

@@ -20,7 +20,7 @@ the platform (Fulfillment API, operator, automation provider).
 
 ### OSAC-managed with CSP-prepared tenant resources (VAST file storage on CaaS)
 
-Planned. An OSAC-managed VAST backend whose tenant-level resources the CSP
+An OSAC-managed VAST backend whose tenant-level resources the CSP
 prepares, for NFS tiers on CaaS tenant clusters (CLaaS). See the
 [CSP prerequisites guide](../guides/claas-vast-file-prerequisites.md).
 
@@ -28,12 +28,11 @@ prepares, for NFS tiers on CaaS tenant clusters (CLaaS). See the
 |---|---|
 | VAST tenant | CSP |
 | VIP pool and its DNS | CSP |
-| NFS view policy (per tier) | CSP |
-| QoS policy (per tier, optional) | CSP |
+| NFS view policy | CSP |
 | Tenant-admin account | CSP |
 | Per-volume directory, view and quota | OSAC, through the VAST CSI controller for NFS on the hub, as the tenant admin |
 | StorageClasses on the tenant cluster | OSAC, through AAP |
-| OSAC CSI driver on the tenant cluster | Not delivered: a separate install job, off by default, tracked under [OSAC-7841](https://redhat.atlassian.net/browse/OSAC-7841) |
+| OSAC CSI driver on the tenant cluster | OSAC, through a separate install job per cluster. The job is off by default |
 
 ## Actions by lifecycle phase
 
@@ -46,14 +45,14 @@ prepares, for NFS tiers on CaaS tenant clusters (CLaaS). See the
 | **Tenant teardown** | OSAC deletes tenant classes and credentials | OSAC removes its own records only; CSP-owned classes and CSI config are preserved |
 | **Class changes** | OSAC reconciles its own classes | CSP applies changes; OSAC re-resolves on its next reconciliation |
 
-For the CSP-prepared VAST file profile on CaaS (planned):
+For the CSP-prepared VAST file profile on CaaS:
 
 | Phase | Who does what |
 |---|---|
-| **Setup** | CSP prepares the VAST tenant, tenant-admin account, VIP pool and DNS, view policies, QoS policies and trash folder access. How the CSP supplies them to OSAC is defined under [OSAC-7839](https://redhat.atlassian.net/browse/OSAC-7839) |
+| **Setup** | CSP prepares the VAST tenant, tenant-admin account, VIP pool and DNS, view policy and trash folder access, and supplies the values to OSAC in one Secret per tenant and backend. See [what to hand over](../guides/claas-vast-file-prerequisites.md#what-to-hand-over-to-osac) |
 | **Cluster storage** | AAP creates the tier StorageClasses on the tenant cluster. VAST block tiers are refused and get no StorageClass |
 | **Volume provisioning and deletion** | OSAC creates and deletes each volume's directory, view and quota through the VAST CSI controller for NFS on the hub, as the tenant admin |
-| **Credential rotation** | CSP changes the tenant-admin account on VAST; supplying the new value to OSAC is part of [OSAC-7839](https://redhat.atlassian.net/browse/OSAC-7839) |
+| **Credential rotation** | CSP changes the tenant-admin account on VAST and updates the tenant's Secret in OSAC. The next volume create or delete reads the new value |
 | **Tenant teardown** | OSAC deletes its StorageClasses; the CSP-prepared VAST resources are preserved |
 
 ## Guarantees

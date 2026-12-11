@@ -42,7 +42,7 @@ const bytesPerGiB = 1024 * 1024 * 1024
 const maxCapacityGiB = (1<<63 - 1) / bytesPerGiB
 
 // vastNFSCSIRPCTimeout bounds NFS controller RPCs so a stalled backend cannot
-// hold a reconcile worker until Envoy's much longer connection idle timeout.
+// hold a reconcile worker until the proxy's connection idle timeout.
 const vastNFSCSIRPCTimeout = 2 * time.Minute
 
 // Hub Secret keys (Secret "vast-tenant-config-<tenant>"), populated during VAST

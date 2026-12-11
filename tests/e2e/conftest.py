@@ -31,6 +31,7 @@ from tests.e2e.core.keycloak_admin import (
     get_user_id,
     wait_for_organization,
 )
+from tests.e2e.core.lab_setup import ensure_external_ip_pool
 from tests.e2e.core.metering import MeteringCollector
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env, poll_until, run, run_unchecked
@@ -398,8 +399,18 @@ def caas_disk_image_version(private_grpc: GRPCClient) -> str:
     return ensure_caas_disk_image_version(private_grpc)
 
 
+@pytest.fixture(scope="session")
+def lab_external_ip_pool(private_grpc: GRPCClient) -> str | None:
+    """Ensure the lab's routed ExternalIPPool is READY; a no-op unless OSAC_EXTERNAL_IP_POOL_CIDR is set."""
+    cidr = os.environ.get("OSAC_EXTERNAL_IP_POOL_CIDR", "").strip()
+    if not cidr:
+        return None
+    return ensure_external_ip_pool(private_grpc, name=env("OSAC_EXTERNAL_IP_POOL", "tenant-external-pool"), cidr=cidr)
+
+
 @pytest.fixture(scope="session", autouse=True)
-def ensure_tenants(quota_defaults: None, private_grpc: GRPCClient) -> None:
+def ensure_tenants(quota_defaults: None, private_grpc: GRPCClient, lab_external_ip_pool: str | None) -> None:
+    # The pool must be READY before a tenant onboards: default NAT needs it.
     for name in ("tenant1", "tenant2"):
         private_grpc.ensure_tenant(name=name)
 

@@ -425,6 +425,10 @@ type ClusterOrderStatus struct {
 	// APIDNSRecordsPublishedTime records when the API DNS records were last published.
 	// +kubebuilder:validation:Optional
 	APIDNSRecordsPublishedTime *metav1.Time `json:"apiDNSRecordsPublishedTime,omitempty"`
+	// APIDNS tracks the marker lifecycle for the held API attachment.
+	APIDNS *ClusterEndpointDNSStatus `json:"apiDNS,omitempty"`
+	// IngressDNS tracks the marker lifecycle for the held ingress attachment.
+	IngressDNS *ClusterEndpointDNSStatus `json:"ingressDNS,omitempty"`
 	// APIDNSHostedClusterName records the HostedCluster name used for API DNS
 	// publication. It is retained until API DNS cleanup succeeds, including when
 	// publication only partially completed.
@@ -485,6 +489,36 @@ type ClusterOrderStatus struct {
 	// +listType=map
 	// +listMapKey=name
 	Workers []WorkerStatus `json:"workers,omitempty"`
+}
+
+// ClusterEndpointDNSStatus is the durable DNS checkpoint for one automatic
+// endpoint attachment. The identity and address are pinned before dispatch.
+type ClusterEndpointDNSStatus struct {
+	OrderUID          string `json:"orderUID"`
+	Kind              string `json:"kind"`
+	HostedClusterName string `json:"hostedClusterName"`
+	BaseDomain        string `json:"baseDomain"`
+	AttachmentName    string `json:"attachmentName"`
+	AttachmentNS      string `json:"attachmentNamespace"`
+	AttachmentUID     string `json:"attachmentUID"`
+	ExternalIPRef     string `json:"externalIPRef"`
+	ExternalIPUID     string `json:"externalIPUID"`
+	Address           string `json:"address"`
+	// +kubebuilder:validation:Minimum=1
+	Generation int64 `json:"generation"`
+	// +kubebuilder:validation:Minimum=1
+	Predecessor int64 `json:"predecessor,omitempty"`
+	// +kubebuilder:validation:Enum=Reserved;Active;Published;Deleting;CleanupVerified;FirstInitRejected;Released
+	Phase              string `json:"phase"`
+	Operation          string `json:"operation,omitempty"`
+	AttemptID          string `json:"attemptID,omitempty"`
+	PriorInitUncertain bool   `json:"priorInitUncertain,omitempty"`
+	// ActivationConfirmed records that this order established the active
+	// generation. Cleanup alone cannot establish predecessor ownership.
+	ActivationConfirmed bool `json:"activationConfirmed,omitempty"`
+	// VerifiedRevocation distinguishes release after cleanup from release after
+	// first-init rejection, which does not establish a revoked predecessor.
+	VerifiedRevocation bool `json:"verifiedRevocation,omitempty"`
 }
 
 // BareMetalInstanceReference identifies the fulfillment resource backing a worker.

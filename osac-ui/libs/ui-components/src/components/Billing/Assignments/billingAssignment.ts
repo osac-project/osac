@@ -27,7 +27,7 @@ export const BILLING_ASSIGNMENT_CURRENT_LIST_FILTER =
 export const isCurrentAssignment = (assignment: TenantBillingAssignment) =>
   !assignment.status?.effectiveToTimestamp;
 
-export const currentLinkedAccountIds = (assignments: TenantBillingAssignment[]) =>
+const currentLinkedAccountIds = (assignments: TenantBillingAssignment[]) =>
   new Set(
     assignments
       .filter(isCurrentAssignment)
@@ -86,7 +86,7 @@ export const hasPendingRemediation = (assignment: TenantBillingAssignment) =>
   assignment.status?.connectionState === TenantBillingAssignmentConnectionState.PENDING &&
   assignment.status.message?.startsWith(`${PENDING_REMEDIATION_REASON}:`) === true;
 
-export const assignmentNameForTenant = (tenantId: string) => {
+const assignmentNameForTenant = (tenantId: string) => {
   const tenantName =
     tenantId
       .toLowerCase()

@@ -14,12 +14,16 @@ specific language governing permissions and limitations under the License.
 package check
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/chart/loader"
 	"helm.sh/helm/v3/pkg/chartutil"
 	"helm.sh/helm/v3/pkg/cli/values"
+	"helm.sh/helm/v3/pkg/engine"
 	"helm.sh/helm/v3/pkg/getter"
 )
 
@@ -29,6 +33,9 @@ type Chart struct {
 	Version string
 	Catalog []Entry
 	Values  map[string]any
+
+	chart *chart.Chart
+	user  map[string]any
 }
 
 // LoadChart reads the chart at path, a directory or a packaged .tgz, and merges values the way Helm does: chart
@@ -74,7 +81,63 @@ func fromChart(ch *chart.Chart, valueFiles, set []string) (*Chart, error) {
 		Version: ch.Metadata.Version,
 		Catalog: catalog,
 		Values:  merged,
+		chart:   ch,
+		user:    user,
 	}, nil
+}
+
+// ErrNoOwnedTemplate means the chart predates the osac.preflight.owned template, so the Secrets the release creates
+// itself cannot be listed. Checks that need the list must report unknown instead of guessing.
+var ErrNoOwnedTemplate = errors.New("the chart does not define osac.preflight.owned")
+
+const ownedTemplate = "osac.preflight.owned"
+
+// OwnedSecrets lists the Secrets the release creates itself, by rendering the chart's own osac.preflight.owned
+// template offline. The names come from chart helpers (osac.fullname, osac.pgPrefix and others) that Go cannot call,
+// so the chart stays the only place that knows them; the Helm preflight reads the same template.
+func (c *Chart) OwnedSecrets(release, namespace string) ([]string, error) {
+	out, err := c.renderPartial(release, namespace, ownedTemplate)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	if err := json.Unmarshal([]byte(out), &names); err != nil {
+		return nil, fmt.Errorf("cannot read %s: %w", ownedTemplate, err)
+	}
+	return names, nil
+}
+
+// renderPartial renders one named template of the chart with the Helm engine and no cluster. Only the chart's
+// partials (files starting with an underscore) are loaded, so no manifest is rendered and nothing needs a cluster.
+func (c *Chart) renderPartial(release, namespace, name string) (string, error) {
+	const probe = "templates/zz-osac-install-probe.yaml"
+	trimmed := &chart.Chart{Metadata: c.chart.Metadata, Values: c.chart.Values}
+	defined := false
+	for _, f := range c.chart.Templates {
+		base := f.Name[strings.LastIndex(f.Name, "/")+1:]
+		if strings.HasPrefix(base, "_") {
+			trimmed.Templates = append(trimmed.Templates, f)
+			defined = defined || strings.Contains(string(f.Data), fmt.Sprintf("define %q", name))
+		}
+	}
+	if !defined {
+		return "", fmt.Errorf("%w: %s", ErrNoOwnedTemplate, name)
+	}
+	trimmed.Templates = append(trimmed.Templates, &chart.File{
+		Name: probe,
+		Data: []byte(fmt.Sprintf("{{ include %q . }}", name)),
+	})
+	vals, err := chartutil.ToRenderValues(trimmed, c.user, chartutil.ReleaseOptions{
+		Name: release, Namespace: namespace, Revision: 1, IsInstall: true,
+	}, nil)
+	if err != nil {
+		return "", err
+	}
+	rendered, err := engine.Render(trimmed, vals)
+	if err != nil {
+		return "", fmt.Errorf("cannot render %s: %w", name, err)
+	}
+	return rendered[trimmed.Name()+"/"+probe], nil
 }
 
 // truthy mirrors the engine's osac.preflight.truthy: the value at a dotted path is set and not false, zero or empty.

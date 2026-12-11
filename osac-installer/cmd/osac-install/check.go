@@ -139,6 +139,7 @@ func (o *checkOptions) run(cmd *cobra.Command) error {
 		Chart:     ch,
 		Skip:      parseSkips(o.skip),
 	}
+	env.Owned, env.OwnedErr = ch.OwnedSecrets(o.release, o.namespace)
 	if err := check.Detect(ctx, env); err != nil {
 		return &exitError{exitCannotRun, err}
 	}

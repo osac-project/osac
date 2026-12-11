@@ -14,8 +14,12 @@ specific language governing permissions and limitations under the License.
 package check
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -80,5 +84,71 @@ func TestTruthyMatchesTheHelmEngine(t *testing.T) {
 		if got := truthy(vals, path); got != w {
 			t.Errorf("%s: want %v, got %v", path, w, got)
 		}
+	}
+}
+
+func mustLoad(t *testing.T, set ...string) *Chart {
+	t.Helper()
+	ch, err := LoadChart(realChart, nil, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ch
+}
+
+func TestOwnedSecretsComeFromTheChart(t *testing.T) {
+	got, err := mustLoad(t, "kafka.enabled=true", "service.enabled=true").OwnedSecrets("osac", "osac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"osac-db-config", "osac-db-client-cert", "osac-db-metering-config", "osac-db-metering-client-cert",
+		"osac-db-init-cert", "fulfillment-service-kafka",
+	}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("want %v, got %v", want, got)
+	}
+
+	// The db-init certificate follows the release name; the database Secrets do not.
+	got, err = mustLoad(t, "kafka.enabled=false").OwnedSecrets("prod", "osac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(got, "prod-osac-db-init-cert") || !slices.Contains(got, "osac-db-config") {
+		t.Errorf("release name must reach osac.fullname only, got %v", got)
+	}
+	if slices.Contains(got, "fulfillment-service-kafka") {
+		t.Errorf("no Kafka user Secret without Kafka, got %v", got)
+	}
+}
+
+// The Helm preflight and osac-install must read one list. Rendering the Helm engine's own context with the same
+// offline engine and comparing proves the shared template is what both use.
+func TestOwnedSecretsMatchTheHelmPreflightContext(t *testing.T) {
+	ch := mustLoad(t, "kafka.enabled=true", "service.enabled=true")
+	owned, err := ch.OwnedSecrets("osac", "osac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := ch.renderPartial("osac", "osac", "osac.preflight.context")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ctx struct {
+		Owned []string `json:"owned"`
+	}
+	if err := json.Unmarshal([]byte(out), &ctx); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(ctx.Owned, ",") != strings.Join(owned, ",") {
+		t.Fatalf("Helm context owns %v, osac-install owns %v", ctx.Owned, owned)
+	}
+}
+
+func TestOwnedSecretsOnAChartWithoutTheTemplate(t *testing.T) {
+	ch := mustLoad(t)
+	ch.chart.Templates = nil
+	if _, err := ch.OwnedSecrets("osac", "osac"); !errors.Is(err, ErrNoOwnedTemplate) {
+		t.Fatalf("want ErrNoOwnedTemplate, got %v", err)
 	}
 }

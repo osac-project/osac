@@ -51,6 +51,11 @@ type Env struct {
 	// Skip maps check ids to the reason they are skipped on purpose.
 	Skip map[string]string
 
+	// Owned lists the Secrets the release creates itself, from Chart.OwnedSecrets. OwnedErr is set instead when the
+	// chart cannot list them; kinds that need the list report unknown then, and never guess.
+	Owned    []string
+	OwnedErr error
+
 	// Facts about the cluster, filled by Detect.
 	Online     bool
 	Deployed   bool

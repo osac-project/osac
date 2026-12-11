@@ -482,6 +482,17 @@ func (r *ClusterOrderReconciler) publishClusterAPIEndpointDNS(
 	instance *v1alpha1.ClusterOrder,
 	hc *hypershiftv1beta1.HostedCluster,
 ) (bool, string, string, error) {
+	if r.MarkerAwareEndpointDNS || instance.Status.APIDNS != nil {
+		ready, reason, message, err := r.reconcileMarkerDNSPublication(ctx, instance, hc, autoCreatedEndpointAPI)
+		if ready {
+			if instance.Status.APIDNSRecordsPublishedTime == nil {
+				now := metav1.Now()
+				instance.Status.APIDNSRecordsPublishedTime = &now
+			}
+			instance.Status.APIURL = fmt.Sprintf("https://api.%s.%s:%d", hc.Name, hc.Spec.DNS.BaseDomain, hc.Status.ControlPlaneEndpoint.Port)
+		}
+		return ready, reason, message, err
+	}
 	apiReady, apiIP, apiFailure, err := r.externalEndpointReady(ctx, instance, autoCreatedEndpointAPI)
 	if err != nil {
 		return false, endpointReasonProgressing, endpointMessageWaitingForAPIIP, err
@@ -647,6 +658,13 @@ func (r *ClusterOrderReconciler) publishClusterIngressEndpointDNS(
 	instance *v1alpha1.ClusterOrder,
 	hc *hypershiftv1beta1.HostedCluster,
 ) (bool, string, string, error) {
+	if r.MarkerAwareEndpointDNS || instance.Status.IngressDNS != nil {
+		ready, reason, message, err := r.reconcileMarkerDNSPublication(ctx, instance, hc, autoCreatedEndpointIngress)
+		if ready {
+			instance.Status.ConsoleURL = fmt.Sprintf("https://console-openshift-console.apps.%s.%s", hc.Name, hc.Spec.DNS.BaseDomain)
+		}
+		return ready, reason, message, err
+	}
 	ingressReady, ingressIP, ingressFailure, err := r.externalEndpointReady(ctx, instance, autoCreatedEndpointIngress)
 	if err != nil {
 		return false, endpointReasonProgressing, endpointMessageWaitingForIngressIP, err
@@ -1389,6 +1407,19 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
 			continue
 		}
 		deleting = true
+		endpoint := attachment.Labels[autoCreatedEndpointLabel]
+		if state := *markerDNSSlot(instance, endpoint); state != nil {
+			if state.AttachmentUID != string(attachment.UID) {
+				if controllerutil.ContainsFinalizer(attachment, clusterEndpointDNSFinalizer) {
+					return true, ctrl.Result{}, fmt.Errorf("deleting attachment does not match the persisted %s DNS hold", endpoint)
+				}
+				continue
+			}
+			if _, err := r.cleanupMarkerDNSEndpoint(ctx, instance, state); err != nil {
+				return true, ctrl.Result{}, err
+			}
+			continue
+		}
 		if controllerutil.ContainsFinalizer(attachment, clusterEndpointDNSFinalizer) {
 			deletingEndpoints[attachment.Labels[autoCreatedEndpointLabel]] = struct{}{}
 		}
@@ -1772,6 +1803,9 @@ func (r *ClusterOrderReconciler) releaseAutomaticEndpointDNSHolds(
 		if _, ok := selected[attachment.Labels[autoCreatedEndpointLabel]]; !ok {
 			continue
 		}
+		if *markerDNSSlot(instance, attachment.Labels[autoCreatedEndpointLabel]) != nil {
+			continue
+		}
 		if !controllerutil.ContainsFinalizer(attachment, clusterEndpointDNSFinalizer) {
 			continue
 		}
@@ -1880,7 +1914,19 @@ func (r *ClusterOrderReconciler) cancelClusterEndpointJobsForDelete(
 		return true, 0, nil
 	}
 	if len(endpoints) == 0 {
-		return r.Engine.CancelForDelete(ctx, instance, kindClusterOrder)
+		return r.Engine.CancelForDeleteExcept(ctx, instance, kindClusterOrder, func(task string) bool {
+			for _, spec := range clusterEndpointDNSJobSpecs() {
+				if *markerDNSSlot(instance, spec.endpoint) == nil {
+					continue
+				}
+				for _, operation := range []string{dnsInitialize, dnsReplace, dnsPublish} {
+					if task == markerDNSTask(spec.endpoint, operation) {
+						return true
+					}
+				}
+			}
+			return false
+		})
 	}
 	specs := clusterEndpointDNSJobSpecs(endpoints...)
 	for _, spec := range specs {
@@ -1917,6 +1963,9 @@ func (r *ClusterOrderReconciler) removePublishedClusterDNSForEndpoints(
 	specs := clusterEndpointDNSJobSpecs(endpoints...)
 	cleanupSpecs := make([]clusterEndpointDNSJobSpec, 0, len(specs))
 	for _, spec := range specs {
+		if *markerDNSSlot(instance, spec.endpoint) != nil {
+			continue
+		}
 		if !networktask.Started(instance, spec.publishTask, v1alpha1.NetworkJobManagerNone) ||
 			!clusterEndpointDNSPublicationMayHaveWritten(instance, spec) {
 			continue

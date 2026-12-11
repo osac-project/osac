@@ -68,6 +68,15 @@ enum TenantBillingState {
   TENANT_BILLING_STATE_ACCOUNT_INACTIVE = 6;
 }
 
+// Classifies why a tenant billing assignment needs attention.
+enum TenantBillingAssignmentReason {
+  // No reason was specified.
+  TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED = 0;
+
+  // The provider does not support writing the correlation value.
+  TENANT_BILLING_ASSIGNMENT_REASON_PROVIDER_CORRELATION_WRITE_UNSUPPORTED = 1;
+}
+
 // Desired tenant and billing-account association for one assignment interval.
 message TenantBillingAssignmentSpec {
   // Discovered account assigned to the tenant for this interval, resolved to its immutable OSAC id and stable name.
@@ -97,8 +106,11 @@ message TenantBillingAssignmentStatus {
   google.protobuf.Timestamp effective_to_timestamp = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // Optional detail, such as the reason for PENDING (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED) or a note that the
-  // tenant was deleted. Empty when connected.
+  // tenant was deleted. Use reason for machine-readable classification. Empty when connected.
   string message = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Machine-readable reason for the assignment status.
+  TenantBillingAssignmentReason reason = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   reserved "effective_from", "effective_to";
 }

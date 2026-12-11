@@ -740,11 +740,13 @@ func (s *PrivateTenantBillingAssignmentsServer) assign(
 	matches := resolution.ProviderMatches
 
 	var state, message string
+	reason := privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED
 	switch matches {
 	case 1:
 		state = tbaStateConnected
 	case 0:
 		state = tbaStatePending
+		reason = privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_PROVIDER_CORRELATION_WRITE_UNSUPPORTED
 		message = billing.ReasonProviderCorrelationWriteUnsupported +
 			": set externalId on the account in the provider to the external_billing_account_id shown by BillingAccounts.List"
 	default:
@@ -753,7 +755,7 @@ func (s *PrivateTenantBillingAssignmentsServer) assign(
 		}
 	}
 
-	return s.finalizeAssignment(operationCtx, snapshot, in, observed, resolution, state, message)
+	return s.finalizeAssignment(operationCtx, snapshot, in, observed, resolution, state, message, reason)
 }
 
 // finalizeAssignment owns the post-I/O lock/reread/merge handshake in the ambient request transaction.
@@ -761,6 +763,7 @@ func (s *PrivateTenantBillingAssignmentsServer) assign(
 func (s *PrivateTenantBillingAssignmentsServer) finalizeAssignment(txCtx context.Context,
 	snapshot tenantBillingAssignmentSnapshot, in tenantBillingAssignmentAssignInput,
 	observed *privatev1.BillingAccountStatus, resolution billing.Resolution, state, message string,
+	reason privatev1.TenantBillingAssignmentReason,
 ) (row *privatev1.TenantBillingAssignment, err error) {
 	accountID := snapshot.account.GetId()
 	closeID := snapshot.current.GetId()
@@ -798,6 +801,7 @@ func (s *PrivateTenantBillingAssignmentsServer) finalizeAssignment(txCtx context
 		updated := proto.Clone(latest.current).(*privatev1.TenantBillingAssignment)
 		updated.GetStatus().SetConnectionState(mapTenantBillingAssignmentConnectionState(state))
 		updated.GetStatus().SetMessage(message)
+		updated.GetStatus().SetReason(reason)
 		if proto.Equal(updated, latest.current) {
 			return latest.current, nil
 		}
@@ -844,7 +848,7 @@ func (s *PrivateTenantBillingAssignmentsServer) finalizeAssignment(txCtx context
 	candidate.GetMetadata().SetVersion(0)
 	candidate.SetStatus(privatev1.TenantBillingAssignmentStatus_builder{
 		ConnectionState: mapTenantBillingAssignmentConnectionState(state), Message: message,
-		EffectiveFromTimestamp: timestamppb.New(at),
+		Reason: reason, EffectiveFromTimestamp: timestamppb.New(at),
 	}.Build())
 	created, err := s.assignments.Create().SetObject(candidate).Do(txCtx)
 	if err != nil {

@@ -701,6 +701,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(created.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			Expect(created.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_PROVIDER_CORRELATION_WRITE_UNSUPPORTED))
 			Expect(adapter.writes).To(BeZero())
 			var count int
 			Expect(testPool.QueryRow(ctx, `select count(*) from tenant_billing_assignments`).Scan(&count)).To(Succeed())
@@ -717,6 +719,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			Expect(resp.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_PROVIDER_CORRELATION_WRITE_UNSUPPORTED))
 			Expect(resp.GetObject().GetStatus().GetMessage()).To(ContainSubstring("set externalId on the account in the provider"))
 			Expect(resp.GetObject().GetMetadata().GetTenant()).To(Equal(testTenant))
 			Expect(resp.GetObject().GetSpec().GetBillingAccount().GetId()).To(Equal(account))
@@ -769,6 +773,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			Expect(resp.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_PROVIDER_CORRELATION_WRITE_UNSUPPORTED))
 			Expect(resp.GetObject().GetStatus().GetMessage()).To(ContainSubstring(billing.ReasonProviderCorrelationWriteUnsupported))
 		})
 
@@ -794,6 +800,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			Expect(resp.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_PROVIDER_CORRELATION_WRITE_UNSUPPORTED))
 			Expect(fake.Count("SetCorrelationValue")).To(BeZero())
 		})
 
@@ -1416,6 +1424,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(created.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			Expect(created.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_PROVIDER_CORRELATION_WRITE_UNSUPPORTED))
 			pendingID := created.GetObject().GetId()
 
 			// The admin sets the provider's externalId to the OSAC-stored value and resubmits Update. The fake
@@ -1433,6 +1443,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(proto.Equal(updated.GetObject().GetStatus().GetEffectiveFromTimestamp(), created.GetObject().GetStatus().GetEffectiveFromTimestamp())).To(BeTrue())
 			Expect(updated.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED))
+			Expect(updated.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED))
 
 			closedRow, getErr := server.bindings.Get().SetId(pendingID).Do(ctx)
 			Expect(getErr).ToNot(HaveOccurred())

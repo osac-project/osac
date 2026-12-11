@@ -3825,6 +3825,62 @@ var _ = Describe("Storage Controller", func() {
 			Expect(gotConnections).To(BeEmpty())
 		})
 
+		// The periodic catalog poller fills the shared snapshot, and Tenant
+		// reconciles then resolve tiers from it rather than from the services.
+		It("should run CaaS cleanup for endpoint-only VAST NFS resolved from the cached catalog", func() {
+			tenantName := "caas-vast-nfs-cached-cleanup"
+			createReadyTenantForStorage(ctx, tenantName, testNamespace)
+			co := createReadyClusterOrderFor(tenantName, "caas-vast-nfs-cached-cleanup-co")
+			controllerutil.AddFinalizer(co, clusterStorageFinalizer)
+			Expect(k8sClient.Update(ctx, co)).To(Succeed())
+			createCaaSKubeconfig(co, "nfs-cached-cleanup")
+
+			var gotTiers []provisioning.TierDefinition
+			provider := &mockProvisioningProvider{
+				name: "caas-mock",
+				triggerDeprovisionFunc: func(dctx context.Context, _ client.Object, _ []v1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+					gotTiers = provisioning.StorageTierDefinitionsFromContext(dctx)
+					return &provisioning.DeprovisionResult{
+						Action:                 provisioning.DeprovisionTriggered,
+						JobID:                  "caas-vast-nfs-cached-cleanup",
+						BlockDeletionOnFailure: true,
+					}, nil
+				},
+			}
+			r := newCaaSReconciler(provider)
+			r.Client = k8sClient
+			r.TiersClient = &mockStorageTiersLister{
+				listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+					tier := newTestStorageTier("gold", "backend-vast")
+					return privatev1.StorageTiersListResponse_builder{Items: []*privatev1.StorageTier{tier}}.Build(), nil
+				},
+			}
+			r.BackendsClient = &mockStorageBackendsClient{
+				listFunc: registeredBackendsClient(1).listFunc,
+				getFunc: func(context.Context, *privatev1.StorageBackendsGetRequest, ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+					return privatev1.StorageBackendsGetResponse_builder{
+						Object: endpointOnlyVASTBackend("backend-vast", "vast-east"),
+					}.Build(), nil
+				},
+			}
+
+			_, err := r.syncCatalog(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			cachedCtx, tiers, _, skipped, err := r.resolveTenantTierContext(ctx, tenantName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(skipped).To(BeFalse())
+			Expect(tiers).To(HaveLen(1))
+			Expect(provisioning.StorageBackendConnectionsFromContext(cachedCtx)).To(BeEmpty())
+
+			result, err := r.handleCaaSDelete(cachedCtx, &v1alpha1.Tenant{
+				ObjectMeta: metav1.ObjectMeta{Name: tenantName},
+			}, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(gotTiers).To(HaveLen(1),
+				"a catalog resolved from the cached snapshot must still launch the delete job")
+		})
+
 		It("does not add the storage finalizer when a refreshed ClusterOrder is already ready", func() {
 			tenantName := "caas-finalizer-refresh-ready"
 			co := createReadyClusterOrderFor(tenantName, "caas-finalizer-refresh-ready")

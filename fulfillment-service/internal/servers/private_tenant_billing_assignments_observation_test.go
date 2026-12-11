@@ -114,7 +114,7 @@ var _ = DescribeTable("Assignment state precedence within the same microsecond",
 		}.Build()
 		opened, err = s.finalizeAssignment(txCtx, snapshot, in, observed, billing.Resolution{
 			Value: token, ProviderMatches: 1,
-		}, tbaStateConnected, "", privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED)
+		}, tbaStateConnected, "")
 		return err
 	})
 

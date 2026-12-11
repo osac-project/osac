@@ -861,8 +861,8 @@ func (t *Tool) createKeycloakTestUsers(ctx context.Context) error {
 	return nil
 }
 
-// ensureHumanRole creates test fixture grants through the API, independently of production bootstrap.
-func (t *Tool) ensureHumanRole(ctx context.Context, conn *grpc.ClientConn, tenant, username, role string) error {
+// ensureUserRole creates test fixture grants through the API, independently of production bootstrap.
+func (t *Tool) ensureUserRole(ctx context.Context, conn *grpc.ClientConn, tenant, username, role string) error {
 	users := privatev1.NewUsersClient(conn)
 	filter := fmt.Sprintf("this.metadata.tenant == %q && this.spec.username == %q", tenant, username)
 	page, err := users.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
@@ -889,14 +889,14 @@ func (t *Tool) ensureHumanRole(ctx context.Context, conn *grpc.ClientConn, tenan
 		}
 		user = response.GetObject()
 	}
-	_, err = createHumanRoleBinding(ctx, conn, tenant, user.GetId(), role, "it-"+tenant+"-"+strings.ReplaceAll(username, "_", "-")+"-"+role)
+	_, err = createUserRoleBinding(ctx, conn, tenant, user.GetId(), role, "it-"+tenant+"-"+strings.ReplaceAll(username, "_", "-")+"-"+role)
 	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
 		return nil
 	}
 	return err
 }
 
-func createHumanRoleBinding(ctx context.Context, conn *grpc.ClientConn, tenant, userID, role, name string) (string, error) {
+func createUserRoleBinding(ctx context.Context, conn *grpc.ClientConn, tenant, userID, role, name string) (string, error) {
 	bindings := privatev1.NewRoleBindingsClient(conn)
 	response, err := bindings.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
 		Object: privatev1.RoleBinding_builder{

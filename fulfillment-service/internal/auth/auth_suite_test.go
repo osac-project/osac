@@ -67,7 +67,7 @@ var _ = BeforeSuite(func() {
 func newTestEvaluator() *EvaluatorBuilder {
 	permissions, err := catalog.Build(protoregistry.GlobalFiles)
 	Expect(err).NotTo(HaveOccurred())
-	return NewEvaluator().SetHumanRoleBindings(testRoleIssuer, testHumanRoleBindings).SetRolePermissions(func(ctx context.Context, keys []authz.RoleKey) (map[authz.RoleKey][]*privatev1.PermissionRule, error) {
+	return NewEvaluator().SetUserRoleBindings(testRoleIssuer, testUserRoleBindings).SetRolePermissions(func(ctx context.Context, keys []authz.RoleKey) (map[authz.RoleKey][]*privatev1.PermissionRule, error) {
 		ctx = database.TxManagerIntoContext(ctx, testRoleTxManager)
 		return database.WithNewTx(ctx, func(txCtx context.Context) (map[authz.RoleKey][]*privatev1.PermissionRule, error) {
 			return database.LoadRolePermissions(txCtx, keys)
@@ -94,7 +94,7 @@ func testBoundRoles(names []string) []serviceaccounts.BoundRole {
 
 const testRoleIssuer = "https://keycloak.example/realms/osac"
 
-func testHumanRoleBindings(_ context.Context, tenants []string, _, subject string) (map[string][]authz.RoleKey, error) {
+func testUserRoleBindings(_ context.Context, tenants []string, _, subject string) (map[string][]authz.RoleKey, error) {
 	result := make(map[string][]authz.RoleKey)
 	for _, role := range strings.Split(subject, ",") {
 		key := authz.RoleKey{ID: humanRoleIDs[role], Tenant: SharedTenant}

@@ -68,10 +68,10 @@ func LoadRolePermissions(
 	return result, rows.Err()
 }
 
-// LoadHumanRoleBindings resolves live user and role references in the verified
+// LoadUserRoleBindings resolves live user and role references in the verified
 // organization tenants. The Keycloak subject pins grants to the broker identity
 // even if the username is subsequently reused.
-func LoadHumanRoleBindings(ctx context.Context, tenants []string, username, subject string,
+func LoadUserRoleBindings(ctx context.Context, tenants []string, username, subject string,
 ) (result map[string][]authz.RoleKey, err error) {
 	tx, err := TxFromContext(ctx)
 	if err != nil {

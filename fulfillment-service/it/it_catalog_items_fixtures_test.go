@@ -263,7 +263,7 @@ func createCatalogItemTenantAdminIdentityFixture(ctx context.Context) metadataTe
 	_, err = tenants.Signal(ctx, privatev1.TenantsSignalRequest_builder{Id: id}.Build())
 	Expect(err).NotTo(HaveOccurred())
 	waitForTenantSynced(ctx, tenants, id)
-	Expect(tool.ensureHumanRole(ctx, tool.InternalView().AdminConn(),
+	Expect(tool.ensureUserRole(ctx, tool.InternalView().AdminConn(),
 		name, name+"-osac-break-glass", "tenant-admin")).To(Succeed())
 
 	_, token := loginAsBreakGlass(ctx, tenants, name, id)

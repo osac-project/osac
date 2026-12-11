@@ -172,7 +172,7 @@ The realm includes the following roles used by browser clients:
 The tenant-visible shared Role catalog offers `cloud-provider-reader`, `tenant-idp-manager`,
 `tenant-admin`, `tenant-reader`, and `tenant-automation` for explicit RoleBindings. The
 `osac-csi-driver` Role is stored in the system tenant and is visible only to cloud administrators.
-Fulfillment resolves human API permissions from live RoleBindings. In a tenant where a human
+Fulfillment resolves API permissions for users from live RoleBindings. In a tenant where a user
 has no binding, the shared `tenant-user` Role supplies baseline permissions. An explicit binding
 replaces that baseline, including when its Role grants no methods. Removing the last binding
 restores the baseline on the next request with the same token. For example, removing a user's
@@ -815,7 +815,7 @@ The fulfillment service uses built-in gRPC interceptors for authentication and a
    - **Result**: Returns only clusters from `team-a` and `shared`
      tenants ✅
 
-### Assigning a human Role
+### Assigning a Role to a User
 
 Create a Fulfillment RoleBinding in the User's tenant that references the User and Role.
 API requests and `osac can-i` read committed assignments immediately. For allowlisted built-in

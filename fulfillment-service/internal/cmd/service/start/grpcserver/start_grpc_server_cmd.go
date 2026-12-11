@@ -157,8 +157,8 @@ func Cmd() *cobra.Command {
 		&runner.args.bootstrapAdminIssuer,
 		"bootstrap-admin-issuer",
 		"",
-		"Trusted Keycloak issuer for human RoleBindings and cloud provider admin bootstrap. Defaults to the sole trusted issuer. "+
-			"With multiple trusted issuers, human authorization requires an explicit selection.",
+		"Trusted Keycloak issuer for User RoleBindings and cloud provider admin bootstrap. Defaults to the sole trusted issuer. "+
+			"With multiple trusted issuers, User RoleBinding authorization requires an explicit selection.",
 	)
 	flags.StringVar(
 		&runner.args.aapSecretReaderIssuer,
@@ -323,7 +323,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	// Get the dependencies from the context:
 	c.logger = logging.LoggerFromContext(ctx)
 	if bootstrapAdminIssuer == "" {
-		c.logger.WarnContext(ctx, "Human RoleBinding authorization and cloud provider admin bootstrap are disabled because no trusted issuer was selected",
+		c.logger.WarnContext(ctx, "User RoleBinding authorization and cloud provider admin bootstrap are disabled because no trusted issuer was selected",
 			slog.String("issuer_flag", "--bootstrap-admin-issuer"))
 	}
 	c.logger.InfoContext(ctx, "Service enablement",
@@ -586,7 +586,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	evaluator, err := auth.NewEvaluator().
 		AddEmergencyServiceAccounts(c.args.emergencyServiceAccounts).
 		SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).
-		SetHumanRoleBindings(bootstrapAdminIssuer, database.LoadHumanRoleBindings).
+		SetUserRoleBindings(bootstrapAdminIssuer, database.LoadUserRoleBindings).
 		SetRolePermissions(database.LoadRolePermissions, permissionCatalog).
 		SetAAPSecretReaderIssuer(aapSecretReaderIssuer).
 		Build()

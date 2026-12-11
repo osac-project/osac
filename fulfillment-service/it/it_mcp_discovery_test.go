@@ -210,7 +210,7 @@ func grantMCPDiscoveryTenantAdmin(ctx context.Context, username string) func(con
 
 	conn := tool.InternalView().AdminConn()
 	tenant := OIDCTenants[username][0]
-	Expect(tool.ensureHumanRole(ctx, conn, tenant, username, "tenant-admin")).To(Succeed())
+	Expect(tool.ensureUserRole(ctx, conn, tenant, username, "tenant-admin")).To(Succeed())
 	bindings := privatev1.NewRoleBindingsClient(conn)
 	name := fmt.Sprintf("it-%s-%s-tenant-admin", tenant, username)
 	filter := fmt.Sprintf("this.metadata.name == %q && this.metadata.deletion_timestamp == null", name)

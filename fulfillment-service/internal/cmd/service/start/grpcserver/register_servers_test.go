@@ -405,7 +405,7 @@ var _ = Describe("Production request transaction boundary", func() {
 			Expect(err).ToNot(HaveOccurred())
 			jit, err := auth.NewGrpcJitProvisioningInterceptor().SetLogger(logger).SetProvisioner(provisioner).Build()
 			Expect(err).ToNot(HaveOccurred())
-			evaluator, err := auth.NewEvaluator().SetHumanRoleBindings("https://broker.example", database.LoadHumanRoleBindings).SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).Build()
+			evaluator, err := auth.NewEvaluator().SetUserRoleBindings("https://broker.example", database.LoadUserRoleBindings).SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).Build()
 			Expect(err).ToNot(HaveOccurred())
 			projects, err := dao.NewMetadataFetcher().SetLogger(logger).SetTable("projects").Build()
 			Expect(err).ToNot(HaveOccurred())

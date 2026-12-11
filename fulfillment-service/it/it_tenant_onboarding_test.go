@@ -453,7 +453,7 @@ var _ = Describe("Tenant deletion", Label("area:core"), func() {
 		})
 
 		By("Creating a tenant-admin connection for project creation")
-		Expect(tool.ensureHumanRole(ctx, tool.InternalView().AdminConn(),
+		Expect(tool.ensureUserRole(ctx, tool.InternalView().AdminConn(),
 			name, name+"-osac-break-glass", "tenant-admin")).To(Succeed())
 
 		_, tokenSource := loginAsBreakGlass(ctx, tenantsClient, name, id)

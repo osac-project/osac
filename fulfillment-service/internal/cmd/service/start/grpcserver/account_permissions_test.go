@@ -96,7 +96,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		evaluator, err := auth.NewEvaluator().
 			AddEmergencyServiceAccounts([]string{"emergency"}).
 			SetAAPSecretReaderIssuer(broker).
-			SetHumanRoleBindings(broker, database.LoadHumanRoleBindings).
+			SetUserRoleBindings(broker, database.LoadUserRoleBindings).
 			SetManagedServiceAccountResolver(serviceaccounts.ResolveAuthorization).
 			SetRolePermissions(database.LoadRolePermissions, permissionCatalog).Build()
 		Expect(err).ToNot(HaveOccurred())
@@ -342,7 +342,7 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 		Expect(list()).To(Equal(codes.OK))
 	})
 
-	It("scopes live human bindings by tenant, issuer and subject using one token", func() {
+	It("scopes live User RoleBindings by tenant, issuer and subject using one token", func() {
 		const username = "multi-tenant-user"
 		user := storeUser(username, tenant, "keycloak-subject")
 		foreignUser := storeUser(username, foreign, "keycloak-subject")

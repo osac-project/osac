@@ -242,7 +242,7 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 		return status.Errorf(codes.PermissionDenied, "only platform administrators may delegate %s", roleName)
 	}
 	if grants != nil {
-		// A human Tenant Admin can see every project and protected credentials
+		// A User with the tenant-admin Role can see every project and protected credentials
 		// in the binding tenant. The RPC method ceiling alone cannot delegate that access.
 		key := authz.RoleKey{ID: role.GetId(), Tenant: role.GetMetadata().GetTenant()}
 		if auth.IsBuiltInHumanRole(key, auth.TenantAdminRole) && len(candidate.GetSpec().GetUsers()) != 0 &&

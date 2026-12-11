@@ -92,9 +92,9 @@ var _ = Describe("Role authorization evaluator", func() {
 		})
 	})
 
-	It("fails closed when the human RoleBinding lookup fails", func(ctx context.Context) {
+	It("fails closed when the User RoleBinding lookup fails", func(ctx context.Context) {
 		lookupErr := errors.New("RoleBinding lookup unavailable")
-		evaluator, err := newTestEvaluator().SetHumanRoleBindings(testRoleIssuer,
+		evaluator, err := newTestEvaluator().SetUserRoleBindings(testRoleIssuer,
 			func(context.Context, []string, string, string) (map[string][]authz.RoleKey, error) {
 				return nil, lookupErr
 			}).Build()

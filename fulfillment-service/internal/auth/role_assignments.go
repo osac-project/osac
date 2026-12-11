@@ -192,14 +192,14 @@ func (e *RoleEvaluator) assignJWT(ctx context.Context, identity *AuthContext, me
 		}
 	default:
 		issuer, err := normalizeIssuerURL(identity.Issuer)
-		if err != nil || e.humanRoleResolver == nil || issuer == "" || issuer != e.humanRoleIssuer || identity.TokenSubject == "" {
+		if err != nil || e.userRoleResolver == nil || issuer == "" || issuer != e.userRoleIssuer || identity.TokenSubject == "" {
 			return subject, nil
 		}
-		bindings, err := e.humanRoleResolver(ctx, append(tenants, SystemTenant), identity.Username, identity.TokenSubject)
+		bindings, err := e.userRoleResolver(ctx, append(tenants, SystemTenant), identity.Username, identity.TokenSubject)
 		if err != nil {
-			return subject, fmt.Errorf("resolve human RoleBindings: %w", err)
+			return subject, fmt.Errorf("resolve User RoleBindings: %w", err)
 		}
-		subject.assignHumanRoles(identity, bindings, method)
+		subject.assignUserRoles(identity, bindings, method)
 	}
 	return subject, nil
 }
@@ -218,8 +218,8 @@ func matchesClient(identity *AuthContext, client string) bool {
 		(identity.ClientID == "" || identity.ClientID == client)
 }
 
-func (s *authorizationSubject) assignHumanRoles(identity *AuthContext, bindings map[string][]authz.RoleKey, method string) {
-	s.human = true
+func (s *authorizationSubject) assignUserRoles(identity *AuthContext, bindings map[string][]authz.RoleKey, method string) {
+	s.usesUserAssignments = true
 	projectMethod := projectMembershipMethods.Contains(method)
 	tenants := s.decision.SubjectTenants
 	if len(tenants) == 0 {

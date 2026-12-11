@@ -525,7 +525,7 @@ var _ = Describe("SelfSubjectAccessReviews Server", func() {
 
 			It("Allows project viewers to check Get for a dotted project name", func() {
 				evaluator, err := auth.NewEvaluator().
-					SetHumanRoleBindings("https://broker.example", database.LoadHumanRoleBindings).
+					SetUserRoleBindings("https://broker.example", database.LoadUserRoleBindings).
 					AddEmergencyServiceAccounts([]string{}).
 					Build()
 				Expect(err).ToNot(HaveOccurred())

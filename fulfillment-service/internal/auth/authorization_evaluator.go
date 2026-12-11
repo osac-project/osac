@@ -28,8 +28,8 @@ const grpcAuthzDefaultNamespace = "osac"
 type EvaluatorBuilder struct {
 	emergencyServiceAccounts []string
 	serviceAccountResolver   ManagedServiceAccountResolver
-	humanRoleResolver        HumanRoleResolver
-	humanRoleIssuer          string
+	userRoleResolver         UserRoleResolver
+	userRoleIssuer           string
 	roleLoader               RoleLoader
 	permissionCatalog        *catalog.Catalog
 	aapSecretReaderIssuer    string
@@ -46,8 +46,8 @@ type ManagedServiceAccountResolver func(
 	tenant string,
 ) (*serviceaccounts.AuthorizationIdentity, error)
 
-// HumanRoleResolver reads the live assignments for a verified broker identity.
-type HumanRoleResolver func(context.Context, []string, string, string) (map[string][]authz.RoleKey, error)
+// UserRoleResolver reads the live assignments for a verified broker identity.
+type UserRoleResolver func(context.Context, []string, string, string) (map[string][]authz.RoleKey, error)
 
 // AuthzDecision contains the result of an authorization evaluation.
 type AuthzDecision struct {
@@ -119,8 +119,8 @@ type AuthorizationEvaluator interface {
 type RoleEvaluator struct {
 	emergencyServiceAccounts []string
 	serviceAccountResolver   ManagedServiceAccountResolver
-	humanRoleResolver        HumanRoleResolver
-	humanRoleIssuer          string
+	userRoleResolver         UserRoleResolver
+	userRoleIssuer           string
 	roleLoader               RoleLoader
 	permissionCatalog        *catalog.Catalog
 	aapSecretReaderIssuer    string
@@ -143,10 +143,10 @@ func (b *EvaluatorBuilder) SetManagedServiceAccountResolver(
 	return b
 }
 
-// SetHumanRoleBindings configures the broker issuer and database lookup for human RoleBindings.
-func (b *EvaluatorBuilder) SetHumanRoleBindings(issuer string, resolver HumanRoleResolver) *EvaluatorBuilder {
-	b.humanRoleIssuer = issuer
-	b.humanRoleResolver = resolver
+// SetUserRoleBindings configures the broker issuer and database lookup for User RoleBindings.
+func (b *EvaluatorBuilder) SetUserRoleBindings(issuer string, resolver UserRoleResolver) *EvaluatorBuilder {
+	b.userRoleIssuer = issuer
+	b.userRoleResolver = resolver
 	return b
 }
 
@@ -237,8 +237,8 @@ func (b *EvaluatorBuilder) Build() (*RoleEvaluator, error) {
 		}
 	}
 	return &RoleEvaluator{
-		humanRoleIssuer:          b.humanRoleIssuer,
-		humanRoleResolver:        b.humanRoleResolver,
+		userRoleIssuer:           b.userRoleIssuer,
+		userRoleResolver:         b.userRoleResolver,
 		emergencyServiceAccounts: emergency,
 		serviceAccountResolver:   b.serviceAccountResolver,
 		roleLoader:               loader,
@@ -294,9 +294,9 @@ type roleAssignment struct {
 }
 
 type authorizationSubject struct {
-	decision AuthzDecision
-	roles    []roleAssignment
-	human    bool
+	decision            AuthzDecision
+	roles               []roleAssignment
+	usesUserAssignments bool
 }
 
 // allowsTargetTenant lets the handler check visibility for ID-based requests
@@ -319,7 +319,7 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 	if len(subject.roles) == 0 {
 		return decision, nil
 	}
-	if !subject.human && !subject.allowsTargetTenant(identity) {
+	if !subject.usesUserAssignments && !subject.allowsTargetTenant(identity) {
 		return decision, nil
 	}
 
@@ -344,8 +344,8 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 	}
 
 	target := strings.TrimPrefix(method, "/")
-	if subject.human {
-		return subject.evaluateHuman(identity, method, target, roles, expanded), nil
+	if subject.usesUserAssignments {
+		return subject.evaluateUserAssignments(identity, method, target, roles, expanded), nil
 	}
 
 	for _, assignment := range subject.roles {
@@ -358,7 +358,7 @@ func (e *RoleEvaluator) Evaluate(ctx context.Context, identity *AuthContext, met
 	return decision, nil
 }
 
-func (s *authorizationSubject) evaluateHuman(identity *AuthContext, method, target string,
+func (s *authorizationSubject) evaluateUserAssignments(identity *AuthContext, method, target string,
 	roles map[authz.RoleKey][]*privatev1.PermissionRule, expanded map[authz.RoleKey][]string,
 ) *AuthzDecision {
 	decision := &s.decision

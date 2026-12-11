@@ -12,10 +12,10 @@ import {
 
 import {
   BILLING_ASSIGNMENT_CURRENT_LIST_FILTER,
-  assignmentNameForTenant,
   assignmentSelectionMessage,
   assignmentUpdateObject,
   billingAccountSelectOptions,
+  createAssignmentAfterRevalidation,
   hasPendingRemediation,
   isCurrentAssignment,
 } from './billingAssignment';
@@ -62,25 +62,49 @@ const assignment = (
   });
 
 describe('assignmentNameForTenant', () => {
-  it('builds a lowercase RFC 1123 label from the tenant ID', () => {
-    expect(assignmentNameForTenant('Tenant_ABC.def')).toBe('billing-tenant-abc-def');
+  const generatedNameFor = async (tenantId: string) => {
+    const createdNames: string[] = [];
+    const result = await createAssignmentAfterRevalidation(
+      () =>
+        Promise.resolve({
+          isError: false,
+          error: undefined,
+          data: { items: [account('account-a')] },
+        }),
+      () => Promise.resolve({ isError: false, error: undefined, data: { items: [] } }),
+      (object) => {
+        const createdAssignment = create(TenantBillingAssignmentSchema, object);
+        createdNames.push(createdAssignment.metadata?.name ?? '');
+        return Promise.resolve({ object: createdAssignment });
+      },
+      tenantId,
+      'account-a',
+      t,
+    );
+    expect(result.ok).toBe(true);
+    expect(createdNames).toHaveLength(1);
+    return createdNames[0];
+  };
+
+  it('builds a lowercase RFC 1123 label from the tenant ID', async () => {
+    expect(await generatedNameFor('Tenant_ABC.def')).toBe('billing-tenant-abc-def');
   });
 
-  it('keeps the whole generated name within 63 characters', () => {
-    const name = assignmentNameForTenant('a'.repeat(120));
+  it('keeps the whole generated name within 63 characters', async () => {
+    const name = await generatedNameFor('a'.repeat(120));
     expect(name).toHaveLength(63);
     expect(name).toMatch(RFC1123_LABEL);
   });
 
-  it('does not leave a trailing hyphen where the cap cuts a separator', () => {
-    const name = assignmentNameForTenant(`${'a'.repeat(54)}-x`);
+  it('does not leave a trailing hyphen where the cap cuts a separator', async () => {
+    const name = await generatedNameFor(`${'a'.repeat(54)}-x`);
     expect(name).toBe(`billing-${'a'.repeat(54)}`);
     expect(name).toMatch(RFC1123_LABEL);
   });
 
-  it('falls back to a valid label when the tenant ID has no usable characters', () => {
-    expect(assignmentNameForTenant('---')).toBe('billing-tenant');
-    expect(assignmentNameForTenant('')).toBe('billing-tenant');
+  it('falls back to a valid label when the tenant ID has no usable characters', async () => {
+    expect(await generatedNameFor('---')).toBe('billing-tenant');
+    expect(await generatedNameFor('')).toBe('billing-tenant');
   });
 });
 

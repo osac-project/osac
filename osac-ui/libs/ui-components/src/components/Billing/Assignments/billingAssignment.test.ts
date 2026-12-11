@@ -1,42 +1,20 @@
 import { create } from '@bufbuild/protobuf';
 import { timestampFromDate } from '@bufbuild/protobuf/wkt';
-import type { TFunction } from 'i18next';
 import { describe, expect, it } from 'vitest';
 
 import {
-  BillingAccountSchema,
-  BillingAccountState,
   TenantBillingAssignmentConnectionState,
   TenantBillingAssignmentSchema,
 } from '@osac/types/private';
 
 import {
-  assignmentNameForTenant,
-  assignmentSelectionMessage,
   assignmentUpdateObject,
-  billingAccountSelectOptions,
   hasPendingRemediation,
   isCurrentAssignment,
 } from './billingAssignment';
 
-const t = ((key: string, options?: Record<string, string>) =>
-  options
-    ? Object.entries(options).reduce(
-        (text, [name, value]) => text.replace(`{{${name}}}`, value),
-        key,
-      )
-    : key) as TFunction;
-
-const RFC1123_LABEL = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
-
 const assignedFrom = timestampFromDate(new Date('2026-10-01T00:00:00Z'));
 const assignedTo = timestampFromDate(new Date('2026-10-15T00:00:00Z'));
-
-const account = (id: string, state = BillingAccountState.ACTIVE) =>
-  create(BillingAccountSchema, {
-    id,
-    status: { displayName: id, state },
-  });
 
 const assignment = (
   id: string,
@@ -59,125 +37,6 @@ const assignment = (
       message: overrides.message ?? '',
     },
   });
-
-describe('assignmentNameForTenant', () => {
-  it('builds a lowercase RFC 1123 label from the tenant ID', () => {
-    expect(assignmentNameForTenant('Tenant_ABC.def')).toBe('billing-tenant-abc-def');
-  });
-
-  it('keeps the whole generated name within 63 characters', () => {
-    const name = assignmentNameForTenant('a'.repeat(120));
-    expect(name).toHaveLength(63);
-    expect(name).toMatch(RFC1123_LABEL);
-  });
-
-  it('does not leave a trailing hyphen where the cap cuts a separator', () => {
-    const name = assignmentNameForTenant(`${'a'.repeat(54)}-x`);
-    expect(name).toBe(`billing-${'a'.repeat(54)}`);
-    expect(name).toMatch(RFC1123_LABEL);
-  });
-
-  it('falls back to a valid label when the tenant ID has no usable characters', () => {
-    expect(assignmentNameForTenant('---')).toBe('billing-tenant');
-    expect(assignmentNameForTenant('')).toBe('billing-tenant');
-  });
-});
-
-describe('billingAccountSelectOptions', () => {
-  it('labels each account with its availability and disables unavailable accounts', () => {
-    const accounts = [
-      account('account-a'),
-      account('account-b'),
-      account('account-c', BillingAccountState.INACTIVE),
-      account('account-d', BillingAccountState.UNKNOWN),
-    ];
-
-    expect(
-      billingAccountSelectOptions(accounts, [assignment('x', 'tenant-b', 'account-b')], t),
-    ).toEqual([
-      {
-        value: 'account-a',
-        label: 'account-a',
-        description: undefined,
-        isDisabled: false,
-      },
-      {
-        value: 'account-b',
-        label: 'account-b — Already linked',
-        description: 'Already linked',
-        isDisabled: true,
-      },
-      {
-        value: 'account-c',
-        label: 'account-c — Billing account inactive',
-        description: 'Billing account inactive',
-        isDisabled: true,
-      },
-      {
-        value: 'account-d',
-        label: 'account-d — Billing account state unknown',
-        description: 'Billing account state unknown',
-        isDisabled: true,
-      },
-    ]);
-  });
-
-  it('keeps the tenant current account enabled even when its state is inactive', () => {
-    const accounts = [account('account-a'), account('account-c', BillingAccountState.INACTIVE)];
-    const options = billingAccountSelectOptions(
-      accounts,
-      [assignment('x', 'tenant-a', 'account-c')],
-      t,
-      'x',
-    );
-
-    expect(options.map(({ value, isDisabled }) => [value, isDisabled])).toEqual([
-      ['account-a', false],
-      ['account-c', false],
-    ]);
-  });
-
-  it('labels options with the display name and never with the external ID', () => {
-    const named = create(BillingAccountSchema, {
-      id: 'account-e',
-      status: {
-        displayName: 'Named account',
-        state: BillingAccountState.ACTIVE,
-        externalBillingAccountId: 'external-id-not-for-labels',
-      },
-    });
-
-    const [option] = billingAccountSelectOptions([named], [], t);
-    expect(option.label).toBe('Named account');
-    expect(option.label).not.toContain('external-id-not-for-labels');
-  });
-
-  it('shows the full ID for active accounts without a label', () => {
-    const unnamed = create(BillingAccountSchema, {
-      id: 'billing-account-full-id',
-      status: { state: BillingAccountState.ACTIVE },
-    });
-
-    const [option] = billingAccountSelectOptions([unnamed], [], t);
-    expect(option.label).toBe('Unnamed billing account (billing-account-full-id)');
-  });
-
-  it('appends full IDs to duplicate labels', () => {
-    const duplicate = (id: string) =>
-      create(BillingAccountSchema, {
-        id,
-        status: { displayName: 'Shared account', state: BillingAccountState.ACTIVE },
-      });
-
-    expect(
-      billingAccountSelectOptions(
-        [duplicate('account-a-full'), duplicate('account-b-full')],
-        [],
-        t,
-      ).map(({ label }) => label),
-    ).toEqual(['Shared account (account-a-full)', 'Shared account (account-b-full)']);
-  });
-});
 
 describe('assignmentUpdateObject', () => {
   it('sends only the identity and the account reference', () => {
@@ -226,83 +85,5 @@ describe('hasPendingRemediation', () => {
         }),
       ),
     ).toBe(false);
-  });
-});
-
-describe('assignmentSelectionMessage', () => {
-  const freshAccounts = [
-    account('account-a'),
-    account('account-b'),
-    account('account-c', BillingAccountState.INACTIVE),
-  ];
-
-  it('accepts an active, unlinked account for an untethered tenant', () => {
-    expect(
-      assignmentSelectionMessage(
-        freshAccounts,
-        [assignment('x', 'tenant-b', 'account-b')],
-        'tenant-a',
-        'account-a',
-        t,
-      ),
-    ).toBeUndefined();
-  });
-
-  it('reports inactive and unknown account states as conflicts', () => {
-    expect(assignmentSelectionMessage(freshAccounts, [], 'tenant-a', 'account-c', t)).toBe(
-      'This billing account is no longer active. The lists have been refreshed. Choose an active account.',
-    );
-    expect(
-      assignmentSelectionMessage(
-        [account('account-d', BillingAccountState.UNKNOWN)],
-        [],
-        'tenant-a',
-        'account-d',
-        t,
-      ),
-    ).toBe(
-      'The billing account state is not currently known. The lists have been refreshed; choose an active account.',
-    );
-    expect(assignmentSelectionMessage(freshAccounts, [], 'tenant-a', 'missing', t)).toBe(
-      'The billing account state is not currently known. The lists have been refreshed; choose an active account.',
-    );
-  });
-
-  it('reports an account linked to another tenant as already bound', () => {
-    expect(
-      assignmentSelectionMessage(
-        freshAccounts,
-        [assignment('x', 'tenant-b', 'account-a')],
-        'tenant-a',
-        'account-a',
-        t,
-      ),
-    ).toBe(
-      'This billing account is already linked to another tenant. The lists have been refreshed; choose a different account.',
-    );
-  });
-
-  it('reports a tenant that already has a current assignment on create', () => {
-    expect(
-      assignmentSelectionMessage(
-        freshAccounts,
-        [assignment('x', 'tenant-a', 'account-b')],
-        'tenant-a',
-        'account-a',
-        t,
-      ),
-    ).toBe(
-      'This tenant already has a billing account. The list has been refreshed; use Reassign from the current assignment.',
-    );
-  });
-
-  it('allows a reassign to keep the same tenant and reports a vanished assignment for retry', () => {
-    const current = assignment('x', 'tenant-a', 'account-b');
-    expect(
-      assignmentSelectionMessage(freshAccounts, [current], 'tenant-a', 'account-a', t, 'x'),
-    ).toBeUndefined();
-    expect(assignmentSelectionMessage(freshAccounts, [], 'tenant-a', 'account-a', t, 'x')).toBe(
-      'The assignment changed while you were working. The lists have been refreshed; review the current assignment and try again.',
-    );
   });
 });

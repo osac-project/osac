@@ -22,11 +22,6 @@ export const billingAccountDisplayName = (account: BillingAccount, t: TFunction)
       ? t('Unnamed billing account ({{id}})', { id: account.id })
       : '';
 
-export const isBillingAccountSelectable = (
-  state: BillingAccountState | undefined,
-  alreadyLinked: boolean,
-): boolean => state === BillingAccountState.ACTIVE && !alreadyLinked;
-
 export const billingAccountStateLabel = (
   state: BillingAccountState | undefined,
   t: TFunction,
@@ -39,23 +34,6 @@ export const billingAccountStateLabel = (
     default:
       return t('Unknown');
   }
-};
-
-export const billingAccountAvailabilityLabel = (
-  state: BillingAccountState | undefined,
-  alreadyLinked: boolean,
-  t: TFunction,
-): string | undefined => {
-  if (state === BillingAccountState.INACTIVE) {
-    return t('Billing account inactive');
-  }
-  if (state !== BillingAccountState.ACTIVE) {
-    return t('Billing account state unknown');
-  }
-  if (alreadyLinked) {
-    return t('Already linked');
-  }
-  return undefined;
 };
 
 export const tenantBillingAssignmentStateLabel = (

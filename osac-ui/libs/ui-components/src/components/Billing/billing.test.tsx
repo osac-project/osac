@@ -15,7 +15,7 @@ import {
   TenantBillingAssignments,
 } from '@osac/types/private';
 
-import { useCreateTenantBillingAssignment, useUpdateTenantBillingAssignment } from './billing';
+import { useUpdateTenantBillingAssignment } from './billing';
 import { ApiProvider } from '../../api/api-context';
 import { useGetResource, useListResource } from '../../api/use-resource';
 import { createMockConnectTransport } from '../../test-utils/createMockConnectTransport';
@@ -119,7 +119,7 @@ describe('billing API hooks', () => {
     expect(calls).toEqual({ status: 1, accounts: 1, assignments: 1 });
   });
 
-  it('sends the supported update mask and refreshes billing lists after assignment writes', async () => {
+  it('sends the supported update mask and refreshes billing lists after an assignment update', async () => {
     const calls = { accounts: 0, assignments: 0 };
     let updateMaskPaths: string[] | undefined;
     const transport = createMockConnectTransport(
@@ -133,7 +133,6 @@ describe('billing API hooks', () => {
           calls.assignments += 1;
           return { items: [assignment] };
         },
-        onTenantBillingAssignmentCreate: (request) => ({ object: request.object }),
         onTenantBillingAssignmentUpdate: (request) => {
           updateMaskPaths = request.updateMask?.paths;
           return { object: request.object };
@@ -146,7 +145,6 @@ describe('billing API hooks', () => {
       () => ({
         accounts: useListResource(BillingAccounts),
         assignments: useListResource(TenantBillingAssignments),
-        create: useCreateTenantBillingAssignment(),
         update: useUpdateTenantBillingAssignment(),
       }),
       { wrapper },
@@ -155,13 +153,6 @@ describe('billing API hooks', () => {
       expect(hooks.result.current.accounts.data?.items).toEqual([billingAccount]),
     );
     await waitFor(() => expect(hooks.result.current.assignments.data?.items).toEqual([assignment]));
-
-    let created;
-    await act(async () => {
-      created = await hooks.result.current.create.mutateAsync(assignment);
-    });
-    expect(created).toMatchObject({ object: { id: 'assignment-1' } });
-    await waitFor(() => expect(calls).toEqual({ accounts: 2, assignments: 2 }));
 
     let updated;
     await act(async () => {
@@ -172,6 +163,6 @@ describe('billing API hooks', () => {
     });
     expect(updated).toMatchObject({ object: { id: 'assignment-1' } });
     expect(updateMaskPaths).toEqual(['spec.billing_account.id']);
-    await waitFor(() => expect(calls).toEqual({ accounts: 3, assignments: 3 }));
+    await waitFor(() => expect(calls).toEqual({ accounts: 2, assignments: 2 }));
   });
 });

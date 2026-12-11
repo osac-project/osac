@@ -368,6 +368,9 @@ unit-tests-e2e-policy:
 # Preflight rendering also covers the osac-aap and osac-csi-driver hook Jobs.
 unit-tests-osac-installer:
   - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-*.py,osac-installer/scripts/test-kind-runtime.py,osac-installer/scripts/dev-full/**,osac-installer/scripts/lib.sh,osac-aap/charts/**,osac-csi-driver/charts/**,osac-metering/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
+# The osac-install tests read the osac chart (catalog, templates, report schema), so chart changes need them too.
+unit-tests-osac-install:
+  - '{osac-installer/go.mod,osac-installer/go.sum,osac-installer/cmd/**,osac-installer/pkg/**,osac-installer/charts/osac/files/preflight/**,osac-installer/charts/osac/templates/**,osac-installer/charts/osac/Chart.yaml,osac-installer/charts/osac/values.yaml,.github/workflows/tests.yml,.github/ci-tests.yml}'
 unit-tests-caas-integration:
   - '{tests/integration/caas/**,fulfillment-service/**,osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 # The conformance suite's own unit tests (tests/conformance/unit/**). The runner imports the shared E2E core helpers

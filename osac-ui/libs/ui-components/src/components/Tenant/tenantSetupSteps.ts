@@ -6,7 +6,7 @@ import { tenantBillingState } from './tenantBilling';
 import type { TenantBillingState } from './tenantBilling';
 import type { TenantBilling } from './useTenantBilling';
 
-export type TenantSetupBilling = Pick<
+type TenantSetupBilling = Pick<
   TenantBilling,
   | 'configured'
   | 'providerState'

@@ -98,6 +98,79 @@ def test_ensure_tenants_depends_on_lab_pool() -> None:
     assert "lab_external_ip_pool" in parameters
 
 
+def test_pool_create_race_adopts_the_winning_pool() -> None:
+    pool = _pool("raced", "other-session", [CIDR])
+    lists = iter([[], [pool]])
+    grpc = Mock(spec=GRPCClient)
+    grpc.call.side_effect = lambda *, service, data=None: {"items": next(lists)}
+    grpc.create_external_ip_pool.side_effect = subprocess.CalledProcessError(
+        1, "grpcurl", stderr="Code: InvalidArgument\nMessage: CIDR overlaps ExternalIPPool 'other-session'"
+    )
+    grpc.get_external_ip_pool.return_value = {"object": pool}
+
+    assert ensure_external_ip_pool(grpc, name=NAME, cidr=CIDR, retries=2, delay=0) == "raced"
+
+    grpc.get_external_ip_pool.assert_called_with(pool_id="raced")
+
+
+def test_pool_create_failure_without_a_matching_pool_is_raised() -> None:
+    grpc = _grpc([])
+    grpc.create_external_ip_pool.side_effect = subprocess.CalledProcessError(1, "grpcurl", stderr="boom")
+
+    with pytest.raises(subprocess.CalledProcessError):
+        ensure_external_ip_pool(grpc, name=NAME, cidr=CIDR, retries=2, delay=0)
+
+
+def test_bmi_type_fixtures_depend_on_the_lab_creator() -> None:
+    modules = (
+        "tests.e2e.networking.conftest",
+        "tests.e2e.bmaas.conftest",
+        "tests.e2e.references.test_cluster_baremetal_references",
+    )
+    for module in modules:
+        fixture = importlib.import_module(module).bmi_instance_type
+        assert "lab_bmi_instance_type" in inspect.signature(fixture.__wrapped__).parameters, module
+
+
+@pytest.mark.parametrize(
+    "environ",
+    [
+        {},
+        {"OSAC_BMI_INSTANCE_TYPE": "default"},
+        {"OSAC_BMI_INSTANCE_TYPE_HOST_LABEL": "a=b"},
+        {"OSAC_BMI_INSTANCE_TYPE": " ", "OSAC_BMI_INSTANCE_TYPE_HOST_LABEL": "a=b"},
+    ],
+)
+def test_lab_bmi_instance_type_is_a_noop_without_both_vars(
+    monkeypatch: pytest.MonkeyPatch, environ: dict[str, str]
+) -> None:
+    conftest = importlib.import_module("tests.e2e.conftest")
+    for key in ("OSAC_BMI_INSTANCE_TYPE", "OSAC_BM_HOST_TYPE", "OSAC_BMI_INSTANCE_TYPE_HOST_LABEL"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in environ.items():
+        monkeypatch.setenv(key, value)
+    grpc = Mock(spec=GRPCClient)
+
+    assert conftest.lab_bmi_instance_type.__wrapped__(grpc) is None
+
+    grpc.ensure_bare_metal_instance_type.assert_not_called()
+
+
+def test_lab_bmi_instance_type_creates_the_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    conftest = importlib.import_module("tests.e2e.conftest")
+    monkeypatch.delenv("OSAC_BM_HOST_TYPE", raising=False)
+    monkeypatch.setenv("OSAC_BMI_INSTANCE_TYPE", "default")
+    monkeypatch.setenv("OSAC_BMI_INSTANCE_TYPE_HOST_LABEL", "lab=bm")
+    monkeypatch.setenv("OSAC_BMI_NETWORK_INTERFACE", "eno1")
+    grpc = Mock(spec=GRPCClient)
+
+    assert conftest.lab_bmi_instance_type.__wrapped__(grpc) == "default"
+
+    kwargs = grpc.ensure_bare_metal_instance_type.call_args.kwargs
+    assert kwargs["name"] == "default"
+    assert kwargs["host_label_selector"] == {"lab": "bm"}
+
+
 TEMPLATE = "bm-host-provisioning"
 TEMPLATE_LIST_SERVICE = f"{PRIVATE_API}.BareMetalInstanceTemplates/List"
 BASE_FIELDS = {"ssh_key", "instance_type", "disk_image", "network_attachments"}

@@ -31,7 +31,7 @@ from tests.e2e.core.keycloak_admin import (
     get_user_id,
     wait_for_organization,
 )
-from tests.e2e.core.lab_setup import ensure_external_ip_pool, ensure_lab_storage
+from tests.e2e.core.lab_setup import ensure_external_ip_pool, ensure_lab_bmi_instance_type, ensure_lab_storage
 from tests.e2e.core.metering import MeteringCollector
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env, poll_until, run, run_unchecked
@@ -430,6 +430,28 @@ def lab_external_ip_pool(private_grpc: GRPCClient) -> str | None:
     if not cidr:
         return None
     return ensure_external_ip_pool(private_grpc, name=env("OSAC_EXTERNAL_IP_POOL", "tenant-external-pool"), cidr=cidr)
+
+
+@pytest.fixture(scope="session")
+def lab_bmi_instance_type(private_grpc: GRPCClient) -> str | None:
+    """Ensure the lab's BareMetalInstanceType; a no-op unless the type name and its host label are both set.
+
+    The one creator of that type, so every suite that resolves it (bmaas, references, networking)
+    sees it whatever order the session runs them in.
+    """
+    name = os.environ.get("OSAC_BMI_INSTANCE_TYPE", "").strip() or os.environ.get("OSAC_BM_HOST_TYPE", "").strip()
+    host_label = os.environ.get("OSAC_BMI_INSTANCE_TYPE_HOST_LABEL", "").strip()
+    if not name or not host_label:
+        return None
+    ensure_lab_bmi_instance_type(
+        private_grpc,
+        name=name,
+        host_label=host_label,
+        cores=int(env("OSAC_BMI_INSTANCE_TYPE_CORES", "4")),
+        memory_gb=int(env("OSAC_BMI_INSTANCE_TYPE_MEMORY_GB", "8")),
+        network_interface=env("OSAC_BMI_NETWORK_INTERFACE"),
+    )
+    return name
 
 
 @pytest.fixture(scope="session", autouse=True)

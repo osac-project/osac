@@ -36,7 +36,22 @@ def ensure_external_ip_pool(
             "delete it or change OSAC_EXTERNAL_IP_POOL / OSAC_EXTERNAL_IP_POOL_CIDR"
         )
     else:
-        pool_id = private_grpc.create_external_ip_pool(name=name, cidrs=[cidr])
+        try:
+            pool_id = private_grpc.create_external_ip_pool(name=name, cidrs=[cidr])
+        except subprocess.CalledProcessError:
+            # A concurrent session may have created it: the server rejects a duplicate name
+            # (AlreadyExists) and an overlapping CIDR (InvalidArgument). Adopt that pool.
+            raced = next(
+                (
+                    item
+                    for item in private_grpc.call(service=f"{PRIVATE_API}.ExternalIPPools/List").get("items", [])
+                    if item.get("spec", {}).get("cidrs", []) == [cidr]
+                ),
+                None,
+            )
+            if raced is None:
+                raise
+            pool_id = raced["id"]
 
     poll_until(
         fn=lambda: private_grpc.get_external_ip_pool(pool_id=pool_id).get("object", {}).get("status", {}).get("state"),

@@ -10,7 +10,7 @@ import pytest
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient, host_quota_dimension
 from tests.e2e.core.helpers import registered_ssh_key_secret
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.lab_setup import ensure_bmi_catalog_item, ensure_lab_bmi_instance_type, wait_for_bmi_template
+from tests.e2e.core.lab_setup import ensure_bmi_catalog_item, wait_for_bmi_template
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env
 from tests.e2e.networking.bmaas import bmi_ssh
@@ -115,7 +115,7 @@ def configured_bmi_disk_image() -> str:
 
 
 @pytest.fixture(scope="session")
-def bmi_instance_type(private_grpc: GRPCClient) -> str:
+def bmi_instance_type(private_grpc: GRPCClient, lab_bmi_instance_type: str | None) -> str:
     """Send spec.instance_type only when that BareMetalInstanceType exists.
 
     Labs often export OSAC_BMI_INSTANCE_TYPE=default even when no types are cataloged.
@@ -130,17 +130,7 @@ def bmi_instance_type(private_grpc: GRPCClient) -> str:
     items = private_grpc.call(service="osac.private.v1.BareMetalInstanceTypes/List").get("items") or []
     names = {str((item.get("metadata") or {}).get("name") or "") for item in items}
     if requested not in names:
-        host_label = os.environ.get("OSAC_BMI_INSTANCE_TYPE_HOST_LABEL", "").strip()
-        if not host_label:
-            return ""
-        ensure_lab_bmi_instance_type(
-            private_grpc,
-            name=requested,
-            host_label=host_label,
-            cores=int(env("OSAC_BMI_INSTANCE_TYPE_CORES", "4")),
-            memory_gb=int(env("OSAC_BMI_INSTANCE_TYPE_MEMORY_GB", "8")),
-            network_interface=env("OSAC_BMI_NETWORK_INTERFACE"),
-        )
+        return ""
     private_grpc.set_quota_default(dimension=host_quota_dimension(requested))
     return requested
 

@@ -81,11 +81,11 @@ with socket.create_connection((host, int(port)), timeout=3) as connection:
 
 func TestVASTNFSCSITransport(t *testing.T) {
 	if os.Getenv("OSAC_TEST_VENDOR_CSI_TLS") != "1" {
-		t.Skip("enable against a dedicated Kind cluster with the pinned VAST and Envoy images")
+		t.Skip("enable against a dedicated Kind cluster with the pinned VAST and HAProxy images")
 	}
 	kubeconfig := os.Getenv("KUBECONFIG")
 	kube, kubeContext := vendorTestKindClient(t, kubeconfig)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Minute)
 	defer cancel()
 	namespace, err := kube.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{GenerateName: "osac-vast-tls-test-"},
@@ -176,11 +176,11 @@ func TestVASTNFSCSITransport(t *testing.T) {
 	podIdentity := func() string {
 		pod := vendorPod()
 		for _, status := range pod.Status.ContainerStatuses {
-			if status.Name == "envoy" {
+			if status.Name == "haproxy" {
 				return string(pod.UID) + ":" + status.ContainerID
 			}
 		}
-		t.Fatal("Envoy container status is missing")
+		t.Fatal("HAProxy container status is missing")
 		return ""
 	}
 	firstIdentity := podIdentity()
@@ -245,19 +245,47 @@ func TestVASTNFSCSITransport(t *testing.T) {
 	t.Log("the NFS Service rejects the probe without the client label and accepts it after restoring the label")
 
 	secondCA, secondCert, secondKey := newVendorFixtureCertificate(t, serviceDNS)
-	secret.Data[corev1.TLSCertKey] = secondCert
+	secret = verifyVASTNFSInvalidRenewal(t, ctx, kube, vendorPod(), secret, secondCert, func() error {
+		return probe(ctx, serviceEndpoint, firstCA)
+	})
 	secret.Data[corev1.TLSPrivateKeyKey] = secondKey
 	if _, err := secrets.Update(ctx, secret, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	waitForTLS(secondCA, 2*time.Minute)
 	if podIdentity() != firstIdentity {
-		t.Fatal("serving certificate change restarted Envoy")
+		t.Fatal("serving certificate change restarted HAProxy")
 	}
 	if err := probe(ctx, serviceEndpoint, firstCA); err == nil || !strings.Contains(err.Error(), "UNAVAILABLE") {
 		t.Fatalf("the old CA should reject the replacement certificate: %v", err)
 	}
-	t.Log("the same Envoy process serves the replacement certificate, which requires the new CA")
+	t.Log("the same HAProxy process serves the replacement certificate, which requires the new CA")
+}
+
+// verifyVASTNFSInvalidRenewal exercises the projected Secret and the running
+// proxy before the test supplies the matching replacement key.
+func verifyVASTNFSInvalidRenewal(
+	t *testing.T, ctx context.Context, kube kubernetes.Interface, pod corev1.Pod,
+	secret *corev1.Secret, cert []byte, probe func() error,
+) *corev1.Secret {
+	t.Helper()
+	secret.Data[corev1.TLSCertKey] = cert
+	updated, err := kube.CoreV1().Secrets(pod.Namespace).Update(ctx, secret, metav1.UpdateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pods := kube.CoreV1().Pods(pod.Namespace)
+	err = wait.PollUntilContextTimeout(ctx, 2*time.Second, 2*time.Minute, true, func(ctx context.Context) (bool, error) {
+		out, err := pods.GetLogs(pod.Name, &corev1.PodLogOptions{Container: "haproxy"}).DoRaw(ctx)
+		return err == nil && bytes.Contains(out, []byte("HAProxy rejected the serving certificate update")), nil
+	})
+	if err != nil {
+		t.Fatalf("wait for HAProxy to reject a mismatched certificate and key: %v", err)
+	}
+	if err := probe(); err != nil {
+		t.Fatalf("failed renewal should retain the trusted certificate: %v", err)
+	}
+	return updated
 }
 
 func verifyVASTNFSClientLabel(t *testing.T, ctx context.Context,

@@ -346,7 +346,7 @@ func TestCreateVolumeNFSVendorContextAllowList(t *testing.T) {
 	want := map[string]string{
 		"root_export":                 "/osac/acme/silver",
 		"vip_pool_fqdn":               "pool.acme.example",
-		"vip_pool_fqdn_random_prefix": "true",
+		"vip_pool_fqdn_random_prefix": "false", // Preserve the explicit request setting.
 		"mount_options":               "",
 	}
 	if !maps.Equal(resp.VendorContext, want) {

@@ -97,8 +97,9 @@ omits it, and the chart rejects the upgrade.
 
 #### VAST NFS CSI TLS
 
-The NFS Service requires TLS 1.3 for gRPC on its configured port. Envoy presents
-the Service certificate and forwards gRPC to VAST CSI on pod loopback.
+The NFS Service requires TLS 1.3 for gRPC on its configured port. HAProxy presents
+the Service certificate, advertises ALPN `h2`, and forwards gRPC to VAST CSI on
+pod loopback.
 On OpenShift the Service requests a certificate for
 `vast-csi-controller-nfs.<namespace>.svc` from the service CA.
 
@@ -112,8 +113,19 @@ On other clusters, create a Kubernetes TLS Secret in the chart namespace and
 set `vast.protocols.nfs.tls.existingSecret` to its name. Use a certificate whose
 DNS name matches the operator’s `vast/nfs` route. The operator needs the issuing
 CA in its own namespace. See the [operator vendor controller settings][operator].
-Update the serving Secret in place when renewing the certificate. For a CA
-change, add the new root to the operator bundle before issuing the new leaf.
+Update the serving Secret in place when renewing the certificate. HAProxy loads
+the replacement without restarting the pod. If the new pair is invalid, HAProxy
+keeps its previous certificate and logs the failed update. The operator still
+validates the certificate on each new connection. For a CA change, add the new
+root to the operator bundle before issuing the new leaf. Keep custom certificate
+and key PEMs within the 24 KiB rotation payload limit.
+
+The default image is a versioned Red Hat HAProxy build. For disconnected
+installs, mirror the image and set `vast.protocols.nfs.haproxy.image.repository`
+and `tag` to the mirrored reference. If you were testing the earlier Envoy chart,
+move custom image or resource settings from `vast.protocols.nfs.envoy` to the
+corresponding HAProxy values and use a HAProxy 3.0 image with Lua and OpenSSL
+support.
 
 [operator]: ../../../osac-operator/README.md
 

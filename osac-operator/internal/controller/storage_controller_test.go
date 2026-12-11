@@ -58,6 +58,7 @@ import (
 	"sigs.k8s.io/multicluster-runtime/providers/single"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/pkg/aap"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -433,6 +434,52 @@ func newClusterOrder(name, namespace string, annotations map[string]string) *v1a
 		},
 		Spec: v1alpha1.ClusterOrderSpec{TemplateID: "test_template"},
 	}
+}
+
+// capturingAAPClient is an AAP client that records the serialized resource of
+// every job launch and reports launched jobs as pending.
+type capturingAAPClient struct {
+	mu        sync.Mutex
+	resources []map[string]any
+}
+
+func (c *capturingAAPClient) GetTemplate(_ context.Context, templateName string) (*aap.Template, error) {
+	return &aap.Template{ID: 1, Name: templateName, Type: aap.TemplateTypeJob}, nil
+}
+
+func (c *capturingAAPClient) LaunchJobTemplate(_ context.Context, req aap.LaunchJobTemplateRequest) (*aap.LaunchJobTemplateResponse, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	jobVars, _ := req.ExtraVars["osac_job_vars"].(map[string]any)
+	resource, _ := jobVars["resource"].(map[string]any)
+	c.resources = append(c.resources, resource)
+	return &aap.LaunchJobTemplateResponse{JobID: len(c.resources)}, nil
+}
+
+func (c *capturingAAPClient) LaunchWorkflowTemplate(context.Context, aap.LaunchWorkflowTemplateRequest) (*aap.LaunchWorkflowTemplateResponse, error) {
+	return nil, errors.New("workflow templates are not used in this test")
+}
+
+func (c *capturingAAPClient) GetJob(_ context.Context, jobID string) (*aap.Job, error) {
+	var id int
+	_, _ = fmt.Sscanf(jobID, "%d", &id)
+	return &aap.Job{ID: id, Status: "pending"}, nil
+}
+
+func (c *capturingAAPClient) CancelJob(context.Context, string) error { return nil }
+
+// launchFor returns the resource of the first job launched for the named
+// object, or nil when none was launched.
+func (c *capturingAAPClient) launchFor(name string) map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, resource := range c.resources {
+		metadata, _ := resource["metadata"].(map[string]any)
+		if metadata["name"] == name {
+			return resource
+		}
+	}
+	return nil
 }
 
 var _ = Describe("Storage Controller", func() {
@@ -4370,6 +4417,73 @@ var _ = Describe("Storage Controller", func() {
 			updatedCO := &v1alpha1.ClusterOrder{}
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updatedCO)).To(Succeed())
 			Expect(updatedCO.Finalizers).To(ContainElement(clusterStorageFinalizer))
+		})
+
+		It("sends kind ClusterOrder in the first CaaS storage job payload", func() {
+			// The reconcile that adds the storage finalizer updates the
+			// ClusterOrder, which clears its TypeMeta, and then launches the
+			// first storage job in the same pass.
+			const hcNamespace = "clusters-caas-kind"
+			const hcName = "kind-hcp"
+			const hcpNamespace = hcNamespace + "-" + hcName
+			for _, nsName := range []string{hcNamespace, hcpNamespace} {
+				ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: nsName}}
+				if err := k8sClient.Create(ctx, ns); err != nil {
+					Expect(client.IgnoreAlreadyExists(err)).To(Succeed())
+				}
+			}
+			kubeconfigSecret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "admin-kubeconfig", Namespace: hcpNamespace},
+				Data:       map[string][]byte{"kubeconfig": []byte("apiVersion: v1\nclusters: []\n")},
+			}
+			Expect(k8sClient.Create(ctx, kubeconfigSecret)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, kubeconfigSecret))).To(Succeed())
+			})
+			hcp := &hypershiftv1beta1.HostedControlPlane{
+				ObjectMeta: metav1.ObjectMeta{Name: hcName, Namespace: hcpNamespace},
+			}
+			Expect(k8sClient.Create(ctx, hcp)).To(Succeed())
+			DeferCleanup(func() {
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, hcp))).To(Succeed())
+			})
+			hcp.Status.KubeConfig = &hypershiftv1beta1.KubeconfigSecretRef{Name: "admin-kubeconfig", Key: "kubeconfig"}
+			Expect(k8sClient.Status().Update(ctx, hcp)).To(Succeed())
+
+			tenantName := "caas-prov-kind"
+			createReadyTenantForStorage(ctx, tenantName, testNamespace)
+			createHubSecret(ctx, tenantName, secretsNamespace)
+			createLabeledStorageClass(ctx, tenantName+"-vmaas-sc", tenantName, "default")
+
+			co := newClusterOrder("caas-prov-kind-co", testNamespace, map[string]string{
+				osacTenantKey: tenantName,
+			})
+			Expect(k8sClient.Create(ctx, co)).To(Succeed())
+			DeferCleanup(deleteClusterOrderFixture, co)
+			co.Status.Phase = v1alpha1.ClusterOrderPhaseReady
+			co.Status.ClusterReference = &v1alpha1.ClusterOrderClusterReferenceType{
+				Namespace:         hcNamespace,
+				HostedClusterName: hcName,
+			}
+			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+
+			aapClient := &capturingAAPClient{}
+			clusterProvider := provisioning.NewAAPProvider(aapClient, "create-cluster-storage", "delete-cluster-storage")
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				nil, clusterProvider, pollInterval, provisioning.DefaultMaxJobHistory,
+			)
+
+			nn := types.NamespacedName{Name: tenantName, Namespace: testNamespace}
+			Eventually(func(g Gomega) {
+				_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(aapClient.launchFor(co.Name)).NotTo(BeNil(), "no storage job launched for the ClusterOrder")
+			}).WithTimeout(10 * time.Second).Should(Succeed())
+
+			resource := aapClient.launchFor(co.Name)
+			Expect(resource).To(HaveKeyWithValue("kind", "ClusterOrder"))
+			Expect(resource).To(HaveKeyWithValue("apiVersion", v1alpha1.GroupVersion.String()))
 		})
 
 		It("should skip CaaS provisioning for non-Ready ClusterOrders", func() {

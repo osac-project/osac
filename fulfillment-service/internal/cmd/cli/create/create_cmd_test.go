@@ -31,6 +31,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/externalipattachment"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/fabricdomain"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/hub"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/identityprovider"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/natgateway"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/secret"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/securitygroup"
@@ -59,6 +60,7 @@ var _ = Describe("Create command", func() {
 		Entry("externalipattachment", externalipattachment.Cmd, (*publicv1.ExternalIPAttachment)(nil)),
 		Entry("fabricdomain", fabricdomain.Cmd, (*publicv1.FabricDomain)(nil)),
 		Entry("hub", hub.Cmd, (*privatev1.Hub)(nil)),
+		Entry("identityprovider", identityprovider.Cmd, (*publicv1.IdentityProvider)(nil)),
 		Entry("natgateway", natgateway.Cmd, (*publicv1.NATGateway)(nil)),
 		Entry("virtualnetwork", virtualnetwork.Cmd, (*publicv1.VirtualNetwork)(nil)),
 		Entry("subnet", subnet.Cmd, (*publicv1.Subnet)(nil)),
@@ -89,6 +91,7 @@ var _ = Describe("Create command", func() {
 				"externalipattachment",
 				"fabricdomain",
 				"hub",
+				"identityprovider",
 				"natgateway",
 				"virtualnetwork",
 				"subnet",

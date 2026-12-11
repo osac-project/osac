@@ -53,27 +53,40 @@ def test_ci_entry_points_own_claim_and_dns_lifecycle_without_network_dispatch() 
     create = load_tasks(create_path)
     delete = load_tasks(delete_path)
 
-    for task in (create[2], create[4], create[5], delete[0], delete[1]):
-        assert task["ansible.builtin.include_role"]["name"] == "osac.service.external_access"
-    assert create[4]["vars"]["external_access_metallb_ingress_ip"] == "{{ external_access_vip_claim.address }}"
+    def lifecycle_steps(tasks):
+        steps = []
+        for index, task in enumerate(tasks):
+            role = task.get("ansible.builtin.include_role", {})
+            if role.get("name") == "osac.service.external_access":
+                steps.append((role["tasks_from"], index))
+            elif "ansible.builtin.include_tasks" in task:
+                steps.append((task["ansible.builtin.include_tasks"], index))
+        return steps
 
-    assert "ansible.builtin.assert" in create[0]
-    assert "ansible.builtin.set_fact" in create[1]
-    assert create[2]["ansible.builtin.include_role"]["tasks_from"] == "caas_api_dns_create.yaml"
-    assert create[3]["ansible.builtin.include_tasks"] == "caas_vip_reserve.yaml"
-    assert create[4]["ansible.builtin.include_role"]["tasks_from"] == "caas_ingress_create.yaml"
-    assert delete[0]["ansible.builtin.include_role"]["tasks_from"] == "caas_dns_delete.yaml"
+    create_steps = lifecycle_steps(create)
+    delete_steps = lifecycle_steps(delete)
+    assert [name for name, _ in create_steps] == [
+        "caas_api_dns_create.yaml", "caas_vip_reserve.yaml", "caas_ingress_create.yaml", "publish.yaml",
+    ]
+    assert [name for name, _ in delete_steps] == [
+        "caas_dns_delete.yaml", "clear.yaml", "caas_vip_release.yaml",
+    ]
+    create_index = dict(create_steps)
+    delete_index = dict(delete_steps)
+    ingress = create[create_index["caas_ingress_create.yaml"]]
+    assert ingress["vars"]["external_access_metallb_ingress_ip"] == "{{ external_access_vip_claim.address }}"
+    dns_index = create_index["caas_api_dns_create.yaml"]
+    assert_index = next(i for i, task in enumerate(create) if "ansible.builtin.assert" in task)
+    set_fact_index = next(i for i, task in enumerate(create) if "ansible.builtin.set_fact" in task)
+    assert assert_index < set_fact_index < dns_index
     assert any("Create DNS records" in task.get("name", "") for task in dns_create)
     assert any("Resolve authoritative nameserver" in task.get("name", "") for task in dns_create)
     assert any("Wait for DNS records" in task.get("name", "") for task in dns_create)
     assert any("Delete DNS records" in task.get("name", "") for task in dns_delete)
     assert "network_steps_collection" not in create_path.read_text()
     assert "network_steps_collection" not in delete_path.read_text()
-    assert create[5]["ansible.builtin.include_role"]["tasks_from"] == "publish.yaml"
-    assert delete[1]["ansible.builtin.include_role"]["tasks_from"] == "clear.yaml"
     assert not any("retrieve_kubeconfig" in str(task) for task in create)
 
-    assert delete[2]["ansible.builtin.include_tasks"] == "caas_vip_release.yaml"
     network_wait = create[-1]
     assert network_wait["ansible.builtin.include_role"] == {
         "name": "osac.service.wait_for",

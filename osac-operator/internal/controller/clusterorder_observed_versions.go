@@ -24,19 +24,13 @@ import (
 // recordObservedClusterVersions stores live versions on ClusterOrder status.
 // Missing or ambiguous observations leave the last known values unchanged.
 func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
-	hc *hypershiftv1beta1.HostedCluster, pools []hypershiftv1beta1.NodePool) {
+	hc *hypershiftv1beta1.HostedCluster, hcp *hypershiftv1beta1.HostedControlPlane,
+	pools []hypershiftv1beta1.NodePool) {
 	if hc == nil || hc.Labels[osacClusterOrderNameLabel] != order.Name {
 		return
 	}
-	if hc.Status.Version != nil {
-		for _, entry := range hc.Status.Version.History {
-			if entry.State == configv1.CompletedUpdate {
-				if entry.Version != "" {
-					order.Status.ObservedVersion = entry.Version
-				}
-				break
-			}
-		}
+	if version, current := hostedClusterVersionBaseline(hc, hcp); current {
+		order.Status.ObservedVersion = version
 	}
 
 	requested := make(map[string]bool, len(order.Spec.NodeRequests))
@@ -76,6 +70,27 @@ func recordObservedClusterVersions(order *ckv1alpha1.ClusterOrder,
 			statusByNodeSet[name].ObservedVersion = version
 		}
 	}
+}
+
+// hostedClusterVersionBaseline reports the semver only when both newest version
+// histories are completed, agree, and are current for their freshness domains.
+// ControlPlaneVersion uses the HostedControlPlane generation. The guest Version
+// ObservedGeneration belongs to the guest ClusterVersion, so it is not compared
+// with the HostedCluster generation; callers require current HostedCluster
+// conditions in addition to this completed, matching history.
+func hostedClusterVersionBaseline(hc *hypershiftv1beta1.HostedCluster,
+	hcp *hypershiftv1beta1.HostedControlPlane) (string, bool) {
+	if hc == nil || hcp == nil || hc.Status.Version == nil ||
+		hc.Status.ControlPlaneVersion.ObservedGeneration < hcp.Generation {
+		return "", false
+	}
+	controlPlane := controlPlaneVersionAtState(
+		&hc.Status.ControlPlaneVersion, configv1.CompletedUpdate)
+	guest := versionAtState(hc.Status.Version, configv1.CompletedUpdate)
+	if controlPlane == "" || controlPlane != guest {
+		return "", false
+	}
+	return controlPlane, true
 }
 
 // syncClusterOrderObservedVersions copies the order's live observations to the

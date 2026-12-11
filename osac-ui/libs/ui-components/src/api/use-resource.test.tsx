@@ -344,4 +344,21 @@ describe('resource mutations', () => {
     expect(result.current.update.data?.object?.id).toBe('updated');
     expect(result.current.delete.isSuccess).toBe(true);
   });
+
+  it('invalidates other services named by the mutation', async () => {
+    const transport = createMockConnectTransport();
+    const { wrapper, queryClient } = makeWrapper(transport);
+    const tenantKey = [Tenants.typeName, 'list', {}] as const;
+    queryClient.setQueryData(tenantKey, { items: [] });
+    const { result } = renderHook(
+      () => useUpdateResource(IdentityProviders, { invalidate: [Tenants] }),
+      { wrapper },
+    );
+
+    await act(async () => {
+      await result.current.mutateAsync({ object: makeIdentityProvider('updated') });
+    });
+
+    expect(queryClient.getQueryState(tenantKey)?.isInvalidated).toBe(true);
+  });
 });

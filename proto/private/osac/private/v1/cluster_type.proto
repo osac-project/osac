@@ -332,14 +332,11 @@ enum ClusterUpgradeState {
   CLUSTER_UPGRADE_STATE_PROGRESSING = 2;
 
   // The current phase exceeded its expected duration. Observation continues;
-  // progress or success can replace this warning.
+  // progress or a terminal result can replace this warning.
   CLUSTER_UPGRADE_STATE_TIMED_OUT = 3;
 
   // The control plane and all participating node sets reached the requested version.
   CLUSTER_UPGRADE_STATE_SUCCEEDED = 4;
-
-  // A participating component reported a terminal upgrade failure.
-  CLUSTER_UPGRADE_STATE_FAILED = 5;
 }
 
 // Detailed state for the current whole-cluster upgrade attempt.
@@ -505,7 +502,15 @@ enum ClusterConditionType {
   // the provisioning environment or the required RHCOS image. Cloud Infrastructure Admin intervention is required.
   // The message provides a generic explanation without exposing infrastructure details.
   CLUSTER_CONDITION_TYPE_WORKER_PROVISIONING_BLOCKED = 6;
-}
+
+  // Indicates whether the tenant cluster control plane is available.
+  CLUSTER_CONDITION_TYPE_CONTROL_PLANE_AVAILABLE = 7;
+
+  // Indicates whether every requested node set is ready.
+  CLUSTER_CONDITION_TYPE_WORKERS_READY = 8;
+
+  // Indicates whether a new cluster upgrade request may be admitted.
+  CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE = 9;}
 
 // A group of worker nodes that can be scaled independently.
 message ClusterNodeSet {

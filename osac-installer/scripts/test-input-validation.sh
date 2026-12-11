@@ -233,8 +233,11 @@ grep -q 'AAP_LICENSE_FILE' "${infra_static_plan}" \
 # Join make -n recipe continuation lines (trailing backslash) so a command
 # and its flag lines can be matched as one logical line.
 join_continuations() {
+  # SIGPIPE-tolerant: a caller's `grep -q` match closes the pipe early and
+  # awk dies with 141 before finishing; under `set -o pipefail` that turned
+  # a successful match into a failure. Real awk errors still propagate.
   awk '/\\$/ { sub(/\\$/, ""); acc = acc $0 " "; next }
-       { print acc $0; acc = "" }'
+       { print acc $0; acc = "" }' || [ $? -eq 141 ]
 }
 
 mc_plan="${TMP_DIR}/multicluster.plan"

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check service-account management credentials and Keycloak permissions."""
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -22,7 +23,7 @@ def render(chart, *args):
     ).stdout.split("\n---\n")
 
 
-def check_reader_reconciliation(infra, reader):
+def check_service_client_reconciliation(infra, clients):
     hooks = infra / "files/hooks"
     # The test drives the real hook with stubs for Kubernetes and Keycloak.
     stub = textwrap.dedent(r"""
@@ -35,17 +36,29 @@ def check_reader_reconciliation(infra, reader):
 
         state = Path(os.environ["READER_TEST_STATE"])
         args = sys.argv[1:]
-        secret = state / "secret"
         if Path(sys.argv[0]).name == "oc":
             if args[0] == "get":
-                print("42 " + (secret.read_text() if secret.exists() else ""), end="")
+                query = args[args.index("-o") + 1]
+                key = query.split("{.data.", 1)[1].split("}", 1)[0]
+                existing = os.environ.get("READER_TEST_EXISTING")
+                data = {
+                    "osac-aap-secret-reader": (
+                        base64.b64encode(b"existing-reader-fixture").decode() if existing else ""
+                    ),
+                }
+                version = "43" if existing else "42"
+                print(version + "|" + data.get(key, ""), end="")
             else:
                 patch = json.load(sys.stdin)
                 assert patch["metadata"]["resourceVersion"] == "42"
                 if os.environ.get("READER_TEST_CONFLICT"):
                     sys.exit(1)
-                assert not secret.exists()
-                secret.write_text(patch["data"]["osac-aap-secret-reader"])
+                if os.environ.get("READER_TEST_EXISTING"):
+                    sys.exit("existing Secret should not be patched")
+                assert set(patch["data"]) == {"osac-aap-secret-reader"}
+                reader_secret = base64.b64decode(patch["data"]["osac-aap-secret-reader"]).decode()
+                assert len(reader_secret) == 24
+                (state / "reader-created").write_text("true")
             sys.exit()
 
         url = next(arg for arg in args if arg.startswith("https://"))
@@ -59,12 +72,22 @@ def check_reader_reconciliation(infra, reader):
         header = Path(args[args.index("--header") + 1][1:]).read_text()
         assert header == "Authorization: Bearer fixture-admin-token\n"
         if url.endswith("/clients") and method == "GET":
-            clients = [{"clientId": "osac-aap-secret-reader", "id": "reader-id"}]
-            print(json.dumps(clients if os.environ.get("READER_TEST_EXISTING") else []))
+            client_id = next(arg.removeprefix("clientId=") for arg in args if arg.startswith("clientId="))
+            existing = [{"clientId": client_id, "id": client_id + "-id"}]
+            print(json.dumps(existing if os.environ.get("READER_TEST_EXISTING") else []))
         elif "--data-binary" in args:
             client = json.load(sys.stdin)
-            assert client.pop("secret") == base64.b64decode(secret.read_text()).decode()
-            (state / "client").write_text(json.dumps(client))
+            client_secret = client.pop("secret")
+            if client["clientId"] == "osac-aap-secret-reader":
+                if os.environ.get("READER_TEST_EXISTING"):
+                    assert client_secret == "existing-reader-fixture"
+                else:
+                    assert len(client_secret) == 24
+            elif os.environ.get("READER_TEST_EXISTING"):
+                raise AssertionError(f"unexpected client {client['clientId']}")
+            else:
+                assert len(client_secret) == 24
+            (state / ("client-" + client["clientId"])).write_text(json.dumps(client))
         elif method == "GET":
             scopes = {
                 "client-scopes": ["basic", "profile", "osac-api", "service_account"],
@@ -92,21 +115,22 @@ def check_reader_reconciliation(infra, reader):
         assert result.returncode != 0 and not calls.exists()
 
         subprocess.run(hook, env=env, check=True, timeout=30)
-        stored_secret = (state / "secret").read_text()
-        assert len(stored_secret) == 32
-        assert json.loads((state / "client").read_text()) == {key: value for key, value in reader.items() if key != "secret"}
+        assert (state / "reader-created").read_text() == "true"
+        for client in clients:
+            expected = {key: value for key, value in client.items() if key != "secret"}
+            actual = json.loads((state / ("client-" + client["clientId"])).read_text())
+            assert actual == expected
 
         subprocess.run(hook, env={**env, "READER_TEST_EXISTING": "1"}, check=True, timeout=30)
-        assert (state / "secret").read_text() == stored_secret
-        clients = "https://keycloak:443/admin/realms/osac/clients"
+        clients_url = "https://keycloak:443/admin/realms/osac/clients"
         requests = calls.read_text().splitlines()
-        assert f"POST {clients}" in requests
-        assert f"PUT {clients}/reader-id" in requests
-        assert requests[-3:] == [
-            f"DELETE {clients}/reader-id/optional-client-scopes/service_account-id",
-            f"PUT {clients}/reader-id/default-client-scopes/osac-api-id",
-            f"PUT {clients}/reader-id/default-client-scopes/service_account-id",
-        ]
+        for client in clients:
+            client_url = clients_url + "/" + client["clientId"] + "-id"
+            assert f"POST {clients_url}" in requests
+            assert f"PUT {client_url}" in requests
+            assert f"DELETE {client_url}/optional-client-scopes/service_account-id" in requests
+            assert f"PUT {client_url}/default-client-scopes/osac-api-id" in requests
+            assert f"PUT {client_url}/default-client-scopes/service_account-id" in requests
 
 
 def check():
@@ -150,6 +174,8 @@ def check():
     static_controller = next(u for u in static_realm["users"] if u["username"] == "service-account-osac-controller")
     assert set(static_controller["clientRoles"]["realm-management"]) == expected
     for candidate in (realm, static_realm):
+        assert not any(client["clientId"] == "osac-tenant-project-provisioner" for client in candidate["clients"])
+        assert not any(user["username"] == "service-account-osac-tenant-project-provisioner" for user in candidate["users"])
         registrants = {
             user["username"] for user in candidate["users"]
             if "create-client" in user.get("clientRoles", {}).get("realm-management", [])
@@ -206,6 +232,7 @@ def check():
     reader_user = next(u for u in realm["users"] if u["username"] == "service-account-" + reader_id)
     assert reader_user["serviceAccountClientId"] == reader_id
     assert not any(reader_user.get(field) for field in ("groups", "clientRoles", "realmRoles"))
+    assert not any(client["clientId"] == "osac-tenant-project-provisioner" for client in realm["clients"])
 
     infra = INSTALLER / "charts/osac-infra"
     production_docs = render(infra, "--set", "keycloak.realmOverwrite=false")
@@ -218,13 +245,29 @@ def check():
     assert 'helm.sh/hook-weight: "16"' in reader_hook
     assert "name: keycloak-realm" in reader_hook
     assert "secretName: keycloak-admin-credentials" in reader_hook
+    keycloak_scripts = next(
+        d for d in production_docs if "kind: ConfigMap\n" in d and "  name: keycloak-init-scripts\n" in d
+    )
+    assert "ensure-keycloak-client-secret.sh" in keycloak_scripts
+    assert "ensure_system_project_provisioner_secret" not in keycloak_scripts
+    assert "reconcile_client osac-tenant-project-provisioner" not in keycloak_scripts
     publication_hook = next(
         d for d in production_docs if "kind: Job\n" in d and "  name: osac-infra-create-creds\n" in d
     )
+    hook_scripts = next(
+        d for d in production_docs if "kind: ConfigMap\n" in d and "  name: osac-infra-hook-scripts\n" in d
+    )
+    publish_script = textwrap.dedent(hook_scripts.split("  create-controller-credentials.sh: |\n", 1)[1])
+    assert "osac-tenant-project-provisioner" not in publish_script
+    publication_role = next(
+        d for d in production_docs
+        if "kind: ClusterRole\n" in d and "  name: osac-infra-create-creds\n" in d
+    )
+    assert "resourceNames: [keycloak-client-secrets, fulfillment-controller-credentials]" in publication_role
     assert 'helm.sh/hook-weight: "17"' in publication_hook
     external_docs = render(infra, "--set", "keycloak.enabled=false")
     assert not any("osac-infra-reconcile-aap-reader" in d for d in external_docs)
-    check_reader_reconciliation(infra, reader)
+    check_service_client_reconciliation(infra, [reader])
 
     platform = INSTALLER / "charts/osac"
     values = str(platform / "ci/default-values.yaml")
@@ -243,6 +286,13 @@ def check():
     assert "--aap-secret-reader-client-id" not in deployment
     assert "--grpc-authn-trusted-token-issuers=https://issuer.example/realms/osac" in deployment
     assert "--aap-secret-reader-issuer" not in deployment
+    controller_deployment = next(
+        d for d in reader_docs if "kind: Deployment\n" in d and "  name: fulfillment-controller\n" in d
+    )
+    assert "--system-project-provisioner-secret-file" not in controller_deployment
+    assert "--system-project-provisioning-enabled" not in controller_deployment
+    assert "name: fulfillment-controller-credentials" in controller_deployment
+    assert "--system-project-provisioning-enabled" not in deployment
     bootstrap = next(d for d in reader_docs if "kind: Job\n" in d and "name: OSAC_AAP_SECRET_READER_CLIENT_SECRET" in d)
     job = yaml.safe_load(bootstrap)
     pod = job["spec"]["template"]["spec"]

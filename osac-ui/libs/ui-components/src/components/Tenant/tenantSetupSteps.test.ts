@@ -13,11 +13,9 @@ import {
   TenantState,
 } from '@osac/types/private';
 
-import {
-  type TenantSetupBilling,
-  getTenantSetupStatus,
-  getTenantSetupSteps,
-} from './tenantSetupSteps';
+import { getTenantSetupStatus, getTenantSetupSteps } from './tenantSetupSteps';
+
+type TenantSetupBilling = Parameters<typeof getTenantSetupSteps>[1];
 
 const createdAt = timestampFromDate(new Date('2026-06-18T13:00:00Z'));
 const t = ((key: string, options?: Record<string, string>) =>

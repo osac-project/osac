@@ -66,11 +66,33 @@ func (e *SSHKeyResolutionError) Unwrap() error {
 	return e.Err
 }
 
-// ResolveSSHKey fetches and validates the SSH key Secret referenced by an instance.
+// ResolveSSHKey fetches and validates the SSH key Secret referenced by an
+// instance using the strict single-key contract.
 func ResolveSSHKey(
 	ctx context.Context,
 	secretsClient privatev1.SecretsClient,
 	reference *privatev1.SecretReference,
+) (string, error) {
+	return resolveSSHKeyWithValidation(ctx, secretsClient, reference, sshkey.ValidateSSHKeySecretData)
+}
+
+// ResolveSSHKeyBundle fetches and validates the SSH key Secret referenced by
+// an instance using the bundle-tolerant contract: the value may hold a bundle
+// of up to sshkey.MaxBundleKeys public keys within sshkey.MaxBundleBytes and
+// is materialized as one LF-separated string.
+func ResolveSSHKeyBundle(
+	ctx context.Context,
+	secretsClient privatev1.SecretsClient,
+	reference *privatev1.SecretReference,
+) (string, error) {
+	return resolveSSHKeyWithValidation(ctx, secretsClient, reference, sshkey.ValidateSSHKeySecretDataBundle)
+}
+
+func resolveSSHKeyWithValidation(
+	ctx context.Context,
+	secretsClient privatev1.SecretsClient,
+	reference *privatev1.SecretReference,
+	validate func(privatev1.SecretType, map[string][]byte) error,
 ) (string, error) {
 	if reference == nil {
 		return "", nil
@@ -100,7 +122,7 @@ func ResolveSSHKey(
 		return "", &SSHKeyResolutionError{Reason: reason, Err: err}
 	}
 	secret := response.GetObject()
-	if err := sshkey.ValidateSSHKeySecretData(secret.GetType(), secret.GetData()); err != nil {
+	if err := validate(secret.GetType(), secret.GetData()); err != nil {
 		return "", &SSHKeyResolutionError{
 			Reason: SSHKeyResolutionReasonSecretInvalid,
 			Err: status.Errorf(

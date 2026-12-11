@@ -118,6 +118,7 @@ var _ = Describe("ComputeInstance SSH key validation", func() {
 			testTenant,
 			privatev1.SecretReference_builder{Name: "reusable"}.Build(),
 			"ssh_key",
+			sshKeyAdmissionSingle,
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(resolved.reference.GetId()).To(Equal("reusable-key"))
@@ -149,6 +150,7 @@ var _ = Describe("ComputeInstance SSH key validation", func() {
 			testTenant,
 			privatev1.SecretReference_builder{Id: "invalid-key"}.Build(),
 			"ssh_key",
+			sshKeyAdmissionSingle,
 		)
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
 		Expect(status.Convert(err).Message()).To(ContainSubstring("invalid SSH public key"))
@@ -220,6 +222,7 @@ var _ = Describe("ComputeInstance SSH key validation", func() {
 			testTenant,
 			privatev1.SecretReference_builder{Id: "vault-compute-key"}.Build(),
 			"ssh_key",
+			sshKeyAdmissionSingle,
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(resolved.reference.GetId()).To(Equal("vault-compute-key"))

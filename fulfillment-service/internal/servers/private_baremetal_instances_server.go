@@ -345,7 +345,7 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 	if err = s.validateAndResolveUserDataSecret(ctx, candidate.GetSpec(), true); err != nil {
 		return
 	}
-	if err = s.validateAndResolveSshKey(ctx, candidate); err != nil {
+	if err = s.validateAndResolveSshKey(ctx, candidate, bareMetalSSHKeyAdmissionMode(template)); err != nil {
 		return
 	}
 
@@ -491,11 +491,33 @@ func (s *PrivateBareMetalInstancesServer) validateAndResolveUserDataSecret(
 	return nil
 }
 
+// wellKnownBareMetalHostProvisioningTemplateID is the fixed shared template
+// the OSAC Controller uses to create CaaS worker BMIs. It must match the
+// operator-side aap.BareMetalHostProvisioningTemplateID constant. Only BMIs
+// created through this template are provisioned by the AAP worker path that
+// understands SSH public-key bundles.
+const wellKnownBareMetalHostProvisioningTemplateID = "osac.templates.bm_host_provisioning"
+
+// bareMetalSSHKeyAdmissionMode admits key bundles only for the fixed shared
+// worker template; every other template keeps the single-key contract.
+func bareMetalSSHKeyAdmissionMode(template *privatev1.BareMetalInstanceTemplate) sshKeyAdmissionMode {
+	if template == nil {
+		return sshKeyAdmissionSingle
+	}
+	if template.GetId() == wellKnownBareMetalHostProvisioningTemplateID ||
+		template.GetMetadata().GetName() == wellKnownBareMetalHostProvisioningTemplateID {
+		return sshKeyAdmissionBundle
+	}
+	return sshKeyAdmissionSingle
+}
+
 // validateAndResolveSshKey resolves and validates the tenant-scoped SSH-key
-// Secret and stores only its canonical reference.
+// Secret in the requested admission mode and stores only its canonical
+// reference.
 func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKey(
 	ctx context.Context,
 	bmi *privatev1.BareMetalInstance,
+	mode sshKeyAdmissionMode,
 ) error {
 	if bmi == nil {
 		return nil
@@ -507,6 +529,7 @@ func (s *PrivateBareMetalInstancesServer) validateAndResolveSshKey(
 		s.secretStore,
 		bmi.GetMetadata(),
 		bmi.GetSpec().GetSshKey(),
+		mode,
 	)
 	if err != nil {
 		return err

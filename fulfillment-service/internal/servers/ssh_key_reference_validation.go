@@ -32,6 +32,17 @@ const (
 	sshKeyReferenceNotFoundMessage = "SSH key Secret was not found or is not visible in the selected project."
 )
 
+// sshKeyAdmissionMode selects whether a consumer accepts a bundle of SSH
+// public keys in the referenced Secret or requires exactly one key.
+type sshKeyAdmissionMode int
+
+const (
+	// sshKeyAdmissionSingle keeps the historical strict single-key contract.
+	sshKeyAdmissionSingle sshKeyAdmissionMode = iota
+	// sshKeyAdmissionBundle additionally accepts a validated bundle of keys.
+	sshKeyAdmissionBundle
+)
+
 // validateTenantScopedSSHKeyReference restricts SSH key Secrets to the owning tenant.
 func validateTenantScopedSSHKeyReference(reference *privatev1.SecretReference, ownerTenant string) error {
 	if reference != nil && reference.GetShared() {
@@ -54,9 +65,11 @@ func canonicalSSHKeySecretReference(secret *privatev1.Secret) *privatev1.SecretR
 
 // resolveAndCanonicalizeSSHKeyReference resolves the tenant-scoped SSH-key
 // Secret referenced by an instance's spec.ssh_key field and returns its
-// canonical reference for storage. A nil reference is a no-op. NotFound
-// errors are normalized to the shared not-found message so callers cannot
-// distinguish an invisible Secret from a missing one.
+// canonical reference for storage. A nil reference is a no-op. The admission
+// mode selects whether the consumer accepts a bundle of public keys or
+// requires a single key. NotFound errors are normalized to the shared
+// not-found message so callers cannot distinguish an invisible Secret from a
+// missing one.
 func resolveAndCanonicalizeSSHKeyReference(
 	ctx context.Context,
 	logger *slog.Logger,
@@ -64,6 +77,7 @@ func resolveAndCanonicalizeSSHKeyReference(
 	secretStore vault.SecretStore,
 	metadata *privatev1.Metadata,
 	reference *privatev1.SecretReference,
+	mode sshKeyAdmissionMode,
 ) (*privatev1.SecretReference, error) {
 	if reference == nil {
 		return nil, nil
@@ -80,6 +94,7 @@ func resolveAndCanonicalizeSSHKeyReference(
 		metadata.GetTenant(),
 		reference,
 		"spec.ssh_key",
+		mode,
 	)
 	if err != nil {
 		if grpcstatus.Code(err) == grpccodes.NotFound {
@@ -95,8 +110,9 @@ type resolvedTenantSSHKey struct {
 	publicKey []byte
 }
 
-// resolveTenantScopedSSHKey resolves and validates an SSH key Secret for a resource.
-// Callers can use the canonical reference for storage and the public key for provisioning.
+// resolveTenantScopedSSHKey resolves and validates an SSH key Secret for a
+// resource in the requested admission mode. Callers can use the canonical
+// reference for storage and the public key for provisioning.
 func resolveTenantScopedSSHKey(
 	ctx context.Context,
 	logger *slog.Logger,
@@ -105,6 +121,7 @@ func resolveTenantScopedSSHKey(
 	tenant string,
 	reference *privatev1.SecretReference,
 	field string,
+	mode sshKeyAdmissionMode,
 ) (*resolvedTenantSSHKey, error) {
 	if reference == nil {
 		return nil, nil
@@ -163,13 +180,38 @@ func resolveTenantScopedSSHKey(
 		)
 	}
 	if err := sshkey.ValidateSSHKeySecretData(secret.GetType(), data); err != nil {
-		return nil, grpcstatus.Errorf(
-			grpccodes.InvalidArgument,
-			"secret '%s' referenced by %s contains an invalid SSH public key: %s",
-			refKey(reference),
-			field,
-			err,
-		)
+		if mode == sshKeyAdmissionSingle {
+			// A valid bundle admitted by registration is still a contract
+			// violation for consumers that materialize exactly one key;
+			// separate that case from plain malformed material.
+			if bundleErr := sshkey.ValidateSSHKeySecretDataBundle(secret.GetType(), data); bundleErr == nil {
+				return nil, grpcstatus.Errorf(
+					grpccodes.InvalidArgument,
+					"secret '%s' referenced by %s requires a single OpenSSH public key",
+					refKey(reference),
+					field,
+				)
+			}
+			return nil, grpcstatus.Errorf(
+				grpccodes.InvalidArgument,
+				"secret '%s' referenced by %s contains an invalid SSH public key: %s",
+				refKey(reference),
+				field,
+				err,
+			)
+		}
+		// Bundle mode: the strict check fails for multi-entry values by
+		// design, so re-validate tolerantly; malformed material still
+		// surfaces through the line-numbered bundle errors.
+		if bundleErr := sshkey.ValidateSSHKeySecretDataBundle(secret.GetType(), data); bundleErr != nil {
+			return nil, grpcstatus.Errorf(
+				grpccodes.InvalidArgument,
+				"secret '%s' referenced by %s contains an invalid SSH public key: %s",
+				refKey(reference),
+				field,
+				bundleErr,
+			)
+		}
 	}
 
 	return &resolvedTenantSSHKey{

@@ -10330,6 +10330,24 @@ var _ = Describe("Private clusters server", func() {
 				Expect(object.GetSpec().GetSshKey().GetId()).To(Equal(secret.GetId()))
 			})
 
+			It("accepts a registered key bundle as the cluster SSH key", func() {
+				secret := seedSSHKeySecret(
+					fmt.Sprintf("cluster-bundle-%s", uuid.New()[24:32]),
+					testTenant,
+					privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+					map[string][]byte{"public_key": []byte(testSSHKeyBundle)},
+				)
+
+				object, err := createCluster(privatev1.SecretReference_builder{Id: secret.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(object.GetSpec().GetSshKey().GetId()).To(Equal(secret.GetId()))
+				Expect(object.GetSpec().GetSshKey().GetName()).To(Equal(secret.GetMetadata().GetName()))
+
+				encoded, err := protojson.Marshal(object)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(string(encoded)).NotTo(ContainSubstring(testSSHKeyBundle))
+			})
+
 			It("resolves Cluster SSH-key references from any tenant project", func() {
 				projects, err := dao.NewGenericDAO[*privatev1.Project]().
 					SetLogger(logger).SetTenancyLogic(tenancy).Build()

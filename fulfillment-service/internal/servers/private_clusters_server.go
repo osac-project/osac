@@ -413,8 +413,10 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 		candidate.GetSpec().SetAutoExternalIpAttachment(true)
 	}
 	if spec.GetSshKey() != nil {
+		// Clusters send the value through the AAP cluster create workflow,
+		// which validates per line, so a registered key bundle is accepted.
 		canonical, keyErr := resolveAndCanonicalizeSSHKeyReference(ctx, s.logger, s.secretsDao, s.secretStore,
-			candidate.GetMetadata(), spec.GetSshKey())
+			candidate.GetMetadata(), spec.GetSshKey(), sshKeyAdmissionBundle)
 		if keyErr != nil {
 			return keyErr
 		}

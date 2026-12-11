@@ -41,6 +41,11 @@ import (
 // A real ed25519 public key in OpenSSH authorized_keys format for testing.
 const testSSHPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8K1ZuSC7tmzxD5LJJXwkCfStVEjzXWYCFhJaLBxWAn test@example.com"
 
+// Synthetic RSA key generated for bundle fixtures; not a usable credential.
+const testSSHRsaKey = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCZeO8Rg30F9PI507edpoKStXLZA8NgArfKYb6PJbaxL1uJ7w9Yy1j/Wlyp6QufesYLHBf6Dqf3ZSEA9ubC0xuXQw3AMaa0SG2SW7a+AbATPlBNXUk0U6bdsVUTMQctzsQFN4zLNYDJHOCW7WUeR91CaQ1H7XsfIUU7j/QTFzDAUZDzRnL/iMsScLMGAhBWdfrVwkDUT+Y2+v1fedIQNnTIx8th9k23XDYUaY7FZRH1dpMISU6SPAp79lGMIKza1+mABpPhcW37/TnS3s1t1TjDuVFFF/bg+x/5p52/B/z8+VxvrXYVsxN1xXh0XBCx7pxxqhJ0ET9jWxJLKQU3RdtV bundle-rsa@example.com"
+
+const testSSHKeyBundle = testSSHPublicKey + "\n" + testSSHRsaKey
+
 func bareMetalNetworkPort(name, role string) *privatev1.BareMetalNetworkPortSpec {
 	return privatev1.BareMetalNetworkPortSpec_builder{
 		Name:  name,
@@ -994,6 +999,100 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(string(encoded)).NotTo(ContainSubstring(testSSHPublicKey))
 		})
 
+		It("creates a worker BMI with a key bundle through the built-in provisioning template", func() {
+			createTemplate(wellKnownBareMetalHostProvisioningTemplateID, nil)
+
+			secret, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   fmt.Sprintf("bmaas-bundle-%s", uuid.NewString()[:8]),
+					Tenant: testTenant,
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(testSSHKeyBundle)},
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			response, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
+				Object: privatev1.BareMetalInstance_builder{
+					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("worker-%s", uuid.NewString()[:8])}.Build(),
+					Spec: privatev1.BareMetalInstanceSpec_builder{
+						Template:       privatev1.BareMetalInstanceTemplateReference_builder{Id: wellKnownBareMetalHostProvisioningTemplateID}.Build(),
+						DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						UserDataSource: privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+						SshKey:         privatev1.SecretReference_builder{Name: secret.GetObject().GetMetadata().GetName()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			stored := response.GetObject().GetSpec().GetSshKey()
+			Expect(stored.GetId()).To(Equal(secret.GetObject().GetId()))
+			Expect(stored.GetShared()).To(BeFalse())
+			encoded, err := protojson.Marshal(response.GetObject())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(string(encoded)).NotTo(ContainSubstring(testSSHKeyBundle))
+			// The canonical template reference identifies the worker path.
+			Expect(response.GetObject().GetSpec().GetTemplate().GetId()).
+				To(Equal(wellKnownBareMetalHostProvisioningTemplateID))
+		})
+
+		It("rejects a key bundle for a BMI on a non-worker template", func() {
+			secret, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   fmt.Sprintf("bmaas-bundle-reject-%s", uuid.NewString()[:8]),
+					Tenant: testTenant,
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(testSSHKeyBundle)},
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			response, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
+				Object: privatev1.BareMetalInstance_builder{
+					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("single-%s", uuid.NewString()[:8])}.Build(),
+					Spec: privatev1.BareMetalInstanceSpec_builder{
+						CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
+						DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						UserDataSource: privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+						SshKey:         privatev1.SecretReference_builder{Id: secret.GetObject().GetId()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(response).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(grpcstatus.Convert(err).Message()).
+				To(ContainSubstring("requires a single OpenSSH public key"))
+		})
+
+		It("accepts a key bundle for a BMI through a catalog item resolving to the built-in template", func() {
+			createTemplate(wellKnownBareMetalHostProvisioningTemplateID, nil)
+			workerCatalogItemID := createCatalogItemWithTemplate(wellKnownBareMetalHostProvisioningTemplateID)
+
+			secret, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   fmt.Sprintf("bmaas-catalog-bundle-%s", uuid.NewString()[:8]),
+					Tenant: testTenant,
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(testSSHKeyBundle)},
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			response, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
+				Object: privatev1.BareMetalInstance_builder{
+					Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("catalog-worker-%s", uuid.NewString()[:8])}.Build(),
+					Spec: privatev1.BareMetalInstanceSpec_builder{
+						CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: workerCatalogItemID}.Build(),
+						DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						UserDataSource: privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+						SshKey:         privatev1.SecretReference_builder{Id: secret.GetObject().GetId()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetSpec().GetSshKey().GetId()).
+				To(Equal(secret.GetObject().GetId()))
+		})
+
 		It("fetches Vault-backed registered SSH keys before persistence", func() {
 			secret, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
 				Metadata: privatev1.Metadata_builder{
@@ -1061,38 +1160,38 @@ var _ = Describe("Private bare metal instances server", func() {
 				Metadata: privatev1.Metadata_builder{Tenant: testTenant, Project: "bmaas-key-project"}.Build(),
 				Spec:     privatev1.BareMetalInstanceSpec_builder{SshKey: privatev1.SecretReference_builder{Name: "same-name"}.Build()}.Build(),
 			}.Build()
-			Expect(server.validateAndResolveSshKey(ctx, bmi)).To(Succeed())
+			Expect(server.validateAndResolveSshKey(ctx, bmi, sshKeyAdmissionSingle)).To(Succeed())
 			Expect(bmi.GetSpec().GetSshKey().GetId()).To(Equal(rootID), "empty project must select the tenant default project")
 			Expect(bmi.GetSpec().GetSshKey().GetProject()).To(BeEmpty())
 			Expect(bmi.GetSpec().GetSshKey().GetShared()).To(BeFalse())
 
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Name: "same-name", Project: "bmaas-key-project"}.Build())
-			Expect(server.validateAndResolveSshKey(ctx, bmi)).To(Succeed())
+			Expect(server.validateAndResolveSshKey(ctx, bmi, sshKeyAdmissionSingle)).To(Succeed())
 			Expect(bmi.GetSpec().GetSshKey().GetId()).To(Equal(projectID))
 			Expect(bmi.GetSpec().GetSshKey().GetProject()).To(Equal("bmaas-key-project"))
 			Expect(bmi.GetSpec().GetSshKey().GetShared()).To(BeFalse())
 
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Name: "same-name", Project: "unrelated-project"}.Build())
-			Expect(server.validateAndResolveSshKey(ctx, bmi)).To(Succeed(),
+			Expect(server.validateAndResolveSshKey(ctx, bmi, sshKeyAdmissionSingle)).To(Succeed(),
 				"an explicit project may differ from the instance project")
 			Expect(bmi.GetSpec().GetSshKey().GetId()).To(Equal(otherID))
 			Expect(bmi.GetSpec().GetSshKey().GetProject()).To(Equal("unrelated-project"))
 
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Name: "same-name", Shared: true}.Build())
-			err = server.validateAndResolveSshKey(ctx, bmi)
+			err = server.validateAndResolveSshKey(ctx, bmi, sshKeyAdmissionSingle)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(err.Error()).To(ContainSubstring("must be tenant-scoped"))
 
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Id: projectID}.Build())
-			err = server.validateAndResolveSshKey(ctx, bmi)
+			err = server.validateAndResolveSshKey(ctx, bmi, sshKeyAdmissionSingle)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound), "ID without project must only select default-project secrets")
 
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Id: rootID, Project: "bmaas-key-project"}.Build())
-			err = server.validateAndResolveSshKey(ctx, bmi)
+			err = server.validateAndResolveSshKey(ctx, bmi, sshKeyAdmissionSingle)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound), "explicit project must only select secrets in that project")
 
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Id: sharedID}.Build())
-			err = server.validateAndResolveSshKey(ctx, bmi)
+			err = server.validateAndResolveSshKey(ctx, bmi, sshKeyAdmissionSingle)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound),
 				"a caller-supplied ID must not select secrets outside the instance tenant")
 
@@ -1123,7 +1222,7 @@ var _ = Describe("Private bare metal instances server", func() {
 				Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),
 				Spec:     privatev1.BareMetalInstanceSpec_builder{SshKey: privatev1.SecretReference_builder{Name: "same-name", Project: "bmaas-key-root-project"}.Build()}.Build(),
 			}.Build()
-			Expect(server.validateAndResolveSshKey(ctx, bmi)).To(Succeed(),
+			Expect(server.validateAndResolveSshKey(ctx, bmi, sshKeyAdmissionSingle)).To(Succeed(),
 				"the reference project does not have to match the instance project")
 			Expect(bmi.GetSpec().GetSshKey().GetId()).To(Equal(secret.GetObject().GetId()))
 			Expect(bmi.GetSpec().GetSshKey().GetProject()).To(Equal("bmaas-key-root-project"))
@@ -1169,18 +1268,18 @@ var _ = Describe("Private bare metal instances server", func() {
 				Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),
 				Spec:     privatev1.BareMetalInstanceSpec_builder{SshKey: privatev1.SecretReference_builder{Name: "visible-key"}.Build()}.Build(),
 			}.Build()
-			Expect(restrictedServer.validateAndResolveSshKey(ctx, bmi)).To(Succeed())
+			Expect(restrictedServer.validateAndResolveSshKey(ctx, bmi, sshKeyAdmissionSingle)).To(Succeed())
 			Expect(bmi.GetSpec().GetSshKey().GetId()).To(Equal(rootID))
 
 			// By name and project: the scoped lookup applies caller visibility.
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Name: "hidden-key", Project: "bmaas-hidden-project"}.Build())
-			err = restrictedServer.validateAndResolveSshKey(ctx, bmi)
+			err = restrictedServer.validateAndResolveSshKey(ctx, bmi, sshKeyAdmissionSingle)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound),
 				"a Secret name from a project the caller cannot see must not resolve")
 
 			// By ID: the direct load applies caller visibility too.
 			bmi.GetSpec().SetSshKey(privatev1.SecretReference_builder{Id: hiddenID, Project: "bmaas-hidden-project"}.Build())
-			err = restrictedServer.validateAndResolveSshKey(ctx, bmi)
+			err = restrictedServer.validateAndResolveSshKey(ctx, bmi, sshKeyAdmissionSingle)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound),
 				"a Secret ID from a project the caller cannot see must not resolve")
 		})

@@ -221,7 +221,7 @@ func (s *PrivateClusterTemplatesServer) validateSpecDefaultsSSHKey(
 		return nil
 	}
 	resolved, err := resolveTenantScopedSSHKey(ctx, s.logger, s.secretsDao, s.secretStore,
-		template.GetMetadata().GetTenant(), ref, "spec_defaults.ssh_key")
+		template.GetMetadata().GetTenant(), ref, "spec_defaults.ssh_key", sshKeyAdmissionBundle)
 	if err != nil {
 		return err
 	}

@@ -900,6 +900,7 @@ func (s *PrivateComputeInstancesServer) validateSshPublicKey(
 		s.secretStore,
 		ci.GetMetadata(),
 		spec.GetSshKey(),
+		sshKeyAdmissionSingle,
 	)
 	if err != nil {
 		return err

@@ -56,6 +56,12 @@ import (
 // resolution validates the fetched material's format.
 const testSSHPublicKeyMaterial = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8K1ZuSC7tmzxD5LJJXwkCfStVEjzXWYCFhJaLBxWAn test@example.com"
 
+// testSSHRsaKeyMaterial is a second synthetic key so bundle fixtures hold two
+// independently valid entries.
+const testSSHRsaKeyMaterial = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCZeO8Rg30F9PI507edpoKStXLZA8NgArfKYb6PJbaxL1uJ7w9Yy1j/Wlyp6QufesYLHBf6Dqf3ZSEA9ubC0xuXQw3AMaa0SG2SW7a+AbATPlBNXUk0U6bdsVUTMQctzsQFN4zLNYDJHOCW7WUeR91CaQ1H7XsfIUU7j/QTFzDAUZDzRnL/iMsScLMGAhBWdfrVwkDUT+Y2+v1fedIQNnTIx8th9k23XDYUaY7FZRH1dpMISU6SPAp79lGMIKza1+mABpPhcW37/TnS3s1t1TjDuVFFF/bg+x/5p52/B/z8+VxvrXYVsxN1xXh0XBCx7pxxqhJ0ET9jWxJLKQU3RdtV bundle-rsa@example.com"
+
+const testSSHKeyBundleMaterial = testSSHPublicKeyMaterial + "\n" + testSSHRsaKeyMaterial
+
 var _ = Describe("BMaaS registered SSH-key resolution", func() {
 	It("loads the current public key by canonical Secret ID", func() {
 		ctrl := gomock.NewController(GinkgoT())
@@ -113,6 +119,59 @@ var _ = Describe("BMaaS registered SSH-key resolution", func() {
 
 		Expect(t.resolveSSHKey(context.Background(), existing)).To(Succeed())
 		Expect(t.sshPublicKey).To(Equal("ssh-ed25519 OLD"))
+	})
+
+	It("loads a key bundle for the worker provisioning template", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		secrets := NewMockSecretsClient(ctrl)
+		secrets.EXPECT().Get(gomock.Any(), privatev1.SecretsGetRequest_builder{Id: "secret-id"}.Build()).
+			Return(privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
+				Id:   "secret-id",
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(testSSHKeyBundleMaterial)},
+			}.Build()}.Build(), nil)
+
+		t := &task{
+			r: &function{secretsClient: secrets},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Spec: privatev1.BareMetalInstanceSpec_builder{
+					Template: privatev1.BareMetalInstanceTemplateReference_builder{
+						Id: "osac.templates.bm_host_provisioning",
+					}.Build(),
+					SshKey: privatev1.SecretReference_builder{Id: "secret-id"}.Build(),
+				}.Build(),
+			}.Build(),
+		}
+
+		Expect(t.resolveSSHKey(context.Background(), nil)).To(Succeed())
+		Expect(t.sshPublicKey).To(Equal(testSSHKeyBundleMaterial))
+	})
+
+	It("rejects a key bundle for a non-worker template", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		secrets := NewMockSecretsClient(ctrl)
+		secrets.EXPECT().Get(gomock.Any(), privatev1.SecretsGetRequest_builder{Id: "secret-id"}.Build()).
+			Return(privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
+				Id:   "secret-id",
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(testSSHKeyBundleMaterial)},
+			}.Build()}.Build(), nil)
+
+		t := &task{
+			r: &function{secretsClient: secrets},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Spec: privatev1.BareMetalInstanceSpec_builder{
+					Template: privatev1.BareMetalInstanceTemplateReference_builder{
+						Id: "osac.templates.ocp_virt_vm",
+					}.Build(),
+					SshKey: privatev1.SecretReference_builder{Id: "secret-id"}.Build(),
+				}.Build(),
+			}.Build(),
+		}
+
+		err := t.resolveSSHKey(context.Background(), nil)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("unexpected trailing content"))
 	})
 
 	It("classifies a reference without a canonical ID as permanently invalid", func() {

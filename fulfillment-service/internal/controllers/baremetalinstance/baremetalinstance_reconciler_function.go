@@ -326,12 +326,33 @@ func (t *task) resolveSSHKey(ctx context.Context, object *bmfov1alpha1.BareMetal
 		t.sshPublicKey = materialized
 		return nil
 	}
-	key, err := controllers.ResolveSSHKey(ctx, t.r.secretsClient, ref)
+	// Only the fixed shared worker template is provisioned by the AAP path
+	// that understands key bundles; every other template keeps the strict
+	// single-key contract so post-create Secret edits to a bundle cannot
+	// leak into non-worker templates. The constant must match the
+	// operator-side aap.BareMetalHostProvisioningTemplateID.
+	var key string
+	var err error
+	if isBareMetalHostProvisioningTemplate(t.bareMetalInstance.GetSpec().GetTemplate()) {
+		key, err = controllers.ResolveSSHKeyBundle(ctx, t.r.secretsClient, ref)
+	} else {
+		key, err = controllers.ResolveSSHKey(ctx, t.r.secretsClient, ref)
+	}
 	if err != nil {
 		return err
 	}
 	t.sshPublicKey = key
 	return nil
+}
+
+// wellKnownBareMetalHostProvisioningTemplateID is the fixed shared CaaS
+// worker template ID, matching the operator's aap.BareMetalHostProvisioningTemplateID.
+const wellKnownBareMetalHostProvisioningTemplateID = "osac.templates.bm_host_provisioning"
+
+func isBareMetalHostProvisioningTemplate(ref *privatev1.BareMetalInstanceTemplateReference) bool {
+	return ref != nil &&
+		(ref.GetId() == wellKnownBareMetalHostProvisioningTemplateID ||
+			ref.GetName() == wellKnownBareMetalHostProvisioningTemplateID)
 }
 
 func (t *task) setDefaults() {

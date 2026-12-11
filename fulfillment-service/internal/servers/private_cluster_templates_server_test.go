@@ -163,6 +163,39 @@ var _ = Describe("Private cluster templates server", func() {
 			Expect(stored.GetProject()).To(Equal(keyProject))
 		})
 
+		It("accepts a registered key bundle as the template SSH-key default", func() {
+			secrets, err := dao.NewGenericDAO[*privatev1.Secret]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			secret, err := secrets.Create().SetObject(privatev1.Secret_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   "cluster-template-bundle-key",
+					Tenant: testTenant,
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+				Data: map[string][]byte{"public_key": []byte(testSSHKeyBundle)},
+			}.Build()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			response, err := server.Create(ctx, privatev1.ClusterTemplatesCreateRequest_builder{
+				Object: privatev1.ClusterTemplate_builder{
+					Metadata: privatev1.Metadata_builder{Name: "template-with-bundle-key"}.Build(),
+					Title:    "Template with bundle key",
+					SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+						SshKey: privatev1.SecretReference_builder{
+							Name: "cluster-template-bundle-key",
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			stored := response.GetObject().GetSpecDefaults().GetSshKey()
+			Expect(stored.GetId()).To(Equal(secret.GetObject().GetId()))
+			Expect(stored.GetName()).To(Equal("cluster-template-bundle-key"))
+		})
+
 		It("List objects", func() {
 			// Create a few objects:
 			const count = 10

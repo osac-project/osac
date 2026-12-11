@@ -138,6 +138,33 @@ var _ = Describe("ComputeInstance SSH reference scope", func() {
 		}
 	})
 
+	It("rejects a registered key bundle because compute instances require a single key", func() {
+		server, err := NewPrivateComputeInstancesServer().
+			SetLogger(logger).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			Build()
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(seedSSHReferenceTestProject("bundle-reject")).To(Succeed())
+		_, err = server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+			Id:       "compute-bundle-key",
+			Metadata: privatev1.Metadata_builder{Name: "compute-bundle", Tenant: testTenant, Project: "bundle-reject"}.Build(),
+			Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			Data:     map[string][]byte{"public_key": []byte(testSSHKeyBundle)},
+		}.Build()).Do(ctx)
+		Expect(err).NotTo(HaveOccurred())
+
+		instance, err := computeInstanceWithSSHKey(testTenant, `{"id":"compute-bundle-key","project":"bundle-reject"}`)
+		Expect(err).NotTo(HaveOccurred())
+		err = server.validateSshPublicKey(ctx, instance, nil)
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(status.Convert(err).Message()).
+			To(ContainSubstring("requires a single OpenSSH public key"))
+		// The failed resolve must not persist a canonicalized reference.
+		Expect(instance.GetSpec().GetSshKey().GetShared()).To(BeFalse())
+	})
+
 	It("rejects shared references before accessing the Secret DAO", func() {
 		instance, err := computeInstanceWithSSHKey(testTenant, `{"name":"hidden-key","shared":true}`)
 		Expect(err).NotTo(HaveOccurred())

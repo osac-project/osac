@@ -10,15 +10,14 @@ import {
   type BillingAssignmentAlert,
   assignmentUpdateObject,
   isCurrentAssignment,
-  refetchBillingLists,
 } from './billingAssignment';
 import { useUpdateResource } from '../../../api/use-resource';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { tenantBillingAssignmentStateLabel } from '../billingAccount';
 
 interface BillingAssignmentActionsOptions {
-  refetchAccounts: Parameters<typeof refetchBillingLists>[0];
-  refetchAssignments: Parameters<typeof refetchBillingLists>[1];
+  refetchAccounts: () => Promise<unknown>;
+  refetchAssignments: () => Promise<unknown>;
 }
 
 export const useBillingAssignmentActions = ({
@@ -33,7 +32,7 @@ export const useBillingAssignmentActions = ({
   const [operationResult, setOperationResult] = useState('');
   const [resubmittingAssignmentId, setResubmittingAssignmentId] = useState('');
 
-  const refreshBillingLists = () => refetchBillingLists(refetchAccounts, refetchAssignments);
+  const refreshBillingLists = () => Promise.all([refetchAccounts(), refetchAssignments()]);
 
   const beginOperation = () => {
     setOperationAlert(undefined);

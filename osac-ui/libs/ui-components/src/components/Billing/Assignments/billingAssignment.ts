@@ -18,13 +18,6 @@ export type BillingAssignmentAlert =
   | { variant: 'warning'; title: string; message: string }
   | { variant: 'danger'; error: unknown };
 
-export const refetchBillingLists = async (
-  refetchAccounts: () => Promise<unknown>,
-  refetchAssignments: () => Promise<unknown>,
-) => {
-  await Promise.all([refetchAccounts(), refetchAssignments()]);
-};
-
 export const assignmentUpdateObject = (assignment: TenantBillingAssignment, accountId: string) => ({
   id: assignment.id,
   spec: { billingAccount: { id: accountId } },

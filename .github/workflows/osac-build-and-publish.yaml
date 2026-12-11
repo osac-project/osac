@@ -10,14 +10,21 @@ name: OSAC Build and Publish
 # behavior by being bolted onto the same job body instead of being split out
 # like this). See OSAC-5337 for the full design.
 #
-# Exactly two things differ by `mode`, everything else is identical:
+# How the two modes differ is written down in one place,
+# .github/pipeline-modes.yaml (read by prepare's "Resolve mode configuration"
+# step), and a job or step gates on `needs.prepare.outputs.<key>`, never on
+# `inputs.mode`. The check .github/scripts/check_job_modes.py lists every job
+# with the modes it runs in and wants a reason for each that is not in both.
+# The main differences:
 #   1. how a component's target version is computed (nightly: always a
 #      fresh, guaranteed-unique nightly-suffixed value; release: an
 #      explicit component_versions override, or else the latest already-
 #      released tag)
-#      2. whether a successfully built component earns a permanent git tag
+#   2. whether a successfully built component earns a permanent git tag
 #      (release, only when it needed building) or stays throwaway (nightly,
 #      always)
+#   3. the publication and Konflux steps after the tags, which only a
+#      release runs today.
 on:
   workflow_call:
     inputs:
@@ -146,14 +153,54 @@ jobs:
       components-to-tag: ${{ steps.versions.outputs.components-to-tag }}
       version: ${{ steps.umbrella-version.outputs.version }}
       base-version: ${{ steps.umbrella-version.outputs.base-version }}
+      # The per-mode configuration (.github/pipeline-modes.yaml). Jobs gate
+      # on these, never on inputs.mode.
+      version-scheme: ${{ steps.config.outputs.version-scheme }}
+      run-name: ${{ steps.config.outputs.run-name }}
+      tag-message-name: ${{ steps.config.outputs.tag-message-name }}
+      header-names-version: ${{ steps.config.outputs.header-names-version }}
+      umbrella-tag-prefix: ${{ steps.config.outputs.umbrella-tag-prefix }}
+      marker-tag-prefix: ${{ steps.config.outputs.marker-tag-prefix }}
+      permanent-tags: ${{ steps.config.outputs.permanent-tags }}
+      release-secrets: ${{ steps.config.outputs.release-secrets }}
+      github-releases: ${{ steps.config.outputs.github-releases }}
+      binaries: ${{ steps.config.outputs.binaries }}
+      proto: ${{ steps.config.outputs.proto }}
+      konflux-build: ${{ steps.config.outputs.konflux-build }}
+      konflux-release: ${{ steps.config.outputs.konflux-release }}
 
     steps:
+    - name: Checkout repository
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+      with:
+        ref: ${{ github.sha }}
+        fetch-depth: 0
+        token: ${{ secrets.GITHUB_TOKEN }}
+
+    # The one place the mode is looked at. Everything else in this workflow
+    # reads these values (see .github/pipeline-modes.yaml, which also lists why
+    # each job or step that differs between the modes does).
+    - name: Resolve mode configuration
+      id: config
+      env:
+        MODE: ${{ inputs.mode }}
+      run: |
+        set -euo pipefail
+        if [[ "${MODE}" != "nightly" && "${MODE}" != "release" ]]; then
+          echo "::error::mode must be nightly or release"
+          exit 1
+        fi
+        # Every value is a fixed single-line string from the file, never an
+        # input, so it is safe to write to GITHUB_OUTPUT as it is.
+        yq -r '.config | to_entries[] | .key + "=" + (.value[strenv(MODE)] | tostring)' \
+          .github/pipeline-modes.yaml | tee -a "${GITHUB_OUTPUT}"
+
     # BUF_TOKEN and KONFLUX_SA_TOKEN are optional in workflow_call so a
     # nightly does not have to receive credentials it never uses. A release
     # does need them, and an unmapped or empty secret would otherwise fail
     # late, after the images are published and tagged.
     - name: Require release-only secrets
-      if: inputs.mode == 'release'
+      if: steps.config.outputs.release-secrets == 'true'
       env:
         HAS_BUF_TOKEN: ${{ secrets.BUF_TOKEN != '' }}
         HAS_KONFLUX_SA_TOKEN: ${{ secrets.KONFLUX_SA_TOKEN != '' }}
@@ -165,13 +212,6 @@ jobs:
           echo "::error::A release needs these secrets, but they are empty or not mapped by the caller: ${missing[*]}"
           exit 1
         fi
-
-    - name: Checkout repository
-      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
-      with:
-        ref: ${{ github.sha }}
-        fetch-depth: 0
-        token: ${{ secrets.GITHUB_TOKEN }}
 
     # cancel-in-progress can skip cleanup on superseded runs; prune orphaned nightly/* branches.
     - name: Prune stale nightly temp branches
@@ -203,7 +243,7 @@ jobs:
     - name: Resolve component versions
       id: versions
       env:
-        MODE: ${{ inputs.mode }}
+        VERSION_SCHEME: ${{ steps.config.outputs.version-scheme }}
         RELEASE_VERSION: ${{ inputs.release_version }}
         COMPONENT_VERSIONS_OVERRIDE: ${{ inputs.component_versions }}
       run: |
@@ -244,7 +284,7 @@ jobs:
           fi
         }
 
-        if [[ "${MODE}" == "release" ]]; then
+        if [[ "${VERSION_SCHEME}" == "release" ]]; then
           if [[ -z "${RELEASE_VERSION}" ]]; then
             echo "::error::release_version is required when mode=release" >&2
             exit 1
@@ -311,7 +351,7 @@ jobs:
         for COMPONENT in "${COMPONENTS[@]}"; do
           LATEST_IN_LINE=$(resolve_line_version . "${COMPONENT}" "${RELEASE_LINE}" || true)
 
-          if [[ "${MODE}" == "nightly" ]]; then
+          if [[ "${VERSION_SCHEME}" == "nightly" ]]; then
             # Always a fresh build from HEAD -- never promoted to a
             # permanent tag (see promote-and-publish/tag below).
             TARGET_VERSION="$(nightly_base_version . "${COMPONENT}" "${RELEASE_LINE}")-${NIGHTLY_SUFFIX}"
@@ -362,7 +402,7 @@ jobs:
             echo "${COMPONENT}: ${TARGET_VERSION} (pinned, latest in line ${RELEASE_LINE}.x)"
           fi
 
-          if [[ "${MODE}" == "release" ]] && ! is_prerelease_version "${RELEASE_VERSION}" \
+          if [[ "${VERSION_SCHEME}" == "release" ]] && ! is_prerelease_version "${RELEASE_VERSION}" \
             && is_prerelease_version "${TARGET_VERSION}"; then
             echo "::error::Stable release ${RELEASE_VERSION} cannot contain ${COMPONENT} ${TARGET_VERSION}, its latest version in line ${RELEASE_LINE}.x -- release a stable version of it in component_versions (an older stable version cannot be pinned)" >&2
             exit 1
@@ -385,13 +425,13 @@ jobs:
       env:
         NIGHTLY_SUFFIX: ${{ steps.versions.outputs.nightly-suffix }}
         RELEASE_LINE: ${{ steps.versions.outputs.release-line }}
-        MODE: ${{ inputs.mode }}
+        VERSION_SCHEME: ${{ steps.config.outputs.version-scheme }}
         RELEASE_VERSION: ${{ inputs.release_version }}
       run: |
         set -euo pipefail
         source ./scripts/lib.sh
 
-        if [[ "${MODE}" == "release" ]]; then
+        if [[ "${VERSION_SCHEME}" == "release" ]]; then
           # The human-chosen version, verbatim, no nightly suffix --
           # already validated above. This is what makes `osac/v<VERSION>`
           # a real, clean release tag.
@@ -418,25 +458,25 @@ jobs:
     # finish.
     - name: Publish planned version summary
       env:
-        MODE: ${{ inputs.mode }}
+        VERSION_SCHEME: ${{ steps.config.outputs.version-scheme }}
+        RUN_NAME: ${{ steps.config.outputs.run-name }}
+        HEADER_NAMES_VERSION: ${{ steps.config.outputs.header-names-version }}
         RELEASE_VERSION: ${{ inputs.release_version }}
         COMPONENT_VERSIONS: ${{ steps.versions.outputs.component-versions }}
       run: |
         set -euo pipefail
 
-        RUN_KIND="Nightly Build"
         HEADER_VERSION=""
-        if [[ "${MODE}" == "release" ]]; then
-          RUN_KIND="Release"
+        if [[ "${HEADER_NAMES_VERSION}" == "true" ]]; then
           HEADER_VERSION=" ${RELEASE_VERSION}"
         fi
 
         {
-          echo "## ${RUN_KIND}${HEADER_VERSION} — versions to publish"
+          echo "## ${RUN_NAME}${HEADER_VERSION} — versions to publish"
           echo
           echo "| Component | Version |"
           echo "| --- | --- |"
-          [[ "${MODE}" == "release" ]] && echo "| osac (umbrella) | ${RELEASE_VERSION} |"
+          [[ "${VERSION_SCHEME}" == "release" ]] && echo "| osac (umbrella) | ${RELEASE_VERSION} |"
           jq -r 'to_entries[] | "| \(.key) | \(.value) |"' <<<"${COMPONENT_VERSIONS}"
         } >> "$GITHUB_STEP_SUMMARY"
 
@@ -1532,7 +1572,9 @@ jobs:
       contents: read
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
-      MODE: ${{ inputs.mode }}
+      TAG_MESSAGE_NAME: ${{ needs.prepare.outputs.tag-message-name }}
+      UMBRELLA_TAG_PREFIX: ${{ needs.prepare.outputs.umbrella-tag-prefix }}
+      MARKER_TAG_PREFIX: ${{ needs.prepare.outputs.marker-tag-prefix }}
 
     steps:
     - name: Generate osac-ci app token
@@ -1564,10 +1606,9 @@ jobs:
         source osac-installer/scripts/nightly-charts.sh
         git config user.name "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
-        TAG="osac/v${VERSION}"
+        TAG="${UMBRELLA_TAG_PREFIX}${VERSION}"
         COMMIT_SHA=$(git rev-parse HEAD)
-        TAG_MESSAGE="Nightly build ${VERSION}"
-        [[ "${MODE}" == "release" ]] && TAG_MESSAGE="Release ${VERSION}"
+        TAG_MESSAGE="${TAG_MESSAGE_NAME} ${VERSION}"
         # Only ever true on a manual workflow_dispatch run (see the e2e/
         # integration-tests/unit-tests jobs' own `if:` guards) -- keep
         # this visible in the tag's own history, not just the transient
@@ -1613,7 +1654,7 @@ jobs:
     # release); per-component chart tags only for whichever components
     # components-to-tag actually includes this run.
     - name: Create chart release tags
-      if: inputs.mode == 'release'
+      if: needs.prepare.outputs.permanent-tags == 'true'
       env:
         COMPONENT_VERSIONS: ${{ needs.prepare.outputs.component-versions }}
         COMPONENTS_TO_TAG: ${{ needs.prepare.outputs.components-to-tag }}
@@ -1675,13 +1716,13 @@ jobs:
     # which trigger on refs/tags/osac-release/*). Not consumed by anything
     # in this repo itself.
     - name: Create release-only marker tag
-      if: inputs.mode == 'release'
+      if: needs.prepare.outputs.marker-tag-prefix != ''
       run: |
         set -euo pipefail
         source osac-installer/scripts/nightly-charts.sh
         git config user.name "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
-        TAG="osac-release/v${VERSION}"
+        TAG="${MARKER_TAG_PREFIX}${VERSION}"
         COMMIT_SHA=$(git rev-parse HEAD)
 
         if git fetch origin "refs/tags/${TAG}:refs/tags/${TAG}" 2>/dev/null; then
@@ -1711,7 +1752,7 @@ jobs:
     # box -- atomic with the rest of this pipeline, not a partial/
     # independent promotion (OSAC-5337).
     - name: Create per-component release tags
-      if: inputs.mode == 'release'
+      if: needs.prepare.outputs.permanent-tags == 'true'
       env:
         COMPONENT_VERSIONS: ${{ needs.prepare.outputs.component-versions }}
         COMPONENTS_TO_TAG: ${{ needs.prepare.outputs.components-to-tag }}
@@ -1771,7 +1812,7 @@ jobs:
     # it here would be a no-op gate, not a real one.
     needs: [prepare, tag, trigger-konflux-staging-release]
     if: |
-      always() && inputs.mode == 'release' &&
+      always() && needs.prepare.outputs.github-releases == 'true' &&
       needs.tag.result == 'success' &&
       needs.trigger-konflux-staging-release.result == 'success'
     strategy:
@@ -1832,7 +1873,7 @@ jobs:
     # own comment above for why.
     needs: [prepare, tag, trigger-konflux-staging-release]
     if: >-
-      always() && inputs.mode == 'release' && needs.tag.result == 'success'
+      always() && needs.prepare.outputs.binaries == 'true' && needs.tag.result == 'success'
       && needs.trigger-konflux-staging-release.result == 'success'
       && contains(fromJSON(needs.prepare.outputs.components-to-tag), 'fulfillment-service')
     permissions:
@@ -1850,7 +1891,7 @@ jobs:
     # own comment above for why.
     needs: [prepare, tag, trigger-konflux-staging-release]
     if: >-
-      always() && inputs.mode == 'release' && needs.tag.result == 'success'
+      always() && needs.prepare.outputs.proto == 'true' && needs.tag.result == 'success'
       && needs.trigger-konflux-staging-release.result == 'success'
       && contains(fromJSON(needs.prepare.outputs.components-to-tag), 'fulfillment-service')
     permissions:
@@ -1886,7 +1927,7 @@ jobs:
       - publish-fulfillment-service-proto
     if: |
       always() && !cancelled() &&
-      inputs.mode == 'release' &&
+      needs.prepare.outputs.github-releases == 'true' &&
       needs.tag.result == 'success' &&
       needs.trigger-konflux-staging-release.result == 'success' &&
       contains(fromJSON('["success", "skipped"]'), needs.create-component-releases.result) &&
@@ -1944,7 +1985,7 @@ jobs:
       contains(fromJSON('["success", "skipped"]'), needs.publish-fulfillment-service-binaries.result) &&
       contains(fromJSON('["success", "skipped"]'), needs.publish-fulfillment-service-proto.result) &&
       (needs.create-umbrella-release.result == 'success' ||
-       (inputs.mode == 'nightly' && needs.create-umbrella-release.result == 'skipped'))
+       (needs.prepare.outputs.github-releases != 'true' && needs.create-umbrella-release.result == 'skipped'))
     permissions:
       contents: read  # Checkout notification helpers and Vault action
       actions: read  # Download the exact published umbrella package
@@ -1952,7 +1993,8 @@ jobs:
       skipped-tests: ${{ steps.notify.outputs.skipped-tests }}
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
-      MODE: ${{ inputs.mode }}
+      RUN_NAME: ${{ needs.prepare.outputs.run-name }}
+      KONFLUX_RELEASE: ${{ needs.prepare.outputs.konflux-release }}
       COMPONENT_VERSIONS: ${{ needs.prepare.outputs.component-versions }}
       PACKAGE: nightly-artifacts/osac-installer/osac-${{ needs.prepare.outputs.version }}.tgz
 
@@ -1997,12 +2039,9 @@ jobs:
         IMAGES_TEXT=$(build_slack_images_published_summary nightly-artifacts/images.txt)
         SKIPPED_DEPS_TEXT=$(build_slack_skipped_umbrella_dependencies_summary nightly-artifacts/skipped-umbrella-dependencies.txt)
         STATUS_TEXT=$'*GHCR publication:* complete.\n*Konflux staging:* not run for nightly builds.'
-        if [[ "${MODE}" == "release" ]]; then
+        if [[ "${KONFLUX_RELEASE}" == "true" ]]; then
           STATUS_TEXT=$'*GHCR / GitHub Release:* published.\n*Konflux staging:* pending; a final status follows after image and chart staging finish.'
         fi
-
-        RUN_KIND="Nightly Build"
-        [[ "${MODE}" == "release" ]] && RUN_KIND="Release"
 
         # Only ever true on a manual workflow_dispatch run (see the e2e/
         # integration-tests/unit-tests jobs' own `if:` guards) -- never
@@ -2014,10 +2053,10 @@ jobs:
         [[ "${SKIP_INTEGRATION}" == "true" ]] && SKIPPED+=("integration")
         [[ "${SKIP_UNIT}" == "true" ]] && SKIPPED+=("unit")
 
-        HEADER_TEXT=":white_check_mark: ${RUN_KIND} ${VERSION} - GHCR published"
+        HEADER_TEXT=":white_check_mark: ${RUN_NAME} ${VERSION} - GHCR published"
         if [[ "${#SKIPPED[@]}" -gt 0 ]]; then
           SKIPPED_LIST=$(IFS=', '; echo "${SKIPPED[*]}")
-          HEADER_TEXT=":warning: ${RUN_KIND} ${VERSION} - GHCR published (${SKIPPED_LIST} SKIPPED)"
+          HEADER_TEXT=":warning: ${RUN_NAME} ${VERSION} - GHCR published (${SKIPPED_LIST} SKIPPED)"
         fi
         echo "skipped-tests=${SKIPPED_LIST:-}" >> "$GITHUB_OUTPUT"
 
@@ -2098,17 +2137,19 @@ jobs:
         REPOSITORY: ${{ github.repository }}
         RUN_ID: ${{ github.run_id }}
         REF_NAME: ${{ github.ref_name }}
-        MODE: ${{ inputs.mode }}
+        RUN_NAME: ${{ needs.prepare.outputs.run-name }}
+        HEADER_NAMES_VERSION: ${{ needs.prepare.outputs.header-names-version }}
         RELEASE_VERSION: ${{ inputs.release_version }}
       run: |
         set -euo pipefail
         WORKFLOW_URL="${SERVER_URL}/${REPOSITORY}/actions/runs/${RUN_ID}"
 
-        HEADER_TEXT=":x: Nightly Build Failed"
+        # RUN_NAME is empty only when prepare could not resolve the mode.
+        HEADER_TEXT=":x: ${RUN_NAME:-Build} Failed"
         # A failed release attempt is at least as consequential as a failed
         # nightly -- don't let it blend into the routine nightly-failure
         # noise.
-        [[ "${MODE}" == "release" ]] && HEADER_TEXT=":x: Release ${RELEASE_VERSION} Failed"
+        [[ "${HEADER_NAMES_VERSION}" == "true" ]] && HEADER_TEXT=":x: ${RUN_NAME} ${RELEASE_VERSION} Failed"
 
         jq -n \
           --arg header "${HEADER_TEXT}" \
@@ -2187,7 +2228,7 @@ jobs:
     # still read 'success'. A skipped dependency is not the same as an
     # operator-initiated cancellation.
     needs: [prepare, tag]
-    if: always() && !cancelled() && inputs.mode == 'release' && needs.tag.result == 'success'
+    if: always() && !cancelled() && needs.prepare.outputs.konflux-build == 'true' && needs.tag.result == 'success'
     runs-on: osac-ci
     # Must exceed the poll's own timeout (80min) -- otherwise GitHub
     # cancels the job mid-poll with no ::error:: message, silently
@@ -2497,7 +2538,7 @@ jobs:
     # marker tag" step).
     needs: [prepare, tag, stamp-and-release-charts]
     if: |
-      always() && !cancelled() && inputs.mode == 'release' &&
+      always() && !cancelled() && needs.prepare.outputs.konflux-build == 'true' &&
       needs.stamp-and-release-charts.outputs.tag-pushed == 'true'
     runs-on: osac-ci
     timeout-minutes: 85
@@ -2738,7 +2779,7 @@ jobs:
     # that job directly since this one consumes its 9 uploaded fragments.
     needs: [prepare, tag, wait-for-konflux-build]
     if: |
-      always() && !cancelled() && inputs.mode == 'release' &&
+      always() && !cancelled() && needs.prepare.outputs.konflux-release == 'true' &&
       needs.tag.result == 'success' &&
       needs.wait-for-konflux-build.result == 'success'
     runs-on: osac-ci
@@ -3108,7 +3149,7 @@ jobs:
     name: Roll back tags (staging release confirmed failed)
     needs: [prepare, tag, trigger-konflux-staging-release]
     if: |
-      always() && inputs.mode == 'release' &&
+      always() && needs.prepare.outputs.konflux-release == 'true' &&
       needs.tag.result == 'success' &&
       needs.trigger-konflux-staging-release.result == 'failure'
     runs-on: osac-ci
@@ -3284,7 +3325,7 @@ jobs:
     continue-on-error: true
     needs: [prepare, tag, trigger-konflux-staging-release]
     if: |
-      always() && !cancelled() && inputs.mode == 'release' &&
+      always() && !cancelled() && needs.prepare.outputs.konflux-release == 'true' &&
       needs.tag.result == 'success' &&
       needs.trigger-konflux-staging-release.result == 'success'
     runs-on: osac-ci
@@ -3579,7 +3620,7 @@ jobs:
       snapshot-name: ${{ steps.release.outputs.snapshot-name }}
     needs: [prepare, tag, wait-for-konflux-chart-build]
     if: |
-      always() && !cancelled() && inputs.mode == 'release' &&
+      always() && !cancelled() && needs.prepare.outputs.konflux-release == 'true' &&
       needs.tag.result == 'success' &&
       needs.wait-for-konflux-chart-build.result == 'success'
     runs-on: osac-ci
@@ -3854,7 +3895,7 @@ jobs:
       - wait-for-konflux-chart-build
       - trigger-konflux-chart-staging-release
     if: |
-      always() && !cancelled() && inputs.mode == 'release' &&
+      always() && !cancelled() && needs.prepare.outputs.konflux-release == 'true' &&
       needs.tag.result == 'success' && needs.notify-release.result == 'success'
     runs-on: osac-ci
     timeout-minutes: 10

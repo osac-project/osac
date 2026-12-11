@@ -50,10 +50,9 @@ deployment is a *profile* that combines one choice from each dimension; the
 | ComputeInstance volume lifecycle | Dev Preview |
 | CSP-managed storage for providers other than NetApp | Planned |
 | Dedicated-SVM CSP-managed profiles | Planned |
-| CaaS tenant-cluster storage tiers | Planned |
+| CaaS tenant-cluster storage tiers | Dev Preview |
 | OSAC CSI routing meta-driver (VAST, NetApp/Trident, Pure) | Router/chart implemented; full vendor integration unverified ([driver overview](../../osac-csi-driver/README.md)) |
 | Local LVMS StorageClasses through OSAC CSI | Dev/CI: [SNO VMaaS](../../osac-aap/README.md#local-lvms-csi-storageclasses) |
-| VAST file storage on CaaS with CSP-prepared tenant resources ([prerequisites](guides/claas-vast-file-prerequisites.md), [end-to-end guide](guides/claas-vast-nfs.md)) | Planned |
 | File API | Planned |
 
 ## Reading paths

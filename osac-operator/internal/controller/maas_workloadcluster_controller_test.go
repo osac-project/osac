@@ -334,6 +334,13 @@ func TestUpdateRegistrationObservationRejectsReplacementBeforeApplyingLabels(t *
 	require.Equal(t, map[string]string{
 		"owner": "replacement", "ai-grid/enabled": "false", "ai-grid/role": "ingress", "location": "east",
 	}, updated.GetLabels(), "identity mismatch must not patch labels on the replacement ManagedCluster")
+
+	original := testIdentityManagedCluster("original-identity", map[string]any{"owner": "original"})
+	original, err = remote.Resource(managedClusterGVR).Update(t.Context(), original, metav1.UpdateOptions{})
+	require.NoError(t, err)
+	require.NoError(t, reconciler.updateRegistrationObservation(t.Context(), testObservationHub(), registration, remote, original))
+	require.Equal(t, metav1.ConditionTrue, projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "Available").Status)
+	require.Equal(t, metav1.ConditionTrue, projectedMaaSTestCondition(t, kubeClient, "osac", registration.GetId(), "LabelsReconciled").Status)
 }
 
 func TestDiscoveredSpokeWithoutRecordedIdentityDoesNotApplyLabels(t *testing.T) {

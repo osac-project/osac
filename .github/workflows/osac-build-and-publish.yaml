@@ -1970,7 +1970,9 @@ jobs:
         RUN_ATTEMPT: ${{ github.run_attempt }}
         # Label|result|skipped by an input. A skipped job with no input
         # behind it did not run because something before it failed.
-        STAGES: |
+        # `|-` drops the final newline: with it, the here-strings below end
+        # in a blank line that reads as one more, empty stage.
+        STAGES: |-
           Prepare|${{ needs.prepare.result }}|false
           Build|${{ needs.build.result }}|false
           Unit|${{ needs.unit-tests.result }}|${{ inputs.skip_unit }}
@@ -2004,7 +2006,7 @@ jobs:
             --jq '.jobs[] | select(.conclusion == "cancelled") | [.id, .name] | @tsv')"; then
             while IFS=$'\t' read -r job_id job_name; do
               [[ -n "${job_id}" ]] || continue
-              if messages="$(gh api "repos/${REPO}/check-runs/${job_id}/annotations" --jq '.[].message')"; then
+              if messages="$(gh api --paginate "repos/${REPO}/check-runs/${job_id}/annotations" --jq '.[].message')"; then
                 if grep -qi 'exceeded the maximum execution time' <<<"${messages}"; then
                   timed_out_names+=("$(printf '%s' "${job_name}" | tr -cd '[:print:]')")
                 fi

@@ -39,8 +39,9 @@ rolls out. No separate approval action is required. A fresh page load reads
 `GET /api/plugins`; the endpoint returns only each plugin's `id` and frontend
 `url` and sends `Cache-Control: no-store`. Plugin backend URLs stay on the
 server. The UI HTML response's CSP includes the exact origins of configured
-frontend URLs in `script-src` and `connect-src`, and does not add plugin backend
-origins.
+frontend URLs in `script-src` and `connect-src` (plus `data:` on `connect-src`
+for in-page data-URI fetches such as bundled SVG logos), and does not add
+plugin backend origins.
 
 ## Build a remote and define its descriptor
 

@@ -72,8 +72,10 @@ func pluginCSP(plugins []pluginDefinition) string {
 	}
 	sources := append([]string{"'self'"}, origins...)
 	joinedSources := strings.Join(sources, " ")
+	// connect-src includes data: so in-page data-URI fetches (e.g. bundled SVG
+	// logos fetched as data:image/svg+xml) are not blocked by CSP.
 	return "default-src 'self'; script-src " + joinedSources + "; style-src " + joinedSources +
-		"; font-src " + joinedSources + "; connect-src " + joinedSources
+		"; font-src " + joinedSources + "; connect-src " + joinedSources + " data:"
 }
 
 func loadPluginConfig(filename string) ([]pluginDefinition, error) {

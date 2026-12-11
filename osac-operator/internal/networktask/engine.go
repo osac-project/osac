@@ -18,6 +18,7 @@ package networktask
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -219,6 +220,9 @@ type Request struct {
 	// Accept validates the result of a successful job and applies its typed
 	// outputs; nil means the task has no typed output (AcceptNoOutput).
 	Accept AcceptFunc
+	// AcceptPreWriteRejection records typed evidence from a nonretryable
+	// failed job. It does not change the failed job outcome.
+	AcceptPreWriteRejection func(json.RawMessage)
 	// Slot reserves launch and serializes acceptance/status per VirtualNetwork.
 	Slot *SubnetSlot
 	// SerializeVNI serializes this task's acceptance and its status write with
@@ -557,6 +561,7 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 		return e.cancelNotStarted(ctx, obj, entry, now.Sub(t.observedAt))
 	}
 	// The job ended.
+	observePreWriteRejection(req, job)
 	if e.blocked(obj, req) {
 		entry.State = v1alpha1.NetworkJobStateCancelled
 		entry.LastFailure = nil
@@ -600,6 +605,16 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 		return e.launch(ctx, obj, req, entry.Attempt+1)
 	default:
 		return Outcome{Entry: entry, RequeueAfter: e.cfg.PollInterval}, nil
+	}
+}
+
+func observePreWriteRejection(req Request, job *aap.Job) {
+	if req.AcceptPreWriteRejection == nil || job.Status != aapFailed || isTimeout(job) {
+		return
+	}
+	artifacts := readArtifacts(job.Artifacts)
+	if artifacts.osacError != nil && !artifacts.osacError.Retryable && !isNull(artifacts.preWriteRejection) {
+		req.AcceptPreWriteRejection(artifacts.preWriteRejection)
 	}
 }
 
@@ -826,10 +841,15 @@ func Cancel(obj v1alpha1.NetworkTaskObject, task string, manager v1alpha1.Networ
 // like any other (delete wins). It returns true when no such job runs any
 // more, so the delete can start.
 func (e *Engine) CancelForDelete(ctx context.Context, obj v1alpha1.NetworkTaskObject, kind string) (bool, time.Duration, error) {
+	return e.CancelForDeleteExcept(ctx, obj, kind, nil)
+}
+
+// CancelForDeleteExcept leaves independently fenced tasks to their owning controller.
+func (e *Engine) CancelForDeleteExcept(ctx context.Context, obj v1alpha1.NetworkTaskObject, kind string, skip func(string) bool) (bool, time.Duration, error) {
 	changed := false
 	done := true
 	for _, entry := range append([]v1alpha1.NetworkJobStatus(nil), obj.GetNetworkJobs()...) {
-		if IsCleanupTask(entry.Task) {
+		if IsCleanupTask(entry.Task) || (skip != nil && skip(entry.Task)) {
 			continue
 		}
 		entryChanged, entryDone := e.cancelEntryForDelete(ctx, obj, kind, entry)

@@ -66,8 +66,9 @@ vast:
 ```
 
 The NFS controller never mounts `vast.config.credentialsSecret`: NFS create
-and delete carry the tenant's credential, and NFS attach never calls the
-controller. It also runs with `X_CSI_DISABLE_USAGE_STATS=true`; the driver's
+and delete carry the tenant's credential, and the OSAC CSI controller never
+sends attach or detach to it (its vendor controller map has no route to the NFS
+controller). It also runs with `X_CSI_DISABLE_USAGE_STATS=true`; the driver's
 usage report otherwise creates a record in each VAST tenant it serves, and VAST
 then refuses to delete that tenant without force removal.
 
@@ -123,7 +124,9 @@ port 50051. The caller is the osac-operator Volume reconciler: its
 `VastVendorProvisioner`
 (`../../../osac-operator/internal/controller/vast_vendor_provisioner.go`) dials
 the controller for the volume's protocol and issues CSI `CreateVolume` and
-`DeleteVolume`. NFS attach and detach need no controller call.
+`DeleteVolume`. Attach and detach never reach the NFS controller; see
+[Credentials and multi-tenancy](#vast-credentials-and-multi-tenancy) for where
+they go.
 
 ### VAST credentials and multi-tenancy
 
@@ -146,10 +149,15 @@ that tenant's credential and name. Nothing here is cluster-admin:
   to per-request credentials.
 - A request with one tenant's credential cannot use another tenant's view
   policy: VAST answers "No 'viewpolicy' found" and creates nothing.
-- NFS attach and detach need no credential. The OSAC CSI driver treats them as
-  no-ops for VAST NFS, and the VAST NFS node plugin, running with
-  `X_CSI_ATTACH_REQUIRED=false`, builds the mount from `root_export` and
-  `vip_pool_fqdn` in the volume context without calling VMS. The volume
+- NFS attach and detach need no credential when the OSAC CSI controller's
+  `--vendor-controllers` map routes `vast/nfs` to `none`
+  ([OSAC-7974](https://redhat.atlassian.net/browse/OSAC-7974)): the controller
+  then answers them without calling a vendor controller. The CSIDriver keeps
+  `attachRequired: true`, so without that route the attach of an NFS volume
+  goes to the bare `vast` endpoint, the block controller. The VAST NFS node
+  plugin, running with `X_CSI_ATTACH_REQUIRED=false`, builds the mount from
+  `root_export` and `vip_pool_fqdn` in the volume context without calling VMS
+  ([OSAC-7981](https://redhat.atlassian.net/browse/OSAC-7981)). The volume
   context therefore needs `vip_pool_fqdn`, not `vip_pool_name`: with a pool
   name the node plugin would have to call VMS.
 

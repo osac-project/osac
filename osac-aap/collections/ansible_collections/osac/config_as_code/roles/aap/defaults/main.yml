@@ -1,1 +1,6 @@
 ---
+# Opt-in. The array-wide FlashBlade admin credential is registered only when a
+# Pure deployment sets this to true via its Ansible vars. It stays false
+# everywhere else, even if PUREFB_API/PUREFB_URL happen to be present in the
+# config-as-code environment.
+aap_flashblade_admin_enabled: false

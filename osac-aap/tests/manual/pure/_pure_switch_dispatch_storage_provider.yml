@@ -1,0 +1,26 @@
+---
+# Run one osac.service.storage_provider action for one tenant, the same way
+# the AAP dispatcher does. The switch experiment uses this instead of creating
+# StorageClasses and tenant Secrets by hand, so setup and
+# ensure_storage_class are exercised exactly as in production.
+#
+# Inputs (from the including play):
+#   pure_switch_action       — setup / ensure_storage_class / teardown_*
+#   pure_switch_tenant_ctx   — {name, uid, namespace}
+#   pure_switch_tiers        — tiers passed to the dispatcher
+#   pure_switch_backend_id   — backend the dispatch is scoped to
+#   pure_switch_fb_url       — FlashBlade management endpoint
+
+- name: Run storage_provider {{ pure_switch_action }} for {{ pure_switch_tenant_ctx.name }}
+  ansible.builtin.include_role:
+    name: osac.service.storage_provider
+  vars:
+    storage_provider_action: "{{ pure_switch_action }}"
+    storage_provider_provisioning_target: vmaas
+    tenant_name: "{{ pure_switch_tenant_ctx.name }}"
+    tenant_uid: "{{ pure_switch_tenant_ctx.uid }}"
+    tenant_namespace: "{{ pure_switch_tenant_ctx.namespace }}"
+    storage_provider_tiers: "{{ pure_switch_tiers }}"
+    storage_provider_backend_connections:
+      "{{ pure_switch_backend_id }}":
+        endpoint: "{{ pure_switch_fb_url }}"

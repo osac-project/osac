@@ -59,6 +59,16 @@ in `osac-aap/Makefile`.
   Trident operator, ONTAP cluster, FC/iSCSI data plane or osac-operator payload
   is run ([OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843) /
   [OSAC-4845](https://redhat.atlassian.net/browse/OSAC-4845)).
+- `pure_storage` ([OSAC-5016](https://redhat.atlassian.net/browse/OSAC-5016);
+  `tests/unit/test_pure_storage_role.py`,
+  `tests/unit/test_pure_storage_realm_claim.py` and the `pure_storage_setup`,
+  `pure_storage_ensure_sc` and `pure_storage_multi_tenant` targets, also in
+  `STORAGE_TESTS_ENABLED=true make test`): Realm checkout and its atomic claim
+  Lease, the tenant config Secret, the CSI Secret and per-tier StorageClass
+  rendering run against a mock FlashBlade REST API (`127.0.0.1:18444`, TLS) and
+  a real Kind API. No FlashBlade array, Portworx CSI driver or filesystem
+  creation is exercised; Realm array-side calls (`osac.service.pure_realm`) are
+  covered only by the mock.
 - `storage_provider_csi_namespace_defaults` runs without Kubernetes access and
   verifies that `NETAPP_CSI_OPERATOR_NAMESPACE` selects the Trident operand
   namespace while `VAST_CSI_OPERATOR_NAMESPACE` selects the VAST operator
@@ -145,6 +155,11 @@ only. Run the applicable integration tests separately for workflow behavior.
   broader fabric-manager coverage: [OSAC-3664](https://redhat.atlassian.net/browse/OSAC-3664),
   [OSAC-4843](https://redhat.atlassian.net/browse/OSAC-4843) /
   [OSAC-4850](https://redhat.atlassian.net/browse/OSAC-4850).
+- Pure Storage provisioning is exercised against the mock FlashBlade only. A
+  real array, the `osac.service.pure_realm` array-side effects, the Portworx
+  Pure CSI driver and PVC-bound filesystem creation remain manual; the
+  playbooks under `osac-aap/tests/manual/pure/` document those runs
+  ([OSAC-5016](https://redhat.atlassian.net/browse/OSAC-5016)).
 - Provider-dependent integration scenarios cannot run without AAP or extra
   infrastructure. Provisioning changes must state the real or contract
   boundary and link missing coverage to [OSAC-4850](https://redhat.atlassian.net/browse/OSAC-4850)

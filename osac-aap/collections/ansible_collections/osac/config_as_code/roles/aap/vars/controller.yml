@@ -21,11 +21,17 @@ controller_projects: # noqa: var-naming[no-role-prefix]
 # The dispatcher registers credential types and credentials before job templates.
 aap_fulfillment_reader_enabled: "{{ aap_fulfillment_reader_issuer_url | default('') | length > 0 }}"
 aap_fulfillment_reader_credential_name: "{{ aap_prefix }}-fulfillment-secret-reader"
+# Array-wide FlashBlade admin credential for the admin-only Realm provisioning
+# template. Opt-in via aap_flashblade_admin_enabled (false by default in
+# roles/aap/defaults/main.yml), and kept out of every tenant storage template.
+aap_flashblade_admin_credential_name: "{{ aap_prefix }}-flashblade-admin"
 controller_configuration_credentials_secure_logging: true # noqa: var-naming[no-role-prefix]
 controller_credential_types: >- # noqa: var-naming[no-role-prefix]
-  {{ [aap_fulfillment_reader_credential_type] if aap_fulfillment_reader_enabled | bool else [] }}
+  {{ ([aap_fulfillment_reader_credential_type] if aap_fulfillment_reader_enabled | bool else [])
+     + ([aap_flashblade_admin_credential_type] if aap_flashblade_admin_enabled | bool else []) }}
 controller_credentials: >- # noqa: var-naming[no-role-prefix]
-  {{ [aap_fulfillment_reader_credential] if aap_fulfillment_reader_enabled | bool else [] }}
+  {{ ([aap_fulfillment_reader_credential] if aap_fulfillment_reader_enabled | bool else [])
+     + ([aap_flashblade_admin_credential] if aap_flashblade_admin_enabled | bool else []) }}
 aap_fulfillment_reader_credential_type:
   name: "{{ aap_fulfillment_reader_credential_name }}"
   kind: cloud
@@ -67,6 +73,35 @@ aap_fulfillment_reader_credential:
     client_secret: "{{ lookup('ansible.builtin.env', 'OSAC_AAP_SECRET_READER_CLIENT_SECRET') }}"
     issuer_url: "{{ aap_fulfillment_reader_issuer_url }}"
     api_url: "{{ aap_fulfillment_reader_api_url }}"
+aap_flashblade_admin_credential_type:
+  name: "{{ aap_flashblade_admin_credential_name }}"
+  kind: cloud
+  inputs:
+    fields:
+      - id: api_token
+        label: FlashBlade array admin API token
+        type: string
+        secret: true
+      - id: fb_url
+        label: FlashBlade management URL
+        type: string
+    required: [api_token, fb_url]
+  # The controller credential types role restores the split opening braces.
+  injectors: >-
+    {
+      "env": {
+        "PUREFB_API": "{  { api_token }}",
+        "PUREFB_URL": "{  { fb_url }}"
+      }
+    }
+aap_flashblade_admin_credential:
+  name: "{{ aap_flashblade_admin_credential_name }}"
+  organization: "{{ aap_organization_name }}"
+  credential_type: "{{ aap_flashblade_admin_credential_name }}"
+  update_secrets: true
+  inputs:
+    api_token: "{{ aap_flashblade_admin_api_token }}"
+    fb_url: "{{ aap_flashblade_admin_url }}"
 
 # Create cluster-fulfillment templates and a config-as-code template
 controller_templates: # noqa: var-naming[no-role-prefix]
@@ -645,6 +680,36 @@ controller_templates: # noqa: var-naming[no-role-prefix]
       - "{{ aap_prefix }}-storage-operations-ig"
     allow_simultaneous: false
     ask_variables_on_launch: true
+    verbosity: 0
+  # Admin-only Pure Storage Realm provisioning. Requires array-wide admin
+  # credentials (PUREFB_API, PUREFB_URL) and runs before tenants are onboarded.
+  # Populates PURE_REALM_POOL ConfigMap with provisioned Realms that tenant setup
+  # can then allocate. Keep separate from tenant operations - this uses the
+  # array-admin credential, never the per-Realm token.
+  #
+  # Credentials: the admin token and endpoint are supplied only through the
+  # dedicated {{ aap_prefix }}-flashblade-admin credential, whose env injector
+  # sets PUREFB_API and PUREFB_URL. It is created when those values are present
+  # in the config-as-code environment and is bound to no tenant storage
+  # template. The template is not part of any workflow and no team is granted
+  # execute, so by default only organization admins can launch it; neither the
+  # token nor the array-admin capability is reachable from tenant workflows.
+  #
+  # Concurrency: allow_simultaneous is false because the playbook updates
+  # pure-realm-pool ConfigMap with a read-modify-write sequence. Concurrent runs
+  # would race and lose each other's additions.
+  - name: "{{ aap_prefix }}-provision-pure-realms"
+    project: "{{ aap_prefix }}"
+    organization: "{{ aap_organization_name }}"
+    job_type: run
+    playbook: "osac-aap/playbook_osac_provision_pure_realms.yml"
+    inventory: "{{ aap_prefix }}-storage-operations"
+    execution_environment: "{{ aap_prefix }}-ee"
+    instance_groups:
+      - "{{ aap_prefix }}-storage-operations-ig"
+    allow_simultaneous: false
+    ask_variables_on_launch: true
+    credentials: "{{ [aap_flashblade_admin_credential_name] if aap_flashblade_admin_enabled | bool else omit }}"
     verbosity: 0
 controller_job_template_surveys: # noqa: var-naming[no-role-prefix]
   - name: "{{ aap_prefix }}-create-hosted-cluster-post-install"

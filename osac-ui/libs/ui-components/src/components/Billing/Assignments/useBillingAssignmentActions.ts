@@ -1,6 +1,10 @@
 import { useState } from 'react';
 
-import type { TenantBillingAssignment } from '@osac/types/private';
+import {
+  BillingAccounts,
+  type TenantBillingAssignment,
+  TenantBillingAssignments,
+} from '@osac/types/private';
 
 import {
   type BillingAssignmentAlert,
@@ -8,8 +12,8 @@ import {
   isCurrentAssignment,
   refetchBillingLists,
 } from './billingAssignment';
+import { useUpdateResource } from '../../../api/use-resource';
 import { useTranslation } from '../../../hooks/useTranslation';
-import { useUpdateTenantBillingAssignment } from '../billing';
 import { tenantBillingAssignmentStateLabel } from '../billingAccount';
 
 interface BillingAssignmentActionsOptions {
@@ -22,7 +26,9 @@ export const useBillingAssignmentActions = ({
   refetchAssignments,
 }: BillingAssignmentActionsOptions) => {
   const { t } = useTranslation();
-  const updateAssignment = useUpdateTenantBillingAssignment();
+  const updateAssignment = useUpdateResource(TenantBillingAssignments, {
+    invalidate: [BillingAccounts],
+  });
   const [operationAlert, setOperationAlert] = useState<BillingAssignmentAlert>();
   const [operationResult, setOperationResult] = useState('');
   const [resubmittingAssignmentId, setResubmittingAssignmentId] = useState('');
@@ -54,9 +60,9 @@ export const useBillingAssignmentActions = ({
         });
         return;
       }
-      const response = await updateAssignment.mutateAsync(
-        assignmentUpdateObject(assignment, accountId),
-      );
+      const response = await updateAssignment.mutateAsync({
+        object: assignmentUpdateObject(assignment, accountId),
+      });
       setOperationResult(
         t('Assignment re-submitted: {{state}}', {
           state: tenantBillingAssignmentStateLabel(response.object?.status?.connectionState, t),

@@ -15,9 +15,8 @@ import {
   TenantBillingAssignments,
 } from '@osac/types/private';
 
-import { useUpdateTenantBillingAssignment } from './billing';
 import { ApiProvider } from '../../api/api-context';
-import { useGetResource, useListResource } from '../../api/use-resource';
+import { useGetResource, useListResource, useUpdateResource } from '../../api/use-resource';
 import { createMockConnectTransport } from '../../test-utils/createMockConnectTransport';
 
 const billingAccount = create(BillingAccountSchema, {
@@ -145,7 +144,7 @@ describe('billing API hooks', () => {
       () => ({
         accounts: useListResource(BillingAccounts),
         assignments: useListResource(TenantBillingAssignments),
-        update: useUpdateTenantBillingAssignment(),
+        update: useUpdateResource(TenantBillingAssignments, { invalidate: [BillingAccounts] }),
       }),
       { wrapper },
     );
@@ -157,8 +156,10 @@ describe('billing API hooks', () => {
     let updated;
     await act(async () => {
       updated = await hooks.result.current.update.mutateAsync({
-        id: assignment.id,
-        spec: { billingAccount: { id: billingAccount.id } },
+        object: {
+          id: assignment.id,
+          spec: { billingAccount: { id: billingAccount.id } },
+        },
       });
     });
     expect(updated).toMatchObject({ object: { id: 'assignment-1' } });

@@ -1168,7 +1168,33 @@ class GRPCClient:
             raise ValueError(f"StorageTier '{name}' not found")
         return items[0]
 
-    def create_storage_tier(self, *, name: str, backend_id: str) -> str:
+    def list_storage_backends(self) -> list[dict[str, Any]]:
+        response: dict[str, Any] = self.call(service=f"{PRIVATE_API}.StorageBackends/List")
+        return response.get("items", [])
+
+    def create_storage_backend(self, *, name: str, provider: str, endpoint: str, username: str, password: str) -> str:
+        """Register an OSAC-managed storage backend and return its id.
+
+        A failure here carries the password in the request grpcurl echoes, so callers that
+        report it must redact it (see lab_setup.ensure_lab_storage).
+        """
+        __tracebackhide__ = True
+        response: dict[str, Any] = self.call(
+            service=f"{PRIVATE_API}.StorageBackends/Create",
+            data={
+                "object": {
+                    "metadata": {"name": name},
+                    "spec": {
+                        "provider": provider,
+                        "endpoint": endpoint,
+                        "credentials": {"username": username, "password": password},
+                    },
+                }
+            },
+        )
+        return response["object"]["id"]
+
+    def create_storage_tier(self, *, name: str, backend_id: str, protocol: str = "STORAGE_PROTOCOL_BLOCK") -> str:
         response: dict[str, Any] = self.call(
             service=f"{PRIVATE_API}.StorageTiers/Create",
             data={
@@ -1176,7 +1202,7 @@ class GRPCClient:
                     "metadata": {"name": name},
                     "spec": {
                         "description": "E2E test storage tier",
-                        "protocol": "STORAGE_PROTOCOL_BLOCK",
+                        "protocol": protocol,
                         "backends": [{"backend_id": backend_id}],
                     },
                 }

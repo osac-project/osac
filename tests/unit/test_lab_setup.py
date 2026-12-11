@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import json
 import subprocess
 from typing import Any
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -14,6 +15,7 @@ from tests.e2e.core.lab_setup import (
     ensure_bmi_catalog_item,
     ensure_external_ip_pool,
     ensure_lab_bmi_instance_type,
+    ensure_lab_storage,
     wait_for_bmi_template,
 )
 
@@ -188,3 +190,127 @@ def test_bmi_type_rejects_malformed_label() -> None:
         ensure_lab_bmi_instance_type(
             Mock(spec=GRPCClient), name="default", host_label="nokey", cores=4, memory_gb=8, network_interface="eth9"
         )
+
+
+PASSWORD = "s3cr3t"
+BACKEND = {
+    "backend_name": "vast-lab",
+    "provider": "vast",
+    "endpoint": "192.168.16.60",
+    "username": "admin",
+    "password": PASSWORD,
+}
+
+
+def _storage_grpc(backends: list[dict[str, Any]], existing_tiers: set[str] | None = None) -> Mock:
+    grpc = Mock(spec=GRPCClient)
+    grpc.list_storage_backends.return_value = backends
+    grpc.create_storage_backend.return_value = "backend-new"
+
+    def get_tier(*, name: str) -> dict[str, Any]:
+        if name in (existing_tiers or set()):
+            return {"id": f"tier-{name}"}
+        raise ValueError(f"StorageTier '{name}' not found")
+
+    grpc.get_storage_tier.side_effect = get_tier
+    return grpc
+
+
+def test_storage_backend_created_once() -> None:
+    grpc = _storage_grpc([])
+
+    ensure_lab_storage(grpc, **BACKEND, nfs_tier=None, block_tier=None)
+
+    grpc.create_storage_backend.assert_called_once_with(
+        name="vast-lab", provider="vast", endpoint="192.168.16.60", username="admin", password=PASSWORD
+    )
+
+
+def test_storage_backend_reused() -> None:
+    grpc = _storage_grpc([{"id": "b1", "metadata": {"name": "vast-lab"}}])
+
+    ensure_lab_storage(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier=None)
+
+    grpc.create_storage_backend.assert_not_called()
+    grpc.create_storage_tier.assert_called_once_with(name="vast-nfs", backend_id="b1", protocol="STORAGE_PROTOCOL_NFS")
+
+
+def test_tiers_created_with_protocols() -> None:
+    grpc = _storage_grpc([])
+
+    ensure_lab_storage(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier="vast-block")
+
+    assert grpc.create_storage_tier.call_args_list == [
+        call(name="vast-nfs", backend_id="backend-new", protocol="STORAGE_PROTOCOL_NFS"),
+        call(name="vast-block", backend_id="backend-new", protocol="STORAGE_PROTOCOL_BLOCK"),
+    ]
+
+
+def test_existing_tier_skipped() -> None:
+    grpc = _storage_grpc([], existing_tiers={"vast-nfs", "vast-block"})
+
+    ensure_lab_storage(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier="vast-block")
+
+    grpc.create_storage_tier.assert_not_called()
+
+
+def test_tier_already_exists_ok() -> None:
+    grpc = _storage_grpc([])
+    grpc.create_storage_tier.side_effect = subprocess.CalledProcessError(
+        1, "grpcurl", output="", stderr="Code: AlreadyExists"
+    )
+
+    ensure_lab_storage(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier=None)
+
+
+def test_backend_already_exists_is_reused() -> None:
+    grpc = _storage_grpc([])
+    grpc.create_storage_backend.side_effect = subprocess.CalledProcessError(
+        1, "grpcurl", output="", stderr="Code: AlreadyExists"
+    )
+    grpc.list_storage_backends.side_effect = [[], [{"id": "b9", "metadata": {"name": "vast-lab"}}]]
+
+    ensure_lab_storage(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier=None)
+
+    grpc.create_storage_tier.assert_called_once_with(name="vast-nfs", backend_id="b9", protocol="STORAGE_PROTOCOL_NFS")
+
+
+def test_password_not_in_errors() -> None:
+    grpc = _storage_grpc([])
+    request = json.dumps({"object": {"spec": {"credentials": {"username": "admin", "password": PASSWORD}}}})
+    grpc.create_storage_backend.side_effect = subprocess.CalledProcessError(
+        1,
+        ["grpcurl", "-d", request, "host", "svc/Create"],
+        output=f"echo {request}",
+        stderr=f"Code: Internal\nrequest: {request}",
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        ensure_lab_storage(grpc, **BACKEND, nfs_tier=None, block_tier=None)
+
+    assert PASSWORD not in str(exc_info.value)
+    assert PASSWORD not in repr(exc_info.value)
+    assert exc_info.value.__cause__ is None
+    assert exc_info.value.__suppress_context__
+
+
+def test_create_storage_backend_body_uses_proto_fields() -> None:
+    grpc = GRPCClient(address="h:1", token="t")
+    sent: dict[str, Any] = {}
+
+    def fake_call(*, service: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
+        sent.update(service=service, data=data)
+        return {"object": {"id": "b1"}}
+
+    grpc.call = fake_call  # type: ignore[method-assign]
+
+    assert (
+        grpc.create_storage_backend(name="vast-lab", provider="vast", endpoint="e", username="u", password="p") == "b1"
+    )
+    assert sent["service"] == f"{PRIVATE_API}.StorageBackends/Create"
+    assert sent["data"] == {
+        "object": {
+            "metadata": {"name": "vast-lab"},
+            "spec": {"provider": "vast", "endpoint": "e", "credentials": {"username": "u", "password": "p"}},
+        }
+    }

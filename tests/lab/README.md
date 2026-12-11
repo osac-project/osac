@@ -14,7 +14,7 @@ Bump `CONTRACT_VERSION` only for a breaking change; additions keep the number.
 - `image-values --images-json '{"<var>": "<image>"}'`: print the Helm values (JSON) that point a deployment at the
   given component images. Empty images are ignored; an unknown var or invalid JSON exits 2 with a message on stderr.
 - `required-env SUITE`: print, space separated, the environment variables the suite needs (an empty line when it
-  needs none). Suites: `vmaas bmaas stretched full caas storage metering references`. An unknown suite exits 2.
+  needs none). Suites: `vmaas bmaas stretched full caas storage metering references maas caas_networking maas_networking`. An unknown suite exits 2.
 - `run-tests SUITE --reports DIR [--filter EXPR]`: run every pytest run of the suite from the repository root, with
   JUnit XML in `DIR`. Every run executes even after a failure; the exit code is the first non-zero one. `--filter` is
   a pytest `-k` expression (for `full` it is wrapped as `(EXPR) and <base filter>`). `vmaas` is one ordered module, so

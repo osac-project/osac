@@ -32,8 +32,9 @@ from tests.e2e.core.keycloak_admin import (
     set_user_password,
     wait_for_organization,
 )
-from tests.e2e.core.runner import CommandFailed, CommandTimedOut, StuckState, env
+from tests.e2e.core.runner import env
 from tests.e2e.mcp.client import MCPClient, get_mcp_token
+from tests.e2e.mcp.helpers import describe_cleanup_error
 from tests.e2e.vmaas.conftest import (
     default_disk_image,
     default_instance_type,
@@ -65,12 +66,6 @@ class ChildCleanupState(StrEnum):
     NOT_CREATED = "not_created"
     REMOVED = "removed"
     UNRESOLVED = "unresolved"
-
-
-def _describe_cleanup_error(exc: BaseException) -> str:
-    if isinstance(exc, CommandFailed | CommandTimedOut | StuckState):
-        return f"{type(exc).__name__}: {exc}"
-    return type(exc).__name__
 
 
 @pytest.fixture(scope="session")
@@ -183,13 +178,13 @@ def mcp_networking(
                 delete_and_wait_for_security_group(grpc, k8s_hub_client, security_group_id, security_group_cr_name)
                 security_group_cleanup = ChildCleanupState.REMOVED
             except Exception as exc:
-                cleanup_errors.append(f"SecurityGroup: {_describe_cleanup_error(exc)}")
+                cleanup_errors.append(f"SecurityGroup: {describe_cleanup_error(exc)}")
         if subnet_id is not None:
             try:
                 delete_and_wait_for_subnet(grpc, k8s_hub_client, subnet_id, subnet_cr_name)
                 subnet_cleanup = ChildCleanupState.REMOVED
             except Exception as exc:
-                cleanup_errors.append(f"Subnet: {_describe_cleanup_error(exc)}")
+                cleanup_errors.append(f"Subnet: {describe_cleanup_error(exc)}")
         if (
             virtual_network_id is not None
             and security_group_cleanup != ChildCleanupState.UNRESOLVED
@@ -198,7 +193,7 @@ def mcp_networking(
             try:
                 delete_and_wait_for_virtual_network(grpc, k8s_hub_client, virtual_network_id, virtual_network_cr_name)
             except Exception as exc:
-                cleanup_errors.append(f"VirtualNetwork: {_describe_cleanup_error(exc)}")
+                cleanup_errors.append(f"VirtualNetwork: {describe_cleanup_error(exc)}")
         elif virtual_network_id is not None:
             cleanup_errors.append("VirtualNetwork: cleanup skipped because a child resource was not removed")
         if cleanup_errors:

@@ -1,10 +1,10 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import BillingStepStatusAlert, { type BillingStepStatusMode } from './BillingStepStatusAlert';
+import BillingStepStatusAlert from './BillingStepStatusAlert';
 
 describe('BillingStepStatusAlert', () => {
-  it.each<[BillingStepStatusMode, string, string]>([
+  it.each<['unavailable' | 'permission-denied' | 'status-error', string, string]>([
     [
       'unavailable',
       'Billing provider unavailable',

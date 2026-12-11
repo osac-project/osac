@@ -2,7 +2,7 @@ import { Alert } from '@patternfly/react-core';
 
 import { useTranslation } from '../../../../hooks/useTranslation';
 
-export type BillingStepStatusMode = 'unavailable' | 'permission-denied' | 'status-error';
+type BillingStepStatusMode = 'unavailable' | 'permission-denied' | 'status-error';
 
 interface BillingStepStatusAlertProps {
   mode: BillingStepStatusMode;

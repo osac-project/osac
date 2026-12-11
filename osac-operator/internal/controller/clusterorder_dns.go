@@ -161,7 +161,7 @@ func (r *ClusterOrderReconciler) reconcileMarkerDNSPublication(ctx context.Conte
 		case dnsDeleting, dnsVerified:
 			return false, endpointReasonProgressing, pending, nil
 		case dnsRejected:
-			return false, endpointReasonDNSPublishFailed, "First DNS initialization was rejected before writes. Check EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS.", nil
+			return false, endpointReasonDNSPublishFailed, "First DNS initialization was rejected before writes. Correct EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS, delete this cluster, and create a new one with a fresh name.", nil
 		}
 	}
 	attachment, ip, err := r.markerDNSAttachment(ctx, order, endpoint)

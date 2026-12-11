@@ -1,8 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { type Page, expect, test } from '@playwright/test';
 
 import { createTenantAdminRoleBinding } from '../../../libs/test-utils/src/role_bindings.page';
 
-test('grants the selected tenant user and waits for the binding to be ready', async ({ page }) => {
+const mockRoleBindingsPage = async (page: Page, outcome: 'Ready' | 'Failed'): Promise<void> => {
   await page.route('**/tenant/role-binding**', async (route) => {
     const isCreate = new URL(route.request().url()).pathname.endsWith('/create');
     await route.fulfill({
@@ -36,6 +36,7 @@ test('grants the selected tenant user and waits for the binding to be ready', as
         : `
           <h1>Role Bindings</h1>
           <a href="/tenant/role-binding/create">Create role binding</a>
+          <div class="pf-v6-c-card"><span>other-binding</span><span>Failed</span></div>
           <script>
             const binding = JSON.parse(sessionStorage.getItem('binding') || 'null');
             if (binding) {
@@ -47,12 +48,15 @@ test('grants the selected tenant user and waits for the binding to be ready', as
               status.textContent = 'Pending';
               card.append(name, status);
               document.body.append(card);
-              setTimeout(() => { status.textContent = 'Ready'; }, 200);
+              setTimeout(() => { status.textContent = '${outcome}'; }, 200);
             }
           </script>`,
     });
   });
+};
 
+test('grants the selected tenant user and waits for the binding to be ready', async ({ page }) => {
+  await mockRoleBindingsPage(page, 'Ready');
   await createTenantAdminRoleBinding(page, 'tenant-a', 'break-glass-user');
   const storedBinding = await page.evaluate(() => sessionStorage.getItem('binding') ?? '{}');
   const binding: unknown = JSON.parse(storedBinding);
@@ -62,4 +66,12 @@ test('grants the selected tenant user and waits for the binding to be ready', as
     user: 'break-glass-user',
     role: 'Tenant administrator',
   });
+});
+
+test('reports a failed binding without waiting for the readiness timeout', async ({ page }) => {
+  test.setTimeout(10_000);
+  await mockRoleBindingsPage(page, 'Failed');
+  await expect(createTenantAdminRoleBinding(page, 'tenant-a', 'break-glass-user')).rejects.toThrow(
+    'Role binding "tenant-a-tenant-admin" failed to become ready.',
+  );
 });

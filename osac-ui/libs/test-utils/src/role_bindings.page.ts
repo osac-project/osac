@@ -24,5 +24,10 @@ export const createTenantAdminRoleBinding = async (
   const binding = page.locator('tr, .pf-v6-c-card').filter({
     has: page.getByText(bindingName, { exact: true }),
   });
-  await expect(binding.getByText('Ready', { exact: true })).toBeVisible({ timeout: 120_000 });
+  const ready = binding.getByText('Ready', { exact: true });
+  const failed = binding.getByText('Failed', { exact: true });
+  await expect(ready.or(failed).first()).toBeVisible({ timeout: 120_000 });
+  if (await failed.isVisible()) {
+    throw new Error(`Role binding "${bindingName}" failed to become ready.`);
+  }
 };

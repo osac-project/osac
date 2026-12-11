@@ -2029,9 +2029,14 @@ var _ = Describe("Private secrets server", func() {
 					Expect(status.Code(err)).To(Equal(codes.PermissionDenied), "secret %s", protected.GetMetadata().GetName())
 				}
 
-				adminCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
+				groupOnlyCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
 					"iss": issuer, "azp": "another-client", "preferred_username": username,
 					"groups": []any{"admins"},
+				}})
+				_, err = get(groupOnlyCtx, credential)
+				Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
+				adminCtx := auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
+					"iss": issuer, "azp": "osac-admin", "preferred_username": "service-account-osac-admin",
 				}})
 				mockStore.EXPECT().Fetch(gomock.Any(), auth.SharedTenant, "", "service-account-credential").Return(credentialData, nil)
 				response, err := get(adminCtx, credential)

@@ -71,7 +71,8 @@ ConfigMap in the release namespace; this cannot be combined with
 
 The guest holds no fulfillment credential: the node runs with `--node-only`.
 The VAST NFS node plugin holds no VAST credential either; it reads everything
-from the volume and publish context.
+from the volume and publish context. A `guestNode` render fails when
+`vendors.vast.config.credentialsSecret` is set.
 
 The CSIDriver keeps `attachRequired: true`, so the hub attacher still creates a
 VolumeAttachment for NFS volumes. The `vast/nfs=none` entry in

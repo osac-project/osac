@@ -9,6 +9,9 @@ Unlike the vendor chart it mounts no host /dev: only the block plugin opens
 device nodes.
 */}}
 {{- $renderVast := and (include "csi-driver.renderNode" .) .Values.vendors.vast.enabled }}
+{{- if and $renderVast (eq (include "csi-driver.mode" .) "guestNode") .Values.vendors.vast.config.credentialsSecret }}
+{{- fail "vendors.vast.config.credentialsSecret must be empty when mode is guestNode: the guest cluster holds no VAST credentials" }}
+{{- end }}
 {{- if and $renderVast (dig "protocols" "block" "enabled" true .Values.vendors.vast) }}
 apiVersion: apps/v1
 kind: DaemonSet

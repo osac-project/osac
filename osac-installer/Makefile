@@ -1858,6 +1858,9 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 			--set vendors.vast.enabled=true \
 			--set vendors.vast.protocols.nfs.enabled=true \
 			--api-versions security.openshift.io/v1"; \
+		assert_helm_failure 'credentialsSecret must be empty when mode is guestNode' \
+			helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--set vendors.vast.config.credentialsSecret=ci-vast-creds; \
 		nfs_scc="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
 			--show-only templates/node-scc.yaml)"; \
 		rg -q '^allowHostNetwork: false$$' <<< "$$nfs_scc"; \

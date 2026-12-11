@@ -40,7 +40,7 @@
 # every COPY path below is relative to the repo root, not this
 # directory.
 
-ARG EE_BASE_IMAGE="registry.access.redhat.com/ubi10:10.3"
+ARG EE_BASE_IMAGE="registry.access.redhat.com/ubi10:10.3-1796883846"
 ARG PYCMD="/usr/bin/python3.14"
 ARG PYPKG="python3.14"
 ARG PKGMGR_PRESERVE_CACHE=""

@@ -76,3 +76,23 @@ metal3:
   enabled: false
   namespace: ""
   hostClass: "metal3"
+
+# Prometheus scraping of the controller-manager metrics endpoint. Enabled by
+# default: the deployment serves metrics unconditionally, and before this
+# existed nothing collected them.
+#
+# The ServiceMonitor is rendered only where the monitoring.coreos.com/v1
+# ServiceMonitor CRD exists, so a Kind install with no Prometheus operator still
+# applies the chart. The endpoint is HTTPS with authn/authz, so the scrape
+# authenticates with the token of the <fullname>-metrics-scraper ServiceAccount
+# this chart creates, read from its <fullname>-metrics-scraper-token Secret; see
+# templates/metrics-scraper.yaml and templates/servicemonitor.yaml.
+serviceMonitor:
+  enabled: true
+
+  # Scrape interval, a Prometheus duration. Set to null to omit it and inherit
+  # the Prometheus global interval; "0" does the same thing explicitly.
+  interval: 60s
+
+  # Extra labels for Prometheus installations that select monitors by label.
+  labels: {}

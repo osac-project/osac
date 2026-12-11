@@ -1439,6 +1439,64 @@ render_infra_failure_matching() {
   fi
 }
 
+# Render the osac chart with the ServiceMonitor CRD present and require every
+# rendered scrape interval to be the given YAML scalar, quoting included. The
+# CRD types interval as a string, so a bare 0 is rejected at apply time while
+# `helm template` is perfectly happy -- an exit-status check cannot see it.
+rendered_interval() {
+  local name=$1 want=$2
+  shift 2
+  local out="${TMP_DIR}/${name}.yaml"
+  echo "checking ${name} (rendered interval is ${want})"
+  "${HELM_BIN}" "${COMMON_ARGS[@]}" \
+    --api-versions monitoring.coreos.com/v1/ServiceMonitor "$@" >"${out}"
+  local found
+  found=$(grep -c "^ *interval: ${want}\$" "${out}" || true)
+  if [ "${found}" -eq 0 ]; then
+    echo "ERROR: ${name}: no rendered interval equal to ${want}" >&2
+    grep -n "interval:" "${out}" >&2 || echo "  (no interval rendered at all)" >&2
+    exit 1
+  fi
+  # Nothing may render the unquoted form alongside it.
+  if grep -Eq "^ *interval: [^\"]" "${out}"; then
+    echo "ERROR: ${name}: an unquoted interval rendered; YAML will type it" >&2
+    grep -nE "^ *interval: [^\"]" "${out}" >&2
+    exit 1
+  fi
+}
+
+# Render with the ServiceMonitor CRD present and require that the named chart's
+# monitor carries no interval at all. A null interval has to omit the field:
+# emitting `interval:` would be a YAML null, which the API server rejects for a
+# string field, and neither the schema (Helm drops a nulled key, and interval is
+# not required) nor rendered_interval's unquoted-form guard (which needs a
+# character after the space) would notice.
+rendered_no_interval() {
+  local name=$1 monitor=$2
+  shift 2
+  local out="${TMP_DIR}/${name}.yaml"
+  echo "checking ${name} (${monitor} renders no interval)"
+  "${HELM_BIN}" "${COMMON_ARGS[@]}" \
+    --api-versions monitoring.coreos.com/v1/ServiceMonitor "$@" >"${out}"
+  # Slice out this monitor's document so the other two charts' intervals,
+  # which keep their defaults, cannot mask or trip the check.
+  local doc="${TMP_DIR}/${name}.doc.yaml"
+  awk -v src="${monitor}" '
+    /^---$/ { keep = 0 }
+    $0 ~ "^# Source: " src "$" { keep = 1 }
+    keep { print }
+  ' "${out}" >"${doc}"
+  if ! grep -q "kind: ServiceMonitor" "${doc}"; then
+    echo "ERROR: ${name}: ${monitor} rendered no ServiceMonitor to inspect" >&2
+    exit 1
+  fi
+  if grep -Eq "^ *interval:" "${doc}"; then
+    echo "ERROR: ${name}: ${monitor} rendered an interval; null must omit it" >&2
+    grep -nE "^ *interval:" "${doc}" >&2
+    exit 1
+  fi
+}
+
 # A valid configuration still renders end to end (AC: supported valid
 # configurations are unaffected by the gate).
 render_success valid-defaults
@@ -1509,6 +1567,61 @@ render_failure_matching \
   fulfillment-trust-unknown-key \
   '(global\.fulfillmentTrust|/global/fulfillmentTrust).*additional propert(y|ies).*unknownKey.*(is )?not allowed' \
   --set global.fulfillmentTrust.unknownKey=1
+
+# A scrape interval is a Prometheus duration, not a Go one, so it cannot
+# share positiveDuration with the upgrade timeouts. The three
+# serviceMonitor.interval fields reach the ServiceMonitor endpoint verbatim,
+# where the CRD enforces
+#   ^(0|(([0-9]+)y)?(([0-9]+)w)?(([0-9]+)d)?(([0-9]+)h)?(([0-9]+)m)?(([0-9]+)s)?(([0-9]+)ms)?)$
+# -- integers only, with y/w/d and without Go's ns/us. Accepting a value the
+# API server then rejects is exactly the failure this gate exists to catch,
+# so pin both directions of the mismatch. Checked against the CRD shipped by
+# prometheus-operator, not against the Go time.Duration grammar.
+for sm_chart in service operator bmf; do
+  render_failure_matching \
+    "scrape-interval-fractional-${sm_chart}" \
+    "(${sm_chart}\.serviceMonitor\.interval|/${sm_chart}/serviceMonitor/interval)" \
+    --set-string "${sm_chart}.serviceMonitor.interval=1.5m"
+  render_failure_matching \
+    "scrape-interval-go-only-unit-${sm_chart}" \
+    "(${sm_chart}\.serviceMonitor\.interval|/${sm_chart}/serviceMonitor/interval)" \
+    --set-string "${sm_chart}.serviceMonitor.interval=100us"
+  # An empty string is a typo, not an opt-out: minLength rejects it, so it
+  # never reaches the template. Null is the opt-out, asserted below.
+  render_failure_matching \
+    "scrape-interval-empty-${sm_chart}" \
+    "(${sm_chart}\.serviceMonitor\.interval|/${sm_chart}/serviceMonitor/interval)" \
+    --set-string "${sm_chart}.serviceMonitor.interval="
+  # Valid Prometheus durations positiveDuration would have rejected.
+  render_success \
+    "scrape-interval-days-${sm_chart}" \
+    --set-string "${sm_chart}.serviceMonitor.interval=1d"
+  # 0 means "use the global interval". Schema acceptance is not enough here:
+  # the CRD types interval as a string, and an unquoted 0 renders as a YAML
+  # integer that the API server rejects with
+  #   spec.endpoints[0].interval: Invalid value: "integer"
+  # Rendering has to be asserted, not just the exit status: render_success
+  # discards the manifest, and without --api-versions the monitor's
+  # capability guard renders nothing at all to inspect.
+  rendered_interval \
+    "scrape-interval-global-${sm_chart}" \
+    '"0"' \
+    --set-string "${sm_chart}.serviceMonitor.interval=0"
+  rendered_interval \
+    "scrape-interval-days-rendered-${sm_chart}" \
+    '"1d"' \
+    --set-string "${sm_chart}.serviceMonitor.interval=1d"
+  # The other documented way to inherit the global interval: nulling the key
+  # has to omit the field, not emit a YAML null. The schema cannot catch a
+  # null here -- Helm drops the key while coalescing and interval is not
+  # required -- so the template guard is the only thing standing between this
+  # value and a manifest the API server rejects. --set, not --set-string,
+  # which would pass the literal string "null".
+  rendered_no_interval \
+    "scrape-interval-null-${sm_chart}" \
+    "osac/charts/${sm_chart}/templates/servicemonitor.yaml" \
+    --set "${sm_chart}.serviceMonitor.interval=null"
+done
 
 # bmaas-netbox-ci is a valid profile the gate must not block: it relies on
 # the infra chart's netbox-token-seed hook to create the NetBox token Secret

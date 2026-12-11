@@ -52,6 +52,19 @@ from Quay. Testcontainers starts a fresh container for each NetBox envtest spec.
 To use Podman, configure its API socket and set `CONTAINER_TOOL=podman`.
 [Testcontainers Podman setup](https://golang.testcontainers.org/system_requirements/using_podman/#podman-socket-activation).
 
+The chart ships a ServiceMonitor for the controller-runtime secure metrics
+endpoint. The only automated coverage is the installer's input-validation
+gate (`osac-installer/scripts/test-input-validation.sh`, run by the Helm lint
+workflow), which renders it through the umbrella chart with the ServiceMonitor
+CRD present and asserts the scrape interval's value, quoting and omission. Its
+HTTPS scheme, scraper ServiceAccount token, TLS config, selector agreement and
+the `.Capabilities.APIVersions.Has` guard that keeps a cluster without the
+Prometheus operator CRDs installable are all unasserted. Verify by hand when
+changing the metrics Service's labels or ports, the ServiceMonitor, or
+`serviceMonitor.*` values. Scrape coverage on a deployed cluster with
+user-workload monitoring is tracked by
+[OSAC-6132](https://redhat.atlassian.net/browse/OSAC-6132).
+
 ## Coverage notes
 
 Cover success, no-match and provider-error paths for inventory, selection,

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
@@ -49,6 +50,25 @@ func TestFulfillmentTrustDefaults(t *testing.T) {
 	resources := valueObject(t, admission, "resources")
 	if len(valueObject(t, resources, "requests")) == 0 || len(valueObject(t, resources, "limits")) == 0 {
 		t.Error("tenant trust admission resources must define requests and limits")
+	}
+}
+
+// VAST NFS needs no controller attach, so the default vendor controller map
+// routes it to "none" while VAST block keeps the bare "vast" endpoint.
+func TestDefaultVendorControllersMakeVastNFSAttachNoop(t *testing.T) {
+	values := readValues(t, "values.yaml")
+	raw, _ := valueObject(t, values, "controller")["vendorControllers"].(string)
+
+	routes := map[string]string{}
+	for _, pair := range strings.Split(raw, ",") {
+		key, endpoint, _ := strings.Cut(pair, "=")
+		routes[key] = endpoint
+	}
+	if routes["vast/nfs"] != "none" {
+		t.Errorf("vendorControllers route vast/nfs = %q, want \"none\"", routes["vast/nfs"])
+	}
+	if routes["vast"] == "" || routes["vast"] == "none" {
+		t.Errorf("vendorControllers route vast = %q, want the VAST block controller endpoint", routes["vast"])
 	}
 }
 

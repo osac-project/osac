@@ -270,6 +270,87 @@ var _ = Describe("Private secrets server", func() {
 			Expect(stored.GetItems()).To(BeEmpty())
 		})
 
+		It("registers an SSH public-key Secret holding a key bundle", func() {
+			const name = "bundle-ssh-key"
+			bundle := []byte(validTestSshPublicKey + "\n" + validTestSshRsaKey)
+			created, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+					Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+					Data:     map[string][]byte{"public_key": bundle},
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(created.GetObject().GetId()).ToNot(BeEmpty())
+
+			getResponse, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{
+				Id: created.GetObject().GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(getResponse.GetObject().GetData()).To(
+				HaveKeyWithValue("public_key", bundle))
+		})
+
+		It("rejects a bundle with a malformed second line before storing it", func() {
+			const name = "invalid-ssh-bundle"
+			_, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+					Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+					Data: map[string][]byte{"public_key": []byte(
+						validTestSshPublicKey + "\nnot-an-ssh-key")},
+				}.Build(),
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+			Expect(status.Convert(err).Message()).To(ContainSubstring("line 2"))
+
+			filter := "this.metadata.name == '" + name + "'"
+			stored, err := server.List(ctx, privatev1.SecretsListRequest_builder{Filter: &filter}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetItems()).To(BeEmpty())
+		})
+
+		It("allows updating an SSH key Secret to a key bundle and rejects a malformed one", func() {
+			const name = "updatable-ssh-key"
+			created, err := server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
+					Type:     privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+					Data:     map[string][]byte{"public_key": []byte(validTestSshPublicKey)},
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			bundle := []byte(validTestSshPublicKey + "\n" + validTestSshRsaKey)
+			updateResponse, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Id:   created.GetObject().GetId(),
+					Data: map[string][]byte{"public_key": bundle},
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(updateResponse.GetObject().GetData()).To(BeEmpty())
+
+			getResponse, err := server.Get(ctx, privatev1.SecretsGetRequest_builder{
+				Id: created.GetObject().GetId(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(getResponse.GetObject().GetData()).To(
+				HaveKeyWithValue("public_key", bundle))
+
+			_, err = server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Id: created.GetObject().GetId(),
+					Data: map[string][]byte{"public_key": []byte(
+						validTestSshPublicKey + "\nnot-an-ssh-key")},
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data"}},
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+			Expect(status.Convert(err).Message()).To(ContainSubstring("line 2"))
+		})
+
 		It("Defaults unspecified backend to Vault", func() {
 			created := createVaultSecret()
 			Expect(created.GetBackend()).To(Equal(

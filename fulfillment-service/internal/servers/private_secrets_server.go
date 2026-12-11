@@ -797,7 +797,10 @@ func validateSecretData(secretType privatev1.SecretType, data map[string][]byte)
 			"secret type %s requires a non-empty data[%q] entry", secretType, key)
 	}
 	if secretType == privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY {
-		if err := sshkey.ValidateSSHKeySecretData(secretType, data); err != nil {
+		// Registration is bundle-tolerant: an SSH public-key Secret may hold a
+		// bundle of public keys. Per-consumer admission decides downstream
+		// whether a bundle is accepted for the referencing object.
+		if err := sshkey.ValidateSSHKeySecretDataBundle(secretType, data); err != nil {
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"secret type %s has invalid data[%q]: %s", secretType, key, err)
 		}

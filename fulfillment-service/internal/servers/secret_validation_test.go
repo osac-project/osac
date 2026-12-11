@@ -24,6 +24,11 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+// Synthetic keys generated for these tests; not usable credentials.
+const validTestSshPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8K1ZuSC7tmzxD5LJJXwkCfStVEjzXWYCFhJaLBxWAn bundle-ed@example.com"
+
+const validTestSshRsaKey = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCZeO8Rg30F9PI507edpoKStXLZA8NgArfKYb6PJbaxL1uJ7w9Yy1j/Wlyp6QufesYLHBf6Dqf3ZSEA9ubC0xuXQw3AMaa0SG2SW7a+AbATPlBNXUk0U6bdsVUTMQctzsQFN4zLNYDJHOCW7WUeR91CaQ1H7XsfIUU7j/QTFzDAUZDzRnL/iMsScLMGAhBWdfrVwkDUT+Y2+v1fedIQNnTIx8th9k23XDYUaY7FZRH1dpMISU6SPAp79lGMIKza1+mABpPhcW37/TnS3s1t1TjDuVFFF/bg+x/5p52/B/z8+VxvrXYVsxN1xXh0XBCx7pxxqhJ0ET9jWxJLKQU3RdtV bundle-rsa@example.com"
+
 func TestValidateSecretData(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -49,6 +54,12 @@ func TestValidateSecretData(t *testing.T) {
 		{name: "missing ssh public key", secretType: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY, wantError: true},
 		{name: "invalid ssh public key", secretType: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
 			data: map[string][]byte{"public_key": []byte("not-an-ssh-key")}, wantError: true},
+		{name: "ssh public key bundle", secretType: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			data: map[string][]byte{"public_key": []byte(validTestSshPublicKey + "\n" +
+				"ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCZeO8Rg30F9PI507edpoKStXLZA8NgArfKYb6PJbaxL1uJ7w9Yy1j/Wlyp6QufesYLHBf6Dqf3ZSEA9ubC0xuXQw3AMaa0SG2SW7a+AbATPlBNXUk0U6bdsVUTMQctzsQFN4zLNYDJHOCW7WUeR91CaQ1H7XsfIUU7j/QTFzDAUZDzRnL/iMsScLMGAhBWdfrVwkDUT+Y2+v1fedIQNnTIx8th9k23XDYUaY7FZRH1dpMISU6SPAp79lGMIKza1+mABpPhcW37/TnS3s1t1TjDuVFFF/bg+x/5p52/B/z8+VxvrXYVsxN1xXh0XBCx7pxxqhJ0ET9jWxJLKQU3RdtV bundle-rsa@example.com")}},
+		{name: "ssh public key bundle malformed second line", secretType: privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY,
+			data:      map[string][]byte{"public_key": []byte(validTestSshPublicKey + "\nnot-a-key")},
+			wantError: true},
 	}
 
 	for _, tt := range tests {

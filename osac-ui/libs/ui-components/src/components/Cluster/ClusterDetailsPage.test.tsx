@@ -202,7 +202,7 @@ describe('ClusterDetailsPage upgrade availability', () => {
     }
     upgrading.status.upgradeHistory = [
       create(ClusterUpgradeHistoryEntrySchema, {
-        state: ClusterUpgradeState.FAILED,
+        state: ClusterUpgradeState.TIMED_OUT,
         targetVersion: '4.18.0',
         message: 'Latest cluster upgrade failed',
       }),
@@ -215,8 +215,8 @@ describe('ClusterDetailsPage upgrade availability', () => {
     ];
     const { user } = renderPage(upgrading, [currentVersion, targetVersion]);
 
-    await waitFor(() => expect(screen.getByText('Upgrade failed')).toBeInTheDocument());
-    expect(screen.getByText('Latest cluster upgrade failed')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Upgrade timed out')).toBeInTheDocument());
+    expect(screen.getByText('HyperShift may still complete the upgrade.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Upgrade history' }));
     const history = screen.getByRole('dialog', { name: 'Upgrade history' });
     expect(within(history).getAllByRole('row')).toHaveLength(3);
@@ -263,7 +263,7 @@ describe('ClusterDetailsPage upgrade availability', () => {
     ).toBeInTheDocument();
     expect(
       within(screen.getByRole('dialog', { name: 'Upgrade history' })).getAllByRole('time'),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
 
     returnedCluster = clone(ClusterSchema, returnedCluster);
     if (!returnedCluster.spec || !returnedCluster.status) {
@@ -294,7 +294,7 @@ describe('ClusterDetailsPage upgrade availability', () => {
     ).toHaveLength(2);
   });
 
-  it('shows a failed control-plane attempt as an error', async () => {
+  it('shows a timed-out control-plane attempt', async () => {
     const failed = clone(ClusterSchema, readyCluster);
     if (!failed.spec || !failed.status) {
       throw new Error('The cluster fixture needs spec and status');
@@ -302,7 +302,7 @@ describe('ClusterDetailsPage upgrade availability', () => {
     failed.spec.version = create(ClusterVersionReferenceSchema, { id: targetVersion.id });
     failed.status.upgradeHistory = [
       create(ClusterUpgradeHistoryEntrySchema, {
-        state: ClusterUpgradeState.FAILED,
+        state: ClusterUpgradeState.TIMED_OUT,
         sourceVersion: '4.17.0',
         targetVersion: '4.18.0',
         message: 'Control plane could not upgrade',
@@ -310,13 +310,16 @@ describe('ClusterDetailsPage upgrade availability', () => {
     ];
     renderPage(failed, [currentVersion, targetVersion]);
 
-    await waitFor(() => expect(screen.getByText('Upgrade failed')).toBeInTheDocument());
-    expect(screen.getByText('Upgrade failed').closest('.pf-v6-c-label')).toHaveClass(
-      'pf-m-red',
+    await waitFor(() => expect(screen.getByText('Upgrade timed out')).toBeInTheDocument());
+    expect(screen.getByText('Upgrade timed out').closest('.pf-v6-c-label')).toHaveClass(
       'pf-m-compact',
     );
+    expect(screen.getByText('Upgrade timed out').closest('.pf-v6-c-label')).not.toHaveClass(
+      'pf-m-warning',
+      'pf-m-danger',
+    );
     expect(screen.getByText('4.17.0')).toBeInTheDocument();
-    expect(screen.getByText('Control plane could not upgrade')).toBeInTheDocument();
+    expect(screen.getByText('HyperShift may still complete the upgrade.')).toBeInTheDocument();
     expect(screen.queryByLabelText('Upgrade progress steps')).not.toBeInTheDocument();
   });
 

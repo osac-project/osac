@@ -823,6 +823,7 @@
   "Link a billing account now": "Link a billing account now",
   "Link a billing account to this tenant, or set it up later.": "Link a billing account to this tenant, or set it up later.",
   "Link an existing {{provider}} billing account to this tenant.": "Link an existing {{provider}} billing account to this tenant.",
+  "Linked {{provider}} billing account: {{name}}": "Linked {{provider}} billing account: {{name}}",
   "Linked tenant": "Linked tenant",
   "Linked tenants": "Linked tenants",
   "Linux": "Linux",

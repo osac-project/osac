@@ -857,9 +857,6 @@ func (s *PrivateComputeInstancesServer) validateDiskImage(
 	if err != nil {
 		return nil, nil, err
 	}
-	if diskImage.GetSpec().GetSourceType() == privatev1.SourceType_SOURCE_TYPE_HTTP_URL {
-		return nil, nil, grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.disk_image' must reference a registry image")
-	}
 	spec.SetDiskImage(canonicalDiskImageReference(diskImage))
 
 	return diskImage, warnings, nil

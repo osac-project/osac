@@ -71,12 +71,7 @@
           osac.openshift.io/storage-volume-id: "{{ vm_disk_volume_ids['boot'] }}"
           osac.openshift.io/tenant: "{{ compute_instance.metadata.annotations['osac.openshift.io/tenant'] }}"
       spec:
-        source:
-          registry:
-            url: "{{ vm_root_disk_image_url }}"
-            # The node pulls the image, so the import needs no tenant network
-            # (VMaaS networking design, DataVolumes).
-            pullMethod: node
+        source: "{{ vm_root_disk_source }}"
         pvc:
           accessModes:
             - ReadWriteOnce

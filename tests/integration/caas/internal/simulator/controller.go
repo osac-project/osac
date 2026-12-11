@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/rest"
+	kubevirtv1 "kubevirt.io/api/core/v1"
 	capiv1 "sigs.k8s.io/cluster-api/api/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
@@ -29,6 +30,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/ovn"
+	"github.com/osac-project/osac/tests/integration/caas/internal/simulator/virt"
 )
 
 // prepareCaches registers a Kubernetes watch and local cache for each watched kind.
@@ -56,6 +60,10 @@ func prepareCaches(ctx context.Context, mgr ctrl.Manager) error {
 		&hypershiftv1.HostedCluster{},
 		&hypershiftv1.NodePool{},
 		&metal3v1.BareMetalHost{},
+		&kubevirtv1.VirtualMachine{},
+		&kubevirtv1.VirtualMachineInstance{},
+		ovn.CUDNObject(),
+		ovn.VTEPObject(),
 	} {
 		if _, err := mgr.GetCache().GetInformer(ctx, object, cache.BlockUntilSynced(false)); err != nil {
 			return err
@@ -93,6 +101,9 @@ func Run(ctx context.Context, cfg Config) error {
 		capiv1.AddToScheme,
 		agentv1.AddToScheme,
 		hypershiftv1.AddToScheme,
+		kubevirtv1.AddToScheme,
+		virt.AddToScheme,
+		ovn.AddToScheme,
 	} {
 		if err := add(scheme); err != nil {
 			return err
@@ -119,6 +130,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 
 	cacheOptions := cache.Options{ReaderFailOnMissingInformer: true, ByObject: map[client.Object]cache.ByObject{
+		&corev1.ConfigMap{}:       {Namespaces: map[string]cache.Config{cfg.SettingsNamespace: {}}},
 		&assistedv1.Agent{}:       {Namespaces: namespaces},
 		&assistedv1.InfraEnv{}:    {Namespaces: namespaces},
 		&metal3v1.BareMetalHost{}: {Namespaces: map[string]cache.Config{cfg.Metal3Namespace: {}}},

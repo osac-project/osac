@@ -22,6 +22,7 @@ endif
 # Configuration
 ROOT_DIR := $(shell git rev-parse --show-toplevel)
 INSTALLER_DIR := $(ROOT_DIR)/osac-installer
+NS ?= osac
 CONTAINER_TOOL ?= podman
 override KIND_EXPERIMENTAL_PROVIDER := $(notdir $(CONTAINER_TOOL))
 LOG_LEVEL ?= info
@@ -49,14 +50,52 @@ include $(INSTALLER_DIR)/scripts/kind-images.mk
 
 SIMULATOR_IMAGE := localhost/osac-caas-simulator:it
 EE_IMAGE := localhost/osac-aap:it
-INSTALLER_ARGS = PLATFORM=kind PROFILE=dev NS=osac KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" KUBECONFIG="$$KUBECONFIG"
+KIND_CONFIG ?= $(INSTALLER_DIR)/kind-config-dev-caas.yaml
+INSTALLER_ARGS = PLATFORM=kind PROFILE=dev NS=$(NS) KIND_CLUSTER_NAME="$(KIND_CLUSTER_NAME)" KUBECONFIG="$$KUBECONFIG"
 BOOTSTRAP_IMAGE_ARGS := --set-string images.ee=$(EE_IMAGE) --set images.eePullPolicy=Never
+
+# Extra OSAC Helm values are a space-separated list of ordinary values files.
+EXTRA_VALUES ?=
+EXTRA_VALUE_FILES := $(strip $(EXTRA_VALUES))
+$(foreach values_file,$(EXTRA_VALUE_FILES),$(if $(wildcard $(values_file)),,$(error EXTRA_VALUES file does not exist: $(values_file))))
+EXTRA_VALUE_ARGS = $(foreach values_file,$(EXTRA_VALUE_FILES),-f "$(values_file)")
+
+# Profile metadata is passed to the integration suite as test expectations only.
+NETWORK_PROFILE_NAME ?= custom
+NETWORK_PROFILE_SERVICES ?=
+EXPECTED_FABRIC_MANAGER ?=
+EXPECTED_K8S_MANAGER ?=
+EXPECTED_NETWORKING_ENABLED ?=
+export NETWORK_PROFILE_NAME NETWORK_PROFILE_SERVICES EXPECTED_FABRIC_MANAGER EXPECTED_K8S_MANAGER EXPECTED_NETWORKING_ENABLED
+
+# Per-run fixture inputs that cannot live in checked-in values files.
+NETRIS_CONTROLLER_URL ?=
+NETRIS_PASSWORD_FILE ?=
+AGENTLESS_ENV_DIR ?=
+AGENTLESS_FAKE_WORKSPACE ?=
+export AGENTLESS_FAKE_WORKSPACE
+BOOTSTRAP_AGENTLESS_ARGS :=
+ifneq ($(strip $(AGENTLESS_ENV_DIR)),)
+# Only AgentlessNet profiles mount this path into AWX networking workers.
+BOOTSTRAP_AGENTLESS_ARGS := --set-string networking.agentlessFixtureNodePath=/osac-agentless-fixture
+endif
 BOOTSTRAP_ARGS = $(BOOTSTRAP_IMAGE_ARGS) \
+  $(BOOTSTRAP_AGENTLESS_ARGS) \
   --set-string "project.url=$$PROJECT_URL" --set-string "project.commit=$$PROJECT_COMMIT"
-OSAC_VALUES := -f $(INSTALLER_DIR)/values/dev/kind-instance.yaml -f values/instance.yaml \
-  --set-string global.osacDeploymentId=osac/osac
-OSAC_APPLY = helm upgrade --install osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) \
-  --namespace osac --create-namespace --wait --timeout 40m
+OSAC_VALUES := -f $(INSTALLER_DIR)/values/dev/kind-instance.yaml -f values/instance.yaml $(EXTRA_VALUE_ARGS) \
+  --set-string global.osacDeploymentId=$(NS)/osac
+OSAC_RUNTIME_ARGS :=
+ifneq ($(strip $(NETRIS_CONTROLLER_URL)),)
+OSAC_RUNTIME_ARGS += --set-string "aap.instanceGroups.networkFulfillment.config.NETRIS_CONTROLLER_URL=$(NETRIS_CONTROLLER_URL)"
+endif
+ifneq ($(strip $(NETRIS_PASSWORD_FILE)),)
+OSAC_RUNTIME_ARGS += --set-file "aap.instanceGroups.networkFulfillment.secret.NETRIS_PASSWORD=$(NETRIS_PASSWORD_FILE)"
+endif
+ifneq ($(strip $(AGENTLESS_ENV_DIR)),)
+OSAC_RUNTIME_ARGS += $(foreach f,$(wildcard $(AGENTLESS_ENV_DIR)/*),--set-file "aap.instanceGroups.networkFulfillment.config.$(notdir $(f))=$(f)")
+endif
+OSAC_APPLY = helm upgrade --install osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) $(OSAC_RUNTIME_ARGS) \
+  --namespace $(NS) --create-namespace --wait --timeout 40m
 
 ifneq ($(filter prepare test _deploy,$(MAKECMDGOALS)),)
 ifneq ($(strip $(OSAC_CHART_OCI_REF) $(OSAC_CHART_OCI_VERSION)),)
@@ -68,6 +107,8 @@ endif
 help:
 	@printf '%s\n' \
 	  'Workflow:' \
+	  '  profile PROFILE=<name> Run one networking profile in a new Kind cluster' \
+  '  consumer-suites Run OSAC-7924 shared/bmaas/vmaas suites (NETWORKING_CONSUMER_SUITES)' \
 	  '  prepare       Create infrastructure, build/load images, deploy and prepare fixtures' \
 	  '  test          Prepare the installation, then run cluster scenarios' \
 	  '  fixtures      Prepare persistent users, tenants and hub on an existing deployment' \
@@ -80,6 +121,8 @@ help:
 	  '' \
 	  'Checks and maintenance:' \
 	  '  check         Check modules, Go code, pinned CRDs and charts (default)' \
+	  '  EXTRA_VALUES=<file...> Supply one or more OSAC Helm values overrides' \
+  '  NETWORKING_CONSUMER_SUITES=shared,bmaas,vmaas  Consumer suites after profile prepare' \
 	  '  unit          Run internal unit suites without a cluster' \
 	  '  lint          Check Go code' \
 	  '  lint-fix      Apply formatting and automatic lint fixes' \
@@ -98,8 +141,35 @@ help:
 	  '  _helm-check             Require Helm 3'
 
 # Lifecycle: persistent preparation completes before cluster scenarios start.
-.PHONY: prepare test fixtures run
-prepare: _prepare-check _kubeconfig-check
+.PHONY: prepare test fixtures run profile consumer-suites
+profile: _namespace-check
+	@NS="$(NS)" bash scripts/run-networking-profile.sh "$(PROFILE)"
+
+# OSAC-7924 consumer suites. Empty NETWORKING_CONSUMER_SUITES is a no-op.
+NETWORKING_CONSUMER_SUITES ?=
+consumer-suites: _kubeconfig-check
+	@suites="$(NETWORKING_CONSUMER_SUITES)"; \
+	if [[ -z "$$suites" ]]; then \
+	  echo 'NETWORKING_CONSUMER_SUITES is empty; skipping consumer suites'; \
+	  exit 0; \
+	fi; \
+	IFS=','; for suite in $$suites; do \
+	  suite=$$(echo "$$suite" | tr -d '[:space:]'); \
+	  [[ -n "$$suite" ]] || continue; \
+	  case "$$suite" in \
+	    shared|bmaas|vmaas) ;; \
+	    *) echo "ERROR: unknown consumer suite '$$suite' (expected shared, bmaas, or vmaas)" >&2; exit 2 ;; \
+	  esac; \
+	  echo "Running networking consumer suite $$suite"; \
+	  if [[ -n "$(strip $(JUNIT_REPORT_DIR))" ]]; then \
+	    rm -f "$(abspath $(JUNIT_REPORT_DIR)/$$suite.xml)"; \
+	  fi; \
+	  NS=osac KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
+	    ginkgo run --procs=1 --fail-on-empty --timeout=45m -v $(call junit-report,$$suite) \
+	      ./suites/$$suite -- --log-level=$(LOG_LEVEL) || exit $$?; \
+	done
+
+prepare: _namespace-check _prepare-check _kubeconfig-check
 	@printf 'AWX commit: %s\n' "$$PROJECT_COMMIT"
 	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
 	  if ! GIT_TERMINAL_PROMPT=0 git clone --quiet --bare --filter=tree:0 -- "$$PROJECT_URL" "$$tmp/repo"; then \
@@ -113,7 +183,7 @@ prepare: _prepare-check _kubeconfig-check
 	  fi; \
 	  echo 'AWX Git revision verified.'
 	$(MAKE) -j2 _prepare-platform _ee-image-build
-	$(call kind-load-image,$(EE_IMAGE))
+	$(MAKE) _ee-image-load
 	$(MAKE) _deploy
 	$(MAKE) fixtures
 
@@ -121,34 +191,34 @@ test:
 	$(MAKE) prepare
 	$(MAKE) run
 
-fixtures: _kubeconfig-check
+fixtures: _namespace-check _kubeconfig-check
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 	rm -f "$(abspath $(JUNIT_REPORT_DIR)/prepare.xml)"
 endif
-	NS=osac KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
-	  ginkgo run --procs=1 --fail-on-empty --timeout=15m -v $(call junit-report,prepare) ./suites/prepare -- --log-level=$(LOG_LEVEL)
+	NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
+	  ginkgo run --procs=1 --fail-on-empty --timeout=25m -v $(call junit-report,prepare) ./suites/prepare -- --log-level=$(LOG_LEVEL)
 
-run: _kubeconfig-check
+run: _namespace-check _kubeconfig-check
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 	rm -f "$(abspath $(JUNIT_REPORT_DIR)/cluster.xml)"
 endif
-	NS=osac KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
+	NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
 	  ginkgo run --procs=$(PROCS) --fail-on-empty --timeout=45m -v $(call junit-report,cluster) $(GINKGO_ARGS) ./suites/cluster -- --log-level=$(LOG_LEVEL)
 
 # Log the host CLI into the prepared test installation as either seeded user.
 .PHONY: login-admin login-user
-login-admin login-user: _kubeconfig-check
+login-admin login-user: _namespace-check _kubeconfig-check
 	@umask 077; \
 	  config_dir="$${OSAC_CONFIG:-$(HOME)/.config/osac}"; \
 	  mkdir -p "$$config_dir"; \
-	  kubectl --namespace osac get configmap ca-bundle \
+	  kubectl --namespace $(NS) get configmap ca-bundle \
 	    -o jsonpath='{.data.bundle\.pem}' > "$$config_dir/caas-it-ca.pem"; \
 	  password_file="$$(mktemp)"; trap 'rm -f "$$password_file"' EXIT; \
 	  printf '%s' password > "$$password_file"; \
 	  osac login --ca-file "$$config_dir/caas-it-ca.pem" \
 	    --flow password --user "$(@:login-%=%)" --password-file "$$password_file" \
 	    --scopes openid,organization \
-	    https://fulfillment-api.osac.svc.cluster.local:8443
+	    https://fulfillment-api.$(NS).svc.cluster.local:8443
 	@osac whoami
 
 # Public development checks and maintenance.
@@ -173,20 +243,20 @@ destroy:
 
 # Internal preparation and deployment steps.
 .PHONY: _infrastructure _images _deploy
-.PHONY: _prepare-platform _go-images _ee-image-build
+.PHONY: _prepare-platform _go-images _ee-image-build _ee-image-load
 
 # Create the cluster before building and loading Go images.
 _prepare-platform:
 	$(MAKE) _infrastructure
 	$(MAKE) _go-images
 
-_infrastructure: _helm-check
+_infrastructure: _namespace-check _helm-check
 	@$(select-kind-kubeconfig); \
 	$(MAKE) -C $(INSTALLER_DIR) install-infra $(INSTALLER_ARGS) KIND_KUBECONFIG="$$kind_kubeconfig" \
-	  KIND_CONFIG="$(INSTALLER_DIR)/kind-config-dev-caas.yaml" KIND_FAKE_CRDS=false
+	  KIND_CONFIG="$(KIND_CONFIG)" KIND_FAKE_CRDS=false
 	$(MAKE) -C $(INSTALLER_DIR) helm-devstack-deps
 	helm upgrade --install osac-devstack $(INSTALLER_DIR)/charts/osac-devstack \
-	  --namespace osac --create-namespace -f values/awx.yaml --set osacNamespace=osac \
+	  --namespace $(NS) --create-namespace -f values/awx.yaml --set osacNamespace=$(NS) \
 	  --post-renderer $(INSTALLER_DIR)/scripts/dev-full/helm-post-renderer/helm-post-render.sh --wait --timeout 15m
 
 # Standalone image build and loading.
@@ -205,30 +275,46 @@ _go-images:
 _ee-image-build:
 	$(call kind-container-build,-t $(EE_IMAGE) -f $(ROOT_DIR)/osac-aap/Containerfile $(ROOT_DIR))
 
+_ee-image-load: _kubeconfig-check
+	$(call kind-load-image,$(EE_IMAGE))
+
 # Native APIs, AWX inputs and provider infrastructure precede application controller startup.
-_deploy: _prepare-check _helm-check _kubeconfig-check
-	$(MAKE) prepare-crds
-	helm upgrade --install caas-it charts/bootstrap --namespace osac --create-namespace $(BOOTSTRAP_ARGS) --set bootstrap.enabled=false --wait --timeout 5m
+_deploy: _namespace-check _prepare-check _helm-check _kubeconfig-check
+	$(MAKE) _networking-fixture-apis
+	helm upgrade --install caas-it charts/bootstrap --namespace $(NS) --create-namespace $(BOOTSTRAP_ARGS) --set bootstrap.enabled=false --wait --timeout 5m
 	$(MAKE) -C $(INSTALLER_DIR) helm-osac-deps OSAC_CHART="$(INSTALLER_DIR)/charts/osac"
 	$(OSAC_APPLY) --set operator.enabled=false,bmf.replicaCount=0
-	@deployments="$$(kubectl --namespace osac --request-timeout=20s get deployments -o json | \
+	@deployments="$$(kubectl --namespace $(NS) --request-timeout=20s get deployments -o json | \
 	  jq -r '.items[] | select(any(.spec.template.spec.containers[]; .image == "localhost/fulfillment-service:it")) | .metadata.name')"; \
 	for deployment in $$deployments; do \
-	  kubectl --namespace osac rollout restart "deployment/$$deployment"; \
-	  kubectl --namespace osac rollout status "deployment/$$deployment" --timeout=180s; \
+	  kubectl --namespace $(NS) rollout restart "deployment/$$deployment"; \
+	  kubectl --namespace $(NS) rollout status "deployment/$$deployment" --timeout=180s; \
 	done
-	kubectl --namespace osac wait awx/awx --for=condition=Successful --timeout=900s
-	kubectl --namespace osac rollout status deployment/awx-task --timeout=180s
-	helm upgrade caas-it charts/bootstrap --namespace osac $(BOOTSTRAP_ARGS) --set bootstrap.enabled=true --wait --timeout 15m || { \
+	kubectl --namespace $(NS) wait awx/awx --for=condition=Successful --timeout=900s
+	kubectl --namespace $(NS) rollout status deployment/awx-task --timeout=180s
+	helm upgrade caas-it charts/bootstrap --namespace $(NS) $(BOOTSTRAP_ARGS) --set bootstrap.enabled=true --wait --timeout 15m || { \
 	  status=$$?; \
-	  kubectl --namespace osac --request-timeout=20s logs job/caas-it-configure-awx --all-containers=true || true; \
+	  kubectl --namespace $(NS) --request-timeout=20s logs job/caas-it-configure-awx --all-containers=true || true; \
 	  exit "$$status"; \
 	}
-	helm upgrade --install osac-providers charts/providers --namespace osac \
+	helm upgrade --install osac-providers charts/providers --namespace $(NS) \
 	  --set-string images.simulator=$(SIMULATOR_IMAGE) --set images.simulatorPullPolicy=Never \
 	  --set-string images.ignition=$(EE_IMAGE) --set images.ignitionPullPolicy=Never \
 	  --set-string logLevel=$(LOG_LEVEL) --wait --timeout 10m
-	$(OSAC_APPLY) --set operator.enabled=true,operator.replicaCount=1,bmf.replicaCount=1
+	$(OSAC_APPLY) --set operator.enabled=true,operator.replicaCount=1
+
+# The local CUDN, VTEP and VM API schemas are installed before OSAC starts.
+.PHONY: _networking-fixture-apis
+_networking-fixture-apis: prepare-crds
+	kubectl apply -f charts/bootstrap/crds/clusteruserdefinednetworks.yaml
+	kubectl wait --for=condition=Established --timeout=60s crd/clusteruserdefinednetworks.k8s.ovn.org
+	kubectl apply -f fixtures/ovn/vtep-crd.yaml
+	kubectl wait --for=condition=Established --timeout=60s crd/vteps.k8s.ovn.org
+	kubectl apply -f $(ROOT_DIR)/osac-operator/config/crd/fakes/kubevirt.io_virtualmachines.yaml
+	kubectl wait --for=condition=Established --timeout=60s crd/virtualmachines.kubevirt.io
+	kubectl apply -f $(ROOT_DIR)/osac-operator/config/crd/fakes/kubevirt.io_virtualmachineinstances.yaml
+	kubectl wait --for=condition=Established --timeout=60s crd/virtualmachineinstances.kubevirt.io
+	kubectl apply -f fixtures/ovn/vtep.yaml
 
 # Simulator-only rebuild/load operations use the common Kind loader.
 .PHONY: _simulator-image-build _simulator-image-load
@@ -238,30 +324,43 @@ _simulator-image-build:
 
 _simulator-image-load: _kubeconfig-check
 	$(call kind-load-image,$(SIMULATOR_IMAGE))
-	@image="$$(kubectl --namespace osac --request-timeout=20s get deployment/osac-provider-simulator --ignore-not-found -o jsonpath='{.spec.template.spec.containers[0].image}')" || exit $$?; \
+	@image="$$(kubectl --namespace $(NS) --request-timeout=20s get deployment/osac-provider-simulator --ignore-not-found -o jsonpath='{.spec.template.spec.containers[0].image}')" || exit $$?; \
 	if [[ "$$image" == "$(SIMULATOR_IMAGE)" ]]; then \
-	  kubectl --namespace osac rollout restart deployment/osac-provider-simulator; \
-	  kubectl --namespace osac rollout status deployment/osac-provider-simulator --timeout=180s; \
+	  kubectl --namespace $(NS) rollout restart deployment/osac-provider-simulator; \
+	  kubectl --namespace $(NS) rollout status deployment/osac-provider-simulator --timeout=180s; \
 	fi
 
 # Internal check helpers; unit execution stays separate from static/chart checks.
-.PHONY: _mod-check _chart-check _helm-check _prepare-check _kubeconfig-check
+.PHONY: _mod-check _chart-check _profile-render _helm-check _prepare-check _kubeconfig-check _namespace-check
+_namespace-check:
+	@if [[ "$(NS)" != "osac" ]]; then \
+	  echo 'ERROR: CaaS integration requires NS=osac; Fulfillment IT and AWX setup use the fixed osac namespace.' >&2; \
+	  exit 2; \
+	fi
+
 _mod-check:
 	go mod tidy -diff
 	go mod verify
 
-_chart-check: BOOTSTRAP_CHECK_ARGS := $(BOOTSTRAP_IMAGE_ARGS) \
+_chart-check: BOOTSTRAP_CHECK_ARGS := $(BOOTSTRAP_IMAGE_ARGS) $(BOOTSTRAP_AGENTLESS_ARGS) \
   --set-string project.commit=0000000000000000000000000000000000000000 --set bootstrap.enabled=true
 _chart-check: _helm-check prepare-crds
 	helm lint charts/bootstrap --strict $(BOOTSTRAP_CHECK_ARGS)
-	helm template caas-it charts/bootstrap --namespace osac --include-crds $(BOOTSTRAP_CHECK_ARGS) >/dev/null
+	helm template caas-it charts/bootstrap --namespace $(NS) --include-crds $(BOOTSTRAP_CHECK_ARGS) >/dev/null
 	helm lint charts/providers --strict
-	helm template osac-providers charts/providers --namespace osac --include-crds >/dev/null
+	helm template osac-providers charts/providers --namespace $(NS) --include-crds >/dev/null
 	$(MAKE) -C $(INSTALLER_DIR) helm-osac-deps OSAC_CHART="$(INSTALLER_DIR)/charts/osac"
-	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) --namespace osac \
+	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) $(OSAC_RUNTIME_ARGS) --namespace $(NS) \
 	  --set operator.enabled=false,bmf.replicaCount=0 >/dev/null
-	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) --namespace osac \
+	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) $(OSAC_RUNTIME_ARGS) --namespace $(NS) \
 	  --set operator.enabled=true,operator.replicaCount=1,bmf.replicaCount=1 >/dev/null
+
+# Render a selected profile without creating a cluster. Negative installer
+# profiles use this to prove the chart rejects an invalid service/manager pair.
+_profile-render: _helm-check prepare-crds
+	$(MAKE) -C $(INSTALLER_DIR) helm-osac-deps OSAC_CHART="$(INSTALLER_DIR)/charts/osac"
+	helm template osac $(INSTALLER_DIR)/charts/osac $(OSAC_VALUES) $(OSAC_RUNTIME_ARGS) \
+	  --namespace $(NS) --set operator.enabled=true,operator.replicaCount=1,bmf.replicaCount=0 >/dev/null
 
 _helm-check:
 	@case "$$(helm version --short 2>/dev/null)" in v3.*) ;; *) echo 'ERROR: CaaS integration requires Helm 3' >&2; exit 1;; esac

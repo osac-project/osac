@@ -1,0 +1,14 @@
+global:
+  services:
+    caas: {enabled: false}
+    bmaas: {enabled: false}
+    vmaas: {enabled: true}
+  networking:
+    k8sManager: cudn_evpn
+
+operator:
+  controllers:
+    computeInstance: true
+
+bmf:
+  replicaCount: 0

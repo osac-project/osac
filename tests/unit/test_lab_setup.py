@@ -2,13 +2,20 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import subprocess
 from typing import Any
 from unittest.mock import Mock
 
 import pytest
 
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
-from tests.e2e.core.lab_setup import POOL_READY_STATES, ensure_external_ip_pool
+from tests.e2e.core.lab_setup import (
+    POOL_READY_STATES,
+    ensure_bmi_catalog_item,
+    ensure_external_ip_pool,
+    ensure_lab_bmi_instance_type,
+    wait_for_bmi_template,
+)
 
 NAME = "netris-lab-public"
 CIDR = "198.51.100.24/29"
@@ -84,3 +91,100 @@ def test_ensure_tenants_depends_on_lab_pool() -> None:
 
     parameters = inspect.signature(conftest.ensure_tenants.__wrapped__).parameters
     assert "lab_external_ip_pool" in parameters
+
+
+TEMPLATE = "bm-host-provisioning"
+TEMPLATE_LIST_SERVICE = f"{PRIVATE_API}.BareMetalInstanceTemplates/List"
+BASE_FIELDS = {"ssh_key", "instance_type", "disk_image", "network_attachments"}
+
+
+def _template_grpc(responses: list[list[dict[str, Any]]]) -> Mock:
+    grpc = Mock(spec=GRPCClient)
+    pending = list(responses)
+
+    def call(*, service: str, data: dict[str, Any] | None = None) -> dict[str, Any]:
+        assert service == TEMPLATE_LIST_SERVICE
+        return {"items": pending.pop(0) if len(pending) > 1 else pending[0]}
+
+    grpc.call.side_effect = call
+    return grpc
+
+
+def test_template_wait_polls_until_listed() -> None:
+    grpc = _template_grpc([[], [], [{"id": "t1", "metadata": {"name": TEMPLATE}}]])
+
+    wait_for_bmi_template(grpc, template=TEMPLATE, retries=5, delay=0)
+
+    assert grpc.call.call_count == 3
+
+
+def test_template_wait_times_out_naming_template() -> None:
+    grpc = _template_grpc([[{"id": "x", "metadata": {"name": "other"}}]])
+
+    with pytest.raises(Exception, match=TEMPLATE):
+        wait_for_bmi_template(grpc, template=TEMPLATE, retries=2, delay=0)
+
+
+@pytest.mark.parametrize(
+    ("name", "auto_eip", "extra"),
+    [("ci-bm-default", False, set()), ("ci-bm-auto-eip", True, {"auto_external_ip_attachment"})],
+)
+def test_catalog_item_fields(name: str, auto_eip: bool, extra: set[str]) -> None:
+    grpc = Mock(spec=GRPCClient)
+
+    ensure_bmi_catalog_item(grpc, name=name, template=TEMPLATE, auto_external_ip=auto_eip)
+
+    grpc.create_baremetal_instance_catalog_item.assert_called_once()
+    kwargs = grpc.create_baremetal_instance_catalog_item.call_args.kwargs
+    assert kwargs["name"] == name
+    assert kwargs["template"] == TEMPLATE
+    assert kwargs["api"] == PRIVATE_API
+    assert set(kwargs["fields"]) == BASE_FIELDS | extra
+    assert all(value == {"editable": {}} for value in kwargs["fields"].values())
+
+
+def test_catalog_item_already_exists_ok() -> None:
+    grpc = Mock(spec=GRPCClient)
+    grpc.create_baremetal_instance_catalog_item.side_effect = subprocess.CalledProcessError(
+        1, "grpcurl", output="", stderr="Code: AlreadyExists\nMessage: exists"
+    )
+
+    ensure_bmi_catalog_item(grpc, name="ci-bm-default", template=TEMPLATE, auto_external_ip=False)
+
+
+def test_catalog_item_other_failure_raises() -> None:
+    grpc = Mock(spec=GRPCClient)
+    grpc.create_baremetal_instance_catalog_item.side_effect = subprocess.CalledProcessError(
+        1, "grpcurl", output="", stderr="Code: PermissionDenied"
+    )
+
+    with pytest.raises(RuntimeError, match="ci-bm-default"):
+        ensure_bmi_catalog_item(grpc, name="ci-bm-default", template=TEMPLATE, auto_external_ip=False)
+
+
+def test_bmi_type_args() -> None:
+    grpc = Mock(spec=GRPCClient)
+
+    ensure_lab_bmi_instance_type(
+        grpc,
+        name="default",
+        host_label="osac.openshift.io/host-type=default",
+        cores=4,
+        memory_gb=8,
+        network_interface="eth9",
+    )
+
+    grpc.ensure_bare_metal_instance_type.assert_called_once_with(
+        name="default",
+        cores=4,
+        memory_gb=8,
+        network_ports=[{"name": "eth9", "role": "fabric", "type": "Ethernet", "speed": "100Gbps"}],
+        host_label_selector={"osac.openshift.io/host-type": "default"},
+    )
+
+
+def test_bmi_type_rejects_malformed_label() -> None:
+    with pytest.raises(ValueError, match="key=value"):
+        ensure_lab_bmi_instance_type(
+            Mock(spec=GRPCClient), name="default", host_label="nokey", cores=4, memory_gb=8, network_interface="eth9"
+        )

@@ -80,6 +80,286 @@ func (c *failDNSHoldReleaseOnceClient) Patch(
 	return c.Client.Patch(ctx, obj, patch, options...)
 }
 
+var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
+	var h *netHarness
+	var r *ClusterOrderReconciler
+	var order *v1alpha1.ClusterOrder
+	var attachment *v1alpha1.ExternalIPAttachment
+	var hc *hypershiftv1beta1.HostedCluster
+	var fakeClock *clocktesting.FakeClock
+
+	const initTask = "initialize_public_dns_api"
+	const publishTask = "publish_public_dns_api"
+	const revokeTask = "remove_public_dns_api"
+
+	step := func() bool {
+		GinkgoHelper()
+		ready, _, _, err := r.publishClusterAPIEndpointDNS(ctx, order, hc)
+		Expect(err).NotTo(HaveOccurred())
+		return ready
+	}
+	cleanup := func() {
+		GinkgoHelper()
+		_, err := r.cleanupMarkerDNSEndpoint(ctx, order, order.Status.APIDNS)
+		Expect(err).NotTo(HaveOccurred())
+	}
+	held := func() bool {
+		GinkgoHelper()
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(attachment), attachment)).To(Succeed())
+		for _, finalizer := range attachment.Finalizers {
+			if finalizer == clusterEndpointDNSFinalizer {
+				return true
+			}
+		}
+		return false
+	}
+	finish := func(task, proof string, failed bool, mutate func(map[string]any)) {
+		GinkgoHelper()
+		vars := h.aap.latest(task, "none").vars["dns_endpoint"].(map[string]any)
+		result := map[string]any{"kind": vars["kind"], "operation": vars["operation"],
+			"generation": vars["generation"], "attempt_id": vars["attempt_id"], "status": proof}
+		if mutate != nil {
+			mutate(result)
+		}
+		status := "successful"
+		artifacts := map[string]any{"osac_result": map[string]any{"dns_endpoint": result}}
+		if failed {
+			status = "failed"
+			artifacts = map[string]any{
+				"osac_dns_rejection": result,
+				"osac_error":         map[string]any{"message": "unsupported domain", "retryable": false},
+			}
+		}
+		raw, err := json.Marshal(artifacts)
+		Expect(err).NotTo(HaveOccurred())
+		h.aap.finish(task, "none", status, string(raw))
+	}
+	restart := func() {
+		GinkgoHelper()
+		r = &ClusterOrderReconciler{Client: k8sClient, apiReader: k8sClient, NetworkingNamespace: h.ns,
+			Engine: networktask.New(k8sClient, k8sClient, h.aap, networktask.Config{
+				TemplatePrefix: "osac", Organization: "osac", ProvisioningEnabled: true,
+			}).WithClock(fakeClock)}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(order), order)).To(Succeed())
+	}
+	BeforeEach(func() {
+		h = newNetHarness(true)
+		fakeClock = clocktesting.NewFakeClock(time.Now())
+		order = createClusterOrderForIngress(h, "marker-order", "unused")
+		order.Annotations = map[string]string{networktask.TenantAnnotation: "test-tenant"}
+		order.Spec.SupportsAutomaticCaaSEndpoints = true
+		Expect(k8sClient.Update(ctx, order)).To(Succeed())
+		id := order.Labels[osacClusterOrderIDLabel]
+		labels := map[string]string{autoCreatedLabel: labelValueTrue, autoCreatedForLabel: id,
+			autoCreatedEndpointLabel: "api", autoCreatedKindLabel: autoCreatedKindCluster, osacExternalIPIDLabel: "marker-ip"}
+		annotations := map[string]string{networktask.TenantAnnotation: "test-tenant", ownerReferenceAnnotation: id}
+		ip := &v1alpha1.ExternalIP{ObjectMeta: metav1.ObjectMeta{Name: "marker-ip", Namespace: h.ns,
+			Labels: labels, Annotations: annotations}, Spec: v1alpha1.ExternalIPSpec{Pool: "test-pool"}}
+		Expect(k8sClient.Create(ctx, ip)).To(Succeed())
+		ready := []metav1.Condition{{Type: v1alpha1.NetworkConditionReady, Status: metav1.ConditionTrue,
+			Reason: v1alpha1.ReasonSucceeded, LastTransitionTime: metav1.Now()}}
+		ip.Status.Address, ip.Status.Conditions = "203.0.113.71", ready
+		Expect(k8sClient.Status().Update(ctx, ip)).To(Succeed())
+		attachment = &v1alpha1.ExternalIPAttachment{ObjectMeta: metav1.ObjectMeta{Name: "marker-attach", Namespace: h.ns,
+			Labels: labels, Annotations: annotations, Finalizers: []string{"test.provider/finalizer"}},
+			Spec: v1alpha1.ExternalIPAttachmentSpec{ExternalIP: "marker-ip", Cluster: &id,
+				TargetEndpoint: ptr.To(v1alpha1.ExternalIPAttachmentTargetEndpointAPI)}}
+		Expect(k8sClient.Create(ctx, attachment)).To(Succeed())
+		attachment.Status.Conditions = ready
+		Expect(k8sClient.Status().Update(ctx, attachment)).To(Succeed())
+		hc = &hypershiftv1beta1.HostedCluster{ObjectMeta: metav1.ObjectMeta{Name: order.Name}}
+		hc.Spec.DNS.BaseDomain = "example.test"
+		restart()
+		r.MarkerAwareEndpointDNS = true
+	})
+
+	It("persists activation across restart and cancels publication without waiting to revoke", func() {
+		Expect(step()).To(BeFalse())
+		Expect(order.Status.APIDNS.Generation).To(Equal(int64(1)))
+		Expect(h.aap.tasks("")).To(BeEmpty())
+		restart()
+		Expect(step()).To(BeFalse())
+		Expect(held()).To(BeTrue())
+		Expect(step()).To(BeFalse())
+		attempt := order.Status.APIDNS.AttemptID
+		Expect(attempt).NotTo(BeEmpty())
+		restart()
+		Expect(step()).To(BeFalse())
+		Expect(h.aap.tasks("")).To(Equal([]string{initTask + "/none"}))
+		Expect(order.Status.APIDNS.AttemptID).To(Equal(attempt))
+		finish(initTask, "active", false, nil)
+		Expect(step()).To(BeFalse())
+		restart()
+		Expect(order.Status.APIDNS.Phase).To(Equal(dnsActive))
+		Expect(step()).To(BeFalse())
+		Expect(h.aap.latest(publishTask, "none").vars["external_ip"]).To(HaveKeyWithValue("address", "203.0.113.71"))
+
+		cleanup()
+		cleanup()
+		Expect(h.aap.cancelledJobs()).To(ContainElement(h.aap.latest(publishTask, "none").id))
+		Expect(h.aap.latest(revokeTask, "none").vars).NotTo(HaveKey("external_ip"))
+		finish(revokeTask, "cleanup_verified", false, func(result map[string]any) { result["attempt_id"] = attempt })
+		cleanup()
+		Expect(held()).To(BeTrue())
+		Expect(order.Status.APIDNS.Phase).To(Equal(dnsDeleting))
+		fakeClock.Step(31 * time.Minute)
+		cleanup()
+		h.aap.succeed(revokeTask, "none")
+		cleanup()
+		Expect(held()).To(BeTrue(), "a successful job without verification still holds the address")
+		fakeClock.Step(31 * time.Minute)
+		cleanup()
+		finish(revokeTask, "cleanup_verified", false, nil)
+		cleanup()
+		Expect(held()).To(BeTrue(), "proof is persisted before release")
+		cleanup()
+		Expect(held()).To(BeFalse())
+	})
+
+	It("revokes before first dispatch and persists proof before releasing the exact hold", func() {
+		Expect(step()).To(BeFalse())
+		Expect(step()).To(BeFalse())
+		Expect(held()).To(BeTrue())
+		Expect(k8sClient.Delete(ctx, attachment)).To(Succeed())
+		reconcileDelete := func() {
+			handled, _, err := r.reconcileDeletingAutomaticEndpointDNS(ctx, order)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(handled).To(BeTrue())
+		}
+		reconcileDelete()
+		Expect(step()).To(BeFalse())
+		reconcileDelete()
+		Expect(h.aap.tasks("")).To(Equal([]string{revokeTask + "/none"}))
+		finish(revokeTask, "cleanup_verified", false, nil)
+		reconcileDelete()
+		Expect(held()).To(BeTrue())
+		restart()
+		Expect(order.Status.APIDNS.Phase).To(Equal(dnsVerified))
+		reconcileDelete()
+		Expect(held()).To(BeFalse())
+		Expect(order.Status.APIDNS.Phase).To(Equal(dnsReleased))
+		Expect(order.Status.APIDNS.ActivationConfirmed).To(BeFalse())
+	})
+
+	It("advances only a released and activated predecessor", func() {
+		Expect(step()).To(BeFalse())
+		Expect(step()).To(BeFalse())
+		Expect(step()).To(BeFalse())
+		finish(initTask, "active", false, nil)
+		Expect(step()).To(BeFalse())
+		cleanup()
+		cleanup()
+		oldAttempt := h.aap.latest(revokeTask, "none").vars["dns_endpoint"].(map[string]any)["attempt_id"]
+		finish(revokeTask, "cleanup_verified", false, nil)
+		cleanup()
+		Expect(step()).To(BeFalse())
+		Expect(held()).To(BeTrue())
+		Expect(h.aap.tasks("")).NotTo(ContainElement("activate_replacement_public_dns_api/none"))
+		cleanup()
+		Expect(held()).To(BeFalse())
+
+		replacement := &v1alpha1.ExternalIPAttachment{
+			ObjectMeta: metav1.ObjectMeta{Name: attachment.Name, Namespace: attachment.Namespace,
+				Labels: attachment.Labels, Annotations: attachment.Annotations},
+			Spec: attachment.Spec, Status: attachment.Status,
+		}
+		attachment.Finalizers = nil
+		Expect(k8sClient.Update(ctx, attachment)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, attachment)).To(Succeed())
+		Expect(k8sClient.Create(ctx, replacement)).To(Succeed())
+		replacement.Status.Conditions = attachment.Status.Conditions
+		Expect(k8sClient.Status().Update(ctx, replacement)).To(Succeed())
+		attachment = replacement
+		Expect(step()).To(BeFalse())
+		Expect(order.Status.APIDNS.Generation).To(Equal(int64(2)))
+		Expect(order.Status.APIDNS.AttachmentUID).To(Equal(string(replacement.UID)))
+		Expect(step()).To(BeFalse())
+		Expect(step()).To(BeFalse())
+		vars := h.aap.latest("activate_replacement_public_dns_api", "none").vars["dns_endpoint"].(map[string]any)
+		Expect(vars).To(HaveKeyWithValue("predecessor_generation", float64(1)))
+		cleanup()
+		cleanup()
+		finish(revokeTask, "cleanup_verified", false, func(result map[string]any) {
+			result["generation"], result["attempt_id"] = 1, oldAttempt
+		})
+		cleanup()
+		Expect(held()).To(BeTrue())
+	})
+
+	It("does not claim a marker for a custom HostedCluster name", func() {
+		hc.Name = "custom"
+		Expect(step()).To(BeFalse())
+		Expect(order.Status.APIDNS).To(BeNil())
+		Expect(held()).To(BeFalse())
+		Expect(h.aap.tasks("")).To(BeEmpty())
+	})
+
+	It("starts revocation on order deletion even when launch lookup finds nothing", func() {
+		order.Finalizers = []string{osacFinalizer}
+		Expect(k8sClient.Update(ctx, order)).To(Succeed())
+		Expect(step()).To(BeFalse())
+		Expect(step()).To(BeFalse())
+		Expect(step()).To(BeFalse())
+		launch := h.aap.latest(initTask, "none")
+		h.aap.mu.Lock()
+		delete(h.aap.jobs, launch.id)
+		delete(h.aap.jobLabel, launch.id)
+		h.aap.mu.Unlock()
+		// AAP received the request but the response and label lookup are lost.
+		order.Status.Jobs[0].JobID = ""
+		Expect(k8sClient.Status().Update(ctx, order)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, order)).To(Succeed())
+		restart()
+
+		req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(order)}
+		for range 2 {
+			_, err := r.Reconcile(ctx, req)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(h.aap.tasks("")).To(Equal([]string{initTask + "/none", revokeTask + "/none"}))
+		Expect(held()).To(BeTrue())
+		Expect(k8sClient.Get(ctx, req.NamespacedName, order)).To(Succeed())
+		Expect(order.Status.APIDNS.Phase).To(Equal(dnsDeleting))
+	})
+
+	DescribeTable("releases without revocation only for a sole first-init rejection",
+		func(lost bool) {
+			Expect(step()).To(BeFalse())
+			Expect(step()).To(BeFalse())
+			Expect(step()).To(BeFalse())
+			initial := order.Status.APIDNS.AttemptID
+			if lost {
+				launch := h.aap.latest(initTask, "none")
+				h.aap.mu.Lock()
+				delete(h.aap.jobs, launch.id)
+				delete(h.aap.jobLabel, launch.id)
+				h.aap.mu.Unlock()
+				order.Status.Jobs[0].JobID = ""
+				Expect(k8sClient.Status().Update(ctx, order)).To(Succeed())
+				restart()
+				Expect(step()).To(BeFalse())
+				fakeClock.Step(networktask.LostLaunchTimeout + time.Second)
+				Expect(step()).To(BeFalse())
+				Expect(step()).To(BeFalse())
+				Expect(order.Status.APIDNS.AttemptID).NotTo(Equal(initial))
+			}
+			finish(initTask, "pre_write_rejected", true, nil)
+			Expect(step()).To(BeFalse())
+			restart()
+			cleanup()
+			Expect(held()).To(Equal(lost))
+			if lost {
+				cleanup()
+				Expect(h.aap.tasks("")).To(ContainElement(revokeTask + "/none"))
+			} else {
+				Expect(h.aap.tasks("")).NotTo(ContainElement(revokeTask + "/none"))
+			}
+		},
+		Entry("when no other launch was possible", false),
+		Entry("when an earlier launch was lost", true),
+	)
+})
+
 var _ = Describe("ClusterOrder networking lifecycle", func() {
 	It("uses the configured AAP prefix for cluster endpoint jobs", func() {
 		h := newNetHarness(true)

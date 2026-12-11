@@ -52,6 +52,7 @@ type AuthzDecision struct {
 	SubjectTenant         string
 	SubjectTenants        []string
 	ManagedServiceAccount bool
+	ServiceAccountName    string
 	// TenantGrants carries the current permissions used to validate delegated Role mutations.
 	TenantGrants map[string]*authz.Grants
 }

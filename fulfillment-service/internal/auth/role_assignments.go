@@ -112,6 +112,7 @@ func (e *RoleEvaluator) assignAAPReaderRole(identity *AuthContext, method string
 	var subject authorizationSubject
 	if method == privatev1.Secrets_Get_FullMethodName && e.isAAPReader(identity) {
 		subject.decision.SubjectUser = identity.Username
+		subject.decision.ServiceAccountName = identity.Username
 		subject.usePlatformScope()
 		subject.addRole(aapSecretReaderRoleID, SystemTenant)
 	}
@@ -161,11 +162,13 @@ func assignKeycloakRoles(identity *AuthContext, method string) authorizationSubj
 	}
 
 	if matchesClient(identity, "osac-admin") || matchesClient(identity, controllerClientID) {
+		subject.decision.ServiceAccountName = identity.Username
 		subject.usePlatformScope()
 		subject.addRole(platformClientRoleID, SystemTenant)
 		return subject
 	}
 	if matchesClient(identity, "osac-ui-backend") {
+		subject.decision.ServiceAccountName = identity.Username
 		subject.addRole(humanRoleIDs["tenant-user"], SharedTenant)
 		subject.addReflectionRole(method)
 		return subject
@@ -178,6 +181,9 @@ func assignKeycloakRoles(identity *AuthContext, method string) authorizationSubj
 		subject.addRole(humanRoleIDs[CloudProviderAdminRole], SharedTenant)
 	case slices.Contains(realmRoles, any("osac-csi-driver")):
 		// The shared platform CSI client manages volumes across tenants.
+		if matchesClient(identity, "osac-csi-driver") {
+			subject.decision.ServiceAccountName = identity.Username
+		}
 		subject.usePlatformScope()
 		subject.addRole(csiRoleID, SystemTenant)
 		subject.addReflectionRole(method)
@@ -280,6 +286,7 @@ func (e *RoleEvaluator) assignManagedRoles(ctx context.Context, identity *AuthCo
 		SubjectTenant:         account.Tenant,
 		SubjectTenants:        []string{account.Tenant},
 		ManagedServiceAccount: true,
+		ServiceAccountName:    account.Name,
 	}
 	for _, binding := range account.Roles {
 		key := authz.RoleKey{Tenant: SharedTenant, ID: humanRoleIDs[binding.Name]}

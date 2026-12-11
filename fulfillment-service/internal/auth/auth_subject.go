@@ -29,4 +29,7 @@ type Subject struct {
 
 	// ManagedServiceAccount marks an authenticated, Fulfillment-managed client for this request.
 	ManagedServiceAccount bool
+
+	// ServiceAccountName is the account name when authorization identifies a JWT service account.
+	ServiceAccountName string
 }

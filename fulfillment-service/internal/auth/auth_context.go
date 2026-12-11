@@ -48,6 +48,12 @@ func ContextWithAuthenticationMethod(parent context.Context, method string) cont
 	return context.WithValue(parent, authenticationMethodContextKey, method)
 }
 
+// AuthenticationMethodFromContext returns the recorded method, or an empty string if none was recorded.
+func AuthenticationMethodFromContext(ctx context.Context) string {
+	method, _ := ctx.Value(authenticationMethodContextKey).(string)
+	return method
+}
+
 // IsServiceAccount reports whether the authenticated caller is the named
 // Kubernetes service account. The authentication method check prevents a JWT
 // user with the same username from being treated as a service account.

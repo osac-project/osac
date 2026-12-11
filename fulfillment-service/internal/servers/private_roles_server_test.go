@@ -826,7 +826,7 @@ func roleMutationClusterRules(methods ...string) []*privatev1.PermissionRule {
 }
 
 func roleMutationTestContext(ctx context.Context, tenant string, methods ...string) context.Context {
-	ctx = auth.ContextWithSubject(ctx, &auth.Subject{Tenants: collections.NewSet(tenant)})
+	ctx = jwtSubjectContext(ctx, &auth.Subject{User: "role-admin", Tenant: tenant, Tenants: collections.NewSet(tenant)})
 	decision := auth.RoleMutationDecision{}
 	if len(methods) > 0 {
 		decision.Grants = map[string]*authz.Grants{tenant: {Tenant: tenant, Methods: methods}}

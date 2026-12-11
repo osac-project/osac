@@ -150,10 +150,11 @@ var _ = Describe("Role authorization evaluator", func() {
 			decision, err := evaluator.Evaluate(ctx, identity, getSecret)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(decision).To(Equal(&AuthzDecision{
-				Allowed:        true,
-				SubjectUser:    identity.Username,
-				SubjectTenant:  SystemTenant,
-				SubjectTenants: []string{"*"},
+				Allowed:            true,
+				SubjectUser:        identity.Username,
+				SubjectTenant:      SystemTenant,
+				SubjectTenants:     []string{"*"},
+				ServiceAccountName: identity.Username,
 			}))
 		})
 
@@ -308,6 +309,7 @@ var _ = Describe("Role authorization evaluator", func() {
 			decision, err = evaluator.Evaluate(ctx, controller, method)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(decision.Allowed).To(BeTrue())
+			Expect(decision.ServiceAccountName).To(Equal(controller.Username))
 
 			client := &AuthContext{Username: "ordinary-user", AuthMethod: "jwt", Groups: []any{}, RealmAccess: map[string]any{"roles": []any{"user"}}}
 			decision, err = evaluator.Evaluate(ctx, client, method)
@@ -488,6 +490,7 @@ var _ = Describe("Role authorization evaluator", func() {
 					SetManagedServiceAccountResolver(func(_ context.Context, clientID, tenant string) (*serviceaccounts.AuthorizationIdentity, error) {
 						resolverCalls++
 						return &serviceaccounts.AuthorizationIdentity{
+							Name:     "automation",
 							ClientID: clientID,
 							Tenant:   tenant,
 							Roles:    testBoundRoles(roles),
@@ -514,6 +517,7 @@ var _ = Describe("Role authorization evaluator", func() {
 				Expect(decision.SubjectTenant).To(Equal("tenant-a"))
 				Expect(decision.SubjectTenants).To(Equal([]string{"tenant-a"}))
 				Expect(decision.ManagedServiceAccount).To(BeTrue())
+				Expect(decision.ServiceAccountName).To(Equal("automation"))
 
 				decision, err = evaluator.Evaluate(ctx, authContext, "/osac.public.v1.Secrets/Get")
 				Expect(err).ToNot(HaveOccurred())

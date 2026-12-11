@@ -1015,7 +1015,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user"})
 
 		_, err = database.WithNewTx(ctx, func(ctx context.Context) (*privatev1.TenantsDeleteResponse, error) {
@@ -1198,7 +1198,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		// committed state below:
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user"})
 
 		// Clearing the last finalizers triggers the archive attempt, which the project blocker
@@ -1293,7 +1293,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		// billing assignments specs:
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user"})
 
 		_, err = database.WithNewTx(ctx, func(ctx context.Context) (*privatev1.TenantsDeleteResponse, error) {
@@ -1621,7 +1621,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user"})
 
 		_, err = database.WithNewTx(ctx, func(ctx context.Context) (*privatev1.TenantsDeleteResponse, error) {
@@ -1781,7 +1781,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		// committed state below:
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user"})
 
 		// Clearing the last finalizers triggers the archive attempt, which the project blocker
@@ -1876,7 +1876,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		// billing assignments specs:
 		Expect(suiteTx.End(ctx)).To(Succeed())
 		suiteTx = nil
-		ctx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm),
+		ctx = jwtSubjectContext(database.TxManagerIntoContext(context.Background(), tm),
 			&auth.Subject{User: "test-user"})
 
 		_, err = database.WithNewTx(ctx, func(ctx context.Context) (*privatev1.TenantsDeleteResponse, error) {

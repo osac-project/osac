@@ -34,6 +34,8 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"sigs.k8s.io/yaml"
 )
 
@@ -610,8 +612,12 @@ func (b *gitModelsBackend) checkModelObjectsAvailable(ctx context.Context, maasH
 
 func (b *gitModelsBackend) update(ctx context.Context, request backendModelsUpdateRequest) (backendModel, error) {
 	id := request.Object.ID
+	paths, err := backendModelUpdatePaths(request.UpdateMask)
+	if err != nil {
+		return backendModel{}, err
+	}
 	var updated backendModel
-	err := gitops.RetryOnConflict(ctx, func() error {
+	err = gitops.RetryOnConflict(ctx, func() error {
 		head, err := b.writer.Head(ctx)
 		if err != nil {
 			return modelsGitError("update", id, err)
@@ -623,9 +629,18 @@ func (b *gitModelsBackend) update(ctx context.Context, request backendModelsUpda
 		if request.Lock && request.Object.Metadata.Version != current.Metadata.Version {
 			return status.Errorf(codes.Aborted, "model %q has changed; fetch the latest version and retry", id)
 		}
-		clusters := backendModelSelectedClusters(request.Object)
-		oldClusters := backendModelSelectedClusters(current)
+		if len(paths) == 0 && request.Object.Metadata.Version != current.Metadata.Version {
+			return status.Errorf(codes.Aborted, "model %q changed during projection; retry with the latest model", id)
+		}
 		model := request.Object
+		if len(paths) > 0 {
+			model, err = mergeBackendModelUpdate(current, request.Object, paths)
+			if err != nil {
+				return err
+			}
+		}
+		clusters := backendModelSelectedClusters(model)
+		oldClusters := backendModelSelectedClusters(current)
 		model.Metadata.Version = current.Metadata.Version + 1
 		model.Status = current.Status
 		if err := b.commitModel(ctx, head, "update", model, oldClusters, clusters); err != nil {
@@ -635,6 +650,40 @@ func (b *gitModelsBackend) update(ctx context.Context, request backendModelsUpda
 		return nil
 	})
 	return updated, err
+}
+
+func backendModelUpdatePaths(mask string) ([]string, error) {
+	if strings.TrimSpace(mask) == "" {
+		return nil, nil
+	}
+	data, err := json.Marshal(mask)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid model update mask: %v", err)
+	}
+	fieldMask := &fieldmaskpb.FieldMask{}
+	if err := protojson.Unmarshal(data, fieldMask); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid model update mask: %v", err)
+	}
+	return normalizeModelUpdateMask(fieldMask)
+}
+
+func mergeBackendModelUpdate(current, requested backendModel, paths []string) (backendModel, error) {
+	merged, err := current.toOSAC()
+	if err != nil {
+		return backendModel{}, status.Errorf(codes.Internal, "convert current model for masked update: %v", err)
+	}
+	requestedModel, err := requested.toOSAC()
+	if err != nil {
+		return backendModel{}, status.Errorf(codes.InvalidArgument, "convert requested model for masked update: %v", err)
+	}
+	if err := applyModelUpdate(merged, requestedModel, paths); err != nil {
+		return backendModel{}, err
+	}
+	result, err := backendModelFromOSAC(merged)
+	if err != nil {
+		return backendModel{}, status.Errorf(codes.Internal, "convert merged model update: %v", err)
+	}
+	return result, nil
 }
 
 func (b *gitModelsBackend) delete(ctx context.Context, request backendModelsDeleteRequest) error {
@@ -653,10 +702,27 @@ func (b *gitModelsBackend) delete(ctx context.Context, request backendModelsDele
 		if err := ensureModelNotSubscribed(head, request.ID, b.subscriptionNamespace); err != nil {
 			return err
 		}
+		modelPaths := []string{
+			modelDeploymentPath(request.ID),
+			modelDeploymentKustomizationPath(request.ID),
+			modelCatalogPath(request.ID),
+			modelCatalogKustomizationPath(request.ID),
+		}
+		deletePaths := make([]string, 0, len(modelPaths))
+		readPaths := make([]string, 0, len(modelPaths))
+		for _, modelPath := range modelPaths {
+			if _, err := head.Read(modelPath); err == nil {
+				deletePaths = append(deletePaths, modelPath)
+			} else if errors.Is(err, gitops.ErrNotFound) {
+				readPaths = append(readPaths, modelPath)
+			} else {
+				return modelsGitError("delete", request.ID, err)
+			}
+		}
 		change := gitops.Change{
-			Delete:  []string{modelDeploymentPath(request.ID), modelDeploymentKustomizationPath(request.ID), modelCatalogPath(request.ID), modelCatalogKustomizationPath(request.ID)},
+			Delete:  deletePaths,
 			Put:     map[string][]byte{},
-			Read:    []string{modelsGitSubscriptions},
+			Read:    append([]string{modelsGitSubscriptions}, readPaths...),
 			Message: "models: delete " + request.ID,
 		}
 		if err := putModelsIndexEntry(head, &change, modelIngressResource(request.ID), modelsGitIngressIndex, false); err != nil {

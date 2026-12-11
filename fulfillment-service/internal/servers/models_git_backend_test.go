@@ -2,6 +2,7 @@ package servers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -180,6 +181,83 @@ func TestGitModelsBackendRejectsStaleUpdate(t *testing.T) {
 	err := backend.call(ctx, "hub-id", "ai_grid.v1.Models/Update", backendModelsUpdateRequest{Object: model, Lock: true}, &backendModelResponse{})
 	if status.Code(err) != codes.Aborted {
 		t.Fatalf("Update error = %v, want Aborted", err)
+	}
+}
+
+func TestGitModelsBackendMaskedUpdateMergesAgainstCurrentSnapshot(t *testing.T) {
+	ctx := context.Background()
+	writer := gitops.NewMemoryWriter(nil)
+	backend := newGitModelsBackend(writer, slog.New(slog.DiscardHandler))
+	model := testBackendModel("granite-3b")
+	model.Metadata.Labels = map[string]string{"team": "platform"}
+	model.Spec.Replicas = modelsInt32Ptr(1)
+	if _, err := backend.create(ctx, "hub-id", model); err != nil {
+		t.Fatalf("create model: %v", err)
+	}
+	stale, err := backend.get(ctx, "hub-id", model.ID)
+	if err != nil {
+		t.Fatalf("read initial model: %v", err)
+	}
+
+	labelsUpdate := stale
+	labelsUpdate.Metadata.Labels = map[string]string{"team": "inference"}
+	if _, err := backend.update(ctx, backendModelsUpdateRequest{
+		Object: labelsUpdate, UpdateMask: "metadata.labels",
+	}); err != nil {
+		t.Fatalf("update labels: %v", err)
+	}
+
+	replicasUpdate := stale
+	replicasUpdate.Spec.Replicas = modelsInt32Ptr(4)
+	if _, err := backend.update(ctx, backendModelsUpdateRequest{
+		Object: replicasUpdate, UpdateMask: "spec.replicas",
+	}); err != nil {
+		t.Fatalf("update replicas from stale snapshot: %v", err)
+	}
+
+	got, err := backend.get(ctx, "hub-id", model.ID)
+	if err != nil {
+		t.Fatalf("read updated model: %v", err)
+	}
+	if got.Metadata.Labels["team"] != "inference" {
+		t.Fatalf("labels = %#v, stale replicas update lost concurrent labels", got.Metadata.Labels)
+	}
+	if got.Spec.Replicas == nil || *got.Spec.Replicas != 4 {
+		t.Fatalf("replicas = %v, want 4", got.Spec.Replicas)
+	}
+}
+
+func TestGitModelsBackendDeleteLegacyModelWithoutCatalogFiles(t *testing.T) {
+	ctx := context.Background()
+	id := "legacy-model"
+	seed := map[string][]byte{
+		modelDeploymentPath(id):              []byte("apiVersion: serving.kserve.io/v1beta1\nkind: LLMInferenceService\nmetadata:\n  annotations:\n    ai-grid/version: \"1\"\n    ai-grid/clusters: site-a\nspec:\n  model:\n    uri: hf://example/legacy\n  replicas: 1\n"),
+		modelDeploymentKustomizationPath(id): []byte("resources:\n- deployment.yaml\n"),
+		modelsGitIngressIndex:                []byte("resources:\n- ../models/legacy-model/catalog\n"),
+		modelClusterIndex("site-a"):          []byte("resources:\n- ../../models/legacy-model/deployment\n"),
+	}
+	writer := gitops.NewMemoryWriter(seed)
+	backend := newGitModelsBackend(writer, slog.New(slog.DiscardHandler))
+	if err := backend.delete(ctx, backendModelsDeleteRequest{ID: id}); err != nil {
+		t.Fatalf("delete legacy model: %v", err)
+	}
+	head, err := writer.Head(ctx)
+	if err != nil {
+		t.Fatalf("read Git head: %v", err)
+	}
+	for _, file := range []string{modelDeploymentPath(id), modelDeploymentKustomizationPath(id), modelCatalogPath(id), modelCatalogKustomizationPath(id)} {
+		if _, err := head.Read(file); !errors.Is(err, gitops.ErrNotFound) {
+			t.Errorf("read %s error = %v, want ErrNotFound", file, err)
+		}
+	}
+	for _, index := range []string{modelsGitIngressIndex, modelClusterIndex("site-a")} {
+		resources, err := readModelsKustomization(head, index)
+		if err != nil {
+			t.Fatalf("read index %s: %v", index, err)
+		}
+		if len(resources) != 0 {
+			t.Errorf("index %s resources = %v, want empty", index, resources)
+		}
 	}
 }
 

@@ -3,7 +3,14 @@ import {
   TenantBillingAssignmentConnectionState,
 } from '@osac/types/private';
 
+import type { CelFilter } from '../../../api/cel';
+
 export const PENDING_REMEDIATION_REASON = 'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED';
+
+// The service documents this filter for current assignments. Filtering after the
+// request would drop current rows that fall outside the default 100-row page.
+export const BILLING_ASSIGNMENT_CURRENT_LIST_FILTER =
+  '!has(this.status.effective_to_timestamp)' as CelFilter<TenantBillingAssignment>;
 
 export const isCurrentAssignment = (assignment: TenantBillingAssignment) =>
   !assignment.status?.effectiveToTimestamp;

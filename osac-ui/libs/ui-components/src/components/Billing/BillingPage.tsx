@@ -83,12 +83,6 @@ export const BillingPage = () => {
     : undefined;
   const linkedTenantCount = assignments.data ? currentAssignments.length : undefined;
 
-  const refresh = () => {
-    void accounts.refetch();
-    void assignments.refetch();
-    void tenants.refetch();
-  };
-
   const operationErrorAlert = operationAlert ? (
     <BillingAssignmentErrorAlert alert={operationAlert} />
   ) : undefined;
@@ -159,7 +153,6 @@ export const BillingPage = () => {
             tenantNames={tenantNames}
             isSubmitting={isSubmitting}
             resubmittingAssignmentId={resubmittingAssignmentId}
-            onRefresh={refresh}
             onResubmit={(assignment) => void actions.resubmitAssignment(assignment)}
           />
         </StackItem>

@@ -1,4 +1,25 @@
 {{- if .Values.vast.enabled }}
+{{- $config := .Values.vast.config | default dict }}
+{{- if hasKey $config "plugin" }}
+{{- fail "vast.config.plugin is no longer supported: set vast.protocols.block.enabled and/or vast.protocols.nfs.enabled instead" }}
+{{- end }}
+{{- $protocols := .Values.vast.protocols | default dict }}
+{{- $supportedProtocols := list "block" "nfs" }}
+{{- range $protocol, $_ := $protocols }}
+{{- if not (has $protocol $supportedProtocols) }}
+{{- fail (printf "unsupported VAST protocol %q under vast.protocols: supported protocols are block and nfs" $protocol) }}
+{{- end }}
+{{- end }}
+{{- $enabledProtocols := list }}
+{{- range $protocol := $supportedProtocols }}
+{{- $settings := index $protocols $protocol | default dict }}
+{{- if $settings.enabled }}
+{{- $enabledProtocols = append $enabledProtocols $protocol }}
+{{- end }}
+{{- end }}
+{{- if not $enabledProtocols }}
+{{- fail "vast.enabled is true, but no VAST protocol is enabled: set vast.protocols.block.enabled=true and/or vast.protocols.nfs.enabled=true" }}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -7,57 +28,61 @@ metadata:
   labels:
     {{- include "csi-backends.labels" . | nindent 4 }}
     app.kubernetes.io/name: vast-csi-controller
+{{- range $protocol := $enabledProtocols }}
+{{- $name := ternary "vast-csi-controller" (printf "vast-csi-controller-%s" $protocol) (eq $protocol "block") }}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: vast-csi-controller
-  namespace: {{ .Values.namespace }}
+  name: {{ $name }}
+  namespace: {{ $.Values.namespace }}
   labels:
-    {{- include "csi-backends.labels" . | nindent 4 }}
-    app.kubernetes.io/name: vast-csi-controller
+    {{- include "csi-backends.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: vast-csi-controller
+      app.kubernetes.io/name: {{ $name }}
   template:
     metadata:
       labels:
-        {{- include "csi-backends.labels" . | nindent 8 }}
-        app.kubernetes.io/name: vast-csi-controller
+        {{- include "csi-backends.labels" $ | nindent 8 }}
+        app.kubernetes.io/name: {{ $name }}
     spec:
       serviceAccountName: vast-vendor-sa
-      {{- with .Values.imagePullSecrets }}
+      # The VAST controller never calls the Kubernetes API.
+      automountServiceAccountToken: false
+      {{- with $.Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
         - name: vast-csi
-          image: "{{ .Values.vast.image.repository }}:{{ .Values.vast.image.tag }}"
-          args: ["serve", "--plugin", {{ .Values.vast.config.plugin | quote }}]
+          image: "{{ $.Values.vast.image.repository }}:{{ $.Values.vast.image.tag }}"
+          args: ["serve", "--plugin", {{ $protocol | quote }}]
           env:
             - name: X_CSI_MODE
-              value: {{ .Values.vast.config.mode | quote }}
+              value: {{ $config.mode | default "" | quote }}
             - name: CSI_ENDPOINT
-              value: "tcp://0.0.0.0:{{ .Values.vast.service.port }}"
+              value: "tcp://0.0.0.0:{{ $.Values.vast.service.port }}"
             - name: X_CSI_VMS_HOST
-              value: {{ .Values.vast.config.vmsHost | quote }}
+              value: {{ $config.vmsHost | default "" | quote }}
             - name: X_CSI_VIP_POOL_NAME
-              value: {{ .Values.vast.config.vipPoolName | quote }}
+              value: {{ $config.vipPoolName | default "" | quote }}
             - name: X_CSI_NFS_EXPORT
-              value: {{ .Values.vast.config.nfsExport | quote }}
+              value: {{ $config.nfsExport | default "" | quote }}
             - name: X_CSI_VIEW_POLICY
-              value: {{ .Values.vast.config.viewPolicy | quote }}
+              value: {{ $config.viewPolicy | default "" | quote }}
             - name: X_CSI_LOG_LEVEL
               value: INFO
             - name: X_CSI_VERIFY_SSL
-              value: {{ .Values.vast.config.verifySsl | quote }}
+              value: {{ if not (kindIs "invalid" $config.verifySsl) }}{{ $config.verifySsl | quote }}{{ else }}""{{ end }}
           ports:
-            - containerPort: {{ .Values.vast.service.port }}
+            - containerPort: {{ $.Values.vast.service.port }}
               name: csi-grpc
               protocol: TCP
-          {{- if .Values.vast.config.credentialsSecret }}
+          {{- if $config.credentialsSecret }}
           volumeMounts:
             - name: vast-credentials
               mountPath: /opt/vms-auth
@@ -65,23 +90,24 @@ spec:
       volumes:
         - name: vast-credentials
           secret:
-            secretName: {{ .Values.vast.config.credentialsSecret }}
+            secretName: {{ $config.credentialsSecret }}
           {{- end }}
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: vast-csi-controller
-  namespace: {{ .Values.namespace }}
+  name: {{ $name }}
+  namespace: {{ $.Values.namespace }}
   labels:
-    {{- include "csi-backends.labels" . | nindent 4 }}
-    app.kubernetes.io/name: vast-csi-controller
+    {{- include "csi-backends.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ $name }}
 spec:
   selector:
-    app.kubernetes.io/name: vast-csi-controller
+    app.kubernetes.io/name: {{ $name }}
   ports:
     - name: csi-grpc
-      port: {{ .Values.vast.service.port }}
-      targetPort: {{ .Values.vast.service.port }}
+      port: {{ $.Values.vast.service.port }}
+      targetPort: {{ $.Values.vast.service.port }}
       protocol: TCP
+{{- end }}
 {{- end }}

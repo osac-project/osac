@@ -563,9 +563,12 @@ var _ = Describe("reconcileAgent with transient Agent conflicts", func() {
 		agents, err := r.listAgents(context.Background(), co)
 		Expect(err).ToNot(HaveOccurred())
 		workers, result, err := reconcileAgentStage(r, co, co.Status.Workers, agents)
-		Expect(err).To(HaveOccurred())
-		Expect(workers).To(BeNil())
-		Expect(result).To(BeZero())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(conflictClient.conflictInjected).To(BeTrue())
+		Expect(workers).To(HaveLen(2))
+		Expect(workers[0].Phase).To(Equal(workerPhaseWaitingForAgent))
+		Expect(workers[1].Phase).To(Equal(workerPhaseBinding))
+		Expect(result.RequeueAfter).To(Equal(workerBoundaryRequeue().RequeueAfter))
 
 		// The next explicit invocation observes the changed Agent and binds it;
 		// the conflict did not trigger an in-call retry or take over the Agent.
@@ -580,11 +583,9 @@ var _ = Describe("reconcileAgent with transient Agent conflicts", func() {
 				return nil
 			}
 		})
-		agentGPU := &unstructured.Unstructured{}
-		agentGPU.SetGroupVersionKind(agentGVK)
-		Expect(baseClient.Get(context.Background(), types.NamespacedName{Name: "agent-gpu", Namespace: namespace}, agentGPU)).To(Succeed())
-		agents.Items = append(agents.Items, *agentGPU)
-		workers, result, err = reconcileAgentStage(r, co, co.Status.Workers, agents)
+		agents, err = r.listAgents(context.Background(), co)
+		Expect(err).ToNot(HaveOccurred())
+		workers, result, err = reconcileAgentStage(r, co, workers, agents)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(workers).To(HaveLen(2))
 		Expect(workers[0].Phase).To(Equal(workerPhaseBinding), "workers=%+v agents=%+v", workers, agents.Items)

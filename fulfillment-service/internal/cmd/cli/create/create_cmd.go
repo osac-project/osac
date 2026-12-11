@@ -41,6 +41,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/externalipattachment"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/fabricdomain"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/hub"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/identityprovider"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/instancetype"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/natgateway"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/secret"
@@ -80,7 +81,7 @@ func Cmd() *cobra.Command {
 	result.AddCommand(externalipattachment.Cmd())
 	result.AddCommand(fabricdomain.Cmd())
 	result.AddCommand(help.MarkPrivateAPI(hub.Cmd()))
-	result.AddCommand(help.MarkPrivateAPI(workloadcluster.Cmd()))
+	result.AddCommand(identityprovider.Cmd())
 	result.AddCommand(help.MarkPrivateAPI(instancetype.Cmd()))
 	result.AddCommand(natgateway.Cmd())
 	result.AddCommand(virtualnetwork.Cmd())
@@ -90,6 +91,7 @@ func Cmd() *cobra.Command {
 	result.AddCommand(help.MarkPrivateAPI(tenant.Cmd()))
 	result.AddCommand(help.MarkPrivateAPI(storagebackend.Cmd()))
 	result.AddCommand(help.MarkPrivateAPI(storagetier.Cmd()))
+	result.AddCommand(help.MarkPrivateAPI(workloadcluster.Cmd()))
 	flags := result.Flags()
 	flags.StringVarP(
 		&runner.args.file,

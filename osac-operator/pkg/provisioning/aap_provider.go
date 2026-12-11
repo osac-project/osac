@@ -9,7 +9,10 @@ import (
 	"strings"
 
 	"github.com/stoewer/go-strcase"
+	"k8s.io/apimachinery/pkg/runtime"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
@@ -38,6 +41,9 @@ type AAPProvider struct {
 	templatePrefix       string
 	fulfillmentEndpoint  string
 	fulfillmentIssuerURL string
+	// scheme resolves the apiVersion and kind of a resource whose TypeMeta is
+	// empty. A nil scheme resolves the operator's own resource kinds.
+	scheme *runtime.Scheme
 }
 
 // NewAAPProvider creates a new AAP provider with explicit template names.
@@ -82,7 +88,7 @@ func (p *AAPProvider) resolveTemplateName(action string, resource client.Object)
 		}
 	}
 	if p.templatePrefix != "" {
-		kind := resource.GetObjectKind().GroupVersionKind().Kind
+		kind := withKind(resource, p.scheme).GetObjectKind().GroupVersionKind().Kind
 		if kind == "" {
 			return "", fmt.Errorf("resource has no Kind set; cannot derive template name from prefix")
 		}
@@ -359,7 +365,7 @@ func mergeExtraVars(extraVars, inheritedExtraVars map[string]any) map[string]any
 // extractExtraVars adds provider-wide tenant CSI configuration to the common
 // resource payload without exposing client credentials.
 func (p *AAPProvider) extractExtraVars(ctx context.Context, resource client.Object) (map[string]any, error) {
-	extraVars, err := extractExtraVars(ctx, resource)
+	extraVars, err := extractExtraVars(ctx, resource, p.scheme)
 	if err != nil {
 		return nil, err
 	}
@@ -473,8 +479,8 @@ func mapAAPStatusToJobState(aapStatus string) v1alpha1.JobState {
 //
 // Playbooks read fields such as osac_job_vars.resource.spec and
 // osac_job_vars.resource.metadata.
-func extractExtraVars(ctx context.Context, resource client.Object) (map[string]any, error) {
-	resourceMap, err := serializeResource(resource)
+func extractExtraVars(ctx context.Context, resource client.Object, scheme *runtime.Scheme) (map[string]any, error) {
+	resourceMap, err := serializeResource(resource, scheme)
 	if err != nil {
 		return nil, fmt.Errorf("failed to serialize resource: %w", err)
 	}
@@ -521,7 +527,7 @@ func extractExtraVars(ctx context.Context, resource client.Object) (map[string]a
 // through the network task engine use it to build the same input the AAP
 // provider sends.
 func JobVars(ctx context.Context, resource client.Object) (map[string]any, error) {
-	extraVars, err := extractExtraVars(ctx, resource)
+	extraVars, err := extractExtraVars(ctx, resource, defaultKindScheme)
 	if err != nil {
 		return nil, err
 	}
@@ -568,10 +574,44 @@ func backendConnectionsToExtraVars(conns map[string]BackendConnection) map[strin
 	return result
 }
 
-// serializeResource converts a Kubernetes resource to a map using JSON marshaling.
-func serializeResource(resource client.Object) (map[string]any, error) {
+// defaultKindScheme resolves the kind of the operator's own resources when a
+// provider is not given a scheme.
+var defaultKindScheme = func() *runtime.Scheme {
+	scheme := runtime.NewScheme()
+	utilruntime.Must(v1alpha1.AddToScheme(scheme))
+	return scheme
+}()
+
+// withKind returns resource with its apiVersion and kind set. Objects read
+// through an uncached client, or returned by an Update or Patch, carry an
+// empty TypeMeta, but playbooks and template names need the kind. The kind is
+// set on a copy, so the caller's object is not changed. A resource whose kind
+// the scheme does not know is returned unchanged.
+func withKind(resource client.Object, scheme *runtime.Scheme) client.Object {
+	if !resource.GetObjectKind().GroupVersionKind().Empty() {
+		return resource
+	}
+	if scheme == nil {
+		scheme = defaultKindScheme
+	}
+	gvk, err := apiutil.GVKForObject(resource, scheme)
+	if err != nil {
+		return resource
+	}
+	withGVK, ok := resource.DeepCopyObject().(client.Object)
+	if !ok {
+		return resource
+	}
+	withGVK.GetObjectKind().SetGroupVersionKind(gvk)
+	return withGVK
+}
+
+// serializeResource converts a Kubernetes resource to a map using JSON
+// marshaling, with its apiVersion and kind set from scheme when the resource
+// carries none.
+func serializeResource(resource client.Object, scheme *runtime.Scheme) (map[string]any, error) {
 	// Marshal to JSON
-	jsonBytes, err := json.Marshal(resource)
+	jsonBytes, err := json.Marshal(withKind(resource, scheme))
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal resource to JSON: %w", err)
 	}

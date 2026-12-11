@@ -117,6 +117,18 @@ RUN $PYCMD -m pip install --no-cache-dir bindep pyyaml packaging
 
 COPY --from=galaxy /usr/share/ansible /usr/share/ansible
 
+# Hash-verified install of the same packages requirements.txt pins below,
+# run *before* introspect/assemble so it never touches their merge of
+# python deps declared by installed Ansible collections (e.g. amazon.aws's
+# own unpinned botocore>=... floor) -- introspect.py injects those into
+# whatever file it's given, and pip's hash-checking mode rejects any file
+# containing an unpinned or VCS requirement (python-esiclient, below,
+# is both -- it's pinned to a commit not yet released on PyPI). Once
+# installed here, assemble's own unhashed install of requirements.txt is
+# a no-op for everything this already satisfies.
+COPY osac-aap/execution-environment/requirements-hashed.txt requirements-hashed.txt
+RUN $PYCMD -m pip install --no-cache-dir --require-hashes -r requirements-hashed.txt
+
 COPY osac-aap/execution-environment/requirements.txt requirements.txt
 COPY osac-aap/execution-environment/bindep.txt bindep.txt
 RUN $PYCMD /output/scripts/introspect.py introspect --user-pip=requirements.txt --user-bindep=bindep.txt --write-bindep=/tmp/src/bindep.txt --write-pip=/tmp/src/requirements.txt
@@ -155,6 +167,19 @@ COPY --from=galaxy /usr/share/ansible /usr/share/ansible
 
 COPY --from=builder /output/ /output/
 RUN /output/scripts/install-from-bindep && rm -rf /output/wheels
+
+# The builder-stage hash-checked install (above) only fails fast -- final
+# doesn't inherit from builder (it's `FROM base`, builder's own site-packages
+# never ship), and it only COPYs /output/ from builder. The packages that
+# actually ship come from install-from-bindep just above, reading assemble's
+# unhashed /output/requirements.txt, so hash-checking has to happen *here*
+# too to mean anything for the shipped image. --force-reinstall is required:
+# ansible-core/ansible-runner are already pip-installed, unhashed, in the
+# common `base` stage (ANSIBLE_INSTALL_REFS, above) -- pip skips hash
+# verification entirely for a requirement it considers already satisfied.
+COPY osac-aap/execution-environment/requirements-hashed.txt requirements-hashed.txt
+RUN $PYCMD -m pip install --no-cache-dir --require-hashes --force-reinstall -r requirements-hashed.txt
+
 RUN chmod ug+rw /etc/passwd
 RUN mkdir -p /runner && chgrp 0 /runner && chmod -R ug+rwx /runner
 WORKDIR /runner

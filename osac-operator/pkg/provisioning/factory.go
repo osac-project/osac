@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/url"
 	"time"
+
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // ProviderConfig contains configuration for creating the AAP provisioning provider.
@@ -22,6 +24,10 @@ type ProviderConfig struct {
 	//   {prefix}-create-{kind-kebab} and {prefix}-delete-{kind-kebab}
 	// Explicit ProvisionTemplate/DeprovisionTemplate take precedence when set.
 	TemplatePrefix string
+
+	// Scheme resolves the apiVersion and kind of a resource sent with an empty
+	// TypeMeta. When nil, the operator's own resource kinds are resolved.
+	Scheme *runtime.Scheme
 }
 
 // NewProvider creates an AAP provisioning provider from the configuration.
@@ -45,6 +51,7 @@ func NewProvider(config ProviderConfig) (ProvisioningProvider, error) {
 		templatePrefix:       config.TemplatePrefix,
 		fulfillmentEndpoint:  config.FulfillmentEndpoint,
 		fulfillmentIssuerURL: config.FulfillmentIssuerURL,
+		scheme:               config.Scheme,
 	}, nil
 }
 

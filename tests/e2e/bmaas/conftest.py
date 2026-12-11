@@ -25,7 +25,7 @@ def bmi_template() -> str:
 
 @pytest.fixture(scope="session")
 def bmi_instance_type(
-    private_grpc: GRPCClient, bmi_template: str, inventory_backend: InventoryBackend
+    private_grpc: GRPCClient, bmi_template: str, inventory_backend: InventoryBackend, lab_bmi_instance_type: str | None
 ) -> Generator[str, None, None]:
     yield from bmi_instance_type_for_tests(
         private_grpc,

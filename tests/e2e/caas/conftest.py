@@ -30,7 +30,7 @@ def caas_failure_snapshot_sources(k8s_hub_client: K8sClient, namespace: str) -> 
 @pytest.fixture(scope="session", autouse=True)
 def _cluster_template_published(private_grpc: GRPCClient) -> None:
     """Wait for AAP to publish the ClusterTemplate the CaaS suites order from."""
-    wait_for_cluster_template(private_grpc, name=env("OSAC_CLUSTER_TEMPLATE", "ocp-ci-small"))
+    wait_for_cluster_template(private_grpc, name=os.environ.get("OSAC_CLUSTER_TEMPLATE", "").strip() or "ocp-ci-small")
 
 
 # Default to the tenant-admin JWT so Clusters and their workers are tenant-owned.

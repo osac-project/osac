@@ -110,6 +110,9 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers", "serial: must run alone, not in parallel with other tests (e.g. exhausts a shared resource)"
     )
+    config.addinivalue_line(
+        "markers", "preserve_quota_defaults: a standalone test neither seeds nor restores shared quota defaults"
+    )
     failure_report.register(config)
     # Worker attribution and fixture-reuse spans; inert without OpenTelemetry.
     telemetry.register(config)
@@ -178,6 +181,9 @@ def _quota_default_dimensions(default_storage_tier: str) -> tuple[str, ...]:
     )
 
 
+_quota_defaults_seeded_here = False
+
+
 @pytest.fixture(scope="session", autouse=True)
 def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str) -> None:
     """Set generous default quota limits before the suite creates anything.
@@ -198,6 +204,9 @@ def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str) -> None:
     fixtures when that worker runs its last test, while other workers may
     still create resources that need the defaults.
     """
+    global _quota_defaults_seeded_here
+    # Mark before the first write so a partial failure is still restored.
+    _quota_defaults_seeded_here = True
     for dimension in _quota_default_dimensions(default_storage_tier):
         _set_quota_default(private_grpc, dimension)
 
@@ -249,7 +258,10 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     last test, while other workers may still be running. This hook runs before
     xdist starts the workers, so the snapshot is the state the run found.
     """
-    global _quota_defaults_before
+    global _quota_defaults_before, _quota_defaults_seeded_here
+    # pytest.main() may run multiple sessions in the same Python process.
+    _quota_defaults_before = None
+    _quota_defaults_seeded_here = False
     if hasattr(session.config, "workerinput") or session.config.getoption("collectonly", False):
         return
     try:
@@ -262,6 +274,15 @@ def pytest_sessionstart(session: pytest.Session) -> None:
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     """Restore the seeded quota defaults after the last worker exits."""
     if hasattr(session.config, "workerinput") or session.config.getoption("collectonly", False):
+        return
+    # This standalone test suppresses default seeding; restoring a snapshot
+    # could overwrite changes made by another user during its run.
+    if (
+        len(session.items) == 1
+        and session.items[0].get_closest_marker("preserve_quota_defaults")
+        and not _quota_defaults_seeded_here
+        and not session.config.getoption("numprocesses", default=0)
+    ):
         return
     if _quota_defaults_before is None:
         return

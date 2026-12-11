@@ -193,7 +193,7 @@ func TestVASTNFSCSITransport(t *testing.T) {
 			Containers: []corev1.Container{{
 				Name:    "probe",
 				Image:   vendorPod().Spec.Containers[0].Image,
-				Command: []string{"/bin/sh", "-c", "sleep 300"},
+				Command: []string{"/bin/sh", "-c", "sleep 480"},
 			}},
 		},
 	}, metav1.CreateOptions{})

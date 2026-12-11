@@ -34,12 +34,12 @@ The installer's Kind operator suite (`SUITE=operator`) also runs two VAST NFS
 TLS checks.
 
 - The [Service transport test](../../osac-operator/test/integration/vendor_csi_tls_test.go)
-  uses real Envoy and VAST CSI to verify TLS with a CSI Identity request,
+  uses real HAProxy and VAST CSI to verify TLS with a CSI Identity request,
   reject TLS 1.2 and plaintext, and check serving certificate reload.
 - The [installed operator test](../../osac-operator/test/integration/vendor_csi_operator_test.go)
   uses the operator chart's projected CA, synthetic Fulfillment responses and
-  a recording CSI server. It checks that create and delete wait for trust and
-  resume after the CA is available.
+  a direct TLS connection to a recording CSI server. It checks that create
+  and delete wait for trust and resume after the CA is available.
 
 Real-array provisioning is tracked in [OSAC-7842](https://redhat.atlassian.net/browse/OSAC-7842).
 

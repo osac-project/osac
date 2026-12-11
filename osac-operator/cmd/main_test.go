@@ -692,6 +692,36 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 		Expect(registry["vast"]).To(BeAssignableToTypeOf(&controller.VastVendorProvisioner{}))
 	})
 
+	It("registers one VAST provisioner for the block and NFS routes", func() {
+		client := fake.NewClientBuilder().Build()
+		registry, err := newVendorProvisionerRegistry(client, client, "osac-system",
+			map[string]string{"vast": "vast-block.svc:50051", "vast/nfs": "vast-nfs.svc:50052"})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(registry).To(HaveLen(1))
+		Expect(registry["vast"]).To(BeAssignableToTypeOf(&controller.VastVendorProvisioner{}))
+	})
+
+	It("registers VAST from a protocol route and LVMS together", func() {
+		client := fake.NewClientBuilder().Build()
+		registry, err := newVendorProvisionerRegistry(client, client, "osac-system",
+			map[string]string{"vast/nfs": "vast-nfs.svc:50051", "lvms": "none"})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(registry).To(HaveLen(2))
+		Expect(registry["vast"]).To(BeAssignableToTypeOf(&controller.VastVendorProvisioner{}))
+		Expect(registry["lvms"]).To(BeAssignableToTypeOf(&controller.LvmsVendorProvisioner{}))
+	})
+
+	It("seeds an unimplemented provider once for a protocol route", func() {
+		client := fake.NewClientBuilder().Build()
+		registry, err := newVendorProvisionerRegistry(client, client, "osac-system",
+			map[string]string{"netapp/nfs": "netapp-nfs.svc:50051"})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(registry).To(HaveLen(1))
+		provisioner, ok := registry["netapp"]
+		Expect(ok).To(BeTrue())
+		Expect(provisioner).To(BeNil())
+	})
+
 	It("registers LVMS from its configured provider key", func() {
 		client := fake.NewClientBuilder().Build()
 		registry, err := newVendorProvisionerRegistry(

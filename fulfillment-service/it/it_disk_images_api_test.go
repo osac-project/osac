@@ -15,7 +15,13 @@ package it
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -23,34 +29,45 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
 const diskImageAPISourceRef = "quay.io/containerdisks/fedora:41"
 
 func createPublicDiskImageFixture(ctx context.Context, client publicv1.DiskImagesClient, tenant string, architectures ...publicv1.Architecture) *publicv1.DiskImage {
 	GinkgoHelper()
-	if len(architectures) == 0 {
-		architectures = []publicv1.Architecture{publicv1.Architecture_ARCHITECTURE_AMD64}
-	}
 	response, err := client.Create(ctx, publicv1.DiskImagesCreateRequest_builder{
-		Object: publicv1.DiskImage_builder{
-			Metadata: publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenant}.Build(),
-			Spec: publicv1.DiskImageSpec_builder{
-				SourceType:    publicv1.SourceType_SOURCE_TYPE_REGISTRY,
-				SourceRef:     diskImageAPISourceRef,
-				GuestOsFamily: publicv1.GuestOSFamily_GUEST_OS_FAMILY_LINUX,
-				Architecture:  architectures,
-			}.Build(),
-		}.Build(),
+		Object: publicDiskImageFixtureObject(resourceFixtureName(), tenant, architectures...),
 	}.Build())
 	Expect(err).NotTo(HaveOccurred())
 	image := response.GetObject()
 	Expect(image.GetId()).NotTo(BeEmpty())
+	deferPublicDiskImageDeletion(client, image.GetId())
+	return image
+}
+
+func publicDiskImageFixtureObject(name, tenant string, architectures ...publicv1.Architecture) *publicv1.DiskImage {
+	if len(architectures) == 0 {
+		architectures = []publicv1.Architecture{publicv1.Architecture_ARCHITECTURE_AMD64}
+	}
+	return publicv1.DiskImage_builder{
+		Metadata: publicv1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
+		Spec: publicv1.DiskImageSpec_builder{
+			SourceType:    publicv1.SourceType_SOURCE_TYPE_REGISTRY,
+			SourceRef:     diskImageAPISourceRef,
+			GuestOsFamily: publicv1.GuestOSFamily_GUEST_OS_FAMILY_LINUX,
+			Architecture:  architectures,
+		}.Build(),
+	}.Build()
+}
+
+func deferPublicDiskImageDeletion(client publicv1.DiskImagesClient, id string) {
+	GinkgoHelper()
 	DeferCleanup(func(ctx context.Context) {
-		_, err := client.Delete(ctx, publicv1.DiskImagesDeleteRequest_builder{Id: image.GetId()}.Build())
+		_, err := client.Delete(ctx, publicv1.DiskImagesDeleteRequest_builder{Id: id}.Build())
 		Expect(err == nil || status.Code(err) == codes.NotFound).To(BeTrue(), "DiskImage cleanup failed: %v", err)
 	})
-	return image
 }
 
 var _ = Describe("DiskImage API", Label("disk-images"), func() {
@@ -92,6 +109,213 @@ var _ = Describe("DiskImage API", Label("disk-images"), func() {
 		Entry("tenant admin registers an own-tenant image", "tenant admin"),
 		Entry("tenant user registers an own-tenant image", "tenant user"),
 	)
+
+	Describe("Boot volume minimum", func() {
+		const (
+			minimumField = "minimum_boot_volume_size_gib"
+			minimumPath  = "spec." + minimumField
+		)
+		var client publicv1.DiskImagesClient
+
+		BeforeEach(func() {
+			client = publicv1.NewDiskImagesClient(tool.ExternalView().AdminConn())
+		})
+
+		create := func(ctx context.Context, name string, minimum *int32) (*publicv1.DiskImage, error) {
+			GinkgoHelper()
+			image := publicDiskImageFixtureObject(name, "shared")
+			if minimum != nil {
+				image.GetSpec().SetMinimumBootVolumeSizeGib(*minimum)
+			}
+			response, err := client.Create(ctx, publicv1.DiskImagesCreateRequest_builder{Object: image}.Build())
+			if err != nil {
+				return nil, err
+			}
+			created := response.GetObject()
+			Expect(created.GetId()).NotTo(BeEmpty())
+			deferPublicDiskImageDeletion(client, created.GetId())
+			return created, nil
+		}
+
+		get := func(ctx context.Context, id string) *publicv1.DiskImage {
+			GinkgoHelper()
+			response, err := client.Get(ctx, publicv1.DiskImagesGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			return response.GetObject()
+		}
+
+		listByName := func(ctx context.Context, name string) []*publicv1.DiskImage {
+			GinkgoHelper()
+			response, err := client.List(ctx, publicv1.DiskImagesListRequest_builder{
+				Filter: new(fmt.Sprintf("this.metadata.name == %q", name)),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			return response.GetItems()
+		}
+
+		expectMinimum := func(image *publicv1.DiskImage, minimum *int32) {
+			GinkgoHelper()
+			Expect(image.GetSpec().HasMinimumBootVolumeSizeGib()).To(Equal(minimum != nil))
+			if minimum != nil {
+				Expect(image.GetSpec().GetMinimumBootVolumeSizeGib()).To(Equal(*minimum))
+			}
+		}
+
+		loginCLI := func(ctx context.Context) string {
+			GinkgoHelper()
+			home, err := tool.NewCLIHomeDir()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(os.RemoveAll, home)
+			_, _, code := tool.LoginCLI(ctx, home, adminUsername, adminsPassword)
+			Expect(code).To(Equal(0), "public CLI login failed")
+			return home
+		}
+
+		DescribeTable("registers a positive or absent minimum through gRPC",
+			func(ctx context.Context, minimum *int32, expected codes.Code) {
+				name := resourceFixtureName()
+				image, err := create(ctx, name, minimum)
+				Expect(status.Code(err)).To(Equal(expected))
+				if expected == codes.InvalidArgument {
+					Expect(status.Convert(err).Message()).To(ContainSubstring(minimumField))
+					Expect(listByName(ctx, name)).To(BeEmpty())
+					return
+				}
+				expectMinimum(get(ctx, image.GetId()), minimum)
+			},
+			Entry("omits the minimum", nil, codes.OK),
+			Entry("returns the registered minimum", new(int32(30)), codes.OK),
+			Entry("rejects explicit zero", new(int32(0)), codes.InvalidArgument),
+			Entry("rejects a negative minimum", new(int32(-1)), codes.InvalidArgument),
+		)
+
+		DescribeTable("rejects malformed minimums through REST", func(ctx context.Context, value string) {
+			name := resourceFixtureName()
+			data := fmt.Sprintf(`{
+				"metadata": {"name": %q, "tenant": "shared"},
+				"spec": {
+					"source_type": "SOURCE_TYPE_REGISTRY",
+					"source_ref": %q,
+					"guest_os_family": "GUEST_OS_FAMILY_LINUX",
+					"architecture": ["ARCHITECTURE_AMD64"],
+					"minimum_boot_volume_size_gib": %s
+				}
+			}`, name, diskImageAPISourceRef, value)
+			request, err := http.NewRequestWithContext(ctx, http.MethodPost, "/api/fulfillment/v1/disk_images", strings.NewReader(data))
+			Expect(err).NotTo(HaveOccurred())
+			request.Header.Set("Content-Type", "application/json")
+			response, err := tool.ExternalView().AdminClient().Do(request)
+			Expect(err).NotTo(HaveOccurred())
+			defer response.Body.Close()
+			Expect(response.StatusCode).To(Equal(http.StatusBadRequest))
+			var body struct {
+				Message string `json:"message"`
+			}
+			Expect(json.NewDecoder(response.Body).Decode(&body)).To(Succeed())
+			Expect(body.Message).To(ContainSubstring("minimumBootVolumeSizeGib"))
+			Expect(listByName(ctx, name)).To(BeEmpty())
+		},
+			Entry("rejects a fractional minimum", "30.5"),
+			Entry("rejects an out-of-range minimum", "2147483648"),
+		)
+
+		DescribeTable("preserves the minimum on public updates",
+			func(ctx context.Context, initial, updated *int32, path string, expected codes.Code) {
+				image, err := create(ctx, resourceFixtureName(), initial)
+				Expect(err).NotTo(HaveOccurred())
+				before := get(ctx, image.GetId())
+				update := publicv1.DiskImage_builder{Id: image.GetId()}
+				if updated != nil {
+					update.Spec = publicv1.DiskImageSpec_builder{MinimumBootVolumeSizeGib: updated}.Build()
+				}
+				if path == "metadata.labels" {
+					update.Metadata = publicv1.Metadata_builder{Labels: map[string]string{"purpose": "test"}}.Build()
+				}
+				_, err = client.Update(ctx, publicv1.DiskImagesUpdateRequest_builder{
+					Object:     update.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{path}},
+				}.Build())
+				Expect(status.Code(err)).To(Equal(expected))
+				stored := get(ctx, image.GetId())
+				expectMinimum(stored, initial)
+				if expected == codes.InvalidArgument {
+					Expect(status.Convert(err).Message()).To(ContainSubstring(minimumField))
+					Expect(proto.Equal(stored, before)).To(BeTrue())
+				} else {
+					Expect(stored.GetMetadata().GetLabels()).To(HaveKeyWithValue("purpose", "test"))
+				}
+			},
+			Entry("rejects a changed value", new(int32(30)), new(int32(40)), minimumPath, codes.InvalidArgument),
+			Entry("rejects an explicit clear", new(int32(30)), nil, minimumPath, codes.InvalidArgument),
+			Entry("rejects adding a minimum", nil, new(int32(30)), minimumPath, codes.InvalidArgument),
+			Entry("keeps the value after a label update", new(int32(30)), nil, "metadata.labels", codes.OK),
+			Entry("keeps absence after a label update", nil, nil, "metadata.labels", codes.OK),
+		)
+
+		It("registers the minimum from a public CLI manifest", func(ctx context.Context) {
+			home := loginCLI(ctx)
+
+			name := resourceFixtureName()
+			manifest := fmt.Sprintf(`'@type': type.googleapis.com/osac.public.v1.DiskImage
+metadata:
+  name: %s
+  tenant: shared
+spec:
+  source_type: SOURCE_TYPE_REGISTRY
+  source_ref: %s
+  guest_os_family: GUEST_OS_FAMILY_LINUX
+  architecture:
+    - ARCHITECTURE_AMD64
+  minimum_boot_volume_size_gib: 30
+`, name, diskImageAPISourceRef)
+			path := filepath.Join(home, "disk-image.yaml")
+			Expect(os.WriteFile(path, []byte(manifest), 0o600)).To(Succeed())
+			_, stderr, code := tool.RunCLI(ctx, home, "create", "-f", path)
+			Expect(code).To(Equal(0), "CLI registration: %s", stderr)
+			images := listByName(ctx, name)
+			Expect(images).To(HaveLen(1))
+			id := images[0].GetId()
+			deferPublicDiskImageDeletion(client, id)
+			expectMinimum(get(ctx, id), new(int32(30)))
+		})
+
+		DescribeTable("round trips the minimum through the direct diskimage commands",
+			func(ctx context.Context, flags []string, minimum *int32, tableValue, description string) {
+				home := loginCLI(ctx)
+				name := resourceFixtureName()
+				args := append([]string{"--tenant", "shared", "create", "diskimage", "--name", name,
+					"--source-ref", diskImageAPISourceRef, "--architecture", "amd64"}, flags...)
+				_, stderr, code := tool.RunCLI(ctx, home, args...)
+				Expect(code).To(Equal(0), "CLI registration: %s", stderr)
+				images := listByName(ctx, name)
+				Expect(images).To(HaveLen(1))
+				id := images[0].GetId()
+				deferPublicDiskImageDeletion(client, id)
+				expectMinimum(get(ctx, id), minimum)
+
+				stdout, stderr, code := tool.RunCLI(ctx, home, "--tenant", "shared", "get", "diskimage", name)
+				Expect(code).To(Equal(0), "CLI get: %s", stderr)
+				Expect(stdout).To(MatchRegexp(`(?m)^NAME.*\bMINIMUM_BOOT_VOLUME_SIZE_GIB[ \t]+TENANT[ \t]*$`))
+				Expect(stdout).To(MatchRegexp(`(?m)^` + regexp.QuoteMeta(name) + `\b.*[ \t]+` + tableValue + `[ \t]+shared[ \t]*$`))
+
+				stdout, stderr, code = tool.RunCLI(ctx, home, "--tenant", "shared", "describe", "diskimage", name)
+				Expect(code).To(Equal(0), "CLI describe: %s", stderr)
+				Expect(stdout).To(MatchRegexp(`(?m)^Minimum Boot Volume Size:[ \t]+` + description + `[ \t]*$`))
+			},
+			Entry("shows a registered minimum", []string{"--minimum-boot-volume-size-gib", "30"}, new(int32(30)), "30", "30 GiB"),
+			Entry("shows an unset minimum", nil, nil, "-", "unset"),
+		)
+
+		It("rejects an explicitly supplied zero through the direct create command", func(ctx context.Context) {
+			home := loginCLI(ctx)
+			name := resourceFixtureName()
+			_, stderr, code := tool.RunCLI(ctx, home, "--tenant", "shared", "create", "diskimage", "--name", name,
+				"--source-ref", diskImageAPISourceRef, "--architecture", "amd64", "--minimum-boot-volume-size-gib", "0")
+			Expect(code).NotTo(Equal(0))
+			Expect(stderr).To(ContainSubstring(minimumField))
+			Expect(listByName(ctx, name)).To(BeEmpty())
+		})
+	})
 
 	It("filters disk images by architecture", func(ctx context.Context) {
 		client := publicv1.NewDiskImagesClient(tool.ExternalView().AdminConn())

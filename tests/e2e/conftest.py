@@ -31,11 +31,12 @@ from tests.e2e.core.keycloak_admin import (
     get_user_id,
     wait_for_organization,
 )
-from tests.e2e.core.lab_setup import ensure_external_ip_pool, ensure_lab_bmi_instance_type, ensure_lab_storage
 from tests.e2e.core.metering import MeteringCollector
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env, poll_until, run, run_unchecked
 from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.networking.setup import ensure_external_ip_pool, ensure_shared_bmi_instance_type
+from tests.e2e.storage.setup import ensure_storage_backend_and_tiers
 
 
 @pytest.fixture(scope="session")
@@ -180,8 +181,8 @@ def _quota_default_dimensions(default_storage_tier: str) -> tuple[str, ...]:
 
 
 @pytest.fixture(scope="session")
-def lab_storage(private_grpc: GRPCClient) -> None:
-    """Register the lab's storage backend and tiers; a no-op unless OSAC_STORAGE_BACKEND_ENDPOINT is set."""
+def shared_storage(private_grpc: GRPCClient) -> None:
+    """Register the storage backend and tiers; a no-op unless OSAC_STORAGE_BACKEND_ENDPOINT is set."""
     __tracebackhide__ = True  # the frame's locals hold the password
     endpoint = os.environ.get("OSAC_STORAGE_BACKEND_ENDPOINT", "").strip()
     if not endpoint:
@@ -191,7 +192,7 @@ def lab_storage(private_grpc: GRPCClient) -> None:
         value = os.environ.get(var, "").strip()
         return None if value in ("", "local") else value
 
-    ensure_lab_storage(
+    ensure_storage_backend_and_tiers(
         private_grpc,
         backend_name=env("OSAC_STORAGE_BACKEND_NAME", "vast-lab"),
         provider=env("OSAC_STORAGE_BACKEND_PROVIDER", "vast"),
@@ -204,7 +205,7 @@ def lab_storage(private_grpc: GRPCClient) -> None:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str, lab_storage: None) -> None:
+def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str, shared_storage: None) -> None:
     """Set generous default quota limits before the suite creates anything.
 
     Quota is enforced in the request path when the deployment enables it: a
@@ -424,8 +425,8 @@ def caas_disk_image_version(private_grpc: GRPCClient) -> str:
 
 
 @pytest.fixture(scope="session")
-def lab_external_ip_pool(private_grpc: GRPCClient) -> str | None:
-    """Ensure the lab's routed ExternalIPPool is READY; a no-op unless OSAC_EXTERNAL_IP_POOL_CIDR is set."""
+def shared_external_ip_pool(private_grpc: GRPCClient) -> str | None:
+    """Ensure the shared routed ExternalIPPool is READY; a no-op unless OSAC_EXTERNAL_IP_POOL_CIDR is set."""
     cidr = os.environ.get("OSAC_EXTERNAL_IP_POOL_CIDR", "").strip()
     if not cidr:
         return None
@@ -433,8 +434,8 @@ def lab_external_ip_pool(private_grpc: GRPCClient) -> str | None:
 
 
 @pytest.fixture(scope="session")
-def lab_bmi_instance_type(private_grpc: GRPCClient) -> str | None:
-    """Ensure the lab's BareMetalInstanceType; a no-op unless the type name and its host label are both set.
+def shared_bmi_instance_type(private_grpc: GRPCClient) -> str | None:
+    """Ensure the shared BareMetalInstanceType; a no-op unless the type name and its host label are both set.
 
     The one creator of that type, so every suite that resolves it (bmaas, references, networking)
     sees it whatever order the session runs them in.
@@ -443,7 +444,7 @@ def lab_bmi_instance_type(private_grpc: GRPCClient) -> str | None:
     host_label = os.environ.get("OSAC_BMI_INSTANCE_TYPE_HOST_LABEL", "").strip()
     if not name or not host_label:
         return None
-    ensure_lab_bmi_instance_type(
+    ensure_shared_bmi_instance_type(
         private_grpc,
         name=name,
         host_label=host_label,
@@ -455,7 +456,7 @@ def lab_bmi_instance_type(private_grpc: GRPCClient) -> str | None:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def ensure_tenants(quota_defaults: None, private_grpc: GRPCClient, lab_external_ip_pool: str | None) -> None:
+def ensure_tenants(quota_defaults: None, private_grpc: GRPCClient, shared_external_ip_pool: str | None) -> None:
     # The pool must be READY before a tenant onboards: default NAT needs it.
     for name in ("tenant1", "tenant2"):
         private_grpc.ensure_tenant(name=name)

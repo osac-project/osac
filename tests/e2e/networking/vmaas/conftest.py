@@ -6,13 +6,13 @@ import pytest
 
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.lab_setup import (
+from tests.e2e.core.metering import MeteringCollector
+from tests.e2e.networking.setup import (
     FABRIC_MANAGER_CONFIGMAP,
     K8S_MANAGER_CONFIGMAP,
     netris_evpn_install_problems,
     wait_for_ready_network_class,
 )
-from tests.e2e.core.metering import MeteringCollector
 from tests.e2e.vmaas.conftest import default_disk_image, default_instance_type, test_run_id  # noqa: F401
 
 

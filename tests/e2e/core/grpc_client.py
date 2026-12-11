@@ -1178,7 +1178,7 @@ class GRPCClient:
         """Register an OSAC-managed storage backend and return its id.
 
         A failure here carries the password in the request grpcurl echoes, so callers that
-        report it must redact it (see lab_setup.ensure_lab_storage).
+        report it must redact it (see tests.e2e.storage.setup.ensure_storage_backend_and_tiers).
         """
         __tracebackhide__ = True
         spec: dict[str, Any] = {"provider": provider, "endpoint": endpoint}

@@ -9,18 +9,18 @@ from unittest.mock import Mock, call
 
 import pytest
 
+from tests.e2e.caas.setup import wait_for_cluster_template
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
-from tests.e2e.core.lab_setup import (
+from tests.e2e.networking.setup import (
     POOL_READY_STATES,
     ensure_bmi_catalog_item,
     ensure_external_ip_pool,
-    ensure_lab_bmi_instance_type,
-    ensure_lab_storage,
+    ensure_shared_bmi_instance_type,
     netris_evpn_install_problems,
     wait_for_bmi_template,
-    wait_for_cluster_template,
     wait_for_ready_network_class,
 )
+from tests.e2e.storage.setup import ensure_storage_backend_and_tiers
 
 NAME = "netris-lab-public"
 CIDR = "198.51.100.24/29"
@@ -91,11 +91,11 @@ def test_pool_never_ready_times_out() -> None:
     assert grpc.get_external_ip_pool.call_count == 2
 
 
-def test_ensure_tenants_depends_on_lab_pool() -> None:
+def test_ensure_tenants_depends_on_shared_pool() -> None:
     conftest = importlib.import_module("tests.e2e.conftest")
 
     parameters = inspect.signature(conftest.ensure_tenants.__wrapped__).parameters
-    assert "lab_external_ip_pool" in parameters
+    assert "shared_external_ip_pool" in parameters
 
 
 def test_pool_create_race_adopts_the_winning_pool() -> None:
@@ -121,7 +121,7 @@ def test_pool_create_failure_without_a_matching_pool_is_raised() -> None:
         ensure_external_ip_pool(grpc, name=NAME, cidr=CIDR, retries=2, delay=0)
 
 
-def test_bmi_type_fixtures_depend_on_the_lab_creator() -> None:
+def test_bmi_type_fixtures_depend_on_the_shared_creator() -> None:
     modules = (
         "tests.e2e.networking.conftest",
         "tests.e2e.bmaas.conftest",
@@ -129,7 +129,7 @@ def test_bmi_type_fixtures_depend_on_the_lab_creator() -> None:
     )
     for module in modules:
         fixture = importlib.import_module(module).bmi_instance_type
-        assert "lab_bmi_instance_type" in inspect.signature(fixture.__wrapped__).parameters, module
+        assert "shared_bmi_instance_type" in inspect.signature(fixture.__wrapped__).parameters, module
 
 
 @pytest.mark.parametrize(
@@ -141,7 +141,7 @@ def test_bmi_type_fixtures_depend_on_the_lab_creator() -> None:
         {"OSAC_BMI_INSTANCE_TYPE": " ", "OSAC_BMI_INSTANCE_TYPE_HOST_LABEL": "a=b"},
     ],
 )
-def test_lab_bmi_instance_type_is_a_noop_without_both_vars(
+def test_shared_bmi_instance_type_is_a_noop_without_both_vars(
     monkeypatch: pytest.MonkeyPatch, environ: dict[str, str]
 ) -> None:
     conftest = importlib.import_module("tests.e2e.conftest")
@@ -151,12 +151,12 @@ def test_lab_bmi_instance_type_is_a_noop_without_both_vars(
         monkeypatch.setenv(key, value)
     grpc = Mock(spec=GRPCClient)
 
-    assert conftest.lab_bmi_instance_type.__wrapped__(grpc) is None
+    assert conftest.shared_bmi_instance_type.__wrapped__(grpc) is None
 
     grpc.ensure_bare_metal_instance_type.assert_not_called()
 
 
-def test_lab_bmi_instance_type_creates_the_type(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_shared_bmi_instance_type_creates_the_type(monkeypatch: pytest.MonkeyPatch) -> None:
     conftest = importlib.import_module("tests.e2e.conftest")
     monkeypatch.delenv("OSAC_BM_HOST_TYPE", raising=False)
     monkeypatch.setenv("OSAC_BMI_INSTANCE_TYPE", "default")
@@ -164,7 +164,7 @@ def test_lab_bmi_instance_type_creates_the_type(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("OSAC_BMI_NETWORK_INTERFACE", "eno1")
     grpc = Mock(spec=GRPCClient)
 
-    assert conftest.lab_bmi_instance_type.__wrapped__(grpc) == "default"
+    assert conftest.shared_bmi_instance_type.__wrapped__(grpc) == "default"
 
     kwargs = grpc.ensure_bare_metal_instance_type.call_args.kwargs
     assert kwargs["name"] == "default"
@@ -243,7 +243,7 @@ def test_catalog_item_other_failure_raises() -> None:
 def test_bmi_type_args() -> None:
     grpc = Mock(spec=GRPCClient)
 
-    ensure_lab_bmi_instance_type(
+    ensure_shared_bmi_instance_type(
         grpc,
         name="default",
         host_label="osac.openshift.io/host-type=default",
@@ -263,7 +263,7 @@ def test_bmi_type_args() -> None:
 
 def test_bmi_type_rejects_malformed_label() -> None:
     with pytest.raises(ValueError, match="key=value"):
-        ensure_lab_bmi_instance_type(
+        ensure_shared_bmi_instance_type(
             Mock(spec=GRPCClient), name="default", host_label="nokey", cores=4, memory_gb=8, network_interface="eth9"
         )
 
@@ -295,7 +295,7 @@ def _storage_grpc(backends: list[dict[str, Any]], existing_tiers: set[str] | Non
 def test_storage_backend_created_once() -> None:
     grpc = _storage_grpc([])
 
-    ensure_lab_storage(grpc, **BACKEND, nfs_tier=None, block_tier=None)
+    ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier=None, block_tier=None)
 
     grpc.create_storage_backend.assert_called_once_with(
         name="vast-lab", provider="vast", endpoint="192.168.16.60", username="admin", password=PASSWORD
@@ -305,7 +305,7 @@ def test_storage_backend_created_once() -> None:
 def test_storage_backend_reused() -> None:
     grpc = _storage_grpc([{"id": "b1", "metadata": {"name": "vast-lab"}}])
 
-    ensure_lab_storage(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier=None)
+    ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier=None)
 
     grpc.create_storage_backend.assert_not_called()
     grpc.create_storage_tier.assert_called_once_with(name="vast-nfs", backend_id="b1", protocol="STORAGE_PROTOCOL_NFS")
@@ -314,7 +314,7 @@ def test_storage_backend_reused() -> None:
 def test_tiers_created_with_protocols() -> None:
     grpc = _storage_grpc([])
 
-    ensure_lab_storage(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier="vast-block")
+    ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier="vast-block")
 
     assert grpc.create_storage_tier.call_args_list == [
         call(name="vast-nfs", backend_id="backend-new", protocol="STORAGE_PROTOCOL_NFS"),
@@ -325,7 +325,7 @@ def test_tiers_created_with_protocols() -> None:
 def test_existing_tier_skipped() -> None:
     grpc = _storage_grpc([], existing_tiers={"vast-nfs", "vast-block"})
 
-    ensure_lab_storage(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier="vast-block")
+    ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier="vast-block")
 
     grpc.create_storage_tier.assert_not_called()
 
@@ -336,7 +336,7 @@ def test_tier_already_exists_ok() -> None:
         1, "grpcurl", output="", stderr="Code: AlreadyExists"
     )
 
-    ensure_lab_storage(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier=None)
+    ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier=None)
 
 
 def test_backend_already_exists_is_reused() -> None:
@@ -346,7 +346,7 @@ def test_backend_already_exists_is_reused() -> None:
     )
     grpc.list_storage_backends.side_effect = [[], [{"id": "b9", "metadata": {"name": "vast-lab"}}]]
 
-    ensure_lab_storage(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier=None)
+    ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier=None)
 
     grpc.create_storage_tier.assert_called_once_with(name="vast-nfs", backend_id="b9", protocol="STORAGE_PROTOCOL_NFS")
 
@@ -362,7 +362,7 @@ def test_password_not_in_errors() -> None:
     )
 
     with pytest.raises(RuntimeError) as exc_info:
-        ensure_lab_storage(grpc, **BACKEND, nfs_tier=None, block_tier=None)
+        ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier=None, block_tier=None)
 
     assert PASSWORD not in str(exc_info.value)
     assert PASSWORD not in repr(exc_info.value)
@@ -411,7 +411,7 @@ def test_only_one_credential_is_refused(username: str, password: str) -> None:
     grpc = _storage_grpc([])
 
     with pytest.raises(ValueError, match="both username and password") as exc_info:
-        ensure_lab_storage(
+        ensure_storage_backend_and_tiers(
             grpc, **{**BACKEND, "username": username, "password": password}, nfs_tier=None, block_tier=None
         )
 
@@ -426,7 +426,9 @@ def test_empty_password_error_not_garbled() -> None:
     )
 
     with pytest.raises(RuntimeError) as exc_info:
-        ensure_lab_storage(grpc, **{**BACKEND, "username": "", "password": ""}, nfs_tier=None, block_tier=None)
+        ensure_storage_backend_and_tiers(
+            grpc, **{**BACKEND, "username": "", "password": ""}, nfs_tier=None, block_tier=None
+        )
 
     assert str(exc_info.value).endswith("Code: Internal")
     assert "***" not in str(exc_info.value)

@@ -215,6 +215,7 @@ import type {
   StorageTiersListRequest,
   StorageTiersUpdateRequest,
   StorageTiersUpdateResponse,
+  TenantBillingAssignmentsCreateRequest,
   TenantBillingAssignmentsListRequest,
   TenantBillingAssignmentsUpdateRequest,
   TenantsCreateRequest,
@@ -254,6 +255,7 @@ import {
   StorageTiersGetResponseSchema,
   StorageTiersListResponseSchema,
   TenantBillingAssignments,
+  TenantBillingAssignmentsCreateResponseSchema,
   TenantBillingAssignmentsListResponseSchema,
   TenantBillingAssignmentsUpdateResponseSchema,
   TenantsListResponseSchema,
@@ -577,6 +579,11 @@ export type MockTransportOverrides = {
   ) =>
     | MessageInitShape<typeof TenantBillingAssignmentsListResponseSchema>
     | Promise<MessageInitShape<typeof TenantBillingAssignmentsListResponseSchema>>;
+  onTenantBillingAssignmentCreate?: (
+    req: TenantBillingAssignmentsCreateRequest,
+  ) =>
+    | MessageInitShape<typeof TenantBillingAssignmentsCreateResponseSchema>
+    | Promise<MessageInitShape<typeof TenantBillingAssignmentsCreateResponseSchema>>;
   onTenantBillingAssignmentUpdate?: (
     req: TenantBillingAssignmentsUpdateRequest,
   ) =>
@@ -908,6 +915,7 @@ export const createMockConnectTransport = (
       router.service(TenantBillingAssignments, {
         list: (req) =>
           overrides.onTenantBillingAssignmentsList?.(req) ?? { items: [], size: 0, total: 0 },
+        create: (req) => overrides.onTenantBillingAssignmentCreate?.(req) ?? { object: req.object },
         update: (req) => overrides.onTenantBillingAssignmentUpdate?.(req) ?? { object: req.object },
       });
 

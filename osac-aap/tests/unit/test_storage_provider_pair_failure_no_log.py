@@ -1,4 +1,8 @@
-"""A provider task's no_log failure text must not reach the per-pair failure summary."""
+"""A provider task's no_log failure text must not reach the per-pair failure summary.
+
+This covers the summary only, not the whole job log: ansible-core 2.20 prints the
+failed provider task's own error despite no_log (ansible/ansible#87950).
+"""
 
 import json
 import os

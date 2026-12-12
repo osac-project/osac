@@ -12,7 +12,9 @@
 
   rescue:
     # A no_log task's message can hold a credential: the rescue sees it
-    # uncensored, so only its task name is recorded.
+    # uncensored, so only its task name is recorded. This keeps the message out
+    # of the summary only. ansible-core 2.20 still prints the failed task's own
+    # error in the job log (ansible/ansible#87950).
     - name: "Record the failed provider backend pair"
       ansible.builtin.set_fact:
         _failed_sc_pairs: >-
@@ -20,7 +22,7 @@
                'provider': _current_pair.provider,
                'backend_id': _current_pair.backend_id | string,
                'task': ansible_failed_task.name | default('unknown'),
-               'msg': 'output hidden by no_log'
+               'msg': 'message left out, no_log task'
                       if (ansible_failed_result._ansible_no_log | default(false) | bool)
                       else (ansible_failed_result.msg | default('unknown error'))
              }] }}

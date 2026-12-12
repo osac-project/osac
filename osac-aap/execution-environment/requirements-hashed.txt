@@ -1801,9 +1801,9 @@ python-ironicclient==6.0.0 \
     # via
     #   osac-aap (pyproject.toml)
     #   python-esiclient
-python-keystoneclient==5.8.0 \
-    --hash=sha256:0cc96cc719bbd8b1ca8fda71e38017dba3e87ebe3b479fcc9261a67e30b21b85 \
-    --hash=sha256:3ca87c67c404298ce862310b569f545a58acf75cd5685094c82f35320b3a355d
+python-keystoneclient==6.0.0 \
+    --hash=sha256:89377117dd65252af14f2ff47868087826977607636f131c01e52f9adee9774a \
+    --hash=sha256:d6ac3a09adf2319aaac5728e3bf7cbeaf952c295bd7831f1df9a573b25fbcf82
     # via
     #   python-openstackclient
 python-novaclient==17.4.0 \

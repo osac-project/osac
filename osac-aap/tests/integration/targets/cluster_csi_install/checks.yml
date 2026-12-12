@@ -202,7 +202,7 @@
       # A vendor's node plugin is its own DaemonSet, named after the vendor.
       - >-
         (cci_daemonsets | reject('equalto', 'osac-csi-node-csi-driver-node')
-         | map('regex_replace', '^osac-csi-node-csi-driver-([a-z]+)-node.*$', '\1') | unique | sort | list)
+         | map('replace', 'osac-csi-node-csi-driver-', '') | map('split', '-') | map('first') | unique | sort | list)
         == (cci_expect_vendors | dict2items | selectattr('value.enabled') | map(attribute='key') | sort | list)
       - cci_guest_workloads.results[1].resources | length == 0
     fail_msg: >-

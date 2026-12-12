@@ -1,0 +1,102 @@
+---
+# Gives the hub controller a kubeconfig for the guest ServiceAccount
+# osac-csi-hub-controller, which the guest node release creates and binds to
+# the controller ClusterRole. The token lives in a service-account-token Secret
+# on the guest; the kubeconfig built from it goes into a Secret in the hosted
+# control plane namespace on the hub. The kubeconfig is rebuilt from the same
+# token on every run, so a second run leaves the hub Secret unchanged.
+
+- name: Read the hub controller ServiceAccount on the guest
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ cluster_csi_install_guest_kubeconfig }}"
+    api_version: v1
+    kind: ServiceAccount
+    name: "{{ cluster_csi_install_hub_service_account }}"
+    namespace: "{{ cluster_csi_install_guest_namespace }}"
+  register: _cluster_csi_install_hub_sa
+
+- name: Fail when the guest node release did not create the hub controller ServiceAccount
+  ansible.builtin.fail:
+    msg: >-
+      ServiceAccount {{ cluster_csi_install_guest_namespace }}/{{ cluster_csi_install_hub_service_account }}
+      is missing on the guest; the csi-driver chart must support guestNode mode.
+  when: _cluster_csi_install_hub_sa.resources | length == 0
+
+- name: Ensure the token Secret of the hub controller ServiceAccount on the guest
+  kubernetes.core.k8s:
+    kubeconfig: "{{ cluster_csi_install_guest_kubeconfig }}"
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      type: kubernetes.io/service-account-token
+      metadata:
+        name: "{{ cluster_csi_install_hub_token_secret }}"
+        namespace: "{{ cluster_csi_install_guest_namespace }}"
+        labels:
+          app.kubernetes.io/managed-by: osac-aap
+          osac.openshift.io/tenant: "{{ _cluster_csi_install_tenant }}"
+        annotations:
+          kubernetes.io/service-account.name: "{{ cluster_csi_install_hub_service_account }}"
+  no_log: true
+
+- name: Wait for the guest to issue the hub controller token
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ cluster_csi_install_guest_kubeconfig }}"
+    api_version: v1
+    kind: Secret
+    name: "{{ cluster_csi_install_hub_token_secret }}"
+    namespace: "{{ cluster_csi_install_guest_namespace }}"
+  register: _cluster_csi_install_token_secret
+  until: >-
+    _cluster_csi_install_token_secret.resources | length == 1
+    and (_cluster_csi_install_token_secret.resources[0].data | default({}, true)).token | default('') | length > 0
+  retries: 30
+  delay: 2
+  no_log: true
+
+- name: Build the hub controller kubeconfig for the guest
+  ansible.builtin.set_fact:
+    _cluster_csi_install_guest_access_kubeconfig: >-
+      {{ {'apiVersion': 'v1',
+          'kind': 'Config',
+          'clusters': [{'name': 'guest',
+                        'cluster': {'server': _admin_cluster.server}
+                                   | combine({'certificate-authority-data': _ca_data} if _ca_data | length > 0 else {})
+                                   | combine({'insecure-skip-tls-verify': true}
+                                             if (_admin_cluster['insecure-skip-tls-verify'] | default(false) | bool) else {})}],
+          'users': [{'name': cluster_csi_install_hub_service_account,
+                     'user': {'token': _token_data.token | b64decode}}],
+          'contexts': [{'name': 'guest',
+                        'context': {'cluster': 'guest',
+                                    'user': cluster_csi_install_hub_service_account,
+                                    'namespace': cluster_csi_install_guest_namespace}}],
+          'current-context': 'guest'} | to_nice_yaml(indent=2) }}
+  vars:
+    _admin_config: "{{ cluster_csi_install_guest_kubeconfig_content | from_yaml }}"
+    _admin_context_name: "{{ _admin_config['current-context'] | default((_admin_config.contexts | first).name) }}"
+    _admin_context: >-
+      {{ (_admin_config.contexts | selectattr('name', 'equalto', _admin_context_name) | first).context }}
+    _admin_cluster: >-
+      {{ (_admin_config.clusters | selectattr('name', 'equalto', _admin_context.cluster) | first).cluster }}
+    _token_data: "{{ _cluster_csi_install_token_secret.resources[0].data }}"
+    _ca_data: >-
+      {{ _admin_cluster['certificate-authority-data'] | default(_token_data['ca.crt'] | default(''), true) }}
+  no_log: true
+
+- name: Write the guest kubeconfig Secret in the hosted control plane namespace
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      type: Opaque
+      metadata:
+        name: "{{ cluster_csi_install_guest_kubeconfig_secret }}"
+        namespace: "{{ _cluster_csi_install_hcp_namespace }}"
+        labels:
+          app.kubernetes.io/managed-by: osac-aap
+          osac.openshift.io/tenant: "{{ _cluster_csi_install_tenant }}"
+      data:
+        kubeconfig: "{{ _cluster_csi_install_guest_access_kubeconfig | b64encode }}"
+  no_log: true

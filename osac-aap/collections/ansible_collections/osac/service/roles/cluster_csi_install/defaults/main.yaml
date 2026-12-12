@@ -1,0 +1,65 @@
+---
+# csi-driver chart used for both halves: the hub controller release and the
+# guest node release (passed to osac.templates.osac_csi_storage install_driver
+# as osac_csi_driver_chart_ref and osac_csi_driver_chart_version). The chart must
+# support the hubController and guestNode modes.
+cluster_csi_install_chart_ref: oci://ghcr.io/osac-project/charts/csi-driver
+cluster_csi_install_chart_version: "0.0.1"
+
+# Hub controller release, installed in the hosted control plane namespace
+# <clusterReference.namespace>-<clusterReference.hostedClusterName>.
+cluster_csi_install_controller_release: osac-csi-controller
+# Wait for the hub controller Deployment to become available.
+cluster_csi_install_controller_wait: true
+# Extra Helm values for the hub controller release, for example image.tag or
+# controller.resources. Values the role computes take precedence.
+cluster_csi_install_controller_extra_values: {}
+# Extra Helm values for the guest node release, for example image.tag. Values
+# the role computes (mode) take precedence, and a vendors key is ignored: the
+# release keeps the vendors the cluster storage job installed.
+cluster_csi_install_node_extra_values: {}
+
+# Guest node release, installed in osac_csi_driver_namespace (osac-csi) on the
+# guest cluster.
+cluster_csi_install_node_release: osac-csi-node
+cluster_csi_install_guest_namespace: osac-csi
+
+# Guest ServiceAccount the hub controller acts as. The chart creates it in
+# guestNode mode and binds the controller ClusterRole to it.
+cluster_csi_install_hub_service_account: osac-csi-hub-controller
+# Long-lived token Secret for that ServiceAccount, in the guest namespace.
+cluster_csi_install_hub_token_secret: osac-csi-hub-controller-token
+
+# Secrets and ConfigMap the job writes in the hosted control plane namespace on
+# the hub.
+cluster_csi_install_guest_kubeconfig_secret: osac-csi-guest-kubeconfig
+cluster_csi_install_credentials_secret: osac-csi-driver-credentials
+cluster_csi_install_fulfillment_config_map: osac-csi-fulfillment-config
+
+# Hub source of the fulfillment issuer: the installer's fulfillment ConfigMap
+# (key OSAC_FULFILLMENT_ISSUER_URL) in the namespace the job runs in.
+cluster_csi_install_fulfillment_source_config_map: osac-fulfillment-config
+cluster_csi_install_fulfillment_source_namespace: "{{ lookup('env', 'POD_NAMESPACE') }}"
+
+# Fulfillment endpoint of the hub controller: the hub-internal service, the
+# same one the operator uses (operator.fulfillment.serverAddress). The hub
+# controller verifies it with the hub CA, so the host name must match a SAN of
+# the internal API certificate. <service>.<namespace> is one, resolves from any
+# namespace through the pod DNS search domains, and does not depend on the
+# cluster domain.
+cluster_csi_install_fulfillment_endpoint: "fulfillment-internal-api.{{ cluster_csi_install_fulfillment_source_namespace }}:8001"
+
+# Hub CA bundle the hub controller verifies fulfillment and the issuer with:
+# key cluster_csi_install_fulfillment_ca_source_key of ConfigMap
+# cluster_csi_install_fulfillment_ca_source_config_map in the source namespace,
+# copied under the same key into cluster_csi_install_fulfillment_ca_config_map
+# in the hosted control plane namespace.
+cluster_csi_install_fulfillment_ca_source_config_map: ca-bundle
+cluster_csi_install_fulfillment_ca_source_key: bundle.pem
+cluster_csi_install_fulfillment_ca_config_map: osac-csi-fulfillment-ca
+
+# Hub source of the OSAC CSI driver's Keycloak client secret.
+cluster_csi_install_keycloak_namespace: keycloak
+cluster_csi_install_keycloak_secret: keycloak-client-secrets
+cluster_csi_install_keycloak_secret_key: osac-csi-driver
+cluster_csi_install_keycloak_client_id: osac-csi-driver

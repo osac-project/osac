@@ -13,9 +13,9 @@ from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
     delete_instance_type_if_present,
     unique_name,
+    wait_for_compute_instance_deletion,
     wait_for_cr,
     wait_for_deletion,
-    wait_for_grpc_removal,
     wait_for_new_vmi,
     wait_for_provision,
     wait_for_restart,
@@ -323,13 +323,6 @@ def _resize_and_restart_compute_instance(
     )
 
 
-def _wait_for_compute_instance_deletion(*, grpc: GRPCClient, k8s: K8sClient, uuid: str, name: str | None) -> None:
-    if name is not None:
-        wait_for_deletion(k8s=k8s, name=name)
-    # The instance type stays in use until Fulfillment removes the instance record.
-    wait_for_grpc_removal(grpc=grpc, uuid=uuid)
-
-
 @pytest.fixture
 def running_compute_instance_factory(
     cli: OsacCLI,
@@ -363,7 +356,7 @@ def running_compute_instance_factory(
             _wait_for_configuration_applied(k8s_hub_client, name=ci_name, vcpus=vcpus, memory_gib=memory_gib)
         except Exception:
             cli.delete_compute_instance(uuid=ci_uuid)
-            _wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
             raise
         created.append((ci_uuid, ci_name))
         return ci_uuid, ci_name
@@ -372,7 +365,7 @@ def running_compute_instance_factory(
 
     for ci_uuid, ci_name in reversed(created):
         cli.delete_compute_instance(uuid=ci_uuid)
-        _wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
+        wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
 
 
 def test_compute_instance_happy_path(
@@ -416,7 +409,7 @@ def test_compute_instance_happy_path(
     finally:
         if ci_uuid is not None:
             cli.delete_compute_instance(uuid=ci_uuid)
-            _wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
 
 
 def test_compute_instance_deletion_protection(
@@ -453,7 +446,7 @@ def test_compute_instance_deletion_protection(
     finally:
         if ci_uuid is not None:
             cli.delete_compute_instance(uuid=ci_uuid)
-            _wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
+            wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
 
 
 def test_compute_instance_deprecated_warning(
@@ -496,7 +489,7 @@ def test_compute_instance_deprecated_warning(
     finally:
         if deprecated_ci_uuid is not None:
             cli.delete_compute_instance(uuid=deprecated_ci_uuid)
-            _wait_for_compute_instance_deletion(
+            wait_for_compute_instance_deletion(
                 grpc=grpc, k8s=k8s_hub_client, uuid=deprecated_ci_uuid, name=deprecated_ci_name
             )
 
@@ -559,7 +552,7 @@ def test_compute_instance_obsolete_instance_type(
                 cr_name = wait_for_cr(k8s=k8s_hub_client, uuid=ci_uuid)
             finally:
                 cli.delete_compute_instance(uuid=ci_uuid)
-                _wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=cr_name)
+                wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=cr_name)
         elif k8s_hub_client.is_present(resource="computeinstance", name=ci_name):
             pytest.fail(f"ComputeInstance CR {ci_name} leaked but UUID could not be parsed from output: {output}")
     assert rc != 0, f"create with OBSOLETE instance type should be rejected, got: {output}"
@@ -954,6 +947,6 @@ def test_compute_instance_resize_from_catalog_item(
         try:
             if ci_uuid is not None:
                 grpc.delete_compute_instance(ci_id=ci_uuid)
-                _wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
+                wait_for_compute_instance_deletion(grpc=grpc, k8s=k8s_hub_client, uuid=ci_uuid, name=ci_name)
         finally:
             grpc.delete_compute_instance_catalog_item(catalog_item_id=catalog_item_id)

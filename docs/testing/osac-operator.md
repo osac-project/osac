@@ -24,6 +24,152 @@ The CI job runs the installer's Kind target with the operator suite
 | Contract | `test/contract/` | Helm RBAC templates vs permission contract | No deployed operator/provider. |
 | E2E | `../tests/e2e/` | Cross-component fulfillment journeys | Environment/provider-dependent. |
 
+## VM create/delete simulation
+
+From `osac-operator/`, select the `computeinstance-dst` Ginkgo label to run
+the lifecycle, scheduler, and persistence specs without Envtest. Verbose Go and Ginkgo
+output includes the event trace.
+
+```bash
+go test ./internal/controller -run '^TestControllers$' -count=1 -v \
+  -args -ginkgo.label-filter=computeinstance-dst -ginkgo.fail-on-empty -ginkgo.v \
+  -dst-seed=17 -dst-revision="$(git rev-parse HEAD)"
+```
+
+For a single lifecycle scenario, add
+`-ginkgo.focus='ComputeInstance DST create-delete$'` or
+`-ginkgo.focus='ComputeInstance DST delete-before-launch$'`.
+Use the recorded seed and revision and restore the same source, including
+any local edits.
+
+These unit tests drive the production ComputeInstance reconciler and AAP
+task engine with virtual time. Kubernetes persistence, AAP jobs, and KubeVirt
+progression are simulated. The baseline uses a ready tenant and disabled
+provider networking. It requires no Envtest assets, running services, or
+credentials. Envtest and deployed lifecycle suites cover their own boundaries.
+
+### Persistence failures
+
+The simulation injects a rejection before commit, a competing resource
+version, and response loss after commit. It also drives a temporary
+authoritative cleanup read failure while the target cache lags. The
+scenarios check that retries recover the persisted job ID and that the
+ComputeInstance finalizer remains while owned resources are present.
+
+Run the matching real Kubernetes API and etcd checks in the existing
+controller Envtest suite. Set `KUBEBUILDER_ASSETS` to the Envtest assets
+prepared by `make test`, then run from `osac-operator/`:
+
+```bash
+go test ./internal/controller -run '^TestControllers$' -count=1 \
+  -args -ginkgo.label-filter=computeinstance-persistence-fidelity -ginkgo.fail-on-empty
+```
+
+| Modeled behavior | Envtest evidence |
+|---|---|
+| Resource versions and separate status and metadata writes | A successful status write advances the version and preserves annotations. Stale status and metadata writes conflict. A metadata write preserves status. |
+| Deletion timestamps, finalizers, and object identity | The API retains a terminating object with its UID and finalizer, then removes it after finalizer release. Writes from the old version cannot mutate its replacement. |
+| Authoritative cleanup reads | Real API reads cover VM and VMI names and labels on owned Pods, Secrets, and DataVolumes. API observations govern cleanup while the target cache is controlled by the test. |
+
+The modeled store guards against a fake resource-version collision across
+replacements. Envtest checks stale versions from actual replacements.
+The simulation injects response loss and cache lag in its adapters. Envtest
+does not simulate transport failure or establish cache propagation timing.
+A separate Envtest control plane serves a minimal DataVolume CRD to check
+namespace and label filtering when the CDI API is present. The shared
+control plane checks cleanup with the CDI API absent. These checks cover
+Kubernetes API persistence and selection. CDI reconciliation, storage
+provisioning, AAP, and guest progression remain outside their scope.
+
+### Uncertain provider jobs and restarts
+
+The standalone label also runs the deletion and restart schedules. Add
+`-ginkgo.focus='ComputeInstance DST uncertain jobs and restarts'` to the
+same command to replay just these schedules. The test names identify the
+provider-call, reconcile, or persisted-state checkpoint under test.
+
+The production reconciler and task engine are reconstructed from fresh
+in-memory state at restart. The simulated Kubernetes store, accepted AAP
+operations, and provider resources survive. The provider model separates
+accepted launches from visible jobs and accepted cancellations from
+terminal completion. In the immediate-cancellation model, cancellation stops
+queued success transitions and resource creation. The late-provision model
+keeps cancellation acknowledgement separate from eventual completion.
+Its operation ledger tracks whether any accepted
+launch can still create resources, including jobs temporarily hidden
+from the controller. The tests also verify that a failed deprovision
+job retries without changing resource ownership.
+
+The delayed discovery case becomes visible within the production job
+discovery timeout. These scenarios exercise the operator against a
+deterministic AAP model. Live AAP cancellation, visibility, and retry
+behavior require separate provider evidence.
+
+### Ownership and oracle checks
+
+Use `-ginkgo.focus='ComputeInstance DST ownership checks'` with the
+standalone label to replay the replacement and oracle self-checks. The
+production reconciler processes a delayed reconcile key and a stale
+terminating snapshot after a VM is recreated with a new API ID and UID.
+
+The simulated provider repeats cleanup from the old request using its
+saved resource UIDs. Its UID check is a model assumption. The tests
+verify that the replacement remains unchanged during that replay and
+that the oracle detects a stale effect if it bypasses the UID check.
+The harness compares other-tenant sentinel resources after each
+scheduled event.
+
+Separate records of accepted jobs and resource creation let the oracle
+detect missing provider accounting. The self-checks also demonstrate that
+the oracle rejects early finalizer removal with live resources or an
+accepted job that can still create them. These are controlled simulation
+checks. Live AAP ownership, tenant authorization, and guest isolation
+require separate evidence.
+
+### Run the seed corpus and replay a failure
+
+Run from `osac-operator/` with the Go toolchain and Git. Add
+`-dst-corpus` to run the fixed schedules with all 100 checked-in seeds
+(1 through 100). This option uses the whole seed list. The normal
+`make test` run uses a single seed.
+
+```bash
+/usr/bin/time -p go test ./internal/controller -run '^TestControllers$' -count=1 -v \
+  -args -ginkgo.label-filter=computeinstance-dst -ginkgo.fail-on-empty -ginkgo.v \
+  -dst-corpus -dst-revision="$(git rev-parse HEAD)"
+```
+
+The corpus replays each schedule and seed twice and compares the
+normalized outcome and virtual-time trace. The trial run selected
+44 specs, including 42 seeded scenarios (8,400 executions) and two
+fixed persistence-model checks. It took 28.6 seconds in Ginkgo and
+36.9 seconds wall time including Go invocation on the development host.
+Wall time is reported outside the compared traces.
+
+To reproduce a saved failure, restore its source revision and any local
+edits. Copy the seed from the trace and select the scenario by its Ginkgo
+spec description. For example:
+
+```bash
+go test ./internal/controller -run '^TestControllers$' -count=1 -v \
+  -args -ginkgo.label-filter=computeinstance-dst -ginkgo.fail-on-empty -ginkgo.v \
+  -ginkgo.focus='recovers a hidden accepted job' \
+  -dst-seed=17 -dst-revision="$(git rev-parse HEAD)"
+```
+
+The trace records the scenario, seed, revision, simulator settings,
+resource and job identities, and event order. Fault schedules are defined
+by the selected spec at that revision. After the scenario stops injecting
+faults, the same scheduler delivers pending work in virtual-time order.
+The seed selects among equal-time events. Each simulation allows 2,000
+events and one hour of virtual time across all drain calls. A run with
+work remaining after reaching a bound fails. The diagnostic includes
+outstanding events, faults, resources, and create-capable jobs.
+
+Keep a failing seed and trace with a separate bug investigation. The passing
+corpus covers its modeled schedules and does not establish safety for arbitrary
+provider visibility delays or provide live AAP, KubeVirt, or Fulfillment evidence.
+
 ## Coverage boundaries
 
 The Kind operator leg disables provider networking and Fulfillment: it proves

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-import subprocess
 from collections.abc import Callable
 from uuid import uuid4
 
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
+    wait_for_grpc_absence,
     wait_for_security_group_deletion,
     wait_for_subnet_cr,
     wait_for_subnet_deletion,
@@ -15,20 +15,29 @@ from tests.e2e.core.helpers import (
     wait_for_virtual_network_ready,
 )
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
-# grpcurl adds 64 to gRPC status codes when exiting after a failed RPC.
-_GRPCURL_NOT_FOUND_EXIT_CODE = 64 + 5
+
+class SubnetCreationError(RuntimeError):
+    def __init__(self, subnet_id: str, subnet_cr_name: str | None, rollback_confirmed: bool, cause: Exception) -> None:
+        rollback = "succeeded" if rollback_confirmed else "failed"
+        super().__init__(f"Subnet creation failed and rollback {rollback}: {cause}")
+        self.subnet_id = subnet_id
+        self.subnet_cr_name = subnet_cr_name
+        self.rollback_confirmed = rollback_confirmed
 
 
 def create_and_wait_for_virtual_network(
-    grpc: GRPCClient, k8s_hub_client: K8sClient, name: str, ipv4_cidr: str
+    grpc: GRPCClient, k8s_hub_client: K8sClient, name: str, ipv4_cidr: str, project: str | None = None
 ) -> tuple[str, str]:
-    virtual_network_id = grpc.create_virtual_network(name=name, ipv4_cidr=ipv4_cidr)
-    virtual_network_cr_name = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=virtual_network_id)
-    wait_for_virtual_network_ready(k8s=k8s_hub_client, name=virtual_network_cr_name)
-    return virtual_network_id, virtual_network_cr_name
+    virtual_network_id = grpc.create_virtual_network(name=name, ipv4_cidr=ipv4_cidr, project=project)
+    try:
+        virtual_network_cr_name = wait_for_virtual_network_cr(k8s=k8s_hub_client, uuid=virtual_network_id)
+        wait_for_virtual_network_ready(k8s=k8s_hub_client, name=virtual_network_cr_name)
+        return virtual_network_id, virtual_network_cr_name
+    except Exception:
+        delete_and_wait_for_virtual_network(grpc, k8s_hub_client, virtual_network_id, None)
+        raise
 
 
 def create_and_wait_for_subnet(
@@ -37,9 +46,12 @@ def create_and_wait_for_subnet(
     virtual_network_id: str,
     ipv4_cidr: str,
     name_prefix: str = "test-subnet",
+    project: str | None = None,
 ) -> tuple[str, str]:
     subnet_name = f"{name_prefix}-{uuid4().hex[:8]}"
-    subnet_id = grpc.create_subnet(name=subnet_name, virtual_network=virtual_network_id, ipv4_cidr=ipv4_cidr)
+    subnet_id = grpc.create_subnet(
+        name=subnet_name, virtual_network=virtual_network_id, ipv4_cidr=ipv4_cidr, project=project
+    )
     subnet_cr_name: str | None = None
     try:
         subnet_cr_name = wait_for_subnet_cr(k8s=k8s_hub_client, uuid=subnet_id)
@@ -48,9 +60,13 @@ def create_and_wait_for_subnet(
         assert subnet["object"]["metadata"]["name"] == subnet_name
         wait_for_subnet_ready(k8s=k8s_hub_client, name=subnet_cr_name)
         return subnet_id, subnet_cr_name
-    except Exception:
-        delete_and_wait_for_subnet(grpc, k8s_hub_client, subnet_id, subnet_cr_name)
-        raise
+    except Exception as exc:
+        rollback_confirmed = True
+        try:
+            delete_and_wait_for_subnet(grpc, k8s_hub_client, subnet_id, subnet_cr_name)
+        except Exception:
+            rollback_confirmed = False
+        raise SubnetCreationError(subnet_id, subnet_cr_name, rollback_confirmed, exc) from exc
 
 
 def delete_and_wait_for_subnet(
@@ -117,24 +133,14 @@ def _delete_and_wait_for_network_resource(
     wait_for_cr_deletion: Callable[[], None] | None,
     get_resource: Callable[[], object],
 ) -> None:
-    def is_removed() -> bool:
-        try:
-            get_resource()
-        except subprocess.CalledProcessError as exc:
-            if exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE:
-                return True
-            raise
-        return False
-
     delete()
     if wait_for_cr_deletion is not None:
         wait_for_cr_deletion()
-    poll_until(
-        fn=is_removed,
-        until=lambda v: v is True,
-        retries=30,
-        delay=5,
+    wait_for_grpc_absence(
+        get_resource=get_resource,
         description=f"{resource_kind} {resource_id} removal from API",
         resource_kind=resource_kind,
         resource_id=resource_id,
+        retries=30,
+        delay=5,
     )

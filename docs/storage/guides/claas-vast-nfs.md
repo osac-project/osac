@@ -57,11 +57,18 @@ check it, and [what to hand over](claas-vast-file-prerequisites.md#what-to-hand-
 
 ### In OSAC
 
-All of these are done by the CSP. The `osac` CLI steps use the private API:
-log in with `osac login --private` against the `fulfillment-internal-api`
-route, as in the
-[tenant identity guide](../../guides/tenant-identity-and-access-guide.md#flow-0--session-exports).
+All of these are done by the CSP. The `osac` CLI steps use the private API,
+through the `fulfillment-internal-api` route, as the `admin` ServiceAccount in
+the OSAC namespace:
+
+```shell
+OSAC_TOKEN=$(oc create token admin -n <osac-namespace> --duration 8h) \
+  osac login --address fulfillment-internal-api-<osac-namespace>.<cluster domain>:443 --private
+```
+
 The public `fulfillment-api` route answers these calls with `Unimplemented`.
+For more on admin access, see the
+[tenant identity guide](../../guides/tenant-identity-and-access-guide.md#flow-0--session-exports).
 
 | Step | How |
 |---|---|
@@ -78,11 +85,23 @@ The tenant's settings are one Secret per OSAC tenant and backend, named
 `<tenant>--<backend>`. Use placeholders like the ones in the onboarding
 guide; never put a real password in a file you keep.
 
-Secret `config-as-code-ig` is in the OSAC namespace, and no chart value sets
-these three keys. Add them to the Secret; the next config-as-code run, hourly,
-writes them into the `osac-install-cluster-csi` job template. Do not edit the
-job template's extra variables by hand: the next config-as-code run resets
-them.
+No chart value sets these three keys. Add them to Secret `config-as-code-ig` in
+the OSAC namespace. With the install job managing `csi-backends`:
+
+```shell
+oc -n <osac-namespace> patch secret config-as-code-ig --type=merge -p '{"stringData":{
+  "OSAC_CLUSTER_CSI_INSTALL_VAST_NFS_ENABLED":"true",
+  "OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_ENABLED":"true",
+  "OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_CHART_VERSION":"<csi-backends chart version>"}}'
+```
+
+The hourly config-as-code run writes them into the `osac-install-cluster-csi`
+job template. To apply them now, launch `osac-config-as-code` in AAP
+(Templates, `osac-config-as-code`, Launch). The job template's extra
+variables then show `cluster_csi_install_vast_nfs_enabled: true`. Do not edit
+those extra variables by hand: the next config-as-code run resets them.
+Check the Secret again after upgrading OSAC. The template names above use the
+default AAP prefix, `osac`.
 
 The install job installs the `csi-driver` chart version pinned in the
 `cluster_csi_install` role, and the driver image comes from that chart. An
@@ -97,29 +116,39 @@ Quota enforcement is off by default (`global.quota.enabled: false`). When it
 is on, a dimension with no tenant limit and no default limit has a limit of 0,
 and every volume is refused with `FailedPrecondition`, reason
 `QUOTA_EXCEEDED`. Give the tenant two limits, one for the number of volumes
-and one for the tier's capacity in GiB. Create each with the private
-QuotaLimits API (`QuotaLimits/Create`, or `POST
-/api/private/v1/quota_limits`), or set the same dimensions for every tenant
-with the QuotaDefaultLimits API (`/api/private/v1/quota_default_limits`):
+and one for the tier's capacity in GiB. Save as `quota.yaml`:
 
-```json
-{
-  "metadata": {"name": "acme-storage-volumes", "tenant": "acme"},
-  "spec": {"dimension": "storage.volumes", "value": 10, "scope": "QUOTA_SCOPE_TENANT"}
-}
+```yaml
+"@type": type.googleapis.com/osac.private.v1.QuotaLimit
+metadata:
+  name: acme-storage-volumes
+  tenant: acme
+spec:
+  dimension: storage.volumes
+  value: 10
+  scope: QUOTA_SCOPE_TENANT
+---
+"@type": type.googleapis.com/osac.private.v1.QuotaLimit
+metadata:
+  name: acme-storage-gold-gib
+  tenant: acme
+spec:
+  dimension: storage.gold.gib
+  value: 100
+  scope: QUOTA_SCOPE_TENANT
 ```
 
-```json
-{
-  "metadata": {"name": "acme-storage-gold-gib", "tenant": "acme"},
-  "spec": {"dimension": "storage.gold.gib", "value": 100, "scope": "QUOTA_SCOPE_TENANT"}
-}
+```shell
+osac create -f quota.yaml
 ```
 
-The tenant's clusters need their own limits too, such as
+Each limit prints `Created quotalimit with name '...' and identifier '...'`.
+
+The tenant's clusters need their own limits in the same form, such as
 `network.virtual_networks`, `caas.control_planes` and
 `bare_metal.instances.<instance type>`. Set them before the tenant's first
-cluster.
+cluster. To set a dimension for every tenant instead, use the
+QuotaDefaultLimits API (`/api/private/v1/quota_default_limits`).
 
 ### Network
 
@@ -288,7 +317,9 @@ oc -n nfs-demo wait pod/writer pod/reader --for=condition=Ready --timeout=300s
 oc -n nfs-demo exec reader -- cat /data/demo.txt
 ```
 
-Expected: `hello-from-writer`. The mount inside either pod is the share:
+Expected: `hello-from-writer`. With the cluster-admin kubeconfig the pods run
+as root, and VAST's default view policy squashes root, so the file is owned by
+65534 (nobody). The mount inside either pod is the share:
 
 ```shell
 oc -n nfs-demo exec reader -- grep ' /data ' /proc/mounts
@@ -313,9 +344,18 @@ oc -n <osac-namespace> get vol <volume id> \
   -o jsonpath='{.metadata.annotations.osac\.openshift\.io/tenant}{"\n"}'
 ```
 
-On VAST, as the tenant admin, find the view whose path is
-`<root_export>/<volume id>`. Its `tenant_name` is the VAST tenant from the
-tenant's settings, and a quota exists for the same path.
+On VAST, read the view and the quota at `<root_export>/<volume id>` as a VMS
+admin (`curl` prompts for the password):
+
+```shell
+curl --fail -u '<vms-admin>' "https://<vms-address>/api/v1/views/?path=<root_export>/<volume id>"
+curl --fail -u '<vms-admin>' "https://<vms-address>/api/v1/quotas/?path=<root_export>/<volume id>"
+```
+
+Expected: one view whose `tenant_name` is the VAST tenant from the tenant's
+settings and whose `policy` is its `view_policy`, and one quota whose
+`hard_limit` is the claim size in bytes. Add `--cacert <ca-file>` if VMS uses a
+private certificate authority.
 
 ### Delete and confirm cleanup
 
@@ -328,7 +368,7 @@ oc get pv "$PV"
 ```
 
 Expected: the PV is not found. As the CSP, the Volume is gone from the hub,
-and VAST has no view or quota left for that path:
+and both VAST queries above return `[]`:
 
 ```shell
 oc -n <osac-namespace> get vol <volume id>
@@ -343,7 +383,7 @@ VAST.
 
 | Question | Who | Check |
 |---|---|---|
-| Is the CSI driver installed for this cluster? | CSP | `oc -n <osac-namespace> get cord -l osac.openshift.io/clusterorder-uuid=<cluster id> -o jsonpath='{.items[0].status.conditions}'`, condition `CSIDriverReady`. The cluster id is the `id` that `osac get clusters -o json` shows for the cluster. Job history is in `status.csiInstallJobs` |
+| Is the CSI driver installed for this cluster? | CSP | `oc -n <osac-namespace> get cord -l osac.openshift.io/clusterorder-uuid=<cluster id> -o jsonpath='{.items[0].status.conditions}'`, condition `CSIDriverReady`. The cluster id is in the ID column of `osac get clusters`. Job history is in `status.csiInstallJobs` |
 | Is the StorageClass ready? | CSP | Same command, condition `ClusterStorageReady`. Job history is in `status.clusterStorageJobs` |
 | Is the StorageClass there? | Tenant | `oc get storageclass -l osac.openshift.io/tenant=<tenant>` |
 | Why is my claim Pending? | Tenant | `oc describe pvc <name>`. Events come from `csi.osac.openshift.io` |

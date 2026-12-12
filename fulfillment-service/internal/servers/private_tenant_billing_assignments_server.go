@@ -194,8 +194,12 @@ func (s *PrivateTenantBillingAssignmentsServer) List(ctx context.Context,
 		s.logger.ErrorContext(ctx, "Failed to list tenant billing assignments", slog.Any("error", err))
 		return nil, status.Errorf(codes.Internal, "failed to list tenant billing assignments")
 	}
+	items := make([]*privatev1.TenantBillingAssignment, len(page.GetItems()))
+	for i, item := range page.GetItems() {
+		items[i] = withComputedTenantBillingAssignmentReason(item)
+	}
 	return privatev1.TenantBillingAssignmentsListResponse_builder{
-		Size: page.GetSize(), Total: page.GetTotal(), Items: page.GetItems(),
+		Size: page.GetSize(), Total: page.GetTotal(), Items: items,
 	}.Build(), nil
 }
 
@@ -225,7 +229,7 @@ func (s *PrivateTenantBillingAssignmentsServer) Get(ctx context.Context,
 		return nil, status.Errorf(codes.Internal, "failed to get tenant billing assignment")
 	}
 	return privatev1.TenantBillingAssignmentsGetResponse_builder{
-		Object: stored,
+		Object: withComputedTenantBillingAssignmentReason(stored),
 	}.Build(), nil
 }
 
@@ -334,7 +338,7 @@ func (s *PrivateTenantBillingAssignmentsServer) Create(ctx context.Context,
 	}
 
 	return privatev1.TenantBillingAssignmentsCreateResponse_builder{
-		Object: row,
+		Object: withComputedTenantBillingAssignmentReason(row),
 	}.Build(), nil
 }
 
@@ -500,7 +504,9 @@ func (s *PrivateTenantBillingAssignmentsServer) Update(ctx context.Context,
 		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
 	if emptyMask {
-		return privatev1.TenantBillingAssignmentsUpdateResponse_builder{Object: existing}.Build(), nil
+		return privatev1.TenantBillingAssignmentsUpdateResponse_builder{
+			Object: withComputedTenantBillingAssignmentReason(existing),
+		}.Build(), nil
 	}
 	merged, err = s.canonicalAssignment(ctx, merged)
 	if err != nil {
@@ -515,7 +521,7 @@ func (s *PrivateTenantBillingAssignmentsServer) Update(ctx context.Context,
 	}
 
 	return privatev1.TenantBillingAssignmentsUpdateResponse_builder{
-		Object: row,
+		Object: withComputedTenantBillingAssignmentReason(row),
 	}.Build(), nil
 }
 
@@ -1024,6 +1030,26 @@ func mapTenantBillingAssignmentConnectionState(state string) privatev1.TenantBil
 	default:
 		return privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_UNSPECIFIED
 	}
+}
+
+func withComputedTenantBillingAssignmentReason(
+	assignment *privatev1.TenantBillingAssignment,
+) *privatev1.TenantBillingAssignment {
+	if assignment == nil {
+		return nil
+	}
+	result := proto.Clone(assignment).(*privatev1.TenantBillingAssignment)
+	assignmentStatus := result.GetStatus()
+	if assignmentStatus == nil {
+		return result
+	}
+	reason := privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED
+	if assignmentStatus.GetConnectionState() == privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING &&
+		assignmentStatus.GetEffectiveToTimestamp() == nil {
+		reason = privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION
+	}
+	assignmentStatus.SetReason(reason)
+	return result
 }
 
 // failedPreconditionWithReason builds a FAILED_PRECONDITION status carrying reason in its ErrorInfo detail.

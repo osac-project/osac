@@ -701,6 +701,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(created.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			Expect(created.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION))
 			Expect(adapter.writes).To(BeZero())
 			var count int
 			Expect(testPool.QueryRow(ctx, `select count(*) from tenant_billing_assignments`).Scan(&count)).To(Succeed())
@@ -717,6 +719,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			Expect(resp.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION))
 			Expect(resp.GetObject().GetStatus().GetMessage()).To(ContainSubstring("set externalId on the account in the provider"))
 			Expect(resp.GetObject().GetMetadata().GetTenant()).To(Equal(testTenant))
 			Expect(resp.GetObject().GetSpec().GetBillingAccount().GetId()).To(Equal(account))
@@ -769,6 +773,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			Expect(resp.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION))
 			Expect(resp.GetObject().GetStatus().GetMessage()).To(ContainSubstring(billing.ReasonProviderCorrelationWriteUnsupported))
 		})
 
@@ -794,6 +800,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			Expect(resp.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION))
 			Expect(fake.Count("SetCorrelationValue")).To(BeZero())
 		})
 
@@ -1391,6 +1399,13 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			created, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, account1, "asg-1"))
 			Expect(err).ToNot(HaveOccurred())
 			firstID := created.GetObject().GetId()
+			current, getErr := billingRPC(adminCtx(), server.Get,
+				privatev1.TenantBillingAssignmentsGetRequest_builder{Id: firstID}.Build())
+			Expect(getErr).NotTo(HaveOccurred())
+			Expect(current.GetObject().GetStatus().GetConnectionState()).To(Equal(
+				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			Expect(current.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION))
 
 			updated, err := billingRPC(adminCtx(), server.Update, updateRequest(firstID, testTenant, account2))
 			Expect(err).ToNot(HaveOccurred())
@@ -1400,6 +1415,13 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			closedRow, getErr := server.bindings.Get().SetId(firstID).Do(ctx)
 			Expect(getErr).ToNot(HaveOccurred())
 			Expect(closedRow.GetObject().GetStatus().GetEffectiveToTimestamp()).ToNot(BeNil())
+			closed, getErr := billingRPC(adminCtx(), server.Get,
+				privatev1.TenantBillingAssignmentsGetRequest_builder{Id: firstID}.Build())
+			Expect(getErr).NotTo(HaveOccurred())
+			Expect(closed.GetObject().GetStatus().GetConnectionState()).To(Equal(
+				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			Expect(closed.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED))
 
 			active, getErr := server.bindings.List().SetLimit(1).SetFilter(`this.metadata.tenant == "test-tenant" && !has(this.status.effective_to_timestamp)`).Do(ctx)
 			Expect(getErr).ToNot(HaveOccurred())
@@ -1416,6 +1438,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(created.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			Expect(created.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION))
 			pendingID := created.GetObject().GetId()
 
 			// The admin sets the provider's externalId to the OSAC-stored value and resubmits Update. The fake
@@ -1433,6 +1457,15 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(proto.Equal(updated.GetObject().GetStatus().GetEffectiveFromTimestamp(), created.GetObject().GetStatus().GetEffectiveFromTimestamp())).To(BeTrue())
 			Expect(updated.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED))
+			Expect(updated.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED))
+			connected, getErr := billingRPC(adminCtx(), server2.Get,
+				privatev1.TenantBillingAssignmentsGetRequest_builder{Id: pendingID}.Build())
+			Expect(getErr).NotTo(HaveOccurred())
+			Expect(connected.GetObject().GetStatus().GetConnectionState()).To(Equal(
+				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED))
+			Expect(connected.GetObject().GetStatus().GetReason()).To(Equal(
+				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED))
 
 			closedRow, getErr := server.bindings.Get().SetId(pendingID).Do(ctx)
 			Expect(getErr).ToNot(HaveOccurred())

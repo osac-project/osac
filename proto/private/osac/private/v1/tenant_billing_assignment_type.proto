@@ -44,6 +44,15 @@ enum TenantBillingAssignmentConnectionState {
   TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_FAILED = 3;
 }
 
+// Machine-readable classification for a tenant billing assignment.
+enum TenantBillingAssignmentReason {
+  // No reason was specified.
+  TENANT_BILLING_ASSIGNMENT_REASON_UNSPECIFIED = 0;
+
+  // The assignment needs manual provider-side remediation before it can connect.
+  TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION = 1;
+}
+
 // Desired tenant and billing-account association for one assignment interval.
 message TenantBillingAssignmentSpec {
   // Discovered account assigned to the tenant for this interval, resolved to its immutable OSAC id and stable name.
@@ -71,9 +80,12 @@ message TenantBillingAssignmentStatus {
   // Intervals are [from, to); a closed zero-length interval is allowed. Absence means current, not unknown history.
   google.protobuf.Timestamp effective_to_timestamp = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Optional detail, such as the PENDING remediation and its stable reason
-  // (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED), or the tenant-deletion tombstone. Empty on connected success.
+  // Optional human-readable detail for pending remediation or the tenant-deletion tombstone. Use reason for
+  // machine-readable classification. Empty on connected success.
   string message = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Machine-readable reason for a PENDING assignment. Computed from connection_state and effective_to_timestamp; not stored.
+  TenantBillingAssignmentReason reason = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   reserved "effective_from", "effective_to";
 }

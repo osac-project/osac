@@ -100,10 +100,9 @@ operator:
     vast/nfs: vast-csi-controller-nfs.osac-csi-backends.svc:50051
 ```
 
-Nothing else turns VAST on. OSAC installs the VAST pieces when the tenant has a
-VAST NFS tier: the tenant storage backend job adds the VAST NFS controller to
-the shared `csi-backends` release on the hub, and the cluster storage job adds
-the VAST NFS node plugin to the hosted cluster.
+Nothing else turns VAST on. When the tenant has a VAST NFS tier, OSAC adds the
+VAST NFS controller to the shared `csi-backends` release on the hub and the
+VAST NFS node plugin to the hosted cluster.
 
 ### Quota limits
 

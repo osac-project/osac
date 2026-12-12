@@ -177,6 +177,13 @@ describe('VmActionsMenu', () => {
       expect(consoleItem).toHaveAttribute('target', '_blank');
       expect(consoleItem).toHaveAttribute('rel', 'noopener noreferrer');
     });
+
+    it('keeps the console available while the VM is deleting', async () => {
+      const { user } = renderActions(makeVm(ComputeInstanceState.DELETING));
+      await openMenu(user);
+
+      expectOpenConsoleEnabled();
+    });
   });
 
   describe('delete', () => {

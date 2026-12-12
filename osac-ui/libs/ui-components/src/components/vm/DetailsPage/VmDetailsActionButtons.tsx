@@ -11,6 +11,7 @@ import { ComputeInstanceState } from '@osac/types';
 import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
 
 import { useVmPowerAction } from '../useVmPowerAction';
+import { isConsoleAvailable } from '../utils';
 import VmDeleteConfirmModal from '../VmDeleteConfirmModal';
 
 interface VmDetailsActionButtonsProps {
@@ -30,7 +31,7 @@ const VmDetailsActionButtons = ({ vm, onOpenConsole }: VmDetailsActionButtonsPro
     state === ComputeInstanceState.RUNNING ||
     state === ComputeInstanceState.PAUSED ||
     state === ComputeInstanceState.FAILED;
-  const canOpenConsole = state === ComputeInstanceState.RUNNING;
+  const canOpenConsole = isConsoleAvailable(state);
   const canDelete = state !== ComputeInstanceState.DELETING;
 
   return (

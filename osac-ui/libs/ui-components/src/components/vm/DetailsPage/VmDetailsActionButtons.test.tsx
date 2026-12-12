@@ -28,6 +28,11 @@ const failedVm = {
   status: { state: ComputeInstanceState.FAILED },
 } as ComputeInstance;
 
+const deletingVm = {
+  ...vm,
+  status: { state: ComputeInstanceState.DELETING },
+} as ComputeInstance;
+
 describe('VmDetailsActionButtons', () => {
   it('renders lifecycle and delete actions without external IP controls', () => {
     renderWithProviders(<VmDetailsActionButtons vm={vm} onOpenConsole={vi.fn()} />);
@@ -54,6 +59,12 @@ describe('VmDetailsActionButtons', () => {
     renderWithProviders(<VmDetailsActionButtons vm={stoppedVm} onOpenConsole={vi.fn()} />);
 
     expect(screen.getByRole('button', { name: 'Open console' })).toBeDisabled();
+  });
+
+  it('keeps the console action enabled while the VM is deleting', () => {
+    renderWithProviders(<VmDetailsActionButtons vm={deletingVm} onOpenConsole={vi.fn()} />);
+
+    expect(screen.getByRole('button', { name: 'Open console' })).toBeEnabled();
   });
 
   it('allows restarting a failed VM', () => {

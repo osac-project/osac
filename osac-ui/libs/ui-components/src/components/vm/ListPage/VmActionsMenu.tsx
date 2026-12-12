@@ -17,6 +17,7 @@ import DeleteResourceButton from '@osac/ui-components/components/Resource/Delete
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import { useVmPowerAction } from '../useVmPowerAction';
+import { isConsoleAvailable } from '../utils';
 import VmDeleteConfirmModal from '../VmDeleteConfirmModal';
 
 interface VmActionsMenuProps {
@@ -36,7 +37,7 @@ const VmActionsMenu = ({ vm }: VmActionsMenuProps) => {
     state === ComputeInstanceState.RUNNING ||
     state === ComputeInstanceState.PAUSED ||
     state === ComputeInstanceState.FAILED;
-  const canOpenConsole = state === ComputeInstanceState.RUNNING;
+  const canOpenConsole = isConsoleAvailable(state);
   const canDelete = state !== ComputeInstanceState.DELETING;
 
   const onStart = () => {

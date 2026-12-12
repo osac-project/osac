@@ -68,9 +68,9 @@ describe('VmInstanceCard', () => {
       for (const name of ['Start', 'Stop', 'Restart']) {
         expect(menu.getByRole('menuitem', { name })).toBeDisabled();
       }
-      expect(menu.getByRole('menuitem', { name: 'Open console' }).closest('li')).toHaveClass(
-        'pf-m-disabled',
-      );
+      const consoleAction = menu.getByRole('menuitem', { name: 'Open console' });
+      expect(consoleAction.closest('li')).not.toHaveClass('pf-m-disabled');
+      expect(consoleAction).toHaveAttribute('href', '/vms/vm%2Fone/console');
       const deleteAction = menu.getByRole('menuitem', { name: 'Delete' });
       expect(deleteAction).toHaveAttribute('aria-disabled', 'true');
 

@@ -74,6 +74,11 @@ const stoppedVm = {
   status: { state: ComputeInstanceState.STOPPED },
 } as ComputeInstance;
 
+const deletingVm = {
+  id: 'vm-1',
+  status: { state: ComputeInstanceState.DELETING },
+} as ComputeInstance;
+
 const renderTab = (vm: ComputeInstance) => renderWithProviders(<VmConsoleTab vm={vm} />);
 
 describe('VmConsoleTab', () => {
@@ -132,6 +137,23 @@ describe('VmConsoleTab', () => {
     expect(connect).not.toHaveBeenCalled();
 
     await waitFor(() => expect(connect).toHaveBeenCalledTimes(1));
+  });
+
+  it('keeps the console available while the VM is deleting', () => {
+    vi.mocked(useConsoleSession).mockReturnValue({
+      connectionState: 'connecting',
+      connect: vi.fn(),
+      errorMessage: null,
+      errorKind: 'generic',
+      reportViewerError: vi.fn(),
+      takeOver: vi.fn(),
+      webSocket: {} as WebSocket,
+    });
+
+    renderTab(deletingVm);
+
+    expect(screen.queryByRole('heading', { name: 'Console unavailable' })).not.toBeInTheDocument();
+    expect(screen.getByText('VNC viewer')).toBeInTheDocument();
   });
 
   it('does not load the noVNC code or connect when the VM is not running', () => {

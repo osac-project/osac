@@ -1125,6 +1125,16 @@ func publicFinalizerCases() []publicFinalizerCase {
 				server.Get, server.Update, (*publicv1.NotificationsGetResponse).GetObject,
 			)
 		}},
+		{privatev1.NotificationSubscriptions_ServiceDesc.ServiceName, func() publicFinalizerOps {
+			GinkgoHelper()
+			server, err := NewNotificationSubscriptionsServer().
+				SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
+				SetSecretsServer(&mockPrivateSecretsServer{}).Build()
+			Expect(err).ToNot(HaveOccurred())
+			return newPublicFinalizerOps(
+				server.Get, server.Update, (*publicv1.NotificationSubscriptionsGetResponse).GetObject,
+			)
+		}},
 		{privatev1.Secrets_ServiceDesc.ServiceName, func() publicFinalizerOps {
 			GinkgoHelper()
 			server, err := NewSecretsServer().

@@ -32,6 +32,7 @@ from tests.e2e.core.metering import HEARTBEAT_TYPE, MeteringCollector, billing_a
 from tests.e2e.core.runner import StuckState
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.vmaas.sanity import test_compute_instance_creation as creation
+from tests.e2e.vmaas.sanity import test_compute_instance_restart as restart
 from tests.e2e.vmaas.sanity import test_metering_billing as billing
 
 START = datetime(2026, 10, 5, 10, tzinfo=UTC)
@@ -508,9 +509,9 @@ def test_published_heartbeats_keep_their_billing_account_when_later_ones_change(
 
 
 def _script_event_reads(
-    monkeypatch: pytest.MonkeyPatch, *responses: list[dict[str, Any]] | None
+    monkeypatch: pytest.MonkeyPatch, *responses: list[dict[str, Any]] | Exception | None
 ) -> tuple[MeteringCollector, list[float]]:
-    """Script GET responses and disconnects below the collector's inner retry loop."""
+    """Script GET responses and failures below the collector's inner retry loop."""
     remaining = iter(responses)
     now = 0.0
     read_times: list[float] = []
@@ -524,6 +525,8 @@ def _script_event_reads(
         response = next(remaining)
         if response is None:
             raise RemoteDisconnected("Remote end closed connection without response")
+        if isinstance(response, Exception):
+            raise response
         return BytesIO(dumps(response).encode())
 
     clock = SimpleNamespace(monotonic=lambda: now, sleep=sleep)
@@ -531,6 +534,89 @@ def _script_event_reads(
     monkeypatch.setattr("tests.e2e.core.runner.time", clock)
     monkeypatch.setattr("tests.e2e.core.metering.urlopen", urlopen)
     return MeteringCollector(base_url="http://echo-adapter.example.test"), read_times
+
+
+def _run_restart_journey(
+    monkeypatch: pytest.MonkeyPatch, collector: MeteringCollector, *, requested: datetime, running_again: datetime
+) -> None:
+    monkeypatch.setattr(restart, "wait_for_cr", lambda **_kwargs: "cr-vm-7")
+    for wait_name in ("wait_for_running", "wait_for_restart", "wait_for_deletion", "wait_for_grpc_removal"):
+        monkeypatch.setattr(restart, wait_name, lambda **_kwargs: None)
+    monkeypatch.setattr(restart, "wait_for_new_vmi", lambda **_kwargs: running_again.isoformat())
+    moments = iter([requested, running_again])
+    monkeypatch.setattr(restart, "datetime", SimpleNamespace(now=lambda **_kwargs: next(moments)))
+    restart_stamps = iter(["", requested.strftime("%Y-%m-%dT%H:%M:%SZ")])
+
+    restart.test_compute_instance_restart(
+        cli=SimpleNamespace(
+            create_compute_instance=lambda **_kwargs: "vm-7", delete_compute_instance=lambda **_kwargs: None
+        ),
+        grpc=SimpleNamespace(update_restart=lambda **_kwargs: None),
+        k8s_hub_client=SimpleNamespace(
+            get_compute_instance_vm_namespace=lambda **_kwargs: "vm-test",
+            get_compute_instance_last_restarted_at=lambda **_kwargs: next(restart_stamps),
+            get_jsonpath=lambda **_kwargs: "False",
+        ),
+        k8s_virt_client=SimpleNamespace(get_vmi_creation_timestamp=lambda **_kwargs: START.isoformat()),
+        vm_template="vm-template",
+        default_network_attachment={},
+        metering=collector,
+    )
+
+
+@pytest.fixture
+def restart_heartbeats() -> tuple[datetime, datetime, list[dict[str, Any]], list[dict[str, Any]]]:
+    requested = START + timedelta(seconds=60)
+    running_again = requested + timedelta(seconds=30)
+    initial = [_heartbeat("initial", START, requested, "60.000000", project=None)]
+    resumed = _heartbeat("resumed", running_again, running_again + timedelta(seconds=60), "60.000000", project=None)
+    return requested, running_again, initial, [*initial, resumed]
+
+
+def test_restart_billing_poll_recovers_after_disconnected_read(
+    monkeypatch: pytest.MonkeyPatch,
+    restart_heartbeats: tuple[datetime, datetime, list[dict[str, Any]], list[dict[str, Any]]],
+) -> None:
+    requested, running_again, initial, resumed = restart_heartbeats
+    uncorrected = [*resumed, _heartbeat("overrun", requested, running_again, "30.000000", project=None)]
+    gap_start = requested + timedelta(seconds=10)
+    corrected = [*uncorrected, _heartbeat("correction", gap_start, running_again, "-20.000000", project=None)]
+    collector, read_times = _script_event_reads(
+        monkeypatch, initial, initial, uncorrected, None, None, None, uncorrected, corrected
+    )
+
+    _run_restart_journey(monkeypatch, collector, requested=requested, running_again=running_again)
+
+    assert read_times == [0, 0, 0, 0, 2, 4, 16, 26]
+
+
+def test_restart_billing_poll_fails_if_reads_keep_disconnecting(
+    monkeypatch: pytest.MonkeyPatch,
+    restart_heartbeats: tuple[datetime, datetime, list[dict[str, Any]], list[dict[str, Any]]],
+) -> None:
+    requested, running_again, initial, resumed = restart_heartbeats
+    collector, read_times = _script_event_reads(monkeypatch, initial, initial, resumed, *([None] * (45 * 3)))
+
+    with pytest.raises(StuckState, match=r"billed span of vm-7 to cross the restart.*RemoteDisconnected") as error:
+        _run_restart_journey(monkeypatch, collector, requested=requested, running_again=running_again)
+
+    assert isinstance(error.value.__cause__, RemoteDisconnected)
+    assert len(read_times) == 3 + 45 * 3
+    assert error.value.elapsed_s == 45 * 6 + 44 * 10
+
+
+def test_restart_billing_poll_propagates_other_read_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    restart_heartbeats: tuple[datetime, datetime, list[dict[str, Any]], list[dict[str, Any]]],
+) -> None:
+    requested, running_again, initial, resumed = restart_heartbeats
+    denied = [PermissionError("forbidden read") for _ in range(3)]
+    collector, read_times = _script_event_reads(monkeypatch, initial, initial, resumed, *denied)
+
+    with pytest.raises(PermissionError, match="forbidden read"):
+        _run_restart_journey(monkeypatch, collector, requested=requested, running_again=running_again)
+
+    assert read_times == [0, 0, 0, 0, 2, 4]
 
 
 def test_heartbeat_with_dimensions_recovers_after_disconnected_read(monkeypatch: pytest.MonkeyPatch) -> None:

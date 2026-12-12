@@ -14,13 +14,45 @@ language governing permissions and limitations under the License.
 package auth
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 )
+
+// ResolveBootstrapAdminIssuer selects the configured issuer or defaults to the
+// sole trusted OIDC issuer. An empty result disables platform admin bootstrap.
+func ResolveBootstrapAdminIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
+	return resolveTrustedIssuer(trustedIssuers, configuredIssuer)
+}
+
+// BootstrapAdminKeycloakID returns the verified Keycloak identity eligible for the
+// one-time cloud provider admin binding.
+func BootstrapAdminKeycloakID(ctx context.Context, issuer, username string) string {
+	token := TokenFromContext(ctx)
+	if token == nil || issuer == "" || username == "" || strings.HasPrefix(username, "service-account-") {
+		return ""
+	}
+	identity, err := ExtractAuthContext(token)
+	if err != nil || identity.AuthMethod != "jwt" || identity.ManagedServiceAccountCandidate ||
+		identity.ClientID != "" || identity.Username != username ||
+		!slices.Contains(identity.Groups, any(bootstrapAdminGroup)) || !slices.Contains(identity.Audiences, Audience) {
+		return ""
+	}
+	tokenIssuer, err := normalizeIssuerURL(identity.Issuer)
+	if err != nil || tokenIssuer != issuer {
+		return ""
+	}
+	subject, err := token.Claims.GetSubject()
+	if err != nil {
+		return ""
+	}
+	return subject
+}
 
 // ExtractAuthContext extracts an AuthContext from the validated JWT token.
 // This preserves the claims needed for Role assignment.

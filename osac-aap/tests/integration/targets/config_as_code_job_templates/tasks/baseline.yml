@@ -23,6 +23,10 @@
     aap_project_name: osac-it-project
     aap_ee_image: ghcr.io/osac-project/osac-aap:latest
     aap_ee_image_pull: missing
+    # This playbook loads vars/controller.yml directly instead of running the
+    # role, so mirror the role default that gates the FlashBlade admin
+    # credential. Pure deployments flip this on in their own vars.
+    aap_flashblade_admin_enabled: false
     osac_publish_templates_enabled: false
     cac_role_dir: >-
       {{ playbook_dir }}/../../../../../collections/ansible_collections/osac/config_as_code/roles/aap

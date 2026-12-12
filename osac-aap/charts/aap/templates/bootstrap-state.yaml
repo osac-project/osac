@@ -1,0 +1,26 @@
+{{- if .Values.bootstrap.enabled }}
+{{- $name := include "osac-aap.bootstrapStateName" . }}
+{{/*
+Marker ConfigMap recording the fingerprint of the inputs the last successful
+bootstrap applied, so an upgrade whose inputs are unchanged can skip the
+playbook (see bootstrap-job.yaml). The identity key is deliberately NOT
+rendered: the bootstrap job owns it entirely (bootstrapRunScript patches it
+with oc). Rendering it here would put the marker inside release-manifest
+data, where Helm manages it:
+- with a constant empty value Helm upgrades revert the recorded identity,
+  and reading the live object with `lookup` stores each revision's render
+  value, which `helm rollback` then restores stale over the live marker;
+- server-side apply (Helm 4 default) makes every upgrade conflict with the
+  job's `oc patch` field ownership and fail.
+Kept fully out of band, the recorded identity survives unchanged upgrades
+and is never restored by a rollback; delete the ConfigMap to force a run.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-aap.labels" . | nindent 4 }}
+data: {}
+{{- end }}

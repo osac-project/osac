@@ -99,42 +99,52 @@ var _ = Describe("Create diskimage flag registration", func() {
 	})
 })
 
-var _ = Describe("Create diskimage declaration request", func() {
+var _ = Describe("Create diskimage request", func() {
+	var cliContext context.Context
+	var createRequests chan *publicv1.DiskImagesCreateRequest
+
+	BeforeEach(func() {
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		createRequests = make(chan *publicv1.DiskImagesCreateRequest, 1)
+		publicv1.RegisterDiskImagesServer(server.Registrar(), &diskImagesCreateServer{
+			createRequests: createRequests,
+		})
+		server.Start()
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
+		Expect(err).NotTo(HaveOccurred())
+		settings.SetAddress(server.Address())
+		settings.SetPlaintext(true)
+
+		var stdout, stderr bytes.Buffer
+		console, err := terminal.NewConsole().SetLogger(logger).SetStdout(&stdout).SetStderr(&stderr).Build()
+		Expect(err).NotTo(HaveOccurred())
+		cliContext = logging.LoggerIntoContext(context.Background(), logger)
+		cliContext = config.SettingsIntoContext(cliContext, settings)
+		cliContext = terminal.ConsoleIntoContext(cliContext, console)
+	})
+
+	createSpec := func(sourceRef string, extraArgs ...string) *publicv1.DiskImageSpec {
+		GinkgoHelper()
+		cmd := Cmd()
+		cmd.SetContext(cliContext)
+		cmd.SetArgs(append([]string{
+			"--name", "example",
+			"--source-ref", sourceRef,
+			"--architecture", "amd64",
+		}, extraArgs...))
+		Expect(cmd.Execute()).To(Succeed())
+
+		var request *publicv1.DiskImagesCreateRequest
+		Eventually(createRequests).Should(Receive(&request))
+		return request.GetObject().GetSpec()
+	}
+
 	DescribeTable("sends the secure boot declaration only when the flag is given",
 		func(extraArgs []string, wantSet bool, wantValue bool) {
-			server := testing.NewServer()
-			DeferCleanup(server.Stop)
-			createRequests := make(chan *publicv1.DiskImagesCreateRequest, 1)
-			publicv1.RegisterDiskImagesServer(server.Registrar(), &diskImagesCreateServer{
-				createRequests: createRequests,
-			})
-			server.Start()
-
-			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-			settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
-			Expect(err).NotTo(HaveOccurred())
-			settings.SetAddress(server.Address())
-			settings.SetPlaintext(true)
-
-			var stdout, stderr bytes.Buffer
-			console, err := terminal.NewConsole().SetLogger(logger).SetStdout(&stdout).SetStderr(&stderr).Build()
-			Expect(err).NotTo(HaveOccurred())
-			ctx := logging.LoggerIntoContext(context.Background(), logger)
-			ctx = config.SettingsIntoContext(ctx, settings)
-			ctx = terminal.ConsoleIntoContext(ctx, console)
-
-			cmd := Cmd()
-			cmd.SetContext(ctx)
-			cmd.SetArgs(append([]string{
-				"--name", "example",
-				"--source-ref", "quay.io/test:v1",
-				"--architecture", "amd64",
-			}, extraArgs...))
-			Expect(cmd.Execute()).To(Succeed())
-
-			var request *publicv1.DiskImagesCreateRequest
-			Eventually(createRequests).Should(Receive(&request))
-			spec := request.GetObject().GetSpec()
+			spec := createSpec("quay.io/test:v1", extraArgs...)
 			if wantSet {
 				Expect(spec.HasUefiSecureBootCompatible()).To(BeTrue())
 				Expect(spec.GetUefiSecureBootCompatible()).To(Equal(wantValue))
@@ -148,6 +158,27 @@ var _ = Describe("Create diskimage declaration request", func() {
 		Entry("declares incompatibility with --uefi-secure-boot-compatible=false",
 			[]string{"--uefi-secure-boot-compatible=false"}, true, false),
 	)
+
+	It("sends the selected HTTP URL source and digest", func() {
+		const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		const sourceRef = "https://images.example.com/fedora.qcow2"
+		spec := createSpec(sourceRef, "--source-type", "http-url", "--sha256-digest", digest)
+		Expect(spec.GetSourceType()).To(Equal(publicv1.SourceType_SOURCE_TYPE_HTTP_URL))
+		Expect(spec.GetSourceRef()).To(Equal(sourceRef))
+		Expect(spec.GetSha256Digest()).To(Equal(digest))
+	})
+
+	It("omits the digest for a default registry image", func() {
+		spec := createSpec("quay.io/test:v1")
+		Expect(spec.GetSourceType()).To(Equal(publicv1.SourceType_SOURCE_TYPE_REGISTRY))
+		Expect(spec.HasSha256Digest()).To(BeFalse())
+	})
+
+	It("preserves an explicitly empty digest for API validation", func() {
+		spec := createSpec("https://images.example.com/fedora.qcow2", "--source-type", "http-url", "--sha256-digest=")
+		Expect(spec.HasSha256Digest()).To(BeTrue())
+		Expect(spec.GetSha256Digest()).To(BeEmpty())
+	})
 })
 
 var _ = Describe("Enum parsing", func() {

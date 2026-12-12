@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import textwrap
 
+import yaml
+
 INSTALLER = Path(__file__).resolve().parents[1]
 SERVICE = INSTALLER.parent / "fulfillment-service/charts/service"
 STATIC_REALM = INSTALLER / "prerequisites/keycloak/service/files/realm.json"
@@ -292,8 +294,45 @@ def check():
     assert "name: fulfillment-controller-credentials" in controller_deployment
     assert "--system-project-provisioning-enabled" not in deployment
     bootstrap = next(d for d in reader_docs if "kind: Job\n" in d and "name: OSAC_AAP_SECRET_READER_CLIENT_SECRET" in d)
-    assert bootstrap.count("name: aap-fulfillment-secret-reader") == 2
-    assert "key: client-secret" in bootstrap
+    job = yaml.safe_load(bootstrap)
+    pod = job["spec"]["template"]["spec"]
+    # The identity init container must mirror the exact reader values the
+    # bootstrap container consumes (bootstrapIdentityScript folds these env
+    # vars): a mirror bound to the wrong source key would leave the recorded
+    # identity unchanged on reader rotation, so assert each one structurally
+    # instead of counting occurrences of the reader object name.
+    init_env = {
+        e["name"]: e
+        for e in next(
+            c for c in pod["initContainers"] if c["name"] == "bootstrap-state"
+        )["env"]
+    }
+    for name, kind, key in (
+        ("OSAC_AAP_SECRET_READER_CLIENT_SECRET", "secretKeyRef", "client-secret"),
+        (
+            "OSAC_AAP_SECRET_READER_ISSUER_URL",
+            "configMapKeyRef",
+            "OSAC_AAP_SECRET_READER_ISSUER_URL",
+        ),
+        (
+            "OSAC_AAP_SECRET_READER_API_URL",
+            "configMapKeyRef",
+            "OSAC_AAP_SECRET_READER_API_URL",
+        ),
+    ):
+        assert init_env[name]["valueFrom"][kind] == {
+            "name": "aap-fulfillment-secret-reader",
+            "key": key,
+            "optional": True,
+        }
+    main = next(c for c in pod["containers"] if c["name"] == "bootstrap")
+    assert {"configMapRef": {"name": "aap-fulfillment-secret-reader", "optional": True}} in main["envFrom"]
+    main_env = {e["name"]: e for e in main["env"]}
+    assert main_env["OSAC_AAP_SECRET_READER_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"] == {
+        "name": "aap-fulfillment-secret-reader",
+        "key": "client-secret",
+        "optional": True,
+    }
     without_vmaas = render(platform, "-f", values, "--set", "global.services.vmaas.enabled=false")
     assert any("--enable-vmaas=false" in d and "  name: fulfillment-grpc-server\n" in d for d in without_vmaas)
     assert any("OSAC_AAP_SECRET_READER_ISSUER_URL" in d for d in without_vmaas)

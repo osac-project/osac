@@ -1,0 +1,121 @@
+# Per-mode configuration of workflows/osac-build-and-publish.yaml.
+#
+# The pipeline has two modes, `nightly` and `release`. This file is the only
+# place that says how they differ. The `prepare` job reads the column of the
+# running mode and publishes every value as an output (`needs.prepare.outputs.
+# <key>`); jobs and steps gate on those outputs, never on `inputs.mode`.
+#
+# .github/scripts/check_job_modes.py (a pre-commit hook) lists every job and
+# step with the modes it runs in, and fails when one that does not run in both
+# has no reason under `differences` below, or when the workflow compares
+# `inputs.mode` anywhere but in the `config` step of `prepare`.
+#
+# Values are single-line strings, so they can be written to $GITHUB_OUTPUT.
+# A flag is the string 'true' or 'false'.
+
+config:
+  # How versions are chosen. `nightly` rebuilds every component from HEAD with a
+  # generated version; `release` uses a human-chosen umbrella version and pins
+  # the components that are not being bumped.
+  version-scheme:
+    nightly: nightly
+    release: release
+
+  # Names used in Slack messages and tag annotations.
+  run-name:
+    nightly: Nightly Build
+    release: Release
+  tag-message-name:
+    nightly: Nightly build
+    release: Release
+  # Whether a header (the planned-version summary, the failure message) names
+  # the release version.
+  header-names-version:
+    nightly: 'false'
+    release: 'true'
+
+  # Tags pushed on the stamped commit. An empty marker prefix pushes no marker.
+  # The marker tag is what starts the Konflux builds (.tekton/*/release.yaml).
+  umbrella-tag-prefix:
+    nightly: osac/v
+    release: osac/v
+  marker-tag-prefix:
+    nightly: ''
+    release: osac-release/v
+  # The osac-chart-v* and <component>/vX.Y.Z tags that make a version real.
+  permanent-tags:
+    nightly: 'false'
+    release: 'true'
+
+  # The release-only secrets (BUF_TOKEN, KONFLUX_SA_TOKEN) must be present.
+  release-secrets:
+    nightly: 'false'
+    release: 'true'
+
+  # Publication steps after the tags.
+  github-releases:
+    nightly: 'false'
+    release: 'true'
+  binaries:
+    nightly: 'false'
+    release: 'true'
+  proto:
+    nightly: 'false'
+    release: 'true'
+
+  # Konflux. `konflux-build` waits for the build the marker tag starts;
+  # `konflux-release` creates the staging Releases, stamps and releases the
+  # charts, rolls tags back on a failed release and reports the outcome.
+  konflux-build:
+    nightly: 'false'
+    release: 'true'
+  konflux-release:
+    nightly: 'false'
+    release: 'true'
+
+# Every job or step that does not run in both modes needs a reason. A step is
+# written `job::step name`. The reason says why the mode differs and, where one
+# exists, which task changes it.
+differences:
+  "prepare::Require release-only secrets": >-
+    Only a release uses the Buf and Konflux tokens. A nightly is not given
+    them (OSAC-8504).
+  "tag::Create chart release tags": >-
+    The osac-chart-v* tags are permanent and the Konflux chart resolver takes
+    the highest one in the line, so a nightly must never push them (OSAC-8624).
+  "tag::Create release-only marker tag": >-
+    The osac-release/ marker starts the Konflux builds and the ruleset makes
+    it permanent. A nightly will use prunable prefixes instead (OSAC-8624).
+  "tag::Create per-component release tags": >-
+    The <component>/vX.Y.Z tags are the permanent record of a released
+    version. A nightly never earns one.
+  create-component-releases: >-
+    One GitHub Release per version. A nightly gets one rolling pre-release
+    instead (OSAC-8623).
+  publish-fulfillment-service-binaries: >-
+    Attached to a version's GitHub Release. A nightly will attach them to the
+    rolling pre-release (OSAC-8623).
+  publish-fulfillment-service-proto: >-
+    A release pushes the buf label vX.Y.Z. A nightly will push a nightly label
+    (OSAC-8498).
+  create-umbrella-release: >-
+    One umbrella GitHub Release per version. A nightly gets one rolling
+    pre-release instead (OSAC-8623).
+  wait-for-konflux-build: >-
+    The Konflux builds start from the osac-release/ marker tag. A nightly will
+    start them from nightly trigger tags (OSAC-8624).
+  wait-for-konflux-chart-build: >-
+    The chart builds start from the osac-charts-release/ marker tag. A nightly
+    will start them from nightly trigger tags (OSAC-8624).
+  trigger-konflux-staging-release: >-
+    Intended difference: a nightly never creates a Konflux Release.
+  trigger-konflux-chart-staging-release: >-
+    Intended difference: a nightly never creates a Konflux Release.
+  stamp-and-release-charts: >-
+    Follows the Konflux image staging release, which a nightly never runs, and
+    pushes the permanent osac-charts-release/ tag.
+  rollback-tags-on-failure: >-
+    Undoes the permanent tags after a failed staging release. A nightly has
+    neither.
+  notify-konflux: >-
+    Reports the Konflux staging outcome. A nightly has no staging release.

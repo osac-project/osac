@@ -61,6 +61,12 @@ repos:
     language: system
     files: ^fulfillment-service/.*\.go$
     entry: bash -c "cd fulfillment-service && uv run dev.py lint go"
+  - id: pipeline-job-modes
+    pass_filenames: false
+    name: pipeline job modes
+    language: system
+    files: ^\.github/(workflows/osac-build-and-publish\.yaml|pipeline-modes\.yaml|scripts/check_job_modes\.py)$
+    entry: uv run --no-project --with pyyaml==6.0.3 python -I .github/scripts/check_job_modes.py
   - id: proto-buf-lint
     pass_filenames: false
     name: proto buf-lint

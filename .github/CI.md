@@ -188,6 +188,10 @@ comes within about a quarter of an hour). Anything else gets a person.
 ## Changing the pipeline
 
 - **Which parts run for which paths:** `filters/ci-filters.yml` is the one place. `ci.yml` has a `plan` job that reads it.
+- **Nightly or release only:** `osac-build-and-publish.yaml` runs in two modes. `pipeline-modes.yaml` is the only place that
+  says how they differ: `prepare` publishes it as outputs and a job or step gates on `needs.prepare.outputs.<key>`, never on
+  `inputs.mode`. A job or step that does not run in both modes needs a reason in that file. The pre-commit hook
+  `pipeline-job-modes` (`scripts/check_job_modes.py`) prints each job with the modes it runs in and fails without one.
 - **Add a check:** write it as a reusable workflow (`on: workflow_call`, no path logic inside), add a filter for it to
   `ci-filters.yml`, add a job to `ci.yml` that runs when the filter matched, and add that job to the `needs` of `CI`.
 - **Which suites a change needs:** `e2e-policy.yml` (suite, the name of its line on the pull request, and the filters that

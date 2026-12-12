@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 from uuid import uuid4
 
+import pytest
+
 from tests.e2e.core.helpers import wait_for_tenant_condition, wait_for_tenant_cr, wait_for_tenant_deletion
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.runner import poll_until
@@ -19,6 +21,8 @@ from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.storage.conftest import NAMESPACE_MANIFEST, TENANT_MANIFEST
 
 logger = logging.getLogger(__name__)
+
+pytestmark = pytest.mark.regression
 
 
 def test_tenant_storage_lifecycle(k8s_hub_client: K8sClient, storage_config_namespace: str) -> None:
@@ -34,16 +38,22 @@ def test_tenant_storage_lifecycle(k8s_hub_client: K8sClient, storage_config_name
     k8s_hub_client.apply(manifest=NAMESPACE_MANIFEST.format(name=tenant_name))
     k8s_hub_client.apply(manifest=TENANT_MANIFEST.format(name=tenant_name, namespace=namespace))
 
+    provisioning_error: Exception | None = None
     try:
         _verify_provisioning(
             k8s=k8s_hub_client, tenant_name=tenant_name, storage_config_namespace=storage_config_namespace
         )
+    except Exception as exc:
+        provisioning_error = exc
+        raise
     finally:
         # Each teardown step is wrapped individually so that a failure in one
-        # step does not prevent subsequent cleanup from running.  Assertion
-        # errors from verification are collected and re-raised after all
-        # cleanup completes so they can fail the test.
-        teardown_assertion_error: AssertionError | None = None
+        # step does not prevent subsequent cleanup from running.  Teardown
+        # failures -- assertion errors and timeouts alike, e.g. a Tenant
+        # stuck in deletion (StuckState) -- are collected and re-raised after
+        # all cleanup completes, but only when provisioning passed: an
+        # in-flight provisioning error must not be masked by a teardown one.
+        teardown_error: Exception | None = None
 
         try:
             _trigger_teardown(k8s=k8s_hub_client, tenant_name=tenant_name)
@@ -54,18 +64,22 @@ def test_tenant_storage_lifecycle(k8s_hub_client: K8sClient, storage_config_name
             _verify_teardown(
                 k8s=k8s_hub_client, tenant_name=tenant_name, storage_config_namespace=storage_config_namespace
             )
-        except AssertionError as exc:
-            teardown_assertion_error = exc
-        except Exception:
-            logger.warning("Tenant teardown verification failed for %s", tenant_name, exc_info=True)
+        except Exception as exc:
+            teardown_error = exc
 
         try:
             k8s_hub_client.delete(resource="namespace", name=tenant_name, wait=False)
         except Exception:
             logger.warning("Namespace cleanup failed for %s", tenant_name, exc_info=True)
 
-        if teardown_assertion_error is not None:
-            raise teardown_assertion_error
+        if teardown_error is not None:
+            if provisioning_error is None:
+                raise teardown_error
+            logger.error(
+                "Teardown verification failed for %s (provisioning error takes precedence)",
+                tenant_name,
+                exc_info=teardown_error,
+            )
 
 
 def _verify_provisioning(*, k8s: K8sClient, tenant_name: str, storage_config_namespace: str) -> None:

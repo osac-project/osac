@@ -108,9 +108,16 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 @pytest.fixture(scope="session")
-def storage_config_namespace() -> str:
-    """Namespace where storage configuration secrets are stored (OSAC_STORAGE_CONFIG_NAMESPACE)."""
-    return env("OSAC_STORAGE_CONFIG_NAMESPACE", "osac-system")
+def storage_config_namespace(namespace: str) -> str:
+    """Namespace where storage configuration secrets are stored.
+
+    Defaults to the install namespace (OSAC_NAMESPACE): the storage
+    controller writes the tenant hub Secret into the OSAC namespace of the
+    deployment under test, which CI installs as osac-e2e-ci.
+    OSAC_STORAGE_CONFIG_NAMESPACE remains an explicit override for
+    deployments that keep storage configuration elsewhere.
+    """
+    return env("OSAC_STORAGE_CONFIG_NAMESPACE", namespace)
 
 
 @pytest.fixture(scope="session")

@@ -64,7 +64,7 @@ func pureSecret() *corev1.Secret {
 	}
 }
 
-func nfsCreateReq() VendorCreateVolumeRequest {
+func pureNFSCreateReq() VendorCreateVolumeRequest {
 	return VendorCreateVolumeRequest{
 		Name:       "pvc-1",
 		Provider:   "pure",
@@ -80,7 +80,7 @@ func TestPureCreateVolumeNFSSuccess(t *testing.T) {
 	csiResp := &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "pure-vol-1"}}
 	p, cli := newPureProvisioner(t, &fakeCSIClient{createResp: csiResp}, pureSecret())
 
-	resp, err := p.CreateVolume(context.Background(), nfsCreateReq())
+	resp, err := p.CreateVolume(context.Background(), pureNFSCreateReq())
 	if err != nil {
 		t.Fatalf("CreateVolume error: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestPureCreateVolumeNFSSuccess(t *testing.T) {
 
 func TestPureCreateVolumeRejectsOversized(t *testing.T) {
 	p, cli := newPureProvisioner(t, &fakeCSIClient{}, pureSecret())
-	req := nfsCreateReq()
+	req := pureNFSCreateReq()
 	req.SizeGiB = math.MaxInt64/bytesPerGiB + 1
 	if _, err := p.CreateVolume(context.Background(), req); err == nil {
 		t.Fatalf("expected error for oversized volume, got nil")
@@ -137,7 +137,7 @@ func TestPureCreateVolumeRejectsOversized(t *testing.T) {
 
 func TestPureCreateVolumeRejectsBlock(t *testing.T) {
 	p, _ := newPureProvisioner(t, &fakeCSIClient{}, pureSecret())
-	req := nfsCreateReq()
+	req := pureNFSCreateReq()
 	req.Protocol = v1alpha1.VolumeProtocolBlock
 	if _, err := p.CreateVolume(context.Background(), req); err == nil {
 		t.Fatalf("expected error for Block protocol, got nil")
@@ -146,7 +146,7 @@ func TestPureCreateVolumeRejectsBlock(t *testing.T) {
 
 func TestPureCreateVolumeMissingSecret(t *testing.T) {
 	p, _ := newPureProvisioner(t, &fakeCSIClient{}, nil)
-	if _, err := p.CreateVolume(context.Background(), nfsCreateReq()); err == nil {
+	if _, err := p.CreateVolume(context.Background(), pureNFSCreateReq()); err == nil {
 		t.Fatalf("expected error for missing secret, got nil")
 	}
 }
@@ -155,7 +155,7 @@ func TestPureCreateVolumeMissingNFSServer(t *testing.T) {
 	secret := pureSecret()
 	delete(secret.Data, pureSecretKeyNFSServer)
 	p, _ := newPureProvisioner(t, &fakeCSIClient{}, secret)
-	if _, err := p.CreateVolume(context.Background(), nfsCreateReq()); err == nil {
+	if _, err := p.CreateVolume(context.Background(), pureNFSCreateReq()); err == nil {
 		t.Fatalf("expected error for missing nfs_server, got nil")
 	}
 }
@@ -164,14 +164,14 @@ func TestPureCreateVolumeMissingControllerEndpoint(t *testing.T) {
 	secret := pureSecret()
 	delete(secret.Data, pureSecretKeyCSIControllerEndpoint)
 	p, _ := newPureProvisioner(t, &fakeCSIClient{}, secret)
-	if _, err := p.CreateVolume(context.Background(), nfsCreateReq()); err == nil {
+	if _, err := p.CreateVolume(context.Background(), pureNFSCreateReq()); err == nil {
 		t.Fatalf("expected error for missing controller endpoint, got nil")
 	}
 }
 
 func TestPureCreateVolumeVendorError(t *testing.T) {
 	p, _ := newPureProvisioner(t, &fakeCSIClient{createErr: errors.New("boom")}, pureSecret())
-	if _, err := p.CreateVolume(context.Background(), nfsCreateReq()); err == nil {
+	if _, err := p.CreateVolume(context.Background(), pureNFSCreateReq()); err == nil {
 		t.Fatalf("expected vendor error to propagate, got nil")
 	}
 }

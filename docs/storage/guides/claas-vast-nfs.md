@@ -57,7 +57,11 @@ check it, and [what to hand over](claas-vast-file-prerequisites.md#what-to-hand-
 
 ### In OSAC
 
-All of these are done by the CSP.
+All of these are done by the CSP. The `osac` CLI steps use the private API:
+log in with `osac login --private` against the `fulfillment-internal-api`
+route, as in the
+[tenant identity guide](../../guides/tenant-identity-and-access-guide.md#flow-0--session-exports).
+The public `fulfillment-api` route answers these calls with `Unimplemented`.
 
 | Step | How |
 |---|---|
@@ -67,21 +71,36 @@ All of these are done by the CSP.
 | Only when quota enforcement is on: give the tenant storage limits | [Quota limits](#quota-limits) |
 | Turn on the per-cluster CSI install | `osac` chart value `operator.csiInstall.enabled: true` |
 | Route NFS volumes to the hub VAST NFS controller | `osac` chart value `operator.vendorControllers`, key `vast/nfs`, value `vast-csi-controller-nfs.osac-csi-backends.svc:50051` |
-| Have the CSI install job add the VAST NFS pieces | AAP configuration: `OSAC_CLUSTER_CSI_INSTALL_VAST_NFS_ENABLED=true` |
-| Run the hub VAST NFS controller | Either install the `csi-backends` chart with `vast.protocols.nfs.enabled`, or let the install job manage it: `OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_ENABLED=true` and `OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_CHART_VERSION` |
+| Have the CSI install job add the VAST NFS pieces | `OSAC_CLUSTER_CSI_INSTALL_VAST_NFS_ENABLED: "true"` in Secret `config-as-code-ig` |
+| Run the hub VAST NFS controller | Either install the `csi-backends` chart with `vast.protocols.nfs.enabled`, or let the install job manage it: `OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_ENABLED: "true"` and `OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_CHART_VERSION` in Secret `config-as-code-ig` |
 
 The tenant's settings are one Secret per OSAC tenant and backend, named
 `<tenant>--<backend>`. Use placeholders like the ones in the onboarding
 guide; never put a real password in a file you keep.
 
+Secret `config-as-code-ig` is in the OSAC namespace, and no chart value sets
+these three keys. Add them to the Secret; the next config-as-code run, hourly,
+writes them into the `osac-install-cluster-csi` job template. Do not edit the
+job template's extra variables by hand: the next config-as-code run resets
+them.
+
+The install job installs the `csi-driver` chart version pinned in the
+`cluster_csi_install` role, and the driver image comes from that chart. An
+environment running unpublished code points the AAP project at its own source
+(`aap.configAsCode.projectGitUri` and `projectGitBranch`, or
+`projectArchiveUri`; see the
+[installer parameters](../../guides/installation/customer-install-guide.md#5-helm-chart-configuration-parameters)).
+
 ### Quota limits
 
 Quota enforcement is off by default (`global.quota.enabled: false`). When it
-is on, a tenant with no limit has a limit of 0 and every volume is refused
-with `FailedPrecondition`, reason `QUOTA_EXCEEDED`. Give the tenant two
-limits, one for the number of volumes and one for the tier's capacity in GiB.
-Create each with the private QuotaLimits API (`QuotaLimits/Create`, or `POST
-/api/private/v1/quota_limits`):
+is on, a dimension with no tenant limit and no default limit has a limit of 0,
+and every volume is refused with `FailedPrecondition`, reason
+`QUOTA_EXCEEDED`. Give the tenant two limits, one for the number of volumes
+and one for the tier's capacity in GiB. Create each with the private
+QuotaLimits API (`QuotaLimits/Create`, or `POST
+/api/private/v1/quota_limits`), or set the same dimensions for every tenant
+with the QuotaDefaultLimits API (`/api/private/v1/quota_default_limits`):
 
 ```json
 {
@@ -97,12 +116,17 @@ Create each with the private QuotaLimits API (`QuotaLimits/Create`, or `POST
 }
 ```
 
+The tenant's clusters need their own limits too, such as
+`network.virtual_networks`, `caas.control_planes` and
+`bare_metal.instances.<instance type>`. Set them before the tenant's first
+cluster.
+
 ### Network
 
 | From | To | Why |
 |---|---|---|
 | Hub | VAST management endpoint, HTTPS | Create and delete shares |
-| Hosted cluster workers | The mount address in `endpoints.data`: TCP 2049, and the NFSv3 mount port when the view policy serves NFSv3 | Mount the share |
+| Hosted cluster workers | The mount address in `endpoints.data`: TCP 2049 (NFS), TCP 111 (rpcbind), and TCP and UDP 20048 (NFSv3 mount) | Mount the share |
 | Hosted cluster workers | DNS that resolves the mount address, when it is a name | Mount the share |
 
 Workers never call the VAST management endpoint.
@@ -140,6 +164,8 @@ kind: StorageClass
 metadata:
   name: osac-acme-gold
   labels:
+    app.kubernetes.io/managed-by: osac-aap
+    osac.openshift.io/managed-by: osac-csi-driver
     osac.openshift.io/tenant: acme
     osac.openshift.io/storage-tier: gold
     osac.openshift.io/storage-protocol: nfs
@@ -252,7 +278,8 @@ spec:
         claimName: shared
 ```
 
-Bind the claim, then read on one worker what the other wrote:
+Bind the claim, then read on one worker what the other wrote. `oc apply` warns
+that the pods would violate PodSecurity `restricted:latest`; they still run.
 
 ```shell
 oc apply -f nfs-demo.yaml
@@ -316,7 +343,7 @@ VAST.
 
 | Question | Who | Check |
 |---|---|---|
-| Is the CSI driver installed for this cluster? | CSP | `oc get cord <cluster> -o jsonpath='{.status.conditions}'`, condition `CSIDriverReady`. Job history is in `status.csiInstallJobs` |
+| Is the CSI driver installed for this cluster? | CSP | `oc -n <osac-namespace> get cord -l osac.openshift.io/clusterorder-uuid=<cluster id> -o jsonpath='{.items[0].status.conditions}'`, condition `CSIDriverReady`. The cluster id is the `id` that `osac get clusters -o json` shows for the cluster. Job history is in `status.csiInstallJobs` |
 | Is the StorageClass ready? | CSP | Same command, condition `ClusterStorageReady`. Job history is in `status.clusterStorageJobs` |
 | Is the StorageClass there? | Tenant | `oc get storageclass -l osac.openshift.io/tenant=<tenant>` |
 | Why is my claim Pending? | Tenant | `oc describe pvc <name>`. Events come from `csi.osac.openshift.io` |
@@ -331,7 +358,8 @@ Common failures:
 | Symptom | Cause | Who fixes it |
 |---|---|---|
 | `ClusterStorageReady=False`, reason `VASTNFSPreparationNotReady` | The tenant's `<tenant>--<backend>` Secret is missing or invalid | CSP: [create it](tenant-onboarding.md#vast-nfs-preparation-for-claas) |
-| `ClusterStorageReady=False`, reason `CSIDriverInstallPending` or `CSIDriverInstallFailed` | The CSI install job has not finished, or failed | CSP: read the `CSIDriverReady` message |
+| `ClusterStorageReady=False`, reason `CSIDriverInstallPending` or `CSIDriverInstallFailed` | The CSI install job has not finished, or failed | CSP: read the `CSIDriverReady` message, then the `osac-install-cluster-csi` job output in AAP |
+| `ClusterStorageReady=False`, message `tier "<tier>" has no StorageClass` | The storage job failed for that tier's backend | CSP: read the `osac-create-tenant-cluster-storage` job output in AAP |
 | Storage job fails at "Fail if the CSIDriver object is absent" | The CSI driver is not on the hosted cluster | CSP: check `CSIDriverReady` |
 | Claim Pending, `ProvisioningFailed` with `InvalidArgument` naming the tenant | The StorageClass names a tenant other than the cluster's | Tenant: use the StorageClass OSAC created |
 | Claim Pending, `ProvisioningFailed` with `NotFound: volume provisioning failed` | The tier does not exist or cannot be provisioned. The claim event does not say which | CSP: check the Volume on the hub |

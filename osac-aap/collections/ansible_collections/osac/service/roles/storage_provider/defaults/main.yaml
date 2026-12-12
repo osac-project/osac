@@ -59,3 +59,13 @@ storage_provider_olm_subscription_spec:
   name: "{{ storage_provider_olm_subscription_package }}"
   source: "{{ storage_provider_olm_subscription_catalog_source }}"
   sourceNamespace: "{{ storage_provider_olm_subscription_catalog_namespace }}"
+
+# Providers excluded from the caas target entirely: no role runs, and no
+# StorageClass or operator is installed on the guest for their tiers. Set to
+# [lvms] in CaaS-only deployments that keep the local tier registered for
+# VMaaS disk tests. Names are compared the same way as
+# storage_provider_guest_native_providers. Unset unless the deployment
+# provides STORAGE_PROVIDER_CAAS_SKIP_PROVIDERS (comma-separated).
+storage_provider_caas_skip_providers: >-
+  {{ (lookup('env', 'STORAGE_PROVIDER_CAAS_SKIP_PROVIDERS') | default('', true)
+     | split(',') | map('trim') | select | list) }}

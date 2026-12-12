@@ -68,6 +68,19 @@ argument_specs:
           its dispatched tier subset. Optional because teardown_cluster_storage never
           needs backend connection details (it only touches cluster-side K8s resources).
           Example: {be-001: {endpoint: vast.example.com:443, username: admin, password: "***"}}
+      storage_provider_caas_skip_providers:
+        type: list
+        elements: str
+        required: false
+        description: >
+          Providers excluded from the caas target entirely: no role runs, and
+          no StorageClass or operator is installed on the guest for their
+          tiers. Set to [lvms] in CaaS-only deployments that keep the local
+          tier registered for VMaaS disk tests. Names are compared the same way
+          as storage_provider_guest_native_providers. When the variable is not
+          set explicitly, the role default reads the comma-separated
+          STORAGE_PROVIDER_CAAS_SKIP_PROVIDERS environment variable and
+          resolves to an empty list when it is unset.
       storage_provider_target_kubeconfig:
         type: str
         required: false

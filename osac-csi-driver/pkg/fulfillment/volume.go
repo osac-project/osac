@@ -34,6 +34,10 @@ type VolumeInfo struct {
 	// this driver: set by the osac-operator at provisioning time and merged unchanged into
 	// CreateVolume's CSI VolumeContext response so Kubernetes replays it on later attach calls.
 	VendorContext map[string]string
+
+	// OwnerClusterID is the id of the fulfillment Cluster that owns the volume
+	// (spec.owner.cluster.id), or empty when no cluster owns it.
+	OwnerClusterID string
 }
 
 // VolumeTopology carries CSI-style placement segments for a volume request.

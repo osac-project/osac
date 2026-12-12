@@ -37,7 +37,8 @@ func main() {
 
 	csiEndpoint := flag.String("csi-endpoint", "unix:///csi/osac/csi.sock", "CSI endpoint this driver listens on")
 	nodeID := flag.String("node-id", "", "Node ID for NodeGetInfo")
-	clusterID := flag.String("cluster-id", "", "Cluster ID for volume creation")
+	clusterID := flag.String("cluster-id", "",
+		"Fulfillment Cluster id recorded as the owner of created volumes (no owner if empty)")
 	fulfillmentEndpoint := flag.String("fulfillment-endpoint", "",
 		"gRPC endpoint for the OSAC fulfillment service (uses stub if empty)")
 	fulfillmentClientID := flag.String("fulfillment-client-id", "",

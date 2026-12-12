@@ -121,6 +121,14 @@ func (c *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolu
 			if err != nil {
 				return nil, err
 			}
+			// The owner is fixed at creation, so only a volume created for this
+			// driver's own cluster is adopted; a driver with no cluster adopts
+			// only a volume with no owner.
+			if vol.OwnerClusterID != c.clusterID {
+				return nil, status.Errorf(codes.AlreadyExists,
+					"volume %q already exists with owner cluster %q, not %q",
+					req.GetName(), vol.OwnerClusterID, c.clusterID)
+			}
 			if !capacityCompatible(vol.CapacityBytes, req.GetCapacityRange()) {
 				return nil, status.Errorf(codes.AlreadyExists,
 					"volume %q already exists with incompatible capacity", req.GetName())

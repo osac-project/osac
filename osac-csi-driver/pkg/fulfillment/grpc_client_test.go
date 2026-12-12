@@ -149,6 +149,73 @@ func TestCreateVolumeMapsRequestAndResponse(t *testing.T) {
 	}
 }
 
+func TestCreateVolumeSetsClusterOwner(t *testing.T) {
+	resp := &privatev1.VolumesCreateResponse{}
+	resp.SetObject(newTestVolume("vol-2", "pvc-own", privatev1.VolumeState_VOLUME_STATE_PENDING,
+		"vast", "", privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS, 1))
+	fake := &fakeVolumesClient{createResp: resp}
+	c := &grpcVolumeClient{client: fake}
+
+	_, err := c.CreateVolume(context.Background(), CreateVolumeParams{
+		Tenant: "t", Tier: "gold", SizeBytes: bytesPerGiB, AccessMode: "SINGLE_NODE_WRITER",
+		PVCRef: "pvc-own", ClusterID: "cluster-1",
+	})
+	if err != nil {
+		t.Fatalf("CreateVolume returned error: %v", err)
+	}
+
+	spec := fake.createReq.GetObject().GetSpec()
+	if !spec.HasCluster() {
+		t.Fatalf("spec.owner.cluster not set, want id cluster-1")
+	}
+	if got := spec.GetCluster().GetId(); got != "cluster-1" {
+		t.Errorf("spec.owner.cluster.id = %q, want cluster-1", got)
+	}
+	if got := spec.GetCluster().GetName(); got != "" {
+		t.Errorf("spec.owner.cluster.name = %q, want empty", got)
+	}
+	if spec.HasComputeInstance() {
+		t.Errorf("spec.owner.compute_instance set, want unset")
+	}
+}
+
+func TestCreateVolumeWithoutClusterIDSendsNoOwner(t *testing.T) {
+	resp := &privatev1.VolumesCreateResponse{}
+	resp.SetObject(newTestVolume("vol-3", "pvc-none", privatev1.VolumeState_VOLUME_STATE_PENDING,
+		"vast", "", privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS, 1))
+	fake := &fakeVolumesClient{createResp: resp}
+	c := &grpcVolumeClient{client: fake}
+
+	_, err := c.CreateVolume(context.Background(), CreateVolumeParams{
+		Tenant: "t", Tier: "gold", SizeBytes: bytesPerGiB, AccessMode: "SINGLE_NODE_WRITER",
+		PVCRef: "pvc-none",
+	})
+	if err != nil {
+		t.Fatalf("CreateVolume returned error: %v", err)
+	}
+
+	spec := fake.createReq.GetObject().GetSpec()
+	if spec.HasCluster() || spec.HasComputeInstance() {
+		t.Errorf("owner set without a cluster id: cluster=%v compute_instance=%v",
+			spec.GetCluster(), spec.GetComputeInstance())
+	}
+}
+
+func TestVolumeInfoMapsOwnerCluster(t *testing.T) {
+	owned := newTestVolume("vol-4", "pvc-o", privatev1.VolumeState_VOLUME_STATE_AVAILABLE,
+		"vast", "v-4", privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS, 1)
+	owned.GetSpec().SetCluster(privatev1.ClusterLocalReference_builder{Id: "cluster-1"}.Build())
+	if got := volumeToInfo(owned).OwnerClusterID; got != "cluster-1" {
+		t.Errorf("OwnerClusterID = %q, want cluster-1", got)
+	}
+
+	unowned := newTestVolume("vol-5", "pvc-u", privatev1.VolumeState_VOLUME_STATE_AVAILABLE,
+		"vast", "v-5", privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS, 1)
+	if got := volumeToInfo(unowned).OwnerClusterID; got != "" {
+		t.Errorf("OwnerClusterID = %q, want empty for a volume with no owner", got)
+	}
+}
+
 func TestCreateVolumePropagatesAlreadyExists(t *testing.T) {
 	fake := &fakeVolumesClient{createErr: status.Error(codes.AlreadyExists, "dup")}
 	c := &grpcVolumeClient{client: fake}

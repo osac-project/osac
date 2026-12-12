@@ -1,4 +1,3 @@
-import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Button,
@@ -6,7 +5,6 @@ import {
   EmptyStateBody,
   Gallery,
   GalleryItem,
-  Pagination,
   Stack,
   StackItem,
   Toolbar,
@@ -18,13 +16,14 @@ import {
 import { AddOnOperators as PrivateAddOnOperators } from '@osac/types/private';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
 import QueryErrorState from '@osac/ui-components/components/Resource/QueryErrorState';
 import UnauthorizedErrorState from '@osac/ui-components/components/Resource/UnauthorizedErrorState';
 import { SEARCH_PARAM } from '@osac/ui-components/hooks/use-page-filter';
+import { PAGE_PARAM, usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { usePermissions } from '@osac/ui-components/hooks/use-permissions';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -32,8 +31,6 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import AddOnOperatorCard from './AddOnOperatorCard';
 import AddOnOperatorsTable from './AddOnOperatorsTable';
 
-const PAGE_SIZE = 10;
-const PAGE_PARAM = 'page';
 const VIEW_KEY = 'add-on-operators';
 
 const AddOnOperatorsPage = () => {
@@ -42,39 +39,18 @@ const AddOnOperatorsPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [viewType] = useViewType(VIEW_KEY);
   const search = searchParams.get(SEARCH_PARAM) ?? '';
-  const pageValue = Number(searchParams.get(PAGE_PARAM));
-  const page = Number.isInteger(pageValue) && pageValue > 0 ? pageValue : 1;
   const filter = search ? 'this.title.contains(' + JSON.stringify(search) + ')' : undefined;
+
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const { data, isLoading, isPlaceholderData, error, refetch } = useListResource(
     PrivateAddOnOperators,
-    { filter, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE },
+    { filter, limit: limit, offset: offset },
     { enabled: allowed },
   );
   const loading = isLoading || isPlaceholderData;
   const operators = data?.items ?? [];
   const total = data?.total ?? 0;
-
-  useEffect(() => {
-    if (!allowed || loading || error || !data || total === 0) {
-      return;
-    }
-
-    const lastPage = Math.ceil(total / PAGE_SIZE);
-    if (page > lastPage) {
-      setSearchParams(
-        (previous) => {
-          const next = new URLSearchParams(previous);
-          if (lastPage === 1) {
-            next.delete(PAGE_PARAM);
-          } else {
-            next.set(PAGE_PARAM, String(lastPage));
-          }
-          return next;
-        },
-        { replace: true },
-      );
-    }
-  }, [allowed, data, error, loading, page, setSearchParams, total]);
 
   const setSearch = (value: string) => {
     setSearchParams(
@@ -92,18 +68,6 @@ const AddOnOperatorsPage = () => {
     );
   };
 
-  const setPage = (nextPage: number) => {
-    setSearchParams((previous) => {
-      const next = new URLSearchParams(previous);
-      if (nextPage === 1) {
-        next.delete(PAGE_PARAM);
-      } else {
-        next.set(PAGE_PARAM, String(nextPage));
-      }
-      return next;
-    });
-  };
-
   if (!allowed) {
     return <UnauthorizedErrorState headingLevel="h1" />;
   }
@@ -112,13 +76,15 @@ const AddOnOperatorsPage = () => {
     setSearch('');
   };
 
+  const showEmptyState = !isLoading && operators.length === 0;
+
   return (
     <ListPage
       title={t('Add-on operators')}
       description={t('Review and publish operators available for cluster catalogs.')}
       error={error}
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <ListPageToolbar isFiltered={Boolean(search)} onClearAllFilters={clearAllFilters}>
             <Toolbar>
@@ -149,8 +115,17 @@ const AddOnOperatorsPage = () => {
               secondaryAction={{ label: t('Retry'), onClick: () => void refetch() }}
             />
           ) : (
-            <ListPageBody isLoading={loading}>
-              {operators.length === 0 ? (
+            <ListPagePaginatedBody
+              hidePagination={isLoading || showEmptyState}
+              itemCount={total}
+              limit={limit}
+              page={page}
+              setPage={setPage}
+              setLimit={setLimit}
+              isLoading={loading}
+              error={error}
+            >
+              {showEmptyState ? (
                 <EmptyState
                   titleText={
                     search
@@ -183,19 +158,9 @@ const AddOnOperatorsPage = () => {
               ) : (
                 <AddOnOperatorsTable operators={operators} />
               )}
-            </ListPageBody>
+            </ListPagePaginatedBody>
           )}
         </StackItem>
-        {!loading && !error && total > PAGE_SIZE && (
-          <StackItem>
-            <Pagination
-              itemCount={total}
-              perPage={PAGE_SIZE}
-              page={page}
-              onSetPage={(_event, nextPage) => setPage(nextPage)}
-            />
-          </StackItem>
-        )}
       </Stack>
     </ListPage>
   );

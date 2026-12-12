@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -17,7 +16,7 @@ import {
 import { StorageBackends } from '@osac/types/private';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
@@ -25,7 +24,9 @@ import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher
 import StorageBackendCard from '@osac/ui-components/components/Storage/StorageBackendCard';
 import { StorageBackendsTable } from '@osac/ui-components/components/Storage/StorageBackendsTable';
 import { STORAGE_BACKENDS_LIST_PATH } from '@osac/ui-components/components/Storage/utils';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -35,37 +36,29 @@ const STORAGE_BACKENDS_VIEW_KEY = 'storage-backends';
 
 export const StorageBackendsListPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [viewType] = useViewType(STORAGE_BACKENDS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
 
   const filter = useMemo(() => buildStorageBackendListFilter(search.trim()), [search]);
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data,
     isLoading: dataLoading,
     isPlaceholderData,
     error,
-  } = useListResource(StorageBackends, { filter });
+  } = useListResource(StorageBackends, { filter, limit: limit, offset });
 
   const items = data?.items ?? [];
   const isLoading = dataLoading || isPlaceholderData;
+  const total = data?.total ?? 0;
 
   const isFiltered = Boolean(search.trim());
   const showEmptyState = !isLoading && !error && items.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete(SEARCH_PARAM);
-        return next;
-      },
-      { replace: true },
-    );
-  };
+  const clearAllFilters = useClearAllFilters([], setSearchResetKey);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No storage backends found')} headingLevel="h2">
@@ -93,7 +86,7 @@ export const StorageBackendsListPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <ListPageToolbar
             isFiltered={isFiltered}
@@ -122,7 +115,16 @@ export const StorageBackendsListPage = () => {
           </ListPageToolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={isLoading} error={error}>
+          <ListPagePaginatedBody
+            hidePagination={dataLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={isLoading}
+            error={error}
+          >
             {showEmptyState ? (
               emptyState
             ) : viewType === 'cards' ? (
@@ -136,7 +138,7 @@ export const StorageBackendsListPage = () => {
             ) : (
               <StorageBackendsTable backends={items} />
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

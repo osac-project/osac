@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -18,19 +17,21 @@ import { type ExternalIP, ExternalIPs } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import { externalIpPoolId, useExternalIpJoins } from '@osac/ui-components/api/v1/external-ip-data';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
-import { PROJECT_FILTER_PARAM, useSession } from '@osac/ui-components/hooks/use-session';
+import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -48,9 +49,10 @@ import {
 
 const EXTERNAL_IPS_VIEW_KEY = 'external-ips';
 
+const FILTER_PARAMS = [STATE_FILTER_PARAM];
+
 const ExternalIpListPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const { projects, setProjects } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [stateFilters, toggleStateFilter] = useArrayPageFilter<ExternalIpStateFilterValue>(
@@ -71,15 +73,18 @@ const ExternalIpListPage = () => {
     [projectFilter, stateEnumValues, search],
   );
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data,
     isLoading: dataLoading,
     isPlaceholderData,
     error,
-  } = useListResource(ExternalIPs, { filter });
+  } = useListResource(ExternalIPs, { filter, limit: limit, offset });
   const isLoading = dataLoading || isPlaceholderData;
 
   const items = data?.items ?? [];
+  const total = data?.total ?? 0;
   const hasDisplayedIps = items.length > 0;
   const {
     poolsById,
@@ -92,22 +97,7 @@ const ExternalIpListPage = () => {
 
   const showEmptyState = !isLoading && !error && items.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    setProjects([]);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          next.delete(PROJECT_FILTER_PARAM);
-          next.delete(STATE_FILTER_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearAllFilters(FILTER_PARAMS, setSearchResetKey, setProjects);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No external IPs found')} headingLevel="h2">
@@ -140,7 +130,7 @@ const ExternalIpListPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <ListPageToolbar
             isFiltered={isFiltered}
@@ -173,7 +163,16 @@ const ExternalIpListPage = () => {
           </ListPageToolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={bodyLoading} error={bodyError}>
+          <ListPagePaginatedBody
+            hidePagination={dataLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={bodyLoading}
+            error={bodyError}
+          >
             {showEmptyState ? (
               emptyState
             ) : viewType === 'cards' ? (
@@ -198,7 +197,7 @@ const ExternalIpListPage = () => {
                 attachedTargetsByExternalIpId={attachedTargetsByExternalIpId}
               />
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

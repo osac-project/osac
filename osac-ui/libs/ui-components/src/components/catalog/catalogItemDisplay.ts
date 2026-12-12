@@ -165,5 +165,10 @@ export const getCatalogItemRef = (catalogItemKind: CatalogItemKind) => {
   }
 };
 
-export const isCatalogItemList = (value: unknown): value is { items: CatalogItem[] } =>
+export type CatalogItemListResultData = {
+  items: CatalogItem[];
+  total: number;
+};
+
+export const isCatalogItemList = (value: unknown): value is CatalogItemListResultData =>
   value !== null && typeof value === 'object' && 'items' in value && Array.isArray(value.items);

@@ -67,6 +67,7 @@ const createTransport = (
 ) => {
   let clusterListFilter: string | undefined;
   let clusterListRequests = 0;
+  const clusterListOffsets: number[] = [];
   const capturedVersionFilters: string[] = [];
 
   const transport = wrapWithAuthInterceptor(
@@ -81,7 +82,13 @@ const createTransport = (
             return { items: [], total: clusters.length };
           }
           clusterListFilter = req.filter;
-          return { items: clusters, total: clusters.length };
+          const offset = req.offset ?? 0;
+          clusterListOffsets.push(offset);
+          const limit = req.limit ?? clusters.length;
+          return {
+            items: clusters.slice(offset, offset + limit),
+            total: clusters.length,
+          };
         },
         get: ({ id }) => ({ object: clusters.find((cluster) => cluster.id === id) }),
         create: (req) => ({ object: { id: 'cluster-new', ...req.object } }),
@@ -125,6 +132,7 @@ const createTransport = (
     transport,
     getClusterListFilter: () => clusterListFilter,
     getClusterListRequests: () => clusterListRequests,
+    getClusterListOffsets: () => clusterListOffsets,
     getCapturedVersionFilters: () => capturedVersionFilters,
   };
 };
@@ -158,6 +166,33 @@ describe('ClustersPage', () => {
     await waitFor(() => {
       expect(getClusterListFilter()).toBe(expected);
     });
+  });
+
+  it('keeps the page when version metadata finishes loading', async () => {
+    let releaseVersions = () => {};
+    const versionListGate = new Promise<void>((resolve) => {
+      releaseVersions = resolve;
+    });
+    const matchingClusters = Array.from({ length: 41 }, (_, index) =>
+      makeCluster(index === 0 ? 'c-active' : `c-active-${index}`, 'v4.17'),
+    );
+    const { transport, getClusterListFilter, getClusterListOffsets } = createTransport(
+      matchingClusters,
+      clusterVersions,
+      versionListGate,
+    );
+
+    renderClustersPage(transport, ['/?clusterVersion=v4.17&page=3']);
+
+    await waitFor(() => expect(getClusterListOffsets()).toContain(40));
+    releaseVersions();
+    await waitFor(() =>
+      expect(getClusterListFilter()).toBe(
+        buildClusterListFilter(undefined, { observedVersions: ['4.17.0'] }),
+      ),
+    );
+    expect(await screen.findByText('c-active-40')).toBeInTheDocument();
+    expect(getClusterListOffsets().at(-1)).toBe(40);
   });
 
   it('loads clusters while selected version metadata is pending', async () => {

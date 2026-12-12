@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -17,16 +16,18 @@ import {
 import { InstanceTypes, type InstanceType as PrivateInstanceType } from '@osac/types/private';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -43,9 +44,10 @@ const ADMIN_INSTANCE_TYPES_VIEW_KEY = 'admin-instance-types-list';
 
 const EMPTY_INSTANCE_TYPES: PrivateInstanceType[] = [];
 
+const FILTER_PARAMS = [LIFECYCLE_FILTER_PARAM];
+
 const AdminInstanceTypeListPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
   const [lifecycleFilters, toggleLifecycleFilter] = useArrayPageFilter(
@@ -63,33 +65,23 @@ const AdminInstanceTypeListPage = () => {
     [lifecycleFilters, search],
   );
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data: listResponse,
     isLoading: dataLoading,
     isPlaceholderData,
     error,
-  } = useListResource(InstanceTypes, { filter: listFilter });
+  } = useListResource(InstanceTypes, { filter: listFilter, limit: limit, offset });
 
   const instanceTypes = listResponse?.items ?? EMPTY_INSTANCE_TYPES;
   const isLoading = dataLoading || isPlaceholderData;
+  const total = listResponse?.total ?? 0;
 
   const isFiltered = Boolean(search.trim() || lifecycleFilters.length);
   const showEmptyState = !isLoading && !error && instanceTypes.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          next.delete(LIFECYCLE_FILTER_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearAllFilters(FILTER_PARAMS, setSearchResetKey);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No instance types found')} headingLevel="h2">
@@ -117,7 +109,7 @@ const AdminInstanceTypeListPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <ListPageToolbar
             isFiltered={isFiltered}
@@ -150,7 +142,16 @@ const AdminInstanceTypeListPage = () => {
           </ListPageToolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={isLoading} error={error}>
+          <ListPagePaginatedBody
+            hidePagination={dataLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={isLoading}
+            error={error}
+          >
             {showEmptyState ? (
               emptyState
             ) : viewType === 'cards' ? (
@@ -164,7 +165,7 @@ const AdminInstanceTypeListPage = () => {
             ) : (
               <AdminInstanceTypeTable instanceTypes={instanceTypes} />
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

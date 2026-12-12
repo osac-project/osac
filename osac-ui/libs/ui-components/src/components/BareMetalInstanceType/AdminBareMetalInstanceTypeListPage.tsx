@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -17,11 +16,13 @@ import {
 import { BareMetalInstanceTypes } from '@osac/types/private';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
@@ -35,38 +36,28 @@ const ADMIN_BARE_METAL_INSTANCE_TYPES_VIEW_KEY = 'admin-bare-metal-instance-type
 
 const AdminBareMetalInstanceTypeListPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
   const [viewType] = useViewType(ADMIN_BARE_METAL_INSTANCE_TYPES_VIEW_KEY);
 
   const listFilter = useMemo(() => buildAdminBareMetalInstanceTypeListFilter({ search }), [search]);
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data: listResponse,
     isLoading: dataLoading,
     isPlaceholderData,
     error,
-  } = useListResource(BareMetalInstanceTypes, { filter: listFilter });
+  } = useListResource(BareMetalInstanceTypes, { filter: listFilter, limit: limit, offset });
   const bareMetalInstanceTypes = listResponse?.items ?? [];
   const isLoading = dataLoading || isPlaceholderData;
+  const total = listResponse?.total ?? 0;
 
   const isFiltered = Boolean(search.trim());
   const showEmptyState = !isLoading && !error && bareMetalInstanceTypes.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearAllFilters([], setSearchResetKey);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No bare metal instance types found')} headingLevel="h2">
@@ -97,7 +88,7 @@ const AdminBareMetalInstanceTypeListPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <Toolbar>
             <ToolbarContent>
@@ -119,7 +110,16 @@ const AdminBareMetalInstanceTypeListPage = () => {
           </Toolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={isLoading} error={error}>
+          <ListPagePaginatedBody
+            hidePagination={dataLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={isLoading}
+            error={error}
+          >
             {showEmptyState ? (
               emptyState
             ) : viewType === 'cards' ? (
@@ -133,7 +133,7 @@ const AdminBareMetalInstanceTypeListPage = () => {
             ) : (
               <AdminBareMetalInstanceTypeTable bareMetalInstanceTypes={bareMetalInstanceTypes} />
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -26,12 +25,14 @@ import BareMetalInstanceTypeFilter from '@osac/ui-components/components/BareMeta
 import BareMetalPowerStateFilter from '@osac/ui-components/components/BareMetalInstance/ListPage/Filters/BareMetalPowerStateFilter';
 import DiskImageFilter from '@osac/ui-components/components/DiskImage/DiskImageFilter';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { PROJECT_FILTER_PARAM, useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
@@ -43,9 +44,15 @@ const DISK_IMAGE_FILTER_PARAM = 'diskImage';
 
 const BARE_METAL_LIST_VIEW_KEY = 'bare-metal-list';
 
+const BARE_METAL_LIST_CLEAR_FILTER_PARAMS = [
+  PROJECT_FILTER_PARAM,
+  POWER_STATE_FILTER_PARAM,
+  INSTANCE_TYPE_FILTER_PARAM,
+  DISK_IMAGE_FILTER_PARAM,
+];
+
 export const BareMetalListPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const { projects, setProjects } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [powerStateFilterParam, setPowerStateFilterParam] = usePageFilter(POWER_STATE_FILTER_PARAM);
@@ -71,15 +78,18 @@ export const BareMetalListPage = () => {
     [diskImageFilterParam, instanceTypeFilterParam, powerStateFilter, search, projectFilter],
   );
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data,
     isLoading: dataLoading,
     isPlaceholderData,
     error: instancesError,
-  } = useListResource(BareMetalInstances, { filter: listFilter });
+  } = useListResource(BareMetalInstances, { filter: listFilter, limit: limit, offset });
 
   const instances = data?.items ?? [];
   const isLoading = dataLoading || isPlaceholderData;
+  const total = data?.total ?? 0;
 
   const isFiltered = Boolean(
     search ||
@@ -90,23 +100,11 @@ export const BareMetalListPage = () => {
   );
   const showEmptyState = !isLoading && !instancesError && instances.length === 0;
 
-  const clearAllFilters = () => {
-    setProjects([]);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          next.delete(PROJECT_FILTER_PARAM);
-          next.delete(POWER_STATE_FILTER_PARAM);
-          next.delete(INSTANCE_TYPE_FILTER_PARAM);
-          next.delete(DISK_IMAGE_FILTER_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearAllFilters(
+    BARE_METAL_LIST_CLEAR_FILTER_PARAMS,
+    undefined,
+    setProjects,
+  );
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No bare metal instances found')} headingLevel="h2">
@@ -134,7 +132,7 @@ export const BareMetalListPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <ListPageToolbar
             isFiltered={isFiltered}
@@ -182,7 +180,16 @@ export const BareMetalListPage = () => {
           </ListPageToolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={isLoading} error={instancesError}>
+          <ListPagePaginatedBody
+            hidePagination={dataLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={isLoading}
+            error={instancesError}
+          >
             {showEmptyState ? (
               emptyState
             ) : viewType === 'cards' ? (
@@ -196,7 +203,7 @@ export const BareMetalListPage = () => {
             ) : (
               <BareMetalTable instances={instances} />
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

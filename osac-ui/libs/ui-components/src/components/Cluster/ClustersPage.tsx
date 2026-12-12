@@ -1,5 +1,4 @@
 import { useCallback, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
 import {
   Button,
   EmptyState,
@@ -23,17 +22,19 @@ import ClusterCard from '@osac/ui-components/components/Cluster/ListPage/Cluster
 import ClusterStatusFilter from '@osac/ui-components/components/Cluster/ListPage/ClusterStatusFilter';
 import ClusterVersionFilter from '@osac/ui-components/components/Cluster/ListPage/ClusterVersionFilter';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPagePaginatedBody from '@osac/ui-components/components/Page/ListPagePaginatedBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
+import { useClearAllFilters } from '@osac/ui-components/hooks/use-clear-all-filters';
 import {
   SEARCH_PARAM,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter';
+import { usePaginationParams } from '@osac/ui-components/hooks/use-pagination-params';
 import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { PROJECT_FILTER_PARAM, useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
@@ -47,9 +48,10 @@ const CLUSTER_VERSION_FILTER_PARAM = 'clusterVersion';
 
 const CLUSTERS_LIST_VIEW_KEY = 'clusters-list';
 
+const FILTER_PARAMS = [PROJECT_FILTER_PARAM, STATUS_FILTER_PARAM, CLUSTER_VERSION_FILTER_PARAM];
+
 export const ClustersPage = () => {
   const { t } = useTranslation();
-  const [, setSearchParams] = useSearchParams();
   const { projects, setProjects } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [statusFilterParam, setStatusFilterParam] = usePageFilter(STATUS_FILTER_PARAM);
@@ -94,14 +96,17 @@ export const ClustersPage = () => {
     [observedVersions, search, statusFilter, projectFilter],
   );
 
+  const { page, limit, setPage, setLimit, offset } = usePaginationParams();
+
   const {
     data,
     isLoading: clustersLoading,
     isPlaceholderData,
     error: clusterError,
-  } = useListResource(Clusters, { filter: listFilter });
+  } = useListResource(Clusters, { filter: listFilter, limit: limit, offset });
 
   const clusters = data?.items ?? [];
+  const total = data?.total ?? 0;
   const pageError = clusterError || (hasVersionFilter ? versionLoadError : undefined);
   const pageLoading = clustersLoading || isPlaceholderData || (hasVersionFilter && versionsLoading);
 
@@ -130,23 +135,7 @@ export const ClustersPage = () => {
   const isFiltered = Boolean(search || projects.length || statusFilter || hasVersionFilter);
   const showEmptyState = !pageLoading && !pageError && clusters.length === 0;
 
-  const clearAllFilters = () => {
-    setProjects([]);
-    setSearchResetKey((key) => key + 1);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          next.delete(PROJECT_FILTER_PARAM);
-          next.delete(STATUS_FILTER_PARAM);
-          next.delete(CLUSTER_VERSION_FILTER_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearAllFilters(FILTER_PARAMS, setSearchResetKey, setProjects);
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No clusters found')} headingLevel="h2">
@@ -174,7 +163,7 @@ export const ClustersPage = () => {
         </CreateButton>
       }
     >
-      <Stack hasGutter>
+      <Stack>
         <StackItem>
           <ListPageToolbar
             isFiltered={isFiltered}
@@ -219,7 +208,16 @@ export const ClustersPage = () => {
           </ListPageToolbar>
         </StackItem>
         <StackItem>
-          <ListPageBody isLoading={pageLoading} error={pageError}>
+          <ListPagePaginatedBody
+            hidePagination={clustersLoading || showEmptyState}
+            itemCount={total}
+            limit={limit}
+            page={page}
+            setPage={setPage}
+            setLimit={setLimit}
+            isLoading={pageLoading}
+            error={pageError}
+          >
             {showEmptyState ? (
               emptyState
             ) : viewType === 'cards' ? (
@@ -236,7 +234,7 @@ export const ClustersPage = () => {
             ) : (
               <ClustersTable clusters={clusters} resolveClusterVersion={resolveClusterVersion} />
             )}
-          </ListPageBody>
+          </ListPagePaginatedBody>
         </StackItem>
       </Stack>
     </ListPage>

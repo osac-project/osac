@@ -125,6 +125,25 @@ describe('useArrayPageFilter', () => {
     expect(result.current.search).toBe('');
   });
 
+  it('removes the page param when toggled', () => {
+    const { result } = renderHook(
+      () => {
+        const location = useLocation();
+        const [filter, setFilter] = useArrayPageFilter<Fruit>('kind', isFruit);
+        return { filter, setFilter, search: location.search };
+      },
+      { wrapper: makeWrapper(['/?page=3']) },
+    );
+
+    act(() => {
+      result.current.setFilter('apple');
+    });
+
+    const params = new URLSearchParams(result.current.search);
+    expect(params.get('kind')).toBe('apple');
+    expect(params.has('page')).toBe(false);
+  });
+
   it('preserves unrelated search params when toggling', () => {
     const { result } = renderHook(
       () => {
@@ -291,5 +310,24 @@ describe('usePageFilter', () => {
     const params = new URLSearchParams(result.current.search);
     expect(params.get('other')).toBe('keep');
     expect(params.get('q')).toBe('hello');
+  });
+
+  it('removes the page param when setting a value', () => {
+    const { result } = renderHook(
+      () => {
+        const location = useLocation();
+        const [value, setValue] = usePageFilter('q');
+        return { value, setValue, search: location.search };
+      },
+      { wrapper: makeWrapper(['/?page=2']) },
+    );
+
+    act(() => {
+      result.current.setValue('hello');
+    });
+
+    const params = new URLSearchParams(result.current.search);
+    expect(params.get('q')).toBe('hello');
+    expect(params.has('page')).toBe(false);
   });
 });

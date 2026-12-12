@@ -13,6 +13,8 @@ metadata:
   labels:
     {{- include "csi-driver.labels" . | nindent 4 }}
     app.kubernetes.io/component: node
+# The vendor NFS plugin never calls the Kubernetes API.
+automountServiceAccountToken: false
 {{- if .Capabilities.APIVersions.Has "security.openshift.io/v1" }}
 ---
 apiVersion: security.openshift.io/v1

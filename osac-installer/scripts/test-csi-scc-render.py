@@ -15,28 +15,19 @@ import sys
 
 import yaml
 
-VOLUME_TYPES = {
-    "hostPath": "hostPath",
-    "emptyDir": "emptyDir",
-    "projected": "projected",
-    "secret": "secret",
-    "configMap": "configMap",
-    "downwardAPI": "downwardAPI",
-    "persistentVolumeClaim": "persistentVolumeClaim",
-    "ephemeral": "ephemeral",
-}
-
-
 def scc_allows_volume(scc: dict, volume: dict) -> tuple[bool, str]:
+    """An SCC names volume types by their pod-spec field (hostPath, nfs, csi, ...),
+    so the volume's source key is compared with the allow-list as is."""
     allowed = scc.get("volumes") or []
-    for key, kind in VOLUME_TYPES.items():
-        if key in volume:
-            if "*" in allowed or kind in allowed:
-                if kind == "hostPath" and not scc.get("allowHostDirVolumePlugin"):
-                    return False, "hostPath (allowHostDirVolumePlugin is false)"
-                return True, kind
-            return False, kind
-    return True, "unknown"
+    sources = [key for key in volume if key != "name"]
+    if len(sources) != 1:
+        return False, f"volume sources {sources}"
+    kind = sources[0]
+    if "*" not in allowed and kind not in allowed:
+        return False, kind
+    if kind == "hostPath" and not scc.get("allowHostDirVolumePlugin"):
+        return False, "hostPath (allowHostDirVolumePlugin is false)"
+    return True, kind
 
 
 def check(docs: list[dict]) -> list[str]:

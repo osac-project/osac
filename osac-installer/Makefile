@@ -1785,6 +1785,24 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 		helm template osac $(OSAC_CHART) \
 			--values $(OSAC_CHART)/ci/default-values.yaml > "$$default_operator_render"; \
 		! rg -q 'name: OSAC_VENDOR_CONTROLLERS' "$$default_operator_render"; \
+		assert_vendor_routes() { \
+			expected="$$1"; shift; \
+			helm template osac $(OSAC_CHART) --values $(OSAC_CHART)/ci/default-values.yaml \
+				--show-only charts/operator/templates/deployment.yaml "$$@" > "$$custom_render"; \
+			actual="$$(rg -A1 'name: OSAC_VENDOR_CONTROLLERS' "$$custom_render" | rg -o 'value: "(.*)"' -r '$$1' || true)"; \
+			if [ "$$actual" != "$$expected" ]; then \
+				printf 'Expected vendor routes "%s", got "%s"\n' "$$expected" "$$actual" >&2; exit 1; \
+			fi; \
+		}; \
+		assert_vendor_routes 'lvms=none' --set operator.vendorControllers.lvms=none; \
+		assert_vendor_routes 'vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051' \
+			--set operator.csiInstall.enabled=true; \
+		assert_vendor_routes 'lvms=none,vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051' \
+			--set operator.csiInstall.enabled=true --set operator.vendorControllers.lvms=none; \
+		assert_vendor_routes 'vast/nfs=nfs.example.svc:1' \
+			--set operator.csiInstall.enabled=true --set operator.vendorControllers.vast/nfs=nfs.example.svc:1; \
+		assert_vendor_routes '' \
+			--set operator.csiInstall.enabled=true --set operator.vendorControllers.vast/nfs=null; \
 		test "$$(rg -c '^  OSAC_FULFILLMENT_ENDPOINT:' "$$default_operator_render")" -eq 1; \
 		assert_helm_failure 'operator[./]vendorControllers[./]lvms' \
 			helm template osac $(OSAC_CHART) \

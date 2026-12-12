@@ -1,0 +1,83 @@
+---
+# Installs the OSAC CSI driver for one ClusterOrder:
+#   guest_node.yaml      guest node release (CSIDriver, node DaemonSet, RBAC and
+#                        the ServiceAccount the hub controller acts as)
+#   guest_access.yaml    token for that ServiceAccount, and the kubeconfig
+#                        Secret the hub controller reads
+#   hub_controller.yaml  fulfillment credentials, endpoint, issuer and CA
+#                        bundle, and the hub controller release in the hosted
+#                        control plane namespace
+# It installs no storage vendor component. Hub tasks use the default
+# kubeconfig; guest tasks pass cluster_csi_install_guest_kubeconfig. Every step
+# is idempotent.
+
+# The operator sends the ClusterOrder without apiVersion or kind (its typed
+# object has an empty TypeMeta), so kind is checked only when present.
+- name: Check the ClusterOrder resource kind
+  ansible.builtin.assert:
+    that:
+      - cluster_order.kind | default('ClusterOrder', true) == 'ClusterOrder'
+    fail_msg: "The CSI install job needs a ClusterOrder; the resource kind is {{ cluster_order.kind | default('') }}, not ClusterOrder."
+    quiet: true
+
+- name: Check the ClusterOrder tenant annotation
+  ansible.builtin.assert:
+    that:
+      - (cluster_order.metadata.annotations | default({}, true)).get('osac.openshift.io/tenant', '') | length > 0
+    fail_msg: "The ClusterOrder has no osac.openshift.io/tenant annotation."
+    quiet: true
+
+- name: Check the ClusterOrder cluster reference namespace
+  ansible.builtin.assert:
+    that:
+      - ((cluster_order.status | default({}, true)).clusterReference | default({}, true)).namespace | default('') | length > 0
+    fail_msg: "The ClusterOrder has no status.clusterReference.namespace."
+    quiet: true
+
+- name: Check the ClusterOrder cluster reference hosted cluster name
+  ansible.builtin.assert:
+    that:
+      - ((cluster_order.status | default({}, true)).clusterReference | default({}, true)).hostedClusterName | default('') | length > 0
+    fail_msg: "The ClusterOrder has no status.clusterReference.hostedClusterName."
+    quiet: true
+
+# Fulfillment labels each ClusterOrder it creates with its Cluster id. The hub
+# controller sends that id as every volume's owner, so it must not run without it.
+- name: Check the ClusterOrder Cluster id label
+  ansible.builtin.assert:
+    that:
+      - (cluster_order.metadata.labels | default({}, true)).get('osac.openshift.io/clusterorder-uuid', '') | length > 0
+    fail_msg: "The ClusterOrder has no osac.openshift.io/clusterorder-uuid label, which holds the fulfillment Cluster id."
+    quiet: true
+
+- name: Derive the tenant, the Cluster id and the hosted control plane namespace
+  ansible.builtin.set_fact:
+    _cluster_csi_install_tenant: "{{ cluster_order.metadata.annotations['osac.openshift.io/tenant'] }}"
+    _cluster_csi_install_cluster_id: "{{ cluster_order.metadata.labels['osac.openshift.io/clusterorder-uuid'] }}"
+    _cluster_csi_install_hcp_namespace: >-
+      {{ cluster_order.status.clusterReference.namespace }}-{{ cluster_order.status.clusterReference.hostedClusterName }}
+
+- name: Read the hosted control plane namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Namespace
+    name: "{{ _cluster_csi_install_hcp_namespace }}"
+  register: _cluster_csi_install_hcp_namespace_info
+
+- name: Fail when the hosted control plane namespace does not exist
+  ansible.builtin.fail:
+    msg: "Hosted control plane namespace {{ _cluster_csi_install_hcp_namespace }} does not exist on the hub."
+  when: _cluster_csi_install_hcp_namespace_info.resources | length == 0
+
+- name: Install the guest node half
+  ansible.builtin.include_tasks: guest_node.yaml
+
+- name: Wait until the guest node half is ready on every node
+  ansible.builtin.include_tasks: guest_ready.yaml
+  tags: [guest_node_ready]
+
+- name: Give the hub controller access to the guest
+  ansible.builtin.include_tasks: guest_access.yaml
+
+- name: Install the hub controller
+  ansible.builtin.include_tasks: hub_controller.yaml

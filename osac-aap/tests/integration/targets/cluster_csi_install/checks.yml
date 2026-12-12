@@ -1,0 +1,260 @@
+---
+# Checks shared by every case. Input: cci_expect_vendors (dict), the vendors
+# values the guest node release must carry ({} when the storage job has added
+# none).
+
+# ── Hub: controller release in the hosted control plane namespace ──
+- name: Read the hub controller release
+  kubernetes.core.helm_info:
+    name: osac-csi-controller
+    release_namespace: "{{ cci_hcp_namespace }}"
+  register: cci_controller_release
+
+- name: Assert the hub controller release values
+  ansible.builtin.assert:
+    that:
+      - cci_controller_release.status is defined
+      - cci_values.mode == 'hubController'
+      - cci_values.controller.tenant == cci_tenant
+      - cci_values.controller.clusterID == cci_cluster_id
+      - cci_values.controller.guestKubeconfigSecret == 'osac-csi-guest-kubeconfig'
+      - cci_values.controller.guestNamespace == 'osac-csi'
+      - cci_values.controller.fulfillment.credentials.secretName == 'osac-csi-driver-credentials'
+      - cci_values.controller.fulfillment.configMap.name == 'osac-csi-fulfillment-config'
+      - not (cci_values.controller.fulfillment.allowStub | bool)
+      - cci_values.controller.fulfillment.tls.useCABundle is sameas true
+      - >-
+        cci_values.controller.fulfillment.tls.caBundle
+        == {'configMap': 'osac-csi-fulfillment-ca', 'key': 'bundle.pem'}
+      - cci_values.controller.fulfillment.tls.insecureSkipVerify is not defined
+      - cci_values.vendors is not defined
+    fail_msg: "Unexpected hub controller values: {{ cci_values | default({}) | to_json }}"
+  vars:
+    cci_values: "{{ cci_controller_release.status['values'] | default({}) }}"
+
+- name: Read the workloads in the hosted control plane namespace
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: "{{ item }}"
+    namespace: "{{ cci_hcp_namespace }}"
+  loop:
+    - Deployment
+    - DaemonSet
+  register: cci_hcp_workloads
+
+- name: Assert the hosted control plane namespace runs only the controller
+  ansible.builtin.assert:
+    that:
+      - cci_deployments | map(attribute='metadata.name') | list == ['osac-csi-controller-csi-driver-controller']
+      - cci_hcp_workloads.results[1].resources | length == 0
+      - >-
+        (cci_deployments[0].spec.template.spec.volumes
+         | selectattr('name', 'equalto', 'guest-kubeconfig')
+         | map(attribute='secret.secretName') | list) == ['osac-csi-guest-kubeconfig']
+      - "'--fulfillment-ca-file=/etc/osac-csi/fulfillment-ca/bundle.pem' in cci_driver_args"
+      - "'--grpc-insecure' not in cci_driver_args"
+    fail_msg: >-
+      Deployments {{ cci_deployments | map(attribute='metadata.name') | list }},
+      DaemonSets {{ cci_hcp_workloads.results[1].resources | map(attribute='metadata.name') | list }}
+  vars:
+    cci_deployments: "{{ cci_hcp_workloads.results[0].resources }}"
+    cci_driver_args: >-
+      {{ (cci_deployments[0].spec.template.spec.containers
+          | selectattr('name', 'equalto', 'osac-csi-driver') | first).args | default([]) }}
+
+- name: Read the fulfillment credentials Secret in the hosted control plane namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: osac-csi-driver-credentials
+    namespace: "{{ cci_hcp_namespace }}"
+  register: cci_credentials
+  no_log: true
+
+- name: Assert the fulfillment credentials Secret copies the Keycloak client
+  ansible.builtin.assert:
+    that:
+      - cci_credentials.resources | length == 1
+      - cci_credentials.resources[0].data['client-id'] | b64decode == 'osac-csi-driver'
+      - cci_credentials.resources[0].data['client-secret'] | b64decode == cci_keycloak_client_secret
+      - cci_credentials.resources[0].metadata.labels['osac.openshift.io/tenant'] == cci_tenant
+    fail_msg: "osac-csi-driver-credentials is missing or does not match the Keycloak client"
+    quiet: true
+  no_log: true
+
+- name: Read the fulfillment ConfigMap in the hosted control plane namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    name: osac-csi-fulfillment-config
+    namespace: "{{ cci_hcp_namespace }}"
+  register: cci_fulfillment_config
+
+- name: Assert the fulfillment ConfigMap copies the endpoint and issuer
+  ansible.builtin.assert:
+    that:
+      - cci_fulfillment_config.resources | length == 1
+      - cci_fulfillment_config.resources[0].data.OSAC_FULFILLMENT_ENDPOINT == cci_fulfillment_endpoint
+      - cci_fulfillment_config.resources[0].data.OSAC_FULFILLMENT_ISSUER_URL == cci_fulfillment_issuer_url
+    fail_msg: "Unexpected osac-csi-fulfillment-config: {{ cci_fulfillment_config.resources | to_json }}"
+
+- name: Read the fulfillment CA ConfigMap in the hosted control plane namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: ConfigMap
+    name: osac-csi-fulfillment-ca
+    namespace: "{{ cci_hcp_namespace }}"
+  register: cci_fulfillment_ca
+
+- name: Assert the fulfillment CA ConfigMap copies the hub CA bundle
+  ansible.builtin.assert:
+    that:
+      - cci_fulfillment_ca.resources | length == 1
+      - cci_fulfillment_ca.resources[0].data == {'bundle.pem': cci_ca_bundle}
+      - cci_fulfillment_ca.resources[0].metadata.labels['osac.openshift.io/tenant'] == cci_tenant
+      - cci_fulfillment_ca.resources[0].metadata.labels['app.kubernetes.io/managed-by'] == 'osac-aap'
+    fail_msg: "Unexpected osac-csi-fulfillment-ca: {{ cci_fulfillment_ca.resources | to_json }}"
+
+- name: Read the guest kubeconfig Secret in the hosted control plane namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: osac-csi-guest-kubeconfig
+    namespace: "{{ cci_hcp_namespace }}"
+  register: cci_guest_kubeconfig_secret
+  no_log: true
+
+- name: Assert the guest kubeconfig Secret exists
+  ansible.builtin.assert:
+    that:
+      - cci_guest_kubeconfig_secret.resources | length == 1
+      - cci_guest_kubeconfig_secret.resources[0].data.kubeconfig is defined
+    fail_msg: "osac-csi-guest-kubeconfig is missing or has no kubeconfig key"
+    quiet: true
+  no_log: true
+
+- name: Parse the guest kubeconfig
+  ansible.builtin.set_fact:
+    cci_guest_kubeconfig: "{{ cci_guest_kubeconfig_secret.resources[0].data.kubeconfig | b64decode | from_yaml }}"
+  no_log: true
+
+- name: Ask the guest API who the guest kubeconfig authenticates as
+  ansible.builtin.uri:
+    url: "{{ cci_guest_kubeconfig.clusters[0].cluster.server }}/apis/authentication.k8s.io/v1/selfsubjectreviews"
+    method: POST
+    body_format: json
+    body:
+      apiVersion: authentication.k8s.io/v1
+      kind: SelfSubjectReview
+    headers:
+      Authorization: "Bearer {{ cci_guest_kubeconfig.users[0].user.token }}"
+    validate_certs: false
+    status_code: [200, 201]
+  register: cci_self_subject_review
+  no_log: true
+
+- name: Assert the guest kubeconfig authenticates as the hub controller ServiceAccount
+  ansible.builtin.assert:
+    that:
+      - >-
+        cci_self_subject_review.json.status.userInfo.username
+        == 'system:serviceaccount:osac-csi:osac-csi-hub-controller'
+      - cci_guest_kubeconfig.clusters[0].cluster['certificate-authority-data'] | default('') | length > 0
+      - cci_guest_kubeconfig.contexts[0].context.namespace == 'osac-csi'
+    fail_msg: >-
+      The guest kubeconfig authenticates as
+      {{ cci_self_subject_review.json.status.userInfo.username | default('unknown') }}
+      or lacks a CA or the osac-csi namespace.
+
+# ── Guest: node release in osac-csi ──
+- name: Read the guest node release
+  kubernetes.core.helm_info:
+    name: osac-csi-node
+    release_namespace: osac-csi
+  register: cci_node_release
+
+- name: Assert the guest node release values
+  ansible.builtin.assert:
+    that:
+      - cci_node_release.status is defined
+      - cci_values.mode == 'guestNode'
+      - cci_values.namespace == 'osac-csi'
+      - cci_values.controller is not defined
+      - cci_values.vendors | default({}) == cci_expect_vendors
+    fail_msg: "Unexpected guest node values: {{ cci_values | default({}) | to_json }}"
+  vars:
+    cci_values: "{{ cci_node_release.status['values'] | default({}) }}"
+
+- name: Read the workloads in the guest osac-csi namespace
+  kubernetes.core.k8s_info:
+    api_version: apps/v1
+    kind: "{{ item }}"
+    namespace: osac-csi
+  loop:
+    - DaemonSet
+    - Deployment
+  register: cci_guest_workloads
+
+- name: Assert the guest runs only the node half
+  ansible.builtin.assert:
+    that:
+      - "'osac-csi-node-csi-driver-node' in cci_daemonsets"
+      # A vendor's node plugin is its own DaemonSet, named after the vendor.
+      - >-
+        (cci_daemonsets | reject('equalto', 'osac-csi-node-csi-driver-node')
+         | map('regex_replace', '^osac-csi-node-csi-driver-([a-z]+)-node.*$', '\1') | unique | sort | list)
+        == (cci_expect_vendors | dict2items | selectattr('value.enabled') | map(attribute='key') | sort | list)
+      - cci_guest_workloads.results[1].resources | length == 0
+    fail_msg: >-
+      DaemonSets {{ cci_daemonsets }}, Deployments
+      {{ cci_guest_workloads.results[1].resources | map(attribute='metadata.name') | list }}
+  vars:
+    cci_daemonsets: "{{ cci_guest_workloads.results[0].resources | map(attribute='metadata.name') | list }}"
+
+- name: Read the CSIDriver and the hub controller ServiceAccount on the guest
+  kubernetes.core.k8s_info:
+    api_version: "{{ item.api_version }}"
+    kind: "{{ item.kind }}"
+    name: "{{ item.name }}"
+    namespace: "{{ item.namespace | default(omit) }}"
+  loop:
+    - {api_version: storage.k8s.io/v1, kind: CSIDriver, name: csi.osac.openshift.io}
+    - {api_version: v1, kind: ServiceAccount, name: osac-csi-hub-controller, namespace: osac-csi}
+  register: cci_guest_objects
+
+- name: Assert the guest node release registered the CSIDriver and created the ServiceAccount
+  ansible.builtin.assert:
+    that:
+      - cci_guest_objects.results[0].resources | length == 1
+      - >-
+        cci_guest_objects.results[0].resources[0].metadata.annotations['meta.helm.sh/release-name']
+        == 'osac-csi-node'
+      - cci_guest_objects.results[1].resources | length == 1
+    fail_msg: "CSIDriver csi.osac.openshift.io or ServiceAccount osac-csi-hub-controller is missing"
+
+- name: Read every Secret in the guest osac-csi namespace
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    namespace: osac-csi
+  register: cci_guest_secrets
+  no_log: true
+
+- name: List the guest Secret keys
+  ansible.builtin.set_fact:
+    cci_guest_secret_keys: >-
+      {% set ns = namespace(keys=[]) -%}
+      {% for s in cci_guest_secrets.resources -%}
+      {% for k in (s.data | default({}, true)).keys() -%}
+      {% set ns.keys = ns.keys + [s.metadata.name ~ '/' ~ k] -%}
+      {% endfor -%}
+      {% endfor -%}
+      {{ ns.keys }}
+
+- name: Assert no guest Secret carries a VAST or fulfillment credential key
+  ansible.builtin.assert:
+    that:
+      - cci_guest_secret_keys | map('regex_replace', '^[^/]*/', '') | select('search', cci_forbidden_secret_key_pattern) | list | length == 0
+      - "'osac-csi-driver-credentials' not in (cci_guest_secrets.resources | map(attribute='metadata.name') | list)"
+    fail_msg: "Guest Secret keys in osac-csi: {{ cci_guest_secret_keys }}"
+    success_msg: "Guest Secret keys in osac-csi: {{ cci_guest_secret_keys }}"

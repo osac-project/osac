@@ -87,6 +87,7 @@ ROLE_TESTS=(
   "cudn_evpn"
   "network_task_playbook"
   "osac_csi_storage_class"
+  "cluster_csi_install"
 )
 
 ROLE_SCENARIO_TESTS=(

@@ -99,3 +99,22 @@ Otherwise, falls back to global.services.<serviceKey>.enabled (default true).
 {{- $enabled -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+Vendor controller routes as YAML: .Values.vendorControllers, plus a vast/nfs
+default when csiInstall is enabled, because the jobs that run then deploy that
+controller. A null value removes its route. Read it with fromYaml.
+*/}}
+{{- define "osac-operator.vendorControllers" -}}
+{{- $routes := dict }}
+{{- $values := .Values.vendorControllers | default dict }}
+{{- range $route, $endpoint := $values }}
+{{- if not (kindIs "invalid" $endpoint) }}
+{{- $_ := set $routes $route $endpoint }}
+{{- end }}
+{{- end }}
+{{- if and .Values.csiInstall.enabled (not (hasKey $values "vast/nfs")) }}
+{{- $_ := set $routes "vast/nfs" "vast-csi-controller-nfs.osac-csi-backends.svc:50051" }}
+{{- end }}
+{{- toYaml $routes }}
+{{- end }}

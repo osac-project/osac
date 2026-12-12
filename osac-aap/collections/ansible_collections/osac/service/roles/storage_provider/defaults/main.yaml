@@ -5,13 +5,22 @@
 #
 # Default: OCI registry. For local development or CI, override via the
 # OSAC_CSI_BACKENDS_CHART_REF env var (e.g., path to the local chart).
-# Gated by storage_provider_csi_backends_enabled (default false; opt-in hub install).
+# Gated by storage_provider_csi_backends_enabled. It is off by default: the
+# deployment deploys csi-backends itself. A deployment turns it on for AAP to
+# manage the csi-backends release.
 storage_provider_csi_backends_enabled: false
 storage_provider_csi_backends_chart_ref: >-
   {{ lookup('env', 'OSAC_CSI_BACKENDS_CHART_REF')
      | default('oci://ghcr.io/osac-project/charts/csi-backends', true) }}
 # Leave unset to install the latest version. Set to pin (e.g., "0.1.0").
 storage_provider_csi_backends_chart_version: ""
+# VAST protocols ensure_csi_backends enables in addition to those already
+# deployed, e.g. {nfs: {enabled: true}}. Protocols are never disabled here.
+storage_provider_csi_backends_vast_protocols: {}
+# Wait for every enabled vendor controller Deployment to become available.
+storage_provider_csi_backends_wait_for_controllers: true
+# Lease that serializes updates of the shared csi-backends release.
+storage_provider_csi_backends_lease: csi-backends-install-lock
 storage_provider_csi_backends_release_name: "osac-csi-backends"
 storage_provider_csi_backends_namespace: "osac-csi-backends"
 

@@ -138,12 +138,12 @@ operator:
     networking: true
 
   # Provider-route-to-endpoint map for the operator Volume controller. The
-  # current csi-backends chart creates the VAST block controller only; set
-  # vast/nfs only when its separate NFS controller service is deployed
-  # (OSAC-4262). Node-local LVMS uses "none".
+  # csi-backends chart runs one VAST controller per protocol. With
+  # csiInstall.enabled, vast/nfs defaults to the route below. Node-local LVMS
+  # uses "none".
   # vendorControllers:
   #   vast: vast-csi-controller.osac-csi-backends.svc:50051
-  #   "vast/nfs": <separately-deployed-nfs-controller-service>:50051
+  #   "vast/nfs": vast-csi-controller-nfs.osac-csi-backends.svc:50051
   vendorControllers: {}
 
   # Secret containing operator configuration overrides. Mounted as

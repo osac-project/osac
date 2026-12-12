@@ -1,5 +1,12 @@
 {{- if .Values.lvms.enabled }}
-{{- $optionalPaths := required "lvms.deviceSelector.optionalPaths must be set when LVMS is enabled" .Values.lvms.deviceSelector.optionalPaths }}
+{{- $paths := .Values.lvms.deviceSelector.paths }}
+{{- $optionalPaths := .Values.lvms.deviceSelector.optionalPaths }}
+{{- if and $paths $optionalPaths }}
+{{- fail "clear lvms.deviceSelector.optionalPaths when using required lvms.deviceSelector.paths" }}
+{{- end }}
+{{- if not $paths }}
+{{- $optionalPaths = required "lvms.deviceSelector.optionalPaths must be set when LVMS is enabled" $optionalPaths }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -27,8 +34,13 @@ data:
                     - key: node-role.kubernetes.io/worker
                       operator: Exists
             deviceSelector:
+              {{- if $paths }}
+              paths:
+{{ toYaml $paths | indent 16 }}
+              {{- else }}
               optionalPaths:
 {{ toYaml $optionalPaths | indent 16 }}
+              {{- end }}
             thinPoolConfig:
               name: thin-pool-1
               sizePercent: 90

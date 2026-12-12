@@ -1875,7 +1875,7 @@ mcp-keycloak-test: helm-infra-deps ## Test MCP Keycloak scope and mapper reconci
 	python3 scripts/test-mcp-keycloak-reconciliation.py
 
 .PHONY: lvms-optional-path-render-test
-lvms-optional-path-render-test: ## Check the OSAC-managed LVMS worker allowlist renders
+lvms-optional-path-render-test: helm-infra-deps ## Check required and optional LVMS worker device paths
 	uv run --project .. python scripts/test-lvms-optional-path-render.py
 
 .PHONY: evpn-render-test

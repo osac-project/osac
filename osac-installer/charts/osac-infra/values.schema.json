@@ -114,6 +114,26 @@
         }
       }
     },
+    "lvms": {
+      "type": "object",
+      "properties": {
+        "deviceSelector": {
+          "type": "object",
+          "properties": {
+            "paths": {
+              "type": "array",
+              "description": "Required persistent by-id device paths. Clear optionalPaths when specifying required paths.",
+              "items": {
+                "type": "string",
+                "pattern": "^/dev/disk/by-id/[A-Za-z0-9][A-Za-z0-9._:+-]*$"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        }
+      }
+    },
     "keycloak": {
       "type": "object",
       "description": "Keycloak deployment configuration.",

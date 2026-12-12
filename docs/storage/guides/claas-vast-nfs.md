@@ -100,9 +100,9 @@ operator:
     vast/nfs: vast-csi-controller-nfs.osac-csi-backends.svc:50051
 ```
 
-Nothing else turns VAST on. When the tenant has a VAST NFS tier, OSAC adds the
-VAST NFS controller to the shared `csi-backends` release on the hub and the
-VAST NFS node plugin to the hosted cluster.
+Nothing else turns VAST on. When the tenant has a VAST NFS tier, the cluster
+storage job adds the VAST NFS controller to the shared `csi-backends` release
+on the hub and the VAST NFS node plugin to the hosted cluster.
 
 ### Quota limits
 
@@ -170,6 +170,7 @@ sequenceDiagram
     A-->>O: job succeeded
     O->>CO: CSIDriverReady is True
     O->>A: cluster storage job, with the tenant's tiers
+    A->>H: VAST NFS controller, when not already there
     A->>G: VAST NFS node plugin
     A->>G: StorageClass osac-TENANT-TIER
     A-->>O: job succeeded
@@ -370,6 +371,9 @@ oc -n <osac-namespace> get vol <volume id>
 ```
 
 Then remove the project with `oc delete project nfs-demo`.
+
+Delete all PVCs before you delete the cluster; otherwise their volumes are left
+behind in OSAC and on VAST.
 
 ## Where to look
 

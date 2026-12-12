@@ -251,6 +251,20 @@ Substitute `fulfillment-service` for `osac` to verify that binary instead —
 both are built and signed from the same release. `<os>`/`<arch>` match the
 asset names on the release page (e.g. `osac_Linux_x86_64`).
 
+### Nightly binaries
+
+Every nightly on `main` (and on the `release-X.Y` branch of a line) also
+refreshes one rolling pre-release per release line, named `nightly-X.Y`, with
+the `osac` and `fulfillment-service` binaries, their Sigstore bundles and the
+umbrella chart package of that night. It is replaced every night and is never
+the Latest release. Verify a download exactly as above, with the workflow
+ref of the nightly (`refs/heads/main` or `refs/heads/release-X.Y`):
+
+```bash
+gh release download nightly-<X.Y> --repo osac-project/osac \
+  --pattern 'osac_<os>_<arch>*'
+```
+
 ## Local development with go.work
 
 The root [`go.work`](go.work) file wires all Go modules in the mono-repo —

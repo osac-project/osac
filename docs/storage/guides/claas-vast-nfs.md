@@ -60,7 +60,8 @@ check it, and [what to hand over](claas-vast-file-prerequisites.md#what-to-hand-
 Finish these steps before the tenant creates a cluster. A CLaaS cluster gets
 the storage tiers that are ready when it is installed. A VAST NFS tier whose
 tenant Secret is missing or invalid is skipped and is not added to that cluster
-later. A tier added later applies to new clusters only.
+later. A tier added later applies to new clusters only. If no tier is ready, the
+cluster waits and installs its storage once at least one is.
 [Check that the tenant is ready](#check-that-the-tenant-is-ready) first.
 
 All of these are done by the CSP. The `osac` CLI steps use the private API,
@@ -202,9 +203,14 @@ sequenceDiagram
     O->>CO: ClusterStorageReady is True
 ```
 
-The storage job waits for `CSIDriverReady`. It installs the tiers that are ready
-at that point and skips the rest, and `ClusterStorageReady` becomes `True`
-without the skipped tiers.
+The storage job waits for `CSIDriverReady` and for at least one ready tier. It
+installs the tiers that are ready at that point and skips the rest.
+`ClusterStorageReady` becomes `True` without the skipped tiers, and its message
+names them:
+
+```text
+tiers that were not ready when storage was installed were skipped: "gold"
+```
 
 The StorageClass names the tier and the tenant and nothing about VAST:
 
@@ -428,7 +434,7 @@ Common failures:
 |---|---|---|
 | Tenant `StorageBackendReady=False`, reason `VASTNFSPreparationNotReady` | A `<tenant>--<backend>` Secret is missing or invalid | CSP: [create it](tenant-onboarding.md#vast-nfs-preparation-for-claas) before the tenant creates a cluster |
 | `ClusterStorageReady=False`, reason `CSIDriverInstallPending` or `CSIDriverInstallFailed` | The CSI install job has not finished, or failed | CSP: read the `CSIDriverReady` message, then the `osac-install-cluster-csi` job output in AAP |
-| A tier has no StorageClass, and `ClusterStorageReady=True` | The tier was skipped because its Secret was not ready when the cluster was installed, or the tier was added later | CSP: [check the tenant](#check-that-the-tenant-is-ready) and fix the Secret. Only new clusters get the tier |
+| A tier has no StorageClass, and `ClusterStorageReady=True` | The condition message lists the tier as skipped: its Secret was not ready when the cluster was installed. If the message does not list it, the tier was added later | CSP: [check the tenant](#check-that-the-tenant-is-ready) and fix the Secret. Only new clusters get the tier |
 | A tier has no StorageClass, and `ClusterStorageReady=False` with message `tier "<tier>" has no StorageClass` | The storage job failed for that tier's backend | CSP: read the `osac-create-tenant-cluster-storage` job output in AAP |
 | Storage job fails at "Fail if the CSIDriver object is absent" | The CSI driver is not on the hosted cluster | CSP: check `CSIDriverReady` |
 | Claim Pending, `ProvisioningFailed` with `InvalidArgument` naming the tenant | The StorageClass names a tenant other than the cluster's | Tenant: use the StorageClass OSAC created |

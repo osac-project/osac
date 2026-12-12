@@ -36,7 +36,7 @@ def cli(namespace: str, fulfillment_address: str, service_account: str, jwt_cli_
         return
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+        address=f"https://{fulfillment_address}",
         token_script=f"oc create token -n {shlex.quote(namespace)} {shlex.quote(service_account)} --as system:admin",
         namespace=namespace,
     )

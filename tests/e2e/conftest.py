@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shlex
 import subprocess
 import time
 import warnings
@@ -124,6 +125,46 @@ def pytest_configure(config: pytest.Config) -> None:
         config.option.log_file = str(log_dir / f"e2e_{worker_id}.log")
 
 
+def _conformance_token_file() -> str | None:
+    path = os.environ.get("OSAC_CONFORMANCE_TOKEN_FILE")
+    return path or None
+
+
+def _conformance_token() -> str | None:
+    path = _conformance_token_file()
+    return Path(path).read_text().strip() if path else None
+
+
+def _conformance_public_token_file() -> str | None:
+    path = os.environ.get("OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE")
+    return path or None
+
+
+def _conformance_public_token() -> str | None:
+    path = _conformance_public_token_file()
+    return Path(path).read_text().strip() if path else None
+
+
+def _make_file_token_script(path: str) -> str:
+    # Resolve first so a leading dash is never parsed as a cat option, and pass
+    # the absolute path after -- so the script is independent of its cwd.
+    return f"cat -- {shlex.quote(str(Path(path).resolve()))}"
+
+
+def _cluster_domain() -> str:
+    configured = os.environ.get("OSAC_CLUSTER_DOMAIN")
+    if configured:
+        return configured
+    return run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
+
+
+def _keycloak_url() -> str:
+    configured = os.environ.get("OSAC_KEYCLOAK_URL")
+    if configured:
+        return configured
+    return f"https://keycloak-keycloak.{_cluster_domain()}"
+
+
 @pytest.fixture(scope="session")
 def namespace() -> str:
     return env("OSAC_NAMESPACE", "osac-devel")
@@ -211,10 +252,15 @@ _quota_defaults_before: dict[str, tuple[str, int]] | None = None
 def _private_grpc_for_hooks() -> GRPCClient:
     """A private-API client for the session hooks, which run outside the fixture graph."""
     namespace = env("OSAC_NAMESPACE", "osac-devel")
-    service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
-    cluster_domain = run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
-    address = env("OSAC_FULFILLMENT_PRIVATE_ADDRESS", f"fulfillment-internal-api-{namespace}.{cluster_domain}:443")
-    token = run("oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin")
+    address = os.environ.get("OSAC_FULFILLMENT_PRIVATE_ADDRESS")
+    if not address:
+        address = f"fulfillment-internal-api-{namespace}.{_cluster_domain()}:443"
+    token = _conformance_token()
+    if token is None:
+        service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
+        token = run(
+            "oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin"
+        )
     return GRPCClient(address=address, token=token)
 
 
@@ -307,17 +353,19 @@ def cluster_tenants(quota_defaults: None, namespace: str, k8s_hub_client: K8sCli
 
 @pytest.fixture(scope="session")
 def cluster_domain() -> str:
-    return run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
+    return _cluster_domain()
 
 
 @pytest.fixture(scope="session")
-def fulfillment_address(namespace: str, cluster_domain: str) -> str:
-    return env("OSAC_FULFILLMENT_ADDRESS", f"fulfillment-api-{namespace}.{cluster_domain}:443")
+def fulfillment_address(namespace: str) -> str:
+    configured = os.environ.get("OSAC_FULFILLMENT_ADDRESS")
+    return configured or f"fulfillment-api-{namespace}.{_cluster_domain()}:443"
 
 
 @pytest.fixture(scope="session")
-def fulfillment_private_address(namespace: str, cluster_domain: str) -> str:
-    return env("OSAC_FULFILLMENT_PRIVATE_ADDRESS", f"fulfillment-internal-api-{namespace}.{cluster_domain}:443")
+def fulfillment_private_address(namespace: str) -> str:
+    configured = os.environ.get("OSAC_FULFILLMENT_PRIVATE_ADDRESS")
+    return configured or f"fulfillment-internal-api-{namespace}.{_cluster_domain()}:443"
 
 
 @pytest.fixture(scope="session")
@@ -351,31 +399,30 @@ def jwt_tenant(jwt_username: str) -> str:
 
 
 @pytest.fixture(scope="session")
-def grpc(
-    fulfillment_address: str,
-    keycloak_url: str,
-    keycloak_realm: str,
-    keycloak_client_id: str,
-    jwt_username: str,
-    jwt_password: str,
-) -> GRPCClient:
+def grpc(fulfillment_address: str) -> GRPCClient:
+    token = _conformance_public_token()
+    if token is not None:
+        return GRPCClient(address=fulfillment_address, token=token)
     return GRPCClient(
         address=fulfillment_address,
         token_factory=lambda: get_jwt(
-            keycloak_url=keycloak_url,
-            realm=keycloak_realm,
-            client_id=keycloak_client_id,
-            username=jwt_username,
-            password=jwt_password,
+            keycloak_url=_keycloak_url(),
+            realm=env("OSAC_KEYCLOAK_REALM", "osac"),
+            client_id=env("OSAC_KEYCLOAK_CLIENT_ID", "osac-cli"),
+            username=env("OSAC_JWT_USERNAME", "tenant1_admin"),
+            password=env("OSAC_JWT_PASSWORD", "foobar"),
         ),
     )
 
 
 @pytest.fixture(scope="session")
-def private_grpc(fulfillment_private_address: str, namespace: str, service_account: str) -> GRPCClient:
-    token: str = run(
-        "oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin"
-    )
+def private_grpc(fulfillment_private_address: str, namespace: str) -> GRPCClient:
+    token = _conformance_token()
+    if token is None:
+        service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
+        token = run(
+            "oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin"
+        )
     return GRPCClient(address=fulfillment_private_address, token=token)
 
 
@@ -550,13 +597,18 @@ def k8s_hub_client(namespace: str) -> K8sClient:
 
 
 @pytest.fixture(scope="session")
-def cli(
-    namespace: str, fulfillment_address: str, keycloak_url: str, jwt_username: str, jwt_password: str
-) -> Iterator[OsacCLI]:
+def cli(namespace: str, fulfillment_address: str) -> Iterator[OsacCLI]:
+    token_file = _conformance_public_token_file()
+    if token_file is not None:
+        token_script = _make_file_token_script(token_file)
+    else:
+        token_script = _make_jwt_token_script(
+            _keycloak_url(), env("OSAC_JWT_USERNAME", "tenant1_admin"), env("OSAC_JWT_PASSWORD", "foobar")
+        )
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
-        token_script=_make_jwt_token_script(keycloak_url, jwt_username, jwt_password),
+        address=f"https://{fulfillment_address}",
+        token_script=token_script,
         namespace=namespace,
     )
     yield instance
@@ -575,11 +627,17 @@ def pull_secret_name(cli: OsacCLI, pull_secret_path: str) -> Iterator[str]:
 
 
 @pytest.fixture(scope="session")
-def private_cli(namespace: str, fulfillment_private_address: str, service_account: str) -> Iterator[OsacCLI]:
+def private_cli(namespace: str, fulfillment_private_address: str) -> Iterator[OsacCLI]:
+    token_file = _conformance_token_file()
+    if token_file is not None:
+        token_script = _make_file_token_script(token_file)
+    else:
+        service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
+        token_script = f"oc create token -n {namespace} {service_account} --as system:admin"
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_private_address.rsplit(':', 1)[0]}",
-        token_script=f"oc create token -n {namespace} {service_account} --as system:admin",
+        address=f"https://{fulfillment_private_address}",
+        token_script=token_script,
         namespace=namespace,
         private=True,
     )
@@ -588,8 +646,8 @@ def private_cli(namespace: str, fulfillment_private_address: str, service_accoun
 
 
 @pytest.fixture(scope="session")
-def keycloak_url(cluster_domain: str) -> str:
-    return env("OSAC_KEYCLOAK_URL", f"https://keycloak-keycloak.{cluster_domain}")
+def keycloak_url() -> str:
+    return _keycloak_url()
 
 
 @pytest.fixture(scope="session")
@@ -610,7 +668,7 @@ def _make_jwt_token_script(keycloak_url: str, username: str, password: str) -> s
 def jwt_cli_user(namespace: str, fulfillment_address: str, keycloak_url: str, jwt_password: str) -> Iterator[OsacCLI]:
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+        address=f"https://{fulfillment_address}",
         token_script=_make_jwt_token_script(keycloak_url, "tenant1_user", jwt_password),
         namespace=namespace,
     )
@@ -622,7 +680,7 @@ def jwt_cli_user(namespace: str, fulfillment_address: str, keycloak_url: str, jw
 def jwt_cli_admin(namespace: str, fulfillment_address: str, keycloak_url: str, jwt_password: str) -> Iterator[OsacCLI]:
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+        address=f"https://{fulfillment_address}",
         token_script=_make_jwt_token_script(keycloak_url, "tenant1_admin", jwt_password),
         namespace=namespace,
     )
@@ -636,7 +694,7 @@ def jwt_cli_tenant2_admin(
 ) -> Iterator[OsacCLI]:
     instance = OsacCLI(
         binary=env("OSAC_CLI_PATH", "osac"),
-        address=f"https://{fulfillment_address.rsplit(':', 1)[0]}",
+        address=f"https://{fulfillment_address}",
         token_script=_make_jwt_token_script(keycloak_url, "tenant2_admin", jwt_password),
         namespace=namespace,
     )

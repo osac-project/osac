@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,8 @@ class Config:
     target_kubeconfig: Path
     target_api_url: str
     target_token_file: Path
+    target_public_token_file: Path | None
+    environment: Mapping[str, str]
 
 
 def _mapping(value: object, name: str, checks: list[str]) -> Mapping[str, Any] | None:
@@ -53,13 +56,19 @@ def _url(value: object, name: str, checks: list[str]) -> str | None:
     if text is None:
         return None
     try:
-        hostname = urlparse(text).hostname
+        parsed = urlparse(text)
+        hostname = parsed.hostname
     except ValueError:
         hostname = None
     if not hostname:
         # A malformed URL would otherwise escape as a ValueError from every
         # later reader, including the redactor on the error path.
         checks.append(f"{name} must be an absolute URL with a host")
+        return None
+    try:
+        _ = parsed.port
+    except ValueError:
+        checks.append(f"{name} must have a valid port")
         return None
     return text
 
@@ -75,6 +84,31 @@ def _profiles(value: object, checks: list[str]) -> tuple[str, ...]:
         if item not in ordered:
             ordered.append(item)
     return tuple(ordered)
+
+
+_ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _environment(value: object, checks: list[str]) -> dict[str, str]:
+    """Read extra child-process environment entries, rejecting runner internals."""
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        checks.append("environment must be a mapping")
+        return {}
+    environment: dict[str, str] = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not _ENVIRONMENT_NAME.fullmatch(key):
+            checks.append("environment keys must be valid environment variable names")
+            continue
+        if key.startswith("OSAC_CONFORMANCE_"):
+            checks.append(f"environment must not set the internal variable {key}")
+            continue
+        if not isinstance(item, str):
+            checks.append(f"environment.{key} must be a string")
+            continue
+        environment[key] = item
+    return environment
 
 
 def load_config(path: Path) -> Config:
@@ -103,8 +137,13 @@ def load_config(path: Path) -> Config:
         kubeconfig = _path(target.get("kubeconfig"), "target.kubeconfig", checks)
         api_url = _url(target.get("apiURL"), "target.apiURL", checks)
         token_file = _path(target.get("tokenFile"), "target.tokenFile", checks)
+        public_token_file = None
+        if target.get("publicTokenFile") is not None:
+            public_token_file = _path(target.get("publicTokenFile"), "target.publicTokenFile", checks)
     else:
-        kubeconfig = api_url = token_file = None  # type: ignore[assignment]
+        kubeconfig = api_url = token_file = public_token_file = None  # type: ignore[assignment]
+
+    environment = _environment(document.get("environment"), checks)
 
     if checks:
         raise ConfigError(checks)
@@ -120,4 +159,6 @@ def load_config(path: Path) -> Config:
         target_kubeconfig=kubeconfig,
         target_api_url=api_url,
         target_token_file=token_file,
+        target_public_token_file=public_token_file,
+        environment=environment,
     )

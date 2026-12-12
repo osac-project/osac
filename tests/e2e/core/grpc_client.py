@@ -990,6 +990,7 @@ class GRPCClient:
         source_ref: str,
         architecture: list[str] | None = None,
         source_type: str = "SOURCE_TYPE_REGISTRY",
+        sha256_digest: str | None = None,
         guest_os_family: str = "GUEST_OS_FAMILY_LINUX",
         name: str | None = None,
         api: str = PUBLIC_API,
@@ -1000,6 +1001,8 @@ class GRPCClient:
             "guest_os_family": guest_os_family,
             "architecture": architecture or ["ARCHITECTURE_AMD64"],
         }
+        if sha256_digest is not None:
+            spec["sha256_digest"] = sha256_digest
         obj: dict[str, Any] = {"spec": spec}
         if name is not None:
             obj["metadata"] = {"name": name}

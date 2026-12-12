@@ -161,15 +161,15 @@ spec:
                 properties:
                   sourceRef:
                     description: |-
-                      SourceRef is the OCI image reference for the VM
+                      SourceRef is the OCI image reference or HTTP(S) URL for the VM.
                       Example: "quay.io/fedora/fedora-coreos:stable"
                     minLength: 1
                     type: string
                   sourceType:
-                    description: SourceType specifies the type of image source (currently
-                      only "registry" supported)
+                    description: SourceType specifies the type of image source.
                     enum:
                     - registry
+                    - http-url
                     type: string
                 required:
                 - sourceRef

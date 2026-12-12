@@ -77,19 +77,6 @@ func (m *TestStore) AcceptIntent(_ context.Context, accepted *cevent.Accepted) (
 	return Created, nil
 }
 
-// Get implements Intents.
-func (m *TestStore) Get(_ context.Context, tenant, source, id string) (Record, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	row, ok := m.rows[memoryKey{tenant, source, id}]
-	if !ok {
-		return Record{}, fmt.Errorf("notification_intent %s/%s/%s: %w", tenant, source, id, ErrNotFound)
-	}
-	rec := row.record
-	rec.Payload = append([]byte(nil), row.record.Payload...)
-	return rec, nil
-}
-
 // MarkStatus implements Intents.
 func (m *TestStore) MarkStatus(_ context.Context, tenant, source, id, status string) error {
 	m.mu.Lock()
@@ -102,6 +89,19 @@ func (m *TestStore) MarkStatus(_ context.Context, tenant, source, id, status str
 	row.status = status
 	m.rows[key] = row
 	return nil
+}
+
+// Get implements Intents.
+func (m *TestStore) Get(_ context.Context, tenant, source, id string) (Record, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	row, ok := m.rows[memoryKey{tenant, source, id}]
+	if !ok {
+		return Record{}, false, nil
+	}
+	rec := row.record
+	rec.Payload = append([]byte(nil), row.record.Payload...)
+	return rec, true, nil
 }
 
 // RecordAttempt implements Intents.

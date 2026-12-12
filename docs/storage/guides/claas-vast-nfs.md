@@ -463,6 +463,9 @@ node release on the hosted cluster together, keeps the VAST NFS node plugin,
 and leaves mounted volumes in place. The operator does not track a relaunched
 job; check its result in AAP.
 
+You can relaunch the job only while AAP still has its record. AAP deletes job
+records after 120 days by default.
+
 Do not upgrade the node release on the hosted cluster by itself. It must match
 the controller on the hub.
 

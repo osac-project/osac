@@ -50,7 +50,7 @@ deployment is a *profile* that combines one choice from each dimension; the
 | ComputeInstance volume lifecycle | Dev Preview |
 | CSP-managed storage for providers other than NetApp | Planned |
 | Dedicated-SVM CSP-managed profiles | Planned |
-| CaaS tenant-cluster storage tiers | Planned |
+| CaaS tenant-cluster storage tiers | Dev Preview |
 | OSAC CSI routing meta-driver (VAST, NetApp/Trident, Pure) | Router/chart implemented; full vendor integration unverified ([driver overview](../../osac-csi-driver/README.md)) |
 | Local LVMS StorageClasses through OSAC CSI | Dev/CI: [SNO VMaaS](../../osac-aap/README.md#local-lvms-csi-storageclasses) |
 | File API | Planned |
@@ -73,6 +73,8 @@ deployment is a *profile* that combines one choice from each dimension; the
 2. The provider page for your platform (today: [NetApp](providers/netapp.md))
 3. The profile guide for your combination (today:
    [CSP-managed NetApp, shared](guides/csp-managed-netapp-shared.md))
+4. For VAST NFS tiers on CaaS tenant clusters (planned): the
+   [CSP prerequisites on VAST](guides/claas-vast-file-prerequisites.md)
 
 **Tenant user (consuming storage)**
 
@@ -90,4 +92,5 @@ deployment is a *profile* that combines one choice from each dimension; the
 - [tenancy/](tenancy/): dedicated and shared tenant mapping
 - [providers/](providers/): vendor integration requirements
 - [architecture/](architecture/): how the OSAC storage control plane works
-- [guides/](guides/): lifecycle guides and deployment profiles
+- [guides/](guides/): lifecycle guides and deployment profiles, including
+  [VAST NFS storage on CLaaS clusters](guides/claas-vast-nfs.md)

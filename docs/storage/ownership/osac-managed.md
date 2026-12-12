@@ -44,6 +44,38 @@ for tenant storage. Rotation happens by updating the backend or its
 referenced Secret; the next reconciliation uses the new value. See
 [concepts/storagebackend.md](../concepts/storagebackend.md#rotation).
 
+## CSP-prepared tenant resources (VAST file storage on CaaS)
+
+Scope is VAST NFS tiers on CaaS tenant clusters (CLaaS). See the
+[CSP prerequisites guide](../guides/claas-vast-file-prerequisites.md) and
+the [end-to-end guide](../guides/claas-vast-nfs.md).
+
+In this profile the backend is still OSAC-managed, but the CSP prepares the
+tenant-level resources on VAST and supplies a tenant-admin account scoped to
+one VAST tenant, instead of OSAC creating them with a management account.
+
+The CSP prepares and owns, per tenant: the VAST tenant, the tenant-admin
+account, the VIP pool and its DNS, one NFS view policy, and trash folder
+access on the VAST cluster.
+
+OSAC manages:
+
+- One directory, view and quota per volume, created and deleted as the
+  tenant admin through the VAST CSI controller for NFS on the hub.
+- The tier StorageClasses on the tenant cluster, created and deleted by
+  AAP. AAP makes no VAST calls on this path, and no VAST credential is placed
+  on the tenant cluster.
+
+OSAC does not create, change or delete the CSP-prepared resources, and does
+not install the vendor VAST CSI operator on a CLaaS cluster. VAST block
+tiers are refused on CLaaS clusters.
+
+Register the backend with its endpoint alone. With an endpoint and no admin
+credentials, the per-tenant backend job makes no VAST calls. The CSP supplies
+the tenant-admin account and the NFS values in one Secret per tenant and
+backend. Clusters provisioned earlier with the vendor VAST CSI driver are not
+migrated.
+
 ## Readiness
 
 OSAC-managed readiness is reported through the `StorageBackendReady` and

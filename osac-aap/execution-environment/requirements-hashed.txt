@@ -203,9 +203,9 @@ annotated-types==0.8.0 \
     --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
     # via
     #   pydantic
-ansible==13.4.0 \
-    --hash=sha256:6d741511abc1f724443aa16992fb615cc822a22da427ade925ff937ccd691eb1 \
-    --hash=sha256:8c869fcc07954b53c5b125f1e914957cc7b541a92a7d512496207d80385a78eb
+ansible==15.1.0 \
+    --hash=sha256:17d608b6d4e6f6425f0cd1f53dd055fd24f2ea5928e405cf32dcf4b922902fbf \
+    --hash=sha256:41746068bc0a87f9d574af37a2ad0666731e173ba6c92757643979db59c0f4d9
     # via
     #   osac-aap (pyproject.toml)
 ansible-core==2.20.10 \

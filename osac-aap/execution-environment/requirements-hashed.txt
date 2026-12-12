@@ -1811,9 +1811,9 @@ python-novaclient==17.4.0 \
     --hash=sha256:bca1a3899c0ecf0f63a9b3e97c5d56557186bece1e2a585b26d7c5727d461822
     # via
     #   python-esiclient
-python-openstackclient==9.0.0 \
-    --hash=sha256:8cdca0a274ef5e423f31a07c7117432e4ce5b72d95e3eba5b06e1c831eb3018e \
-    --hash=sha256:a22e27fcd8e375accb00ce3627183465f4ac171a721ea8a822ee0954978a3c7f
+python-openstackclient==9.0.1 \
+    --hash=sha256:74aeb945097f3cf02b21a157e66b49ffeb299484efa3a6b48a1aed4c21cbac85 \
+    --hash=sha256:d215734b7e4274c5a69835130d9374cba5be521c676e2c942f8d0ac1a913805e
     # via
     #   osac-aap (pyproject.toml)
     #   python-esiclient

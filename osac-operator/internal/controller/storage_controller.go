@@ -21,7 +21,9 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -583,7 +585,8 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 		return vmaasResult, vmaasErr
 	}
 	caasResult, caasErr := r.handleCaaSUpdateWithTiers(
-		caasCtx, tenant, caasTiers, len(vastNFSPreparations.UnreadyBackends) > 0,
+		caasCtx, tenant, caasTiers, skippedTierNames(osacTiers, caasTiers),
+		vastNFSPreparations.transientlyUnready(),
 	)
 	if vmaasHandled {
 		return combineStageResults(vmaasResult, vmaasErr, caasResult, caasErr)
@@ -732,14 +735,22 @@ func withStorageCatalogForTiers(
 }
 
 // handleCaaSUpdateWithTiers provisions cluster-side storage on CaaS clusters
-// belonging to this tenant using the eligible tier definitions.
+// belonging to this tenant using the eligible tier definitions. skippedTiers
+// names the tiers left out because their storage preparation is not ready;
+// they are reported on each cluster installed without them. While a lookup
+// fails transiently, no cluster is installed, so a tier is never skipped
+// because of a temporary error.
 func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	ctx context.Context,
 	tenant *v1alpha1.Tenant,
 	caasTiers []provisioning.TierDefinition,
-	preparationMissing bool,
+	skippedTiers []string,
+	lookupUnavailable bool,
 ) (ctrl.Result, error) {
-	if !r.canProvisionOSACStorage(ctx) && !preparationMissing {
+	if lookupUnavailable {
+		return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
+	}
+	if !r.canProvisionOSACStorage(ctx) {
 		return ctrl.Result{}, nil
 	}
 	log := ctrllog.FromContext(ctx)
@@ -784,21 +795,6 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			}
 			r.updateTenantClusterStorage(tenant, co)
 			return nil
-		}
-
-		if len(caasTiers) == 0 && preparationMissing {
-			// No class job can be useful until at least one tier has a complete
-			// preparation. Keep the ClusterOrder finalizer so later reconciliation
-			// can provision the class and normal teardown can remove it.
-			co.SetStatusCondition(
-				string(v1alpha1.ClusterOrderConditionClusterStorageReady),
-				metav1.ConditionFalse,
-				"Waiting for VAST NFS preparation in SecretsService",
-				tenantReasonVASTNFSPreparationNotReady)
-			if err := persistStorageStatus(); err != nil {
-				return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s storage readiness: %w", co.Name, err)
-			}
-			continue
 		}
 
 		kubeconfig, err := r.getClusterKubeconfig(ctx, co)
@@ -851,13 +847,6 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		}
 
 		if provResult.RequeueAfter > 0 {
-			if preparationMissing {
-				co.SetStatusCondition(
-					string(v1alpha1.ClusterOrderConditionClusterStorageReady),
-					metav1.ConditionFalse,
-					"Waiting for VAST NFS preparation in SecretsService",
-					tenantReasonVASTNFSPreparationNotReady)
-			}
 			if err := persistStorageStatus(); err != nil {
 				return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
 			}
@@ -879,7 +868,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			r.Recorder.Eventf(co, nil, corev1.EventTypeWarning, eventReasonDuplicateStorageClass, eventActionDetectDuplicate, "%s", msg)
 		}
 
-		r.setCaaSStorageReadinessCondition(tenant, co, caasTiers, scResult, preparationMissing)
+		r.setCaaSStorageReadinessCondition(tenant, co, caasTiers, skippedTiers, scResult)
 
 		if err := persistStorageStatus(); err != nil {
 			return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
@@ -1000,27 +989,22 @@ func (r *StorageReconciler) setCaaSStorageReadinessCondition(
 	tenant *v1alpha1.Tenant,
 	co *v1alpha1.ClusterOrder,
 	tiers []provisioning.TierDefinition,
+	skippedTiers []string,
 	classes tierResolutionResult,
-	preparationMissing bool,
 ) {
-	if preparationMissing {
-		co.SetStatusCondition(
-			string(v1alpha1.ClusterOrderConditionClusterStorageReady),
-			metav1.ConditionFalse,
-			"Waiting for VAST NFS preparation in SecretsService",
-			tenantReasonVASTNFSPreparationNotReady)
-		return
-	}
-
 	missing := missingTierNames(tiers, classes.resolved, classes.ambiguousTiers)
 	if caasStorageClassesReady(tiers, missing, classes) {
 		co.SetStatusCondition(
 			string(v1alpha1.ClusterOrderConditionClusterStorageReady),
 			metav1.ConditionTrue,
-			classes.conditionMessage(),
+			withSkippedTiers(classes.conditionMessage(), skippedTiers),
 			v1alpha1.TenantReasonFound)
 		r.Recorder.Eventf(co, nil, corev1.EventTypeNormal, "ClusterStorageProvisioned", "Provision",
 			"Storage provisioned on CaaS cluster %s", co.Name)
+		if len(skippedTiers) > 0 {
+			r.Recorder.Eventf(co, nil, corev1.EventTypeWarning, eventReasonStorageTiersSkipped, "Provision",
+				"%s", withSkippedTiers("Storage installed without some tiers", skippedTiers))
+		}
 		return
 	}
 
@@ -1032,8 +1016,44 @@ func (r *StorageReconciler) setCaaSStorageReadinessCondition(
 	co.SetStatusCondition(
 		string(v1alpha1.ClusterOrderConditionClusterStorageReady),
 		metav1.ConditionFalse,
-		message,
+		withSkippedTiers(message, skippedTiers),
 		reason)
+}
+
+// eventReasonStorageTiersSkipped is the ClusterOrder event reason for a
+// cluster whose storage was installed without the tiers that were not ready.
+const eventReasonStorageTiersSkipped = "StorageTiersSkipped"
+
+// withSkippedTiers appends the skipped tier names to a ClusterOrder message.
+// ClusterOrder conditions other than Progressing and ClusterAvailable stay on
+// the hub, so the names reach the cloud provider but not the tenant.
+func withSkippedTiers(message string, skippedTiers []string) string {
+	if len(skippedTiers) == 0 {
+		return message
+	}
+	quoted := make([]string, 0, len(skippedTiers))
+	for _, name := range skippedTiers {
+		quoted = append(quoted, strconv.Quote(name))
+	}
+	return fmt.Sprintf("%s; tiers whose storage preparation was not ready at install were skipped: %s",
+		message, strings.Join(quoted, ", "))
+}
+
+// skippedTierNames returns the sorted names of the tiers in all that are not
+// in installed.
+func skippedTierNames(all, installed []provisioning.TierDefinition) []string {
+	kept := make(map[string]struct{}, len(installed))
+	for _, tier := range installed {
+		kept[tier.Name] = struct{}{}
+	}
+	var skipped []string
+	for _, tier := range all {
+		if _, ok := kept[tier.Name]; !ok {
+			skipped = append(skipped, tier.Name)
+		}
+	}
+	sort.Strings(skipped)
+	return slices.Compact(skipped)
 }
 
 func caasStorageClassesReady(
@@ -1529,6 +1549,29 @@ type storageBackendReadinessResult struct {
 	hubSecretsReady bool
 }
 
+// vastNFSPreparationState describes a backend's VAST NFS preparation in its
+// hub StorageBackendStatus message.
+func vastNFSPreparationState(
+	preparations *tenantVASTNFSPreparationResolution,
+	backendID string,
+	backendLookupUnavailable, preparationReady bool,
+) string {
+	readUnavailable := false
+	if preparations != nil {
+		_, readUnavailable = preparations.PreparationReadUnavailable[backendID]
+	}
+	switch {
+	case backendLookupUnavailable:
+		return "backend lookup unavailable"
+	case readUnavailable:
+		return "temporarily unreadable from SecretsService"
+	case preparationReady:
+		return "ready"
+	default:
+		return "missing or invalid"
+	}
+}
+
 func (r *StorageReconciler) storageBackendReadiness(
 	ctx context.Context,
 	tenantName string,
@@ -1597,12 +1640,7 @@ func (r *StorageReconciler) storageBackendReadiness(
 		}
 
 		var message string
-		preparationState := "missing or invalid"
-		if backendLookupUnavailable {
-			preparationState = "backend lookup unavailable"
-		} else if preparationReady {
-			preparationState = "ready"
-		}
+		preparationState := vastNFSPreparationState(preparations, backendID, backendLookupUnavailable, preparationReady)
 		switch {
 		case needsHubSecret && needsPreparation:
 			hubSecretState := "not found"

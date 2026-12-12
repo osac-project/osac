@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -3805,6 +3806,26 @@ var _ = Describe("Storage Controller", func() {
 			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
 		}
 
+		// waitForCachedStorageObjects waits until the cached client returns the
+		// latest ClusterOrder and Tenant. Reconcile reads both from the cache, so
+		// a second reconcile on a stale Tenant would fail its status update with
+		// a conflict.
+		waitForCachedStorageObjects := func(co *v1alpha1.ClusterOrder, tenant types.NamespacedName) {
+			Eventually(func(g Gomega) {
+				for _, pair := range []struct {
+					key            client.ObjectKey
+					cached, latest client.Object
+				}{
+					{client.ObjectKeyFromObject(co), &v1alpha1.ClusterOrder{}, &v1alpha1.ClusterOrder{}},
+					{tenant, &v1alpha1.Tenant{}, &v1alpha1.Tenant{}},
+				} {
+					g.Expect(k8sClient.Get(ctx, pair.key, pair.latest)).To(Succeed())
+					g.Expect(indexedClient.Get(ctx, pair.key, pair.cached)).To(Succeed())
+					g.Expect(pair.cached.GetResourceVersion()).To(Equal(pair.latest.GetResourceVersion()))
+				}
+			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+		}
+
 		// envtestGuestKubeconfig returns a kubeconfig for the envtest API
 		// server, so StorageClass discovery on the "guest" cluster reads the
 		// StorageClasses created by the test.
@@ -4084,6 +4105,196 @@ var _ = Describe("Storage Controller", func() {
 			Expect(gotConnections).NotTo(HaveKey("backend-vast"))
 		})
 
+		Context("tiers whose VAST NFS preparation is not ready at install", func() {
+			type skipFixture struct {
+				co       *v1alpha1.ClusterOrder
+				r        *StorageReconciler
+				secrets  *preparationTestSecrets
+				nn       types.NamespacedName
+				launches *[][]string
+			}
+
+			// newSkipFixture builds a tenant with a local tier ("default") and one
+			// VAST NFS tier per entry of nfsBackends (tier name -> backend name),
+			// each on its own endpoint-only VAST backend, and a Ready ClusterOrder
+			// whose storage is not installed yet. envtest is also the guest, so
+			// StorageClasses created by the test are what the job "installed".
+			// lookupFails lists backend IDs whose lookup returns an error. No
+			// preparation exists at first.
+			newSkipFixture := func(name string, withLocalTier bool, nfsBackends map[string]string, lookupFails ...string) skipFixture {
+				createReadyTenantForStorage(ctx, name, testNamespace)
+				co := createReadyClusterOrderFor(name, name+"-co")
+				createCaaSKubeconfigWithData(co, name, envtestGuestKubeconfig())
+
+				tiers := make([]*privatev1.StorageTier, 0, 1+len(nfsBackends))
+				if withLocalTier {
+					createCaaSTierHubSecret(name)
+					tiers = append(tiers, newTestStorageTier("default", caasTierBackendID))
+				}
+				backends := map[string]*privatev1.StorageBackend{}
+				for tierName, backendName := range nfsBackends {
+					backendID := "backend-" + backendName
+					tier := newTestStorageTier(tierName, backendID)
+					tier.GetSpec().SetProtocol(privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS)
+					tiers = append(tiers, tier)
+					backends[backendID] = endpointOnlyVASTBackend(backendID, backendName)
+				}
+
+				launches := &[][]string{}
+				provider := &mockProvisioningProvider{
+					name: "caas-mock",
+					triggerProvisionFunc: func(pctx context.Context, resource client.Object) (*provisioning.ProvisionResult, error) {
+						if _, ok := resource.(*v1alpha1.ClusterOrder); ok {
+							defs := provisioning.StorageTierDefinitionsFromContext(pctx)
+							names := make([]string, 0, len(defs))
+							for _, tier := range defs {
+								names = append(names, tier.Name)
+							}
+							*launches = append(*launches, names)
+						}
+						return (&mockProvisioningProvider{}).TriggerProvision(pctx, resource)
+					},
+				}
+				r := newCaaSReconciler(provider)
+				r.TiersClient = &mockStorageTiersLister{
+					listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+						return privatev1.StorageTiersListResponse_builder{Items: tiers}.Build(), nil
+					},
+				}
+				r.BackendsClient = &mockStorageBackendsClient{
+					listFunc: registeredBackendsClient(int32(len(backends) + 1)).listFunc,
+					getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+						if slices.Contains(lookupFails, in.GetId()) {
+							return nil, status.Error(codes.Unavailable, "backend lookup unavailable")
+						}
+						if backend, ok := backends[in.GetId()]; ok {
+							return privatev1.StorageBackendsGetResponse_builder{Object: backend}.Build(), nil
+						}
+						return newTestStorageBackendGetResponse("lvms"), nil
+					},
+				}
+				secrets := &preparationTestSecrets{}
+				r.VASTNFSSecretsClient = secrets
+				return skipFixture{
+					co: co, r: r, secrets: secrets, launches: launches,
+					nn: types.NamespacedName{Name: name, Namespace: testNamespace},
+				}
+			}
+
+			prepare := func(f skipFixture, backendNames ...string) {
+				for _, backendName := range backendNames {
+					f.secrets.items = append(f.secrets.items, &privatev1.Secret{
+						Id:       "preparation-" + backendName,
+						Metadata: privatev1.Metadata_builder{Tenant: "system", Name: f.nn.Name + "--" + backendName}.Build(),
+						Type:     privatev1.SecretType_SECRET_TYPE_OPAQUE,
+					})
+				}
+			}
+
+			reconcile := func(f skipFixture) ctrl.Result {
+				waitForCachedStorageObjects(f.co, f.nn)
+				result, err := f.r.Reconcile(ctx, storageReconcileRequest(f.nn))
+				Expect(err).NotTo(HaveOccurred())
+				return result
+			}
+
+			// install runs the class job: the first reconcile launches it, the
+			// test creates the StorageClasses the job would have created, and
+			// the second reconcile sees the job succeed and discovers them.
+			install := func(f skipFixture, installedTiers ...string) {
+				reconcile(f)
+				Expect(*f.launches).To(HaveLen(1))
+				Expect((*f.launches)[0]).To(ConsistOf(installedTiers))
+				for _, tier := range installedTiers {
+					createLabeledStorageClass(ctx, f.nn.Name+"-"+tier, f.nn.Name, tier)
+				}
+				reconcile(f)
+			}
+
+			storageReady := func(f skipFixture) *metav1.Condition {
+				current := &v1alpha1.ClusterOrder{}
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(f.co), current)).To(Succeed())
+				return apimeta.FindStatusCondition(current.Status.Conditions,
+					string(v1alpha1.ClusterOrderConditionClusterStorageReady))
+			}
+
+			It("installs the ready tiers and names the skipped one on the ClusterOrder", func() {
+				f := newSkipFixture("caas-skip-one-of-two", true,
+					map[string]string{"gold": "vast-east", "silver": "vast-west"})
+				prepare(f, "vast-east")
+
+				install(f, "default", "gold")
+				condition := storageReady(f)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionTrue), "reason %q: %s", condition.Reason, condition.Message)
+				Expect(condition.Message).To(ContainSubstring(`skipped: "silver"`))
+			})
+
+			It("installs a tenant's other tiers when it has no VAST NFS preparation", func() {
+				f := newSkipFixture("caas-skip-no-secret", true, map[string]string{"gold": "vast-east"})
+
+				install(f, "default")
+				condition := storageReady(f)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionTrue), "reason %q: %s", condition.Reason, condition.Message)
+				Expect(condition.Message).To(ContainSubstring(`skipped: "gold"`))
+				Expect(condition.Message).NotTo(ContainSubstring("SecretsService"))
+			})
+
+			It("does not add a skipped tier when its preparation arrives later", func() {
+				f := newSkipFixture("caas-skip-arrives-later", true, map[string]string{"gold": "vast-east"})
+				install(f, "default")
+				Expect(storageReady(f).Status).To(Equal(metav1.ConditionTrue))
+
+				prepare(f, "vast-east")
+				reconcile(f)
+				Expect(*f.launches).To(HaveLen(1), "no class job may run again")
+				Expect(storageReady(f).Status).To(Equal(metav1.ConditionTrue))
+			})
+
+			It("retries instead of skipping a tier whose backend lookup fails", func() {
+				f := newSkipFixture("caas-skip-lookup-fails", true,
+					map[string]string{"gold": "vast-east"}, "backend-vast-east")
+				prepare(f, "vast-east")
+
+				result := reconcile(f)
+				Expect(*f.launches).To(BeEmpty(), "a failed lookup must not install without the tier")
+				condition := storageReady(f)
+				Expect(condition == nil || condition.Status != metav1.ConditionTrue).To(BeTrue())
+				Expect(result.RequeueAfter).To(BeNumerically(">", 0), "the lookup must be retried")
+			})
+
+			It("retries instead of skipping a tier whose preparation Secret cannot be read", func() {
+				f := newSkipFixture("caas-skip-reads-down", true, map[string]string{"gold": "vast-east"})
+				f.r.VASTNFSSecretsClient = unavailableVASTNFSSecrets{}
+
+				result := reconcile(f)
+				Expect(*f.launches).To(BeEmpty(), "a SecretsService outage must not install without the tier")
+				condition := storageReady(f)
+				Expect(condition == nil || condition.Status != metav1.ConditionTrue).To(BeTrue())
+				Expect(result.RequeueAfter).To(BeNumerically(">", 0), "the read must be retried")
+
+				tenant := &v1alpha1.Tenant{}
+				Expect(k8sClient.Get(ctx, f.nn, tenant)).To(Succeed())
+				Expect(tenant.Status.StorageBackends).To(ContainElement(SatisfyAll(
+					HaveField("Name", "backend-vast-east"),
+					HaveField("Ready", false),
+					HaveField("Message", ContainSubstring("temporarily unreadable")),
+				)))
+			})
+
+			It("leaves the cluster untouched when no tier is ready, as with an empty catalog", func() {
+				f := newSkipFixture("caas-skip-none-ready", false, map[string]string{"gold": "vast-east"})
+
+				reconcile(f)
+				Expect(*f.launches).To(BeEmpty())
+				current := &v1alpha1.ClusterOrder{}
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(f.co), current)).To(Succeed())
+				Expect(current.Finalizers).NotTo(ContainElement(clusterStorageFinalizer))
+				Expect(storageReady(f)).To(BeNil())
+			})
+		})
+
 		Context("tiers added after a cluster's storage is ready", func() {
 			// installedClusterWithLaterVASTNFSTier builds a tenant whose
 			// ClusterOrder storage was installed with the "default" tier and
@@ -4179,13 +4390,7 @@ var _ = Describe("Storage Controller", func() {
 					Metadata: privatev1.Metadata_builder{Tenant: "system", Name: name + "--vast-east"}.Build(),
 					Type:     privatev1.SecretType_SECRET_TYPE_OPAQUE,
 				}}
-				Eventually(func(g Gomega) {
-					cached := &v1alpha1.ClusterOrder{}
-					g.Expect(indexedClient.Get(ctx, client.ObjectKeyFromObject(co), cached)).To(Succeed())
-					current := &v1alpha1.ClusterOrder{}
-					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), current)).To(Succeed())
-					g.Expect(cached.ResourceVersion).To(Equal(current.ResourceVersion))
-				}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+				waitForCachedStorageObjects(co, nn)
 				_, err = r.Reconcile(ctx, storageReconcileRequest(nn))
 				Expect(err).NotTo(HaveOccurred())
 				expectStillInstalled(co, triggered)

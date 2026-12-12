@@ -52,13 +52,17 @@ var _ = Describe("Cluster upgrade", func() {
 		defaultImage         string
 		defaultVersionName   string
 		defaultVersionSemver string
+		network              resourceNetworkFixture
 	)
 
 	BeforeEach(func() {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(context.Background(), 15*time.Minute)
 		DeferCleanup(cancel)
-		ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
+		// Pin explicit ready networking so upgrade Creates survive tenant
+		// default readiness flipping to False between setup and Create
+		// (OSAC-7261 / same pattern as OSAC-7224 Version suite).
+		network = createNetworkFixture(ctx, usersGroup, "")
 		clustersClient = publicv1.NewClustersClient(tool.ExternalView().UserConn())
 		privateClusters = privatev1.NewClustersClient(tool.InternalView().AdminConn())
 		clusterVersions = privatev1.NewClusterVersionsClient(tool.InternalView().AdminConn())
@@ -155,13 +159,15 @@ var _ = Describe("Cluster upgrade", func() {
 					Name: fmt.Sprintf("upgrade-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
-					NodeSets: nodeSets,
+					Template:          publicv1.ClusterTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
+					NetworkAttachment: network.clusterAttachment(),
+					NodeSets:          nodeSets,
 				}.Build(),
 			}.Build(),
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		cluster := created.GetObject()
+		Expect(cluster.GetSpec().GetNetworkAttachment().GetSubnet().GetId()).To(Equal(network.subnetID))
 		deferClusterDeletion(cluster.GetId(), tool.ExternalView().UserConn())
 		return cluster
 	}

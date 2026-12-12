@@ -301,7 +301,9 @@ Tracked fields:
 | `spec.boot_disk.size_gib` | constant | none | none |
 | `spec.catalog_item` | constant | none | none |
 | `spec.disk_image` | constant | none | none |
+| `status.cluster` | fixed_once_set | none | `Cluster` |
 | `status.instance_type` | varies | `status.instance_type_transition_time` | none |
+| `status.node_set` | fixed_once_set | none | none |
 | `status.state` | varies | `status.state_transition_time` | none |
 
 ### External IP (`external_ip`)

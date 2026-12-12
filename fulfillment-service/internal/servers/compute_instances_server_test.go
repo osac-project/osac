@@ -356,7 +356,9 @@ var _ = Describe("Compute instances server", func() {
 						},
 					}.Build(),
 					Status: publicv1.ComputeInstanceStatus_builder{
-						State: publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
+						State:   publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
+						Cluster: publicv1.ClusterLocalReference_builder{Id: "not-the-owner"}.Build(),
+						NodeSet: proto.String("workers"),
 						LastProvisioningFailure: publicv1.ComputeInstanceProvisioningFailure_builder{
 							Reason:  publicv1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT,
 							Message: "The provisioning attempt timed out.", Attempt: 2, ObservedAt: timestamppb.Now(),
@@ -389,6 +391,8 @@ var _ = Describe("Compute instances server", func() {
 			Expect(object.GetStatus().GetState()).To(Equal(publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_UNSPECIFIED))
 			Expect(object.GetStatus().GetComputeNetworkAttachmentStatuses()).To(BeEmpty())
 			Expect(object.GetStatus().GetVolumes()).To(BeEmpty())
+			Expect(object.GetStatus().HasCluster()).To(BeFalse())
+			Expect(object.GetStatus().HasNodeSet()).To(BeFalse())
 			Expect(object.GetStatus().HasLastProvisioningFailure()).To(BeFalse())
 		})
 
@@ -1141,6 +1145,8 @@ var _ = Describe("Compute instances server", func() {
 				Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetSubnetRef()).To(Equal("test-subnet"))
 				Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetIpAddress()).To(Equal("192.0.2.10"))
 			},
+			Entry("Rejects the worker cluster", "status.cluster", "status.cluster is output-only"),
+			Entry("Rejects the worker node set", "status.node_set", "status.node_set is output-only"),
 			Entry("Rejects the whole status", "status", "status is output-only"),
 			Entry("Rejects the state", "status.state", "status.state is output-only"),
 			Entry("Rejects the state transition time", "status.state_transition_time", "status.state_transition_time is output-only"),
@@ -1268,6 +1274,8 @@ var _ = Describe("Compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			id := createResponse.GetObject().GetId()
 
+			cluster := seedClusterInProject("")
+
 			// Test the private list with both a complete observation and a MAC before IP discovery.
 			interfaces := []*privatev1.ComputeInstanceInterfaceStatus{
 				privatev1.ComputeInstanceInterfaceStatus_builder{
@@ -1286,6 +1294,8 @@ var _ = Describe("Compute instances server", func() {
 					Status: privatev1.ComputeInstanceStatus_builder{
 						State:               privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING,
 						StateTransitionTime: feedbackTime,
+						Cluster:             privatev1.ClusterLocalReference_builder{Id: cluster.GetId()}.Build(),
+						NodeSet:             new("workers"),
 						Interfaces:          interfaces,
 						ComputeNetworkAttachmentStatuses: []*privatev1.ComputeNetworkAttachmentStatus{
 							privatev1.ComputeNetworkAttachmentStatus_builder{
@@ -1299,6 +1309,7 @@ var _ = Describe("Compute instances server", func() {
 					Paths: []string{
 						"status.state", "status.state_transition_time",
 						"status.compute_network_attachment_statuses", "status.interfaces",
+						"status.cluster", "status.node_set",
 					},
 				},
 			}.Build())
@@ -1327,6 +1338,8 @@ var _ = Describe("Compute instances server", func() {
 			Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetSubnetRef()).To(Equal("test-subnet"))
 			Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetIpAddress()).To(Equal("192.0.2.11"))
 			Expect(statusObject.ProtoReflect().Descriptor().Fields().ByName("internal_ip_address")).To(BeNil())
+			Expect(statusObject.GetCluster().GetId()).To(Equal(cluster.GetId()))
+			Expect(statusObject.GetNodeSet()).To(Equal("workers"))
 			Expect(statusObject.GetInterfaces()).To(HaveLen(len(interfaces)))
 			for i, iface := range interfaces {
 				observed := statusObject.GetInterfaces()[i]

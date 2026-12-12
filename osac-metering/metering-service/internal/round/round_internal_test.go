@@ -200,6 +200,7 @@ func TestFractionalRoundsConserveTheCommittedQuantity(t *testing.T) {
   unit: second
   billable_when:
     states: [RUNNING]
+    turns_billable_once_from: self
   multiplier: instance_type
 `)
 	if err != nil {

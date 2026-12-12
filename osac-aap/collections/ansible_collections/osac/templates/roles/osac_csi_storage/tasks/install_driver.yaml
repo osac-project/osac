@@ -79,11 +79,24 @@
   register: _osac_csi_driver_helm
   ignore_errors: true  # noqa: ignore-errors
 
+# Helm and Kubernetes validation errors can quote a value they reject, so every
+# string from osac_csi_driver_extra_values is redacted from stderr, longest first.
 - name: Fail with Helm's error when the OSAC CSI driver deploy failed
+  vars:
+    _osac_csi_helm_hidden: >-
+      {{ (osac_csi_driver_extra_values | default({}) | ansible.utils.to_paths).values()
+         | select('string') | reject('equalto', '') | unique
+         | sort(attribute='length', reverse=true) | list }}
+    _osac_csi_helm_stderr: >-
+      {%- set _ns = namespace(text=_osac_csi_driver_helm.stderr | default('', true)) -%}
+      {%- for _hidden in _osac_csi_helm_hidden -%}
+      {%- set _ns.text = _ns.text | replace(_hidden, '<redacted>') -%}
+      {%- endfor -%}
+      {{ _ns.text }}
   ansible.builtin.fail:
     msg: >-
       Helm deploy of the OSAC CSI driver release '{{ osac_csi_driver_helm_release }}'
       in namespace '{{ osac_csi_driver_namespace }}' failed:
-      {{ _osac_csi_driver_helm.stderr | default('', true)
+      {{ _osac_csi_helm_stderr
          or 'no Helm error output; rerun with no_log disabled to see the module result' }}
   when: _osac_csi_driver_helm is failed

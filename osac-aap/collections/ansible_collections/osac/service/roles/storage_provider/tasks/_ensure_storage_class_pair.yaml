@@ -11,6 +11,8 @@
       ansible.builtin.include_tasks: _dispatch_provider.yaml
 
   rescue:
+    # A no_log task's message can hold a credential: the rescue sees it
+    # uncensored, so only its task name is recorded.
     - name: "Record the failed provider backend pair"
       ansible.builtin.set_fact:
         _failed_sc_pairs: >-
@@ -18,5 +20,7 @@
                'provider': _current_pair.provider,
                'backend_id': _current_pair.backend_id | string,
                'task': ansible_failed_task.name | default('unknown'),
-               'msg': ansible_failed_result.msg | default('unknown error')
+               'msg': 'output hidden by no_log'
+                      if (ansible_failed_result._ansible_no_log | default(false) | bool)
+                      else (ansible_failed_result.msg | default('unknown error'))
              }] }}

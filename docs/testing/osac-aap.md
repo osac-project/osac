@@ -79,8 +79,11 @@ in `osac-aap/Makefile`.
 - `osac_csi_storage` ([OSAC-7904](https://redhat.atlassian.net/browse/OSAC-7904);
   `tests/integration/targets/osac_csi_storage_class/`, also in `make test`):
   StorageClass creation and deletion run against real Kind StorageClass,
-  CSIDriver and Namespace objects. The CSIDriver is a fixture and the "guest"
-  cluster is the same Kind API reached through a kubeconfig path. No OSAC CSI
+  CSIDriver and Namespace objects. The CSIDriver and the VAST NFS node plugin
+  DaemonSet (no pods) are fixtures, and the "guest" cluster is the same Kind API
+  reached through a kubeconfig path. The refusal when that plugin is missing is
+  covered by `tests/unit/test_osac_csi_storage_vast_nfs_plugin.py` with stub
+  Kubernetes modules. No OSAC CSI
   driver, PVC provisioning or HCP guest cluster runs; installing the driver on a
   guest is [OSAC-7841](https://redhat.atlassian.net/browse/OSAC-7841).
 - `network_task_playbook`, `netris_fabric`, `cudn_evpn` (also in `make test`):

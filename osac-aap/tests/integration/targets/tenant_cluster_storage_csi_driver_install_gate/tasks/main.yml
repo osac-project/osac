@@ -539,6 +539,7 @@
         # Isolates this case from the hub install test that owns csi.osac.openshift.io on
         # the same cluster. The Tenant cases above run earlier and are unaffected.
         osac_csi_driver_name: "csi.tcs-test.osac.openshift.io"
+        osac_csi_driver_namespace: "osac-csi-tcs-test"
 
     - name: Delete any pre-existing test resources (clean slate)
       block:
@@ -595,6 +596,43 @@
             name: "{{ osac_csi_driver_name }}"
           spec:
             attachRequired: false
+
+    - name: Create the driver namespace fixture
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: "{{ osac_csi_driver_namespace }}"
+
+    # The VAST NFS tier needs the node plugin's DaemonSet on the tenant cluster. The
+    # nodeSelector matches no node, so no pod runs.
+    - name: Create the VAST NFS node plugin DaemonSet fixture
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: apps/v1
+          kind: DaemonSet
+          metadata:
+            name: vast-node-nfs-fixture
+            namespace: "{{ osac_csi_driver_namespace }}"
+            labels:
+              app.kubernetes.io/name: vast-csi-node-nfs
+          spec:
+            selector:
+              matchLabels:
+                app.kubernetes.io/name: vast-csi-node-nfs
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: vast-csi-node-nfs
+              spec:
+                nodeSelector:
+                  osac.openshift.io/test-no-node: "true"
+                containers:
+                  - name: fixture
+                    image: registry.invalid/fixture:none
 
     - name: Reset the mock VMS call log
       ansible.builtin.uri:
@@ -872,6 +910,14 @@
         api_version: storage.k8s.io/v1
         kind: CSIDriver
         name: "csi.tcs-test.osac.openshift.io"
+      failed_when: false
+
+    - name: Delete the driver namespace fixture
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Namespace
+        name: "osac-csi-tcs-test"
       failed_when: false
 
     - name: Delete OSAC CSI StorageClass

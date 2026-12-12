@@ -68,6 +68,13 @@
   group: unit
   kind: helm-unit
   filters: [code, unit-tests-osac-installer]
+# osac-install is a Go module outside go.work, so the leg switches the workspace off (see the go-unit steps in tests.yml).
+- id: Unit tests (osac-install)
+  group: unit
+  kind: go-unit
+  dir: osac-installer
+  cmd: GOWORK=off ginkgo run -r .
+  filters: [code, unit-tests-osac-install]
 # The conformance suite's own unit tests: pure Python, no cluster and no target installation. They import the shared E2E
 # core helpers, so a change there needs them too (see unit-tests-conformance in ci-filters.yml).
 - id: Unit tests (conformance)

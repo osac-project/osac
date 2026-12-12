@@ -99,6 +99,10 @@ jobs:
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
+      # A module that is not in go.work (osac-installer) is tested with the workspace off; its leg says so with the
+      # GOWORK=off prefix. The variable goes to the environment before setup-go so that go mod download sees it too.
+      - if: inputs.kind == 'go-unit' && startsWith(inputs.cmd, 'GOWORK=off ')
+        run: echo "GOWORK=off" >> "${GITHUB_ENV}"
       - uses: ./.github/actions/setup-go
         if: inputs.kind == 'go-unit'
         with:
@@ -110,7 +114,8 @@ jobs:
         run: |
           set -euo pipefail
           # The command comes from .github/ci-tests.yml. It is run as a plain command line, never through a shell, and
-          # only a ginkgo run with simple arguments is accepted.
+          # only a ginkgo run with simple arguments is accepted. The one allowed prefix, GOWORK=off, was applied above.
+          COMMAND="${COMMAND#GOWORK=off }"
           if [[ ! "${COMMAND}" =~ ^ginkgo\ run(\ [-A-Za-z0-9_./=]+)*$ ]]; then
             echo "::error::The command of a go-unit leg must be a ginkgo run with plain arguments: ${COMMAND}"
             exit 1

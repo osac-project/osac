@@ -32,12 +32,16 @@
       "enum": ["pre-install", "install", "post-install"]
     },
     "tier": {
-      "description": "render: evaluated while Helm renders the chart. runtime: evaluated by an in-cluster hook.",
-      "enum": ["render", "runtime"]
+      "description": "render: evaluated while Helm renders the chart. runtime: evaluated by an in-cluster hook. external: evaluated by osac-install, outside helm install.",
+      "enum": ["render", "runtime", "external"]
     },
     "mode": {
       "description": "The preflight.mode that was in effect.",
       "enum": ["enforce", "report", "strict"]
+    },
+    "verdict": {
+      "description": "Optional overall result, set by osac-install: ready (no blocking result and no warning), degraded (warnings or non-blocking failures only), not-ready (at least one blocking result).",
+      "enum": ["ready", "degraded", "not-ready"]
     },
     "generatedAt": {
       "description": "RFC 3339 time in UTC when the report was produced.",

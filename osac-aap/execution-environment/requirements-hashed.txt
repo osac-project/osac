@@ -877,9 +877,9 @@ jsonschema-specifications==2025.9.1 \
     --hash=sha256:b540987f239e745613c7a9176f3edb72b832a4ac465cf02712288397832b5e8d
     # via
     #   jsonschema
-keystoneauth1==5.13.1 \
-    --hash=sha256:6e6d0296bc341e5f9a08e985f7083206c93a4ffd999933c2d1b7e1c833c2e501 \
-    --hash=sha256:e011e47ac3f3c671ffae33505c095548650cc19dab7f6af3b2ea5bd18c98f0c9
+keystoneauth1==5.20.0 \
+    --hash=sha256:7e19fe0029b2afb62a5833295dac54d587d175fda9f04c6182865ad719f5f87f \
+    --hash=sha256:c72a66b3c8546602be8fd1de86fdee71390b4983188489cffe049ed71e28375d
     # via
     #   esisdk
     #   openstacksdk

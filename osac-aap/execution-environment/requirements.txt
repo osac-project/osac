@@ -147,7 +147,7 @@ oauthlib==4.0.1
     # via
     #   osac-aap (../pyproject.toml)
     #   requests-oauthlib
-openstacksdk==4.10.0
+openstacksdk==4.26.0
     # via
     #   esisdk
     #   metalsmith

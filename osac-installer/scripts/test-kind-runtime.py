@@ -804,7 +804,7 @@ fi
 
     def test_reusable_ci_pins_provider_for_make_and_raw_kind_steps(self):
         workflow = (REPO / ".github/workflows/tests.yml").read_text()
-        job = workflow.split("jobs:\n  run:\n", 1)[1].split("    steps:", 1)[0]
+        job = workflow.split("\n  run:\n", 1)[1].split("    steps:", 1)[0]
         self.assertRegex(job, r"(?m)^    env:\n      KIND_EXPERIMENTAL_PROVIDER: docker$")
         self.assertIn("kind load docker-image localhost/fulfillment-service:it --name osac-dev", workflow)
 

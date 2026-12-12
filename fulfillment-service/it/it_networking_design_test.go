@@ -51,7 +51,7 @@ import (
 // RFC 5737 TEST-NET-1 block, which no other spec of the suite uses as a VirtualNetwork or ExternalIPPool range.
 const ndExcludedCIDR = "192.0.2.0/24"
 
-var _ = Describe("Networking design: installation-created NetworkClass", Label("networking-design"), func() {
+var _ = Describe("Networking design: installation-created NetworkClass", Label("networking-design", "area:networking"), func() {
 	var (
 		c  ndClients
 		nc *privatev1.NetworkClass
@@ -259,7 +259,7 @@ var _ = Describe("Networking design: installation-created NetworkClass", Label("
 		})
 })
 
-var _ = Describe("Networking design: creation gates and address rules", Label("networking-design"), func() {
+var _ = Describe("Networking design: creation gates and address rules", Label("networking-design", "area:networking"), func() {
 	var c ndClients
 
 	BeforeEach(func(ctx context.Context) {
@@ -575,7 +575,7 @@ var _ = Describe("Networking design: creation gates and address rules", Label("n
 		})
 })
 
-var _ = Describe("Networking design: deletion guards and DELETING", Label("networking-design"), func() {
+var _ = Describe("Networking design: deletion guards and DELETING", Label("networking-design", "area:networking"), func() {
 	var c ndClients
 
 	BeforeEach(func(ctx context.Context) {
@@ -856,7 +856,7 @@ var _ = Describe("Networking design: deletion guards and DELETING", Label("netwo
 		})
 })
 
-var _ = Describe("Networking design: SecurityGroup rules", Label("networking-design"), func() {
+var _ = Describe("Networking design: SecurityGroup rules", Label("networking-design", "area:networking"), func() {
 	var (
 		c  ndClients
 		vn *privatev1.VirtualNetwork
@@ -1192,7 +1192,7 @@ var _ = Describe("Networking design: SecurityGroup rules", Label("networking-des
 	})
 })
 
-var _ = Describe("Networking design: provider networking disabled", Label("networking-design"), func() {
+var _ = Describe("Networking design: provider networking disabled", Label("networking-design", "area:networking"), func() {
 	var c ndClients
 
 	BeforeEach(func(ctx context.Context) {
@@ -1395,7 +1395,7 @@ var _ = Describe("Networking design: provider networking disabled", Label("netwo
 		})
 })
 
-var _ = Describe("Networking design: default networking", Label("networking-design"), func() {
+var _ = Describe("Networking design: default networking", Label("networking-design", "area:networking"), func() {
 	var c ndClients
 
 	BeforeEach(func(ctx context.Context) {

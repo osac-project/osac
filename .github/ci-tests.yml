@@ -1,18 +1,18 @@
-# The unit and integration tests, one leg each. ci.yml runs a leg when ALL of its `filters` (from
-# .github/filters/ci-filters.yml) match the change; the leg then calls workflows/tests.yml with its `kind`. A leg that is not
-# needed does not exist for that run, so it shows no job on the pull request. unit-tests.yml and integration-tests.yml run
-# every leg of their group (the `group` field) on a schedule, by hand and from the nightly build.
+# The unit and integration test suites. ci.yml selects a suite when ALL of its `filters` (from
+# .github/filters/ci-filters.yml) match the change, then calls workflows/tests.yml with its `kind`. A suite that is not
+# needed has no job on the pull request. unit-tests.yml and integration-tests.yml run every suite of their group
+# (the `group` field) on a schedule, by hand and from the nightly build.
 #
-# To add a component's tests: add a leg here (and, for a new kind of test, its steps in workflows/tests.yml), add its
+# To add a component's tests: add a suite here (and, for a new kind of test, its steps in workflows/tests.yml), add its
 # filter to ci-filters.yml, and nothing else. Changes to this file need a code owner's approval (see CODEOWNERS).
 #
-# id              the leg's name, shown as the job name
+# id              the suite's name, shown as the job name
 # group           unit | integration
 # kind            which steps of tests.yml run
 # dir/cmd         go-unit only: the module and the command run in it
 # timeout         minutes before the job is cancelled (default 360)
-# pr_repetitions  pull requests only: how many times the leg runs, in parallel (default 1). The merge queue, the
-#                 schedule, the manual runs and the flake-detection campaigns keep one execution.
+# pr_repetitions  pull requests only: parallel repetitions of the suite (default 1). Other callers keep one execution.
+# fulfillment_group_count  Fulfillment only: area groups per execution, each running discovery independently.
 - id: Unit tests (fulfillment-service)
   group: unit
   kind: go-unit
@@ -58,7 +58,7 @@
 - id: Unit tests (osac-ui)
   group: unit
   kind: ui-unit
-  # not `code`: that filter leaves osac-ui out on purpose, so an osac-ui-only change runs just this leg
+  # not `code`: that filter leaves osac-ui out on purpose, so an osac-ui-only change runs just this suite
   filters: [ui]
 - id: Unit tests (E2E workflow policy)
   group: unit
@@ -83,11 +83,12 @@
 - id: Integration test (fulfillment-service)
   group: integration
   kind: it-fulfillment-service
-  timeout: 120  # Kind setup, image builds, four serial test phases, and log collection.
+  timeout: 120  # Per group: Kind setup, image builds, selected serial phases, and log collection.
   # Five executions of the same commit in parallel on a pull request, so a test that fails once in a while is caught
   # before it merges instead of being retested until it passes. One failure fails CI. The merge queue and every other
   # caller of tests.yml keep one execution.
   pr_repetitions: 5
+  fulfillment_group_count: 2
   filters: [code, integration-tests-fulfillment-service]
 - id: Integration test (osac-operator)
   group: integration
@@ -108,7 +109,7 @@
   kind: it-osac-installer
   filters: [code]
 # The install preflight against a real API server (Kind): fault injection, install, upgrade and failed-hook logs. One
-# leg per Helm: 3.18.0 is the oldest Helm that prints a failed hook's log, 3.22.0 is the Helm 3 the rest of CI uses,
+# suite per Helm: 3.18.0 is the oldest Helm that prints a failed hook's log, 3.22.0 is the Helm 3 the rest of CI uses,
 # and 4.2.2 is Helm 4. tests.yml picks the Helm version from the kind.
 - id: Integration test (osac-installer preflight, Helm 3.18.0)
   group: integration

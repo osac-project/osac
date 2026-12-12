@@ -30,7 +30,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Version", func() {
+var _ = Describe("Version", Label("area:core"), func() {
 	var (
 		ctx                 context.Context
 		clustersClient      publicv1.ClustersClient

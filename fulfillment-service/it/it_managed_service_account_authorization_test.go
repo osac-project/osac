@@ -23,7 +23,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Managed service-account authorization", Serial, func() {
+var _ = Describe("Managed service-account authorization", Serial, Label("area:core"), func() {
 	It("uses current RoleBinding grants and revokes access immediately", func(ctx context.Context) {
 		tenant, adminConn := createCatalogItemTenantAdminFixture(ctx)
 		accounts := publicv1.NewServiceAccountsClient(adminConn)

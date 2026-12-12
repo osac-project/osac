@@ -28,7 +28,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("SelfSubjectAccessReview", func() {
+var _ = Describe("SelfSubjectAccessReview", Label("area:core"), func() {
 	var (
 		ctx                       context.Context
 		systemAdminReviewClient   publicv1.SelfSubjectAccessReviewsClient

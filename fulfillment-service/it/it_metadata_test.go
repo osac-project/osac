@@ -46,7 +46,7 @@ const (
 	fixtureStorageBackendPassword = "metadata-fixture-credential"
 )
 
-var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func() {
+var _ = Describe("reserved metadata privacy fixtures", Label("metadata", "area:core"), func() {
 	It("keeps private metadata stored and hides it from tenant REST and CLI reads", func(ctx context.Context) {
 		tenantAdmin := createCatalogItemTenantAdminIdentityFixture(ctx)
 		tenantUser := createCatalogItemMemberIdentityFixture(ctx, tenantAdmin.TenantID)

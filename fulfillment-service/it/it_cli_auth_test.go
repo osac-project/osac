@@ -22,7 +22,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("CLI Authentication", Label("cli", "auth"), func() {
+var _ = Describe("CLI Authentication", Label("cli", "auth", "area:core"), func() {
 	var homeDir string
 
 	BeforeEach(func() {

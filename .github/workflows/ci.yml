@@ -48,7 +48,7 @@ jobs:
       # every filter. Tested with contains(changed, '|name|'). A fast-tracked pull request needs no check: nothing matched
       # (the emergency override wins: with CI_GATING_ENABLED == 'false' every check runs, fast-tracked or not).
       changed: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '||' || steps.pick.outputs.changed }}
-      # The unit and integration test legs this change needs (see .github/ci-tests.yml), as a JSON list for a matrix.
+      # The selected unit and integration test runs, as a JSON matrix (see .github/ci-tests.yml).
       tests: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '[]' || steps.tests.outputs.tests }}
       bmf_tests: ${{ steps.fast.outputs.fast == 'true' && vars.CI_GATING_ENABLED != 'false' && '[]' || steps.tests.outputs.bmf_tests }}
       # "login: reason" when a member of the fast-track team skipped every test of this pull request (osac-ci docs/CALLERS.md).
@@ -92,8 +92,8 @@ jobs:
           CHANGED: ${{ steps.pick.outputs.changed }}
         run: |
           set -euo pipefail
-          # A leg runs when every filter it names matched. Only the legs that run become jobs of this workflow run.
-          # A leg that names pr_repetitions runs that many times, in parallel, on a pull request: the suite goes
+          # Select suites whose filters all matched, then expand repetitions and Fulfillment group numbers.
+          # A suite that names pr_repetitions runs that many times, in parallel, on a pull request: the suite goes
           # through the same commit more than once, so a flake shows up before the change merges instead of after.
           # The merge queue, the schedule and the manual runs keep one execution, so a queued or hand-started run
           # never multiplies.
@@ -103,6 +103,10 @@ jobs:
               | if $event == "pull_request" and (.pr_repetitions // 1) > 1
                 then .pr_repetitions as $n | range(1; $n + 1) as $i
                   | . + {id: "\(.id) (\($i)/\($n))", repeat: $i}
+                else . end
+              | if .fulfillment_group_count
+                then . as $test | range(1; .fulfillment_group_count + 1) as $number
+                  | $test + {fulfillment_group: $number}
                 else . end ]')
           jq -r '
             def bmf: .kind == "it-bare-metal-fulfillment-operator";
@@ -210,7 +214,7 @@ jobs:
       # Both builds use the same Containerfile. The integration build is counted by CI.
       build_image: ${{ needs.plan.outputs.bmf_tests == '[]' }}
 
-  # osac-ui: generated types, lint (the UI and its Go proxy), and typecheck. The unit tests of osac-ui are a leg of the matrix below.
+  # osac-ui: generated types, lint (the UI and its Go proxy), and typecheck. Its unit tests run in the matrix below.
   osac-ui-generated-types:
     name: osac-ui generated types
     needs: plan
@@ -235,9 +239,8 @@ jobs:
       contents: read
     uses: ./.github/workflows/osac-ui-typecheck.yaml
 
-  # One job per test leg selected by plan, with BMF handled below.
-  # A test that is not needed has no job, so the pull request shows no skipped row for it. A leg that repeats on a pull
-  # request has one job per repetition, all of them at once.
+  # One job per selected test run, including its repetition and Fulfillment group; BMF is handled below.
+  # A suite that is not selected has no job on the pull request.
   tests:
     name: ${{ matrix.id }}
     needs: plan
@@ -254,7 +257,8 @@ jobs:
       dir: ${{ matrix.dir || '' }}
       cmd: ${{ matrix.cmd || '' }}
       timeout: ${{ matrix.timeout || 360 }}
-      # The repetitions of one leg upload the same artifact name; name them apart so none overwrites another.
+      fulfillment_group: ${{ matrix.fulfillment_group || 0 }}
+      # The repetitions of one suite upload the same artifact name; name them apart so none overwrites another.
       artifact_suffix: ${{ matrix.repeat != null && format('-repeat-{0}', matrix.repeat) || '' }}
 
   bmf-tests:
@@ -305,6 +309,11 @@ jobs:
           # check below it and let CI pass with nothing tested.
           if [[ "$(jq -r '.plan.result' <<<"${RESULTS}")" != "success" ]]; then
             echo "::error::Plan did not succeed, so no check was selected"
+            exit 1
+          fi
+          if jq -e '(.plan.outputs.tests != "[]" and .tests.result == "skipped")
+            or (.plan.outputs.bmf_tests != "[]" and .["bmf-tests"].result == "skipped")' <<<"${RESULTS}" >/dev/null; then
+            echo "::error::Selected test runs were skipped"
             exit 1
           fi
           bad=$(jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key): \(.value.result)"' <<<"${RESULTS}")

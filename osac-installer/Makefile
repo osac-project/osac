@@ -58,8 +58,9 @@ override OIDC_IDP_CA_FILE := $(value OIDC_IDP_CA_FILE)
 export OIDC_IDP_CA_FILE
 OIDC_IDP_CA_HELM_ARGS = $(if $(strip $(OIDC_IDP_CA_FILE)),--set-file keycloak.oidcIdpTrust.caPem="$${OIDC_IDP_CA_FILE}")
 FULFILLMENT_GINKGO_ARGS ?=
+FULFILLMENT_GINKGO_TIMEOUT ?=
 FULFILLMENT_SERVICE_ONLY_VALUES = --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(MCP_TEST_HELM_ARGS) $(METERING_IT_IMAGE_ARGS)
-FULFILLMENT_SERVICE_ONLY_ARGS = $(call fulfillment-json-report,service-only) $(call junit-report,service-only) --timeout 1h30m --skip 'Networking with operator|ComputeInstance storage handoff' $(FULFILLMENT_GINKGO_ARGS) it
+FULFILLMENT_SERVICE_ONLY_ARGS = $(call fulfillment-json-report,service-only) $(call junit-report,service-only) --timeout $(or $(FULFILLMENT_GINKGO_TIMEOUT),1h30m) --skip 'Networking with operator|ComputeInstance storage handoff' $(FULFILLMENT_GINKGO_ARGS) it
 FULFILLMENT_IT_REPORT_DIR ?=
 fulfillment-json-report = $(if $(strip $(FULFILLMENT_IT_REPORT_DIR)),--json-report="$(abspath $(FULFILLMENT_IT_REPORT_DIR)/$(1).json)")
 # Optional JUnit output, same contract as the JSON reports above: one file
@@ -69,6 +70,11 @@ fulfillment-json-report = $(if $(strip $(FULFILLMENT_IT_REPORT_DIR)),--json-repo
 # description, so the phase file names carry which phase ran which specs.
 JUNIT_REPORT_DIR ?=
 junit-report = $(if $(strip $(JUNIT_REPORT_DIR)),--junit-report="$(abspath $(JUNIT_REPORT_DIR)/$(1).xml)")
+
+define clear-fulfillment-reports
+$(if $(strip $(FULFILLMENT_IT_REPORT_DIR)),rm -f "$(abspath $(FULFILLMENT_IT_REPORT_DIR)/$(1).json)")
+$(if $(strip $(JUNIT_REPORT_DIR)),rm -f "$(abspath $(JUNIT_REPORT_DIR)/$(1).xml)")
+endef
 MCP_TEST_ENABLED ?= false
 
 ifeq ($(MCP_TEST_ENABLED),true)
@@ -307,13 +313,14 @@ $(error REMOTE_KUBECONFIG is required (workload cluster kubeconfig))
 endif
 endif
 
+FULFILLMENT_PHASES := fulfillment-prepare fulfillment-service-only fulfillment-networking fulfillment-bmaas-disabled fulfillment-compute-storage
 SUITE_TARGETS := test
 ifneq ($(filter $(SUITE_TARGETS),$(MAKECMDGOALS)),)
 ifndef SUITE
 $(error SUITE is required (all|fulfillment|compute-storage|operator|bmf|bmf-netbox|caas))
 endif
-ifeq ($(filter $(SUITE),all fulfillment compute-storage operator bmf bmf-netbox caas),)
-$(error SUITE=$(SUITE) is invalid; must be all, fulfillment, compute-storage, operator, bmf, bmf-netbox, or caas)
+ifeq ($(filter $(SUITE),all fulfillment compute-storage operator bmf bmf-netbox caas $(FULFILLMENT_PHASES)),)
+$(error SUITE=$(SUITE) is invalid; must be all, fulfillment, compute-storage, operator, bmf, bmf-netbox, caas, or one of $(FULFILLMENT_PHASES))
 endif
 ifeq ($(SUITE),caas)
 ifneq ($(PLATFORM)/$(PROFILE)/$(NS),kind/dev/osac)
@@ -1583,16 +1590,16 @@ ifeq ($(SUITE),all)
 	$(MAKE) test SUITE=operator
 	$(MAKE) test SUITE=bmf
 endif
-ifneq ($(filter $(SUITE),fulfillment compute-storage),)
+ifneq ($(filter $(SUITE),fulfillment fulfillment-prepare compute-storage),)
 ifneq ($(strip $(FULFILLMENT_IT_REPORT_DIR)),)
 # A reused local output directory must not retain old reports for phases a failed run never reaches.
-	rm -f $(foreach phase,$(if $(filter fulfillment,$(SUITE)),service-only networking-operator bmaas-disabled) compute-storage,"$(abspath $(FULFILLMENT_IT_REPORT_DIR)/$(phase).json)")
+	rm -f $(foreach phase,$(if $(filter fulfillment fulfillment-prepare,$(SUITE)),service-only networking-operator bmaas-disabled) compute-storage,"$(abspath $(FULFILLMENT_IT_REPORT_DIR)/$(phase).json)")
 endif
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
 # Same contract for the JUnit phase reports CI merges into one junit.xml.
-	rm -f $(foreach phase,$(if $(filter fulfillment,$(SUITE)),service-only networking-operator bmaas-disabled) compute-storage,"$(abspath $(JUNIT_REPORT_DIR)/$(phase).xml)")
+	rm -f $(foreach phase,$(if $(filter fulfillment fulfillment-prepare,$(SUITE)),service-only networking-operator bmaas-disabled) compute-storage,"$(abspath $(JUNIT_REPORT_DIR)/$(phase).xml)")
 endif
-ifeq ($(SUITE),fulfillment)
+ifneq ($(filter $(SUITE),fulfillment fulfillment-prepare),)
 ifeq ($(MCP_TEST_ENABLED),true)
 	KUBECONFIG="$$KIND_KUBECONFIG" MCP_RESOURCE_URL="$(MCP_TEST_URL)/" \
 		python3 scripts/prepare-mcp-scope-regression.py $(KIND_CLUSTER_NAME)
@@ -1603,7 +1610,8 @@ endif
 	cd ../fulfillment-service && go test -race ./it/testdata/computestorageaap
 	$(MAKE) test-platform-images
 endif
-ifeq ($(SUITE),fulfillment)
+ifneq ($(filter $(SUITE),fulfillment fulfillment-service-only),)
+	$(if $(filter fulfillment-service-only,$(SUITE)),$(call clear-fulfillment-reports,service-only))
 # OSAC and BMF CRDs come from the installed charts. Only HostedCluster is external.
 # No operator runs in this phase: the specs report networking and tenant status
 # through the private API as the operator's feedback controllers would, so a
@@ -1613,17 +1621,24 @@ ifeq ($(SUITE),fulfillment)
 	kubectl apply --server-side --field-manager=helm --force-conflicts \
 		-f ../fulfillment-service/it/crds/hostedclusters.hypershift.openshift.io.yaml
 	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_MCP_DEPLOYED_URL="$(MCP_TEST_URL)" IT_MCP_SCOPE_UPGRADE=true ginkgo run $(FULFILLMENT_SERVICE_ONLY_ARGS)
+endif
+ifneq ($(filter $(SUITE),fulfillment fulfillment-networking),)
+	$(if $(filter fulfillment-networking,$(SUITE)),$(call clear-fulfillment-reports,networking-operator))
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=false --set operator.controllers.volume=false --set operator.controllers.networking=true --set operator.controllers.computeInstance=false --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(METERING_IT_IMAGE_ARGS)"
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" ginkgo run $(call fulfillment-json-report,networking-operator) $(call junit-report,networking-operator) --timeout 30m --label-filter 'networking-operator' it
+	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" ginkgo run $(call fulfillment-json-report,networking-operator) $(call junit-report,networking-operator) --timeout $(or $(FULFILLMENT_GINKGO_TIMEOUT),30m) --label-filter 'networking-operator' it
+endif
+ifneq ($(filter $(SUITE),fulfillment fulfillment-bmaas-disabled),)
+	$(if $(filter fulfillment-bmaas-disabled,$(SUITE)),$(call clear-fulfillment-reports,bmaas-disabled))
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set global.services.bmaas.enabled=false --set operator.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(METERING_IT_IMAGE_ARGS)"
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=bmaas-disabled ginkgo run $(call fulfillment-json-report,bmaas-disabled) $(call junit-report,bmaas-disabled) --timeout 1h --focus 'Service enablement' it
+	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=bmaas-disabled ginkgo run $(call fulfillment-json-report,bmaas-disabled) $(call junit-report,bmaas-disabled) --timeout $(or $(FULFILLMENT_GINKGO_TIMEOUT),1h) --focus 'Service enablement' it
 endif
-ifneq ($(filter $(SUITE),fulfillment compute-storage),)
+ifneq ($(filter $(SUITE),fulfillment compute-storage fulfillment-compute-storage),)
+	$(if $(filter fulfillment-compute-storage,$(SUITE)),$(call clear-fulfillment-reports,compute-storage))
 	$(MAKE) install-osac PLATFORM=$(PLATFORM) PROFILE=$(PROFILE) NS=$(NS) \
 		EXTRA_HELM_ARGS="--set service.enabled=true --set service.images.service.repository=localhost/fulfillment-service --set service.images.service.tag=it --set service.images.service.pullPolicy=Never --set service.controller.sync=false --set operator.enabled=true --set operator.image.repository=localhost/osac-operator --set operator.image.tag=it --set operator.image.pullPolicy=Never --set operator.controllers.tenant=false --set operator.controllers.storage=true --set operator.controllers.volume=false --set operator.controllers.networking=false --set operator.controllers.computeInstance=true --set operator.controllers.clusterOrder=false --set operator.networkManagers.enabled=false --set-string operator.aap.url=http://compute-storage-aap.$(NS).svc.cluster.local:8080/api --set operator.aap.statusPollInterval=1s --set global.services.bmaas.enabled=false --set global.services.maas.enabled=false --set global.networking.provisioningEnabled=false --set global.quota.enabled=true $(METERING_IT_IMAGE_ARGS)"
-	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=compute-storage ginkgo run $(call fulfillment-json-report,compute-storage) $(call junit-report,compute-storage) --timeout 30m --label-filter 'compute-storage' it
+	cd ../fulfillment-service && KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT="$(FULFILLMENT_IT_HTTPS_PORT)" IT_TEST_SUITE=compute-storage ginkgo run $(call fulfillment-json-report,compute-storage) $(call junit-report,compute-storage) --timeout $(or $(FULFILLMENT_GINKGO_TIMEOUT),30m) --label-filter 'compute-storage' it
 endif
 ifeq ($(SUITE),operator)
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)

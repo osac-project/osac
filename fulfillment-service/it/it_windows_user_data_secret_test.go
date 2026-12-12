@@ -46,7 +46,7 @@ const (
 	windowsUserDataMaxBytes    = 65_536
 )
 
-var _ = Describe("CLI Windows user-data Secret lifecycle", Label("cli", "secrets"), func() {
+var _ = Describe("CLI Windows user-data Secret lifecycle", Label("cli", "secrets", "area:vmaas"), func() {
 	var homeDir string
 
 	BeforeEach(func() {
@@ -145,7 +145,7 @@ var _ = Describe("CLI Windows user-data Secret lifecycle", Label("cli", "secrets
 	})
 })
 
-var _ = Describe("Windows user-data Secret creation", Label("secrets"), func() {
+var _ = Describe("Windows user-data Secret creation", Label("secrets", "area:vmaas"), func() {
 	const xmlData = "<unattend>" + windowsUserDataVMSentinel + "</unattend>"
 
 	DescribeTable("rejects invalid data without exposing content or persisting the Secret",
@@ -192,7 +192,7 @@ var _ = Describe("Windows user-data Secret creation", Label("secrets"), func() {
 	)
 })
 
-var _ = Describe("Windows user-data Secret workload admission", Label("compute-instances", "secrets"), func() {
+var _ = Describe("Windows user-data Secret workload admission", Label("compute-instances", "secrets", "area:vmaas"), func() {
 	It("admits canonical Windows references and isolates rejected references", Serial, func(ctx context.Context) {
 		enableWindowsUserDataBodyLogging(ctx)
 		conn := tool.ExternalView().UserConn()

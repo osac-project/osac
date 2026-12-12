@@ -1,0 +1,10 @@
+{
+  "area:core": 1,
+  "area:bmaas": 2,
+  "area:networking": 2,
+  "area:vmaas": 2,
+  "area:caas": 2,
+  "area:metering": 8,
+  "area:ai-sdlc": 3,
+  "area:storage": 1
+}

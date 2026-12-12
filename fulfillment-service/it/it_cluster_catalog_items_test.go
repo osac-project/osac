@@ -31,7 +31,7 @@ import (
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
+var _ = Describe("Cluster Catalog Items", Label("catalog-items", "area:caas"), func() {
 	Context("Provisioning and field governance", func() {
 		It("resolves typed fields and atomic node maps from the request or catalog policy", func(ctx context.Context) {
 			By("authoring a tenant offering with network and node-set policies")
@@ -1071,7 +1071,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 	})
 })
 
-var _ = Describe("Cluster Catalog Item add-on operator policies", Label("catalog-items"), func() {
+var _ = Describe("Cluster Catalog Item add-on operator policies", Label("catalog-items", "area:caas"), func() {
 	It("returns a shared operator policy and applies locked references to the cluster spec", func(ctx context.Context) {
 		// The catalog item sets no network attachment, so the Cluster resolves
 		// the tenant defaults, and Create requires them to be READY.

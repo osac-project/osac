@@ -46,6 +46,8 @@ import (
 	"github.com/osac-project/osac/osac-notifications/internal/ingest"
 	"github.com/osac-project/osac/osac-notifications/internal/intent"
 	"github.com/osac-project/osac/osac-notifications/internal/kafka"
+	"github.com/osac-project/osac/osac-notifications/internal/match"
+	"github.com/osac-project/osac/osac-notifications/internal/webhook"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -153,23 +155,33 @@ func main() {
 	deadLetter := dlq.NewKafkaPublisher(producer)
 	intents := intent.NewStore(pool)
 	inbox := fanout.NewInbox(logger, privatev1.NewNotificationsClient(conn))
-	processor := fanout.NewProcessor(logger, inbox, deadLetter)
+	subsClient := privatev1.NewNotificationSubscriptionsClient(conn)
+	deliveriesClient := privatev1.NewNotificationSubscriptionDeliveriesClient(conn)
+	matcher := match.New(logger, subsClient, deliveriesClient)
+	processor := fanout.NewProcessor(logger, inbox, deadLetter).WithMatcher(matcher)
 	pipeline := ingest.New(logger, grant.DefaultMap, intents, processor, deadLetter)
 	handler := consumer.NewHandler(logger, pipeline)
 	intentDrain := drain.New(logger, intents, processor, *drainInterval)
+	secretsClient := privatev1.NewSecretsClient(conn)
+	webhookWorker := webhook.NewWorker(logger, deliveriesClient, subsClient, secretsClient, intents, *drainInterval)
 
 	logger.Info("osac-notifications starting",
 		slog.String("group", *kafkaGroup),
 		slog.Int("broker_count", len(brokers)),
 	)
 
-	// Run drain and consumer, then wait for both before deferred Close of the
+	// Wait for drain, webhook worker, and consumer before deferred Close of the
 	// producer/client — otherwise a late SendMessage can panic on a closed channel.
 	var workers sync.WaitGroup
 	workers.Add(1)
 	go func() {
 		defer workers.Done()
 		intentDrain.Run(ctx)
+	}()
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		webhookWorker.Run(ctx)
 	}()
 
 	errCh := make(chan error, 1)

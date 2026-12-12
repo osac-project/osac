@@ -8,3 +8,9 @@ project:
   commit: ""
 bootstrap:
   enabled: false
+networking:
+  # Always load the production networking task templates in the test AWX.
+  # OSAC provider provisioning is selected by its Helm values, independently.
+  enabled: true
+  # Kind-node path of the OSAC-6195 AgentlessNet fixture workspace (hostPath).
+  agentlessFixtureNodePath: ""

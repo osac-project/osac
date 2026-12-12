@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import ssl
 import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
 
 import pytest
 
@@ -39,8 +40,52 @@ def test_listener_uses_configured_host_and_keeps_loopback_default(host, expected
         server.server_close()
 
 
-def test_command_line_starts_a_fake_with_an_explicit_host(tmp_path):
+@pytest.mark.parametrize("use_tls", [False, True], ids=["http", "https"])
+def test_command_line_starts_a_fake_with_an_explicit_host(tmp_path, use_tls):
     port_file = tmp_path / "port"
+    tls_args = []
+    scheme = "http"
+    if use_tls:
+        certificate_path = tmp_path / "tls.crt"
+        private_key_path = tmp_path / "tls.key"
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-newkey",
+                "rsa:2048",
+                "-nodes",
+                "-days",
+                "1",
+                "-keyout",
+                str(private_key_path),
+                "-out",
+                str(certificate_path),
+                "-subj",
+                "/CN=localhost",
+            ],
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=30,
+        )
+        tls_args = [
+            "--tls-cert-file",
+            str(certificate_path),
+            "--tls-key-file",
+            str(private_key_path),
+        ]
+        server = fake_netris.Netris(
+            port=0,
+            tls_cert_file=str(certificate_path),
+            tls_key_file=str(private_key_path),
+        )
+        try:
+            assert server.socket.context.minimum_version is ssl.TLSVersion.TLSv1_2
+        finally:
+            server.server_close()
+        scheme = "https"
     process = subprocess.Popen(
         [
             sys.executable,
@@ -49,6 +94,7 @@ def test_command_line_starts_a_fake_with_an_explicit_host(tmp_path):
             str(port_file),
             "--host",
             "0.0.0.0",
+            *tls_args,
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
@@ -67,8 +113,11 @@ def test_command_line_starts_a_fake_with_an_explicit_host(tmp_path):
             pytest.fail("fake Netris did not write its listening port")
 
         port = port_file.read_text(encoding="utf-8").strip()
-        opener = build_opener(ProxyHandler({}))
-        with opener.open(Request(f"http://127.0.0.1:{port}/__admin/state"), timeout=2) as response:
+        opener = build_opener(
+            ProxyHandler({}),
+            HTTPSHandler(context=ssl._create_unverified_context()),
+        )
+        with opener.open(Request(f"{scheme}://127.0.0.1:{port}/__admin/state"), timeout=2) as response:
             state = json.load(response)
         assert state["vpcs"] == []
     finally:

@@ -25,13 +25,16 @@ func TestPrepare(t *testing.T) {
 var _ = Describe("Persistent application fixtures", func() {
 	It("prepares identities, tenants and hub", func(ctx SpecContext) {
 		environment := fixtures.OpenKubernetes()
+		executions := fixtures.OpenAWX(ctx, environment)
+		fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+		fixtures.ExpectServiceControllers(ctx, environment, executions)
+
 		tool := fixtures.NewFulfillmentTool(environment)
 		DeferCleanup(tool.Close, NodeTimeout(2*time.Minute))
 
 		By("preparing shared identities and application prerequisites")
 		Expect(tool.Setup(ctx)).To(Succeed())
-
-		By("requiring the user tenant and its default networking to be ready")
+		fixtures.EnsureExternalIPPoolPrerequisite(ctx, environment, tool, executions)
 		fixtures.Tenant(ctx, tool)
-	}, SpecTimeout(12*time.Minute))
+	}, SpecTimeout(20*time.Minute))
 })

@@ -18,9 +18,11 @@ on:  # yamllint disable-line rule:truthy
         default: ""
       kind:
         description: >-
-          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas, it-fulfillment-service, it-osac-operator,
-          it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer, helm-unit, python-unit or
-          it-osac-installer-preflight-helm3/-helm322/-helm4 or e2e-workflow-policy
+          Which tests: go-unit, caas-unit, ui-unit, metering-contract, it-caas,
+          it-fulfillment-service, it-osac-operator,
+          it-bare-metal-fulfillment-operator, it-osac-aap, it-osac-installer,
+          helm-unit, python-unit or it-osac-installer-preflight-helm3/-helm322/-helm4
+          or e2e-workflow-policy
         required: true
         type: string
       dir:
@@ -45,6 +47,21 @@ on:  # yamllint disable-line rule:truthy
         default: ""
       bmf_image_artifact_id:
         description: ID of the shared image archive for the selected BMF suite
+        type: string
+        default: ""
+      extra_values:
+        description: Optional CaaS OSAC Helm values overrides
+        required: false
+        type: string
+        default: ""
+      test_suites:
+        description: Optional space-separated CaaS suites to run
+        required: false
+        type: string
+        default: ""
+      ginkgo_label_filter:
+        description: Optional CaaS Ginkgo label filter
+        required: false
         type: string
         default: ""
       timeout:
@@ -202,6 +219,11 @@ jobs:
         if: inputs.kind == 'it-caas'
         with:
           working-directory: tests/integration/caas
+      - uses: ./.github/actions/setup-python
+        if: inputs.kind == 'it-caas'
+      - name: Install YAML support for the Kind config helper
+        if: inputs.kind == 'it-caas'
+        run: uv pip install --python "$(command -v python3)" PyYAML==6.0.3
       - name: Install Helm
         if: inputs.kind == 'it-caas'
         uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
@@ -243,11 +265,13 @@ jobs:
           LOG_LEVEL: debug
           PROJECT_REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
+          EXTRA_VALUES: ${{ inputs.extra_values }}
         run: |
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local fulfillment-internal-api.osac.svc.cluster.local keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           make -C osac-installer ensure-inotify
           make -C tests/integration/caas prepare \
-            PROJECT_URL="https://github.com/${PROJECT_REPO}.git"
+            PROJECT_URL="https://github.com/${PROJECT_REPO}.git" \
+            EXTRA_VALUES="${EXTRA_VALUES}"
 
       - name: Run CaaS integration tests
         if: inputs.kind == 'it-caas'
@@ -255,7 +279,14 @@ jobs:
           CONTAINER_TOOL: docker
           LOG_LEVEL: debug
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
-        run: make -C tests/integration/caas run
+          EXTRA_VALUES: ${{ inputs.extra_values }}
+          TEST_SUITES: ${{ inputs.test_suites }}
+          GINKGO_LABEL_FILTER: ${{ inputs.ginkgo_label_filter }}
+        run: |
+          make -C tests/integration/caas run \
+            EXTRA_VALUES="${EXTRA_VALUES}" \
+            TEST_SUITES="${TEST_SUITES:-cluster networking}" \
+            GINKGO_LABEL_FILTER="${GINKGO_LABEL_FILTER:-caas-it}"
       - name: Collect CaaS diagnostics
         if: inputs.kind == 'it-caas' && failure()
         run: |
@@ -294,7 +325,6 @@ jobs:
           name: osac-logs-it-caas-${{ github.run_id }}${{ inputs.artifact_suffix }}
           path: it-logs
           retention-days: 30
-
       # --- integration test: fulfillment-service
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         if: inputs.kind == 'it-fulfillment-service'

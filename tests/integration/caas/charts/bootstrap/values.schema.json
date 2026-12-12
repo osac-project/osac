@@ -59,6 +59,21 @@
           "type": "boolean"
         }
       }
+    },
+    "networking": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "agentlessFixtureNodePath": {
+          "type": "string"
+        }
+      }
     }
   },
   "additionalProperties": false

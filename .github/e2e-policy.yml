@@ -40,6 +40,14 @@ jobs:
     variant_of: vmaas
     tier: full
     label: "VMaaS Full Install · sanity + regression"
+  # The deployed MCP lifecycle is not part of the required VMaaS result until its
+  # provider-backed run is validated. It has its own reporting identity.
+  e2e-mcp:
+    kind: e2e
+    check: "E2E / MCP Full Install"
+    suite: mcp
+    workflow: e2e-pr-mcp.yml
+    manual_only: true
   e2e-caas:
     kind: e2e
     check: "E2E / CaaS Full Install"

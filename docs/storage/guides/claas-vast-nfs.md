@@ -463,8 +463,46 @@ node release on the hosted cluster together, keeps the VAST NFS node plugin,
 and leaves mounted volumes in place. The operator does not track a relaunched
 job; check its result in AAP.
 
-You can relaunch the job only while AAP still has its record. AAP deletes job
-records after 120 days by default.
+AAP deletes job records after 120 days by default. If the record is gone, launch
+the template with the cluster's current inputs: the ClusterOrder and the hosted
+cluster's admin kubeconfig. Run this with access to the hub. It keeps the
+kubeconfig in a private temporary directory, deletes it at the end, and prints
+only the new job's ID:
+
+```shell
+(
+  set -eo pipefail
+  umask 077
+  NS=<osac-namespace>
+  CLUSTER_ID=<cluster id>
+  AAP=https://<aap-host>/api/controller/v2
+  TEMPLATE=osac-install-cluster-csi
+
+  DIR=$(mktemp -d)
+  trap 'rm -rf "$DIR"' EXIT
+
+  CO=$(oc -n "$NS" get cord -l osac.openshift.io/clusterorder-uuid="$CLUSTER_ID" -o name)
+  oc -n "$NS" get "$CO" -o json > "$DIR/clusterorder.json"
+  HC=$(jq -er '.status.clusterReference.hostedClusterName' "$DIR/clusterorder.json")
+  HCP_NS=$(jq -er '.status.clusterReference.namespace' "$DIR/clusterorder.json")-$HC
+  SECRET=$(oc -n "$HCP_NS" get hostedcontrolplane "$HC" -o jsonpath='{.status.kubeConfig.name}')
+  KEY=$(oc -n "$HCP_NS" get hostedcontrolplane "$HC" -o jsonpath='{.status.kubeConfig.key}')
+  oc -n "$HCP_NS" extract "secret/$SECRET" --keys="$KEY" --to=- > "$DIR/kubeconfig" 2> /dev/null
+
+  jq -n --slurpfile co "$DIR/clusterorder.json" --rawfile kubeconfig "$DIR/kubeconfig" \
+    '{extra_vars: {osac_job_vars: {resource: $co[0], admin_kubeconfig: $kubeconfig}}}' \
+    > "$DIR/launch.json"
+  printf 'Authorization: Bearer ' > "$DIR/auth"
+  oc -n "$NS" extract secret/osac-aap-api-token --keys=token --to=- >> "$DIR/auth" 2> /dev/null
+
+  ID=$(curl -fsS -H @"$DIR/auth" "$AAP/job_templates/?name=$TEMPLATE" | jq -er '.results[0].id')
+  curl -fsS -H @"$DIR/auth" -H 'Content-Type: application/json' \
+    -d @"$DIR/launch.json" "$AAP/job_templates/$ID/launch/" | jq -er '.id'
+)
+```
+
+Add `--cacert <ca-file>` to both `curl` commands if AAP uses a private
+certificate authority.
 
 Do not upgrade the node release on the hosted cluster by itself. It must match
 the controller on the hub.

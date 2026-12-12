@@ -1795,9 +1795,9 @@ python-esileapclient==1.1.0 \
     --hash=sha256:eba10e1cf009356a883da5b47e9d46ce51142499d5e57d28f84245a97600645e
     # via
     #   osac-aap (pyproject.toml)
-python-ironicclient==6.0.0 \
-    --hash=sha256:4ae61cab95453db196123574601a8f84b520c6459d39a1bfbbaf502841d2a6d0 \
-    --hash=sha256:6b96e715ec8766ec54fc54e02d23fc55aabd54b0ea10ae987559ad832952458f
+python-ironicclient==6.4.0 \
+    --hash=sha256:092ade0fe1bf3fd8197adf168bad2e967fac9fb82faaee6c640cc4f8f7fcfab3 \
+    --hash=sha256:7e28bf61dbc616cf15c6c26cf951956d79f9bccb4d1aea47c507e2749e84febb
     # via
     #   osac-aap (pyproject.toml)
     #   python-esiclient

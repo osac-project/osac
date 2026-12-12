@@ -1,0 +1,39 @@
+---
+# Records Helm revisions and Secret/ConfigMap resource versions into the fact
+# named by cci_snapshot_fact.
+
+- name: Read the two Helm releases
+  kubernetes.core.helm_info:
+    name: "{{ item.name }}"
+    release_namespace: "{{ item.namespace }}"
+  loop:
+    - {name: osac-csi-controller, namespace: "{{ cci_hcp_namespace }}"}
+    - {name: osac-csi-node, namespace: osac-csi}
+  register: cci_snapshot_releases
+
+- name: Read the Secrets and the ConfigMap the job writes
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: "{{ item.kind }}"
+    name: "{{ item.name }}"
+    namespace: "{{ item.namespace }}"
+  loop:
+    - {kind: Secret, name: osac-csi-guest-kubeconfig, namespace: "{{ cci_hcp_namespace }}"}
+    - {kind: Secret, name: osac-csi-driver-credentials, namespace: "{{ cci_hcp_namespace }}"}
+    - {kind: ConfigMap, name: osac-csi-fulfillment-config, namespace: "{{ cci_hcp_namespace }}"}
+    - {kind: ConfigMap, name: osac-csi-fulfillment-ca, namespace: "{{ cci_hcp_namespace }}"}
+    - {kind: Secret, name: osac-csi-hub-controller-token, namespace: osac-csi}
+  register: cci_snapshot_objects
+  no_log: true
+
+- name: Store the snapshot
+  ansible.builtin.set_fact:
+    "{{ cci_snapshot_fact }}": >-
+      {{ dict(cci_snapshot_releases.results
+              | map(attribute='item.name')
+              | zip(cci_snapshot_releases.results | map(attribute='status.revision')))
+         | combine(dict(cci_snapshot_objects.results
+                        | map(attribute='item.name')
+                        | zip(cci_snapshot_objects.results
+                              | map(attribute='resources') | map('first')
+                              | map(attribute='metadata.resourceVersion')))) }}

@@ -191,6 +191,23 @@ controller_templates: # noqa: var-naming[no-role-prefix]
     allow_simultaneous: true
     ask_variables_on_launch: true
     verbosity: 0
+  # Launched by the operator once per Ready ClusterOrder. Unlike the add-on
+  # job it also writes on the hub (the hosted control plane namespace), so it
+  # runs in the cluster-fulfillment instance group, whose ServiceAccount has
+  # hub access and POD_* variables.
+  - name: "{{ aap_prefix }}-install-cluster-csi"
+    project: "{{ aap_prefix }}"
+    organization: "{{ aap_organization_name }}"
+    job_type: run
+    playbook: "osac-aap/playbook_osac_install_cluster_csi.yml"
+    inventory: "{{ aap_prefix }}-cluster-fulfillment"
+    execution_environment: "{{ aap_prefix }}-ee"
+    instance_groups:
+      - "{{ aap_prefix }}-cluster-fulfillment-ig"
+    prevent_instance_group_fallback: true
+    allow_simultaneous: true
+    ask_variables_on_launch: true
+    verbosity: 0
   - name: "{{ aap_prefix }}-sync-tenant-fulfillment-trust"
     project: "{{ aap_prefix }}"
     organization: "{{ aap_organization_name }}"

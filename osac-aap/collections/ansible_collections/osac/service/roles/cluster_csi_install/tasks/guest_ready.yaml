@@ -1,0 +1,86 @@
+---
+# Waits until every DaemonSet of the guest node release runs a ready, current
+# pod on each node it is scheduled to. Helm's --wait does not check this: it
+# accepts a DaemonSet when ready >= desired - maxUnavailable, and the chart's
+# node DaemonSets allow one unavailable pod, so a broken node plugin on a
+# one-worker cluster passes. Fails with each unready pod's waiting reason.
+#
+# Inputs: cluster_csi_install_guest_kubeconfig, cluster_csi_install_guest_namespace,
+# cluster_csi_install_node_release. Waits up to 5 minutes.
+
+- name: Wait for the guest node DaemonSets to be ready on every node
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ cluster_csi_install_guest_kubeconfig }}"
+    api_version: apps/v1
+    kind: DaemonSet
+    namespace: "{{ cluster_csi_install_guest_namespace }}"
+    label_selectors:
+      - "app.kubernetes.io/instance={{ cluster_csi_install_node_release }}"
+  register: _cluster_csi_install_node_daemonsets
+  retries: "{{ _cluster_csi_install_node_ready_retries | default(30) }}"
+  delay: "{{ _cluster_csi_install_node_ready_delay | default(10) }}"
+  until: >-
+    _cluster_csi_install_node_daemonsets.resources | default([]) | length > 0
+    and _cluster_csi_install_unready_daemonsets | length == 0
+  failed_when: false
+  vars:
+    # A DaemonSet is ready when it is scheduled on at least one node and every
+    # scheduled pod runs the current template and is ready and available.
+    _cluster_csi_install_unready_daemonsets: >-
+      {% set unready = [] -%}
+      {% for ds in _cluster_csi_install_node_daemonsets.resources | default([]) -%}
+      {% set s = ds.status | default({}) -%}
+      {% set desired = s.desiredNumberScheduled | default(0) | int -%}
+      {% if desired == 0
+            or (s.numberReady | default(0) | int) != desired
+            or (s.numberAvailable | default(0) | int) != desired
+            or (s.updatedNumberScheduled | default(0) | int) != desired
+            or (s.observedGeneration | default(0) | int) < (ds.metadata.generation | default(0) | int) -%}
+      {% set _ = unready.append(ds.metadata.name ~ ' (' ~ (s.numberReady | default(0)) ~ '/' ~ desired ~ ' ready)') -%}
+      {% endif -%}
+      {% endfor -%}
+      {{ unready }}
+
+- name: Fail with the reasons the guest node pods are not ready
+  when: >-
+    _cluster_csi_install_node_daemonsets.resources | default([]) | length == 0
+    or _cluster_csi_install_unready_daemonsets | length > 0
+  vars:
+    _cluster_csi_install_unready_daemonsets: >-
+      {% set unready = [] -%}
+      {% for ds in _cluster_csi_install_node_daemonsets.resources | default([]) -%}
+      {% set s = ds.status | default({}) -%}
+      {% set desired = s.desiredNumberScheduled | default(0) | int -%}
+      {% if desired == 0
+            or (s.numberReady | default(0) | int) != desired
+            or (s.numberAvailable | default(0) | int) != desired
+            or (s.updatedNumberScheduled | default(0) | int) != desired
+            or (s.observedGeneration | default(0) | int) < (ds.metadata.generation | default(0) | int) -%}
+      {% set _ = unready.append(ds.metadata.name ~ ' (' ~ (s.numberReady | default(0)) ~ '/' ~ desired ~ ' ready)') -%}
+      {% endif -%}
+      {% endfor -%}
+      {{ unready }}
+  block:
+    - name: Read the guest node pods
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ cluster_csi_install_guest_kubeconfig }}"
+        api_version: v1
+        kind: Pod
+        namespace: "{{ cluster_csi_install_guest_namespace }}"
+        label_selectors:
+          - "app.kubernetes.io/instance={{ cluster_csi_install_node_release }}"
+      register: _cluster_csi_install_node_pods
+
+    - name: Fail naming the unready DaemonSets and their pods' waiting reasons
+      ansible.builtin.fail:
+        msg: >-
+          The OSAC CSI node release {{ cluster_csi_install_node_release }} in
+          {{ cluster_csi_install_guest_namespace }} is not ready on every node.
+          Unready DaemonSets: {{ _cluster_csi_install_unready_daemonsets | join(', ')
+                                 | default('no DaemonSet found', true) }}.
+          Waiting reasons: {{ _cluster_csi_install_node_pods.resources
+                              | map(attribute='status.containerStatuses', default=[]) | flatten
+                              | rejectattr('ready')
+                              | map(attribute='state.waiting', default={})
+                              | map(attribute='reason', default='NotReady')
+                              | unique | join(', ') | default('none reported', true) }}.

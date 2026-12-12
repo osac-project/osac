@@ -1,0 +1,47 @@
+---
+# Installs the guest node release through osac.templates.osac_csi_storage
+# install_driver. The computed extra values carry only the mode; no
+# fulfillment input is set, so the release holds no fulfillment configuration
+# and no credential. cluster_csi_install_node_extra_values merges under the
+# computed values, so it can set the image or resources but not the mode. Its
+# vendors key is dropped: this job installs no storage vendor component.
+#
+# The cluster storage job adds vendor node plugins to the same release from
+# the tenant's tiers. install_driver resets the release values on upgrade, so
+# a rerun of this job carries the release's current vendors key forward
+# instead of removing those plugins.
+
+- name: Read the guest node release
+  kubernetes.core.helm_info:
+    kubeconfig: "{{ cluster_csi_install_guest_kubeconfig }}"
+    release_name: "{{ cluster_csi_install_node_release }}"
+    release_namespace: "{{ cluster_csi_install_guest_namespace }}"
+  register: _cluster_csi_install_node_release_info
+
+- name: Build the guest node Helm values
+  ansible.builtin.set_fact:
+    _cluster_csi_install_guest_values: >-
+      {{ (cluster_csi_install_node_extra_values | default({}, true) | dict2items
+          | rejectattr('key', 'equalto', 'vendors') | items2dict)
+         | combine(_cluster_csi_install_guest_computed_values, recursive=True) }}
+  vars:
+    _cluster_csi_install_installed_vendors: >-
+      {{ ((_cluster_csi_install_node_release_info.status | default({}, true))['values']
+          | default({}, true)).get('vendors', {}) }}
+    _cluster_csi_install_guest_computed_values: >-
+      {{ {'mode': 'guestNode'}
+         | combine({'vendors': _cluster_csi_install_installed_vendors}
+                   if (_cluster_csi_install_installed_vendors | length > 0) else {}) }}
+
+- name: Install the OSAC CSI guest node release
+  ansible.builtin.include_role:
+    name: osac.templates.osac_csi_storage
+    tasks_from: install_driver
+  vars:
+    _remote_kubeconfig: "{{ cluster_csi_install_guest_kubeconfig }}"
+    tenant_name: "{{ _cluster_csi_install_tenant }}"
+    osac_csi_driver_namespace: "{{ cluster_csi_install_guest_namespace }}"
+    osac_csi_driver_helm_release: "{{ cluster_csi_install_node_release }}"
+    osac_csi_driver_chart_ref: "{{ cluster_csi_install_chart_ref }}"
+    osac_csi_driver_chart_version: "{{ cluster_csi_install_chart_version }}"
+    osac_csi_driver_extra_values: "{{ _cluster_csi_install_guest_values }}"

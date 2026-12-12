@@ -1,0 +1,89 @@
+---
+argument_specs:
+  main:
+    short_description: Install the OSAC CSI driver for one ClusterOrder
+    description: >
+      Installs the hub controller release in the hosted control plane namespace
+      on the hub and the guest node release on the guest cluster, and gives the
+      hub controller a kubeconfig for a guest ServiceAccount. It installs no
+      storage vendor component, and keeps the vendors values of an existing
+      guest node release. Hub tasks use the default kubeconfig; guest tasks use
+      cluster_csi_install_guest_kubeconfig.
+    options:
+      cluster_order:
+        type: dict
+        required: true
+        description: >
+          The ClusterOrder resource. Requires the osac.openshift.io/tenant
+          annotation and status.clusterReference (namespace and
+          hostedClusterName). kind may be absent, as in the operator payload;
+          when present it must be ClusterOrder.
+      cluster_csi_install_guest_kubeconfig:
+        type: str
+        required: true
+        description: Path of the guest cluster admin kubeconfig file.
+      cluster_csi_install_guest_kubeconfig_content:
+        type: str
+        required: true
+        no_log: true
+        description: >
+          Content of the same kubeconfig. The guest API URL and CA of its
+          current context go into the hub controller's kubeconfig.
+      cluster_csi_install_chart_ref:
+        type: str
+        required: false
+        default: oci://ghcr.io/osac-project/charts/csi-driver
+        description: csi-driver chart reference (OCI reference or local path) for both halves.
+      cluster_csi_install_chart_version:
+        type: str
+        required: false
+        default: "0.0.1"
+        description: csi-driver chart version for both halves.
+      cluster_csi_install_fulfillment_endpoint:
+        type: str
+        required: false
+        default: "fulfillment-internal-api.{{ cluster_csi_install_fulfillment_source_namespace }}:8001"
+        description: >
+          Fulfillment endpoint of the hub controller, written to
+          OSAC_FULFILLMENT_ENDPOINT of its ConfigMap. Defaults to the hub-internal
+          service the operator uses. The host name must match a SAN of the
+          internal API certificate, since the controller verifies it with the
+          hub CA.
+      cluster_csi_install_fulfillment_ca_source_config_map:
+        type: str
+        required: false
+        default: ca-bundle
+        description: Hub ConfigMap, in the fulfillment source namespace, holding the CA bundle.
+      cluster_csi_install_fulfillment_ca_source_key:
+        type: str
+        required: false
+        default: bundle.pem
+        description: Key of the CA bundle in that ConfigMap; the copy uses the same key.
+      cluster_csi_install_fulfillment_ca_config_map:
+        type: str
+        required: false
+        default: osac-csi-fulfillment-ca
+        description: >
+          ConfigMap in the hosted control plane namespace holding the copied CA
+          bundle, which the hub controller verifies fulfillment with.
+      cluster_csi_install_controller_wait:
+        type: bool
+        required: false
+        default: true
+        description: Wait for the hub controller Deployment to become available.
+      cluster_csi_install_controller_extra_values:
+        type: dict
+        required: false
+        default: {}
+        description:
+          - Extra Helm values for the hub controller release, for example image.tag.
+          - Values the role computes (mode, tenant, guest access, fulfillment) take precedence.
+      cluster_csi_install_node_extra_values:
+        type: dict
+        required: false
+        default: {}
+        description:
+          - Extra Helm values for the guest node release, for example image.tag.
+          - Values the role computes (mode) take precedence.
+          - The vendors key is ignored; the release keeps the vendors the cluster storage job installed.
+          - install_driver refuses its locked keys.

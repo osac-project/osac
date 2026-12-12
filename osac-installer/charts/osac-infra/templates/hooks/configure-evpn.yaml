@@ -7,6 +7,16 @@
   {{- end -}}
 {{- end -}}
 {{- $activeDeadlineSeconds := add 3600 $bgpWaitSeconds -}}
+{{- if $evpn.uplinkMTU -}}
+  {{- range $node := $evpn.nodes -}}
+    {{- range $uplink := $node.uplinks -}}
+      {{- if not (or $uplink.address $uplink.unnumbered) -}}
+        {{- $activeDeadlineSeconds = add $activeDeadlineSeconds 990 -}}
+        {{- break -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
 {{- if not (lookup "v1" "Namespace" "" "openshift-frr-k8s") }}
 ---
 apiVersion: v1

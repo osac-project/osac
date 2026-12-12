@@ -551,6 +551,7 @@ and BGP readiness.
 | `evpn.enabled` | Enable host networking for CUDN EVPN on the VMaaS cluster. | Platform administrator |
 | `evpn.nmstate.install`, `evpn.nmstate.channel` | Whether NMState must be installed and which supported channel to use. | Cluster administrator |
 | `evpn.configureClusterNetwork` | Whether to apply the cluster network settings; this restarts OVN-Kubernetes once. | Cluster administrator |
+| `evpn.uplinkMTU` | Optional MTU in bytes for all listed node-to-fabric uplinks (for example, `9000`). Omit to preserve existing MTUs. Confirm the fabric supports the chosen MTU. | Cluster and fabric administrators |
 | `evpn.vtepCIDR` | Address range reserved for node VTEP addresses and configured on the fabric. | Agree with the fabric administrator |
 | `evpn.bgp.asn`, `evpn.nodes[].asn` | Node ASN and any per-node overrides; they must match the fabric BGP configuration. | Fabric administrator |
 | `evpn.bgp.acceptPrefixes` | Fabric loopback ranges to accept; only `/32` routes are accepted. | Fabric administrator |

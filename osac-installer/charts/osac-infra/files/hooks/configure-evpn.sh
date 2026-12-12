@@ -89,6 +89,13 @@ vtep_allocated() {
     [[ "${accepted}" == "True" && "${reason}" == "Allocated" ]]
 }
 
+apply_uplink_mtu() (
+    local policy
+    policy="$(oc create -f "$1" -o name)" || return 1
+    trap 'oc delete "${policy}" --ignore-not-found --timeout=90s >/dev/null || exit 1' EXIT
+    oc wait "${policy}" --for=condition=Available --timeout=900s >/dev/null
+)
+
 bgp_session_established() {
     local node="$1"
     local peer="$2"
@@ -216,6 +223,11 @@ while IFS= read -r node_name || [[ -n "${node_name:-}" ]]; do
         exit 1
     fi
 done < "${CONFIG_DIR}/nodes.txt"
+
+for mtu_policy in "${CONFIG_DIR}"/mtu-only-*.yaml; do
+    [[ -f "${mtu_policy}" ]] || continue
+    apply_uplink_mtu "${mtu_policy}"
+done
 
 echo "Applying tenant VTEP"
 oc apply -f "${CONFIG_DIR}/vtep.yaml"

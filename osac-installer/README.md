@@ -479,6 +479,11 @@ evpn:
           peerASN: 4200300002
 ```
 
+Set `evpn.uplinkMTU: 9000` to request a 9000-byte MTU on every listed uplink.
+For a numbered uplink with a preconfigured address, the MTU policy uses the
+observed link state and does not specify IP settings. To exercise both up and
+down states offline, run `NMSTATECTL_BIN=nmstatectl make evpn-render-test`.
+
 Set `evpn.bgp.activeActive: true` to enable FRR's `as-path multipath-relax`
 and `maximum-paths 16` for IPv4 unicast. For numbered uplinks, also set each
 `address` to the interface's static CIDR. The chart sets each interface's

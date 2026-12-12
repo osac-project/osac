@@ -74,10 +74,12 @@
     wait_timeout: 5m
     values: "{{ _osac_csi_driver_helm_values }}"
   # no_log keeps the caller's osac_csi_driver_extra_values out of the job log;
-  # the next task reports Helm's error output without them.
+  # the next task reports Helm's error output without them. failed_when is
+  # needed too: ansible-core 2.20 prints a failed task's error despite no_log,
+  # also with ignore_errors or a rescue.
   no_log: true
   register: _osac_csi_driver_helm
-  ignore_errors: true  # noqa: ignore-errors
+  failed_when: false
 
 # Helm and Kubernetes validation errors can quote a value they reject, so each
 # string of 4 or more characters from osac_csi_driver_extra_values is redacted
@@ -102,4 +104,5 @@
       in namespace '{{ osac_csi_driver_namespace }}' failed:
       {{ _osac_csi_helm_stderr
          or 'no Helm error output; rerun with no_log disabled to see the module result' }}
-  when: _osac_csi_driver_helm is failed
+  # The Helm module returns status on every success and on no failure.
+  when: _osac_csi_driver_helm.status is not defined

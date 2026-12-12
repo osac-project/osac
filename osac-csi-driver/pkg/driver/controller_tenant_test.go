@@ -269,7 +269,11 @@ func TestTenant_PublishIgnoresForgedVolumeContext(t *testing.T) {
 	own.Protocol = "block"
 	own.VendorContext = map[string]string{"subsystem": "own-subsystem"}
 	vc := &mockVolumeClient{getVolumeFn: getVolumeReturning(own)}
-	cs := newTenantController(vc, map[string]string{"test-backend": socket, "forged-backend": "none"})
+	// A forged backend or protocol would select a "none" route, so the vendor
+	// would receive no publish request.
+	cs := newTenantController(vc, map[string]string{
+		"test-backend": socket, "test-backend/nfs": "none", "forged-backend": "none",
+	})
 
 	_, err := cs.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
 		VolumeId:         "vol-a",

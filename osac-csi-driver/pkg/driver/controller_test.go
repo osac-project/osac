@@ -1248,6 +1248,69 @@ func TestControllerPublishVolume_ProtocolFromVolumeRecord(t *testing.T) {
 	}
 }
 
+// A volume context can name the backend and the vendor volume but carry no
+// protocol, for example in a hand-written PV. Publish then routes by the
+// recorded protocol, as unpublish does, and by the bare key only when the
+// record has none either.
+func TestControllerPublishVolume_MissingProtocolUsesRecord(t *testing.T) {
+	noProtocol := map[string]string{"osac.backend": "vast", "osac.volume-id": "vendor-vol-1"}
+	emptyProtocol := map[string]string{"osac.backend": "vast", "osac.volume-id": "vendor-vol-1", "osac.protocol": ""}
+	for _, tc := range []struct {
+		name          string
+		volumeContext map[string]string
+		recorded      string
+		wantForwarded bool
+	}{
+		{"no protocol, recorded nfs", noProtocol, "nfs", false},
+		{"empty protocol, recorded nfs", emptyProtocol, "nfs", false},
+		{"no protocol, recorded block", noProtocol, "block", true},
+		{"no protocol, none recorded", noProtocol, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vendor := &fakeVendorController{}
+			socket := startFakeVendorController(t, vendor)
+			vc := &mockVolumeClient{getVolumeFn: func(_ context.Context, id string) (*fulfillment.VolumeInfo, error) {
+				return vastVolume(id, tc.recorded), nil
+			}}
+			cs := newTestControllerWithVendor(vc, map[string]string{"vast": socket, "vast/nfs": "none"})
+
+			if _, err := cs.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
+				VolumeId:         "vol-1",
+				NodeId:           "node-1",
+				VolumeCapability: singleCap(),
+				VolumeContext:    tc.volumeContext,
+			}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if forwarded := vendor.lastPublish() != nil; forwarded != tc.wantForwarded {
+				t.Errorf("forwarded to vendor = %v, want %v", forwarded, tc.wantForwarded)
+			}
+		})
+	}
+}
+
+// When the recorded protocol cannot be read, publish fails instead of guessing
+// the bare route.
+func TestControllerPublishVolume_MissingProtocolLookupFails(t *testing.T) {
+	vendor := &fakeVendorController{}
+	socket := startFakeVendorController(t, vendor)
+	vc := &mockVolumeClient{getVolumeFn: func(context.Context, string) (*fulfillment.VolumeInfo, error) {
+		return nil, status.Error(codes.Unavailable, "fulfillment is down")
+	}}
+	cs := newTestControllerWithVendor(vc, map[string]string{"vast": socket, "vast/nfs": "none"})
+
+	_, err := cs.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
+		VolumeId:         "vol-1",
+		NodeId:           "node-1",
+		VolumeCapability: singleCap(),
+		VolumeContext:    map[string]string{"osac.backend": "vast", "osac.volume-id": "vendor-vol-1"},
+	})
+	assertCode(t, err, codes.Unavailable)
+	if vendor.lastPublish() != nil {
+		t.Error("vendor must not receive a publish request")
+	}
+}
+
 // Without a "vast/nfs" key, NFS falls back to the bare "vast" endpoint, so the
 // install must set "vast/nfs=none" explicitly.
 func TestControllerPublishVolume_VastNFSWithoutNoneKeyUsesBareKey(t *testing.T) {

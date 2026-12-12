@@ -482,6 +482,7 @@ only the new job's ID:
   trap 'rm -rf "$DIR"' EXIT
 
   CO=$(oc -n "$NS" get cord -l osac.openshift.io/clusterorder-uuid="$CLUSTER_ID" -o name)
+  [ -n "$CO" ] || { echo "No ClusterOrder for $CLUSTER_ID" >&2; exit 1; }
   oc -n "$NS" get "$CO" -o json > "$DIR/clusterorder.json"
   HC=$(jq -er '.status.clusterReference.hostedClusterName' "$DIR/clusterorder.json")
   HCP_NS=$(jq -er '.status.clusterReference.namespace' "$DIR/clusterorder.json")-$HC

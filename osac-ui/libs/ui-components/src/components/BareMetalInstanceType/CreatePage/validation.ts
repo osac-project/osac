@@ -9,6 +9,7 @@ import {
 import { bigIntSchema, intSchema } from '@osac/ui-components/validation/number';
 import { resourceNameSchema } from '@osac/ui-components/validation/resource-name';
 
+import { BARE_METAL_CPU_ARCHITECTURES } from './bareMetalCpuArchitectures';
 import type { BareMetalInstanceTypeFormValues } from './values';
 import type { KeyValuePair } from '../../Form/KeyValueMapField';
 
@@ -55,7 +56,7 @@ const hostLabelSelectorSchema = (t: TFunction) => {
   });
 };
 
-export const getBareMetalInstanceTypeSchema = (t: TFunction) =>
+export const getBareMetalInstanceTypeSchema = (t: TFunction, isEdit = false) =>
   Yup.object({
     metadata: Yup.object({
       name: resourceNameSchema(t),
@@ -64,7 +65,14 @@ export const getBareMetalInstanceTypeSchema = (t: TFunction) =>
       description: Yup.string(),
       cpu: Yup.object({
         cores: intSchema(t).required(t('Cores are required')),
-        architecture: Yup.string().required(t('Architecture is required')),
+        architecture: isEdit
+          ? Yup.string()
+          : Yup.string()
+              .required(t('Architecture is required'))
+              .oneOf(
+                [...BARE_METAL_CPU_ARCHITECTURES],
+                t('Architecture must be amd64, arm64, or s390x'),
+              ),
         model: Yup.string(),
         threadsPerCore: intSchema(t).required(t('Threads per core are required')),
       }),

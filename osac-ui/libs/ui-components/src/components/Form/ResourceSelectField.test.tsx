@@ -29,6 +29,7 @@ const renderSelect = ({
   filterItems,
   formatOptionLabel,
   getOptionDescription,
+  getItemDisabledReason,
   initialValue = emptyResourceSelectValue(),
   labelHelp,
   tenants = [makeTenant('only-1', 'Only tenant')],
@@ -39,6 +40,7 @@ const renderSelect = ({
   filterItems?: (item: ResourceListItem) => boolean;
   formatOptionLabel?: (item: ResourceListItem) => string;
   getOptionDescription?: (item: ResourceListItem) => string | undefined;
+  getItemDisabledReason?: (item: ResourceListItem) => string | undefined;
   initialValue?: ResourceSelectValue;
   labelHelp?: ReactElement;
   tenants?: Tenant[];
@@ -69,6 +71,7 @@ const renderSelect = ({
             filterItems={filterItems}
             formatOptionLabel={formatOptionLabel}
             getOptionDescription={getOptionDescription}
+            getItemDisabledReason={getItemDisabledReason}
             createOption={createOption}
             labelHelp={labelHelp}
             placeholder="Select a tenant"
@@ -149,6 +152,19 @@ describe('ResourceSelectField', () => {
     await waitFor(() => {
       expect(screen.getByRole('combobox')).toHaveValue('Only tenant');
     });
+  });
+
+  it('does not auto-select the only resource when it is disabled', async () => {
+    renderSelect({
+      autoSelectSingleOption: true,
+      getItemDisabledReason: () => 'Not compatible',
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/^Tenant/)).not.toBeDisabled();
+    });
+    expect(screen.getByLabelText('formik-value')).toHaveTextContent('{"id":"","name":""}');
+    expect(screen.getByRole('combobox')).toHaveValue('');
   });
 
   it('does not auto-select when multiple resources are listed', async () => {

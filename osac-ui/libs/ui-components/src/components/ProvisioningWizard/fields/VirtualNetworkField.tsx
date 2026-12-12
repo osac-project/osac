@@ -41,9 +41,9 @@ const VirtualNetworkField = ({
       isDisabled={isDisabled}
       placeholder={t('Select virtual network')}
       loadErrorTitle={t('Could not load virtual networks')}
-      onSelectResource={() => {
-        void setFieldValue(subnetName, emptyResourceSelectValue());
-        void setFieldValue(securityGroupsName, []);
+      onSelectResource={async () => {
+        await setFieldValue(subnetName, emptyResourceSelectValue(), false);
+        await setFieldValue(securityGroupsName, [], false);
       }}
     />
   );

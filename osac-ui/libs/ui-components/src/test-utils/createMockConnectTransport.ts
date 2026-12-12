@@ -151,6 +151,7 @@ import {
   Projects,
   type BareMetalInstanceType as PublicBareMetalInstanceType,
   BareMetalInstanceTypes as PublicBareMetalInstanceTypes,
+  type BareMetalInstanceTypesGetRequest as PublicBareMetalInstanceTypesGetRequest,
   ExternalIPPools as PublicExternalIPPools,
   StorageTiers as PublicStorageTiers,
   StorageTiersGetResponseSchema as PublicStorageTiersGetResponseSchema,
@@ -714,6 +715,9 @@ export type MockTransportOverrides = {
     size: number;
     total: number;
   };
+  onPublicBaremetalInstanceTypeGet?: (
+    req: PublicBareMetalInstanceTypesGetRequest,
+  ) => { object?: PublicBareMetalInstanceType } | Promise<{ object?: PublicBareMetalInstanceType }>;
   onBaremetalInstanceTypeList?: (
     req: BareMetalInstanceTypesListRequest,
   ) => MessageInitShape<typeof BareMetalInstanceTypesListResponseSchema>;
@@ -1539,9 +1543,14 @@ export const createMockConnectTransport = (
             total: publicBaremetalInstanceTypes.length,
           };
         },
-        get: (req) => ({
-          object: publicBaremetalInstanceTypes.find((item) => item.id === req.id),
-        }),
+        get: (req) => {
+          if (overrides.onPublicBaremetalInstanceTypeGet) {
+            return overrides.onPublicBaremetalInstanceTypeGet(req);
+          }
+          return {
+            object: publicBaremetalInstanceTypes.find((item) => item.id === req.id),
+          };
+        },
       });
 
       router.service(PrivateBareMetalInstanceTypes, {

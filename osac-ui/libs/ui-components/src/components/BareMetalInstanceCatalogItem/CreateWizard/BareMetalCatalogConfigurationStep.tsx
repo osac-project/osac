@@ -1,7 +1,10 @@
+import { useEffect } from 'react';
 import { Stack, StackItem, Title } from '@patternfly/react-core';
+import { useFormikContext } from 'formik';
 
-import { BareMetalInstanceTypes } from '@osac/types';
+import { type BareMetalInstanceType, BareMetalInstanceTypes } from '@osac/types';
 
+import type { BareMetalCatalogItemValues } from './values';
 import { useTranslation } from '../../../hooks/useTranslation';
 import CatalogField from '../../CatalogItem/CatalogField';
 import CatalogFieldPolicyDescription from '../../CatalogItem/CatalogFieldPolicyDescription';
@@ -12,6 +15,19 @@ import DiskImageField from '../../ProvisioningWizard/fields/DiskImageField';
 
 const BareMetalCatalogConfigurationStep = () => {
   const { t } = useTranslation();
+  const { values, setFieldValue } = useFormikContext<BareMetalCatalogItemValues>();
+
+  useEffect(() => {
+    if (!values.instanceType.value.id) {
+      void setFieldValue('instanceTypeArchitecture', '', false);
+    }
+  }, [setFieldValue, values.instanceType.value.id]);
+
+  useEffect(() => {
+    if (!values.diskImage.value.id) {
+      void setFieldValue('diskImageArchitectures', [], false);
+    }
+  }, [setFieldValue, values.diskImage.value.id]);
 
   return (
     <Stack hasGutter>
@@ -31,7 +47,7 @@ const BareMetalCatalogConfigurationStep = () => {
         <OsacForm>
           <CatalogField name="instanceType">
             {({ valueName, isDisabled, isRequired, labelInfo }) => (
-              <ResourceSelectField
+              <ResourceSelectField<BareMetalInstanceType>
                 name={valueName}
                 label={t('Instance type')}
                 fieldId="bare-metal-catalog-instance-type"
@@ -42,6 +58,13 @@ const BareMetalCatalogConfigurationStep = () => {
                 autoSelectSingleOption={false}
                 placeholder={t('Select an instance type')}
                 loadErrorTitle={t('Could not load instance types')}
+                onSelectResource={async (_value, instanceType) => {
+                  await setFieldValue(
+                    'instanceTypeArchitecture',
+                    instanceType?.spec?.hardware?.cpu?.architecture ?? '',
+                    false,
+                  );
+                }}
               />
             )}
           </CatalogField>
@@ -55,6 +78,14 @@ const BareMetalCatalogConfigurationStep = () => {
                 isRequired={isRequired}
                 labelInfo={labelInfo}
                 autoSelectSingleOption={false}
+                instanceTypeCpuArchitecture={values.instanceTypeArchitecture}
+                onSelectDiskImage={async (diskImage) => {
+                  await setFieldValue(
+                    'diskImageArchitectures',
+                    diskImage?.spec?.architecture ?? [],
+                    false,
+                  );
+                }}
               />
             )}
           </CatalogField>

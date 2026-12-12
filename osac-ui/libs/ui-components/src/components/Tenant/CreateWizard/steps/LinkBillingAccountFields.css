@@ -1,0 +1,8 @@
+.tenant-billing-refresh-hint.pf-v6-c-card {
+  --pf-v6-c-card--BackgroundColor: var(--pf-t--global--background--color--secondary--default);
+  --pf-v6-c-card--BorderColor: var(--pf-t--global--border--color--default);
+}
+
+.tenant-billing-refresh-hint__icon {
+  color: var(--pf-t--global--icon--color--status--info--default);
+}

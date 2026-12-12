@@ -4441,6 +4441,7 @@ var _ = Describe("Storage Controller", func() {
 				reconcile(f)
 				Expect(storageReady(f)).NotTo(BeNil())
 
+				waitForCachedStorageObjects(f.co, f.nn)
 				Expect(k8sClient.Delete(ctx, f.co)).To(Succeed())
 				// The cache may still list the deleted cluster for this reconcile.
 				_, err := f.r.Reconcile(ctx, storageReconcileRequest(f.nn))

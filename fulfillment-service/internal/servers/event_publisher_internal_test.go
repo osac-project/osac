@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/IBM/sarama"
+
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 // retentionAdmin fakes the cluster admin for the retention check. Existing tests of
@@ -46,6 +48,21 @@ func (a *retentionAdmin) DescribeConfig(resource sarama.ConfigResource) ([]saram
 		return nil, a.configErr
 	}
 	return []sarama.ConfigEntry{{Name: "retention.ms", Value: a.retention}}, nil
+}
+
+func TestRedactEventClearsComputedTenantOnboarding(t *testing.T) {
+	publisher := &EventPublisher{logger: slog.Default()}
+	event := privatev1.Event_builder{
+		Tenant: privatev1.Tenant_builder{
+			Status: privatev1.TenantStatus_builder{Onboarded: true}.Build(),
+		}.Build(),
+	}.Build()
+
+	publisher.redactEvent(event)
+
+	if event.GetTenant().GetStatus().GetOnboarded() {
+		t.Fatal("Tenant events must not carry the computed onboarding aggregate")
+	}
 }
 
 func TestPrepareTopicRejectsWrongRetentionOnExistingTopic(t *testing.T) {

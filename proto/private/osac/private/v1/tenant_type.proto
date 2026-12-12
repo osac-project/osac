@@ -190,6 +190,8 @@ enum TenantConditionType {
   // False means readiness has not been reported; unspecified means the
   // operator's status is unknown or could not be observed.
   TENANT_CONDITION_TYPE_STORAGE_READY = 4;
+  // Reports completion of the tenant's break-glass account and credentials.
+  TENANT_CONDITION_TYPE_BREAK_GLASS_CREDENTIALS_READY = 5;
 }
 
 // Lifecycle states for Tenant resources.

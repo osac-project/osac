@@ -103,6 +103,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line("markers", "requires_caas: test requires the CaaS service to be enabled")
     config.addinivalue_line("markers", "requires_bmaas: test requires the BMaaS service to be enabled")
     config.addinivalue_line("markers", "requires_vmaas: test requires the VMaaS service to be enabled")
+    config.addinivalue_line("markers", "mcp: test requires the deployed MCP service")
     config.addinivalue_line("markers", "reference_common: reference test shared by all service profiles")
     config.addinivalue_line("markers", "reference_networking: shared networking reference test")
     config.addinivalue_line("markers", "sanity: fast, low-risk smoke test suitable for every PR")

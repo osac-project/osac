@@ -8,12 +8,17 @@ from urllib.parse import urlencode
 from tests.e2e.core.runner import run
 
 
-def get_admin_token(*, keycloak_url: str, username: str, password: str) -> str:
+def _curl_tls_args(ca_certificate: str | None) -> list[str]:
+    return ["--cacert", ca_certificate] if ca_certificate else ["-k"]
+
+
+def get_admin_token(*, keycloak_url: str, username: str, password: str, ca_certificate: str | None = None) -> str:
     """Get an admin access token for Keycloak admin API calls."""
     token_url = f"{keycloak_url}/realms/master/protocol/openid-connect/token"
     stdout: str = run(
         "curl",
-        "-sk",
+        "-s",
+        *_curl_tls_args(ca_certificate),
         "--fail-with-body",
         "-X",
         "POST",
@@ -42,6 +47,7 @@ def keycloak_admin_request(
     method: str,
     path: str,
     data: Any = None,  # noqa: ANN401
+    ca_certificate: str | None = None,
 ) -> tuple[int, bytes]:
     """
     Make an authenticated request to the Keycloak admin API for the 'osac' realm.
@@ -51,7 +57,8 @@ def keycloak_admin_request(
     url = f"{keycloak_url}/admin/realms/osac{path}"
     args = [
         "curl",
-        "-sk",
+        "-s",
+        *_curl_tls_args(ca_certificate),
         "-w",
         "\n%{http_code}",
         "-X",
@@ -77,7 +84,9 @@ def keycloak_admin_request(
     return status_code, body
 
 
-def wait_for_organization(*, keycloak_url: str, admin_token: str, org_name: str, timeout_seconds: int = 60) -> str:
+def wait_for_organization(
+    *, keycloak_url: str, admin_token: str, org_name: str, timeout_seconds: int = 60, ca_certificate: str | None = None
+) -> str:
     """
     Wait for an organization to be synced to Keycloak and return its ID.
     Polls with exponential backoff until the organization exists or timeout is reached.
@@ -89,7 +98,11 @@ def wait_for_organization(*, keycloak_url: str, admin_token: str, org_name: str,
     while time.time() - start_time < timeout_seconds:
         query = urlencode({"exact": "true", "search": org_name})
         status, body = keycloak_admin_request(
-            keycloak_url=keycloak_url, admin_token=admin_token, method="GET", path=f"/organizations?{query}"
+            keycloak_url=keycloak_url,
+            admin_token=admin_token,
+            method="GET",
+            path=f"/organizations?{query}",
+            ca_certificate=ca_certificate,
         )
 
         if status != 200:
@@ -106,11 +119,15 @@ def wait_for_organization(*, keycloak_url: str, admin_token: str, org_name: str,
     raise RuntimeError(f"Organization '{org_name}' not found in Keycloak after {timeout_seconds}s")
 
 
-def get_user_id(*, keycloak_url: str, admin_token: str, username: str) -> str:
+def get_user_id(*, keycloak_url: str, admin_token: str, username: str, ca_certificate: str | None = None) -> str:
     """Get a user's ID by username."""
     query = urlencode({"username": username, "exact": "true"})
     status, body = keycloak_admin_request(
-        keycloak_url=keycloak_url, admin_token=admin_token, method="GET", path=f"/users?{query}"
+        keycloak_url=keycloak_url,
+        admin_token=admin_token,
+        method="GET",
+        path=f"/users?{query}",
+        ca_certificate=ca_certificate,
     )
 
     if status != 200:
@@ -123,10 +140,14 @@ def get_user_id(*, keycloak_url: str, admin_token: str, username: str) -> str:
     return users[0]["id"]
 
 
-def ensure_realm_user(*, keycloak_url: str, admin_token: str, username: str, email: str) -> str:
+def ensure_realm_user(
+    *, keycloak_url: str, admin_token: str, username: str, email: str, ca_certificate: str | None = None
+) -> str:
     """Create a realm user if missing and return the Keycloak user id."""
     try:
-        return get_user_id(keycloak_url=keycloak_url, admin_token=admin_token, username=username)
+        return get_user_id(
+            keycloak_url=keycloak_url, admin_token=admin_token, username=username, ca_certificate=ca_certificate
+        )
     except RuntimeError as exc:
         if str(exc) != f"User '{username}' not found in Keycloak":
             raise
@@ -144,14 +165,19 @@ def ensure_realm_user(*, keycloak_url: str, admin_token: str, username: str, ema
             "firstName": "E2E",
             "lastName": username,
         },
+        ca_certificate=ca_certificate,
     )
     if status not in (201, 204, 409):
         raise RuntimeError(f"Failed to create user '{username}': status={status} body={body.decode()}")
 
-    return get_user_id(keycloak_url=keycloak_url, admin_token=admin_token, username=username)
+    return get_user_id(
+        keycloak_url=keycloak_url, admin_token=admin_token, username=username, ca_certificate=ca_certificate
+    )
 
 
-def set_user_password(*, keycloak_url: str, admin_token: str, user_id: str, password: str) -> None:
+def set_user_password(
+    *, keycloak_url: str, admin_token: str, user_id: str, password: str, ca_certificate: str | None = None
+) -> None:
     """Set a non-temporary password so ROPC login works on a clean hub."""
     status, body = keycloak_admin_request(
         keycloak_url=keycloak_url,
@@ -159,28 +185,44 @@ def set_user_password(*, keycloak_url: str, admin_token: str, user_id: str, pass
         method="PUT",
         path=f"/users/{user_id}/reset-password",
         data={"type": "password", "value": password, "temporary": False},
+        ca_certificate=ca_certificate,
     )
     if status not in (200, 204):
         raise RuntimeError(f"Failed to set password for user '{user_id}': status={status} body={body.decode()}")
 
 
-def delete_user_by_username(*, keycloak_url: str, admin_token: str, username: str) -> None:
+def delete_user_by_username(
+    *, keycloak_url: str, admin_token: str, username: str, ca_certificate: str | None = None
+) -> None:
     """Delete a realm user if it exists. No-op when the user is already gone."""
     try:
-        user_id = get_user_id(keycloak_url=keycloak_url, admin_token=admin_token, username=username)
+        user_id = get_user_id(
+            keycloak_url=keycloak_url, admin_token=admin_token, username=username, ca_certificate=ca_certificate
+        )
     except RuntimeError as exc:
         if str(exc) == f"User '{username}' not found in Keycloak":
             return
         raise
     status, body = keycloak_admin_request(
-        keycloak_url=keycloak_url, admin_token=admin_token, method="DELETE", path=f"/users/{user_id}"
+        keycloak_url=keycloak_url,
+        admin_token=admin_token,
+        method="DELETE",
+        path=f"/users/{user_id}",
+        ca_certificate=ca_certificate,
     )
     if status not in (200, 204, 404):
         raise RuntimeError(f"Failed to delete user '{username}': status={status} body={body.decode()}")
 
 
 def provision_organization_password_user(
-    *, keycloak_url: str, admin_token: str, org_id: str, org_name: str, username: str, password: str
+    *,
+    keycloak_url: str,
+    admin_token: str,
+    org_id: str,
+    org_name: str,
+    username: str,
+    password: str,
+    ca_certificate: str | None = None,
 ) -> None:
     """Create a Keycloak user with a password and add them to the tenant org.
 
@@ -189,9 +231,19 @@ def provision_organization_password_user(
     required so the JWT includes the organization claim.
     """
     user_id = ensure_realm_user(
-        keycloak_url=keycloak_url, admin_token=admin_token, username=username, email=f"{username}@e2e.osac.test"
+        keycloak_url=keycloak_url,
+        admin_token=admin_token,
+        username=username,
+        email=f"{username}@e2e.osac.test",
+        ca_certificate=ca_certificate,
     )
-    set_user_password(keycloak_url=keycloak_url, admin_token=admin_token, user_id=user_id, password=password)
+    set_user_password(
+        keycloak_url=keycloak_url,
+        admin_token=admin_token,
+        user_id=user_id,
+        password=password,
+        ca_certificate=ca_certificate,
+    )
     add_user_to_organization(
         keycloak_url=keycloak_url,
         admin_token=admin_token,
@@ -199,9 +251,14 @@ def provision_organization_password_user(
         user_id=user_id,
         username=username,
         org_name=org_name,
+        ca_certificate=ca_certificate,
     )
     group_id = ensure_organization_group(
-        keycloak_url=keycloak_url, admin_token=admin_token, org_id=org_id, org_name=org_name
+        keycloak_url=keycloak_url,
+        admin_token=admin_token,
+        org_id=org_id,
+        org_name=org_name,
+        ca_certificate=ca_certificate,
     )
     add_user_to_organization_group(
         keycloak_url=keycloak_url,
@@ -211,11 +268,19 @@ def provision_organization_password_user(
         user_id=user_id,
         username=username,
         org_name=org_name,
+        ca_certificate=ca_certificate,
     )
 
 
 def add_user_to_organization(
-    *, keycloak_url: str, admin_token: str, org_id: str, user_id: str, username: str, org_name: str
+    *,
+    keycloak_url: str,
+    admin_token: str,
+    org_id: str,
+    user_id: str,
+    username: str,
+    org_name: str,
+    ca_certificate: str | None = None,
 ) -> None:
     """Add a user to a Keycloak organization."""
     status, body = keycloak_admin_request(
@@ -224,6 +289,7 @@ def add_user_to_organization(
         method="POST",
         path=f"/organizations/{org_id}/members",
         data=user_id,
+        ca_certificate=ca_certificate,
     )
 
     # 201 Created, 204 No Content, or 409 Conflict (already a member) are all acceptable
@@ -240,7 +306,9 @@ def add_user_to_organization(
         )
 
 
-def ensure_organization_group(*, keycloak_url: str, admin_token: str, org_id: str, org_name: str) -> str:
+def ensure_organization_group(
+    *, keycloak_url: str, admin_token: str, org_id: str, org_name: str, ca_certificate: str | None = None
+) -> str:
     """
     Ensure a /members group exists in the organization and return its ID.
     Creates the group if it doesn't exist.
@@ -254,6 +322,7 @@ def ensure_organization_group(*, keycloak_url: str, admin_token: str, org_id: st
         method="POST",
         path=f"/organizations/{org_id}/groups",
         data=group_payload,
+        ca_certificate=ca_certificate,
     )
 
     # 201 Created or 409 Conflict (already exists) are acceptable
@@ -263,7 +332,11 @@ def ensure_organization_group(*, keycloak_url: str, admin_token: str, org_id: st
     elif status == 409:
         # Group already exists, need to fetch it
         status, body = keycloak_admin_request(
-            keycloak_url=keycloak_url, admin_token=admin_token, method="GET", path=f"/organizations/{org_id}/groups"
+            keycloak_url=keycloak_url,
+            admin_token=admin_token,
+            method="GET",
+            path=f"/organizations/{org_id}/groups",
+            ca_certificate=ca_certificate,
         )
 
         if status != 200:
@@ -284,7 +357,15 @@ def ensure_organization_group(*, keycloak_url: str, admin_token: str, org_id: st
 
 
 def add_user_to_organization_group(
-    *, keycloak_url: str, admin_token: str, org_id: str, group_id: str, user_id: str, username: str, org_name: str
+    *,
+    keycloak_url: str,
+    admin_token: str,
+    org_id: str,
+    group_id: str,
+    user_id: str,
+    username: str,
+    org_name: str,
+    ca_certificate: str | None = None,
 ) -> None:
     """Add a user to a group within a Keycloak organization."""
     status, body = keycloak_admin_request(
@@ -292,6 +373,7 @@ def add_user_to_organization_group(
         admin_token=admin_token,
         method="PUT",
         path=f"/organizations/{org_id}/groups/{group_id}/members/{user_id}",
+        ca_certificate=ca_certificate,
     )
 
     # 200 OK, 201 Created, 204 No Content, or 409 Conflict are all acceptable

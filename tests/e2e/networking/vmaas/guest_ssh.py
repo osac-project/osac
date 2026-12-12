@@ -5,6 +5,7 @@ import logging
 import os
 import re
 import shlex
+import socket
 import subprocess
 import tempfile
 
@@ -21,6 +22,9 @@ log = logging.getLogger(__name__)
 
 _HTTP_STATUS_SENTINEL = "__OSAC_HTTP_STATUS__"
 _HTTP_STATUS_RE = re.compile(rf"(?m)^{_HTTP_STATUS_SENTINEL}(\d{{3}})$")
+_EGRESS_HOST = "quay.io"
+_CURL_TLS_ERROR_RE = re.compile(r"(?i)(?:SSL|TLS|certificate)")
+_CURL_CONNECTION_EXIT_CODES = {7}
 _TCP_RE = re.compile(r"(?m)^__OSAC_TCP__=(open|refused|blocked)$")
 _DNS_RE = re.compile(r"(?m)^__OSAC_DNS__=(\d+) (\d+) (\S*)$")
 _ED25519_HOST_KEY_RE = re.compile(r"^ssh-ed25519 ([A-Za-z0-9+/]+={0,2})(?:\s+.*)?$")
@@ -118,45 +122,64 @@ def ping(vm_namespace: str, vm_name: str, identity_file: str, target_ip: str, co
     )
 
 
-def _run_curl(vm_namespace: str, vm_name: str, identity_file: str, timeout: int) -> tuple[str, int]:
-    # "; true" keeps curl's own failure out of the exit status, so a non-zero status from the transport means
-    # the transport failed, while curl still prints 000 through -w when it could not connect.
+def _run_curl(vm_namespace: str, vm_name: str, identity_file: str, timeout: int) -> tuple[str, int, str]:
+    target_ip = _egress_target_ip()
     command = (
-        f"curl -sS -o /dev/null -w '\\n{_HTTP_STATUS_SENTINEL}%{{http_code}}\\n' "
-        f"--connect-timeout {timeout} --max-time {timeout * 2} https://quay.io; true"
+        f"curl -sS -o /dev/null "
+        f"-w '\\n{_HTTP_STATUS_SENTINEL}%{{http_code}}\\n' "
+        f"--connect-timeout {timeout} --max-time {timeout * 2} "
+        f"https://{_EGRESS_HOST} --resolve {_EGRESS_HOST}:443:{target_ip}"
     )
-    return ssh_guest_unchecked(
+    output, curl_rc = ssh_guest_unchecked(
         vm_namespace=vm_namespace,
         vm_name=vm_name,
         identity_file=identity_file,
         command=command,
         timeout=timeout * 2 + 30,
     )
+    return output, curl_rc, target_ip
+
+
+def _egress_target_ip() -> str:
+    addresses = socket.getaddrinfo(_EGRESS_HOST, 443, type=socket.SOCK_STREAM)
+    for address in addresses:
+        if address[0] == socket.AF_INET:
+            return address[4][0]
+    raise RuntimeError(f"{_EGRESS_HOST} has no IPv4 address")
 
 
 def curl_status(vm_namespace: str, vm_name: str, identity_file: str, timeout: int = 15) -> int:
-    """HTTP status of https://quay.io from the guest; 0 when curl could not connect or SSH returned a failure.
+    """HTTP status of https://quay.io from the guest; 0 when curl returned no HTTP status.
 
     A helper Pod that is unusable or an exec timeout raises instead (HelperPodError, RuntimeError).
     """
-    output, ssh_rc = _run_curl(vm_namespace, vm_name, identity_file, timeout)
-    if ssh_rc != 0:
-        log.warning("VM guest curl via %s/%s exited %d", vm_namespace, vm_name, ssh_rc)
-        return 0
+    output, curl_rc, _ = _run_curl(vm_namespace, vm_name, identity_file, timeout)
     matches = _HTTP_STATUS_RE.findall(output)
     if len(matches) != 1:
         log.warning("VM guest curl via %s/%s returned no unique HTTP status", vm_namespace, vm_name)
         return 0
-    return int(matches[0])
+    status = int(matches[0])
+    if status != 0:
+        return status
+    if curl_rc != 0:
+        log.warning("VM guest curl via %s/%s exited %d", vm_namespace, vm_name, curl_rc)
+    return 0
 
 
 def curl_status_checked(vm_namespace: str, vm_name: str, identity_file: str, timeout: int = 15) -> int:
-    """Like curl_status, but a transport failure raises, so 0 (curl printed 000) means the guest tried and failed."""
-    output, ssh_rc = _run_curl(vm_namespace, vm_name, identity_file, timeout)
+    """Like curl_status, but only a curl connection failure returns 0.
+
+    SSH failures, malformed results, and TLS or other post-connection failures raise instead. DNS
+    failures are inconclusive; timeouts use a TCP probe to distinguish blocked connections from
+    post-connection stalls.
+    """
+    output, curl_rc, target_ip = _run_curl(vm_namespace, vm_name, identity_file, timeout)
     ids = {"vm": vm_name, "vm_namespace": vm_namespace}
-    if ssh_rc != 0:
+    if curl_rc == _SSH_TRANSPORT_STATUS:
         raise tagged(
-            RuntimeError(f"SSH to {vm_namespace}/{vm_name} failed (rc={ssh_rc}): {output!r}"), Kind.TEST_SSH_FAILED, ids
+            RuntimeError(f"SSH to {vm_namespace}/{vm_name} failed (rc={curl_rc}): {output!r}"),
+            Kind.TEST_SSH_FAILED,
+            ids,
         )
     matches = _HTTP_STATUS_RE.findall(output)
     if len(matches) != 1:
@@ -165,7 +188,39 @@ def curl_status_checked(vm_namespace: str, vm_name: str, identity_file: str, tim
             Kind.TEST_SSH_FAILED,
             ids,
         )
-    return int(matches[0])
+    status = int(matches[0])
+    if status != 0:
+        return status
+    if curl_rc == 6:
+        raise tagged(
+            RuntimeError(
+                f"guest curl on {vm_namespace}/{vm_name} could not resolve {_EGRESS_HOST}, "
+                f"so egress is inconclusive (curl rc={curl_rc}): {output!r}"
+            ),
+            Kind.TEST_SSH_FAILED,
+            ids,
+        )
+    if curl_rc == 28:
+        tcp_result = tcp_state(vm_namespace, vm_name, identity_file, target_ip, 443)
+        if tcp_result in {"blocked", "refused"}:
+            return 0
+        raise tagged(
+            RuntimeError(
+                f"guest curl on {vm_namespace}/{vm_name} timed out after TCP state {tcp_result}, "
+                f"so egress is inconclusive (curl rc={curl_rc}): {output!r}"
+            ),
+            Kind.TEST_SSH_FAILED,
+            ids,
+        )
+    if curl_rc in _CURL_CONNECTION_EXIT_CODES and not _CURL_TLS_ERROR_RE.search(output):
+        return 0
+    raise tagged(
+        RuntimeError(
+            f"guest curl on {vm_namespace}/{vm_name} did not establish an HTTP response (curl rc={curl_rc}): {output!r}"
+        ),
+        Kind.TEST_SSH_FAILED,
+        ids,
+    )
 
 
 def guest_host_key(vm_namespace: str, vm_name: str, identity_file: str) -> str:

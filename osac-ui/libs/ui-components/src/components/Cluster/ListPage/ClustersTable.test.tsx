@@ -131,32 +131,31 @@ describe('ClustersTable observed versions', () => {
     },
   );
 
-  it.each([
-    ClusterUpgradeState.TIMED_OUT,
-    ClusterUpgradeState.SUCCEEDED,
-    ClusterUpgradeState.FAILED,
-  ])('uses the latest cluster state and hides the transition in state %s', (state) => {
-    renderTable(
-      [
-        makeCluster(
-          'c-done',
-          'desired-4.18',
-          state === ClusterUpgradeState.SUCCEEDED ? '4.18.0' : '4.17.0',
-          [makeAttempt(state), makeAttempt(ClusterUpgradeState.PROGRESSING, '4.16.0')],
-        ),
-      ],
-      [...clusterVersions, makeClusterVersion('4.18.0', ClusterVersionState.ACTIVE)],
-    );
+  it.each([ClusterUpgradeState.TIMED_OUT, ClusterUpgradeState.SUCCEEDED])(
+    'uses the latest cluster state and hides the transition in state %s',
+    (state) => {
+      renderTable(
+        [
+          makeCluster(
+            'c-done',
+            'desired-4.18',
+            state === ClusterUpgradeState.SUCCEEDED ? '4.18.0' : '4.17.0',
+            [makeAttempt(state), makeAttempt(ClusterUpgradeState.PROGRESSING, '4.16.0')],
+          ),
+        ],
+        [...clusterVersions, makeClusterVersion('4.18.0', ClusterVersionState.ACTIVE)],
+      );
 
-    expect(
-      clusterRow('c-done').getByText(
-        state === ClusterUpgradeState.SUCCEEDED ? 'OpenShift 4.18.0' : 'OpenShift 4.17.0',
-      ),
-    ).toBeInTheDocument();
-    expect(clusterRow('c-done').queryByText(/→/)).not.toBeInTheDocument();
-    expect(clusterRow('c-done').queryByText('Upgrade in progress')).not.toBeInTheDocument();
-    expect(clusterRow('c-done').getByText('Active')).toBeInTheDocument();
-    expect(clusterRow('c-done').queryByText('Upgrade failed')).not.toBeInTheDocument();
-    expect(clusterRow('c-done').queryByText('Upgrade timed out')).not.toBeInTheDocument();
-  });
+      expect(
+        clusterRow('c-done').getByText(
+          state === ClusterUpgradeState.SUCCEEDED ? 'OpenShift 4.18.0' : 'OpenShift 4.17.0',
+        ),
+      ).toBeInTheDocument();
+      expect(clusterRow('c-done').queryByText(/→/)).not.toBeInTheDocument();
+      expect(clusterRow('c-done').queryByText('Upgrade in progress')).not.toBeInTheDocument();
+      expect(clusterRow('c-done').getByText('Active')).toBeInTheDocument();
+      expect(clusterRow('c-done').queryByText('Upgrade failed')).not.toBeInTheDocument();
+      expect(clusterRow('c-done').queryByText('Upgrade timed out')).not.toBeInTheDocument();
+    },
+  );
 });

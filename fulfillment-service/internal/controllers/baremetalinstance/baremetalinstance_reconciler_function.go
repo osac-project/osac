@@ -271,6 +271,7 @@ func (t *task) update(ctx context.Context) error {
 		}
 	}
 	storedNetworkAttachments := slices.Clone(object.Spec.NetworkAttachments)
+	storedTemplateParameters := object.Spec.TemplateParameters
 
 	result, err := controllerutil.CreateOrPatch(ctx, t.hubClient, object, func() error {
 		if err := t.mutateBMI(ctx, object); err != nil {
@@ -282,6 +283,11 @@ func (t *task) update(ctx context.Context) error {
 					slog.String("namespace", object.GetNamespace()), slog.String("name", object.GetName()))
 			}
 			object.Spec.NetworkAttachments = storedNetworkAttachments
+			if object.Spec.TemplateParameters != storedTemplateParameters {
+				t.r.logger.WarnContext(ctx, "Private and stored template parameters differ; preserving stored template parameters on existing BareMetalInstance",
+					slog.String("namespace", object.GetNamespace()), slog.String("name", object.GetName()))
+			}
+			object.Spec.TemplateParameters = storedTemplateParameters
 		}
 		return nil
 	})

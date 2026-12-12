@@ -22,7 +22,7 @@ ensure_keycloak_client_secret() {
         # A resourceVersion conflict makes the loser retry with the stored key.
         printf '%s' "${patch}" \
             | oc patch secret keycloak-client-secrets -n "${namespace}" \
-                --type=merge --patch-file /dev/stdin || return 1
+                --type=merge --patch-file /dev/stdin >&2 || return 1
     fi
     printf '%s' "${encoded}" | base64 -d
 }

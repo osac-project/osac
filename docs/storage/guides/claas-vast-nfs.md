@@ -158,7 +158,8 @@ oc -n <osac-namespace> get tenant <tenant> \
 
 Every VAST backend must show `true`. The first column is the ID that
 `osac create storagebackend` printed. When one shows `false`, the message says
-what is missing.
+what is missing. Check only the tenant you prepared: the built-in `shared` and
+`system` tenants have no VAST Secret, so they show `false`.
 
 The `StorageBackendReady` condition sums this up. It is `True` only when every
 backend is ready:
@@ -332,6 +333,8 @@ spec:
 
 Bind the claim, then read on one worker what the other wrote. `oc apply` warns
 that the pods would violate PodSecurity `restricted:latest`; they still run.
+The writer can show a `Readiness probe failed` event until it has written the
+file.
 
 ```shell
 oc apply -f nfs-demo.yaml

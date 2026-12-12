@@ -725,6 +725,39 @@ var _ = Describe("handleCreateComputeInstance", func() {
 		))
 		Expect(err.Error()).ToNot(ContainSubstring("private authorization details"))
 	})
+
+	It("Names an unauthorized Subnet prerequisite and never sends the dependent VM Create", func() {
+		createCalls := 0
+		instances := &mockComputeInstancesClient{
+			createFunc: func(
+				_ context.Context, _ *publicv1.ComputeInstancesCreateRequest, _ ...grpc.CallOption,
+			) (*publicv1.ComputeInstancesCreateResponse, error) {
+				createCalls++
+				return nil, errors.New("Create should not be called")
+			},
+		}
+		clients := createPrerequisiteClients(instances)
+		clients.subnets = &mockSubnetsClient{getFunc: func(
+			_ context.Context, _ *publicv1.SubnetsGetRequest, _ ...grpc.CallOption,
+		) (*publicv1.SubnetsGetResponse, error) {
+			return nil, status.Error(codes.PermissionDenied, "private authorization details")
+		}}
+
+		handler := handleCreateComputeInstance(clients)
+		_, output, err := handler(context.Background(), requestWithToken(testRawBearerValue), CreateComputeInstanceInput{
+			Name: "demo-vm", CatalogItem: "catalog-item-1",
+			NetworkAttachments: []ComputeInstanceNetworkAttachmentInput{{SubnetID: "subnet-1"}},
+		})
+		envelope := decodeToolError(err)
+		Expect(output).To(BeZero())
+		Expect(envelope.Category).To(Equal("authorization"))
+		Expect(envelope.GRPCCode).To(Equal("PermissionDenied"))
+		Expect(envelope.Details).To(ConsistOf(
+			"The caller cannot access or create Subnet subnet-1 with the caller's existing permissions",
+		))
+		Expect(err.Error()).ToNot(ContainSubstring("private authorization details"))
+		Expect(createCalls).To(BeZero())
+	})
 })
 
 func int32Pointer(value int32) *int32 {

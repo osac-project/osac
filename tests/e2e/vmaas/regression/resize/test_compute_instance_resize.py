@@ -165,7 +165,7 @@ def test_mixed_direction_resize_and_restart_via_cli(
     _wait_for_vmi_resources(k8s_virt_client, vmi_namespace=vm_namespace, ci_name=cr_name, vcpus=2, memory_gib=8)
     before = k8s_hub_client.get_json(resource="computeinstance", name=cr_name)
     previous_version = before.get("status", {}).get("desiredConfigVersion", "")
-    previous_vmi = k8s_virt_client.get_vmi_creation_timestamp(vmi_namespace=vm_namespace, compute_instance_name=cr_name)
+    previous_vmi_uid = k8s_virt_client.get_vmi_uid(vmi_namespace=vm_namespace, compute_instance_name=cr_name)
     previous_restart = k8s_hub_client.get_compute_instance_last_restarted_at(name=cr_name)
 
     compute_instance_spec_editor({"instance_type": {"id": mixed_instance_types[1]}})
@@ -193,7 +193,7 @@ def test_mixed_direction_resize_and_restart_via_cli(
         vmi_namespace=vm_namespace,
         previous_restart=previous_restart,
         restart_timestamp=restart_timestamp,
-        initial_vmi_timestamp=previous_vmi,
+        initial_vmi_uid=previous_vmi_uid,
         target_vcpus=4,
         target_memory_gib=4,
     )

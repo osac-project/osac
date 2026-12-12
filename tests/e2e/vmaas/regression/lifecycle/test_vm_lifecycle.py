@@ -408,22 +408,20 @@ def test_catalog_vm_stop_start_restart_and_delete(
                 kind=Kind.STUCK_STATE,
             )
 
-    previous_vmi = k8s_virt_client.get_vmi_creation_timestamp(vmi_namespace=vm_namespace, compute_instance_name=cr)
-    assert previous_vmi
+    previous_vmi_uid = k8s_virt_client.get_vmi_uid(vmi_namespace=vm_namespace, compute_instance_name=cr)
+    assert previous_vmi_uid
     previous_restart = k8s_hub_client.get_compute_instance_last_restarted_at(name=cr)
     restart_at = next_restart_timestamp(previous_restart)
     compute_instance_spec_editor({"restart_requested_at": restart_at})
     cli.edit_compute_instance(uuid=ci_id)
     wait_for_restart(k8s=k8s_hub_client, name=cr, initial=previous_restart, restart_ts=restart_at)
-    new_vmi = wait_for_new_vmi(
-        k8s=k8s_virt_client, vmi_namespace=vm_namespace, compute_instance_name=cr, initial_timestamp=previous_vmi
+    new_vmi_uid = wait_for_new_vmi(
+        k8s=k8s_virt_client, vmi_namespace=vm_namespace, compute_instance_name=cr, initial_uid=previous_vmi_uid
     )
-    assert new_vmi > previous_vmi
     stack.poll_or_fail(
         fn=lambda: k8s_virt_client.get_vmi_json(vmi_namespace=vm_namespace, compute_instance_name=cr),
         until=lambda vmi: (
-            vmi.get("metadata", {}).get("creationTimestamp") == new_vmi
-            and vmi.get("status", {}).get("phase") == "Running"
+            vmi.get("metadata", {}).get("uid") == new_vmi_uid and vmi.get("status", {}).get("phase") == "Running"
         ),
         description=f"{cr} replacement VMI Running",
         hint="Check the replacement VMI and its pod.",

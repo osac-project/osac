@@ -461,6 +461,19 @@ class K8sClient:
             "jsonpath={.items[0].metadata.creationTimestamp}",
         )
 
+    def get_vmi_uid(self, *, vmi_namespace: str, compute_instance_name: str) -> str:
+        return run(
+            *self._base(),
+            "get",
+            "virtualmachineinstance",
+            "-n",
+            vmi_namespace,
+            "-l",
+            f"osac.openshift.io/computeinstance={compute_instance_name}",
+            "-o",
+            "jsonpath={.items[0].metadata.uid}",
+        )
+
     def get_vmi_json(self, *, vmi_namespace: str, compute_instance_name: str, checked: bool = True) -> dict[str, Any]:
         output, rc = self._get(
             "get",

@@ -1,0 +1,23 @@
+# Third-party Helm charts that osac-installer depends on, mirrored to our own
+# registry by .github/workflows/mirror-helm-charts.yaml. Jobs then pull them from
+# quay.io/osac-project instead of GitHub release assets, where the download fails
+# intermittently (HTTP 618 jwt:expired, 504).
+#
+# Each entry names the upstream chart (an OCI `source`, or a chart `repo`), its
+# version, and the sha256 of the upstream archive. The mirror job refuses to push
+# an archive that does not match the pinned sha256, and refuses to overwrite a
+# mirrored version that holds a different archive.
+#
+# To bump a chart: change `version` and `sha256` here, run the mirror workflow,
+# then change the version in the dependent Chart.yaml. `helm pull <chart>
+# --version <v> -d /tmp && sha256sum /tmp/<chart>-<v>.tgz` prints the sha256.
+registry: quay.io/osac-project/charts
+charts:
+  - name: netbox
+    version: 8.3.91
+    source: oci://ghcr.io/netbox-community/netbox-chart/netbox
+    sha256: 6331f40ad20f0ba2426d49520e89f2e8a0547b48446026cf58623ab88f1a00bb
+  - name: topolvm
+    version: 17.2.0
+    repo: https://topolvm.github.io/topolvm
+    sha256: 4b6c070da0b38f098c9ef6b6a38ef4e2dfff52adecedc280ad92bfab408f90ee

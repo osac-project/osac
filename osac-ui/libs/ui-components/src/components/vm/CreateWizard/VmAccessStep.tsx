@@ -10,12 +10,13 @@ import {
 } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
-import { GuestOSFamily } from '@osac/types';
+import { SecretType } from '@osac/types';
 
 import {
   ComputeInstanceWizardValues,
   VM_SSH_KEY_FORM_PATH,
   VM_USER_DATA_FORM_PATH,
+  getVmUserDataSecretType,
 } from './fields';
 import { useTranslation } from '../../../hooks/useTranslation';
 import OsacForm from '../../Form/OsacForm';
@@ -26,9 +27,8 @@ import ProvisioningField from '../../ProvisioningWizard/fields/ProvisioningField
 const VmAccessStep = () => {
   const { t } = useTranslation();
   const { values } = useFormikContext<ComputeInstanceWizardValues>();
-  const isLinux =
-    values.spec.guestOsFamily === GuestOSFamily.GUEST_OS_FAMILY_LINUX ||
-    values.spec.guestOsFamily === GuestOSFamily.GUEST_OS_FAMILY_UNSPECIFIED;
+  const secretType = getVmUserDataSecretType(values.spec.guestOsFamily);
+  const isLinux = secretType === SecretType.USER_DATA;
   const userDataLabel = isLinux ? t('Cloud-init') : t('Sysprep');
   const userDataDescription = isLinux
     ? t('User data applied when the virtual machine starts.')
@@ -89,6 +89,7 @@ const VmAccessStep = () => {
                 }
                 name={valueName}
                 projectName={values.metadata.project}
+                secretType={secretType}
                 isDisabled={isDisabled}
               />
             )}

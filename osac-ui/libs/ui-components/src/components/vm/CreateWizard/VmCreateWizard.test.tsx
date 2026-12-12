@@ -1,11 +1,24 @@
 import { create } from '@bufbuild/protobuf';
-import { Code, ConnectError } from '@connectrpc/connect';
-import { screen, waitFor } from '@testing-library/react';
+import { Code, ConnectError, type Transport } from '@connectrpc/connect';
+import { act, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ComputeInstanceCatalogItemSchema, ComputeInstanceRunStrategy } from '@osac/types';
+import {
+  ComputeInstanceCatalogItemSchema,
+  ComputeInstanceRunStrategy,
+  type ComputeInstancesCreateRequest,
+  ComputeInstancesCreateResponseSchema,
+  type DiskImage,
+  DiskImageLifecycle,
+  DiskImageSchema,
+  GuestOSFamily,
+  SecretSchema,
+  SecretType,
+  Secrets,
+} from '@osac/types';
 
 import VmCreateWizard from './VmCreateWizard';
+import { createMockConnectTransport } from '../../../test-utils/createMockConnectTransport';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 const mockNavigate = vi.fn();
@@ -20,6 +33,10 @@ vi.mock('react-router-dom', async (importOriginal) => {
 const INSTANCE_TYPE_ID = 'it-standard-4-8';
 const DISK_IMAGE_ID = 'disk-image-rhel-9';
 const STORAGE_TIER_ID = 'tier-fast';
+const vmDiskImage = create(DiskImageSchema, {
+  id: DISK_IMAGE_ID,
+  spec: { guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX },
+});
 
 // Every governed field is locked with a valid default value, so the only user
 // input required to reach Review is the resource name on the General step —
@@ -63,7 +80,7 @@ const unpublishedVmCatalogItem = create(ComputeInstanceCatalogItemSchema, {
 
 const renderWizard = (onClosed = vi.fn()) =>
   renderWithProviders(<VmCreateWizard onClosed={onClosed} />, {
-    apiFixtures: { catalogItems: [vmCatalogItem] },
+    apiFixtures: { catalogItems: [vmCatalogItem], diskImages: [vmDiskImage] },
     session: { role: 'tenant-user' },
   });
 
@@ -106,7 +123,7 @@ describe('VmCreateWizard', () => {
 
   it('starts on General without a catalog step for catalog launches', async () => {
     renderWithProviders(<VmCreateWizard catalogItem={vmCatalogItem} onClosed={vi.fn()} />, {
-      apiFixtures: { catalogItems: [vmCatalogItem] },
+      apiFixtures: { catalogItems: [vmCatalogItem], diskImages: [vmDiskImage] },
       session: { role: 'tenant-user' },
     });
 
@@ -121,7 +138,7 @@ describe('VmCreateWizard', () => {
       }),
     );
     const { user } = renderWithProviders(<VmCreateWizard onClosed={vi.fn()} />, {
-      apiFixtures: { catalogItems: [vmCatalogItem] },
+      apiFixtures: { catalogItems: [vmCatalogItem], diskImages: [vmDiskImage] },
       transportOverrides: { onComputeInstanceCreate: onComputeInstanceCreate as never },
       session: { role: 'tenant-user' },
     });
@@ -153,7 +170,7 @@ describe('VmCreateWizard', () => {
 
   it('shows a submission error on the review step without navigating away', async () => {
     const { user } = renderWithProviders(<VmCreateWizard onClosed={vi.fn()} />, {
-      apiFixtures: { catalogItems: [vmCatalogItem] },
+      apiFixtures: { catalogItems: [vmCatalogItem], diskImages: [vmDiskImage] },
       transportOverrides: {
         onComputeInstanceCreate: () => {
           throw new ConnectError('Instance type is at capacity', Code.ResourceExhausted);
@@ -199,6 +216,232 @@ describe('VmCreateWizard', () => {
     await screen.findByText(vmCatalogItem.metadata?.name ?? '');
     expect(
       screen.queryByText(unpublishedVmCatalogItem.metadata?.name ?? ''),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe('VM image metadata navigation guard', () => {
+  it.each([
+    [GuestOSFamily.GUEST_OS_FAMILY_WINDOWS, SecretType.WINDOWS_USER_DATA, 'Sysprep'],
+    [GuestOSFamily.GUEST_OS_FAMILY_LINUX, SecretType.USER_DATA, 'Cloud-init'],
+    [GuestOSFamily.GUEST_OS_FAMILY_UNSPECIFIED, SecretType.USER_DATA, 'Cloud-init'],
+    [undefined, SecretType.USER_DATA, 'Cloud-init'],
+  ] as const)(
+    'waits for image family %s and preserves the catalog user-data default',
+    async (family, secretType, heading) => {
+      const image = create(DiskImageSchema, {
+        id: DISK_IMAGE_ID,
+        ...(family === undefined ? {} : { spec: { guestOsFamily: family } }),
+      });
+      const catalog = create(ComputeInstanceCatalogItemSchema, {
+        id: vmCatalogItem.id,
+        metadata: vmCatalogItem.metadata,
+        fields: {
+          diskImage: vmCatalogItem.fields?.diskImage,
+          instanceType: vmCatalogItem.fields?.instanceType,
+          bootDisk: vmCatalogItem.fields?.bootDisk,
+          userDataSource: {
+            behavior: {
+              case: 'editable',
+              value: {
+                defaultValue: {
+                  source: { case: 'secret', value: { name: 'default-init' } },
+                },
+              },
+            },
+          },
+        },
+      });
+      let resolveImage: (value: { object: DiskImage }) => void = () => undefined;
+      const response = new Promise<{ object: DiskImage }>((resolve) => {
+        resolveImage = resolve;
+      });
+      const filters: string[] = [];
+      const secret = create(SecretSchema, {
+        id: 'default-init-id',
+        metadata: { name: 'default-init' },
+        type: secretType,
+      });
+      const transport = createMockConnectTransport(
+        { diskImages: [image], secrets: [secret] },
+        { onDiskImageGet: () => response },
+      );
+      const recordingTransport: Transport = {
+        ...transport,
+        unary: (method, signal, timeoutMs, header, input, contextValues) => {
+          if (
+            method.parent.typeName === Secrets.typeName &&
+            'filter' in input &&
+            typeof input.filter === 'string'
+          ) {
+            filters.push(input.filter);
+          }
+          return transport.unary(method, signal, timeoutMs, header, input, contextValues);
+        },
+      };
+      const { user } = renderWithProviders(
+        <VmCreateWizard catalogItem={catalog} onClosed={vi.fn()} />,
+        { transport: recordingTransport },
+      );
+      await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-vm');
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      expect(
+        await screen.findByRole('radiogroup', { name: 'Select guest operating system' }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      expect(
+        screen.getByRole('radiogroup', { name: 'Select guest operating system' }),
+      ).toBeInTheDocument();
+
+      await act(() => Promise.resolve(resolveImage({ object: image })));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+      // Configuration, Storage and Networking lead to Access.
+      for (let step = 0; step < 3; step += 1) {
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+      }
+      expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
+      await waitFor(() =>
+        expect(filters).toContain(`this.metadata.project == "" && this.type == ${secretType}`),
+      );
+      expect(await screen.findByRole('button', { name: 'default-init' })).toBeInTheDocument();
+    },
+  );
+
+  it.each([
+    [GuestOSFamily.GUEST_OS_FAMILY_WINDOWS, false, 'secret', undefined],
+    [GuestOSFamily.GUEST_OS_FAMILY_LINUX, false, 'secret', 'original-init'],
+    [GuestOSFamily.GUEST_OS_FAMILY_WINDOWS, true, 'secret', undefined],
+    [
+      GuestOSFamily.GUEST_OS_FAMILY_WINDOWS,
+      false,
+      'inline',
+      '<unattend>preserved inline content</unattend>',
+    ],
+  ] as const)(
+    'handles direct image changes to family %s with locked=%s and source=%s',
+    async (family, locked, source, expectedSource) => {
+      const initialImage = create(DiskImageSchema, {
+        id: DISK_IMAGE_ID,
+        metadata: { name: 'unspecified-image' },
+        spec: { lifecycle: DiskImageLifecycle.AVAILABLE },
+      });
+      const selectedImage = create(DiskImageSchema, {
+        id: 'selected-image',
+        metadata: { name: 'selected-image' },
+        spec: { lifecycle: DiskImageLifecycle.AVAILABLE, guestOsFamily: family },
+      });
+      const defaultSource =
+        source === 'secret'
+          ? { source: { case: 'secret' as const, value: { name: 'original-init' } } }
+          : {
+              source: {
+                case: 'inline' as const,
+                value: '<unattend>preserved inline content</unattend>',
+              },
+            };
+      const catalog = create(ComputeInstanceCatalogItemSchema, {
+        id: vmCatalogItem.id,
+        metadata: vmCatalogItem.metadata,
+        fields: {
+          instanceType: vmCatalogItem.fields?.instanceType,
+          bootDisk: vmCatalogItem.fields?.bootDisk,
+          diskImage: {
+            behavior: {
+              case: 'editable',
+              value: { defaultValue: { id: initialImage.id, name: 'unspecified-image' } },
+            },
+          },
+          userDataSource: {
+            behavior: locked
+              ? { case: 'locked', value: defaultSource }
+              : { case: 'editable', value: { defaultValue: defaultSource } },
+          },
+        },
+      });
+      const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>
+        create(ComputeInstancesCreateResponseSchema, {
+          object: { id: 'new-vm', spec: request.object?.spec },
+        }),
+      );
+      const { user } = renderWithProviders(
+        <VmCreateWizard catalogItem={catalog} onClosed={vi.fn()} />,
+        {
+          apiFixtures: {
+            diskImages: [initialImage, selectedImage],
+            secrets: [
+              create(SecretSchema, {
+                id: 'original-init-id',
+                metadata: { name: 'original-init' },
+                type: SecretType.USER_DATA,
+              }),
+              create(SecretSchema, {
+                id: 'windows-init-id',
+                metadata: { name: 'windows-init' },
+                type: SecretType.WINDOWS_USER_DATA,
+              }),
+            ],
+          },
+          transportOverrides: { onComputeInstanceCreate },
+        },
+      );
+      await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-vm');
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+      for (let step = 0; step < 3; step += 1) {
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+      }
+      expect(await screen.findByRole('heading', { name: 'Cloud-init' })).toBeInTheDocument();
+      for (let step = 0; step < 3; step += 1) {
+        await user.click(screen.getByRole('button', { name: 'Back' }));
+      }
+      await user.click(await screen.findByRole('button', { name: /^Select the image reference/ }));
+      await user.click(await screen.findByRole('option', { name: 'selected-image' }));
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+      for (let step = 0; step < 4; step += 1) {
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+      }
+      await user.click(await screen.findByRole('button', { name: 'Create' }));
+      await waitFor(() => expect(onComputeInstanceCreate).toHaveBeenCalledTimes(1));
+      const spec = onComputeInstanceCreate.mock.calls[0][0].object?.spec;
+      expect(spec?.diskImage?.id).toBe(selectedImage.id);
+      if (expectedSource === undefined) {
+        expect(spec?.userDataSource).toBeUndefined();
+      } else {
+        expect(spec?.userDataSource?.source).toMatchObject({
+          case: source,
+          value: source === 'inline' ? expectedSource : { name: expectedSource },
+        });
+      }
+    },
+  );
+
+  it('keeps Next blocked after a lookup error until Retry succeeds', async () => {
+    let failLookup = true;
+    const { user } = renderWithProviders(
+      <VmCreateWizard catalogItem={vmCatalogItem} onClosed={vi.fn()} />,
+      {
+        apiFixtures: { diskImages: [vmDiskImage] },
+        transportOverrides: {
+          onDiskImageGet: () => {
+            if (failLookup) {
+              throw new ConnectError('Image lookup failed', Code.Unavailable);
+            }
+            return { object: vmDiskImage };
+          },
+        },
+      },
+    );
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-vm');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Image lookup failed')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
+    failLookup = false;
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(
+      screen.queryByRole('radiogroup', { name: 'Select guest operating system' }),
     ).not.toBeInTheDocument();
   });
 });

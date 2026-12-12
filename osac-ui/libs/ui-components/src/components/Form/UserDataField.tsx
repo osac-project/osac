@@ -31,6 +31,7 @@ interface UserDataFieldProps {
   labelInfo?: ReactNode;
   label?: string;
   inlinePlaceholder?: string;
+  secretType?: SecretType.USER_DATA | SecretType.WINDOWS_USER_DATA;
 }
 
 interface UserDataSourceOption {
@@ -47,6 +48,7 @@ const UserDataField = ({
   labelInfo,
   label,
   inlinePlaceholder,
+  secretType = SecretType.USER_DATA,
 }: UserDataFieldProps) => {
   const { t } = useTranslation();
   const sourceName = `${name}.source`;
@@ -65,7 +67,10 @@ const UserDataField = ({
     {
       value: 'secret',
       title: t('Select secret'),
-      description: t('Use a USER_DATA secret from this project'),
+      description:
+        secretType === SecretType.WINDOWS_USER_DATA
+          ? t('Use a WINDOWS_USER_DATA secret from this project')
+          : t('Use a USER_DATA secret from this project'),
     },
   ];
 
@@ -143,11 +148,13 @@ const UserDataField = ({
       </FormGroup>
       {currentSource === 'secret' ? (
         <SecretSelectionField
+          // Discard previous-filter options while the new project or type loads.
+          key={`${projectName}:${secretType}`}
           label={t('User data secret')}
           filter={cel<Secret>((filter) =>
             filter.and(
               filter.field('metadata.project').equals(projectName),
-              filter.field('type').equals(SecretType.USER_DATA),
+              filter.field('type').equals(secretType),
             ),
           )}
           name={secretRefName}

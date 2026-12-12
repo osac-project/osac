@@ -51,6 +51,7 @@ export const defaultDataForType = (type: SecretType): SecretDataEntry[] => {
     case SecretType.PULL_SECRET:
       return [createSecretDataEntry('.dockerconfigjson', emptyValue())];
     case SecretType.USER_DATA:
+    case SecretType.WINDOWS_USER_DATA:
       return [createSecretDataEntry('userdata', emptyValue())];
     case SecretType.VALUE:
       return [createSecretDataEntry('value', emptyValue())];
@@ -96,6 +97,7 @@ const hydrateDataFromApi = (
     case SecretType.PULL_SECRET:
       return sortRequiredKeyFirst('.dockerconfigjson', dataEntries);
     case SecretType.USER_DATA:
+    case SecretType.WINDOWS_USER_DATA:
       return sortRequiredKeyFirst('userdata', dataEntries);
     case SecretType.VALUE:
       return sortRequiredKeyFirst('value', dataEntries);

@@ -12,7 +12,6 @@ import { useCreateResource } from '@osac/ui-components/api/use-resource';
 import { FieldValidationProvider } from '@osac/ui-components/components/Form/FieldValidationContext';
 import LeaveFormConfirmation from '@osac/ui-components/components/Form/LeaveFormConfirmation';
 import { CatalogStep } from '@osac/ui-components/components/ProvisioningWizard/CatalogStep';
-import { OSACWizardFooter } from '@osac/ui-components/components/Wizard/OSACWizardFooter';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import type { ComputeInstanceWizardValues } from './fields';
@@ -21,6 +20,7 @@ import { buildComputeInstanceCreatePayload } from './payload';
 import { type VmWizardStepId, buildComputeInstanceStepSchema } from './schemas';
 import VmAccessStep from './VmAccessStep';
 import { VmConfigurationStep } from './VmConfigurationStep';
+import VmCreateWizardFooter from './VmCreateWizardFooter';
 import VmGeneralStep from './VmGeneralStep';
 import { VmNetworkingStep } from './VmNetworkingStep';
 import { VmReviewStep } from './VmReviewStep';
@@ -108,7 +108,8 @@ const VmCreateWizard = ({ catalogItem, onClosed }: Props) => {
               setValidationAlert(false);
             }}
             footer={
-              <OSACWizardFooter
+              <VmCreateWizardFooter
+                activeStep={activeStep}
                 onCancel={onClosed}
                 stepHasErrors={stepHasErrors}
                 error={provision.error}

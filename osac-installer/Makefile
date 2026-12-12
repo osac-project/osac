@@ -1842,6 +1842,47 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 		assert_helm_failure 'namespace.*must be one of' \
 			helm template csi-driver ../osac-csi-driver/charts/csi-driver \
 			--set namespace=not-osac-csi; \
+		hub_values="--set namespace=osac-csi --set mode=hubController \
+			--set controller.tenant=ci-tenant \
+			--set controller.guestKubeconfigSecret=ci-guest-kubeconfig \
+			--set controller.fulfillment.configMap.name=osac-csi-fulfillment-config \
+			--set controller.fulfillment.credentials.secretName=osac-csi-driver-credentials \
+			--set controller.fulfillment.allowStub=false"; \
+		assert_helm_failure 'controller.clusterID is required when mode is hubController' \
+			helm template csi-driver ../osac-csi-driver/charts/csi-driver $$hub_values; \
+		hub_render="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$hub_values \
+			--show-only templates/controller-deployment.yaml \
+			--set controller.clusterID=ci-cluster-id)"; \
+		rg -Fq -- '--cluster-id=ci-cluster-id' <<< "$$hub_render"; \
+		nfs_values="--set namespace=osac-csi --set mode=guestNode \
+			--set vendors.vast.enabled=true \
+			--set vendors.vast.protocols.nfs.enabled=true \
+			--api-versions security.openshift.io/v1"; \
+		assert_helm_failure 'credentialsSecret must be empty when mode is guestNode' \
+			helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--set vendors.vast.config.credentialsSecret=ci-vast-creds; \
+		for scc_mode in all guestNode; do \
+			helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values --set mode=$$scc_mode \
+				--set vendors.trident.enabled=true --set vendors.pure.enabled=true \
+				| uv run --project .. python scripts/test-csi-scc-render.py; \
+		done; \
+		nfs_scc="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--show-only templates/node-scc.yaml)"; \
+		rg -q '^allowHostNetwork: false$$' <<< "$$nfs_scc"; \
+		nfs_access="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--show-only templates/vast-node-nfs-access.yaml)"; \
+		rg -q '^allowHostNetwork: true$$' <<< "$$nfs_access"; \
+		rg -Fq 'system:serviceaccount:osac-csi:csi-driver-vast-node-nfs' <<< "$$nfs_access"; \
+		nfs_node="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--show-only templates/vast-node.yaml)"; \
+		rg -q 'serviceAccountName: csi-driver-vast-node-nfs' <<< "$$nfs_node"; \
+		test "$$(rg -c '^          resources:$$' <<< "$$nfs_node")" -eq 2; \
+		rg -Uq 'name: csi-nfs-services(\n {10,}.*)*?\n {10}resources:\n {12}limits:\n {14}cpu: 100m\n {14}memory: 128Mi' <<< "$$nfs_node"; \
+		rg -Uq 'name: vast-csi-node(\n {10,}.*)*?\n {10}resources:\n {12}limits:\n {14}cpu: 500m\n {14}memory: 500Mi' <<< "$$nfs_node"; \
+		nfs_sockets="$$(helm template csi-driver ../osac-csi-driver/charts/csi-driver $$nfs_values \
+			--show-only templates/node-daemonset.yaml \
+			--set node.vendorSockets=vast/NFS=/var/lib/kubelet/custom/csi.sock)"; \
+		rg -Fq -- '"--vendor-sockets=vast/NFS=/var/lib/kubelet/custom/csi.sock"' <<< "$$nfs_sockets"; \
 		echo 'CSI render checks passed.'
 
 .PHONY: fulfillment-trust-render-test

@@ -1,0 +1,16 @@
+provider:
+  name: osac
+resources:
+  security_group:
+    create:
+      path: /api/fulfillment/v1/security_groups
+      method: POST
+    read:
+      path: /api/fulfillment/v1/security_groups/{id}
+      method: GET
+    update:
+      path: /api/fulfillment/v1/security_groups/{object.id}
+      method: PATCH
+    delete:
+      path: /api/fulfillment/v1/security_groups/{id}
+      method: DELETE

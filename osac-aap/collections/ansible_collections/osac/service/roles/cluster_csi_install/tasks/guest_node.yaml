@@ -25,8 +25,10 @@
           | rejectattr('key', 'equalto', 'vendors') | items2dict)
          | combine(_cluster_csi_install_guest_computed_values, recursive=True) }}
   vars:
+    # get(), not ['values']: on a dict without that key, Jinja returns the
+    # dict's values() method, which fails a first install.
     _cluster_csi_install_installed_vendors: >-
-      {{ ((_cluster_csi_install_node_release_info.status | default({}, true))['values']
+      {{ ((_cluster_csi_install_node_release_info.status | default({}, true)).get('values')
           | default({}, true)).get('vendors', {}) }}
     _cluster_csi_install_guest_computed_values: >-
       {{ {'mode': 'guestNode'}

@@ -94,19 +94,12 @@ operator:
   # Send VAST NFS volume requests to the hub VAST NFS controller.
   vendorControllers:
     vast/nfs: vast-csi-controller-nfs.osac-csi-backends.svc:50051
-aap:
-  instanceGroups:
-    clusterFulfillment:
-      enabled: true
-      config:
-        # Install the VAST NFS node plugin on each hosted cluster.
-        OSAC_CLUSTER_CSI_INSTALL_VAST_NFS_ENABLED: "true"
-        # Run the hub VAST NFS controller in the shared csi-backends release.
-        OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_ENABLED: "true"
-        OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_CHART_VERSION: "<csi-backends chart version>"
 ```
 
-The CSI install job reads the `config` keys each time it runs.
+Nothing else turns VAST on. The CSI install job reads the tenant's storage
+tiers: when one is a VAST NFS tier, it installs the VAST NFS node plugin on
+the hosted cluster and the VAST NFS controller in the shared `csi-backends`
+release on the hub.
 
 ### Quota limits
 

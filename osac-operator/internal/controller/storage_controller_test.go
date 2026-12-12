@@ -4442,13 +4442,18 @@ var _ = Describe("Storage Controller", func() {
 				Expect(storageReady(f)).NotTo(BeNil())
 
 				Expect(k8sClient.Delete(ctx, f.co)).To(Succeed())
-				Eventually(func() bool {
-					return apierrors.IsNotFound(indexedClient.Get(ctx, client.ObjectKeyFromObject(f.co), &v1alpha1.ClusterOrder{}))
-				}, 5*time.Second, 10*time.Millisecond).Should(BeTrue(), "the cache must see the deletion")
+				// The cache may still list the deleted cluster for this reconcile.
 				_, err := f.r.Reconcile(ctx, storageReconcileRequest(f.nn))
 				Expect(err).NotTo(HaveOccurred())
 				err = k8sClient.Get(ctx, client.ObjectKeyFromObject(f.co), &v1alpha1.ClusterOrder{})
 				Expect(apierrors.IsNotFound(err)).To(BeTrue(), "nothing was installed, so nothing may hold the deletion: %v", err)
+			})
+
+			It("skips the wait reason for a cluster that is already gone", func() {
+				f := newSkipFixture("caas-skip-none-gone", false, map[string]string{"gold": "vast-east"})
+				Expect(k8sClient.Delete(ctx, f.co)).To(Succeed())
+				Expect(f.r.patchClusterStorageHeld(ctx, client.ObjectKeyFromObject(f.co),
+					tenantReasonVASTNFSPreparationNotReady, "waiting")).To(Succeed())
 			})
 
 			It("leaves the cluster untouched when the catalog has no tiers", func() {

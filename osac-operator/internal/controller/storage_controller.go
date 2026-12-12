@@ -960,9 +960,10 @@ func (r *StorageReconciler) clusterStorageHold(
 // lagging cached copy cannot overwrite CSIDriverReady, which the
 // CSIInstallReconciler owns. The patch carries the read's resourceVersion, so
 // a CSIDriverReady written after the read causes a conflict and a reread
-// instead of being replaced. It skips the write when nothing changes.
+// instead of being replaced. It skips the write when nothing changes, and when
+// the ClusterOrder is already gone although the cache still listed it.
 func (r *StorageReconciler) patchClusterStorageHeld(ctx context.Context, key client.ObjectKey, reason, message string) error {
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	return client.IgnoreNotFound(retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &v1alpha1.ClusterOrder{}
 		if err := r.APIReader.Get(ctx, key, latest); err != nil {
 			return err
@@ -973,7 +974,7 @@ func (r *StorageReconciler) patchClusterStorageHeld(ctx context.Context, key cli
 			return nil
 		}
 		return r.Status().Patch(ctx, latest, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
-	})
+	}))
 }
 
 // shouldProcessCaaSStorageCluster reports whether the ClusterOrder's storage

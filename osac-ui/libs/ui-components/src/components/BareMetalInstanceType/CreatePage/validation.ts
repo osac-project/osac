@@ -100,18 +100,6 @@ export const getBareMetalInstanceTypeSchema = (t: TFunction) =>
     }),
   });
 
-export const BAREMETAL_STEP_IDS = [
-  'general',
-  'cpu-memory',
-  'accelerators',
-  'disks',
-  'networking',
-  'capabilities',
-  'review',
-] as const;
-
-export type BareMetalStepId = (typeof BAREMETAL_STEP_IDS)[number];
-
 /** Reports whether the given wizard step holds any Formik validation errors. */
 export const bareMetalStepHasErrors = (
   stepId: string,

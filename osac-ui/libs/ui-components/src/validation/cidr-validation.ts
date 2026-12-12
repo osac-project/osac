@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 import { Address4, Address6 } from 'ip-address';
 import * as Yup from 'yup';
 
-export type CidrIpFamily = 'ipv4' | 'ipv6';
+type CidrIpFamily = 'ipv4' | 'ipv6';
 
 /**
  * Returns true when value is empty or a valid CIDR for the requested IP family.

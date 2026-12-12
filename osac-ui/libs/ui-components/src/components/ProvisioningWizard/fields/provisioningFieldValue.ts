@@ -41,9 +41,9 @@ export const getFieldFromCatalogItemPolicy = <V>(
   return provisioningFieldValue(defaultValue, false);
 };
 
-export type UserDataSourceKind = 'inline' | 'secret';
+type UserDataSourceKind = 'inline' | 'secret';
 
-export interface UserDataSourceFormValue {
+interface UserDataSourceFormValue {
   source: UserDataSourceKind;
   inline: string;
   secret: string;

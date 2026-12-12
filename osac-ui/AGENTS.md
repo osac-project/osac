@@ -50,8 +50,8 @@ pnpm test
 ```
 
 - Vitest and production builds do not replace checking test-file types.
-- Lint checks ESLint, Prettier and i18n synchronization. Use `pnpm format`
-  for formatting fixes.
+- Lint runs rev-dep, ESLint, Prettier and the i18n synchronization check.
+  Use `pnpm format` for formatting fixes.
 - Run `pnpm build` for build/config or cross-package import changes. For a
   frontend-only build, use `pnpm --filter @osac/app-frontend run build`.
 - For proxy changes, also run `make -C proxy test lint`.

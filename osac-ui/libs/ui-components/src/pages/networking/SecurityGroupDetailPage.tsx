@@ -42,7 +42,7 @@ const DETAILS_TAB = 'details';
 const RULES_TAB = 'rules';
 type SecurityGroupTabKey = typeof DETAILS_TAB | typeof RULES_TAB;
 
-export const SecurityGroupDetailPage = () => {
+const SecurityGroupDetailPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id } = useParams() as { id: string };

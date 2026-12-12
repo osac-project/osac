@@ -12,7 +12,8 @@
     "dev:frontend": "pnpm --filter @osac/app-frontend run dev",
     "dev:frontend-plugin": "pnpm --filter @osac/federation-demo-remote run dev",
     "build": "pnpm --filter @osac/app-frontend run build && cd proxy && go build -o osac-proxy .",
-    "lint": "eslint \"{apps,libs,plugins}/*/src/**\" && prettier --check \"{apps,libs,plugins}/*/src/**/*.{js,jsx,ts,tsx}\" && pnpm run i18n",
+    "lint": "pnpm run rev-dep && eslint \"{apps,libs,plugins}/*/src/**\" && prettier --check \"{apps,libs,plugins}/*/src/**/*.{js,jsx,ts,tsx}\" && pnpm run i18n",
+    "rev-dep": "rev-dep config run",
     "format": "eslint --fix \"{apps,libs,plugins}/*/src/**/*.{ts,tsx}\" && prettier --write \"{apps,libs,plugins}/*/src/**/*.{js,jsx,ts,tsx}\"",
     "test": "pnpm -r run test",
     "typecheck": "pnpm -r run typecheck",
@@ -31,6 +32,7 @@
     "globals": "^17.4.0",
     "nodemon": "^3.1.14",
     "prettier": "^3.0.0",
+    "rev-dep": "^3.4.0",
     "typescript-eslint": "^8.57.0",
     "yaml": "^2.7.0"
   },

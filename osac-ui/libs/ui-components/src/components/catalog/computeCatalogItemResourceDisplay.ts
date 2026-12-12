@@ -1,11 +1,8 @@
-import type { TFunction } from 'i18next';
-
 import type {
   ComputeInstanceCatalogItem,
   ComputeInstanceCatalogItemFields,
   DiskImage,
   DiskImageReference,
-  InstanceType,
   InstanceTypeReference,
 } from '@osac/types';
 
@@ -58,73 +55,6 @@ export const computeDiskImageReferenceFromPolicy = (policy: ComputeDiskImagePoli
     return policy.behavior.value.defaultValue;
   }
   return undefined;
-};
-
-export const findComputeInstanceTypeForReference = (
-  instanceTypes: InstanceType[],
-  reference: InstanceTypeReference | undefined,
-): InstanceType | undefined => {
-  if (!reference) {
-    return undefined;
-  }
-  if (reference.id) {
-    const byId = instanceTypes.find((instanceType) => instanceType.id === reference.id);
-    if (byId) {
-      return byId;
-    }
-  }
-  if (reference.name) {
-    return instanceTypes.find(
-      (instanceType) =>
-        instanceType.metadata?.name === reference.name &&
-        instanceType.metadata?.project === reference.project,
-    );
-  }
-  return undefined;
-};
-
-export const formatComputeCatalogVCpu = (
-  fields: ComputeInstanceCatalogItemFields | undefined,
-  instanceType: InstanceType | undefined,
-  t: TFunction,
-): string | undefined => {
-  if (!catalogFieldPolicyIsConfigured(fields?.instanceType)) {
-    return undefined;
-  }
-  const vcpus = instanceType?.spec?.vcpus;
-  if (vcpus === undefined) {
-    return undefined;
-  }
-  return t('{{vcpus}} vCPU', { vcpus });
-};
-
-export const formatComputeCatalogMemory = (
-  fields: ComputeInstanceCatalogItemFields | undefined,
-  instanceType: InstanceType | undefined,
-  t: TFunction,
-): string | undefined => {
-  if (!catalogFieldPolicyIsConfigured(fields?.instanceType)) {
-    return undefined;
-  }
-  const memoryGib = instanceType?.spec?.memoryGib;
-  if (memoryGib === undefined) {
-    return undefined;
-  }
-  return t('{{memoryGib}} GiB', { memoryGib });
-};
-
-export const formatComputeCatalogStorage = (
-  fields: ComputeInstanceCatalogItemFields | undefined,
-  sizeGib: number | undefined,
-  t: TFunction,
-): string | undefined => {
-  if (!catalogFieldPolicyIsConfigured(fields?.bootDisk?.sizeGib)) {
-    return undefined;
-  }
-  if (sizeGib === undefined) {
-    return undefined;
-  }
-  return t('{{sizeGib}} GiB', { sizeGib });
 };
 
 export const formatComputeCatalogDiskImage = (

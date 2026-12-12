@@ -11,7 +11,7 @@ type VmStatusLabelProps = {
   state?: ComputeInstanceState;
 };
 
-export type ResolvedVmStatus = {
+type ResolvedVmStatus = {
   status: StatusKind;
   text: string;
   color?: LabelColor;

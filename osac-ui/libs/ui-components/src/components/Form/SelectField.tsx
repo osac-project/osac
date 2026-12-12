@@ -29,7 +29,7 @@ export interface SelectFieldOption {
   description?: React.ReactNode;
 }
 
-export interface SelectFieldProps {
+interface SelectFieldProps {
   name: string;
   label: string;
   fieldId: string;

@@ -9,7 +9,7 @@ export const DISK_IMAGE_NON_OBSOLETE_FILTER = cel<DiskImage>((filter) =>
 const shouldApplyDefaultNonObsoleteExclusion = (criteria: DiskImageListFilterCriteria): boolean =>
   !criteria.showObsolete && !criteria.lifecycle?.length;
 
-export type DiskImageListFilterCriteria = {
+type DiskImageListFilterCriteria = {
   search?: string;
   guestOsFamily?: GuestOSFamily;
   architecture?: Architecture[];

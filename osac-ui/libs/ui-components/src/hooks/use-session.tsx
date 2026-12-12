@@ -44,9 +44,9 @@ interface SessionProviderProps {
 export const PROJECT_FILTER_PARAM = 'project';
 
 /** localStorage key prefix for the per-user persisted project filter selection. */
-export const PROJECT_FILTER_STORAGE_PREFIX = 'osac/project-filter/';
+const PROJECT_FILTER_STORAGE_PREFIX = 'osac/project-filter/';
 
-export const getProjectFilterStorageKey = (username: string) =>
+const getProjectFilterStorageKey = (username: string) =>
   `${PROJECT_FILTER_STORAGE_PREFIX}${username}`;
 
 export const SessionProvider = ({ children, role, username, tenantId }: SessionProviderProps) => {

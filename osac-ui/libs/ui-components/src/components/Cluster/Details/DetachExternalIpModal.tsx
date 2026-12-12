@@ -4,7 +4,7 @@ import type { ExternalIPAttachment } from '@osac/types';
 import { useTranslation } from '../../../hooks/useTranslation';
 import ExternalIpDetachModal from '../../ExternalIp/DetachExternalIpModal';
 
-export interface DetachExternalIpModalProps {
+interface DetachExternalIpModalProps {
   attachment: ExternalIPAttachment;
   onClose: () => void;
 }

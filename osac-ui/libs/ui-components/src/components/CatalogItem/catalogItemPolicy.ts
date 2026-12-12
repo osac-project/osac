@@ -24,10 +24,3 @@ export const catalogFieldPolicyFromValue = <TValue, TPolicyValue = TValue>(
   }
   return { behavior: { case: 'editable', value: { defaultValue: toValue(field.value) } } };
 };
-
-/** Returns the update-mask path needed to clear an existing catalog policy. */
-export const catalogFieldPolicyClearPath = <TPolicyValue, TValue>(
-  policy: CatalogFieldPolicyLike<TPolicyValue>,
-  value: TValue | undefined,
-  path: string,
-): string[] => (policy?.behavior?.case && value === undefined ? [path] : []);

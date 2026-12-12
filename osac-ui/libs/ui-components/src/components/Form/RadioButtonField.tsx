@@ -6,7 +6,7 @@ import { getVisibleFieldError } from './fieldError';
 import { useShowFieldValidationErrors } from './FieldValidationContext';
 import { FormFieldHelper } from './FormFieldHelper';
 
-export interface RadioButtonFieldOption {
+interface RadioButtonFieldOption {
   value: string;
   label: string;
 }

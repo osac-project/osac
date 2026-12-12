@@ -3,7 +3,7 @@ import { SearchInput, type SearchInputProps } from '@patternfly/react-core';
 
 const DEFAULT_DEBOUNCE_MS = 300;
 
-export interface DebounceSearchInputProps extends Omit<
+interface DebounceSearchInputProps extends Omit<
   SearchInputProps,
   'value' | 'onChange' | 'onClear'
 > {

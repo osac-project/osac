@@ -21,7 +21,7 @@ import { architectureLabels, guestOsFamilyLabels } from './utils';
 import { useTranslation } from '../../hooks/useTranslation';
 import { Timestamp } from '../Primitives/Timestamp';
 
-export interface DiskImageCardProps {
+interface DiskImageCardProps {
   diskImage: DiskImage;
   tenants: Tenant[];
 }

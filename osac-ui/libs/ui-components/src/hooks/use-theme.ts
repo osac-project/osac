@@ -2,8 +2,8 @@ import * as React from 'react';
 
 import { useUserPreferences } from './use-user-preferences';
 
-export const THEME_LOCAL_STORAGE_KEY = 'osac/theme';
-export const CONTRAST_LOCAL_STORAGE_KEY = 'osac/contrast';
+const THEME_LOCAL_STORAGE_KEY = 'osac/theme';
+const CONTRAST_LOCAL_STORAGE_KEY = 'osac/contrast';
 
 const THEME_DARK_CLASS = 'pf-v6-theme-dark';
 const THEME_GLASS_CLASS = 'pf-v6-theme-glass';
@@ -65,7 +65,7 @@ const getResolvedContrast = (
   return preference;
 };
 
-export const updateThemeClass = (
+const updateThemeClass = (
   htmlTagElement: HTMLElement,
   resolvedTheme: ResolvedTheme,
   resolvedContrast: ResolvedContrast,

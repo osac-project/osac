@@ -21,7 +21,7 @@ import {
   SECURITY_GROUPS_LIST_PATH,
   securityGroupDetailsPath,
 } from '../../components/networking/security-group-list-utils';
-import { SecurityGroupRuleSections } from '../../components/networking/SecurityGroupRuleSections';
+import SecurityGroupRuleSections from '../../components/networking/SecurityGroupRuleSections';
 import {
   type SecurityGroupRulesFormValues,
   buildRulesValidationSchema,
@@ -35,7 +35,7 @@ import ListPageBody from '../../components/Page/ListPageBody';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
 
-export const SecurityGroupEditRulesPage = () => {
+const SecurityGroupEditRulesPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id = '' } = useParams<{ id: string }>();

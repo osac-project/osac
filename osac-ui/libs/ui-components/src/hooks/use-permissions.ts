@@ -20,7 +20,7 @@ const retryableCodes = new Set([Code.Unavailable, Code.DeadlineExceeded, Code.Re
 const isRetryableError = (error: unknown): boolean =>
   error instanceof ConnectError && retryableCodes.has(error.code);
 
-export interface UsePermissionsResult {
+interface UsePermissionsResult {
   allowed: boolean;
   error: Error | null;
   isLoading: boolean;

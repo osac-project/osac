@@ -1,6 +1,6 @@
-export type TimestampFormat = 'Full' | 'Date' | 'Time';
+type TimestampFormat = 'Full' | 'Date' | 'Time';
 
-export interface TimestampProps {
+interface TimestampProps {
   value?: ProtoTimestamp | string | Date | null;
   fallback?: string;
   format?: TimestampFormat;

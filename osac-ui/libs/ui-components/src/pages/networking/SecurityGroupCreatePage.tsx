@@ -34,7 +34,7 @@ import {
   SECURITY_GROUPS_LIST_PATH,
   securityGroupDetailsPath,
 } from '../../components/networking/security-group-list-utils';
-import { SecurityGroupRuleSections } from '../../components/networking/SecurityGroupRuleSections';
+import SecurityGroupRuleSections from '../../components/networking/SecurityGroupRuleSections';
 import {
   type SecurityGroupRulesFormValues,
   buildRulesValidationSchema,
@@ -60,7 +60,7 @@ const buildValidationSchema = (t: TFunction) =>
 const virtualNetworkOptionLabel = (network: VirtualNetwork) =>
   `${resourceDisplayName(network.metadata, network.id)} (${network.spec?.ipv4Cidr ?? ''})`;
 
-export const SecurityGroupCreatePage = () => {
+const SecurityGroupCreatePage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();

@@ -59,7 +59,7 @@ export const primaryClusterCatalogNodeSet = (
   return { key, nodeSet: items[key] };
 };
 
-export const formatClusterCatalogNodeSetName = (nodeSetKey: string): string =>
+const formatClusterCatalogNodeSetName = (nodeSetKey: string): string =>
   nodeSetKey.replace(/[-_]+/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
 
 export const findClusterVersionForReference = (

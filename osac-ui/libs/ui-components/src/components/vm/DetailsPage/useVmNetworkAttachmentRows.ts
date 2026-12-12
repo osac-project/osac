@@ -5,12 +5,12 @@ import { type ComputeInstance, SecurityGroups, Subnets, VirtualNetworks } from '
 import { useListResource } from '../../../api/use-resource';
 import { formatResourceIdForReview, resourceDisplayName } from '../../../api/v1/networking';
 
-export interface VmNetworkResource {
+interface VmNetworkResource {
   id: string;
   name: string;
 }
 
-export type VmNetworkAttachmentRow = {
+type VmNetworkAttachmentRow = {
   virtualNetwork?: VmNetworkResource;
   subnet: string;
   securityGroups: VmNetworkResource[];

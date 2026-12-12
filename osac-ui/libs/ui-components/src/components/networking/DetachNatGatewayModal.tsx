@@ -4,7 +4,7 @@ import { useDeleteResource, useInvalidateServiceQueries } from '../../api/use-re
 import { useTranslation } from '../../hooks/useTranslation';
 import DeleteResourceModal from '../Resource/DeleteResourceModal';
 
-export interface DetachNatGatewayModalProps {
+interface DetachNatGatewayModalProps {
   natGateway: NATGateway;
   onClose: () => void;
 }

@@ -24,7 +24,7 @@ import { CatalogItemIcon } from '../../icons';
 
 import './CatalogItemCard.css';
 
-export interface CatalogItemCardSelection {
+interface CatalogItemCardSelection {
   selected: boolean;
   onSelect: () => void;
 }

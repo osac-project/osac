@@ -1,6 +1,6 @@
 import { Label } from '@patternfly/react-core';
 
-export type LifecycleKind = 'active' | 'deprecated' | 'obsolete' | 'unspecified';
+type LifecycleKind = 'active' | 'deprecated' | 'obsolete' | 'unspecified';
 
 type LifecycleLabelColor = 'green' | 'orange' | 'grey';
 

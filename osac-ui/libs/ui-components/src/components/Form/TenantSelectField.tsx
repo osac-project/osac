@@ -3,7 +3,7 @@ import { Tenants } from '@osac/types/private';
 import { ResourceSelectField } from './ResourceSelectField';
 import { useTranslation } from '../../hooks/useTranslation';
 
-export interface TenantSelectFieldProps {
+interface TenantSelectFieldProps {
   isDisabled?: boolean;
 }
 

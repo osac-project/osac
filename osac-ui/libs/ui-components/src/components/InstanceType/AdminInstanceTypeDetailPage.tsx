@@ -38,7 +38,7 @@ import ListPageBody from '../Page/ListPageBody';
 import { Timestamp } from '../Primitives/Timestamp';
 import { SubtleContent } from '../SubtleContent/SubtleContent';
 
-export const INSTANCE_TYPES_LIST_ROUTE = '/admin/infrastructure/instance-types';
+const INSTANCE_TYPES_LIST_ROUTE = '/admin/infrastructure/instance-types';
 
 interface InstanceTypeDetailActionsProps {
   instanceType: PrivateInstanceType;

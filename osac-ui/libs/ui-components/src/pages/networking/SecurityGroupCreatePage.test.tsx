@@ -12,7 +12,7 @@ import {
   VirtualNetworkState,
 } from '@osac/types';
 
-import { SecurityGroupCreatePage } from './SecurityGroupCreatePage';
+import SecurityGroupCreatePage from './SecurityGroupCreatePage';
 import type { MockTransportOverrides } from '../../test-utils/createMockConnectTransport';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 

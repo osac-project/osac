@@ -1,7 +1,7 @@
 import type { BareMetalInstanceType as PrivateBareMetalInstanceType } from '@osac/types/private';
 import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 
-export type AdminBareMetalInstanceTypeListFilterCriteria = {
+type AdminBareMetalInstanceTypeListFilterCriteria = {
   search?: string;
 };
 

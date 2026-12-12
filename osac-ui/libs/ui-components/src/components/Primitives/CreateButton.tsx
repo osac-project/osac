@@ -8,7 +8,7 @@ import { getErrorMessage } from '@osac/ui-components/utils/error';
 import { type ServiceWithMethod, usePermissions } from '../../hooks/use-permissions';
 import { useTranslation } from '../../hooks/useTranslation';
 
-export interface CreateButtonProps extends ButtonProps {
+interface CreateButtonProps extends ButtonProps {
   to?: string;
   service: ServiceWithMethod<'create'>;
 }

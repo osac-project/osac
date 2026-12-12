@@ -1,6 +1,6 @@
 import { Truncate } from '@patternfly/react-core';
 
-export interface TruncatedTextProps {
+interface TruncatedTextProps {
   content?: string | null;
   maxCharsDisplayed: number;
   fallback?: string;

@@ -1,0 +1,55 @@
+{
+  "configVersion": "2.2",
+  "ignoreFiles": [
+    "apps/e2e-tests/**",
+    "apps/playwright/**",
+    "libs/locators/**",
+    "libs/osac-cli/**",
+    "libs/test-utils/**",
+    "libs/types/**"
+  ],
+  "nodeModulesResolution": { "resolutionType": "nearest-package" },
+  "workspaces": [
+    {
+      "path": ".",
+      "prodEntryPoints": [
+        "apps/app-frontend/src/main.tsx",
+        "apps/app-frontend/public/theme-boot.js",
+        "libs/extensions/src/index.ts",
+        "plugins/federation-demo-remote/src/main.tsx",
+        "plugins/federation-demo-remote/src/App.tsx"
+      ],
+      "devEntryPoints": [
+        "**/*.{spec,test}.{ts,tsx}",
+        "**/*.config.{js,ts}",
+        "**/*.d.ts",
+        "apps/app-frontend/src/test-setup.ts"
+      ],
+      "orphanFilesDetection": true,
+      "unusedExportsDetection": true
+    },
+    {
+      "path": "apps/app-frontend",
+      "followMonorepoPackages": false,
+      "missingNodeModulesDetection": true
+    },
+    {
+      "path": "libs/extensions",
+      "missingNodeModulesDetection": { "excludeModules": ["react"] }
+    },
+    {
+      "path": "libs/i18n",
+      "missingNodeModulesDetection": true
+    },
+    {
+      "path": "libs/ui-components",
+      "missingNodeModulesDetection": {
+        "excludeModules": ["i18next", "react-i18next", "react-router-dom"]
+      }
+    },
+    {
+      "path": "plugins/federation-demo-remote",
+      "missingNodeModulesDetection": true
+    }
+  ]
+}

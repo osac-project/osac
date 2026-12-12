@@ -11,7 +11,7 @@ import { CatalogItemIcon } from '../../../icons';
 import CatalogItemDetails from '../../CatalogItem/Details/CatalogItemDetails';
 import ResourceDetailsPage from '../../Resource/ResourceDetailsPage';
 
-export const VMCatalogItemDetailPage = () => {
+const VMCatalogItemDetailPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id = '' } = useParams() as { id: string };

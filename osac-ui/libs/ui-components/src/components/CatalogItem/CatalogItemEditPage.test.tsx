@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ComputeInstanceCatalogItemSchema, ComputeInstanceTemplateSchema } from '@osac/types';
 
-import { CatalogItemEditPage } from './CatalogItemEditPage';
+import CatalogItemEditPage from './CatalogItemEditPage';
 import { renderWithProviders } from '../../test-utils/TestProviders';
 
 vi.mock('../../hooks/use-session', async (importOriginal) => {

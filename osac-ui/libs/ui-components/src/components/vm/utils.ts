@@ -1,19 +1,16 @@
 import { InstanceType, InstanceTypeState } from '@osac/types';
 import { resourceDisplayName } from '@osac/ui-components/api/v1/networking';
 
-export interface GpuSpecFields {
+interface GpuSpecFields {
   count?: number;
   resourceName?: string;
   pciDeviceSelector?: string;
 }
 
-export const isObsoleteInstanceType = (instanceType: InstanceType): boolean =>
-  instanceType.spec?.state === InstanceTypeState.OBSOLETE;
-
 export const isDeprecatedInstanceType = (instanceType: InstanceType): boolean =>
   instanceType.spec?.state === InstanceTypeState.DEPRECATED;
 
-export const instanceTypeName = (instanceType: InstanceType): string =>
+const instanceTypeName = (instanceType: InstanceType): string =>
   resourceDisplayName(instanceType.metadata, instanceType.id);
 
 /** Match fulfillment resize validation: full GpuSpec equality (proto.Equal). */

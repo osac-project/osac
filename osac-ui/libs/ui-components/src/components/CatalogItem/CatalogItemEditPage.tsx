@@ -26,7 +26,7 @@ const CatalogItemEditWizard = ({
   }
 };
 
-export const CatalogItemEditPage = () => {
+const CatalogItemEditPage = () => {
   const { t } = useTranslation();
   const { kind: kindParam, id = '' } = useParams() as { kind?: string; id?: string };
   const kind = isCatalogItemKind(kindParam) ? kindParam : undefined;

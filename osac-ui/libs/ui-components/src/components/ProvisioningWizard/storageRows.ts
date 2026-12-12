@@ -16,7 +16,7 @@ type StorageDisk = {
   storageTier?: Pick<StorageTierReference, 'id' | 'name'>;
 };
 
-export interface VmStorageRow {
+interface VmStorageRow {
   name: string;
   size: string;
   storageTier: string;

@@ -110,8 +110,7 @@
         _csi_backends_vast_protocols: >-
           {{
             (_requested_protocols
-             + (['block'] if ((storage_provider_csi_backends_vast_protocols | default({}, true)) | length == 0
-                              and 'vast' in _this_tenant_vendors) else [])
+             + (['block'] if (_requested_protocols | length == 0 and 'vast' in _this_tenant_vendors) else [])
              + (['block'] if 'vast-csi-controller' in _existing_controller_names else [])
              + (['nfs'] if 'vast-csi-controller-nfs' in _existing_controller_names else []))
             | unique | sort

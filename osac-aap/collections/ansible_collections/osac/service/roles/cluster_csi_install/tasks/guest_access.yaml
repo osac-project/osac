@@ -62,9 +62,11 @@
           'kind': 'Config',
           'clusters': [{'name': 'guest',
                         'cluster': {'server': _admin_cluster.server}
-                                   | combine({'certificate-authority-data': _ca_data} if _ca_data | length > 0 else {})
-                                   | combine({'insecure-skip-tls-verify': true}
-                                             if (_admin_cluster['insecure-skip-tls-verify'] | default(false) | bool) else {})}],
+                                   | combine({'tls-server-name': _admin_cluster['tls-server-name']}
+                                             if _admin_cluster['tls-server-name'] | default('') | length > 0 else {})
+                                   | combine({'insecure-skip-tls-verify': true} if _insecure | bool
+                                             else {'certificate-authority-data': _ca_data} if _ca_data | length > 0
+                                             else {})}],
           'users': [{'name': cluster_csi_install_hub_service_account,
                      'user': {'token': _token_data.token | b64decode}}],
           'contexts': [{'name': 'guest',
@@ -79,6 +81,8 @@
       {{ (_admin_config.contexts | selectattr('name', 'equalto', _admin_context_name) | first).context }}
     _admin_cluster: >-
       {{ (_admin_config.clusters | selectattr('name', 'equalto', _admin_context.cluster) | first).cluster }}
+    # A client rejects a CA together with insecure-skip-tls-verify.
+    _insecure: "{{ _admin_cluster['insecure-skip-tls-verify'] | default(false) }}"
     _token_data: "{{ _cluster_csi_install_token_secret.resources[0].data }}"
     _ca_data: >-
       {{ _admin_cluster['certificate-authority-data'] | default(_token_data['ca.crt'] | default(''), true) }}

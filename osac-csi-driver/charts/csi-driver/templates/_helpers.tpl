@@ -69,3 +69,92 @@ CSI namespace.
 {{- define "csi-driver.namespace" -}}
 {{- default .Release.Namespace .Values.namespace -}}
 {{- end }}
+
+{{/*
+Install mode. Each helper returns "true" or an empty string, so callers test
+it with `if include ...`.
+*/}}
+{{- define "csi-driver.mode" -}}
+{{- .Values.mode | default "all" -}}
+{{- end }}
+
+{{/*
+True when the controller Deployment renders (modes all and hubController).
+*/}}
+{{- define "csi-driver.renderController" -}}
+{{- if ne (include "csi-driver.mode" .) "guestNode" }}true{{ end -}}
+{{- end }}
+
+{{/*
+True when the node half renders (modes all and guestNode).
+*/}}
+{{- define "csi-driver.renderNode" -}}
+{{- if ne (include "csi-driver.mode" .) "hubController" }}true{{ end -}}
+{{- end }}
+
+{{/*
+True when fulfillment trust and its guards apply: mode all with trust enabled.
+*/}}
+{{- define "csi-driver.trustEnabled" -}}
+{{- if and (eq (include "csi-driver.mode" .) "all") .Values.global.fulfillmentTrust.enabled }}true{{ end -}}
+{{- end }}
+
+{{/*
+Service account the hub controller uses in a guest cluster.
+*/}}
+{{- define "csi-driver.hubControllerServiceAccountName" -}}
+osac-csi-hub-controller
+{{- end }}
+
+{{/*
+True when the VAST NFS node DaemonSet renders.
+*/}}
+{{- define "csi-driver.vastNFSEnabled" -}}
+{{- $vast := .Values.vendors.vast -}}
+{{- if and $vast.enabled $vast.protocols $vast.protocols.nfs $vast.protocols.nfs.enabled }}true{{ end -}}
+{{- end }}
+
+{{/*
+ServiceAccount of the VAST NFS node plugin. It has its own SCC because the
+plugin needs host networking, which the shared node SCC does not allow.
+*/}}
+{{- define "csi-driver.vastNFSServiceAccountName" -}}
+{{- include "csi-driver.fullname" . }}-vast-node-nfs
+{{- end }}
+
+{{/*
+Socket directory of the VAST NFS node plugin: the block socket directory with
+"-nfs" appended.
+*/}}
+{{- define "csi-driver.vastNFSSocketDir" -}}
+{{- printf "%s-nfs" .Values.vendors.vast.node.socketPath -}}
+{{- end }}
+
+{{/*
+Value of the node DaemonSet's --vendor-sockets: node.vendorSockets as given,
+plus "vast/nfs=<NFS socket>" when the VAST NFS node renders and
+node.vendorSockets has no "vast/nfs" entry. Protocol suffixes compare
+lowercased, as the driver's parser does, so "vast/NFS" counts.
+*/}}
+{{- define "csi-driver.nodeVendorSockets" -}}
+{{- $explicit := .Values.node.vendorSockets | default "" -}}
+{{- $entries := list -}}
+{{- if $explicit -}}
+{{- $entries = append $entries $explicit -}}
+{{- end -}}
+{{- $keys := dict -}}
+{{- range $pair := splitList "," $explicit -}}
+{{- if trim $pair -}}
+{{- $key := trim (first (splitList "=" $pair)) -}}
+{{- if contains "/" $key -}}
+{{- $parts := splitList "/" $key -}}
+{{- $key = printf "%s/%s" (first $parts) (lower (join "/" (rest $parts))) -}}
+{{- end -}}
+{{- $_ := set $keys $key true -}}
+{{- end -}}
+{{- end -}}
+{{- if and (include "csi-driver.vastNFSEnabled" .) (not (hasKey $keys "vast/nfs")) -}}
+{{- $entries = append $entries (printf "vast/nfs=%s/csi.sock" (include "csi-driver.vastNFSSocketDir" .)) -}}
+{{- end -}}
+{{- join "," $entries -}}
+{{- end }}

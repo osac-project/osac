@@ -380,7 +380,12 @@ func (s *PrivateExternalIPAttachmentsServer) Update(ctx context.Context,
 	if err != nil {
 		return
 	}
-	err = translateLifecycleError(s.lifecycle.settleAttachmentParent(ctx, parent, existingAttachment, response.GetObject()))
+	if isDryRun(ctx) {
+		_, err = prepareAttachmentParentSettlement(parent, existingAttachment, response.GetObject())
+	} else {
+		err = s.lifecycle.settleAttachmentParent(ctx, parent, existingAttachment, response.GetObject())
+	}
+	err = translateLifecycleError(err)
 	return
 }
 

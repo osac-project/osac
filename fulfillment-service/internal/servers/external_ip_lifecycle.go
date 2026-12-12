@@ -544,14 +544,27 @@ func (l *externalIPLifecycle) settleAttachmentParent(
 	parent *privatev1.ExternalIP,
 	before, after *privatev1.ExternalIPAttachment,
 ) error {
+	changed, err := prepareAttachmentParentSettlement(parent, before, after)
+	if err != nil || !changed {
+		return err
+	}
+	_, err = l.externalIPDao.Update().SetObject(parent).Do(ctx)
+	return err
+}
+
+// prepareAttachmentParentSettlement validates and applies settlement to the in-memory parent.
+func prepareAttachmentParentSettlement(
+	parent *privatev1.ExternalIP,
+	before, after *privatev1.ExternalIPAttachment,
+) (bool, error) {
 	wasReady := before.GetStatus().GetState() == privatev1.ExternalIPAttachmentState_EXTERNAL_IP_ATTACHMENT_STATE_READY
 	isReady := after.GetStatus().GetState() == privatev1.ExternalIPAttachmentState_EXTERNAL_IP_ATTACHMENT_STATE_READY
 	if wasReady == isReady {
-		return nil
+		return false, nil
 	}
 	transition := after.GetStatus().GetStateTransitionTime()
 	if transition == nil {
-		return grpcstatus.Error(grpccodes.InvalidArgument, "settled ExternalIPAttachment transition requires status.state_transition_time")
+		return false, grpcstatus.Error(grpccodes.InvalidArgument, "settled ExternalIPAttachment transition requires status.state_transition_time")
 	}
 	if !parent.HasStatus() {
 		parent.SetStatus(&privatev1.ExternalIPStatus{})
@@ -559,7 +572,7 @@ func (l *externalIPLifecycle) settleAttachmentParent(
 	if isReady {
 		attribution, err := buildExternalIPAttribution(after)
 		if err != nil {
-			return grpcstatus.Errorf(grpccodes.InvalidArgument, "invalid ExternalIP attribution: %s", err)
+			return false, grpcstatus.Errorf(grpccodes.InvalidArgument, "invalid ExternalIP attribution: %s", err)
 		}
 		parent.GetStatus().SetAttached(true)
 		parent.GetStatus().SetAttribution(attribution)
@@ -569,8 +582,7 @@ func (l *externalIPLifecycle) settleAttachmentParent(
 		parent.GetStatus().ClearAttribution()
 		parent.GetStatus().SetAttachmentTransitionTime(proto.Clone(transition).(*timestamppb.Timestamp))
 	}
-	_, err := l.externalIPDao.Update().SetObject(parent).Do(ctx)
-	return err
+	return true, nil
 }
 
 func buildExternalIPAttribution(attachment *privatev1.ExternalIPAttachment) (*privatev1.ExternalIPAttribution, error) {

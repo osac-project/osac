@@ -1414,9 +1414,9 @@ packaging==26.0 \
     #   ansible-runner
     #   oslo-utils
     #   python-keystoneclient
-passlib==1.7.4 \
-    --hash=sha256:aa6bca462b8d8bda89c70b382f0c298a20b5560af6cbfa2dce410c0a2fb669f1 \
-    --hash=sha256:defd50f72b65c5402ab2c573830a6978e5f202ad0d984793c8dde2c4152ebe04
+passlib==1.9.6 \
+    --hash=sha256:6eb8d453f04020d45c0e3c8004e9a9d3ee3a95a20a4f228cd0ad4ef8f4f04084 \
+    --hash=sha256:f9d440ac69d82781df69bc231b1f48b09f8578766c3baed45d2eb734ae320b46
     # via
     #   python-esiclient
 pbr==7.0.3 \

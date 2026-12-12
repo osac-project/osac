@@ -585,7 +585,7 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 		return vmaasResult, vmaasErr
 	}
 	caasResult, caasErr := r.handleCaaSUpdateWithTiers(
-		caasCtx, tenant, caasTiers, skippedTierNames(osacTiers, caasTiers),
+		caasCtx, tenant, caasTiers, osacTiers,
 		vastNFSPreparations.transientlyUnready(),
 	)
 	if vmaasHandled {
@@ -735,16 +735,17 @@ func withStorageCatalogForTiers(
 }
 
 // handleCaaSUpdateWithTiers provisions cluster-side storage on CaaS clusters
-// belonging to this tenant using the eligible tier definitions. skippedTiers
-// names the tiers left out because their storage preparation is not ready;
-// they are reported on each cluster installed without them. While a lookup
-// fails transiently, no cluster is installed, so a tier is never skipped
-// because of a temporary error.
+// belonging to this tenant using the eligible tier definitions. allTiers also
+// holds the tiers left out because their storage preparation is not ready. A
+// cluster is judged by the tiers its class job was launched with, and reports
+// the others as skipped, so a tier that becomes ready while the job runs does
+// not hold it back. While a lookup fails transiently, no cluster is installed,
+// so a tier is never skipped because of a temporary error.
 func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	ctx context.Context,
 	tenant *v1alpha1.Tenant,
 	caasTiers []provisioning.TierDefinition,
-	skippedTiers []string,
+	allTiers []provisioning.TierDefinition,
 	lookupUnavailable bool,
 ) (ctrl.Result, error) {
 	if lookupUnavailable {
@@ -821,7 +822,10 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		provCtx = provisioning.WithStorageTierDefinitions(provCtx, caasTiers)
 
 		provResult, provErr := provisioning.RunProvisioningLifecycle(provCtx, r.ClusterStorageProvider, co,
-			&provisioning.State{Jobs: &co.Status.ClusterStorageJobs},
+			&provisioning.State{
+				Jobs:                 &co.Status.ClusterStorageJobs,
+				DesiredConfigVersion: clusterStorageConfigVersion(co.Status.ClusterStorageJobs, caasTiers),
+			},
 			r.MaxJobHistory, r.StatusPollInterval, nil,
 			func() bool {
 				return provisioning.CheckAPIServerForNonTerminalProvisionJob(ctx, r.Client,
@@ -868,7 +872,8 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			r.Recorder.Eventf(co, nil, corev1.EventTypeWarning, eventReasonDuplicateStorageClass, eventActionDetectDuplicate, "%s", msg)
 		}
 
-		r.setCaaSStorageReadinessCondition(tenant, co, caasTiers, skippedTiers, scResult)
+		installedTiers := launchedStorageTiers(co.Status.ClusterStorageJobs, caasTiers)
+		r.setCaaSStorageReadinessCondition(tenant, co, installedTiers, skippedTierNames(allTiers, installedTiers), scResult)
 
 		if err := persistStorageStatus(); err != nil {
 			return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
@@ -1035,8 +1040,53 @@ func withSkippedTiers(message string, skippedTiers []string) string {
 	for _, name := range skippedTiers {
 		quoted = append(quoted, strconv.Quote(name))
 	}
-	return fmt.Sprintf("%s; tiers whose storage preparation was not ready at install were skipped: %s",
+	return fmt.Sprintf("%s; tiers that were not ready when storage was installed were skipped: %s",
 		message, strings.Join(quoted, ", "))
+}
+
+// storageTiersVersionPrefix starts the ConfigVersion of a ClusterOrder class
+// job, which lists the names of the tiers the job was launched with. The job
+// record and its tiers are therefore written together.
+const storageTiersVersionPrefix = "tiers:"
+
+// clusterStorageConfigVersion returns the ConfigVersion for the next class job
+// evaluation. Tiers apply only at install, so a running or succeeded job keeps
+// its own version and is never relaunched for a tier change. A first launch,
+// or a relaunch after a failure, uses the tiers that are ready now.
+func clusterStorageConfigVersion(jobs []v1alpha1.JobStatus, tiers []provisioning.TierDefinition) string {
+	latest := provisioning.FindLatestJobByType(jobs, v1alpha1.JobTypeProvision)
+	if provisioning.HasJobID(latest) && (!latest.State.IsTerminal() || latest.State.IsSuccessful()) {
+		return latest.ConfigVersion
+	}
+	if len(tiers) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(tiers))
+	for _, tier := range tiers {
+		names = append(names, tier.Name)
+	}
+	sort.Strings(names)
+	return storageTiersVersionPrefix + strings.Join(slices.Compact(names), ",")
+}
+
+// launchedStorageTiers returns the tiers the latest class job was launched
+// with, or current when the job does not record them (launched by an earlier
+// operator version, or without a tier catalog).
+func launchedStorageTiers(jobs []v1alpha1.JobStatus, current []provisioning.TierDefinition) []provisioning.TierDefinition {
+	latest := provisioning.FindLatestJobByType(jobs, v1alpha1.JobTypeProvision)
+	if latest == nil {
+		return current
+	}
+	list, ok := strings.CutPrefix(latest.ConfigVersion, storageTiersVersionPrefix)
+	if !ok {
+		return current
+	}
+	names := strings.Split(list, ",")
+	launched := make([]provisioning.TierDefinition, 0, len(names))
+	for _, name := range names {
+		launched = append(launched, provisioning.TierDefinition{Name: name})
+	}
+	return launched
 }
 
 // skippedTierNames returns the sorted names of the tiers in all that are not

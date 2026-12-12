@@ -4252,6 +4252,81 @@ var _ = Describe("Storage Controller", func() {
 				Expect(storageReady(f).Status).To(Equal(metav1.ConditionTrue))
 			})
 
+			It("goes ready without a tier whose preparation arrives while the job runs", func() {
+				f := newSkipFixture("caas-skip-mid-job-secret", true, map[string]string{"gold": "vast-east"})
+				reconcile(f)
+				Expect(*f.launches).To(Equal([][]string{{"default"}}))
+
+				prepare(f, "vast-east")
+				createLabeledStorageClass(ctx, f.nn.Name+"-default", f.nn.Name, "default")
+				reconcile(f)
+				reconcile(f)
+				condition := storageReady(f)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionTrue), "reason %q: %s", condition.Reason, condition.Message)
+				Expect(condition.Message).To(ContainSubstring(`skipped: "gold"`))
+				Expect(*f.launches).To(HaveLen(1), "the succeeded job must not run again")
+			})
+
+			It("goes ready without a tier created while the job runs", func() {
+				f := newSkipFixture("caas-skip-mid-job-tier", true, nil)
+				reconcile(f)
+				Expect(*f.launches).To(Equal([][]string{{"default"}}))
+
+				f.r.TiersClient = &mockStorageTiersLister{
+					listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+						return privatev1.StorageTiersListResponse_builder{Items: []*privatev1.StorageTier{
+							newTestStorageTier("default", caasTierBackendID), newTestStorageTier("bronze", caasTierBackendID),
+						}}.Build(), nil
+					},
+				}
+				createLabeledStorageClass(ctx, f.nn.Name+"-default", f.nn.Name, "default")
+				reconcile(f)
+				reconcile(f)
+				condition := storageReady(f)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionTrue), "reason %q: %s", condition.Reason, condition.Message)
+				Expect(condition.Message).To(ContainSubstring(`skipped: "bronze"`))
+				Expect(*f.launches).To(HaveLen(1), "the succeeded job must not run again")
+			})
+
+			It("still requires a launched tier whose preparation disappears while the job runs", func() {
+				f := newSkipFixture("caas-skip-mid-job-gone", true, map[string]string{"gold": "vast-east"})
+				prepare(f, "vast-east")
+				reconcile(f)
+				Expect(*f.launches).To(HaveLen(1))
+				Expect((*f.launches)[0]).To(ConsistOf("default", "gold"))
+
+				f.secrets.items = nil
+				createLabeledStorageClass(ctx, f.nn.Name+"-default", f.nn.Name, "default")
+				reconcile(f)
+				condition := storageReady(f)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionFalse), "the job was given gold, so its class must exist")
+				Expect(condition.Message).NotTo(ContainSubstring("skipped"))
+			})
+
+			It("relaunches a failed job with the tiers that are ready by then", func() {
+				f := newSkipFixture("caas-skip-failed-job", true, map[string]string{"gold": "vast-east"})
+				provider := f.r.ClusterStorageProvider.(*mockProvisioningProvider)
+				failed := false
+				provider.getProvisionStatusFunc = func(_ context.Context, resource client.Object, jobID string) (provisioning.ProvisionStatus, error) {
+					// The Tenant's VMaaS storage job uses the same provider.
+					if _, isOrder := resource.(*v1alpha1.ClusterOrder); isOrder && !failed {
+						failed = true
+						return provisioning.ProvisionStatus{JobID: jobID, State: v1alpha1.JobStateFailed, Message: "failed"}, nil
+					}
+					return provisioning.ProvisionStatus{JobID: jobID, State: v1alpha1.JobStateSucceeded}, nil
+				}
+				reconcile(f)
+				Expect(*f.launches).To(Equal([][]string{{"default"}}))
+				prepare(f, "vast-east")
+				reconcile(f)
+				reconcile(f)
+				Expect(*f.launches).To(HaveLen(2))
+				Expect((*f.launches)[1]).To(ConsistOf("default", "gold"))
+			})
+
 			It("retries instead of skipping a tier whose backend lookup fails", func() {
 				f := newSkipFixture("caas-skip-lookup-fails", true,
 					map[string]string{"gold": "vast-east"}, "backend-vast-east")

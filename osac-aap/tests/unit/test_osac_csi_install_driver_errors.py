@@ -7,11 +7,15 @@ import sys
 from pathlib import Path
 
 OSAC_AAP = Path(__file__).resolve().parents[2]
+EXTRA_VALUE = "extra-value-that-must-stay-hidden"
+# Kubernetes validation errors quote the rejected field value, so Helm's stderr
+# can repeat a value the caller passed in osac_csi_driver_extra_values.
 HELM_ERROR = (
     'UPGRADE FAILED: Unable to continue with update: Namespace "osac-csi" in namespace "" '
-    "exists and cannot be imported into the current release: invalid ownership metadata"
+    "exists and cannot be imported into the current release: invalid ownership metadata; "
+    'Deployment.apps "osac-csi-controller" is invalid: metadata.annotations: '
+    'Invalid value: "' + EXTRA_VALUE + '"'
 )
-EXTRA_VALUE = "extra-value-that-must-stay-hidden"
 
 K8S_STUB = """
 from ansible.module_utils.basic import AnsibleModule

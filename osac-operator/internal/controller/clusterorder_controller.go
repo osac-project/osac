@@ -85,16 +85,19 @@ type ClusterOrderReconciler struct {
 	NetworkingNamespace   string
 	// NetworkingProvisioningEnabled is global.networking.provisioningEnabled.
 	NetworkingProvisioningEnabled bool
-	ClustersClient                automaticClustersGetter
-	ExternalIPAttachmentsClient   automaticExternalIPAttachmentsClient
-	managementProbe               managementEndpointProbe
-	ManagementRootCAs             *x509.CertPool
-	Engine                        *networktask.Engine
-	ProvisioningProvider          provisioning.ProvisioningProvider
-	StatusPollInterval            time.Duration
-	MaxJobHistory                 int
-	StallThresholds               ClusterOrderStallThresholds
-	Recorder                      events.EventRecorder
+	// MarkerAwareEndpointDNS opts new endpoints into the BIND generation
+	// lifecycle. Existing checkpoints always use generation-aware cleanup.
+	MarkerAwareEndpointDNS      bool
+	ClustersClient              automaticClustersGetter
+	ExternalIPAttachmentsClient automaticExternalIPAttachmentsClient
+	managementProbe             managementEndpointProbe
+	ManagementRootCAs           *x509.CertPool
+	Engine                      *networktask.Engine
+	ProvisioningProvider        provisioning.ProvisioningProvider
+	StatusPollInterval          time.Duration
+	MaxJobHistory               int
+	StallThresholds             ClusterOrderStallThresholds
+	Recorder                    events.EventRecorder
 	// SecretsClient resolves the Cluster's registered SSH-key Secret through
 	// the fulfillment private API. The resolved material is passed only as an
 	// AAP launch variable; it is never persisted on the ClusterOrder.
@@ -1342,12 +1345,25 @@ func (r *ClusterOrderReconciler) handleDelete(ctx context.Context, _ reconcile.R
 
 	// Stop any in-flight endpoint or Fabric Manager work before starting cleanup.
 	// Cleanup tasks are intentionally left running by CancelForDelete.
+	markerDNSRemoved := true
+	for _, spec := range clusterEndpointDNSJobSpecs() {
+		if state := *markerDNSSlot(instance, spec.endpoint); state != nil {
+			done, err := r.cleanupMarkerDNSEndpoint(ctx, instance, state)
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			markerDNSRemoved = markerDNSRemoved && done
+		}
+	}
 	cancelled, retryAfter, err := r.cancelClusterEndpointJobsForDelete(ctx, instance)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
 	if !cancelled {
 		return ctrl.Result{RequeueAfter: requeueAfterOutcome(networktask.Outcome{RequeueAfter: retryAfter}, r.StatusPollInterval)}, nil
+	}
+	if !markerDNSRemoved {
+		return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
 	}
 
 	// DNS points at the automatic ExternalIP resources, so remove records before

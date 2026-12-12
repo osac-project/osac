@@ -307,6 +307,77 @@ spec:
                   - type
                   type: object
                 type: array
+              apiDNS:
+                description: APIDNS tracks the marker lifecycle for the held API attachment.
+                properties:
+                  activationConfirmed:
+                    description: |-
+                      ActivationConfirmed records that this order established the active
+                      generation. Cleanup alone cannot establish predecessor ownership.
+                    type: boolean
+                  address:
+                    type: string
+                  attachmentName:
+                    type: string
+                  attachmentNamespace:
+                    type: string
+                  attachmentUID:
+                    type: string
+                  attemptID:
+                    type: string
+                  baseDomain:
+                    type: string
+                  externalIPRef:
+                    type: string
+                  externalIPUID:
+                    type: string
+                  generation:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  hostedClusterName:
+                    type: string
+                  kind:
+                    type: string
+                  operation:
+                    type: string
+                  orderUID:
+                    type: string
+                  phase:
+                    enum:
+                    - Reserved
+                    - Active
+                    - Published
+                    - Deleting
+                    - CleanupVerified
+                    - FirstInitRejected
+                    - Released
+                    type: string
+                  predecessor:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  priorInitUncertain:
+                    type: boolean
+                  verifiedRevocation:
+                    description: |-
+                      VerifiedRevocation distinguishes release after cleanup from release after
+                      first-init rejection, which does not establish a revoked predecessor.
+                    type: boolean
+                required:
+                - address
+                - attachmentName
+                - attachmentNamespace
+                - attachmentUID
+                - baseDomain
+                - externalIPRef
+                - externalIPUID
+                - generation
+                - hostedClusterName
+                - kind
+                - orderUID
+                - phase
+                type: object
               apiDNSHostedClusterName:
                 description: |-
                   APIDNSHostedClusterName records the HostedCluster name used for API DNS
@@ -563,6 +634,78 @@ spec:
                 description: IngressAllocatedAddress is the Fabric Manager-reserved
                   guest ingress address.
                 type: string
+              ingressDNS:
+                description: IngressDNS tracks the marker lifecycle for the held ingress
+                  attachment.
+                properties:
+                  activationConfirmed:
+                    description: |-
+                      ActivationConfirmed records that this order established the active
+                      generation. Cleanup alone cannot establish predecessor ownership.
+                    type: boolean
+                  address:
+                    type: string
+                  attachmentName:
+                    type: string
+                  attachmentNamespace:
+                    type: string
+                  attachmentUID:
+                    type: string
+                  attemptID:
+                    type: string
+                  baseDomain:
+                    type: string
+                  externalIPRef:
+                    type: string
+                  externalIPUID:
+                    type: string
+                  generation:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  hostedClusterName:
+                    type: string
+                  kind:
+                    type: string
+                  operation:
+                    type: string
+                  orderUID:
+                    type: string
+                  phase:
+                    enum:
+                    - Reserved
+                    - Active
+                    - Published
+                    - Deleting
+                    - CleanupVerified
+                    - FirstInitRejected
+                    - Released
+                    type: string
+                  predecessor:
+                    format: int64
+                    minimum: 1
+                    type: integer
+                  priorInitUncertain:
+                    type: boolean
+                  verifiedRevocation:
+                    description: |-
+                      VerifiedRevocation distinguishes release after cleanup from release after
+                      first-init rejection, which does not establish a revoked predecessor.
+                    type: boolean
+                required:
+                - address
+                - attachmentName
+                - attachmentNamespace
+                - attachmentUID
+                - baseDomain
+                - externalIPRef
+                - externalIPUID
+                - generation
+                - hostedClusterName
+                - kind
+                - orderUID
+                - phase
+                type: object
               ingressDNSBaseDomain:
                 description: |-
                   IngressDNSBaseDomain records the base domain supplied to the bootstrap

@@ -8,13 +8,17 @@ from pathlib import Path
 
 OSAC_AAP = Path(__file__).resolve().parents[2]
 EXTRA_VALUE = "extra-value-that-must-stay-hidden"
+# Contains EXTRA_VALUE, so redacting the shorter one first would leave a tail.
+LONGER_VALUE = EXTRA_VALUE + "-and-longer"
+# Too short to hide: redacting it everywhere would garble Helm's own text.
+SHORT_VALUE = "in"
 # Kubernetes validation errors quote the rejected field value, so Helm's stderr
 # can repeat a value the caller passed in osac_csi_driver_extra_values.
 HELM_ERROR = (
     'UPGRADE FAILED: Unable to continue with update: Namespace "osac-csi" in namespace "" '
     "exists and cannot be imported into the current release: invalid ownership metadata; "
     'Deployment.apps "osac-csi-controller" is invalid: metadata.annotations: '
-    'Invalid value: "' + EXTRA_VALUE + '"'
+    'Invalid value: "' + LONGER_VALUE + '"; metadata.labels: Invalid value: "' + EXTRA_VALUE + '"'
 )
 
 K8S_STUB = """
@@ -84,7 +88,11 @@ def test_helm_failure_reports_stderr_without_values(tmp_path):
                             "vars": {
                                 "_remote_kubeconfig": str(kubeconfig),
                                 "tenant_name": "tenant-helm",
-                                "osac_csi_driver_extra_values": {"note": EXTRA_VALUE},
+                                "osac_csi_driver_extra_values": {
+                                    "note": EXTRA_VALUE,
+                                    "longer": LONGER_VALUE,
+                                    "short": SHORT_VALUE,
+                                },
                             },
                         }
                     ],
@@ -112,5 +120,8 @@ def test_helm_failure_reports_stderr_without_values(tmp_path):
     output = result.stdout + result.stderr
 
     assert result.returncode != 0, output
+    assert "Helm deploy of the OSAC CSI driver" in output, output
+    assert 'in namespace "" exists' in output, output
     assert "invalid ownership metadata" in output, output
     assert EXTRA_VALUE not in output, output
+    assert "-and-longer" not in output, output

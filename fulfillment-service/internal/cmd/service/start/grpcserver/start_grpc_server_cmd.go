@@ -44,6 +44,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth/jwe"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/console"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
@@ -229,10 +230,17 @@ func Cmd() *cobra.Command {
 		"Value of global.networking.excludedIpv4Cidrs: comma separated canonical IPv4 CIDRs that the "+
 			"provider's infrastructure uses.",
 	)
+	billing.AddFlags(flags)
 	vault.AddBaseFlags(flags)
 	network.AddGrpcKeepaliveFlags(flags)
 	runner.args.services = services.RegisterFlags(flags)
 	return command
+}
+
+// flagValue returns the value of the named flag, or the empty string when the flag is not set.
+func (c *runnerContext) flagValue(name string) string {
+	value, _ := c.flags.GetString(name)
+	return value
 }
 
 // runnerContext contains the data and logic needed to run the `start grpc-server` command.
@@ -625,7 +633,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 
 	// Resolve the billing provider once; this makes no provider call. It is resolved before the
 	// interceptor chain so that billing availability can be reported ahead of request validation:
-	billingProvider := newBillingProvider(os.Getenv, os.ReadFile, c.logger)
+	billingProvider := newBillingProvider(c.flagValue, os.ReadFile, c.logger)
 
 	// Prepare the reference validation interceptor:
 	c.logger.InfoContext(ctx, "Creating reference validation interceptor")

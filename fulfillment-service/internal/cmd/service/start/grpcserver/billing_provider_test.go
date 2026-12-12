@@ -39,13 +39,13 @@ var _ = Describe("newBillingProvider", func() {
 
 	BeforeEach(func() {
 		env = map[string]string{
-			"OSAC_BILLING_PROVIDER":                               "m360",
-			"OSAC_BILLING_BASE_URL":                               "https://revos.example.com/api/v1/external",
-			"OSAC_BILLING_CREDENTIAL_FILE":                        "/var/run/billing/credential",
-			"OSAC_BILLING_RETRY_COUNT":                            "3",
-			"OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD":      "5",
-			"OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS": "30",
-			"OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS":           "30",
+			"billing-provider":                               "m360",
+			"billing-base-url":                               "https://revos.example.com/api/v1/external",
+			"billing-credential-file":                        "/var/run/billing/credential",
+			"billing-retry-count":                            "3",
+			"billing-pricing-breaker-failure-threshold":      "5",
+			"billing-pricing-breaker-failure-window-seconds": "30",
+			"billing-pricing-breaker-open-seconds":           "30",
 		}
 	})
 
@@ -92,8 +92,8 @@ var _ = Describe("newBillingProvider", func() {
 			Host:   "evil.example",
 			User:   url.UserPassword(testUser, testPassword),
 		}
-		env["OSAC_BILLING_PROVIDER"] = unrecognized.String()
-		delete(env, "OSAC_BILLING_BASE_URL")
+		env["billing-provider"] = unrecognized.String()
+		delete(env, "billing-base-url")
 		newBillingProvider(getenv, readOK, slog.New(slog.NewTextHandler(&buffer, nil)))
 		Expect(buffer.String()).To(ContainSubstring("unrecognized"))
 		Expect(buffer.String()).ToNot(ContainSubstring(testPassword))
@@ -101,13 +101,13 @@ var _ = Describe("newBillingProvider", func() {
 
 	It("logs the provider key when it is recognized", func() {
 		var buffer bytes.Buffer
-		delete(env, "OSAC_BILLING_BASE_URL")
+		delete(env, "billing-base-url")
 		newBillingProvider(getenv, readOK, slog.New(slog.NewTextHandler(&buffer, nil)))
 		Expect(buffer.String()).To(ContainSubstring("provider=m360"))
 	})
 
 	It("stays configured but unusable when the settings are incomplete", func() {
-		delete(env, "OSAC_BILLING_BASE_URL")
+		delete(env, "billing-base-url")
 		p := newBillingProvider(getenv, readOK, quiet)
 		Expect(p.IsConfigured()).To(BeTrue())
 		_, err := p.Adapter()
@@ -116,7 +116,7 @@ var _ = Describe("newBillingProvider", func() {
 
 	It("logs the build error and stays configured but unusable when the base URL is insecure", func() {
 		var buffer bytes.Buffer
-		env["OSAC_BILLING_BASE_URL"] = "http://revos.example.com"
+		env["billing-base-url"] = "http://revos.example.com"
 		p := newBillingProvider(getenv, readOK, slog.New(slog.NewTextHandler(&buffer, nil)))
 		Expect(p.IsConfigured()).To(BeTrue())
 		_, err := p.Adapter()

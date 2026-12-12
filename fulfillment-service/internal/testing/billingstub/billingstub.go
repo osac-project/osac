@@ -144,7 +144,7 @@ func issue(host string) ([]byte, tls.Certificate, error) {
 }
 
 // URL is the server origin, valid after Start. Append the provider API path, for example /api/v1/external, when
-// configuring it as OSAC_BILLING_BASE_URL.
+// configuring it as --billing-base-url.
 func (s *Stub) URL() string { return s.server.URL }
 
 // Close stops the server; it is a no-op before Start.

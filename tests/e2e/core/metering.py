@@ -22,7 +22,7 @@ from tests.e2e.core.wait_kinds import WaitResourceKind
 
 logger = logging.getLogger(__name__)
 
-HEARTBEAT_TYPE = "osac.resource.heartbeat.v1"
+HEARTBEAT_TYPE = "osac.resource.heartbeat.v2"
 BILLING_ACCOUNT_FIELD = "external_billing_account_id"
 
 # The resource types the metering engine bills, in the shape heartbeats carry.
@@ -344,14 +344,14 @@ class MeteringCollector:
     ``GET /events?type={event_type}&resource_id={resource_id}&since={RFC3339}``
     which returns a JSON array of CloudEvents.
 
-    Metering sends one event type, ``osac.resource.heartbeat.v1``: a quantity of
+    Metering sends one event type, ``osac.resource.heartbeat.v2``: a quantity of
     usage over an interval, positive or negative, on the resource's heartbeat
     topic. Lifecycle and correction events do not exist; a state change shows up
     as the next heartbeat's dimensions or as a negative correction.
 
     Usage in tests::
 
-        metering.expect("osac.resource.heartbeat.v1", resource_id=uuid, resource_kind=WaitResourceKind.COMPUTE_INSTANCE)
+        metering.expect("osac.resource.heartbeat.v2", resource_id=uuid, resource_kind=WaitResourceKind.COMPUTE_INSTANCE)
         # ... test actions ...
         # metering.verify() runs automatically on fixture teardown
     """

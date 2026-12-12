@@ -170,7 +170,7 @@ func writeTerms(out *strings.Builder) {
 		{"Rule", "A meter definition in a rule revision: the states that bill, the dimensions the meter carries, and the multiplier."},
 		{"Rule revision", "An immutable set of meter rules with an effective date. The chart ships the default revision."},
 		{"Schema version", "The published shape of a usage event, named by the suffix of its CloudEvent type, for example `v1`."},
-		{"External billing account id", "The tenant's id in the provider's billing system, carried by usage events when the tenant has one. The provider supplies the id and owns its correctness. M360 keeps its own tenant mapping, so this is the provider's identifier."},
+		{"External billing account id", "An optional routing label on usage events. Its source and meaning depend on the schema version; see Billing account id."},
 	}
 	for _, term := range terms {
 		fmt.Fprintf(out, "| %s | %s |\n", term[0], term[1])
@@ -546,15 +546,21 @@ func writeBillingAccount(out *strings.Builder, sources Sources) {
 		}
 		fmt.Fprintf(out,
 			"Schema version `%s` and later carry `external_billing_account_id` when the "+
-				"tenant has one%s. A tenant without one omits it. The field is optional. The "+
-				"provider supplies it and ensures it matches the account in their billing "+
-				"system; OSAC copies it as given. M360 keeps its own mapping.\n\n",
+				"producer has a value%s. The field is optional. Its source and meaning are "+
+				"defined by each version:\n\n",
 			first, earlier)
+		for _, version := range sources.Versions {
+			for _, field := range version.Data {
+				if field.Name == "external_billing_account_id" {
+					fmt.Fprintf(out, "In schema version `%s`: %s\n\n", version.Version, field.Description)
+				}
+			}
+		}
 		fmt.Fprintf(out,
-			"The id never correlates usage. Match a correction to the event it corrects by "+
-				"tenant, resource, meter, component, and billing dimensions. The id can change "+
-				"while usage is in flight: metering stamps each event with the id current "+
-				"when its round builds it and never rewrites published events.\n\n")
+			"The value is a routing label, not a usage identity. Match a correction to the "+
+				"event it corrects by tenant, resource, meter, component, and billing dimensions. "+
+				"Metering reads the current value when it produces each heartbeat and never "+
+				"rewrites published events.\n\n")
 		return
 	}
 	fmt.Fprintf(out,

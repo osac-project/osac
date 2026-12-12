@@ -23,7 +23,7 @@ option (cleanapi.file).package = "osac.public.v1";
 option (cleanapi.file).private = true;
 option (cleanapi.file).http_route_prefix_map = "private:fulfillment";
 
-// One row of an item id/name/title/published tuple for a catalog item that uses or offers a pricing input value.
+// A catalog item that uses or offers a pricing input value, with its id, name, title and published state.
 message CatalogPricingInputCatalogItem {
   string id = 1;
   string name = 2;
@@ -31,7 +31,7 @@ message CatalogPricingInputCatalogItem {
   bool published = 4;
 }
 
-// One distinct (service, dimension, value) tuple in the metered catalog inventory.
+// One distinct combination of service, dimension and value in the metered catalog inventory.
 message CatalogPricingInput {
   // Provider-neutral service name, e.g. "compute_instance" or "cluster".
   string service = 1 [(buf.validate.field).string.min_len = 1];
@@ -49,15 +49,15 @@ message CatalogPricingInputsListRequest {
   optional int32 offset = 1;
   // Maximum results: defaults to 100, capped at 1000. Zero returns only the total count.
   optional int32 limit = 2 [(buf.validate.field).int32.gte = 0];
-  // CEL expression evaluated against each candidate (service, dimension, value) row. See docs/FILTER.md.
+  // CEL expression evaluated against each candidate (service, dimension, value) combination. See docs/FILTER.md.
   optional string filter = 3;
   // Sort order. Defined for parity with other list requests; not yet implemented, same as elsewhere in this API.
   optional string order = 4;
 }
 
 // The REST gateway omits zero-valued fields, including size, total, value, published=false and
-// accepts_any_value=false. The design openapi marks these fields required: this is known contract drift,
-// so clients must not rely on their presence in REST responses.
+// accepts_any_value=false, although the design's OpenAPI marks these fields as required. Clients must not rely on their
+// presence in REST responses.
 message CatalogPricingInputsListResponse {
   int32 size = 1;
   int32 total = 2;

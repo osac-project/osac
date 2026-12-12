@@ -309,12 +309,13 @@ var _ = Describe("The generated contract", func() {
 		Expect(checkable).To(ContainSubstring(hex.EncodeToString(digest[:])))
 	})
 
-	It("publishes the billing account id from v1 on", func() {
+	It("publishes the billing account field with version-specific meanings", func() {
 		reference, checkable := generated(sources)
 		Expect(reference).To(ContainSubstring(
 			"Schema version `v1` and later carry `external_billing_account_id`",
 		))
-		Expect(checkable).To(ContainSubstring(`"external_billing_account_id"`))
+		Expect(reference).To(ContainSubstring("In schema version `v1`:"))
+		Expect(reference).To(ContainSubstring("In schema version `v2`:"))
 
 		var published struct {
 			Definitions map[string]struct {
@@ -322,13 +323,26 @@ var _ = Describe("The generated contract", func() {
 			} `json:"$defs"`
 		}
 		Expect(json.Unmarshal([]byte(checkable), &published)).To(Succeed())
-		var data struct {
-			Properties map[string]json.RawMessage `json:"properties"`
+		Expect(published.Definitions).To(HaveLen(2))
+		for version, expectedMeaning := range map[string]string{
+			"v1": "The provider supplies it; OSAC copies it as given.",
+			"v2": "current CONNECTED billing assignment to an ACTIVE account",
+		} {
+			var data struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+				Required   []string                   `json:"required"`
+			}
+			Expect(json.Unmarshal(published.Definitions[version].Properties["data"], &data)).
+				To(Succeed())
+			property, ok := data.Properties["external_billing_account_id"]
+			Expect(ok).To(BeTrue(), "version %s must carry the optional field", version)
+			var field struct {
+				Description string `json:"description"`
+			}
+			Expect(json.Unmarshal(property, &field)).To(Succeed())
+			Expect(field.Description).To(ContainSubstring(expectedMeaning))
+			Expect(data.Required).NotTo(ContainElement("external_billing_account_id"))
 		}
-		Expect(json.Unmarshal(published.Definitions["v1"].Properties["data"], &data)).
-			To(Succeed())
-		Expect(data.Properties).To(HaveKey("external_billing_account_id"))
-		Expect(published.Definitions).To(HaveLen(1))
 	})
 
 	It("refuses a meter the field registry does not list", func() {

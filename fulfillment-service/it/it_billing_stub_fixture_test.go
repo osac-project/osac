@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -45,16 +46,19 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-// The deployed billing specs point the grpc-server at a TLS stub through the real M360 settings, so they share this
-// fixture and serialize on the controller. The mount paths are hand-patched copies of the chart's, not rendered by it.
+// The deployed billing specs point the grpc-server at a TLS stub through the real M360 settings, and the event
+// publisher at the same provider flag, so they share this fixture and serialize on the controller. The mount paths
+// are hand-patched copies of the chart's, not rendered by it.
 const (
-	billingStubNamespace      = "osac"
-	billingStubDeployment     = "fulfillment-grpc-server"
-	billingStubContainer      = "grpc-server"
-	billingStubCredentialFile = "/etc/fulfillment-grpc-server/billing/credential"
-	billingStubToken          = "stub-token"
-	billingStubOwner          = "osac.openshift.io/it-billing-stub"
-	billingStubRequestTimeout = 10 * time.Second
+	billingStubNamespace           = "osac"
+	billingStubDeployment          = "fulfillment-grpc-server"
+	billingStubContainer           = "grpc-server"
+	billingStubPublisherDeployment = "fulfillment-event-publisher"
+	billingStubPublisherContainer  = "event-publisher"
+	billingStubCredentialFile      = "/etc/fulfillment-grpc-server/billing/credential"
+	billingStubToken               = "stub-token"
+	billingStubOwner               = "osac.openshift.io/it-billing-stub"
+	billingStubRequestTimeout      = 10 * time.Second
 	// billingPollRequestTimeout bounds each call made inside a polling loop, so Eventually can interrupt a stuck
 	// request instead of waiting for the outer spec context.
 	billingPollRequestTimeout = 30 * time.Second
@@ -80,7 +84,8 @@ func configureBillingStub(ctx context.Context, stub *billingstub.Stub, listen, s
 	secretName, caSecretName := "billing-stub-credential-"+suffix, "billing-stub-ca-"+suffix
 	defaultMode := int32(corev1.SecretVolumeSourceDefaultMode)
 	patch := billingStubPatch{
-		owner: suffix,
+		target: billingStubGRPC,
+		owner:  suffix,
 		volumes: []corev1.Volume{
 			{Name: "billing-credential", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{
 				SecretName: secretName, DefaultMode: &defaultMode,
@@ -92,22 +97,31 @@ func configureBillingStub(ctx context.Context, stub *billingstub.Stub, listen, s
 			{Name: "billing-credential", MountPath: "/etc/fulfillment-grpc-server/billing", ReadOnly: true},
 			{Name: "billing-ca", MountPath: "/etc/fulfillment-grpc-server/billing-ca", ReadOnly: true},
 		},
-		env: []corev1.EnvVar{
-			{Name: "OSAC_BILLING_PROVIDER", Value: "m360"},
+		command: []string{
+			"--billing-provider=m360",
 			// The base URL carries the whole path to the provider API; the stub speaks the M360 one.
-			{Name: "OSAC_BILLING_BASE_URL", Value: stubURL + "/api/v1/external"},
-			{Name: "OSAC_BILLING_CREDENTIAL_FILE", Value: billingStubCredentialFile},
-			{Name: "OSAC_BILLING_CA_FILE", Value: "/etc/fulfillment-grpc-server/billing-ca/ca.crt"},
+			"--billing-base-url=" + stubURL + "/api/v1/external",
+			"--billing-credential-file=" + billingStubCredentialFile,
+			"--billing-ca-file=/etc/fulfillment-grpc-server/billing-ca/ca.crt",
 			// The chart's tuning defaults, which it always renders with a provider.
-			{Name: "OSAC_BILLING_RETRY_COUNT", Value: "3"},
-			{Name: "OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD", Value: "5"},
-			{Name: "OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS", Value: "30"},
-			{Name: "OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS", Value: "30"},
+			"--billing-retry-count=3",
+			"--billing-pricing-breaker-failure-threshold=5",
+			"--billing-pricing-breaker-failure-window-seconds=30",
+			"--billing-pricing-breaker-open-seconds=30",
 		},
+	}
+	publisher := billingStubPatch{
+		target:  billingStubPublisher,
+		owner:   suffix,
+		command: []string{"--billing-provider=m360"},
 	}
 	// Register before the first write: a failed request may have been accepted by the API server.
 	var attemptedSecrets []*corev1.Secret
 	DeferCleanup(func(ctx context.Context) error {
+		// Reverse setup order: the publisher was patched last, so it is restored first.
+		if err := publisher.cleanup(ctx, kube, nil); err != nil {
+			return err
+		}
 		if err := patch.cleanup(ctx, kube, attemptedSecrets); err != nil {
 			return err
 		}
@@ -127,7 +141,7 @@ func configureBillingStub(ctx context.Context, stub *billingstub.Stub, listen, s
 	}, NodeTimeout(6*time.Minute))
 
 	current := &appsv1.Deployment{}
-	Expect(kube.Get(ctx, billingDeploymentKey(), current)).To(Succeed())
+	Expect(kube.Get(ctx, patch.target.key(), current)).To(Succeed())
 	Expect(patch.apply(current)).To(Succeed())
 	for _, secret := range []*corev1.Secret{
 		{ObjectMeta: metav1.ObjectMeta{Name: secretName}, Data: map[string][]byte{"token": []byte(billingStubToken)}},
@@ -139,11 +153,17 @@ func configureBillingStub(ctx context.Context, stub *billingstub.Stub, listen, s
 		Expect(kube.Create(ctx, secret)).To(Succeed())
 	}
 	Expect(patch.updateDeployment(ctx, kube, current)).To(Succeed())
-	Expect(rolloutBillingDeployment(ctx, kube)).To(Succeed())
+	Expect(rolloutBillingTarget(ctx, kube, patch.target)).To(Succeed())
+	publisherCurrent := &appsv1.Deployment{}
+	Expect(kube.Get(ctx, publisher.target.key(), publisherCurrent)).To(Succeed())
+	Expect(publisher.apply(publisherCurrent)).To(Succeed())
+	Expect(publisher.updateDeployment(ctx, kube, publisherCurrent)).To(Succeed())
+	Expect(rolloutBillingTarget(ctx, kube, publisher.target)).To(Succeed())
 	waitBillingAPIsReady(ctx)
 }
 
 type billingStubPatch struct {
+	target                       billingStubTarget
 	owner                        string
 	deploymentUID                types.UID
 	deploymentUpdateAcknowledged bool
@@ -152,11 +172,26 @@ type billingStubPatch struct {
 	deploymentSetupRejected bool
 	volumes                 []corev1.Volume
 	mounts                  []corev1.VolumeMount
-	env                     []corev1.EnvVar
+	command                 []string
+}
+
+// billingStubTarget is a fulfillment Deployment the fixture points at the billing stub, with the container it edits.
+type billingStubTarget struct {
+	name      string
+	container string
+}
+
+var (
+	billingStubGRPC      = billingStubTarget{name: billingStubDeployment, container: billingStubContainer}
+	billingStubPublisher = billingStubTarget{name: billingStubPublisherDeployment, container: billingStubPublisherContainer}
+)
+
+func (t billingStubTarget) key() crclient.ObjectKey {
+	return crclient.ObjectKey{Namespace: billingStubNamespace, Name: t.name}
 }
 
 func billingDeploymentKey() crclient.ObjectKey {
-	return crclient.ObjectKey{Namespace: billingStubNamespace, Name: billingStubDeployment}
+	return billingStubGRPC.key()
 }
 
 func (p *billingStubPatch) updateDeployment(ctx context.Context, kube crclient.Client, deployment *appsv1.Deployment) error {
@@ -172,7 +207,7 @@ func (p *billingStubPatch) updateDeployment(ctx context.Context, kube crclient.C
 			return err
 		}
 		rejected = true
-		current, readErr := readBillingDeployment(ctx, kube)
+		current, readErr := readBillingDeployment(ctx, kube, p.target)
 		if readErr != nil {
 			return readErr
 		}
@@ -204,17 +239,17 @@ func (p billingStubPatch) edit(template *corev1.PodTemplateSpec, add bool) error
 	if err := editBillingStubEntries(&pod.Volumes, p.volumes, func(v corev1.Volume) string { return v.Name }, add); err != nil {
 		return fmt.Errorf("billing stub volumes: %w", err)
 	}
-	index := slices.IndexFunc(pod.Containers, func(c corev1.Container) bool { return c.Name == billingStubContainer })
+	index := slices.IndexFunc(pod.Containers, func(c corev1.Container) bool { return c.Name == p.target.container })
 	if index < 0 && add {
-		return fmt.Errorf("Deployment is missing container %q", billingStubContainer)
+		return fmt.Errorf("Deployment is missing container %q", p.target.container)
 	}
 	if index >= 0 {
 		container := &pod.Containers[index]
 		if err := editBillingStubEntries(&container.VolumeMounts, p.mounts, func(m corev1.VolumeMount) string { return m.MountPath }, add); err != nil {
 			return fmt.Errorf("billing stub volume mounts: %w", err)
 		}
-		if err := editBillingStubEntries(&container.Env, p.env, func(e corev1.EnvVar) string { return e.Name }, add); err != nil {
-			return fmt.Errorf("billing stub environment: %w", err)
+		if err := editBillingStubEntries(&container.Command, p.command, billingFlagName, add); err != nil {
+			return fmt.Errorf("billing stub command: %w", err)
 		}
 	}
 	if add {
@@ -226,6 +261,12 @@ func (p billingStubPatch) edit(template *corev1.PodTemplateSpec, add bool) error
 		delete(template.Annotations, billingStubOwner)
 	}
 	return nil
+}
+
+// billingFlagName returns the flag name of a command argument, so a flag is matched whatever its value.
+func billingFlagName(arg string) string {
+	name, _, _ := strings.Cut(arg, "=")
+	return name
 }
 
 // Add only absent entries, and remove only exact fixture entries. A concurrent edit to a fixture entry
@@ -254,7 +295,7 @@ func (p billingStubPatch) cleanup(ctx context.Context, kube crclient.Client, sec
 		if err := p.restore(ctx, kube); err != nil {
 			return fmt.Errorf("restore billing stub Deployment (retaining fixture Secrets): %w", err)
 		}
-		if err := rolloutBillingDeployment(ctx, kube); err != nil {
+		if err := rolloutBillingTarget(ctx, kube, p.target); err != nil {
 			return fmt.Errorf("wait for restored billing stub Deployment (retaining fixture Secrets): %w", err)
 		}
 	}
@@ -269,7 +310,7 @@ func (p billingStubPatch) cleanup(ctx context.Context, kube crclient.Client, sec
 
 func (p billingStubPatch) restore(ctx context.Context, kube crclient.Client) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		deployment, err := readBillingDeployment(ctx, kube)
+		deployment, err := readBillingDeployment(ctx, kube, p.target)
 		if err != nil {
 			return err
 		}
@@ -306,7 +347,7 @@ func (p billingStubPatch) deleteSecret(ctx context.Context, kube crclient.Client
 	}
 
 	// Recheck the live template right before each delete; Kubernetes provides no atomic cross-object precondition.
-	deployment, err := readBillingDeployment(ctx, kube)
+	deployment, err := readBillingDeployment(ctx, kube, p.target)
 	if err != nil {
 		return fmt.Errorf("cannot verify that the Deployment no longer references the Secret: %w", err)
 	}
@@ -326,11 +367,11 @@ func (p billingStubPatch) deleteSecret(ctx context.Context, kube crclient.Client
 	}))
 }
 
-func readBillingDeployment(ctx context.Context, kube crclient.Client) (*appsv1.Deployment, error) {
+func readBillingDeployment(ctx context.Context, kube crclient.Client, target billingStubTarget) (*appsv1.Deployment, error) {
 	ctx, cancel := context.WithTimeout(ctx, billingStubRequestTimeout)
 	defer cancel()
 	current := &appsv1.Deployment{}
-	return current, kube.Get(ctx, billingDeploymentKey(), current)
+	return current, kube.Get(ctx, target.key(), current)
 }
 
 // waitBillingAPIsReady waits for both proxied API paths after the rollout without warming billing discovery or
@@ -368,8 +409,13 @@ func waitBillingAPIsReady(ctx context.Context) {
 
 // rolloutBillingDeployment waits until the grpc-server deployment's current generation is fully rolled out.
 func rolloutBillingDeployment(ctx context.Context, kube crclient.Client) error {
+	return rolloutBillingTarget(ctx, kube, billingStubGRPC)
+}
+
+// rolloutBillingTarget waits until the target deployment's current generation is fully rolled out.
+func rolloutBillingTarget(ctx context.Context, kube crclient.Client, target billingStubTarget) error {
 	return wait.PollUntilContextTimeout(ctx, time.Second, 3*time.Minute, true, func(ctx context.Context) (bool, error) {
-		current, err := readBillingDeployment(ctx, kube)
+		current, err := readBillingDeployment(ctx, kube, target)
 		if err != nil {
 			return false, err
 		}

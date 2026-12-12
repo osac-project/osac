@@ -355,6 +355,7 @@ func TestTwoRelaysSendEachHeartbeatOnce(t *testing.T) {
 // the relay sends at the topic's end, but the stored offset must not jump past the backlog
 // catch-up has not read, so a later round still replays those heartbeats as corrections.
 func TestRelayDoesNotAdvancePastUnreadHeartbeats(t *testing.T) {
+	base := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	tenant := "relay-restore"
 	store := relayStore(t, tenant)
 

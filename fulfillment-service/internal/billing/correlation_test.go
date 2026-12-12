@@ -104,22 +104,20 @@ var _ = Describe("ResolveAccountCorrelationID", func() {
 			Expect(fake.capabilityQueries).To(BeZero(), "resolution must not query a write capability")
 			Expect(fake.writes).To(BeZero(), "resolution must never invoke a provider setter")
 			Expect(err).ToNot(HaveOccurred())
-			if expectValue == "" {
-				Expect(res.Value).ToNot(BeEmpty())
-				Expect(res.Value).ToNot(Equal(acctID))
-				Expect(res.Value).ToNot(Equal(providerAcctID))
-			} else {
-				Expect(res.Value).To(Equal(expectValue))
-			}
+			Expect(res.Value).To(Equal(expectValue))
 			Expect(res.ProviderMatches).To(Equal(expectMatches))
 			Expect(fake.Count("GetAccount")).To(Equal(1))
 			Expect(fake.Count("CorrelationValue")).To(BeZero())
-			Expect(fake.Count("ListAccounts")).To(Equal(1))
+			expectedScans := 1
+			if expectValue == "" {
+				expectedScans = 0
+			}
+			Expect(fake.Count("ListAccounts")).To(Equal(expectedScans))
 			value, _, err := fake.CorrelationValue(ctx, ref)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(value).To(Equal(providerExternalID), "provider bytes must remain unchanged")
 		},
-		Entry("both absent: generates locally and remains pending", "", "", "", 0),
+		Entry("neither side set: remains empty and pending", "", "", "", 0),
 		Entry("provider-only: adopts the exact provider value", "ext-1", "", "ext-1", 1),
 		Entry("local-only: retains the local value and remains pending", "", "osac-1", "osac-1", 0),
 		Entry("both equal: retains the established value", "same-1", "same-1", "same-1", 1),
@@ -138,13 +136,22 @@ var _ = Describe("ResolveAccountCorrelationID", func() {
 		Entry("blank local is absent", "provider", " \t\n", "provider", 1),
 	)
 
-	It("generates fresh values when both sides are blank", func() {
-		first, err := billing.ResolveAccountCorrelationID(ctx, input(newFake(" \t"), "\n"))
+	It("leaves both-absent resolution empty without duplicate lookup or provider scan", func() {
+		adapter := &carrierPagesAdapter{Fake: newFake(""), pages: []billing.AccountPage{{}}}
+		account := input(adapter, "")
+		duplicateChecks := 0
+		account.LocalDuplicate = func(context.Context, string, string) (bool, error) {
+			duplicateChecks++
+			return false, nil
+		}
+
+		res, err := billing.ResolveAccountCorrelationID(ctx, account)
 		Expect(err).ToNot(HaveOccurred())
-		second, err := billing.ResolveAccountCorrelationID(ctx, input(newFake(""), ""))
-		Expect(err).ToNot(HaveOccurred())
-		Expect(first.Value).ToNot(BeEmpty())
-		Expect(second.Value).ToNot(Equal(first.Value))
+		Expect(res).To(Equal(billing.Resolution{}))
+		Expect(duplicateChecks).To(BeZero())
+		Expect(adapter.filters).To(BeEmpty())
+		Expect(adapter.Count("ListAccounts")).To(BeZero())
+		Expect(adapter.Count("GetAccount")).To(Equal(1))
 	})
 
 	DescribeTable("rejects unequal established values without scanning or changing either side",
@@ -179,35 +186,6 @@ var _ = Describe("ResolveAccountCorrelationID", func() {
 		Entry("local-only", "", " value "),
 	)
 
-	DescribeTable("bounds local generation collisions to five attempts",
-		func(collisions int, success bool) {
-			fake := newFake("")
-			account := input(fake, "")
-			candidates := []string{}
-			account.LocalDuplicate = func(_ context.Context, value, exclude string) (bool, error) {
-				Expect(exclude).To(Equal(acctID))
-				Expect(value).ToNot(BeEmpty())
-				Expect(candidates).ToNot(ContainElement(value))
-				candidates = append(candidates, value)
-				return len(candidates) <= collisions, nil
-			}
-			res, err := billing.ResolveAccountCorrelationID(ctx, account)
-			Expect(candidates).To(HaveLen(min(collisions+1, 5)))
-			Expect(fake.Count("GetAccount")).To(Equal(1))
-			if success {
-				Expect(err).ToNot(HaveOccurred())
-				Expect(res).To(Equal(billing.Resolution{Value: candidates[len(candidates)-1]}))
-				Expect(fake.Count("ListAccounts")).To(Equal(1))
-			} else {
-				expectReason(res, err, billing.ReasonAccountCorrelationConflict)
-				Expect(fake.Count("ListAccounts")).To(BeZero())
-			}
-		},
-		Entry("retries twice", 2, true),
-		Entry("succeeds on the fifth", 4, true),
-		Entry("exhausts five collisions", 5, false),
-	)
-
 	DescribeTable("returns no partial result on a local lookup error",
 		func(providerValue, localValue string) {
 			fake := newFake(providerValue)
@@ -219,7 +197,6 @@ var _ = Describe("ResolveAccountCorrelationID", func() {
 			Expect(err).To(MatchError(lookupErr))
 			Expect(fake.Count("ListAccounts")).To(BeZero())
 		},
-		Entry("generated", "", ""),
 		Entry("adopted", "provider", ""),
 		Entry("retained", "", "local"),
 	)
@@ -270,9 +247,6 @@ var _ = Describe("ResolveAccountCorrelationID", func() {
 		Entry("local-only: foreign sole carrier", "local", "acct-2", 1),
 		Entry("local-only: contradictory selected sole carrier", "local", providerAcctID, 1),
 		Entry("local-only: multiple carriers", "local", "acct-2", 2),
-		Entry("generated: foreign sole carrier", "", "acct-2", 1),
-		Entry("generated: contradictory selected sole carrier", "", providerAcctID, 1),
-		Entry("generated: multiple carriers", "", "acct-2", 2),
 	)
 
 	DescribeTable("keeps established values pending when the complete list has no carrier",
@@ -353,9 +327,10 @@ var _ = Describe("ResolveAccountCorrelationID", func() {
 
 	It("retains the persisted local token on revalidation without assuming external remediation", func() {
 		fake := newFake("")
-		first, err := billing.ResolveAccountCorrelationID(ctx, input(fake, ""))
+		first, err := billing.ResolveAccountCorrelationID(ctx, input(fake, "discovered-token"))
 		Expect(err).ToNot(HaveOccurred())
-		second, err := billing.ResolveAccountCorrelationID(ctx, input(fake, first.Value))
+		Expect(first).To(Equal(billing.Resolution{Value: "discovered-token"}))
+		second, err := billing.ResolveAccountCorrelationID(ctx, input(fake, "discovered-token"))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(second).To(Equal(first))
 		remediated, err := billing.ResolveAccountCorrelationID(ctx, input(newFake(first.Value), first.Value))
@@ -372,14 +347,5 @@ var _ = Describe("ResolveAccountCorrelationID", func() {
 		Expect(err2).To(Equal(err1))
 		Expect(strings.Contains(err1.Error(), "super-secret-correlation-value")).To(BeFalse())
 		Expect(strings.Contains(err1.Error(), "a-different-value")).To(BeFalse())
-	})
-})
-
-var _ = Describe("NewCorrelationValue", func() {
-	It("returns a non-empty, unique value each call", func() {
-		a := billing.NewCorrelationValue()
-		b := billing.NewCorrelationValue()
-		Expect(a).ToNot(BeEmpty())
-		Expect(a).ToNot(Equal(b))
 	})
 })

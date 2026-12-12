@@ -52,6 +52,7 @@ import "osac/private/v1/service_account_type.proto";
 import "osac/private/v1/storage_backend_type.proto";
 import "osac/private/v1/storage_tier_type.proto";
 import "osac/private/v1/subnet_type.proto";
+import "osac/private/v1/tenant_billing_assignment_type.proto";
 import "osac/private/v1/user_type.proto";
 import "osac/private/v1/virtual_network_type.proto";
 import "osac/private/v1/volume_type.proto";
@@ -76,6 +77,9 @@ message Event {
   // Opaque billing account identifier for the event's tenant. Optional.
   // Stamped by the publisher from the tenant record. Omitted from the public API.
   optional string external_billing_id = 40 [(cleanapi.field).private = true];
+
+  // State of the tenant's external_billing_account_id attribution.
+  optional TenantBillingState billing_state = 46 [(cleanapi.field).private = true];
 
   // Payload of the event.
   oneof payload {

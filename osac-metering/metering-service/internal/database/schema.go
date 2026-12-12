@@ -35,9 +35,10 @@ const schemaSQL = `
 -- on topic generation 0:
 --   ('acme', 'ComputeInstance', 'vm-7', 'status.state', '2026-10-05 10:00:00Z', 'RUNNING', 42, 0)
 --
--- A tenant's external billing account is a row here too: resource_type Tenant,
--- resource_id the tenant name, field external_billing_id. The round copies the
--- latest value onto heartbeats. That row is not a billable resource.
+-- A tenant's external billing account and billing state are rows here too: resource_type
+-- Tenant, resource_id the tenant name, fields external_billing_id and billing_state. The
+-- round copies the account onto heartbeats while the state is connected. Those rows are
+-- not billable resources.
 CREATE TABLE IF NOT EXISTS history (
     tenant        TEXT        NOT NULL,
     resource_type TEXT        NOT NULL,

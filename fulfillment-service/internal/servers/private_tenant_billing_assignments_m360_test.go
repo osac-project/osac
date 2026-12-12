@@ -474,9 +474,9 @@ var _ = Describe("Private tenant billing assignments with the real M360 adapter"
 		Expect(observedAt).To(BeTemporally("==", seededAt))
 	})
 
-	It("keeps a generated attribution token out of the debug SQL log", func() {
-		// The account has no provider externalId, so assignment generates the token and runs the local-duplicate lookup.
-		stub = billingstub.New(billingfake.Scenario{Accounts: []billingfake.AccountSpec{activeAccount(nativeOne, "Acme", "")}})
+	It("keeps an adopted attribution token out of the debug SQL log", func() {
+		const expectedToken = "provider-token-for-sql-log-check"
+		stub = billingstub.New(billingfake.Scenario{Accounts: []billingfake.AccountSpec{activeAccount(nativeOne, "Acme", expectedToken)}})
 		Expect(stub.Start("127.0.0.1:0")).To(Succeed())
 		DeferCleanup(stub.Close)
 		seededAt = seedAccount(accountID, nativeOne, "")
@@ -494,11 +494,11 @@ var _ = Describe("Private tenant billing assignments with the real M360 adapter"
 		created, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, accountID, "asg-logged"))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(created.GetObject().GetStatus().GetConnectionState()).To(Equal(
-			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED))
 		var token string
 		Expect(testPool.QueryRow(ctx, `select coalesce(data->'status'->>'external_billing_account_id', '') from billing_accounts where id = $1`, accountID).
 			Scan(&token)).To(Succeed())
-		Expect(token).ToNot(BeEmpty())
+		Expect(token).To(Equal(expectedToken))
 		Expect(logs.String()).To(ContainSubstring("Running SQL operation"), "the DAO's debug SQL log must be captured")
 		Expect(logs.String()).NotTo(ContainSubstring(token), "the attribution token must not reach the SQL log")
 	})

@@ -43,7 +43,9 @@ type HeartbeatData struct {
 	// RulesRevision is the revision whose rules produced the heartbeat.
 	RulesRevision string `json:"rules_revision"`
 
-	// ExternalBillingAccountID is the tenant's external billing account, when one is set.
+	// ExternalBillingAccountID is the token on the tenant's current CONNECTED assignment
+	// to an ACTIVE account, or the token the tenant carries while billing is off and no
+	// assignment exists.
 	ExternalBillingAccountID *string `json:"external_billing_account_id,omitempty"`
 }
 

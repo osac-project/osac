@@ -111,6 +111,8 @@ const (
 	ReasonPreparingInfrastructure = "PreparingInfrastructure"
 	// ReasonControlPlaneStarting indicates the hosted control plane is starting up.
 	ReasonControlPlaneStarting = "ControlPlaneStarting"
+	// ReasonControlPlaneUnavailable indicates the hosted control plane is unavailable.
+	ReasonControlPlaneUnavailable = "ControlPlaneUnavailable"
 	// ReasonWorkersJoining indicates worker nodes are joining the cluster.
 	ReasonWorkersJoining = "WorkersJoining"
 	// ReasonSSHKeyResolutionPending indicates the cluster's registered SSH-key

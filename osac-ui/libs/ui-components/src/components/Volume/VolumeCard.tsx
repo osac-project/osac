@@ -16,6 +16,7 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import { VolumeAccessModeLabel } from './VolumeAccessModeLabel';
 import VolumeActionsMenu from './VolumeActionsMenu';
+import VolumeOwnerDetails from './VolumeOwnerDetails';
 import { VolumeStatusLabel } from './VolumeStatusLabel';
 import { formatSizeGib } from '../../utils/detailFormatters';
 import { Timestamp } from '../Primitives/Timestamp';
@@ -42,6 +43,7 @@ const VolumeCard = ({ volume }: VolumeCardProps) => {
               {volume.metadata?.project || t('Default')}
             </DescriptionListDescription>
           </DescriptionListGroup>
+          <VolumeOwnerDetails owner={volume.spec?.owner} />
           <DescriptionListGroup>
             <DescriptionListTerm>{t('Storage Tier')}</DescriptionListTerm>
             <DescriptionListDescription>

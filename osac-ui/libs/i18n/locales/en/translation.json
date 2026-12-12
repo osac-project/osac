@@ -993,6 +993,8 @@
   "Override": "Override",
   "Override ({{unit}})": "Override ({{unit}})",
   "Overview": "Overview",
+  "Owner": "Owner",
+  "Owner Type": "Owner Type",
   "Ownership mode": "Ownership mode",
   "Page {{page}} of {{pages}}": "Page {{page}} of {{pages}}",
   "Parent project": "Parent project",

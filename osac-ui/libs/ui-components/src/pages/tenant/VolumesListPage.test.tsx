@@ -212,18 +212,19 @@ describe('VolumesListPage', () => {
   });
 
   describe('filters', () => {
-    it('sends a CEL filter when filtering volumes by state', async () => {
+    it.each([
+      ['Failed', VolumeState.FAILED],
+      ['Pending', VolumeState.PENDING],
+    ])('sends a CEL filter when filtering volumes by %s', async (label, state) => {
       const { user } = renderPage();
 
       await screen.findByRole('link', { name: 'web-vol' });
 
       await user.click(screen.getByRole('button', { name: 'All states' }));
-      await user.click(screen.getByRole('checkbox', { name: 'Failed' }));
-
-      const expected = buildVolumeListFilter(undefined, [VolumeState.FAILED], '');
+      await user.click(screen.getByRole('checkbox', { name: label }));
 
       await waitFor(() => {
-        expect(getVolumeListFilter()).toBe(expected);
+        expect(getVolumeListFilter()).toBe(`this.status.state in [${state}]`);
       });
     });
 

@@ -9,6 +9,11 @@ import { renderWithProviders } from '../../test-utils/TestProviders';
 const getLabel = (text: string) => screen.getByText(text).closest('.pf-v6-c-label');
 
 describe('VolumeStatusLabel', () => {
+  it('maps PENDING to Pending', () => {
+    renderWithProviders(<VolumeStatusLabel state={VolumeState.PENDING} />);
+    expect(screen.getByText('Pending')).toBeInTheDocument();
+  });
+
   it('maps CREATING to progressing/Creating with blue label', () => {
     renderWithProviders(<VolumeStatusLabel state={VolumeState.CREATING} />);
     expect(screen.getByText('Creating')).toBeInTheDocument();

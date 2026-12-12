@@ -1806,9 +1806,9 @@ python-keystoneclient==5.8.0 \
     --hash=sha256:3ca87c67c404298ce862310b569f545a58acf75cd5685094c82f35320b3a355d
     # via
     #   python-openstackclient
-python-novaclient==17.4.0 \
-    --hash=sha256:47c33f896d72ce7229d82c9aa77db2dda89543688494a2d0b9d7c9815878af7b \
-    --hash=sha256:bca1a3899c0ecf0f63a9b3e97c5d56557186bece1e2a585b26d7c5727d461822
+python-novaclient==17.7.0 \
+    --hash=sha256:4ebc27f4ce06c155b8e991a44463b9358596e6856cf171c9af8dc7568d868bed \
+    --hash=sha256:7f3cbe33a65f8fc3be4d34b29c09c16f50faa5465fd78fc9615b03c1880a8e6b
     # via
     #   python-esiclient
 python-openstackclient==9.0.0 \

@@ -31,6 +31,14 @@
   dir: osac-notifications
   cmd: ginkgo run -r ./internal
   filters: [code, unit-tests-osac-notifications]
+# The chart contract tests, the driver and fulfillment client tests, and the CSI sanity suite. ginkgo run also runs the
+# plain Go tests.
+- id: Unit tests (osac-csi-driver)
+  group: unit
+  kind: go-unit
+  dir: osac-csi-driver
+  cmd: ginkgo run -r .
+  filters: [code, unit-tests-osac-csi-driver]
 - id: Unit tests (osac-metering/adapters)
   group: unit
   kind: go-unit

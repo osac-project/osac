@@ -1,0 +1,70 @@
+---
+# Entry point for the cluster storage job: adds what a VAST NFS tier needs
+# before its StorageClass is created on a guest cluster.
+#   Hub:   the VAST NFS controller, in the csi-backends release all tenants
+#          share. A controller that already runs is left as it is, whoever
+#          deployed it.
+#   Guest: the VAST NFS node plugin, in the guest node release of the CSI
+#          install job. The upgrade starts from the release's live values.
+#
+# Does nothing when the guest has no guest node release, that is, when the CSI
+# install job did not run for this cluster. The StorageClass step then reports
+# the missing CSI driver.
+#
+# Inputs:
+#   cluster_csi_install_guest_kubeconfig  path to the guest kubeconfig
+# Hub tasks use the default kubeconfig.
+
+- name: Read the guest node release
+  kubernetes.core.helm_info:
+    kubeconfig: "{{ cluster_csi_install_guest_kubeconfig }}"
+    release_name: "{{ cluster_csi_install_node_release }}"
+    release_namespace: "{{ cluster_csi_install_guest_namespace }}"
+  register: _cluster_csi_install_vast_nfs_release
+
+- name: Add VAST NFS to the hub and the guest
+  when: _cluster_csi_install_vast_nfs_release.status is defined
+  block:
+    - name: Read the VAST NFS controller on the hub
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: vast-csi-controller-nfs
+        namespace: osac-csi-backends
+      register: _cluster_csi_install_vast_nfs_controller
+
+    - name: Enable the VAST NFS controller in the csi-backends release
+      when: _cluster_csi_install_vast_nfs_controller.resources | length == 0
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+        tasks_from: ensure_csi_backends.yaml
+      vars:
+        _unique_providers: [vast]
+        storage_provider_csi_backends_enabled: true
+        storage_provider_csi_backends_vast_protocols:
+          nfs:
+            enabled: true
+        # Both charts are published together, so one pin covers them.
+        storage_provider_csi_backends_chart_version: "{{ cluster_csi_install_chart_version }}"
+
+    - name: Add the VAST NFS node plugin to the guest node release
+      kubernetes.core.helm:
+        kubeconfig: "{{ cluster_csi_install_guest_kubeconfig }}"
+        release_name: "{{ cluster_csi_install_node_release }}"
+        chart_ref: "{{ cluster_csi_install_chart_ref }}"
+        chart_version: "{{ cluster_csi_install_chart_version | default(omit, true) }}"
+        release_namespace: "{{ cluster_csi_install_guest_namespace }}"
+        create_namespace: false
+        wait: true
+        wait_timeout: 5m
+        # Block is turned off explicitly: the chart enables it by default once
+        # VAST is enabled, and CLaaS does not support VAST block.
+        values: >-
+          {{ (_cluster_csi_install_vast_nfs_release.status['values'] | default({}, true))
+             | combine({'vendors': {'vast': {'enabled': true,
+                                             'protocols': {'nfs': {'enabled': true},
+                                                           'block': {'enabled': false}}}}},
+                       recursive=True) }}
+
+    - name: Wait until the guest node plugins are ready on every node
+      ansible.builtin.include_tasks: guest_ready.yaml

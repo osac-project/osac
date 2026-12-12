@@ -73,4 +73,17 @@
     wait: true
     wait_timeout: 5m
     values: "{{ _osac_csi_driver_helm_values }}"
+  # no_log keeps the caller's osac_csi_driver_extra_values out of the job log;
+  # the next task reports Helm's error output without them.
   no_log: true
+  register: _osac_csi_driver_helm
+  ignore_errors: true  # noqa: ignore-errors
+
+- name: Fail with Helm's error when the OSAC CSI driver deploy failed
+  ansible.builtin.fail:
+    msg: >-
+      Helm deploy of the OSAC CSI driver release '{{ osac_csi_driver_helm_release }}'
+      in namespace '{{ osac_csi_driver_namespace }}' failed:
+      {{ _osac_csi_driver_helm.stderr | default('', true)
+         or 'no Helm error output; rerun with no_log disabled to see the module result' }}
+  when: _osac_csi_driver_helm is failed

@@ -20,6 +20,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -682,10 +683,90 @@ func (t *Tool) SimulateOIDCLogin(ctx context.Context, idpAlias, username, passwo
 	return t.simulateOIDCLoginWithRequestParams(ctx, "osac-cli", "http://localhost", "", idpAlias, username, password, nil, nil)
 }
 
+const mcpIntegrationClientID = "osac-it-mcp-client"
+
+func (t *Tool) ensureMCPIntegrationClient(ctx context.Context, resourceURL string) error {
+	code, body, err := t.KeycloakAdminRequest(
+		ctx, http.MethodGet, "/clients?clientId="+url.QueryEscape(mcpIntegrationClientID)+"&exact=true", nil,
+	)
+	if err != nil {
+		return fmt.Errorf("look up Keycloak MCP integration client: %w", err)
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("look up Keycloak MCP integration client: HTTP %d: %s", code, body)
+	}
+
+	var clients []map[string]any
+	if err := json.Unmarshal(body, &clients); err != nil {
+		return fmt.Errorf("decode Keycloak MCP integration client: %w", err)
+	}
+	if len(clients) > 1 {
+		return fmt.Errorf("expected at most one Keycloak MCP integration client, got %d", len(clients))
+	}
+
+	payload := map[string]any{
+		"clientId":                  mcpIntegrationClientID,
+		"name":                      "OSAC MCP integration test client",
+		"description":               "Public client used by deployed MCP integration tests",
+		"enabled":                   true,
+		"protocol":                  "openid-connect",
+		"publicClient":              true,
+		"standardFlowEnabled":       true,
+		"implicitFlowEnabled":       false,
+		"directAccessGrantsEnabled": false,
+		"serviceAccountsEnabled":    false,
+		"fullScopeAllowed":          true,
+		"redirectUris":              []string{"http://localhost:8091/callback"},
+		"defaultClientScopes":       []string{"groups", "basic", "username", "organization", "roles", "osac-api"},
+		"attributes":                map[string]string{"pkce.code.challenge.method": "S256"},
+		"protocolMappers": []map[string]any{{
+			"name":            "mcp-resource-audience",
+			"protocol":        "openid-connect",
+			"protocolMapper":  "oidc-audience-mapper",
+			"consentRequired": false,
+			"config": map[string]string{
+				"included.client.audience": resourceURL,
+				"id.token.claim":           "false",
+				"access.token.claim":       "true",
+			},
+		}},
+	}
+
+	if len(clients) == 0 {
+		code, body, err = t.KeycloakAdminRequest(ctx, http.MethodPost, "/clients", payload)
+		if err != nil {
+			return fmt.Errorf("create Keycloak MCP integration client: %w", err)
+		}
+		if code != http.StatusCreated {
+			return fmt.Errorf("create Keycloak MCP integration client: HTTP %d: %s", code, body)
+		}
+		return nil
+	}
+
+	clientID, ok := clients[0]["id"].(string)
+	if !ok || clientID == "" {
+		return errors.New("keycloak MCP integration client has no internal ID")
+	}
+	payload["id"] = clientID
+	code, body, err = t.KeycloakAdminRequest(ctx, http.MethodPut, "/clients/"+url.PathEscape(clientID), payload)
+	if err != nil {
+		return fmt.Errorf("update Keycloak MCP integration client: %w", err)
+	}
+	if code != http.StatusNoContent && code != http.StatusOK {
+		return fmt.Errorf("update Keycloak MCP integration client: HTTP %d: %s", code, body)
+	}
+	return nil
+}
+
 // SimulateMCPLogin obtains a user token for the deployed MCP resource using
-// the public development client and the same PKCE flow used by an MCP client.
+// a test-only public client and the same PKCE flow used by an MCP client.
 func (t *Tool) SimulateMCPLogin(ctx context.Context, resourceURL, username, password string) (string, error) {
-	return t.simulateOIDCLoginWithRequestParams(ctx, "osac-mcp-client", "http://localhost:8091/callback", resourceURL, "", username, password, nil, nil)
+	if err := t.ensureMCPIntegrationClient(ctx, resourceURL); err != nil {
+		return "", err
+	}
+	return t.simulateOIDCLoginWithRequestParams(
+		ctx, mcpIntegrationClientID, "http://localhost:8091/callback", resourceURL, "", username, password, nil, nil,
+	)
 }
 
 func (t *Tool) simulateOIDCLogin(ctx context.Context, clientID, callbackBase, resourceURL, idpAlias, username, password string) (string, error) {

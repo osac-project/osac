@@ -380,17 +380,17 @@ type publishTarget struct {
 // resolvePublishTarget determines the backend, protocol, vendor-side volume id
 // and the volume context to forward for a publish request.
 //
-// Without a configured tenant it prefers the request's volume context and falls
-// back to the fulfillment service when the backend or vendor volume id is
-// missing; the protocol is then taken from the record if the context has none.
-// An empty protocol routes to the bare backend key. That is safe because every
-// volume context this driver creates carries "osac.protocol", and no VAST NFS
-// volume can lack it: the VAST provisioner rejected NFS until protocol-aware
-// provisioning existed, so a context without a protocol belongs to a backend
-// that has always routed on its bare key. With a configured tenant
-// the volume context is not trusted, because a PV's attributes are chosen on
-// the guest: everything comes from the fulfillment record, and a volume owned
-// by another tenant is reported as not found.
+// Without a configured tenant it prefers the request's volume context and takes
+// any value the context lacks from the fulfillment record. Volume contexts this
+// driver creates carry the backend, protocol and vendor volume id, so only
+// other contexts, such as a hand-written PV's, need the lookup.
+//
+// With a configured tenant the volume context is not trusted, because a PV's
+// attributes are chosen on the guest: everything comes from the fulfillment
+// record, and a volume owned by another tenant is reported as not found.
+//
+// The protocol is empty only when the record has none; it then routes to the
+// bare backend key.
 func (c *ControllerServer) resolvePublishTarget(ctx context.Context, req *csi.ControllerPublishVolumeRequest) (publishTarget, error) {
 	if c.tenant != "" {
 		vol, err := c.volumes.GetVolume(ctx, req.GetVolumeId())
@@ -419,7 +419,7 @@ func (c *ControllerServer) resolvePublishTarget(ctx context.Context, req *csi.Co
 		vendorVolumeID: vctx["osac.volume-id"],
 		volumeContext:  vctx,
 	}
-	if target.backend != "" && target.vendorVolumeID != "" {
+	if target.backend != "" && target.protocol != "" && target.vendorVolumeID != "" {
 		return target, nil
 	}
 

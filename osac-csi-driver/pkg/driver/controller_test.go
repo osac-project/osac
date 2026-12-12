@@ -717,6 +717,7 @@ func TestControllerPublishVolume_Success(t *testing.T) {
 		VolumeContext: map[string]string{
 			"osac.backend":   "test-backend",
 			"osac.volume-id": "vendor-vol-1",
+			"osac.protocol":  "nfs",
 		},
 	})
 	if err != nil {
@@ -806,6 +807,7 @@ func TestControllerPublishVolume_UnknownBackend(t *testing.T) {
 		VolumeContext: map[string]string{
 			"osac.backend":   "test-backend",
 			"osac.volume-id": "vendor-vol-1",
+			"osac.protocol":  "nfs",
 		},
 	})
 	assertCode(t, err, codes.NotFound)
@@ -842,6 +844,7 @@ func TestControllerPublishVolume_AlreadyExistsIsSuccess(t *testing.T) {
 		VolumeContext: map[string]string{
 			"osac.backend":   "test-backend",
 			"osac.volume-id": "vendor-vol-1",
+			"osac.protocol":  "nfs",
 		},
 	})
 	if err != nil {
@@ -864,6 +867,7 @@ func TestControllerPublishVolume_UnimplementedIsSuccess(t *testing.T) {
 		VolumeContext: map[string]string{
 			"osac.backend":   "test-backend",
 			"osac.volume-id": "vendor-vol-1",
+			"osac.protocol":  "nfs",
 		},
 	})
 	if err != nil {
@@ -885,6 +889,7 @@ func TestControllerPublishVolume_Error(t *testing.T) {
 		VolumeContext: map[string]string{
 			"osac.backend":   "test-backend",
 			"osac.volume-id": "vendor-vol-1",
+			"osac.protocol":  "nfs",
 		},
 	})
 	assertCode(t, err, codes.Unavailable)
@@ -903,6 +908,7 @@ func TestControllerPublishVolume_NoAttachBackendIsNoop(t *testing.T) {
 		VolumeContext: map[string]string{
 			"osac.backend":   "lvms",
 			"osac.volume-id": "vendor-vol-1",
+			"osac.protocol":  "block",
 		},
 	})
 	if err != nil {

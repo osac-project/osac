@@ -2221,7 +2221,7 @@ jobs:
       run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
     - name: Log in to Konflux cluster
-      uses: redhat-actions/oc-login@2a1614bc977c054c8786c8e35fc9534bd0ddc156  # v2.0.1
+      uses: redhat-actions/oc-login@ad12965c3baefb67c5cbfbba663880e007acd965  # v2.0.2
       with:
         openshift_server_url: ${{ vars.KONFLUX_API_URL }}
         openshift_token: ${{ secrets.KONFLUX_SA_TOKEN }}
@@ -2531,7 +2531,7 @@ jobs:
       run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
     - name: Log in to Konflux cluster
-      uses: redhat-actions/oc-login@2a1614bc977c054c8786c8e35fc9534bd0ddc156  # v2.0.1
+      uses: redhat-actions/oc-login@ad12965c3baefb67c5cbfbba663880e007acd965  # v2.0.2
       with:
         openshift_server_url: ${{ vars.KONFLUX_API_URL }}
         openshift_token: ${{ secrets.KONFLUX_SA_TOKEN }}
@@ -2768,7 +2768,7 @@ jobs:
         path: konflux-build-fragments
 
     - name: Log in to Konflux cluster
-      uses: redhat-actions/oc-login@2a1614bc977c054c8786c8e35fc9534bd0ddc156  # v2.0.1
+      uses: redhat-actions/oc-login@ad12965c3baefb67c5cbfbba663880e007acd965  # v2.0.2
       with:
         openshift_server_url: ${{ vars.KONFLUX_API_URL }}
         openshift_token: ${{ secrets.KONFLUX_SA_TOKEN }}
@@ -3599,7 +3599,7 @@ jobs:
         path: konflux-chart-build-fragments
 
     - name: Log in to Konflux cluster
-      uses: redhat-actions/oc-login@2a1614bc977c054c8786c8e35fc9534bd0ddc156  # v2.0.1
+      uses: redhat-actions/oc-login@ad12965c3baefb67c5cbfbba663880e007acd965  # v2.0.2
       with:
         openshift_server_url: ${{ vars.KONFLUX_API_URL }}
         openshift_token: ${{ secrets.KONFLUX_SA_TOKEN }}

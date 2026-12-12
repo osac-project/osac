@@ -68,6 +68,7 @@ __debug_bin*
 *.log
 *.orig
 *.patch
+!/osac-ui/plugins/ai-grid/frontend/patches/*.patch
 *.rej
 
 # Go coverage tool output (e.g. LiteIDE)

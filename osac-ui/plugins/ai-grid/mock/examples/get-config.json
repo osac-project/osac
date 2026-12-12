@@ -1,0 +1,50 @@
+{
+  "request": "GET /api/v1/config",
+  "token": "dev-token",
+  "user": "dev-user",
+  "status": 200,
+  "body": {
+    "data": {
+      "gridEndpoint": "",
+      "mapTileUrl": "",
+      "mapTileAttribution": "",
+      "billingUrl": "",
+      "version": "dev",
+      "fakeBackend": false,
+      "monitoring": {
+        "enabled": false,
+        "persesProject": ""
+      },
+      "models": {
+        "hardware": [
+          {
+            "id": "nvidia-gpu",
+            "label": "NVIDIA GPU",
+            "description": "For clusters with NVIDIA GPUs.",
+            "accelerator": "nvidia.com/gpu",
+            "defaults": {
+              "accelerators": 1,
+              "cpu": "2",
+              "memory": "16Gi"
+            }
+          },
+          {
+            "id": "cpu",
+            "label": "CPU only",
+            "description": "For x86_64 clusters without GPUs.",
+            "image": "registry.redhat.io/rhaii/vllm-cpu-rhel9@sha256:0ec0f5ff9a5ff263f58db0cfb19e3d7eef24b94c2d8629fe5145f5a8747e28c9",
+            "imageName": "vLLM CPU 0.18.0 (OpenShift AI 3.6)",
+            "env": {
+              "OMP_NUM_THREADS": "4",
+              "VLLM_CPU_KVCACHE_SPACE": "4"
+            },
+            "defaults": {
+              "cpu": "4",
+              "memory": "8Gi"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

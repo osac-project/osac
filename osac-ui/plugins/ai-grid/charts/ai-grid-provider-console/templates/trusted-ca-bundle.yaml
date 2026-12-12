@@ -1,0 +1,15 @@
+{{- /* default dict: values from before backend.trustedCABundle (helm upgrade --reuse-values) lack it. */}}
+{{- if (.Values.backend.trustedCABundle | default dict).inject }}
+# OpenShift's Cluster Network Operator fills key ca-bundle.crt of a ConfigMap with this label with
+# the cluster's trusted CA bundle: the system CAs merged with the CAs of proxy/cluster
+# spec.trustedCA. The backend mounts it (templates/deployment.yaml). No data here: the operator
+# writes it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "console.trustedCABundleName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "console.labels" . | nindent 4 }}
+    config.openshift.io/inject-trusted-cabundle: "true"
+{{- end }}

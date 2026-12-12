@@ -1,19 +1,30 @@
 ---
 # Dispatches ensure_storage_class to each unique provider in the tier list.
 # Accumulates StorageClass names across all providers into a single list.
+# A failing provider backend pair does not stop the others: every pair is tried,
+# then the task fails once, naming each pair that failed.
 
-- name: Initialize StorageClass name accumulator
+- name: Initialize StorageClass name accumulator and failed pair list
   ansible.builtin.set_fact:
     _all_sc_names: []
+    _failed_sc_pairs: []
 
-- name: Dispatch ensure_storage_class to each provider backend pair
-  block:
-    - name: Run ensure_storage_class per provider backend pair
-      ansible.builtin.include_tasks: _dispatch_provider.yaml
-      loop: "{{ _provider_backend_pairs }}"
-      loop_control:
-        loop_var: _current_pair
+- name: Run ensure_storage_class per provider backend pair
+  ansible.builtin.include_tasks: _ensure_storage_class_pair.yaml
+  loop: "{{ _provider_backend_pairs }}"
+  loop_control:
+    loop_var: _current_pair
 
-    - name: Set StorageClass names output (list)
-      ansible.builtin.set_fact:
-        storage_provider_storage_class_names: "{{ _all_sc_names }}"
+- name: Set StorageClass names output (list)
+  ansible.builtin.set_fact:
+    storage_provider_storage_class_names: "{{ _all_sc_names }}"
+
+- name: Fail when any provider backend pair failed
+  ansible.builtin.fail:
+    msg: >-
+      ensure_storage_class failed for {{ _failed_sc_pairs | length }} of
+      {{ _provider_backend_pairs | length }} provider backend pair(s):
+      {% for _f in _failed_sc_pairs %}{{ _f.provider }}/{{ _f.backend_id }}
+      (task '{{ _f.task }}': {{ _f.msg }}){{ '; ' if not loop.last else '' }}{% endfor %}.
+      StorageClasses for the other pairs were created.
+  when: _failed_sc_pairs | length > 0

@@ -20,6 +20,11 @@
 # handled, so StorageClasses of other tiers and backends are still created. vast reaches
 # this role only on the caas target; netapp and pure block tiers are unaffected.
 #
+# VAST NFS tiers get no StorageClass when the tenant cluster has no VAST NFS node
+# plugin (a DaemonSet labelled osac_csi_vast_nfs_node_label in
+# osac_csi_driver_namespace). Their names go to _storage_provider_refused_nfs_tiers
+# and the dispatcher fails for them the same way.
+#
 # Idempotent: re-applying updates mutable fields (for example allowVolumeExpansion).
 
 - name: Assert _provider_tiers is defined and non-empty
@@ -66,6 +71,15 @@
       {% endif -%}
       {% endfor -%}
       {{ refused }}
+    _osac_csi_vast_nfs_tiers: >-
+      {% set names = [] -%}
+      {% for tier in _provider_tiers -%}
+      {% if (tier.provider | default('') | string | lower | replace('-', '_')) == 'vast'
+            and (tier.protocol | default('') | string | lower) == 'nfs' -%}
+      {% set _ = names.append(tier.name) -%}
+      {% endif -%}
+      {% endfor -%}
+      {{ names }}
 
 - name: Look up the OSAC CSI driver registration on guest cluster
   kubernetes.core.k8s_info:
@@ -103,6 +117,30 @@
     - name: Re-raise the original unregistered-driver failure
       ansible.builtin.fail:
         msg: "{{ ansible_failed_result.msg }}"
+
+# Looks only for the DaemonSet, not its readiness: a tenant cluster may have no
+# schedulable worker yet.
+- name: Look up the VAST NFS node plugin on guest cluster
+  kubernetes.core.k8s_info:
+    kubeconfig: "{{ _remote_kubeconfig }}"
+    validate_certs: "{{ false if (_remote_kubeconfig_insecure | default(false) | bool) else omit }}"
+    api_version: apps/v1
+    kind: DaemonSet
+    namespace: "{{ osac_csi_driver_namespace }}"
+    label_selectors:
+      - "{{ osac_csi_vast_nfs_node_label }}"
+  register: _osac_csi_vast_nfs_node
+  when: _osac_csi_vast_nfs_tiers | length > 0
+
+- name: Refuse VAST NFS tiers when their node plugin is missing
+  ansible.builtin.set_fact:
+    _osac_csi_expected_sc_entries: >-
+      {{ _osac_csi_expected_sc_entries | rejectattr('tier', 'in', _osac_csi_vast_nfs_tiers) | list }}
+    _storage_provider_refused_nfs_tiers: >-
+      {{ (_storage_provider_refused_nfs_tiers | default([])) + _osac_csi_vast_nfs_tiers }}
+  when:
+    - _osac_csi_vast_nfs_tiers | length > 0
+    - _osac_csi_vast_nfs_node.resources | length == 0
 
 - name: Create per-tier OSAC CSI StorageClasses on guest cluster
   kubernetes.core.k8s:

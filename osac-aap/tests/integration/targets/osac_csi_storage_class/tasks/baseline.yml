@@ -677,6 +677,45 @@
           spec:
             attachRequired: false
 
+    - name: Create the driver namespace
+      kubernetes.core.k8s:
+        kubeconfig: "{{ _remote_kubeconfig }}"
+        state: present
+        definition:
+          apiVersion: v1
+          kind: Namespace
+          metadata:
+            name: osac-csi-sc-test
+
+    # The VAST NFS tiers need the node plugin's DaemonSet on the tenant cluster. The
+    # nodeSelector matches no node, so no pod runs.
+    - name: Create the VAST NFS node plugin DaemonSet fixture
+      kubernetes.core.k8s:
+        kubeconfig: "{{ _remote_kubeconfig }}"
+        state: present
+        definition:
+          apiVersion: apps/v1
+          kind: DaemonSet
+          metadata:
+            name: vast-node-nfs-fixture
+            namespace: osac-csi-sc-test
+            labels:
+              app.kubernetes.io/name: vast-csi-node-nfs
+          spec:
+            selector:
+              matchLabels:
+                app.kubernetes.io/name: vast-csi-node-nfs
+            template:
+              metadata:
+                labels:
+                  app.kubernetes.io/name: vast-csi-node-nfs
+              spec:
+                nodeSelector:
+                  osac.openshift.io/test-no-node: "true"
+                containers:
+                  - name: fixture
+                    image: registry.invalid/fixture:none
+
     - name: Call ensure_storage_class with a VAST block tier on the caas target
       block:
         - name: Run ensure_storage_class through the storage_provider dispatcher

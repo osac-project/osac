@@ -1772,9 +1772,9 @@ pyperclip==1.11.0 \
     --hash=sha256:299403e9ff44581cb9ba2ffeed69c7aa96a008622ad0c46cb575ca75b5b84273
     # via
     #   cmd2
-python-cinderclient==9.9.0 \
-    --hash=sha256:1c7a5cb0d8202225fd8e7abc60b7cee6e23a5a2ba44f9afb0f92408330486e39 \
-    --hash=sha256:697e4d12c249f39b41ecf4fa6fcb8c38cbf2d6b2d84d6f515ed567b82dcd0bd1
+python-cinderclient==9.10.0 \
+    --hash=sha256:a12bf100512d2aded221d785e222c175b757ba6ad7f31e46d4bf3145fc45cb64 \
+    --hash=sha256:fb856e6f4382a4c84d82f00415e3c66514b73e12d94679935182ba4f86510916
     # via
     #   python-openstackclient
 python-daemon==3.1.2 \

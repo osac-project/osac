@@ -146,11 +146,27 @@
       until:
         - _lvms_cluster_status.resources | length > 0
         - _lvms_cluster_status.resources[0].status.state | default('') in ['Ready', 'Failed']
-      failed_when:
-        - _lvms_cluster_status.resources | length > 0
-        - _lvms_cluster_status.resources[0].status.state | default('') == 'Failed'
       retries: 30
       delay: 20
+      ignore_errors: true  # noqa: ignore-errors
+
+    - name: Fail with the LVMCluster's reason when it is not Ready
+      vars:
+        _lvms_cluster_obj_status: "{{ (_lvms_cluster_status.resources | default([]) | first | default({})).status | default({}) }}"
+        _lvms_cluster_reasons: >-
+          {{ (_lvms_cluster_obj_status.conditions | default([])
+              | selectattr('status', 'equalto', 'False') | map(attribute='message') | list)
+             + (_lvms_cluster_obj_status.deviceClassStatuses | default([])
+                | map(attribute='nodeStatus') | flatten
+                | map(attribute='reason', default='') | list)
+             | reject('equalto', '') | unique | list }}
+      ansible.builtin.fail:
+        msg: >-
+          LVMCluster lvms-cluster in {{ lvms_storage_operator_namespace }} on the guest
+          cluster is {{ _lvms_cluster_obj_status.state | default('not created') }}, not Ready:
+          {{ _lvms_cluster_reasons | join('; ') if _lvms_cluster_reasons
+             else 'no reason reported in its status' }}
+      when: _lvms_cluster_obj_status.state | default('') != 'Ready'
 
     - name: Wait for LVMS StorageClass to appear on guest cluster
       kubernetes.core.k8s_info:

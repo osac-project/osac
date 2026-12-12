@@ -59,7 +59,7 @@ spec:
         - name: KC_REALM
           value: {{ .Values.tenant.keycloak.realm | quote }}
         - name: GRPCURL_IMAGE
-          value: "docker.io/fullstorydev/grpcurl:latest"
+          value: "ghcr.io/fullstorydev/grpcurl:v1.9.4"
         - name: CA_FILE
           value: /etc/ca-bundle/bundle.pem
         {{- include "osac-devstack.fulfillmentAuthEnv" . | nindent 8 }}

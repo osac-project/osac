@@ -659,9 +659,9 @@ cryptography==50.0.2 \
     #   openstacksdk
     #   py-pure-client
     #   python-openstackclient
-debtcollector==3.0.0 \
-    --hash=sha256:2a8917d25b0e1f1d0d365d3c1c6ecfc7a522b1e9716e8a1a4a915126f7ccea6f \
-    --hash=sha256:46f9dacbe8ce49c47ebf2bf2ec878d50c9443dfae97cc7b8054be684e54c3e91
+debtcollector==3.2.0 \
+    --hash=sha256:8e90c35119009c35e94f0c5b101f61d1eb91c614655ce4dd5b9c6f50bb8f090f \
+    --hash=sha256:ff2498958fb6d25eea2dad9464a9066c9c42597792cf8ee9316ffc2a5d40b9cb
     # via
     #   oslo-utils
     #   python-keystoneclient

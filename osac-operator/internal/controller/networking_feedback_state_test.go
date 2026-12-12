@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/utils/ptr"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -210,7 +211,15 @@ func TestSyncSecurityGroupWaitsForStoredRules(t *testing.T) {
 	}
 	remote := &privatev1.SecurityGroup{}
 	remote.SetSpec(&privatev1.SecurityGroupSpec{})
-	remote.SetStatus(&privatev1.SecurityGroupStatus{})
+	remote.SetStatus(&privatev1.SecurityGroupStatus{
+		Conditions: []*privatev1.SecurityGroupCondition{
+			privatev1.SecurityGroupCondition_builder{
+				Type:   privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY,
+				Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+				Reason: ptr.To(v1alpha1.ReasonUpdating),
+			}.Build(),
+		},
+	})
 	remote.GetStatus().SetState(privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY)
 	remote.GetStatus().SetMessage("Updating")
 
@@ -223,11 +232,166 @@ func TestSyncSecurityGroupWaitsForStoredRules(t *testing.T) {
 	if remote.GetStatus().GetMessage() != "Updating" {
 		t.Fatalf("message %q changed before the rules were stored", remote.GetStatus().GetMessage())
 	}
+	if got := securityGroupReadyCondition(remote.GetStatus().GetConditions()).GetReason(); got != v1alpha1.ReasonUpdating {
+		t.Fatalf("condition reason %q changed before the rules were stored", got)
+	}
 	remote.GetSpec().SetIngress(rule("10.0.0.0/8"))
 	if err := syncSecurityGroupUpdate(context.Background(), sg, remote); err != nil {
 		t.Fatal(err)
 	}
 	if remote.GetStatus().HasMessage() {
 		t.Fatalf("message %q not cleared once Succeeded", remote.GetStatus().GetMessage())
+	}
+	ready := securityGroupReadyCondition(remote.GetStatus().GetConditions())
+	if ready.GetReason() != v1alpha1.ReasonSucceeded || ready.GetStatus() != privatev1.ConditionStatus_CONDITION_STATUS_TRUE {
+		t.Fatalf("condition (%v, %q), want (TRUE, %q)", ready.GetStatus(), ready.GetReason(), v1alpha1.ReasonSucceeded)
+	}
+}
+
+// TestSyncSecurityGroupConditions covers the READY condition mirrored from the
+// CR: its status, reason and message.
+func TestSyncSecurityGroupConditions(t *testing.T) {
+	cases := []struct {
+		name        string
+		conditions  []metav1.Condition
+		wantStatus  privatev1.ConditionStatus
+		wantReason  string
+		wantMessage string
+	}{
+		{
+			name:       "Succeeded",
+			conditions: readyCondition(metav1.ConditionTrue, v1alpha1.ReasonSucceeded, ""),
+			wantStatus: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			wantReason: v1alpha1.ReasonSucceeded,
+		},
+		{
+			name: "Updating",
+			conditions: readyCondition(metav1.ConditionTrue, v1alpha1.ReasonUpdating,
+				"create_security_group (fabric) running in AAP job 7"),
+			wantStatus:  privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			wantReason:  v1alpha1.ReasonUpdating,
+			wantMessage: "create_security_group (fabric) running in AAP job 7",
+		},
+		{
+			name: "ProvisioningDisabled",
+			conditions: readyCondition(metav1.ConditionTrue, v1alpha1.ReasonProvisioningDisabled,
+				"provider networking is disabled: create_security_group not run"),
+			wantStatus:  privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+			wantReason:  v1alpha1.ReasonProvisioningDisabled,
+			wantMessage: "provider networking is disabled: create_security_group not run",
+		},
+		{
+			name: "Progressing",
+			conditions: readyCondition(metav1.ConditionFalse, v1alpha1.ReasonProgressing,
+				"create_security_group (fabric) running in AAP job 7"),
+			wantStatus:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			wantReason:  v1alpha1.ReasonProgressing,
+			wantMessage: "create_security_group (fabric) running in AAP job 7",
+		},
+		{
+			name:        "Failed",
+			conditions:  readyCondition(metav1.ConditionFalse, v1alpha1.ReasonFailed, "no free VNI"),
+			wantStatus:  privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+			wantReason:  v1alpha1.ReasonFailed,
+			wantMessage: "no free VNI",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sg := &v1alpha1.SecurityGroup{Status: v1alpha1.SecurityGroupStatus{Conditions: tc.conditions}}
+			remote := &privatev1.SecurityGroup{}
+			remote.SetStatus(&privatev1.SecurityGroupStatus{})
+			if err := syncSecurityGroupUpdate(context.Background(), sg, remote); err != nil {
+				t.Fatal(err)
+			}
+			conditions := remote.GetStatus().GetConditions()
+			if len(conditions) != 1 {
+				t.Fatalf("got %d conditions, want 1", len(conditions))
+			}
+			condition := conditions[0]
+			if condition.GetType() != privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY {
+				t.Fatalf("type %v, want READY", condition.GetType())
+			}
+			if condition.GetStatus() != tc.wantStatus || condition.GetReason() != tc.wantReason ||
+				condition.GetMessage() != tc.wantMessage {
+				t.Fatalf("got (%v, %q, %q), want (%v, %q, %q)", condition.GetStatus(), condition.GetReason(),
+					condition.GetMessage(), tc.wantStatus, tc.wantReason, tc.wantMessage)
+			}
+		})
+	}
+}
+
+// TestSyncSecurityGroupConditionTransitionTime keeps the transition time while
+// the status stays true and moves it when the status changes.
+func TestSyncSecurityGroupConditionTransitionTime(t *testing.T) {
+	start := timestamppb.New(time.Unix(100, 0))
+	remote := &privatev1.SecurityGroup{}
+	remote.SetStatus(privatev1.SecurityGroupStatus_builder{
+		Conditions: []*privatev1.SecurityGroupCondition{
+			privatev1.SecurityGroupCondition_builder{
+				Type:               privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY,
+				Status:             privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+				LastTransitionTime: start,
+				Reason:             ptr.To(v1alpha1.ReasonSucceeded),
+			}.Build(),
+		},
+	}.Build())
+	sg := &v1alpha1.SecurityGroup{Status: v1alpha1.SecurityGroupStatus{
+		Conditions: readyCondition(metav1.ConditionTrue, v1alpha1.ReasonUpdating, "Updating"),
+	}}
+	if err := syncSecurityGroupUpdate(context.Background(), sg, remote); err != nil {
+		t.Fatal(err)
+	}
+	if got := remote.GetStatus().GetConditions()[0].GetLastTransitionTime().AsTime(); !got.Equal(start.AsTime()) {
+		t.Fatalf("transition time %v, want %v kept while the status stays true", got, start.AsTime())
+	}
+
+	sg.Status.Conditions = readyCondition(metav1.ConditionFalse, v1alpha1.ReasonFailed, "x")
+	if err := syncSecurityGroupUpdate(context.Background(), sg, remote); err != nil {
+		t.Fatal(err)
+	}
+	if got := remote.GetStatus().GetConditions()[0].GetLastTransitionTime().AsTime(); !got.After(start.AsTime()) {
+		t.Fatalf("transition time %v did not move with the status change", got)
+	}
+}
+
+// TestSyncSecurityGroupConditionRestoresCRTransitionTime covers a record whose
+// READY condition was cleared by a rule update: feedback must restore the CR's
+// transition time, not the feedback time.
+func TestSyncSecurityGroupConditionRestoresCRTransitionTime(t *testing.T) {
+	start := time.Unix(100, 0)
+	conditions := readyCondition(metav1.ConditionTrue, v1alpha1.ReasonUpdating, "Updating")
+	conditions[0].LastTransitionTime = metav1.NewTime(start)
+	sg := &v1alpha1.SecurityGroup{Status: v1alpha1.SecurityGroupStatus{Conditions: conditions}}
+	remote := &privatev1.SecurityGroup{}
+	remote.SetStatus(&privatev1.SecurityGroupStatus{})
+	if err := syncSecurityGroupUpdate(context.Background(), sg, remote); err != nil {
+		t.Fatal(err)
+	}
+	got := remote.GetStatus().GetConditions()[0].GetLastTransitionTime().AsTime()
+	if !got.Equal(start) {
+		t.Fatalf("transition time %v, want %v from the CR", got, start)
+	}
+}
+
+// TestSyncSecurityGroupRemovesStaleCondition covers a CR without a Ready
+// condition: the API must not keep reporting the old one.
+func TestSyncSecurityGroupRemovesStaleCondition(t *testing.T) {
+	remote := &privatev1.SecurityGroup{}
+	remote.SetStatus(privatev1.SecurityGroupStatus_builder{
+		Conditions: []*privatev1.SecurityGroupCondition{
+			privatev1.SecurityGroupCondition_builder{
+				Type:   privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY,
+				Status: privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+				Reason: ptr.To(v1alpha1.ReasonUpdating),
+			}.Build(),
+		},
+	}.Build())
+	sg := &v1alpha1.SecurityGroup{}
+	if err := syncSecurityGroupUpdate(context.Background(), sg, remote); err != nil {
+		t.Fatal(err)
+	}
+	if got := remote.GetStatus().GetConditions(); len(got) != 0 {
+		t.Fatalf("got %d conditions, want none", len(got))
 	}
 }

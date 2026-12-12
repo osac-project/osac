@@ -34,7 +34,9 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/utils/ptr"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
@@ -489,8 +491,8 @@ func ndCreateSecurityGroup(ctx context.Context, c ndClients, tenant, virtualNetw
 	return object
 }
 
-// ndSetSecurityGroupStatus waits until the controller placed the SecurityGroup, then writes its state and message
-// through the private API, as the operator's feedback controller does.
+// ndSetSecurityGroupStatus waits until the controller placed the SecurityGroup, then writes its state, message and
+// READY condition through the private API, as the operator's feedback controller does.
 func ndSetSecurityGroupStatus(ctx context.Context, c ndClients, id string, state privatev1.SecurityGroupState,
 	message string) {
 	GinkgoHelper()
@@ -515,10 +517,33 @@ func ndSetSecurityGroupStatus(ctx context.Context, c ndClients, id string, state
 		} else {
 			object.GetStatus().SetMessage(message)
 		}
+		conditionStatus := privatev1.ConditionStatus_CONDITION_STATUS_FALSE
+		reason := "Progressing"
+		switch state {
+		case privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY:
+			conditionStatus = privatev1.ConditionStatus_CONDITION_STATUS_TRUE
+			reason = "Succeeded"
+			if message == "Updating" {
+				reason = "Updating"
+			}
+		case privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED:
+			reason = "Failed"
+		}
+		object.GetStatus().SetConditions([]*privatev1.SecurityGroupCondition{
+			privatev1.SecurityGroupCondition_builder{
+				Type:               privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY,
+				Status:             conditionStatus,
+				LastTransitionTime: timestamppb.Now(),
+				Reason:             ptr.To(reason),
+				Message:            ptr.To(message),
+			}.Build(),
+		})
 		_, err = c.securityGroups.Update(ctx, privatev1.SecurityGroupsUpdateRequest_builder{
-			Object:     object,
-			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.state", "status.message"}},
-			Lock:       true,
+			Object: object,
+			UpdateMask: &fieldmaskpb.FieldMask{
+				Paths: []string{"status.state", "status.message", "status.conditions"},
+			},
+			Lock: true,
 		}.Build())
 		return err
 	})
@@ -530,6 +555,16 @@ func ndSetSecurityGroupStatus(ctx context.Context, c ndClients, id string, state
 		g.Expect(response.GetObject().GetStatus().GetMessage()).To(Equal(message), "SecurityGroup %s: %s", id,
 			ndText(response.GetObject()))
 	}, ndTimeout, ndPoll).Should(Succeed())
+}
+
+// ndSecurityGroupReadyCondition returns the READY condition of a SecurityGroup status, or nil.
+func ndSecurityGroupReadyCondition(status *privatev1.SecurityGroupStatus) *privatev1.SecurityGroupCondition {
+	for _, condition := range status.GetConditions() {
+		if condition.GetType() == privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY {
+			return condition
+		}
+	}
+	return nil
 }
 
 // ndReadySecurityGroup creates a SecurityGroup and reports it READY.

@@ -21,6 +21,9 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -70,9 +73,11 @@ func NewSecurityGroupFeedbackReconciler(hubClient clnt.Client, grpcConn grpc.Cli
 			// Lock: a concurrent rule Update makes this write fail, and the
 			// feedback retries against the new record (status barrier).
 			_, err := sgClient.Update(ctx, privatev1.SecurityGroupsUpdateRequest_builder{
-				Object:     remote,
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{feedbackStatusStatePath, feedbackStatusMessagePath}},
-				Lock:       true,
+				Object: remote,
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+					feedbackStatusStatePath, feedbackStatusMessagePath, feedbackStatusConditionsPath,
+				}},
+				Lock: true,
 			}.Build())
 			if err != nil {
 				return err
@@ -131,7 +136,69 @@ func syncSecurityGroupUpdate(_ context.Context, obj *v1alpha1.SecurityGroup, rem
 		status.SetState(privatev1.SecurityGroupState_SECURITY_GROUP_STATE_PENDING)
 	}
 	feedbackMessage(message, status.SetMessage, status.ClearMessage)
+	syncSecurityGroupConditions(obj, remote)
 	return nil
+}
+
+// syncSecurityGroupConditions mirrors the Ready condition of the SecurityGroup
+// CR into the fulfillment record. Clients use its reason to tell an idle READY
+// group (Succeeded) from one whose rules are being updated (Updating) without
+// parsing the human-readable message.
+func syncSecurityGroupConditions(obj *v1alpha1.SecurityGroup, remote *privatev1.SecurityGroup) {
+	status := remote.GetStatus()
+	existing := status.GetConditions()
+	previous := securityGroupReadyCondition(existing)
+	conditions := make([]*privatev1.SecurityGroupCondition, 0, len(existing))
+	for _, condition := range existing {
+		if condition.GetType() != privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY {
+			conditions = append(conditions, condition)
+		}
+	}
+
+	ready := apimeta.FindStatusCondition(obj.Status.Conditions, v1alpha1.NetworkConditionReady)
+	if ready == nil {
+		status.SetConditions(conditions)
+		return
+	}
+
+	conditionStatus := securityGroupConditionStatus(ready.Status)
+	transitionTime := timestamppb.Now()
+	switch {
+	case previous != nil && previous.GetStatus() == conditionStatus && previous.GetLastTransitionTime() != nil:
+		transitionTime = previous.GetLastTransitionTime()
+	case !ready.LastTransitionTime.IsZero():
+		transitionTime = timestamppb.New(ready.LastTransitionTime.Time)
+	}
+	conditions = append(conditions, privatev1.SecurityGroupCondition_builder{
+		Type:               privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY,
+		Status:             conditionStatus,
+		LastTransitionTime: transitionTime,
+		Reason:             ptr.To(ready.Reason),
+		Message:            ptr.To(sanitizeFeedbackText(ready.Message)),
+	}.Build())
+	status.SetConditions(conditions)
+}
+
+// securityGroupReadyCondition returns the READY condition of a record, or nil.
+func securityGroupReadyCondition(conditions []*privatev1.SecurityGroupCondition) *privatev1.SecurityGroupCondition {
+	for _, condition := range conditions {
+		if condition.GetType() == privatev1.SecurityGroupConditionType_SECURITY_GROUP_CONDITION_TYPE_READY {
+			return condition
+		}
+	}
+	return nil
+}
+
+// securityGroupConditionStatus maps a Kubernetes condition status to its API value.
+func securityGroupConditionStatus(status metav1.ConditionStatus) privatev1.ConditionStatus {
+	switch status {
+	case metav1.ConditionTrue:
+		return privatev1.ConditionStatus_CONDITION_STATUS_TRUE
+	case metav1.ConditionFalse:
+		return privatev1.ConditionStatus_CONDITION_STATUS_FALSE
+	default:
+		return privatev1.ConditionStatus_CONDITION_STATUS_UNSPECIFIED
+	}
 }
 
 func syncSecurityGroupDelete(ctx context.Context, obj *v1alpha1.SecurityGroup, remote *privatev1.SecurityGroup) error {

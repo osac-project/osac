@@ -780,6 +780,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			if err := r.patchClusterStorageHeld(ctx, client.ObjectKeyFromObject(co), reason, message); err != nil {
 				return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
 			}
+			r.upsertTenantClusterStorage(tenant, co.Name, false, reason)
 			retryLookup = retryLookup || lookupUnavailable
 			continue
 		}
@@ -1465,6 +1466,7 @@ func (r *StorageReconciler) handleCaaSDelete(ctx context.Context, tenant *v1alph
 	if err := r.List(ctx, clusterOrders); err != nil {
 		return ctrl.Result{}, fmt.Errorf("list ClusterOrders for CaaS teardown: %w", err)
 	}
+	r.dropDeletedClusterStorageEntries(tenant, clusterOrders.Items)
 
 	for i := range clusterOrders.Items {
 		co := &clusterOrders.Items[i]
@@ -1574,6 +1576,18 @@ func (r *StorageReconciler) removeTenantClusterStorageEntry(tenant *v1alpha1.Ten
 		}
 	}
 	tenant.Status.ClusterStorage = filtered
+}
+
+// dropDeletedClusterStorageEntries removes the Tenant's entries of clusters that
+// no longer exist. A cluster deleted while it waited for its first storage job
+// has no storage finalizer, so no teardown removes its entry.
+func (r *StorageReconciler) dropDeletedClusterStorageEntries(tenant *v1alpha1.Tenant, clusterOrders []v1alpha1.ClusterOrder) {
+	tenant.Status.ClusterStorage = slices.DeleteFunc(tenant.Status.ClusterStorage, func(cs v1alpha1.ClusterStorageStatus) bool {
+		return cs.ClusterName != string(r.targetCluster) &&
+			!slices.ContainsFunc(clusterOrders, func(co v1alpha1.ClusterOrder) bool {
+				return co.Name == cs.ClusterName && co.GetAnnotations()[osacTenantKey] == tenant.GetName()
+			})
+	})
 }
 
 // --- VMaaS Deprovisioning ---

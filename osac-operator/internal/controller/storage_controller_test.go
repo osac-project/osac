@@ -4221,6 +4221,12 @@ var _ = Describe("Storage Controller", func() {
 					string(v1alpha1.ClusterOrderConditionClusterStorageReady))
 			}
 
+			tenantEntries := func(f skipFixture) []v1alpha1.ClusterStorageStatus {
+				tenant := &v1alpha1.Tenant{}
+				Expect(k8sClient.Get(ctx, f.nn, tenant)).To(Succeed())
+				return tenant.Status.ClusterStorage
+			}
+
 			expectUnreadable := func(f skipFixture) {
 				condition := storageReady(f)
 				Expect(condition).NotTo(BeNil())
@@ -4426,6 +4432,9 @@ var _ = Describe("Storage Controller", func() {
 				Expect(condition.Status).To(Equal(metav1.ConditionFalse))
 				Expect(condition.Reason).To(Equal(tenantReasonVASTNFSPreparationNotReady))
 				Expect(condition.Message).To(Equal("Waiting for VAST NFS preparation in SecretsService"))
+				Expect(tenantEntries(f)).To(ContainElement(v1alpha1.ClusterStorageStatus{
+					ClusterName: f.co.Name, Ready: false, Reason: tenantReasonVASTNFSPreparationNotReady,
+				}))
 
 				prepare(f, "vast-east")
 				reconcile(f)
@@ -4434,6 +4443,9 @@ var _ = Describe("Storage Controller", func() {
 				createLabeledStorageClass(ctx, f.nn.Name+"-gold", f.nn.Name, "gold")
 				reconcile(f)
 				Expect(storageReady(f).Status).To(Equal(metav1.ConditionTrue))
+				Expect(tenantEntries(f)).To(ContainElement(v1alpha1.ClusterStorageStatus{
+					ClusterName: f.co.Name, Ready: true, Reason: v1alpha1.TenantReasonFound,
+				}))
 			})
 
 			It("lets a cluster be deleted while no tier is ready", func() {
@@ -4448,6 +4460,12 @@ var _ = Describe("Storage Controller", func() {
 				Expect(err).NotTo(HaveOccurred())
 				err = k8sClient.Get(ctx, client.ObjectKeyFromObject(f.co), &v1alpha1.ClusterOrder{})
 				Expect(apierrors.IsNotFound(err)).To(BeTrue(), "nothing was installed, so nothing may hold the deletion: %v", err)
+
+				Eventually(func(g Gomega) {
+					_, err := f.r.Reconcile(ctx, storageReconcileRequest(f.nn))
+					g.Expect(err).NotTo(HaveOccurred())
+					g.Expect(tenantEntries(f)).NotTo(ContainElement(HaveField("ClusterName", f.co.Name)))
+				}, 5*time.Second, 50*time.Millisecond).Should(Succeed(), "the Tenant must drop the deleted cluster")
 			})
 
 			It("skips the wait reason for a cluster that is already gone", func() {

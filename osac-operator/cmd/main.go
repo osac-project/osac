@@ -51,6 +51,7 @@ import (
 	"k8s.io/utils/ptr"
 	kubevirtv1 "kubevirt.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	cluster "sigs.k8s.io/controller-runtime/pkg/cluster"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
@@ -137,8 +138,9 @@ const (
 	// Job history configuration
 	envMaxJobHistory = "OSAC_MAX_JOB_HISTORY"
 
-	// Tenant configuration
-	envTenantNamespace = "OSAC_TENANT_NAMESPACE"
+	// Resource namespaces
+	envTenantNamespace          = "OSAC_TENANT_NAMESPACE"
+	envWorkloadClusterNamespace = "OSAC_WORKLOAD_CLUSTER_NAMESPACE"
 
 	// Remote cluster (tenant, compute-instance, storage, and networking controllers)
 	envRemoteClusterKubeconfig = "OSAC_REMOTE_CLUSTER_KUBECONFIG"
@@ -822,11 +824,34 @@ func setupStorageController(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 	return nil
 }
 
+func setupWorkloadClusterControllers(mgr mcmanager.Manager, grpcConn grpc.ClientConnInterface) error {
+	if grpcConn == nil {
+		return nil
+	}
+	namespace := os.Getenv(envWorkloadClusterNamespace)
+	if namespace == "" {
+		setupLog.Info("skipping WorkloadCluster controllers because OSAC_WORKLOAD_CLUSTER_NAMESPACE is unset")
+		return nil
+	}
+	client := mgr.GetLocalManager().GetClient()
+	if err := controller.NewWorkloadClusterReconciler(client, grpcConn, namespace).SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("WorkloadCluster controller: %w", err)
+	}
+	feedback := controller.NewWorkloadClusterFeedbackReconciler(client, grpcConn, namespace)
+	if err := feedback.SetupWithManager(mgr); err != nil {
+		return fmt.Errorf("WorkloadCluster feedback controller: %w", err)
+	}
+	return nil
+}
+
 // setupControllers registers all enabled controllers with the manager.
 func setupControllers(
 	mgr mcmanager.Manager, grpcConn grpc.ClientConnInterface,
 	flags *controllerFlags, maxJobHistory int, fulfillmentTrustSourceName string,
 ) error {
+	if err := setupWorkloadClusterControllers(mgr, grpcConn); err != nil {
+		return err
+	}
 	if flags.Cluster || flags.ComputeInstance || flags.BareMetalInstance {
 		if err := controller.RegisterAutoExternalIPAttachmentOwnerIndex(mgr.GetLocalManager().GetFieldIndexer()); err != nil {
 			return fmt.Errorf("register ExternalIPAttachment owner index: %w", err)
@@ -1356,6 +1381,12 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 		RenewDeadline:                 ptr.To(25 * time.Second),
 		RetryPeriod:                   ptr.To(5 * time.Second),
 	}
+	var cacheOptions []cache.Options
+	if fulfillmentServerAddress != "" {
+		if namespace := os.Getenv(envWorkloadClusterNamespace); namespace != "" {
+			cacheOptions = append(cacheOptions, workloadClusterCacheOptions(namespace))
+		}
+	}
 	if helpers.GetEnvWithDefault(envEnableFulfillmentTrust, false) && ctrlFlags.Cluster {
 		sourceNamespace := os.Getenv(envClusterOrderNamespace)
 		if sourceNamespace == "" {
@@ -1365,9 +1396,12 @@ func main() { //nolint:gocyclo // Startup orchestrates many optional controllers
 			)
 			os.Exit(1)
 		}
-		managerOptions.Cache = fulfillmentTrustCacheOptions(
+		cacheOptions = append(cacheOptions, fulfillmentTrustCacheOptions(
 			sourceNamespace, fulfillmentTrustSourceName, os.Getenv(envNetworkingNamespace),
-		)
+		))
+	}
+	if len(cacheOptions) > 0 {
+		managerOptions.Cache = mergeCacheOptions(cacheOptions...)
 	}
 	mgr, err := mcmanager.New(cfg, remoteProvider, managerOptions)
 	if err != nil {

@@ -65,6 +65,13 @@ jobs:
     workflow: e2e-pr-bmaas.yml  # a run of its own, started by the decision (see CI.md)
     filters: [bmaas-outside-known-safe]
     filters_any: [e2e-code, e2e-suite]
+  e2e-maas:
+    kind: e2e
+    check: "E2E / MaaS Full Install"
+    suite: maas
+    workflow: e2e-pr-maas.yml
+    filters: [maas-outside-known-safe]
+    filters_any: [e2e-code, e2e-suite]
   e2e-bmaas-full:
     kind: e2e
     check: "E2E / BMaaS Full Install"

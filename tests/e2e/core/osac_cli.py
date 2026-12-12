@@ -292,6 +292,33 @@ class OsacCLI:
             args.extend(["--from-file", f"{key}={path}"])
         self._run(*args)
 
+    def create_workloadcluster(
+        self,
+        *,
+        name: str,
+        source_hub: str,
+        types: str,
+        secret: str | None = None,
+        namespace: str | None = None,
+        maas_hub: str | None = None,
+        role: str | None = None,
+        managed_cluster_name: str | None = None,
+        managed_cluster_labels: list[str] | None = None,
+    ) -> None:
+        args = ["create", "workloadcluster", "--name", name, "--source-hub", source_hub, "--types", types]
+        for flag, value in (
+            ("--secret", secret),
+            ("--namespace", namespace),
+            ("--maas-hub", maas_hub),
+            ("--role", role),
+            ("--managed-cluster-name", managed_cluster_name),
+        ):
+            if value is not None:
+                args.extend([flag, value])
+        for label in managed_cluster_labels or []:
+            args.extend(["--managed-cluster-label", label])
+        self._run(*args)
+
     def delete_secret(self, *, name: str) -> None:
         self._run("delete", "secret", name)
 

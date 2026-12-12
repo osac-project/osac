@@ -85,6 +85,7 @@ var kindsThatUseNothing = []string{
 	"Tenant",
 	"TenantBillingAssignment",
 	"User",
+	"WorkloadCluster",
 }
 
 // Kind is the quota price of one resource kind, from its annotations.

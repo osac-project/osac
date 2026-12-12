@@ -71,6 +71,18 @@ rules:
       - get
       - patch
       - update
+  # Fulfillment projects WorkloadCluster specs; the OSAC operator writes status.
+  # Keep this separate from tenant resource permissions to grant only the
+  # verbs required by that projection lifecycle.
+  - apiGroups:
+      - osac.openshift.io
+    resources:
+      - workloadclusters
+    verbs:
+      - create
+      - delete
+      - get
+      - patch
   - apiGroups:
       - console.osac.openshift.io
     resources:

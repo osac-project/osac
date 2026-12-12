@@ -19,10 +19,12 @@ limitations under the License.
 package contract
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -31,9 +33,10 @@ import (
 
 // policyRule mirrors rbac.authorization.k8s.io/v1.PolicyRule for YAML parsing.
 type policyRule struct {
-	APIGroups []string `yaml:"apiGroups"`
-	Resources []string `yaml:"resources"`
-	Verbs     []string `yaml:"verbs"`
+	APIGroups     []string `yaml:"apiGroups"`
+	Resources     []string `yaml:"resources"`
+	ResourceNames []string `yaml:"resourceNames"`
+	Verbs         []string `yaml:"verbs"`
 }
 
 // clusterRole is a minimal representation of a ClusterRole for YAML parsing.
@@ -44,9 +47,10 @@ type clusterRole struct {
 	Rules      []policyRule `yaml:"rules"`
 }
 
-// crMetadata captures the name field for identifying the right ClusterRole.
+// crMetadata identifies a role or binding and its scope.
 type crMetadata struct {
-	Name string `yaml:"name"`
+	Name      string `yaml:"name"`
+	Namespace string `yaml:"namespace"`
 }
 
 // hubAccessTemplatePath is the path to the hub-access template relative to
@@ -205,6 +209,12 @@ func expectedHubAccessVerbs() []verbExpectation {
 			verbs: []string{"get", "patch", "update"},
 		},
 		{
+			name:      "WorkloadCluster projection resources",
+			apiGroup:  "osac.openshift.io",
+			resources: []string{"workloadclusters"},
+			verbs:     []string{"create", "delete", "get", "patch"},
+		},
+		{
 			name:     "console.osac.openshift.io console/vnc subresources",
 			apiGroup: "console.osac.openshift.io",
 			resources: []string{
@@ -321,7 +331,6 @@ func TestHubAccessStatusSubresourceVerbs(t *testing.T) {
 			if !strings.HasSuffix(res, "/status") {
 				continue
 			}
-
 			verbSet := toSet(rule.Verbs)
 			for _, required := range requiredStatusVerbs {
 				if !verbSet[required] {
@@ -331,6 +340,42 @@ func TestHubAccessStatusSubresourceVerbs(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestHubAccessWorkloadClusterVerbsAreLimitedToProjection(t *testing.T) {
+	roles := loadHubAccessClusterRoles(t)
+	cr := findMainHubAccessRole(t, roles)
+
+	verbs := map[string]bool{}
+	for _, rule := range cr.Rules {
+		namesWorkloadClusters := slices.Contains(rule.Resources, "workloadclusters") ||
+			slices.Contains(rule.Resources, "workloadclusters/status")
+		if namesWorkloadClusters && !slices.Equal(rule.APIGroups, []string{"osac.openshift.io"}) {
+			t.Errorf("WorkloadCluster access must be scoped to its OSAC API group: %v", rule)
+		}
+		if !slices.Contains(rule.APIGroups, "osac.openshift.io") && !slices.Contains(rule.APIGroups, "*") {
+			continue
+		}
+		for _, resource := range rule.Resources {
+			switch resource {
+			case "workloadclusters":
+				if len(rule.ResourceNames) != 0 {
+					t.Errorf("projection must cover all registration IDs; restricted rule: %v", rule)
+				}
+				for _, verb := range rule.Verbs {
+					verbs[verb] = true
+				}
+			default:
+				if coversWorkloadCluster(resource) {
+					t.Errorf("hub-access grants unexpected WorkloadCluster access via %q: %v", resource, rule.Verbs)
+				}
+			}
+		}
+	}
+	want := toSet([]string{"create", "delete", "get", "patch"})
+	if !maps.Equal(verbs, want) {
+		t.Errorf("WorkloadCluster projection verbs = %v, want %v", verbs, want)
 	}
 }
 
@@ -370,6 +415,7 @@ func TestHubAccessExpectedResources(t *testing.T) {
 		"tenants",
 		"virtualnetworks",
 		"volumes",
+		"workloadclusters",
 	}
 
 	for _, res := range expected {
@@ -379,9 +425,8 @@ func TestHubAccessExpectedResources(t *testing.T) {
 	}
 }
 
-// TestHubAccessStatusResourcesParity verifies that every main OSAC resource
-// also has a corresponding /status subresource entry, ensuring status
-// updates work for all resource types.
+// TestHubAccessStatusResourcesParity checks the subresource grants for resources
+// whose status Fulfillment writes on the Hub.
 func TestHubAccessStatusResourcesParity(t *testing.T) {
 	roles := loadHubAccessClusterRoles(t)
 	cr := findMainHubAccessRole(t, roles)
@@ -405,6 +450,11 @@ func TestHubAccessStatusResourcesParity(t *testing.T) {
 	}
 
 	for res := range mainResources {
+		// Fulfillment projects the registration spec. The hub-side operator owns
+		// observed status and has its own namespaced status grant.
+		if res == "workloadclusters" {
+			continue
+		}
 		if !statusResources[res] {
 			t.Errorf("main resource %q has no corresponding /status subresource entry", res)
 		}

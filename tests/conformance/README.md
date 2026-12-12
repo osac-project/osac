@@ -31,10 +31,10 @@ A non-blocking settings check:
 ```python
 import pytest
 
+
 @pytest.mark.conformance_netris
 @pytest.mark.conformance_non_blocking
-def test_netris_settings_are_present() -> None:
-    ...
+def test_netris_settings_are_present() -> None: ...
 ```
 
 A blocking test that counts toward both `generic` and `vm` (no classification marker needed):
@@ -42,8 +42,7 @@ A blocking test that counts toward both `generic` and `vm` (no classification ma
 ```python
 @pytest.mark.conformance_generic
 @pytest.mark.conformance_vmaas
-def test_vm_lifecycle() -> None:
-    ...
+def test_vm_lifecycle() -> None: ...
 ```
 
 - A test with no classification marker is blocking.
@@ -104,10 +103,13 @@ plan is the deduplicated union of the selected profiles' selectors.
 A local build is a diagnostic for a local change. It is not support evidence:
 it has no published digest and does not stand in for the release's suite image.
 
-Build from the repository root:
+Build from the repository root, passing the release installed on the target as
+`OSAC_RELEASE`. `<release>` below is the `version` in the target's
+`osac-release-info` ConfigMap:
 
 ```sh
-podman build -f tests/conformance/Containerfile -t osac-conformance:dev .
+podman build --build-arg OSAC_RELEASE=<release> \
+  -f tests/conformance/Containerfile -t osac-conformance:dev .
 ```
 
 Then run from the prepared run directory, which holds `config/`. Use a fresh
@@ -117,6 +119,7 @@ per-run results directory each time, not the parent `results/` directory:
 mkdir -p results
 run_dir=$(mktemp -d results/run-XXXXXX)
 podman run --rm --userns=keep-id:uid=1001,gid=1001 \
+  -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE=<release> \
   -v "$PWD/config:/config:ro,Z" \
   -v "$PWD/$run_dir:/results:Z" \
   osac-conformance:dev run
@@ -127,6 +130,31 @@ directory, makes the suite see a non-empty results directory and exit `2`
 without a report.
 A local build has no registry digest, so `suiteImageDigest` is empty unless
 you set `OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST`.
+
+A target whose chart predates `osac-release-info` has no installed release to
+pass, so the checked commands above cannot be used against it. Build from the
+repository root without `OSAC_RELEASE`:
+
+```sh
+podman build -f tests/conformance/Containerfile -t osac-conformance:dev .
+```
+
+Then, from the prepared run directory, use a fresh per-run results directory as
+above and run with `--skip-release-check`, leaving out the
+`OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE` override:
+
+```sh
+mkdir -p results
+run_dir=$(mktemp -d results/run-XXXXXX)
+podman run --rm --userns=keep-id:uid=1001,gid=1001 \
+  -v "$PWD/config:/config:ro,Z" \
+  -v "$PWD/$run_dir:/results:Z" \
+  osac-conformance:dev run --skip-release-check
+```
+
+The skipped check accepts an empty suite image release, so the image needs no
+`org.osac.conformance.release` label. A run with `--skip-release-check` reports
+`unverified` and exits `1` even when every test passes.
 
 ## Harness tests
 
@@ -141,6 +169,16 @@ uv run pytest -q tests/conformance/unit
 CI runs them on changes under `tests/conformance/`, the shared E2E helpers they
 import (`tests/e2e/core/`) and the root `pyproject.toml`, and the scheduled unit
 run includes them. They are not shipped in the suite image.
+
+## Release agreement
+
+`list` and `run` compare the version in the target namespace's
+`osac-release-info` ConfigMap with the suite image release before any test
+runs. The configuration does not declare a release; the verified installed
+version is what the report records. They exit `2` on a disagreement. The
+operator-facing details, including the ConfigMap permission and the
+development-only `--skip-release-check` escape hatch, are in the
+[running guide](../../docs/guides/conformance/running-the-conformance-suite.md#release-agreement).
 
 ## Running the suite
 

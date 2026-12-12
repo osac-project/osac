@@ -36,6 +36,7 @@ def report_document(report: Report, redactor: Redactor) -> dict[str, Any]:
     return {
         "osacRelease": report.osac_release,
         "suiteImageDigest": report.suite_image_digest,
+        "releaseCheckSkipped": report.release_check_skipped,
         "selectors": [
             {"id": selector.id, "type": selector.type, "markers": list(selector.markers)}
             for selector in report.selectors

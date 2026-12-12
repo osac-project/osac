@@ -299,6 +299,9 @@ spec:
     - name: c
       image: docker.io/library/busybox:1.36
       command: ["sh", "-c", "echo hello-from-writer > /data/demo.txt && sync && sleep 3600"]
+      readinessProbe:
+        exec:
+          command: ["test", "-s", "/data/demo.txt"]
       volumeMounts:
         - name: data
           mountPath: /data

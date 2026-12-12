@@ -591,13 +591,19 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 	if vmaasHandled {
 		return combineStageResults(vmaasResult, vmaasErr, caasResult, caasErr)
 	}
-	if caasErr != nil || caasResult.RequeueAfter > 0 {
-		return caasResult, caasErr
-	}
+	// A cluster that waits or fails must not hold back the Tenant's own storage.
+	vmaasResult, vmaasErr = r.pollOrRetryVMaaSStorage(ctx, vmaasCtx, tenant, hubSecretReady, hasMissingTiers)
+	return combineStageResults(vmaasResult, vmaasErr, caasResult, caasErr)
+}
 
-	// Poll any non-terminal class provision job to update its status.
-	// This runs after CaaS storage handling so that cluster
-	// lifecycle management is never blocked by VMaaS job polling.
+// pollOrRetryVMaaSStorage follows the Tenant's running class job, or retries
+// provisioning for storage tiers that failed to resolve. It runs after the CaaS
+// stage so that cluster lifecycle management is never blocked by it.
+func (r *StorageReconciler) pollOrRetryVMaaSStorage(
+	ctx, vmaasCtx context.Context,
+	tenant *v1alpha1.Tenant,
+	hubSecretReady, hasMissingTiers bool,
+) (ctrl.Result, error) {
 	latestClassJob := provisioning.FindLatestJobByType(tenant.Status.ClusterStorageJobs, v1alpha1.JobTypeProvision)
 	if latestClassJob != nil && !latestClassJob.State.IsTerminal() {
 		return provisioning.PollJob(ctx, r.ClusterStorageProvider, tenant,
@@ -605,8 +611,6 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 			latestClassJob, r.StatusPollInterval, nil)
 	}
 
-	// Stage 4: Retry provisioning for any storage tiers that failed to resolve.
-	// This runs after CaaS storage handling to avoid blocking cluster lifecycle.
 	if hasMissingTiers {
 		return r.handleClusterStorageProvisioning(vmaasCtx, tenant, hubSecretReady)
 	}
@@ -739,8 +743,9 @@ func withStorageCatalogForTiers(
 // holds the tiers left out because their storage preparation is not ready. A
 // cluster is judged by the tiers its class job was launched with, and reports
 // the others as skipped, so a tier that becomes ready while the job runs does
-// not hold it back. While a lookup fails transiently, no cluster is installed,
-// so a tier is never skipped because of a temporary error.
+// not hold it back. No job is launched while no tier is ready, or while a lookup
+// fails transiently, so a tier is never skipped because of a temporary error. A
+// job already launched is still followed to its end.
 func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	ctx context.Context,
 	tenant *v1alpha1.Tenant,
@@ -748,12 +753,6 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	allTiers []provisioning.TierDefinition,
 	lookupUnavailable bool,
 ) (ctrl.Result, error) {
-	if lookupUnavailable {
-		return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
-	}
-	if !r.canProvisionOSACStorage(ctx) {
-		return ctrl.Result{}, nil
-	}
 	log := ctrllog.FromContext(ctx)
 	tenantName := tenant.GetName()
 
@@ -762,11 +761,21 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		return ctrl.Result{}, fmt.Errorf("list ClusterOrders: %w", err)
 	}
 
+	retryLookup := false
 	for i := range clusterOrders.Items {
 		co := &clusterOrders.Items[i]
 
 		if !shouldProcessCaaSStorageCluster(co, tenantName) {
 			continue
+		}
+		if !keepsClusterStorageJob(co.Status.ClusterStorageJobs) {
+			if lookupUnavailable {
+				retryLookup = true
+				continue
+			}
+			if !r.canProvisionOSACStorage(ctx) {
+				continue
+			}
 		}
 
 		// The storage job needs the CSI driver on the cluster. A CSIDriverReady
@@ -880,6 +889,9 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		}
 	}
 
+	if retryLookup {
+		return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
+	}
 	return ctrl.Result{}, nil
 }
 
@@ -1049,14 +1061,20 @@ func withSkippedTiers(message string, skippedTiers []string) string {
 // record and its tiers are therefore written together.
 const storageTiersVersionPrefix = "tiers:"
 
+// keepsClusterStorageJob reports whether the latest class job is running or
+// succeeded, so that no new one is launched.
+func keepsClusterStorageJob(jobs []v1alpha1.JobStatus) bool {
+	latest := provisioning.FindLatestJobByType(jobs, v1alpha1.JobTypeProvision)
+	return provisioning.HasJobID(latest) && (!latest.State.IsTerminal() || latest.State.IsSuccessful())
+}
+
 // clusterStorageConfigVersion returns the ConfigVersion for the next class job
 // evaluation. Tiers apply only at install, so a running or succeeded job keeps
 // its own version and is never relaunched for a tier change. A first launch,
 // or a relaunch after a failure, uses the tiers that are ready now.
 func clusterStorageConfigVersion(jobs []v1alpha1.JobStatus, tiers []provisioning.TierDefinition) string {
-	latest := provisioning.FindLatestJobByType(jobs, v1alpha1.JobTypeProvision)
-	if provisioning.HasJobID(latest) && (!latest.State.IsTerminal() || latest.State.IsSuccessful()) {
-		return latest.ConfigVersion
+	if keepsClusterStorageJob(jobs) {
+		return provisioning.FindLatestJobByType(jobs, v1alpha1.JobTypeProvision).ConfigVersion
 	}
 	if len(tiers) == 0 {
 		return ""

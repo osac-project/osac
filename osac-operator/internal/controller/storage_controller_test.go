@@ -4119,8 +4119,9 @@ var _ = Describe("Storage Controller", func() {
 			// each on its own endpoint-only VAST backend, and a Ready ClusterOrder
 			// whose storage is not installed yet. envtest is also the guest, so
 			// StorageClasses created by the test are what the job "installed".
-			// lookupFails lists backend IDs whose lookup returns an error. No
-			// preparation exists at first.
+			// lookupFails lists backend IDs whose lookup succeeds once, for the
+			// tier catalog, and then fails, for the preparation. No preparation
+			// exists at first.
 			newSkipFixture := func(name string, withLocalTier bool, nfsBackends map[string]string, lookupFails ...string) skipFixture {
 				createReadyTenantForStorage(ctx, name, testNamespace)
 				co := createReadyClusterOrderFor(name, name+"-co")
@@ -4161,10 +4162,12 @@ var _ = Describe("Storage Controller", func() {
 						return privatev1.StorageTiersListResponse_builder{Items: tiers}.Build(), nil
 					},
 				}
+				lookups := map[string]int{}
 				r.BackendsClient = &mockStorageBackendsClient{
 					listFunc: registeredBackendsClient(int32(len(backends) + 1)).listFunc,
 					getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
-						if slices.Contains(lookupFails, in.GetId()) {
+						lookups[in.GetId()]++
+						if slices.Contains(lookupFails, in.GetId()) && lookups[in.GetId()] > 1 {
 							return nil, status.Error(codes.Unavailable, "backend lookup unavailable")
 						}
 						if backend, ok := backends[in.GetId()]; ok {
@@ -4337,26 +4340,75 @@ var _ = Describe("Storage Controller", func() {
 				condition := storageReady(f)
 				Expect(condition == nil || condition.Status != metav1.ConditionTrue).To(BeTrue())
 				Expect(result.RequeueAfter).To(BeNumerically(">", 0), "the lookup must be retried")
+
+				tenant := &v1alpha1.Tenant{}
+				Expect(k8sClient.Get(ctx, f.nn, tenant)).To(Succeed())
+				Expect(tenant.Status.StorageBackends).To(ContainElement(SatisfyAll(
+					HaveField("Name", "backend-vast-east"),
+					HaveField("Message", ContainSubstring("backend lookup unavailable")),
+				)), "the failure must come from the preparation lookup, not the tier catalog")
 			})
 
 			It("retries instead of skipping a tier whose preparation Secret cannot be read", func() {
 				f := newSkipFixture("caas-skip-reads-down", true, map[string]string{"gold": "vast-east"})
 				f.r.VASTNFSSecretsClient = unavailableVASTNFSSecrets{}
 
-				result := reconcile(f)
+				reconcile(f)
 				Expect(*f.launches).To(BeEmpty(), "a SecretsService outage must not install without the tier")
 				condition := storageReady(f)
 				Expect(condition == nil || condition.Status != metav1.ConditionTrue).To(BeTrue())
-				Expect(result.RequeueAfter).To(BeNumerically(">", 0), "the read must be retried")
 
 				tenant := &v1alpha1.Tenant{}
 				Expect(k8sClient.Get(ctx, f.nn, tenant)).To(Succeed())
+				// Called directly: other stages of the Tenant reconcile requeue too.
+				waitForCachedStorageObjects(f.co, f.nn)
+				result, err := f.r.handleCaaSUpdateWithTiers(ctx, tenant, nil, nil, true)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.RequeueAfter).To(Equal(pollInterval), "the cluster stage must retry the read")
 				Expect(tenant.Status.StorageBackends).To(ContainElement(SatisfyAll(
 					HaveField("Name", "backend-vast-east"),
 					HaveField("Ready", false),
 					HaveField("Message", ContainSubstring("temporarily unreadable")),
 				)))
 			})
+
+			It("keeps polling the Tenant's own storage job while a cluster waits for an outage to end", func() {
+				f := newSkipFixture("caas-skip-vmaas-poll", true, map[string]string{"gold": "vast-east"})
+				createLabeledStorageClass(ctx, f.nn.Name+"-default", f.nn.Name, "default")
+				tenant := &v1alpha1.Tenant{}
+				Expect(k8sClient.Get(ctx, f.nn, tenant)).To(Succeed())
+				tenant.Status.ClusterStorageJobs = []v1alpha1.JobStatus{{
+					JobID: "vmaas-job", Type: v1alpha1.JobTypeProvision, State: v1alpha1.JobStateRunning, Timestamp: metav1.Now(),
+				}}
+				Expect(k8sClient.Status().Update(ctx, tenant)).To(Succeed())
+				f.r.VASTNFSSecretsClient = unavailableVASTNFSSecrets{}
+
+				reconcile(f)
+				Expect(k8sClient.Get(ctx, f.nn, tenant)).To(Succeed())
+				Expect(tenant.Status.ClusterStorageJobs[0].State).To(Equal(v1alpha1.JobStateSucceeded))
+				Expect(*f.launches).To(BeEmpty())
+			})
+
+			DescribeTable("finishes a running job when its only tier stops being ready",
+				func(name string, breakPreparation func(f skipFixture)) {
+					f := newSkipFixture(name, false, map[string]string{"gold": "vast-east"})
+					prepare(f, "vast-east")
+					reconcile(f)
+					Expect(*f.launches).To(Equal([][]string{{"gold"}}))
+
+					breakPreparation(f)
+					createLabeledStorageClass(ctx, f.nn.Name+"-gold", f.nn.Name, "gold")
+					reconcile(f)
+					condition := storageReady(f)
+					Expect(condition).NotTo(BeNil())
+					Expect(condition.Status).To(Equal(metav1.ConditionTrue), "reason %q: %s", condition.Reason, condition.Message)
+					Expect(*f.launches).To(HaveLen(1))
+				},
+				Entry("its Secret is deleted", "caas-skip-only-tier-gone", func(f skipFixture) { f.secrets.items = nil }),
+				Entry("its Secret cannot be read", "caas-skip-only-tier-down", func(f skipFixture) {
+					f.r.VASTNFSSecretsClient = unavailableVASTNFSSecrets{}
+				}),
+			)
 
 			It("leaves the cluster untouched when no tier is ready, as with an empty catalog", func() {
 				f := newSkipFixture("caas-skip-none-ready", false, map[string]string{"gold": "vast-east"})

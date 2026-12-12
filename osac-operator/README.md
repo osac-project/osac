@@ -139,8 +139,8 @@ Networking controllers launch one job template per network manager task:
 ### Vendor CSI controller routes
 
 `OSAC_VENDOR_CONTROLLERS` maps a provider route to a vendor CSI controller's
-gRPC endpoint. VAST uses separate controller processes for block and NFS, each
-with its own route:
+gRPC endpoint. VAST uses separate controller processes for block and NFS, so
+each has its own route:
 
 ```text
 OSAC_VENDOR_CONTROLLERS=vast=vast-csi-controller.osac-csi-backends.svc:50051,vast/nfs=vast-csi-controller-nfs.osac-csi-backends.svc:50051
@@ -148,9 +148,9 @@ OSAC_VENDOR_CONTROLLERS=vast=vast-csi-controller.osac-csi-backends.svc:50051,vas
 
 The Volume status selects provider `vast`; the provisioner then selects the
 protocol-specific endpoint. The Helm value is `vendorControllers`, with keys
-`vast` and `vast/nfs` as shown in `charts/operator/values.yaml`. It routes
-`vast/nfs` to the `csi-backends` chart's NFS controller by default; entries a
-deployment sets are added to that default.
+`vast` and `vast/nfs` as shown in `charts/operator/values.yaml`. With
+`csiInstall.enabled`, the chart routes `vast/nfs` to the `csi-backends` chart's
+NFS controller unless the value is set; `null` turns that default off.
 
 ### Namespaces
 

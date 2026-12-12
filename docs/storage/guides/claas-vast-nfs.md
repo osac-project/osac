@@ -457,10 +457,11 @@ oc -n <osac-namespace> get cord -l osac.openshift.io/clusterorder-uuid=<cluster 
 ```
 
 In AAP, open that job of the `<prefix>-install-cluster-csi` template
-(`osac-install-cluster-csi` by default) and relaunch it. The relaunch reuses the cluster's own inputs. It updates the OSAC CSI
-controller on the hub and the node release on the hosted cluster together,
-keeps the VAST NFS node plugin, and leaves mounted volumes in place. The
-operator does not track a relaunched job; check its result in AAP.
+(`osac-install-cluster-csi` by default) and relaunch it. The relaunch reuses
+the cluster's own inputs. It updates the OSAC CSI controller on the hub and the
+node release on the hosted cluster together, keeps the VAST NFS node plugin,
+and leaves mounted volumes in place. The operator does not track a relaunched
+job; check its result in AAP.
 
 Do not upgrade the node release on the hosted cluster by itself. It must match
 the controller on the hub.

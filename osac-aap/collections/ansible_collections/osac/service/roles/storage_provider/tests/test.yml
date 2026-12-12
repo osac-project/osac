@@ -2241,7 +2241,6 @@
       ansible.builtin.include_tasks: _assert_vmaas_unsupported.yml
       loop:
         - {provider: netapp, protocol: block, action: ensure_storage_class, gap: cspManaged}
-        - {provider: pure, protocol: block, action: ensure_storage_class, gap: '#1531'}
         - {provider: netapp, protocol: block, action: teardown_cluster_storage, gap: cspManaged}
       loop_control:
         loop_var: _vmaas_case

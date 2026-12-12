@@ -75,3 +75,4 @@ storage_provider_guest_native_providers:
 storage_provider_vmaas_supported_providers:
   - vast
   - lvms
+  - pure

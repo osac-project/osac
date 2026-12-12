@@ -76,39 +76,37 @@ For more on admin access, see the
 | Create an NFS StorageTier on that backend | [StorageTier](../concepts/storagetier.md) |
 | Supply the tenant's VAST settings and credential | [VAST NFS preparation for CLaaS](tenant-onboarding.md#vast-nfs-preparation-for-claas) |
 | Only when quota enforcement is on: give the tenant storage limits | [Quota limits](#quota-limits) |
-| Turn on the per-cluster CSI install | `osac` chart value `operator.csiInstall.enabled: true` |
-| Route NFS volumes to the hub VAST NFS controller | `osac` chart value `operator.vendorControllers`, key `vast/nfs`, value `vast-csi-controller-nfs.osac-csi-backends.svc:50051` |
-| Have the CSI install job add the VAST NFS pieces | `OSAC_CLUSTER_CSI_INSTALL_VAST_NFS_ENABLED: "true"` in Secret `config-as-code-ig` |
-| Run the hub VAST NFS controller | Either install the `csi-backends` chart with `vast.protocols.nfs.enabled`, or let the install job manage it: `OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_ENABLED: "true"` and `OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_CHART_VERSION` in Secret `config-as-code-ig` |
+| Turn on the CSI install and VAST NFS | [OSAC values](#osac-values) |
 
 The tenant's settings are one Secret per OSAC tenant and backend, named
 `<tenant>--<backend>`. Use placeholders like the ones in the onboarding
 guide; never put a real password in a file you keep.
 
-No chart value sets these three keys. Add them to Secret `config-as-code-ig` in
-the OSAC namespace. With the install job managing `csi-backends`:
+### OSAC values
 
-```shell
-oc -n <osac-namespace> patch secret config-as-code-ig --type=merge -p '{"stringData":{
-  "OSAC_CLUSTER_CSI_INSTALL_VAST_NFS_ENABLED":"true",
-  "OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_ENABLED":"true",
-  "OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_CHART_VERSION":"<csi-backends chart version>"}}'
+Add these to the values file of the `osac` chart and upgrade the release:
+
+```yaml
+operator:
+  # Launch the CSI install job for each Ready ClusterOrder.
+  csiInstall:
+    enabled: true
+  # Send VAST NFS volume requests to the hub VAST NFS controller.
+  vendorControllers:
+    vast/nfs: vast-csi-controller-nfs.osac-csi-backends.svc:50051
+aap:
+  instanceGroups:
+    clusterFulfillment:
+      enabled: true
+      config:
+        # Install the VAST NFS node plugin on each hosted cluster.
+        OSAC_CLUSTER_CSI_INSTALL_VAST_NFS_ENABLED: "true"
+        # Run the hub VAST NFS controller in the shared csi-backends release.
+        OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_ENABLED: "true"
+        OSAC_CLUSTER_CSI_INSTALL_CSI_BACKENDS_CHART_VERSION: "<csi-backends chart version>"
 ```
 
-The hourly config-as-code run writes them into the `osac-install-cluster-csi`
-job template. To apply them now, launch `osac-config-as-code` in AAP
-(Templates, `osac-config-as-code`, Launch). The job template's extra
-variables then show `cluster_csi_install_vast_nfs_enabled: true`. Do not edit
-those extra variables by hand: the next config-as-code run resets them.
-Check the Secret again after upgrading OSAC. The template names above use the
-default AAP prefix, `osac`.
-
-The install job installs the `csi-driver` chart version pinned in the
-`cluster_csi_install` role, and the driver image comes from that chart. An
-environment running unpublished code points the AAP project at its own source
-(`aap.configAsCode.projectGitUri` and `projectGitBranch`, or
-`projectArchiveUri`; see the
-[installer parameters](../../guides/installation/customer-install-guide.md#5-helm-chart-configuration-parameters)).
+The CSI install job reads the `config` keys each time it runs.
 
 ### Quota limits
 

@@ -89,7 +89,7 @@
   vars:
     _osac_csi_helm_hidden: >-
       {{ (osac_csi_driver_extra_values | default({}) | ansible.utils.to_paths).values()
-         | select('string') | select('match', '(?s).{4,}') | unique | list }}
+         | select('string') | select('match', '(?s).{4,}') | unique(case_sensitive=true) | list }}
     _osac_csi_helm_stderr: >-
       {%- set _ns = namespace(text=_osac_csi_driver_helm.stderr | default('', true)) -%}
       {%- for _size in _osac_csi_helm_hidden | map('length') | unique | sort(reverse=true) -%}

@@ -15,6 +15,8 @@ INSTALL_DRIVER = (
 EXTRA_VALUE = "extra-value-that-must-stay-hidden"
 # Contains EXTRA_VALUE, so redacting the shorter one first would leave a tail.
 LONGER_VALUE = EXTRA_VALUE + "-and-longer"
+# Differs from EXTRA_VALUE only in case.
+UPPER_VALUE = EXTRA_VALUE.upper()
 # Too short to hide: redacting it everywhere would garble Helm's own text.
 SHORT_VALUE = "in"
 # Kubernetes validation errors quote the rejected field value, so Helm's stderr
@@ -23,7 +25,8 @@ HELM_ERROR = (
     'UPGRADE FAILED: Unable to continue with update: Namespace "osac-csi" in namespace "" '
     "exists and cannot be imported into the current release: invalid ownership metadata; "
     'Deployment.apps "osac-csi-controller" is invalid: metadata.annotations: '
-    'Invalid value: "' + LONGER_VALUE + '"; metadata.labels: Invalid value: "' + EXTRA_VALUE + '"'
+    'Invalid value: "' + LONGER_VALUE + '"; metadata.labels: Invalid value: "' + EXTRA_VALUE + '"; '
+    'metadata.name: Invalid value: "' + UPPER_VALUE + '"'
 )
 
 K8S_STUB = """
@@ -103,6 +106,7 @@ def run_install_driver(tmp_path, helm_fails):
                                     "note": EXTRA_VALUE,
                                     "longer": LONGER_VALUE,
                                     "short": SHORT_VALUE,
+                                    "upper": UPPER_VALUE,
                                 },
                             },
                         }
@@ -132,22 +136,35 @@ def run_install_driver(tmp_path, helm_fails):
     return result.returncode, result.stdout + result.stderr
 
 
+def errors(output):
+    """The failure lines, with the fixture values replaced, for assertion messages."""
+    text = "\n".join(line for line in output.splitlines() if "FAILED" in line or "ERROR" in line)
+    for value in (LONGER_VALUE, EXTRA_VALUE, UPPER_VALUE):
+        text = text.replace(value, "<fixture>")
+    return text
+
+
+def leaks(output):
+    """How many of the fixture values the job output shows."""
+    return sum(value in output for value in (EXTRA_VALUE, "-and-longer", UPPER_VALUE))
+
+
 def test_helm_failure_reports_stderr_without_values(tmp_path):
     returncode, output = run_install_driver(tmp_path, helm_fails=True)
+    shown = errors(output)
 
-    assert returncode != 0, output
-    assert "Helm deploy of the OSAC CSI driver" in output, output
-    assert "cannot be imported into the current release" in output, output
-    assert "invalid ownership metadata" in output, output
-    assert EXTRA_VALUE not in output, output
-    assert "-and-longer" not in output, output
+    assert returncode != 0
+    assert "Helm deploy of the OSAC CSI driver" in shown
+    assert "cannot be imported into the current release" in shown
+    assert "invalid ownership metadata" in shown
+    assert leaks(output) == 0, shown
 
 
 def test_helm_success_does_not_fail_the_install(tmp_path):
     returncode, output = run_install_driver(tmp_path, helm_fails=False)
 
-    assert returncode == 0, output
-    assert EXTRA_VALUE not in output, output
+    assert returncode == 0, errors(output)
+    assert leaks(output) == 0
 
 
 def test_helm_task_never_counts_as_failed():

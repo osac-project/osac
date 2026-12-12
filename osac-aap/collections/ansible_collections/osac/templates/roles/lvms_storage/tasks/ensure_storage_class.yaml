@@ -143,22 +143,31 @@
         name: lvms-cluster
         namespace: "{{ lvms_storage_operator_namespace }}"
       register: _lvms_cluster_status
-      until:
-        - _lvms_cluster_status.resources | length > 0
-        - _lvms_cluster_status.resources[0].status.state | default('') in ['Ready', 'Failed']
+      # A failed query stops the wait: it returns no resources to check.
+      until: >-
+        _lvms_cluster_status is failed or
+        (_lvms_cluster_status.resources | length > 0 and
+         _lvms_cluster_status.resources[0].status.state | default('') in ['Ready', 'Failed'])
       retries: 30
       delay: 20
       ignore_errors: true  # noqa: ignore-errors
 
+    - name: Fail when the LVMCluster could not be read
+      ansible.builtin.fail:
+        msg: >-
+          Could not read LVMCluster lvms-cluster on the guest cluster:
+          {{ _lvms_cluster_status.msg | default('unknown error') }}
+      when: _lvms_cluster_status.resources is not defined
+
     - name: Fail with the LVMCluster's reason when it is not Ready
       vars:
-        _lvms_cluster_obj_status: "{{ (_lvms_cluster_status.resources | default([]) | first | default({})).status | default({}) }}"
+        _lvms_cluster_obj_status: "{{ (_lvms_cluster_status.resources | first | default({})).status | default({}) }}"
         _lvms_cluster_reasons: >-
-          {{ (_lvms_cluster_obj_status.conditions | default([])
-              | selectattr('status', 'equalto', 'False') | map(attribute='message') | list)
-             + (_lvms_cluster_obj_status.deviceClassStatuses | default([])
-                | map(attribute='nodeStatus') | flatten
-                | map(attribute='reason', default='') | list)
+          {{ ((_lvms_cluster_obj_status.conditions | default([])
+               | selectattr('status', 'equalto', 'False') | map(attribute='message') | list)
+              + (_lvms_cluster_obj_status.deviceClassStatuses | default([])
+                 | map(attribute='nodeStatus') | flatten
+                 | map(attribute='reason', default='') | list))
              | reject('equalto', '') | unique | list }}
       ansible.builtin.fail:
         msg: >-

@@ -11,14 +11,14 @@ import sys
 from pathlib import Path
 
 OSAC_AAP = Path(__file__).resolve().parents[2]
-SECRET = "token-that-must-stay-hidden"
+FIXTURE_SECRET = "token-that-must-stay-hidden"
 
 LEAKY_ENSURE = """---
 - name: Fail with a credential in a no_log task
   ansible.builtin.fail:
     msg: "login failed with token=%s"
   no_log: true
-""" % SECRET
+""" % FIXTURE_SECRET
 
 
 def test_no_log_failure_text_stays_out_of_the_summary(tmp_path):
@@ -91,8 +91,9 @@ def test_no_log_failure_text_stays_out_of_the_summary(tmp_path):
     )
     output = result.stdout + result.stderr
     failure_lines = [line for line in output.splitlines() if "FAILMSG:" in line]
+    shown = [line.replace(FIXTURE_SECRET, "<redacted>") for line in failure_lines]
 
     # Checks the summary only: ansible-core 2.20 prints the failed provider task's
     # own error by itself, before the summary is built.
-    assert any("leaky/be-leaky" in line for line in failure_lines), output
-    assert all(SECRET not in line for line in failure_lines), output
+    assert any("leaky/be-leaky" in line for line in shown), shown
+    assert sum(FIXTURE_SECRET in line for line in failure_lines) == 0, shown

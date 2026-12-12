@@ -1947,9 +1947,9 @@ rich==14.3.4 \
     # via
     #   cmd2
     #   rich-argparse
-rich-argparse==1.7.2 \
-    --hash=sha256:0559b1f47a19bbeb82bf15f95a057f99bcbbc98385532f57937f9fc57acc501a \
-    --hash=sha256:64fd2e948fc96e8a1a06e0e72c111c2ce7f3af74126d75c0f5f63926e7289cd1
+rich-argparse==1.8.0 \
+    --hash=sha256:679df3d832fa94ad6e4bdb07ded088cd7ea2dddc58ae9b2b46346a40b06cbc0c \
+    --hash=sha256:d2a3ce7854654e2253c578763ab0a32f05016f23a55fadba7b9a91b6c0e92142
     # via
     #   cmd2
 rpds-py==0.30.0 \

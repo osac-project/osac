@@ -58,8 +58,10 @@ check it, and [what to hand over](claas-vast-file-prerequisites.md#what-to-hand-
 ### In OSAC
 
 Finish these steps before the tenant creates a cluster. A CLaaS cluster gets
-the storage tiers that are ready when it is installed. A tier added later
-applies to new clusters only.
+the storage tiers that are ready when it is installed. A VAST NFS tier whose
+tenant Secret is missing or invalid is skipped and is not added to that cluster
+later. A tier added later applies to new clusters only.
+[Check that the tenant is ready](#check-that-the-tenant-is-ready) first.
 
 All of these are done by the CSP. The `osac` CLI steps use the private API,
 through the `fulfillment-internal-api` route, as the `admin` ServiceAccount in
@@ -144,6 +146,28 @@ The tenant's clusters need their own limits in the same form, such as
 cluster. To set a dimension for every tenant instead, use the
 QuotaDefaultLimits API (`/api/private/v1/quota_default_limits`).
 
+### Check that the tenant is ready
+
+On the hub, the Tenant lists each storage backend with its ID, provider,
+readiness and a message:
+
+```shell
+oc -n <osac-namespace> get tenant <tenant> \
+  -o jsonpath='{range .status.storageBackends[*]}{.name}{"\t"}{.provider}{"\t"}{.ready}{"\t"}{.message}{"\n"}{end}'
+```
+
+Every VAST backend must show `true`. The first column is the ID that
+`osac create storagebackend` printed. When one shows `false`, the message says
+what is missing.
+
+The `StorageBackendReady` condition sums this up. It is `True` only when every
+backend is ready:
+
+```shell
+oc -n <osac-namespace> get tenant <tenant> \
+  -o jsonpath='{.status.conditions[?(@.type=="StorageBackendReady")].status}{"\n"}'
+```
+
 ### Network
 
 | From | To | Why |
@@ -177,9 +201,9 @@ sequenceDiagram
     O->>CO: ClusterStorageReady is True
 ```
 
-The storage job waits for `CSIDriverReady`. It also waits for the tenant's
-VAST settings: until the Secret exists, `ClusterStorageReady` is `False` with
-reason `VASTNFSPreparationNotReady`.
+The storage job waits for `CSIDriverReady`. It installs the tiers that are ready
+at that point and skips the rest, and `ClusterStorageReady` becomes `True`
+without the skipped tiers.
 
 The StorageClass names the tier and the tenant and nothing about VAST:
 
@@ -396,9 +420,10 @@ Common failures:
 
 | Symptom | Cause | Who fixes it |
 |---|---|---|
-| `ClusterStorageReady=False`, reason `VASTNFSPreparationNotReady` | The tenant's `<tenant>--<backend>` Secret is missing or invalid | CSP: [create it](tenant-onboarding.md#vast-nfs-preparation-for-claas) |
+| Tenant `StorageBackendReady=False`, reason `VASTNFSPreparationNotReady` | A `<tenant>--<backend>` Secret is missing or invalid | CSP: [create it](tenant-onboarding.md#vast-nfs-preparation-for-claas) before the tenant creates a cluster |
 | `ClusterStorageReady=False`, reason `CSIDriverInstallPending` or `CSIDriverInstallFailed` | The CSI install job has not finished, or failed | CSP: read the `CSIDriverReady` message, then the `osac-install-cluster-csi` job output in AAP |
-| `ClusterStorageReady=False`, message `tier "<tier>" has no StorageClass` | The storage job failed for that tier's backend | CSP: read the `osac-create-tenant-cluster-storage` job output in AAP |
+| A tier has no StorageClass, and `ClusterStorageReady=True` | The tier was skipped because its Secret was not ready when the cluster was installed, or the tier was added later | CSP: [check the tenant](#check-that-the-tenant-is-ready) and fix the Secret. Only new clusters get the tier |
+| A tier has no StorageClass, and `ClusterStorageReady=False` with message `tier "<tier>" has no StorageClass` | The storage job failed for that tier's backend | CSP: read the `osac-create-tenant-cluster-storage` job output in AAP |
 | Storage job fails at "Fail if the CSIDriver object is absent" | The CSI driver is not on the hosted cluster | CSP: check `CSIDriverReady` |
 | Claim Pending, `ProvisioningFailed` with `InvalidArgument` naming the tenant | The StorageClass names a tenant other than the cluster's | Tenant: use the StorageClass OSAC created |
 | Claim Pending, `ProvisioningFailed` with `NotFound: volume provisioning failed` | The tier does not exist or cannot be provisioned. The claim event does not say which | CSP: check the Volume on the hub |

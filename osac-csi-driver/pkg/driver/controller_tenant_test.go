@@ -240,6 +240,26 @@ func TestTenant_PublishWithNFSNoneRoute(t *testing.T) {
 	}
 }
 
+func TestTenant_UnpublishWithNFSNoneRouteIsNoopForOtherTenant(t *testing.T) {
+	vendor := &fakeVendorController{}
+	socket := startFakeVendorController(t, vendor)
+	foreign := tenantVolume("vol-n", otherTenant)
+	foreign.Backend = "vast"
+	foreign.Protocol = "nfs"
+	vc := &mockVolumeClient{getVolumeFn: getVolumeReturning(foreign)}
+	cs := newTenantController(vc, map[string]string{"vast": socket, "vast/nfs": "none"})
+
+	if _, err := cs.ControllerUnpublishVolume(context.Background(), &csi.ControllerUnpublishVolumeRequest{
+		VolumeId: "vol-n",
+		NodeId:   "node-1",
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if vendor.lastUnpublish() != nil {
+		t.Error("vendor must not receive an unpublish request")
+	}
+}
+
 // PV attributes are guest-controlled: with a tenant configured, publish uses
 // the backend, vendor volume ID and vendor context recorded in fulfillment.
 func TestTenant_PublishIgnoresForgedVolumeContext(t *testing.T) {

@@ -14,9 +14,9 @@ const POWER_STATE_TO_INSTANCE_STATE: Record<BareMetalPowerStateFilter, BareMetal
 
 export type BareMetalListFilterCriteria = {
   search?: string;
-  powerState?: BareMetalPowerStateFilter;
-  instanceType?: string;
-  diskImage?: string;
+  powerStates?: BareMetalPowerStateFilter[];
+  instanceTypes?: string[];
+  diskImages?: string[];
 };
 
 export const buildBareMetalListFilter = (
@@ -25,7 +25,10 @@ export const buildBareMetalListFilter = (
 ): CelFilter<BareMetalInstance> | undefined => {
   const search = criteria.search?.trim();
   const hasCriteria = Boolean(
-    search || criteria.powerState || criteria.instanceType || criteria.diskImage,
+    search ||
+    criteria.powerStates?.length ||
+    criteria.instanceTypes?.length ||
+    criteria.diskImages?.length,
   );
 
   if (!hasCriteria) {
@@ -44,18 +47,17 @@ export const buildBareMetalListFilter = (
       );
     }
 
-    if (criteria.powerState) {
-      clauses.push(
-        filter.field('status.state').equals(POWER_STATE_TO_INSTANCE_STATE[criteria.powerState]),
-      );
+    if (criteria.powerStates?.length) {
+      const powerStates = criteria.powerStates.map((state) => POWER_STATE_TO_INSTANCE_STATE[state]);
+      clauses.push(filter.field('status.state').isIn(powerStates));
     }
 
-    if (criteria.instanceType) {
-      clauses.push(filter.field('spec.instanceType.name').equals(criteria.instanceType));
+    if (criteria.instanceTypes?.length) {
+      clauses.push(filter.field('spec.instanceType.name').isIn(criteria.instanceTypes));
     }
 
-    if (criteria.diskImage) {
-      clauses.push(filter.field('spec.diskImage.name').equals(criteria.diskImage));
+    if (criteria.diskImages?.length) {
+      clauses.push(filter.field('spec.diskImage.name').isIn(criteria.diskImages));
     }
 
     return filter.and(projectFilter, ...clauses);

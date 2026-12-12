@@ -1,11 +1,11 @@
 import { type Cluster } from '@osac/types';
 import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 
-import { type ClusterStatusFilter, clusterStatusFilterToState } from './clusterDisplay';
+import { type ClusterStatusFilterValues, clusterStatusFilterToState } from './clusterDisplay';
 
 export type ClusterListFilterCriteria = {
   search?: string;
-  status?: ClusterStatusFilter;
+  status?: ClusterStatusFilterValues[];
   observedVersions?: readonly string[];
 };
 
@@ -33,9 +33,11 @@ export const buildClusterListFilter = (
       );
     }
 
-    if (criteria.status) {
+    if (criteria.status?.length) {
       clauses.push(
-        filter.field('status.state').equals(clusterStatusFilterToState(criteria.status)),
+        filter
+          .field('status.state')
+          .isIn(criteria.status.map((status) => clusterStatusFilterToState(status))),
       );
     }
 

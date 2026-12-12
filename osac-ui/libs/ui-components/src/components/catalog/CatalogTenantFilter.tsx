@@ -1,97 +1,54 @@
-import { useEffect, useMemo, useState } from 'react';
-import { MenuToggle, Select, SelectList, SelectOption } from '@patternfly/react-core';
+import { useMemo } from 'react';
 
 import { Tenants } from '@osac/types/private';
-import { useListResource } from '@osac/ui-components/api/use-resource';
+import { useListAllResources } from '@osac/ui-components/api/use-resource';
+import MultiSelectFilter from '@osac/ui-components/components/Primitives/MultiSelectFilter';
+import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import { GLOBAL_TENANT_VALUE } from './catalogItemDisplay';
-import { useTranslation } from '../../hooks/useTranslation';
-
-interface OptionEntry {
-  value: string;
-  label: string;
-}
 
 interface CatalogTenantFilterProps {
-  selected: string | undefined;
-  onChange: (value: string | undefined) => void;
+  selected: string[];
+  onToggleTenant: (diskImage: string) => void;
+  onClearTenants: () => void;
 }
 
-const CatalogTenantFilter = ({ selected, onChange }: CatalogTenantFilterProps) => {
+const CatalogTenantFilter = ({
+  selected,
+  onToggleTenant,
+  onClearTenants,
+}: CatalogTenantFilterProps) => {
   const { t } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
-  const { data: tenantsResponse, isSuccess } = useListResource(Tenants);
 
-  useEffect(() => {
-    if (!selected || !isSuccess) {
-      return;
-    }
-    const tenants = tenantsResponse?.items ?? [];
-    if (tenants.some((tenant) => tenant.id === selected)) {
-      return;
-    }
-    onChange(undefined);
-  }, [isSuccess, onChange, selected, tenantsResponse?.items]);
+  const {
+    data: tenantsResponse,
+    isLoading: tenantsLoading,
+    error: tenantsError,
+  } = useListAllResources(Tenants);
 
-  const selection = useMemo(() => {
-    if (!selected) {
-      return GLOBAL_TENANT_VALUE;
-    }
-    return selected;
-  }, [selected]);
-
-  const options = useMemo<ReadonlyArray<OptionEntry>>(() => {
-    const tenants = tenantsResponse?.items ?? [];
-
-    return [
-      { value: GLOBAL_TENANT_VALUE, label: t('All tenants') },
-      ...tenants
+  const tenantOptions = useMemo(
+    () =>
+      tenantsResponse?.items
         .filter((tenant) => tenant.id !== GLOBAL_TENANT_VALUE)
         .map((tenant) => ({
           value: tenant.id,
-          label: tenant.id,
+          label: tenant.metadata?.name ?? tenant.id,
         }))
-        .sort((a, b) => a.label.localeCompare(b.label)),
-    ];
-  }, [tenantsResponse?.items, t]);
-
-  const selectedLabel =
-    options.find((option) => option.value === selection)?.label ??
-    (selection === GLOBAL_TENANT_VALUE ? t('All tenants') : selection);
+        .sort((a, b) => a.label.localeCompare(b.label)) ?? [],
+    [tenantsResponse],
+  );
 
   return (
-    <Select
-      isOpen={isOpen}
-      selected={selection}
-      onOpenChange={setIsOpen}
-      onSelect={(_event, value: string) => {
-        onChange(value === GLOBAL_TENANT_VALUE ? undefined : value);
-        setIsOpen(false);
-      }}
-      shouldFocusToggleOnSelect
-      toggle={(toggleRef) => (
-        <MenuToggle
-          ref={toggleRef}
-          onClick={() => setIsOpen((open) => !open)}
-          isExpanded={isOpen}
-          aria-label={t('Filter catalog by tenant')}
-        >
-          {selectedLabel}
-        </MenuToggle>
-      )}
-    >
-      <SelectList>
-        {options.map((option) => (
-          <SelectOption
-            key={option.value}
-            value={option.value}
-            isSelected={selection === option.value}
-          >
-            {option.label}
-          </SelectOption>
-        ))}
-      </SelectList>
-    </Select>
+    <MultiSelectFilter
+      label={t('Tenant')}
+      options={tenantOptions}
+      selected={selected}
+      onToggle={onToggleTenant}
+      onClear={onClearTenants}
+      isLoading={tenantsLoading}
+      error={tenantsError}
+      errorTitle={t('Unable to load tenants')}
+    />
   );
 };
 

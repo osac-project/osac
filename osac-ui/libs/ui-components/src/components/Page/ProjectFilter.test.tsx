@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type Project } from '@osac/types';
@@ -46,17 +46,13 @@ describe('ProjectFilter', () => {
   it('renders projects as an indented list and stores the full path when selected', async () => {
     const { user } = renderWithProviders(<ProjectFilter />, { apiFixtures: { projects } });
 
-    await user.click(await screen.findByRole('button', { name: /All projects/ }));
+    await user.click(await screen.findByRole('button', { name: 'Project' }));
 
-    expect(screen.queryByRole('tree')).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('listbox').querySelector('.osac-project-select__list'),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'Root' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'foo' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: 'bar' })).toBeInTheDocument();
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Root' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'foo' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('option', { name: 'bar' }));
+    await user.click(screen.getByRole('checkbox', { name: 'bar' }));
 
     expect(setProjects).toHaveBeenCalledWith(['foo.bar']);
   });
@@ -77,13 +73,13 @@ describe('ProjectFilter', () => {
       },
     });
 
-    await user.click(await screen.findByRole('button', { name: /All projects/ }));
+    await user.click(await screen.findByRole('button', { name: 'Project' }));
 
-    expect(screen.getAllByRole('option', { name: 'Root' })).toHaveLength(1);
-    expect(screen.getAllByRole('option', { name: 'foo' })).toHaveLength(1);
-    expect(screen.getAllByRole('option', { name: 'bar' })).toHaveLength(1);
+    expect(screen.getAllByRole('checkbox', { name: 'Root' })).toHaveLength(1);
+    expect(screen.getAllByRole('checkbox', { name: 'foo' })).toHaveLength(1);
+    expect(screen.getAllByRole('checkbox', { name: 'bar' })).toHaveLength(1);
 
-    await user.click(screen.getByRole('option', { name: 'Root' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Root' }));
 
     expect(setProjects).toHaveBeenCalledWith(['']);
   });
@@ -94,18 +90,18 @@ describe('ProjectFilter', () => {
       apiFixtures: { projects },
     });
 
-    await user.click(await screen.findByRole('button', { name: /Project:\s*foo/ }));
-    await user.click(screen.getByRole('option', { name: 'bar' }));
+    await user.click(await screen.findByRole('button', { name: /^Project/ }));
+    await user.click(screen.getByRole('checkbox', { name: 'bar' }));
 
     expect(setProjects).toHaveBeenLastCalledWith(['foo', 'foo.bar']);
-    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(screen.getByRole('menu')).toBeInTheDocument();
 
     mockSessionProjects(['foo', 'foo.bar']);
     rerender(<ProjectFilter />);
-    await user.click(screen.getByRole('option', { name: 'foo' }));
+    await user.click(screen.getByRole('checkbox', { name: 'foo' }));
 
     expect(setProjects).toHaveBeenLastCalledWith(['foo.bar']);
-    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 
   it('supports a controlled single-project selection without the root', async () => {
@@ -129,20 +125,21 @@ describe('ProjectFilter', () => {
     expect(onChange).toHaveBeenCalledWith(['foo']);
   });
 
-  it('distinguishes selecting Root from clearing the filter with All projects', async () => {
-    const { user } = renderWithProviders(<ProjectFilter />, { apiFixtures: { projects } });
+  it('distinguishes selecting Root from clearing the Root selection', async () => {
+    const { user, rerender } = renderWithProviders(<ProjectFilter />, {
+      apiFixtures: { projects },
+    });
 
-    await user.click(await screen.findByRole('button', { name: /All projects/ }));
-    await user.click(screen.getByRole('option', { name: 'Root' }));
+    await user.click(await screen.findByRole('button', { name: 'Project' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Root' }));
 
     expect(setProjects).toHaveBeenLastCalledWith(['']);
-    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(screen.getByRole('menu')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('option', { name: 'All projects' }));
+    mockSessionProjects(['']);
+    rerender(<ProjectFilter />);
+    await user.click(screen.getByRole('checkbox', { name: 'Root' }));
 
     expect(setProjects).toHaveBeenLastCalledWith([]);
-    await waitFor(() => {
-      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
-    });
   });
 });

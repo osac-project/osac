@@ -1,22 +1,17 @@
 import type { TFunction } from 'i18next';
 
-export type BareMetalPowerStateFilter =
-  | 'running'
-  | 'stopped'
-  | 'provisioning'
-  | 'starting'
-  | 'failing';
-
-export const BARE_METAL_POWER_STATE_FILTERS: readonly BareMetalPowerStateFilter[] = [
+export const BARE_METAL_POWER_STATE_FILTERS = [
   'running',
   'stopped',
   'provisioning',
   'starting',
   'failing',
-];
+] as const;
+
+export type BareMetalPowerStateFilter = (typeof BARE_METAL_POWER_STATE_FILTERS)[number];
 
 export const isBareMetalPowerStateFilter = (value: string): value is BareMetalPowerStateFilter =>
-  (BARE_METAL_POWER_STATE_FILTERS as readonly string[]).includes(value);
+  BARE_METAL_POWER_STATE_FILTERS.includes(value as BareMetalPowerStateFilter);
 
 export const bareMetalPowerStateFilterLabel = (
   filter: BareMetalPowerStateFilter,

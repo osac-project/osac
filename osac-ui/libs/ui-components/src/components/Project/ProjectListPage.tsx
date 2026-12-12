@@ -1,12 +1,10 @@
 import { type ReactNode, useMemo, useState } from 'react';
 import {
-  SearchInput,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
-  ToolbarItem,
 } from '@patternfly/react-core';
 import {
   Table,
@@ -24,7 +22,9 @@ import { cel } from '@osac/ui-components/api/cel';
 import { useListAllResources } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
+import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import ResourceNameField from '@osac/ui-components/components/Resource/ResourceNameField.tsx';
 import { SubtleContent } from '@osac/ui-components/components/SubtleContent/SubtleContent';
@@ -141,21 +141,24 @@ const ProjectListPage = () => {
       }
     >
       <ListPageBody isLoading={isLoading} error={error}>
-        <Toolbar>
+        <ListPageToolbar clearAllFilters={() => setSearch('')}>
           <ToolbarContent>
             <ToolbarGroup>
-              <ToolbarItem>
-                <SearchInput
+              <ToolbarFilter
+                categoryName={t('Search')}
+                labels={search ? [search] : undefined}
+                deleteLabel={() => setSearch('')}
+              >
+                <DebounceSearchInput
                   placeholder={t('Search projects by name…')}
                   value={search}
-                  onChange={(_e, v) => setSearch(v)}
-                  onClear={() => setSearch('')}
+                  onChange={setSearch}
                   aria-label={t('Search projects')}
                 />
-              </ToolbarItem>
+              </ToolbarFilter>
             </ToolbarGroup>
           </ToolbarContent>
-        </Toolbar>
+        </ListPageToolbar>
         {projects.length === 0 ? (
           <SubtleContent component="p">
             {search

@@ -8,6 +8,7 @@ export const architectureLabels = (t: TFunction): Record<Architecture, string> =
   [Architecture.ARM64]: 'arm64',
   [Architecture.S390X]: 's390x',
 });
+
 export const guestOsFamilyLabels = (t: TFunction): Record<GuestOSFamily, string> => ({
   [GuestOSFamily.GUEST_OS_FAMILY_UNSPECIFIED]: t('Unspecified'),
   [GuestOSFamily.GUEST_OS_FAMILY_LINUX]: t('Linux'),

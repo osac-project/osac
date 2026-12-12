@@ -2,15 +2,14 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { DescMessage } from '@bufbuild/protobuf';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -18,9 +17,15 @@ import {
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import { buildCatalogListFilter } from '@osac/ui-components/api/v1/catalog-item-list-filter';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
-import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter';
+import {
+  SEARCH_PARAM,
+  isNonEmptyArrayPageFilterValue,
+  useArrayPageFilter,
+  usePageFilter,
+} from '@osac/ui-components/hooks/use-page-filter';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -48,22 +53,30 @@ const CatalogPageBody = ({ routeKind }: CatalogPageProps) => {
   const { t } = useTranslation();
   const { enabledServices, role } = useSession();
   const [, setSearchParams] = useSearchParams();
-  const [publishedFilterParam, setPublishedFilter] = usePageFilter(PUBLISHED_FILTER_PARAM);
-  const [tenantFilterParam, setTenantFilter] = usePageFilter(TENANT_FILTER_PARAM);
-  const tenantFilter = role === 'admin' ? tenantFilterParam : undefined;
-
   const [searchFilter, setSearchFilter] = usePageFilter(SEARCH_PARAM);
+
+  const [publishedFilterParam, setPublishedFilterParam] = usePageFilter(PUBLISHED_FILTER_PARAM);
   const publishedFilter =
     role === 'tenant-user'
       ? 'published'
       : isCatalogPublishedFilter(publishedFilterParam)
         ? publishedFilterParam
         : undefined;
+
+  const [tenantFiltersParam, toggleTenantFilter, clearTenantFilters] = useArrayPageFilter(
+    TENANT_FILTER_PARAM,
+    isNonEmptyArrayPageFilterValue,
+  );
+  const tenantFilters = useMemo(
+    () => (role === 'admin' ? tenantFiltersParam : []),
+    [role, tenantFiltersParam],
+  );
+
   const [viewType] = useViewType(`${CATALOG_ITEMS_VIEW_KEY}`);
   const [searchResetKey, setSearchResetKey] = useState(0);
 
   const isFiltered = Boolean(
-    (role !== 'tenant-user' && publishedFilter) || tenantFilter || searchFilter,
+    (role !== 'tenant-user' && publishedFilter) || tenantFilters.length || searchFilter,
   );
 
   const CatalogItems = getCatalogItemRef(routeKind);
@@ -73,9 +86,9 @@ const CatalogPageBody = ({ routeKind }: CatalogPageProps) => {
       buildCatalogListFilter({
         search: searchFilter,
         published: publishedFilter,
-        tenant: tenantFilter,
+        tenants: tenantFilters,
       }),
-    [publishedFilter, searchFilter, tenantFilter],
+    [publishedFilter, searchFilter, tenantFilters],
   );
 
   const {
@@ -115,25 +128,27 @@ const CatalogPageBody = ({ routeKind }: CatalogPageProps) => {
   return (
     <Stack hasGutter>
       <StackItem>
-        <Toolbar clearAllFilters={clearAllFilters}>
+        <ListPageToolbar clearAllFilters={clearAllFilters}>
           <ToolbarContent>
             {role === 'admin' || role === 'tenant-admin' ? (
-              <ToolbarItem>
-                <CatalogPublishedStatusFilter
-                  selected={publishedFilter}
-                  onChange={(value) => setPublishedFilter(value ?? '')}
-                />
-              </ToolbarItem>
+              <CatalogPublishedStatusFilter
+                selected={publishedFilter}
+                onChange={(value) => setPublishedFilterParam(value)}
+                onClear={() => setPublishedFilterParam('')}
+              />
             ) : null}
             {role === 'admin' ? (
-              <ToolbarItem>
-                <CatalogTenantFilter
-                  selected={tenantFilter}
-                  onChange={(value) => setTenantFilter(value ?? '')}
-                />
-              </ToolbarItem>
+              <CatalogTenantFilter
+                selected={tenantFilters}
+                onToggleTenant={toggleTenantFilter}
+                onClearTenants={clearTenantFilters}
+              />
             ) : null}
-            <ToolbarItem>
+            <ToolbarFilter
+              categoryName={t('Search')}
+              labels={searchFilter ? [searchFilter] : undefined}
+              deleteLabel={() => setSearchFilter('')}
+            >
               <DebounceSearchInput
                 placeholder={t('Search catalog items')}
                 value={searchFilter}
@@ -141,14 +156,14 @@ const CatalogPageBody = ({ routeKind }: CatalogPageProps) => {
                 resetKey={searchResetKey}
                 aria-label={t('Filter catalog by keyword')}
               />
-            </ToolbarItem>
+            </ToolbarFilter>
             <ToolbarGroup align={{ default: 'alignEnd' }}>
               <ToolbarItem>
                 <ViewSwitcher pageKey={CATALOG_ITEMS_VIEW_KEY} />
               </ToolbarItem>
             </ToolbarGroup>
           </ToolbarContent>
-        </Toolbar>
+        </ListPageToolbar>
       </StackItem>
       <StackItem>
         <ListPageBody isLoading={isLoading} error={error}>
@@ -166,10 +181,7 @@ const CatalogPageBody = ({ routeKind }: CatalogPageProps) => {
                 <EmptyStateBody>
                   {role === 'admin'
                     ? t('Try a different service, publish status, tenant, or search term.')
-                    : t('Try a different service, publish status, or search term.')}{' '}
-                  <Button variant="link" isInline onClick={clearAllFilters}>
-                    {t('Clear all filters')}
-                  </Button>
+                    : t('Try a different service, publish status, or search term.')}
                 </EmptyStateBody>
               </EmptyState>
             )

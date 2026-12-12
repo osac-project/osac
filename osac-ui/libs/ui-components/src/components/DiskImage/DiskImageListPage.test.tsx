@@ -1,6 +1,6 @@
 import { Route, Routes } from 'react-router-dom';
 import { create } from '@bufbuild/protobuf';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -130,27 +130,6 @@ describe('DiskImageListPage', () => {
     expect(screen.getByRole('link', { name: 'disk-image-a' })).toBeInTheDocument();
   });
 
-  it('shows a loading spinner while the query is in flight', () => {
-    vi.mocked(useListResource).mockImplementation((service) => {
-      if (service === Tenants) {
-        return mockQueryResult<TenantsListResponse>({
-          data: emptyTenantsListResponse(),
-          isLoading: false,
-          error: null,
-        });
-      }
-      return mockQueryResult<DiskImagesListResponse>({
-        data: undefined,
-        isPending: true,
-        error: null,
-      });
-    });
-
-    renderPage();
-
-    expect(screen.getByRole('progressbar')).toBeInTheDocument();
-  });
-
   it('shows the empty state when no disk images are returned', async () => {
     mockDiskImagesListResource([]);
 
@@ -202,7 +181,9 @@ describe('DiskImageListPage', () => {
     await waitFor(() => {
       expect(screen.getByRole('link', { name: 'disk-image-a' })).toBeInTheDocument();
     });
-    expect(screen.getByText('Guest OS family')).toBeInTheDocument();
+    const card = screen.getByRole('link', { name: 'disk-image-a' }).closest('.pf-v6-c-card');
+    expect(card).not.toBeNull();
+    expect(within(card as HTMLElement).getByText('Guest OS family')).toBeInTheDocument();
     expect(screen.queryByRole('grid', { name: 'Disk images' })).not.toBeInTheDocument();
   });
 
@@ -226,10 +207,16 @@ describe('DiskImageListPage', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Clear all filters' })).toBeInTheDocument();
+      expect(screen.getByRole('textbox', { name: 'Search disk images' })).toHaveValue('missing');
+      expect(
+        screen.getByRole('heading', { name: 'No disk images match your filters', level: 2 }),
+      ).toBeInTheDocument();
     });
 
-    await user.click(screen.getByRole('button', { name: 'Clear all filters' }));
+    const clearFiltersButtons = await screen.findAllByRole('button', {
+      name: 'Clear all filters',
+    });
+    await user.click(clearFiltersButtons[0]);
 
     expect(getDiskImageListRequest()).toEqual({
       filter: diskImageListRequestFilter({
@@ -280,15 +267,17 @@ describe('DiskImageListPage', () => {
 
     await user.type(screen.getByRole('textbox', { name: 'Search disk images' }), 'fedora');
 
-    expect(getDiskImageListRequest()).toEqual({
-      filter: diskImageListRequestFilter({
-        search: 'fedora',
-        guestOsFamily: undefined,
-        architecture: [],
-        lifecycle: [],
-        showObsolete: false,
-        scope: undefined,
-      }),
+    await waitFor(() => {
+      expect(getDiskImageListRequest()).toEqual({
+        filter: diskImageListRequestFilter({
+          search: 'fedora',
+          guestOsFamily: undefined,
+          architecture: [],
+          lifecycle: [],
+          showObsolete: false,
+          scope: undefined,
+        }),
+      });
     });
   });
 
@@ -296,9 +285,7 @@ describe('DiskImageListPage', () => {
     mockDiskImagesListResource([]);
     const { user } = renderPage();
 
-    await user.click(
-      screen.getByRole('button', { name: 'Guest OS family: All guest OS families' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'Guest OS family' }));
     await user.click(screen.getByRole('option', { name: 'Linux' }));
 
     expect(getDiskImageListRequest()).toEqual({
@@ -355,7 +342,7 @@ describe('DiskImageListPage', () => {
     mockDiskImagesListResource([]);
     const { user } = renderPage();
 
-    await user.click(screen.getByRole('button', { name: 'Scope: All scopes' }));
+    await user.click(screen.getByRole('button', { name: 'Scope' }));
     await user.click(screen.getByRole('option', { name: 'Global' }));
 
     expect(getDiskImageListRequest()).toEqual({

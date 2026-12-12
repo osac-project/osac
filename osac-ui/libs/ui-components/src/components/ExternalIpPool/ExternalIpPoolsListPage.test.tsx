@@ -200,7 +200,7 @@ describe('ExternalIpPoolsListPage', () => {
     });
 
     await screen.findByText('prod-v4');
-    await user.click(screen.getByRole('button', { name: 'All states' }));
+    await user.click(screen.getByRole('button', { name: 'State' }));
     await user.click(screen.getByRole('checkbox', { name: 'Provisioning' }));
 
     await waitFor(() => {
@@ -221,10 +221,10 @@ describe('ExternalIpPoolsListPage', () => {
     let resolveUnfiltered: ((response: ExternalIpPoolListResponse) => void) | undefined;
 
     const { user } = renderWithProviders(<ExternalIpPoolsListPage />, {
-      routerEntries: ['/admin/infrastructure/external-ip-pools?search=prod'],
+      routerEntries: ['/admin/infrastructure/external-ip-pools?state=ready'],
       transportOverrides: {
         onExternalIPPoolList: (request) => {
-          if (request.filter?.includes('prod')) {
+          if (request.filter?.includes('status.state')) {
             return { items: [defaultPools[0]], size: 1, total: 1 };
           }
           return new Promise<ExternalIpPoolListResponse>((resolve) => {
@@ -266,7 +266,7 @@ describe('ExternalIpPoolsListPage', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'All states' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'State' })).toBeInTheDocument();
     });
   });
 

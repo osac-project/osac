@@ -8,17 +8,17 @@ import {
   Metadata,
 } from '@osac/types';
 
-export type ClusterStatusFilter = 'progressing' | 'ready' | 'failed' | 'deleting' | 'delete-failed';
-
-export const CLUSTER_STATUS_FILTERS: readonly ClusterStatusFilter[] = [
+export const CLUSTER_STATUS_FILTER_VALUES = [
   'progressing',
   'ready',
   'failed',
   'deleting',
   'delete-failed',
-];
+] as const;
 
-const CLUSTER_STATUS_FILTER_TO_STATE: Record<ClusterStatusFilter, ClusterState> = {
+export type ClusterStatusFilterValues = (typeof CLUSTER_STATUS_FILTER_VALUES)[number];
+
+const CLUSTER_STATUS_FILTER_TO_STATE: Record<ClusterStatusFilterValues, ClusterState> = {
   progressing: ClusterState.PROGRESSING,
   ready: ClusterState.READY,
   failed: ClusterState.FAILED,
@@ -26,13 +26,16 @@ const CLUSTER_STATUS_FILTER_TO_STATE: Record<ClusterStatusFilter, ClusterState> 
   'delete-failed': ClusterState.DELETE_FAILED,
 };
 
-export const clusterStatusFilterToState = (filter: ClusterStatusFilter): ClusterState =>
+export const clusterStatusFilterToState = (filter: ClusterStatusFilterValues): ClusterState =>
   CLUSTER_STATUS_FILTER_TO_STATE[filter];
 
-export const isClusterStatusFilter = (value: string): value is ClusterStatusFilter =>
-  (CLUSTER_STATUS_FILTERS as readonly string[]).includes(value);
+export const isClusterStatusFilter = (value: string): value is ClusterStatusFilterValues =>
+  CLUSTER_STATUS_FILTER_VALUES.includes(value as ClusterStatusFilterValues);
 
-export const clusterStatusFilterLabel = (filter: ClusterStatusFilter, t: TFunction): string => {
+export const clusterStatusFilterLabel = (
+  filter: ClusterStatusFilterValues,
+  t: TFunction,
+): string => {
   switch (filter) {
     case 'progressing':
       return t('Progressing');
@@ -46,8 +49,6 @@ export const clusterStatusFilterLabel = (filter: ClusterStatusFilter, t: TFuncti
       return t('Delete failed');
   }
 };
-
-export const isClusterSpecFilterValue = (value: string): value is string => value.trim().length > 0;
 
 export const getClusterUpgradeHistory = (cluster: Cluster): ClusterUpgradeHistoryEntry[] =>
   cluster.status?.upgradeHistory ?? [];

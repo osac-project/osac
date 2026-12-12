@@ -22,14 +22,15 @@ describe('buildCatalogListFilter', () => {
     ['published only', { published: 'published' as const }, 'this.published == true'],
     ['unpublished only', { published: 'unpublished' as const }, 'this.published == false'],
     [
-      'tenant only',
-      { tenant: 'acme' },
-      '(this.metadata.tenant == "shared" || this.metadata.tenant == "acme")',
+      'published with empty tenant selection',
+      { published: 'published' as const, tenants: [] },
+      'this.published == true',
     ],
+    ['tenant only', { tenants: ['acme'] }, 'this.metadata.tenant in ["shared", "acme"]'],
     [
       'multiple dimensions combine with &&',
-      { search: 'rhel', published: 'published' as const, tenant: 'acme' },
-      '(this.metadata.name.contains("rhel") || this.title.contains("rhel")) && this.published == true && (this.metadata.tenant == "shared" || this.metadata.tenant == "acme")',
+      { search: 'rhel', published: 'published' as const, tenants: ['acme'] },
+      '(this.metadata.name.contains("rhel") || this.title.contains("rhel")) && this.published == true && this.metadata.tenant in ["shared", "acme"]',
     ],
   ])('%s', (_name, criteria, expected) => {
     expect(buildCatalogListFilter(criteria)).toBe(expected);
@@ -77,13 +78,13 @@ describe('catalogItemMatchesListFilter', () => {
     expect(
       catalogItemMatchesListFilter(item, buildCatalogListFilter({ published: 'unpublished' })),
     ).toBe(false);
-    expect(catalogItemMatchesListFilter(item, buildCatalogListFilter({ tenant: 'acme' }))).toBe(
+    expect(catalogItemMatchesListFilter(item, buildCatalogListFilter({ tenants: ['acme'] }))).toBe(
       true,
     );
     expect(
       catalogItemMatchesListFilter(
         { ...item, metadata: { ...item.metadata, tenant: 'other' } },
-        buildCatalogListFilter({ tenant: 'acme' }),
+        buildCatalogListFilter({ tenants: ['acme'] }),
       ),
     ).toBe(false);
   });

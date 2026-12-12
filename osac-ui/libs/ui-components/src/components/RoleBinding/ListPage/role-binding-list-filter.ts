@@ -14,7 +14,7 @@ const STATUS_FILTER_TO_STATE: Record<RoleBindingStatusFilter, RoleBindingState> 
 };
 
 export const isRoleBindingStatusFilter = (value: string): value is RoleBindingStatusFilter =>
-  (ROLE_BINDING_STATUS_FILTERS as readonly string[]).includes(value);
+  ROLE_BINDING_STATUS_FILTERS.includes(value as RoleBindingStatusFilter);
 
 export const roleBindingStatusFilterLabel = (
   filter: RoleBindingStatusFilter,
@@ -29,8 +29,6 @@ export const roleBindingStatusFilterLabel = (
       return t('Failed');
   }
 };
-
-export const isRoleBindingRoleFilter = (value: string): value is string => value.trim().length > 0;
 
 export type RoleBindingListFilterCriteria = {
   search?: string;

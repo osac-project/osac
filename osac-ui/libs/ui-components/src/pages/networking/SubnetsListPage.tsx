@@ -1,13 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -16,10 +15,16 @@ import { type Subnet, Subnets, VirtualNetworks } from '@osac/types';
 import { useListAllResources } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
-import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter.ts';
+import {
+  SEARCH_PARAM,
+  isNonEmptyArrayPageFilterValue,
+  useArrayPageFilter,
+  usePageFilter,
+} from '@osac/ui-components/hooks/use-page-filter.ts';
 import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -36,38 +41,22 @@ import VirtualNetworkFilter from '../../components/networking/VirtualNetworkFilt
 export const SubnetsListPage = () => {
   const { t } = useTranslation();
   const { projects, setProjects } = useSession();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
-
-  const virtualNetworkId = searchParams.get(VIRTUAL_NETWORK_FILTER_PARAM) ?? '';
-  const setVirtualNetworkId = (id: string) => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        if (id) {
-          next.set(VIRTUAL_NETWORK_FILTER_PARAM, id);
-        } else {
-          next.delete(VIRTUAL_NETWORK_FILTER_PARAM);
-        }
-        return next;
-      },
-      { replace: true },
-    );
-  };
-
-  const projectFilter = useProjectFilterQuery<Subnet>();
-  const filter = useMemo(
-    () => buildSubnetListFilter(projectFilter, search.trim(), virtualNetworkId || undefined),
-    [projectFilter, search, virtualNetworkId],
+  const [virtualNetworkFilter, toggleVirtualNetwork, clearVirtualNetworks] = useArrayPageFilter(
+    VIRTUAL_NETWORK_FILTER_PARAM,
+    isNonEmptyArrayPageFilterValue,
   );
 
-  // Every page: an inventory page must not hide rows past the server's page limit.
-  const { data, isLoading, error } = useListAllResources(Subnets, filter);
-  const items = useMemo(() => data?.items ?? [], [data?.items]);
+  const projectFilter = useProjectFilterQuery<Subnet>();
 
   // The network filter offers every network, including ones with no visible subnet.
-  const { data: virtualNetworksData } = useListAllResources(VirtualNetworks);
+  const {
+    data: virtualNetworksData,
+    isLoading: virtualNetworksLoading,
+    error: virtualNetworksError,
+  } = useListAllResources(VirtualNetworks);
   const virtualNetworks = useMemo(
     () => virtualNetworksData?.items ?? [],
     [virtualNetworksData?.items],
@@ -77,7 +66,15 @@ export const SubnetsListPage = () => {
     [virtualNetworks],
   );
 
-  const isFiltered = Boolean(projects.length || search.trim() || virtualNetworkId);
+  const filter = useMemo(
+    () => buildSubnetListFilter(projectFilter, search.trim(), virtualNetworkFilter),
+    [projectFilter, search, virtualNetworkFilter],
+  );
+
+  const { data, isLoading, error } = useListAllResources(Subnets, filter);
+  const items = useMemo(() => data?.items ?? [], [data?.items]);
+
+  const isFiltered = Boolean(projects.length || search.trim() || virtualNetworkFilter.length);
   const showEmptyState = !isLoading && !error && items.length === 0;
 
   const clearAllFilters = () => {
@@ -103,10 +100,7 @@ export const SubnetsListPage = () => {
   ) : (
     <EmptyState titleText={t('No subnets match your filters')} headingLevel="h2">
       <EmptyStateBody>
-        {t('Try a different project, virtual network, or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
+        {t('Try a different project, virtual network, or search term.')}
       </EmptyStateBody>
     </EmptyState>
   );
@@ -124,7 +118,7 @@ export const SubnetsListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <Toolbar>
+          <ListPageToolbar clearAllFilters={clearAllFilters}>
             <ToolbarContent>
               <ToolbarGroup>
                 <ToolbarItem>
@@ -132,10 +126,17 @@ export const SubnetsListPage = () => {
                 </ToolbarItem>
                 <VirtualNetworkFilter
                   virtualNetworks={virtualNetworks}
-                  selectedId={virtualNetworkId}
-                  onChange={setVirtualNetworkId}
+                  selected={virtualNetworkFilter}
+                  onToggle={toggleVirtualNetwork}
+                  onClear={clearVirtualNetworks}
+                  isLoading={virtualNetworksLoading}
+                  loadError={virtualNetworksError}
                 />
-                <ToolbarItem>
+                <ToolbarFilter
+                  categoryName={t('Search')}
+                  labels={search ? [search] : undefined}
+                  deleteLabel={() => setSearch('')}
+                >
                   <DebounceSearchInput
                     placeholder={t('Search subnets by name')}
                     value={search}
@@ -143,10 +144,10 @@ export const SubnetsListPage = () => {
                     resetKey={searchResetKey}
                     aria-label={t('Search subnets by name')}
                   />
-                </ToolbarItem>
+                </ToolbarFilter>
               </ToolbarGroup>
             </ToolbarContent>
-          </Toolbar>
+          </ListPageToolbar>
         </StackItem>
         <StackItem>
           <ListPageBody isLoading={isLoading} error={error}>

@@ -1,15 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -18,6 +17,7 @@ import { BareMetalInstanceTypes } from '@osac/types/private';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
@@ -56,16 +56,14 @@ const AdminBareMetalInstanceTypeListPage = () => {
 
   const clearAllFilters = () => {
     setSearchResetKey((key) => key + 1);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete(SEARCH_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
   };
 
   const emptyState = !isFiltered ? (
@@ -74,12 +72,7 @@ const AdminBareMetalInstanceTypeListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No bare metal instance types match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -99,9 +92,13 @@ const AdminBareMetalInstanceTypeListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <Toolbar>
+          <ListPageToolbar clearAllFilters={clearAllFilters}>
             <ToolbarContent>
-              <ToolbarItem>
+              <ToolbarFilter
+                categoryName={t('Search')}
+                labels={search ? [search] : undefined}
+                deleteLabel={() => setSearch('')}
+              >
                 <DebounceSearchInput
                   placeholder={t('Search by name')}
                   value={search}
@@ -109,14 +106,14 @@ const AdminBareMetalInstanceTypeListPage = () => {
                   resetKey={searchResetKey}
                   aria-label={t('Filter bare metal instance types by name')}
                 />
-              </ToolbarItem>
+              </ToolbarFilter>
               <ToolbarGroup align={{ default: 'alignEnd' }}>
                 <ToolbarItem>
                   <ViewSwitcher pageKey={ADMIN_BARE_METAL_INSTANCE_TYPES_VIEW_KEY} />
                 </ToolbarItem>
               </ToolbarGroup>
             </ToolbarContent>
-          </Toolbar>
+          </ListPageToolbar>
         </StackItem>
         <StackItem>
           <ListPageBody isLoading={isLoading} error={error}>

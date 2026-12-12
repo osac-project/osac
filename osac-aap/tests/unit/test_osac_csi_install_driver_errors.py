@@ -121,7 +121,7 @@ def test_helm_failure_reports_stderr_without_values(tmp_path):
 
     assert result.returncode != 0, output
     assert "Helm deploy of the OSAC CSI driver" in output, output
-    assert 'in namespace "" exists' in output, output
+    assert "cannot be imported into the current release" in output, output
     assert "invalid ownership metadata" in output, output
     assert EXTRA_VALUE not in output, output
     assert "-and-longer" not in output, output

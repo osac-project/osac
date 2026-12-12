@@ -79,18 +79,21 @@
   register: _osac_csi_driver_helm
   ignore_errors: true  # noqa: ignore-errors
 
-# Helm and Kubernetes validation errors can quote a value they reject, so every
-# string from osac_csi_driver_extra_values is redacted from stderr, longest first.
+# Helm and Kubernetes validation errors can quote a value they reject, so each
+# string of 4 or more characters from osac_csi_driver_extra_values is redacted
+# from stderr, longest first so a value inside another leaves no tail. Shorter
+# strings are left: replacing them everywhere would garble Helm's own text.
 - name: Fail with Helm's error when the OSAC CSI driver deploy failed
   vars:
     _osac_csi_helm_hidden: >-
       {{ (osac_csi_driver_extra_values | default({}) | ansible.utils.to_paths).values()
-         | select('string') | reject('equalto', '') | unique
-         | sort(attribute='length', reverse=true) | list }}
+         | select('string') | select('match', '(?s).{4,}') | unique | list }}
     _osac_csi_helm_stderr: >-
       {%- set _ns = namespace(text=_osac_csi_driver_helm.stderr | default('', true)) -%}
-      {%- for _hidden in _osac_csi_helm_hidden -%}
+      {%- for _size in _osac_csi_helm_hidden | map('length') | unique | sort(reverse=true) -%}
+      {%- for _hidden in _osac_csi_helm_hidden if _hidden | length == _size -%}
       {%- set _ns.text = _ns.text | replace(_hidden, '<redacted>') -%}
+      {%- endfor -%}
       {%- endfor -%}
       {{ _ns.text }}
   ansible.builtin.fail:

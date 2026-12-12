@@ -1,0 +1,46 @@
+{{- if .Values.costManagementAdapter.enabled }}
+{{- /* Dedicated ServiceAccount and least-privilege Kafka Secret RBAC for the
+     Cost Management adapter. Its initContainer can read only its own Strimzi
+     KafkaUser Secret and has no access to the metering service's credentials
+     or rule revision ConfigMaps. */}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "osac-metering.costManagementAdapterFullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-metering.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cost-management-adapter
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "osac-metering.costManagementAdapterFullname" . }}-read-kafka-secrets
+  namespace: {{ include "osac-metering.kafkaClusterNamespace" . }}
+  labels:
+    {{- include "osac-metering.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cost-management-adapter
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames:
+      - osac-metering-cost-management-adapter
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "osac-metering.costManagementAdapterFullname" . }}-read-kafka-secrets
+  namespace: {{ include "osac-metering.kafkaClusterNamespace" . }}
+  labels:
+    {{- include "osac-metering.labels" . | nindent 4 }}
+    app.kubernetes.io/component: cost-management-adapter
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "osac-metering.costManagementAdapterFullname" . }}-read-kafka-secrets
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "osac-metering.costManagementAdapterFullname" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

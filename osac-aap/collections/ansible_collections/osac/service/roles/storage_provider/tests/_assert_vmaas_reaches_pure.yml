@@ -1,0 +1,30 @@
+---
+# One case of the vmaas pure play in test.yml.
+# Input: _pure_case with action, tenant and message (text the role's own failure
+# must contain; empty when the failure depends on the cluster).
+- name: "Run pure on vmaas: {{ _pure_case.action }}"
+  block:
+    - name: "Include storage_provider for pure on vmaas: {{ _pure_case.action }}"
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_tiers:
+          - name: pure-standard
+            protocol: nfs
+            provider: pure
+            backend_id: be-pure-test
+        storage_provider_action: "{{ _pure_case.action }}"
+        storage_provider_backend_connections: {}
+        tenant_name: "{{ _pure_case.tenant }}"
+        tenant_namespace: osac-tenants
+
+  rescue:
+    - name: "Verify pure reached its role on vmaas: {{ _pure_case.action }}"
+      ansible.builtin.assert:
+        that:
+          - "'on the vmaas target' not in (ansible_failed_result.msg | default(''))"
+          - "_pure_case.message in (ansible_failed_result.msg | default(''))"
+        fail_msg: >-
+          pure {{ _pure_case.action }} did not reach osac.templates.pure_storage on
+          vmaas: {{ ansible_failed_result.msg | default('unknown error') }}
+        success_msg: "pure {{ _pure_case.action }} reached pure_storage on vmaas"

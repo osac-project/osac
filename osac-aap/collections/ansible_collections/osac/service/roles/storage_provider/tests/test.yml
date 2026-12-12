@@ -2248,6 +2248,26 @@
         label: "{{ _vmaas_case.provider }} {{ _vmaas_case.action }}"
 
 # ──────────────────────────────────────────────────────────────
+# Expected: pure has its own VMaaS role (osac.templates.pure_storage), so on the
+# vmaas target its cluster storage actions reach that role instead of being
+# refused. The role then fails on its own: teardown on the invalid tenant name,
+# ensure_storage_class on the first Kubernetes call, which needs a cluster.
+# ──────────────────────────────────────────────────────────────
+- name: Test storage_provider -- vmaas accepts pure for cluster storage
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Check each pure cluster action on vmaas
+      ansible.builtin.include_tasks: _assert_vmaas_reaches_pure.yml
+      loop:
+        - {action: ensure_storage_class, tenant: tenant-acme, message: ''}
+        - {action: teardown_cluster_storage, tenant: INVALID_TENANT, message: not a valid DNS label}
+      loop_control:
+        loop_var: _pure_case
+        label: "pure {{ _pure_case.action }}"
+
+# ──────────────────────────────────────────────────────────────
 # Regression: a VAST StorageClass dispatch installs no CSI operator, so it never
 # consults the native CSI install matrix, whatever flags the caller passes.
 # This lives last so run_tests.sh's second invocation exercises it after its

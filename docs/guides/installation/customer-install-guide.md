@@ -626,7 +626,8 @@ With the Netris Fabric Manager, also note:
   `security_group_icmp`. Netris declares it, although its SecurityGroup tasks
   are no-ops. `cudn_evpn` does not, because a NetworkPolicy cannot match ICMP,
   so a NetworkClass with Netris and `cudn_evpn` rejects ICMP: the fulfillment
-  API answers `InvalidArgument` with "use protocol all, which includes ICMP".
+  API answers `InvalidArgument` with the message "remove the rule or use
+  protocol all, which also allows TCP and UDP traffic".
   A NetworkClass with Netris alone (`k8sManager` empty) accepts ICMP.
 - DHCP and DNS: OVN-Kubernetes DHCP assigns VM addresses from
   `overlay_ipv4_cidrs` and provides cluster DNS on the primary UDN. Netris DHCP

@@ -161,19 +161,20 @@ The tenant specs read `tenant_name` and the optional break-glass replacement
 password from `apps/e2e-tests/extravars.yaml`.
 Set `tenant_password` to the password used after the generated break-glass user
 completes its first login. When it is omitted, the tenant name is used. The
-create flow logs in with the generated break-glass identity, which JIT-creates
-the OSAC User, then uses the private admin CLI to grant that user
-`tenant-admin` through a RoleBinding and waits for `READY`. The same credentials
-are reused for the VM and delete flows. The runner authenticates the OSAC CLI
-for VMaaS flows before the first CLI action.
+create flow logs in with the generated break-glass identity, then uses the
+provider-admin Role Bindings UI to grant that user `tenant-admin` and waits for
+`Ready`. The provider-admin navigation does not currently link to that page,
+so the test opens `/tenant/role-binding` directly. The same credentials are
+reused for the VM and delete flows. The runner authenticates the OSAC CLI for
+the remaining VMaaS setup operations.
 Before running, set it to a tenant that does not already exist. The tenant
 create flow requires that the configured tenant does not already exist; the
 delete flow requires that it exists. All VMaaS specs skip before browser
 actions when `tenant_name` is unset or empty. The setup operations use the
 admin test user. The create flow saves the generated break-glass credentials in
 `/tmp`, updates the password after first login, and grants that identity
-tenant-admin permissions. The delete flow removes the RoleBinding, OSAC User,
-tenant, and credential file.
+tenant-admin permissions. Tenant deletion removes the tenant-owned RoleBindings
+and users; the flow also removes the credential file.
 
 Set the deployment and admin login variables from the [Running](#running) section,
 then run the flows:
@@ -210,7 +211,7 @@ The creation and VM portion of the full-flow journey runs in this order:
 2. Create and publish the catalog item using the resources from step 1.
 3. Log in with the generated tenant break-glass credentials, set the
    replacement password from `tenant_password` (or the tenant name), grant
-   the identity `tenant-admin` permissions through a private-API RoleBinding,
+   the identity `tenant-admin` permissions through the Role Bindings UI,
    log in again as the tenant admin, and create a tenant-scoped SSH public-key
    Secret in the Default project.
 4. Open the published catalog item and exercise the VM wizard: catalog item,
@@ -231,10 +232,11 @@ The full-flow projects run in this order:
    item, and tenant.
 2. `vm-flow` creates and verifies the VM.
 3. `vmaas_full_happy_basic` deletes the VM as the tenant admin.
-4. `vmaas-full-flow-pre-resource-delete` removes the catalog item, disk image,
-   instance type, and storage tier as the admin user.
-5. `tenant-delete` removes the tenant-admin RoleBinding and OSAC User, SSH
-   public-key Secret, tenant, generated credential file, and full-flow state.
+4. `vmaas-full-flow-pre-resource-delete` removes the catalog item first, then
+   the disk image, instance type, and storage tier as the admin user.
+5. `tenant-delete` removes the SSH public-key Secret, tenant, generated
+   credential file, and full-flow state. Tenant deletion removes its users and
+   RoleBindings.
 
 The provider-admin browser session must be permitted to create tenant quota
 limits. The full flow creates limits on its own test tenant for networking,

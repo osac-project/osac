@@ -1,10 +1,10 @@
 import { test } from '@playwright/test';
 
 import { createTenantSshKey } from '../../../../libs/osac-cli/src/secret';
-import { createTenantAdminRoleBinding } from '../../../../libs/osac-cli/src/tenant_admin';
 import { logout, openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import { openTenantsPage } from '../../../../libs/test-utils/src/main.page';
+import { createTenantAdminRoleBinding } from '../../../../libs/test-utils/src/role_bindings.page';
 import {
   createTenant,
   expectDefaultTenants,
@@ -129,7 +129,7 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
 
   await testStep(
     'tenant-create',
-    'Log in as the admin test user to grant tenant-admin permissions',
+    'Log in as the provider admin to grant tenant access',
     async () => {
       await logout(page);
       await openAndLogin(
@@ -144,8 +144,8 @@ test('creates a tenant from the Administration tenants page', async ({ page }) =
 
   await testStep(
     'tenant-create',
-    `Grant tenant-admin permissions to "${tenantAdminCredentials.username}"`,
-    () => createTenantAdminRoleBinding(configuredTenantName, tenantAdminCredentials.username),
+    `Grant tenant-admin permissions to "${tenantAdminCredentials.username}" through the UI`,
+    () => createTenantAdminRoleBinding(page, configuredTenantName, tenantAdminCredentials.username),
   );
 
   await testStep(

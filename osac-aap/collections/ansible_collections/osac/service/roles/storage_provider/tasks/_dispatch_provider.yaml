@@ -51,13 +51,12 @@
   vars:
     _vmaas_base: "{{ _current_provider | replace('-', '_') | regex_replace('_storage$', '') }}"
     _vmaas_supported: >-
-      {{ storage_provider_vmaas_supported_providers | default(['vast', 'lvms'])
+      {{ storage_provider_vmaas_supported_providers | default(['vast', 'lvms', 'pure'])
          | map('replace', '-', '_') | map('regex_replace', '_storage$', '') | list }}
     _vmaas_gaps:
       netapp: >-
         the API accepts a netapp StorageBackend only with cspManaged: true
         (netapp_requires_csp_managed)
-      pure: its VMaaS template role is not registered yet (osac-project/osac#1531)
   ansible.builtin.fail:
     msg: >-
       Provider '{{ _current_provider }}' (backend '{{ _current_backend_id }}') is not

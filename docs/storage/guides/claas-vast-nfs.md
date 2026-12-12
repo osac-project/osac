@@ -339,7 +339,8 @@ spec:
 
 Bind the claim, then read on one worker what the other wrote. `oc apply` warns
 that the pods would violate PodSecurity `restricted:latest`; they still run.
-The writer can show a `Readiness probe failed` event until it has written the
+Both pods can show a `FailedMount` event, "PVC is not bound", until the claim
+binds, and the writer a `Readiness probe failed` event until it has written the
 file.
 
 ```shell
@@ -406,7 +407,7 @@ and both VAST queries above return `[]`:
 oc -n <osac-namespace> get vol <volume id>
 ```
 
-Then remove the project with `oc delete project nfs-demo`.
+Then remove the project with `oc delete namespace nfs-demo`.
 
 Delete all PVCs before you delete the cluster; otherwise their volumes are left
 behind in OSAC and on VAST.

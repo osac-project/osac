@@ -21,7 +21,9 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -292,10 +294,10 @@ func (r *StorageReconciler) patchProvisioningClusterOrderStorageStatus(ctx conte
 }
 
 // writeClusterOrderStorageStatus writes the computed storage jobs and
-// conditions onto the latest ClusterOrder. With clearCSIHold it also replaces a
-// CSI-held ClusterStorageReady reason and returns the ClusterStorageReady
+// conditions onto the latest ClusterOrder. With clearHold it also replaces a
+// held ClusterStorageReady reason and returns the ClusterStorageReady
 // condition as written.
-func (r *StorageReconciler) writeClusterOrderStorageStatus(ctx context.Context, key client.ObjectKey, computed v1alpha1.ClusterOrderStatus, clearCSIHold bool) (*metav1.Condition, error) {
+func (r *StorageReconciler) writeClusterOrderStorageStatus(ctx context.Context, key client.ObjectKey, computed v1alpha1.ClusterOrderStatus, clearHold bool) (*metav1.Condition, error) {
 	var written *metav1.Condition
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &v1alpha1.ClusterOrder{}
@@ -308,8 +310,8 @@ func (r *StorageReconciler) writeClusterOrderStorageStatus(ctx context.Context, 
 			apimeta.SetStatusCondition(&latest.Status.Conditions, c)
 		}
 		written = nil
-		if clearCSIHold {
-			clearCSIHeldClusterStorageReason(latest)
+		if clearHold {
+			clearHeldClusterStorageReason(latest)
 			if cond := apimeta.FindStatusCondition(latest.Status.Conditions,
 				string(v1alpha1.ClusterOrderConditionClusterStorageReady)); cond != nil {
 				written = cond.DeepCopy()
@@ -583,18 +585,25 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 		return vmaasResult, vmaasErr
 	}
 	caasResult, caasErr := r.handleCaaSUpdateWithTiers(
-		caasCtx, tenant, caasTiers, len(vastNFSPreparations.UnreadyBackends) > 0,
+		caasCtx, tenant, caasTiers, osacTiers,
+		vastNFSPreparations.transientlyUnready(),
 	)
 	if vmaasHandled {
 		return combineStageResults(vmaasResult, vmaasErr, caasResult, caasErr)
 	}
-	if caasErr != nil || caasResult.RequeueAfter > 0 {
-		return caasResult, caasErr
-	}
+	// A cluster that waits or fails must not hold back the Tenant's own storage.
+	vmaasResult, vmaasErr = r.pollOrRetryVMaaSStorage(ctx, vmaasCtx, tenant, hubSecretReady, hasMissingTiers)
+	return combineStageResults(vmaasResult, vmaasErr, caasResult, caasErr)
+}
 
-	// Poll any non-terminal class provision job to update its status.
-	// This runs after CaaS storage handling so that cluster
-	// lifecycle management is never blocked by VMaaS job polling.
+// pollOrRetryVMaaSStorage follows the Tenant's running class job, or retries
+// provisioning for storage tiers that failed to resolve. It runs after the CaaS
+// stage so that cluster lifecycle management is never blocked by it.
+func (r *StorageReconciler) pollOrRetryVMaaSStorage(
+	ctx, vmaasCtx context.Context,
+	tenant *v1alpha1.Tenant,
+	hubSecretReady, hasMissingTiers bool,
+) (ctrl.Result, error) {
 	latestClassJob := provisioning.FindLatestJobByType(tenant.Status.ClusterStorageJobs, v1alpha1.JobTypeProvision)
 	if latestClassJob != nil && !latestClassJob.State.IsTerminal() {
 		return provisioning.PollJob(ctx, r.ClusterStorageProvider, tenant,
@@ -602,8 +611,6 @@ func (r *StorageReconciler) handleUpdate(ctx context.Context, tenant *v1alpha1.T
 			latestClassJob, r.StatusPollInterval, nil)
 	}
 
-	// Stage 4: Retry provisioning for any storage tiers that failed to resolve.
-	// This runs after CaaS storage handling to avoid blocking cluster lifecycle.
 	if hasMissingTiers {
 		return r.handleClusterStorageProvisioning(vmaasCtx, tenant, hubSecretReady)
 	}
@@ -732,16 +739,21 @@ func withStorageCatalogForTiers(
 }
 
 // handleCaaSUpdateWithTiers provisions cluster-side storage on CaaS clusters
-// belonging to this tenant using the eligible tier definitions.
+// belonging to this tenant using the eligible tier definitions. allTiers also
+// holds the tiers left out because their storage preparation is not ready. A
+// cluster is judged by the tiers its class job was launched with, and reports
+// the others as skipped, so a tier that becomes ready while the job runs does
+// not hold it back. No job is launched while no tier is ready, or while a lookup
+// fails transiently, so a tier is never skipped because of a temporary error; the
+// ClusterOrder then reports why it waits. A job already launched is still
+// followed to its end.
 func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	ctx context.Context,
 	tenant *v1alpha1.Tenant,
 	caasTiers []provisioning.TierDefinition,
-	preparationMissing bool,
+	allTiers []provisioning.TierDefinition,
+	lookupUnavailable bool,
 ) (ctrl.Result, error) {
-	if !r.canProvisionOSACStorage(ctx) && !preparationMissing {
-		return ctrl.Result{}, nil
-	}
 	log := ctrllog.FromContext(ctx)
 	tenantName := tenant.GetName()
 
@@ -750,27 +762,31 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		return ctrl.Result{}, fmt.Errorf("list ClusterOrders: %w", err)
 	}
 
+	retryLookup := false
 	for i := range clusterOrders.Items {
 		co := &clusterOrders.Items[i]
 
-		if !shouldProcessCaaSStorageCluster(co, tenantName, preparationMissing) {
+		if !shouldProcessCaaSStorageCluster(co, tenantName) {
+			continue
+		}
+		if len(allTiers) == 0 && !lookupUnavailable && !r.canProvisionOSACStorage(ctx) &&
+			!keepsClusterStorageJob(co.Status.ClusterStorageJobs) {
 			continue
 		}
 
-		// The storage job needs the CSI driver on the cluster. A CSIDriverReady
-		// change requeues the Tenant through mapClusterOrderToTenant.
-		if r.CSIInstallEnabled {
-			if reason, message, ready := csiDriverGate(co); !ready {
-				if err := r.patchClusterStorageHeld(ctx, client.ObjectKeyFromObject(co), reason, message); err != nil {
-					return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
-				}
-				continue
+		// No storage finalizer is added while the cluster waits: before its first
+		// class job there is nothing to clean up, so it can be deleted.
+		if reason, message, held := r.clusterStorageHold(ctx, co, lookupUnavailable); held {
+			if err := r.patchClusterStorageHeld(ctx, client.ObjectKeyFromObject(co), reason, message); err != nil {
+				return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
 			}
+			retryLookup = retryLookup || lookupUnavailable
+			continue
 		}
 
 		log.Info("processing CaaS cluster storage", "clusterOrder", co.Name, "tenant", tenantName)
 
-		process, err := r.ensureCaaSStorageFinalizer(ctx, co, tenantName, preparationMissing)
+		process, err := r.ensureCaaSStorageFinalizer(ctx, co, tenantName)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -784,21 +800,6 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			}
 			r.updateTenantClusterStorage(tenant, co)
 			return nil
-		}
-
-		if len(caasTiers) == 0 && preparationMissing {
-			// No class job can be useful until at least one tier has a complete
-			// preparation. Keep the ClusterOrder finalizer so later reconciliation
-			// can provision the class and normal teardown can remove it.
-			co.SetStatusCondition(
-				string(v1alpha1.ClusterOrderConditionClusterStorageReady),
-				metav1.ConditionFalse,
-				"Waiting for VAST NFS preparation in SecretsService",
-				tenantReasonVASTNFSPreparationNotReady)
-			if err := persistStorageStatus(); err != nil {
-				return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s storage readiness: %w", co.Name, err)
-			}
-			continue
 		}
 
 		kubeconfig, err := r.getClusterKubeconfig(ctx, co)
@@ -825,7 +826,10 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		provCtx = provisioning.WithStorageTierDefinitions(provCtx, caasTiers)
 
 		provResult, provErr := provisioning.RunProvisioningLifecycle(provCtx, r.ClusterStorageProvider, co,
-			&provisioning.State{Jobs: &co.Status.ClusterStorageJobs},
+			&provisioning.State{
+				Jobs:                 &co.Status.ClusterStorageJobs,
+				DesiredConfigVersion: clusterStorageConfigVersion(co.Status.ClusterStorageJobs, caasTiers),
+			},
 			r.MaxJobHistory, r.StatusPollInterval, nil,
 			func() bool {
 				return provisioning.CheckAPIServerForNonTerminalProvisionJob(ctx, r.Client,
@@ -851,13 +855,6 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		}
 
 		if provResult.RequeueAfter > 0 {
-			if preparationMissing {
-				co.SetStatusCondition(
-					string(v1alpha1.ClusterOrderConditionClusterStorageReady),
-					metav1.ConditionFalse,
-					"Waiting for VAST NFS preparation in SecretsService",
-					tenantReasonVASTNFSPreparationNotReady)
-			}
 			if err := persistStorageStatus(); err != nil {
 				return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
 			}
@@ -879,13 +876,17 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 			r.Recorder.Eventf(co, nil, corev1.EventTypeWarning, eventReasonDuplicateStorageClass, eventActionDetectDuplicate, "%s", msg)
 		}
 
-		r.setCaaSStorageReadinessCondition(tenant, co, caasTiers, scResult, preparationMissing)
+		installedTiers := launchedStorageTiers(co.Status.ClusterStorageJobs, caasTiers)
+		r.setCaaSStorageReadinessCondition(tenant, co, installedTiers, skippedTierNames(allTiers, installedTiers), scResult)
 
 		if err := persistStorageStatus(); err != nil {
 			return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
 		}
 	}
 
+	if retryLookup {
+		return ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
+	}
 	return ctrl.Result{}, nil
 }
 
@@ -894,17 +895,19 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 const clusterStorageReasonCSIDriverInstallPending = "CSIDriverInstallPending"
 
 // clusterStorageReasonProvisioning is the ClusterStorageReady reason that
-// replaces a CSI-held reason once the CSI gate opens, until the storage job
-// result or StorageClass discovery sets the condition.
+// replaces the reason of a held order once it is released, until the storage
+// job result or StorageClass discovery sets the condition.
 const clusterStorageReasonProvisioning = "ClusterStorageProvisioning"
 
-// clearCSIHeldClusterStorageReason replaces a ClusterStorageReady reason set
-// by the CSI gate, so an order no longer reports a CSI wait or failure once its
-// provisioning runs. Other reasons are left for the storage path to update.
-func clearCSIHeldClusterStorageReason(co *v1alpha1.ClusterOrder) {
+// clearHeldClusterStorageReason replaces a ClusterStorageReady reason set
+// while the order was held for the CSI driver or the VAST NFS preparation, so it
+// no longer reports that once its provisioning runs. Other reasons are left for
+// the storage path to update.
+func clearHeldClusterStorageReason(co *v1alpha1.ClusterOrder) {
 	cond := apimeta.FindStatusCondition(co.Status.Conditions, string(v1alpha1.ClusterOrderConditionClusterStorageReady))
 	if cond == nil || (cond.Reason != clusterStorageReasonCSIDriverInstallPending &&
-		cond.Reason != v1alpha1.ClusterOrderReasonCSIDriverInstallFailed) {
+		cond.Reason != v1alpha1.ClusterOrderReasonCSIDriverInstallFailed &&
+		cond.Reason != tenantReasonVASTNFSPreparationNotReady) {
 		return
 	}
 	co.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterStorageReady),
@@ -924,6 +927,31 @@ func csiDriverGate(co *v1alpha1.ClusterOrder) (reason, message string, ready boo
 	default:
 		return clusterStorageReasonCSIDriverInstallPending,
 			"Waiting for the CSI install job to install the CSI driver", false
+	}
+}
+
+// clusterStorageHold reports whether storage work on the cluster must wait, and
+// the ClusterStorageReady reason and message for it. The storage job needs the
+// CSI driver on the cluster; a CSIDriverReady change requeues the Tenant through
+// mapClusterOrderToTenant. A new job also needs at least one ready tier and a
+// complete tier lookup.
+func (r *StorageReconciler) clusterStorageHold(
+	ctx context.Context, co *v1alpha1.ClusterOrder, lookupUnavailable bool,
+) (reason, message string, held bool) {
+	if r.CSIInstallEnabled {
+		if reason, message, ready := csiDriverGate(co); !ready {
+			return reason, message, true
+		}
+	}
+	switch {
+	case keepsClusterStorageJob(co.Status.ClusterStorageJobs):
+		return "", "", false
+	case lookupUnavailable:
+		return tenantReasonVASTNFSPreparationNotReady, "VAST NFS preparation could not be read, retrying", true
+	case !r.canProvisionOSACStorage(ctx):
+		return tenantReasonVASTNFSPreparationNotReady, "Waiting for VAST NFS preparation in SecretsService", true
+	default:
+		return "", "", false
 	}
 }
 
@@ -948,20 +976,23 @@ func (r *StorageReconciler) patchClusterStorageHeld(ctx context.Context, key cli
 	})
 }
 
-func shouldProcessCaaSStorageCluster(co *v1alpha1.ClusterOrder, tenantName string, preparationMissing bool) bool {
+// shouldProcessCaaSStorageCluster reports whether the ClusterOrder's storage
+// still needs work. Tiers apply when a cluster's storage is installed: once
+// ClusterStorageReady is True, later tier or preparation changes of the tenant
+// do not reprocess the cluster, because its class job would not run again.
+func shouldProcessCaaSStorageCluster(co *v1alpha1.ClusterOrder, tenantName string) bool {
 	annotation, exists := co.GetAnnotations()[osacTenantKey]
 	if !exists || annotation != tenantName || co.Status.Phase != v1alpha1.ClusterOrderPhaseReady ||
 		!co.DeletionTimestamp.IsZero() {
 		return false
 	}
-	return preparationMissing || !co.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady))
+	return !co.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady))
 }
 
 func (r *StorageReconciler) ensureCaaSStorageFinalizer(
 	ctx context.Context,
 	co *v1alpha1.ClusterOrder,
 	tenantName string,
-	preparationMissing bool,
 ) (bool, error) {
 	if controllerutil.ContainsFinalizer(co, clusterStorageFinalizer) {
 		return true, nil
@@ -980,7 +1011,7 @@ func (r *StorageReconciler) ensureCaaSStorageFinalizer(
 	latestTenant, hasTenant := latest.GetAnnotations()[osacTenantKey]
 	if latest.UID != co.UID || !hasTenant || latestTenant != tenantName ||
 		latest.Status.Phase != v1alpha1.ClusterOrderPhaseReady || !latest.DeletionTimestamp.IsZero() ||
-		(latest.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady)) && !preparationMissing) {
+		latest.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady)) {
 		// The object changed after it was listed. Let the next reconcile handle
 		// its current owner, lifecycle phase, and storage readiness.
 		return false, nil
@@ -997,27 +1028,22 @@ func (r *StorageReconciler) setCaaSStorageReadinessCondition(
 	tenant *v1alpha1.Tenant,
 	co *v1alpha1.ClusterOrder,
 	tiers []provisioning.TierDefinition,
+	skippedTiers []string,
 	classes tierResolutionResult,
-	preparationMissing bool,
 ) {
-	if preparationMissing {
-		co.SetStatusCondition(
-			string(v1alpha1.ClusterOrderConditionClusterStorageReady),
-			metav1.ConditionFalse,
-			"Waiting for VAST NFS preparation in SecretsService",
-			tenantReasonVASTNFSPreparationNotReady)
-		return
-	}
-
 	missing := missingTierNames(tiers, classes.resolved, classes.ambiguousTiers)
 	if caasStorageClassesReady(tiers, missing, classes) {
 		co.SetStatusCondition(
 			string(v1alpha1.ClusterOrderConditionClusterStorageReady),
 			metav1.ConditionTrue,
-			classes.conditionMessage(),
+			withSkippedTiers(classes.conditionMessage(), skippedTiers),
 			v1alpha1.TenantReasonFound)
 		r.Recorder.Eventf(co, nil, corev1.EventTypeNormal, "ClusterStorageProvisioned", "Provision",
 			"Storage provisioned on CaaS cluster %s", co.Name)
+		if len(skippedTiers) > 0 {
+			r.Recorder.Eventf(co, nil, corev1.EventTypeWarning, eventReasonStorageTiersSkipped, "Provision",
+				"%s", withSkippedTiers("Storage installed without some tiers", skippedTiers))
+		}
 		return
 	}
 
@@ -1029,8 +1055,95 @@ func (r *StorageReconciler) setCaaSStorageReadinessCondition(
 	co.SetStatusCondition(
 		string(v1alpha1.ClusterOrderConditionClusterStorageReady),
 		metav1.ConditionFalse,
-		message,
+		withSkippedTiers(message, skippedTiers),
 		reason)
+}
+
+// eventReasonStorageTiersSkipped is the ClusterOrder event reason for a
+// cluster whose storage was installed without the tiers that were not ready.
+const eventReasonStorageTiersSkipped = "StorageTiersSkipped"
+
+// withSkippedTiers appends the skipped tier names to a ClusterOrder message.
+// ClusterOrder conditions other than Progressing and ClusterAvailable stay on
+// the hub, so the names reach the cloud provider but not the tenant.
+func withSkippedTiers(message string, skippedTiers []string) string {
+	if len(skippedTiers) == 0 {
+		return message
+	}
+	quoted := make([]string, 0, len(skippedTiers))
+	for _, name := range skippedTiers {
+		quoted = append(quoted, strconv.Quote(name))
+	}
+	return fmt.Sprintf("%s; tiers that were not ready when storage was installed were skipped: %s",
+		message, strings.Join(quoted, ", "))
+}
+
+// storageTiersVersionPrefix starts the ConfigVersion of a ClusterOrder class
+// job, which lists the names of the tiers the job was launched with. The job
+// record and its tiers are therefore written together.
+const storageTiersVersionPrefix = "tiers:"
+
+// keepsClusterStorageJob reports whether the latest class job is running or
+// succeeded, so that no new one is launched.
+func keepsClusterStorageJob(jobs []v1alpha1.JobStatus) bool {
+	latest := provisioning.FindLatestJobByType(jobs, v1alpha1.JobTypeProvision)
+	return provisioning.HasJobID(latest) && (!latest.State.IsTerminal() || latest.State.IsSuccessful())
+}
+
+// clusterStorageConfigVersion returns the ConfigVersion for the next class job
+// evaluation. Tiers apply only at install, so a running or succeeded job keeps
+// its own version and is never relaunched for a tier change. A first launch,
+// or a relaunch after a failure, uses the tiers that are ready now.
+func clusterStorageConfigVersion(jobs []v1alpha1.JobStatus, tiers []provisioning.TierDefinition) string {
+	if keepsClusterStorageJob(jobs) {
+		return provisioning.FindLatestJobByType(jobs, v1alpha1.JobTypeProvision).ConfigVersion
+	}
+	if len(tiers) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(tiers))
+	for _, tier := range tiers {
+		names = append(names, tier.Name)
+	}
+	sort.Strings(names)
+	return storageTiersVersionPrefix + strings.Join(slices.Compact(names), ",")
+}
+
+// launchedStorageTiers returns the tiers the latest class job was launched
+// with, or current when the job does not record them (launched by an earlier
+// operator version, or without a tier catalog).
+func launchedStorageTiers(jobs []v1alpha1.JobStatus, current []provisioning.TierDefinition) []provisioning.TierDefinition {
+	latest := provisioning.FindLatestJobByType(jobs, v1alpha1.JobTypeProvision)
+	if latest == nil {
+		return current
+	}
+	list, ok := strings.CutPrefix(latest.ConfigVersion, storageTiersVersionPrefix)
+	if !ok {
+		return current
+	}
+	names := strings.Split(list, ",")
+	launched := make([]provisioning.TierDefinition, 0, len(names))
+	for _, name := range names {
+		launched = append(launched, provisioning.TierDefinition{Name: name})
+	}
+	return launched
+}
+
+// skippedTierNames returns the sorted names of the tiers in all that are not
+// in installed.
+func skippedTierNames(all, installed []provisioning.TierDefinition) []string {
+	kept := make(map[string]struct{}, len(installed))
+	for _, tier := range installed {
+		kept[tier.Name] = struct{}{}
+	}
+	var skipped []string
+	for _, tier := range all {
+		if _, ok := kept[tier.Name]; !ok {
+			skipped = append(skipped, tier.Name)
+		}
+	}
+	sort.Strings(skipped)
+	return slices.Compact(skipped)
 }
 
 func caasStorageClassesReady(
@@ -1526,6 +1639,29 @@ type storageBackendReadinessResult struct {
 	hubSecretsReady bool
 }
 
+// vastNFSPreparationState describes a backend's VAST NFS preparation in its
+// hub StorageBackendStatus message.
+func vastNFSPreparationState(
+	preparations *tenantVASTNFSPreparationResolution,
+	backendID string,
+	backendLookupUnavailable, preparationReady bool,
+) string {
+	readUnavailable := false
+	if preparations != nil {
+		_, readUnavailable = preparations.PreparationReadUnavailable[backendID]
+	}
+	switch {
+	case backendLookupUnavailable:
+		return "backend lookup unavailable"
+	case readUnavailable:
+		return "temporarily unreadable from SecretsService"
+	case preparationReady:
+		return "ready"
+	default:
+		return "missing or invalid"
+	}
+}
+
 func (r *StorageReconciler) storageBackendReadiness(
 	ctx context.Context,
 	tenantName string,
@@ -1594,12 +1730,7 @@ func (r *StorageReconciler) storageBackendReadiness(
 		}
 
 		var message string
-		preparationState := "missing or invalid"
-		if backendLookupUnavailable {
-			preparationState = "backend lookup unavailable"
-		} else if preparationReady {
-			preparationState = "ready"
-		}
+		preparationState := vastNFSPreparationState(preparations, backendID, backendLookupUnavailable, preparationReady)
 		switch {
 		case needsHubSecret && needsPreparation:
 			hubSecretState := "not found"

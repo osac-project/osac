@@ -23,6 +23,7 @@ from tests.e2e.caas.add_on_operators import (
     _restore_operator_publication,
 )
 from tests.e2e.caas.deletion_diagnostics import snapshot_cluster_deletion
+from tests.e2e.caas.reclaim_diagnostics import observe_reclaim
 from tests.e2e.core.failure_report import capture_failure, capture_snapshot
 from tests.e2e.core.fulfillment_trust import assert_cluster_trust, assert_management_tls
 from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient, host_quota_dimension
@@ -860,8 +861,9 @@ def test_cluster_create(
         # Scale back before deletion.
         cli.scale_cluster(uuid=uuid, node_set=cluster.worker_node_set, size=cluster.original_size)
         capture_snapshot(request.config, request.node.nodeid)
-        cli.delete_cluster(uuid=uuid)
-        _assert_cluster_deleted(grpc=grpc, k8s=k8s_hub_client, metering=metering, uuid=uuid, cluster=cluster)
+        with observe_reclaim(k8s_hub_client, cluster.co_name, request.config):
+            cli.delete_cluster(uuid=uuid)
+            _assert_cluster_deleted(grpc=grpc, k8s=k8s_hub_client, metering=metering, uuid=uuid, cluster=cluster)
         poll_until(
             fn=lambda: _host_usage(private_grpc, jwt_tenant, host_dimension)[0],
             until=lambda usage: usage == baseline_usage,

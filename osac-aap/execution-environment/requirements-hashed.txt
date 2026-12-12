@@ -682,9 +682,9 @@ dogpile-cache==1.5.0 \
     # via
     #   openstacksdk
     #   python-ironicclient
-durationpy==0.10 \
-    --hash=sha256:1fa6893409a6e739c9c72334fc65cca1f355dbdd93405d30f726deb5bde42fba \
-    --hash=sha256:3b41e1b601234296b4fb368338fdcd3e13e0b4fb5b67345948f4f2bf9868b286
+durationpy==0.12 \
+    --hash=sha256:03e8223034b4a874c1c0022672aead4e6d7ed792bb418be3c5616f6494eb14cc \
+    --hash=sha256:a102cfd01a9881dc2c9c91c061e9ad22953623ddc95c329d837a44e0c335e796
     # via
     #   kubernetes
 esisdk==1.5.0 \

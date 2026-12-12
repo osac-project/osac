@@ -13,6 +13,7 @@ from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import env
 from tests.e2e.networking.bmaas import bmi_ssh
+from tests.e2e.networking.setup import ensure_bmi_catalog_item, wait_for_bmi_template
 
 
 @pytest.fixture(scope="session")
@@ -26,8 +27,16 @@ def external_ip_pool_cidr() -> str:
 
 
 @pytest.fixture(scope="session")
-def auto_eip_catalog_item_name() -> str:
-    return env("OSAC_BMI_AUTO_EIP_CATALOG_ITEM", "ci-bm-auto-eip")
+def _bmi_template_published(private_grpc: GRPCClient, bmi_template: str) -> None:
+    """Wait once per session for AAP to publish the BareMetalInstance template."""
+    wait_for_bmi_template(private_grpc, template=bmi_template)
+
+
+@pytest.fixture(scope="session")
+def auto_eip_catalog_item_name(private_grpc: GRPCClient, bmi_template: str, _bmi_template_published: None) -> str:
+    name = env("OSAC_BMI_AUTO_EIP_CATALOG_ITEM", "ci-bm-auto-eip")
+    ensure_bmi_catalog_item(private_grpc, name=name, template=bmi_template, auto_external_ip=True)
+    return name
 
 
 @pytest.fixture(scope="session")
@@ -93,8 +102,10 @@ def bmh_ssh_hosts() -> dict[str, str]:
 
 
 @pytest.fixture(scope="session")
-def catalog_item_name() -> str:
-    return env("OSAC_BMI_CATALOG_ITEM", "ci-bm-default")
+def catalog_item_name(private_grpc: GRPCClient, bmi_template: str, _bmi_template_published: None) -> str:
+    name = env("OSAC_BMI_CATALOG_ITEM", "ci-bm-default")
+    ensure_bmi_catalog_item(private_grpc, name=name, template=bmi_template, auto_external_ip=False)
+    return name
 
 
 @pytest.fixture(scope="session")
@@ -104,7 +115,7 @@ def configured_bmi_disk_image() -> str:
 
 
 @pytest.fixture(scope="session")
-def bmi_instance_type(private_grpc: GRPCClient) -> str:
+def bmi_instance_type(private_grpc: GRPCClient, shared_bmi_instance_type: str | None) -> str:
     """Send spec.instance_type only when that BareMetalInstanceType exists.
 
     Labs often export OSAC_BMI_INSTANCE_TYPE=default even when no types are cataloged.

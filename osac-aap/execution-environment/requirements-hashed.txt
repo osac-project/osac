@@ -1366,9 +1366,9 @@ os-service-types==1.8.2 \
     # via
     #   keystoneauth1
     #   openstacksdk
-osc-lib==4.4.0 \
-    --hash=sha256:6a615d744f03fba513d92eb4760a9cd5baa96e3d8530611fe53b217062bf317e \
-    --hash=sha256:f9a15389d93ac8e9f2bb22bc2bf974a971ea67376470058b48a1403224ecd39b
+osc-lib==4.7.1 \
+    --hash=sha256:377ded1052e89260cf3436db077d1330d4722ad710f742bb5973a2d164d1d012 \
+    --hash=sha256:7b569ab6cd96b18eb4e32654538b43249fd1b45b15aee8b9eb91694d2ffed1a4
     # via
     #   python-esiclient
     #   python-ironicclient

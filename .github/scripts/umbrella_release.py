@@ -1,4 +1,4 @@
-"""Publish package-derived platform notes without changing immutable tags."""
+"""Publish package-derived platform notes and image inventory without changing immutable tags."""
 
 import argparse
 import html
@@ -8,12 +8,22 @@ import os
 import re
 import subprocess
 import tarfile
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 STABLE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z.-]+)?$")
+DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+DIGEST_REF = re.compile(r"@sha256:[0-9a-f]{64}$")
+IMAGE_HEADER = re.compile(
+    r"^# osac: source=v\S+ \([0-9a-f]{7,40}\), "
+    r"values=\S+, "
+    r"chart=oci://\S+/osac:(?P<version>\S+)\s*$",
+    re.MULTILINE,
+)
 PACKAGE_URL = "https://github.com/orgs/osac-project/packages/container/package/charts%2Fosac"
 GUIDE = "docs/guides/installation/customer-install-guide.md"
 
@@ -27,6 +37,76 @@ def stable_key(version: str) -> tuple[int, ...] | None:
     """Order stable SemVer cores numerically while excluding evaluation versions."""
     match = STABLE.fullmatch(version)
     return tuple(map(int, match.groups())) if match else None
+
+
+def image_repository(reference: str) -> str:
+    """Return the repository part of a tagged image reference."""
+    repository, separator, tag = reference.rpartition(":")
+    if not separator or not repository or "/" in tag:
+        raise ValueError(f"image reference has no tag or digest: {reference}")
+    return repository
+
+
+def resolve_skopeo_digest(reference: str) -> str:
+    """Resolve one image tag to its registry digest with bounded retries."""
+    last_error = ""
+    for attempt in range(3):
+        result = subprocess.run(
+            ["skopeo", "inspect", "--format", "{{.Digest}}", f"docker://{reference}"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            digest = result.stdout.strip()
+            if DIGEST.fullmatch(digest):
+                return digest
+            last_error = f"invalid digest {digest!r}"
+        else:
+            last_error = result.stderr.strip()
+        if attempt < 2:
+            time.sleep(2)
+    raise ValueError(f"could not resolve {reference}: {last_error}")
+
+
+def pin_image_digests(references: list[str], resolve: Callable[[str], str] = resolve_skopeo_digest) -> list[str]:
+    """Replace tags with immutable digests while preserving existing digests."""
+    pinned = set()
+    for reference in references:
+        if DIGEST_REF.search(reference):
+            pinned.add(reference)
+            continue
+        image_repository(reference)
+        digest = resolve(reference)
+        if not DIGEST.fullmatch(digest):
+            raise ValueError(f"resolver returned an invalid digest for {reference}: {digest!r}")
+        pinned.add(f"{reference}@{digest}")
+    return sorted(pinned)
+
+
+def format_image_header(source: str, commit: str, values: str, chart: str, version: str) -> str:
+    """Render the inventory provenance header from one shared format."""
+    return f"# osac: source=v{source} ({commit[:7]}), values={values}, chart={chart}:{version}"
+
+
+def read_image_inventory(images: Path, version: str) -> str:
+    """Validate that the generated inventory belongs to this exact chart version."""
+    try:
+        inventory = images.read_text()
+    except OSError as error:
+        raise ValueError(f"image inventory is not readable: {images}") from error
+    references = [line.strip() for line in inventory.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    if not references:
+        raise ValueError(f"image inventory contains no image references: {images}")
+    if not all(DIGEST_REF.search(reference) for reference in references):
+        raise ValueError(f"image inventory must use digest references: {images}")
+    headers = list(IMAGE_HEADER.finditer(inventory))
+    if len(headers) != 1:
+        raise ValueError("image inventory must contain exactly one '# osac:' chart source header")
+    inventory_version = headers[0].group("version")
+    if inventory_version != version:
+        raise ValueError(f"image inventory chart version {inventory_version!r} does not match release {version!r}")
+    return inventory
 
 
 def package_manifest(package: Path, version: str) -> dict[str, Any]:
@@ -122,6 +202,22 @@ helm install osac oci://ghcr.io/osac-project/charts/osac --version '{version}' \
   --wait --timeout 40m
 ```
 
+### Disconnected image inventory
+
+This release attaches `images.txt`, generated from the same packaged chart and
+the release job's delivery values, with every image resolved to an immutable
+`@sha256:` digest. Download the exact inventory for this version:
+
+```sh
+gh release download osac/v{version} --repo {repo} --pattern images.txt
+```
+
+The inventory lists image references only. Coverage follows the release job's
+dev instance values; optional images not enabled there, such as the M360
+metering adapter, are not listed. The inventory does not by itself establish
+disconnected-installation support; use your organization's approved mirroring
+and IDMS/ITMS procedure.
+
 ### Upgrade notes
 
 This manifest is a version inventory, not a compatibility or migration guarantee.
@@ -162,11 +258,13 @@ def slack_chart_summary(package: Path, version: str, component_versions: dict[st
     return summary
 
 
-def publish(package: Path, version: str, component_versions: dict[str, str], repo: str) -> None:
-    """Publish the inventory and notes while preserving any newer stable Latest."""
+def publish(package: Path, images: Path, version: str, component_versions: dict[str, str], repo: str) -> None:
+    """Publish the chart inventory, notes, and image list while preserving Latest."""
+    inventory = read_image_inventory(images, version)
     manifest = package_manifest(package, version)
     notes = release_notes(manifest, component_versions, repo)
     Path("umbrella-dependencies.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    Path("images.txt").write_text(inventory)
     Path("umbrella-release-notes.md").write_text(notes)
     pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"))
     releases = [release for page in pages for release in page]
@@ -194,17 +292,55 @@ def publish(package: Path, version: str, component_versions: dict[str, str], rep
         f"--prerelease={'false' if current else 'true'}",
         "--draft=false",
     )
-    gh("release", "upload", tag, "umbrella-dependencies.json", "--repo", repo, "--clobber")
+    # A rerun of the publisher job must replace the assets; the version guard
+    # above ensures the replacement belongs to this chart version.
+    gh("release", "upload", tag, "umbrella-dependencies.json", "images.txt", "--repo", repo, "--clobber")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--slack-summary", action="store_true", help="Print the chart inventory without publishing")
+    parser.add_argument(
+        "--validate-images", action="store_true", help="Validate the image inventory against VERSION without publishing"
+    )
+    parser.add_argument(
+        "--pin-digests", action="store_true", help="Resolve image tags in the inventory to immutable digests"
+    )
+    parser.add_argument(
+        "--print-image-header",
+        action="store_true",
+        help="Print the provenance header for the generated image inventory",
+    )
     arguments = parser.parse_args()
-    package = Path(os.environ["PACKAGE"])
+    images = Path(os.environ.get("IMAGES", "images.txt"))
     version = os.environ["VERSION"]
-    component_versions = json.loads(os.environ["COMPONENT_VERSIONS"])
-    if arguments.slack_summary:
+    if arguments.print_image_header:
+        print(
+            format_image_header(
+                source=os.environ["BASE_VERSION"],
+                commit=os.environ["GITHUB_SHA"],
+                values=os.environ["VALUES_FILE"],
+                chart=f"oci://{os.environ['REGISTRY']}/{os.environ['CHARTS_REPO']}/osac",
+                version=version,
+            )
+        )
+    elif arguments.pin_digests:
+        references = [
+            line.strip()
+            for line in images.read_text().splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        pinned = pin_image_digests(references)
+        images.write_text("\n".join(pinned) + "\n")
+        print(f"Pinned {len(pinned)} images in {images}")
+    elif arguments.validate_images:
+        read_image_inventory(images, version)
+        print(f"Validated {images} for chart version {version}")
+    elif arguments.slack_summary:
+        package = Path(os.environ["PACKAGE"])
+        component_versions = json.loads(os.environ["COMPONENT_VERSIONS"])
         print(slack_chart_summary(package, version, component_versions))
     else:
-        publish(package, version, component_versions, os.environ["REPO"])
+        package = Path(os.environ["PACKAGE"])
+        component_versions = json.loads(os.environ["COMPONENT_VERSIONS"])
+        publish(package, images, version, component_versions, os.environ["REPO"])

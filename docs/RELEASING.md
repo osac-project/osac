@@ -200,7 +200,8 @@ for validating the release *mechanism* itself (e.g. after a change to
   metadata and `Chart.lock`, including reused versions and both operator CRD
   charts. A local dependency fallback or missing lock entry is explicitly
   labeled, not silently omitted or described as a published OCI dependency.
-  The inventory is also attached as `umbrella-dependencies.json`.
+  The chart inventory is attached as `umbrella-dependencies.json`, and the
+  digest-pinned image inventory as `images.txt`.
   Separately published `csi-driver` and `csi-backends` charts are listed in
   their own section: neither is installed by the umbrella chart.
   Notes include an exact version-pinned install command and a link to the
@@ -226,6 +227,38 @@ for validating the release *mechanism* itself (e.g. after a change to
   registry.
 - A real **staging release** to Red Hat's registry — see "Staging release
   (Konflux)" below.
+
+### Downloading the released image inventory
+
+New umbrella releases created by this workflow, including developer-preview
+prereleases, attach `images.txt` alongside `umbrella-dependencies.json`. Existing
+release tags are not backfilled. It is generated from the exact packaged chart
+and the release job's delivery values (the dev instance overlay), then every
+image tag is resolved to an immutable `@sha256:` digest. The source chart still
+uses release tags; `images.txt` is the resolved mirroring manifest. Its
+`# osac:` header records the source, commit, values/delivery variant, chart
+reference, and version. The `chart=oci://ghcr.io/osac-project/charts/osac`
+header identifies the community/GHCR delivery; downstream Konflux/Red Hat chart
+promotion is separate. Download it by exact tag:
+
+```bash
+export VERSION=0.6.0
+gh release download "osac/v${VERSION}" --repo osac-project/osac --pattern images.txt
+```
+
+Developer-preview prereleases use their exact tag too, for example
+`VERSION=0.6.0-rc.1`. Re-running the `create-umbrella-release` job while its
+`nightly-<version>` artifact is retained replaces both release assets with that
+run's inventory; a new release dispatch for an already-tagged version is still
+rejected.
+
+Nightly builds do not create a GitHub Release; their `images.txt` remains a
+14-day workflow artifact and is not a durable release asset. Coverage follows
+the release job's dev instance values; optional images not enabled there, such
+as the M360 metering adapter, are not listed. The inventory is a mirroring
+input, not a claim of disconnected-installation support; use your
+organization's approved mirroring and IDMS/ITMS procedure. The customer
+installation guide does not cover disconnected deployments.
 
 ## Release branches and code freeze
 

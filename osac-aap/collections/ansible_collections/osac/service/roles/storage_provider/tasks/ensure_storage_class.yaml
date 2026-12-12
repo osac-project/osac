@@ -1,10 +1,22 @@
 ---
 # Dispatches ensure_storage_class to each unique provider in the tier list.
 # Accumulates StorageClass names across all providers into a single list.
+#
+# On caas the osac_csi_storage role skips VAST tiers it cannot serve and appends their
+# names to a list without failing, so every other tier, including those on other VAST
+# backends, still gets its StorageClass:
+#   _storage_provider_refused_block_tiers  VAST block is not supported on CLaaS
+#                                          (reason vast_block_unsupported_on_caas)
+#   _storage_provider_refused_nfs_tiers    the tenant cluster has no VAST NFS node plugin
+#                                          (reason vast_nfs_plugin_not_installed)
+# After the loop this file records one entry per reason (tiers and backend_ids) in
+# osac_storage_provider_failures and fails once, naming the tiers of both lists.
 
-- name: Initialize StorageClass name accumulator
+- name: Initialize StorageClass name accumulator and refused tier lists
   ansible.builtin.set_fact:
     _all_sc_names: []
+    _storage_provider_refused_block_tiers: []
+    _storage_provider_refused_nfs_tiers: []
 
 - name: Dispatch ensure_storage_class to each provider backend pair
   block:
@@ -17,3 +29,46 @@
     - name: Set StorageClass names output (list)
       ansible.builtin.set_fact:
         storage_provider_storage_class_names: "{{ _all_sc_names }}"
+
+- name: Refuse VAST tiers after all StorageClasses were created
+  when: (_storage_provider_refused_block_tiers + _storage_provider_refused_nfs_tiers) | length > 0
+  vars:
+    _block_refusal:
+      reason: vast_block_unsupported_on_caas
+      tiers: "{{ _storage_provider_refused_block_tiers }}"
+      backend_ids: >-
+        {{ _storage_provider_tiers
+           | selectattr('name', 'in', _storage_provider_refused_block_tiers)
+           | map(attribute='backend_id') | map('string') | unique | list }}
+      message: >-
+        VAST block tiers are not supported on CLaaS clusters. Tier(s)
+        {{ _storage_provider_refused_block_tiers | join(', ') }}
+        got no StorageClass. Use the nfs protocol for VAST, or a netapp or pure
+        backend for block storage.
+    _nfs_refusal:
+      reason: vast_nfs_plugin_not_installed
+      tiers: "{{ _storage_provider_refused_nfs_tiers }}"
+      backend_ids: >-
+        {{ _storage_provider_tiers
+           | selectattr('name', 'in', _storage_provider_refused_nfs_tiers)
+           | map(attribute='backend_id') | map('string') | unique | list }}
+      message: >-
+        The VAST NFS node plugin is not installed on the tenant cluster. Tier(s)
+        {{ _storage_provider_refused_nfs_tiers | join(', ') }}
+        got no StorageClass, because their volumes could not mount.
+  block:
+    - name: Build structured failure artifact for the refused VAST tiers
+      ansible.builtin.set_fact:
+        osac_storage_provider_failures: >-
+          {{ ([_block_refusal] if _storage_provider_refused_block_tiers else [])
+             + ([_nfs_refusal] if _storage_provider_refused_nfs_tiers else []) }}
+
+    - name: Emit structured failure artifact for the refused VAST tiers
+      ansible.builtin.set_stats:
+        data:
+          osac_storage_provider_failures: "{{ osac_storage_provider_failures }}"
+        aggregate: false
+
+    - name: Fail naming the refused VAST tiers
+      ansible.builtin.fail:
+        msg: "{{ osac_storage_provider_failures | map(attribute='message') | join(' ') }}"

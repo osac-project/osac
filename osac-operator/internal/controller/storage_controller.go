@@ -753,7 +753,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	for i := range clusterOrders.Items {
 		co := &clusterOrders.Items[i]
 
-		if !shouldProcessCaaSStorageCluster(co, tenantName, preparationMissing) {
+		if !shouldProcessCaaSStorageCluster(co, tenantName) {
 			continue
 		}
 
@@ -770,7 +770,7 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 
 		log.Info("processing CaaS cluster storage", "clusterOrder", co.Name, "tenant", tenantName)
 
-		process, err := r.ensureCaaSStorageFinalizer(ctx, co, tenantName, preparationMissing)
+		process, err := r.ensureCaaSStorageFinalizer(ctx, co, tenantName)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -948,20 +948,23 @@ func (r *StorageReconciler) patchClusterStorageHeld(ctx context.Context, key cli
 	})
 }
 
-func shouldProcessCaaSStorageCluster(co *v1alpha1.ClusterOrder, tenantName string, preparationMissing bool) bool {
+// shouldProcessCaaSStorageCluster reports whether the ClusterOrder's storage
+// still needs work. Tiers apply when a cluster's storage is installed: once
+// ClusterStorageReady is True, later tier or preparation changes of the tenant
+// do not reprocess the cluster, because its class job would not run again.
+func shouldProcessCaaSStorageCluster(co *v1alpha1.ClusterOrder, tenantName string) bool {
 	annotation, exists := co.GetAnnotations()[osacTenantKey]
 	if !exists || annotation != tenantName || co.Status.Phase != v1alpha1.ClusterOrderPhaseReady ||
 		!co.DeletionTimestamp.IsZero() {
 		return false
 	}
-	return preparationMissing || !co.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady))
+	return !co.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady))
 }
 
 func (r *StorageReconciler) ensureCaaSStorageFinalizer(
 	ctx context.Context,
 	co *v1alpha1.ClusterOrder,
 	tenantName string,
-	preparationMissing bool,
 ) (bool, error) {
 	if controllerutil.ContainsFinalizer(co, clusterStorageFinalizer) {
 		return true, nil
@@ -980,7 +983,7 @@ func (r *StorageReconciler) ensureCaaSStorageFinalizer(
 	latestTenant, hasTenant := latest.GetAnnotations()[osacTenantKey]
 	if latest.UID != co.UID || !hasTenant || latestTenant != tenantName ||
 		latest.Status.Phase != v1alpha1.ClusterOrderPhaseReady || !latest.DeletionTimestamp.IsZero() ||
-		(latest.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady)) && !preparationMissing) {
+		latest.IsStatusConditionTrue(string(v1alpha1.ClusterOrderConditionClusterStorageReady)) {
 		// The object changed after it was listed. Let the next reconcile handle
 		// its current owner, lifecycle phase, and storage readiness.
 		return false, nil

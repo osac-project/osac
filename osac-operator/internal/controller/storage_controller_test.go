@@ -3750,7 +3750,11 @@ var _ = Describe("Storage Controller", func() {
 		// HostedControlPlane and its admin-kubeconfig Secret so that
 		// getClusterKubeconfig returns bytes. It waits until the cached client
 		// sees all three.
+		var createCaaSKubeconfigWithData func(co *v1alpha1.ClusterOrder, suffix string, kubeconfig []byte)
 		createCaaSKubeconfig := func(co *v1alpha1.ClusterOrder, suffix string) {
+			createCaaSKubeconfigWithData(co, suffix, []byte("apiVersion: v1\nclusters: []\n"))
+		}
+		createCaaSKubeconfigWithData = func(co *v1alpha1.ClusterOrder, suffix string, kubeconfig []byte) {
 			hcNamespace := "clusters-" + suffix
 			hcName := "hcp-" + suffix
 			hcpNamespace := hcNamespace + "-" + hcName
@@ -3762,7 +3766,7 @@ var _ = Describe("Storage Controller", func() {
 
 			secret := &corev1.Secret{
 				ObjectMeta: metav1.ObjectMeta{Name: "admin-kubeconfig", Namespace: hcpNamespace},
-				Data:       map[string][]byte{"kubeconfig": []byte("apiVersion: v1\nclusters: []\n")},
+				Data:       map[string][]byte{"kubeconfig": kubeconfig},
 			}
 			Expect(k8sClient.Create(ctx, secret)).To(Succeed())
 			DeferCleanup(func() {
@@ -3799,6 +3803,22 @@ var _ = Describe("Storage Controller", func() {
 				g.Expect(indexedClient.Get(ctx, client.ObjectKeyFromObject(co), cachedCO)).To(Succeed())
 				g.Expect(cachedCO.Status.ClusterReference).NotTo(BeNil())
 			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+		}
+
+		// envtestGuestKubeconfig returns a kubeconfig for the envtest API
+		// server, so StorageClass discovery on the "guest" cluster reads the
+		// StorageClasses created by the test.
+		envtestGuestKubeconfig := func() []byte {
+			config := clientcmdapi.NewConfig()
+			config.Clusters["guest"] = &clientcmdapi.Cluster{Server: cfg.Host, CertificateAuthorityData: cfg.CAData}
+			config.AuthInfos["admin"] = &clientcmdapi.AuthInfo{
+				ClientCertificateData: cfg.CertData, ClientKeyData: cfg.KeyData, Token: cfg.BearerToken,
+			}
+			config.Contexts["guest"] = &clientcmdapi.Context{Cluster: "guest", AuthInfo: "admin"}
+			config.CurrentContext = "guest"
+			data, err := clientcmd.Write(*config)
+			Expect(err).NotTo(HaveOccurred())
+			return data
 		}
 
 		// expectCaaSNotTriggered asserts the CaaS stage left the ClusterOrder
@@ -3952,7 +3972,7 @@ var _ = Describe("Storage Controller", func() {
 			r := newCaaSReconciler(&mockProvisioningProvider{name: "caas-mock"})
 			r.Client = k8sClient
 			r.APIReader = k8sClient
-			process, err := r.ensureCaaSStorageFinalizer(ctx, listed, tenantName, false)
+			process, err := r.ensureCaaSStorageFinalizer(ctx, listed, tenantName)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(process).To(BeFalse(), "a stale listed object must not re-add a finalizer after storage became ready")
 
@@ -4062,6 +4082,114 @@ var _ = Describe("Storage Controller", func() {
 				},
 			}))
 			Expect(gotConnections).NotTo(HaveKey("backend-vast"))
+		})
+
+		Context("tiers added after a cluster's storage is ready", func() {
+			// installedClusterWithLaterVASTNFSTier builds a tenant whose
+			// ClusterOrder storage was installed with the "default" tier and
+			// reports ClusterStorageReady=True, and whose catalog then gains a
+			// VAST NFS tier on a new backend. secrets starts without the new
+			// backend's preparation.
+			installedClusterWithLaterVASTNFSTier := func(name string) (
+				*v1alpha1.ClusterOrder, *StorageReconciler, *preparationTestSecrets, *[]string,
+			) {
+				createReadyTenantForStorage(ctx, name, testNamespace)
+				createCaaSTierHubSecret(name)
+				co := createReadyClusterOrderFor(name, name+"-co")
+				createCaaSKubeconfigWithData(co, name, envtestGuestKubeconfig())
+				// envtest is both the hub and the guest here: this class is the
+				// cluster's installed "default" class.
+				createLabeledStorageClass(ctx, name+"-default", name, "default")
+
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), co)).To(Succeed())
+				controllerutil.AddFinalizer(co, clusterStorageFinalizer)
+				Expect(k8sClient.Update(ctx, co)).To(Succeed())
+				co.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterStorageReady),
+					metav1.ConditionTrue, "StorageClasses are ready", v1alpha1.TenantReasonFound)
+				co.Status.ClusterStorageJobs = []v1alpha1.JobStatus{{
+					JobID:     "installed-cluster-storage",
+					Type:      v1alpha1.JobTypeProvision,
+					State:     v1alpha1.JobStateSucceeded,
+					Timestamp: metav1.Now(),
+				}}
+				Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+				Eventually(func(g Gomega) {
+					cached := &v1alpha1.ClusterOrder{}
+					g.Expect(indexedClient.Get(ctx, client.ObjectKeyFromObject(co), cached)).To(Succeed())
+					g.Expect(cached.IsStatusConditionTrue(
+						string(v1alpha1.ClusterOrderConditionClusterStorageReady))).To(BeTrue())
+				}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+
+				nfsTier := newTestStorageTier("gold", "backend-vast")
+				nfsTier.GetSpec().SetProtocol(privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS)
+				provider, triggered := newRecordingProvider()
+				r := newCaaSReconciler(provider)
+				r.TiersClient = &mockStorageTiersLister{
+					listFunc: func(context.Context, *privatev1.StorageTiersListRequest, ...grpc.CallOption) (*privatev1.StorageTiersListResponse, error) {
+						return privatev1.StorageTiersListResponse_builder{Items: []*privatev1.StorageTier{
+							newTestStorageTier("default", caasTierBackendID), nfsTier,
+						}}.Build(), nil
+					},
+				}
+				r.BackendsClient = &mockStorageBackendsClient{
+					listFunc: registeredBackendsClient(2).listFunc,
+					getFunc: func(_ context.Context, in *privatev1.StorageBackendsGetRequest, _ ...grpc.CallOption) (*privatev1.StorageBackendsGetResponse, error) {
+						if in.GetId() == "backend-vast" {
+							return privatev1.StorageBackendsGetResponse_builder{
+								Object: endpointOnlyVASTBackend("backend-vast", "vast-east"),
+							}.Build(), nil
+						}
+						return newTestStorageBackendGetResponse("lvms"), nil
+					},
+				}
+				secrets := &preparationTestSecrets{}
+				r.VASTNFSSecretsClient = secrets
+				return co, r, secrets, triggered
+			}
+
+			expectStillInstalled := func(co *v1alpha1.ClusterOrder, triggered *[]string) {
+				current := &v1alpha1.ClusterOrder{}
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), current)).To(Succeed())
+				condition := apimeta.FindStatusCondition(current.Status.Conditions,
+					string(v1alpha1.ClusterOrderConditionClusterStorageReady))
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionTrue), "reason %q: %s", condition.Reason, condition.Message)
+				Expect(*triggered).NotTo(ContainElement("ClusterOrder"))
+			}
+
+			It("keeps an installed cluster ready while the new tier's preparation is missing", func() {
+				co, r, _, triggered := installedClusterWithLaterVASTNFSTier("caas-later-tier-missing")
+
+				_, err := r.Reconcile(ctx, storageReconcileRequest(
+					types.NamespacedName{Name: "caas-later-tier-missing", Namespace: testNamespace}))
+				Expect(err).NotTo(HaveOccurred())
+				expectStillInstalled(co, triggered)
+			})
+
+			It("keeps an installed cluster ready after the new tier's preparation arrives", func() {
+				name := "caas-later-tier-arrives"
+				co, r, secrets, triggered := installedClusterWithLaterVASTNFSTier(name)
+				nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+
+				_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+				Expect(err).NotTo(HaveOccurred())
+
+				secrets.items = []*privatev1.Secret{{
+					Id:       "vast-preparation",
+					Metadata: privatev1.Metadata_builder{Tenant: "system", Name: name + "--vast-east"}.Build(),
+					Type:     privatev1.SecretType_SECRET_TYPE_OPAQUE,
+				}}
+				Eventually(func(g Gomega) {
+					cached := &v1alpha1.ClusterOrder{}
+					g.Expect(indexedClient.Get(ctx, client.ObjectKeyFromObject(co), cached)).To(Succeed())
+					current := &v1alpha1.ClusterOrder{}
+					g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), current)).To(Succeed())
+					g.Expect(cached.ResourceVersion).To(Equal(current.ResourceVersion))
+				}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+				_, err = r.Reconcile(ctx, storageReconcileRequest(nn))
+				Expect(err).NotTo(HaveOccurred())
+				expectStillInstalled(co, triggered)
+			})
 		})
 
 		It("should trigger CaaS provisioning for Ready ClusterOrder with backend ready", func() {

@@ -649,14 +649,24 @@ func (c *Client) GetRealmRole(ctx context.Context, roleName string) (*Role, erro
 // Intended for the break-glass account which can manage user roles and identity providers but cannot modify critical
 // organization settings, realm settings, or authorization policies.
 func (c *Client) AssignIdpManagerPermissions(ctx context.Context, userID string) error {
-	domainRole, err := c.GetRealmRole(ctx, "tenant-idp-manager")
+	return c.assignRealmRole(ctx, userID, "tenant-idp-manager")
+}
+
+// AssignCloudProviderIdpManagerPermissions grants global identity and role
+// assignment permissions to the system break-glass account.
+func (c *Client) AssignCloudProviderIdpManagerPermissions(ctx context.Context, userID string) error {
+	return c.assignRealmRole(ctx, userID, "cloud-provider-idp-manager")
+}
+
+func (c *Client) assignRealmRole(ctx context.Context, userID, roleName string) error {
+	domainRole, err := c.GetRealmRole(ctx, roleName)
 	if err != nil {
-		return fmt.Errorf("failed to get tenant-idp-manager role from Keycloak: %w", err)
+		return fmt.Errorf("failed to get %s role from Keycloak: %w", roleName, err)
 	}
 	// Keycloak role assignment API expects an array of roles
 	response, err := c.httpClient.DoRequest(ctx, http.MethodPost, fmt.Sprintf("/admin/realms/%s/users/%s/role-mappings/realm", c.realmName, url.PathEscape(userID)), []keycloakRole{*toKeycloakRole(domainRole)})
 	if err != nil {
-		return fmt.Errorf("failed to assign role to user: %w", err)
+		return fmt.Errorf("failed to assign %s role to user: %w", roleName, err)
 	}
 	defer response.Body.Close()
 	return nil

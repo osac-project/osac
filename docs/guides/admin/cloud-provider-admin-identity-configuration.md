@@ -42,6 +42,23 @@ The `system` tenant is reserved for system-level objects and is not visible to
 regular tenant users. See the [authorization model](../../../fulfillment-service/docs/AUTH.md)
 for the full tenancy and role rules.
 
+## Bundled Keycloak administrator
+
+The bundled Keycloak realm seeds an administrator in the `admins` group. When
+the first authorized unary API call creates that administrator's Fulfillment
+User, it also creates a `bootstrap-admin-<user-id>` RoleBinding in `system`.
+
+Fulfillment uses the sole trusted OIDC issuer by default. If the gRPC server
+trusts multiple issuers, set `--bootstrap-admin-issuer` to the Keycloak issuer
+from `--grpc-authn-trusted-token-issuers` before the administrator's first API
+request. If there is no issuer selected, Fulfillment logs a warning at startup
+and skips bootstrap. Setting the issuer later does not create a binding for an
+administrator whose Fulfillment User already exists.
+
+To revoke access for a bootstrapped administrator, remove the `admins` group
+membership, delete the binding, and obtain a fresh token after the binding's
+deletion has reconciled.
+
 ## Prerequisites
 
 You need:
@@ -167,7 +184,7 @@ external IdP client configuration before continuing.
 After the first successful authenticated API request, OSAC creates the user's
 User record in the `system` tenant.
 
-New Users do not automatically receive the `cloud-provider-admin` role.
+Assign the `cloud-provider-admin` role to the external IdP user in the next step.
 
 ## 4. Assign the Cloud Provider Admin role
 

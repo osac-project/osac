@@ -30,13 +30,18 @@ import (
 // CloudProviderAdminRole is the Keycloak assignment that confers platform administrator scope.
 const CloudProviderAdminRole = "cloud-provider-admin"
 
+// CloudProviderAdminRoleID is the canonical ID of the seeded shared Role.
+const CloudProviderAdminRoleID = "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5"
+
+const bootstrapAdminGroup = "admins"
+
 // CloudProviderIDPManagerRole grants provider-wide identity management.
 const CloudProviderIDPManagerRole = "cloud-provider-idp-manager"
 
 // Canonical IDs from the database seed. An identically named replacement Role
 // must never acquire the permissions associated with a Keycloak assignment.
 var humanRoleIDs = map[string]string{
-	CloudProviderAdminRole:      "019dd9f6-36cb-7824-ac1c-6455d8a7a9b5",
+	CloudProviderAdminRole:      CloudProviderAdminRoleID,
 	CloudProviderIDPManagerRole: "019dd9f6-36d0-7a1a-8e9b-4c7d2f6a1b03",
 	"cloud-provider-reader":     "019dd9f6-36cc-7a35-bfc5-242833f11c2f",
 	"tenant-admin":              "019dd9f6-36cd-78bf-9fa2-1be4464108b0",
@@ -173,7 +178,7 @@ func assignKeycloakRoles(identity *AuthContext, method string) authorizationSubj
 
 	realmRoles, _ := identity.RealmAccess["roles"].([]any)
 	switch {
-	case slices.Contains(identity.Groups, any("admins")) || slices.Contains(realmRoles, any(CloudProviderAdminRole)):
+	case slices.Contains(identity.Groups, any(bootstrapAdminGroup)) || slices.Contains(realmRoles, any(CloudProviderAdminRole)):
 		subject.usePlatformScope()
 		subject.addRole(humanRoleIDs[CloudProviderAdminRole], SharedTenant)
 	case slices.Contains(realmRoles, any("osac-csi-driver")):

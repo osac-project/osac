@@ -888,9 +888,9 @@ keystoneauth1==5.13.1 \
     #   python-ironicclient
     #   python-keystoneclient
     #   python-novaclient
-kubernetes==35.0.0 \
-    --hash=sha256:39e2b33b46e5834ef6c3985ebfe2047ab39135d41de51ce7641a7ca5b372a13d \
-    --hash=sha256:3d00d344944239821458b9efd484d6df9f011da367ecb155dadf9513f05f09ee
+kubernetes==37.0.3 \
+    --hash=sha256:862069ade8490916018a0a4e303050700f96f887edb5ec25db325a5212cb3923 \
+    --hash=sha256:99a4d2154a884793e308e994a8808a64e548a17f2f525d52919eed1d9c2c58fe
     # via
     #   osac-aap (pyproject.toml)
 lockfile==0.12.2 \

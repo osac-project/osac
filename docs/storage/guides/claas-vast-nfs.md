@@ -91,21 +91,21 @@ guide; never put a real password in a file you keep.
 
 ### OSAC values
 
-Add these to the values file of the `osac` chart and upgrade the release:
+Add this to the values file of the `osac` chart and upgrade the release:
 
 ```yaml
 operator:
   # Launch the CSI install job for each Ready ClusterOrder.
   csiInstall:
     enabled: true
-  # Send VAST NFS volume requests to the hub VAST NFS controller.
-  vendorControllers:
-    vast/nfs: vast-csi-controller-nfs.osac-csi-backends.svc:50051
 ```
 
 Nothing else turns VAST on. When the tenant has a VAST NFS tier, the cluster
 storage job adds the VAST NFS controller to the shared `csi-backends` release
 on the hub and the VAST NFS node plugin to the hosted cluster.
+
+Set `operator.vendorControllers` key `vast/nfs` to the controller's address only
+if `csi-backends` runs outside the `osac-csi-backends` namespace.
 
 ### Quota limits
 

@@ -777,7 +777,8 @@ func enableWindowsUserDataBodyLogging(ctx context.Context) {
 		Expect(setCommand(ctx, originalCommand)).To(Succeed())
 		Expect(rolloutBillingDeployment(ctx, tool.KubeClient())).To(Succeed())
 		waitBillingAPIsReady(ctx)
-	}, NodeTimeout(6*time.Minute))
+		// The restore rollout and the readiness gate each have their own budget, so this node bound covers their sum.
+	}, NodeTimeout(8*time.Minute))
 	Expect(setCommand(ctx, enabledCommand)).To(Succeed())
 	Expect(rolloutBillingDeployment(ctx, tool.KubeClient())).To(Succeed())
 	waitBillingAPIsReady(ctx)

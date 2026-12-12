@@ -68,6 +68,11 @@ const (
 	// replacing until its DNS answer expires. Envoy's default dns_refresh_rate is five seconds, so ten consecutive
 	// successes span at least two refreshes: a shorter gate can pass while requests still fail with UNAVAILABLE.
 	billingIngressRefreshProbes = 10
+	// billingIngressSettleTimeout bounds how long the readiness gate waits for those probes. A rollout can leave the
+	// public API unavailable for about a minute: the old pod stays Ready until it is deleted and the ingress then
+	// keeps the cached address of the deleted pod until it expires. OSAC-8705 observed 56 s of UNAVAILABLE, so a
+	// one-minute budget left no room and failed a spec on a healthy deployment.
+	billingIngressSettleTimeout = 3 * time.Minute
 )
 
 // configureBillingStub starts the TLS stub and points the deployed grpc-server at it through the real M360 settings.
@@ -138,7 +143,9 @@ func configureBillingStub(ctx context.Context, stub *billingstub.Stub, listen, s
 			object, err := billingStubStatus(ctx)
 			return err == nil && object.GetState() == privatev1.BillingProviderState_BILLING_PROVIDER_STATE_NOT_CONFIGURED, nil
 		})
-	}, NodeTimeout(6*time.Minute))
+		// The restore rollout, the readiness gate and the status poll each have their own budget above, so this node
+		// bound has to cover their sum instead of a single gate.
+	}, NodeTimeout(8*time.Minute))
 
 	current := &appsv1.Deployment{}
 	Expect(kube.Get(ctx, patch.target.key(), current)).To(Succeed())
@@ -379,10 +386,11 @@ func readBillingDeployment(ctx context.Context, kube crclient.Client, target bil
 // Deployment availability is not enough: the ingress proxy fronts the headless grpc-server Service with a STRICT_DNS
 // round-robin cluster, so it keeps routing to the pod being replaced until its cached DNS answer expires. A request
 // made as soon as the Deployment reports available can therefore fail with UNAVAILABLE while the API itself is
-// healthy. Capabilities.Get is also the integration tool's gRPC readiness probe.
+// healthy. Capabilities.Get is also the integration tool's gRPC readiness probe. The whole gate runs under
+// billingIngressSettleTimeout, which must cover the rollout's stale-endpoint window and not just the refresh interval.
 func waitBillingAPIsReady(ctx context.Context) {
 	GinkgoHelper()
-	readyCtx, cancel := context.WithTimeout(ctx, time.Minute)
+	readyCtx, cancel := context.WithTimeout(ctx, billingIngressSettleTimeout)
 	defer cancel()
 	public := publicv1.NewCapabilitiesClient(tool.ExternalView().AdminConn())
 	private := privatev1.NewCapabilitiesClient(tool.InternalView().AdminConn())
@@ -404,7 +412,7 @@ func waitBillingAPIsReady(ctx context.Context) {
 		}
 		consecutive++
 		g.Expect(consecutive).To(BeNumerically(">=", billingIngressRefreshProbes))
-	}, time.Minute, time.Second).Should(Succeed())
+	}, billingIngressSettleTimeout, time.Second).Should(Succeed())
 }
 
 // rolloutBillingDeployment waits until the grpc-server deployment's current generation is fully rolled out.

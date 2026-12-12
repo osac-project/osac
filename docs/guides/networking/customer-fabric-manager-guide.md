@@ -11,6 +11,7 @@ The guide covers the 16 VMaaS task files, the physical CaaS worker path of `appl
 **Contents**
 
 - [Start here](#start-here)
+  - [Use the BYON skills](#use-the-byon-skills)
 - [1. How OSAC works](#1-how-osac-works)
   - [Terms](#terms)
   - [The two managers](#the-two-managers)
@@ -90,6 +91,19 @@ Part 7 is for running the manager.
 ### Where the reference is
 
 Parts 1 to 7 are the main path. The [Reference](#reference) and the appendices follow. The appendices hold the complete input of every task and every check OSAC applies to a result.
+
+### Use the BYON skills
+
+Use the optional Bring Your Own Networking (BYON) skills from the
+[OSAC AI skills repository](https://github.com/osac-project/osac-ai-skills)
+to select hooks, implement and test the role, and package it for Ansible
+Automation Platform (AAP). If you use an agent, give it this guide for your
+target OSAC release and the provider API documentation.
+
+Use this guide for task inputs, results, and requirements for the enabled
+profiles. Review generated tasks against the guide, run the
+[standalone Ansible checks](#4-test-your-tasks), then verify your manager in a
+[release-matched lab](#6-verify-in-a-lab-and-go-live).
 
 ## 1. How OSAC works
 

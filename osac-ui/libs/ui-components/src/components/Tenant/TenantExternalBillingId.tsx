@@ -23,9 +23,9 @@ const TenantExternalBillingId = ({ tenant }: TenantExternalBillingIdProps) => {
         variant="link"
         isInline
         onClick={openBillingStep}
-        aria-label={t('Add external billing ID for {{name}}', { name: tenantName })}
+        aria-label={t('Billing pending for {{name}}', { name: tenantName })}
       >
-        {t('Add external billing ID')}
+        {t('Billing pending')}
       </Button>
     );
   }

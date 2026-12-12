@@ -57,6 +57,10 @@ check it, and [what to hand over](claas-vast-file-prerequisites.md#what-to-hand-
 
 ### In OSAC
 
+Finish these steps before the tenant creates a cluster. A CLaaS cluster gets
+the storage tiers that are ready when it is installed. A tier added later
+applies to new clusters only.
+
 All of these are done by the CSP. The `osac` CLI steps use the private API,
 through the `fulfillment-internal-api` route, as the `admin` ServiceAccount in
 the OSAC namespace:
@@ -96,10 +100,10 @@ operator:
     vast/nfs: vast-csi-controller-nfs.osac-csi-backends.svc:50051
 ```
 
-Nothing else turns VAST on. The CSI install job reads the tenant's storage
-tiers: when one is a VAST NFS tier, it installs the VAST NFS node plugin on
-the hosted cluster and the VAST NFS controller in the shared `csi-backends`
-release on the hub.
+Nothing else turns VAST on. OSAC installs the VAST pieces when the tenant has a
+VAST NFS tier: the tenant storage backend job adds the VAST NFS controller to
+the shared `csi-backends` release on the hub, and the cluster storage job adds
+the VAST NFS node plugin to the hosted cluster.
 
 ### Quota limits
 
@@ -162,11 +166,12 @@ sequenceDiagram
     participant G as Hosted cluster
     CO->>O: Phase is Ready
     O->>A: CSI install job
-    A->>G: OSAC CSI node plugin, VAST NFS node plugin, CSIDriver
+    A->>G: OSAC CSI node plugin, CSIDriver
     A->>H: OSAC CSI controller for this cluster
     A-->>O: job succeeded
     O->>CO: CSIDriverReady is True
-    O->>A: cluster storage job
+    O->>A: cluster storage job, with the tenant's tiers
+    A->>G: VAST NFS node plugin
     A->>G: StorageClass osac-TENANT-TIER
     A-->>O: job succeeded
     O->>CO: ClusterStorageReady is True

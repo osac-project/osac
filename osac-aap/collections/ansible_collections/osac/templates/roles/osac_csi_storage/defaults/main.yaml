@@ -49,4 +49,4 @@ osac_csi_driver_volume_binding_mode: Immediate
 osac_csi_driver_vendor_node_socket_paths:
   vast: /var/lib/kubelet/plugins/csi.vast.vastdata.com
   netapp: /var/lib/kubelet/plugins/csi.trident.netapp.io
-  pure: /var/lib/kubelet/plugins/csi.pure.purestorage.com
+  pure: /var/lib/kubelet/plugins/pxd.portworx.com

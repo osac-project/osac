@@ -8,6 +8,26 @@ export KUBECONFIG="${SCRIPT_DIR}/kubeconfig-osac-test"
 # shellcheck source-path=SCRIPTDIR
 source "${SCRIPT_DIR}/release_manifest_urls.sh"
 
+# PID files can be stale after an interrupted run. Drop them before starting
+# mocks so a failed startup never signals an unrelated recycled PID.
+rm -f "${SCRIPT_DIR}/.mock_vms_pid" "${SCRIPT_DIR}/.mock_vms_pid_b" \
+      "${SCRIPT_DIR}/.mock_flashblade_pid"
+
+cleanup_started_mocks() {
+  local pid_file pid
+  for pid_file in "${SCRIPT_DIR}/.mock_vms_pid" \
+                  "${SCRIPT_DIR}/.mock_vms_pid_b" \
+                  "${SCRIPT_DIR}/.mock_flashblade_pid"; do
+    [ -f "${pid_file}" ] || continue
+    pid=$(cat "${pid_file}")
+    kill "${pid}" 2>/dev/null || true
+    rm -f "${pid_file}"
+  done
+}
+# set -e is active; an ERR trap stops the mocks this script started when setup
+# fails before the test runner can take over. A successful exit keeps them.
+trap cleanup_started_mocks ERR
+
 apply_release_manifest() {
   local manifest="$1"
   if [ -n "${OSAC_AAP_MANIFEST_DIR:-}" ]; then
@@ -197,8 +217,16 @@ spec:
   attachRequired: true
 CSIEOF
 
-  echo "Creating fake Pure CSIDriver (short-circuits operator installation in tests)..."
+  echo "Creating fake OSAC and Pure CSIDrivers (short-circuits driver installation in tests)..."
   kubectl apply -f - <<PURECSIEOF
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: csi.osac.openshift.io
+spec:
+  attachRequired: false
+  podInfoOnMount: false
+---
 apiVersion: storage.k8s.io/v1
 kind: CSIDriver
 metadata:
@@ -227,7 +255,7 @@ PURECSIEOF
   # Wait for mock server to be ready
   SERVER_READY=0
   for i in $(seq 1 10); do
-    if curl -sk https://127.0.0.1:18443/api > /dev/null 2>&1; then
+    if curl -sk --max-time 2 https://127.0.0.1:18443/api > /dev/null 2>&1; then
       echo "Mock VMS server ready on port 18443 (PID: ${MOCK_VMS_PID})"
       SERVER_READY=1
       break
@@ -255,7 +283,7 @@ PURECSIEOF
     # Check that port 18445 is owned by our mock process and responds successfully
     PORT_OWNER=$(lsof -ti :18445 2>/dev/null || true)
     if [ "${PORT_OWNER}" = "${MOCK_VMS_PID_B}" ] && \
-       curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:18445/api 2>/dev/null | grep -q '^2'; then
+       curl -sk --max-time 2 -o /dev/null -w '%{http_code}' https://127.0.0.1:18445/api 2>/dev/null | grep -q '^2'; then
       echo "Second mock VMS server ready on port 18445 (PID: ${MOCK_VMS_PID_B})"
       SERVER_READY_B=1
       break
@@ -279,7 +307,7 @@ PURECSIEOF
     # Check that port 18444 is owned by our mock process and responds successfully
     PORT_OWNER=$(lsof -ti:18444 2>/dev/null || true)
     if [ "${PORT_OWNER}" = "${MOCK_FLASHBLADE_PID}" ] && \
-       curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:18444/_calls 2>/dev/null | grep -q '^2'; then
+       curl -sk --max-time 2 -o /dev/null -w '%{http_code}' https://127.0.0.1:18444/_calls 2>/dev/null | grep -q '^2'; then
       echo "Mock FlashBlade server ready on port 18444 (PID: ${MOCK_FLASHBLADE_PID})"
       SERVER_READY_FB=1
       break
@@ -293,6 +321,88 @@ PURECSIEOF
 
   # Create storage test namespace and ConfigMap
   kubectl create namespace test-tenant-ns || true
+
+  # Per-tenant Pure controller fixture: setup.yaml now creates a Deployment and
+  # Service in osac-csi-backends and waits for the controller to become ready.
+  kubectl create namespace osac-csi-backends || true
+  kubectl -n osac-csi-backends create serviceaccount pure-vendor-sa || true
+
+  # The driver's controller-runtime cache watches PersistentVolumes and other
+  # cluster-scoped resources at startup. The csi-backends chart normally owns
+  # this RBAC, but this fixture installs no chart, so mirror its ClusterRole
+  # (osac-csi-driver/charts/csi-backends/templates/pure-controller.yaml) and the
+  # namespace-scoped Secret role here. Without it the controller never starts.
+  kubectl apply -f - <<'EOF'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: osac-tests-pure-vendor
+rules:
+  - apiGroups: ["purestorage.com"]
+    resources: ["purevolumes", "puresnapshots", "storagenodeinitiators"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumes"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "watch", "update"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments"]
+    verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments/status"]
+    verbs: ["patch"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["csinodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: osac-tests-pure-vendor
+subjects:
+  - kind: ServiceAccount
+    name: pure-vendor-sa
+    namespace: osac-csi-backends
+roleRef:
+  kind: ClusterRole
+  name: osac-tests-pure-vendor
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: osac-tests-pure-vendor-secrets
+  namespace: osac-csi-backends
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: osac-tests-pure-vendor-secrets
+  namespace: osac-csi-backends
+subjects:
+  - kind: ServiceAccount
+    name: pure-vendor-sa
+    namespace: osac-csi-backends
+roleRef:
+  kind: Role
+  name: osac-tests-pure-vendor-secrets
+  apiGroup: rbac.authorization.k8s.io
+EOF
 
 # Write storage-test environment values for run_tests.sh (Make runs each recipe line
 # in a separate shell). Test credentials are generated per setup run so integration

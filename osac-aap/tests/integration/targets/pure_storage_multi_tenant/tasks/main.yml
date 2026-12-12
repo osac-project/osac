@@ -75,7 +75,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: pure-tenant-config-tenant-a-be-pure
+            name: pure-tenant-config-tenant-a
             namespace: osac-system
             labels:
               osac.openshift.io/tenant: tenant-a
@@ -98,7 +98,7 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: pure-tenant-config-tenant-b-be-pure
+            name: pure-tenant-config-tenant-b
             namespace: osac-system
             labels:
               osac.openshift.io/tenant: tenant-b
@@ -168,15 +168,19 @@
         name: pure-nfs-tenant-a-default
       register: _sc_a
 
-    - name: Assert tenant-a StorageClass uses realm-a resources
+    - name: Assert tenant-a StorageClass routes through the OSAC CSI datapath
       vars:
         _params: "{{ _sc_a.resources[0].parameters }}"
+        _labels: "{{ _sc_a.resources[0].metadata.labels }}"
       ansible.builtin.assert:
         that:
-          - _params.pure_nfs_server == 'realm-a::nfs-server'
-          - _params.pure_nfs_policy == 'realm-a::nfs-export'
-        fail_msg: "Tenant-a StorageClass doesn't use realm-a resources"
-        success_msg: "Tenant-a StorageClass uses realm-a resources"
+          - _sc_a.resources[0].provisioner == 'csi.osac.openshift.io'
+          - _params.tier == 'default'
+          - _params.tenant == 'tenant-a'
+          - _labels['osac.openshift.io/storage-tier'] == 'default'
+          - _labels['osac.openshift.io/tenant'] == 'tenant-a'
+        fail_msg: "Tenant-a StorageClass is not routed through the OSAC datapath"
+        success_msg: "Tenant-a StorageClass routes through the OSAC datapath"
 
     - name: Read tenant-a CSI Secret
       kubernetes.core.k8s_info:
@@ -243,15 +247,19 @@
         name: pure-nfs-tenant-b-default
       register: _sc_b
 
-    - name: Assert tenant-b StorageClass uses realm-b resources
+    - name: Assert tenant-b StorageClass routes through the OSAC CSI datapath
       vars:
         _params: "{{ _sc_b.resources[0].parameters }}"
+        _labels: "{{ _sc_b.resources[0].metadata.labels }}"
       ansible.builtin.assert:
         that:
-          - _params.pure_nfs_server == 'realm-b::nfs-server'
-          - _params.pure_nfs_policy == 'realm-b::nfs-export'
-        fail_msg: "Tenant-b StorageClass doesn't use realm-b resources"
-        success_msg: "Tenant-b StorageClass uses realm-b resources"
+          - _sc_b.resources[0].provisioner == 'csi.osac.openshift.io'
+          - _params.tier == 'default'
+          - _params.tenant == 'tenant-b'
+          - _labels['osac.openshift.io/storage-tier'] == 'default'
+          - _labels['osac.openshift.io/tenant'] == 'tenant-b'
+        fail_msg: "Tenant-b StorageClass is not routed through the OSAC datapath"
+        success_msg: "Tenant-b StorageClass routes through the OSAC datapath"
 
     - name: Read tenant-b CSI Secret
       kubernetes.core.k8s_info:
@@ -286,13 +294,6 @@
   gather_facts: false
 
   tasks:
-    - name: Verify tenant-a and tenant-b use different Realms
-      ansible.builtin.assert:
-        that:
-          - "'realm-a' != 'realm-b'"
-        fail_msg: "Realms are the same - no isolation"
-        success_msg: "Tenants use different Realms for isolation"
-
     - name: Read all StorageClasses with Pure provider
       kubernetes.core.k8s_info:
         api_version: storage.k8s.io/v1
@@ -315,25 +316,45 @@
         _sc_a: "{{ _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-a-default') | list | first }}"
         _sc_b: "{{ _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-b-default') | list | first }}"
 
-    - name: Verify tenant-a StorageClass doesn't reference realm-b
+    - name: Verify each tenant's StorageClass keeps its own routing identity
+      vars:
+        _labels_a: "{{ _sc_a.metadata.labels }}"
+        _labels_b: "{{ _sc_b.metadata.labels }}"
       ansible.builtin.assert:
         that:
-          - "'realm-b' not in _sc_a.parameters.pure_nfs_server"
-          - "'realm-b' not in _sc_a.parameters.pure_nfs_policy"
-          - "'realm-a' in _sc_a.parameters.pure_nfs_server"
-          - "'realm-a' in _sc_a.parameters.pure_nfs_policy"
-        fail_msg: "Tenant-a StorageClass references wrong Realm"
-        success_msg: "Tenant-a StorageClass isolation verified"
+          - _sc_a.provisioner == 'csi.osac.openshift.io'
+          - _sc_b.provisioner == 'csi.osac.openshift.io'
+          - _sc_a.parameters.tier == 'default'
+          - _sc_b.parameters.tier == 'default'
+          - _labels_a['osac.openshift.io/tenant'] == 'tenant-a'
+          - _labels_b['osac.openshift.io/tenant'] == 'tenant-b'
+        fail_msg: "StorageClass routing identity is not tenant-scoped"
+        success_msg: "StorageClasses keep their own routing identity"
 
-    - name: Verify tenant-b StorageClass doesn't reference realm-a
+    - name: Read both CSI Secrets for the isolation check
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: pure-csi-secret-be-pure
+        namespace: "{{ item }}"
+      register: _isolation_secrets
+      loop:
+        - tenant-a-ns
+        - tenant-b-ns
+
+    - name: Assert each tenant's CSI Secret carries its own Realm and token
+      vars:
+        _json_a: "{{ _isolation_secrets.results[0].resources[0].data['pure.json'] | b64decode | from_json }}"
+        _json_b: "{{ _isolation_secrets.results[1].resources[0].data['pure.json'] | b64decode | from_json }}"
       ansible.builtin.assert:
         that:
-          - "'realm-a' not in _sc_b.parameters.pure_nfs_server"
-          - "'realm-a' not in _sc_b.parameters.pure_nfs_policy"
-          - "'realm-b' in _sc_b.parameters.pure_nfs_server"
-          - "'realm-b' in _sc_b.parameters.pure_nfs_policy"
-        fail_msg: "Tenant-b StorageClass references wrong Realm"
-        success_msg: "Tenant-b StorageClass isolation verified"
+          - _json_a.FlashBlades[0].Realm == 'realm-a'
+          - _json_b.FlashBlades[0].Realm == 'realm-b'
+          - _json_a.FlashBlades[0].APIToken != _json_b.FlashBlades[0].APIToken
+          - _json_a.FlashBlades[0].APIToken == (pure_test_realm_token_a | default('PLACEHOLDER_DO_NOT_USE_token_a'))
+          - _json_b.FlashBlades[0].APIToken == (pure_test_realm_token_b | default('PLACEHOLDER_DO_NOT_USE_token_b'))
+        fail_msg: "CI Secrets do not carry tenant-scoped Realm credentials"
+        success_msg: "Each tenant's CSI Secret carries its own Realm and token"
 
     - name: Verify CSI Secrets are in separate namespaces
       ansible.builtin.assert:
@@ -360,6 +381,6 @@
         - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default}
         - {api: v1, kind: Namespace, name: tenant-a-ns}
         - {api: v1, kind: Namespace, name: tenant-b-ns}
-        - {api: v1, kind: Secret, name: pure-tenant-config-tenant-a-be-pure, namespace: osac-system}
-        - {api: v1, kind: Secret, name: pure-tenant-config-tenant-b-be-pure, namespace: osac-system}
+        - {api: v1, kind: Secret, name: pure-tenant-config-tenant-a, namespace: osac-system}
+        - {api: v1, kind: Secret, name: pure-tenant-config-tenant-b, namespace: osac-system}
       failed_when: false

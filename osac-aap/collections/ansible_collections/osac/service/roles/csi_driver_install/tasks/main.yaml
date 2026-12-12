@@ -28,7 +28,11 @@
 # Kubernetes Service read (see the pre-block fail-fast below) rather than a
 # chart-defaults lookup or static default -- this role's and
 # ensure_csi_backends.yaml's chart versions are independently variable, so
-# only a live read reflects what's actually deployed.
+# only a live read reflects what's actually deployed. Pure is the exception:
+# AAP creates one controller per tenant (pure-csi-<hash>), so there is no
+# shared Service to read. The OSAC CSI driver uses its no-attach sentinel for
+# Pure NFS, and the Pure vendor provisioner dials the tenant endpoint from the
+# hub Secret at provision time.
 
 - name: Extract unique providers from the dispatched tier list
   ansible.builtin.set_fact:
@@ -58,7 +62,8 @@
     namespace: "{{ csi_driver_install_backends_namespace }}"
   when: csi_driver_install_enabled | default(false) | bool
   register: _csi_driver_install_vendor_service_info
-  loop: "{{ _csi_driver_install_dispatched_vendors }}"
+  # Pure's controllers are per-tenant, not a shared <vendor>-csi-controller.
+  loop: "{{ _csi_driver_install_dispatched_vendors | reject('equalto', 'pure') | list }}"
   loop_control:
     label: "{{ item }}-csi-controller"
 
@@ -157,8 +162,10 @@
           {% set _ns.ok = ((_s.get('chart') or '') == 'csi-driver-' ~ csi_driver_install_chart_version) -%}
           {% for _provider in _csi_driver_install_dispatched_vendors -%}
           {% set _vendor = csi_driver_install_provider_vendor_names[_provider] -%}
-          {% if _ctrl.get(_provider) != (_vendor ~ '-csi-controller.'
-             ~ csi_driver_install_backends_namespace ~ '.svc.cluster.local:' ~ (_csi_driver_install_vendor_service_ports[_provider] | string))
+          {% set _expected_ctrl = 'none' if _provider == 'pure' else
+             (_vendor ~ '-csi-controller.' ~ csi_driver_install_backends_namespace ~ '.svc.cluster.local:'
+              ~ (_csi_driver_install_vendor_service_ports[_provider] | string)) -%}
+          {% if _ctrl.get(_provider) != _expected_ctrl
              or _node.get(_provider) != (csi_driver_install_vendor_node_socket_paths[_provider] ~ '/csi.sock')
              or not ((_vendors.get(_vendor) or {}).get('enabled', false)) -%}
           {% set _ns.ok = false -%}
@@ -314,8 +321,9 @@
         _csi_driver_install_controller_socket_map: >-
           {{
             _csi_driver_install_controller_socket_map | combine({
-              item: csi_driver_install_provider_vendor_names[item] ~ '-csi-controller.' ~ csi_driver_install_backends_namespace ~
-                '.svc.cluster.local:' ~ (_csi_driver_install_vendor_service_ports[item] | string)
+              item: ('none' if item == 'pure' else
+                     csi_driver_install_provider_vendor_names[item] ~ '-csi-controller.' ~ csi_driver_install_backends_namespace ~
+                     '.svc.cluster.local:' ~ (_csi_driver_install_vendor_service_ports[item] | string))
             })
           }}
         _csi_driver_install_node_socket_map: >-

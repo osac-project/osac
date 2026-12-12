@@ -40,7 +40,7 @@ csi_driver_install_provider_vendor_names:
 csi_driver_install_vendor_node_socket_paths:
   vast: /var/lib/kubelet/plugins/csi.vast.vastdata.com
   netapp: /var/lib/kubelet/plugins/csi.trident.netapp.io
-  pure: /var/lib/kubelet/plugins/csi.pure.purestorage.com
+  pure: /var/lib/kubelet/plugins/pxd.portworx.com
 
 # Local-tier StorageClass creation is independent of Helm installation and
 # network-vendor enablement: LVMS has no vendor controller Service.

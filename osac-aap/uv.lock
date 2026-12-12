@@ -1170,7 +1170,7 @@ requires-dist = [
     { name = "kubernetes", specifier = ">=32.0.1" },
     { name = "oauthlib", specifier = ">=4.0.1" },
     { name = "py-pure-client", specifier = ">=1.82.0" },
-    { name = "pycountry", specifier = ">=26.2.16" },
+    { name = "pycountry", specifier = "==26.2.16" },
     { name = "pydantic", specifier = ">=2.11.3" },
     { name = "python-esiclient", git = "https://github.com/cci-moc/python-esiclient.git?rev=1.4" },
     { name = "python-esileapclient", specifier = ">=1.0.0" },

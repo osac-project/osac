@@ -4,13 +4,13 @@
 # Tests the role directly without going through playbook_osac_provision_pure_realms.yml
 #
 # Usage:
-#   1. Create tests/manual/realms.yaml with your realm configuration
+#   1. Create tests/manual/pure/realms.yaml with your realm configuration
 #   2. Set environment variables:
 #      export PUREFB_API="T-pure-admin-token"
 #      export PUREFB_URL="https://10.3.11.50"
 #      export OSAC_STORAGE_CONFIG_NAMESPACE="osac-system"
 #   3. Run:
-#      ansible-playbook tests/manual/test_pure_realm_role.yml
+#      ansible-playbook tests/manual/pure/test_pure_realm_role.yml
 
 - name: Test osac.service.pure_realm role
   hosts: localhost
@@ -47,6 +47,12 @@
     - name: Load realm configuration from realms.yaml
       ansible.builtin.include_vars:
         file: "{{ realms_config_file }}"
+
+    - name: Keep the environment endpoint authoritative over realms.yaml
+      # include_vars replaces the play-level fb_url, so restore PUREFB_URL as
+      # the source of truth before any array-admin request is sent.
+      ansible.builtin.set_fact:
+        fb_url: "{{ lookup('env', 'PUREFB_URL') }}"
 
     - name: Validate realms list is not empty
       ansible.builtin.assert:
@@ -91,6 +97,7 @@
         namespace: "{{ lookup('env', 'OSAC_STORAGE_CONFIG_NAMESPACE') }}"
         name: "pure-realm-{{ item.name }}"
       register: _realm_secrets_check
+      no_log: true
       loop: "{{ realms }}"
       loop_control:
         label: "{{ item.name }}"
@@ -106,6 +113,7 @@
       loop: "{{ _realm_secrets_check.results }}"
       loop_control:
         label: "{{ item.item.name }}"
+      no_log: true
 
     - name: Count verified Realm Secrets
       ansible.builtin.set_fact:

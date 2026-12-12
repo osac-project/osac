@@ -58,7 +58,7 @@
             + (['trident'] if ('trident' in _this_tenant_vendors
                                or 'trident-csi-controller' in _existing_controller_names) else [])
             + (['pure'] if ('pure' in _this_tenant_vendors
-                            or 'pure-csi-controller' in _existing_controller_names) else [])
+                            or (_existing_controller_names | select('match', 'pure-csi-') | list | length > 0)) else [])
           }}
 
     - name: Build csi-backends chart values from the cumulative vendor set
@@ -125,9 +125,11 @@
         _csi_backends_deploy.resources | length > 0
         and (_csi_backends_deploy.resources[0].status.availableReplicas | default(0) | int) > 0
       # Wait on the full enabled set (not just this tenant's vendors): the upgrade
-      # re-renders the shared release, so confirm every controller it should be running
-      # is healthy afterwards.
-      loop: "{{ _csi_backends_enabled_vendors }}"
+      # re-renders the shared release, so confirm every controller it should be
+      # running is healthy afterwards. Pure has no shared controller Deployment:
+      # AAP creates a per-tenant pure-csi-<hash> and waits for it in
+      # pure_storage/tasks/setup.yaml, so exclude it from this shared wait.
+      loop: "{{ _csi_backends_enabled_vendors | reject('equalto', 'pure') | list }}"
       loop_control:
         label: "{{ item }}-csi-controller"
 

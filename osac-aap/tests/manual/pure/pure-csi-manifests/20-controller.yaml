@@ -36,9 +36,6 @@ rules:
   - apiGroups: ["storage.k8s.io"]
     resources: ["volumeattachments/status"]
     verbs: ["patch"]
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["get", "list", "watch"]
   - apiGroups: ["storage.purestorage.com"]
     resources: ["purevolumes", "puresnapshots", "storagenodeinitiators"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
@@ -54,6 +51,32 @@ subjects:
 roleRef:
   kind: ClusterRole
   name: pure-csi-controller-role
+  apiGroup: rbac.authorization.k8s.io
+---
+# Secret access is namespace-scoped: the driver only reads px-pure-secrets in
+# its own namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: pure-csi-controller-secrets
+  namespace: osac-csi-backends
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: pure-csi-controller-secrets
+  namespace: osac-csi-backends
+subjects:
+  - kind: ServiceAccount
+    name: pure-csi-controller-sa
+    namespace: osac-csi-backends
+roleRef:
+  kind: Role
+  name: pure-csi-controller-secrets
   apiGroup: rbac.authorization.k8s.io
 ---
 apiVersion: apps/v1
@@ -72,6 +95,10 @@ spec:
         app: pure-csi-controller
     spec:
       serviceAccountName: pure-csi-controller-sa
+      # The controller plugin ships `USER nobody`; fsGroup makes the shared
+      # socket emptyDir writable by that uid so the driver needs no root.
+      securityContext:
+        fsGroup: 65534
       containers:
         - name: pure-csi-driver
           image: docker.io/portworx/px-pure-csi-driver:26.2.2
@@ -91,7 +118,15 @@ spec:
                 fieldRef:
                   fieldPath: metadata.namespace
           securityContext:
-            runAsUser: 0
+            runAsNonRoot: true
+            runAsUser: 65534
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
           volumeMounts:
             - name: socket-dir
               mountPath: /csi
@@ -107,6 +142,12 @@ spec:
             - "--timeout=120s"
             - "--feature-gates=Topology=false"
             - "--extra-create-metadata"
+          resources:
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
           volumeMounts:
             - name: socket-dir
               mountPath: /csi
@@ -115,6 +156,12 @@ spec:
           args:
             - "--csi-address=/csi/csi.sock"
             - "--v=5"
+          resources:
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
           volumeMounts:
             - name: socket-dir
               mountPath: /csi

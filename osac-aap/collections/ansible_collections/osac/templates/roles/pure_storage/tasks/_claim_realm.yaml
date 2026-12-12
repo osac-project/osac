@@ -57,12 +57,16 @@
             holderIdentity: "{{ pure_storage_realm_claim_holder }}"
       register: _pure_claim_attempt
       ignore_errors: true  # noqa: ignore-errors
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
 
     - name: Fail when the Realm claim failed for a reason other than a conflict
       when:
         - _pure_claim_attempt is failed
+        # Classify by the structured API reason: an authorization error can
+        # mention "conflict" only because the Lease name contains it.
         - _pure_claim_attempt.reason | default('') != 'Conflict'
-        - (_pure_claim_attempt.msg | default('') | string) is not search('(?i)conflict')
       ansible.builtin.fail:
         msg: >-
           Failed to claim Realm '{{ _pure_candidate.realm_name }}':
@@ -71,9 +75,7 @@
     - name: Record the Realm as claimed by another run
       when:
         - _pure_claim_attempt is failed
-        - >-
-          (_pure_claim_attempt.reason | default('') == 'Conflict')
-          or (_pure_claim_attempt.msg | default('') | string) is search('(?i)conflict')
+        - _pure_claim_attempt.reason | default('') == 'Conflict'
       ansible.builtin.set_fact:
         _pure_realm_claim_conflicts: >-
           {{ (_pure_realm_claim_conflicts | default([]))

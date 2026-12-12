@@ -66,9 +66,11 @@ in `osac-aap/Makefile`.
   `STORAGE_TESTS_ENABLED=true make test`): Realm checkout and its atomic claim
   Lease, the tenant config Secret, the CSI Secret and per-tier StorageClass
   rendering run against a mock FlashBlade REST API (`127.0.0.1:18444`, TLS) and
-  a real Kind API. No FlashBlade array, Portworx CSI driver or filesystem
-  creation is exercised; Realm array-side calls (`osac.service.pure_realm`) are
-  covered only by the mock.
+  a real Kind API. Setup attempts to start the configured Portworx controller
+  image on Kind and waits for that Deployment to become available; the fake
+  `CSIDriver` only bypasses installation. No live FlashBlade, CSI volume
+  provisioning or filesystem creation is verified, and realm array-side calls
+  (`osac.service.pure_realm`) are covered only by the mock.
 - `storage_provider_csi_namespace_defaults` runs without Kubernetes access and
   verifies that `NETAPP_CSI_OPERATOR_NAMESPACE` selects the Trident operand
   namespace while `VAST_CSI_OPERATOR_NAMESPACE` selects the VAST operator
@@ -159,7 +161,9 @@ only. Run the applicable integration tests separately for workflow behavior.
   real array, the `osac.service.pure_realm` array-side effects, the Portworx
   Pure CSI driver and PVC-bound filesystem creation remain manual; the
   playbooks under `osac-aap/tests/manual/pure/` document those runs
-  ([OSAC-5016](https://redhat.atlassian.net/browse/OSAC-5016)).
+  ([OSAC-5016](https://redhat.atlassian.net/browse/OSAC-5016); expanded
+  coverage is tracked under
+  [OSAC-4850](https://redhat.atlassian.net/browse/OSAC-4850)).
 - Provider-dependent integration scenarios cannot run without AAP or extra
   infrastructure. Provisioning changes must state the real or contract
   boundary and link missing coverage to [OSAC-4850](https://redhat.atlassian.net/browse/OSAC-4850)

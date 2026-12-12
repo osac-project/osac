@@ -44,8 +44,6 @@ spec:
                   fieldPath: spec.nodeName
             - name: CLUSTER_UUID
               value: {{ .Values.vendors.pure.config.clusterUuid | quote }}
-            - name: PURE_FLASHARRAY_SAN_TYPE
-              value: {{ .Values.vendors.pure.node.sanType | quote }}
             - name: PURE_DISCOVERY_CONF
               value: "/config/pure.json"
             {{- if .Values.vendors.pure.node.clusterName }}

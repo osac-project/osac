@@ -4,31 +4,34 @@ set -e
 echo "=== Tearing down test environment ==="
 CLEANUP_FAILED=0
 
+# A pid file can outlive the process and its PID can be reused. Only signal a
+# PID whose command line still names the mock this file belongs to.
+stop_mock() {
+  local pid_file="$1" expected_script="$2" label="$3" pid
+  [ -f "${pid_file}" ] || return 0
+  pid=$(cat "${pid_file}")
+  echo "Stopping ${label} (PID: ${pid})..."
+  if [ -r "/proc/${pid}/cmdline" ] && \
+     tr '\0' ' ' < "/proc/${pid}/cmdline" | grep -Fq "${expected_script}"; then
+    kill "${pid}" 2>/dev/null || true
+  else
+    echo "WARNING: PID ${pid} is not ${label}; not signalling it" >&2
+  fi
+  rm -f "${pid_file}"
+}
+
 # Stop mock VMS server if running
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export KUBECONFIG="${SCRIPT_DIR}/kubeconfig-osac-test"
-if [ -f "${SCRIPT_DIR}/.mock_vms_pid" ]; then
-  MOCK_VMS_PID=$(cat "${SCRIPT_DIR}/.mock_vms_pid")
-  echo "Stopping mock VMS server (PID: ${MOCK_VMS_PID})..."
-  kill "${MOCK_VMS_PID}" 2>/dev/null || true
-  rm -f "${SCRIPT_DIR}/.mock_vms_pid"
-fi
+stop_mock "${SCRIPT_DIR}/.mock_vms_pid" "mock_vms_server.py" "mock VMS server"
 
 # Stop the second mock VMS server (the "other array" used by multi-backend tests)
-if [ -f "${SCRIPT_DIR}/.mock_vms_pid_b" ]; then
-  MOCK_VMS_PID_B=$(cat "${SCRIPT_DIR}/.mock_vms_pid_b")
-  echo "Stopping second mock VMS server (PID: ${MOCK_VMS_PID_B})..."
-  kill "${MOCK_VMS_PID_B}" 2>/dev/null || true
-  rm -f "${SCRIPT_DIR}/.mock_vms_pid_b"
-fi
+stop_mock "${SCRIPT_DIR}/.mock_vms_pid_b" "mock_vms_server.py" \
+  "second mock VMS server"
 
 # Stop the mock FlashBlade server used by the pure_storage_setup target
-if [ -f "${SCRIPT_DIR}/.mock_flashblade_pid" ]; then
-  MOCK_FLASHBLADE_PID=$(cat "${SCRIPT_DIR}/.mock_flashblade_pid")
-  echo "Stopping mock FlashBlade server (PID: ${MOCK_FLASHBLADE_PID})..."
-  kill "${MOCK_FLASHBLADE_PID}" 2>/dev/null || true
-  rm -f "${SCRIPT_DIR}/.mock_flashblade_pid"
-fi
+stop_mock "${SCRIPT_DIR}/.mock_flashblade_pid" "mock_flashblade_server.py" \
+  "mock FlashBlade server"
 
 # Stop local OCI registry for csi_driver_install tests, if running. Mirrors
 # setup_test_env.sh's own 3-way container-tool detection (KIND_EXPERIMENTAL_PROVIDER >

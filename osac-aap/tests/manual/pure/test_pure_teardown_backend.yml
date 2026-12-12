@@ -18,14 +18,27 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "pure-tenant-config-{{ test_tenant }}-{{ test_backend_id }}"
+        name: "pure-tenant-config-{{ test_tenant }}"
         namespace: "{{ test_namespace }}"
       register: _hub_secret_before
 
+    - name: Assert the hub Secret exists before teardown
+      ansible.builtin.assert:
+        that:
+          - _hub_secret_before.resources | length > 0
+        fail_msg: "No hub Secret to release; run test_pure_setup.yml first"
+
+    - name: Capture the Realm and derive its claim Lease name
+      ansible.builtin.set_fact:
+        _teardown_realm: "{{ _hub_secret_before.resources[0].metadata.labels['osac.openshift.io/pure-realm'] }}"
+        _teardown_realm_lease_name: >-
+          {{ ('pure-realm-claim-' ~ _hub_secret_before.resources[0].metadata.labels['osac.openshift.io/pure-realm'])
+             | lower | regex_replace('[^a-z0-9.-]', '-')
+             | regex_replace('^[.-]+', '') | regex_replace('[.-]+$', '') }}
+
     - name: Show Realm allocation before teardown
-      when: _hub_secret_before.resources | length > 0
       ansible.builtin.debug:
-        msg: "Realm before teardown: {{ _hub_secret_before.resources[0].metadata.labels['osac.openshift.io/pure-realm'] }}"
+        msg: "Realm before teardown: {{ _teardown_realm }}"
 
     - name: Run teardown_backend through dispatcher
       ansible.builtin.include_role:
@@ -41,15 +54,14 @@
             protocol: nfs
             provider: pure
             backend_id: "{{ test_backend_id }}"
-        storage_provider_backend_connections:
-          "{{ test_backend_id }}":
-            endpoint: "10.3.11.50"
+        storage_provider_backend_connections: >-
+          {{ {test_backend_id: {'endpoint': '10.3.11.50'}} }}
 
     - name: Verify hub Secret was deleted
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "pure-tenant-config-{{ test_tenant }}-{{ test_backend_id }}"
+        name: "pure-tenant-config-{{ test_tenant }}"
         namespace: "{{ test_namespace }}"
       register: _hub_secret_after
 
@@ -58,7 +70,22 @@
         that:
           - _hub_secret_after.resources | length == 0
         fail_msg: "Hub Secret still exists after teardown"
-        success_msg: "Hub Secret deleted (Realm released)"
+        success_msg: "Hub Secret deleted"
+
+    - name: Verify the Realm claim Lease was deleted
+      kubernetes.core.k8s_info:
+        api_version: coordination.k8s.io/v1
+        kind: Lease
+        name: "{{ _teardown_realm_lease_name }}"
+        namespace: "{{ test_namespace }}"
+      register: _lease_after
+
+    - name: Assert the Realm claim Lease was deleted
+      ansible.builtin.assert:
+        that:
+          - _lease_after.resources | length == 0
+        fail_msg: "Realm claim Lease {{ _teardown_realm_lease_name }} still exists; Realm is still claimed"
+        success_msg: "Hub Secret and claim Lease deleted (Realm {{ _teardown_realm }} released)"
 
     - name: Test idempotency - run teardown again
       ansible.builtin.include_role:
@@ -74,15 +101,14 @@
             protocol: nfs
             provider: pure
             backend_id: "{{ test_backend_id }}"
-        storage_provider_backend_connections:
-          "{{ test_backend_id }}":
-            endpoint: "10.3.11.50"
+        storage_provider_backend_connections: >-
+          {{ {test_backend_id: {'endpoint': '10.3.11.50'}} }}
 
     - name: Verify Secret still deleted after second run
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "pure-tenant-config-{{ test_tenant }}-{{ test_backend_id }}"
+        name: "pure-tenant-config-{{ test_tenant }}"
         namespace: "{{ test_namespace }}"
       register: _hub_secret_final
 
@@ -91,14 +117,29 @@
         that:
           - _hub_secret_final.resources | length == 0
         fail_msg: "Idempotency failed"
-        success_msg: "Idempotency: second teardown succeeded"
+        success_msg: "Idempotency: second teardown left the hub Secret deleted"
+
+    - name: Verify the claim Lease is still absent after the second run
+      kubernetes.core.k8s_info:
+        api_version: coordination.k8s.io/v1
+        kind: Lease
+        name: "{{ _teardown_realm_lease_name }}"
+        namespace: "{{ test_namespace }}"
+      register: _lease_final
+
+    - name: Assert the claim Lease stays absent
+      ansible.builtin.assert:
+        that:
+          - _lease_final.resources | length == 0
+        fail_msg: "Idempotency failed: claim Lease {{ _teardown_realm_lease_name }} reappeared"
+        success_msg: "Idempotency: claim Lease stays absent"
 
     - name: Summary
       ansible.builtin.debug:
         msg:
           - "════════════════════════════════════════"
           - "TEARDOWN_BACKEND TEST PASSED"
-          - "   - Hub Secret deleted (Realm released back to pool)"
+          - "   - Hub Secret and claim Lease deleted (Realm released back to pool)"
           - "   - Idempotent (second run succeeded)"
           - "   - No filesystems deleted (CSI driver manages them)"
           - "════════════════════════════════════════"

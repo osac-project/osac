@@ -2,6 +2,22 @@
 # Derived from osac-csi-driver/charts/csi-driver/templates/pure-node.yaml; adds
 # --mode=standalone, the node-driver-registrar sidecar and the RBAC the node
 # plugin needs for StorageNodeInitiator/PureVolume.
+#
+# Scoped security-policy exception for the node plugin container only:
+#   * privileged + runAsUser 0 - the plugin performs host mount/umount
+#     operations and enters the host mount namespace through nsenter -t 1, so
+#     it must run as root with CAP_SYS_ADMIN. The image ships `USER nobody`
+#     (uid 65534); the root override is explicit here rather than implicit.
+#   * hostPID - required for nsenter to reach the host mount namespace (pid 1).
+#   * hostNetwork - the plugin talks to the array management API and to NFS
+#     endpoints on the node network; the host attached no pod network.
+# This applies to the `pure-csi-node` container only. The registrar sidecar
+# runs without privileges (see its securityContext), and no other workload in
+# osac-csi may rely on this exception.
+#
+# Health: a csi-liveness-probe sidecar answers /healthz by issuing a bounded
+# CSI Probe RPC to the node plugin, so the node container's probes fail when
+# the gRPC service stops responding, not only when its socket disappears.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -69,6 +85,44 @@ roleRef:
   name: pure-csi-node-role
   apiGroup: rbac.authorization.k8s.io
 ---
+# Namespace NetworkPolicy. The node plugin itself runs with hostNetwork, which
+# Kubernetes exempts from pod-level policy enforcement, so this policy is not
+# what confines it; it denies ingress for every other pod in osac-csi and keeps
+# egress open for API-server, array-management and NFS traffic. Plugins added
+# later without hostNetwork inherit these perimeters.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pure-csi-node
+  namespace: osac-csi
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+  # The node plugin serves only a hostPath unix socket, so no pod needs to
+  # accept network ingress in this namespace.
+  ingress: []
+  egress:
+    # DNS resolution for the array management endpoint.
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Array management API, NFS and iSCSI/NVMe data paths.
+    - ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 8443
+        - protocol: TCP
+          port: 2049
+        - protocol: TCP
+          port: 3260
+        - protocol: TCP
+          port: 4420
+---
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -86,6 +140,8 @@ spec:
         app.kubernetes.io/name: pure-csi-node
     spec:
       serviceAccountName: pure-csi-node-sa
+      # Host namespaces and root execution are covered by the scoped exception
+      # documented at the top of this file.
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       hostPID: true
@@ -115,9 +171,31 @@ spec:
               value: "osac-test-cluster"
             - name: PURE_DISCOVERY_CONF
               value: "/config/pure.json"
+          # The node plugin must run as root to perform host mount operations.
+          # The image default is `USER nobody`; root is opted into explicitly.
           securityContext:
             privileged: true
             runAsUser: 0
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 9808
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 9808
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            limits:
+              cpu: 500m
+              memory: 512Mi
           volumeMounts:
             - name: socket-dir
               mountPath: /csi
@@ -148,17 +226,74 @@ spec:
               readOnly: true
             - name: host-run
               mountPath: /run
+        - name: csi-liveness-probe
+          image: registry.k8s.io/sig-storage/livenessprobe:v2.12.0
+          args:
+            - "--csi-address=/csi/csi.sock"
+            - "--health-port=9808"
+            - "--probe-timeout=3s"
+          ports:
+            - name: liveness
+              containerPort: 9808
+              protocol: TCP
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: socket-dir
+              mountPath: /csi
+              readOnly: true
         - name: csi-node-driver-registrar
           image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.12.0
           args:
             - "--csi-address=/csi/csi.sock"
             - "--kubelet-registration-path=/var/lib/kubelet/plugins/pxd.portworx.com/csi.sock"
+            - "--http-endpoint=:9809"
             - "--v=5"
           env:
             - name: KUBE_NODE_NAME
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+          ports:
+            - name: health
+              containerPort: 9809
+              protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          # Same context as the production chart's registrar container
+          # (csi-driver/node-daemonset.yaml). runAsNonRoot is deliberately not
+          # set: the registrar creates its socket in the root-owned kubelet
+          # plugins_registry hostPath, which a non-root uid cannot write.
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            limits:
+              cpu: 100m
+              memory: 64Mi
           volumeMounts:
             - name: socket-dir
               mountPath: /csi

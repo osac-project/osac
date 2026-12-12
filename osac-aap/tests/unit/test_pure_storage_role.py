@@ -191,7 +191,7 @@ def test_pure_realm_scoped_resource_names():
 
 
 def test_pure_storageclass_parameters():
-    """Render StorageClass parameters with Realm-scoped names and correct provisioner."""
+    """Render OSAC CSI StorageClass routing parameters."""
     ensure_sc_path = PURE_ROLE_DIR / "tasks" / "ensure_storage_class.yaml"
     tasks = _load_yaml(ensure_sc_path)
 
@@ -200,36 +200,34 @@ def test_pure_storageclass_parameters():
 
     # Test variables
     variables = {
-        "pure_storage_csi_provisioner": "pxd.portworx.com",
         "pure_storage_nfs_version": "nfsvers=4.1",
-        "_pure_nfs_server": "test-realm::nfs-server",
-        "_pure_nfs_policy": "test-realm::export-policy",
-        "_pure_csi_secret_name": "pure-csi-secret-be-test",
-        "tenant_namespace": "test-tenant-ns",
         "tenant_name": "test-tenant",
         "_pure_backend_id": "be-test",
         "item": {"name": "default", "protocol": "nfs"},
     }
 
-    # Render provisioner
+    # Render OSAC CSI provisioner
     provisioner = _render(
         sc_task["kubernetes.core.k8s"]["definition"]["provisioner"],
         variables
     )
-    assert provisioner == "pxd.portworx.com"
+    assert provisioner == "csi.osac.openshift.io"
 
-    # Render parameters
+    # Render OSAC CSI routing parameters
     params = _render(
         sc_task["kubernetes.core.k8s"]["definition"]["parameters"],
         variables
     )
 
-    assert params["backend"] == "pure_file"
-    assert params["pure_nfs_server"] == "test-realm::nfs-server"
-    assert params["pure_nfs_policy"] == "test-realm::export-policy"
-    assert params["pure_fb_hard_limit_enabled"] == "true"
-    assert params["csi.storage.k8s.io/provisioner-secret-name"] == "pure-csi-secret-be-test"
-    assert params["csi.storage.k8s.io/provisioner-secret-namespace"] == "test-tenant-ns"
+    assert params["tier"] == "default"
+    assert params["csi.storage.k8s.io/provisioner-secret-name"] == ""
+    assert params["csi.storage.k8s.io/provisioner-secret-namespace"] == ""
+    assert params["csi.storage.k8s.io/controller-publish-secret-name"] == ""
+    assert params["csi.storage.k8s.io/controller-publish-secret-namespace"] == ""
+    assert params["csi.storage.k8s.io/node-stage-secret-name"] == ""
+    assert params["csi.storage.k8s.io/node-stage-secret-namespace"] == ""
+    assert params["csi.storage.k8s.io/node-publish-secret-name"] == ""
+    assert params["csi.storage.k8s.io/node-publish-secret-namespace"] == ""
 
     # Render mount options
     mount_opts = _render(
@@ -279,6 +277,7 @@ def test_pure_csi_secret_format():
     assert fb["Realm"] == "test-realm"
     # Token should be redacted in output but present in structure
     assert "APIToken" in fb
+    assert fb["Realm"] == "test-realm"
 
 
 def test_pure_storageclass_naming_convention():

@@ -56,6 +56,7 @@
       loop: "{{ _pure_cleanup_sc_list.resources | default([]) }}"
       loop_control:
         label: "{{ item.metadata.name }}"
+      register: _pure_cleanup_sc_delete
       ignore_errors: true  # noqa: ignore-errors
 
     - name: Delete CSI Secret in tenant namespace
@@ -65,8 +66,27 @@
         kind: Secret
         name: "pure-csi-secret-{{ _pure_backend_id }}"
         namespace: "{{ tenant_namespace }}"
+      register: _pure_cleanup_secret_delete
       ignore_errors: true  # noqa: ignore-errors
       no_log: true
+
+    # Surface any deletion failure through the rescue below instead of
+    # claiming success while resources remain on the target cluster.
+    - name: Fail when a cluster-side deletion failed
+      vars:
+        _pure_cleanup_failed_scs: >-
+          {{ _pure_cleanup_sc_delete.results | default([])
+             | selectattr('failed', 'defined') | selectattr('failed')
+             | map(attribute='item.metadata.name') | list }}
+        _pure_cleanup_failures: >-
+          {{ _pure_cleanup_failed_scs
+             + (['pure-csi-secret-' ~ _pure_backend_id]
+                if (_pure_cleanup_secret_delete.failed | default(false)) else []) }}
+      ansible.builtin.fail:
+        msg: >-
+          Failed to delete cluster-side resources for tenant '{{ tenant_name }}':
+          {{ _pure_cleanup_failures | join(', ') }}
+      when: _pure_cleanup_failures | length > 0
 
     - name: Report teardown_cluster_storage summary
       ansible.builtin.debug:

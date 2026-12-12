@@ -1613,8 +1613,8 @@ ptyprocess==0.7.0 \
     --hash=sha256:5c5d0a3b48ceee0b48485e0c26037c0acd7d29765ca3fbb5cb3831d347423220
     # via
     #   pexpect
-py-pure-client==1.94.2 \
-    --hash=sha256:9176cc172cc5563d9703800301fd66d95dc752e7e2c98ba4f16edc53ec9e097d
+py-pure-client==1.101.0 \
+    --hash=sha256:7e9882382d6e4db1cb50b4db4f55a1f9b0017f639f393bf78cecb1648353cd99
     # via
     #   osac-aap (pyproject.toml)
 pycparser==3.0 \

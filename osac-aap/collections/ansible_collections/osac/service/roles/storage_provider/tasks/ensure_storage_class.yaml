@@ -2,12 +2,14 @@
 # Dispatches ensure_storage_class to each unique provider in the tier list.
 # Accumulates StorageClass names across all providers into a single list.
 # A failing provider backend pair does not stop the others: every pair is tried,
-# then the task fails once, naming each pair that failed.
+# then the task fails once, naming each pair that failed. The records the failed
+# pairs left in osac_storage_provider_failures are all kept, in pair order.
 
-- name: Initialize StorageClass name accumulator and failed pair list
+- name: Initialize StorageClass name accumulator and failure lists
   ansible.builtin.set_fact:
     _all_sc_names: []
     _failed_sc_pairs: []
+    _failed_sc_records: []
 
 - name: Run ensure_storage_class per provider backend pair
   ansible.builtin.include_tasks: _ensure_storage_class_pair.yaml
@@ -20,11 +22,23 @@
     storage_provider_storage_class_names: "{{ _all_sc_names }}"
 
 - name: Fail when any provider backend pair failed
-  ansible.builtin.fail:
-    msg: >-
-      ensure_storage_class failed for {{ _failed_sc_pairs | length }} of
-      {{ _provider_backend_pairs | length }} provider backend pair(s):
-      {% for _f in _failed_sc_pairs %}{{ _f.provider }}/{{ _f.backend_id }}
-      (task '{{ _f.task }}': {{ _f.msg }}){{ '; ' if not loop.last else '' }}{% endfor %}.
-      StorageClasses for the other pairs were created.
   when: _failed_sc_pairs | length > 0
+  block:
+    - name: Collect the failure records of every failed pair
+      ansible.builtin.set_fact:
+        osac_storage_provider_failures: "{{ _failed_sc_records }}"
+
+    - name: Emit the failure records of every failed pair
+      ansible.builtin.set_stats:
+        data:
+          osac_storage_provider_failures: "{{ _failed_sc_records }}"
+        aggregate: false
+
+    - name: Fail naming each failed pair
+      ansible.builtin.fail:
+        msg: >-
+          ensure_storage_class failed for {{ _failed_sc_pairs | length }} of
+          {{ _provider_backend_pairs | length }} provider backend pair(s):
+          {% for _f in _failed_sc_pairs %}{{ _f.provider }}/{{ _f.backend_id }}
+          (task '{{ _f.task }}': {{ _f.msg }}){{ '; ' if not loop.last else '' }}{% endfor %}.
+          StorageClasses for the other pairs were created.

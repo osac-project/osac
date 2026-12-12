@@ -3,7 +3,14 @@
 # in _failed_sc_pairs instead of ending the loop, so the other pairs still get
 # their StorageClasses. ensure_storage_class.yaml fails once after the loop.
 #
-# Receives: _current_pair (loop var), _failed_sc_pairs (list to append to).
+# Receives: _current_pair (loop var), _failed_sc_pairs and
+# _failed_sc_records (lists to append to).
+
+# Provider roles overwrite osac_storage_provider_failures. Clearing it first
+# leaves only this pair's records there for the rescue to collect.
+- name: "Clear the failure records of the previous pair"
+  ansible.builtin.set_fact:
+    osac_storage_provider_failures: []
 
 - name: "Ensure StorageClasses for one provider backend pair"
   block:
@@ -26,3 +33,4 @@
                       if (ansible_failed_result._ansible_no_log | default(false) | bool)
                       else (ansible_failed_result.msg | default('unknown error'))
              }] }}
+        _failed_sc_records: "{{ _failed_sc_records + osac_storage_provider_failures }}"

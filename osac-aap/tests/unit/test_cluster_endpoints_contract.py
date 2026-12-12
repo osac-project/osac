@@ -86,6 +86,10 @@ def test_endpoint_playbook_has_a_fixed_task_allowlist_and_rejects_extra_vars() -
 
 
 def test_guest_ingress_uses_the_hosted_control_plane_service_network_kubeconfig() -> None:
+    play = load(PLAYBOOK)[0]
+    assert "osac_job_vars.hosted_control_plane_api_server_url" in str(
+        play["vars"]["hosted_control_plane_api_server_url"]
+    )
     tasks = load(TASKS / "configure_guest_ingress.yaml")
     by_name = named(tasks)
 
@@ -111,6 +115,12 @@ def test_guest_ingress_uses_the_hosted_control_plane_service_network_kubeconfig(
     assert wait["until"]
     assert "ingress_allocated_address" in str(wait["until"])
     assert wait["no_log"] is True
+
+    rewrite = by_name["Point the service-network kubeconfig at the in-hub API Service"]
+    rewrite_expression = str(rewrite["ansible.builtin.set_fact"]["_cluster_endpoint_admin_kubeconfig"])
+    assert "hosted_control_plane_api_server_url" in rewrite_expression
+    assert "tls-server-name" in rewrite_expression
+    assert rewrite["no_log"] is True
 
 
 def test_metallb_tasks_do_not_log_the_admin_kubeconfig() -> None:
@@ -288,11 +298,13 @@ def test_actual_playbook_binds_controller_ingress_inputs_without_cluster_access(
                 },
             },
             "hosted_control_plane_namespace": "cluster-a-hcp",
+            "hosted_control_plane_api_server_url": "https://kube-apiserver.cluster-a-hcp.svc:6443",
             "ingress_allocated_address": address,
         },
         {
             "DNS_CLASS": dns_class,
             "OSAC_TEST_HCP_NAMESPACE": "cluster-a-hcp",
+            "OSAC_TEST_HCP_API_URL": "https://kube-apiserver.cluster-a-hcp.svc:6443",
             "OSAC_TEST_INGRESS_ADDRESS": address,
             "OSAC_TEST_KUBECONFIG_TOKEN": fixture_token,
         },
@@ -324,6 +336,7 @@ def test_actual_playbook_reports_missing_service_network_kubeconfig(tmp_path: Pa
                 },
             },
             "hosted_control_plane_namespace": "cluster-a-hcp",
+            "hosted_control_plane_api_server_url": "https://kube-apiserver.cluster-a-hcp.svc:6443",
             "ingress_allocated_address": "192.0.2.81",
         },
         {

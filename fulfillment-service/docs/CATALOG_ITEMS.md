@@ -301,7 +301,13 @@ to `false` is rejected with `InvalidArgument`; do not lock it to `false` in a
 catalog item. Automatic ExternalIPs are created when provider networking is enabled,
 regardless of worker kind. VM-backed clusters always consume pool capacity for two addresses,
 which remain unattached while cluster provisioning is unsupported. When quota enforcement is
-enabled, those two addresses also count against the tenant's quota.
+enabled, those two addresses also count against the tenant's quota. CI and NICo
+template behavior is unchanged. When provider networking is enabled, CaaS
+worker validation requires the automatic Cluster SecurityGroup only for
+templates that declare this capability; otherwise it matches the Cluster's
+explicit network-attachment groups. When provider networking is disabled, a
+CaaS worker must not set any network attachment or SecurityGroup; the create is
+rejected if one is supplied.
 
 **ComputeInstanceCatalogItem** policies:
 

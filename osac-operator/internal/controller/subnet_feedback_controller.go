@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
@@ -68,7 +69,7 @@ func NewSubnetFeedbackReconciler(hubClient clnt.Client, grpcConn grpc.ClientConn
 		Save: func(ctx context.Context, remote *privatev1.Subnet) error {
 			_, err := subnetsClient.Update(ctx, privatev1.SubnetsUpdateRequest_builder{
 				Object:     remote,
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{feedbackStatusStatePath, feedbackStatusMessagePath, "status.compute_instance_supported", "status.compute_instance_unsupported_reason"}},
+				UpdateMask: subnetFeedbackUpdateMask(),
 			}.Build())
 			if err != nil {
 				return err
@@ -111,7 +112,27 @@ func syncSubnetUpdate(_ context.Context, obj *v1alpha1.Subnet, remote *privatev1
 	status := remote.GetStatus()
 	status.ComputeInstanceSupported = obj.Status.ComputeInstanceSupported
 	status.SetComputeInstanceUnsupportedReason(obj.Status.ComputeInstanceUnsupportedReason)
+	if ipam := obj.Status.IPAM; ipam != nil {
+		status.SetIpam(privatev1.SubnetIPAM_builder{
+			GatewayIpv4:       ipam.GatewayIPv4,
+			OverlayIpv4Cidrs:  append([]string(nil), ipam.OverlayIPv4CIDRs...),
+			PhysicalIpv4Cidrs: append([]string(nil), ipam.PhysicalIPv4CIDRs...),
+			LbVipIpv4Cidrs:    append([]string(nil), ipam.LBVIPIPv4CIDRs...),
+		}.Build())
+	} else {
+		status.ClearIpam()
+	}
 	state, message := networkFeedback(obj, obj.Status.Conditions)
+	ipamError := invalidSubnetIPAM(obj.Status.IPAM)
+	if ipamError != nil && obj.DeletionTimestamp.IsZero() {
+		state = networkFeedbackFailed
+		message = ipamError.Error()
+	} else if !obj.DeletionTimestamp.IsZero() {
+		state = networkFeedbackDeleting
+		if ipamError != nil {
+			message = ipamError.Error()
+		}
+	}
 	switch state {
 	case networkFeedbackReady:
 		status.SetState(privatev1.SubnetState_SUBNET_STATE_READY)
@@ -124,6 +145,40 @@ func syncSubnetUpdate(_ context.Context, obj *v1alpha1.Subnet, remote *privatev1
 	}
 	feedbackMessage(message, status.SetMessage, status.ClearMessage)
 	return nil
+}
+
+func invalidSubnetIPAM(ipam *v1alpha1.SubnetIPAM) error {
+	if ipam == nil {
+		return nil
+	}
+	fields := []struct {
+		name   string
+		values []string
+	}{
+		{name: "overlayIpv4Cidrs", values: ipam.OverlayIPv4CIDRs},
+		{name: "physicalIpv4Cidrs", values: ipam.PhysicalIPv4CIDRs},
+		{name: "lbVipIpv4Cidrs", values: ipam.LBVIPIPv4CIDRs},
+	}
+	for _, field := range fields {
+		name, values := field.name, field.values
+		for i, value := range values {
+			prefix, err := netip.ParsePrefix(value)
+			if err != nil || !prefix.IsValid() || !prefix.Addr().Is4() || prefix != prefix.Masked() {
+				return fmt.Errorf("subnet IPAM %s[%d] is not a canonical IPv4 CIDR", name, i)
+			}
+		}
+	}
+	return nil
+}
+
+func subnetFeedbackUpdateMask() *fieldmaskpb.FieldMask {
+	return &fieldmaskpb.FieldMask{Paths: []string{
+		feedbackStatusStatePath,
+		feedbackStatusMessagePath,
+		"status.compute_instance_supported",
+		"status.compute_instance_unsupported_reason",
+		"status.ipam",
+	}}
 }
 
 func syncSubnetDelete(ctx context.Context, obj *v1alpha1.Subnet, remote *privatev1.Subnet) error {

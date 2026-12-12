@@ -111,6 +111,14 @@ type NetworkJobStatus struct {
 	// LastFailure is the latest safe failure recorded for this task.
 	// +kubebuilder:validation:Optional
 	LastFailure *NetworkJobFailure `json:"lastFailure,omitempty"`
+
+	// InputAddress is the launch input this attempt started with, for a task
+	// whose result is valid only for that input: the task stores it before the
+	// launch and it is retained through completion, so a later reconcile cannot
+	// attribute a result to an input that changed while the job was running. It
+	// is empty for tasks that take no such input.
+	// +kubebuilder:validation:Optional
+	InputAddress string `json:"inputAddress,omitempty"`
 }
 
 // NetworkManagerRef records one manager selected for a resource.

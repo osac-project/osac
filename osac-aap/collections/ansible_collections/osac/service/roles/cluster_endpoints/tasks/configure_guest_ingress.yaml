@@ -1,11 +1,13 @@
 ---
-- name: Require the reserved ingress address and HostedControlPlane namespace
+- name: Require the reserved ingress address and in-hub API endpoint
   ansible.builtin.assert:
     that:
       - ingress_allocated_address is defined
       - ingress_allocated_address | ansible.utils.ipaddr('ipv4')
       - hosted_control_plane_namespace is defined
       - hosted_control_plane_namespace | length > 0
+      - hosted_control_plane_api_server_url is defined
+      - hosted_control_plane_api_server_url is match('^https://')
 
 - name: Read the service-network admin kubeconfig
   kubernetes.core.k8s_info:
@@ -28,6 +30,34 @@
     _cluster_endpoint_admin_kubeconfig: >-
       {{ _cluster_endpoint_kubeconfig_secret.resources[0].data.kubeconfig
          | b64decode | from_yaml }}
+  no_log: true
+
+- name: Require a single-cluster service-network kubeconfig
+  ansible.builtin.assert:
+    that:
+      - _cluster_endpoint_admin_kubeconfig.clusters | length == 1
+    fail_msg: >-
+      The service-network admin kubeconfig must define exactly one cluster.
+  no_log: true
+
+# The in-hub kubeconfig names the API Service by its short name, which only
+# resolves inside the HostedControlPlane namespace. Point it at the Service
+# FQDN and drop the short-name TLS override, as the ClusterOrder controller
+# does for its own guest API client.
+- name: Point the service-network kubeconfig at the in-hub API Service
+  ansible.builtin.set_fact:
+    _cluster_endpoint_admin_kubeconfig: >-
+      {{ _cluster_endpoint_admin_kubeconfig | combine({
+           'clusters': [
+             _cluster_endpoint_admin_kubeconfig.clusters[0] | combine({
+               'cluster': (_cluster_endpoint_admin_kubeconfig.clusters[0].cluster
+                           | dict2items
+                           | rejectattr('key', 'equalto', 'tls-server-name')
+                           | items2dict
+                           | combine({'server': hosted_control_plane_api_server_url}))
+             })
+           ]
+         }) }}
   no_log: true
 
 - name: Configure guest ingress with the reserved address

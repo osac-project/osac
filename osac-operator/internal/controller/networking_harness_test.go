@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
@@ -43,10 +44,17 @@ import (
 type netFakeAAP struct {
 	mu       sync.Mutex
 	nextID   int
+	tick     int
 	jobs     map[int]*aap.Job
 	jobLabel map[int]string
 	labels   map[string]int
 	launches []netLaunch
+	// skipListings hides a job from the next N ListJobsByLabel calls, to
+	// simulate AAP label visibility lagging the launch.
+	skipListings map[int]int
+	// onLaunch, when set, runs after a launch is recorded and before it is
+	// returned to the engine.
+	onLaunch func(netLaunch)
 	// cancelled are the job IDs CancelJob was called for, in order.
 	cancelled []int
 }
@@ -59,7 +67,10 @@ type netLaunch struct {
 }
 
 func newNetFakeAAP() *netFakeAAP {
-	return &netFakeAAP{nextID: 1000, jobs: map[int]*aap.Job{}, jobLabel: map[int]string{}, labels: map[string]int{}}
+	return &netFakeAAP{
+		nextID: 1000, jobs: map[int]*aap.Job{}, jobLabel: map[int]string{},
+		labels: map[string]int{}, skipListings: map[int]int{},
+	}
 }
 
 func (f *netFakeAAP) EnsureLabel(_ context.Context, _ string, name string) (int, error) {
@@ -75,7 +86,6 @@ func (f *netFakeAAP) EnsureLabel(_ context.Context, _ string, name string) (int,
 
 func (f *netFakeAAP) LaunchJobTemplate(_ context.Context, req aap.LaunchJobTemplateRequest) (*aap.LaunchJobTemplateResponse, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.nextID++
 	label := ""
 	for name, id := range f.labels {
@@ -83,14 +93,38 @@ func (f *netFakeAAP) LaunchJobTemplate(_ context.Context, req aap.LaunchJobTempl
 			label = name
 		}
 	}
-	f.jobs[f.nextID] = &aap.Job{ID: f.nextID, Status: "running"}
+	f.jobs[f.nextID] = &aap.Job{
+		ID: f.nextID, Status: "running",
+		Created: f.stamp(), Started: f.stamp(), ExtraVars: netJobExtraVars(req.ExtraVars),
+	}
 	f.jobLabel[f.nextID] = label
 	// Round-trip the vars through JSON, as AAP would see them.
 	data, _ := json.Marshal(req.ExtraVars["osac_job_vars"])
 	vars := map[string]any{}
 	_ = json.Unmarshal(data, &vars)
-	f.launches = append(f.launches, netLaunch{id: f.nextID, template: req.TemplateName, vars: vars, label: label})
+	launch := netLaunch{id: f.nextID, template: req.TemplateName, vars: vars, label: label}
+	f.launches = append(f.launches, launch)
+	hook := f.onLaunch
+	f.mu.Unlock()
+	if hook != nil {
+		hook(launch)
+	}
 	return &aap.LaunchJobTemplateResponse{JobID: f.nextID}, nil
+}
+
+// stamp returns the next second of the fake's job clock, so launch and finish
+// times keep the order in which the test performed them.
+func (f *netFakeAAP) stamp() time.Time {
+	f.tick++
+	return time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC).Add(time.Duration(f.tick) * time.Second)
+}
+
+func netJobExtraVars(vars map[string]any) string {
+	data, err := json.Marshal(vars)
+	if err != nil {
+		return ""
+	}
+	return string(data)
 }
 
 func (f *netFakeAAP) GetJob(_ context.Context, id string) (*aap.Job, error) {
@@ -121,9 +155,14 @@ func (f *netFakeAAP) ListJobsByLabel(_ context.Context, name string) ([]aap.Job,
 	defer f.mu.Unlock()
 	var out []aap.Job
 	for id, label := range f.jobLabel {
-		if label == name {
-			out = append(out, *f.jobs[id])
+		if label != name {
+			continue
 		}
+		if hidden := f.skipListings[id]; hidden > 0 {
+			f.skipListings[id] = hidden - 1
+			continue
+		}
+		out = append(out, *f.jobs[id])
 	}
 	return out, nil
 }
@@ -173,9 +212,18 @@ func (f *netFakeAAP) finish(task, manager, status, artifacts string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.jobs[id].Status = status
+	f.jobs[id].Finished = f.stamp()
 	if artifacts != "" {
 		f.jobs[id].Artifacts = json.RawMessage(artifacts)
 	}
+}
+
+// finishJob ends one existing job by ID.
+func (f *netFakeAAP) finishJob(id int, status string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.jobs[id].Status = status
+	f.jobs[id].Finished = f.stamp()
 }
 
 // finishAll ends every launched job of a task on a manager type.
@@ -185,6 +233,7 @@ func (f *netFakeAAP) finishAll(task, manager, status, artifacts string) {
 	for _, l := range f.launches {
 		if l.vars["task"] == task && managerType(l.vars) == manager {
 			f.jobs[l.id].Status = status
+			f.jobs[l.id].Finished = f.stamp()
 			f.jobs[l.id].Artifacts = json.RawMessage(artifacts)
 		}
 	}

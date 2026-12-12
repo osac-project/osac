@@ -18,9 +18,9 @@ package controller
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"time"
 
@@ -55,6 +55,40 @@ type failDNSHoldReleaseOnceClient struct {
 	failed         bool
 }
 
+type externalIPReadyThenNotReadyClient struct {
+	client.Client
+	externalIPLists int
+}
+
+var _ = Describe("ClusterOrder DNS publication identity", func() {
+	It("recovers a legacy ingress base domain from ConsoleURL", func() {
+		order := &v1alpha1.ClusterOrder{Status: v1alpha1.ClusterOrderStatus{
+			ConsoleURL: "https://console-openshift-console.apps.cluster.example.test",
+		}}
+		Expect(clusterEndpointDNSBaseDomainFromStatus(order)).To(Equal("example.test"))
+	})
+})
+
+func (c *externalIPReadyThenNotReadyClient) List(
+	ctx context.Context, list client.ObjectList, options ...client.ListOption,
+) error {
+	if err := c.Client.List(ctx, list, options...); err != nil {
+		return err
+	}
+	if ips, ok := list.(*v1alpha1.ExternalIPList); ok {
+		c.externalIPLists++
+		if c.externalIPLists == 2 {
+			for i := range ips.Items {
+				ips.Items[i].Status.Conditions = []metav1.Condition{{
+					Type: v1alpha1.NetworkConditionReady, Status: metav1.ConditionFalse,
+					Reason: "ProviderUnavailable", LastTransitionTime: metav1.Now(),
+				}}
+			}
+		}
+	}
+	return nil
+}
+
 func (c *failDNSHoldReleaseOnceClient) Patch(
 	ctx context.Context,
 	obj client.Object,
@@ -81,6 +115,75 @@ func (c *failDNSHoldReleaseOnceClient) Patch(
 }
 
 var _ = Describe("ClusterOrder networking lifecycle", func() {
+	It("uses the in-hub kube-apiserver Service FQDN and frontend port for guest API access", func() {
+		hc := &hypershiftv1beta1.HostedCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "guest", Namespace: "hosted"},
+			Status: hypershiftv1beta1.HostedClusterStatus{
+				ControlPlaneEndpoint: hypershiftv1beta1.APIEndpoint{Port: 6443},
+			},
+		}
+		service := &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "kube-apiserver", Namespace: hostedControlPlaneNamespace(hc)},
+			Spec: corev1.ServiceSpec{
+				Type:  corev1.ServiceTypeLoadBalancer,
+				Ports: []corev1.ServicePort{{Port: 6443}},
+			},
+			Status: corev1.ServiceStatus{LoadBalancer: corev1.LoadBalancerStatus{
+				Ingress: []corev1.LoadBalancerIngress{{IP: "192.0.2.44"}},
+			}},
+		}
+
+		server, ready := serviceNetworkAPIServerURL(hc, service)
+		Expect(ready).To(BeTrue())
+		Expect(server).To(Equal("https://kube-apiserver.hosted-guest.svc:6443"))
+	})
+
+	It("passes the in-hub kube-apiserver Service FQDN to the guest ingress job", func() {
+		h := newNetHarness(true)
+		vn := h.readyVirtualNetwork("ingress-job-vn", false)
+		subnet := h.readySubnet("ingress-job-subnet", vn.Name, false, testPlan)
+		subnet.Labels[osacSubnetIDLabel] = "ingress-job-subnet-api-id"
+		Expect(k8sClient.Update(ctx, subnet)).To(Succeed())
+		prefix, err := netip.ParsePrefix(subnet.Status.IPAM.LBVIPIPv4CIDRs[0])
+		Expect(err).NotTo(HaveOccurred())
+		instance := &v1alpha1.ClusterOrder{
+			ObjectMeta: h.meta(kindClusterOrder, "ingress-job"),
+			Spec: v1alpha1.ClusterOrderSpec{
+				TemplateID:              "test",
+				NetworkAttachment:       &v1alpha1.ClusterNetworkAttachment{SubnetRef: "ingress-job-subnet-api-id"},
+				IngressAllocatedAddress: prefix.Addr().String(),
+			},
+		}
+		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+
+		hc := &hypershiftv1beta1.HostedCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "guest", Namespace: "hosted"},
+			Status: hypershiftv1beta1.HostedClusterStatus{
+				ControlPlaneEndpoint: hypershiftv1beta1.APIEndpoint{Port: 6443},
+			},
+		}
+		namespace := hostedControlPlaneNamespace(hc)
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}})).To(Succeed())
+		apiService := &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "kube-apiserver", Namespace: namespace},
+			Spec: corev1.ServiceSpec{
+				Type:  corev1.ServiceTypeLoadBalancer,
+				Ports: []corev1.ServicePort{{Port: 6443}},
+			},
+		}
+		Expect(k8sClient.Create(ctx, apiService)).To(Succeed())
+		apiService.Status.LoadBalancer.Ingress = []corev1.LoadBalancerIngress{{IP: "192.0.2.44"}}
+		Expect(k8sClient.Status().Update(ctx, apiService)).To(Succeed())
+
+		reconciler := &ClusterOrderReconciler{Client: k8sClient, NetworkingNamespace: h.ns, Engine: h.engine}
+		configured, err := reconciler.reconcileClusterGuestIngress(ctx, instance, hc, nil, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(configured).To(BeFalse())
+		launch := h.aap.latest("configure_guest_ingress", "none")
+		Expect(launch.vars["hosted_control_plane_api_server_url"]).To(Equal(
+			"https://kube-apiserver." + namespace + ".svc:6443"))
+	})
+
 	It("uses the configured AAP prefix for cluster endpoint jobs", func() {
 		h := newNetHarness(true)
 		h.engine = networktask.New(k8sClient, k8sClient, h.aap, networktask.Config{
@@ -358,56 +461,32 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		}
 	})
 
-	It("keeps the first recorded Fabric Manager for ingress reservation retries", func() {
-		h := newNetHarness(true)
-		vn := h.readyVirtualNetwork("caas-vn", false)
-		subnet := h.readySubnet("caas-subnet", "caas-vn", false, testPlan)
-		selected := &v1alpha1.NetworkManagerRef{Name: "tenant-fabric", AnsibleRole: "acme.network.fabric"}
-		subnet.Status.NetworkManagers.Fabric = selected.DeepCopy()
-		Expect(k8sClient.Status().Update(ctx, subnet)).To(Succeed())
-		instance := createClusterOrderForIngress(h, "9f8e7d6c-5b4a-4321-8765-4c3b2a109876", subnet.Name)
-		reconciler := &ClusterOrderReconciler{Client: k8sClient, Engine: h.engine}
-
-		out, err := reconciler.runReserveClusterIngress(ctx, instance, subnet, vn)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(out.Entry.State).To(Equal(v1alpha1.NetworkJobStateRunning))
-		first := h.aap.latest(networktask.ReserveClusterIngressIP, string(v1alpha1.NetworkJobManagerFabric))
-		Expect(first.vars["manager"]).To(HaveKeyWithValue("name", selected.Name))
-		Expect(first.vars["manager"]).To(HaveKeyWithValue("ansible_role", selected.AnsibleRole))
-		Expect(first.vars["cluster_id"]).To(Equal(instance.Labels[osacClusterOrderIDLabel]))
-
-		// A later live Subnet manager change must not redirect a retry whose
-		// original task input and manager were already persisted.
-		subnet.Status.NetworkManagers.Fabric = &v1alpha1.NetworkManagerRef{
-			Name: "replacement-fabric", AnsibleRole: "replacement.network.fabric",
+	It("validates the Fulfillment-assigned ingress address against recorded Subnet IPAM", func() {
+		subnet := &v1alpha1.Subnet{
+			Spec: v1alpha1.SubnetSpec{IPv4CIDR: "10.0.0.0/24"},
+			Status: v1alpha1.SubnetStatus{IPAM: &v1alpha1.SubnetIPAM{
+				GatewayIPv4:    "10.0.0.1",
+				LBVIPIPv4CIDRs: []string{"10.0.0.192/26"},
+			}},
 		}
-		Expect(k8sClient.Status().Update(ctx, subnet)).To(Succeed())
-		instance.Status.Jobs[0].State = v1alpha1.NetworkJobStateCancelled
-		Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
-		out, err = reconciler.runReserveClusterIngress(ctx, instance, subnet, vn)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(out.Entry.State).To(Equal(v1alpha1.NetworkJobStateRunning))
-		second := h.aap.latest(networktask.ReserveClusterIngressIP, string(v1alpha1.NetworkJobManagerFabric))
-		Expect(second.vars["manager"]).To(HaveKeyWithValue("name", selected.Name))
-		Expect(second.vars["manager"]).To(HaveKeyWithValue("ansible_role", selected.AnsibleRole))
-		input, err := networktask.LoadInput(instance)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(input["fabric_manager"]).To(Equal(map[string]any{
-			"name": selected.Name, "ansible_role": selected.AnsibleRole,
-		}))
-		Expect(input["cluster_id"]).To(Equal(instance.Labels[osacClusterOrderIDLabel]))
+		Expect(validateCommittedClusterIngressAddress("10.0.0.193", subnet)).To(Succeed())
+		Expect(validateCommittedClusterIngressAddress("10.0.0.1", subnet)).To(HaveOccurred())
+		Expect(validateCommittedClusterIngressAddress("10.0.0.64", subnet)).To(HaveOccurred())
+		Expect(validateCommittedClusterIngressAddress("10.0.0.193/32", subnet)).To(HaveOccurred())
 	})
 
 	It("requires the ClusterOrder, Subnet, and VirtualNetwork to share a tenant", func() {
 		h := newNetHarness(true)
 		vn := h.readyVirtualNetwork("tenant-vn", false)
 		subnet := h.readySubnet("tenant-subnet", "tenant-vn", false, testPlan)
+		subnet.Labels[osacSubnetIDLabel] = "tenant-subnet-api-id"
+		Expect(k8sClient.Update(ctx, subnet)).To(Succeed())
 		instance := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
 			Annotations: map[string]string{networktask.TenantAnnotation: "tenant-a"},
 		}}
 		reconciler := &ClusterOrderReconciler{Client: k8sClient, NetworkingNamespace: h.ns}
 
-		_, gotVN, err := reconciler.clusterEndpointSubnet(ctx, instanceWithSubnet(instance, subnet.Name))
+		_, gotVN, err := reconciler.clusterEndpointSubnet(ctx, instanceWithSubnet(instance, "tenant-subnet-api-id"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(gotVN.Name).To(Equal(vn.Name))
 
@@ -428,6 +507,26 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		Expect(condition.Status).To(Equal(metav1.ConditionFalse))
 		Expect(condition.Reason).To(Equal(endpointReasonExternalAccessFailed))
 		Expect(condition.Message).To(ContainSubstring("must belong to the same tenant"))
+	})
+
+	It("resolves the legacy tenant default subnet reference", func() {
+		h := newNetHarness(true)
+		vn := h.readyVirtualNetwork("legacy-default-vn", false)
+		subnet := h.readySubnet("legacy-default-subnet", "legacy-default-vn", false, testPlan)
+		subnet.Labels["osac.openshift.io/default"] = labelValueTrue
+		Expect(k8sClient.Update(ctx, subnet)).To(Succeed())
+		instance := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+			Annotations: map[string]string{networktask.TenantAnnotation: "tenant-a"},
+		}}
+		reconciler := &ClusterOrderReconciler{Client: k8sClient, NetworkingNamespace: h.ns}
+
+		gotSubnet, gotVN, err := reconciler.clusterEndpointSubnet(ctx,
+			instanceWithSubnet(instance, "default-ipv4"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gotSubnet).NotTo(BeNil())
+		Expect(gotSubnet.Name).To(Equal(subnet.Name))
+		Expect(gotVN).NotTo(BeNil())
+		Expect(gotVN.Name).To(Equal(vn.Name))
 	})
 
 	It("reports endpoint tenant mismatches as a management failure", func() {
@@ -477,6 +576,7 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		ip := &v1alpha1.ExternalIP{ObjectMeta: metav1.ObjectMeta{
 			Name: "endpoint-api-eip", Namespace: h.ns,
 			Labels: map[string]string{
+				osacExternalIPIDLabel:    "endpoint-api-eip",
 				autoCreatedLabel:         labelValueTrue,
 				autoCreatedForLabel:      clusterID,
 				autoCreatedKindLabel:     autoCreatedKindCluster,
@@ -505,8 +605,9 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 				autoCreatedForLabel:      clusterID,
 				autoCreatedEndpointLabel: autoCreatedEndpointAPI,
 			},
+			Finalizers: []string{"test.provider/finalizer"},
 		}, Spec: v1alpha1.ExternalIPAttachmentSpec{
-			ExternalIP: "api-eip", Cluster: ptr.To(clusterID),
+			ExternalIP: "endpoint-api-eip", Cluster: ptr.To(clusterID),
 			TargetEndpoint: ptr.To(v1alpha1.ExternalIPAttachmentTargetEndpointAPI),
 		}}
 		Expect(k8sClient.Create(ctx, attachment)).To(Succeed())
@@ -521,6 +622,401 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		Expect(failure).To(BeEmpty())
 		Expect(ready).To(BeTrue())
 		Expect(address).To(Equal("203.0.113.10"))
+
+		reconciler.Client = &externalIPReadyThenNotReadyClient{Client: k8sClient}
+		ready, address, failure, err = reconciler.externalEndpointReady(ctx, instance, autoCreatedEndpointAPI)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failure).To(BeEmpty())
+		Expect(ready).To(BeFalse(), "a second ExternalIP read that is no longer Ready must fail closed")
+		Expect(address).To(Equal("203.0.113.10"))
+		reconciler.Client = k8sClient
+
+		Expect(k8sClient.Delete(ctx, attachment)).To(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(attachment), attachment)).To(Succeed())
+		Expect(attachment.DeletionTimestamp.IsZero()).To(BeFalse())
+		ready, address, failure, err = reconciler.externalEndpointReady(ctx, instance, autoCreatedEndpointAPI)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failure).To(BeEmpty())
+		Expect(ready).To(BeFalse())
+		Expect(address).To(BeEmpty(), "a deleting attachment must not republish DNS")
+		attachment.Finalizers = nil
+		Expect(k8sClient.Update(ctx, attachment)).To(Succeed())
+	})
+
+	It("publishes ingress bootstrap DNS from the reserved ExternalIP before an attachment exists", func() {
+		h := newNetHarness(true)
+		clusterID := "07d97e19-702b-4daf-ad5c-16e299dce748"
+		instance := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+			Name:      "ingress-bootstrap-dns",
+			Namespace: h.ns,
+			Labels:    map[string]string{osacClusterOrderIDLabel: clusterID},
+			Annotations: map[string]string{
+				networktask.TenantAnnotation: "tenant-a",
+			},
+		}, Spec: v1alpha1.ClusterOrderSpec{
+			TemplateID:                     standardCaaSTemplateID,
+			NetworkAttachment:              &v1alpha1.ClusterNetworkAttachment{SubnetRef: "subnet-id"},
+			SupportsAutomaticCaaSEndpoints: true,
+		}}
+		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), instance)).To(Succeed())
+		instance.SetClusterReferenceNamespace("ingress-bootstrap-workload")
+
+		ingressIP := &v1alpha1.ExternalIP{ObjectMeta: metav1.ObjectMeta{
+			Name:      "ingress-bootstrap-eip",
+			Namespace: h.ns,
+			Labels: map[string]string{
+				autoCreatedLabel:         labelValueTrue,
+				autoCreatedForLabel:      clusterID,
+				autoCreatedKindLabel:     autoCreatedKindCluster,
+				autoCreatedEndpointLabel: autoCreatedEndpointIngress,
+			},
+			Annotations: map[string]string{
+				ownerReferenceAnnotation:     clusterID,
+				networktask.TenantAnnotation: "tenant-a",
+			},
+		}, Spec: v1alpha1.ExternalIPSpec{Pool: "ingress-bootstrap-pool"}}
+		Expect(k8sClient.Create(ctx, ingressIP)).To(Succeed())
+		ingressIP.Status = v1alpha1.ExternalIPStatus{
+			Address: "203.0.113.46",
+			Conditions: []metav1.Condition{{
+				Type: v1alpha1.NetworkConditionReady, Status: metav1.ConditionTrue,
+				Reason: v1alpha1.ReasonSucceeded, LastTransitionTime: metav1.Now(),
+			}},
+		}
+		Expect(k8sClient.Status().Update(ctx, ingressIP)).To(Succeed())
+		hc := &hypershiftv1beta1.HostedCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "ingress-bootstrap-hosted"},
+			Spec:       hypershiftv1beta1.HostedClusterSpec{DNS: hypershiftv1beta1.DNSSpec{BaseDomain: "example.test"}},
+		}
+		reconciler := &ClusterOrderReconciler{
+			Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns,
+		}
+		// The engine also writes status after launching. Read the object from the
+		// API inside the launch to prove the identity was persisted before AAP
+		// could start the publish task.
+		h.aap.onLaunch = func(launch netLaunch) {
+			if launch.vars["task"] != "publish_public_dns_ingress" {
+				return
+			}
+			atLaunch := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), atLaunch)).To(Succeed())
+			Expect(atLaunch.Status.IngressDNSHostedClusterName).To(Equal(hc.Name),
+				"the HostedCluster name must be persisted before the publish job starts")
+			Expect(atLaunch.Status.IngressDNSBaseDomain).To(Equal(hc.Spec.DNS.BaseDomain),
+				"the base domain must be persisted before the publish job starts")
+		}
+
+		ready, reason, _, err := reconciler.publishClusterIngressBootstrapDNS(ctx, instance, hc)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ready).To(BeFalse())
+		Expect(reason).To(Equal(endpointReasonProgressing))
+		storedIP := &v1alpha1.ExternalIP{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ingressIP), storedIP)).To(Succeed())
+		Expect(storedIP.Finalizers).To(ContainElement(clusterEndpointDNSFinalizer),
+			"the ExternalIP must remain allocated while its bootstrap DNS record exists")
+		Expect(h.aap.latest("publish_public_dns_ingress", "none").vars["external_ip"].(map[string]any)[fieldAddress]).
+			To(Equal("203.0.113.46"))
+		ingressJob := networktask.FindJob(instance.Status.Jobs,
+			"publish_public_dns_ingress", v1alpha1.NetworkJobManagerNone)
+		Expect(ingressJob).NotTo(BeNil())
+		Expect(ingressJob.State).To(Equal(v1alpha1.NetworkJobStateRunning))
+
+		storedIdentity := &v1alpha1.ClusterOrder{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), storedIdentity)).To(Succeed())
+		Expect(storedIdentity.Status.IngressDNSHostedClusterName).To(Equal(hc.Name),
+			"the HostedCluster name must be persisted before the publish job can run")
+		Expect(storedIdentity.Status.IngressDNSBaseDomain).To(Equal(hc.Spec.DNS.BaseDomain),
+			"the base domain must be persisted before the publish job can run")
+
+		h.aap.succeed("publish_public_dns_ingress", "none")
+		ready, reason, _, err = reconciler.publishClusterIngressBootstrapDNS(ctx, instance, hc)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ready).To(BeTrue())
+		Expect(reason).To(Equal(endpointReasonAsExpected))
+		Expect(instance.Status.IngressDNSHostedClusterName).To(Equal(hc.Name))
+		Expect(instance.Status.ConsoleURL).To(BeEmpty(),
+			"bootstrap DNS does not report the guest console endpoint ready")
+	})
+
+	It("removes bootstrap ingress DNS before releasing the automatic ExternalIP", func() {
+		h := newNetHarness(true)
+		clusterID := "7386946d-7084-4aef-96a4-ff941c5ea789"
+		instance := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+			Name:      "ingress-bootstrap-cleanup",
+			Namespace: h.ns,
+			Labels:    map[string]string{osacClusterOrderIDLabel: clusterID},
+			Annotations: map[string]string{
+				networktask.TenantAnnotation: "tenant-a",
+			},
+		}, Spec: v1alpha1.ClusterOrderSpec{
+			TemplateID:                     standardCaaSTemplateID,
+			NetworkAttachment:              &v1alpha1.ClusterNetworkAttachment{SubnetRef: "subnet-id"},
+			SupportsAutomaticCaaSEndpoints: true,
+		}, Status: v1alpha1.ClusterOrderStatus{
+			APIURL:                      "https://api.ingress-bootstrap-cleanup.example.test:6443",
+			IngressDNSHostedClusterName: "ingress-bootstrap-hosted",
+			Jobs: []v1alpha1.NetworkJobStatus{{
+				Task: "publish_public_dns_ingress", Manager: v1alpha1.NetworkJobManagerNone,
+				State: v1alpha1.NetworkJobStateSucceeded, Attempt: 1, JobID: "5100",
+			}},
+		}}
+		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+		instance.Status.APIURL = "https://api.ingress-bootstrap-cleanup.example.test:6443"
+		instance.Status.IngressDNSHostedClusterName = "ingress-bootstrap-hosted"
+		instance.Status.Jobs = []v1alpha1.NetworkJobStatus{{
+			Task: "publish_public_dns_ingress", Manager: v1alpha1.NetworkJobManagerNone,
+			State: v1alpha1.NetworkJobStateSucceeded, Attempt: 1, JobID: "5100",
+		}}
+		Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
+		storedOrder := &v1alpha1.ClusterOrder{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), storedOrder)).To(Succeed())
+		Expect(networktask.FindJob(storedOrder.Status.Jobs,
+			"publish_public_dns_ingress", v1alpha1.NetworkJobManagerNone)).NotTo(BeNil())
+		Expect(networktask.FindJob(storedOrder.Status.Jobs,
+			"publish_public_dns_ingress", v1alpha1.NetworkJobManagerNone).State).
+			To(Equal(v1alpha1.NetworkJobStateSucceeded))
+		ingressIP := &v1alpha1.ExternalIP{ObjectMeta: metav1.ObjectMeta{
+			Name:      "ingress-bootstrap-cleanup-eip",
+			Namespace: h.ns,
+			Labels: map[string]string{
+				autoCreatedLabel:         labelValueTrue,
+				autoCreatedForLabel:      clusterID,
+				autoCreatedKindLabel:     autoCreatedKindCluster,
+				autoCreatedEndpointLabel: autoCreatedEndpointIngress,
+			},
+			Annotations: map[string]string{
+				ownerReferenceAnnotation:     clusterID,
+				networktask.TenantAnnotation: "tenant-a",
+			},
+			Finalizers: []string{clusterEndpointDNSFinalizer},
+		}, Spec: v1alpha1.ExternalIPSpec{Pool: "ingress-bootstrap-pool"}}
+		Expect(k8sClient.Create(ctx, ingressIP)).To(Succeed())
+		h.aap.mu.Lock()
+		h.aap.jobs[5100] = &aap.Job{ID: 5100, Status: "successful"}
+		h.aap.mu.Unlock()
+		Expect(k8sClient.Delete(ctx, ingressIP)).To(Succeed())
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ingressIP), ingressIP)).To(Succeed())
+		Expect(ingressIP.DeletionTimestamp.IsZero()).To(BeFalse())
+
+		reconciler := &ClusterOrderReconciler{
+			Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns,
+			StatusPollInterval: time.Second,
+		}
+		handled, result, err := reconciler.reconcileDeletingAutomaticEndpointDNS(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		Expect(result.RequeueAfter).To(BeNumerically(">", 0))
+		Expect(h.aap.tasks(clusterID)).To(Equal([]string{"remove_public_dns_ingress/none"}))
+		heldIP := &v1alpha1.ExternalIP{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ingressIP), heldIP)).To(Succeed())
+		Expect(heldIP.Finalizers).To(ContainElement(clusterEndpointDNSFinalizer),
+			"the ExternalIP remains held while DNS removal is pending")
+
+		h.aap.succeed("remove_public_dns_ingress", "none")
+		handled, _, err = reconciler.reconcileDeletingAutomaticEndpointDNS(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		latestIP := &v1alpha1.ExternalIP{}
+		err = k8sClient.Get(ctx, client.ObjectKeyFromObject(ingressIP), latestIP)
+		if err == nil {
+			Expect(latestIP.Finalizers).NotTo(ContainElement(clusterEndpointDNSFinalizer))
+		} else {
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		}
+	})
+
+	It("keeps the ingress ExternalIP hold when a publish finishes after the removal", func() {
+		h := newNetHarness(true)
+		clusterID := "b7a0e1f4-6c2d-4d8a-9f3e-2d6c8a4b1e57"
+		instance := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+			Name:      "ingress-late-publish",
+			Namespace: h.ns,
+			Labels:    map[string]string{osacClusterOrderIDLabel: clusterID},
+			Annotations: map[string]string{
+				networktask.TenantAnnotation: "tenant-a",
+			},
+		}, Spec: v1alpha1.ClusterOrderSpec{
+			TemplateID:                     standardCaaSTemplateID,
+			NetworkAttachment:              &v1alpha1.ClusterNetworkAttachment{SubnetRef: "subnet-id"},
+			SupportsAutomaticCaaSEndpoints: true,
+		}}
+		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+		instance.Status.APIURL = "https://api.ingress-late-publish.example.test:6443"
+		instance.Status.IngressDNSHostedClusterName = "ingress-late-hosted"
+		instance.Status.Jobs = []v1alpha1.NetworkJobStatus{{
+			Task: "publish_public_dns_ingress", Manager: v1alpha1.NetworkJobManagerNone,
+			State: v1alpha1.NetworkJobStateSucceeded, Attempt: 1, JobID: "5100",
+			InputAddress: "192.0.2.10",
+		}}
+		Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
+		ingressIP := &v1alpha1.ExternalIP{ObjectMeta: metav1.ObjectMeta{
+			Name:      "ingress-late-publish-eip",
+			Namespace: h.ns,
+			Labels: map[string]string{
+				autoCreatedLabel:         labelValueTrue,
+				autoCreatedForLabel:      clusterID,
+				autoCreatedKindLabel:     autoCreatedKindCluster,
+				autoCreatedEndpointLabel: autoCreatedEndpointIngress,
+			},
+			Annotations: map[string]string{
+				ownerReferenceAnnotation:     clusterID,
+				networktask.TenantAnnotation: "tenant-a",
+			},
+			Finalizers: []string{clusterEndpointDNSFinalizer},
+		}, Spec: v1alpha1.ExternalIPSpec{Pool: "ingress-late-pool"}}
+		Expect(k8sClient.Create(ctx, ingressIP)).To(Succeed())
+		h.aap.mu.Lock()
+		h.aap.jobs[5100] = &aap.Job{ID: 5100, Status: "successful"}
+		h.aap.jobLabel[5100] = "osac-publish_public_dns_ingress-none-" + clusterID + "-1"
+		h.aap.mu.Unlock()
+		Expect(k8sClient.Delete(ctx, ingressIP)).To(Succeed())
+
+		reconciler := &ClusterOrderReconciler{
+			Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns,
+			StatusPollInterval: time.Second,
+		}
+		held := func() bool {
+			current := &v1alpha1.ExternalIP{}
+			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(ingressIP), current); err != nil {
+				return false
+			}
+			for _, finalizer := range current.Finalizers {
+				if finalizer == clusterEndpointDNSFinalizer {
+					return true
+				}
+			}
+			return false
+		}
+
+		handled, _, err := reconciler.reconcileDeletingAutomaticEndpointDNS(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		Expect(h.aap.tasks(clusterID)).To(Equal([]string{"remove_public_dns_ingress/none"}))
+		Expect(held()).To(BeTrue(), "the ExternalIP remains held while DNS removal is pending")
+
+		// A duplicate publish of the same attempt finishes after the removal
+		// started and rewrites the record the cleanup deleted.
+		h.aap.finishJob(5100, "successful")
+		h.aap.succeed("remove_public_dns_ingress", "none")
+		handled, _, err = reconciler.reconcileDeletingAutomaticEndpointDNS(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		Expect(held()).To(BeTrue(), "a publish that finished after the removal keeps the hold")
+		Expect(networktask.FindJob(instance.Status.Jobs, "remove_public_dns_ingress",
+			v1alpha1.NetworkJobManagerNone).State).To(Equal(v1alpha1.NetworkJobStateRetrying))
+
+		// The removal runs again and the hold is released only after the later
+		// removal started after the last publish finished.
+		handled, _, err = reconciler.reconcileDeletingAutomaticEndpointDNS(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		Expect(h.aap.tasks(clusterID)).To(Equal([]string{
+			"remove_public_dns_ingress/none", "remove_public_dns_ingress/none"}))
+		h.aap.succeed("remove_public_dns_ingress", "none")
+		handled, _, err = reconciler.reconcileDeletingAutomaticEndpointDNS(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		Expect(held()).To(BeFalse(), "the hold is released after a clean removal")
+	})
+
+	It("keeps the ingress ExternalIP hold when a late-visible publish ends between the scans", func() {
+		h := newNetHarness(true)
+		clusterID := "4a6c9ea1-8f3b-4c50-9d24-7e1b0f5a2c13"
+		instance := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+			Name:      "ingress-late-visible-publish",
+			Namespace: h.ns,
+			Labels:    map[string]string{osacClusterOrderIDLabel: clusterID},
+			Annotations: map[string]string{
+				networktask.TenantAnnotation: "tenant-a",
+			},
+		}, Spec: v1alpha1.ClusterOrderSpec{
+			TemplateID:                     standardCaaSTemplateID,
+			NetworkAttachment:              &v1alpha1.ClusterNetworkAttachment{SubnetRef: "subnet-id"},
+			SupportsAutomaticCaaSEndpoints: true,
+		}}
+		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+		instance.Status.APIURL = "https://api.ingress-late-visible-publish.example.test:6443"
+		instance.Status.IngressDNSHostedClusterName = "ingress-late-visible-hosted"
+		instance.Status.Jobs = []v1alpha1.NetworkJobStatus{{
+			Task: "publish_public_dns_ingress", Manager: v1alpha1.NetworkJobManagerNone,
+			State: v1alpha1.NetworkJobStateSucceeded, Attempt: 1, JobID: "5100",
+			InputAddress: "192.0.2.11",
+		}}
+		Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
+		ingressIP := &v1alpha1.ExternalIP{ObjectMeta: metav1.ObjectMeta{
+			Name:      "ingress-late-visible-publish-eip",
+			Namespace: h.ns,
+			Labels: map[string]string{
+				autoCreatedLabel:         labelValueTrue,
+				autoCreatedForLabel:      clusterID,
+				autoCreatedKindLabel:     autoCreatedKindCluster,
+				autoCreatedEndpointLabel: autoCreatedEndpointIngress,
+			},
+			Annotations: map[string]string{
+				ownerReferenceAnnotation:     clusterID,
+				networktask.TenantAnnotation: "tenant-a",
+			},
+			Finalizers: []string{clusterEndpointDNSFinalizer},
+		}, Spec: v1alpha1.ExternalIPSpec{Pool: "ingress-late-visible-pool"}}
+		Expect(k8sClient.Create(ctx, ingressIP)).To(Succeed())
+		label := "osac-publish_public_dns_ingress-none-" + clusterID + "-1"
+		h.aap.mu.Lock()
+		h.aap.jobs[5100] = &aap.Job{ID: 5100, Status: "successful"}
+		h.aap.jobLabel[5100] = label
+		// A duplicate of the same attempt that AAP only exposes to the label
+		// listing after four scans, so the first timing check misses it.
+		h.aap.jobs[7000] = &aap.Job{ID: 7000, Status: "running"}
+		h.aap.jobLabel[7000] = label
+		h.aap.skipListings[7000] = 4
+		h.aap.mu.Unlock()
+		Expect(k8sClient.Delete(ctx, ingressIP)).To(Succeed())
+
+		reconciler := &ClusterOrderReconciler{
+			Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns,
+			StatusPollInterval: time.Second,
+		}
+		held := func() bool {
+			current := &v1alpha1.ExternalIP{}
+			if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(ingressIP), current); err != nil {
+				return false
+			}
+			for _, finalizer := range current.Finalizers {
+				if finalizer == clusterEndpointDNSFinalizer {
+					return true
+				}
+			}
+			return false
+		}
+
+		handled, _, err := reconciler.reconcileDeletingAutomaticEndpointDNS(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		h.aap.succeed("remove_public_dns_ingress", "none")
+		h.aap.finishJob(7000, "successful")
+
+		// The duplicate becomes visible only at the final scan, after every
+		// earlier timing check and cancellation scan skipped it. Its finish is
+		// later than the removal start, so the removal must run again.
+		handled, _, err = reconciler.reconcileDeletingAutomaticEndpointDNS(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		Expect(held()).To(BeTrue(), "a late-visible publish that finished after the removal keeps the hold")
+		Expect(networktask.FindJob(instance.Status.Jobs, "remove_public_dns_ingress",
+			v1alpha1.NetworkJobManagerNone).State).To(Equal(v1alpha1.NetworkJobStateRetrying))
+
+		// The second removal starts after the duplicate finished, so the next
+		// clean check releases the hold.
+		handled, _, err = reconciler.reconcileDeletingAutomaticEndpointDNS(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		Expect(h.aap.tasks(clusterID)).To(Equal([]string{
+			"remove_public_dns_ingress/none", "remove_public_dns_ingress/none"}))
+		h.aap.succeed("remove_public_dns_ingress", "none")
+		handled, _, err = reconciler.reconcileDeletingAutomaticEndpointDNS(ctx, instance)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(handled).To(BeTrue())
+		Expect(held()).To(BeFalse(), "the hold is released after a removal that started later")
 	})
 
 	It("publishes the API URL with the HostedCluster API port", func() {
@@ -537,6 +1033,7 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		apiIP := &v1alpha1.ExternalIP{ObjectMeta: metav1.ObjectMeta{
 			Name: "api-url-eip", Namespace: h.ns,
 			Labels: map[string]string{
+				osacExternalIPIDLabel:    "api-url-eip",
 				autoCreatedLabel:         labelValueTrue,
 				autoCreatedForLabel:      clusterID,
 				autoCreatedKindLabel:     autoCreatedKindCluster,
@@ -612,14 +1109,20 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		clusterID := "fb4d3d80-65ad-43d2-9fa0-c26c81467f9c"
 		instance := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
 			Name: "dns-hold-order", Namespace: h.ns,
-			Labels: map[string]string{osacClusterOrderIDLabel: clusterID},
+			Labels:      map[string]string{osacClusterOrderIDLabel: clusterID},
+			Annotations: map[string]string{tenantAnnotation: "tenant-a"},
 		}, Spec: v1alpha1.ClusterOrderSpec{
 			TemplateID:                     standardCaaSTemplateID,
 			SupportsAutomaticCaaSEndpoints: true,
-		}}
+			ReleaseImage:                   "registry.example.test/ocp/release:4.22.0",
+		}, Status: v1alpha1.ClusterOrderStatus{Conditions: []metav1.Condition{{
+			Type: registryAccessReadyCondition, Status: metav1.ConditionTrue,
+			Reason: "ManagementImagePulled", Message: managementRegistryProbeReadyMessage("registry.example.test/ocp/release:4.22.0"),
+		}}}}
 		apiIP := &v1alpha1.ExternalIP{ObjectMeta: metav1.ObjectMeta{
 			Name: "dns-hold-eip", Namespace: h.ns,
 			Labels: map[string]string{
+				osacExternalIPIDLabel:    "dns-hold-eip",
 				autoCreatedLabel:         labelValueTrue,
 				autoCreatedForLabel:      clusterID,
 				autoCreatedKindLabel:     autoCreatedKindCluster,
@@ -639,6 +1142,12 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 			TargetEndpoint: ptr.To(v1alpha1.ExternalIPAttachmentTargetEndpointAPI),
 		}}
 		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+		instance.Status.Conditions = []metav1.Condition{{
+			Type: registryAccessReadyCondition, Status: metav1.ConditionTrue,
+			LastTransitionTime: metav1.Now(),
+			Reason:             "ManagementImagePulled", Message: managementRegistryProbeReadyMessage("registry.example.test/ocp/release:4.22.0"),
+		}}
+		Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
 		Expect(k8sClient.Create(ctx, apiIP)).To(Succeed())
 		apiIP.Status = v1alpha1.ExternalIPStatus{
 			Address: "203.0.113.44",
@@ -681,6 +1190,7 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		reconciler := &ClusterOrderReconciler{
 			Client:                        k8sClient,
 			apiReader:                     k8sClient,
+			Scheme:                        k8sClient.Scheme(),
 			Engine:                        h.engine,
 			NetworkingNamespace:           h.ns,
 			NetworkingProvisioningEnabled: true,
@@ -762,10 +1272,11 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 			"DNS removal has completed, so releasing the hold must not relaunch it")
 		latestOrder := &v1alpha1.ClusterOrder{}
 		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), latestOrder)).To(Succeed())
+		Expect(latestOrder.Status.APIDNSHostedClusterName).To(BeEmpty(),
+			"the cleared DNS identity must be persisted before the hold release fails")
 		removeEntry := networktask.FindJob(latestOrder.Status.Jobs, "remove_public_dns_api", v1alpha1.NetworkJobManagerNone)
 		Expect(removeEntry).NotTo(BeNil())
 		Expect(removeEntry.State).To(Equal(v1alpha1.NetworkJobStateSucceeded))
-		Expect(latestOrder.Status.APIDNSHostedClusterName).To(BeEmpty())
 		latestOrder.SetClusterReferenceHostedClusterName("dns-hold-recreated-hosted")
 		Expect(k8sClient.Status().Update(ctx, latestOrder)).To(Succeed())
 		_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(instance)})
@@ -781,7 +1292,7 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		Expect(instance.Status.APIURL).To(BeEmpty())
 		Expect(instance.Status.APIDNSRecordsPublishedTime).To(BeNil())
 		Expect(instance.Status.APIDNSHostedClusterName).To(BeEmpty(),
-			"the DNS cleanup name must be cleared in persisted status before a replacement can publish")
+			"the cleared DNS identity must be persisted before hold release")
 		Expect(instance.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseProgressing))
 		progressing = apimeta.FindStatusCondition(instance.Status.Conditions, v1alpha1.ConditionProgressing)
 		Expect(progressing).NotTo(BeNil())
@@ -793,8 +1304,7 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		Expect(endpointReady.Reason).To(Equal(endpointReasonProgressing))
 		publishEntry := networktask.FindJob(instance.Status.Jobs, "publish_public_dns_api", v1alpha1.NetworkJobManagerNone)
 		Expect(publishEntry).NotTo(BeNil())
-		Expect(publishEntry.State).To(Equal(v1alpha1.NetworkJobStateRetrying))
-		Expect(publishEntry.Message).To(Equal(networktask.MessageRerun))
+		Expect(publishEntry.State).To(Equal(v1alpha1.NetworkJobStateCancelled))
 		removeEntry = networktask.FindJob(instance.Status.Jobs, "remove_public_dns_api", v1alpha1.NetworkJobManagerNone)
 		Expect(removeEntry).NotTo(BeNil())
 		Expect(removeEntry.State).To(Equal(v1alpha1.NetworkJobStateSucceeded),
@@ -820,6 +1330,7 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		replacementIP := &v1alpha1.ExternalIP{ObjectMeta: metav1.ObjectMeta{
 			Name: "dns-hold-replacement-eip", Namespace: h.ns,
 			Labels: map[string]string{
+				osacExternalIPIDLabel:    "dns-hold-replacement-eip",
 				autoCreatedLabel:         labelValueTrue,
 				autoCreatedForLabel:      clusterID,
 				autoCreatedKindLabel:     autoCreatedKindCluster,
@@ -854,7 +1365,9 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 		}}
 		Expect(k8sClient.Status().Update(ctx, replacementAttachment)).To(Succeed())
 
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), instance)).To(Succeed())
 		hc.Name = "dns-hold-recreated-hosted"
+		clk.Step(10 * time.Minute)
 		ready, _, _, err = reconciler.publishClusterAPIEndpointDNS(ctx, instance, hc)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ready).To(BeFalse())
@@ -1065,8 +1578,7 @@ var _ = Describe("ClusterOrder networking lifecycle", func() {
 			entry := networktask.FindJob(instance.Status.Jobs, task, v1alpha1.NetworkJobManagerNone)
 			Expect(entry).NotTo(BeNil())
 			if task == "publish_public_dns_ingress" {
-				Expect(entry.State).To(Equal(v1alpha1.NetworkJobStateRetrying))
-				Expect(entry.Message).To(Equal(networktask.MessageRerun))
+				Expect(entry.State).To(Equal(v1alpha1.NetworkJobStateCancelled))
 			} else {
 				Expect(entry.State).To(Equal(v1alpha1.NetworkJobStateSucceeded),
 					"completed ingress cleanup must remain terminal until another publish starts")
@@ -1149,14 +1661,17 @@ func instanceWithSubnet(instance *v1alpha1.ClusterOrder, subnetName string) *v1a
 }
 
 var _ = Describe("ClusterOrder delete dependency sequence", func() {
-	It("does not wait for workers when no ingress reservation was recorded", func() {
+	It("persists the teardown gate before waiting for workers when there are no endpoints", func() {
 		ctx := context.Background()
 		name := crdTestName("delete-without-ingress")
+		deletionTimestamp := metav1.Now()
 		instance := &v1alpha1.ClusterOrder{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: name, Namespace: crdTestName("orders"),
-				Finalizers: []string{osacFinalizer, "osac.openshift.io/baremetalworker-finalizer"},
+				DeletionTimestamp: &deletionTimestamp,
+				Finalizers:        []string{osacFinalizer, "osac.openshift.io/baremetalworker-finalizer"},
 			},
+			Spec: v1alpha1.ClusterOrderSpec{SupportsAutomaticCaaSEndpoints: true},
 			Status: v1alpha1.ClusterOrderStatus{
 				Workers: []v1alpha1.WorkerStatus{{Name: "worker-0"}},
 			},
@@ -1171,34 +1686,29 @@ var _ = Describe("ClusterOrder delete dependency sequence", func() {
 			TemplatePrefix: "osac", Organization: "osac", ProvisioningEnabled: true,
 		})
 		reconciler := &ClusterOrderReconciler{
-			Client: fakeClient, Engine: engine, StatusPollInterval: time.Second,
+			Client: fakeClient, apiReader: fakeClient, Engine: engine, StatusPollInterval: time.Second,
 		}
 
-		result, err := reconciler.handleDelete(ctx, reconcile.Request{}, instance)
+		result, err := reconciler.Reconcile(ctx, reconcile.Request{
+			NamespacedName: client.ObjectKeyFromObject(instance),
+		})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result.RequeueAfter).To(BeZero())
+		Expect(result.RequeueAfter).To(Equal(time.Second))
 		Expect(aap.tasks("")).To(BeEmpty())
 
 		latest := &v1alpha1.ClusterOrder{}
 		Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(instance), latest)).To(Succeed())
 		Expect(latest.Status.Workers).To(HaveLen(1), "worker cleanup remains owned by its finalizer")
-		Expect(latest.Finalizers).To(Equal([]string{"osac.openshift.io/baremetalworker-finalizer"}))
+		Expect(latest.Finalizers).To(ContainElement("osac.openshift.io/baremetalworker-finalizer"))
 	})
 
-	It("removes DNS and waits for HostedCluster and workers before releasing ingress", func() {
+	It("removes DNS and waits for HostedCluster and workers", func() {
 		ctx := context.Background()
 		name := crdTestName("delete-ingress")
 		orderNamespace := crdTestName("orders")
 		networkingNamespace := crdTestName("networking")
 		workloadNamespace := crdTestName("cluster")
 		clusterID := "7a9306c1-30a2-48b8-a58a-139193cd0279"
-		fabric := &v1alpha1.NetworkManagerRef{Name: "tenant-fabric", AnsibleRole: "acme.network.fabric"}
-		input, err := json.Marshal(map[string]any{
-			"fabric_manager": map[string]any{"name": fabric.Name, "ansible_role": fabric.AnsibleRole},
-			"cluster_id":     clusterID,
-			"resource":       map[string]any{"id": clusterID, "kind": kindClusterOrder},
-		})
-		Expect(err).NotTo(HaveOccurred())
 		instance := &v1alpha1.ClusterOrder{
 			ObjectMeta: metav1.ObjectMeta{
 				Name: name, Namespace: orderNamespace, UID: "delete-ingress-uid",
@@ -1207,13 +1717,11 @@ var _ = Describe("ClusterOrder delete dependency sequence", func() {
 					osacClusterOrderNameLabel: name,
 				},
 			},
+			Spec: v1alpha1.ClusterOrderSpec{SupportsAutomaticCaaSEndpoints: true},
 			Status: v1alpha1.ClusterOrderStatus{
 				APIURL:     "https://api.cluster.example.test:6443",
 				ConsoleURL: "https://console-openshift-console.apps.cluster.example.test",
-				TaskInput:  &runtime.RawExtension{Raw: input},
 				Jobs: []v1alpha1.NetworkJobStatus{
-					{Task: networktask.ReserveClusterIngressIP, Manager: v1alpha1.NetworkJobManagerFabric,
-						State: v1alpha1.NetworkJobStateSucceeded},
 					{Task: "publish_public_dns_api", Manager: v1alpha1.NetworkJobManagerNone,
 						State: v1alpha1.NetworkJobStateSucceeded},
 					{Task: "publish_public_dns_ingress", Manager: v1alpha1.NetworkJobManagerNone,
@@ -1310,7 +1818,15 @@ var _ = Describe("ClusterOrder delete dependency sequence", func() {
 		result, err = reconciler.handleDelete(ctx, reconcile.Request{}, instance)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.RequeueAfter).To(Equal(time.Second))
-		Expect(aap.tasks(clusterID)).To(HaveLen(2), "must wait for the HostedCluster before releasing ingress")
+		Expect(aap.tasks(clusterID)).To(HaveLen(2), "endpoint cleanup must not launch Fabric ingress tasks")
+		for _, attachment := range attachments {
+			latest := &v1alpha1.ExternalIPAttachment{}
+			Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(attachment), latest)).To(Succeed())
+			Expect(latest.Finalizers).NotTo(ContainElement(clusterEndpointDNSFinalizer),
+				"release DNS holds before Fulfillment removes the attachment")
+			Expect(fakeClient.Delete(ctx, latest)).To(Succeed(),
+				"Fulfillment, not the ClusterOrder controller, deletes the automatic attachment")
+		}
 		attachmentList := &v1alpha1.ExternalIPAttachmentList{}
 		Expect(fakeClient.List(ctx, attachmentList, client.InNamespace(networkingNamespace))).To(Succeed())
 		Expect(attachmentList.Items).To(BeEmpty(), "delete attachments only after successful DNS cleanup")
@@ -1332,42 +1848,35 @@ var _ = Describe("ClusterOrder delete dependency sequence", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(aap.tasks(clusterID)).To(Equal([]string{
 			"remove_public_dns_api/none", "remove_public_dns_ingress/none",
-			"release_cluster_ingress_ip/fabric",
 		}))
 	})
 
-	It("completes a disabled delete without provider cleanup or a removal claim", func() {
+	It("completes a disabled delete without provider cleanup or a release claim", func() {
 		recordedJobs := []v1alpha1.NetworkJobStatus{
-			{Task: networktask.ReserveClusterIngressIP, Manager: v1alpha1.NetworkJobManagerFabric,
-				State: v1alpha1.NetworkJobStateSucceeded},
 			{Task: "publish_public_dns_api", Manager: v1alpha1.NetworkJobManagerNone,
 				State: v1alpha1.NetworkJobStateSucceeded},
 			{Task: "publish_public_dns_ingress", Manager: v1alpha1.NetworkJobManagerNone,
 				State: v1alpha1.NetworkJobStateSucceeded},
 		}
 		fixture := newDisabledEndpointDeleteFixture(recordedJobs)
-		recordedInput := string(fixture.order.Status.TaskInput.Raw)
 
 		result, err := fixture.reconciler.handleDelete(ctx, reconcile.Request{}, fixture.order)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result.RequeueAfter).To(BeZero())
+		Expect(result.RequeueAfter).To(BeZero(),
+			"disabled delete completes in one pass once endpoint resources are gone")
 		Expect(fixture.aap.tasks(fixture.clusterID)).To(BeEmpty(),
-			"disabled delete must not launch reserve, release, DNS or remove tasks")
+			"disabled delete must not launch DNS or Fabric ingress tasks")
 		Expect(fixture.aap.cancelledJobs()).To(BeEmpty(),
 			"terminal recorded jobs need no cancellation")
 
 		Expect(fixture.order.Status.Jobs).To(Equal(recordedJobs),
 			"recorded provider jobs must stay untouched")
-		Expect(networktask.FindJob(fixture.order.Status.Jobs, networktask.ReleaseClusterIngressIP,
-			v1alpha1.NetworkJobManagerFabric)).To(BeNil())
 		Expect(networktask.FindJob(fixture.order.Status.Jobs, "remove_public_dns_api",
 			v1alpha1.NetworkJobManagerNone)).To(BeNil())
 		Expect(networktask.FindJob(fixture.order.Status.Jobs, "remove_public_dns_ingress",
 			v1alpha1.NetworkJobManagerNone)).To(BeNil())
 		Expect(fixture.order.Status.APIDNSHostedClusterName).To(Equal("recorded-api-hosted"))
 		Expect(fixture.order.Status.IngressDNSHostedClusterName).To(Equal("recorded-ingress-hosted"))
-		Expect(string(fixture.order.Status.TaskInput.Raw)).To(Equal(recordedInput),
-			"disabled delete must not rewrite the recorded manager input")
 
 		latest := &v1alpha1.ClusterOrder{}
 		Expect(fixture.client.Get(ctx, client.ObjectKeyFromObject(fixture.order), latest)).To(Succeed())
@@ -1394,12 +1903,6 @@ type disabledEndpointDeleteFixture struct {
 func newDisabledEndpointDeleteFixture(jobs []v1alpha1.NetworkJobStatus) disabledEndpointDeleteFixture {
 	name := crdTestName("disabled-delete")
 	clusterID := "disabled-delete-" + name
-	input, err := json.Marshal(map[string]any{
-		"fabric_manager": map[string]any{"name": "tenant-fabric", "ansible_role": "acme.network.fabric"},
-		"cluster_id":     clusterID,
-		"resource":       map[string]any{"id": clusterID, "kind": kindClusterOrder},
-	})
-	Expect(err).NotTo(HaveOccurred())
 	order := &v1alpha1.ClusterOrder{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: name, Namespace: crdTestName("orders"), UID: "disabled-delete-uid",
@@ -1409,12 +1912,12 @@ func newDisabledEndpointDeleteFixture(jobs []v1alpha1.NetworkJobStatus) disabled
 				osacClusterOrderNameLabel: name,
 			},
 		},
+		Spec: v1alpha1.ClusterOrderSpec{SupportsAutomaticCaaSEndpoints: true},
 		Status: v1alpha1.ClusterOrderStatus{
 			APIURL:                      "https://api.cluster.example.test:6443",
 			ConsoleURL:                  "https://console-openshift-console.apps.cluster.example.test",
 			APIDNSHostedClusterName:     "recorded-api-hosted",
 			IngressDNSHostedClusterName: "recorded-ingress-hosted",
-			TaskInput:                   &runtime.RawExtension{Raw: input},
 			Jobs:                        append([]v1alpha1.NetworkJobStatus(nil), jobs...),
 		},
 	}

@@ -192,6 +192,9 @@ var _ = Describe("Cluster SSH key reference flow", func() {
 			Expect(request.GetSpec().GetSshKey().GetProject()).To(Equal("proj"))
 			Expect(request.GetSpec().GetSshKey()).NotTo(BeIdenticalTo(cluster.GetSpec().GetSshKey()),
 				"the reference must be cloned, not aliased")
+			Expect(request.GetMetadata().GetAnnotations()).To(HaveKeyWithValue(
+				clusterAPIIDAnnotation, cluster.GetId()),
+				"the worker create must identify its owning Cluster so Fulfillment validates it")
 		})
 
 		It("omits the reference when the Cluster has none", func() {

@@ -158,6 +158,14 @@ spec:
                       format: int32
                       minimum: 0
                       type: integer
+                    inputAddress:
+                      description: |-
+                        InputAddress is the launch input this attempt started with, for a task
+                        whose result is valid only for that input: the task stores it before the
+                        launch and it is retained through completion, so a later reconcile cannot
+                        attribute a result to an input that changed while the job was running. It
+                        is empty for tasks that take no such input.
+                      type: string
                     jobID:
                       description: JobID is the AAP job ID; empty until AAP returned
                         it.

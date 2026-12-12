@@ -68,7 +68,7 @@ For the meaning of each condition and its reasons, see
 
 ## Adding a tier later
 
-New tiers can be configured after a tenant is onboarded:
+New tiers can be configured after a tenant is onboarded. For VMs:
 
 - OSAC reconciles the new tier on its next pass and records its resolved
   class in the tenant status.
@@ -76,6 +76,9 @@ New tiers can be configured after a tenant is onboarded:
   additions.
 - A workload requesting the new tier uses its current resolution at
   provisioning time.
+
+A CLaaS cluster gets the tiers that are ready when it is installed. A tier
+added later applies to new clusters only.
 
 ## VAST NFS preparation for CLaaS
 

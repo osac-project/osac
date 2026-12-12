@@ -181,9 +181,9 @@ spec:
             value: {{ .Values.controllers.volume | quote }}
           - name: OSAC_PROVISIONING_ENABLED
             value: {{ dig "networking" "provisioningEnabled" true (.Values.global | default dict) | quote }}
-{{- if .Values.vendorControllers }}
+{{- with include "osac-operator.vendorControllers" . | fromYaml }}
 {{- $pairs := list }}
-{{- range $k, $v := .Values.vendorControllers }}
+{{- range $k, $v := . }}
 {{- $pairs = append $pairs (printf "%s=%s" $k $v) }}
 {{- end }}
           - name: OSAC_VENDOR_CONTROLLERS

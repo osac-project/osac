@@ -1167,16 +1167,18 @@
           vars:
             storage_provider_action: ensure_storage_class
       rescue:
-        - name: Capture the failure message for the assertion
+        - name: Identify the role's phase-Failed rejection
           ansible.builtin.set_fact:
-            _failed_tbc_error: "{{ ansible_failed_result.msg | default('') }}"
+            _failed_tbc_rejected: >-
+              {{ ansible_failed_task.name == 'Fail when TridentBackendConfig phase is Failed'
+                 and ansible_failed_task.action == 'ansible.builtin.fail'
+                 and 'osac.templates' in (ansible_failed_task.collections | default([])) }}
           no_log: true
 
     - name: Assert the role failed fast on a Failed TBC
       ansible.builtin.assert:
         that:
-          - _failed_tbc_error | default('') | length > 0
-          - "'Failed' in _failed_tbc_error"
+          - _failed_tbc_rejected | default(false) | bool
         fail_msg: "Role should fail fast on a Failed TBC"
         success_msg: "Role failed fast on the Failed TBC"
       no_log: true

@@ -129,16 +129,15 @@
         definition: "{{ _tbc_definition }}"
       register: _tbc_create
       failed_when: >-
-        (_tbc_create.failed | default(false) | bool) and not (
-          (_tbc_create.reason | default('') == 'Conflict') or
-          ((_tbc_create.msg | default('') | string) is search('"reason":"Conflict"'))
-        )
+        (_tbc_create.failed | default(false) | bool) and
+        not (_tbc_create | osac.templates.is_tbc_write_conflict('apply'))
       when: (_tbc_current.resources | default([], true) | length) == 0
       no_log: true
 
     - name: Update the TridentBackendConfig for dispatched backend
       kubernetes.core.k8s:
         state: patched
+        merge_type: [merge]
         definition: >-
           {{ _tbc_definition | combine({
                'metadata': {'resourceVersion': _tbc_current.resources[0].metadata.resourceVersion},
@@ -146,10 +145,8 @@
              }, recursive=true) }}
       register: _tbc_update
       failed_when: >-
-        (_tbc_update.failed | default(false) | bool) and not (
-          (_tbc_update.reason | default('') == 'Conflict') or
-          ((_tbc_update.msg | default('') | string) is search('"reason":"Conflict"'))
-        )
+        (_tbc_update.failed | default(false) | bool) and
+        not (_tbc_update | osac.templates.is_tbc_write_conflict('patch'))
       when: (_tbc_current.resources | default([], true) | length) > 0
       no_log: true
 

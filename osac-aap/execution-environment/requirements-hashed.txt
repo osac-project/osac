@@ -582,9 +582,9 @@ charset-normalizer==3.5.2 \
     --hash=sha256:fe9753dfee015c570d73df76f899f18444d41388bffcde097deba51c4fadbb9f
     # via
     #   requests
-cliff==4.13.2 \
-    --hash=sha256:adb12978c79260fdd71cda9a1620caffc91b027606a65679c9d88c526a80de23 \
-    --hash=sha256:e949b585b9b64549de87388cefd49e87dd63095ce2b9f3b98f9123d7cd94be1a
+cliff==4.17.0 \
+    --hash=sha256:3ad61eee415a48784b42d88bdae4e17eef2a704ef64dbc529bb7936f68f0a200 \
+    --hash=sha256:ec05548a84b3e0c270dc13bf7a42a4ca53db9cd09e77d7374a122c1a3137513d
     # via
     #   osc-lib
     #   python-ironicclient

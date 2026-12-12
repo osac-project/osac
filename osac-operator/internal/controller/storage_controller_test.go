@@ -4221,6 +4221,14 @@ var _ = Describe("Storage Controller", func() {
 					string(v1alpha1.ClusterOrderConditionClusterStorageReady))
 			}
 
+			expectUnreadable := func(f skipFixture) {
+				condition := storageReady(f)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionFalse))
+				Expect(condition.Reason).To(Equal(tenantReasonVASTNFSPreparationNotReady))
+				Expect(condition.Message).To(Equal("VAST NFS preparation could not be read, retrying"))
+			}
+
 			It("installs the ready tiers and names the skipped one on the ClusterOrder", func() {
 				f := newSkipFixture("caas-skip-one-of-two", true,
 					map[string]string{"gold": "vast-east", "silver": "vast-west"})
@@ -4337,8 +4345,7 @@ var _ = Describe("Storage Controller", func() {
 
 				result := reconcile(f)
 				Expect(*f.launches).To(BeEmpty(), "a failed lookup must not install without the tier")
-				condition := storageReady(f)
-				Expect(condition == nil || condition.Status != metav1.ConditionTrue).To(BeTrue())
+				expectUnreadable(f)
 				Expect(result.RequeueAfter).To(BeNumerically(">", 0), "the lookup must be retried")
 
 				tenant := &v1alpha1.Tenant{}
@@ -4355,8 +4362,7 @@ var _ = Describe("Storage Controller", func() {
 
 				reconcile(f)
 				Expect(*f.launches).To(BeEmpty(), "a SecretsService outage must not install without the tier")
-				condition := storageReady(f)
-				Expect(condition == nil || condition.Status != metav1.ConditionTrue).To(BeTrue())
+				expectUnreadable(f)
 
 				tenant := &v1alpha1.Tenant{}
 				Expect(k8sClient.Get(ctx, f.nn, tenant)).To(Succeed())
@@ -4410,14 +4416,43 @@ var _ = Describe("Storage Controller", func() {
 				}),
 			)
 
-			It("leaves the cluster untouched when no tier is ready, as with an empty catalog", func() {
+			It("reports why the cluster waits when no tier is ready, and installs once one is", func() {
 				f := newSkipFixture("caas-skip-none-ready", false, map[string]string{"gold": "vast-east"})
 
 				reconcile(f)
 				Expect(*f.launches).To(BeEmpty())
-				current := &v1alpha1.ClusterOrder{}
-				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(f.co), current)).To(Succeed())
-				Expect(current.Finalizers).NotTo(ContainElement(clusterStorageFinalizer))
+				condition := storageReady(f)
+				Expect(condition).NotTo(BeNil())
+				Expect(condition.Status).To(Equal(metav1.ConditionFalse))
+				Expect(condition.Reason).To(Equal(tenantReasonVASTNFSPreparationNotReady))
+				Expect(condition.Message).To(Equal("Waiting for VAST NFS preparation in SecretsService"))
+
+				prepare(f, "vast-east")
+				reconcile(f)
+				Expect(*f.launches).To(Equal([][]string{{"gold"}}))
+				Expect(storageReady(f).Reason).To(Equal(clusterStorageReasonProvisioning), "the wait is over")
+				createLabeledStorageClass(ctx, f.nn.Name+"-gold", f.nn.Name, "gold")
+				reconcile(f)
+				Expect(storageReady(f).Status).To(Equal(metav1.ConditionTrue))
+			})
+
+			It("lets a cluster be deleted while no tier is ready", func() {
+				f := newSkipFixture("caas-skip-none-deleted", false, map[string]string{"gold": "vast-east"})
+				reconcile(f)
+				Expect(storageReady(f)).NotTo(BeNil())
+
+				Expect(k8sClient.Delete(ctx, f.co)).To(Succeed())
+				_, err := f.r.Reconcile(ctx, storageReconcileRequest(f.nn))
+				Expect(err).NotTo(HaveOccurred())
+				err = k8sClient.Get(ctx, client.ObjectKeyFromObject(f.co), &v1alpha1.ClusterOrder{})
+				Expect(apierrors.IsNotFound(err)).To(BeTrue(), "nothing was installed, so nothing may hold the deletion: %v", err)
+			})
+
+			It("leaves the cluster untouched when the catalog has no tiers", func() {
+				f := newSkipFixture("caas-skip-empty-catalog", false, nil)
+
+				reconcile(f)
+				Expect(*f.launches).To(BeEmpty())
 				Expect(storageReady(f)).To(BeNil())
 			})
 		})

@@ -294,10 +294,10 @@ func (r *StorageReconciler) patchProvisioningClusterOrderStorageStatus(ctx conte
 }
 
 // writeClusterOrderStorageStatus writes the computed storage jobs and
-// conditions onto the latest ClusterOrder. With clearCSIHold it also replaces a
-// CSI-held ClusterStorageReady reason and returns the ClusterStorageReady
+// conditions onto the latest ClusterOrder. With clearHold it also replaces a
+// held ClusterStorageReady reason and returns the ClusterStorageReady
 // condition as written.
-func (r *StorageReconciler) writeClusterOrderStorageStatus(ctx context.Context, key client.ObjectKey, computed v1alpha1.ClusterOrderStatus, clearCSIHold bool) (*metav1.Condition, error) {
+func (r *StorageReconciler) writeClusterOrderStorageStatus(ctx context.Context, key client.ObjectKey, computed v1alpha1.ClusterOrderStatus, clearHold bool) (*metav1.Condition, error) {
 	var written *metav1.Condition
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		latest := &v1alpha1.ClusterOrder{}
@@ -310,8 +310,8 @@ func (r *StorageReconciler) writeClusterOrderStorageStatus(ctx context.Context, 
 			apimeta.SetStatusCondition(&latest.Status.Conditions, c)
 		}
 		written = nil
-		if clearCSIHold {
-			clearCSIHeldClusterStorageReason(latest)
+		if clearHold {
+			clearHeldClusterStorageReason(latest)
 			if cond := apimeta.FindStatusCondition(latest.Status.Conditions,
 				string(v1alpha1.ClusterOrderConditionClusterStorageReady)); cond != nil {
 				written = cond.DeepCopy()
@@ -744,8 +744,9 @@ func withStorageCatalogForTiers(
 // cluster is judged by the tiers its class job was launched with, and reports
 // the others as skipped, so a tier that becomes ready while the job runs does
 // not hold it back. No job is launched while no tier is ready, or while a lookup
-// fails transiently, so a tier is never skipped because of a temporary error. A
-// job already launched is still followed to its end.
+// fails transiently, so a tier is never skipped because of a temporary error; the
+// ClusterOrder then reports why it waits. A job already launched is still
+// followed to its end.
 func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 	ctx context.Context,
 	tenant *v1alpha1.Tenant,
@@ -768,25 +769,19 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 		if !shouldProcessCaaSStorageCluster(co, tenantName) {
 			continue
 		}
-		if !keepsClusterStorageJob(co.Status.ClusterStorageJobs) {
-			if lookupUnavailable {
-				retryLookup = true
-				continue
-			}
-			if !r.canProvisionOSACStorage(ctx) {
-				continue
-			}
+		if len(allTiers) == 0 && !lookupUnavailable && !r.canProvisionOSACStorage(ctx) &&
+			!keepsClusterStorageJob(co.Status.ClusterStorageJobs) {
+			continue
 		}
 
-		// The storage job needs the CSI driver on the cluster. A CSIDriverReady
-		// change requeues the Tenant through mapClusterOrderToTenant.
-		if r.CSIInstallEnabled {
-			if reason, message, ready := csiDriverGate(co); !ready {
-				if err := r.patchClusterStorageHeld(ctx, client.ObjectKeyFromObject(co), reason, message); err != nil {
-					return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
-				}
-				continue
+		// No storage finalizer is added while the cluster waits: before its first
+		// class job there is nothing to clean up, so it can be deleted.
+		if reason, message, held := r.clusterStorageHold(ctx, co, lookupUnavailable); held {
+			if err := r.patchClusterStorageHeld(ctx, client.ObjectKeyFromObject(co), reason, message); err != nil {
+				return ctrl.Result{}, fmt.Errorf("update ClusterOrder %s status: %w", co.Name, err)
 			}
+			retryLookup = retryLookup || lookupUnavailable
+			continue
 		}
 
 		log.Info("processing CaaS cluster storage", "clusterOrder", co.Name, "tenant", tenantName)
@@ -900,17 +895,19 @@ func (r *StorageReconciler) handleCaaSUpdateWithTiers(
 const clusterStorageReasonCSIDriverInstallPending = "CSIDriverInstallPending"
 
 // clusterStorageReasonProvisioning is the ClusterStorageReady reason that
-// replaces a CSI-held reason once the CSI gate opens, until the storage job
-// result or StorageClass discovery sets the condition.
+// replaces the reason of a held order once it is released, until the storage
+// job result or StorageClass discovery sets the condition.
 const clusterStorageReasonProvisioning = "ClusterStorageProvisioning"
 
-// clearCSIHeldClusterStorageReason replaces a ClusterStorageReady reason set
-// by the CSI gate, so an order no longer reports a CSI wait or failure once its
-// provisioning runs. Other reasons are left for the storage path to update.
-func clearCSIHeldClusterStorageReason(co *v1alpha1.ClusterOrder) {
+// clearHeldClusterStorageReason replaces a ClusterStorageReady reason set
+// while the order was held for the CSI driver or the VAST NFS preparation, so it
+// no longer reports that once its provisioning runs. Other reasons are left for
+// the storage path to update.
+func clearHeldClusterStorageReason(co *v1alpha1.ClusterOrder) {
 	cond := apimeta.FindStatusCondition(co.Status.Conditions, string(v1alpha1.ClusterOrderConditionClusterStorageReady))
 	if cond == nil || (cond.Reason != clusterStorageReasonCSIDriverInstallPending &&
-		cond.Reason != v1alpha1.ClusterOrderReasonCSIDriverInstallFailed) {
+		cond.Reason != v1alpha1.ClusterOrderReasonCSIDriverInstallFailed &&
+		cond.Reason != tenantReasonVASTNFSPreparationNotReady) {
 		return
 	}
 	co.SetStatusCondition(string(v1alpha1.ClusterOrderConditionClusterStorageReady),
@@ -930,6 +927,31 @@ func csiDriverGate(co *v1alpha1.ClusterOrder) (reason, message string, ready boo
 	default:
 		return clusterStorageReasonCSIDriverInstallPending,
 			"Waiting for the CSI install job to install the CSI driver", false
+	}
+}
+
+// clusterStorageHold reports whether storage work on the cluster must wait, and
+// the ClusterStorageReady reason and message for it. The storage job needs the
+// CSI driver on the cluster; a CSIDriverReady change requeues the Tenant through
+// mapClusterOrderToTenant. A new job also needs at least one ready tier and a
+// complete tier lookup.
+func (r *StorageReconciler) clusterStorageHold(
+	ctx context.Context, co *v1alpha1.ClusterOrder, lookupUnavailable bool,
+) (reason, message string, held bool) {
+	if r.CSIInstallEnabled {
+		if reason, message, ready := csiDriverGate(co); !ready {
+			return reason, message, true
+		}
+	}
+	switch {
+	case keepsClusterStorageJob(co.Status.ClusterStorageJobs):
+		return "", "", false
+	case lookupUnavailable:
+		return tenantReasonVASTNFSPreparationNotReady, "VAST NFS preparation could not be read, retrying", true
+	case !r.canProvisionOSACStorage(ctx):
+		return tenantReasonVASTNFSPreparationNotReady, "Waiting for VAST NFS preparation in SecretsService", true
+	default:
+		return "", "", false
 	}
 }
 

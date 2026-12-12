@@ -43,14 +43,13 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-// assignmentListRaceTx simulates a row disappearing between the DAO's real count and page queries.
-// QueryRow sees the seeded row; the first Query returns an empty page.
-type assignmentListRaceTx struct {
+// assignmentEmptyPageTx injects an incomplete page to exercise defensive handling.
+type assignmentEmptyPageTx struct {
 	database.Tx
 	returnedEmptyPage bool
 }
 
-func (t *assignmentListRaceTx) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+func (t *assignmentEmptyPageTx) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
 	if !t.returnedEmptyPage {
 		t.returnedEmptyPage = true
 		// The List DAO binds its page limit as the final parameter.
@@ -456,7 +455,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 		Entry("Update rejects an actually equal retained token", "Update", true),
 	)
 
-	DescribeTable("handles a row disappearing between count and page without provider I/O", func(method string, code codes.Code) {
+	DescribeTable("handles an incomplete page without provider I/O", func(method string, code codes.Code) {
 		const assignmentID = "disappearing-assignment"
 		var accounts []billingfake.AccountSpec
 		accountID := newAccount(&accounts, "exact", "exact", "ACTIVE")
@@ -474,7 +473,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 		_, err := billingRPC(caller, func(ctx context.Context, _ struct{}) (struct{}, error) {
 			tx, err := database.TxFromContext(ctx)
 			Expect(err).NotTo(HaveOccurred())
-			raceTx := &assignmentListRaceTx{Tx: tx}
+			raceTx := &assignmentEmptyPageTx{Tx: tx}
 			ctx = database.TxIntoContext(ctx, raceTx)
 			switch method {
 			case "Create":
@@ -487,7 +486,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 				_, err = server.Get(ctx, privatev1.TenantBillingAssignmentsGetRequest_builder{Id: assignmentID}.Build())
 			}
 			// An empty metadata tenant is rejected before the assignment page is read, so only the
-			// methods that list assignments observe the disappearing row.
+			// methods that list assignments observe the incomplete page.
 			if method != "Create" {
 				Expect(raceTx.returnedEmptyPage).To(BeTrue())
 			}

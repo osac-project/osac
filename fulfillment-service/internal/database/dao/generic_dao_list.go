@@ -100,43 +100,32 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 		r.sql.filter.WriteString(`)`)
 	}
 
-	// Calculate the order clause:
-	const order = "id"
-
-	// Count the total number of results, disregarding the offset and the limit:
-	var buffer strings.Builder
-	fmt.Fprintf(&buffer, `select count(*) from %s`, r.dao.table)
+	var from strings.Builder
+	fmt.Fprintf(&from, ` from %s`, r.dao.table)
 	if r.sql.filter.Len() > 0 {
-		buffer.WriteString(` where `)
-		buffer.WriteString(r.sql.filter.String())
+		from.WriteString(` where `)
+		from.WriteString(r.sql.filter.String())
 	}
-	sql := buffer.String()
-	var total int
-	err = func() (err error) {
-		start := time.Now()
-		row := r.queryRow(ctx, countOpType, sql, r.sql.params...)
-		defer func() {
-			r.recordOpDuration(countOpType, start, err)
-		}()
-		return row.Scan(&total)
-	}()
-	if err != nil {
-		return
-	}
+	countSQL := `select count(*)` + from.String()
+	var total int32
 
 	// Return only the count for explicit zero limit:
 	if r.limitSet && r.limit == 0 {
-		response = &ListResponse[O]{
-			total: int32(total), // #nosec G115 -- overflow requires >2B rows
+		err = func() (err error) {
+			start := time.Now()
+			defer func() { r.recordOpDuration(countOpType, start, err) }()
+			return r.queryRow(ctx, countOpType, countSQL, r.sql.params...).Scan(&total)
+		}()
+		if err != nil {
+			return
 		}
+		response = &ListResponse[O]{total: total}
 		return
 	}
 
-	// Fetch the results:
-	buffer.Reset()
-	fmt.Fprintf(
-		&buffer,
-		`
+	// Count and page must use the same statement snapshot, even for an empty page.
+	var buffer strings.Builder
+	buffer.WriteString(`
 		select
 			id,
 			name,
@@ -150,19 +139,9 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 			annotations,
 			version,
 			data
-		from
-			 %s
-		`,
-		r.dao.table,
-	)
-	if r.sql.filter.Len() > 0 {
-		buffer.WriteString(` where `)
-		buffer.WriteString(r.sql.filter.String())
-	}
-	if order != "" {
-		buffer.WriteString(` order by `)
-		buffer.WriteString(order)
-	}
+		`)
+	buffer.WriteString(from.String())
+	buffer.WriteString(` order by id`)
 
 	// Add the offset:
 	offset := max(r.offset, 0)
@@ -179,8 +158,9 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 	r.sql.params = append(r.sql.params, limit)
 	fmt.Fprintf(&buffer, ` limit $%d`, len(r.sql.params))
 
-	// Execute the SQL query:
-	sql = buffer.String()
+	// The count anchor keeps the total when the requested page is empty.
+	sql := fmt.Sprintf(`select counts.total, page.* from (%s) as counts(total)
+		left join (%s) as page on true order by page.id`, countSQL, buffer.String())
 	var items []O
 	err = func() (err error) {
 		start := time.Now()
@@ -193,8 +173,19 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 		}
 		defer rows.Close()
 		for rows.Next() {
+			// The count anchor still returns one row when the page is empty. The LEFT JOIN fills
+			// page.* with NULL, so page.id (column 1, after counts.total) marks this synthetic row.
+			// Keep total and skip object decoding.
+			if rows.RawValues()[1] == nil {
+				err = rows.Scan(&total, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+				if err != nil {
+					return err
+				}
+				continue
+			}
 			var stored storedObject
 			err = rows.Scan(
+				&total,
 				&stored.id,
 				&stored.name,
 				&stored.creationTs,
@@ -226,7 +217,7 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 	// Create and return the response:
 	response = &ListResponse[O]{
 		size:  int32(len(items)), // #nosec G115 -- bounded by MaxLimit
-		total: int32(total),      // #nosec G115 -- overflow requires >2B rows
+		total: total,
 		items: items,
 	}
 	return

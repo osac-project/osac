@@ -88,7 +88,7 @@ func BareMetalTemplateArchitectureConflicts(ctx context.Context, templateID, arc
 				c.data->'fields'->'disk_image'->'editable'->'default_value'->>'id'
 			  ) = i.id
 		)
-		order by i.id for update
+		order by i.id for share
 	`, templateID)
 	if err != nil {
 		return

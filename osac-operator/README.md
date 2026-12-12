@@ -152,6 +152,10 @@ protocol-specific endpoint. The Helm value is `vendorControllers`, with keys
 `csiInstall.enabled`, the chart routes `vast/nfs` to the `csi-backends` chart's
 NFS controller unless the value is set; `null` turns that default off.
 
+Any route from the chart, including this default, replaces an
+`OSAC_VENDOR_CONTROLLERS` value in the config Secret. Before enabling
+`csiInstall`, move the routes from the Secret to `vendorControllers`.
+
 ### Namespaces
 
 - `OSAC_CLUSTER_ORDER_NAMESPACE` — namespace for ClusterOrder resources

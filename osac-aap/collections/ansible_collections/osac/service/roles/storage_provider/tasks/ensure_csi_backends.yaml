@@ -196,7 +196,20 @@
         create_namespace: false
         release_state: present
         release_values: "{{ _csi_backends_values }}"
+  always:
+    - name: Release the csi-backends lock
+      when: _csi_backends_lock_acquired | default(false) | bool
+      ansible.builtin.include_role:
+        name: osac.service.lease
+      vars:
+        lease_state: absent
+        lease_name: "{{ storage_provider_csi_backends_lease }}"
+        lease_holder: "{{ _csi_backends_lock_holder }}"
 
+# Runs without the Lease: the waits can take longer than another job waits for it.
+- name: Check that the vendor CSI controllers are running
+  when: storage_provider_csi_backends_enabled | default(true) | bool
+  block:
     - name: Wait for enabled vendor controller deployments
       when:
         - _csi_backends_any_enabled | bool
@@ -224,12 +237,3 @@
           Vendor CSI controllers in namespace {{ storage_provider_csi_backends_namespace }}:
           {{ _csi_backends_controller_deployments | join(', ') }}
           (this tenant needs: {{ _this_tenant_vendors | join(', ') | default('none', true) }})
-  always:
-    - name: Release the csi-backends lock
-      when: _csi_backends_lock_acquired | default(false) | bool
-      ansible.builtin.include_role:
-        name: osac.service.lease
-      vars:
-        lease_state: absent
-        lease_name: "{{ storage_provider_csi_backends_lease }}"
-        lease_holder: "{{ _csi_backends_lock_holder }}"

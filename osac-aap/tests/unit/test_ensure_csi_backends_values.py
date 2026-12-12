@@ -202,6 +202,12 @@ class TestEnsureCSIBackendsValues(unittest.TestCase):
         )
         self.assertLess(lease_states[0][0], min(guarded))
         self.assertGreater(lease_states[1][0], max(guarded))
+        # A controller can take minutes to start, longer than another job waits.
+        waits = [
+            i for i, c in enumerate(calls)
+            if c["module"] == "k8s_info" and c["params"].get("name")
+        ]
+        self.assertLess(lease_states[1][0], min(waits))
 
 
 if __name__ == "__main__":

@@ -176,17 +176,32 @@ class TestEnsureCSIBackendsValues(unittest.TestCase):
         )
         self.assertEqual(values["vast"]["config"], {"vmsHost": "vms.example"})
 
-    def test_lease_is_held_around_the_upgrade(self):
+    def test_disabled_request_still_enables_block(self):
+        calls = run_ensure_csi_backends(["vast"], vast_protocols={"nfs": {"enabled": False}})
+        self.assertEqual(
+            helm_values(calls)["vast"]["protocols"],
+            {"block": {"enabled": True}, "nfs": {"enabled": False}},
+        )
+        self.assertEqual(waited_deployments(calls), ["vast-csi-controller"])
+
+    def test_lease_is_held_around_the_reads_and_the_upgrade(self):
         calls = run_ensure_csi_backends(["vast"])
         lease_states = [
             (i, c["params"]["state"])
             for i, c in enumerate(calls)
             if c["module"] == "k8s" and (c["params"].get("definition") or {}).get("kind") == "Lease"
         ]
-        helm_index = next(i for i, c in enumerate(calls) if c["module"] == "helm")
         self.assertEqual([s for _, s in lease_states], ["present", "absent"])
-        self.assertLess(lease_states[0][0], helm_index)
-        self.assertGreater(lease_states[1][0], helm_index)
+        guarded = [
+            i for i, c in enumerate(calls)
+            if c["module"] in ("helm", "helm_info")
+            or c["module"] == "k8s_info" and not c["params"].get("name")
+        ]
+        self.assertEqual(
+            [calls[i]["module"] for i in guarded], ["k8s_info", "helm_info", "helm"],
+        )
+        self.assertLess(lease_states[0][0], min(guarded))
+        self.assertGreater(lease_states[1][0], max(guarded))
 
 
 if __name__ == "__main__":

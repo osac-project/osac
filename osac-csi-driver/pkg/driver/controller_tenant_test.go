@@ -195,6 +195,51 @@ func TestTenant_PublishOtherTenantsVolumeIsRefused(t *testing.T) {
 	}
 }
 
+// With the deployed VAST routes ("vast/nfs" mapped to "none"), the ownership
+// check still runs before the no-op: another tenant's NFS volume is refused,
+// while the tenant's own NFS volume is a no-op with no vendor call.
+func TestTenant_PublishWithNFSNoneRoute(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		owner    string
+		wantCode codes.Code
+	}{
+		{"other tenant refused", otherTenant, codes.NotFound},
+		{"own volume is a no-op", enforcedTenant, codes.OK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			vendor := &fakeVendorController{}
+			socket := startFakeVendorController(t, vendor)
+			vol := tenantVolume("vol-n", tc.owner)
+			vol.Backend = "vast"
+			vol.Protocol = "nfs"
+			vc := &mockVolumeClient{getVolumeFn: getVolumeReturning(vol)}
+			cs := newTenantController(vc, map[string]string{"vast": socket, "vast/nfs": "none"})
+
+			_, err := cs.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
+				VolumeId:         "vol-n",
+				NodeId:           "node-1",
+				VolumeCapability: singleCap(),
+				VolumeContext: map[string]string{
+					"osac.backend":   "vast",
+					"osac.volume-id": "vendor-vol-n",
+					"osac.protocol":  "nfs",
+				},
+			})
+			if tc.wantCode == codes.OK {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			} else {
+				assertCode(t, err, tc.wantCode)
+			}
+			if vendor.lastPublish() != nil {
+				t.Error("vendor must not receive a publish request")
+			}
+		})
+	}
+}
+
 // PV attributes are guest-controlled: with a tenant configured, publish uses
 // the backend, vendor volume ID and vendor context recorded in fulfillment.
 func TestTenant_PublishIgnoresForgedVolumeContext(t *testing.T) {

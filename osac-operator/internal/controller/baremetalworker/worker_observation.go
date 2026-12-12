@@ -29,12 +29,16 @@ type bmiGetResult struct {
 // mutation: a create/delete/bind ends the invocation and a fresh observation
 // supplies the next one.
 type workerObservation struct {
-	byID                   map[string]*privatev1.BareMetalInstance
-	byName                 map[string][]*privatev1.BareMetalInstance
-	gets                   map[string]bmiGetResult
-	agents                 *unstructured.UnstructuredList
-	networkAttachments     map[string]*v1alpha1.NetworkAttachment
-	networkAttachmentsByID map[string][]*v1alpha1.NetworkAttachment
+	byID   map[string]*privatev1.BareMetalInstance
+	byName map[string][]*privatev1.BareMetalInstance
+	gets   map[string]bmiGetResult
+	agents *unstructured.UnstructuredList
+	// networkAttachmentListErr means the attachment index is incomplete.
+	// Independent lifecycle work may proceed, but network correlation and
+	// approval must fail closed until a complete attachment index is observed.
+	networkAttachmentListErr error
+	networkAttachments       map[string]*v1alpha1.NetworkAttachment
+	networkAttachmentsByID   map[string][]*v1alpha1.NetworkAttachment
 }
 
 func indexWorkerBMIs(bmis []*privatev1.BareMetalInstance) *workerObservation {
@@ -118,7 +122,9 @@ func (r *Reconciler) observeWorkerResources(ctx context.Context, co *v1alpha1.Cl
 	deleting := !co.DeletionTimestamp.IsZero()
 	if co.Spec.SupportsAutomaticCaaSEndpoints && !deleting && r.NetworkingProvisioningEnabled {
 		if err := r.observeWorkerNetworkAttachments(ctx, o); err != nil {
-			return nil, ctrl.Result{}, err
+			// Attachment observations are needed for correlation/approval, but
+			// not for the independent existing-worker lifecycle stages below.
+			o.networkAttachmentListErr = err
 		}
 	}
 	o.agents, err = r.listAgents(ctx, co)

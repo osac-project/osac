@@ -32,6 +32,18 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	if observed.networkAttachmentListErr != nil {
+		// Registration expiry needs only its saved deadline, not the incomplete
+		// attachment index. Persist expired workers before lifecycle work; the
+		// status write is its own reconcile boundary.
+		timedOut := r.checkAgentRegistrationTimeout(ctx, co, workers, observed, time.Now())
+		if !workerSlicesEqual(co.Status.Workers, timedOut) {
+			if err := r.updateWorkerStatusWithAgent(ctx, co, timedOut); err != nil {
+				return ctrl.Result{}, err
+			}
+			return workerBoundaryRequeue(), nil
+		}
+	}
 	if !workerSlicesEqual(co.Status.Workers, workers) {
 		if err := r.updateWorkerStatus(ctx, co, workers); err != nil {
 			return ctrl.Result{}, err
@@ -60,7 +72,17 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 	// At most one Create for the selected due slot, with image, ignition and
 	// instance type resolved only now, from the observation made above.
 	creationStart := time.Now()
-	created, creationRes, creationErr := r.reconcileWorkerCreation(ctx, co, cluster, observed, infra, infraRes)
+	var created bool
+	var creationRes ctrl.Result
+	var creationErr error
+	if observed.networkAttachmentListErr != nil {
+		// Creation may consume attachment-index evidence. Do not create from an
+		// incomplete snapshot; surface the deferred error after independent
+		// lifecycle work has had a chance to converge.
+		creationErr = observed.networkAttachmentListErr
+	} else {
+		created, creationRes, creationErr = r.reconcileWorkerCreation(ctx, co, cluster, observed, infra, infraRes)
+	}
 	if created {
 		return creationRes, creationErr
 	}
@@ -127,6 +149,15 @@ func (r *Reconciler) finishWorkerConvergence(ctx context.Context, co *v1alpha1.C
 	}
 	workers, res, err := r.reconcileObservedAgents(ctx, co, co.Status.Workers, observed)
 	if err != nil {
+		// A deferred observation error returns a usable worker slice only after
+		// applying timeouts. Save that independent status transition before
+		// surfacing the index failure; other errors fail closed as before.
+		if workers != nil && !workerSlicesEqual(co.Status.Workers, workers) {
+			if err := r.updateWorkerStatusWithAgent(ctx, co, workers); err != nil {
+				return ctrl.Result{}, err
+			}
+			return workerBoundaryRequeue(), nil
+		}
 		return ctrl.Result{}, err
 	}
 

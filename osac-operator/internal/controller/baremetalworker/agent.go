@@ -72,6 +72,12 @@ func (r *Reconciler) reconcileObservedAgents(
 	ctx context.Context, co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus, o *workerObservation,
 ) ([]v1alpha1.WorkerStatus, ctrl.Result, error) {
 	workers = append([]v1alpha1.WorkerStatus(nil), workers...)
+	if o.networkAttachmentListErr != nil {
+		// Agent correlation and approval consume the complete attachment index.
+		// Keep them fail-closed, but still apply the stored durable deadline.
+		workers = r.checkAgentRegistrationTimeout(ctx, co, workers, o, time.Now())
+		return workers, ctrl.Result{}, o.networkAttachmentListErr
+	}
 	var proofErr error
 	expiryChanged := false
 	if co.Spec.SupportsAutomaticCaaSEndpoints {

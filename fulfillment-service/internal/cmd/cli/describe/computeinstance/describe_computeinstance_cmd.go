@@ -85,31 +85,98 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	return renderComputeInstance(c.console, matched)
 }
 
+func displayNameOrID(name, id string) string {
+	if name != "" {
+		return name
+	}
+	if id != "" {
+		return id
+	}
+	return "-"
+}
+
+func collectIPs(getIP func(int) string, n int) []string {
+	ips := make([]string, 0, n)
+	seen := map[string]struct{}{}
+	for i := 0; i < n; i++ {
+		ip := getIP(i)
+		if ip == "" {
+			continue
+		}
+		if _, ok := seen[ip]; ok {
+			continue
+		}
+		seen[ip] = struct{}{}
+		ips = append(ips, ip)
+	}
+	return ips
+}
+
+func displayInternalIPs(status *publicv1.ComputeInstanceStatus) string {
+	if status == nil {
+		return "-"
+	}
+	// Prefer tenant subnet attachment IPs when present (matches UI). Fall back
+	// to status.interfaces for default/pod-network installs with no attachment IP.
+	attachments := status.GetComputeNetworkAttachmentStatuses()
+	ips := collectIPs(func(i int) string { return attachments[i].GetIpAddress() }, len(attachments))
+	if len(ips) == 0 {
+		ifaces := status.GetInterfaces()
+		ips = collectIPs(func(i int) string { return ifaces[i].GetIpAddress() }, len(ifaces))
+	}
+	if len(ips) == 0 {
+		return "-"
+	}
+	return strings.Join(ips, ", ")
+}
+
 func renderComputeInstance(w io.Writer, ci *publicv1.ComputeInstance) error {
 	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+
+	name := displayNameOrID(ci.GetMetadata().GetName(), "")
 	catalogItem := "-"
+	instanceType := "-"
+	diskImage := "-"
 	if ci.Spec != nil {
 		if ref := ci.Spec.GetCatalogItem(); ref != nil {
-			if ref.GetName() != "" {
-				catalogItem = ref.GetName()
-			} else if ref.GetId() != "" {
-				catalogItem = ref.GetId()
-			}
+			catalogItem = displayNameOrID(ref.GetName(), ref.GetId())
+		}
+		if ref := ci.Spec.GetInstanceType(); ref != nil {
+			instanceType = displayNameOrID(ref.GetName(), ref.GetId())
+		}
+		if ref := ci.Spec.GetDiskImage(); ref != nil {
+			diskImage = displayNameOrID(ref.GetName(), ref.GetId())
+		}
+	}
+	internalIP := displayInternalIPs(ci.Status)
+	externalIP := "-"
+	if ci.Status != nil {
+		if ip := ci.Status.GetExternalIpAddress(); ip != "" {
+			externalIP = ip
 		}
 	}
 	state := "-"
 	if ci.Status != nil {
-		state = ci.Status.State.String()
-		state = strings.TrimPrefix(state, "COMPUTE_INSTANCE_STATE_")
+		state = strings.TrimPrefix(ci.Status.State.String(), "COMPUTE_INSTANCE_STATE_")
 	}
-	if _, err := fmt.Fprintf(writer, "ID:\t%s\n", ci.Id); err != nil {
-		return err
+
+	rows := []struct {
+		label string
+		value string
+	}{
+		{"ID", ci.Id},
+		{"Name", name},
+		{"Catalog Item", catalogItem},
+		{"Instance Type", instanceType},
+		{"Disk Image", diskImage},
+		{"Internal IP", internalIP},
+		{"External IP", externalIP},
+		{"State", state},
 	}
-	if _, err := fmt.Fprintf(writer, "Catalog Item:\t%s\n", catalogItem); err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(writer, "State:\t%s\n", state); err != nil {
-		return err
+	for _, row := range rows {
+		if _, err := fmt.Fprintf(writer, "%s:\t%s\n", row.label, row.value); err != nil {
+			return err
+		}
 	}
 	if ci.Status != nil && ci.Status.GetLastRestartedAt() != nil {
 		if _, err := fmt.Fprintf(writer, "Last Restarted At:\t%s\n", ci.Status.GetLastRestartedAt().AsTime().Format(time.RFC3339)); err != nil {
@@ -189,12 +256,18 @@ Last Provisioning Failure Message: Provisioning failed.
 
 Missing or legacy failure fields add no failure rows. A legacy scheduled retry
 can still show {{ bt }}Provisioning: Retrying{{ bt }} without failure details.
-An instance with neither retry nor failure fields shows only its existing details, for example:
+An instance with neither retry nor failure fields shows its identity and network
+details, for example:
 
 {{ bt 3 }}text
-ID:           my-vm
-Catalog Item: small
-State:        STARTING
+ID:            my-vm-id
+Name:          my-vm
+Catalog Item:  small
+Instance Type: cx2.2xlarge
+Disk Image:    rhel-9
+Internal IP:   10.0.0.5
+External IP:   203.0.113.10
+State:         STARTING
 {{ bt 3 }}
 
 After the provisioning job succeeds, retry and failure rows disappear even while
@@ -202,9 +275,14 @@ After the provisioning job succeeds, retry and failure rows disappear even while
 The existing state remains independent, for example:
 
 {{ bt 3 }}text
-ID:           my-vm
-Catalog Item: small
-State:        STARTING
+ID:            my-vm-id
+Name:          my-vm
+Catalog Item:  small
+Instance Type: cx2.2xlarge
+Disk Image:    rhel-9
+Internal IP:   10.0.0.5
+External IP:   203.0.113.10
+State:         STARTING
 {{ bt 3 }}
 
 Failure presence and message text alone never imply retry. Failure timestamps use RFC 3339.

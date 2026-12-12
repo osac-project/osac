@@ -3937,6 +3937,84 @@ var _ = Describe("Storage Controller", func() {
 				"a catalog resolved from the cached snapshot must still launch the delete job")
 		})
 
+		It("polls CaaS teardown without retrying a failed job until backend connections return", func() {
+			tenantName := "caas-blocked-deprovision-no-connections"
+			createReadyTenantForStorage(ctx, tenantName, testNamespace)
+			co := createReadyClusterOrderFor(tenantName, "caas-blocked-deprovision-no-connections-co")
+			controllerutil.AddFinalizer(co, clusterStorageFinalizer)
+			Expect(k8sClient.Update(ctx, co)).To(Succeed())
+			co.Status.ClusterStorageJobs = []v1alpha1.JobStatus{{
+				JobID:                  "blocking-deprovision",
+				Type:                   v1alpha1.JobTypeDeprovision,
+				State:                  v1alpha1.JobStateRunning,
+				BlockDeletionOnFailure: true,
+				Timestamp:              metav1.NewTime(time.Now().Add(-time.Hour)),
+			}}
+			Expect(k8sClient.Status().Update(ctx, co)).To(Succeed())
+			createCaaSKubeconfig(co, "blocked-deprov")
+
+			triggered := 0
+			polled := 0
+			jobState := v1alpha1.JobStateFailed
+			provider := &mockProvisioningProvider{
+				name: "caas-mock",
+				getDeprovisionStatusFunc: func(context.Context, client.Object, string) (provisioning.ProvisionStatus, error) {
+					polled++
+					return provisioning.ProvisionStatus{State: jobState}, nil
+				},
+				triggerDeprovisionFunc: func(context.Context, client.Object, []v1alpha1.JobStatus) (*provisioning.DeprovisionResult, error) {
+					triggered++
+					return &provisioning.DeprovisionResult{
+						Action:                 provisioning.DeprovisionTriggered,
+						JobID:                  "replacement-deprovision",
+						BlockDeletionOnFailure: true,
+					}, nil
+				},
+			}
+			r := newCaaSReconciler(provider)
+			r.Client = k8sClient
+			tenant := &v1alpha1.Tenant{ObjectMeta: metav1.ObjectMeta{Name: tenantName}}
+			result, err := r.handleCaaSDelete(ctx, tenant, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(polled).To(Equal(1))
+			Expect(triggered).To(BeZero(), "a replacement job must not run without its backend inputs")
+
+			updated := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updated)).To(Succeed())
+			Expect(updated.Finalizers).To(ContainElement(clusterStorageFinalizer))
+			Expect(updated.Status.ClusterStorageJobs).To(HaveLen(1))
+			Expect(updated.Status.ClusterStorageJobs[0].JobID).To(Equal("blocking-deprovision"))
+			Expect(updated.Status.ClusterStorageJobs[0].State).To(Equal(v1alpha1.JobStateFailed))
+
+			result, err = r.handleCaaSDelete(ctx, tenant, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(polled).To(Equal(1))
+			Expect(triggered).To(BeZero())
+
+			restoredCtx := provisioning.WithStorageBackendConnections(ctx, map[string]provisioning.BackendConnection{
+				"backend-vast": {Endpoint: "vast.example.com"},
+			})
+			result, err = r.handleCaaSDelete(restoredCtx, tenant, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(Equal(pollInterval))
+			Expect(triggered).To(Equal(1))
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updated)).To(Succeed())
+			replacement := provisioning.FindLatestJobByType(updated.Status.ClusterStorageJobs, v1alpha1.JobTypeDeprovision)
+			Expect(replacement).NotTo(BeNil())
+			Expect(replacement.JobID).To(Equal("replacement-deprovision"))
+
+			jobState = v1alpha1.JobStateSucceeded
+			result, err = r.handleCaaSDelete(ctx, tenant, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(BeZero())
+			Expect(polled).To(Equal(2))
+			Expect(triggered).To(Equal(1))
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updated)).To(Succeed())
+			Expect(updated.Finalizers).NotTo(ContainElement(clusterStorageFinalizer))
+		})
+
 		It("does not add the storage finalizer when a refreshed ClusterOrder is already ready", func() {
 			tenantName := "caas-finalizer-refresh-ready"
 			co := createReadyClusterOrderFor(tenantName, "caas-finalizer-refresh-ready")
@@ -4105,13 +4183,19 @@ var _ = Describe("Storage Controller", func() {
 			createReadyTenantForStorage(ctx, tenantName, testNamespace)
 			createCaaSTierHubSecret(tenantName)
 			co := createReadyClusterOrderFor(tenantName, "caas-nosc-co-trigger")
+			createCaaSKubeconfig(co, "caas-nosc-trigger")
 
 			r := newCaaSTierReconciler(&mockProvisioningProvider{name: "caas-mock"})
 			nn := types.NamespacedName{Name: tenantName, Namespace: testNamespace}
 			_, err := r.Reconcile(ctx, storageReconcileRequest(nn))
 			Expect(err).NotTo(HaveOccurred())
 
-			expectCaaSTriggered(co)
+			updatedCO := &v1alpha1.ClusterOrder{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(co), updatedCO)).To(Succeed())
+			Expect(updatedCO.Finalizers).To(ContainElement(clusterStorageFinalizer))
+			Expect(updatedCO.Status.ClusterStorageJobs).To(HaveLen(1))
+			Expect(updatedCO.Status.ClusterStorageJobs[0].ConfigVersion).NotTo(BeEmpty(),
+				"CaaS provision jobs must record the resolved tier catalog version")
 		})
 
 		It("should trigger CaaS provisioning when VMaaS StorageClasses are ambiguous", func() {
@@ -7620,5 +7704,20 @@ var _ = Describe("Storage Controller", func() {
 				}))
 			}, 10*time.Second, 100*time.Millisecond).Should(Succeed())
 		})
+	})
+})
+
+var _ = Describe("CaaS deprovisioning without backend connections", func() {
+	It("continues polling an active deprovision job", func() {
+		jobs := []v1alpha1.JobStatus{{
+			JobID: "cluster-storage-deprovision",
+			Type:  v1alpha1.JobTypeDeprovision,
+			State: v1alpha1.JobStateRunning,
+		}}
+		Expect(shouldSkipCaaSDeprovisioningWithoutConnections(context.Background(), jobs)).To(BeFalse())
+	})
+
+	It("skips deprovisioning when no job is active", func() {
+		Expect(shouldSkipCaaSDeprovisioningWithoutConnections(context.Background(), nil)).To(BeTrue())
 	})
 })

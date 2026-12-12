@@ -367,7 +367,7 @@ unit-tests-e2e-policy:
 # Offline preflight and metering reader rendering, the preflight harness, and stubbed Kind runner checks.
 # Preflight rendering also covers the osac-aap and osac-csi-driver hook Jobs.
 unit-tests-osac-installer:
-  - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-*.py,osac-installer/scripts/test-kind-runtime.py,osac-installer/scripts/dev-full/**,osac-installer/scripts/lib.sh,osac-aap/charts/**,osac-csi-driver/charts/**,osac-metering/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-installer/charts/**,osac-installer/Makefile,osac-installer/scripts/test-preflight-*.py,osac-installer/scripts/test-vendor-csi-tls-render.py,osac-installer/scripts/test-kind-runtime.py,osac-installer/scripts/dev-full/**,osac-installer/scripts/lib.sh,osac-aap/charts/**,osac-csi-driver/charts/**,osac-operator/charts/operator/**,osac-metering/charts/**,.github/workflows/tests.yml,.github/ci-tests.yml}'
 unit-tests-caas-integration:
   - '{tests/integration/caas/**,fulfillment-service/**,osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 # The conformance suite's own unit tests (tests/conformance/unit/**). The runner imports the shared E2E core helpers
@@ -400,7 +400,7 @@ integration-tests-caas:
 integration-tests-fulfillment-service:
   - '{fulfillment-service/**,bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 integration-tests-osac-operator:
-  - '{osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,osac-installer/**,tests/contract/network-task/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,osac-installer/**,osac-csi-driver/charts/csi-backends/**,tests/contract/network-task/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 integration-tests-bare-metal-fulfillment-operator:
   - '{bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/workflows/bmf-integration-tests.yml,.github/ci-tests.yml}'
 integration-tests-osac-aap:

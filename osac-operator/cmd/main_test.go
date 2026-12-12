@@ -640,6 +640,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 				"vast/nfs": "vast-nfs.svc:50051",
 				"netapp":   "netapp.svc:50052",
 			},
+			"",
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(2))
@@ -664,6 +665,12 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 		}))
 	})
 
+	It("preserves a VAST block-only scoped route", func() {
+		Expect(vastVendorControllerEndpoints(map[string]string{
+			"vast/block": "vast-block.svc:50051",
+		})).To(Equal(map[string]string{"vast/block": "vast-block.svc:50051"}))
+	})
+
 	It("registers VAST when only a protocol-specific controller endpoint is configured", func() {
 		client := fake.NewClientBuilder().Build()
 		registry, err := newVendorProvisionerRegistry(
@@ -671,11 +678,15 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 			client,
 			"osac-system",
 			map[string]string{"vast/nfs": "vast-nfs.svc:50051"},
+			"",
 		)
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(1))
 		Expect(registry["vast"]).To(BeAssignableToTypeOf(&controller.VastVendorProvisioner{}))
+		provisioner := registry["vast"].(*controller.VastVendorProvisioner)
+		Expect(provisioner.ValidateRoute("vast", osacv1alpha1.VolumeProtocolNFS)).
+			To(MatchError(controller.ErrVendorCSITrustUnavailable))
 	})
 
 	It("registers VAST when only the explicit block controller endpoint is configured", func() {
@@ -685,6 +696,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 			client,
 			"osac-system",
 			map[string]string{"vast/block": "vast-block.svc:50051"},
+			"",
 		)
 
 		Expect(err).ToNot(HaveOccurred())
@@ -695,7 +707,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 	It("registers one VAST provisioner for the block and NFS routes", func() {
 		client := fake.NewClientBuilder().Build()
 		registry, err := newVendorProvisionerRegistry(client, client, "osac-system",
-			map[string]string{"vast": "vast-block.svc:50051", "vast/nfs": "vast-nfs.svc:50052"})
+			map[string]string{"vast": "vast-block.svc:50051", "vast/nfs": "vast-nfs.svc:50052"}, "")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(1))
 		Expect(registry["vast"]).To(BeAssignableToTypeOf(&controller.VastVendorProvisioner{}))
@@ -704,7 +716,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 	It("registers VAST from a protocol route and LVMS together", func() {
 		client := fake.NewClientBuilder().Build()
 		registry, err := newVendorProvisionerRegistry(client, client, "osac-system",
-			map[string]string{"vast/nfs": "vast-nfs.svc:50051", "lvms": "none"})
+			map[string]string{"vast/nfs": "vast-nfs.svc:50051", "lvms": "none"}, "")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(2))
 		Expect(registry["vast"]).To(BeAssignableToTypeOf(&controller.VastVendorProvisioner{}))
@@ -714,7 +726,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 	It("seeds an unimplemented provider once for a protocol route", func() {
 		client := fake.NewClientBuilder().Build()
 		registry, err := newVendorProvisionerRegistry(client, client, "osac-system",
-			map[string]string{"netapp/nfs": "netapp-nfs.svc:50051"})
+			map[string]string{"netapp/nfs": "netapp-nfs.svc:50051"}, "")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(1))
 		provisioner, ok := registry["netapp"]
@@ -729,6 +741,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 			client,
 			"osac-system",
 			map[string]string{"lvms": "none"},
+			"",
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(1))
@@ -742,6 +755,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 			client,
 			"",
 			map[string]string{"lvms": "none", "vast": "vast.svc:50051"},
+			"",
 		)
 
 		Expect(err).To(MatchError(ContainSubstring("storage config namespace is required")))
@@ -757,6 +771,7 @@ var _ = Describe("newVendorProvisionerRegistry", func() {
 			client,
 			"osac-system",
 			map[string]string{"netapp": "netapp.svc:50052"},
+			"",
 		)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(registry).To(HaveLen(1))

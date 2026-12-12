@@ -494,22 +494,34 @@ func updateProvisionJobFromDeprovisionResultForTarget(jobs *[]v1alpha1.JobStatus
 // controller can proceed with finalizer removal.
 func RunDeprovisioningLifecycle(ctx context.Context, provider ProvisioningProvider, resource client.Object,
 	jobs *[]v1alpha1.JobStatus, maxHistory int, pollInterval time.Duration) (ctrl.Result, bool, error) {
-	return runDeprovisioningLifecycleForTarget(ctx, provider, resource, jobs, "", maxHistory, pollInterval)
+	return runDeprovisioningLifecycleForTarget(ctx, provider, resource, jobs, "", maxHistory, pollInterval, true)
+}
+
+// PollDeprovisioningWithoutLaunch updates the existing job while launch inputs
+// are unavailable. A blocking failure remains pending until the caller can retry.
+func PollDeprovisioningWithoutLaunch(ctx context.Context, provider ProvisioningProvider, resource client.Object,
+	jobs *[]v1alpha1.JobStatus, pollInterval time.Duration) (ctrl.Result, bool, error) {
+	return runDeprovisioningLifecycleForTarget(ctx, provider, resource, jobs, "", 0, pollInterval, false)
 }
 
 // runDeprovisioningLifecycleForTarget is RunDeprovisioningLifecycle scoped to
 // a single job target, driven from only that target's own deprovision job
 // history.
 func runDeprovisioningLifecycleForTarget(ctx context.Context, provider ProvisioningProvider, resource client.Object,
-	jobs *[]v1alpha1.JobStatus, target string, maxHistory int, pollInterval time.Duration) (ctrl.Result, bool, error) {
+	jobs *[]v1alpha1.JobStatus, target string, maxHistory int, pollInterval time.Duration, canLaunch bool,
+) (ctrl.Result, bool, error) {
 	latestDeprovisionJob := FindLatestJobByTypeAndTarget(*jobs, v1alpha1.JobTypeDeprovision, target)
 
 	if !HasJobID(latestDeprovisionJob) {
+		if !canLaunch {
+			return ctrl.Result{RequeueAfter: pollInterval}, false, nil
+		}
 		result, err := triggerDeprovisionJobForTarget(ctx, provider, resource, jobs, target, maxHistory, pollInterval)
 		return result, false, err
 	}
 
-	return pollDeprovisionJobForTarget(ctx, provider, resource, jobs, target, latestDeprovisionJob, maxHistory, pollInterval)
+	return pollDeprovisionJobForTarget(ctx, provider, resource, jobs, target,
+		latestDeprovisionJob, maxHistory, pollInterval, canLaunch)
 }
 
 // PollDeprovisionJob polls the status of an existing deprovision job.
@@ -519,17 +531,21 @@ func runDeprovisioningLifecycleForTarget(ctx context.Context, provider Provision
 // after exponential backoff rather than blocking forever.
 func PollDeprovisionJob(ctx context.Context, provider ProvisioningProvider, resource client.Object,
 	jobs *[]v1alpha1.JobStatus, latestDeprovisionJob *v1alpha1.JobStatus, maxHistory int, pollInterval time.Duration) (ctrl.Result, bool, error) {
-	return pollDeprovisionJobForTarget(ctx, provider, resource, jobs, "", latestDeprovisionJob, maxHistory, pollInterval)
+	return pollDeprovisionJobForTarget(ctx, provider, resource, jobs, "",
+		latestDeprovisionJob, maxHistory, pollInterval, true)
 }
 
 // pollDeprovisionJobForTarget is PollDeprovisionJob scoped to a single job target.
 func pollDeprovisionJobForTarget(ctx context.Context, provider ProvisioningProvider, resource client.Object,
-	jobs *[]v1alpha1.JobStatus, target string, latestDeprovisionJob *v1alpha1.JobStatus, maxHistory int, pollInterval time.Duration) (ctrl.Result, bool, error) {
+	jobs *[]v1alpha1.JobStatus, target string, latestDeprovisionJob *v1alpha1.JobStatus, maxHistory int,
+	pollInterval time.Duration, canLaunch bool,
+) (ctrl.Result, bool, error) {
 	log := ctrllog.FromContext(ctx)
 
 	if latestDeprovisionJob.State.IsTerminal() {
 		if !latestDeprovisionJob.State.IsSuccessful() && latestDeprovisionJob.BlockDeletionOnFailure {
-			return handleDeprovisionBackoffForTarget(ctx, provider, resource, jobs, target, latestDeprovisionJob, maxHistory, pollInterval)
+			return handleDeprovisionBackoffForTarget(ctx, provider, resource, jobs, target,
+				latestDeprovisionJob, maxHistory, pollInterval, canLaunch)
 		}
 		return ctrl.Result{}, true, nil
 	}
@@ -558,14 +574,20 @@ func pollDeprovisionJobForTarget(ctx context.Context, provider ProvisioningProvi
 	}
 
 	if !status.State.IsSuccessful() && latestDeprovisionJob.BlockDeletionOnFailure {
-		return handleDeprovisionBackoffForTarget(ctx, provider, resource, jobs, target, latestDeprovisionJob, maxHistory, pollInterval)
+		return handleDeprovisionBackoffForTarget(ctx, provider, resource, jobs, target,
+			latestDeprovisionJob, maxHistory, pollInterval, canLaunch)
 	}
 
 	return ctrl.Result{}, true, nil
 }
 
 func handleDeprovisionBackoffForTarget(ctx context.Context, provider ProvisioningProvider, resource client.Object,
-	jobs *[]v1alpha1.JobStatus, target string, latestJob *v1alpha1.JobStatus, maxHistory int, pollInterval time.Duration) (ctrl.Result, bool, error) {
+	jobs *[]v1alpha1.JobStatus, target string, latestJob *v1alpha1.JobStatus, maxHistory int,
+	pollInterval time.Duration, canLaunch bool,
+) (ctrl.Result, bool, error) {
+	if !canLaunch {
+		return ctrl.Result{RequeueAfter: pollInterval}, false, nil
+	}
 	log := ctrllog.FromContext(ctx)
 	backoff := computeDeprovisionBackoffForTarget(*jobs, target)
 	elapsed := time.Since(latestJob.Timestamp.Time)

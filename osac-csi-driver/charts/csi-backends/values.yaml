@@ -29,6 +29,23 @@ vast:
       enabled: false
     nfs:
       enabled: false
+      networkPolicy:
+        # Namespace of the OSAC operator Helm release.
+        operatorNamespace: osac
+      tls:
+        # Leave empty for an OpenShift service-serving certificate.
+        existingSecret: ""
+      haproxy:
+        image:
+          repository: registry.access.redhat.com/hi/haproxy
+          tag: 3.0.32-1796945064
+          pullPolicy: IfNotPresent
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            memory: 128Mi
   config:
     # X_CSI_MODE for the vendor controller:
     #   "controller"           -> controller-only; the operator issues only

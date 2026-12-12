@@ -21,11 +21,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	grpcstatus "google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -40,6 +40,10 @@ const bytesPerGiB = 1024 * 1024 * 1024
 // maxCapacityGiB is the largest requested capacity that can be converted to
 // bytes without overflowing the signed CSI capacity field.
 const maxCapacityGiB = (1<<63 - 1) / bytesPerGiB
+
+// vastNFSCSIRPCTimeout bounds NFS controller RPCs so a stalled backend cannot
+// hold a reconcile worker until the proxy's connection idle timeout.
+const vastNFSCSIRPCTimeout = 2 * time.Minute
 
 // Hub Secret keys (Secret "vast-tenant-config-<tenant>"), populated during VAST
 // tenant onboarding. Kept in sync with the reader in osac-aap's vast_storage
@@ -86,7 +90,7 @@ type vendorCSIClient interface {
 // vendorDialer opens a connection to a vendor CSI controller endpoint and
 // returns a client plus a close function. It is a seam for testing: production
 // uses dialVendorController; tests inject a fake.
-type vendorDialer func(ctx context.Context, endpoint string) (vendorCSIClient, func() error, error)
+type vendorDialer func(endpoint string, protocol v1alpha1.VolumeProtocol) (vendorCSIClient, func() error, error)
 
 // VastVendorProvisioner is the production VendorProvisioner. It provisions
 // volumes by calling a vendor CSI controller (deployed per backend, e.g. the
@@ -121,6 +125,7 @@ type VastVendorProvisioner struct {
 	// Keys are "<provider>/<protocol>" (e.g. "vast/nfs"); a bare "<provider>"
 	// key is accepted for block volumes.
 	endpoints map[string]string
+	nfsCAFile string
 	dial      vendorDialer
 }
 
@@ -140,7 +145,7 @@ var nfsVendorContextKeys = []string{
 // invalid configuration: at least one provider->endpoint mapping is required so
 // the operator errors loudly at startup rather than running degraded and
 // leaving volumes stuck in Progressing.
-func NewVastVendorProvisioner(reader client.Reader, configNamespace string, endpoints map[string]string) (*VastVendorProvisioner, error) {
+func NewVastVendorProvisioner(reader client.Reader, configNamespace string, endpoints map[string]string, nfsCAFile string) (*VastVendorProvisioner, error) {
 	if reader == nil {
 		return nil, fmt.Errorf("client reader is required")
 	}
@@ -150,12 +155,14 @@ func NewVastVendorProvisioner(reader client.Reader, configNamespace string, endp
 	if len(endpoints) == 0 {
 		return nil, fmt.Errorf("at least one vendor controller endpoint (provider=endpoint) must be configured")
 	}
-	return &VastVendorProvisioner{
+	provisioner := &VastVendorProvisioner{
 		reader:          reader,
 		configNamespace: configNamespace,
 		endpoints:       endpoints,
-		dial:            dialVendorController,
-	}, nil
+		nfsCAFile:       nfsCAFile,
+	}
+	provisioner.dial = provisioner.dialVendorController
+	return provisioner, nil
 }
 
 // tenantCreds holds the per-tenant values read from the hub Secret.
@@ -198,7 +205,7 @@ func (p *VastVendorProvisioner) createBlockVolume(ctx context.Context, req Vendo
 		return VendorCreateVolumeResponse{}, err
 	}
 
-	cli, closeConn, err := p.dial(ctx, endpoint)
+	cli, closeConn, err := p.dial(endpoint, req.Protocol)
 	if err != nil {
 		return VendorCreateVolumeResponse{}, fmt.Errorf("dial vendor controller %q: %w", endpoint, err)
 	}
@@ -274,7 +281,7 @@ func (p *VastVendorProvisioner) createNFSVolume(ctx context.Context, req VendorC
 		return VendorCreateVolumeResponse{}, err
 	}
 
-	cli, closeConn, err := p.dial(ctx, endpoint)
+	cli, closeConn, err := p.dial(endpoint, req.Protocol)
 	if err != nil {
 		return VendorCreateVolumeResponse{}, fmt.Errorf("dial vendor controller %q: %w", endpoint, err)
 	}
@@ -290,7 +297,9 @@ func (p *VastVendorProvisioner) createNFSVolume(ctx context.Context, req VendorC
 		params["qos_policy"] = nfsParams.QoSPolicy
 	}
 
-	resp, err := cli.CreateVolume(ctx, &csi.CreateVolumeRequest{
+	nfsCtx, cancel := context.WithTimeout(ctx, vastNFSCSIRPCTimeout)
+	defer cancel()
+	resp, err := cli.CreateVolume(nfsCtx, &csi.CreateVolumeRequest{
 		Name:               req.Name,
 		CapacityRange:      &csi.CapacityRange{RequiredBytes: req.SizeGiB * bytesPerGiB},
 		VolumeCapabilities: []*csi.VolumeCapability{mountVolumeCapability(req.AccessMode)},
@@ -310,6 +319,12 @@ func (p *VastVendorProvisioner) createNFSVolume(ctx context.Context, req VendorC
 		if value, ok := vol.GetVolumeContext()[key]; ok {
 			vendorContext[key] = value
 		}
+	}
+	// VAST CSI v2.6.8 omits this key from volume_context when the requested
+	// value is false. Its node plugin defaults a missing key to true, so preserve
+	// the explicit setting that was sent with CreateVolume.
+	if nfsParams.VipPoolFQDN != "" {
+		vendorContext["vip_pool_fqdn_random_prefix"] = "false"
 	}
 	return VendorCreateVolumeResponse{
 		VendorVolumeID: vol.GetVolumeId(),
@@ -405,13 +420,19 @@ func (p *VastVendorProvisioner) DeleteVolume(ctx context.Context, req VendorDele
 		csiSecrets = creds.csiSecrets(req.Tenant)
 	}
 
-	cli, closeConn, err := p.dial(ctx, endpoint)
+	cli, closeConn, err := p.dial(endpoint, protocol)
 	if err != nil {
 		return fmt.Errorf("dial vendor controller %q: %w", endpoint, err)
 	}
 	defer closeVendorConnection(ctx, closeConn)
 
-	_, err = cli.DeleteVolume(ctx, &csi.DeleteVolumeRequest{
+	deleteCtx := ctx
+	if protocol == v1alpha1.VolumeProtocolNFS {
+		var cancel context.CancelFunc
+		deleteCtx, cancel = context.WithTimeout(ctx, vastNFSCSIRPCTimeout)
+		defer cancel()
+	}
+	_, err = cli.DeleteVolume(deleteCtx, &csi.DeleteVolumeRequest{
 		VolumeId: req.VendorVolumeID,
 		Secrets:  csiSecrets,
 	})
@@ -468,10 +489,12 @@ func (p *VastVendorProvisioner) endpointFor(provider string, protocol v1alpha1.V
 	return "", fmt.Errorf("%w for %q", ErrVendorControllerEndpointNotConfigured, key)
 }
 
-// ValidateRoute checks that a provider/protocol route is configured without
-// opening a connection to the vendor controller.
+// ValidateRoute checks local route configuration and NFS trust without making a network request.
 func (p *VastVendorProvisioner) ValidateRoute(provider string, protocol v1alpha1.VolumeProtocol) error {
-	_, err := p.endpointFor(provider, protocol)
+	endpoint, err := p.endpointFor(provider, protocol)
+	if err == nil && protocol == v1alpha1.VolumeProtocolNFS {
+		_, err = p.transportCredentials(endpoint, protocol)
+	}
 	return err
 }
 
@@ -570,11 +593,12 @@ func toCSIAccessMode(mode v1alpha1.VolumeAccessMode) csi.VolumeCapability_Access
 	}
 }
 
-// dialVendorController is the production vendorDialer. The vendor CSI controllers
-// are reached over plaintext in-cluster gRPC (same trust model as the CSI
-// driver's node-plugin proxy).
-func dialVendorController(_ context.Context, endpoint string) (vendorCSIClient, func() error, error) {
-	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(insecure.NewCredentials()))
+func (p *VastVendorProvisioner) dialVendorController(endpoint string, protocol v1alpha1.VolumeProtocol) (vendorCSIClient, func() error, error) {
+	creds, err := p.transportCredentials(endpoint, protocol)
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(creds))
 	if err != nil {
 		return nil, nil, err
 	}

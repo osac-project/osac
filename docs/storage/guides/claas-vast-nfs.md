@@ -443,6 +443,28 @@ Common failures:
 | Pod stuck, `FailedMount` with `connection refused` on a `csi.vast.vastdata.com-nfs` socket | The VAST NFS node plugin is not running on that worker | Tenant: `oc -n osac-csi get daemonset`. CSP if it stays down |
 | Pod stuck, `FailedMount` with `Unavailable`, "storage endpoint is not reachable" | The worker cannot reach or resolve the mount address | CSP: fix routing or DNS. See [driver troubleshooting](../../../osac-csi-driver/README.md#troubleshooting) |
 
+## Updating the OSAC CSI driver on an existing cluster
+
+OSAC installs the driver once per cluster, so an existing cluster keeps its
+driver version when you upgrade OSAC. To move a cluster to the version of the
+upgraded OSAC, the CSP reruns that cluster's CSI install job in AAP.
+
+Find the job on the hub:
+
+```shell
+oc -n <osac-namespace> get cord -l osac.openshift.io/clusterorder-uuid=<cluster id> \
+  -o jsonpath='{.items[0].status.csiInstallJobs[-1:].jobID}{"\n"}'
+```
+
+In AAP, open that job of the `<prefix>-install-cluster-csi` template
+(`osac-install-cluster-csi` by default) and relaunch it. The relaunch reuses the cluster's own inputs. It updates the OSAC CSI
+controller on the hub and the node release on the hosted cluster together,
+keeps the VAST NFS node plugin, and leaves mounted volumes in place. The
+operator does not track a relaunched job; check its result in AAP.
+
+Do not upgrade the node release on the hosted cluster by itself. It must match
+the controller on the hub.
+
 ## Limits
 
 - NFS only. VAST block tiers are not offered on CLaaS clusters.

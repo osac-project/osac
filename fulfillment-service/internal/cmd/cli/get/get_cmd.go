@@ -407,6 +407,12 @@ To watch for changes to objects in real time use the
 {{ binary }} get clusters --watch
 {{ bt 3 }}
 
+The watch uses the effective tenant: an explicit {{ bt }}--tenant{{ bt }} overrides the saved tenant, while an omitted
+flag uses the saved tenant. {{ bt }}--tenant={{ bt }} clears the saved tenant for this invocation. With no effective
+selection, the public stream uses the caller's default tenant and shared events; the private stream keeps its existing
+no-selector behavior. Selecting {{ bt }}shared{{ bt }} watches only shared events. Existing authorization and visibility
+checks still apply.
+
 Compute instance provisioning status is shown separately from its power state:
 
 {{ bt 3 }}shell

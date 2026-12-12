@@ -33,6 +33,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -77,6 +78,7 @@ type privateEventsServerSubscription struct {
 	topics    chan privateEventsServerTopicUpdate
 	filterSrc string
 	filterPrg cel.Program
+	tenant    string
 	stream    grpc.ServerStreamingServer[privatev1.EventsWatchResponse]
 }
 
@@ -270,6 +272,7 @@ func (s *PrivateEventsServer) newSubscription(
 		topics:    make(chan privateEventsServerTopicUpdate, 1),
 		filterSrc: filterSrc,
 		filterPrg: filterPrg,
+		tenant:    request.GetTenant(),
 		stream:    stream,
 	}
 	result.logger.DebugContext(result.ctx, "Created subscription")
@@ -481,6 +484,17 @@ func (s *PrivateEventsServer) publishTopicUpdate(update privateEventsServerTopic
 }
 
 func (s *privateEventsServerSubscription) notifyTopicUpdate(update privateEventsServerTopicUpdate) {
+	if update.err == nil && s.tenant != "" {
+		tenantTopic := s.server.kafkaTopicPrefix + s.tenant
+		sharedTopic := s.server.kafkaTopicPrefix + auth.SharedTenant
+		partitions := make([]privateEventsServerTopicPartition, 0, len(update.partitions))
+		for _, partition := range update.partitions {
+			if partition.topic == tenantTopic || (s.tenant != auth.SharedTenant && partition.topic == sharedTopic) {
+				partitions = append(partitions, partition)
+			}
+		}
+		update.partitions = partitions
+	}
 	select {
 	case s.topics <- update:
 	default:

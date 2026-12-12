@@ -230,11 +230,9 @@ func (c *runnerContext) persistentPreRun(cmd *cobra.Command, args []string) erro
 		return fmt.Errorf("failed to create console: %w", err)
 	}
 
-	// Resolve the effective tenant: flag takes precedence over saved setting.
-	tenant := settings.Tenant()
-	if flags.Changed(tenantFlag) {
-		tenant = c.args.tenant
-	}
+	// Resolve the effective tenant: an explicitly supplied flag takes precedence,
+	// including an empty value that clears the saved tenant for this invocation.
+	tenant := resolveEffectiveTenant(flags.Changed(tenantFlag), c.args.tenant, settings.Tenant())
 
 	// Resolve the effective project: flag takes precedence over saved setting.
 	project := settings.Project()
@@ -248,15 +246,20 @@ func (c *runnerContext) persistentPreRun(cmd *cobra.Command, args []string) erro
 	ctx = logging.LoggerIntoContext(ctx, logger)
 	ctx = config.SettingsIntoContext(ctx, settings)
 	ctx = terminal.ConsoleIntoContext(ctx, console)
-	if tenant != "" {
-		ctx = config.TenantIntoContext(ctx, tenant)
-	}
+	ctx = config.TenantIntoContext(ctx, tenant)
 	if project != "" {
 		ctx = config.ProjectIntoContext(ctx, project)
 	}
 	cmd.SetContext(ctx)
 
 	return nil
+}
+
+func resolveEffectiveTenant(flagChanged bool, flagTenant, savedTenant string) string {
+	if flagChanged {
+		return flagTenant
+	}
+	return savedTenant
 }
 
 // Names of command line flags:
@@ -292,7 +295,9 @@ they are stored in a file named {{ bt }}secrets.json{{ bt }} inside this directo
 const tenantFlagHelp = `
 _NAME_ - Scope operations to the specified tenant. When set, list operations automatically filter by tenant,
 and create operations populate {{ bt }}metadata.tenant{{ bt }} on new objects. If a current tenant has been
-saved with {{ bt }}{{ binary }} tenant <name>{{ bt }}, the flag takes precedence.
+saved with {{ bt }}{{ binary }} tenant <name>{{ bt }}, the flag takes precedence. When omitted, the saved tenant
+is used. Set {{ bt }}--tenant={{ bt }} to clear the saved tenant for this invocation. For {{ bt }}get --watch{{ bt }},
+the selected tenant is passed to the event subscription; without a selection, the endpoint's default behavior applies.
 `
 
 const projectFlagHelp = `

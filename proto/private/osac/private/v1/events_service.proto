@@ -48,14 +48,26 @@ message EventsWatchRequest {
   // - Must start and end with an alphanumeric character.
   //
   // Subscriptions with the same non-empty group share event delivery, allowing multiple clients to divide the work.
-  // Use the same filter for all subscriptions in a group: an event rejected by its assigned subscription isn't sent
-  // to another subscription in that group. Different groups receive events independently.
+  // Use the same filter and tenant for all subscriptions in a group: an event rejected by its assigned subscription
+  // isn't sent to another subscription in that group. Different groups receive events independently.
   //
   // Grouped subscriptions may receive past events, including events produced while clients were disconnected.
   // Clients must tolerate repeated events. Delivery does not acknowledge that the client has processed the event.
   // If absent or empty, the subscription independently watches new events without joining a group.
   optional string group = 2 [
     (cleanapi.field).private = true,
+    (buf.validate.field).string = {
+      max_len: 63,
+      pattern: "^$|^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    }
+  ];
+
+  // Tenant to watch. A non-empty value scopes the stream to that tenant while applying the caller's existing
+  // authorization and visibility. The public stream also includes visible shared events, unless `shared` is selected,
+  // in which case it watches only shared events. An omitted or empty value uses the endpoint's existing no-selector
+  // behavior: the public stream uses the caller's default tenant plus shared, and private consumers retain their
+  // existing behavior. An empty value is not a tenant and does not bypass authorization.
+  optional string tenant = 3 [
     (buf.validate.field).string = {
       max_len: 63,
       pattern: "^$|^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"

@@ -280,15 +280,15 @@ var _ = Describe("Events server visibility", Ordered, func() {
 		return mock
 	}
 
-	// startWatch opens a Watch stream, waits for the subscription to be registered server-side, and returns a
-	// collector that accumulates received events.
-	startWatch := func(server *EventsServer, client publicv1.EventsClient) (collector *eventsCollector,
-		cancel context.CancelFunc) {
+	// startWatchWithRequest opens a Watch stream, waits for the subscription to be registered server-side, and returns
+	// a collector that accumulates received events.
+	startWatchWithRequest := func(server *EventsServer, client publicv1.EventsClient,
+		request *publicv1.EventsWatchRequest) (collector *eventsCollector, cancel context.CancelFunc) {
 		// Start the watch stream. Note that due to the way gRPC works, this will return immediately once the
 		// transport is established, even though the subscription is not yet registered. That is why we need to
 		// explicitly wait for the subscription to be registered.
 		watchCtx, watchCancel := context.WithCancel(context.Background())
-		watchStream, err := client.Watch(watchCtx, publicv1.EventsWatchRequest_builder{}.Build())
+		watchStream, err := client.Watch(watchCtx, request)
 		Expect(err).ToNot(HaveOccurred())
 
 		// Start collecting events from the stream:
@@ -302,6 +302,10 @@ var _ = Describe("Events server visibility", Ordered, func() {
 		collector = watchCollector
 		cancel = watchCancel
 		return
+	}
+	startWatch := func(server *EventsServer, client publicv1.EventsClient) (collector *eventsCollector,
+		cancel context.CancelFunc) {
+		return startWatchWithRequest(server, client, publicv1.EventsWatchRequest_builder{}.Build())
 	}
 
 	It("Delivers events when tenant is visible", func() {
@@ -365,6 +369,83 @@ var _ = Describe("Events server visibility", Ordered, func() {
 				DefaultEventTopicPrefix+auth.SharedTenant,
 			))
 		}
+	})
+
+	It("Uses the selected tenant instead of the caller default and retains shared events", func() {
+		server, client := startServer(makeTenancy("tenant-b", "tenant-a"))
+		tenant := "tenant-a"
+		collector, cancel := startWatchWithRequest(server, client, &publicv1.EventsWatchRequest{Tenant: &tenant})
+		defer cancel()
+
+		sendEvent(privatev1.Event_builder{
+			Id:   uuid.New(),
+			Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: tenant}.Build(),
+			}.Build(),
+		}.Build())
+		sendEvent(privatev1.Event_builder{
+			Id:   uuid.New(),
+			Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: auth.SharedTenant}.Build(),
+			}.Build(),
+		}.Build())
+		Eventually(collector.Events, 10*time.Second).Should(HaveLen(2))
+
+		sendEvent(privatev1.Event_builder{
+			Id:   uuid.New(),
+			Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-b"}.Build(),
+			}.Build(),
+		}.Build())
+		Consistently(collector.Events, time.Second).Should(HaveLen(2))
+		Expect(collector.Events()).To(ContainElement(HaveField("Cluster.Metadata.Tenant", tenant)))
+		Expect(collector.Events()).To(ContainElement(HaveField("Cluster.Metadata.Tenant", auth.SharedTenant)))
+	})
+
+	It("Watches only shared events when shared is selected", func() {
+		server, client := startServer(makeTenancy("tenant-a"))
+		tenant := auth.SharedTenant
+		collector, cancel := startWatchWithRequest(server, client, &publicv1.EventsWatchRequest{Tenant: &tenant})
+		defer cancel()
+
+		sendEvent(privatev1.Event_builder{
+			Id:   uuid.New(),
+			Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: auth.SharedTenant}.Build(),
+			}.Build(),
+		}.Build())
+		Eventually(collector.Events, 10*time.Second).Should(HaveLen(1))
+
+		sendEvent(privatev1.Event_builder{
+			Id:   uuid.New(),
+			Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a"}.Build(),
+			}.Build(),
+		}.Build())
+		Consistently(collector.Events, time.Second).Should(HaveLen(1))
+		Expect(collector.Events()[0].GetCluster().GetMetadata().GetTenant()).To(Equal(auth.SharedTenant))
+	})
+
+	It("Rejects a selected tenant outside the caller visibility", func() {
+		server, client := startServer(makeTenancy("tenant-a"))
+		tenant := "tenant-b"
+		watchCtx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		stream, err := client.Watch(watchCtx, &publicv1.EventsWatchRequest{Tenant: &tenant})
+		Expect(err).ToNot(HaveOccurred())
+		_, err = stream.Recv()
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+		Eventually(server.Subscriptions).Should(Equal(0))
 	})
 
 	It("Filters out events when tenant is not visible", func() {

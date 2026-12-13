@@ -42,6 +42,49 @@ their usual cluster identity while provider-side components handle vendor
 operations and credentials. OSAC CSI is a thin shim: it keeps requests in OSAC's
 control plane and delegates storage work to vendor CSI plugins.
 
+Storage administrator credentials stay in OSAC's management environment;
+tenant clusters do not receive them. Worker nodes still need network access
+and may use limited credentials for a storage protocol.
+
+OSAC keeps tenant identity, and any project scope, with each storage request.
+It can apply policy and quota at the appropriate scope and ask the vendor CSI
+controller to use the matching storage-side tenant or project, even on a
+shared array. The provider's CSI integration creates those resources, and the
+storage system enforces data isolation.
+
+The diagram shows how the control path and datapath fit together:
+
+```mermaid
+flowchart LR
+  subgraph tenant["Tenant cluster"]
+    workload["Pod or VM"]
+    claim["PVC and StorageClass"]
+    osacController["OSAC CSI controller"]
+    osacNode["OSAC CSI node plugin"]
+    vendorNode["Vendor CSI node plugin"]
+  end
+
+  subgraph control["OSAC control plane"]
+    fulfillment["Fulfillment<br/>tenant/project scope<br/>policy, quota, audit, records"]
+    operator["OSAC operator"]
+    credentials["Storage credentials<br/>kept in OSAC management"]
+  end
+
+  subgraph provider["Storage provider"]
+    vendorController["Vendor CSI controller"]
+    boundary["Tenant or project storage boundary"]
+    array[("Shared storage array")]
+  end
+
+  workload --> claim --> osacController
+  osacController -->|tenant/project-scoped request| fulfillment --> operator
+  credentials -.-> operator
+  operator -->|CSI control operations| vendorController
+  vendorController -->|Provision or delete| boundary --> array
+  osacNode --> vendorNode -->|Establish data access| boundary
+  workload -->|Read and write directly| array
+```
+
 ## CaaS components and flow
 
 **Cluster as a Service (CaaS)** gives a tenant an OpenShift cluster. The cloud
@@ -72,10 +115,6 @@ required datapath connection.
    connection from the worker to the array.
 5. The pod's reads and writes go from the worker node directly to the storage
    system. OSAC does not proxy workload data.
-
-OSAC keeps storage administrator credentials in its management environment;
-tenant clusters do not receive them. Worker nodes still need network access to
-use storage, and some protocols require separate, limited access credentials.
 
 ## VMaaS components and flow
 

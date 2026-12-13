@@ -317,9 +317,47 @@ const waitForVmDetails = async (
   return reported;
 };
 
+const instanceTypeEditButton = (page: Page): Locator =>
+  page.getByRole(...VmDetailsPage.instanceTypeEditButton).or(
+    page
+      .getByRole(...VmDetailsPage.instanceTypeTerm)
+      .filter({ hasText: exactText('Instance type') })
+      .locator('..')
+      .getByRole('button'),
+  );
+
+/** Verify GPU resize choices without changing the VM. */
+export const expectGpuResizeOptions = async (
+  page: Page,
+  compatible: readonly (VmResizeTarget & { gpu: { count: number; resourceName: string } })[],
+  incompatibleNames: readonly string[],
+): Promise<void> => {
+  await instanceTypeEditButton(page).click({ timeout: 15_000 });
+  const dialog = page.getByRole('dialog', { name: 'Edit instance type' });
+  await expect(dialog).toContainText('GPU configuration cannot change during resize');
+  await dialog.getByRole('combobox').click();
+  for (const type of compatible) {
+    const option = page
+      .getByRole('option')
+      .filter({ has: page.getByText(type.name, { exact: true }) });
+    await expect(option).toBeVisible();
+    await expect(option).toContainText(`${type.vcpus} vCPUs`);
+    await expect(option).toContainText(`${type.memoryGib} GiB`);
+    await expect(option).toContainText(`${type.gpu.count} GPU (${type.gpu.resourceName})`);
+  }
+  for (const name of incompatibleNames) {
+    await expect(page.getByRole('option').filter({ hasText: name })).toHaveCount(0);
+  }
+  await dialog.getByRole('combobox').press('Escape');
+  if (await dialog.isVisible()) {
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  }
+  await expect(dialog).toHaveCount(0);
+};
+
 /** Change the VM instance type through the details-page modal. */
 export const resizeVmInstanceType = async (page: Page, target: VmResizeTarget): Promise<void> => {
-  await page.getByRole(...VmDetailsPage.instanceTypeEditButton).click();
+  await instanceTypeEditButton(page).click({ timeout: 15_000 });
   const dialog = page.getByRole('dialog', { name: 'Edit instance type' });
   await expect(dialog).toBeVisible();
 
@@ -332,7 +370,7 @@ export const resizeVmInstanceType = async (page: Page, target: VmResizeTarget): 
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole(...VmDetailsPage.instanceTypeEditButton)).toBeVisible();
+  await expect(instanceTypeEditButton(page)).toBeVisible();
 };
 
 /** Open a VM details page from its exact row link. */

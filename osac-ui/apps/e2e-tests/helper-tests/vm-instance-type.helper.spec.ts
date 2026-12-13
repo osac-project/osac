@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 
 import { selectOption } from '../../../libs/test-utils/src/general/form_controls';
 import {
+  expectGpuResizeOptions,
   instanceTypeOptionName,
   resizeVmInstanceType,
 } from '../../../libs/test-utils/src/vms.page';
@@ -42,3 +43,31 @@ test('selects the exact resize target in the modal menu', async ({ page }) => {
   await resizeVmInstanceType(page, target);
   expect(await page.evaluate(() => localStorage.getItem('selected'))).toBe('target');
 });
+
+for (const escapeClosesDialog of [false, true]) {
+  test(`checks GPU options without saving (Escape closes dialog: ${escapeClosesDialog})`, async ({
+    page,
+  }) => {
+    await page.setContent(`<dl><div><dt>Instance type</dt><dd><button aria-label="" onclick="document.getElementById('edit').hidden = false"></button></dd></div></dl>
+    <div id="edit" role="dialog" aria-label="Edit instance type" hidden>
+      <p>GPU configuration cannot change during resize</p>
+      <input role="combobox" onclick="document.getElementById('options').hidden = false" onkeydown="if(event.key === 'Escape' && ${escapeClosesDialog}) document.getElementById('edit').remove()">
+      <button onclick="document.getElementById('edit').remove()">Cancel</button>
+      <button onclick="window.saved = true">Save</button>
+    </div>
+    <div id="options" role="listbox" hidden>
+      <div role="option"><span>gpu-small</span><span>2 vCPUs · 4 GiB · 1 GPU (nvidia.com/A100)</span></div>
+      <div role="option"><span>gpu-medium</span><span>4 vCPUs · 8 GiB · 1 GPU (nvidia.com/A100)</span></div>
+    </div>`);
+    const gpu = { count: 1, resourceName: 'nvidia.com/A100' };
+    await expectGpuResizeOptions(
+      page,
+      [
+        { name: 'gpu-small', vcpus: 2, memoryGib: 4, gpu },
+        { name: 'gpu-medium', vcpus: 4, memoryGib: 8, gpu },
+      ],
+      ['gpu-incompatible'],
+    );
+    expect(await page.evaluate(() => 'saved' in window)).toBe(false);
+  });
+}

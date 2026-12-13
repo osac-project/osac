@@ -278,6 +278,19 @@ data:
 {{ end }}
 {{ end }}
           router bgp {{ int64 $nodeASN }}
+{{- /*
+  A numbered underlay peer is single-hop eBGP, so bgpd only resolves the peer
+  through a route zebra marks connected. When NetworkManager adds the uplink
+  address with noprefixroute and installs the prefix route itself, zebra
+  records that /31 as a kernel route, never as connected, and the session
+  stays Active with "No path to specified Neighbor". disable-connected-check
+  lets the kernel route resolve the peer; TTL stays 1, so BFD stays single-hop.
+*/}}
+{{- range $uplink := $node.uplinks }}
+{{- if not ($uplink.unnumbered | default false) }}
+            neighbor {{ $uplink.peerAddress }} disable-connected-check
+{{- end }}
+{{- end }}
 {{ if $.Values.evpn.bgp.activeActive }}
             bgp bestpath as-path multipath-relax
 {{ end }}

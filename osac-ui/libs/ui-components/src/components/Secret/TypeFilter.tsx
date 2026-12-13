@@ -1,59 +1,38 @@
-import { useState } from 'react';
-import { MenuToggle, Select, SelectList, SelectOption } from '@patternfly/react-core';
+import { useMemo } from 'react';
+
+import MultiSelectFilter from '@osac/ui-components/components/Primitives/MultiSelectFilter';
 
 import {
   TYPE_FILTER_TO_ENUM,
   TYPE_FILTER_VALUES,
   type TypeFilterValue,
   getSecretType,
-  isTypeFilterValue,
 } from './utils';
 import { useTranslation } from '../../hooks/useTranslation';
 
 interface TypeFilterProps {
-  type: TypeFilterValue[];
-  onClear: () => void;
+  typeFilter: TypeFilterValue[];
   onToggle: (value: TypeFilterValue) => void;
+  onClear: () => void;
 }
 
-const TypeFilter = ({ type, onClear, onToggle }: TypeFilterProps) => {
+const TypeFilter = ({ typeFilter, onClear, onToggle }: TypeFilterProps) => {
   const { t } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
-  const secretTypes = getSecretType(t);
+
+  const secretTypes = useMemo(() => getSecretType(t), [t]);
+  const typeFilterOptions = TYPE_FILTER_VALUES.map((value) => ({
+    value,
+    label: secretTypes[TYPE_FILTER_TO_ENUM[value]],
+  }));
 
   return (
-    <Select
-      role="menu"
-      isOpen={isOpen}
-      onSelect={(_, value) => {
-        if (value === null) {
-          onClear();
-          setIsOpen(false);
-          return;
-        }
-        if (typeof value === 'string' && isTypeFilterValue(value)) {
-          onToggle(value);
-        }
-      }}
-      onOpenChange={setIsOpen}
-      toggle={(toggleRef) => (
-        <MenuToggle ref={toggleRef} onClick={() => setIsOpen((open) => !open)} isExpanded={isOpen}>
-          {type.length
-            ? type.map((value) => secretTypes[TYPE_FILTER_TO_ENUM[value]]).join(', ')
-            : t('All types')}
-        </MenuToggle>
-      )}
-      shouldFocusToggleOnSelect
-    >
-      <SelectList>
-        <SelectOption value={null}>{t('All types')}</SelectOption>
-        {TYPE_FILTER_VALUES.map((value) => (
-          <SelectOption key={value} value={value} hasCheckbox isSelected={type.includes(value)}>
-            {secretTypes[TYPE_FILTER_TO_ENUM[value]]}
-          </SelectOption>
-        ))}
-      </SelectList>
-    </Select>
+    <MultiSelectFilter
+      label={t('Type')}
+      options={typeFilterOptions}
+      selected={typeFilter}
+      onToggle={onToggle}
+      onClear={onClear}
+    />
   );
 };
 

@@ -1,21 +1,20 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
 
 import { type Role, type RoleBinding, RoleBindings, Roles } from '@osac/types';
-import { useListResource } from '@osac/ui-components/api/use-resource';
+import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
@@ -24,6 +23,7 @@ import DebounceSearchInput from '@osac/ui-components/components/Primitives/Debou
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
 import {
   SEARCH_PARAM,
+  isNonEmptyArrayPageFilterValue,
   useArrayPageFilter,
   usePageFilter,
 } from '@osac/ui-components/hooks/use-page-filter';
@@ -32,7 +32,6 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import {
   buildRoleBindingListFilter,
-  isRoleBindingRoleFilter,
   isRoleBindingStatusFilter,
 } from './ListPage/role-binding-list-filter';
 import RoleBindingCard from './ListPage/RoleBindingCard';
@@ -53,13 +52,16 @@ const RoleBindingsPage = () => {
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const [statusFilters, toggleStatusFilter] = useArrayPageFilter(
+  const [statusFilters, toggleStatusFilter, clearStatusFilters] = useArrayPageFilter(
     STATUS_FILTER_PARAM,
     isRoleBindingStatusFilter,
   );
-  const [roleFilters, toggleRoleFilter] = useArrayPageFilter(
+
+  const { data: roles, isLoading: rolesLoading, error: rolesError } = useListAllResources(Roles);
+
+  const [roleFilters, toggleRoleFilter, clearRoleFilters] = useArrayPageFilter(
     ROLE_FILTER_PARAM,
-    isRoleBindingRoleFilter,
+    isNonEmptyArrayPageFilterValue,
   );
   const [viewType] = useViewType(ROLE_BINDINGS_VIEW_KEY);
 
@@ -81,8 +83,6 @@ const RoleBindingsPage = () => {
   } = useListResource(RoleBindings, { filter: listFilter });
   const roleBindings = listResponse?.items ?? EMPTY_ROLE_BINDINGS;
   const isLoading = dataLoading || isPlaceholderData;
-
-  const { data: roles, error: rolesError } = useListResource(Roles);
 
   const rolesById = useMemo(() => {
     const map = new Map<string, string>();
@@ -119,12 +119,7 @@ const RoleBindingsPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No role bindings match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different status, role, or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different status, role, or search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -141,42 +136,40 @@ const RoleBindingsPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            isFiltered={isFiltered}
-            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
-          >
-            <Toolbar>
-              <ToolbarContent>
+          <ListPageToolbar clearAllFilters={clearAllFilters}>
+            <ToolbarContent>
+              <RoleBindingStatusFilter
+                statusFilters={statusFilters}
+                onToggle={toggleStatusFilter}
+                onClear={clearStatusFilters}
+              />
+              <RoleBindingRoleFilter
+                roles={roles?.items ?? EMPTY_ROLES}
+                roleFilters={roleFilters}
+                onToggle={toggleRoleFilter}
+                isLoading={rolesLoading}
+                loadError={rolesError}
+                onClear={clearRoleFilters}
+              />
+              <ToolbarFilter
+                categoryName={t('Search')}
+                labels={search ? [search] : undefined}
+                deleteLabel={() => setSearch('')}
+              >
+                <DebounceSearchInput
+                  placeholder={t('Search by name')}
+                  value={search}
+                  onChange={setSearch}
+                  resetKey={searchResetKey}
+                  aria-label={t('Filter role bindings by name')}
+                />
+              </ToolbarFilter>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
                 <ToolbarItem>
-                  <RoleBindingStatusFilter
-                    statusFilters={statusFilters}
-                    onToggle={toggleStatusFilter}
-                  />
+                  <ViewSwitcher pageKey={ROLE_BINDINGS_VIEW_KEY} />
                 </ToolbarItem>
-                <ToolbarItem>
-                  <RoleBindingRoleFilter
-                    roles={roles?.items ?? EMPTY_ROLES}
-                    roleFilters={roleFilters}
-                    onToggle={toggleRoleFilter}
-                    loadError={rolesError}
-                  />
-                </ToolbarItem>
-                <ToolbarItem>
-                  <DebounceSearchInput
-                    placeholder={t('Search by name')}
-                    value={search}
-                    onChange={setSearch}
-                    resetKey={searchResetKey}
-                    aria-label={t('Filter role bindings by name')}
-                  />
-                </ToolbarItem>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={ROLE_BINDINGS_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
+              </ToolbarGroup>
+            </ToolbarContent>
           </ListPageToolbar>
         </StackItem>
         <StackItem>

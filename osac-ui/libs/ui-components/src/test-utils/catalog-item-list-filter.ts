@@ -19,9 +19,14 @@ const filterTermsFromCel = (filter: string | undefined): CatalogListFilterTerms 
   }
 
   const publishedMatch = filter.match(/this\.published == (true|false)/);
-  const tenants = [...filter.matchAll(/this\.metadata\.tenant == "((?:\\.|[^"\\])*)"/g)].map(
-    (match) => unescapeCelStringLiteral(match[1]),
-  );
+  const tenantInMatch = filter.match(/this\.metadata\.tenant in \[([^\]]*)\]/);
+  const tenants = tenantInMatch
+    ? [...tenantInMatch[1].matchAll(/"((?:\\.|[^"\\])*)"/g)].map((match) =>
+        unescapeCelStringLiteral(match[1]),
+      )
+    : [...filter.matchAll(/this\.metadata\.tenant == "((?:\\.|[^"\\])*)"/g)].map((match) =>
+        unescapeCelStringLiteral(match[1]),
+      );
   const searchMatch = filter.match(/this\.metadata\.name\.contains\("((?:\\.|[^"\\])*)"\)/);
 
   return {

@@ -38,6 +38,7 @@ export const VmDetailsPage = {
   statusTerm: ['term'],
   statusLabel: ['.pf-v6-c-label'],
   instanceTypeEditButton: ['button', { name: 'Edit instance type', exact: true }],
+  instanceTypeTerm: ['term'],
   conditionsTable: ['grid', { name: 'Virtual machine conditions', exact: true }],
   deleteButton: ['button', { name: 'Delete', exact: true }],
   deleteDialog: [`[role="dialog"][aria-labelledby="${deleteResourceModalIds.title}"]`],

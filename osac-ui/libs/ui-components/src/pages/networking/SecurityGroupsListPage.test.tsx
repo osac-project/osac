@@ -120,7 +120,7 @@ describe('SecurityGroupsListPage', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Project:/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Project' })).toBeInTheDocument();
     });
   });
 

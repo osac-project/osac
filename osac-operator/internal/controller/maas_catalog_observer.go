@@ -30,6 +30,7 @@ import (
 
 const (
 	catalogObservationInterval         = 5 * time.Minute
+	catalogObservationTimeout          = 30 * time.Second
 	catalogApplicationNamespace        = "openshift-gitops"
 	catalogModelsApplicationSet        = "acm-models-catalog-models"
 	catalogIngressApplicationSet       = "acm-models-catalog-ingress"
@@ -47,7 +48,9 @@ func (r *MaaSWorkloadClusterReconciler) reportCatalogApplications(
 	if namespace == "" {
 		namespace = catalogApplicationNamespace
 	}
-	applications, err := remote.Resource(catalogApplicationsGVR).Namespace(namespace).List(ctx, metav1.ListOptions{})
+	listCtx, cancel := context.WithTimeout(ctx, catalogObservationTimeout)
+	defer cancel()
+	applications, err := remote.Resource(catalogApplicationsGVR).Namespace(namespace).List(listCtx, metav1.ListOptions{})
 	if err != nil {
 		return fmt.Errorf("list catalog Applications on MaaS Hub: %w", err)
 	}

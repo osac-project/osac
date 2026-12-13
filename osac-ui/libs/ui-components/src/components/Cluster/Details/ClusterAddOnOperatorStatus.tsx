@@ -82,7 +82,6 @@ const ClusterAddOnOperatorStatus = ({ status, reference }: ClusterAddOnOperatorS
               <ResourceStatusLabel
                 status={statusKind(status.state)}
                 text={operatorStateLabel(status.state, t)}
-                noIcon={false}
               />
             </FlexItem>
           </Flex>

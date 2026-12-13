@@ -85,13 +85,13 @@ describe('cluster add-on operator outcomes', () => {
     [AddOnOperatorInstallState.INSTALLING, 'Installing'],
     [AddOnOperatorInstallState.INSTALLED, 'Installed'],
     [AddOnOperatorInstallState.FAILED, 'Failed'],
-  ])('shows reported state %s with a text label and icon', async (state, label) => {
+  ])('shows reported state %s with a text label', async (state, label) => {
     renderPage(clusterWith([status(state)]));
 
     await screen.findByRole('heading', { name: 'gpu-operator', level: 3 });
     const row = screen.getByRole('article', { name: 'gpu-operator' });
     expect(within(row).getByText(label)).toBeInTheDocument();
-    expect(row.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    expect(row.querySelector('svg')).toBeNull();
     expect(row.closest('.pf-v6-c-card')).toBeNull();
   });
 

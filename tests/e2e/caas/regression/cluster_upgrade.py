@@ -30,9 +30,9 @@ CONDITION_STATUS_FALSE = "CONDITION_STATUS_FALSE"
 CLUSTER_STATE_PROGRESSING = "CLUSTER_STATE_PROGRESSING"
 CLUSTER_STATE_READY = "CLUSTER_STATE_READY"
 ADMISSIBLE_PROVISIONING_STATES = {CLUSTER_STATE_PROGRESSING, CLUSTER_STATE_READY}
+UPGRADE_START_TIMEOUT_SECONDS = 30 * 60
 # 40m control plane + 20m one-worker NodePool + 20m pending windows + 20m margin.
-UPGRADE_TIMEOUT_SECONDS = 100 * 60
-GATE_OPEN_TIMEOUT_SECONDS = 2 * 60 * 60
+UPGRADE_COMPLETION_TIMEOUT_SECONDS = 100 * 60
 GATE_POLL_SECONDS = 10
 POLL_SECONDS = 20
 
@@ -161,9 +161,8 @@ def assert_provisioning_state(cluster: dict[str, Any], previous_state: str, cont
     return observed
 
 
-def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str) -> tuple[dict[str, Any], str]:
-    """Wait for the public gate, then preserve the same response's provisioning state."""
-    deadline = time.monotonic() + GATE_OPEN_TIMEOUT_SECONDS
+def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str, deadline: float) -> tuple[dict[str, Any], str]:
+    """Wait for the public gate within the upgrade-start deadline."""
     last_gate: dict[str, Any] = {}
     last_error = ""
     while True:
@@ -173,7 +172,7 @@ def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str) -> tuple[dict
             last_error = type(exc).__name__
         else:
             gate = upgrade_gate(cluster)
-            if gate.get("status") == CONDITION_STATUS_TRUE:
+            if gate.get("status") == CONDITION_STATUS_TRUE and time.monotonic() < deadline:
                 state = cluster.get("status", {}).get("state", "")
                 assert state in ADMISSIBLE_PROVISIONING_STATES, (
                     f"Upgrade-admissible Cluster has unexpected provisioning state {state!r}; "
@@ -188,7 +187,8 @@ def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str) -> tuple[dict
         if now >= deadline:
             raise E2EFailure(
                 Kind.STUCK_STATE,
-                f"Upgrade admission gate did not open after {GATE_OPEN_TIMEOUT_SECONDS // 60} minutes; "
+                f"Upgrade did not start within {UPGRADE_START_TIMEOUT_SECONDS // 60} minutes "
+                f"of installation completion while waiting for admission; "
                 f"last status={last_gate.get('status', '')!r}, last reason={last_gate.get('reason', '')!r}"
                 + (f", last read={last_error}" if last_error else ""),
                 ids={"cluster": uuid},
@@ -265,7 +265,7 @@ def wait_for_upgrade(
     starting_state: str,
 ) -> dict[str, Any]:
     """Wait for aggregate success, an open gate, and READY within one request deadline."""
-    deadline = started_at + UPGRADE_TIMEOUT_SECONDS
+    deadline = started_at + UPGRADE_COMPLETION_TIMEOUT_SECONDS
     current_state = starting_state
     last_sample: tuple[str, str, tuple[tuple[str, str], ...]] | None = None
     last_log_at = started_at
@@ -315,20 +315,20 @@ def wait_for_upgrade(
             if state == "CLUSTER_UPGRADE_STATE_SUCCEEDED" and current_state != CLUSTER_STATE_READY:
                 raise E2EFailure(
                     Kind.STUCK_STATE,
-                    f"Provisioning state did not reach READY within {UPGRADE_TIMEOUT_SECONDS // 60} minutes "
+                    f"Provisioning state did not reach READY within {UPGRADE_COMPLETION_TIMEOUT_SECONDS // 60} minutes "
                     f"of the upgrade request; last state={current_state!r}",
                     ids={"cluster": refs.uuid},
                 )
             if state == "CLUSTER_UPGRADE_STATE_SUCCEEDED":
                 raise E2EFailure(
                     Kind.STUCK_STATE,
-                    f"Upgrade admission gate did not reopen within {UPGRADE_TIMEOUT_SECONDS // 60} minutes "
+                    f"Upgrade admission gate did not reopen within {UPGRADE_COMPLETION_TIMEOUT_SECONDS // 60} minutes "
                     f"of the upgrade request; last gate={gate_status!r}",
                     ids={"cluster": refs.uuid},
                 )
             raise E2EFailure(
                 Kind.STUCK_STATE,
-                f"Upgrade checks did not complete within {UPGRADE_TIMEOUT_SECONDS // 60} minutes "
+                f"Upgrade checks did not complete within {UPGRADE_COMPLETION_TIMEOUT_SECONDS // 60} minutes "
                 f"of the request; last state={state}, control-plane version={observed!r}, "
                 f"node-set versions={pool_versions!r}",
                 ids={"cluster": refs.uuid},

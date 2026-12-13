@@ -1,80 +1,50 @@
-import { useMemo, useState } from 'react';
-import { Alert, MenuToggle, Select, SelectList, SelectOption } from '@patternfly/react-core';
+import { useMemo } from 'react';
 
-import { BareMetalInstanceTypes } from '@osac/types';
-import { useListResource } from '@osac/ui-components/api/use-resource';
-import { getErrorMessage } from '@osac/ui-components/utils/error';
-
-import { useTranslation } from '../../../../hooks/useTranslation';
-
-const ALL_OPTION_VALUE = '__all__';
+import { BareMetalInstanceType } from '@osac/types';
+import MultiSelectFilter from '@osac/ui-components/components/Primitives/MultiSelectFilter';
+import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 interface BareMetalInstanceTypeFilterProps {
-  selected: string | undefined;
-  onChange: (instanceTypeId: string | undefined) => void;
+  selected: string[];
+  instanceTypes?: BareMetalInstanceType[];
+  isLoading: boolean;
+  loadError?: unknown;
+  onToggleInstanceType: (instanceType: string) => void;
+  onClearInstanceTypes: () => void;
 }
 
-const BareMetalInstanceTypeFilter = ({ selected, onChange }: BareMetalInstanceTypeFilterProps) => {
+const BareMetalInstanceTypeFilter = ({
+  selected,
+  instanceTypes,
+  isLoading,
+  loadError,
+  onToggleInstanceType,
+  onClearInstanceTypes,
+}: BareMetalInstanceTypeFilterProps) => {
   const { t } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
 
-  const { data: instanceTypes, error } = useListResource(BareMetalInstanceTypes);
-
-  const sortedInstanceTypes = useMemo(() => {
-    const names = instanceTypes?.items
-      .map((instanceType) => instanceType.metadata?.name?.trim())
+  const instanceTypeOptions = useMemo(() => {
+    const names = instanceTypes
+      ?.map((instanceType) => instanceType.metadata?.name?.trim())
       .filter((name): name is string => name !== undefined);
-    return [...new Set(names)].sort((left, right) => left.localeCompare(right));
+    const instanceTypeNames = [...new Set(names)].sort((left, right) => left.localeCompare(right));
+    return instanceTypeNames.map((name) => ({
+      value: name,
+      label: name,
+    }));
   }, [instanceTypes]);
 
-  const allLabel = t('All instance types');
-  const selectedLabel = selected || allLabel;
-
   return (
-    <Select
-      maxMenuHeight="350px"
-      isOpen={isOpen}
-      selected={selected ?? ALL_OPTION_VALUE}
-      onOpenChange={setIsOpen}
-      onSelect={(_event, value) => {
-        onChange(value === ALL_OPTION_VALUE ? undefined : String(value));
-        setIsOpen(false);
-      }}
-      shouldFocusToggleOnSelect
-      toggle={(toggleRef) => (
-        <MenuToggle
-          ref={toggleRef}
-          onClick={() => setIsOpen((open) => !open)}
-          isExpanded={isOpen}
-          aria-label={t('Filter bare metal by instance type')}
-        >
-          {selectedLabel}
-        </MenuToggle>
-      )}
-    >
-      <SelectList>
-        {error ? (
-          <Alert isInline variant="danger" title={t('Unable to load instance types')}>
-            {getErrorMessage(error)}
-          </Alert>
-        ) : (
-          <>
-            <SelectOption value={ALL_OPTION_VALUE} isSelected={!selected}>
-              {allLabel}
-            </SelectOption>
-            {sortedInstanceTypes.map((instanceType) => (
-              <SelectOption
-                key={instanceType}
-                value={instanceType}
-                isSelected={selected === instanceType}
-              >
-                {instanceType}
-              </SelectOption>
-            ))}
-          </>
-        )}
-      </SelectList>
-    </Select>
+    <MultiSelectFilter
+      label={t('Instance type')}
+      options={instanceTypeOptions}
+      selected={selected}
+      onToggle={onToggleInstanceType}
+      onClear={onClearInstanceTypes}
+      isLoading={isLoading}
+      error={loadError}
+      errorTitle={t('Unable to load instance types')}
+    />
   );
 };
 

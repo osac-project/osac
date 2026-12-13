@@ -1,6 +1,4 @@
-import { useState } from 'react';
-import { MenuToggle, Select, SelectList, SelectOption } from '@patternfly/react-core';
-
+import MultiSelectFilter from '@osac/ui-components/components/Primitives/MultiSelectFilter';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 import {
@@ -9,52 +7,28 @@ import {
   vmPowerStateFilterLabel,
 } from './vm-list-filter';
 
-const ALL_OPTION_VALUE = '__all__';
-
 interface VmPowerStateFilterProps {
-  selected: VmPowerStateFilter | undefined;
-  onChange: (value: VmPowerStateFilter | undefined) => void;
+  selected: VmPowerStateFilter[];
+  onToggle: (value: VmPowerStateFilter) => void;
+  onClear: () => void;
 }
 
-const VmPowerStateFilter = ({ selected, onChange }: VmPowerStateFilterProps) => {
+const VmPowerStateFilter = ({ selected, onToggle, onClear }: VmPowerStateFilterProps) => {
   const { t } = useTranslation();
-  const [isOpen, setIsOpen] = useState(false);
 
-  const allLabel = t('All power states');
-  const selectedLabel = selected ? vmPowerStateFilterLabel(selected, t) : allLabel;
+  const stateOptions = VM_POWER_STATE_FILTERS.map((option) => ({
+    value: option,
+    label: vmPowerStateFilterLabel(option, t),
+  }));
 
   return (
-    <Select
-      isOpen={isOpen}
-      selected={selected ?? ALL_OPTION_VALUE}
-      onOpenChange={setIsOpen}
-      onSelect={(_event, value) => {
-        onChange(value === ALL_OPTION_VALUE ? undefined : (value as VmPowerStateFilter));
-        setIsOpen(false);
-      }}
-      shouldFocusToggleOnSelect
-      toggle={(toggleRef) => (
-        <MenuToggle
-          ref={toggleRef}
-          onClick={() => setIsOpen((open) => !open)}
-          isExpanded={isOpen}
-          aria-label={t('Filter power state by {{filter}}', { filter: selectedLabel })}
-        >
-          {selectedLabel}
-        </MenuToggle>
-      )}
-    >
-      <SelectList>
-        <SelectOption value={ALL_OPTION_VALUE} isSelected={selected === undefined}>
-          {allLabel}
-        </SelectOption>
-        {VM_POWER_STATE_FILTERS.map((option) => (
-          <SelectOption key={option} value={option} isSelected={selected === option}>
-            {vmPowerStateFilterLabel(option, t)}
-          </SelectOption>
-        ))}
-      </SelectList>
-    </Select>
+    <MultiSelectFilter
+      label={t('State')}
+      options={stateOptions}
+      selected={selected}
+      onToggle={onToggle}
+      onClear={onClear}
+    />
   );
 };
 

@@ -1,7 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
-import { getComputeInstanceLastRestartedAt } from '../../../../libs/osac-cli/src/compute_instance';
+import {
+  expectComputeInstanceState,
+  getComputeInstanceLastRestartedAt,
+} from '../../../../libs/osac-cli/src/compute_instance';
 import { openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import {
@@ -20,6 +23,8 @@ import { tenantNameOrSkip, vmTestName } from '../shared/test_data';
 
 const runningButtons = { start: false, stop: true, restart: true };
 const stoppedButtons = { start: true, stop: false, restart: false };
+
+test.describe.configure({ mode: 'serial' });
 
 test(`stops, starts and restarts VM ${vmTestName} from its details page`, async ({ page }) => {
   // Five waits of up to three minutes each (initial Running, Stopped, Running,
@@ -71,6 +76,7 @@ test(`stops, starts and restarts VM ${vmTestName} from its details page`, async 
     async () => {
       await waitForVmToBeRunning(page, vmTestName);
       await expectVmPowerButtons(page, runningButtons);
+      await expectComputeInstanceState(tenantName, vmTestName, 'RUNNING');
     },
   );
 
@@ -80,6 +86,7 @@ test(`stops, starts and restarts VM ${vmTestName} from its details page`, async 
   await testStep('vm-lifecycle', 'Verify the VM is Stopped with only Start enabled', async () => {
     await waitForVmDetailsStatus(page, vmTestName, 'Stopped');
     await expectVmPowerButtons(page, stoppedButtons);
+    await expectComputeInstanceState(tenantName, vmTestName, 'STOPPED');
   });
 
   await testStep('vm-lifecycle', 'Start the VM', () =>
@@ -88,6 +95,7 @@ test(`stops, starts and restarts VM ${vmTestName} from its details page`, async 
   await testStep('vm-lifecycle', 'Verify the VM is Running again', async () => {
     await waitForVmToBeRunning(page, vmTestName);
     await expectVmPowerButtons(page, runningButtons);
+    await expectComputeInstanceState(tenantName, vmTestName, 'RUNNING');
   });
 
   const lastRestartedAt = await testStep('vm-lifecycle', 'Record the last restart time', () =>
@@ -122,5 +130,42 @@ test(`stops, starts and restarts VM ${vmTestName} from its details page`, async 
   await testStep('vm-lifecycle', 'Verify the VM is Running after the restart', async () => {
     await waitForVmToBeRunning(page, vmTestName);
     await expectVmPowerButtons(page, runningButtons);
+    await expectComputeInstanceState(tenantName, vmTestName, 'RUNNING');
+  });
+});
+
+test(`prevents restarting stopped VM ${vmTestName}`, async ({ page }) => {
+  test.setTimeout(720_000);
+  const tenantName = tenantNameOrSkip();
+  if (!tenantName) {
+    return;
+  }
+
+  const credentialsFile = tenantCredentialsFilePath(tenantName);
+  try {
+    await access(credentialsFile);
+  } catch {
+    test.skip(true, 'Tenant credentials were not found; run the full flow first.');
+    return;
+  }
+
+  const credentials = await readTenantCredentials(credentialsFile);
+  await openAndLogin(page, '/', credentials.username, credentials.password, 'tenant_admin');
+  await openVmsPage(page);
+  await openVmDetailsPage(page, vmTestName);
+
+  await testStep('vm-lifecycle', 'Stop the VM and verify its state in the UI and CLI', async () => {
+    const status = await waitForVmDetailsStatus(page, vmTestName, ['Running', 'Stopped']);
+    if (status === 'Running') {
+      await runVmPowerActionWithToast(page, vmTestName, 'stop');
+    }
+    await waitForVmDetailsStatus(page, vmTestName, 'Stopped');
+    await expectComputeInstanceState(tenantName, vmTestName, 'STOPPED');
+  });
+
+  await testStep('vm-lifecycle', 'Verify Restart is disabled while the VM is stopped', async () => {
+    await expectVmPowerButtons(page, stoppedButtons);
+    await expect(page.getByRole('button', { name: 'Restart', exact: true })).toBeDisabled();
+    await waitForVmDetailsStatus(page, vmTestName, 'Stopped');
   });
 });

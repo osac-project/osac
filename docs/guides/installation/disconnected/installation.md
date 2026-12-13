@@ -51,7 +51,7 @@ This guide installs the **0.6.0** `osac` Helm release for Core + VMaaS on a clus
 
 ### 1.1 What is released
 
-Use the prepared local `osac` chart and its approved values. The chart deploys the selected OSAC components and performs their initialization; see the [installation architecture](../customer-install-guide.md#1-osac-installation-architecture) for the common component and phase model.
+Use the prepared local `osac` chart and its approved values. The chart deploys the selected OSAC components and performs their initialization; see the [installation architecture](../customer-install-guide.md#1-osac-installation-architecture) for the common component and installation model.
 
 ## 2. Prerequisites
 
@@ -182,7 +182,7 @@ Follow the [VMaaS workflow](../customer-install-guide.md#61-installing-osac-for-
 
 For this workflow, H6 is the approved prerequisite evidence that every applicable node reaches and trusts the exact mirror authority. H7 is the approved selected DiskImage source inventory, preserving full upstream references, exact mirror runtime URLs, and original-to-mirror lineage. A repository-only policy-check input does not replace H7.
 
-Run this catalog preparation only after the platform checks in Section 7 steps 1–9 pass. It is not a prerequisite for the first mirror and does not call a live OSAC API to produce Doc 1's original inventory. Use the prepared matching CLI with the approved tenant/API/CA authentication context; reuse Section 8.2 now rather than waiting for the physical postinstallation chapter.
+Run this catalog preparation only after the platform checks in Section 7 steps 1–9 pass. It is not a prerequisite for the first mirror and does not call a live OSAC API to produce the mirror inventory. Use the prepared matching CLI with the approved tenant/API/CA authentication context; reuse Section 8.2 now rather than waiting for the physical postinstallation chapter.
 
 **Compatibility gate:** confirm the target release's DiskImage schema, source immutability, supported create/replace/reference-update operations and matching CLI syntax before changing catalog data. The moved source describes `DiskImage.spec.source_ref` with registry source type; that source description is not proof of this release's API. If this contract is not established, stop catalog mutation and record release reconciliation pending. Do not invent registry credential/CA fields or bypass the OSAC API by applying generated DataVolumes directly.
 
@@ -308,7 +308,7 @@ Perform platform checks 1–9 in order, using the prepared namespace `$NS`, sele
    than `Succeeded` fails this check. Do not continue to acceptance without this
    positive evidence from the successful installation attempt.
 
-3. Confirm the selected Phase 1 Operator CSVs are `Succeeded` and their operands are ready, using the actual namespaces/provider choices from [operators.md](operators.md).
+3. Confirm the selected prerequisite Operator CSVs are `Succeeded` and their operands are ready, using the actual namespaces/provider choices from [operators.md](operators.md).
 
 4. Confirm prepared database, Kafka, secret-store and identity services remain ready. Use the configured issuer's discovery URL, not the connected example's Keycloak hostname or infrastructure namespace.
 
@@ -447,13 +447,13 @@ Verify the intended test request's retirement and expected owned-resource cleanu
 - `KafkaTopic` CRs reconciled (`osac.metering.inference` and its dead-letter topic): the same `Ready=True` condition check per topic.
 - Metering workloads not crash-looping: `oc --request-timeout=30s get deploy,pods -n "$NS"` and review restarts/status for the metering Deployments.
 
-For every profile, including external Fulfillment Kafka, ask the Fulfillment and metering owners to verify the actual path from the Fulfillment publisher to metering’s configured consumer. The Phase 2 observation must correlate a real, authorized Fulfillment tenant event with metering progress or output for that same tenant; a ready but unrelated broker is not evidence.
+For every profile, including external Fulfillment Kafka, ask the Fulfillment and metering owners to verify the actual path from the Fulfillment publisher to metering’s configured consumer. The post-install observation must correlate a real, authorized Fulfillment tenant event with metering progress or output for that same tenant; a ready but unrelated broker is not evidence.
 
 These observations establish only that the Strimzi operators reconcile the metering resources and the workloads run; they are not functional acceptance and not a passing result. A failed or unready observation blocks the acceptance work below — do not proceed on an unreconciled `KafkaUser`/`KafkaTopic` or a crash-looping metering Pod.
 
 > For production deployments using user-workload monitoring, enable `metering.serviceMonitor.enabled` and `metering.prometheusRule.enabled` after owner review. This does not qualify functional collection, alert delivery or reporting. The release-qualified stimulus, commands, observation window and thresholds remain for the service, Kafka, operations and QE owners to approve. Until evidence is supplied, record metering as **unresolved qualification**, not passed, skipped or disabled.
 
-After the Phase 2 platform is available, use only the approved contract to show both collection/progress and the resulting report for the intended deployment/tenant/test scope. Prepare its baseline and observation context before its approved stimulus. If the approved acceptance procedure uses the already-authorized service test from step 10 as that stimulus, capture the needed baseline first and review the metering result in step 11 afterward; do not require a metering pass before the first VM.
+After the OSAC platform is available, use only the approved contract to show both collection/progress and the resulting report for the intended deployment/tenant/test scope. Prepare its baseline and observation context before its approved stimulus. If the approved acceptance procedure uses the already-authorized service test from step 10 as that stimulus, capture the needed baseline first and review the metering result in step 11 afterward; do not require a metering pass before the first VM.
 
 ```text
 NON-EXECUTABLE ACCEPTANCE SHAPE — FUNCTIONAL QUALIFICATION REQUIRED
@@ -503,7 +503,7 @@ Use the tagged **0.6.0** release with the external database, identity and secret
 
 ### 9.2 Evaluation only
 
-Bundled database/secret-store deployments, development identity fixtures and development/CI values remain evaluation-only; see the [connected limitations](../customer-install-guide.md#92-evaluation-only). These are not settings to add to this Phase 2 values file.
+Bundled database/secret-store deployments, development identity fixtures and development/CI values remain evaluation-only; see the [connected limitations](../customer-install-guide.md#92-evaluation-only). These are not settings to add to this OSAC Helm values file.
 
 ### 9.3 Not covered by this guide
 

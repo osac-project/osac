@@ -7,7 +7,7 @@
   - [4. Delivery gate and failure flow](#4-delivery-gate-and-failure-flow)
   - [5. Day 2 and alternative servers](#5-day-2-and-alternative-servers)
 
-This is Doc 2a for OSAC **0.6.0**: [prereqs.md](prereqs.md) → **aap-git-source.md** → [operators.md](operators.md). The OSAC persona supplies the release source identity; the Git administrator publishes it and returns the internal Git URL. This guide does not install operators or create the AAP instance.
+This guide follows the [installation prerequisites](prereqs.md) and precedes [operators and shared infrastructure](operators.md) for OSAC **0.6.0**. The OSAC persona supplies the release source identity; the Git administrator publishes it and returns the internal Git URL. This guide does not install operators or create the AAP instance.
 
 The source is the **full `osac-project/osac` monorepo**, including `osac-aap/`. A mirrored execution-environment image does not deliver the Git project. Use the [canonical installation guide](../customer-install-guide.md) for configuration semantics, and the site's normal Git hosting procedure for server administration.
 
@@ -99,7 +99,7 @@ The delivery gate is a manual evidence gate. It validates only; it never configu
 
 Accept the handoff only after chart/provenance, complete-tree, and cluster-workload fetch/advertised-ref verification agree on the exact commit. A bastion-only check or raw log line is insufficient. Keep endpoints, credentials, and raw logs private; retain the fixed failure class, duration, and run correlation for diagnosis.
 
-Worked flow: the persona supplies the chart-derived commit/ref; the Git administrator stages the full repository and returns the approved URL plus auth/network confirmation. The persona validates delivery, updates the two values and checkpoints, then starts `operators.md`; that guide rechecks source readiness at entry/final acceptance. Actual AAP project synchronization and synchronized revision remain Phase 2 acceptance, not this preflight result.
+Worked flow: the persona supplies the chart-derived commit/ref; the Git administrator stages the full repository and returns the approved URL plus auth/network confirmation. The persona validates delivery, updates the two values and checkpoints, then starts `operators.md`; that guide rechecks source readiness at entry/final acceptance. Actual AAP project synchronization and synchronized revision remain post-install acceptance, not this preflight result.
 
 Failure flow: a timeout returns to DNS/firewall/actual-egress ownership; a SHA mismatch returns to the Git publisher; missing `osac-aap/` or failed provenance returns to source preparation. Stop before accepting the handoff; do not fall back to GitHub, a public probe image or a floating branch. Revalidate only after owner correction; retain the last valid handoff or none, never a partially written success record.
 

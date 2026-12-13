@@ -30,9 +30,9 @@
     - [Seven responsibility outcomes](#seven-responsibility-outcomes)
     - [Worked flow and failure recovery](#worked-flow-and-failure-recovery)
     - [Day-2 boundaries](#day-2-boundaries)
-    - [Existing-site DiskImage inventory — post-Phase 2 only](#existing-site-diskimage-inventory--post-phase-2-only)
+    - [Existing-site DiskImage inventory — after OSAC installation](#existing-site-diskimage-inventory--after-osac-installation)
 
-This is Doc 2b for OSAC **0.6.0**. Complete the [mirroring handoff](README.md), [installation prerequisites](prereqs.md) and [AAP Git source handoff](aap-git-source.md) first, in that order. This guide prepares Phase 1; [installation.md](installation.md) owns the OSAC Helm release and Phase 2 acceptance.
+This is the operator and shared-infrastructure guide for OSAC **0.6.0**. Complete the [mirroring handoff](README.md), [installation prerequisites](prereqs.md) and [AAP Git source handoff](aap-git-source.md) first, in that order. This guide prepares the prerequisite installation; [installation.md](installation.md) owns the OSAC Helm release and post-install acceptance.
 
 This procedure prepares Core + VMaaS, including the shared Core components. BMaaS and CaaS provisioning are outside this procedure. Mirroring an operator package does not select it for installation.
 
@@ -60,10 +60,10 @@ Set `NS="$OSAC_NAMESPACE"` from the protected prerequisite value; `$NS` is the s
 | Other service tiers | `global.services.bmaas.enabled=false`, `global.services.caas.enabled=false`, `global.services.maas.enabled=false` |
 | Optional providers | LVMS and MetalLB only when selected for VMaaS |
 | `LOADBALANCER_PROVIDER` | Same protected site input as prerequisites: `existing` when `with_metallb=false`, `metallb` when `with_metallb=true`; MetalLB selection requires VMaaS |
-| Catalog | `redhat-operators` in `openshift-marketplace`, from Doc 1 |
+| Catalog | `redhat-operators` in `openshift-marketplace`, from the mirror handoff |
 | CLI images | Both `cliImage` and `aap.bootstrap.cliImage` from protected prerequisite values; exact mirror-resident references and script compatibility validated there |
 | AAP EE | Effective `aap.configAsCode.eeImage` from released defaults plus site values |
-| AAP Git handoff | Protected `aap-git-handoff.txt` from Doc 2a; same run/chart, returned internal URL, full source commit, auth/trust and egress confirmation |
+| AAP Git handoff | Protected `aap-git-handoff.txt` from the installation prerequisites; same run/chart, returned internal URL, full source commit, auth/trust and egress confirmation |
 | Private state | Same run identity, cluster UID, chart tree, selections and approved values checkpoint |
 | Evidence record | Protected manual record of exact identities, inputs, observations, and pass/fail results |
 
@@ -79,9 +79,9 @@ The AAP EE must support the selected Git/probe operations. Resolve and verify it
 oc --request-timeout=30s get catalogsource redhat-operators -n openshift-marketplace -o json | jq -e --arg image "$EXPECTED_CATALOG_IMAGE" '.metadata.name == "redhat-operators" and .metadata.namespace == "openshift-marketplace" and .spec.image == $image and .status.connectionState.lastObservedState == "READY"'
 ```
 
-Expected: `true`. `$EXPECTED_CATALOG_IMAGE` comes from the approved Doc 1 artifact, including its tag or digest.
+Expected: `true`. `$EXPECTED_CATALOG_IMAGE` comes from the approved mirror-handoff artifact, including its tag or digest.
 
-Doc 1 owns IDMS/ITMS, both generated catalog identities, signature evidence when platform releases are selected, and image availability. Prerequisites own DNS, mirror trust, read-only pull credentials and MCP convergence. Return failures to that owning boundary; never enable an online catalog to bypass them.
+The mirroring workflow owns IDMS/ITMS, both generated catalog identities, signature evidence when platform releases are selected, and image availability. The prerequisites guide owns DNS, mirror trust, read-only pull credentials and MCP convergence. Return failures to that owning boundary; never enable an online catalog to bypass them.
 
 ### Private state and safe records
 
@@ -292,7 +292,7 @@ flowchart TD
   I --> G["Recheck Git handoff and immutable chart commit; AAP license"]
   K --> F["Repeat live gates, final render and private checkpoint"]
   G --> F
-  F --> P["installation.md: Phase 2 Helm and actual client acceptance"]
+  F --> P["installation.md: OSAC Helm install and actual client acceptance"]
 ```
 
 Prepare selected storage before workloads that consume it. A successful apply or a numeric hook weight does not establish dependency readiness.
@@ -359,7 +359,7 @@ The download requires connected access; the local render can run after transfer 
 | Deployment / Service | `cert-manager/trust-manager` |
 | Admission configuration | `ValidatingWebhookConfiguration/trust-manager` |
 
-Both exact images require Doc 1 proof. The dependency chain is the operator-provided CRD, runtime foundation and serving certificate, controller/endpoints and webhook with injected CA, then the Bundle CR and CA distribution. Do not install a second trust-manager to repair an adopted instance.
+Both exact images require mirror-handoff evidence. The dependency chain is the operator-provided CRD, runtime foundation and serving certificate, controller/endpoints and webhook with injected CA, then the Bundle CR and CA distribution. Do not install a second trust-manager to repair an adopted instance.
 
 **Release-manifest gate**:
 
@@ -514,29 +514,29 @@ Automated certificate renewal is not an operational CA-root rollover procedure. 
 
 Examples below use release name/namespace `osac`. The actual chart plus approved values render is authoritative, including name overrides and independent credential roles.
 
-| Resource | Keys / value contract | Owner / phase |
+| Resource | Keys / value contract | Owner / installation step |
 | --- | --- | --- |
 | `cert-manager/default-ca` Secret | Deployment self-signed signing CA: public source `ca.crt`, signer `tls.crt` and private `tls.key`; not a Red Hat CA bundle | cert-manager reconciles `default-ca-cert`; approved local-CA path gated by `caIssuer.enabled`; never distribute key |
-| `$NS/ca-bundle` ConfigMap | `bundle.pem`, synchronized approved public trust set; targets selected by namespace name | trust-manager Bundle controller, Phase 1 |
+| `$NS/ca-bundle` ConfigMap | `bundle.pem`, synchronized approved public trust set; targets selected by namespace name | trust-manager Bundle controller, prerequisite installation |
 | `$NS/fulfillment-controller-credentials` | `client-id=osac-controller`, `client-secret` from identity owner | Required when selected by `service.auth.controllerCredentials[]` |
 | Identity-administration credential source | Actual `service.idp.credentials[]` names/keys; example may share controller credentials | Identity owner; distinct role even if keys match |
-| `$NS/osac-ui-backend-credentials` | `client-secret` for governed `osac-ui-backend`; reference creation also supplies `client-id` | `ui.auth.serviceAccount.credentialsSecret`, Phase 1 |
-| `$NS/config-as-code-manifest-ig` | Only `license.zip`, exact approved ZIP; label `osac.openshift.io/project=osac-aap` | External license input, Phase 1; override via `aap.configAsCode.manifestSecret` |
+| `$NS/osac-ui-backend-credentials` | `client-secret` for governed `osac-ui-backend`; reference creation also supplies `client-id` | `ui.auth.serviceAccount.credentialsSecret`, prerequisite installation |
+| `$NS/config-as-code-manifest-ig` | Only `license.zip`, exact approved ZIP; label `osac.openshift.io/project=osac-aap` | External license input, prerequisite installation; override via `aap.configAsCode.manifestSecret` |
 | `$NS/osac-vault-credentials` | `client-secret`, dedicated canonical Vault client | Canonical secrets guide example; site may override |
 | `$NS/vault-ca-bundle` ConfigMap | `bundle.pem`, approved Vault serving CA | Canonical secrets guide example; site may use shared trusted pool |
 | `$NS/external-kafka` ConfigMap | Explicit `service.kafka.connection[].configMap`: `name=external-kafka`, `brokers`→`brokers`, `user`→`user` (`key`→`param`) | External Kafka example; `kafka.enabled=false`; no automatic wiring |
 | `$NS/external-kafka-credentials` Secret | Explicit `service.kafka.connection[].secret`: `name=external-kafka-credentials`, `password`→`password` (`key`→`param`) | External Kafka example; no automatic wiring |
-| `$NS/fulfillment-service-kafka` | `brokers`, `user`, `password` | In-cluster default destination; Phase 2 chart-owned |
-| `$NS/osac-db-config` | `url` with rendered host/database and verify-full connection | Phase 2 Helm-owned; do not pre-create |
-| `$NS/osac-db-client-cert` | Rendered client-certificate output, including required `tls.crt`/`tls.key` and configured projected keys | Phase 2 Certificate-owned; do not pre-create |
-| `$NS/osac-db-init-cert` | Bootstrap Certificate output; `tls.crt`, `tls.key`, `ca.crt` consumed by db-init | Phase 2 hook Certificate-owned |
-| Conditional `osac-db-metering-*` | Rendered URL/client-certificate contracts when metering enabled | Phase 2 writers; not Phase 1 probe inputs |
+| `$NS/fulfillment-service-kafka` | `brokers`, `user`, `password` | In-cluster default destination; OSAC-chart-owned |
+| `$NS/osac-db-config` | `url` with rendered host/database and verify-full connection | OSAC Helm-owned; do not pre-create |
+| `$NS/osac-db-client-cert` | Rendered client-certificate output, including required `tls.crt`/`tls.key` and configured projected keys | OSAC-chart Certificate-owned; do not pre-create |
+| `$NS/osac-db-init-cert` | Bootstrap Certificate output; `tls.crt`, `tls.key`, `ca.crt` consumed by db-init | OSAC-chart hook Certificate-owned |
+| Conditional `osac-db-metering-*` | Rendered URL/client-certificate contracts when metering enabled | OSAC-chart writers; not prerequisite probe inputs |
 
 The operator's Fulfillment connection uses `operator.fulfillment.tokenFile`, `serverAddress` and its configured CA, not an invented operator OIDC credential-array key.
 
-**Consumer review** — use the current render and the table above to review each required external name/key, optional reference and potential Phase 2 writer collision separately. Stop the dependent operation on a missing required input or unresolved ownership conflict; this review is not an exhaustive certificate of the complete consumer graph.
+**Consumer review** — use the current render and the table above to review each required external name/key, optional reference and potential OSAC-chart writer collision separately. Stop the dependent operation on a missing required input or unresolved ownership conflict; this review is not an exhaustive certificate of the complete consumer graph.
 
-Record the individual input observations and leave chart-generated outputs explicitly `deferred-phase2`. Do not create an unused standard Secret to satisfy a guessed name.
+Record the individual input observations and leave chart-generated outputs explicitly `deferred-osac-install`. Do not create an unused standard Secret to satisfy a guessed name.
 
 Existing credentials require owner-approved adoption/rotation; do not overwrite a newer live credential from an old local file. Verify protected bytes without printing them. Do not change global Certificate garbage-collection policy merely to satisfy a verifier.
 
@@ -548,7 +548,7 @@ Use the canonical guides rather than duplicating service provisioning:
 
 - Identity: the [customer installation guide](../customer-install-guide.md) and the prerequisite realm/client handoff. Adopt production Keycloak; do not import demo users or reset their passwords.
 
-- PostgreSQL: the actual released chart's database render and prerequisite database-owner approval. Phase 2 still creates its URL Secrets and client/bootstrap Certificates for external PostgreSQL.
+- PostgreSQL: the actual released chart's database render and prerequisite database-owner approval. The OSAC Helm release still creates its URL Secrets and client/bootstrap Certificates for external PostgreSQL.
 
 - Vault/OpenBao: [Secrets Management Configuration](../secrets-management-configuration.md) owns namespace, JWT claims, roles/policies, credentials, trust, verification and rotation. No initialization/unseal/backup procedure is reproduced here.
 
@@ -561,7 +561,7 @@ Record each applicable canonical identity observation separately; cleanup of tem
 For a selected `reencrypt` Route, complete the following before accepting routed identity checks:
 
 1. The identity/PKI owner identifies the actual Route, hostname, backend Service and certificate chain currently served by Keycloak. Obtain the approved **public backend-CA chain**; do not substitute the frontend ingress CA or access a signer private key merely to obtain public material.
-2. Check `spec.tls.destinationCACertificate`. In 0.6.0, `patch-keycloak-route` is additionally gated on `caIssuer.enabled` (as well as enabled Keycloak and public ingress). When Phase 1 separately owns the issuer and `caIssuer.enabled=false`, the helper is absent: the authorized Route owner must manually set `spec.tls.destinationCACertificate` to the reviewed backend-CA chain. Read the live Route's UID/resourceVersion and submit a reviewed JSON Patch with those identity/version tests in the same request, preserving unrelated Route fields and the intended `reencrypt`/Service binding. A conflict requires a fresh read and review, not a stale retry or permission expansion.
+2. Check `spec.tls.destinationCACertificate`. In 0.6.0, `patch-keycloak-route` is additionally gated on `caIssuer.enabled` (as well as enabled Keycloak and public ingress). When the prerequisite installation separately owns the issuer and `caIssuer.enabled=false`, the helper is absent: the authorized Route owner must manually set `spec.tls.destinationCACertificate` to the reviewed backend-CA chain. Read the live Route's UID/resourceVersion and submit a reviewed JSON Patch with those identity/version tests in the same request, preserving unrelated Route fields and the intended `reencrypt`/Service binding. A conflict requires a fresh read and review, not a stale retry or permission expansion.
 3. Read back the exact destination public chain; verify the intended Route/host/service and admission state, router-to-backend TLS, and hostname/chain-validated issuer discovery from the required client contexts.
 
 **Database gate** — confirm rendered `dbInit.host`, database names, subjects and signer, including bootstrap `postgres` authorization and verify-full TLS.
@@ -578,13 +578,13 @@ Record the canonical service-owner handoff and each rendered credential/CA-refer
 
 - External Fulfillment Kafka: consume the prerequisite canonical-service handoff and do not create Fulfillment’s local broker or probe user. Set umbrella `kafka.enabled: false` with the approved `service.kafka.connection` inputs. AMQ Streams installation/adoption remains required for metering, which has its own `metering.kafka` connection.
 
-- In-cluster: after storage readiness, the Kafka owner supplies approved complete broker/NodePool operands and verifies every broker/operator/helper image against Doc 1. The canonical listener example assumes an existing broker; it is not a complete new-cluster manifest. Use the single AMQ install/adopt procedure in §2 for both Fulfillment modes. The mandatory metering requirements and read-only checkpoint are in [prereqs.md §4.1](prereqs.md#41-mandatory-metering-provider-checkpoint).
+- In-cluster: after storage readiness, the Kafka owner supplies approved complete broker/NodePool operands and verifies every broker/operator/helper image against the mirror handoff. The canonical listener example assumes an existing broker; it is not a complete new-cluster manifest. Use the single AMQ install/adopt procedure in §2 for both Fulfillment modes. The mandatory metering requirements and read-only checkpoint are in [prereqs.md §4.1](prereqs.md#41-mandatory-metering-provider-checkpoint).
 
 - Reference coordinates are `osac-kafka/osac-kafka`; retain any approved override in `kafka.clusterNamespace` and `kafka.clusterName`.
 
-- For in-cluster Kafka, the Phase 1 identity is unique `phase1-kafka-$RUN_ID`, with its recorded UID and canonical permission contract. Final fulfillment KafkaUser/password/destination Secret remain Phase 2-owned.
+- For in-cluster Kafka, the prerequisite probe identity is unique `prereq-kafka-$RUN_ID`, with its recorded UID and canonical permission contract. Final fulfillment KafkaUser/password/destination Secret remain owned by the OSAC Helm release.
 
-**In-cluster Kafka gate — before Phase 2:**
+**In-cluster Kafka gate — before OSAC installation:**
 
 - `Kafka.spec.kafka.authorization.type` is `simple`. The chart's
   `KafkaUser` uses simple ACLs; without this the user stays `NotReady` with
@@ -612,11 +612,11 @@ Expected: `true`.
 
 Record each applicable canonical Kafka check separately, including its selected provider and execution context; do not combine them into a whole-stage Kafka-readiness certificate. Operator CSV readiness alone is not broker or client readiness. For in-cluster Kafka, retire only the recorded temporary probe identity through owner-approved UID-preconditioned cleanup.
 
-For the mandatory metering provider observations, run [Mandatory metering provider checkpoint — prereqs.md §4.1](prereqs.md#41-mandatory-metering-provider-checkpoint) after the approved provider setup and before the OSAC Helm installation. This reference names the prerequisite guide's section, not an unnumbered subsection of this file. Keep its existing role-container observations unchanged; actual metering function remains Phase 2 acceptance in `installation.md`.
+For the mandatory metering provider observations, run [Mandatory metering provider checkpoint — prereqs.md §4.1](prereqs.md#41-mandatory-metering-provider-checkpoint) after the approved provider setup and before the OSAC Helm installation. This reference names the prerequisite guide's section, not an unnumbered subsection of this file. Keep its existing role-container observations unchanged; actual metering function remains post-install acceptance in `installation.md`.
 
 ### AAP Git source handoff
 
-Complete [aap-git-source.md](aap-git-source.md) before this guide. Insert the returned Git URL into the values below, retaining the full chart-derived commit. Consume the protected Git handoff at entry and recheck endpoint/ref readiness at final acceptance; server publication and repair remain with the Git administrator. Actual AAP project synchronization remains Phase 2 acceptance.
+Complete [aap-git-source.md](aap-git-source.md) before this guide. Insert the returned Git URL into the values below, retaining the full chart-derived commit. Consume the protected Git handoff at entry and recheck endpoint/ref readiness at final acceptance; server publication and repair remain with the Git administrator. Actual AAP project synchronization remains post-install acceptance.
 
 ### AAP instance boundary and production TLS
 
@@ -642,7 +642,7 @@ The string `"false"` is deliberate for the 0.6.0 template. The shipped default i
 
 **AAP input gate** — exact approved ZIP, Secret ownership/label, pinned operator/API, Git source and rendered explicit HTTPS/verification settings.
 
-Record the listed AAP input observations separately; they are not an aggregate delivery or runtime-readiness result. Phase 2 must additionally prove the actual operator-to-AAP HTTPS request validates hostname and serving chain, plus bootstrap/project-sync revision. An unavailable trust mechanism blocks that acceptance; do not restore skip-verification.
+Record the listed AAP input observations separately; they are not an aggregate delivery or runtime-readiness result. The OSAC acceptance must additionally prove the actual operator-to-AAP HTTPS request validates hostname and serving chain, plus bootstrap/project-sync revision. An unavailable trust mechanism blocks that acceptance; do not restore skip-verification.
 
 ### Known Limitation — AAP Communication Security
 
@@ -791,7 +791,7 @@ oc --request-timeout=30s get cdi "${CDI_NAME:?Set the reviewed CDI name}" -o jso
 
 If the approved future procedure modifies a shared registry array, preserve the removed CAS safety contract: read the exact object's UID, opaque resourceVersion and existing list together; build the owner-reviewed merge preserving unrelated entries; submit the captured resourceVersion as a server-enforced write precondition; stop on any error. On conflict, re-read, re-merge and re-review the entire intended change. Never attach a freshly fetched version to a stale list, force ownership, or treat a post-write UID check as an atomic precondition. Q-0003 must also determine whether a direct CDI write is permitted or the change belongs in HCO-managed desired state; no alternative is selected here.
 
-The prerequisite diagnostic methods are in `prereqs.md` §3. Actual importer/VM acceptance is a Phase 2 responsibility in `installation.md`, not a condition requiring live OSAC/DiskImages during first mirroring or Phase 1 preparation. Remove the old back-reference to a deleted Doc 1 runtime recipe and do not restore its unpublished compound `PASS cdi` claim. No new companion validator is introduced.
+The prerequisite diagnostic methods are in `prereqs.md` §3. Actual importer/VM acceptance is a post-install responsibility in `installation.md`, not a condition requiring live OSAC/DiskImages during first mirroring or prerequisite preparation. Remove the old back-reference to a deleted mirror-workflow runtime recipe and do not restore its unpublished compound `PASS cdi` claim. No new companion validator is introduced.
 
 ## 6. Completion, Troubleshooting and Day 2
 
@@ -809,7 +809,7 @@ These are manual responsibilities, not Jobs to install from the reference charts
 | 17 | `create-creds` | Governed controller credential identity, keys and authentication |
 | 19 | `create-ui-backend-creds` | Governed backend credential identity/keys and identity-owner approval |
 
-Classify each inventory entry as `guide-created`, `adopted` or `temporary`. Record the exact UID for each Kubernetes object entry; for direct administrator actions, use the existing run identity or protected owner-evidence reference instead. Record any missing or failed active responsibility and stop its dependent work, including Phase 2 when that responsibility is a prerequisite; do not treat the ledger as an all-or-nothing completion certificate. Do not fabricate Job identities or UIDs for direct administrator actions.
+Classify each inventory entry as `guide-created`, `adopted` or `temporary`. Record the exact UID for each Kubernetes object entry; for direct administrator actions, use the existing run identity or protected owner-evidence reference instead. Record any missing or failed active responsibility and stop its dependent work, including the OSAC installation when that responsibility is a prerequisite; do not treat the ledger as an all-or-nothing completion certificate. Do not fabricate Job identities or UIDs for direct administrator actions.
 
 **End-of-preparation review** — review the selected-resource observations, owned-workload rollouts, original Manual-plan identities, trust/source observations, latest values/render/image/Secret reviews and responsibility entries separately. Recheck the live object needed by the next dependent operation; these checks do not establish a common snapshot or one combined final result. Require the recorded security-owner acknowledged exception for the pinned AAP CSV and its verified CSV-to-image mapping, and the recorded AMQ resolved-CSV/v1 compatibility decision and applicable served-v1 API checks for both Fulfillment modes. Recheck the metering User and Topic Operator path in all profiles and the additional local-broker APIs where selected. Missing or no-longer-applicable evidence stops the dependent operation, including for adopted installations.
 
@@ -817,7 +817,7 @@ Do not infer readiness from file existence, namespace-wide counts or old replica
 
 **Handoff** — after change-owner review, retain the existing private inputs and responsibility records; keep allowlisted check metadata separate. Their retention/publication is not an atomic unit and has no new generation-marker requirement.
 
-Record failed reads, missing inputs, unresolved placeholders and failed active checks without relabeling them as success. An interruption may leave completed operations alongside incomplete records; review the retained context and recheck the next dependency before resuming. Checkpoint, inventories and sensitive runtime inputs stay private through Phase 2 and the approved retry window.
+Record failed reads, missing inputs, unresolved placeholders and failed active checks without relabeling them as success. An interruption may leave completed operations alongside incomplete records; review the retained context and recheck the next dependency before resuming. Checkpoint, inventories and sensitive runtime inputs stay private through the OSAC installation and acceptance window.
 
 ### Worked flow and failure recovery
 
@@ -825,23 +825,23 @@ A Core + VMaaS site selects external Fulfillment Kafka and existing storage and 
 
 If Bundle creation is rejected because trust-manager has no webhook endpoints, the administrator stops before credential consumers. In the private review context, they check the serving Certificate, Deployment rollout, endpoint addresses and injected CA using the gates above. The owner repairs only that failed dependency, rechecks it, then reapplies only the reviewed Bundle. They do not delete the CA, disable admission or replay credential creation.
 
-If AAP resolves a different InstallPlan or CSV, leave it unapproved. Compare the exact live Subscription and plan with the reviewed snapshot. A missing intended bundle returns to Doc 1; a wrong Subscription remains with this phase. A UID/resourceVersion conflict requires a fresh review, never removal of the precondition.
+If AAP resolves a different InstallPlan or CSV, leave it unapproved. Compare the exact live Subscription and plan with the reviewed snapshot. A missing intended bundle returns to the mirror workflow; a wrong Subscription remains with this guide. A UID/resourceVersion conflict requires a fresh review, never removal of the precondition.
 
 | Symptom | First boundary / next action |
 | --- | --- |
-| Catalog/package/image missing | Doc 1 owner; repair authoritative inventory and repeat handoff |
+| Catalog/package/image missing | mirror owner; repair authoritative inventory and repeat handoff |
 | DNS, CA, mirror authentication, MCP convergence | Prerequisite owner; do not proceed to operator repair |
 | Pending Manual plan | Change owner reviews exact referenced UID, CSVs, bundles and images |
 | CSV/API failure | Selected operator owner; inspect private Subscription/plan/CSV conditions and controller state |
 | Subscription `UpgradePending` | Review the exact Subscription conditions and referenced InstallPlan against the frozen UID/CSV/bundle review; do not automatically approve a replacement plan or rewrite every Subscription |
-| Selected operator Pod `ImagePullBackOff` | Bind the failed container and exact image to the intended CSV/deployment; missing content returns to Doc 1, while DNS/TLS/read-credential failure returns to prereqs.md §3; never use a public-image fallback |
+| Selected operator Pod `ImagePullBackOff` | Bind the failed container and exact image to the intended CSV/deployment; missing content returns to the mirror workflow, while DNS/TLS/read-credential failure returns to prereqs.md §3; never use a public-image fallback |
 | Required CRD missing before operand creation | Stop that dependent step; repeat the selected API observation in §2 and dependency order in §3, then resume only the reviewed operation; do not install internal charts or treat a namespace-wide Succeeded count as readiness |
 | Admission/webhook failure | Certificate, controller rollout, endpoint and CA-injection gates |
 | PVC/probe Pending | Storage owner; distinguish missing consumer from scheduling/provisioning failure |
 | Allocated LB address but no traffic | Network owner; provider/client-path evidence, not a second provider |
 | Git timeout / different SHA | Return to [aap-git-source.md](aap-git-source.md): network/egress owner or Git publisher respectively |
 | Database bootstrap denied | Database/chart owners reconcile host, subject, signer and authorization |
-| AAP TLS/client failure after Helm | Phase 2 actual-client trust owner; do not bypass verification |
+| AAP TLS/client failure after Helm | Post-install actual-client trust owner; do not bypass verification |
 
 Raw logs/events and third-party Job output remain private under their owners' diagnostic policy. Retained safe stage records must distinguish timeout, authentication, certificate, source-absence, stale-identity and readiness failures without exposing raw messages.
 
@@ -857,13 +857,13 @@ Raw logs/events and third-party Job output remain private under their owners' di
 
 - Changing `startingCSV` or reapplying old YAML is not an operator downgrade/rollback procedure. Do not prescribe unvalidated differential mirroring, operand downgrade, data migration or database rollback here.
 
-- Remove only successfully verified disposable probes by recorded identity under approved cleanup. Never delete a shared namespace, adopted workload or final Phase 2 credential as cleanup.
+- Remove only successfully verified disposable probes by recorded identity under approved cleanup. Never delete a shared namespace, adopted workload or final OSAC credential as cleanup.
 
-- Phase 2 must prove chart-generated Secrets/Certificates, database initialization, actual OSAC-to-Kafka/Vault integration, AAP bootstrap, synchronized project commit and operator-to-AAP authenticated TLS before acceptance.
+- The OSAC installation must prove chart-generated Secrets/Certificates, database initialization, actual OSAC-to-Kafka/Vault integration, AAP bootstrap, synchronized project commit and operator-to-AAP authenticated TLS before acceptance.
 
-### Existing-site DiskImage inventory — post-Phase 2 only
+### Existing-site DiskImage inventory — after OSAC installation
 
-This optional discovery procedure runs only after an existing OSAC deployment, the matching authenticated CLI and the approved tenant/API access are available. It is not a first-install mirror-inventory producer or a requirement for this guide's Phase 1 completion. For a first installation, Doc 1 consumes an independently approved selected-source inventory before any OSAC instance exists. Runtime DiskImage replacement and VM acceptance remain in `installation.md`.
+This optional discovery procedure runs only after an existing OSAC deployment, the matching authenticated CLI and the approved tenant/API access are available. It is not a first-install mirror-inventory producer or a requirement for this guide's prerequisite completion. For a first installation, the mirroring workflow consumes an independently approved selected-source inventory before any OSAC instance exists. Runtime DiskImage replacement and VM acceptance remain in `installation.md`.
 
 Use the reviewed tenant rather than assuming every resource in `shared` is selected for a mirror run. Confirm the target release's CLI/JSON shape before using the removed reference fields `spec.source_type` and `spec.source_ref`; the following reference expects a JSON array. Missing/changed shape stops for the API/product owner, not a guessed schema conversion.
 

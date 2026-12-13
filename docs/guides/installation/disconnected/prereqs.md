@@ -16,14 +16,14 @@
     - [Secret-key acceptance reference](#secret-key-acceptance-reference)
 
 > [!IMPORTANT]
-> This is Doc 2a for OSAC **0.6.0** on OpenShift **4.22**. The normal sequence is the selected-profile [mirroring handoff](README.md), then §2 and the rest of this guide, then [AAP Git source handoff](aap-git-source.md), then [operators and shared infrastructure](operators.md). During Doc 1 only, after full mirroring and before catalog application, its administrator may invoke just the [pre-handoff node transport checkpoint](#pre-handoff-node-transport-checkpoint); this does not start the remaining Doc 2 preparation. [installation.md](installation.md) owns the OSAC Helm release.
+> This is the installation prerequisites guide for OSAC **0.6.0** on OpenShift **4.22**. The normal sequence is the selected-profile [mirroring handoff](README.md), then §2 and the rest of this guide, then [AAP Git source handoff](aap-git-source.md), then [operators and shared infrastructure](operators.md). While mirroring is in progress, after the full mirror and before catalog application, the mirror administrator may invoke just the [pre-handoff node transport checkpoint](#pre-handoff-node-transport-checkpoint); this does not start the remaining prerequisite work. [installation.md](installation.md) owns the OSAC Helm release.
 
 This guide specifies disconnected inputs and acceptance gates. It does not install operators, shared services, provider operands, or the OSAC release. Use the canonical guides for configuration semantics; use the actual downloaded 0.6.0 chart for schema, defaults, images, and rendered consumers. Do not copy a different release's image inventory or version table.
 
 | Canonical reference | Responsibility retained there |
 | --- | --- |
-| [Customer installation guide](../customer-install-guide.md) | Phase 2 configuration and platform lifecycle |
-| [Helm deployment guide](../helm-deployment-guide.md) | Phase 1 architecture and standard prerequisite concepts |
+| [Customer installation guide](../customer-install-guide.md) | OSAC configuration and platform lifecycle |
+| [Helm deployment guide](../helm-deployment-guide.md) | Prerequisite architecture and standard installation concepts |
 | [Kafka configuration](../kafka-configuration.md) | Broker, connection, TLS/SASL, ACL, and rotation contracts |
 | [Secrets management configuration](../secrets-management-configuration.md) | Vault/OpenBao roles, policies, claims, credentials, and rotation |
 
@@ -42,13 +42,13 @@ Keep values, endpoint identities, discovery documents, renders, credentials, and
 
 ### Evidence contract
 
-Validation is manual and evidence-based. Record the exact inputs, observed identities, and result of each printed check separately in protected runtime evidence. A result covers only that observation; it does not certify the whole preparation workflow or a consistent snapshot across resources. The actual **0.6.0** chart, its schema, and the commands in this guide are the validation surface; no companion toolkit is used. Missing, stale, ambiguous, or malformed evidence is failure, not a skip. No gate creates an operator, approves an InstallPlan, or repairs Doc 1.
+Validation is manual and evidence-based. Record the exact inputs, observed identities, and result of each printed check separately in protected runtime evidence. A result covers only that observation; it does not certify the whole preparation workflow or a consistent snapshot across resources. The actual **0.6.0** chart, its schema, and the commands in this guide are the validation surface; no companion toolkit is used. Missing, stale, ambiguous, or malformed evidence is failure, not a skip. No gate creates an operator, approves an InstallPlan, or repairs the mirror workflow.
 
 | Private input | Required value or source |
 | --- | --- |
 | `OSAC_CHART_REF`, `OSAC_CHART_VERSION` | `oci://ghcr.io/osac-project/charts/osac`, `0.6.0` |
 | `OSAC_NAMESPACE` | `osac`, or the approved consistent release namespace |
-| `DOC1_WORKSPACE` | Original oc-mirror workspace; ISC at its recorded authoritative location |
+| `MIRROR_WORKSPACE` | Original oc-mirror workspace; ISC at its recorded authoritative location |
 | `MIRROR_HOST` | Exact registry authority including port; never substring matching |
 | `MIRROR_CA_FILE`, `MIRROR_AUTH_FILE` | Approved CA path; owner-readable authfile containing only the exact mirror entry and read-only credentials |
 | `CATALOG_SOURCE`, `CATALOG_NAMESPACE` | `redhat-operators`, `openshift-marketplace` |
@@ -57,7 +57,7 @@ Validation is manual and evidence-based. Record the exact inputs, observed ident
 
 ### Pre-handoff node transport checkpoint
 
-This shared diagnostic is first invoked by Doc 1, after the selected inventory has been fully mirrored and before generated catalog resources are applied. Doc 2 later reuses the same checkpoint under [§3.1](#31-node-transport-and-representative-image-diagnostic) for a fresh node-transport observation, for example after node replacement or a relevant trust/authentication change. It is not entry into §2 or the rest of this preparation guide. Do not run it before the mirror contains its approved debug image, and do not install operators, HCO/CDI or OSAC to obtain a diagnostic context.
+This shared diagnostic is first invoked during mirroring, after the selected inventory has been fully mirrored and before generated catalog resources are applied. The prerequisites guide later reuses the same checkpoint under [§3.1](#31-node-transport-and-representative-image-diagnostic) for a fresh node-transport observation, for example after node replacement or a relevant trust/authentication change. It is not entry into §2 or the rest of this preparation guide. Do not run it before the mirror contains its approved debug image, and do not install operators, HCO/CDI or OSAC to obtain a diagnostic context.
 
 Use only the execution/privacy/authorization rules in §1 and these independent inputs: the exact approved `MIRROR_HOST`, an approved existing `NODE_DEBUG_NAMESPACE`, and `NODE_DEBUG_IMAGE` as a **direct mirror reference** already present in the selected mirrored inventory. An upstream reference that needs not-yet-applied IDMS/ITMS rewriting is not usable here. The node/debug-image clients' required trust and mirror-read credential bindings must already be prepared by their authorized owners under the approved site contract. Their preparation is not an output of §2 or the later §3 diagnostics. If that contract is unresolved or the image/context is unusable, stop with the responsible owner; do not select a CA/proxy/CDI mechanism, weaken TLS, use a public fallback or upload bastion write credentials.
 
@@ -82,18 +82,18 @@ done
 
 **Why:** this checks the chosen node HTTP client's transport/TLS result. HTTP 200/401 is not registry authorization, selected-image availability, kubelet pull-secret usability, or CDI-client trust proof. Do not parse the entire `oc debug` output as an HTTP code; the HTTP result is evaluated inside the node command. Apply an owner-reviewed overall operation deadline in addition to the bounded HTTP/API calls, and handle interrupted diagnostic cleanup by recorded identity.
 
-Keep the observed node identities, registry authority, time and individual result in the existing protected run context; no new receipt or compound `H6: pass` is produced. Return to Doc 1's next step after the observation. The HTTP result does not verify mirror authentication; selected-image pulls and later actual importer-client acceptance remain separate observations.
+Keep the observed node identities, registry authority, time and individual result in the existing protected run context; no new receipt or compound `H6: pass` is produced. Return to the mirroring guide's next step after the observation. The HTTP result does not verify mirror authentication; selected-image pulls and later actual importer-client acceptance remain separate observations.
 
 ## 2. Consume the mirror handoff
 
-Doc 1 owns one ISC and workspace lineage, registry population, and generated-resource application. Missing inventory, mirror content, mappings, or package visibility returns to Doc 1; do not create replacement resources here. Complete the Doc 1 mirror handoff before entering this section, §2, "Consume the mirror handoff". The unnumbered [Pre-handoff node transport checkpoint](#pre-handoff-node-transport-checkpoint) is a subsection of §1, "Execution and input contract", and may be invoked independently from Doc 1 Step 2c under its existing owner-approved inputs and privacy rules. Do not require completion of this section or the later §3, "Registry access and bounded configuration", to produce the input for that early invocation.
+The mirroring workflow owns one ISC and workspace lineage, registry population, and generated-resource application. Missing inventory, mirror content, mappings, or package visibility returns to the mirroring workflow; do not create replacement resources here. Complete the mirror handoff before entering this section, §2, "Consume the mirror handoff". The unnumbered [Pre-handoff node transport checkpoint](#pre-handoff-node-transport-checkpoint) is a subsection of §1, "Execution and input contract", and may be invoked independently from the mirroring guide's Step 2c under its existing owner-approved inputs and privacy rules. Do not require completion of this section or the later §3, "Registry access and bounded configuration", to produce the input for that early invocation.
 
 | Handoff item | OSAC-specific requirement |
 | --- | --- |
 | Generated IDMS documents | Every generated ImageDigestMirrorSet identity and exact digest rule, across all files/documents, with NCS enforced on every entry before apply/handoff; same policy quality required as ITMS |
 | Generated ITMS documents | Every generated ImageTagMirrorSet identity and exact tag rule, across all files/documents, with NCS enforced on every entry before apply/handoff; required by this handoff |
-| Generated CatalogSource | The exact Doc 1 object selected by kind: `redhat-operators` in `openshift-marketplace`, with its reviewed mirror image; do not infer its filename |
-| Generated ClusterCatalog | The exact Doc 1 object selected by kind; use the reviewed identity from the same generation, not an arbitrary live object or a guessed filename |
+| Generated CatalogSource | The exact mirror-handoff object selected by kind: `redhat-operators` in `openshift-marketplace`, with its reviewed mirror image; do not infer its filename |
+| Generated ClusterCatalog | The exact mirror-handoff object selected by kind; use the reviewed identity from the same generation, not an arbitrary live object or a guessed filename |
 | `signature-configmap.yaml` — only when the ISC selects OCP platform releases | For the documented workflow, a nonempty `mirror.platform.channels` selects H-5. Require the exact selected release payload digests and matching generated and applied ConfigMap identity from that ISC/workspace generation. If the ISC omits platform mirroring, record not applicable; do not require or reuse a signature ConfigMap. |
 | ISC and workspace | Original configuration, selected inventory, generated files, and incremental lineage |
 | Selected AAP bundle | Approved catalog digest, package/channel, CSV and bundle digest, and usable destination evidence for its selected related images, including needed sidecar/init/operand images and enabled EE inputs; see [AAP image mirroring](mirroring-aap.md) |
@@ -218,7 +218,7 @@ oc get idms "$IDMS_NAME" -o json |
   }
 ```
 
-Wait for the machine config pools to converge before Phase 2:
+Wait for the machine config pools to converge before the OSAC installation:
 
 ```bash
 oc wait mcp --all --for=condition=Updated --timeout=30m
@@ -247,9 +247,9 @@ Expected local result: `true`. An online default source is not a substitute for 
 
 Review the handed-off resource identities and record the adjacent observations separately:
 
-Retain both generated mirror-set types for every profile. Determine release-signature applicability from the same reviewed ISC and workspace generation, not file presence. oc-mirror produces the ConfigMap only from matching OCP release-payload signatures; catalogs and generic `additionalImages` do not produce it. For a platform-selected run, reject missing, stale or mismatched payload evidence before proceeding and return it to Doc 1. For a non-platform run, do not test for or apply H-5. This does not waive the separate OSAC Helm publisher signature check. For the corresponding dependent steps, require the exact CatalogSource name/namespace/image and its `READY` state, and each generated ClusterCatalog's `Serving=True` condition with reason `Available`, using separate resource checks. OLM Classic PackageManifest visibility does not prove ClusterCatalog readiness or vice versa. These observations do not produce a combined Doc 1 identity/content/policy/lineage certificate.
+Retain both generated mirror-set types for every profile. Determine release-signature applicability from the same reviewed ISC and workspace generation, not file presence. oc-mirror produces the ConfigMap only from matching OCP release-payload signatures; catalogs and generic `additionalImages` do not produce it. For a platform-selected run, reject missing, stale or mismatched payload evidence before proceeding and return it to the mirror workflow. For a non-platform run, do not test for or apply H-5. This does not waive the separate OSAC Helm publisher signature check. For the corresponding dependent steps, require the exact CatalogSource name/namespace/image and its `READY` state, and each generated ClusterCatalog's `Serving=True` condition with reason `Available`, using separate resource checks. OLM Classic PackageManifest visibility does not prove ClusterCatalog readiness or vice versa. These observations do not produce a combined mirror-handoff identity/content/policy/lineage certificate.
 
-**Regenerated mirror policies — Doc1 change owner:** first enforce NCS on every generated IDMS and ITMS entry and validate both kinds before any apply, as required above. Regeneration of `idms-oc-mirror.yaml` or `itms-oc-mirror.yaml` is not itself an instruction to change live cluster configuration. Before applying regenerated output, the mirror/change owner compares the intended patched object identities, source-to-mirror rules and policies with the approved live configuration. An existing `AllowContactingSource` or absent live policy does not satisfy this handoff.
+**Regenerated mirror policies — mirror change owner:** first enforce NCS on every generated IDMS and ITMS entry and validate both kinds before any apply, as required above. Regeneration of `idms-oc-mirror.yaml` or `itms-oc-mirror.yaml` is not itself an instruction to change live cluster configuration. Before applying regenerated output, the mirror/change owner compares the intended patched object identities, source-to-mirror rules and policies with the approved live configuration. An existing `AllowContactingSource` or absent live policy does not satisfy this handoff.
 
 - **Application is required before dependent use** when an intended generated object/rule is missing or the approved selected references require a new or changed mapping, destination or policy.
 - **Do not introduce a policy change merely because output was regenerated.** If the intended generated identities and effective rules already match the approved live state for all selected consumers, retain the fresh artifacts and the owner's no-change review.
@@ -266,7 +266,7 @@ For each affected pool, record its current state separately: unpaused, observedG
 | `openshift-cert-manager-operator` | `stable-v1` | Shared Core |
 | `ansible-automation-platform-operator` | `stable-2.6-cluster-scoped` | Shared Core |
 | `amq-streams` | `stable` | Shared Core package coverage; the mandatory same-cluster Strimzi metering capability is required independently of the Fulfillment Kafka selection; AMQ Streams is the accepted production Kafka provider — select it in §4.1 and install or adopt it once in [operators.md §2](operators.md#2-install-the-selected-operators) |
-| `kubevirt-hyperconverged`, `lvms-operator`, `metallb-operator` | Selected approved Doc 1 channels | Additional VMaaS coverage; package presence does not select installation |
+| `kubevirt-hyperconverged`, `lvms-operator`, `metallb-operator` | Selected approved mirror channels | Additional VMaaS coverage; package presence does not select installation |
 
 Check the selected packages and channels:
 
@@ -290,7 +290,7 @@ Use the exact approved registry authority in `MIRROR_HOST` (including port) and 
 
 ### 3.1 Node transport and representative image diagnostic
 
-For a fresh node-transport observation, use the single [pre-handoff node transport checkpoint](#pre-handoff-node-transport-checkpoint) above under its existing authority and private-output policy. Recheck after node replacement or a relevant trust/authentication change; the earlier observation is not continuing readiness. At this point the Doc 1 handoff, applied mirror policies and affected-pool observations are available, so the representative original-reference pull below remains a separate post-handoff diagnostic.
+For a fresh node-transport observation, use the single [pre-handoff node transport checkpoint](#pre-handoff-node-transport-checkpoint) above under its existing authority and private-output policy. Recheck after node replacement or a relevant trust/authentication change; the earlier observation is not continuing readiness. At this point the mirror handoff, applied mirror policies and affected-pool observations are available, so the representative original-reference pull below remains a separate post-handoff diagnostic.
 
 For one reviewed original tag/digest reference from the selected image inventory, repeat the representative node pull in its approved context; neither a random registry image nor a future workload is a substitute:
 
@@ -341,7 +341,7 @@ case "$HTTP_CODE" in 200|401) : ;; *) printf 'FAIL probe-registry-transport\n' >
 
 Once that contract is approved, the existing change owner performs only the reviewed bounded trust/authentication repair. Preserve unrelated CA/auth entries; protect ConfigMap/Secret and reference writes with server-enforced version/identity preconditions. A conflict requires a fresh read, merge and review, never force ownership or a stale payload with a newer version. No CA/proxy mutation command or insecure default is selected by this receiving patch. Reuse §2's affected-pool observation for the actual approved change; do not reapply generated mirroring policies here or replace it with an unqualified all-pools wait.
 
-For an unauthorized result, distinguish transport challenge from an authenticated selected-image pull. Review the approved exact mirror-read binding privately; do not print Secret bodies or treat an auth key's presence as success. Missing manifest/blob/repository or failed redirection returns the exact selected reference and original lineage to Doc 1. DNS, trust and authentication stay with this prerequisite owner. Recheck the relevant actual consumer after owner correction; no blanket `PASS registry` or future-consumer readiness is inferred from a generic probe.
+For an unauthorized result, distinguish transport challenge from an authenticated selected-image pull. Review the approved exact mirror-read binding privately; do not print Secret bodies or treat an auth key's presence as success. Missing manifest/blob/repository or failed redirection returns the exact selected reference and original lineage to the mirror workflow. DNS, trust and authentication stay with this prerequisite owner. Recheck the relevant actual consumer after owner correction; no blanket `PASS registry` or future-consumer readiness is inferred from a generic probe.
 
 ## 4. Select providers and record production contracts
 
@@ -372,7 +372,7 @@ For `core-vmaas`, set `global.services.vmaas.enabled=true`, `global.services.caa
 | Dynamic storage | Existing provider: actual bound PVC **and consuming workload write/read**; LVMS selected: device approval now, live provider test in `operators.md` |
 | LoadBalancer | Existing provider: allocation plus client traffic from required networks; MetalLB selected: approved non-overlapping pool now, live test in `operators.md` |
 
-No passwords, tokens, private keys, or credential-bearing URLs belong in selection/completion files. Endpoint identities stay private. Verify expected Secret **keys**, not merely nonempty Secret data. Do not pre-create Phase 2 chart-owned database URL Secrets or Certificate outputs; external PostgreSQL does not disable those chart writers or the db-init contract.
+No passwords, tokens, private keys, or credential-bearing URLs belong in selection/completion files. Endpoint identities stay private. Verify expected Secret **keys**, not merely nonempty Secret data. Do not pre-create OSAC-chart-owned database URL Secrets or Certificate outputs; external PostgreSQL does not disable those chart writers or the db-init contract.
 
 Check selection consistency and applicable production contracts:
 
@@ -402,9 +402,9 @@ This checkpoint does not create a Namespace, OperatorGroup, Subscription or brok
 
 If the Kafka cluster uses a different authentication mechanism or does not support SCRAM-SHA-512, adjust the cluster accordingly; there is no metering opt-out.
 
-> Recorded reference evidence (Phase 1, 2026-10-31, deviations.md #3): the reference disconnected deployment installed `amqstreams.v3.2.2-5` on channel `stable` in namespace `osac-kafka` with OwnNamespace scope, a mirrored CatalogSource that retained the `redhat-operators` name, and resourceVersion-preconditioned InstallPlan approval. That historical record does not pin the current CSV or qualify a different site.
+> Recorded reference evidence (prerequisite installation, 2026-10-31, deviations.md #3): the reference disconnected deployment installed `amqstreams.v3.2.2-5` on channel `stable` in namespace `osac-kafka` with OwnNamespace scope, a mirrored CatalogSource that retained the `redhat-operators` name, and resourceVersion-preconditioned InstallPlan approval. That historical record does not pin the current CSV or qualify a different site.
 
-**Ordering:** declare this required capability during prerequisite selection, but run the live observations below only **after** the chosen AMQ Streams/Strimzi provider has been installed or owner-approved for adoption through Phase 1 setup, and **before** the OSAC Helm install. The in-cluster Kafka live-gate deferral above includes this mandatory Strimzi capability even when Fulfillment Kafka is external; the external Fulfillment service must still satisfy its own earlier canonical contract. A deferred metering check is required-post-setup, not ready or skipped. Do not require future metering `KafkaUser`/`KafkaTopic` objects, credential-copy outputs or an OSAC workload to perform this checkpoint; those generated objects stay Phase 2-owned. `installation.md` §2 calls this checkpoint after preparation.
+**Ordering:** declare this required capability during prerequisite selection, but run the live observations below only **after** the chosen AMQ Streams/Strimzi provider has been installed or owner-approved for adoption through operator setup, and **before** the OSAC Helm install. The in-cluster Kafka live-gate deferral above includes this mandatory Strimzi capability even when Fulfillment Kafka is external; the external Fulfillment service must still satisfy its own earlier canonical contract. A deferred metering check is required-post-setup, not ready or skipped. Do not require future metering `KafkaUser`/`KafkaTopic` objects, credential-copy outputs or an OSAC workload to perform this checkpoint; those generated objects stay owned by the OSAC Helm release. `installation.md` §2 calls this checkpoint after preparation.
 
 In the same approved Kubernetes cluster as OSAC, have the provider owner resolve the exact current Pod name, namespace, UID and container for **each** operator role from the approved current workload/ownership and watch-scope contract. The two roles may share a Pod; do not require two separate Deployments. The `METERING_USER_OPERATOR_*` and `METERING_TOPIC_OPERATOR_*` parameters below are protected diagnostic inputs, not Helm values. Do not select a first list item, match a name substring or substitute an arbitrary healthy container. Until those site bindings are approved, stop the dependent Helm installation; filling parameter names is not provider approval.
 
@@ -416,7 +416,7 @@ oc --request-timeout=30s get pod "${METERING_TOPIC_OPERATOR_POD:?Resolve the app
 
 Expected local result for each independent read: `true` and exit status zero. Missing inputs, failed/denied API reads, a changed UID, a terminating/non-Running Pod or a missing/non-ready/non-running selected container stop the dependent install; use the responsible provider owner, not a public fallback, broader permissions or automatic InstallPlan approval. Keep only approved per-check metadata outside protected runtime context.
 
-**Why:** these observations establish only that the owner-qualified User and Topic Operator containers are currently running/ready in the intended cluster. They do not prove watch-scope correctness, successful user/topic reconciliation, broker authentication, metering collection or reporting. Keep the site's owner/API/RBAC/client contract separate, re-review replacement Pods after rescheduling, and complete actual functional metering acceptance in `installation.md` §7.2 after Phase 2; separate reads are not a locked snapshot.
+**Why:** these observations establish only that the owner-qualified User and Topic Operator containers are currently running/ready in the intended cluster. They do not prove watch-scope correctness, successful user/topic reconciliation, broker authentication, metering collection or reporting. Keep the site's owner/API/RBAC/client contract separate, re-review replacement Pods after rescheduling, and complete actual functional metering acceptance in `installation.md` §7.2 after OSAC installation; separate reads are not a locked snapshot.
 
 ## 5. Prepare the release chart and values
 
@@ -476,9 +476,9 @@ Expected: no lint errors.
 helm template osac ./osac --namespace "$OSAC_NAMESPACE" --values "$VALUES_FILE" > rendered-osac.yaml
 ```
 
-Expected: protected nonempty render. Do not require global server-side dry-run: operator APIs/webhooks do not yet exist, and Phase 2 installs additional CRDs.
+Expected: protected nonempty render. Do not require global server-side dry-run: operator APIs/webhooks do not yet exist, and the OSAC installation adds additional CRDs.
 
-Review the rendered consumers against the selected services and approved values, including unresolved placeholders and embedded credentials, and record those observations separately. Review normal containers, sidecars and init containers; retain the separate selected-bundle/CSV image review in §2, because the OSAC render and a `RELATED_IMAGE` environment-variable listing do not by themselves enumerate every operator deployment image. Stop the dependent step on an unresolved placeholder, embedded credential or selected-consumer mismatch. Use Doc 1's selected inventory, intended tag/ITMS or digest/IDMS mappings and exact mirror references when reviewing each image. Return an observed missing image, mapping discrepancy or unavailable destination to the mirror owner with the exact reference; a render or registry-prefix observation does not certify exhaustive inventory, policy specificity, availability or provenance. Retain the shared Core IDMS and ITMS `NeverContactSource` requirement. The CDI import path remains a separate VMaaS acceptance gate. Record each direct-mirror override, including CLI, with its approved original and mirror references in the private inputs. These narrower observations do not waive approved image/source provenance or mirror-only requirements.
+Review the rendered consumers against the selected services and approved values, including unresolved placeholders and embedded credentials, and record those observations separately. Review normal containers, sidecars and init containers; retain the separate selected-bundle/CSV image review in §2, because the OSAC render and a `RELATED_IMAGE` environment-variable listing do not by themselves enumerate every operator deployment image. Stop the dependent step on an unresolved placeholder, embedded credential or selected-consumer mismatch. Use the mirror handoff's selected inventory, intended tag/ITMS or digest/IDMS mappings and exact mirror references when reviewing each image. Return an observed missing image, mapping discrepancy or unavailable destination to the mirror owner with the exact reference; a render or registry-prefix observation does not certify exhaustive inventory, policy specificity, availability or provenance. Retain the shared Core IDMS and ITMS `NeverContactSource` requirement. The CDI import path remains a separate VMaaS acceptance gate. Record each direct-mirror override, including CLI, with its approved original and mirror references in the private inputs. These narrower observations do not waive approved image/source provenance or mirror-only requirements.
 
 ## 6. Handoff and worked flow
 
@@ -488,14 +488,14 @@ Review the individual check results and outstanding work with the change owner. 
 | --- | --- |
 | `prerequisite-selection.env` | Protected, data-only selections; retain explicit fields and consistent approved inputs |
 | `prereqs-completion.txt` | Private `profile`, `enable_vmaas`, `with_lvms`, `with_metallb`, `kafka_provider`, `storage_class`, `chart_version=0.6.0`, original `values_sha256` |
-| `prereqs-artifacts.sha256` and private input state | Retain the original values/render, approved chart identity and protected `OSAC_CHART_DIR` path (consume unchanged in `aap-git-source.md`), plus Doc 1 lineage and owner/resource references for review and resume, not audit export. A checksum comparison observes local bytes against an already approved record; it is not provenance, live-readiness or cross-resource consistency proof. |
+| `prereqs-artifacts.sha256` and private input state | Retain the original values/render, approved chart identity and protected `OSAC_CHART_DIR` path (consume unchanged in `aap-git-source.md`), plus mirror-workflow lineage and owner/resource references for review and resume, not audit export. A checksum comparison observes local bytes against an already approved record; it is not provenance, live-readiness or cross-resource consistency proof. |
 | Fresh prerequisite audit directory | Only schema-versioned allowlisted outcomes, timestamp, release/selections and approved configuration checksums; never endpoints, raw logs, source paths, credential-derived hashes or private input files |
 
 For Core + VMaaS with enterprise storage/network and external Kafka, select `core-vmaas`, `enable_vmaas=true`, both `with_*` fields false, the approved storage class, and `kafka_provider=external`. The administrator sees each fixed gate result and retains exact private bindings; the record agrees with values before `operators.md` begins.
 
-If the workload PVC cannot bind or write, record the failed storage observation and stop its dependent work; do not mark that check successful. The storage owner corrects the existing provider, or approves an explicit with-LVMS selection change and its deferred live test. Regenerate affected selection/render checks; never install both providers opportunistically. If a rendered image is missing, return to Doc 1's same lineage rather than substituting a public image. If another administrator changes trust/pull credentials, the stale write must fail and be re-reviewed.
+If the workload PVC cannot bind or write, record the failed storage observation and stop its dependent work; do not mark that check successful. The storage owner corrects the existing provider, or approves an explicit with-LVMS selection change and its deferred live test. Regenerate affected selection/render checks; never install both providers opportunistically. If a rendered image is missing, return to the mirror workflow's same lineage rather than substituting a public image. If another administrator changes trust/pull credentials, the stale write must fail and be re-reviewed.
 
-Remove only this run's approved temporary objects using recorded UID/ownership preconditions; never delete a shared namespace or adopted resource. Retain private runtime inputs through Phase 2 and the approved retry window, then dispose under the site's secret-media policy. Continue to [AAP Git source handoff](aap-git-source.md) with the reviewed prerequisite handoff, then to [operators and shared infrastructure](operators.md) with its validated Git handoff; deliberate later values edits preserve the original prerequisite digest and require a new approved checkpoint, not an overwritten past record.
+Remove only this run's approved temporary objects using recorded UID/ownership preconditions; never delete a shared namespace or adopted resource. Retain private runtime inputs through the OSAC installation and acceptance window, then dispose under the site's secret-media policy. Continue to [AAP Git source handoff](aap-git-source.md) with the reviewed prerequisite handoff, then to [operators and shared infrastructure](operators.md) with its validated Git handoff; deliberate later values edits preserve the original prerequisite digest and require a new approved checkpoint, not an overwritten past record.
 
 ### Secret-key acceptance reference
 
@@ -507,4 +507,4 @@ Remove only this run's approved temporary objects using recorded UID/ownership p
 | Distributed trust | `ca-bundle` ConfigMap key `bundle.pem`; full approved certificate-set verification belongs to `operators.md` |
 | AAP license | Selected manifest Secret key `license.zip`; prepared/verified in `operators.md`, not a prerequisite to catalog visibility |
 
-This table describes consumers, not permission to create their inputs now. Final in-cluster Kafka credentials and database Certificate/Secret outputs remain Phase 2-owned; adopt or prepare only the separately governed Phase 1 inputs identified by the rendered ownership contract.
+This table describes consumers, not permission to create their inputs now. Final in-cluster Kafka credentials and database Certificate/Secret outputs remain owned by the OSAC Helm release; adopt or prepare only the separately governed prerequisite inputs identified by the rendered ownership contract.

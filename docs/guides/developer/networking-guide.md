@@ -300,7 +300,8 @@ curl -fsS $CURL_FLAGS -X POST -H "Authorization: Bearer $TOKEN" \
 > `PROTOCOL_TCP`, `PROTOCOL_UDP`, `PROTOCOL_ALL`. The CLI accepts the short
 > forms `tcp`, `udp`, `all`. With provider networking enabled, `PROTOCOL_ICMP`
 > works only where every network manager declares `security_group_icmp`;
-> otherwise the API returns InvalidArgument. `PROTOCOL_ALL` includes ICMP.
+> otherwise the API returns InvalidArgument with a message that says to remove
+> the rule or use `PROTOCOL_ALL`, which also allows TCP and UDP.
 
 The example above allows inbound SSH (port 22), HTTP (port 80), and HTTPS (port 443)
 from any IPv4 address, and permits all outbound traffic.

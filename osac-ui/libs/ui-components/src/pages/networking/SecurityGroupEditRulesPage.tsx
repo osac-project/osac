@@ -26,7 +26,6 @@ import {
   type SecurityGroupRulesFormValues,
   buildRulesValidationSchema,
   formValuesToRules,
-  isIcmpRejectionMessage,
   rulesToFormValues,
   securityGroupRulesEditingDisabledReason,
 } from '../../components/networking/securityGroupRuleUtils';
@@ -69,7 +68,6 @@ export const SecurityGroupEditRulesPage = () => {
   const updateErrorMessage = updateSecurityGroup.error
     ? getErrorMessage(updateSecurityGroup.error)
     : undefined;
-  const icmpRejected = isIcmpRejectionMessage(updateErrorMessage);
 
   const initialValues: SecurityGroupRulesFormValues = {
     ingress: rulesToFormValues(securityGroup?.spec?.ingress),
@@ -128,12 +126,18 @@ export const SecurityGroupEditRulesPage = () => {
                 });
                 navigate(detailsPath);
               } catch {
-                // The mutation error is rendered above the form; keep the rows.
+                // The mutation error is rendered between the form and the footer; keep the rows.
               }
             }}
           >
             {({ submitForm, isSubmitting, isValid }) => (
               <Stack hasGutter>
+                <StackItem>
+                  <OsacForm>
+                    <SecurityGroupRuleSections />
+                  </OsacForm>
+                </StackItem>
+
                 {!!updateErrorMessage && (
                   <StackItem>
                     <Alert variant="danger" isInline title={t('Failed to save rules')}>
@@ -141,12 +145,6 @@ export const SecurityGroupEditRulesPage = () => {
                     </Alert>
                   </StackItem>
                 )}
-
-                <StackItem>
-                  <OsacForm>
-                    <SecurityGroupRuleSections icmpRejected={icmpRejected} />
-                  </OsacForm>
-                </StackItem>
 
                 <StackItem>
                   <ActionList>

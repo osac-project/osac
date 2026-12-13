@@ -983,9 +983,11 @@ var _ = Describe("Networking design: SecurityGroup rules", Label("networking-des
 
 			By("creating with an ingress icmp rule, then an egress one, through the public API")
 			_, err := publicCreate(ctx, []*publicv1.SecurityRule{icmp}, nil)
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all")
+			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all",
+				"which also allows TCP and UDP traffic")
 			_, err = publicCreate(ctx, nil, []*publicv1.SecurityRule{icmp})
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all")
+			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all",
+				"which also allows TCP and UDP traffic")
 
 			By("creating with an icmp rule through the private API")
 			_, err = c.securityGroups.Create(ctx, privatev1.SecurityGroupsCreateRequest_builder{
@@ -999,7 +1001,8 @@ var _ = Describe("Networking design: SecurityGroup rules", Label("networking-des
 					}.Build(),
 				}.Build(),
 			}.Build())
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all")
+			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all",
+				"which also allows TCP and UDP traffic")
 
 			By("creating with protocol all, which is never gated")
 			group, err := publicCreate(ctx, []*publicv1.SecurityRule{all}, nil)
@@ -1008,7 +1011,8 @@ var _ = Describe("Networking design: SecurityGroup rules", Label("networking-des
 
 			By("updating the READY SecurityGroup to add an icmp rule")
 			_, err = publicUpdate(ctx, group.GetId(), []*publicv1.SecurityRule{all, icmp}, nil)
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all")
+			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all",
+				"which also allows TCP and UDP traffic")
 			response, err := c.securityGroups.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{Id: group.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.GetObject().GetSpec().GetIngress()).To(HaveLen(1), "SecurityGroup: %s",
@@ -1031,14 +1035,18 @@ var _ = Describe("Networking design: SecurityGroup rules", Label("networking-des
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.GetObject().GetSpec().GetIngress()[0].GetProtocol()).
 				To(Equal(privatev1.Protocol_PROTOCOL_ICMP))
+			before := proto.Clone(response.GetObject().GetSpec()).(*privatev1.SecurityGroupSpec)
 
 			By("rejecting an update that keeps the icmp rule")
 			_, err = publicUpdate(ctx, group.GetId(), []*publicv1.SecurityRule{icmp}, nil)
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported")
+			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported",
+				"which also allows TCP and UDP traffic")
 			response, err = c.securityGroups.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{Id: group.GetId()}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.GetObject().GetStatus().GetState()).
 				To(Equal(privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED))
+			Expect(proto.Equal(response.GetObject().GetSpec(), before)).To(BeTrue(),
+				"the rejected update changed the stored rules: %s", ndText(response.GetObject()))
 
 			By("accepting an update that replaces it with protocol all")
 			_, err = publicUpdate(ctx, group.GetId(), []*publicv1.SecurityRule{

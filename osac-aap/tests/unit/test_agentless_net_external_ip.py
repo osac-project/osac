@@ -322,71 +322,92 @@ def management_attachment():
     }
 
 
-def test_management_attach_uses_host_and_publishes_the_route_last(monkeypatch):
-    events = []
+def test_management_attach_writes_host_rules_then_publishes_the_route(monkeypatch):
+    commands = []
+    present = set()
+
+    def rule_signature(command):
+        for action in ("-C", "-A", "-I"):
+            if action in command:
+                index = command.index(action)
+                chain = command[index + 1]
+                rule = command[index + 2:]
+                if action == "-I":
+                    rule = rule[1:]
+                return (tuple(command[:index]), chain, tuple(rule))
+        return None
+
+    def run(command, check=True):
+        commands.append(command)
+        if "-C" in command:
+            return SimpleNamespace(
+                returncode=0 if rule_signature(command) in present else 1,
+                stdout="",
+            )
+        signature = rule_signature(command)
+        if signature is not None:
+            present.add(signature)
+        return SimpleNamespace(returncode=0, stdout="")
+
     monkeypatch.setattr(external_ip, "_management_preflight", lambda record: None)
     monkeypatch.setattr(external_ip, "_management_route_configured", lambda address: False)
     monkeypatch.setattr(external_ip, "_management_route_installed", lambda address: True)
     monkeypatch.setattr(
         external_ip, "_verify_management_forward_chain", lambda record: None
     )
-    monkeypatch.setattr(
-        external_ip,
-        "_ensure_management_forward_chain",
-        lambda: events.append(("chain",)) or True,
-    )
-
-    def ensure_rule(table, chain, rule, *, insert):
-        events.append(("rule", table, chain, rule, insert))
-        return True
-
-    monkeypatch.setattr(external_ip, "_ensure_iptables_rule", ensure_rule)
+    monkeypatch.setattr(external_ip, "_ensure_management_forward_chain", lambda: True)
     monkeypatch.setattr(
         external_ip,
         "_ensure_management_route",
-        lambda address: events.append(("route", address)) or True,
+        lambda address: commands.append(("route", address)) or True,
     )
-    monkeypatch.setattr(
-        external_ip,
-        "_run",
-        lambda command, check=True: SimpleNamespace(returncode=0, stdout=""),
-    )
+    monkeypatch.setattr(external_ip, "_run", run)
 
     assert external_ip.reconcile_management_external_ip_attachment(
         management_attachment()
     ) is True
 
-    rule_indexes = [i for i, event in enumerate(events) if event[0] == "rule"]
-    route_index = next(i for i, event in enumerate(events) if event[0] == "route")
+    iptables_commands = [command for command in commands if isinstance(command, list)]
+    assert iptables_commands
+    assert all(
+        command[:3] == ["iptables", "-w", "-t"] for command in iptables_commands
+    )
+    assert not any("netns" in command for command in iptables_commands)
+    writes = [
+        command
+        for command in iptables_commands
+        if "-A" in command or "-I" in command
+    ]
+
     dnat = [
         "-d", f"{MANAGEMENT_EXTERNAL_IP}/32",
         "-m", "comment", "--comment", f"osac-eia:{MANAGEMENT_UID}:dnat",
         "-j", "DNAT", "--to-destination", MANAGEMENT_VIP,
     ]
-    assert events[0] == ("rule", "nat", "PREROUTING", ["-i", "eth0", *dnat], False)
-    assert events[1] == (
-        "rule", "nat", "PREROUTING", ["-i", "osacvn11111111h", *dnat], False
+    dnat_writes = [command for command in writes if command[3] == "nat"]
+    assert all(
+        command[4:6] == ["-A", "PREROUTING"] for command in dnat_writes
     )
-    assert route_index > max(rule_indexes)
-    inbound = next(
-        event[3] for event in events
-        if event[0] == "rule" and event[2] == external_ip.MANAGEMENT_FORWARD_CHAIN
-        and event[3][0] == "-i"
-    )
-    tenant_inbound = next(
-        event[3] for event in events
-        if event[0] == "rule" and event[2] == external_ip.MANAGEMENT_FORWARD_CHAIN
-        and event[3][0] == "-i" and event[3][1] == "osacvn11111111h"
-    )
+    assert [command[6:] for command in dnat_writes] == [
+        ["-i", "eth0", *dnat],
+        ["-i", "osacvn11111111h", *dnat],
+    ]
+
+    forward_writes = [
+        command[7:]
+        for command in writes
+        if command[4:7] == [
+            "-I", external_ip.MANAGEMENT_FORWARD_CHAIN, "1"
+        ]
+    ]
+    assert len(forward_writes) == 3
+    inbound = next(rule for rule in forward_writes if rule[1] == "eth0")
+    tenant_inbound = next(rule for rule in forward_writes if rule[1] == "osacvn11111111h")
+    outbound = next(rule for rule in forward_writes if rule[0] == "-s")
+    assert inbound[:4] == ["-i", "eth0", "-d", f"{MANAGEMENT_VIP}/32"]
     assert tenant_inbound[:4] == [
         "-i", "osacvn11111111h", "-d", f"{MANAGEMENT_VIP}/32"
     ]
-    outbound = next(
-        event[3] for event in events
-        if event[0] == "rule" and event[2] == external_ip.MANAGEMENT_FORWARD_CHAIN
-        and event[3][0] == "-s"
-    )
-    assert inbound[:4] == ["-i", "eth0", "-d", f"{MANAGEMENT_VIP}/32"]
     assert "--ctorigdst" in inbound
     assert f"{MANAGEMENT_EXTERNAL_IP}/32" in inbound
     assert "DNAT" in inbound
@@ -395,8 +416,54 @@ def test_management_attach_uses_host_and_publishes_the_route_last(monkeypatch):
     assert "ESTABLISHED,RELATED" in outbound
     assert not any(
         rule[-2:] == ["-j", "SNAT"] or "--to-source" in rule
-        for _, _, _, rule, _ in (event for event in events if event[0] == "rule")
+        for rule in forward_writes
     )
+    assert not any(
+        command[4] == "-A"
+        and command[5] == external_ip.MANAGEMENT_FORWARD_CHAIN
+        for command in writes
+    )
+    assert commands[-1] == ("route", MANAGEMENT_EXTERNAL_IP)
+
+
+def test_management_attach_rejects_an_option_like_interface_before_any_command(
+    monkeypatch,
+):
+    attachment = management_attachment()
+    attachment["provider"]["host_interface"] = "-w"
+    monkeypatch.setattr(
+        external_ip, "_run", lambda *args, **kwargs: pytest.fail("no command may run")
+    )
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError, match="host interface is invalid"
+    ):
+        external_ip.reconcile_management_external_ip_attachment(attachment)
+
+
+@pytest.mark.parametrize(
+    ("key", "message"),
+    [
+        ("host_interface", "host interface is invalid"),
+        ("external_interface", "external interface is invalid"),
+    ],
+)
+def test_management_record_rejects_an_option_like_provider_interface(key, message):
+    attachment = management_attachment()
+    attachment["provider"][key] = "-o"
+
+    with pytest.raises(external_ip.ExternalIPProviderError, match=message):
+        external_ip._management_record(attachment)
+
+
+def test_management_record_rejects_an_option_like_tenant_interface():
+    attachment = management_attachment()
+    attachment["provider"]["tenant_interfaces"] = ["-w"]
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError, match="tenant interface is invalid"
+    ):
+        external_ip._management_record(attachment)
 
 
 def test_management_attach_retry_keeps_the_existing_route(monkeypatch):
@@ -769,3 +836,116 @@ def test_management_detach_stops_before_cleanup_when_the_route_remains(
     ):
         external_ip.delete_management_external_ip_attachment(management_attachment())
     assert events == []
+
+
+class FakeFrr:
+    """Stateful vtysh stand-in that renders route ownership from config."""
+
+    def __init__(self, address, configured=()):
+        self.prefix = f"{address}/32"
+        self.configured = list(configured)
+        self.commands = []
+
+    def __call__(self, command, *, check=True):
+        self.commands.append(command)
+        if command[2].startswith("show running-config | include"):
+            return SimpleNamespace(returncode=0, stdout="".join(self.configured))
+        if command[2] == f"show ip fib {self.prefix}":
+            if any(self.prefix in line for line in self.configured):
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout=(
+                        f"Routing entry for {self.prefix}\n"
+                        "  unreachable (blackhole)\n"
+                    ),
+                )
+            return SimpleNamespace(returncode=2, stdout="% Network not in FIB\n")
+        if command[2] == "configure terminal":
+            assert command[3:] == [
+                "-c", f"no ip route {self.prefix} Null0", "-c", "end"
+            ]
+            self.configured = [
+                line for line in self.configured if self.prefix not in line
+            ]
+            return SimpleNamespace(returncode=0, stdout="")
+        raise AssertionError(f"unexpected command: {command}")
+
+
+OWNED_ROUTE_LINE = (
+    f"ip route {MANAGEMENT_EXTERNAL_IP}/32 Null0 tag "
+    f"{external_ip.MANAGEMENT_ROUTE_TAG}\n"
+)
+
+
+def test_management_route_ownership_accepts_the_owned_tag(monkeypatch):
+    monkeypatch.setattr(
+        external_ip,
+        "_run",
+        FakeFrr(MANAGEMENT_EXTERNAL_IP, [OWNED_ROUTE_LINE]),
+    )
+
+    assert external_ip._management_route_configured(MANAGEMENT_EXTERNAL_IP) is True
+
+
+@pytest.mark.parametrize(
+    "configured",
+    [
+        [f"ip route {MANAGEMENT_EXTERNAL_IP}/32 10.0.0.1\n"],
+        [f"ip route {MANAGEMENT_EXTERNAL_IP}/32 Null0\n"],
+        [f"ip route {MANAGEMENT_EXTERNAL_IP}/32 Null0 tag\n"],
+        [f"ip route {MANAGEMENT_EXTERNAL_IP}/32 Null0 tag 4243\n"],
+        [OWNED_ROUTE_LINE, f"ip route {MANAGEMENT_EXTERNAL_IP}/32 10.0.0.1\n"],
+    ],
+)
+def test_management_route_ownership_rejects_foreign_or_malformed_lines(
+    monkeypatch, configured
+):
+    fake = FakeFrr(MANAGEMENT_EXTERNAL_IP, configured)
+    monkeypatch.setattr(external_ip, "_run", fake)
+
+    with pytest.raises(external_ip.ExternalIPProviderError, match="not owned"):
+        external_ip._management_route_configured(MANAGEMENT_EXTERNAL_IP)
+    assert len(fake.commands) == 1
+
+
+def test_management_route_withdrawal_removes_only_the_owned_route(monkeypatch):
+    fake = FakeFrr(MANAGEMENT_EXTERNAL_IP, [OWNED_ROUTE_LINE])
+    monkeypatch.setattr(external_ip, "_run", fake)
+
+    assert external_ip._withdraw_management_route(MANAGEMENT_EXTERNAL_IP) is True
+
+    assert fake.commands[0][2].startswith("show running-config | include")
+    assert fake.commands[1] == [
+        "vtysh", "-c", "configure terminal",
+        "-c", f"no ip route {MANAGEMENT_EXTERNAL_IP}/32 Null0",
+        "-c", "end",
+    ]
+    assert fake.commands[2][2].startswith("show running-config | include")
+    assert fake.commands[3] == [
+        "vtysh", "-c", f"show ip fib {MANAGEMENT_EXTERNAL_IP}/32"
+    ]
+    assert fake.configured == []
+
+
+def test_management_route_withdrawal_is_a_noop_when_absent(monkeypatch):
+    fake = FakeFrr(MANAGEMENT_EXTERNAL_IP)
+    monkeypatch.setattr(external_ip, "_run", fake)
+
+    assert external_ip._withdraw_management_route(MANAGEMENT_EXTERNAL_IP) is False
+    assert not any(command[2] == "configure terminal" for command in fake.commands)
+
+
+@pytest.mark.parametrize(
+    "configured",
+    [
+        [f"ip route {MANAGEMENT_EXTERNAL_IP}/32 10.0.0.1\n"],
+        [f"ip route {MANAGEMENT_EXTERNAL_IP}/32 Null0 tag\n"],
+    ],
+)
+def test_management_route_withdrawal_refuses_unowned_state(monkeypatch, configured):
+    fake = FakeFrr(MANAGEMENT_EXTERNAL_IP, configured)
+    monkeypatch.setattr(external_ip, "_run", fake)
+
+    with pytest.raises(external_ip.ExternalIPProviderError, match="not owned"):
+        external_ip._withdraw_management_route(MANAGEMENT_EXTERNAL_IP)
+    assert len(fake.commands) == 1

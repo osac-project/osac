@@ -90,6 +90,7 @@ def iptables_chain_rules(
     *,
     namespace: str | None = None,
     checked: bool = False,
+    error_type: type[Exception] = NetworkCommandError,
 ) -> list[list[str]]:
     result = runner(
         [*iptables_prefix(table, namespace), "-S", chain],
@@ -97,7 +98,7 @@ def iptables_chain_rules(
     )
     if result.returncode != 0:
         if checked:
-            raise NetworkCommandError(f"could not read iptables chain {chain}")
+            raise error_type(f"could not read iptables chain {chain}")
         return []
     rules = []
     for line in result.stdout.splitlines():
@@ -529,7 +530,12 @@ def ensure_shared_chain(
         return 1
 
     parent_rules = iptables_chain_rules(
-        runner, table, parent_chain, namespace=namespace, checked=True
+        runner,
+        table,
+        parent_chain,
+        namespace=namespace,
+        checked=True,
+        error_type=error_type,
     )
     hook = ["-j", chain]
     hook_count = parent_rules.count(hook)

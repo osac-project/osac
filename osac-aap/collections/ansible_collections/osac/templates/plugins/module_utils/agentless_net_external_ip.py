@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import shlex
-from typing import Any
+from typing import Any, TypedDict
 
 from ansible_collections.osac.templates.plugins.module_utils import agentless_net_network as network
 
@@ -13,8 +13,23 @@ class ExternalIPProviderError(network.NetworkCommandError):
     """An ExternalIPAttachment provider operation could not be verified."""
 
 
+class _ManagementRecord(TypedDict):
+    """Validated host path a management attachment operates on."""
+
+    uid: str
+    owner: str
+    external_ip: str
+    vip: str
+    host_interface: str
+    external_interface: str
+    tenant_interfaces: list[str]
+
+
 EXTERNAL_FORWARD_CHAIN = "OSAC-EXTERNAL"
 SAFE_INTERFACE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
+# Management interfaces reach iptables argv directly, so an option-like
+# leading "-" is rejected even though the shared pattern above allows it.
+SAFE_MANAGEMENT_INTERFACE_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$")
 OWNER_COMMENT = re.compile(
     r"^osac-eia:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):(in|out)$"
 )
@@ -40,6 +55,16 @@ def _ipv4(value: Any, context: str) -> str:
 
 def _interface(value: Any, context: str) -> str:
     if not isinstance(value, str) or SAFE_INTERFACE_NAME.fullmatch(value) is None:
+        raise ExternalIPProviderError(f"{context} is invalid")
+    return value
+
+
+def _management_interface(value: Any, context: str) -> str:
+    """Validate a management interface name and reject option-like values."""
+    if (
+        not isinstance(value, str)
+        or SAFE_MANAGEMENT_INTERFACE_NAME.fullmatch(value) is None
+    ):
         raise ExternalIPProviderError(f"{context} is invalid")
     return value
 
@@ -474,7 +499,7 @@ MANAGEMENT_ROUTING_DOMAIN_KEYS = {"type"}
 SAFE_HOST_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,253}$")
 
 
-def _management_record(attachment: dict[str, Any]) -> dict[str, str]:
+def _management_record(attachment: dict[str, Any]) -> _ManagementRecord:
     """Validate the resolved management attachment path used by the helpers."""
     if not isinstance(attachment, dict):
         raise ExternalIPProviderError("management attachment state is invalid")
@@ -512,7 +537,7 @@ def _management_record(attachment: dict[str, Any]) -> dict[str, str]:
         )
     tenant_interfaces = sorted(
         {
-            _interface(value, "management tenant interface")
+            _management_interface(value, "management tenant interface")
             for value in raw_tenant_interfaces
         }
     )
@@ -521,15 +546,17 @@ def _management_record(attachment: dict[str, Any]) -> dict[str, str]:
         "owner": owner,
         "external_ip": external_ip,
         "vip": vip,
-        "host_interface": _interface(provider.get("host_interface"), "management host interface"),
-        "external_interface": _interface(
+        "host_interface": _management_interface(
+            provider.get("host_interface"), "management host interface"
+        ),
+        "external_interface": _management_interface(
             provider.get("external_interface"), "management external interface"
         ),
         "tenant_interfaces": tenant_interfaces,
     }
 
 
-def _management_preflight(record: dict[str, str]) -> None:
+def _management_preflight(record: _ManagementRecord) -> None:
     """Require forwarding and ready host links; never change forwarding policy."""
     for interface, context in (
         (record["host_interface"], "management host interface"),
@@ -657,7 +684,7 @@ def _withdraw_management_route(address: str) -> bool:
     return changed
 
 
-def _management_nat_rules(record: dict[str, Any]) -> list[list[str]]:
+def _management_nat_rules(record: _ManagementRecord) -> list[list[str]]:
     # Translate on the external uplink (customers) and on tenant VirtualNetwork
     # host interfaces (NATGateway hairpin). Forwarding is gated separately by
     # conntrack DNAT state, the original destination, and the translated VIP;
@@ -668,7 +695,7 @@ def _management_nat_rules(record: dict[str, Any]) -> list[list[str]]:
 
 
 def _management_forward_rules(
-    record: dict[str, Any],
+    record: _ManagementRecord,
 ) -> list[list[str]]:
     external = f"{record['external_ip']}/32"
     vip = f"{record['vip']}/32"
@@ -694,7 +721,7 @@ def _management_forward_rules(
 
 
 def _verify_management_forward_chain(
-    record: dict[str, Any], rules: list[list[str]] | None = None
+    record: _ManagementRecord, rules: list[list[str]] | None = None
 ) -> None:
     if rules is None:
         rules = _chain_rules_for(MANAGEMENT_FORWARD_CHAIN)
@@ -737,7 +764,7 @@ def _verify_management_forward_chain(
                 raise ExternalIPProviderError(
                     "management inbound forwarding rule is incomplete"
                 ) from error
-            _interface(interface, "management tenant interface")
+            _management_interface(interface, "management tenant interface")
             expected = [
                 "-i", interface,
                 "-d", destination,

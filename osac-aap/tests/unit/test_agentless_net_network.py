@@ -641,7 +641,14 @@ def test_network_worker_uses_configured_service_account():
     assert pod["spec"]["serviceAccountName"] == "customer-aap-sa"
 
 
-def test_ensure_shared_chain_stops_when_the_parent_read_fails():
+class ChainReadError(agentless_net_network.NetworkCommandError):
+    """A caller-specific error type must not be replaced by the generic one."""
+
+
+@pytest.mark.parametrize(
+    "error_type", [agentless_net_network.NetworkCommandError, ChainReadError]
+)
+def test_ensure_shared_chain_stops_when_the_parent_read_fails(error_type):
     commands = []
 
     def run(command, check=True):
@@ -652,12 +659,11 @@ def test_ensure_shared_chain_stops_when_the_parent_read_fails():
             return completed(command, returncode=1)
         return completed(command)
 
-    with pytest.raises(
-        agentless_net_network.NetworkCommandError, match="could not read"
-    ):
+    with pytest.raises(error_type, match="could not read") as failure:
         agentless_net_network.ensure_shared_chain(
-            run, "filter", "FORWARD", "mgmt"
+            run, "filter", "FORWARD", "mgmt", error_type=error_type
         )
+    assert type(failure.value) is error_type
     assert not any("-I" in command for command in commands)
 
 

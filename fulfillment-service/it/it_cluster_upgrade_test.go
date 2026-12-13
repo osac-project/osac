@@ -636,12 +636,12 @@ var _ = Describe("Cluster upgrade", func() {
 		openUpgradeAdmissibility(ctx, cluster)
 		before := mustGetPrivateCluster(ctx, cluster)
 
-		rejectTarget := func(name, message string) {
+		rejectTarget := func(name, tenant, message string) {
 			_, err := clustersClient.Update(ctx, publicv1.ClustersUpdateRequest_builder{
 				Object: publicv1.Cluster_builder{
 					Id: cluster.GetId(),
 					Spec: publicv1.ClusterSpec_builder{
-						Version: publicv1.ClusterVersionReference_builder{Name: name, Tenant: "shared"}.Build(),
+						Version: publicv1.ClusterVersionReference_builder{Name: name, Tenant: tenant}.Build(),
 					}.Build(),
 				}.Build(),
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
@@ -653,7 +653,7 @@ var _ = Describe("Cluster upgrade", func() {
 			Expect(status.Message()).To(ContainSubstring(message))
 		}
 
-		rejectTarget(defaultVersionName, "already selected")
+		rejectTarget(defaultVersionName, cluster.GetSpec().GetVersion().GetTenant(), "already selected")
 
 		parsedDefault, err := semver.StrictNewVersion(defaultVersionSemver)
 		Expect(err).NotTo(HaveOccurred())
@@ -680,7 +680,8 @@ var _ = Describe("Cluster upgrade", func() {
 			Expect(err).NotTo(HaveOccurred())
 		})
 
-		rejectTarget(skewVersionName, "more than 3 minor versions newer")
+		rejectTarget(skewVersionName, skewVersion.GetObject().GetMetadata().GetTenant(),
+			"more than 3 minor versions newer")
 
 		after := mustGetPrivateCluster(ctx, cluster)
 		Expect(proto.Equal(after.GetSpec(), before.GetSpec())).To(BeTrue())
@@ -768,7 +769,7 @@ var _ = Describe("Cluster upgrade", func() {
 					Name: fmt.Sprintf("upgrade-cluster-%s", uuid.New()[24:32]),
 				}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: templateID}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: templateID, Tenant: "shared"}.Build(),
 					NodeSets: twoNodeSets(),
 				}.Build(),
 			}.Build(),

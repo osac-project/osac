@@ -232,7 +232,11 @@ func (s *PrivateSecretsServer) Create(ctx context.Context,
 	}
 
 	prepareCandidate := func(candidateCtx context.Context, _ *privatev1.Secret, candidate *privatev1.Secret) error {
-		if candidate.GetMetadata().GetTenant() != auth.SharedTenant ||
+		metadata := candidate.GetMetadata()
+		if err := lockTenantRowForProtectedSecret(candidateCtx, metadata); err != nil {
+			return err
+		}
+		if metadata.GetTenant() != auth.SharedTenant ||
 			candidate.GetType() != privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY {
 			return nil
 		}
@@ -300,18 +304,20 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 		return
 	}
 
+	genericRequest := request
 	if existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
 		if err = validateSecretDataMask(request.GetUpdateMask()); err != nil {
 			return
 		}
-	}
-
-	genericRequest := request
-	if existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
 		genericRequest = vaultSecretUpdateRequest(request)
 	}
 
 	update := func(opCtx context.Context) error {
+		// Tenant deletion and protected writes acquire the tenant row before locking Secret rows.
+		if err := lockTenantRowForProtectedSecret(opCtx, existingSecret.GetMetadata()); err != nil {
+			return err
+		}
+
 		var (
 			storeInVault bool
 			mergedData   map[string][]byte
@@ -572,6 +578,14 @@ func isProtectedSecret(secret *privatev1.Secret) bool {
 		return false
 	}
 	return secret.GetType() == privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL || secret.GetType() == privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL
+}
+
+func lockTenantRowForProtectedSecret(ctx context.Context, metadata *privatev1.Metadata) error {
+	tenant := metadata.GetTenant()
+	if !auth.IsInReservedSystemProjectScope(tenant, metadata.GetProject()) {
+		return nil
+	}
+	return lockTenantRowMode(ctx, nil, tenant, true, true)
 }
 
 func (s *PrivateSecretsServer) withSavepoint(ctx context.Context, operation func(context.Context) error) error {

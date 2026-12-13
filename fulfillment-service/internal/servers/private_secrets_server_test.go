@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -36,6 +37,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/collections"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
@@ -118,6 +120,209 @@ func (s *memorySecretStore) Delete(_ context.Context, tenant, project, name stri
 	delete(s.versions, s.key(tenant, project, name))
 	return nil
 }
+
+var _ = Describe("Protected Secret writes during tenant deletion", func() {
+	const protectedName = "protected-secret"
+	var (
+		tenants    *PrivateTenantsServer
+		secrets    *PrivateSecretsServer
+		store      *memorySecretStore
+		secretID   string
+		requestCtx context.Context
+	)
+	newSecrets := func(secretStore vault.SecretStore) *PrivateSecretsServer {
+		GinkgoHelper()
+		server, err := NewPrivateSecretsServer().SetLogger(logger).
+			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).SetSecretStore(secretStore).Build()
+		Expect(err).NotTo(HaveOccurred())
+		return server
+	}
+	create := func(ctx context.Context, server *PrivateSecretsServer, project, name string) (*privatev1.SecretsCreateResponse, error) {
+		return server.Create(ctx, privatev1.SecretsCreateRequest_builder{
+			Object: privatev1.Secret_builder{
+				Metadata: privatev1.Metadata_builder{Project: project, Name: name}.Build(),
+				Data:     map[string][]byte{"key": []byte("initial-value")},
+			}.Build(),
+		}.Build())
+	}
+	write := func(ctx context.Context, server *PrivateSecretsServer, updatePath string) error {
+		if updatePath == "" {
+			_, err := create(ctx, server, auth.SystemProjectName, "new-secret")
+			return err
+		}
+		_, err := server.Update(ctx, privatev1.SecretsUpdateRequest_builder{
+			Object: privatev1.Secret_builder{
+				Id:       secretID,
+				Data:     map[string][]byte{"key": []byte("updated-value")},
+				Metadata: privatev1.Metadata_builder{Labels: map[string]string{"test": "updated"}}.Build(),
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{updatePath}},
+		}.Build())
+		return err
+	}
+	deleteTenant := func(ctx context.Context) error {
+		_, err := tenants.Delete(ctx, privatev1.TenantsDeleteRequest_builder{Id: testTenant}.Build())
+		return err
+	}
+	inTx := func(ctx context.Context, operation func(context.Context) error) error {
+		_, err := database.WithNewTx(ctx, func(ctx context.Context) (struct{}, error) {
+			return struct{}{}, operation(ctx)
+		})
+		return err
+	}
+
+	BeforeEach(func() {
+		var err error
+		provider := &auth.Subject{User: "provider", Tenants: auth.AllTenants}
+		fixtureCtx := auth.ContextWithSubject(ctx, provider)
+		tenants, err = NewPrivateTenantsServer().SetLogger(logger).
+			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		read, err := tenants.Get(fixtureCtx, privatev1.TenantsGetRequest_builder{Id: testTenant}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		read.GetObject().GetMetadata().SetFinalizers([]string{finalizers.TenantLifecycle})
+		_, err = tenants.Update(fixtureCtx, privatev1.TenantsUpdateRequest_builder{
+			Object: read.GetObject(), UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}}, Lock: true,
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		projects, err := dao.NewGenericDAO[*privatev1.Project]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		for _, name := range []string{auth.SystemProjectName, "work"} {
+			_, err := projects.Create().SetObject(privatev1.Project_builder{
+				Id:       fmt.Sprintf("%s-%s", testTenant, name),
+				Metadata: privatev1.Metadata_builder{Tenant: testTenant, Name: name}.Build(),
+			}.Build()).Do(fixtureCtx)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		store = newMemorySecretStore()
+		secrets = newSecrets(store)
+		created, err := create(fixtureCtx, secrets, auth.SystemProjectName, protectedName)
+		Expect(err).NotTo(HaveOccurred())
+		secretID = created.GetObject().GetId()
+		Expect(suiteTx.End(ctx)).To(Succeed())
+		suiteTx = nil
+		requestCtx = auth.ContextWithSubject(database.TxManagerIntoContext(context.Background(), tm), provider)
+	})
+
+	DescribeTable("rejects protected writes once tenant deletion is accepted", func(updatePath string) {
+		Expect(inTx(requestCtx, deleteTenant)).To(Succeed())
+		initialStores := store.storeCount()
+		Expect(status.Code(inTx(requestCtx, func(ctx context.Context) error {
+			return write(ctx, secrets, updatePath)
+		}))).To(Equal(codes.FailedPrecondition))
+		Expect(store.storeCount()).To(Equal(initialStores))
+		Expect(inTx(requestCtx, func(ctx context.Context) error {
+			page, err := secrets.List(ctx, privatev1.SecretsListRequest_builder{
+				Filter: new("this.metadata.project == 'system'"),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(page.GetItems()).To(HaveLen(1))
+			Expect(page.GetItems()[0].GetMetadata().GetLabels()).To(BeEmpty())
+			Expect(page.GetItems()[0].GetDataRevision()).To(BeZero())
+			return nil
+		})).To(Succeed())
+	},
+		Entry("create", ""),
+		Entry("update value", "data"),
+		Entry("update metadata", "metadata.labels"),
+	)
+
+	It("rejects a protected create for an absent tenant before writing Vault data", func() {
+		initialStores := store.storeCount()
+		err := inTx(requestCtx, func(ctx context.Context) error {
+			_, err := secrets.Create(ctx, privatev1.SecretsCreateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{
+						Tenant: "absent-tenant", Project: auth.SystemProjectName, Name: "new-secret",
+					}.Build(),
+					Data: map[string][]byte{"key": []byte("fixture-value")},
+				}.Build(),
+			}.Build())
+			return err
+		})
+		Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+		Expect(store.storeCount()).To(Equal(initialStores))
+	})
+
+	It("keeps ordinary project creation available", func() {
+		Expect(inTx(requestCtx, deleteTenant)).To(Succeed())
+		Expect(inTx(requestCtx, func(ctx context.Context) error {
+			_, err := create(ctx, secrets, "work", "ordinary-secret")
+			return err
+		})).To(Succeed())
+	})
+
+	DescribeTable("waits for an admitted protected write before accepting tenant deletion", func(updatePath string) {
+		operationCtx, cancel := context.WithTimeout(requestCtx, 15*time.Second)
+		DeferCleanup(cancel)
+		storeStarted := make(chan struct{})
+		releaseStore := make(chan struct{})
+		waitForStore := func(ctx context.Context) error {
+			close(storeStarted)
+			select {
+			case <-releaseStore:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		mock := vault.NewMockSecretStore(gomock.NewController(GinkgoT()))
+		if updatePath == "" {
+			mock.EXPECT().Store(gomock.Any(), testTenant, auth.SystemProjectName, "new-secret", gomock.Any()).
+				DoAndReturn(func(ctx context.Context, _, _, _ string, _ map[string][]byte) error {
+					return waitForStore(ctx)
+				})
+		} else {
+			mock.EXPECT().FetchVersion(gomock.Any(), testTenant, auth.SystemProjectName, protectedName).Return(1, nil)
+			mock.EXPECT().StoreCAS(gomock.Any(), testTenant, auth.SystemProjectName, protectedName, gomock.Any(), 1).
+				DoAndReturn(func(ctx context.Context, _, _, _ string, _ map[string][]byte, _ int) error {
+					return waitForStore(ctx)
+				})
+		}
+		writer := newSecrets(mock)
+		writerPID := make(chan int32, 1)
+		writeDone := make(chan error, 1)
+		deleteDone := make(chan error, 1)
+		var workers sync.WaitGroup
+		DeferCleanup(func() {
+			cancel()
+			workers.Wait()
+		})
+		workers.Go(func() {
+			defer GinkgoRecover()
+			writeDone <- inTx(operationCtx, func(ctx context.Context) error {
+				tx, err := database.TxFromContext(ctx)
+				if err != nil {
+					return err
+				}
+				var pid int32
+				if err := tx.QueryRow(ctx, `select pg_backend_pid()`).Scan(&pid); err != nil {
+					return err
+				}
+				writerPID <- pid
+				return write(ctx, writer, updatePath)
+			})
+		})
+		Eventually(storeStarted, 5*time.Second).Should(BeClosed())
+		pid := <-writerPID
+		workers.Go(func() { deleteDone <- inTx(operationCtx, deleteTenant) })
+		Eventually(func() (bool, error) {
+			var waiting bool
+			err := testPool.QueryRow(operationCtx, `select exists(select 1 from pg_stat_activity
+				where $1 = any(pg_blocking_pids(pid)))`, pid).Scan(&waiting)
+			return waiting, err
+		}, 5*time.Second).Should(BeTrue())
+		close(releaseStore)
+		var writeErr, deleteErr error
+		Eventually(writeDone, 5*time.Second).Should(Receive(&writeErr))
+		Expect(writeErr).NotTo(HaveOccurred())
+		Eventually(deleteDone, 5*time.Second).Should(Receive(&deleteErr))
+		Expect(deleteErr).NotTo(HaveOccurred())
+	},
+		Entry("create", ""),
+		Entry("update", "data"),
+	)
+})
 
 var _ = Describe("Private secrets server", func() {
 	Describe("Creation", func() {

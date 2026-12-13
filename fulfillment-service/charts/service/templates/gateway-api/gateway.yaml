@@ -20,7 +20,7 @@ metadata:
 spec:
   gatewayClassName: {{ .Values.ingress.gatewayapi.gatewayClassName }}
   listeners:
-  {{- range $l := list (dict "name" "external" "hostname" (include "fulfillment-api.hostname" $)) (dict "name" "internal" "hostname" (include "fulfillment-internal-api.hostname" $)) (dict "name" "ext-svc" "hostname" "fulfillment-api") (dict "name" "int-svc" "hostname" "fulfillment-internal-api") }}
+  {{- range $l := list (dict "name" "external" "hostname" (include "fulfillment-api.hostname" $)) (dict "name" "internal" "hostname" (include "fulfillment-internal-api.hostname" $)) (dict "name" "ext-svc" "hostname" "fulfillment-api") (dict "name" "int-svc" "hostname" "fulfillment-internal-api") (dict "name" "ext-svc-fqdn" "hostname" (printf "fulfillment-api.%s.svc.cluster.local" $.Release.Namespace)) (dict "name" "int-svc-fqdn" "hostname" (printf "fulfillment-internal-api.%s.svc.cluster.local" $.Release.Namespace)) }}
   - name: {{ $l.name }}
     hostname: {{ $l.hostname | quote }}
     port: 443

@@ -219,3 +219,50 @@ tests:
       - equal:
           path: metadata.namespace
           value: openshift-ingress
+
+  - it: serves the namespace-qualified Service hostnames as listeners
+    # Envoy matched any Host; the certificate carries the FQDN SANs, so the
+    # gateway must route them like the external hostname.
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/gateway.yaml
+    asserts:
+      - equal:
+          path: spec.listeners[4].name
+          value: ext-svc-fqdn
+      - equal:
+          path: spec.listeners[4].hostname
+          value: fulfillment-api.osac.svc.cluster.local
+      - equal:
+          path: spec.listeners[5].name
+          value: int-svc-fqdn
+      - equal:
+          path: spec.listeners[5].hostname
+          value: fulfillment-internal-api.osac.svc.cluster.local
+
+  - it: attaches the external route to the FQDN listener
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/httproute-external.yaml
+    asserts:
+      - equal:
+          path: spec.parentRefs[2].sectionName
+          value: ext-svc-fqdn
+      - equal:
+          path: spec.hostnames[2]
+          value: fulfillment-api.osac.svc.cluster.local
+
+  - it: attaches the internal route to the FQDN listener
+    set:
+      service.ingress.driver: gatewayapi
+    templates:
+      - charts/service/templates/gateway-api/httproute-internal.yaml
+    asserts:
+      - equal:
+          path: spec.parentRefs[2].sectionName
+          value: int-svc-fqdn
+      - equal:
+          path: spec.hostnames[2]
+          value: fulfillment-internal-api.osac.svc.cluster.local

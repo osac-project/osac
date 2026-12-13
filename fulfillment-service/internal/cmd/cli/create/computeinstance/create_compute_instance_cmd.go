@@ -362,7 +362,7 @@ func (c *runnerContext) createFromCatalogItem(
 	diskImagesClient publicv1.DiskImagesClient,
 ) error {
 	// Catalog item path: resolve an ID or visible name, then skip template lookup (per D-04).
-	catalogItem, err := lookup.Find(c.args.catalogItem, "compute instance catalog item",
+	catalogItem, err := lookup.FindScopedOrShared(ctx, c.args.catalogItem, "compute instance catalog item",
 		func(filter string, limit int32) ([]*publicv1.ComputeInstanceCatalogItem, error) {
 			response, err := c.catalogItemsClient.List(ctx, publicv1.ComputeInstanceCatalogItemsListRequest_builder{
 				Filter: proto.String(filter),

@@ -23,9 +23,8 @@ from tests.e2e.caas.sanity.test_cluster_create import (
     RHCOS_IMAGE,
     TEST_RELEASE_IMAGE,
     _assert_cluster_deleted,
-    _assert_owned_workers_for_node_sets,
     _ClusterResources,
-    _wait_for_cluster_infra_env_name,
+    assert_cluster_with_two_node_sets_available,
 )
 from tests.e2e.core.failure_report import capture_failure, capture_snapshot
 from tests.e2e.core.failures import classify
@@ -93,6 +92,36 @@ def test_cluster_create_with_two_node_sets(
             ssh_key=ssh_key_secret,
             add_on_operators=requested_operator_names,
         )
+        cluster = assert_cluster_with_two_node_sets_available(
+            grpc=grpc,
+            k8s=k8s_hub_client,
+            metering=metering,
+            uuid=uuid,
+            instance_types=instance_types,
+            cluster_template=cluster_template,
+        )
+        if os.environ.get("OSAC_FULFILLMENT_TRUST_E2E") == "true":
+            assert_management_tls(k8s_hub_client, require_metering=True)
+            assert_cluster_trust(k8s_hub_client, cluster.co_name)
+        resolved_operator_names = set(
+            k8s_hub_client.get_json(resource="clusterorder", name=cluster.co_name)
+            .get("spec", {})
+            .get("addOnOperators", [])
+        )
+        assert resolved_operator_names == set(operator_names), (
+            f"ClusterOrder did not expand add-on operator dependencies: {resolved_operator_names!r}"
+        )
+        _assert_cluster_add_on_operators_installed(
+            client=grpc,
+            hub_k8s=k8s_hub_client,
+            cluster_id=uuid,
+            cluster_order_name=cluster.co_name,
+            expected_operator_specs=operator_specs,
+            identity="CaaS two-node-set cluster",
+            hosted_cluster_reference=(cluster.hosted_cluster_name, cluster.hosted_cluster_namespace),
+        )
+        capture_snapshot(request.config, request.node.nodeid)
+
         refs, node_counts = upgrade.resolve_cluster_references(
             k8s=k8s_hub_client, uuid=uuid, expected_node_sets=set(instance_types)
         )
@@ -161,8 +190,8 @@ def test_cluster_create_with_two_node_sets(
             assert history[0].get("sourceVersion") == source
             assert history[0].get("targetVersion") == target_release
             assert updated.get("status", {}).get("versionTransitionTime") == accepted_time
-            upgrade.require_gate_closed_after_acceptance(
-                updated=updated, grpc=grpc, uuid=uuid, expected_state=starting_state
+            current_state = upgrade.require_gate_closed_after_acceptance(
+                updated=updated, grpc=grpc, uuid=uuid, starting_state=starting_state
             )
             logger.info(
                 "CaaS upgrade accepted: requested_utc=%s accepted_utc=%s rpc_seconds=%d state=%s",
@@ -196,52 +225,17 @@ def test_cluster_create_with_two_node_sets(
                 node_counts=node_counts,
                 timeouts=upgrade_timeouts,
                 on_poll=on_poll,
-                starting_state=starting_state,
+                starting_state=current_state,
             )
-            upgrade.assert_final_hypershift(
-                current=upgrade.snapshot(grpc=grpc, k8s=k8s_hub_client, refs=refs),
-                target=target_release,
-                target_image=target["image"],
+            current = upgrade.snapshot(grpc=grpc, k8s=k8s_hub_client, refs=refs)
+            assert current["order"].get("status", {}).get("phase") == "Ready", (
+                "Provisioning state: ClusterOrder is not Ready after upgrade"
             )
+            assert current["cluster"].get("status", {}).get("state") == upgrade.CLUSTER_STATE_READY, (
+                "Provisioning state: public Cluster is not READY after upgrade"
+            )
+            upgrade.assert_final_hypershift(current=current, target=target_release, target_image=target["image"])
             logger.info("CaaS upgrade succeeded: elapsed_seconds=%d", int(time.monotonic() - accepted_at))
-            public_cluster = grpc.get_cluster(cluster_id=uuid)["object"]
-            owned_bmi_ids = _assert_owned_workers_for_node_sets(
-                grpc=grpc,
-                k8s=k8s_hub_client,
-                co_name=refs.co_name,
-                tenant=public_cluster["metadata"]["tenant"],
-                expected_replicas=node_counts,
-                instance_types=set(instance_types.values()),
-                cluster=public_cluster,
-            )
-            cluster = _ClusterResources(
-                co_name=refs.co_name,
-                owned_bmi_ids=owned_bmi_ids,
-                infra_env_name=_wait_for_cluster_infra_env_name(k8s=k8s_hub_client, co_name=refs.co_name),
-                hosted_cluster_name=refs.hosted_name,
-                hosted_cluster_namespace=refs.namespace,
-            )
-            if os.environ.get("OSAC_FULFILLMENT_TRUST_E2E") == "true":
-                assert_management_tls(k8s_hub_client, require_metering=True)
-                assert_cluster_trust(k8s_hub_client, refs.co_name)
-            resolved_operator_names = set(
-                k8s_hub_client.get_json(resource="clusterorder", name=refs.co_name)
-                .get("spec", {})
-                .get("addOnOperators", [])
-            )
-            assert resolved_operator_names == set(operator_names), (
-                f"ClusterOrder did not expand add-on operator dependencies: {resolved_operator_names!r}"
-            )
-            _assert_cluster_add_on_operators_installed(
-                client=grpc,
-                hub_k8s=k8s_hub_client,
-                cluster_id=uuid,
-                cluster_order_name=refs.co_name,
-                expected_operator_specs=operator_specs,
-                identity="CaaS two-node-set cluster",
-                hosted_cluster_reference=(refs.hosted_name, refs.namespace),
-            )
-        capture_snapshot(request.config, request.node.nodeid)
     except (Exception, pytest.fail.Exception) as exc:
         capture_failure(request.config, exc, request.node.nodeid)
         raise

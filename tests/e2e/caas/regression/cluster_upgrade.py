@@ -28,6 +28,9 @@ MIGRATOR_PDB_PATCH = '{"spec":{"maxUnavailable":null,"minAvailable":0}}'
 UPGRADE_ADMISSIBLE_CONDITION = "CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE"
 CONDITION_STATUS_TRUE = "CONDITION_STATUS_TRUE"
 CONDITION_STATUS_FALSE = "CONDITION_STATUS_FALSE"
+CLUSTER_STATE_PROGRESSING = "CLUSTER_STATE_PROGRESSING"
+CLUSTER_STATE_READY = "CLUSTER_STATE_READY"
+ADMISSIBLE_PROVISIONING_STATES = {CLUSTER_STATE_PROGRESSING, CLUSTER_STATE_READY}
 UPGRADE_GRACE_SECONDS = 20 * 60
 GATE_OPEN_TIMEOUT_SECONDS = 2 * 60 * 60
 GATE_REOPEN_TIMEOUT_SECONDS = 5 * 60
@@ -215,9 +218,15 @@ def assert_upgrade_gate(cluster: dict[str, Any], expected: str, context: str) ->
     )
 
 
-def assert_provisioning_state(cluster: dict[str, Any], expected: str, context: str) -> None:
+def assert_provisioning_state(cluster: dict[str, Any], previous_state: str, context: str) -> str:
     observed = cluster.get("status", {}).get("state", "")
-    assert observed == expected, f"Provisioning state changed at {context}: expected {expected!r}, got {observed!r}"
+    allowed = {previous_state}
+    if previous_state == CLUSTER_STATE_PROGRESSING:
+        allowed.add(CLUSTER_STATE_READY)
+    assert observed in allowed, (
+        f"Provisioning state changed incompatibly at {context}: expected one of {sorted(allowed)!r}, got {observed!r}"
+    )
+    return observed
 
 
 def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str) -> tuple[dict[str, Any], str]:
@@ -234,7 +243,10 @@ def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str) -> tuple[dict
             gate = upgrade_gate(cluster)
             if gate.get("status") == CONDITION_STATUS_TRUE:
                 state = cluster.get("status", {}).get("state", "")
-                assert state, "Upgrade-admissible Cluster has no public provisioning state"
+                assert state in ADMISSIBLE_PROVISIONING_STATES, (
+                    f"Upgrade-admissible Cluster has unexpected provisioning state {state!r}; "
+                    f"expected one of {sorted(ADMISSIBLE_PROVISIONING_STATES)!r}"
+                )
                 logger.info("CaaS upgrade gate open: provisioning_state=%s", state)
                 return cluster, state
             last_gate = gate
@@ -253,16 +265,17 @@ def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str) -> tuple[dict
 
 
 def require_gate_closed_after_acceptance(
-    *, updated: dict[str, Any], grpc: GRPCClient, uuid: str, expected_state: str
-) -> None:
+    *, updated: dict[str, Any], grpc: GRPCClient, uuid: str, starting_state: str
+) -> str:
     """Use the Update response for immediate evidence, with one fallback public Get."""
-    assert_provisioning_state(updated, expected_state, "accepted Update response")
+    current_state = assert_provisioning_state(updated, starting_state, "accepted Update response")
     if upgrade_gate(updated):
         assert_upgrade_gate(updated, CONDITION_STATUS_FALSE, "accepted Update response")
-        return
+        return current_state
     current = grpc.get_cluster(cluster_id=uuid)["object"]
-    assert_provisioning_state(current, expected_state, "first public Get after Update")
+    current_state = assert_provisioning_state(current, current_state, "first public Get after Update")
     assert_upgrade_gate(current, CONDITION_STATUS_FALSE, "first public Get after Update")
+    return current_state
 
 
 def patch_migrator_pdb(*, workload_k8s: K8sClient, required: bool = True) -> None:
@@ -281,19 +294,11 @@ def patch_migrator_pdb(*, workload_k8s: K8sClient, required: bool = True) -> Non
 
 
 def _public_upgrade_sample(
-    cluster: dict[str, Any],
-    *,
-    source: str,
-    target: str,
-    target_name: str,
-    node_sets: set[str],
-    accepted: str,
-    starting_state: str,
+    cluster: dict[str, Any], *, source: str, target: str, target_name: str, node_sets: set[str], accepted: str
 ) -> tuple[str, str, dict[str, str], str]:
     """Validate the public attempt identity while extracting sampled progress."""
     assert cluster.get("spec", {}).get("version", {}).get("name") == target_name, "Upgrade target changed"
     status = cluster.get("status", {})
-    assert_provisioning_state(cluster, starting_state, "public upgrade poll")
     history = status.get("upgradeHistory", [])
     assert len(history) == 1, f"Expected one aggregate history entry, found {len(history)}"
     entry = history[0]
@@ -335,11 +340,13 @@ def wait_for_upgrade(
     timeout_grace_deadline: float | None = None
     gate_reopen_deadline: float | None = None
     progress_seen = False
+    current_state = starting_state
     last_sample: tuple[str, str, tuple[tuple[str, str], ...]] | None = None
     last_log_at = accepted_at
     while True:
         on_poll()
         cluster = grpc.get_cluster(cluster_id=refs.uuid)["object"]
+        current_state = assert_provisioning_state(cluster, current_state, "public upgrade poll")
         now = time.monotonic()
         state, observed, pool_versions, gate_status = _public_upgrade_sample(
             cluster,
@@ -348,7 +355,6 @@ def wait_for_upgrade(
             target_name=target_name,
             node_sets=set(node_counts),
             accepted=accepted,
-            starting_state=starting_state,
         )
         sample = (state, observed, tuple(sorted(pool_versions.items())))
         if sample != last_sample or now - last_log_at >= 60:
@@ -388,12 +394,18 @@ def wait_for_upgrade(
             assert datetime.fromisoformat(transitioned.replace("Z", "+00:00")) >= datetime.fromisoformat(
                 accepted.replace("Z", "+00:00")
             )
-            if gate_status == CONDITION_STATUS_TRUE:
-                assert_provisioning_state(cluster, starting_state, "gate reopen after success")
+            if gate_status == CONDITION_STATUS_TRUE and current_state == CLUSTER_STATE_READY:
                 return cluster
             if gate_reopen_deadline is None:
                 gate_reopen_deadline = now + GATE_REOPEN_TIMEOUT_SECONDS
             if now > gate_reopen_deadline:
+                if gate_status == CONDITION_STATUS_TRUE:
+                    raise E2EFailure(
+                        Kind.STUCK_STATE,
+                        f"Provisioning state did not reach READY within {GATE_REOPEN_TIMEOUT_SECONDS // 60} minutes "
+                        f"of aggregate success; last state={current_state!r}",
+                        ids={"cluster": refs.uuid},
+                    )
                 raise E2EFailure(
                     Kind.STUCK_STATE,
                     f"Upgrade admission gate did not reopen within {GATE_REOPEN_TIMEOUT_SECONDS // 60} minutes "

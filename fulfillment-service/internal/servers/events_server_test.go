@@ -404,8 +404,11 @@ var _ = Describe("Events server visibility", Ordered, func() {
 			}.Build(),
 		}.Build())
 		Consistently(collector.Events, time.Second).Should(HaveLen(2))
-		Expect(collector.Events()).To(ContainElement(HaveField("Cluster.Metadata.Tenant", tenant)))
-		Expect(collector.Events()).To(ContainElement(HaveField("Cluster.Metadata.Tenant", auth.SharedTenant)))
+		receivedTenants := make([]string, 0, len(collector.Events()))
+		for _, event := range collector.Events() {
+			receivedTenants = append(receivedTenants, event.GetCluster().GetMetadata().GetTenant())
+		}
+		Expect(receivedTenants).To(ConsistOf(tenant, auth.SharedTenant))
 	})
 
 	It("Watches only shared events when shared is selected", func() {

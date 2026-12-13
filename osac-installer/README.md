@@ -578,6 +578,12 @@ evpn:
 The chart does not set `ebgp-multihop` on numbered underlay peers, so FRR uses
 single-hop BFD (UDP 3784) on those directly connected links and on unnumbered
 IPv6 link-local links. Configure the fabric side for single-hop BFD as well.
+It does set `disable-connected-check` on numbered peers. NetworkManager can add
+the uplink address with `noprefixroute` and install the prefix route itself;
+FRR then records that route as a kernel route, not a connected one, and a
+single-hop peer would wait for a connected route that never appears. With the
+check off, the kernel route resolves the peer. The TTL stays 1, so the session
+and BFD stay single-hop.
 When a BFD profile is set and `evpn.bgp.waitForEstablished` is true (the
 default), the configure-EVPN hook waits for `bfdStatus: Up` in addition to
 `bgpStatus: Established`.

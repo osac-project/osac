@@ -1142,8 +1142,9 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Compute
 		}
 		diSpec := diResponse.GetObject().GetSpec()
 		spec.Image = osacv1alpha1.ImageSpec{
-			SourceType: mapSourceType(diSpec.GetSourceType()),
-			SourceRef:  diSpec.GetSourceRef(),
+			SourceType:   mapSourceType(diSpec.GetSourceType()),
+			SourceRef:    diSpec.GetSourceRef(),
+			SHA256Digest: diSpec.GetSha256Digest(),
 		}
 		spec.GuestOSFamily = mapGuestOSFamily(diSpec.GetGuestOsFamily())
 	}
@@ -1221,6 +1222,8 @@ func mapSourceType(st privatev1.SourceType) osacv1alpha1.ImageSourceType {
 	switch st {
 	case privatev1.SourceType_SOURCE_TYPE_REGISTRY:
 		return osacv1alpha1.ImageSourceTypeRegistry
+	case privatev1.SourceType_SOURCE_TYPE_HTTP_URL:
+		return osacv1alpha1.ImageSourceTypeHTTPURL
 	default:
 		return osacv1alpha1.ImageSourceTypeRegistry
 	}

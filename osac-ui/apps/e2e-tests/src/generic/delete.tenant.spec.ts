@@ -2,7 +2,6 @@ import { expect, test } from '@playwright/test';
 import { access } from 'node:fs/promises';
 
 import { deleteTenantSshKey } from '../../../../libs/osac-cli/src/secret';
-import { deleteTenantAdmin } from '../../../../libs/osac-cli/src/tenant_admin';
 import { openAndLogin } from '../../../../libs/test-utils/src/general/open_and_login';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import { openTenantsPage } from '../../../../libs/test-utils/src/main.page';
@@ -11,7 +10,6 @@ import {
   expectTenantNotToExist,
   expectTenantToExist,
   getTenantFromBrowser,
-  readTenantCredentials,
   removeTenantCredentials,
   tenantCredentialsFilePath,
 } from '../../../../libs/test-utils/src/tenants.page';
@@ -86,24 +84,13 @@ test('deletes the requested tenant', async ({ page }) => {
       },
     ));
   if (credentialsSaved) {
-    const username = createdTenant
-      ? `${configuredTenantName}-osac-break-glass`
-      : (await readTenantCredentials(credentialsFile)).username;
-    await testStep(
-      'tenant-delete',
-      `Remove tenant-admin user and role binding for "${configuredTenantName}"`,
-      () => deleteTenantAdmin(configuredTenantName, username),
-    );
     await testStep(
       'tenant-delete',
       `Delete SSH public-key Secret for tenant "${configuredTenantName}"`,
       () => deleteTenantSshKey(configuredTenantName),
     );
   } else {
-    logProgress(
-      'tenant-delete',
-      'Tenant credential setup stopped before creating a role binding or SSH key.',
-    );
+    logProgress('tenant-delete', 'Tenant credential setup stopped before creating an SSH key.');
   }
   await testStep('tenant-delete', `Delete tenant "${configuredTenantName}"`, () =>
     deleteTenant(page, configuredTenantName),

@@ -280,13 +280,13 @@ def test_bmi_type_rejects_malformed_label() -> None:
         )
 
 
-PASSWORD = "s3cr3t"
+TEST_PASSWORD = "s3cr3t"
 BACKEND = {
     "backend_name": "vast-lab",
     "provider": "vast",
     "endpoint": "192.168.16.60",
     "username": "admin",
-    "password": PASSWORD,
+    "password": TEST_PASSWORD,
 }
 
 
@@ -310,7 +310,7 @@ def test_storage_backend_created_once() -> None:
     ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier=None, block_tier=None)
 
     grpc.create_storage_backend.assert_called_once_with(
-        name="vast-lab", provider="vast", endpoint="192.168.16.60", username="admin", password=PASSWORD
+        name="vast-lab", provider="vast", endpoint="192.168.16.60", username="admin", password=TEST_PASSWORD
     )
 
 
@@ -405,7 +405,7 @@ def test_backend_already_exists_is_reused() -> None:
 
 def test_password_not_in_errors() -> None:
     grpc = _storage_grpc([])
-    request = json.dumps({"object": {"spec": {"credentials": {"username": "admin", "password": PASSWORD}}}})
+    request = json.dumps({"object": {"spec": {"credentials": {"username": "admin", "password": TEST_PASSWORD}}}})
     grpc.create_storage_backend.side_effect = subprocess.CalledProcessError(
         1,
         ["grpcurl", "-d", request, "host", "svc/Create"],
@@ -416,8 +416,8 @@ def test_password_not_in_errors() -> None:
     with pytest.raises(RuntimeError) as exc_info:
         ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier=None, block_tier=None)
 
-    assert PASSWORD not in str(exc_info.value)
-    assert PASSWORD not in repr(exc_info.value)
+    assert TEST_PASSWORD not in str(exc_info.value)
+    assert TEST_PASSWORD not in repr(exc_info.value)
     assert exc_info.value.__cause__ is None
     assert exc_info.value.__suppress_context__
 
@@ -458,7 +458,7 @@ def test_create_storage_backend_omits_empty_credentials() -> None:
     assert "credentials" not in sent["data"]["object"]["spec"]
 
 
-@pytest.mark.parametrize(("username", "password"), [("admin", ""), ("", PASSWORD)])
+@pytest.mark.parametrize(("username", "password"), [("admin", ""), ("", TEST_PASSWORD)])
 def test_only_one_credential_is_refused(username: str, password: str) -> None:
     grpc = _storage_grpc([])
 
@@ -467,7 +467,7 @@ def test_only_one_credential_is_refused(username: str, password: str) -> None:
             grpc, **{**BACKEND, "username": username, "password": password}, nfs_tier=None, block_tier=None
         )
 
-    assert PASSWORD not in str(exc_info.value)
+    assert TEST_PASSWORD not in str(exc_info.value)
     grpc.create_storage_backend.assert_not_called()
 
 

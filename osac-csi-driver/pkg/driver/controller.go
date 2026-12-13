@@ -127,6 +127,13 @@ func (c *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolu
 			}
 		} else {
 			klog.Errorf("Failed to create volume: %v", err)
+			// Fulfillment answers Create with NotFound only for a storage tier
+			// that does not exist. The tier name comes from the caller's
+			// StorageClass, so the message is built here from that name and
+			// carries nothing from fulfillment.
+			if ok && st.Code() == codes.NotFound {
+				return nil, status.Errorf(codes.NotFound, "storage tier %q not found", tier)
+			}
 			return nil, safeVolumeProvisioningError(err)
 		}
 	}

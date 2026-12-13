@@ -3,8 +3,7 @@
 # ensure_storage_class.yaml with loop_var _netapp_backend_id).
 #
 # Kubeconfig routing: the dispatcher's module_defaults route k8s/k8s_info to
-# the target cluster via storage_provider_target_kubeconfig. The StorageClass
-# create uses the corresponding kubectl options from ensure_storage_class.yaml.
+# the target cluster via storage_provider_target_kubeconfig.
 #
 # Resource naming & mapping:
 #   assignment_key = lowercase sha256(backend_id + "|" + tenant_name)[:16]
@@ -388,15 +387,10 @@
         )
       no_log: true
 
-    # A same-name class can appear after the initial read. A create request
-    # lets that writer win without patching its class or taking ownership.
     - name: Create missing StorageClasses for this backend
-      ansible.builtin.command:
-        argv: "{{ ['kubectl', 'create', '-f', '-', '-o', 'name'] + _netapp_kubectl_options }}"
-        expand_argument_vars: false
-        stdin: "{{ _sc_definition | to_json }}"
-      vars:
-        _sc_definition:
+      kubernetes.core.k8s:
+        state: present
+        definition:
           apiVersion: storage.k8s.io/v1
           kind: StorageClass
           metadata:
@@ -411,6 +405,7 @@
           parameters: "{{ _netapp_shared_sc_desired_params[item.tier] if (_netapp_is_shared_tbc | bool) else _dedicated_parameters }}"
           reclaimPolicy: Delete
           volumeBindingMode: WaitForFirstConsumer
+      vars:
         _dedicated_parameters:
           backendType: ontap-san
           selector: "osac_backend={{ _tbc_name }};tier={{ item.tier }}"
@@ -419,21 +414,6 @@
            | selectattr('name', 'match', '^' ~ _tbc_name ~ '-') | list }}
       loop_control:
         label: "{{ item.name }}"
-      register: _netapp_sc_create
-      environment: "{{ _netapp_kubectl_environment }}"
-      changed_when: _netapp_sc_create.rc == 0
-      failed_when: >-
-        _netapp_sc_create.rc != 0 and
-        not (_netapp_sc_create.stderr_lines | select('match', '^Error from server [(]AlreadyExists[)]:') | list)
-
-    - name: Record missing StorageClasses planned in check mode
-      # The command module skips each create in check mode, including a task-level override.
-      vars:
-        _planned: "{{ _netapp_sc_create.results | selectattr('skipped', 'defined') | selectattr('skipped') | map(attribute='item.name') | list }}"
-      ansible.builtin.set_fact:
-        _netapp_planned_sc_names: "{{ _netapp_planned_sc_names + _planned }}"
-      when: _planned | length > 0
-      changed_when: true
 
   always:
     - name: Clear credential-bearing facts

@@ -20,8 +20,8 @@
 #      is true) + per-tier StorageClasses bound via parameters.selector,
 #      skips rewriting a matching TBC on the second run, and omits
 #      trustedCACertificate when netapp_storage_validate_certs is false.
-#      Both modes preserve a class used by a PVC and a concurrent creator's
-#      class, create a missing sibling, and detect a class lost before output.
+#      Both modes preserve an unlabeled class used by a PVC, create a missing
+#      sibling, and detect a class lost before publishing the names.
 #      Successive calls that each name some of the tenant's tiers build the TBC
 #      up pool by pool: a call keeps the pools of the tiers it does not name
 #      and their positions, rebuilds a changed tier in place, and short-circuits

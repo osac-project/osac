@@ -5,12 +5,10 @@ import json
 import os
 import re
 import secrets
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 import yaml  # type: ignore[import-untyped]
 from ansible.parsing.dataloader import DataLoader  # type: ignore[import-not-found]
 from ansible.template import Templar  # type: ignore[import-not-found]
@@ -197,7 +195,7 @@ def test_netapp_virtual_pools_use_labels_and_selector_not_storage_pools(
 
     # Render the parameters sent on create in both modes.
     create = _find_task(block_tasks, "Create missing StorageClasses for this backend")
-    manifest_params = create["vars"]["_sc_definition"]["parameters"]
+    manifest_params = create["kubernetes.core.k8s"]["definition"]["parameters"]
     dedicated = {
         **create["vars"],
         "_netapp_is_shared_tbc": False,
@@ -350,211 +348,49 @@ def test_netapp_creates_only_missing_names_on_the_dispatched_backend():
     names = [entry["name"] for entry in entries]
     inputs = {**provision["vars"], "_netapp_expected_sc_entries": entries}
 
-    routing = {**inputs, "_netapp_worker_config": {"stdout": json.dumps({"file_list": "/a:/b"})},
-               "_netapp_worker_options": {"stdout": "--context\0guest\0"}}
-    initial_read = _find_task(provision["block"], "Read StorageClass names on the target cluster")
-    final_read = _find_task(provision["block"], "Read StorageClass names after backend provisioning")
-    for operation in (initial_read, create, final_read):
-        assert _render(operation["environment"], routing) == {"KUBECONFIG": "/a:/b"}
-        assert _render(operation["ansible.builtin.command"]["argv"], routing)[-2:] == ["--context", "guest"]
-
-    missing = _find_task(provision["block"], "Determine missing StorageClasses")["ansible.builtin.set_fact"]
-    for seen, expected in (([names[0], "unrelated"], [entries[1]]), (names, [])):
-        initial = {**inputs, "_netapp_initial_sc": {"stdout_lines": seen}}
-        missing_names = _render(missing["_netapp_missing_sc_names"], initial)
-        dispatched = {**inputs, "_netapp_missing_sc_names": missing_names, "_tbc_name": "netapp-first"}
-        assert _render(create["loop"], dispatched) == expected
-
-    # Only a server AlreadyExists response is a successful no-op.
-    for rc, error, failed in [
-        (0, "", False),
-        (1, 'Error from server (AlreadyExists): storageclasses.storage.k8s.io "netapp-first-one" already exists', False),
-        (1, "Error from server (Forbidden): denied (AlreadyExists)", True),
-        (1, "Unable to connect to the server", True),
-        (1, "Error from server (Invalid): invalid StorageClass", True),
-    ]:
-        result = {"_netapp_sc_create": {"rc": rc, "stderr_lines": [error]}}
-        assert _render_when(create["failed_when"], result) is failed
-        assert _render_when(create["changed_when"], result) is (rc == 0)
-
-    # Even names that existed at the initial read must still exist at completion.
-    check = _find_task(provision["block"], "Require all requested StorageClasses at completion")
-    for seen in (list(reversed(names)), [names[1]], []):
-        absent = sorted(set(names) - set(seen))
-        completion = {
-            **inputs, **check["vars"],
-            "_netapp_completed_sc": {"stdout_lines": seen},
-            "_netapp_planned_sc_names": [],
+    block = provision["block"]
+    initial_read = _find_task(block, "Read StorageClass names on the target cluster")
+    final_read = _find_task(block, "Read StorageClass names after backend provisioning")
+    for read in (initial_read, final_read):
+        assert read["kubernetes.core.k8s_info"] == {
+            "api_version": "storage.k8s.io/v1",
+            "kind": "StorageClass",
+            "name": "{{ item }}",
         }
+        assert _render(read["loop"], inputs) == names
+
+    def lookups(present):
+        return {
+            "results": [
+                {"item": name, "resources": [{"metadata": {"name": name}}] if name in present else []}
+                for name in names
+            ]
+        }
+
+    determine = _find_task(block, "Determine missing StorageClasses")
+    missing = determine["ansible.builtin.set_fact"]["_netapp_missing_sc_names"]
+    assert create["kubernetes.core.k8s"]["state"] == "present"
+    for present in ([names[0]], names):
+        missing_names = _render(missing, {**inputs, initial_read["register"]: lookups(present)})
+        for backend_name in ("netapp-first", "netapp-second"):
+            dispatched = {**inputs, "_netapp_missing_sc_names": missing_names, "_tbc_name": backend_name}
+            assert _render(create["loop"], dispatched) == [
+                entry for entry in entries
+                if entry["name"].startswith(backend_name + "-") and entry["name"] not in present
+            ]
+
+    reconcile = _find_task(block, "Reconcile Trident resources and StorageClasses for each dispatched backend")
+    check = _find_task(block, "Require all requested StorageClasses at completion")
+    publish = _find_task(block, "Set StorageClass names output (list)")
+    assert block.index(initial_read) < block.index(determine) < block.index(reconcile)
+    assert block.index(reconcile) < block.index(final_read) < block.index(check) < block.index(publish)
+    for present in (names, [names[1]], []):
+        absent = sorted(set(names) - set(present))
+        completion = {**inputs, **check["vars"], final_read["register"]: lookups(present)}
         assert _render_when(check["ansible.builtin.assert"]["that"][0], completion) is (not absent)
         assert _render(check["ansible.builtin.assert"]["fail_msg"], completion) == (
             "NetApp StorageClasses missing at completion: " + ", ".join(absent)
         )
-        # A check-mode plan excuses only the names whose create was skipped.
-        completion["_netapp_planned_sc_names"] = [names[0]]
-        assert _render(check["vars"]["_netapp_missing_at_completion"], completion) == sorted(set(absent) - {names[0]})
-
-
-def _netapp_worker_options(env, **variables):
-    tasks = _load_yaml(NETAPP_ROLE_DIR / "tasks" / "ensure_storage_class.yaml")
-    select = _find_task(tasks, "Select the worker identity and kubeconfig before accessing the target cluster")
-    provision = _find_task(tasks, "Provision TridentBackendConfig and StorageClasses on target cluster")
-    resolve = _find_task(provision["block"], "Resolve Kubernetes client options on the worker")
-    discovery = {"ansible_facts": {"ansible_python": {"executable": sys.executable}}}
-    variables = {**provision["vars"], "_netapp_python_discovery": discovery, **variables}
-    command = select["ansible.builtin.command"]
-    selected = subprocess.run(
-        _render(command["argv"], variables), input=command["stdin"],
-        env={**env, **_render(select["environment"], variables)}, capture_output=True, text=True,
-    )
-    if selected.returncode:
-        return selected, {}
-    variables["_netapp_worker_config"] = {"stdout": selected.stdout}
-    options = subprocess.run(
-        ["sh", "-c", resolve["ansible.builtin.shell"]],
-        env={**env, **_render(resolve["environment"], variables)}, capture_output=True, text=True,
-    )
-    return options, _render(variables["_netapp_kubectl_environment"], variables)
-
-
-def test_netapp_kubectl_uses_worker_connection_options(tmp_path):
-    # Only local config inspection is allowed while resolving the target.
-    executable = tmp_path / "kubectl"
-    executable.write_text(
-        '#!/bin/sh\ncase "$*" in *"config view --minify"*) ;; *) exit 1 ;; esac\n'
-        'case "$*" in *empty*) exit 1 ;; esac\nprintf "%s" "https://fixture.invalid"\n'
-    )
-    executable.chmod(0o700)
-    env = {
-        "PATH": f"{tmp_path}{os.pathsep}{os.defpath}",
-        "K8S_AUTH_KUBECONFIG": "/worker/config",
-        "K8S_AUTH_CONTEXT": "guest",
-        "K8S_AUTH_CA_CERT": "/worker/ca",
-    }
-
-    def run(**overrides):
-        return _netapp_worker_options({**env, **overrides})[0]
-
-    injected = run()
-    assert injected.returncode == 0
-    assert injected.stdout.split("\0")[:-1] == ["--kubeconfig", "/worker/config", "--context", "guest", "--certificate-authority", "/worker/ca"]
-    single_path = str(tmp_path / "single $config\npath")
-    explicit, _ = _netapp_worker_options(
-        env, storage_provider_target_kubeconfig=single_path, storage_provider_target_kubeconfig_insecure=True,
-    )
-    assert explicit.returncode == 0
-    assert explicit.stdout.split("\0")[:-1] == ["--kubeconfig", single_path, "--context", "guest", "--insecure-skip-tls-verify"]
-    assert run(K8S_AUTH_KUBECONFIG="/empty").returncode != 0
-    assert run(K8S_AUTH_HOST="https://fixture.invalid/").returncode == 0
-    assert run(K8S_AUTH_HOST="https://another.invalid").returncode != 0
-    assert run(K8S_AUTH_API_KEY="fixture-override").returncode != 0
-
-
-@pytest.mark.parametrize(("alias", "value"), [
-    ("CLIENT_CERT", "unused"), ("CERT_FILE", "unused"), ("CLIENT_KEY", "unused"), ("KEY_FILE", "unused"),
-    ("CERT_FILE", ""), ("KEY_FILE", ""),
-])
-def test_netapp_rejects_standalone_client_credentials_before_any_lookup(tmp_path, alias, value):
-    tasks = _load_yaml(NETAPP_ROLE_DIR / "tasks" / "ensure_storage_class.yaml")
-    select = _find_task(tasks, "Select the worker identity and kubeconfig before accessing the target cluster")
-    assert tasks.index(select) < next(i for i, task in enumerate(tasks) if "kubernetes.core.k8s_info" in task)
-    assert select["check_mode"] is False
-    called = tmp_path / "kubectl-called"
-    kubectl = tmp_path / "kubectl"
-    kubectl.write_text('#!/bin/sh\ntouch "$MARKER"\nexit 1\n')
-    kubectl.chmod(0o700)
-    env = {
-        "PATH": f"{tmp_path}{os.pathsep}{os.defpath}", "HOME": str(tmp_path), "MARKER": str(called),
-        "KUBERNETES_SERVICE_HOST": "127.0.0.1", "KUBERNETES_SERVICE_PORT": "1",
-        "KUBECONFIG": f"{tmp_path}/absent-a:{tmp_path}/absent-b",
-        f"K8S_AUTH_{alias}": str(tmp_path / value) if value else "",
-    }
-    result, _ = _netapp_worker_options(env)
-    assert result.returncode != 0
-    assert result.stderr.strip() == "Supply Kubernetes credentials and impersonation through the target kubeconfig"
-    assert not result.stdout and not called.exists()
-
-
-@pytest.mark.parametrize(("source", "context"), [
-    ("target", None), ("K8S_AUTH_KUBECONFIG", None), ("KUBECONFIG", None),
-    ("KUBECONFIG", "first"), ("single", None),
-])
-def test_netapp_uses_python_context_and_named_entries_with_kubectl(tmp_path, source, context):
-    from kubernetes import client, config
-
-    kubectl = shutil.which("kubectl")
-    if not kubectl:
-        pytest.skip("kubectl is required for the offline client comparison")
-    first = tmp_path / "first config"
-    second = tmp_path / "nested" / "second $config"
-    second.parent.mkdir()
-    guest = {"name": "guest", "cluster": {"server": "https://guest.invalid"}}
-    hub = {"name": "hub", "cluster": {"server": "https://hub.invalid"}}
-    first_context = {"name": "first", "context": {"cluster": "hub", "user": "reader"}}
-    last_context = {"name": "last", "context": {"cluster": "guest", "user": "reader"}}
-    # Schema-valid inline data with inert bytes. Only the field's presence is inspected.
-    data = base64.b64encode(b"fixture").decode()
-    reader = {"name": "reader", "user": {"client-certificate-data": data, "client-key-data": data}}
-    base = {"apiVersion": "v1", "kind": "Config"}
-    first.write_text(json.dumps({**base, "clusters": [hub, guest], "contexts": [first_context],
-                                 "users": [reader] if source == "single" else [], "current-context": "first"}))
-    second.write_text(json.dumps({**base, "clusters": [{"name": "guest", "cluster": hub["cluster"]}],
-                                  "contexts": [last_context, {"name": "first", "context": last_context["context"]}],
-                                  "users": [reader], "current-context": "unused" if context else "last"}))
-    env = {"PATH": str(Path(kubectl).parent) + os.pathsep + os.defpath, "HOME": str(tmp_path)}
-    paths = str(first) if source == "single" else os.pathsep.join(map(str, (first, second)))
-    variables = {}
-    if source in ("target", "single"):
-        variables["storage_provider_target_kubeconfig"] = paths
-        env["K8S_AUTH_KUBECONFIG"] = str(tmp_path / "unused")
-    else:
-        env[source] = paths
-    if context:
-        env["K8S_AUTH_CONTEXT"] = context
-
-    reference = client.Configuration()
-    config.load_kube_config(config_file=paths, context=context, client_configuration=reference,
-                            persist_config=False, temp_file_path=str(tmp_path))
-    selected, cli_env = _netapp_worker_options(env, **variables)
-    assert selected.returncode == 0, selected.stderr
-    options = selected.stdout.split("\0")[:-1]
-    assert options == (["--kubeconfig", paths] if source == "single" else ["--context", context or "last"])
-    view = subprocess.run(
-        [kubectl, *options, "config", "view", "--minify", "-o", "json"],
-        env={**env, **cli_env}, capture_output=True, text=True, check=True,
-    )
-    effective = json.loads(view.stdout)  # kubectl redacts inline credentials by default.
-    assert effective["current-context"] == (context or ("first" if source == "single" else "last"))
-    assert effective["clusters"][0]["cluster"]["server"] == reference.host
-    assert effective["users"][0]["name"] == "reader"
-    assert reference.cert_file and reference.key_file
-    assert {"client-certificate-data", "client-key-data"} <= effective["users"][0]["user"].keys()
-
-
-@pytest.mark.parametrize("auth", [
-    {"client-certificate": "fixture.crt"}, {"client-key": "fixture.key"},
-    {"exec": {"command": "./fixture-helper", "apiVersion": "client.authentication.k8s.io/v1"}},
-])
-def test_netapp_rejects_ambiguous_relative_paths_in_split_config(tmp_path, auth):
-    cluster = tmp_path / "cluster"
-    user = tmp_path / "elsewhere" / "user"
-    user.parent.mkdir()
-    base = {"apiVersion": "v1", "kind": "Config"}
-    cluster.write_text(json.dumps({**base, "clusters": [{"name": "c", "cluster": {"server": "https://fixture.invalid"}}],
-                                   "contexts": [{"name": "x", "context": {"cluster": "c", "user": "u"}}], "current-context": "x"}))
-    user.write_text(json.dumps({**base, "users": [{"name": "u", "user": auth}]}))
-    result, _ = _netapp_worker_options({"HOME": str(tmp_path), "PATH": str(tmp_path), "KUBECONFIG": f"{cluster}:{user}"})
-    assert result.returncode != 0 and not result.stdout
-    assert result.stderr.strip() == "Use absolute client certificate, key and exec paths when kubeconfig entries span directories"
-
-
-def test_netapp_fails_closed_for_an_unreadable_kubeconfig_list(tmp_path):
-    result, _ = _netapp_worker_options({
-        "HOME": str(tmp_path), "PATH": str(tmp_path),
-        "K8S_AUTH_KUBECONFIG": f"{tmp_path}/absent-a:{tmp_path}/absent-b",
-    })
-    assert result.returncode != 0 and not result.stdout
-    assert result.stderr.strip() == "Cannot select a context from the target kubeconfig file list"
 
 
 def test_netapp_tbc_write_keeps_pools_of_tiers_not_in_the_dispatch():

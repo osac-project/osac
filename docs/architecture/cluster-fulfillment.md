@@ -297,11 +297,11 @@ The cluster provisioning workflow integrates with several infrastructure compone
 - Worker nodes are connected to the appropriate networks based on template configuration
 
 **Storage**:
-- At time of writing, OSAC code and default templates have no direct integration with storage providers. But the intent is for CSPs to interact with a storage provider of their choice from their templates
-- Templates can be used to specify storage classes for persistent volumes
-- Both local (software-defined storage) and remote storage backends are possible
-- CSPs will be able to customize storage options per template
-- The project will offer a more structured approach to storage integration in the future
+- Cluster templates can expose StorageClasses for local or remote storage
+  backends.
+- OSAC-managed block volumes and file shares use the [OSAC CSI driver
+  architecture](csi-driver/) to route storage requests through OSAC and the
+  selected provider integration.
 
 **Identity and Access**:
 - Each cluster can be configured with an identity provider

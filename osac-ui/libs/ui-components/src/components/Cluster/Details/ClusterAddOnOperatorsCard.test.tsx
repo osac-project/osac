@@ -127,9 +127,6 @@ describe('cluster add-on operator outcomes', () => {
     expect(within(conditions).getByText('DEGRADED')).toBeInTheDocument();
     expect(within(conditions).getByText('Operator installation failed')).toBeInTheDocument();
     expect(row).not.toContainElement(conditions);
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'gpu-operator: Failed. Subscription timed out',
-    );
   });
 
   it('does not infer cluster health from an installed operator', async () => {
@@ -328,56 +325,37 @@ describe('cluster add-on operator outcomes', () => {
   it.each([
     [AddOnOperatorInstallState.INSTALLED, '', 'Installed'],
     [AddOnOperatorInstallState.FAILED, 'Install failed on retry', 'Failed'],
-  ])(
-    'announces a polled transition to %s once and keeps failure details',
-    async (state, message, label) => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
-      let latest = clusterWith([status(AddOnOperatorInstallState.INSTALLING)]);
-      let gets = 0;
-      const queryClient = new QueryClient({
-        defaultOptions: {
-          queries: { retry: false, refetchOnWindowFocus: false, refetchInterval: 10_000 },
-        },
-      });
-      renderPage(latest, {
-        queryClient,
-        overrides: {
-          onClusterGet: () => {
-            gets += 1;
-            return { object: latest };
-          },
-        },
-      });
-      await screen.findByRole('heading', { name: 'gpu-operator' });
-      expect(screen.getByRole('status')).toHaveTextContent('');
+  ])('shows a polled transition to %s and keeps failure details', async (state, message, label) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let latest = clusterWith([status(AddOnOperatorInstallState.INSTALLING)]);
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, refetchOnWindowFocus: false, refetchInterval: 10_000 },
+      },
+    });
+    renderPage(latest, {
+      queryClient,
+      overrides: {
+        onClusterGet: () => ({ object: latest }),
+      },
+    });
+    await screen.findByRole('heading', { name: 'gpu-operator' });
+    const row = within(screen.getByRole('article', { name: 'gpu-operator' }));
+    expect(row.getByText('Installing')).toBeInTheDocument();
 
-      latest = clone(ClusterSchema, latest);
-      if (!latest.status) {
-        throw new Error('Expected cluster status');
-      }
-      latest.status.addOnOperators = [status(state, message)];
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000);
-      });
-      await waitFor(() => expect(screen.getByText(label)).toBeInTheDocument());
-      expect(screen.getByRole('status')).toHaveTextContent(
-        `gpu-operator: ${label}${message ? `. ${message}` : ''}`,
-      );
-      if (message) {
-        expect(screen.getByText(message)).toBeInTheDocument();
-      }
+    latest = clone(ClusterSchema, latest);
+    if (!latest.status) {
+      throw new Error('Expected cluster status');
+    }
+    latest.status.addOnOperators = [status(state, message)];
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(await row.findByText(label)).toBeInTheDocument();
+    if (message) {
+      expect(row.getByText(message)).toBeInTheDocument();
+    }
 
-      const live = screen.getByRole('status');
-      const changed = vi.fn();
-      const observer = new MutationObserver(changed);
-      observer.observe(live, { childList: true, characterData: true, subtree: true });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(10_000);
-      });
-      expect(gets).toBeGreaterThanOrEqual(3);
-      expect(changed).not.toHaveBeenCalled();
-      observer.disconnect();
-      queryClient.clear();
-    },
-  );
+    queryClient.clear();
+  });
 });

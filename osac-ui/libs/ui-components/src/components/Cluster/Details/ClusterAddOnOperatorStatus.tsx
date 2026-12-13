@@ -5,12 +5,10 @@ import {
   Content,
   Flex,
   FlexItem,
-  Icon,
   Stack,
   StackItem,
   Title,
 } from '@patternfly/react-core';
-import PuzzlePieceIcon from '@patternfly/react-icons/dist/esm/icons/puzzle-piece-icon';
 import type { TFunction } from 'i18next';
 
 import {
@@ -24,7 +22,7 @@ import { useGetResource } from '../../../api/use-resource';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { ResourceStatusLabel, type StatusKind } from '../../Resource/ResourceStatusLabel';
 
-export const operatorStateLabel = (state: AddOnOperatorInstallState, t: TFunction): string => {
+const operatorStateLabel = (state: AddOnOperatorInstallState, t: TFunction): string => {
   switch (state) {
     case AddOnOperatorInstallState.PENDING:
       return t('Pending');
@@ -72,64 +70,55 @@ const ClusterAddOnOperatorStatus = ({ status, reference }: ClusterAddOnOperatorS
 
   return (
     <article aria-label={name}>
-      <Flex alignItems={{ default: 'alignItemsFlexStart' }}>
-        <FlexItem>
-          <Icon size="lg" aria-hidden className="cluster-details__operator-icon">
-            <PuzzlePieceIcon />
-          </Icon>
-        </FlexItem>
-        <FlexItem grow={{ default: 'grow' }} className="pf-v6-u-min-width">
-          <Stack hasGutter>
-            <StackItem>
-              <Flex alignItems={{ default: 'alignItemsCenter' }} flexWrap={{ default: 'wrap' }}>
-                <FlexItem>
-                  <Title headingLevel="h3" size="md">
-                    {name}
-                  </Title>
-                </FlexItem>
-                <FlexItem>
-                  <ResourceStatusLabel
-                    status={statusKind(status.state)}
-                    text={operatorStateLabel(status.state, t)}
-                    noIcon={false}
-                  />
-                </FlexItem>
-              </Flex>
-            </StackItem>
-            {status.message && (
-              <StackItem>
-                {status.state === AddOnOperatorInstallState.FAILED ? (
-                  <Alert variant="danger" isInline title={t('Operator installation failed')}>
-                    {status.message}
-                  </Alert>
-                ) : (
-                  <Content component="p">{status.message}</Content>
-                )}
-              </StackItem>
+      <Stack hasGutter>
+        <StackItem>
+          <Flex alignItems={{ default: 'alignItemsCenter' }} flexWrap={{ default: 'wrap' }}>
+            <FlexItem>
+              <Title headingLevel="h3" size="md">
+                {name}
+              </Title>
+            </FlexItem>
+            <FlexItem>
+              <ResourceStatusLabel
+                status={statusKind(status.state)}
+                text={operatorStateLabel(status.state, t)}
+                noIcon={false}
+              />
+            </FlexItem>
+          </Flex>
+        </StackItem>
+        {status.message && (
+          <StackItem>
+            {status.state === AddOnOperatorInstallState.FAILED ? (
+              <Alert variant="danger" isInline title={t('Operator installation failed')}>
+                {status.message}
+              </Alert>
+            ) : (
+              <Content component="p">{status.message}</Content>
             )}
-            {operator?.description && (
-              <StackItem>
-                <Content component="p">{operator.description}</Content>
-              </StackItem>
-            )}
-            {reference?.id && isLoading && (
-              <StackItem>
-                <Content component="p">{t('Loading operator details…')}</Content>
-              </StackItem>
-            )}
-            {detailsError && (
-              <StackItem>
-                <Content component="p" role="alert">
-                  {t('Could not load operator details.')}{' '}
-                  <Button variant="link" isInline onClick={() => void refetch()}>
-                    {t('Retry')}
-                  </Button>
-                </Content>
-              </StackItem>
-            )}
-          </Stack>
-        </FlexItem>
-      </Flex>
+          </StackItem>
+        )}
+        {operator?.description && (
+          <StackItem>
+            <Content component="p">{operator.description}</Content>
+          </StackItem>
+        )}
+        {reference?.id && isLoading && (
+          <StackItem>
+            <Content component="p">{t('Loading operator details…')}</Content>
+          </StackItem>
+        )}
+        {detailsError && (
+          <StackItem>
+            <Content component="p" role="alert">
+              {t('Could not load operator details.')}{' '}
+              <Button variant="link" isInline onClick={() => void refetch()}>
+                {t('Retry')}
+              </Button>
+            </Content>
+          </StackItem>
+        )}
+      </Stack>
     </article>
   );
 };

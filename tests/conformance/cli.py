@@ -118,7 +118,7 @@ def _redactor_from_document(document: Mapping[str, object]) -> Redactor:
     target = document.get("target")
     if not isinstance(target, Mapping):
         return redactor
-    for key in ("tokenFile", "publicTokenFile"):
+    for key in ("tokenFile", "publicTokenFile", "tenant2TokenFile"):
         token_file = target.get(key)
         if isinstance(token_file, str):
             with contextlib.suppress(OSError):
@@ -160,6 +160,8 @@ def redactor_for_config(config: Config) -> Redactor:
     }
     if config.target_public_token_file is not None:
         target["publicTokenFile"] = str(config.target_public_token_file)
+    if config.target_tenant2_token_file is not None:
+        target["tenant2TokenFile"] = str(config.target_tenant2_token_file)
     return _redactor_from_document({"target": target, "environment": dict(config.environment)})
 
 

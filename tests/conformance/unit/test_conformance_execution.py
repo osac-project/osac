@@ -80,7 +80,16 @@ def test_run_env_exports_target_and_environment(tmp_path: Path) -> None:
     config = replace(
         make_config(tmp_path),
         target_public_token_file=tmp_path / "public-token",
-        environment={"OSAC_NAMESPACE": "custom", "OSAC_VM_KUBECONFIG": "/config/vm.kubeconfig"},
+        target_tenant2_token_file=tmp_path / "tenant2-token",
+        environment={
+            # A hand-built Config can carry a conflicting entry even though
+            # load_config rejects both keys. The target must still win so the
+            # tests never run against a hub or namespace the release check did
+            # not verify.
+            "KUBECONFIG": "/config/other-hub.kubeconfig",
+            "OSAC_NAMESPACE": "custom",
+            "OSAC_VM_KUBECONFIG": "/config/vm.kubeconfig",
+        },
     )
     context = RunContext(run_id="abcdefgh", results_dir=tmp_path / "results", config=config)
     tree = PytestTestTree(root=tmp_path, python=sys.executable)
@@ -88,12 +97,13 @@ def test_run_env_exports_target_and_environment(tmp_path: Path) -> None:
     env = tree._run_env(context, tmp_path / "pytest-results.jsonl")
 
     assert env["KUBECONFIG"] == str(config.target_kubeconfig)
-    assert env["OSAC_NAMESPACE"] == "custom"
+    assert env["OSAC_NAMESPACE"] == "osac"
     assert env["OSAC_FULFILLMENT_ADDRESS"] == "fulfillment.example.test:443"
     assert env["OSAC_FULFILLMENT_PRIVATE_ADDRESS"] == "fulfillment.example.test:443"
     assert env["OSAC_CONFORMANCE_TARGET"] == "1"
     assert env["OSAC_CONFORMANCE_TOKEN_FILE"] == str(config.target_token_file)
     assert env["OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE"] == str(config.target_public_token_file)
+    assert env["OSAC_CONFORMANCE_TENANT2_TOKEN_FILE"] == str(config.target_tenant2_token_file)
     assert env["OSAC_VM_KUBECONFIG"] == "/config/vm.kubeconfig"
     assert env["OSAC_CONFORMANCE_CONFIG"] == str(config.path)
 
@@ -108,6 +118,7 @@ def test_run_env_brackets_ipv6_target(tmp_path: Path) -> None:
     assert env["OSAC_FULFILLMENT_ADDRESS"] == "[2001:db8::10]:443"
     assert env["OSAC_FULFILLMENT_PRIVATE_ADDRESS"] == "[2001:db8::10]:443"
     assert "OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE" not in env
+    assert "OSAC_CONFORMANCE_TENANT2_TOKEN_FILE" not in env
 
 
 def test_run_env_preserves_explicit_target_port(tmp_path: Path) -> None:

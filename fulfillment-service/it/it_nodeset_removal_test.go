@@ -18,6 +18,7 @@ import (
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -26,7 +27,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Node set removal", func() {
+var _ = Describe("Node set removal", Label("area:caas"), func() {
 	var (
 		ctx                 context.Context
 		clustersClient      publicv1.ClustersClient

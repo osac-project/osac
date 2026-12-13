@@ -40,8 +40,8 @@ class BillingCIWiringTests(unittest.TestCase):
         wired_steps = [step for step in self.steps if any(name in yaml.safe_dump(step) for name in VARIABLES)]
         self.assertEqual(wired_steps, [self.setup])
         self.assertEqual(self.setup["if"], "inputs.kind == 'it-fulfillment-service'")
-        index = self.steps.index(self.setup)
-        install, run = self.steps[index - 1], self.steps[index + 1]
+        install = next(step for step in self.steps if step.get("name") == "Install infrastructure on Kind")
+        run = next(step for step in self.steps if step.get("name") == "Run service-only tests")
         self.assertEqual(install["if"], self.setup["if"])
         self.assertEqual(run["if"], self.setup["if"])
         self.assertEqual(install["run"], "make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac")

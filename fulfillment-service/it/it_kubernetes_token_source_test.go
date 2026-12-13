@@ -40,7 +40,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 )
 
-var _ = Describe("Emergency TokenRequest source", func() {
+var _ = Describe("Emergency TokenRequest source", Label("area:core"), func() {
 	It("mints eagerly, reuses, renews and invalidates tokens", func(ctx SpecContext) {
 		expiry := time.Now().Add(5 * time.Minute).Truncate(time.Second)
 		renewedExpiry := expiry.Add(time.Hour)

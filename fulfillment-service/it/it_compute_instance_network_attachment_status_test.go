@@ -25,7 +25,7 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-var _ = Describe("Compute instance network attachment status", Label("compute-networking"), func() {
+var _ = Describe("Compute instance network attachment status", Label("compute-networking", "area:networking"), func() {
 	It("persists per-attachment status and exposes it through the public API", func(ctx context.Context) {
 		network := createNetworkFixture(ctx, usersGroup, "")
 		template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)

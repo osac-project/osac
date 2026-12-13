@@ -28,7 +28,7 @@ import (
 )
 
 var _ = Describe("Catalog Item CLI", Label("catalog-items", "cli"), func() {
-	DescribeTable("creates a VM with the CLI from a catalog item or a Template", func(ctx context.Context, createFromCatalogItem bool) {
+	DescribeTable("creates a VM with the CLI from a catalog item or a Template", Label("area:vmaas"), func(ctx context.Context, createFromCatalogItem bool) {
 		home, err := tool.NewCLIHomeDir()
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(os.RemoveAll(home)).To(Succeed()) })
@@ -92,7 +92,7 @@ var _ = Describe("Catalog Item CLI", Label("catalog-items", "cli"), func() {
 		Entry("directly from a Template", false),
 	)
 
-	It("creates a cluster with the CLI from a catalog item and writes a ClusterOrder", func(ctx context.Context) {
+	It("creates a cluster with the CLI from a catalog item and writes a ClusterOrder", Label("area:caas"), func(ctx context.Context) {
 		home, err := tool.NewCLIHomeDir()
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(os.RemoveAll(home)).To(Succeed()) })

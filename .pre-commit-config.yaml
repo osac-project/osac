@@ -61,6 +61,12 @@ repos:
     language: system
     files: ^fulfillment-service/.*\.go$
     entry: bash -c "cd fulfillment-service && uv run dev.py lint go"
+  - id: fulfillment-service-it-labels
+    pass_filenames: false
+    name: fulfillment-service integration test area labels
+    language: system
+    files: ^fulfillment-service/(it/.*\.go|dev/lint\.py)$
+    entry: bash -c "cd fulfillment-service && uv run dev.py lint it-labels"
   - id: proto-buf-lint
     pass_filenames: false
     name: proto buf-lint

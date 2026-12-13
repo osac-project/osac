@@ -39,7 +39,7 @@ import (
 
 const computeStorageLabel = "compute-storage"
 
-var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorageLabel), func() {
+var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorageLabel, "area:storage"), func() {
 	var fixture *computeStorageFixture
 
 	BeforeAll(func(ctx context.Context) {

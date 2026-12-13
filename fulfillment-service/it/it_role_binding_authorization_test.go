@@ -24,6 +24,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
@@ -34,7 +35,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("Role binding authorization", func() {
+var _ = Describe("Role binding authorization", Label("area:core"), func() {
 	It("grants system-wide tenant listing while a tenant admin is in admins", func(ctx context.Context) {
 		const roleName = "tenant-admin"
 		username := fmt.Sprintf("role-binding-auth-%s", uuid.New()[24:32])

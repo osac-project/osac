@@ -12,12 +12,11 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from tests.e2e.caas.sanity.test_cluster_create import _ClusterResources
 from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.grpc_client import GRPCClient
+from tests.e2e.core.helpers import wait_for_cluster_order_cr, wait_for_hosted_cluster_reference
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import CommandTimedOut, StuckState, env, poll_until
-from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.core.runner import CommandFailed, CommandTimedOut, env
 
 TARGET_VERSION = env("OSAC_TEST_UPGRADE_RELEASE_VERSION", "4.22.1")
 TARGET_IMAGE = env(
@@ -25,10 +24,14 @@ TARGET_IMAGE = env(
 )
 MIGRATOR_NAMESPACE = "openshift-kube-storage-version-migrator"
 MIGRATOR_PDB_PATCH = '{"spec":{"maxUnavailable":null,"minAvailable":0}}'
+UPGRADE_ADMISSIBLE_CONDITION = "CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE"
+CONDITION_STATUS_TRUE = "CONDITION_STATUS_TRUE"
+CONDITION_STATUS_FALSE = "CONDITION_STATUS_FALSE"
 UPGRADE_GRACE_SECONDS = 20 * 60
+GATE_OPEN_TIMEOUT_SECONDS = 2 * 60 * 60
+GATE_REOPEN_TIMEOUT_SECONDS = 5 * 60
+GATE_POLL_SECONDS = 10
 POLL_SECONDS = 20
-BASELINE_POLL_SECONDS = 10
-BASELINE_RETRIES = 60
 
 logger = logging.getLogger(__name__)
 _DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h)")
@@ -136,27 +139,27 @@ def condition(resource: dict[str, Any], kind: str) -> dict[str, Any]:
     return next((item for item in resource.get("status", {}).get("conditions", []) if item.get("type") == kind), {})
 
 
-def cluster_references(
-    *, k8s: K8sClient, uuid: str, resources: _ClusterResources, expected_node_sets: set[str]
-) -> ClusterRefs:
-    """Map each public node set to exactly one owned HyperShift NodePool."""
-    namespace = resources.hosted_cluster_namespace
+def resolve_cluster_references(
+    *, k8s: K8sClient, uuid: str, expected_node_sets: set[str]
+) -> tuple[ClusterRefs, dict[str, int]]:
+    """Resolve exact owned resources without making readiness an admission gate."""
+    co_name = wait_for_cluster_order_cr(k8s=k8s, uuid=uuid)
+    hosted_name, namespace = wait_for_hosted_cluster_reference(k8s=k8s, co_name=co_name)
     pools = k8s.list_json(resource="nodepools.hypershift.openshift.io", namespace=namespace).get("items", [])
     owned = [
         item
         for item in pools
-        if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/clusterorder") == resources.co_name
+        if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/clusterorder") == co_name
     ]
     assert len(owned) == len(expected_node_sets), "Owned NodePool count differs from the requested node sets"
     pool_names = {item["metadata"]["labels"]["osac.openshift.io/node-set"]: item["metadata"]["name"] for item in owned}
     assert set(pool_names) == expected_node_sets, "Owned NodePool labels do not match the requested node sets"
     assert len(pool_names) == len(owned), "Two owned NodePools claim the same node set"
-    return ClusterRefs(
-        uuid=uuid,
-        co_name=resources.co_name,
-        namespace=namespace,
-        hosted_name=resources.hosted_cluster_name,
-        pool_names=pool_names,
+    node_counts = {name: int(pool["spec"].get("replicas", 0)) for name, pool in pool_names.items()}
+    assert node_counts and all(count > 0 for count in node_counts.values()), "Owned NodePools have no workers"
+    return (
+        ClusterRefs(uuid=uuid, co_name=co_name, namespace=namespace, hosted_name=hosted_name, pool_names=pool_names),
+        node_counts,
     )
 
 
@@ -175,74 +178,66 @@ def snapshot(*, grpc: GRPCClient, k8s: K8sClient, refs: ClusterRefs) -> dict[str
     }
 
 
-def assert_ready_baseline(
-    *, current: dict[str, Any], source_catalog: dict[str, Any], expected_node_sets: set[str]
-) -> str:
-    """Require a new, converged cluster before accepting an upgrade."""
-    source = release_version(source_catalog["spec"]["version"])
-    source_image = source_catalog["spec"]["image"]
-    cluster = current["cluster"]
-    status = cluster.get("status", {})
-    assert status.get("state") == "CLUSTER_STATE_READY", "Public Cluster is not READY before upgrade"
-    assert cluster.get("spec", {}).get("version", {}).get("id") == source_catalog["id"]
-    assert status.get("observedVersion") == source, "Public control-plane version did not converge"
-    assert set(status.get("nodeSets", {})) == expected_node_sets
-    for node_set in expected_node_sets:
-        assert status["nodeSets"][node_set].get("observedVersion") == source, (
-            f"Public {node_set} node set version did not converge"
-        )
-    assert not status.get("upgradeHistory"), "New test-owned Cluster already has upgrade history"
-    assert not status.get("versionTransitionTime"), "New test-owned Cluster already has version transition time"
-
-    order = current["order"]
-    assert order.get("status", {}).get("phase") == "Ready", "ClusterOrder is not Ready"
-    assert order.get("spec", {}).get("releaseImage") == source_image
-    hosted = current["hosted"]
-    assert hosted.get("spec", {}).get("release", {}).get("image") == source_image
-    assert condition(hosted, "Available").get("status") == "True"
-    assert condition(hosted, "Degraded").get("status") != "True"
-    history = hosted.get("status", {}).get("version", {}).get("history", [])
-    assert history and history[0].get("version") == source and history[0].get("state") == "Completed"
-    for node_set, pool in current["pools"].items():
-        assert pool.get("spec", {}).get("release", {}).get("image") == source_image, node_set
-        assert pool.get("status", {}).get("version") == source, node_set
-        assert condition(pool, "Ready").get("status") == "True", node_set
-        assert condition(pool, "AllMachinesReady").get("status") == "True", node_set
-        assert pool.get("status", {}).get("replicas") == pool.get("spec", {}).get("replicas"), node_set
-    return source
+def upgrade_gate(cluster: dict[str, Any]) -> dict[str, Any]:
+    return condition(cluster, UPGRADE_ADMISSIBLE_CONDITION)
 
 
-def wait_for_ready_baseline(
-    *, grpc: GRPCClient, k8s: K8sClient, refs: ClusterRefs, source_catalog: dict[str, Any], expected_node_sets: set[str]
-) -> tuple[dict[str, Any], str]:
-    """Allow asynchronous public observed versions to catch up with readiness."""
-    last_failure = "no baseline observation"
+def assert_upgrade_gate(cluster: dict[str, Any], expected: str, context: str) -> None:
+    gate = upgrade_gate(cluster)
+    assert gate, f"{context} has no {UPGRADE_ADMISSIBLE_CONDITION} condition"
+    assert gate.get("status") == expected, (
+        f"Upgrade admission gate changed at {context}: expected {expected!r}, got {gate.get('status')!r}"
+    )
 
-    def ready(current: dict[str, Any]) -> bool:
-        nonlocal last_failure
+
+def assert_provisioning_state(cluster: dict[str, Any], expected: str, context: str) -> None:
+    observed = cluster.get("status", {}).get("state", "")
+    assert observed == expected, f"Provisioning state changed at {context}: expected {expected!r}, got {observed!r}"
+
+
+def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str) -> tuple[dict[str, Any], str]:
+    """Wait for the public gate, then preserve the same response's provisioning state."""
+    deadline = time.monotonic() + GATE_OPEN_TIMEOUT_SECONDS
+    last_gate: dict[str, Any] = {}
+    last_error = ""
+    while True:
         try:
-            assert_ready_baseline(current=current, source_catalog=source_catalog, expected_node_sets=expected_node_sets)
-        except AssertionError as exc:
-            last_failure = str(exc)
-            return False
-        return True
+            cluster = grpc.get_cluster(cluster_id=uuid)["object"]
+        except (CommandFailed, CommandTimedOut) as exc:
+            last_error = type(exc).__name__
+        else:
+            gate = upgrade_gate(cluster)
+            if gate.get("status") == CONDITION_STATUS_TRUE:
+                state = cluster.get("status", {}).get("state", "")
+                assert state, "Upgrade-admissible Cluster has no public provisioning state"
+                logger.info("CaaS upgrade gate open: provisioning_state=%s", state)
+                return cluster, state
+            last_gate = gate
+            last_error = ""
 
-    try:
-        current = poll_until(
-            fn=lambda: snapshot(grpc=grpc, k8s=k8s, refs=refs),
-            until=ready,
-            retries=BASELINE_RETRIES,
-            delay=BASELINE_POLL_SECONDS,
-            description="test-owned public Cluster and HyperShift baseline convergence",
-            retry_on_error=True,
-            resource_kind=WaitResourceKind.CLUSTER_ORDER,
-            resource_id=refs.co_name,
-        )
-    except StuckState:
-        raise E2EFailure(
-            Kind.STUCK_STATE, f"Cluster did not converge before upgrade: {last_failure}", ids={"cluster": refs.uuid}
-        ) from None
-    return current, release_version(source_catalog["spec"]["version"])
+        now = time.monotonic()
+        if now >= deadline:
+            raise E2EFailure(
+                Kind.STUCK_STATE,
+                f"Upgrade admission gate did not open after {GATE_OPEN_TIMEOUT_SECONDS // 60} minutes; "
+                f"last status={last_gate.get('status', '')!r}, last reason={last_gate.get('reason', '')!r}"
+                + (f", last read={last_error}" if last_error else ""),
+                ids={"cluster": uuid},
+            )
+        time.sleep(min(GATE_POLL_SECONDS, deadline - now))
+
+
+def require_gate_closed_after_acceptance(
+    *, updated: dict[str, Any], grpc: GRPCClient, uuid: str, expected_state: str
+) -> None:
+    """Use the Update response for immediate evidence, with one fallback public Get."""
+    assert_provisioning_state(updated, expected_state, "accepted Update response")
+    if upgrade_gate(updated):
+        assert_upgrade_gate(updated, CONDITION_STATUS_FALSE, "accepted Update response")
+        return
+    current = grpc.get_cluster(cluster_id=uuid)["object"]
+    assert_provisioning_state(current, expected_state, "first public Get after Update")
+    assert_upgrade_gate(current, CONDITION_STATUS_FALSE, "first public Get after Update")
 
 
 def patch_migrator_pdb(*, workload_k8s: K8sClient, required: bool = True) -> None:
@@ -261,14 +256,19 @@ def patch_migrator_pdb(*, workload_k8s: K8sClient, required: bool = True) -> Non
 
 
 def _public_upgrade_sample(
-    cluster: dict[str, Any], *, source: str, target: str, target_name: str, node_sets: set[str], accepted: str
-) -> tuple[str, str, dict[str, str]]:
+    cluster: dict[str, Any],
+    *,
+    source: str,
+    target: str,
+    target_name: str,
+    node_sets: set[str],
+    accepted: str,
+    starting_state: str,
+) -> tuple[str, str, dict[str, str], str]:
     """Validate the public attempt identity while extracting sampled progress."""
     assert cluster.get("spec", {}).get("version", {}).get("name") == target_name, "Upgrade target changed"
     status = cluster.get("status", {})
-    assert status.get("state") == "CLUSTER_STATE_READY", (
-        f"Cluster provisioning state changed during upgrade: {status.get('state')!r}"
-    )
+    assert_provisioning_state(cluster, starting_state, "public upgrade poll")
     history = status.get("upgradeHistory", [])
     assert len(history) == 1, f"Expected one aggregate history entry, found {len(history)}"
     entry = history[0]
@@ -281,7 +281,12 @@ def _public_upgrade_sample(
     node_statuses = status.get("nodeSets", {})
     assert set(node_statuses) == node_sets, "Public node-set membership changed during upgrade"
     pool_versions = {name: node_statuses[name].get("observedVersion", "") for name in node_sets}
-    return state, observed, pool_versions
+    gate_status = upgrade_gate(cluster).get("status", "")
+    if state != "CLUSTER_UPGRADE_STATE_SUCCEEDED":
+        assert gate_status == CONDITION_STATUS_FALSE, (
+            f"Upgrade admission gate did not close during active attempt: got {gate_status!r}"
+        )
+    return state, observed, pool_versions, gate_status
 
 
 def wait_for_upgrade(
@@ -296,12 +301,14 @@ def wait_for_upgrade(
     node_counts: dict[str, int],
     timeouts: UpgradeTimeouts,
     on_poll: Callable[[], None],
+    starting_state: str,
 ) -> dict[str, Any]:
     """Bound one aggregate attempt by deployed timeout settings plus grace."""
     maximum_seconds = timeouts.maximum_seconds(node_counts) + UPGRADE_GRACE_SECONDS
     maximum_deadline = accepted_at + maximum_seconds
     first_progress_deadline = accepted_at + timeouts.pending + UPGRADE_GRACE_SECONDS
     timeout_grace_deadline: float | None = None
+    gate_reopen_deadline: float | None = None
     progress_seen = False
     last_sample: tuple[str, str, tuple[tuple[str, str], ...]] | None = None
     last_log_at = accepted_at
@@ -309,21 +316,23 @@ def wait_for_upgrade(
         on_poll()
         cluster = grpc.get_cluster(cluster_id=refs.uuid)["object"]
         now = time.monotonic()
-        state, observed, pool_versions = _public_upgrade_sample(
+        state, observed, pool_versions, gate_status = _public_upgrade_sample(
             cluster,
             source=source,
             target=target,
             target_name=target_name,
             node_sets=set(node_counts),
             accepted=accepted,
+            starting_state=starting_state,
         )
         sample = (state, observed, tuple(sorted(pool_versions.items())))
         if sample != last_sample or now - last_log_at >= 60:
             logger.info(
-                "CaaS upgrade progress: state=%s control_plane=%s node_sets=%s elapsed_seconds=%d",
+                "CaaS upgrade progress: state=%s control_plane=%s node_sets=%s gate=%s elapsed_seconds=%d",
                 state,
                 observed,
                 dict(sorted(pool_versions.items())),
+                gate_status,
                 int(now - accepted_at),
             )
             last_sample = sample
@@ -339,10 +348,37 @@ def wait_for_upgrade(
             progress_seen = True
         if state == "CLUSTER_UPGRADE_STATE_TIMED_OUT" and timeout_grace_deadline is None:
             timeout_grace_deadline = now + UPGRADE_GRACE_SECONDS
-        deadline = (
+        warning_deadline = (
             min(maximum_deadline, timeout_grace_deadline) if timeout_grace_deadline is not None else maximum_deadline
         )
-        if now > deadline:
+
+        if state == "CLUSTER_UPGRADE_STATE_SUCCEEDED":
+            assert observed == target, "Aggregate upgrade succeeded before public control-plane version reached target"
+            assert all(version == target for version in pool_versions.values()), (
+                "Aggregate upgrade succeeded before all public node-set versions reached target"
+            )
+            entry = cluster["status"]["upgradeHistory"][0]
+            transitioned = entry.get("stateTransitionTime", "")
+            assert transitioned, "Succeeded history entry has no state transition time"
+            assert datetime.fromisoformat(transitioned.replace("Z", "+00:00")) >= datetime.fromisoformat(
+                accepted.replace("Z", "+00:00")
+            )
+            if gate_status == CONDITION_STATUS_TRUE:
+                assert_provisioning_state(cluster, starting_state, "gate reopen after success")
+                return cluster
+            if gate_reopen_deadline is None:
+                gate_reopen_deadline = now + GATE_REOPEN_TIMEOUT_SECONDS
+            if now > gate_reopen_deadline:
+                raise E2EFailure(
+                    Kind.STUCK_STATE,
+                    f"Upgrade admission gate did not reopen within {GATE_REOPEN_TIMEOUT_SECONDS // 60} minutes "
+                    f"of aggregate success; last gate={gate_status!r}",
+                    ids={"cluster": refs.uuid},
+                )
+            time.sleep(min(GATE_POLL_SECONDS, gate_reopen_deadline - now))
+            continue
+
+        if now > warning_deadline:
             limit = (
                 "public timeout warning plus grace"
                 if timeout_grace_deadline is not None and timeout_grace_deadline <= maximum_deadline
@@ -355,18 +391,6 @@ def wait_for_upgrade(
                 f"node-set versions={pool_versions!r}",
                 ids={"cluster": refs.uuid},
             )
-        if state == "CLUSTER_UPGRADE_STATE_SUCCEEDED":
-            assert observed == target, "Aggregate upgrade succeeded before public control-plane version reached target"
-            assert all(version == target for version in pool_versions.values()), (
-                "Aggregate upgrade succeeded before all public node-set versions reached target"
-            )
-            entry = cluster["status"]["upgradeHistory"][0]
-            transitioned = entry.get("stateTransitionTime", "")
-            assert transitioned, "Succeeded history entry has no state transition time"
-            assert datetime.fromisoformat(transitioned.replace("Z", "+00:00")) >= datetime.fromisoformat(
-                accepted.replace("Z", "+00:00")
-            )
-            return cluster
         if not progress_seen and now > first_progress_deadline:
             raise E2EFailure(
                 Kind.STUCK_STATE,
@@ -374,7 +398,7 @@ def wait_for_upgrade(
                 ids={"cluster": refs.uuid},
             )
 
-        next_deadline = min(deadline, first_progress_deadline) if not progress_seen else deadline
+        next_deadline = min(warning_deadline, first_progress_deadline) if not progress_seen else warning_deadline
         time.sleep(min(POLL_SECONDS, max(0, next_deadline - now)))
 
 

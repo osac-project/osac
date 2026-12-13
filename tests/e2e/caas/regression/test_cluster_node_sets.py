@@ -23,14 +23,16 @@ from tests.e2e.caas.sanity.test_cluster_create import (
     RHCOS_IMAGE,
     TEST_RELEASE_IMAGE,
     _assert_cluster_deleted,
+    _assert_owned_workers_for_node_sets,
     _ClusterResources,
-    assert_cluster_with_two_node_sets_available,
+    _wait_for_cluster_infra_env_name,
 )
 from tests.e2e.core.failure_report import capture_failure, capture_snapshot
 from tests.e2e.core.failures import classify
 from tests.e2e.core.fulfillment_trust import assert_cluster_trust, assert_management_tls
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import (
+    assert_grpc_rejected,
     unique_name,
     wait_for_cluster_deletion_without_cleanup,
     wait_for_cluster_grpc_removal,
@@ -91,46 +93,11 @@ def test_cluster_create_with_two_node_sets(
             ssh_key=ssh_key_secret,
             add_on_operators=requested_operator_names,
         )
-        cluster = assert_cluster_with_two_node_sets_available(
-            grpc=grpc,
-            k8s=k8s_hub_client,
-            metering=metering,
-            uuid=uuid,
-            instance_types=instance_types,
-            cluster_template=cluster_template,
-        )
-        if os.environ.get("OSAC_FULFILLMENT_TRUST_E2E") == "true":
-            assert_management_tls(k8s_hub_client, require_metering=True)
-            assert_cluster_trust(k8s_hub_client, cluster.co_name)
-        resolved_operator_names = set(
-            k8s_hub_client.get_json(resource="clusterorder", name=cluster.co_name)
-            .get("spec", {})
-            .get("addOnOperators", [])
-        )
-        assert resolved_operator_names == set(operator_names), (
-            f"ClusterOrder did not expand add-on operator dependencies: {resolved_operator_names!r}"
-        )
-        _assert_cluster_add_on_operators_installed(
-            client=grpc,
-            hub_k8s=k8s_hub_client,
-            cluster_id=uuid,
-            cluster_order_name=cluster.co_name,
-            expected_operator_specs=operator_specs,
-            identity="CaaS two-node-set cluster",
-            hosted_cluster_reference=(cluster.hosted_cluster_name, cluster.hosted_cluster_namespace),
-        )
-        refs = upgrade.cluster_references(
-            k8s=k8s_hub_client, uuid=uuid, resources=cluster, expected_node_sets=set(instance_types)
+        refs, node_counts = upgrade.resolve_cluster_references(
+            k8s=k8s_hub_client, uuid=uuid, expected_node_sets=set(instance_types)
         )
         source_catalog = private_grpc.get_cluster_version(version_id=version["id"])["object"]
-        baseline, source = upgrade.wait_for_ready_baseline(
-            grpc=grpc,
-            k8s=k8s_hub_client,
-            refs=refs,
-            source_catalog=source_catalog,
-            expected_node_sets=set(instance_types),
-        )
-        logger.info("CaaS upgrade baseline ready: node_sets=%s", sorted(instance_types))
+        source = upgrade.release_version(source_catalog["spec"]["version"])
         target, target_created = upgrade.catalog_target(
             private_grpc=private_grpc,
             target_version=upgrade.TARGET_VERSION,
@@ -139,7 +106,6 @@ def test_cluster_create_with_two_node_sets(
         )
         if target_created:
             created_target_id = target["id"]
-        node_counts = {name: int(pool["spec"]["replicas"]) for name, pool in baseline["pools"].items()}
         upgrade_timeouts = upgrade.operator_upgrade_timeouts(k8s=k8s_hub_client)
         logger.info(
             "CaaS upgrade target: catalog_version=%s created=%s deployed_revision=%s",
@@ -147,6 +113,7 @@ def test_cluster_create_with_two_node_sets(
             target_created,
             os.environ.get("OSAC_DEPLOYED_REVISION", "unreported"),
         )
+        _starting_cluster, starting_state = upgrade.wait_for_upgrade_admissibility(grpc=grpc, uuid=uuid)
 
         with ExitStack() as stack:
 
@@ -194,6 +161,9 @@ def test_cluster_create_with_two_node_sets(
             assert history[0].get("sourceVersion") == source
             assert history[0].get("targetVersion") == target_release
             assert updated.get("status", {}).get("versionTransitionTime") == accepted_time
+            upgrade.require_gate_closed_after_acceptance(
+                updated=updated, grpc=grpc, uuid=uuid, expected_state=starting_state
+            )
             logger.info(
                 "CaaS upgrade accepted: requested_utc=%s accepted_utc=%s rpc_seconds=%d state=%s",
                 requested_utc,
@@ -201,6 +171,20 @@ def test_cluster_create_with_two_node_sets(
                 int(accepted_at - request_started),
                 history[0].get("state", ""),
             )
+            with pytest.raises(subprocess.CalledProcessError) as duplicate_error:
+                jwt_grpc_tenant1.call(
+                    service="osac.public.v1.Clusters/Update",
+                    data={
+                        "object": {"id": uuid, "spec": {"version": {"name": target["name"]}}},
+                        "updateMask": {"paths": ["spec.version"]},
+                    },
+                )
+            assert_grpc_rejected(duplicate_error, "FailedPrecondition")
+            duplicate_output = (duplicate_error.value.stdout or "") + (duplicate_error.value.stderr or "")
+            assert "An upgrade attempt is already active." in duplicate_output, (
+                f"Concurrent update rejected for an unexpected reason: {duplicate_output.strip()}"
+            )
+            logger.info("CaaS concurrent upgrade rejected: code=FailedPrecondition")
             upgrade.wait_for_upgrade(
                 grpc=grpc,
                 refs=refs,
@@ -212,6 +196,7 @@ def test_cluster_create_with_two_node_sets(
                 node_counts=node_counts,
                 timeouts=upgrade_timeouts,
                 on_poll=on_poll,
+                starting_state=starting_state,
             )
             upgrade.assert_final_hypershift(
                 current=upgrade.snapshot(grpc=grpc, k8s=k8s_hub_client, refs=refs),
@@ -219,6 +204,43 @@ def test_cluster_create_with_two_node_sets(
                 target_image=target["image"],
             )
             logger.info("CaaS upgrade succeeded: elapsed_seconds=%d", int(time.monotonic() - accepted_at))
+            public_cluster = grpc.get_cluster(cluster_id=uuid)["object"]
+            owned_bmi_ids = _assert_owned_workers_for_node_sets(
+                grpc=grpc,
+                k8s=k8s_hub_client,
+                co_name=refs.co_name,
+                tenant=public_cluster["metadata"]["tenant"],
+                expected_replicas=node_counts,
+                instance_types=set(instance_types.values()),
+                cluster=public_cluster,
+            )
+            cluster = _ClusterResources(
+                co_name=refs.co_name,
+                owned_bmi_ids=owned_bmi_ids,
+                infra_env_name=_wait_for_cluster_infra_env_name(k8s=k8s_hub_client, co_name=refs.co_name),
+                hosted_cluster_name=refs.hosted_name,
+                hosted_cluster_namespace=refs.namespace,
+            )
+            if os.environ.get("OSAC_FULFILLMENT_TRUST_E2E") == "true":
+                assert_management_tls(k8s_hub_client, require_metering=True)
+                assert_cluster_trust(k8s_hub_client, refs.co_name)
+            resolved_operator_names = set(
+                k8s_hub_client.get_json(resource="clusterorder", name=refs.co_name)
+                .get("spec", {})
+                .get("addOnOperators", [])
+            )
+            assert resolved_operator_names == set(operator_names), (
+                f"ClusterOrder did not expand add-on operator dependencies: {resolved_operator_names!r}"
+            )
+            _assert_cluster_add_on_operators_installed(
+                client=grpc,
+                hub_k8s=k8s_hub_client,
+                cluster_id=uuid,
+                cluster_order_name=refs.co_name,
+                expected_operator_specs=operator_specs,
+                identity="CaaS two-node-set cluster",
+                hosted_cluster_reference=(refs.hosted_name, refs.namespace),
+            )
         capture_snapshot(request.config, request.node.nodeid)
     except (Exception, pytest.fail.Exception) as exc:
         capture_failure(request.config, exc, request.node.nodeid)

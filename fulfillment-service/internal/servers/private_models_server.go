@@ -45,8 +45,9 @@ var _ privatev1.ModelsServer = (*PrivateModelsServer)(nil)
 
 type PrivateModelsServer struct {
 	privatev1.UnimplementedModelsServer
-	generic             *GenericServer[*privatev1.Model]
-	subscriptionsServer privatev1.SubscriptionsServer
+	generic               *GenericServer[*privatev1.Model]
+	subscriptionsServer   privatev1.SubscriptionsServer
+	subscriptionNamespace string
 }
 
 func NewPrivateModelsServer() *PrivateModelsServerBuilder {
@@ -98,7 +99,10 @@ func (b *PrivateModelsServerBuilder) Build() (*PrivateModelsServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &PrivateModelsServer{generic: generic}, nil
+	return &PrivateModelsServer{
+		generic:               generic,
+		subscriptionNamespace: envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", defaultSubscriptionNamespace),
+	}, nil
 }
 
 func (s *PrivateModelsServer) List(ctx context.Context, request *privatev1.ModelsListRequest) (*privatev1.ModelsListResponse, error) {
@@ -230,7 +234,7 @@ func (s *PrivateModelsServer) ensureModelNotSubscribed(ctx context.Context, mode
 		}
 		for _, subscription := range response.GetItems() {
 			for _, ref := range subscription.GetSpec().GetModelRefs() {
-				if ref.GetName() == modelID && (ref.GetNamespace() == "" || ref.GetNamespace() == defaultSubscriptionNamespace) {
+				if ref.GetName() == modelID && (ref.GetNamespace() == "" || ref.GetNamespace() == s.subscriptionNamespace) {
 					return status.Errorf(codes.FailedPrecondition, "Model %q is referenced by Subscription %q", modelID, subscription.GetId())
 				}
 			}

@@ -308,3 +308,25 @@ func TestSubscriptionsListFetchesEveryPrivatePage(t *testing.T) {
 		t.Fatalf("List total=%d size=%d, want 101 for both", response.GetTotal(), response.GetSize())
 	}
 }
+
+func TestModelDeleteGuardUsesConfiguredSubscriptionNamespace(t *testing.T) {
+	ctx := context.Background()
+	delegate := newSubscriptionTestDelegate()
+	delegate.objects["team-a"] = privatev1.Subscription_builder{
+		Id: "team-a",
+		Spec: privatev1.SubscriptionSpec_builder{
+			ModelRefs: []*privatev1.SubscriptionModelRef{privatev1.SubscriptionModelRef_builder{
+				Name: "granite-3b", Namespace: "custom-maas",
+			}.Build()},
+		}.Build(),
+	}.Build()
+	server := &PrivateModelsServer{subscriptionsServer: delegate, subscriptionNamespace: "custom-maas"}
+
+	err := server.ensureModelNotSubscribed(ctx, "granite-3b")
+	if status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("ensureModelNotSubscribed error = %v, want FailedPrecondition for a ref in the configured namespace", err)
+	}
+	if err := server.ensureModelNotSubscribed(ctx, "llama-3"); err != nil {
+		t.Fatalf("ensureModelNotSubscribed for an unreferenced model = %v, want nil", err)
+	}
+}

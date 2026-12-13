@@ -630,13 +630,13 @@ var _ = Describe("Cluster upgrade", func() {
 		Expect(finished.GetStatus().GetNodeSets()["compute"].GetObservedVersion()).To(Equal(targetSemver))
 	})
 
-	It("rejects exact repeat and over-skew targets without mutating intent or projection", func() {
+	It("accepts the current version as a no-op and rejects over-skew targets without mutating intent or projection", func() {
 		cluster := createCluster(twoNodeSets())
 		order := waitForClusterOrder(cluster)
 		openUpgradeAdmissibility(ctx, cluster)
 		before := mustGetPrivateCluster(ctx, cluster)
 
-		rejectTarget := func(name, tenant, message string) {
+		updateTarget := func(name, tenant string) error {
 			_, err := clustersClient.Update(ctx, publicv1.ClustersUpdateRequest_builder{
 				Object: publicv1.Cluster_builder{
 					Id: cluster.GetId(),
@@ -646,6 +646,11 @@ var _ = Describe("Cluster upgrade", func() {
 				}.Build(),
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
 			}.Build())
+			return err
+		}
+
+		rejectTarget := func(name, tenant, message string) {
+			err := updateTarget(name, tenant)
 			Expect(err).To(HaveOccurred())
 			status, ok := grpcstatus.FromError(err)
 			Expect(ok).To(BeTrue())
@@ -653,7 +658,7 @@ var _ = Describe("Cluster upgrade", func() {
 			Expect(status.Message()).To(ContainSubstring(message))
 		}
 
-		rejectTarget(defaultVersionName, cluster.GetSpec().GetVersion().GetTenant(), "already selected")
+		Expect(updateTarget(defaultVersionName, cluster.GetSpec().GetVersion().GetTenant())).NotTo(HaveOccurred())
 
 		parsedDefault, err := semver.StrictNewVersion(defaultVersionSemver)
 		Expect(err).NotTo(HaveOccurred())

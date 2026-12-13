@@ -25,6 +25,7 @@ if oc get kafka/osac-kafka -n "${KAFKA_NS}" &>/dev/null; then
 elif oc get subscriptions.operators.coreos.com amq-streams -n "${KAFKA_NS}" &>/dev/null; then
   echo "Waiting for AMQ Streams Subscription to report installedCSV..."
   until AMQ_CSV=$(oc get subscriptions.operators.coreos.com amq-streams -n "${KAFKA_NS}" -o jsonpath='{.status.installedCSV}' 2>/dev/null) && [[ -n "${AMQ_CSV}" ]]; do
+    /bin/bash /scripts/approve-amq-installplan.sh
     sleep 10
   done
 

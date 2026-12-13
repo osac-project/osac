@@ -15,21 +15,17 @@ import { useTranslation } from '../../hooks/useTranslation';
 interface SubnetsTableProps {
   subnets: readonly Subnet[];
   virtualNetworksById: ReadonlyMap<string, VirtualNetwork>;
-  /** The network's own Subnets card does not repeat the parent column. */
-  showVirtualNetwork?: boolean;
   renderActions?: (subnet: Subnet) => ReactNode;
   ariaLabel?: string;
 }
 
 /**
- * The one subnet table used by the Subnets list page and a network's Subnets
- * card. Names are plain text: a Subnet has no page, so only the parent network
- * is a link.
+ * The subnet table used by the Subnets list page. Names are plain text: a
+ * Subnet has no page, so only the parent network is a link.
  */
 export const SubnetsTable = ({
   subnets,
   virtualNetworksById,
-  showVirtualNetwork = true,
   renderActions,
   ariaLabel,
 }: SubnetsTableProps) => {
@@ -42,7 +38,7 @@ export const SubnetsTable = ({
           <Th>{t('Name')}</Th>
           <Th>{t('Status')}</Th>
           <Th>{t('IPv4 CIDR')}</Th>
-          {showVirtualNetwork ? <Th>{t('Virtual network')}</Th> : null}
+          <Th>{t('Virtual network')}</Th>
           <Th>{t('Project')}</Th>
           {renderActions ? <Th aria-label={t('Actions')} /> : null}
         </Tr>
@@ -75,17 +71,15 @@ export const SubnetsTable = ({
                 <SubnetStatusLabel state={subnet.status?.state} />
               </Td>
               <Td dataLabel={t('IPv4 CIDR')}>{subnet.spec?.ipv4Cidr ?? '—'}</Td>
-              {showVirtualNetwork ? (
-                <Td dataLabel={t('Virtual network')}>
-                  {virtualNetworkId ? (
-                    <Link to={virtualNetworkDetailsPath(virtualNetworkId)}>
-                      {resourceDisplayName(virtualNetwork?.metadata, virtualNetworkId)}
-                    </Link>
-                  ) : (
-                    '—'
-                  )}
-                </Td>
-              ) : null}
+              <Td dataLabel={t('Virtual network')}>
+                {virtualNetworkId ? (
+                  <Link to={virtualNetworkDetailsPath(virtualNetworkId)}>
+                    {resourceDisplayName(virtualNetwork?.metadata, virtualNetworkId)}
+                  </Link>
+                ) : (
+                  '—'
+                )}
+              </Td>
               <Td dataLabel={t('Project')}>{project === '' ? t('Root') : (project ?? '—')}</Td>
               {renderActions ? <Td isActionCell>{renderActions(subnet)}</Td> : null}
             </Tr>

@@ -1,84 +1,89 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Alert,
   Breadcrumb,
   BreadcrumbItem,
   Button,
-  Card,
-  CardBody,
-  CardHeader,
-  CardTitle,
-  DescriptionList,
-  DescriptionListDescription,
-  DescriptionListGroup,
-  DescriptionListTerm,
-  Grid,
-  GridItem,
+  Dropdown,
+  DropdownList,
+  Flex,
+  FlexItem,
+  MenuToggle,
   Stack,
+  StackItem,
 } from '@patternfly/react-core';
-import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import {
   type NATGateway,
   SecurityGroups,
   Subnets,
-  type VirtualNetwork,
   VirtualNetworkState,
   VirtualNetworks,
 } from '@osac/types';
-import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
-import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
-import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
-import ResourceNameField from '@osac/ui-components/components/Resource/ResourceNameField.tsx';
-
-import { useDeleteResource, useGetResource, useListResource } from '../../api/use-resource';
+import {
+  useDeleteResource,
+  useGetResource,
+  useListResource,
+} from '@osac/ui-components/api/use-resource';
 import {
   isDefaultNetworkingResource,
   useNatGateway,
   virtualNetworkScopeFilter,
-} from '../../api/v1/networking';
-import { DetachNatGatewayModal } from '../../components/networking/DetachNatGatewayModal';
-import NatGatewayCard from '../../components/networking/NatGatewayCard';
-import { SecurityGroupStatusLabel } from '../../components/networking/SecurityGroupStatusLabel';
-import { subnetsCreatePath } from '../../components/networking/subnet-list-utils';
-import { SubnetsTable } from '../../components/networking/SubnetsTable';
-import { VirtualNetworkStatusLabel } from '../../components/networking/VirtualNetworkStatusLabel';
-import ListPage from '../../components/Page/ListPage';
-import ListPageBody from '../../components/Page/ListPageBody';
-import { SubtleContent } from '../../components/SubtleContent/SubtleContent';
-import { useTranslation } from '../../hooks/useTranslation';
-import { getErrorMessage } from '../../utils/error';
-import { defaultResourceDeleteReason } from '../../utils/networking';
+} from '@osac/ui-components/api/v1/networking';
+import { useProjectsByPath } from '@osac/ui-components/api/v1/projects';
+import { DetachNatGatewayModal } from '@osac/ui-components/components/networking/DetachNatGatewayModal';
+import SystemManagedBadge from '@osac/ui-components/components/networking/SystemManagedBadge';
+import {
+  type VirtualNetworkDeleteGuard,
+  virtualNetworkDeleteGuard,
+} from '@osac/ui-components/components/networking/virtual-network-delete-reason';
+import VirtualNetworkOverviewCard from '@osac/ui-components/components/networking/VirtualNetworkOverviewCard';
+import ListPage from '@osac/ui-components/components/Page/ListPage';
+import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
+import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 
-const EMPTY_VIRTUAL_NETWORKS = new Map<string, VirtualNetwork>();
+import { useTranslation } from '../../hooks/useTranslation';
 
 export const VirtualNetworkDetailPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id = '' } = useParams<{ id: string }>();
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isActionsOpen, setIsActionsOpen] = useState(false);
   const [detachTarget, setDetachTarget] = useState<NATGateway>();
 
   const { data: vnResponse, isLoading, error } = useGetResource(VirtualNetworks, { id });
   const vn = vnResponse?.object;
   const deleteVirtualNetwork = useDeleteResource(VirtualNetworks);
+  const projectsByPath = useProjectsByPath(
+    useMemo(() => [{ tenant: vn?.metadata?.tenant, path: vn?.metadata?.project }], [vn]),
+  );
+
+  // The inventory only needs the counts, so one row per list returns the total.
   const {
     data: subnetsResponse,
     isLoading: isLoadingSubnets,
     error: subnetsError,
-  } = useListResource(Subnets, {
-    filter: virtualNetworkScopeFilter(id),
-  });
-  const subnets = subnetsResponse?.items ?? [];
+  } = useListResource(
+    Subnets,
+    { filter: virtualNetworkScopeFilter(id), limit: 1 },
+    { enabled: Boolean(id) },
+  );
+  const subnetCount = subnetsResponse?.total ?? 0;
+
   const {
     data: securityGroupsResponse,
     isLoading: isLoadingSecurityGroups,
     error: securityGroupsError,
-  } = useListResource(SecurityGroups, {
-    filter: virtualNetworkScopeFilter(id),
-  });
-  const securityGroups = securityGroupsResponse?.items ?? [];
+  } = useListResource(
+    SecurityGroups,
+    { filter: virtualNetworkScopeFilter(id), limit: 1 },
+    { enabled: Boolean(id) },
+  );
+  const securityGroupCount = securityGroupsResponse?.total ?? 0;
+
   const {
     natGateway,
     natAddress,
@@ -89,23 +94,62 @@ export const VirtualNetworkDetailPage = () => {
   const vnName = vn?.metadata?.name ?? id;
   const isFailed = vn?.status?.state === VirtualNetworkState.FAILED;
   const isDefault = isDefaultNetworkingResource(vn);
-  const canDelete = Boolean(vn) && !isDefault;
+  const deleteGuard: VirtualNetworkDeleteGuard = vn
+    ? virtualNetworkDeleteGuard(t, vn, {
+        subnetCount,
+        securityGroupCount,
+        hasNatGateway: Boolean(natGateway),
+      })
+    : { canDelete: false };
 
   return (
     <>
       <ListPage
-        title={vnName}
+        title={
+          <Flex
+            alignItems={{ default: 'alignItemsCenter' }}
+            spaceItems={{ default: 'spaceItemsSm' }}
+          >
+            <FlexItem>{vnName}</FlexItem>
+            {isDefault ? (
+              <FlexItem>
+                <SystemManagedBadge />
+              </FlexItem>
+            ) : null}
+          </Flex>
+        }
         description={t('View the virtual network configuration and related resources.')}
         actions={
-          <DeleteResourceButton
-            canDelete={canDelete}
-            disabledReason={isDefault ? defaultResourceDeleteReason(t) : undefined}
-            onClick={() => {
-              if (canDelete) {
-                setIsDeleteModalOpen(true);
-              }
-            }}
-          />
+          <Dropdown
+            isOpen={isActionsOpen}
+            onOpenChange={setIsActionsOpen}
+            toggle={(ref) => (
+              <MenuToggle
+                ref={ref}
+                variant="secondary"
+                onClick={() => setIsActionsOpen((open) => !open)}
+                isExpanded={isActionsOpen}
+              >
+                {t('Actions')}
+              </MenuToggle>
+            )}
+            popperProps={{ position: 'right' }}
+          >
+            <DropdownList>
+              <DeleteResourceButton
+                isDropdown
+                canDelete={deleteGuard.canDelete}
+                disabledReason={deleteGuard.disabledReason}
+                onClick={() => {
+                  if (!deleteGuard.canDelete) {
+                    return;
+                  }
+                  setIsDeleteModalOpen(true);
+                  setIsActionsOpen(false);
+                }}
+              />
+            </DropdownList>
+          </Dropdown>
         }
         breadcrumb={
           <Breadcrumb>
@@ -123,161 +167,46 @@ export const VirtualNetworkDetailPage = () => {
         }
       >
         <ListPageBody isLoading={isLoading} error={error}>
-          {isFailed && vn?.status?.message && (
-            <Alert variant="danger" title={t('Provisioning failed')} isInline>
-              {vn.status.message}
-            </Alert>
-          )}
+          <Stack hasGutter>
+            {isFailed && vn?.status?.message && (
+              <StackItem>
+                <Alert variant="danger" title={t('Provisioning failed')} isInline>
+                  {vn.status.message}
+                </Alert>
+              </StackItem>
+            )}
 
-          <Grid hasGutter>
-            <GridItem md={8}>
-              <Stack hasGutter>
-                <Card>
-                  <CardTitle>{t('Details')}</CardTitle>
-                  <CardBody>
-                    <DescriptionList isHorizontal>
-                      <DescriptionListGroup>
-                        <DescriptionListTerm>{t('IPv4 CIDR')}</DescriptionListTerm>
-                        <DescriptionListDescription>
-                          {vn?.spec?.ipv4Cidr ?? '—'}
-                        </DescriptionListDescription>
-                      </DescriptionListGroup>
-                      <DescriptionListGroup>
-                        <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
-                        <DescriptionListDescription>
-                          <VirtualNetworkStatusLabel state={vn?.status?.state} />
-                        </DescriptionListDescription>
-                      </DescriptionListGroup>
-                      {vn?.status?.message && !isFailed && (
-                        <DescriptionListGroup>
-                          <DescriptionListTerm>{t('Message')}</DescriptionListTerm>
-                          <DescriptionListDescription>
-                            {vn.status.message}
-                          </DescriptionListDescription>
-                        </DescriptionListGroup>
-                      )}
-                    </DescriptionList>
-                  </CardBody>
-                </Card>
+            {isDefault ? (
+              <StackItem>
+                <Alert variant="info" isInline title={t('Tenant default network')}>
+                  {t('This virtual network is automatically created and managed by the system.')}
+                </Alert>
+              </StackItem>
+            ) : null}
 
-                <Card>
-                  <CardHeader
-                    actions={{
-                      actions: (
-                        <CreateButton
-                          service={Subnets}
-                          variant="secondary"
-                          to={subnetsCreatePath(id)}
-                        >
-                          {t('Create subnet')}
-                        </CreateButton>
-                      ),
-                    }}
-                  >
-                    <CardTitle>{t('Subnets')}</CardTitle>
-                  </CardHeader>
-                  <CardBody>
-                    {isLoadingSubnets ? (
-                      <SubtleContent component="p">{t('Loading subnets...')}</SubtleContent>
-                    ) : subnetsError ? (
-                      <Alert variant="danger" title={t('Failed to load subnets')} isInline>
-                        {getErrorMessage(subnetsError)}
-                      </Alert>
-                    ) : subnets.length === 0 ? (
-                      <SubtleContent component="p">
-                        {t('No subnets yet. Create one to get started.')}
-                      </SubtleContent>
-                    ) : (
-                      <SubnetsTable
-                        subnets={subnets}
-                        virtualNetworksById={EMPTY_VIRTUAL_NETWORKS}
-                        showVirtualNetwork={false}
-                      />
-                    )}
-                  </CardBody>
-                </Card>
-
-                <Card>
-                  <CardHeader
-                    actions={{
-                      actions: (
-                        <CreateButton
-                          service={SecurityGroups}
-                          variant="secondary"
-                          onClick={() =>
-                            navigate(
-                              `/networking/security-groups/create?virtualNetwork=${encodeURIComponent(id)}`,
-                            )
-                          }
-                        >
-                          {t('Create security group')}
-                        </CreateButton>
-                      ),
-                    }}
-                  >
-                    <CardTitle>{t('Security groups')}</CardTitle>
-                  </CardHeader>
-                  <CardBody>
-                    {isLoadingSecurityGroups ? (
-                      <SubtleContent component="p">{t('Loading security groups...')}</SubtleContent>
-                    ) : securityGroupsError ? (
-                      <Alert variant="danger" title={t('Failed to load security groups')} isInline>
-                        {getErrorMessage(securityGroupsError)}
-                      </Alert>
-                    ) : securityGroups.length === 0 ? (
-                      <SubtleContent component="p">
-                        {t('No security groups yet. Create one to get started.')}
-                      </SubtleContent>
-                    ) : (
-                      <Table aria-label={t('Security groups')} variant="compact" borders>
-                        <Thead>
-                          <Tr>
-                            <Th>{t('Name')}</Th>
-                            <Th>{t('Status')}</Th>
-                            <Th>{t('Inbound Rules')}</Th>
-                            <Th>{t('Outbound Rules')}</Th>
-                          </Tr>
-                        </Thead>
-                        <Tbody>
-                          {securityGroups.map((sg) => {
-                            const ingressCount = sg.spec?.ingress?.length ?? 0;
-                            const egressCount = sg.spec?.egress?.length ?? 0;
-
-                            return (
-                              <Tr key={sg.id}>
-                                <Td dataLabel={t('Name')}>
-                                  <ResourceNameField
-                                    resource={sg}
-                                    detailsUrl={`/networking/security-groups/${sg.id}`}
-                                  />
-                                </Td>
-                                <Td dataLabel={t('Status')}>
-                                  <SecurityGroupStatusLabel state={sg.status?.state} />
-                                </Td>
-                                <Td dataLabel={t('Inbound Rules')}>{ingressCount}</Td>
-                                <Td dataLabel={t('Outbound Rules')}>{egressCount}</Td>
-                              </Tr>
-                            );
-                          })}
-                        </Tbody>
-                      </Table>
-                    )}
-                  </CardBody>
-                </Card>
-              </Stack>
-            </GridItem>
-
-            <GridItem md={4}>
-              <NatGatewayCard
-                natAddress={natAddress}
-                natGateway={natGateway}
-                isLoading={isLoadingNatGateway}
-                error={natGatewayError}
-                onAttach={() => navigate(`/networking/virtual-networks/${id}/nat-gateway/attach`)}
-                onDetach={setDetachTarget}
-              />
-            </GridItem>
-          </Grid>
+            {vn ? (
+              <StackItem>
+                <VirtualNetworkOverviewCard
+                  virtualNetwork={vn}
+                  projectsByPath={projectsByPath}
+                  subnetCount={subnetCount}
+                  subnetsLoading={isLoadingSubnets}
+                  subnetsError={subnetsError}
+                  securityGroupCount={securityGroupCount}
+                  securityGroupsLoading={isLoadingSecurityGroups}
+                  securityGroupsError={securityGroupsError}
+                  natGateway={natGateway}
+                  natAddress={natAddress}
+                  natGatewayLoading={isLoadingNatGateway}
+                  natGatewayError={natGatewayError}
+                  onAttachNatGateway={() =>
+                    navigate(`/networking/virtual-networks/${id}/nat-gateway/attach`)
+                  }
+                  onDetachNatGateway={setDetachTarget}
+                />
+              </StackItem>
+            ) : null}
+          </Stack>
         </ListPageBody>
       </ListPage>
 
@@ -288,7 +217,7 @@ export const VirtualNetworkDetailPage = () => {
         />
       )}
 
-      {isDeleteModalOpen && canDelete && (
+      {isDeleteModalOpen && deleteGuard.canDelete && (
         <DeleteResourceModal
           resourceName={vnName}
           label={t(

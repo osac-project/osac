@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Content, Flex, FlexItem, PageSection, Stack, Title } from '@patternfly/react-core';
 
 type ListPageProps = {
-  title: string;
+  title: React.ReactNode;
   description?: string;
   actions?: React.ReactNode;
   breadcrumb?: React.ReactNode;

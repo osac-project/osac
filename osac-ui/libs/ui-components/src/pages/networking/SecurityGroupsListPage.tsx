@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   EmptyState,
   EmptyStateBody,
@@ -15,14 +15,18 @@ import {
 
 import { SecurityGroup, SecurityGroups, type VirtualNetwork, VirtualNetworks } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
-import { useListResource } from '@osac/ui-components/api/use-resource';
+import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
 import {
-  SECURITY_GROUPS_LIST_PATH,
-  buildSecurityGroupListFilter,
+  securityGroupsCreatePath,
   uniqueVirtualNetworkIds,
 } from '@osac/ui-components/components/networking/security-group-list-utils';
 import SecurityGroupCard from '@osac/ui-components/components/networking/SecurityGroupCard';
 import { SecurityGroupsTable } from '@osac/ui-components/components/networking/SecurityGroupsTable';
+import {
+  VIRTUAL_NETWORK_FILTER_PARAM,
+  buildNetworkingListFilter,
+} from '@osac/ui-components/components/networking/virtual-network-list-utils';
+import VirtualNetworkFilter from '@osac/ui-components/components/networking/VirtualNetworkFilter';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
@@ -30,7 +34,13 @@ import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
-import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter.ts';
+import { useClearListFilters } from '@osac/ui-components/hooks/use-clear-list-filters';
+import {
+  SEARCH_PARAM,
+  isNonEmptyArrayPageFilterValue,
+  useArrayPageFilter,
+  usePageFilter,
+} from '@osac/ui-components/hooks/use-page-filter.ts';
 import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
@@ -40,54 +50,57 @@ const SECURITY_GROUPS_VIEW_KEY = 'security-groups';
 
 export const SecurityGroupsListPage = () => {
   const { t } = useTranslation();
-  const { projects, setProjects } = useSession();
+  const { projects } = useSession();
   const navigate = useNavigate();
-  const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [viewType] = useViewType(SECURITY_GROUPS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
+  const [virtualNetworkFilter, toggleVirtualNetwork, clearVirtualNetworks] = useArrayPageFilter(
+    VIRTUAL_NETWORK_FILTER_PARAM,
+    isNonEmptyArrayPageFilterValue,
+  );
 
   const projectFilter = useProjectFilterQuery<SecurityGroup>();
 
   const filter = useMemo(
-    () => buildSecurityGroupListFilter(projectFilter, search.trim()),
-    [projectFilter, search],
+    () => buildNetworkingListFilter(projectFilter, search.trim(), virtualNetworkFilter),
+    [projectFilter, search, virtualNetworkFilter],
   );
 
   const { data, isLoading, error } = useListResource(SecurityGroups, { filter });
 
   const items = useMemo(() => data?.items ?? [], [data?.items]);
 
-  const virtualNetworkIds = useMemo(() => uniqueVirtualNetworkIds(items), [items]);
-
-  const { data: virtualNetworksData } = useListResource(
+  // Names for the rows only need the networks the visible groups reference.
+  const referencedNetworkIds = useMemo(() => uniqueVirtualNetworkIds(items), [items]);
+  const { data: referencedNetworksData } = useListResource(
     VirtualNetworks,
-    { filter: cel<VirtualNetwork>((vnFilter) => vnFilter.field('id').isIn(virtualNetworkIds)) },
-    { enabled: virtualNetworkIds.length > 0 },
+    { filter: cel<VirtualNetwork>((b) => b.field('id').isIn(referencedNetworkIds)) },
+    { enabled: referencedNetworkIds.length > 0 },
   );
-
   const virtualNetworksById = useMemo(
-    () => new Map((virtualNetworksData?.items ?? []).map((vn) => [vn.id, vn])),
-    [virtualNetworksData?.items],
+    () => new Map((referencedNetworksData?.items ?? []).map((vn) => [vn.id, vn])),
+    [referencedNetworksData?.items],
   );
 
-  const isFiltered = Boolean(projects.length || search.trim());
+  // The filter offers every network, including ones with no visible group.
+  const {
+    data: filterNetworksData,
+    isLoading: filterNetworksLoading,
+    error: filterNetworksError,
+  } = useListAllResources(VirtualNetworks);
+  const filterVirtualNetworks = useMemo(
+    () => filterNetworksData?.items ?? [],
+    [filterNetworksData?.items],
+  );
+
+  const isFiltered = Boolean(projects.length || search.trim() || virtualNetworkFilter.length);
   const showEmptyState = !isLoading && !error && items.length === 0;
 
-  const clearAllFilters = () => {
-    setSearchResetKey((key) => key + 1);
-    setProjects([]);
-    requestAnimationFrame(() => {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.delete(SEARCH_PARAM);
-          return next;
-        },
-        { replace: true },
-      );
-    });
-  };
+  const clearAllFilters = useClearListFilters({
+    params: [VIRTUAL_NETWORK_FILTER_PARAM],
+    onClear: () => setSearchResetKey((key) => key + 1),
+  });
 
   const emptyState = !isFiltered ? (
     <EmptyState titleText={t('No security groups found')} headingLevel="h2">
@@ -95,7 +108,9 @@ export const SecurityGroupsListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No security groups match your filters')} headingLevel="h2">
-      <EmptyStateBody>{t('Try a different project or search term.')}</EmptyStateBody>
+      <EmptyStateBody>
+        {t('Try a different project, virtual network, or search term.')}
+      </EmptyStateBody>
     </EmptyState>
   );
 
@@ -108,7 +123,13 @@ export const SecurityGroupsListPage = () => {
         actions={
           <CreateButton
             service={SecurityGroups}
-            onClick={() => navigate(`${SECURITY_GROUPS_LIST_PATH}/create`)}
+            onClick={() =>
+              navigate(
+                securityGroupsCreatePath(
+                  virtualNetworkFilter.length === 1 ? virtualNetworkFilter[0] : undefined,
+                ),
+              )
+            }
           >
             {t('Create security group')}
           </CreateButton>
@@ -120,6 +141,14 @@ export const SecurityGroupsListPage = () => {
               <ToolbarContent>
                 <ToolbarGroup>
                   <ProjectFilter />
+                  <VirtualNetworkFilter
+                    virtualNetworks={filterVirtualNetworks}
+                    selected={virtualNetworkFilter}
+                    onToggle={toggleVirtualNetwork}
+                    onClear={clearVirtualNetworks}
+                    isLoading={filterNetworksLoading}
+                    loadError={filterNetworksError}
+                  />
                   <ToolbarFilter
                     categoryName={t('Search')}
                     labels={search ? [search] : undefined}

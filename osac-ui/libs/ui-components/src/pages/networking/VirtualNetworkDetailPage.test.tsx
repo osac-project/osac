@@ -1,4 +1,4 @@
-import { Route, Routes, useSearchParams } from 'react-router-dom';
+import { Route, Routes } from 'react-router-dom';
 import { create } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type {
   ExternalIP,
   NATGateway,
+  Project,
   SecurityGroup,
   Subnet,
   VirtualNetwork,
@@ -34,10 +35,19 @@ import { renderWithProviders } from '../../test-utils/TestProviders';
 
 const mockVN = {
   id: 'vn-1',
-  metadata: { name: 'vn-prod' },
+  metadata: {
+    name: 'vn-prod',
+    project: 'ml-project',
+    tenant: 'test-tenant',
+    creationTimestamp: { seconds: 1750000000n, nanos: 0 },
+  },
   spec: { ipv4Cidr: '10.0.0.0/16' },
   status: { state: VirtualNetworkState.READY },
 } as VirtualNetwork;
+
+const mockProjects = [
+  { id: 'project-1', metadata: { name: 'ml-project', tenant: 'test-tenant' } },
+] as Project[];
 
 const mockSubnets = [
   {
@@ -99,9 +109,10 @@ const attachedIp = {
   },
 } as ExternalIP;
 
-const CreateSecurityGroupProbe = () => {
-  const [searchParams] = useSearchParams();
-  return <div>{`create-security-group-page:${searchParams.get('virtualNetwork')}`}</div>;
+const noDependents: MockApiFixtures = {
+  subnets: [],
+  securityGroups: [],
+  natGateways: [],
 };
 
 const renderPage = (
@@ -115,13 +126,13 @@ const renderPage = (
         element={<AttachNatGatewayWizardPage />}
       />
       <Route path="/networking/virtual-networks" element={<div>virtual networks list</div>} />
-      <Route path="/networking/subnets/create" element={<div>subnet create</div>} />
-      <Route path="/networking/security-groups/create" element={<CreateSecurityGroupProbe />} />
+      <Route path="/projects/:id" element={<div>project details</div>} />
       <Route path="/networking/virtual-networks/:id" element={<VirtualNetworkDetailPage />} />
     </Routes>,
     {
       routerEntries: ['/networking/virtual-networks/vn-1'],
       apiFixtures: {
+        projects: mockProjects,
         virtualNetworks: [mockVN],
         subnets: mockSubnets,
         securityGroups: mockSecurityGroups,
@@ -131,69 +142,112 @@ const renderPage = (
     },
   );
 
+const openActions = async (user: { click: (element: Element) => Promise<void> }) => {
+  await user.click(await screen.findByRole('button', { name: 'Actions' }));
+};
+
+const openDeleteConfirmation = async (user: { click: (element: Element) => Promise<void> }) => {
+  await openActions(user);
+  await user.click(screen.getByRole('menuitem', { name: /^Delete/ }));
+};
+
 describe('VirtualNetworkDetailPage', () => {
-  it('renders the security groups scoped to this virtual network', async () => {
+  it('renders the overview, configuration and inventory columns', async () => {
     renderPage();
 
-    expect(await screen.findByText('Security groups')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'sg-web' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Overview' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Configuration' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Inventory' })).toBeInTheDocument();
+    expect(screen.getByText('10.0.0.0/16')).toBeInTheDocument();
   });
 
-  it('shows an empty state when there are no security groups', async () => {
-    renderPage({ securityGroups: [] });
-
-    expect(await screen.findByText(/No security groups yet/i)).toBeInTheDocument();
-  });
-
-  it('keeps the virtual network and its child rows read-only', async () => {
+  it('links the project and shows when the network was created', async () => {
     renderPage();
 
-    expect(await screen.findByText('subnet-a')).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: 'sg-web' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Create subnet' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create security group' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^(Edit|Update)/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /^(Edit|Update)/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'ml-project' })).toHaveAttribute(
+      'href',
+      '/projects/project-1',
+    );
+    expect(screen.getByText('Created')).toBeInTheDocument();
+    expect(document.querySelector('time')).not.toBeNull();
   });
 
-  it('opens the create page with the current virtual network pre-selected', async () => {
-    const { user } = renderPage();
+  it('links the subnet and security group counters to the filtered lists', async () => {
+    renderPage();
 
-    await user.click(await screen.findByRole('button', { name: /Create security group/i }));
-
-    expect(screen.getByText('create-security-group-page:vn-1')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'View subnets for vn-prod' })).toHaveAttribute(
+      'href',
+      '/networking/subnets?virtualNetwork=vn-1',
+    );
+    expect(screen.getByRole('link', { name: 'View security groups for vn-prod' })).toHaveAttribute(
+      'href',
+      '/networking/security-groups?virtualNetwork=vn-1',
+    );
   });
 
-  it('shows an empty NAT gateway section with Create', async () => {
-    const { user } = renderPage();
+  it('shows a system-managed badge and an explanation for the default network', async () => {
+    renderPage({
+      virtualNetworks: [
+        {
+          ...mockVN,
+          metadata: {
+            ...mockVN.metadata,
+            labels: { 'osac.openshift.io/default': 'true' },
+          },
+        } as VirtualNetwork,
+      ],
+    });
 
+    expect(await screen.findByText('System managed')).toBeInTheDocument();
+    expect(screen.getByText('Tenant default network')).toBeInTheDocument();
     expect(
-      await screen.findByText('No NAT gateway associated with this virtual network.'),
+      screen.getByText('This virtual network is automatically created and managed by the system.'),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Create' }));
+  });
+
+  it('shows the provisioning failure message', async () => {
+    renderPage({
+      virtualNetworks: [
+        {
+          ...mockVN,
+          status: {
+            state: VirtualNetworkState.FAILED,
+            message: 'cudn_evpn create_virtual_network: namespace exists',
+          },
+        } as VirtualNetwork,
+      ],
+    });
+
+    expect(await screen.findByText('Provisioning failed')).toBeInTheDocument();
+    expect(screen.getByText(/namespace exists/)).toBeInTheDocument();
+  });
+
+  it('offers Create NAT gateway when none is attached and opens the attach wizard', async () => {
+    const { user } = renderPage({ natGateways: [] });
+
+    const createButton = await screen.findByRole('button', { name: 'Create NAT gateway' });
+    await user.click(createButton);
+
     expect(screen.getByRole('heading', { name: 'NAT gateway attachment' })).toBeInTheDocument();
   });
 
-  it('shows attached NAT gateway name, address, status, and delete', async () => {
-    const { user } = renderPage({
-      natGateways: [attachedNat],
-      externalIps: [attachedIp],
-    });
+  it('shows the NAT gateway name, status and address when attached', async () => {
+    renderPage({ natGateways: [attachedNat], externalIps: [attachedIp] });
 
     expect(await screen.findByText('nat-egress')).toBeInTheDocument();
-    expect(
-      screen.getByText('NAT gateway attachment').closest('.pf-m-secondary'),
-    ).toBeInTheDocument();
     expect(screen.getByText('203.0.113.10')).toBeInTheDocument();
     expect(screen.getAllByText('Ready').length).toBeGreaterThan(0);
-    expect(screen.getByText('203.0.113.10').closest('code')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Actions for NAT gateway attachment' }));
-    await user.click(screen.getByRole('menuitem', { name: 'Delete' }));
-    expect(screen.getByRole('heading', { name: /Delete nat-egress\?/ })).toBeInTheDocument();
   });
 
-  it('disables Delete while the NAT gateway is deleting', async () => {
+  it('detaches the NAT gateway after confirmation', async () => {
+    const { user } = renderPage({ natGateways: [attachedNat], externalIps: [attachedIp] });
+
+    await user.click(await screen.findByRole('button', { name: 'Detach' }));
+
+    expect(await screen.findByRole('heading', { name: /Delete nat-egress\?/ })).toBeInTheDocument();
+  });
+
+  it('disables Detach while the NAT gateway is deleting', async () => {
     const { user } = renderPage({
       natGateways: [
         {
@@ -206,18 +260,15 @@ describe('VirtualNetworkDetailPage', () => {
       externalIps: [attachedIp],
     });
 
-    await screen.findByText('nat-egress');
-    await user.click(screen.getByRole('button', { name: 'Actions for NAT gateway attachment' }));
-    const deleteItem = screen.getByRole('menuitem', { name: 'Delete' });
-    expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
-    expect(deleteItem).not.toBeDisabled();
+    const detach = await screen.findByRole('button', { name: 'Detach' });
+    expect(detach).toHaveAttribute('aria-disabled', 'true');
 
-    await user.click(deleteItem);
+    await user.click(detach);
     expect(screen.queryByRole('heading', { name: /Delete nat-egress\?/ })).not.toBeInTheDocument();
   });
 
-  it('disables Delete for a default NAT gateway', async () => {
-    const { user } = renderPage({
+  it('disables Detach for a default NAT gateway', async () => {
+    renderPage({
       natGateways: [
         {
           ...attachedNat,
@@ -230,47 +281,40 @@ describe('VirtualNetworkDetailPage', () => {
       externalIps: [attachedIp],
     });
 
-    await screen.findByText('nat-egress');
-    await user.click(screen.getByRole('button', { name: 'Actions for NAT gateway attachment' }));
-
-    const deleteItem = screen.getByRole('menuitem', { name: 'Delete' });
-    expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
-
-    await user.click(deleteItem);
-    expect(screen.queryByRole('heading', { name: /Delete nat-egress\?/ })).not.toBeInTheDocument();
-  });
-
-  it('links the subnet create action to the create page with this network', async () => {
-    renderPage();
-
-    expect(await screen.findByRole('link', { name: 'Create subnet' })).toHaveAttribute(
-      'href',
-      '/networking/subnets/create?virtualNetwork=vn-1',
+    expect(await screen.findByRole('button', { name: 'Detach' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
     );
   });
 
-  it('does not link a subnet name because a subnet has no page', async () => {
-    renderPage();
-
-    expect(await screen.findByText('subnet-a')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'subnet-a' })).not.toBeInTheDocument();
-  });
-
   describe('delete', () => {
+    it('disables Delete with the loaded dependents', async () => {
+      const { user } = renderPage({ natGateways: [] });
+
+      await openActions(user);
+
+      expect(
+        screen.getByText(
+          'Delete is unavailable while this virtual network has a NAT gateway, subnet, or security groups.',
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: /^Delete/ })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
+    });
+
     it('deletes the virtual network and returns to the list', async () => {
       let deleteRequest: VirtualNetworksDeleteRequest | undefined;
-      const { user } = renderPage(
-        {},
-        {
-          onVirtualNetworkDelete: (req) => {
-            deleteRequest = req;
-            return create(VirtualNetworksDeleteResponseSchema);
-          },
+      const { user } = renderPage(noDependents, {
+        onVirtualNetworkDelete: (req) => {
+          deleteRequest = req;
+          return create(VirtualNetworksDeleteResponseSchema);
         },
-      );
+      });
 
       await screen.findByRole('heading', { name: 'vn-prod' });
-      await user.click(screen.getByRole('button', { name: /^Delete$/ }));
+      await openDeleteConfirmation(user);
       expect(screen.getByRole('heading', { name: /Delete vn-prod\?/ })).toBeInTheDocument();
       expect(screen.getByText(/Remove all dependent resources first/)).toBeInTheDocument();
 
@@ -283,20 +327,17 @@ describe('VirtualNetworkDetailPage', () => {
     });
 
     it('keeps the modal open and shows the server error when deletion fails', async () => {
-      const { user } = renderPage(
-        {},
-        {
-          onVirtualNetworkDelete: () => {
-            throw new ConnectError(
-              'cannot delete virtual network: referenced by Subnet subnet-1',
-              Code.FailedPrecondition,
-            );
-          },
+      const { user } = renderPage(noDependents, {
+        onVirtualNetworkDelete: () => {
+          throw new ConnectError(
+            'cannot delete virtual network: referenced by Subnet subnet-1',
+            Code.FailedPrecondition,
+          );
         },
-      );
+      });
 
       await screen.findByRole('heading', { name: 'vn-prod' });
-      await user.click(screen.getByRole('button', { name: /^Delete$/ }));
+      await openDeleteConfirmation(user);
       await user.click(
         within(screen.getByRole('dialog')).getByRole('button', { name: /^Delete$/ }),
       );
@@ -308,10 +349,10 @@ describe('VirtualNetworkDetailPage', () => {
 
     it('does not delete when Cancel is clicked', async () => {
       const onVirtualNetworkDelete = vi.fn();
-      const { user } = renderPage({}, { onVirtualNetworkDelete });
+      const { user } = renderPage(noDependents, { onVirtualNetworkDelete });
 
       await screen.findByRole('heading', { name: 'vn-prod' });
-      await user.click(screen.getByRole('button', { name: /^Delete$/ }));
+      await openDeleteConfirmation(user);
       await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /Cancel/ }));
 
       expect(onVirtualNetworkDelete).not.toHaveBeenCalled();
@@ -324,42 +365,38 @@ describe('VirtualNetworkDetailPage', () => {
         resolveVnGet = resolve;
       });
 
-      renderPage({}, { onVirtualNetworkGet: () => pendingVnGet });
+      const { user } = renderPage({}, { onVirtualNetworkGet: () => pendingVnGet });
 
-      expect(screen.getByRole('button', { name: /^Delete$/ })).toHaveAttribute(
+      await openActions(user);
+      expect(screen.getByRole('menuitem', { name: /^Delete/ })).toHaveAttribute(
         'aria-disabled',
         'true',
       );
 
       resolveVnGet?.({ object: mockVN });
       await screen.findByRole('heading', { name: 'vn-prod' });
-      await waitFor(() =>
-        expect(screen.getByRole('button', { name: /^Delete$/ })).not.toHaveAttribute(
-          'aria-disabled',
-          'true',
-        ),
-      );
     });
 
     it('disables Delete for a default virtual network', async () => {
-      renderPage({
+      const { user } = renderPage({
         virtualNetworks: [
           {
             ...mockVN,
             metadata: {
               ...mockVN.metadata,
-              labels: { ...mockVN.metadata?.labels, 'osac.openshift.io/default': 'true' },
+              labels: { 'osac.openshift.io/default': 'true' },
             },
           } as VirtualNetwork,
         ],
       });
 
-      await screen.findByRole('heading', { name: 'vn-prod' });
-      await waitFor(() =>
-        expect(screen.getByRole('button', { name: /^Delete$/ })).toHaveAttribute(
-          'aria-disabled',
-          'true',
-        ),
+      await screen.findByRole('heading', { name: /vn-prod/ });
+      await openActions(user);
+
+      expect(screen.getAllByText('System managed').length).toBeGreaterThan(0);
+      expect(screen.getByRole('menuitem', { name: /^Delete/ })).toHaveAttribute(
+        'aria-disabled',
+        'true',
       );
     });
   });

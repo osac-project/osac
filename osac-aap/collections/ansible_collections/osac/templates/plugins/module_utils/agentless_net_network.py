@@ -499,3 +499,79 @@ def delete_uplink(namespace: str, host_interface: str) -> bool:
     if host_remains:
         raise NetworkCommandError("host uplink remains after deletion")
     return changed
+
+
+def ensure_shared_chain(
+    runner: Callable[..., Any],
+    table: str,
+    parent_chain: str,
+    chain: str,
+    *,
+    namespace: str | None = None,
+    anchor_chain: str | None = None,
+    error_type: type[Exception] = NetworkCommandError,
+) -> bool:
+    """Create a filter/nat chain, hook it once, and end it with one RETURN."""
+    prefix = iptables_prefix(table, namespace)
+    changed = False
+    if runner([*prefix, "-S", chain], check=False).returncode != 0:
+        runner([*prefix, "-N", chain])
+        changed = True
+
+    parent_rules = iptables_chain_rules(
+        runner, table, parent_chain, namespace=namespace
+    )
+    hook = ["-j", chain]
+    hook_count = parent_rules.count(hook)
+    if hook_count > 1:
+        raise error_type(f"duplicate {chain} hooks exist in {parent_chain}")
+    anchor = ["-j", anchor_chain] if anchor_chain else None
+    insertion = parent_rules.index(anchor) + 2 if anchor in parent_rules else 1
+    if hook_count == 0:
+        runner([*prefix, "-I", parent_chain, str(insertion), *hook])
+        changed = True
+    elif parent_rules.index(hook) != insertion - 1:
+        runner([*prefix, "-D", parent_chain, *hook])
+        changed = True
+        parent_rules = iptables_chain_rules(
+            runner, table, parent_chain, namespace=namespace
+        )
+        insertion = parent_rules.index(anchor) + 2 if anchor in parent_rules else 1
+        runner([*prefix, "-I", parent_chain, str(insertion), *hook])
+
+    chain_rules = iptables_chain_rules(runner, table, chain, namespace=namespace)
+    returns = [index for index, rule in enumerate(chain_rules) if rule == ["-j", "RETURN"]]
+    if not returns:
+        runner([*prefix, "-A", chain, "-j", "RETURN"])
+        changed = True
+    elif returns != [len(chain_rules) - 1]:
+        raise error_type(f"{chain} must end with one RETURN")
+    return changed
+
+
+def cleanup_chain_if_empty(
+    runner: Callable[..., Any],
+    table: str,
+    parent_chain: str,
+    chain: str,
+    *,
+    namespace: str | None = None,
+) -> bool:
+    """Remove a hook and chain only when the chain holds just its RETURN rule."""
+    rules = iptables_chain_rules(runner, table, chain, namespace=namespace)
+    if not rules or rules != [["-j", "RETURN"]]:
+        return False
+    prefix = iptables_prefix(table, namespace)
+    hook = ["-j", chain]
+    parent_rules = iptables_chain_rules(
+        runner, table, parent_chain, namespace=namespace
+    )
+    remove_repeated_rule(
+        runner,
+        [*prefix, "-C", parent_chain, *hook],
+        [*prefix, "-D", parent_chain, *hook],
+        error_message=f"too many duplicate {chain} hooks",
+    )
+    runner([*prefix, "-F", chain])
+    runner([*prefix, "-X", chain])
+    return True

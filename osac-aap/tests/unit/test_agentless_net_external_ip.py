@@ -317,6 +317,7 @@ def management_attachment():
             "host_name": "net-node-1.example.test",
             "host_interface": "eth1",
             "external_interface": "eth0",
+            "tenant_interfaces": ["osacvn11111111h"],
         },
     }
 
@@ -364,7 +365,7 @@ def test_management_attach_uses_host_and_publishes_the_route_last(monkeypatch):
     ]
     assert events[0] == ("rule", "nat", "PREROUTING", ["-i", "eth0", *dnat], False)
     assert events[1] == (
-        "rule", "nat", "PREROUTING", ["-i", "osacvn+", *dnat], False
+        "rule", "nat", "PREROUTING", ["-i", "osacvn11111111h", *dnat], False
     )
     assert route_index > max(rule_indexes)
     inbound = next(
@@ -375,9 +376,11 @@ def test_management_attach_uses_host_and_publishes_the_route_last(monkeypatch):
     tenant_inbound = next(
         event[3] for event in events
         if event[0] == "rule" and event[2] == external_ip.MANAGEMENT_FORWARD_CHAIN
-        and event[3][0] == "-i" and event[3][1] == "osacvn+"
+        and event[3][0] == "-i" and event[3][1] == "osacvn11111111h"
     )
-    assert tenant_inbound[:4] == ["-i", "osacvn+", "-d", f"{MANAGEMENT_VIP}/32"]
+    assert tenant_inbound[:4] == [
+        "-i", "osacvn11111111h", "-d", f"{MANAGEMENT_VIP}/32"
+    ]
     outbound = next(
         event[3] for event in events
         if event[0] == "rule" and event[2] == external_ip.MANAGEMENT_FORWARD_CHAIN
@@ -469,7 +472,7 @@ def test_management_detach_withdraws_the_route_before_removing_rules(monkeypatch
     monkeypatch.setattr(
         external_ip,
         "_cleanup_management_chain",
-        lambda record: events.append(("chain",)) or True,
+        lambda: events.append(("chain",)) or True,
     )
 
     assert external_ip.delete_management_external_ip_attachment(
@@ -512,7 +515,7 @@ def test_management_detach_is_a_noop_when_owned_state_is_absent(monkeypatch):
         lambda namespace, address, **kwargs: False,
     )
     monkeypatch.setattr(
-        external_ip, "_cleanup_management_chain", lambda record: False
+        external_ip, "_cleanup_management_chain", lambda: False
     )
 
     assert external_ip.delete_management_external_ip_attachment(
@@ -544,7 +547,7 @@ def test_management_preflight_rejects_a_local_management_vip(monkeypatch):
     def run(command, check=True):
         if command[:2] == ["sysctl", "-n"]:
             return SimpleNamespace(returncode=0, stdout="1\n")
-        if command[:3] == ["ip", "-j", "addr"]:
+        if command[:4] == ["ip", "-j", "-4", "addr"]:
             return SimpleNamespace(
                 returncode=0,
                 stdout=json.dumps(
@@ -559,3 +562,13 @@ def test_management_preflight_rejects_a_local_management_vip(monkeypatch):
         external_ip.ExternalIPProviderError, match="must not be local"
     ):
         external_ip._management_preflight(record)
+
+
+def test_management_record_rejects_a_tenant_interface_wildcard():
+    attachment = management_attachment()
+    attachment["provider"]["tenant_interfaces"] = ["osacvn+"]
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError, match="tenant interface is invalid"
+    ):
+        external_ip._management_record(attachment)

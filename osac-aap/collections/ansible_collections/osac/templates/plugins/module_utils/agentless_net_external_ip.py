@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import shlex
 from typing import Any
@@ -81,7 +80,7 @@ def _delete_iptables_rule(
 
 
 def _chain_rules() -> list[list[str]]:
-    return network.iptables_chain_rules(_run, "filter", EXTERNAL_FORWARD_CHAIN)
+    return _chain_rules_for(EXTERNAL_FORWARD_CHAIN)
 
 
 def _forwarding_rule_signature(rule: list[str]) -> tuple[list[tuple[str, str]], list[str]]:
@@ -184,43 +183,19 @@ def verify_external_forwarding_chain(rules: list[list[str]] | None = None) -> No
 
 def _ensure_forward_chain(
     chain_name: str,
-    position: int,
+    anchor_chain: str | None,
     verify,
-    *,
-    move_to_front: bool = False,
 ) -> bool:
-    changed = False
-    chain = _run(["iptables", "-w", "-t", "filter", "-S", chain_name], check=False)
-    if chain.returncode != 0:
-        _run(["iptables", "-w", "-t", "filter", "-N", chain_name])
-        changed = True
-
-    forward = _run(["iptables", "-w", "-t", "filter", "-S", "FORWARD"]).stdout.splitlines()
-    hook = f"-A FORWARD -j {chain_name}"
-    if forward.count(hook) > 1:
-        raise ExternalIPProviderError(f"duplicate {chain_name} forwarding hooks exist")
-    if hook not in forward:
-        _run(
-            ["iptables", "-w", "-t", "filter", "-I", "FORWARD", str(position),
-             "-j", chain_name]
-        )
-        changed = True
-    elif move_to_front and forward[0] != hook:
-        _run(["iptables", "-w", "-t", "filter", "-D", "FORWARD", "-j", chain_name])
-        _run(
-            ["iptables", "-w", "-t", "filter", "-I", "FORWARD", str(position),
-             "-j", chain_name]
-        )
-        changed = True
-
-    rules = _chain_rules_for(chain_name)
-    if ["-j", "RETURN"] not in rules:
-        _run(
-            ["iptables", "-w", "-t", "filter", "-A", chain_name, "-j", "RETURN"]
-        )
-        changed = True
+    changed = network.ensure_shared_chain(
+        _run,
+        "filter",
+        "FORWARD",
+        chain_name,
+        anchor_chain=anchor_chain,
+        error_type=ExternalIPProviderError,
+    )
     if verify is not None:
-        verify(rules)
+        verify(_chain_rules_for(chain_name))
     return changed
 
 
@@ -230,10 +205,7 @@ def _chain_rules_for(chain_name: str) -> list[list[str]]:
 
 def _ensure_external_forwarding_chain() -> bool:
     return _ensure_forward_chain(
-        EXTERNAL_FORWARD_CHAIN,
-        1,
-        verify_external_forwarding_chain,
-        move_to_front=True,
+        EXTERNAL_FORWARD_CHAIN, None, verify_external_forwarding_chain
     )
 
 
@@ -395,23 +367,14 @@ def _delete_external_conntrack(
     return changed
 
 
-def _cleanup_forward_chain(chain_name: str, verify) -> bool:
-    rules = _chain_rules_for(chain_name)
-    if not rules:
-        return False
-    verify(rules)
-    if rules != [["-j", "RETURN"]]:
-        return False
-    hook = ["iptables", "-w", "-t", "filter", "-C", "FORWARD", "-j", chain_name]
-    if _run(hook, check=False).returncode == 0:
-        _run(["iptables", "-w", "-t", "filter", "-D", "FORWARD", "-j", chain_name])
-    _run(["iptables", "-w", "-t", "filter", "-F", chain_name])
-    _run(["iptables", "-w", "-t", "filter", "-X", chain_name])
-    return True
+def _cleanup_forward_chain(chain_name: str) -> bool:
+    return network.cleanup_chain_if_empty(
+        _run, "filter", "FORWARD", chain_name
+    )
 
 
 def _cleanup_empty_external_chain() -> bool:
-    return _cleanup_forward_chain(EXTERNAL_FORWARD_CHAIN, verify_external_forwarding_chain)
+    return _cleanup_forward_chain(EXTERNAL_FORWARD_CHAIN)
 
 
 def reconcile_external_ip_attachment(
@@ -482,7 +445,12 @@ def delete_external_ip_attachment(attachment: dict[str, Any]) -> bool:
 
 MANAGEMENT_FORWARD_CHAIN = "OSAC-MGMT-EXTERNAL"
 MANAGEMENT_ROUTE_TAG = 4242
-MANAGEMENT_PROVIDER_KEYS = {"host_name", "host_interface", "external_interface"}
+MANAGEMENT_PROVIDER_REQUIRED_KEYS = {
+    "host_name",
+    "host_interface",
+    "external_interface",
+}
+MANAGEMENT_PROVIDER_KEYS = MANAGEMENT_PROVIDER_REQUIRED_KEYS | {"tenant_interfaces"}
 MANAGEMENT_ROUTING_DOMAIN_KEYS = {"type"}
 SAFE_HOST_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,253}$")
 
@@ -509,11 +477,26 @@ def _management_record(attachment: dict[str, Any]) -> dict[str, str]:
     ):
         raise ExternalIPProviderError("management attachment routing domain is invalid")
     provider = attachment.get("provider")
-    if not isinstance(provider, dict) or set(provider) != MANAGEMENT_PROVIDER_KEYS:
+    if (
+        not isinstance(provider, dict)
+        or set(provider) - MANAGEMENT_PROVIDER_KEYS
+        or not MANAGEMENT_PROVIDER_REQUIRED_KEYS.issubset(provider)
+    ):
         raise ExternalIPProviderError("management attachment provider state is invalid")
     host_name = provider.get("host_name")
     if not isinstance(host_name, str) or SAFE_HOST_NAME.fullmatch(host_name) is None:
         raise ExternalIPProviderError("management attachment host name is invalid")
+    raw_tenant_interfaces = provider.get("tenant_interfaces", [])
+    if not isinstance(raw_tenant_interfaces, list):
+        raise ExternalIPProviderError(
+            "management attachment tenant interfaces are invalid"
+        )
+    tenant_interfaces = sorted(
+        {
+            _interface(value, "management tenant interface")
+            for value in raw_tenant_interfaces
+        }
+    )
     return {
         "uid": attachment["uid"],
         "owner": owner,
@@ -523,6 +506,7 @@ def _management_record(attachment: dict[str, Any]) -> dict[str, str]:
         "external_interface": _interface(
             provider.get("external_interface"), "management external interface"
         ),
+        "tenant_interfaces": tenant_interfaces,
     }
 
 
@@ -541,8 +525,11 @@ def _management_preflight(record: dict[str, str]) -> None:
             "host IPv4 forwarding must be enabled before management attachment"
         )
     try:
-        links = json.loads(_run(["ip", "-j", "addr", "show"]).stdout or "[]")
-    except json.JSONDecodeError as error:
+        links = network.parse_json_object_list(
+            _run(["ip", "-j", "-4", "addr", "show"]).stdout,
+            description="net-node addresses",
+        )
+    except network.NetworkCommandError as error:
         raise ExternalIPProviderError("could not inspect net-node addresses") from error
     local_addresses = {
         address.get("local")
@@ -635,24 +622,19 @@ def _withdraw_management_route(address: str) -> bool:
     return changed
 
 
-MANAGEMENT_TENANT_INGRESS = "osacvn+"
-
-
-def _management_nat_rules(record: dict[str, str]) -> list[list[str]]:
+def _management_nat_rules(record: dict[str, Any]) -> list[list[str]]:
     # Translate on the external uplink (customers) and on tenant VirtualNetwork
     # host interfaces (NATGateway hairpin). Forwarding is gated separately by
     # conntrack DNAT state, the original destination, and the translated VIP;
     # a local management VIP is rejected before any write.
     rule = _dnat_rule(record["owner"], record["external_ip"], record["vip"])
-    return [
-        ["-i", record["external_interface"], *rule],
-        ["-i", MANAGEMENT_TENANT_INGRESS, *rule],
-    ]
+    interfaces = [record["external_interface"], *record["tenant_interfaces"]]
+    return [["-i", interface, *rule] for interface in interfaces]
 
 
 def _management_forward_rules(
-    record: dict[str, str],
-) -> tuple[list[str], list[str], list[str]]:
+    record: dict[str, Any],
+) -> list[list[str]]:
     external = f"{record['external_ip']}/32"
     vip = f"{record['vip']}/32"
     owner = record["owner"]
@@ -672,45 +654,52 @@ def _management_forward_rules(
         "-m", "comment", "--comment", f"{owner}:out",
         "-j", "ACCEPT",
     ]
-    return (
-        inbound(record["external_interface"]),
-        inbound(MANAGEMENT_TENANT_INGRESS),
-        outbound,
-    )
+    interfaces = [record["external_interface"], *record["tenant_interfaces"]]
+    return [*(inbound(interface) for interface in interfaces), outbound]
 
 
 def _verify_management_forward_chain(
-    record: dict[str, str], rules: list[list[str]] | None = None
+    record: dict[str, Any], rules: list[list[str]] | None = None
 ) -> None:
     if rules is None:
         rules = _chain_rules_for(MANAGEMENT_FORWARD_CHAIN)
     for rule, match in _owned_forward_rules(rules, "management"):
         comment = rule[rule.index("--comment") + 1]
         origin = rule[rule.index("--ctorigdst") + 1]
-        if not origin.endswith("/32"):
+        if origin != f"{record['external_ip']}/32":
             raise ExternalIPProviderError(
                 "management forwarding rule has an invalid original destination"
             )
         if match.group(2) == "in":
             interface = rule[rule.index("-i") + 1]
-            if interface not in {
-                record["external_interface"], MANAGEMENT_TENANT_INGRESS
-            }:
+            allowed = {
+                record["external_interface"], *record["tenant_interfaces"]
+            }
+            if interface not in allowed:
                 raise ExternalIPProviderError(
                     "management inbound forwarding rule has an unexpected interface"
                 )
+            if rule[rule.index("-d") + 1] != f"{record['vip']}/32":
+                raise ExternalIPProviderError(
+                    "management inbound forwarding rule has an unexpected VIP"
+                )
             expected = [
                 "-i", interface,
-                "-d", rule[rule.index("-d") + 1],
-                "-m", "conntrack", "--ctstate", "DNAT", "--ctorigdst", origin,
+                "-d", f"{record['vip']}/32",
+                "-m", "conntrack", "--ctstate", "DNAT", "--ctorigdst",
+                f"{record['external_ip']}/32",
                 "-m", "comment", "--comment", comment,
                 "-j", "ACCEPT",
             ]
         else:
+            if rule[rule.index("-s") + 1] != f"{record['vip']}/32":
+                raise ExternalIPProviderError(
+                    "management reply forwarding rule has an unexpected VIP"
+                )
             expected = [
-                "-s", rule[rule.index("-s") + 1],
+                "-s", f"{record['vip']}/32",
                 "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED",
-                "--ctorigdst", origin,
+                "--ctorigdst", f"{record['external_ip']}/32",
                 "-m", "comment", "--comment", comment,
                 "-j", "ACCEPT",
             ]
@@ -721,14 +710,13 @@ def _verify_management_forward_chain(
 
 
 def _ensure_management_forward_chain() -> bool:
-    return _ensure_forward_chain(MANAGEMENT_FORWARD_CHAIN, 2, None)
-
-
-def _cleanup_management_chain(record: dict[str, str]) -> bool:
-    return _cleanup_forward_chain(
-        MANAGEMENT_FORWARD_CHAIN,
-        lambda rules: _verify_management_forward_chain(record, rules),
+    return _ensure_forward_chain(
+        MANAGEMENT_FORWARD_CHAIN, EXTERNAL_FORWARD_CHAIN, None
     )
+
+
+def _cleanup_management_chain() -> bool:
+    return _cleanup_forward_chain(MANAGEMENT_FORWARD_CHAIN)
 
 
 def reconcile_management_external_ip_attachment(attachment: dict[str, Any]) -> bool:
@@ -779,5 +767,5 @@ def delete_management_external_ip_attachment(attachment: dict[str, Any]) -> bool
     changed = _delete_external_conntrack(
         None, record["external_ip"], context="management"
     ) or changed
-    changed = _cleanup_management_chain(record) or changed
+    changed = _cleanup_management_chain() or changed
     return changed

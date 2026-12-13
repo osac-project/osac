@@ -128,9 +128,17 @@ func (c *runnerContext) run(cmd *cobra.Command, _ []string) error {
 	}
 	sequence.AddDatabasePool("database", shutdown.LowPriority, pool)
 
-	consumer, err := servers.NewAuditConsumer().
+	txManager, err := database.NewTxManager().
 		SetLogger(c.logger).
 		SetPool(pool).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create audit record transaction manager: %w", err)
+	}
+
+	consumer, err := servers.NewAuditConsumer().
+		SetLogger(c.logger).
+		SetTxManager(txManager).
 		SetBrokers(kafkaTool.Brokers()).
 		SetConfig(kafkaTool.Config()).
 		SetTopicPrefix(auditTopicPrefix).

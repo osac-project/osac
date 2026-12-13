@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/IBM/sarama"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -49,7 +48,7 @@ type auditConsumer struct {
 // AuditConsumerBuilder configures an audit consumer.
 type AuditConsumerBuilder struct {
 	logger                *slog.Logger
-	pool                  *pgxpool.Pool
+	txManager             database.TxManager
 	brokers               []string
 	config                *sarama.Config
 	topicPrefix           string
@@ -87,9 +86,9 @@ func (b *AuditConsumerBuilder) SetLogger(value *slog.Logger) *AuditConsumerBuild
 	return b
 }
 
-// SetPool sets the database connection pool used to create transactions for persisting audit records. This is mandatory.
-func (b *AuditConsumerBuilder) SetPool(value *pgxpool.Pool) *AuditConsumerBuilder {
-	b.pool = value
+// SetTxManager sets the transaction manager used to persist audit records. This is mandatory.
+func (b *AuditConsumerBuilder) SetTxManager(value database.TxManager) *AuditConsumerBuilder {
+	b.txManager = value
 	return b
 }
 
@@ -134,13 +133,13 @@ func (b *AuditConsumerBuilder) SetSessionLimit(value time.Duration) *AuditConsum
 	return b
 }
 
-// Build creates a consumer that persists audit records using its database pool.
+// Build creates a consumer that persists audit records using the supplied transaction manager.
 func (b *AuditConsumerBuilder) Build() (AuditConsumer, error) {
 	switch {
 	case b.logger == nil:
 		return nil, errors.New("logger is mandatory")
-	case b.pool == nil:
-		return nil, errors.New("database connection pool is mandatory")
+	case b.txManager == nil:
+		return nil, errors.New("transaction manager is mandatory")
 	case b.config == nil:
 		return nil, errors.New("kafka configuration is mandatory")
 	case len(b.brokers) == 0:
@@ -156,13 +155,6 @@ func (b *AuditConsumerBuilder) Build() (AuditConsumer, error) {
 	if b.groupID == "" {
 		return nil, errors.New("kafka consumer group ID is mandatory")
 	}
-	txManager, err := database.NewTxManager().
-		SetLogger(b.logger).
-		SetPool(b.pool).
-		Build()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create audit record transaction manager: %w", err)
-	}
 	tenancy := auditTenancyLogic{}
 	recordDAO, err := dao.NewGenericDAO[*privatev1.AuditRecord]().
 		SetLogger(b.logger).
@@ -175,7 +167,7 @@ func (b *AuditConsumerBuilder) Build() (AuditConsumer, error) {
 	return &auditConsumer{
 		logger:                b.logger,
 		recordDAO:             recordDAO,
-		txManager:             txManager,
+		txManager:             b.txManager,
 		kafkaBrokers:          append([]string(nil), b.brokers...),
 		kafkaConfig:           b.config,
 		topicPrefix:           b.topicPrefix,

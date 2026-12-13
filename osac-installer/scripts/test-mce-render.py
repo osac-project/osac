@@ -69,7 +69,14 @@ def render(release: str, chart: pathlib.Path, *args: str) -> list[dict[str, Any]
     result = subprocess.run(command, check=False, capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError(f"Helm render failed: {' '.join(command)}\n{result.stderr}")
-    return [doc for doc in yaml.safe_load_all(result.stdout) if isinstance(doc, dict)]
+    resources = []
+    for doc in yaml.safe_load_all(result.stdout):
+        if isinstance(doc, dict):
+            if doc["kind"] == "List":
+                resources.extend(doc["items"])
+            else:
+                resources.append(doc)
+    return resources
 
 
 def resource(docs: list[dict[str, Any]], kind: str, name: str) -> dict[str, Any]:

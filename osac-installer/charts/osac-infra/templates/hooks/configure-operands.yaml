@@ -1,0 +1,25 @@
+{{- if or .Values.cnv.enabled .Values.kafka.enabled .Values.mce.enabled .Values.metallb.enabled }}
+# Helm flattens a List hook and creates all its Jobs before watching them.
+# The next hook runs only after every enabled component has finished.
+apiVersion: v1
+kind: List
+metadata:
+  name: osac-infra-configure-operands
+  annotations:
+    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
+    "helm.sh/hook-weight": "10"
+items:
+{{- if .Values.cnv.enabled }}
+  - {{- include "osac-infra.configure-cnv-job" . | nindent 4 }}
+{{- end }}
+{{- if .Values.kafka.enabled }}
+  - {{- include "osac-infra.configure-kafka-job" . | nindent 4 }}
+{{- end }}
+{{- if .Values.mce.enabled }}
+  - {{- include "osac-infra.configure-mce-job" . | nindent 4 }}
+{{- end }}
+{{- if .Values.metallb.enabled }}
+  - {{- include "osac-infra.configure-metallb-job" . | nindent 4 }}
+{{- end }}
+{{- end }}

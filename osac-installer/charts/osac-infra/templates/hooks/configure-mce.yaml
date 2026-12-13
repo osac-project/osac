@@ -10,7 +10,7 @@ metadata:
   annotations:
     "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
-    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-weight": "9"
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -21,7 +21,7 @@ metadata:
   annotations:
     "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
-    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-weight": "9"
 rules:
   - apiGroups: ["operators.coreos.com"]
     resources: ["clusterserviceversions"]
@@ -93,7 +93,7 @@ metadata:
   annotations:
     "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation
-    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-weight": "9"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -102,7 +102,9 @@ subjects:
   - kind: ServiceAccount
     name: osac-infra-configure-mce
     namespace: {{ .Release.Namespace }}
----
+{{- end }}
+
+{{- define "osac-infra.configure-mce-job" -}}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -110,10 +112,6 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "osac-infra.hookLabels" . | nindent 4 }}
-  annotations:
-    "helm.sh/hook": post-install,post-upgrade
-    "helm.sh/hook-delete-policy": before-hook-creation
-    "helm.sh/hook-weight": "10"
 spec:
   backoffLimit: 5
   activeDeadlineSeconds: 1800

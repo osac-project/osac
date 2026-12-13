@@ -1,4 +1,6 @@
 {{- if .Values.kafka.enabled }}
+{{- $olm := .Capabilities.APIVersions.Has "operators.coreos.com/v1alpha1/Subscription" }}
+{{- $accessHooks := ternary "pre-install,pre-upgrade,post-install,post-upgrade" "post-install,post-upgrade" $olm }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -8,9 +10,9 @@ metadata:
   labels:
     {{- include "osac-infra.hookLabels" . | nindent 4 }}
   annotations:
-    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook": {{ $accessHooks }}
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
-    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-weight": "1"
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -21,14 +23,11 @@ metadata:
   annotations:
     "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
-    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-weight": "9"
 rules:
   - apiGroups: ["operators.coreos.com"]
     resources: ["clusterserviceversions", "subscriptions"]
     verbs: ["get", "list"]
-  - apiGroups: ["operators.coreos.com"]
-    resources: ["installplans"]
-    verbs: ["get", "list", "patch"]
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "list", "watch"]
@@ -44,14 +43,30 @@ metadata:
   labels:
     {{- include "osac-infra.hookLabels" . | nindent 4 }}
   annotations:
-    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook": {{ $accessHooks }}
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
-    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-weight": "1"
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
     resourceNames: ["osac-kafka-listener-tls"]
     verbs: ["get"]
+{{- if $olm }}
+  - apiGroups: ["operators.coreos.com"]
+    resources: ["subscriptions"]
+    resourceNames: ["amq-streams"]
+    verbs: ["get"]
+  - apiGroups: ["operators.coreos.com"]
+    resources: ["clusterserviceversions"]
+    verbs: ["list"]
+  - apiGroups: ["operators.coreos.com"]
+    resources: ["installplans"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["kafka.strimzi.io"]
+    resources: ["kafkas"]
+    resourceNames: ["osac-kafka"]
+    verbs: ["get"]
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -61,9 +76,9 @@ metadata:
   labels:
     {{- include "osac-infra.hookLabels" . | nindent 4 }}
   annotations:
-    "helm.sh/hook": post-install,post-upgrade
+    "helm.sh/hook": {{ $accessHooks }}
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
-    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-weight": "1"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -82,7 +97,7 @@ metadata:
   annotations:
     "helm.sh/hook": post-install,post-upgrade
     "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
-    "helm.sh/hook-weight": "10"
+    "helm.sh/hook-weight": "9"
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -91,7 +106,56 @@ subjects:
   - kind: ServiceAccount
     name: osac-infra-configure-kafka
     namespace: {{ .Release.Namespace }}
+{{- if $olm }}
 ---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: osac-infra-approve-amq-installplan
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-infra.hookLabels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
+    "helm.sh/hook-weight": "2"
+spec:
+  backoffLimit: 5
+  activeDeadlineSeconds: 1800
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      serviceAccountName: osac-infra-configure-kafka
+      restartPolicy: OnFailure
+      containers:
+        - name: approve-installplan
+          image: {{ .Values.cliImage }}
+          command: ["/bin/bash", "/scripts/approve-amq-installplan.sh"]
+          env:
+            - name: HOME
+              value: /tmp
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: scripts
+              mountPath: /scripts
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.hookResources | nindent 12 }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: scripts
+          configMap:
+            name: osac-infra-hook-scripts
+{{- end }}
+{{- end }}
+
+{{- define "osac-infra.configure-kafka-job" -}}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -99,10 +163,6 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "osac-infra.hookLabels" . | nindent 4 }}
-  annotations:
-    "helm.sh/hook": post-install,post-upgrade
-    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded,hook-failed
-    "helm.sh/hook-weight": "10"
 spec:
   backoffLimit: 5
   activeDeadlineSeconds: 1800

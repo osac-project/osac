@@ -65,6 +65,11 @@ def _url(value: object, name: str, checks: list[str]) -> str | None:
         # later reader, including the redactor on the error path.
         checks.append(f"{name} must be an absolute URL with a host")
         return None
+    if parsed.scheme != "https":
+        # The E2E clients build https:// addresses, so accepting another scheme
+        # would silently send the run to a different transport.
+        checks.append(f"{name} must use https")
+        return None
     try:
         _ = parsed.port
     except ValueError:

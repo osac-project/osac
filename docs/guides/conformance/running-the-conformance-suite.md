@@ -132,7 +132,7 @@ file.
 | `target` | The target installation. Required. |
 | `target.namespace` | The namespace that holds the OSAC installation. Defaults to `osac`. |
 | `target.kubeconfig` | The target installation's hub kubeconfig. |
-| `target.apiURL` | An absolute URL for the target installation's internal fulfillment API. |
+| `target.apiURL` | An absolute HTTPS URL for the target installation's internal fulfillment API. |
 | `target.tokenFile` | A file holding a service-account token for the fulfillment API. Create a fresh, time-limited token for the run and delete the file afterwards. The private-API fixtures use this token. |
 | `target.publicTokenFile` | Optional file holding a tenant-scoped token for the public API. The E2E public-API fixtures use it so creates default to that tenant instead of the shared tenant an admin service-account token resolves to. For the networking profiles it must be a tenant-1 token. When omitted, those fixtures fall back to Keycloak JWT credentials from `OSAC_KEYCLOAK_URL`, `OSAC_JWT_USERNAME`, and `OSAC_JWT_PASSWORD`. |
 | `target.tenant2TokenFile` | Optional file holding the tenant-2 token for the networking profiles' cross-tenant isolation checks. It must be a different identity from `target.publicTokenFile`. When both token files are supplied, the suite does not call the Keycloak admin API; when this file is omitted, the networking profiles log in as the `tenant2_admin` Keycloak user. See [E2E settings for the shipped profiles](#e2e-settings-for-the-shipped-profiles). |
@@ -639,8 +639,12 @@ those are the networking profiles (`networking`, `vm`, `baremetal`), which
 create and delete VNets, Subnets, SecurityGroups, NAT gateways, ExternalIPs,
 and BareMetalInstances in the target installation. A full run deletes what it
 created during teardown. A focused `run --plan`, or a run that is interrupted,
-can stop before teardown and leave resources behind. Inspect the target
-installation after such a run and delete anything it left.
+can stop before teardown and leave resources behind. A teardown delete can
+also fail in a full run, and those resources are not recorded in
+`leftovers[]` either.
+
+Inspect the target installation after a focused or interrupted run and after
+any teardown error, and delete anything it left.
 
 ## 9. Share the report and state support
 
@@ -784,6 +788,10 @@ environment:
   OSAC_KEYCLOAK_ADMIN_PASSWORD: change-me
 ```
 
+`OSAC_JWT_PASSWORD` defaults to `foobar` in the test code. Any Keycloak-backed
+identity must use a value that matches the password configured for those users
+in the lab realm.
+
 The VM cluster kubeconfig named by `OSAC_VM_KUBECONFIG` must be able to
 create and delete the helper Pods, Secrets, and NetworkPolicies in the test VM
 namespaces, read their VMIs, and check whether a namespace still exists. The
@@ -798,6 +806,28 @@ different names or ranges: `OSAC_BMI_CATALOG_ITEM`,
 `OSAC_EXTERNAL_IP_POOL_CIDR`, `OSAC_BMI_TEMPLATE`, `OSAC_BMI_INSTANCE_TYPE`,
 `OSAC_BMH_NAMESPACE`, `OSAC_VM_TEMPLATE`, and `OSAC_VM_SSH_USER`.
 
+#### BMaaS SSH keys
+
+The BMaaS networking tests register a public key with the tenant and log in to
+the provisioned guest with the matching private key. By default the suite
+reads `/root/.ssh/id_rsa` and `/root/.ssh/id_rsa.pub`; mount or copy both files
+there, readable by the image UID, or point the suite at them:
+
+- `OSAC_BMI_SSH_IDENTITY`: private key path. Default `/root/.ssh/id_rsa`.
+- `OSAC_BMI_SSH_PUBLIC_KEY`: public key path or the key material itself
+  (`ssh-ed25519 ...`). Defaults to `<OSAC_BMI_SSH_IDENTITY>.pub`.
+- `OSAC_BMI_SSH_PASSWORD`: optional password. When set, the suite uses
+  `sshpass` and password authentication instead of the key.
+- `OSAC_BMI_SSH_USER`: guest login user. Default `fedora`.
+
+For example:
+
+```yaml
+environment:
+  OSAC_BMI_SSH_IDENTITY: /config/id_rsa
+  OSAC_BMI_SSH_PUBLIC_KEY: /config/id_rsa.pub
+```
+
 Every path-valued setting is a path inside the container. Mount the directory
 that holds those files read-only at the path the configuration uses, as the
 container commands in [Run the suite](#5-run-the-suite) do:
@@ -805,6 +835,7 @@ container commands in [Run the suite](#5-run-the-suite) do:
 ```sh
 podman run --rm --userns=keep-id:uid=1001,gid=1001 \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
+  -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE="$release" \
   -v "$PWD/config:/config:ro,Z" \
   -v "$PWD/results/2026-11-29-full:/results:Z" \
   "$IMAGE@$digest" run

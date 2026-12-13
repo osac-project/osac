@@ -99,6 +99,11 @@ class PytestTestTree:
 
     def _run_env(self, context: RunContext, results_path: Path) -> dict[str, str]:
         env = os.environ.copy()
+        # The optional token files are target-controlled. Drop inherited values
+        # so omitting a target key falls back to Keycloak instead of reusing a
+        # stale path from the parent environment.
+        env.pop("OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE", None)
+        env.pop("OSAC_CONFORMANCE_TENANT2_TOKEN_FILE", None)
         env.update(context.config.environment)
         # Target-derived values are applied last: the hub and namespace the
         # release check verified must be the ones the E2E fixtures use, even if

@@ -5,6 +5,7 @@ import (
 	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"k8s.io/klog/v2"
@@ -127,11 +128,11 @@ func (c *ControllerServer) CreateVolume(ctx context.Context, req *csi.CreateVolu
 			}
 		} else {
 			klog.Errorf("Failed to create volume: %v", err)
-			// Fulfillment answers Create with NotFound only for a storage tier
-			// that does not exist. The tier name comes from the caller's
-			// StorageClass, so the message is built here from that name and
-			// carries nothing from fulfillment.
-			if ok && st.Code() == codes.NotFound {
+			// Fulfillment marks a missing storage tier with a structured
+			// reason. The tier name comes from the caller's StorageClass, so
+			// the message is built here from that name and carries nothing
+			// from fulfillment.
+			if ok && isStorageTierNotFound(st) {
 				return nil, status.Errorf(codes.NotFound, "storage tier %q not found", tier)
 			}
 			return nil, safeVolumeProvisioningError(err)
@@ -545,6 +546,27 @@ func (c *ControllerServer) pollVolumeUntilAvailable(ctx context.Context, volumeI
 
 		interval = min(interval*2, c.pollMaxInterval)
 	}
+}
+
+// storageTierNotFoundReason is the ErrorInfo reason, in the "osac" domain, that
+// fulfillment-service attaches to a Volume create naming a storage tier that
+// does not exist (see storageTierNotFound in fulfillment-service's grpcserver
+// package).
+const storageTierNotFoundReason = "STORAGE_TIER_NOT_FOUND"
+
+// isStorageTierNotFound reports whether a fulfillment error is NotFound
+// because the requested storage tier does not exist.
+func isStorageTierNotFound(st *status.Status) bool {
+	if st.Code() != codes.NotFound {
+		return false
+	}
+	for _, detail := range st.Details() {
+		info, ok := detail.(*errdetails.ErrorInfo)
+		if ok && info.GetReason() == storageTierNotFoundReason && info.GetDomain() == "osac" {
+			return true
+		}
+	}
+	return false
 }
 
 func safeVolumeProvisioningError(err error) error {

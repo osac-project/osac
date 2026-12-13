@@ -45,8 +45,8 @@ type LifecycleClient interface {
 	// Each step is idempotent — "already exists" errors are tolerated.
 	EnsureTenantNamespace(ctx context.Context, tenantName string) error
 
-	// DeleteTenantNamespace deletes a tenant namespace and all resources within it.
-	// Deletion is idempotent — "not found" errors are tolerated.
+	// DeleteTenantNamespace requests deletion and returns success when the tenant namespace no longer exists.
+	// The operation is idempotent and can be retried while cleanup is pending.
 	DeleteTenantNamespace(ctx context.Context, tenantName string) error
 }
 
@@ -282,10 +282,20 @@ func (c *VaultLifecycleClient) DeleteTenantNamespace(ctx context.Context, tenant
 		return fmt.Errorf("failed to create parent namespace client: %w", err)
 	}
 
-	_, err = parentClient.Logical().DeleteWithContext(ctx,
-		fmt.Sprintf("sys/namespaces/%s", tenantName))
+	logical := parentClient.Logical()
+	namespacePath := "sys/namespaces/" + tenantName
+	_, err = logical.DeleteWithContext(ctx, namespacePath)
 	if err != nil && !isNotFoundError(err) {
 		return fmt.Errorf("failed to delete namespace %q: %w", tenantName, err)
+	}
+
+	// OpenBao can acknowledge DELETE while namespace cleanup is still running.
+	remaining, err := logical.ReadWithContext(ctx, namespacePath)
+	if err != nil {
+		return fmt.Errorf("failed to verify deletion of namespace %q: %w", tenantName, err)
+	}
+	if remaining != nil {
+		return fmt.Errorf("namespace %q is still present after delete", tenantName)
 	}
 
 	c.logger.InfoContext(ctx, "Tenant vault namespace deleted",

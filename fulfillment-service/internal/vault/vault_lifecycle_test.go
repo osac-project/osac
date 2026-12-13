@@ -654,7 +654,7 @@ var _ = Describe("VaultLifecycleClient", func() {
 	})
 
 	Describe("DeleteTenantNamespace", func() {
-		It("sends DELETE request with correct path and namespace", func() {
+		It("verifies removal in the parent namespace", func() {
 			var mu sync.Mutex
 			var requests []requestRecord
 
@@ -667,17 +667,62 @@ var _ = Describe("VaultLifecycleClient", func() {
 				mu.Lock()
 				requests = append(requests, rec)
 				mu.Unlock()
-				w.WriteHeader(http.StatusOK)
-				w.Write([]byte(`{}`))
+				if r.Method == http.MethodGet {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
 			})
 
 			err := client.DeleteTenantNamespace(ctx, "tenant-a")
 			Expect(err).ToNot(HaveOccurred())
-			Expect(requests).To(HaveLen(1))
+			mu.Lock()
+			defer mu.Unlock()
+			Expect(requests).To(HaveLen(2))
 
-			Expect(requests[0].method).To(Equal("DELETE"))
-			Expect(requests[0].path).To(Equal("/v1/sys/namespaces/tenant-a"))
-			Expect(requests[0].namespace).To(Equal("osac"))
+			Expect(requests[0].method).To(Equal(http.MethodDelete))
+			Expect(requests[1].method).To(Equal(http.MethodGet))
+			for _, request := range requests {
+				Expect(request.path).To(Equal("/v1/sys/namespaces/tenant-a"))
+				Expect(request.namespace).To(Equal("osac"))
+			}
+		})
+
+		It("reports asynchronous namespace deletion as incomplete until removal", func() {
+			var mu sync.Mutex
+			reads := 0
+			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodDelete {
+					w.WriteHeader(http.StatusOK)
+					w.Write([]byte(`{"data":{"status":"in-progress"}}`))
+					return
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				reads++
+				if reads == 1 {
+					w.WriteHeader(http.StatusOK)
+					w.Write([]byte(`{"data":{"path":"osac/tenant-a/","tainted":true}}`))
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			})
+
+			Expect(client.DeleteTenantNamespace(ctx, "tenant-a")).To(MatchError(ContainSubstring("still present")))
+			Expect(client.DeleteTenantNamespace(ctx, "tenant-a")).To(Succeed())
+		})
+
+		It("returns an error when namespace removal cannot be verified", func() {
+			client, _ := newTestLifecycleClient(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					w.WriteHeader(http.StatusForbidden)
+					w.Write([]byte(`{"errors":["permission denied"]}`))
+					return
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})
+
+			Expect(client.DeleteTenantNamespace(ctx, "tenant-a")).To(MatchError(ContainSubstring("failed to verify")))
 		})
 
 		It("tolerates not-found errors", func() {

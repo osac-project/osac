@@ -1258,7 +1258,7 @@ func (t *task) deleteVaultNamespace(ctx context.Context) error {
 			slog.String("tenant_name", tenantName),
 			slog.Any("error", err),
 		)
-		return fmt.Errorf("failed to delete vault namespace: %w", err)
+		return controllers.RequeueAtInterval(fmt.Errorf("failed to delete vault namespace: %w", err), defaultRetryTimeout)
 	}
 
 	t.r.logger.DebugContext(ctx, "Vault namespace deleted for tenant",

@@ -627,7 +627,13 @@ def _net_intervals(events: list[dict[str, Any]]) -> list[tuple[datetime, datetim
 
 
 def _assert_cluster_deleted(
-    *, grpc: GRPCClient, k8s: K8sClient, metering: MeteringCollector, uuid: str, cluster: _ClusterResources
+    *,
+    grpc: GRPCClient,
+    k8s: K8sClient,
+    metering: MeteringCollector,
+    uuid: str,
+    cluster: _ClusterResources,
+    on_removed: Callable[[], None] | None = None,
 ) -> None:
     """Observe natural worker/parent teardown and dependent GC without forced cleanup."""
     co_name = cluster.co_name
@@ -677,6 +683,8 @@ def _assert_cluster_deleted(
     )
     assert not k8s.is_present(resource="clusterorder", name=co_name)
     wait_for_cluster_grpc_removal(grpc=grpc, uuid=uuid)
+    if on_removed is not None:
+        on_removed()
     # The cluster's control plane stopped billing with its deletion: net usage
     # past the moment the record was removed is zero, and nothing arrives after.
     deleted_after = datetime.now(UTC).isoformat()

@@ -71,6 +71,11 @@ def test_cluster_create_with_two_node_sets(
     cluster: _ClusterResources | None = None
     created_target_id: str | None = None
     cluster_deleted = False
+
+    def mark_cluster_deleted() -> None:
+        nonlocal cluster_deleted
+        cluster_deleted = True
+
     try:
         for instance_type in instance_types.values():
             private_grpc.ensure_bare_metal_instance_type(name=instance_type)
@@ -243,8 +248,8 @@ def test_cluster_create_with_two_node_sets(
     finally:
         test_failed = sys.exc_info()[0] is not None
         cleanup_error: BaseException | None = None
-        if uuid:
-            try:
+        try:
+            if uuid:
                 try:
                     with contextlib.suppress(subprocess.SubprocessError):
                         cli.delete_cluster(uuid=uuid)
@@ -254,26 +259,31 @@ def test_cluster_create_with_two_node_sets(
                     # original failure.
                     if cluster is not None:
                         _assert_cluster_deleted(
-                            grpc=grpc, k8s=k8s_hub_client, metering=metering, uuid=uuid, cluster=cluster
+                            grpc=grpc,
+                            k8s=k8s_hub_client,
+                            metering=metering,
+                            uuid=uuid,
+                            cluster=cluster,
+                            on_removed=mark_cluster_deleted,
                         )
                     else:
                         co_name = k8s_hub_client.get_cluster_order_name(uuid=uuid, checked=False)
                         if co_name:
                             wait_for_cluster_deletion_without_cleanup(k8s=k8s_hub_client, name=co_name)
                         wait_for_cluster_grpc_removal(grpc=grpc, uuid=uuid)
-                    cluster_deleted = True
+                        cluster_deleted = True
                 except (Exception, pytest.fail.Exception) as exc:
                     cleanup_error = exc
-                if created_target_id and cluster_deleted:
-                    try:
-                        private_grpc.delete_cluster_version(version_id=created_target_id)
-                    except (Exception, pytest.fail.Exception) as exc:
-                        cleanup_error = exc
-            finally:
-                _restore_operator_publication(private_grpc, publication_states)
-                if cleanup_error is not None:
-                    if test_failed:
-                        logger.error("Cleanup failed after test failure: %s", classify(cleanup_error).summary)
-                    else:
-                        capture_failure(request.config, cleanup_error, request.node.nodeid)
-                        raise cleanup_error
+            if created_target_id and cluster_deleted:
+                try:
+                    private_grpc.delete_cluster_version(version_id=created_target_id)
+                except (Exception, pytest.fail.Exception) as exc:
+                    cleanup_error = exc
+        finally:
+            _restore_operator_publication(private_grpc, publication_states)
+            if cleanup_error is not None:
+                if test_failed:
+                    logger.error("Cleanup failed after test failure: %s", classify(cleanup_error).summary)
+                else:
+                    capture_failure(request.config, cleanup_error, request.node.nodeid)
+                    raise cleanup_error

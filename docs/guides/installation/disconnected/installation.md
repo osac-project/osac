@@ -316,8 +316,11 @@ Perform platform checks 1–9 in order, using the prepared namespace `$NS`, sele
    `kafkauser/fulfillment-service` is `Ready`, the `fulfillment-service`
    Secret exists in the Kafka namespace, and `fulfillment-service-kafka` in
    `$NS` contains `brokers`, `user`, and `password`. The chart's copy Job
-   waits about five minutes for the KafkaUser Secret; a failure here is a
-   Kafka user/authentication issue, not a reason to pre-create the Secret.
+   waits about five minutes for the KafkaUser Secret. If this check fails,
+   inspect the copy Job and both Secrets before choosing a correction: the
+   KafkaUser may be unready, or the source Secret may exist while the copied
+   `fulfillment-service-kafka` Secret is missing or was deleted. Do not
+   pre-create the Secret.
 
 5. Inspect `oc get pods -n "$NS"` and the selected Deployment/DaemonSet rollouts. Require ready current workloads, including Fulfillment, OSAC Operator, AAP and enabled UI, without image-pull or crash loops. Do not require OSAC CSI components in this namespace: the **0.6.0** chart does not deploy the OSAC CSI routing meta-driver, and provider CSI setup is separately owned.
 

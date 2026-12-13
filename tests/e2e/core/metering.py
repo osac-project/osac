@@ -746,10 +746,11 @@ class MeteringCollector:
         late_required: set[str] | None = None,
         expect_no_project: bool = False,
         expected_tenant: str | None = None,
+        expected_type: str = HEARTBEAT_TYPE,
     ) -> None:
         late_required = late_required or set()
         assert event.get("specversion") == "1.0", f"Wrong specversion: {event.get('specversion')}"
-        assert event.get("type") == HEARTBEAT_TYPE, f"Wrong type: {event.get('type')}"
+        assert event.get("type") == expected_type, f"Wrong type: {event.get('type')}"
         assert event.get("source") == "osac-metering", f"Wrong source: {event.get('source')}"
         assert event.get("id"), "Missing event id"
         assert event.get("time"), "Missing event time"

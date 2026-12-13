@@ -6,7 +6,6 @@ import type { TFunction } from 'i18next';
 import { type ComputeInstanceVolume, StorageTiers, type Volume, Volumes } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
 import { useListResource } from '@osac/ui-components/api/use-resource';
-import { VolumeStatusLabel } from '@osac/ui-components/components/Volume/VolumeStatusLabel';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { displayValue, formatSizeGib } from '@osac/ui-components/utils/detailFormatters';
 
@@ -81,7 +80,6 @@ export const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) =
       volumeId: t('Volume ID'),
       size: t('Size'),
       storageTier: t('Storage tier'),
-      status: t('Status'),
     }),
     [t],
   );
@@ -105,11 +103,10 @@ export const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) =
           >
             <Thead>
               <Tr>
-                <Th width={10}>{columnLabels.name}</Th>
-                <Th width={30}>{columnLabels.volumeId}</Th>
+                <Th width={15}>{columnLabels.name}</Th>
+                <Th width={45}>{columnLabels.volumeId}</Th>
                 <Th>{columnLabels.size}</Th>
                 <Th>{columnLabels.storageTier}</Th>
-                <Th>{columnLabels.status}</Th>
               </Tr>
             </Thead>
             <Tbody>
@@ -142,9 +139,6 @@ export const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) =
                       ) : (
                         displayValue(storageTierName)
                       )}
-                    </Td>
-                    <Td dataLabel={columnLabels.status}>
-                      {volume ? <VolumeStatusLabel state={volume.status?.state} /> : displayValue()}
                     </Td>
                   </Tr>
                 );

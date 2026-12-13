@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import type { ComputeInstance, ComputeInstanceCondition, Volume } from '@osac/types';
-import { ComputeInstanceConditionType, ConditionStatus, VolumeState } from '@osac/types';
+import { ComputeInstanceConditionType, ConditionStatus } from '@osac/types';
 
 import VmStorageSection from './VmStorageSection';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
@@ -19,7 +19,6 @@ const makeVolume = (id: string, sizeGib: bigint): Volume =>
     id,
     metadata: { name: `ci-${id}` },
     spec: { sizeGib, storageTier: 'fast' },
-    status: { state: VolumeState.AVAILABLE },
   }) as Volume;
 
 describe('VmStorageSection', () => {
@@ -47,7 +46,6 @@ describe('VmStorageSection', () => {
     expect(screen.getByRole('cell', { name: /^Boot disk$/ })).toBeInTheDocument();
     expect(await screen.findByRole('cell', { name: 'vol-1' })).toBeInTheDocument();
     expect(await screen.findByText('40 GiB')).toBeInTheDocument();
-    expect(screen.getByText('Available')).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Actions' })).not.toBeInTheDocument();
     expect(screen.getByRole('grid', { name: 'Virtual machine conditions' })).toBeInTheDocument();
     expect(screen.getAllByRole('separator')).toHaveLength(1);

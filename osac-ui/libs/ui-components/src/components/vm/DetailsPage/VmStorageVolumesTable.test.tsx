@@ -2,7 +2,6 @@ import { screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ComputeInstanceVolume, StorageTier, Volume } from '@osac/types';
-import { VolumeState } from '@osac/types';
 
 import { VmStorageVolumesTable } from './VmStorageVolumesTable';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
@@ -14,17 +13,14 @@ const makeVolume = ({
   id,
   sizeGib = 10n,
   storageTier = 'fast',
-  state = VolumeState.AVAILABLE,
 }: {
   id: string;
   sizeGib?: bigint;
   storageTier?: string;
-  state?: VolumeState;
 }): Volume =>
   ({
     id,
     spec: { sizeGib, storageTier },
-    status: { state },
   }) as Volume;
 
 const makeStorageTier = (name: string, description: string): StorageTier =>
@@ -45,12 +41,7 @@ describe('VmStorageVolumesTable', () => {
           volumes: [
             makeVolume({ id: 'vol-boot', sizeGib: 40n, storageTier: 'fast' }),
             makeVolume({ id: 'vol-data', sizeGib: 100n, storageTier: 'slow' }),
-            makeVolume({
-              id: 'vol-scratch',
-              sizeGib: 20n,
-              storageTier: 'bulk',
-              state: VolumeState.CREATING,
-            }),
+            makeVolume({ id: 'vol-scratch', sizeGib: 20n, storageTier: 'bulk' }),
           ],
         },
       },
@@ -69,8 +60,6 @@ describe('VmStorageVolumesTable', () => {
     expect(screen.getByText('100 GiB')).toBeInTheDocument();
     expect(screen.getByText('fast')).toBeInTheDocument();
     expect(screen.getByText('slow')).toBeInTheDocument();
-    expect(screen.getAllByText('Available')).toHaveLength(2);
-    expect(screen.getByText('Creating')).toBeInTheDocument();
   });
 
   it('loads all Volumes with one filtered list and no per-row get', async () => {
@@ -118,7 +107,7 @@ describe('VmStorageVolumesTable', () => {
 
     expect(screen.getByRole('cell', { name: /^Boot disk$/ })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'vol-pending' })).toBeInTheDocument();
-    expect(screen.getAllByText('—')).toHaveLength(3);
+    expect(screen.getAllByText('—')).toHaveLength(2);
   });
 
   it('shows an inline warning and dashes when the Volume list fails', async () => {
@@ -135,7 +124,7 @@ describe('VmStorageVolumesTable', () => {
     expect(screen.getByText('Some volume details could not be loaded.')).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: /^Boot disk$/ })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'vol-error' })).toBeInTheDocument();
-    expect(screen.getAllByText('—')).toHaveLength(3);
+    expect(screen.getAllByText('—')).toHaveLength(2);
   });
 
   it('keeps a row and warns when its Volume is missing from the response', async () => {
@@ -152,37 +141,9 @@ describe('VmStorageVolumesTable', () => {
     const missingRow = screen.getByRole('cell', { name: 'Disk 1' }).closest('tr');
     expect(missingRow).not.toBeNull();
     expect(within(missingRow as HTMLElement).getByText('vol-missing')).toBeInTheDocument();
-    expect(within(missingRow as HTMLElement).getAllByText('—')).toHaveLength(3);
+    expect(within(missingRow as HTMLElement).getAllByText('—')).toHaveLength(2);
     expect(screen.getByRole('cell', { name: 'vol-known' })).toBeInTheDocument();
     expect(screen.getByText('40 GiB')).toBeInTheDocument();
-  });
-
-  it('renders a distinct label for each Volume state', async () => {
-    renderWithProviders(
-      <VmStorageVolumesTable
-        volumes={[
-          makeVolumeEntry('disk-1', 'vol-creating'),
-          makeVolumeEntry('disk-2', 'vol-available'),
-          makeVolumeEntry('disk-3', 'vol-failed'),
-          makeVolumeEntry('disk-4', 'vol-deleting'),
-        ]}
-      />,
-      {
-        apiFixtures: {
-          volumes: [
-            makeVolume({ id: 'vol-creating', state: VolumeState.CREATING }),
-            makeVolume({ id: 'vol-available', state: VolumeState.AVAILABLE }),
-            makeVolume({ id: 'vol-failed', state: VolumeState.FAILED }),
-            makeVolume({ id: 'vol-deleting', state: VolumeState.DELETING }),
-          ],
-        },
-      },
-    );
-
-    expect(await screen.findByText('Creating')).toBeInTheDocument();
-    expect(screen.getByText('Available')).toBeInTheDocument();
-    expect(screen.getByText('Failed')).toBeInTheDocument();
-    expect(screen.getByText('Deleting')).toBeInTheDocument();
   });
 
   it('paginates above five rows, supports ten rows, and hides the pager at five or fewer', async () => {

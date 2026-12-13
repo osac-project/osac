@@ -16,7 +16,8 @@ from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import wait_for_cluster_order_cr, wait_for_hosted_cluster_reference
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import CommandFailed, CommandTimedOut, env
+from tests.e2e.core.runner import CommandFailed, CommandTimedOut, StuckState, env, poll_until
+from tests.e2e.core.wait_kinds import WaitResourceKind
 
 TARGET_VERSION = env("OSAC_TEST_UPGRADE_RELEASE_VERSION", "4.22.1")
 TARGET_IMAGE = env(
@@ -145,17 +146,41 @@ def resolve_cluster_references(
     """Resolve exact owned resources without making readiness an admission gate."""
     co_name = wait_for_cluster_order_cr(k8s=k8s, uuid=uuid)
     hosted_name, namespace = wait_for_hosted_cluster_reference(k8s=k8s, co_name=co_name)
-    pools = k8s.list_json(resource="nodepools.hypershift.openshift.io", namespace=namespace).get("items", [])
-    owned = [
-        item
-        for item in pools
-        if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/clusterorder") == co_name
-    ]
-    assert len(owned) == len(expected_node_sets), "Owned NodePool count differs from the requested node sets"
-    pool_names = {item["metadata"]["labels"]["osac.openshift.io/node-set"]: item["metadata"]["name"] for item in owned}
+
+    def owned_pools() -> list[dict[str, Any]]:
+        pools = k8s.list_json(resource="nodepools.hypershift.openshift.io", namespace=namespace).get("items", [])
+        return [
+            item
+            for item in pools
+            if item.get("metadata", {}).get("labels", {}).get("osac.openshift.io/clusterorder") == co_name
+        ]
+
+    try:
+        owned = poll_until(
+            fn=owned_pools,
+            until=lambda pools: len(pools) == len(expected_node_sets),
+            retries=120,
+            delay=5,
+            description=f"{co_name} owned NodePool identities",
+            retry_on_error=True,
+            resource_kind=WaitResourceKind.CLUSTER_ORDER,
+            resource_id=co_name,
+        )
+    except StuckState as exc:
+        last_value = getattr(exc, "last_value", [])
+        last_count = len(last_value) if isinstance(last_value, list) else 0
+        raise E2EFailure(
+            Kind.STUCK_STATE,
+            f"Owned NodePool identities did not converge: expected {len(expected_node_sets)}, "
+            f"last observed {last_count}",
+            ids={"cluster": uuid},
+        ) from exc
+
+    pools_by_node_set = {item["metadata"]["labels"]["osac.openshift.io/node-set"]: item for item in owned}
+    pool_names = {name: item["metadata"]["name"] for name, item in pools_by_node_set.items()}
     assert set(pool_names) == expected_node_sets, "Owned NodePool labels do not match the requested node sets"
     assert len(pool_names) == len(owned), "Two owned NodePools claim the same node set"
-    node_counts = {name: int(pool["spec"].get("replicas", 0)) for name, pool in pool_names.items()}
+    node_counts = {name: int(item["spec"].get("replicas", 0)) for name, item in pools_by_node_set.items()}
     assert node_counts and all(count > 0 for count in node_counts.values()), "Owned NodePools have no workers"
     return (
         ClusterRefs(uuid=uuid, co_name=co_name, namespace=namespace, hosted_name=hosted_name, pool_names=pool_names),

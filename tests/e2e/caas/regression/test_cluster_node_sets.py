@@ -135,7 +135,6 @@ def test_cluster_create_with_two_node_sets(
         )
         if target_created:
             created_target_id = target["id"]
-        upgrade_timeouts = upgrade.operator_upgrade_timeouts(k8s=k8s_hub_client)
         logger.info(
             "CaaS upgrade target: catalog_version=%s created=%s deployed_revision=%s",
             upgrade.TARGET_VERSION,
@@ -221,9 +220,8 @@ def test_cluster_create_with_two_node_sets(
                 target=target_release,
                 target_name=target["name"],
                 accepted=accepted_time,
-                accepted_at=accepted_at,
+                started_at=request_started,
                 node_counts=node_counts,
-                timeouts=upgrade_timeouts,
                 on_poll=on_poll,
                 starting_state=current_state,
             )
@@ -235,7 +233,7 @@ def test_cluster_create_with_two_node_sets(
                 "Provisioning state: public Cluster is not READY after upgrade"
             )
             upgrade.assert_final_hypershift(current=current, target=target_release, target_image=target["image"])
-            logger.info("CaaS upgrade succeeded: elapsed_seconds=%d", int(time.monotonic() - accepted_at))
+            logger.info("CaaS upgrade succeeded: elapsed_seconds=%d", int(time.monotonic() - request_started))
     except (Exception, pytest.fail.Exception) as exc:
         capture_failure(request.config, exc, request.node.nodeid)
         raise

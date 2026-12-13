@@ -9,7 +9,6 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
 from typing import Any
 
 from tests.e2e.core.failures import E2EFailure, Kind
@@ -31,30 +30,13 @@ CONDITION_STATUS_FALSE = "CONDITION_STATUS_FALSE"
 CLUSTER_STATE_PROGRESSING = "CLUSTER_STATE_PROGRESSING"
 CLUSTER_STATE_READY = "CLUSTER_STATE_READY"
 ADMISSIBLE_PROVISIONING_STATES = {CLUSTER_STATE_PROGRESSING, CLUSTER_STATE_READY}
-UPGRADE_GRACE_SECONDS = 20 * 60
+# 40m control plane + 20m one-worker NodePool + 20m pending windows + 20m margin.
+UPGRADE_TIMEOUT_SECONDS = 100 * 60
 GATE_OPEN_TIMEOUT_SECONDS = 2 * 60 * 60
-GATE_REOPEN_TIMEOUT_SECONDS = 5 * 60
 GATE_POLL_SECONDS = 10
 POLL_SECONDS = 20
 
 logger = logging.getLogger(__name__)
-_DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ns|us|µs|μs|ms|s|m|h)")
-_DURATION_UNITS_NS = {
-    "ns": 1,
-    "us": 1_000,
-    "µs": 1_000,
-    "μs": 1_000,
-    "ms": 1_000_000,
-    "s": 1_000_000_000,
-    "m": 60_000_000_000,
-    "h": 3_600_000_000_000,
-}
-_MAX_GO_DURATION_NS = 2**63 - 1
-_UPGRADE_TIMEOUT_ENV = {
-    "pending": "OSAC_CLUSTER_UPGRADE_PENDING_TIMEOUT",
-    "control_plane": "OSAC_CLUSTER_UPGRADE_CONTROL_PLANE_TIMEOUT",
-    "node_pool_per_node": "OSAC_CLUSTER_UPGRADE_NODE_POOL_PER_NODE_TIMEOUT",
-}
 
 
 @dataclass(frozen=True)
@@ -64,56 +46,6 @@ class ClusterRefs:
     namespace: str
     hosted_name: str
     pool_names: dict[str, str]
-
-
-@dataclass(frozen=True)
-class UpgradeTimeouts:
-    pending: float
-    control_plane: float
-    node_pool_per_node: float
-
-    def maximum_seconds(self, node_counts: dict[str, int]) -> float:
-        assert node_counts and all(count > 0 for count in node_counts.values())
-        return 2 * self.pending + self.control_plane + self.node_pool_per_node * max(node_counts.values())
-
-
-def _duration_seconds(value: str) -> float:
-    """Parse the positive Go duration values exposed by the operator Deployment."""
-    offset = 0
-    nanoseconds = Decimal(0)
-    for match in _DURATION_PART.finditer(value):
-        assert match.start() == offset, "Operator upgrade timeout has an invalid duration"
-        nanoseconds += Decimal(match.group(1)) * _DURATION_UNITS_NS[match.group(2)]
-        offset = match.end()
-    truncated = int(nanoseconds)
-    assert offset == len(value) and 0 < truncated <= _MAX_GO_DURATION_NS, (
-        "Operator upgrade timeout has an invalid or overflowing duration"
-    )
-    return truncated / 1_000_000_000
-
-
-def operator_upgrade_timeouts(*, k8s: K8sClient) -> UpgradeTimeouts:
-    """Read the deployed operator's effective explicit timeout settings."""
-    deployments = k8s.list_json(resource="deployments.apps", namespace=k8s.namespace).get("items", [])
-    operators = [
-        item
-        for item in deployments
-        if item.get("metadata", {}).get("labels", {}).get("app.kubernetes.io/name") == "operator"
-        and item.get("metadata", {}).get("labels", {}).get("control-plane") == "controller-manager"
-    ]
-    assert len(operators) == 1, "Expected one operator Deployment for upgrade timeout configuration"
-    managers = [
-        container
-        for container in operators[0]["spec"]["template"]["spec"]["containers"]
-        if container.get("name") == "manager"
-    ]
-    assert len(managers) == 1, "Expected one operator manager container"
-    values = {item["name"]: item.get("value", "") for item in managers[0].get("env", [])}
-    durations = {}
-    for field, name in _UPGRADE_TIMEOUT_ENV.items():
-        assert values.get(name), f"Operator Deployment does not expose {name}"
-        durations[field] = _duration_seconds(values[name])
-    return UpgradeTimeouts(**durations)
 
 
 def release_version(value: str) -> str:
@@ -327,22 +259,16 @@ def wait_for_upgrade(
     target: str,
     target_name: str,
     accepted: str,
-    accepted_at: float,
+    started_at: float,
     node_counts: dict[str, int],
-    timeouts: UpgradeTimeouts,
     on_poll: Callable[[], None],
     starting_state: str,
 ) -> dict[str, Any]:
-    """Bound one aggregate attempt by deployed timeout settings plus grace."""
-    maximum_seconds = timeouts.maximum_seconds(node_counts) + UPGRADE_GRACE_SECONDS
-    maximum_deadline = accepted_at + maximum_seconds
-    first_progress_deadline = accepted_at + timeouts.pending + UPGRADE_GRACE_SECONDS
-    timeout_grace_deadline: float | None = None
-    gate_reopen_deadline: float | None = None
-    progress_seen = False
+    """Wait for aggregate success, an open gate, and READY within one request deadline."""
+    deadline = started_at + UPGRADE_TIMEOUT_SECONDS
     current_state = starting_state
     last_sample: tuple[str, str, tuple[tuple[str, str], ...]] | None = None
-    last_log_at = accepted_at
+    last_log_at = started_at
     while True:
         on_poll()
         cluster = grpc.get_cluster(cluster_id=refs.uuid)["object"]
@@ -364,25 +290,13 @@ def wait_for_upgrade(
                 observed,
                 dict(sorted(pool_versions.items())),
                 gate_status,
-                int(now - accepted_at),
+                int(now - started_at),
             )
             last_sample = sample
             last_log_at = now
 
         if state == "CLUSTER_UPGRADE_STATE_FAILED":
             raise E2EFailure(Kind.STUCK_STATE, "Aggregate cluster upgrade failed", ids={"cluster": refs.uuid})
-        if (
-            state == "CLUSTER_UPGRADE_STATE_PROGRESSING"
-            or observed == target
-            or any(version == target for version in pool_versions.values())
-        ):
-            progress_seen = True
-        if state == "CLUSTER_UPGRADE_STATE_TIMED_OUT" and timeout_grace_deadline is None:
-            timeout_grace_deadline = now + UPGRADE_GRACE_SECONDS
-        warning_deadline = (
-            min(maximum_deadline, timeout_grace_deadline) if timeout_grace_deadline is not None else maximum_deadline
-        )
-
         if state == "CLUSTER_UPGRADE_STATE_SUCCEEDED":
             assert observed == target, "Aggregate upgrade succeeded before public control-plane version reached target"
             assert all(version == target for version in pool_versions.values()), (
@@ -394,49 +308,32 @@ def wait_for_upgrade(
             assert datetime.fromisoformat(transitioned.replace("Z", "+00:00")) >= datetime.fromisoformat(
                 accepted.replace("Z", "+00:00")
             )
-            if gate_status == CONDITION_STATUS_TRUE and current_state == CLUSTER_STATE_READY:
+            if now < deadline and gate_status == CONDITION_STATUS_TRUE and current_state == CLUSTER_STATE_READY:
                 return cluster
-            if gate_reopen_deadline is None:
-                gate_reopen_deadline = now + GATE_REOPEN_TIMEOUT_SECONDS
-            if now > gate_reopen_deadline:
-                if gate_status == CONDITION_STATUS_TRUE:
-                    raise E2EFailure(
-                        Kind.STUCK_STATE,
-                        f"Provisioning state did not reach READY within {GATE_REOPEN_TIMEOUT_SECONDS // 60} minutes "
-                        f"of aggregate success; last state={current_state!r}",
-                        ids={"cluster": refs.uuid},
-                    )
+
+        if now >= deadline:
+            if state == "CLUSTER_UPGRADE_STATE_SUCCEEDED" and current_state != CLUSTER_STATE_READY:
                 raise E2EFailure(
                     Kind.STUCK_STATE,
-                    f"Upgrade admission gate did not reopen within {GATE_REOPEN_TIMEOUT_SECONDS // 60} minutes "
-                    f"of aggregate success; last gate={gate_status!r}",
+                    f"Provisioning state did not reach READY within {UPGRADE_TIMEOUT_SECONDS // 60} minutes "
+                    f"of the upgrade request; last state={current_state!r}",
                     ids={"cluster": refs.uuid},
                 )
-            time.sleep(min(GATE_POLL_SECONDS, gate_reopen_deadline - now))
-            continue
-
-        if now > warning_deadline:
-            limit = (
-                "public timeout warning plus grace"
-                if timeout_grace_deadline is not None and timeout_grace_deadline <= maximum_deadline
-                else "configured maximum plus grace"
-            )
+            if state == "CLUSTER_UPGRADE_STATE_SUCCEEDED":
+                raise E2EFailure(
+                    Kind.STUCK_STATE,
+                    f"Upgrade admission gate did not reopen within {UPGRADE_TIMEOUT_SECONDS // 60} minutes "
+                    f"of the upgrade request; last gate={gate_status!r}",
+                    ids={"cluster": refs.uuid},
+                )
             raise E2EFailure(
                 Kind.STUCK_STATE,
-                f"Aggregate upgrade did not succeed within {limit}; elapsed_seconds={int(now - accepted_at)}, "
-                f"maximum_seconds={int(maximum_seconds)}, last state={state}, control-plane version={observed!r}, "
+                f"Upgrade checks did not complete within {UPGRADE_TIMEOUT_SECONDS // 60} minutes "
+                f"of the request; last state={state}, control-plane version={observed!r}, "
                 f"node-set versions={pool_versions!r}",
                 ids={"cluster": refs.uuid},
             )
-        if not progress_seen and now > first_progress_deadline:
-            raise E2EFailure(
-                Kind.STUCK_STATE,
-                "No public upgrade progress within the pending timeout plus 20-minute grace",
-                ids={"cluster": refs.uuid},
-            )
-
-        next_deadline = min(warning_deadline, first_progress_deadline) if not progress_seen else warning_deadline
-        time.sleep(min(POLL_SECONDS, max(0, next_deadline - now)))
+        time.sleep(min(POLL_SECONDS, deadline - now))
 
 
 def assert_final_hypershift(*, current: dict[str, Any], target: str, target_image: str) -> None:

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -210,7 +211,7 @@ func createReadyExternalIPNetworkClass(ctx context.Context, client privatev1.Net
 	return id
 }
 
-var _ = Describe("Private ExternalIPPool CRUD", func() {
+var _ = Describe("Private ExternalIPPool CRUD", Label("area:networking"), func() {
 	var (
 		ctx    context.Context
 		client privatev1.ExternalIPPoolsClient
@@ -494,7 +495,7 @@ var _ = Describe("Private ExternalIPPool CRUD", func() {
 	})
 })
 
-var _ = Describe("ExternalIP lifecycle", func() {
+var _ = Describe("ExternalIP lifecycle", Label("area:networking"), func() {
 	var (
 		ctx                      context.Context
 		networkClassesClient     privatev1.NetworkClassesClient
@@ -806,7 +807,7 @@ var _ = Describe("ExternalIP lifecycle", func() {
 
 // The installer integration target disables operator and fulfillment sync; delete
 // acknowledgements do not guarantee immediate NotFound responses in that mode.
-var _ = Describe("ExternalIPAttachment cross-resource validation", func() {
+var _ = Describe("ExternalIPAttachment cross-resource validation", Label("area:networking"), func() {
 	var (
 		ctx                      context.Context
 		networkClassesClient     privatev1.NetworkClassesClient

@@ -23,7 +23,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("CLI Catalog Item descriptions", Label("cli", "catalog-items"), func() {
+var _ = Describe("CLI Catalog Item descriptions", Label("cli", "catalog-items", "area:core"), func() {
 	It("shows stored governed fields for each item type through the public API", func(ctx context.Context) {
 		homeDir, err := tool.NewCLIHomeDir()
 		Expect(err).NotTo(HaveOccurred())

@@ -31,7 +31,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("RoleBinding subject filters", func() {
+var _ = Describe("RoleBinding subject filters", Label("area:core"), func() {
 	It("filters repeated references before pagination and preserves tenant isolation", func(ctx context.Context) {
 		By("accepting a standard CEL exists filter through the public API")
 		_, err := publicv1.NewRoleBindingsClient(tool.ExternalView().AdminConn()).List(ctx,

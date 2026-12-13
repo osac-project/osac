@@ -31,7 +31,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Scoped VAST NFS preparation Secrets", Label("secrets", "vault"), func() {
+var _ = Describe("Scoped VAST NFS preparation Secrets", Label("secrets", "vault", "area:storage"), func() {
 	It("reads the exact protected bundle with the controller identity", func(ctx context.Context) {
 		admin := tool.InternalView().AdminConn()
 		tenants := privatev1.NewTenantsClient(admin)

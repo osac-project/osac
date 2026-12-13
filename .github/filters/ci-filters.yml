@@ -124,6 +124,7 @@ connectivity:
 # (no test-file exclusions).
 e2e-code:
   - '**'
+  - '!.github/scripts/fulfillment_it_weights.json'
   - '!**/LICENSE'
   - '!**/*.md'
   - '!**/docs/**'
@@ -194,6 +195,7 @@ e2e-suite:
 #   costs CI minutes; being wrong the other way risks a false skip.
 vmaas-outside-known-safe:
   - '**'
+  - '!.github/scripts/fulfillment_it_weights.json'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
@@ -211,6 +213,7 @@ vmaas-outside-known-safe:
   - '!tools/pr-notify/**'
 caas-outside-known-safe:
   - '**'
+  - '!.github/scripts/fulfillment_it_weights.json'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
@@ -226,6 +229,7 @@ caas-outside-known-safe:
   - '!tools/pr-notify/**'
 bmaas-outside-known-safe:
   - '**'
+  - '!.github/scripts/fulfillment_it_weights.json'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
@@ -398,7 +402,7 @@ integration-tests-caas:
 # is deliberately left unscoped in the workflow itself -- it deploys the
 # full stack by design -- so no filter for it exists here.
 integration-tests-fulfillment-service:
-  - '{fulfillment-service/**,bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{fulfillment-service/**,bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml,.github/scripts/plan_fulfillment_it.py,.github/scripts/fulfillment_it_weights.json}'
 integration-tests-osac-operator:
   - '{osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,osac-installer/**,tests/contract/network-task/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 integration-tests-bare-metal-fulfillment-operator:

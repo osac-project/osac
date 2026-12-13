@@ -33,7 +33,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 )
 
-var _ = Describe("Compute Instance Catalog Items", Label("catalog-items"), func() {
+var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:vmaas"), func() {
 	Context("Provisioning and field governance", func() {
 		It("materializes typed policies before Template defaults and persists explicit scalar presence", func(ctx context.Context) {
 			By("creating a tenant catalog item that fixes some VM settings and lets users choose others")

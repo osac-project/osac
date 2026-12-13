@@ -35,7 +35,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("BareMetalInstance architecture admission", Ordered, ContinueOnFailure, func() {
+var _ = Describe("BareMetalInstance architecture admission", Ordered, ContinueOnFailure, Label("area:bmaas"), func() {
 	var (
 		instances       privatev1.BareMetalInstancesClient
 		publicInstances publicv1.BareMetalInstancesClient

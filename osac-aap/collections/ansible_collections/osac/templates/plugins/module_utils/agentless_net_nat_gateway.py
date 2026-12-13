@@ -143,14 +143,18 @@ def _owned_rules(table: str, chain: str, uid: str, *, namespace: str | None = No
 
 
 def _ensure_shared_chain(table: str, parent_chain: str, chain: str, *, namespace: str | None = None) -> bool:
-    anchor = agentless_net_external_ip.EXTERNAL_FORWARD_CHAIN if parent_chain == "FORWARD" else None
+    anchors = (
+        [agentless_net_external_ip.EXTERNAL_FORWARD_CHAIN]
+        if parent_chain == "FORWARD"
+        else None
+    )
     return network.ensure_shared_chain(
         _run,
         table,
         parent_chain,
         chain,
         namespace=namespace,
-        anchor_chain=anchor,
+        anchor_chains=anchors,
         error_type=NATGatewayProviderError,
     )
 

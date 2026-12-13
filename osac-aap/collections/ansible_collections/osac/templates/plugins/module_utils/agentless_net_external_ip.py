@@ -107,6 +107,23 @@ def _forwarding_rule_signature(rule: list[str]) -> tuple[list[tuple[str, str]], 
     return sorted(selectors), remainder
 
 
+def _host_selector(value: str, context: str) -> str:
+    if value.endswith("/32"):
+        value = value[:-3]
+    return _ipv4(value, context)
+
+
+def _normalized_forwarding_signature(rule: list[str]):
+    normalized = list(rule)
+    if "--ctorigdst" in normalized:
+        index = normalized.index("--ctorigdst") + 1
+        if index < len(normalized):
+            normalized[index] = _host_selector(
+                normalized[index], "management forwarding original destination"
+            )
+    return _forwarding_rule_signature(normalized)
+
+
 def _owned_forward_rules(
     rules: list[list[str]], chain_label: str
 ) -> list[tuple[list[str], re.Match]]:
@@ -183,7 +200,7 @@ def verify_external_forwarding_chain(rules: list[list[str]] | None = None) -> No
 
 def _ensure_forward_chain(
     chain_name: str,
-    anchor_chain: str | None,
+    anchor_chains: list[str] | None,
     verify,
 ) -> bool:
     changed = network.ensure_shared_chain(
@@ -191,7 +208,7 @@ def _ensure_forward_chain(
         "filter",
         "FORWARD",
         chain_name,
-        anchor_chain=anchor_chain,
+        anchor_chains=anchor_chains,
         error_type=ExternalIPProviderError,
     )
     if verify is not None:
@@ -367,14 +384,16 @@ def _delete_external_conntrack(
     return changed
 
 
-def _cleanup_forward_chain(chain_name: str) -> bool:
+def _cleanup_forward_chain(chain_name: str, verify=None) -> bool:
     return network.cleanup_chain_if_empty(
-        _run, "filter", "FORWARD", chain_name
+        _run, "filter", "FORWARD", chain_name, verify=verify
     )
 
 
 def _cleanup_empty_external_chain() -> bool:
-    return _cleanup_forward_chain(EXTERNAL_FORWARD_CHAIN)
+    return _cleanup_forward_chain(
+        EXTERNAL_FORWARD_CHAIN, verify_external_forwarding_chain
+    )
 
 
 def reconcile_external_ip_attachment(
@@ -533,7 +552,8 @@ def _management_preflight(record: dict[str, str]) -> None:
         if (
             link is None
             or "UP" not in link.get("flags", [])
-            or not str(link.get("ifalias", "")).startswith("osac-vn:")
+            or str(link.get("ifalias", "")).find("osac-vn:") != 0
+            or link.get("linkinfo", {}).get("info_kind") != "veth"
         ):
             raise ExternalIPProviderError(
                 "management tenant interface is not an owned VirtualNetwork link"
@@ -582,12 +602,16 @@ def _management_route_configured(address: str) -> bool:
     return _management_route_configured_from(_route_lines(address), address)
 
 
-def _management_route_present(address: str) -> bool:
-    result = _route_output(address)
-    return (
-        result.returncode == 0
-        and _route_prefix(address) in result.stdout
-        and "null0" in result.stdout.lower()
+def _management_route_installed(address: str) -> bool:
+    prefix = _route_prefix(address)
+    result = _run(["vtysh", "-c", f"show ip fib {prefix}"], check=False)
+    output = result.stdout
+    if result.returncode == 0:
+        return prefix in output and "blackhole" in output.lower()
+    if "Network not in FIB" in output or "Network not in RIB" in output:
+        return False
+    raise ExternalIPProviderError(
+        "could not verify the management /32 route"
     )
 
 
@@ -604,7 +628,7 @@ def _ensure_management_route(address: str) -> bool:
             "end",
         ]
     )
-    if not _management_route_present(address):
+    if not _management_route_installed(address):
         raise ExternalIPProviderError("ExternalIP /32 route did not converge")
     return True
 
@@ -628,7 +652,7 @@ def _withdraw_management_route(address: str) -> bool:
         changed = True
     if _route_lines(address):
         raise ExternalIPProviderError("ExternalIP /32 route remains after withdrawal")
-    if _management_route_present(address):
+    if _management_route_installed(address):
         raise ExternalIPProviderError("an ExternalIP /32 route remains after withdrawal")
     return changed
 
@@ -678,11 +702,11 @@ def _verify_management_forward_chain(
     for expected in _management_forward_rules(record):
         comment = expected[expected.index("--comment") + 1]
         expected_signatures.setdefault(comment, []).append(
-            _forwarding_rule_signature(expected)
+            _normalized_forwarding_signature(expected)
         )
     for rule, match in _owned_forward_rules(rules, "management"):
         comment = rule[rule.index("--comment") + 1]
-        signature = _forwarding_rule_signature(rule)
+        signature = _normalized_forwarding_signature(rule)
         if comment.startswith(f"{record['owner']}:"):
             if signature not in expected_signatures.get(comment, []):
                 raise ExternalIPProviderError(
@@ -697,10 +721,14 @@ def _verify_management_forward_chain(
             raise ExternalIPProviderError(
                 "management forwarding rule has no original destination"
             ) from error
-        if not origin.endswith("/32"):
+        try:
+            origin = _host_selector(
+                origin, "management forwarding original destination"
+            )
+        except ExternalIPProviderError as error:
             raise ExternalIPProviderError(
                 "management forwarding rule has an invalid original destination"
-            )
+            ) from error
         if match.group(2) == "in":
             try:
                 interface = rule[rule.index("-i") + 1]
@@ -713,7 +741,7 @@ def _verify_management_forward_chain(
             expected = [
                 "-i", interface,
                 "-d", destination,
-                "-m", "conntrack", "--ctstate", "DNAT", "--ctorigdst", origin,
+                "-m", "conntrack", "--ctstate", "DNAT", "--ctorigdst", f"{origin}/32",
                 "-m", "comment", "--comment", comment,
                 "-j", "ACCEPT",
             ]
@@ -727,11 +755,11 @@ def _verify_management_forward_chain(
             expected = [
                 "-s", source,
                 "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED",
-                "--ctorigdst", origin,
+                "--ctorigdst", f"{origin}/32",
                 "-m", "comment", "--comment", comment,
                 "-j", "ACCEPT",
             ]
-        if signature != _forwarding_rule_signature(expected):
+        if signature != _normalized_forwarding_signature(expected):
             raise ExternalIPProviderError(
                 "management forwarding rule is broader than its contract"
             )
@@ -739,7 +767,9 @@ def _verify_management_forward_chain(
 
 def _ensure_management_forward_chain() -> bool:
     return _ensure_forward_chain(
-        MANAGEMENT_FORWARD_CHAIN, EXTERNAL_FORWARD_CHAIN, None
+        MANAGEMENT_FORWARD_CHAIN,
+        ["OSAC-SNAT-FORWARD", EXTERNAL_FORWARD_CHAIN],
+        None,
     )
 
 
@@ -765,6 +795,8 @@ def reconcile_management_external_ip_attachment(attachment: dict[str, Any]) -> b
     _verify_management_forward_chain(record)
     if not route_configured:
         changed = _ensure_management_route(record["external_ip"]) or changed
+    elif not _management_route_installed(record["external_ip"]):
+        raise ExternalIPProviderError("ExternalIP /32 route did not converge")
     return changed
 
 

@@ -89,12 +89,15 @@ def iptables_chain_rules(
     chain: str,
     *,
     namespace: str | None = None,
+    checked: bool = False,
 ) -> list[list[str]]:
     result = runner(
         [*iptables_prefix(table, namespace), "-S", chain],
         check=False,
     )
     if result.returncode != 0:
+        if checked:
+            raise NetworkCommandError(f"could not read iptables chain {chain}")
         return []
     rules = []
     for line in result.stdout.splitlines():
@@ -508,7 +511,7 @@ def ensure_shared_chain(
     chain: str,
     *,
     namespace: str | None = None,
-    anchor_chain: str | None = None,
+    anchor_chains: list[str] | None = None,
     error_type: type[Exception] = NetworkCommandError,
 ) -> bool:
     """Create a filter/nat chain, hook it once, and end it with one RETURN."""
@@ -518,15 +521,21 @@ def ensure_shared_chain(
         runner([*prefix, "-N", chain])
         changed = True
 
+    def insertion_index(parent_rules: list[list[str]]) -> int:
+        for anchor_chain in anchor_chains or []:
+            anchor = ["-j", anchor_chain]
+            if anchor in parent_rules:
+                return parent_rules.index(anchor) + 2
+        return 1
+
     parent_rules = iptables_chain_rules(
-        runner, table, parent_chain, namespace=namespace
+        runner, table, parent_chain, namespace=namespace, checked=True
     )
     hook = ["-j", chain]
     hook_count = parent_rules.count(hook)
     if hook_count > 1:
         raise error_type(f"duplicate {chain} hooks exist in {parent_chain}")
-    anchor = ["-j", anchor_chain] if anchor_chain else None
-    insertion = parent_rules.index(anchor) + 2 if anchor in parent_rules else 1
+    insertion = insertion_index(parent_rules)
     if hook_count == 0:
         runner([*prefix, "-I", parent_chain, str(insertion), *hook])
         changed = True
@@ -534,9 +543,9 @@ def ensure_shared_chain(
         runner([*prefix, "-D", parent_chain, *hook])
         changed = True
         parent_rules = iptables_chain_rules(
-            runner, table, parent_chain, namespace=namespace
+            runner, table, parent_chain, namespace=namespace, checked=True
         )
-        insertion = parent_rules.index(anchor) + 2 if anchor in parent_rules else 1
+        insertion = insertion_index(parent_rules)
         runner([*prefix, "-I", parent_chain, str(insertion), *hook])
 
     chain_rules = iptables_chain_rules(runner, table, chain, namespace=namespace)
@@ -556,10 +565,15 @@ def cleanup_chain_if_empty(
     chain: str,
     *,
     namespace: str | None = None,
+    verify=None,
 ) -> bool:
     """Remove a hook and chain only when the chain holds just its RETURN rule."""
     rules = iptables_chain_rules(runner, table, chain, namespace=namespace)
-    if not rules or rules != [["-j", "RETURN"]]:
+    if not rules:
+        return False
+    if rules != [["-j", "RETURN"]]:
+        if verify is not None:
+            verify(rules)
         return False
     prefix = iptables_prefix(table, namespace)
     hook = ["-j", chain]

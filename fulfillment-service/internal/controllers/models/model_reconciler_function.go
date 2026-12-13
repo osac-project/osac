@@ -103,9 +103,10 @@ func (f *function) Run(ctx context.Context, model *privatev1.Model) error {
 		return nil
 	}
 
-	// Project desired state to Git even while the MaaS Hub is unavailable.
-	// MaaS Hub access is only needed to observe rollout status; it must not prevent
-	// the database-backed intent from reaching the GitOps repository.
+	// Updates and deletes reach Git even while the MaaS Hub is unavailable;
+	// hub access is only needed to observe their rollout status. Creates
+	// still need the hub for the catalog ownership check, so they fail and
+	// are retried until the hub can be resolved.
 	maasHubID, err := servers.RegisteredMaaSHubID(ctx, f.workloadClustersClient)
 	if err != nil {
 		f.logger.WarnContext(ctx, "cannot resolve registered MaaS Hub for Model status; continuing Git projection", "error", err)

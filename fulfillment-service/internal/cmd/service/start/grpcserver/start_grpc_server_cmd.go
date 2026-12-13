@@ -30,6 +30,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/health"
@@ -1173,6 +1174,24 @@ _URL_ - Issuer URL for JWT tokens. Used as the iss claim. Token
 consumers derive the JWKS endpoint as <issuer>/.well-known/jwks.json.
 `
 
+// storageTierNotFoundReason is the ErrorInfo reason, in the "osac" domain, of a
+// Volume create that names a storage tier that does not exist. The OSAC CSI
+// driver matches it (osac-csi-driver/pkg/driver/controller.go) to tell the PVC
+// which tier is missing.
+const storageTierNotFoundReason = "STORAGE_TIER_NOT_FOUND"
+
+// storageTierNotFound returns the NotFound error for a missing storage tier,
+// with storageTierNotFoundReason attached so that callers do not have to parse
+// the message.
+func storageTierNotFound(tierName string) error {
+	status := grpcstatus.Newf(grpccodes.NotFound, "storage tier %q not found", tierName)
+	detailed, err := status.WithDetails(&errdetails.ErrorInfo{Reason: storageTierNotFoundReason, Domain: "osac"})
+	if err != nil {
+		return status.Err()
+	}
+	return detailed.Err()
+}
+
 func newDAOTierResolver(
 	tiersDAO *dao.GenericDAO[*privatev1.StorageTier],
 	backendsDAO *dao.GenericDAO[*privatev1.StorageBackend],
@@ -1188,7 +1207,7 @@ func newDAOTierResolver(
 		}
 		items := listResp.GetItems()
 		if len(items) == 0 {
-			return nil, grpcstatus.Errorf(grpccodes.NotFound, "storage tier %q not found", tierName)
+			return nil, storageTierNotFound(tierName)
 		}
 		// Hold a shared tier lock through Volume insertion in the same request
 		// transaction. Concurrent creates can share it, while deletion must wait
@@ -1197,7 +1216,7 @@ func newDAOTierResolver(
 		if err != nil {
 			var notFound *dao.ErrNotFound
 			if errors.As(err, &notFound) {
-				return nil, grpcstatus.Errorf(grpccodes.NotFound, "storage tier %q not found", tierName)
+				return nil, storageTierNotFound(tierName)
 			}
 			return nil, fmt.Errorf("failed to lock storage tier %q: %w", tierName, err)
 		}

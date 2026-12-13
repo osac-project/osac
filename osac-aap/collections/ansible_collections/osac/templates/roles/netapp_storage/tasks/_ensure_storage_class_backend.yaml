@@ -393,6 +393,7 @@
     - name: Create missing StorageClasses for this backend
       ansible.builtin.command:
         argv: "{{ ['kubectl', 'create', '-f', '-', '-o', 'name'] + _netapp_kubectl_options }}"
+        expand_argument_vars: false
         stdin: "{{ _sc_definition | to_json }}"
       vars:
         _sc_definition:
@@ -423,6 +424,15 @@
       failed_when: >-
         _netapp_sc_create.rc != 0 and
         not (_netapp_sc_create.stderr_lines | select('match', '^Error from server [(]AlreadyExists[)]:') | list)
+
+    - name: Record missing StorageClasses planned in check mode
+      # The command module skips each create in check mode, including a task-level override.
+      vars:
+        _planned: "{{ _netapp_sc_create.results | selectattr('skipped', 'defined') | selectattr('skipped') | map(attribute='item.name') | list }}"
+      ansible.builtin.set_fact:
+        _netapp_planned_sc_names: "{{ _netapp_planned_sc_names + _planned }}"
+      when: _planned | length > 0
+      changed_when: true
 
   always:
     - name: Clear credential-bearing facts

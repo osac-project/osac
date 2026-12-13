@@ -332,7 +332,7 @@ def test_netapp_virtual_pools_use_labels_and_selector_not_storage_pools(
     )
 
 
-def test_netapp_creates_only_missing_names_on_the_dispatched_backend(monkeypatch):
+def test_netapp_creates_only_missing_names_on_the_dispatched_backend():
     tasks = NETAPP_ROLE_DIR / "tasks"
     provision = _find_task(
         _load_yaml(tasks / "ensure_storage_class.yaml"),
@@ -347,19 +347,6 @@ def test_netapp_creates_only_missing_names_on_the_dispatched_backend(monkeypatch
     ]
     names = [entry["name"] for entry in entries]
     inputs = {**provision["vars"], "_netapp_expected_sc_entries": entries}
-
-    # The explicit target takes precedence over the AAP-injected kubeconfig.
-    options = provision["vars"]["_netapp_kubectl_options"]
-    monkeypatch.delenv("K8S_AUTH_KUBECONFIG", raising=False)
-    assert _render(options, inputs) == []
-    monkeypatch.setenv("K8S_AUTH_KUBECONFIG", "/worker/config")
-    assert _render(options, inputs) == ["--kubeconfig", "/worker/config"]
-    target = {
-        **inputs,
-        "storage_provider_target_kubeconfig": "/guest/config",
-        "storage_provider_target_kubeconfig_insecure": True,
-    }
-    assert _render(options, target) == ["--kubeconfig", "/guest/config", "--insecure-skip-tls-verify"]
 
     missing = _find_task(provision["block"], "Determine missing StorageClasses")["ansible.builtin.set_fact"]
     for seen, expected in (([names[0], "unrelated"], [entries[1]]), (names, [])):
@@ -384,11 +371,54 @@ def test_netapp_creates_only_missing_names_on_the_dispatched_backend(monkeypatch
     check = _find_task(provision["block"], "Require all requested StorageClasses at completion")
     for seen in (list(reversed(names)), [names[1]], []):
         absent = sorted(set(names) - set(seen))
-        completion = {**inputs, **check["vars"], "_netapp_completed_sc": {"stdout_lines": seen}}
+        completion = {
+            **inputs, **check["vars"],
+            "_netapp_completed_sc": {"stdout_lines": seen},
+            "_netapp_planned_sc_names": [],
+        }
         assert _render_when(check["ansible.builtin.assert"]["that"][0], completion) is (not absent)
         assert _render(check["ansible.builtin.assert"]["fail_msg"], completion) == (
             "NetApp StorageClasses missing at completion: " + ", ".join(absent)
         )
+        # A check-mode plan excuses only the names whose create was skipped.
+        completion["_netapp_planned_sc_names"] = [names[0]]
+        assert _render(check["vars"]["_netapp_missing_at_completion"], completion) == sorted(set(absent) - {names[0]})
+
+
+def test_netapp_kubectl_uses_worker_connection_options(tmp_path):
+    tasks = _load_yaml(NETAPP_ROLE_DIR / "tasks" / "ensure_storage_class.yaml")
+    resolve = _find_task(tasks[-1]["block"], "Resolve Kubernetes client options on the worker")
+    # Only local config inspection is allowed while resolving the target.
+    executable = tmp_path / "kubectl"
+    executable.write_text(
+        '#!/bin/sh\ncase "$*" in *"config view --minify"*) ;; *) exit 1 ;; esac\n'
+        'case "$*" in *empty*) exit 1 ;; esac\nprintf "%s" "https://fixture.invalid"\n'
+    )
+    executable.chmod(0o700)
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}{os.defpath}",
+        "K8S_AUTH_KUBECONFIG": "/worker/config",
+        "K8S_AUTH_CONTEXT": "guest",
+        "K8S_AUTH_CA_CERT": "/worker/ca",
+        "NETAPP_TARGET_INSECURE": "false",
+    }
+
+    def run(**overrides):
+        return subprocess.run(
+            ["sh", "-c", resolve["ansible.builtin.shell"]],
+            env={**env, **overrides}, capture_output=True, text=True, check=False,
+        )
+
+    injected = run()
+    assert injected.returncode == 0
+    assert injected.stdout.split("\0")[:-1] == ["--kubeconfig", "/worker/config", "--context", "guest", "--certificate-authority", "/worker/ca"]
+    explicit = run(NETAPP_TARGET_KUBECONFIG="/target/config", NETAPP_TARGET_INSECURE="true")
+    assert explicit.returncode == 0
+    assert explicit.stdout.split("\0")[:-1] == ["--kubeconfig", "/target/config", "--context", "guest", "--insecure-skip-tls-verify"]
+    assert run(NETAPP_TARGET_KUBECONFIG="/empty").returncode != 0
+    assert run(K8S_AUTH_HOST="https://fixture.invalid/").returncode == 0
+    assert run(K8S_AUTH_HOST="https://another.invalid").returncode != 0
+    assert run(K8S_AUTH_API_KEY=secrets.token_hex(16)).returncode != 0
 
 
 def test_netapp_tbc_write_keeps_pools_of_tiers_not_in_the_dispatch():

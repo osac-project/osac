@@ -388,8 +388,12 @@ when its expected name is missing. A same-name class keeps its labels,
 parameters, and PVC references, including when another writer creates it
 during the run. After backend provisioning, the role reads the names again.
 It publishes `storage_provider_storage_class_names` only if every expected name
-is present. Otherwise, it fails and lists the missing names. The service
-dispatcher's `netapp` route uses `osac_csi_storage`.
+is present. Otherwise, it fails and lists the missing names. In check mode it
+includes planned creations in the output and still checks that previously
+present classes exist. Supply worker credentials through a kubeconfig or the
+pod service account. Separate bearer-token, username/password or impersonation
+overrides fail before any StorageClass request. The service dispatcher's
+`netapp` route uses `osac_csi_storage`.
 
 `teardown_cluster_storage` removes only OSAC-managed resources
 (`app.kubernetes.io/managed-by=osac-aap`) and refuses to remove anything while a

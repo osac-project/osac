@@ -205,18 +205,79 @@
 
 - name: Provision TridentBackendConfig and StorageClasses on target cluster
   vars:
-    # kubectl uses the same explicit target or AAP-injected kubeconfig as the backend tasks.
-    _netapp_sc_kubeconfig: "{{ storage_provider_target_kubeconfig | default(lookup('env', 'K8S_AUTH_KUBECONFIG'), true) }}"
-    _netapp_kubectl_options: >-
-      {{ (['--kubeconfig', _netapp_sc_kubeconfig] if _netapp_sc_kubeconfig else [])
-         + (['--insecure-skip-tls-verify'] if storage_provider_target_kubeconfig_insecure | default(false) | bool else []) }}
+    # Preserve argument boundaries even for paths with whitespace or newlines.
+    _netapp_kubectl_options: "{{ _netapp_worker_options.stdout.split('\u0000')[:-1] }}"
     _netapp_list_sc: >-
       {{ ['kubectl', 'get', 'storageclasses.storage.k8s.io', '--no-headers', '-o', 'custom-columns=NAME:.metadata.name'] + _netapp_kubectl_options }}
     _netapp_expected_sc_names: "{{ _netapp_expected_sc_entries | map(attribute='name') | list }}"
   block:
+    - name: Resolve Kubernetes client options on the worker
+      ansible.builtin.shell: |
+        set -eu
+        # kubectl does not consume separate Python client credential overrides.
+        # Never substitute the file or pod identity for a different requested identity.
+        if [ -n "${K8S_AUTH_API_KEY:+x}${K8S_AUTH_USERNAME:+x}${K8S_AUTH_PASSWORD:+x}" ] ||
+           [ -n "${K8S_AUTH_IMPERSONATE_USER:+x}${K8S_AUTH_IMPERSONATE_GROUPS:+x}" ]; then
+          echo 'Supply Kubernetes credentials and impersonation through the target kubeconfig' >&2
+          exit 1
+        fi
+        config=${NETAPP_TARGET_KUBECONFIG:-${K8S_AUTH_KUBECONFIG:-}}
+        incluster=false
+        if [ -z "$config" ] && [ -z "${K8S_AUTH_CONTEXT:-}" ] &&
+           [ -n "${KUBERNETES_SERVICE_HOST:-}" ] && [ -n "${KUBERNETES_SERVICE_PORT:-}" ] &&
+           [ -s /var/run/secrets/kubernetes.io/serviceaccount/token ] &&
+           [ -s /var/run/secrets/kubernetes.io/serviceaccount/ca.crt ]; then
+          # Like the Python client, prefer the pod service account to an ambient CLI config.
+          set -- --kubeconfig /dev/null
+          incluster=true
+          case "$KUBERNETES_SERVICE_HOST" in
+            *:*) server="https://[$KUBERNETES_SERVICE_HOST]:$KUBERNETES_SERVICE_PORT" ;;
+            *) server="https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT" ;;
+          esac
+        else
+          set --
+          if [ -n "$config" ]; then set -- --kubeconfig "$config"; fi
+          if [ -n "${K8S_AUTH_CONTEXT:-}" ]; then set -- "$@" --context "$K8S_AUTH_CONTEXT"; fi
+          # An empty kubeconfig must fail here, before client-go can fall back to the pod.
+          server=$(kubectl "$@" config view --minify -o 'jsonpath={.clusters[0].cluster.server}')
+          if [ -z "$server" ]; then echo 'Selected kubeconfig has no API server' >&2; exit 1; fi
+        fi
+        host=${K8S_AUTH_HOST:-}
+        if [ -n "$host" ] && [ "${host%/}" != "${server%/}" ]; then
+          echo 'K8S_AUTH_HOST and the selected Kubernetes configuration target different API servers' >&2
+          exit 1
+        fi
+        cert=${K8S_AUTH_CLIENT_CERT:-${K8S_AUTH_CERT_FILE:-}}
+        key=${K8S_AUTH_CLIENT_KEY:-${K8S_AUTH_KEY_FILE:-}}
+        if [ -n "$cert" ]; then set -- "$@" --client-certificate "$cert"; fi
+        if [ -n "$key" ]; then set -- "$@" --client-key "$key"; fi
+        ca=${K8S_AUTH_CA_CERT:-${K8S_AUTH_SSL_CA_CERT:-}}
+        verify=${K8S_AUTH_VALIDATE_CERTS:-${K8S_AUTH_VERIFY_SSL:-}}
+        if [ "$NETAPP_TARGET_INSECURE" = true ]; then verify=false; fi
+        case "$(printf '%s' "$verify" | tr '[:upper:]' '[:lower:]')" in
+          0|false|no) set -- "$@" --insecure-skip-tls-verify ;;
+          *)
+            if [ -n "$verify" ] && [ -z "$ca" ] && [ "$incluster" = false ]; then
+              # client-go cannot clear an insecure kubeconfig with the false flag alone.
+              insecure=$(kubectl "$@" config view --minify -o 'jsonpath={.clusters[0].cluster.insecure-skip-tls-verify}')
+              if [ "$insecure" = true ]; then ca=$("$NETAPP_PYTHON" -m certifi); fi
+            fi
+            if [ -n "$ca" ]; then set -- "$@" --certificate-authority "$ca"; fi
+            if [ -n "$verify" ]; then set -- "$@" --insecure-skip-tls-verify=false; fi ;;
+        esac
+        if [ "$#" -gt 0 ]; then printf '%s\0' "$@"; fi
+      environment:
+        NETAPP_TARGET_KUBECONFIG: "{{ storage_provider_target_kubeconfig | default('', true) }}"
+        NETAPP_TARGET_INSECURE: "{{ (storage_provider_target_kubeconfig_insecure | default(false) | bool) | ternary('true', 'false') }}"
+        NETAPP_PYTHON: "{{ ansible_python_interpreter | default(ansible_playbook_python) }}"
+      register: _netapp_worker_options
+      changed_when: false
+      check_mode: false
+
     - name: Read StorageClass names on the target cluster
       ansible.builtin.command:
         argv: "{{ _netapp_list_sc }}"
+        expand_argument_vars: false
       register: _netapp_initial_sc
       changed_when: false
       check_mode: false
@@ -224,6 +285,7 @@
     - name: Determine missing StorageClasses
       ansible.builtin.set_fact:
         _netapp_missing_sc_names: "{{ _netapp_expected_sc_names | difference(_netapp_initial_sc.stdout_lines) }}"
+        _netapp_planned_sc_names: []
 
     - name: Reconcile Trident resources and StorageClasses for each dispatched backend
       ansible.builtin.include_tasks: _ensure_storage_class_backend.yaml
@@ -235,13 +297,16 @@
     - name: Read StorageClass names after backend provisioning
       ansible.builtin.command:
         argv: "{{ _netapp_list_sc }}"
+        expand_argument_vars: false
       register: _netapp_completed_sc
       changed_when: false
       check_mode: false
 
     - name: Require all requested StorageClasses at completion
       vars:
-        _netapp_missing_at_completion: "{{ _netapp_expected_sc_names | difference(_netapp_completed_sc.stdout_lines) | sort }}"
+        _netapp_missing_at_completion: >-
+          {{ _netapp_expected_sc_names | difference(_netapp_completed_sc.stdout_lines)
+             | difference(_netapp_planned_sc_names) | sort }}
       ansible.builtin.assert:
         that:
           - _netapp_missing_at_completion | length == 0

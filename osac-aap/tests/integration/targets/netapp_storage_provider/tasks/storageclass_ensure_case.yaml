@@ -139,6 +139,26 @@
               - "ansible_failed_result.msg == 'NetApp StorageClasses missing at completion: ' ~ _raced"
               - storage_provider_storage_class_names == []
 
+    - name: Plan recreation of the missing class in check mode
+      ansible.builtin.include_tasks:
+        file: dispatch.yaml
+        apply:
+          check_mode: true
+
+    - name: Read the planned class after check mode
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: "{{ _raced }}"
+      register: _planned_class
+
+    - name: Check that the plan returned all tier names and issued only reads
+      ansible.builtin.assert:
+        that:
+          - _planned_class.resources | length == 0
+          - storage_provider_storage_class_names | map(attribute='name') | list == _names
+          - lookup('ansible.builtin.file', _sc_fixture_dir.path ~ '/verbs').splitlines()[6:] == ['get', 'get', 'get', 'get']
+
   always:
     - name: Remove the test claim before the teardown cases
       kubernetes.core.k8s:

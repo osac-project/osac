@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
@@ -126,6 +127,48 @@ var _ = Describe("Storage tier resolver", func() {
 			Expect(err).NotTo(HaveOccurred())
 		}
 	})
+
+	// hasStorageTierNotFoundReason returns whether err carries the ErrorInfo
+	// reason that marks a missing storage tier.
+	hasStorageTierNotFoundReason := func(err error) bool {
+		for _, detail := range grpcstatus.Convert(err).Details() {
+			info, ok := detail.(*errdetails.ErrorInfo)
+			if ok && info.GetReason() == "STORAGE_TIER_NOT_FOUND" && info.GetDomain() == "osac" {
+				return true
+			}
+		}
+		return false
+	}
+
+	It("marks a missing tier with a structured reason", func() {
+		requestCtx, _ := begin()
+		_, err := resolver(requestCtx, "no-such-tier")
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		Expect(hasStorageTierNotFoundReason(err)).To(BeTrue(), "error details: %v", grpcstatus.Convert(err).Details())
+	})
+
+	It("keeps the missing tier reason through Volume creation", func() {
+		requestCtx, _ := begin()
+		_, err := pool.Exec(testCtx, `delete from storage_tiers where id = 'tier'`)
+		Expect(err).NotTo(HaveOccurred())
+		err = createVolume(requestCtx)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		Expect(hasStorageTierNotFoundReason(err)).To(BeTrue(), "error details: %v", grpcstatus.Convert(err).Details())
+	})
+
+	DescribeTable("gives other resolution errors no missing tier reason", func(sql string) {
+		_, err := pool.Exec(testCtx, sql)
+		Expect(err).NotTo(HaveOccurred())
+		requestCtx, _ := begin()
+		_, err = resolver(requestCtx, "tier")
+		Expect(err).To(HaveOccurred())
+		Expect(hasStorageTierNotFoundReason(err)).To(BeFalse())
+	},
+		Entry("inactive tier", `update storage_tiers set data['status']['state'] = '"STORAGE_TIER_STATE_UNSPECIFIED"'`),
+		Entry("no associations", `update storage_tiers set data['spec']['backends'] = '[]'`),
+		Entry("missing backend", `update storage_tiers set data['spec']['backends'] = '[{"backend_id":"missing"}]'`),
+		Entry("deleting tier", `update storage_tiers set finalizers = array['test']; update storage_tiers set deletion_timestamp = now()`),
+	)
 
 	It("preserves provider and protocol resolution", func() {
 		requestCtx, tx := begin()
@@ -290,6 +333,7 @@ var _ = Describe("Storage tier resolver", func() {
 		var createErr error
 		Eventually(result, 5*time.Second).Should(Receive(&createErr))
 		Expect(grpcstatus.Code(createErr)).To(Equal(expected))
+		Expect(hasStorageTierNotFoundReason(createErr)).To(Equal(expected == grpccodes.NotFound))
 		Expect(createTx.End(createCtx)).To(Succeed())
 		var count int
 		Expect(pool.QueryRow(testCtx, `select count(*) from volumes`).Scan(&count)).To(Succeed())

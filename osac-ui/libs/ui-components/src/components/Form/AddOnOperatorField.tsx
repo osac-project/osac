@@ -3,11 +3,10 @@ import {
   Alert,
   Button,
   Content,
-  Flex,
-  FlexItem,
   FormGroup,
   Label,
   LabelGroup,
+  Pagination,
   Stack,
   StackItem,
 } from '@patternfly/react-core';
@@ -218,36 +217,30 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
             />
           </StackItem>
         )}
-        {!pageQuery.error && !pageLoading && !pageOutOfRange && total > PAGE_SIZE ? (
-          <StackItem>
-            <Flex alignItems={{ default: 'alignItemsCenter' }} gap={{ default: 'gapSm' }}>
-              <FlexItem>
-                <Button
-                  variant="secondary"
-                  isDisabled={page === 1}
-                  onClick={() => setPage(page - 1)}
-                >
-                  {t('Previous page')}
-                </Button>
-              </FlexItem>
-              <FlexItem>
-                {t('Page {{page}} of {{pages}}', {
-                  page,
-                  pages: Math.ceil(total / PAGE_SIZE),
-                })}
-              </FlexItem>
-              <FlexItem>
-                <Button
-                  variant="secondary"
-                  isDisabled={page * PAGE_SIZE >= total}
-                  onClick={() => setPage(page + 1)}
-                >
-                  {t('Next page')}
-                </Button>
-              </FlexItem>
-            </Flex>
-          </StackItem>
-        ) : null}
+        <StackItem>
+          <Pagination
+            widgetId="catalog-add-on-operators"
+            isStatic
+            itemCount={total}
+            page={page}
+            perPage={PAGE_SIZE}
+            perPageOptions={[]}
+            isDisabled={pageLoading || pageOutOfRange || Boolean(pageQuery.error)}
+            titles={{
+              paginationAriaLabel: t('Add-on operator pagination'),
+              currPageAriaLabel: t('Current page'),
+              toFirstPageAriaLabel: t('First page'),
+              toPreviousPageAriaLabel: t('Previous page'),
+              toNextPageAriaLabel: t('Next page'),
+              toLastPageAriaLabel: t('Last page'),
+              ofWord: t('of'),
+            }}
+            onSetPage={(event, nextPage) => {
+              event.preventDefault();
+              setPage(nextPage);
+            }}
+          />
+        </StackItem>
       </Stack>
     </FormGroup>
   );

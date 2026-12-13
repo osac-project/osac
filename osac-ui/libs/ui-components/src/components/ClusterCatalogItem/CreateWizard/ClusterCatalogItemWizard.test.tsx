@@ -432,7 +432,11 @@ describe('ClusterCatalogItemWizard', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
     expect(await screen.findByRole('checkbox', { name: 'Operator 0' })).toBeInTheDocument();
-    expect(screen.getByText('Page 1 of 101')).toBeInTheDocument();
+    const pagination = screen.getByRole('navigation', { name: 'Add-on operator pagination' });
+    expect(within(pagination).getByRole('spinbutton', { name: 'Current page' })).toHaveAttribute(
+      'max',
+      '101',
+    );
     expect(onList.mock.calls.map(([request]) => request)).toEqual([
       expect.objectContaining({ limit: 10, offset: 0 }),
     ]);
@@ -446,6 +450,7 @@ describe('ClusterCatalogItemWizard', () => {
       'Operator 1000',
     );
     const result = await screen.findByRole('checkbox', { name: 'Operator 1000' });
+    expect(within(pagination).getByRole('button', { name: 'Next page' })).toBeDisabled();
     expect(onList).toHaveBeenLastCalledWith(
       expect.objectContaining({
         filter:
@@ -573,6 +578,8 @@ describe('ClusterCatalogItemWizard', () => {
     expect(screen.queryByText('No add-on operators available')).not.toBeInTheDocument();
     release();
     expect(await screen.findByText('No add-on operators available')).toBeInTheDocument();
+    const pagination = screen.getByRole('navigation', { name: 'Add-on operator pagination' });
+    expect(within(pagination).getByRole('button', { name: 'Next page' })).toBeDisabled();
   });
 
   it('explains incompatible and excluded choices beside disabled controls', async () => {

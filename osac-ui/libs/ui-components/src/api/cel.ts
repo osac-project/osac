@@ -14,7 +14,7 @@ type StringKeys<T> = Extract<KnownKeys<T>, string>;
 type PreviousDepth = [never, 0, 1, 2, 3, 4, 5];
 
 /** Dot-separated paths to fields of a resource that can be addressed by CEL. */
-export type CelFieldPath<T, Depth extends number = 5> = Depth extends 0
+type CelFieldPath<T, Depth extends number = 5> = Depth extends 0
   ? never
   : T extends readonly unknown[]
     ? never
@@ -41,7 +41,7 @@ type CelPredicate<T> =
   | ((builder: CelBuilder<T>) => CelFilter<T> | EmptyCelFilter | undefined);
 type OptionalCelPredicate<T> = CelPredicate<T> | undefined;
 
-export interface CelBuilder<T> {
+interface CelBuilder<T> {
   /** Selects a generated TypeScript resource field and emits its snake_case CEL path. */
   field: <Path extends CelFieldPath<T>>(path: Path) => CelField<T, CelFieldValue<T, Path>>;
   /** Matches only when every predicate matches. Emits an empty filter when no predicates are supplied. */

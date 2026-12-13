@@ -9,10 +9,7 @@ import {
   InstanceTypesDetailPage,
   InstanceTypesMainPage,
 } from '../../locators/instance_types';
-import {
-  instanceTypeLifecycleActionsByState,
-  instanceTypeLifecycleNextState,
-} from '../../ui-components/src/components/InstanceType/instanceTypeLifecycle';
+import { instanceTypeLifecycleActionsByState } from '../../ui-components/src/components/InstanceType/instanceTypeLifecycle';
 
 export interface InstanceTypeGpu {
   count: number;
@@ -34,6 +31,15 @@ const lifecycleActionLocators: Record<InstanceTypeMenuAction, MenuItemLocator> =
   Obsolete: InstanceTypesActionsMenu.obsolete,
   Reactivate: InstanceTypesActionsMenu.reactivate,
   Delete: InstanceTypesActionsMenu.delete,
+};
+
+const instanceTypeLifecycleNextState: Record<
+  InstanceTypeLifecycleAction,
+  InstanceTypeLifecycleState
+> = {
+  Deprecate: 'Deprecated',
+  Obsolete: 'Obsolete',
+  Reactivate: 'Active',
 };
 
 const allMenuActions: readonly InstanceTypeMenuAction[] = [

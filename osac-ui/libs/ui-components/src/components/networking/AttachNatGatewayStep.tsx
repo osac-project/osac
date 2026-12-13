@@ -12,7 +12,7 @@ import NameField from '../Form/NameField';
 import OsacForm from '../Form/OsacForm';
 import { SelectField } from '../Form/SelectField';
 
-export interface AttachNatGatewayStepProps {
+interface AttachNatGatewayStepProps {
   virtualNetwork: AttachNatGatewayVirtualNetwork;
   isLoadingExternalIps: boolean;
   externalIpsError: unknown;

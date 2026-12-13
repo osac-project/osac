@@ -12,7 +12,7 @@ import { CatalogItemDetailContent } from '../../CatalogItem/Details/CatalogItemD
 import CatalogItemDetails from '../../CatalogItem/Details/CatalogItemDetails';
 import ResourceDetailsPage from '../../Resource/ResourceDetailsPage';
 
-export const BareMetalInstanceCatalogItemDetailPage = () => {
+const BareMetalInstanceCatalogItemDetailPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id = '' } = useParams() as { id: string };

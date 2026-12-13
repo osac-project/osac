@@ -44,7 +44,7 @@ export interface BareMetalInstanceWizardValues {
   };
 }
 
-export const getBareMetalNetworkAttachment = (catalogItem?: BareMetalInstanceCatalogItem) => {
+const getBareMetalNetworkAttachment = (catalogItem?: BareMetalInstanceCatalogItem) => {
   if (!catalogItem) {
     return networkAttachmentFieldsFromPolicy(undefined);
   }

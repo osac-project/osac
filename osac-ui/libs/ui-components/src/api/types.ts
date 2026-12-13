@@ -1,5 +1,3 @@
-import { UseQueryOptions } from '@tanstack/react-query';
-
 import { type CelFilter } from './cel';
 
 /**
@@ -7,7 +5,7 @@ import { type CelFilter } from './cel';
  * route here first — unknown strings are rejected at compile time everywhere
  * a query key is constructed or used for cache operations.
  */
-export type ApiRoute =
+type ApiRoute =
   | 'v1/compute_instances'
   | 'v1/compute_instance_templates'
   | 'v1/compute_instance_catalog_items'
@@ -48,18 +46,11 @@ export type ApiRoute =
  * The QueryClient in the app constructs the URL as:
  *   /<baseUrl>/<pathParams[0]>/<pathParams[1]>?<queryParams>
  */
-export type ApiQueryKey = [
+type ApiQueryKey = [
   baseUrl: ApiRoute,
   pathParams?: (string | number | undefined)[] | undefined,
   queryParams?: Record<string, unknown>,
 ];
-
-export type UseApiQueryOptions<TQueryFnData, TError, TData> = Omit<
-  UseQueryOptions<TQueryFnData, TError, TData, ApiQueryKey>,
-  'queryKey' | 'meta'
-> & {
-  queryKey: ApiQueryKey;
-};
 
 /**
  * Type-safe factory for query keys used in cache operations
@@ -87,8 +78,6 @@ export const apiQueryKey = (
   }
   return [baseUrl];
 };
-
-export type ApiQueryParams = Record<string, string | number | boolean | null | undefined>;
 
 export type ListParams = {
   filter?: CelFilter;

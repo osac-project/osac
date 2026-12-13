@@ -1,9 +1,9 @@
 import type { TFunction } from 'i18next';
 import * as Yup from 'yup';
 
-export const INT32_MIN = -(2 ** 31);
+const INT32_MIN = -(2 ** 31);
 export const INT32_MAX = 2 ** 31 - 1;
-export const INT64_MIN = -(1n << 63n);
+const INT64_MIN = -(1n << 63n);
 export const INT64_MAX = (1n << 63n) - 1n;
 
 // protobuf int64

@@ -13,7 +13,7 @@ import type {
 } from './AttachNatGatewayWizard.types';
 import { useTranslation } from '../../hooks/useTranslation';
 
-export interface AttachNatGatewayReviewStepProps {
+interface AttachNatGatewayReviewStepProps {
   virtualNetwork: AttachNatGatewayVirtualNetwork;
   externalIpOptions: AttachNatGatewayExternalIpOption[];
 }

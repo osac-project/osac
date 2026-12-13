@@ -31,10 +31,7 @@ interface SecurityGroupRuleRowsProps {
   icmpRejected?: boolean;
 }
 
-export const SecurityGroupRuleRows = ({
-  direction,
-  icmpRejected = false,
-}: SecurityGroupRuleRowsProps) => {
+const SecurityGroupRuleRows = ({ direction, icmpRejected = false }: SecurityGroupRuleRowsProps) => {
   const { t } = useTranslation();
   const { values } = useFormikContext<SecurityGroupRulesFormValues>();
 

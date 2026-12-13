@@ -16,7 +16,7 @@ import {
   provisioningFieldValue,
 } from '../../ProvisioningWizard/fields/provisioningFieldValue';
 
-export interface ComputeInstanceNetworkingValues {
+interface ComputeInstanceNetworkingValues {
   networkAttachment: ProvisioningFieldValue<NetworkAttachmentFormFields>;
   autoExternalIpAttachment: ProvisioningFieldValue<boolean>;
 }
@@ -79,7 +79,7 @@ export const VM_SSH_KEY_FORM_PATH = 'spec.sshKey';
 export const VM_DISK_IMAGE_FORM_PATH = 'spec.diskImage';
 export const VM_USER_DATA_FORM_PATH = 'spec.userData';
 
-export const getComputeInstanceNetworkAttachment = (
+const getComputeInstanceNetworkAttachment = (
   catalogItem?: ComputeInstanceCatalogItem,
 ): ProvisioningFieldValue<NetworkAttachmentFormFields> => {
   if (!catalogItem) {

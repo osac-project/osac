@@ -13,7 +13,7 @@ export interface OperatorReferenceValue {
 export const operatorDisplayName = (operator: AddOnOperator): string =>
   operator.title || operator.metadata?.name || operator.id;
 
-export const operatorReference = (operator: AddOnOperator): OperatorReferenceValue => ({
+const operatorReference = (operator: AddOnOperator): OperatorReferenceValue => ({
   id: operator.id,
   name: operator.metadata?.name || '',
   project: operator.metadata?.project || '',

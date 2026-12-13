@@ -11,7 +11,7 @@ const isRecursible = (value: unknown): value is Record<string, unknown> =>
 const isOneofField = (value: unknown): value is { case: string; value: unknown } =>
   isRecursible(value) && typeof value.case === 'string' && 'value' in value;
 
-export interface BuildUpdateMaskPathsOptions {
+interface BuildUpdateMaskPathsOptions {
   schema?: DescMessage;
 }
 

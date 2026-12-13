@@ -46,7 +46,7 @@ export const catalogGeneralValues = (): CatalogGeneralValues => ({
 });
 
 /** Shape shared by all catalog item kinds, used to prefill `CatalogGeneralValues` for edit. */
-export interface CatalogItemGeneralLike {
+interface CatalogItemGeneralLike {
   description?: string;
   metadata?: {
     name?: string;

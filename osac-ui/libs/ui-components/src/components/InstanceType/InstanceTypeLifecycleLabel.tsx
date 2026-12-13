@@ -8,7 +8,7 @@ import {
   ResourceLifecycleLabelProps,
 } from '../Resource/ResourceLifecycleLabel';
 
-export interface InstanceTypeLifecycleLabelProps {
+interface InstanceTypeLifecycleLabelProps {
   state?: InstanceTypeState;
 }
 

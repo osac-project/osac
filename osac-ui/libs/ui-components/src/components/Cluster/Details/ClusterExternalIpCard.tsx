@@ -33,7 +33,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import { displayValue } from '../../../utils/detailFormatters';
 import QueryErrorState from '../../Resource/QueryErrorState';
 
-export interface ClusterEndpointAttachments {
+interface ClusterEndpointAttachments {
   api: ExternalIPAttachment | undefined;
   ingress: ExternalIPAttachment | undefined;
 }
@@ -57,7 +57,7 @@ export const groupAttachmentsByEndpoint = (
   return { api, ingress };
 };
 
-export interface ClusterExternalIpCardProps {
+interface ClusterExternalIpCardProps {
   cluster: Cluster;
   onAttach: (endpoint: ExternalIPAttachmentEndpoint) => void;
   onDetach: (attachment: ExternalIPAttachment) => void;

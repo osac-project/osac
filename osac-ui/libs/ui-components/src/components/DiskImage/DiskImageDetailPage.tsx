@@ -42,7 +42,7 @@ import { ResourceDetailHeader } from '../Resource/ResourceDetailHeader';
 import { ResourceDetailsPageError } from '../Resource/ResourceDetailsPageError';
 import { ResourceDetailsPageLoading } from '../Resource/ResourceDetailsPageLoading';
 
-export const DISK_IMAGES_LIST_ROUTE = '/admin/infrastructure/disk-images';
+const DISK_IMAGES_LIST_ROUTE = '/admin/infrastructure/disk-images';
 
 interface DiskImageDetailActionsProps {
   diskImage: DiskImage;

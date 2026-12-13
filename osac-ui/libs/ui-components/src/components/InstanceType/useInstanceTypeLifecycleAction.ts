@@ -17,7 +17,7 @@ import {
 } from '../Resource/getResourceLifecycleActions';
 import { useToast } from '../Toast/useToast';
 
-export type InstanceTypeLifecycleAction = Exclude<InstanceTypeState, InstanceTypeState.UNSPECIFIED>;
+type InstanceTypeLifecycleAction = Exclude<InstanceTypeState, InstanceTypeState.UNSPECIFIED>;
 
 const stateValueByLabel: Record<InstanceTypeLifecycleState, InstanceTypeState> = {
   Unspecified: InstanceTypeState.UNSPECIFIED,

@@ -5,7 +5,7 @@ import { isContextProvider, useResolvedExtensions } from '@osac/extensions';
 import ErrorBoundary from '@osac/ui-components/components/ErrorBoundary/ErrorBoundary';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-export interface FederatedContextProvidersProps {
+interface FederatedContextProvidersProps {
   children?: ReactNode;
 }
 

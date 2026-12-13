@@ -6,13 +6,13 @@ import type {
 
 import { type CelFilter, cel } from '../cel';
 
-export type CatalogListFilterCriteria = {
+type CatalogListFilterCriteria = {
   search?: string;
   published?: 'published' | 'unpublished';
   tenant?: string;
 };
 
-export type CatalogListResource =
+type CatalogListResource =
   | BareMetalInstanceCatalogItem
   | ClusterCatalogItem
   | ComputeInstanceCatalogItem;

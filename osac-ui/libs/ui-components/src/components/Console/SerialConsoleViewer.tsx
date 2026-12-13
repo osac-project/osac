@@ -10,7 +10,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import './SerialConsoleViewer.css';
 import '@xterm/xterm/css/xterm.css';
 
-export interface SerialConsoleViewerHandle {
+interface SerialConsoleViewerHandle {
   focus: () => void;
   pasteFromClipboard: () => Promise<void>;
 }

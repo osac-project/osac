@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Protocol, type SecurityGroup, SecurityGroupState, VirtualNetworkState } from '@osac/types';
 
-import { SecurityGroupDetailPage } from './SecurityGroupDetailPage';
+import SecurityGroupDetailPage from './SecurityGroupDetailPage';
 import * as resourceApi from '../../api/use-resource';
 
 vi.mock('../../api/use-resource', async (importOriginal) => {

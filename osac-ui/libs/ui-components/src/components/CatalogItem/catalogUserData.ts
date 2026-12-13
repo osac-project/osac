@@ -7,7 +7,7 @@ import {
   provisioningFieldValue,
 } from '../ProvisioningWizard/fields/provisioningFieldValue';
 
-export interface CatalogUserDataValue {
+interface CatalogUserDataValue {
   source: 'inline' | 'secret';
   value: string;
 }
@@ -47,7 +47,7 @@ const readCatalogUserDataValue = (value: UserDataSource | undefined): CatalogUse
   return emptyCatalogUserDataValue;
 };
 
-export const catalogUserDataFieldFromPolicy = (
+const catalogUserDataFieldFromPolicy = (
   policy: CatalogFieldPolicyLike<UserDataSource>,
 ): ProvisioningFieldValue<CatalogUserDataValue> => {
   const field = getFieldFromCatalogItemPolicy<UserDataSource | undefined>(policy, undefined);

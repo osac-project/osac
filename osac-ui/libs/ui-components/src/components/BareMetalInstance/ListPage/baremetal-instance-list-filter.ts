@@ -12,7 +12,7 @@ const POWER_STATE_TO_INSTANCE_STATE: Record<BareMetalPowerStateFilter, BareMetal
   failing: BareMetalInstanceState.FAILED,
 };
 
-export type BareMetalListFilterCriteria = {
+type BareMetalListFilterCriteria = {
   search?: string;
   powerState?: BareMetalPowerStateFilter;
   instanceType?: string;

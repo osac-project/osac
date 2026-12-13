@@ -94,5 +94,3 @@ export const getClusterCatalogItemInitialValues = (
     serviceCidr: provisioningFieldValue(serviceCidr.value ?? '', serviceCidr.locked),
   };
 };
-
-export type { ClusterNodeSetRow };

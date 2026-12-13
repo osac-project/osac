@@ -5,7 +5,7 @@ import type { InstanceType } from '@osac/types';
 import { formatInstanceTypeDisplayName } from './utils';
 import { useTranslation } from '../../hooks/useTranslation';
 
-export interface VmInstanceTypeLabelProps {
+interface VmInstanceTypeLabelProps {
   instanceType?: InstanceType;
   /** Fallback when `isLoading` is false but `instanceType` is unset (catalog lookup not found). */
   instanceTypeId?: string;

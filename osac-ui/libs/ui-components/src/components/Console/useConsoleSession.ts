@@ -34,7 +34,7 @@ import { useTranslation } from '../../hooks/useTranslation';
  * - 'generic': anything else (ticket creation failed, or an established connection later
  *   dropped) — there is no reason to suspect another session, so no action is offered.
  */
-export type ConsoleErrorKind = 'generic' | 'possibleConflict' | 'siblingTabConflict' | 'viewer';
+type ConsoleErrorKind = 'generic' | 'possibleConflict' | 'siblingTabConflict' | 'viewer';
 
 export interface UseConsoleSessionParams {
   resourceType: ConsoleResourceType;

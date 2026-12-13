@@ -55,7 +55,7 @@ export const vmPowerStateFilterLabel = (filter: VmPowerStateFilter, t: TFunction
   }
 };
 
-export type VmListFilterCriteria = {
+type VmListFilterCriteria = {
   search?: string;
   powerState?: VmPowerStateFilter;
   instanceType?: string;

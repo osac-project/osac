@@ -35,12 +35,12 @@ import { resourceNameSchema } from '../../validation/resource-name';
 import { FieldValidationProvider } from '../Form/FieldValidationContext';
 import { OSACWizardFooter } from '../Wizard/OSACWizardFooter';
 
-export interface AttachNatGatewayWizardProps {
+interface AttachNatGatewayWizardProps {
   virtualNetwork: AttachNatGatewayVirtualNetwork;
   onClose: () => void;
 }
 
-export const attachNatGatewayStepHasErrors = (
+const attachNatGatewayStepHasErrors = (
   stepId: string,
   errors: FormikErrors<AttachNatGatewayFormValues>,
 ): boolean => {

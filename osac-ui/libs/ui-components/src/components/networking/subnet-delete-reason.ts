@@ -5,7 +5,7 @@ import { type Subnet, SubnetState } from '@osac/types';
 import { networkingResourceOrigin } from './networking-resource-origin';
 import { defaultResourceDeleteReason } from '../../utils/networking';
 
-export interface SubnetDeleteGuard {
+interface SubnetDeleteGuard {
   canDelete: boolean;
   disabledReason?: string;
 }

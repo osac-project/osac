@@ -5,7 +5,7 @@ import { useCreateResource, useInvalidateServiceQueries } from '../../../api/use
 import { useTranslation } from '../../../hooks/useTranslation';
 import ExternalIpAttachModal from '../../ExternalIp/AttachExternalIpModal';
 
-export interface AttachExternalIpModalProps {
+interface AttachExternalIpModalProps {
   cluster: Cluster;
   endpoint: ExternalIPAttachmentEndpoint;
   onClose: () => void;

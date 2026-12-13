@@ -15,7 +15,7 @@ import CatalogItemDetails from '../../CatalogItem/Details/CatalogItemDetails';
 import ResourceDetailsPage from '../../Resource/ResourceDetailsPage';
 import CatalogAddOnOperatorSummary from '../CatalogAddOnOperatorSummary';
 
-export const ClusterCatalogItemDetailPage = () => {
+const ClusterCatalogItemDetailPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id = '' } = useParams() as { id: string };

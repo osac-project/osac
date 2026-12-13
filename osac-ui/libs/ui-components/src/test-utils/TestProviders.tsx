@@ -39,7 +39,7 @@ type TestSession = {
   tenantId?: string;
 };
 
-export type TestProvidersProps = {
+type TestProvidersProps = {
   children: ReactNode;
   apiFixtures?: MockApiFixtures;
   transport?: Transport;
@@ -118,7 +118,7 @@ export type RenderWithProvidersOptions = Omit<RenderOptions, 'wrapper'> & {
   queryClient?: QueryClient;
 };
 
-export type RenderWithProvidersResult = RenderResult & {
+type RenderWithProvidersResult = RenderResult & {
   user: UserEvent;
 };
 

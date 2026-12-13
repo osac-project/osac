@@ -85,6 +85,14 @@ certificates, set `OIDC_TLS_CA_FILE` and `FULFILLMENT_TLS_CA_FILE` to the
 appropriate CA bundle paths, or use the development-only
 `OIDC_TLS_INSECURE=1` and `FULFILLMENT_TLS_INSECURE=1` flags.
 
+## Dead code detection
+
+Run `pnpm rev-dep` from `osac-ui/` to find unused files, unused exports
+(including TypeScript types), and imports with missing dependency declarations.
+The UI lint job runs this check through `pnpm lint`.
+The scan skips `apps/e2e-tests`, `apps/playwright`, `libs/locators`,
+`libs/osac-cli`, `libs/test-utils` and the generated `libs/types` workspace.
+
 ## Documentation
 
 | Document | Description |

@@ -9,7 +9,7 @@ import { useShowFieldValidationErrors } from '../FieldValidationContext';
 import { FormFieldHelper, getFormFieldHelperDescribedBy } from '../FormFieldHelper';
 import { useTrimmedInput } from '../useTrimmedInput';
 
-export interface TypeaheadFieldOption {
+interface TypeaheadFieldOption {
   value: string;
   label: string;
 }

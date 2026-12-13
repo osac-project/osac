@@ -10,7 +10,7 @@ import {
   ResourceLifecycleLabelProps,
 } from '../Resource/ResourceLifecycleLabel';
 
-export interface ClusterVersionLifecycleLabelProps {
+interface ClusterVersionLifecycleLabelProps {
   /** The resolved cluster version; the label derives state and deprecation timestamps from its spec. */
   clusterVersion?: ClusterVersion;
 }

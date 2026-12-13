@@ -412,87 +412,95 @@ describe('ClusterCatalogItemWizard', () => {
     expect(screen.getByText('0 selected')).toBeInTheDocument();
   });
 
-  it('searches and pages choices, including keyboard selection', async () => {
-    const operators = Array.from({ length: 11 }, (_, index) =>
+  it('requests the current server page and resets to the first page on search', async () => {
+    const operators = Array.from({ length: 1001 }, (_, index) =>
       create(AddOnOperatorSchema, {
         id: `operator-${index}`,
         title: `Operator ${index}`,
         metadata: { name: `operator-${index}` },
       }),
     );
-    const { user } = renderWizard(undefined, {}, operators);
+    const onList = vi.fn((request: AddOnOperatorsListRequest) => {
+      const offset = request.offset ?? 0;
+      const matches = request.filter ? [operators[1000]] : operators;
+      const items = matches.slice(offset, offset + (request.limit ?? matches.length));
+      return { items, size: items.length, total: matches.length };
+    });
+    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, operators);
     await fillGeneralStep(user, 'my-item');
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
     expect(await screen.findByRole('checkbox', { name: 'Operator 0' })).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: 'Operator 10' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Next page' }));
-    const last = await screen.findByRole('checkbox', { name: 'Operator 10' });
-    last.focus();
-    await user.keyboard('[Space]');
-    expect(last).toBeChecked();
-
-    await user.type(screen.getByRole('textbox', { name: 'Search add-on operators' }), 'oPeRaToR 5');
-    expect(await screen.findByRole('checkbox', { name: 'Operator 5' })).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: 'Operator 10' })).not.toBeInTheDocument();
-  });
-
-  it('loads published operators once for dependencies and reuses them after selection', async () => {
-    const operators = [
-      METRICS,
-      ...Array.from({ length: 99 }, (_, index) =>
-        create(AddOnOperatorSchema, {
-          id: `filler-${index}`,
-          title: `Filler ${index}`,
-        }),
-      ),
-      CORE,
-    ];
-    const onList = vi.fn((request: AddOnOperatorsListRequest) => {
-      const offset = request.offset ?? 0;
-      const items = operators.slice(offset, offset + (request.limit ?? operators.length));
-      return { items, size: items.length, total: operators.length };
-    });
-    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, operators);
-    await fillGeneralStep(user, 'my-item');
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-
-    const metrics = await screen.findByRole('checkbox', { name: 'Metrics' });
-    await user.click(metrics);
-    expect(screen.getByText('2 selected')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Remove Metrics' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
-    expect(onList.mock.calls.map(([request]) => [request.offset, request.limit])).toEqual([
-      [0, 1000],
+    expect(screen.getByText('Page 1 of 101')).toBeInTheDocument();
+    expect(onList.mock.calls.map(([request]) => request)).toEqual([
+      expect.objectContaining({ limit: 10, offset: 0 }),
     ]);
-    await user.type(screen.getByRole('textbox', { name: 'Search add-on operators' }), 'Metrics');
-    expect(screen.getByRole('checkbox', { name: 'Metrics' })).toBeChecked();
-    await user.click(screen.getByRole('button', { name: 'Remove Metrics' }));
-    expect(screen.getByText('1 selected')).toBeInTheDocument();
-    expect(onList).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByRole('checkbox', { name: 'Operator 10' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Operator 0' })).not.toBeInTheDocument();
+    expect(onList).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 10, offset: 10 }));
+
+    await user.type(
+      screen.getByRole('textbox', { name: 'Search add-on operators' }),
+      'Operator 1000',
+    );
+    const result = await screen.findByRole('checkbox', { name: 'Operator 1000' });
+    expect(onList).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        filter:
+          '(this.title.contains("Operator 1000") || this.metadata.name.contains("Operator 1000"))',
+        limit: 10,
+        offset: 0,
+      }),
+    );
+    result.focus();
+    await user.keyboard('[Space]');
+    expect(result).toBeChecked();
   });
 
-  it('does not offer selections when published operators exceed the list limit', async () => {
-    const operators = Array.from({ length: 1001 }, (_, index) =>
-      create(AddOnOperatorSchema, { id: `operator-${index}`, title: `Operator ${index}` }),
-    );
-    const onList = vi.fn((request: AddOnOperatorsListRequest) => {
-      const items = operators.slice(
-        request.offset ?? 0,
-        (request.offset ?? 0) + (request.limit ?? 0),
-      );
-      return { items, size: items.length, total: operators.length };
+  it('batches off-page dependencies and reuses their metadata when selection changes', async () => {
+    const relay = create(AddOnOperatorSchema, {
+      id: 'relay',
+      title: 'Relay',
+      metadata: { name: 'relay' },
+      dependencies: [{ id: 'storage' }],
     });
-    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList }, operators);
+    const metrics = create(AddOnOperatorSchema, {
+      id: METRICS.id,
+      title: METRICS.title,
+      metadata: METRICS.metadata,
+      dependencies: [...METRICS.dependencies, { id: 'relay' }],
+    });
+    const storage = create(AddOnOperatorSchema, {
+      id: 'storage',
+      title: 'Storage',
+      metadata: { name: 'storage' },
+    });
+    const onList = vi.fn((request: AddOnOperatorsListRequest) => {
+      const items = !request.filter
+        ? [metrics]
+        : request.filter.includes('"storage"')
+          ? [storage]
+          : [CORE, relay];
+      return { items, size: items.length, total: request.filter ? items.length : 101 };
+    });
+    const { user } = renderWizard(undefined, { onAddOnOperatorList: onList });
     await fillGeneralStep(user, 'my-item');
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
-    expect(await screen.findByText('Could not load all add-on operators')).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: 'Operator 0' })).not.toBeInTheDocument();
-    expect(onList).toHaveBeenCalledOnce();
+    await user.click(await screen.findByRole('checkbox', { name: 'Metrics' }));
+    expect(screen.getByText('4 selected')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Core' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Storage' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove Metrics' }));
+    expect(screen.getByText('3 selected')).toBeInTheDocument();
+    expect(onList.mock.calls.map(([request]) => request)).toEqual([
+      expect.objectContaining({ limit: 10, offset: 0 }),
+      expect.objectContaining({ filter: '(this.id in ["core", "relay"])' }),
+      expect.objectContaining({ filter: '(this.id in ["storage"])' }),
+    ]);
   });
 
   it('loads operators with protobuf timestamps', async () => {

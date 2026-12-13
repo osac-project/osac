@@ -199,7 +199,50 @@ var _ = Describe("ComputeInstance CEL Validation", func() {
 		})
 	})
 
+	DescribeTable("Image checksum validation", func(sourceType osacv1alpha1.ImageSourceType, digest string, valid bool) {
+		instance := createValidInstance("test-image-checksum")
+		instance.Spec.Image.SourceType = sourceType
+		instance.Spec.Image.SHA256Digest = digest
+		if sourceType == osacv1alpha1.ImageSourceTypeHTTPURL {
+			instance.Spec.Image.SourceRef = "https://images.example.com/fedora.qcow2"
+		}
+		err := k8sClient.Create(ctx, instance)
+		if valid {
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), instance)).To(Succeed())
+			Expect(instance.Spec.Image.SHA256Digest).To(Equal(digest))
+		} else {
+			Expect(apierrors.IsInvalid(err)).To(BeTrue(), "validation error: %v", err)
+			Expect(err.Error()).To(ContainSubstring("sha256Digest"))
+		}
+	},
+		Entry("registry image without a digest", osacv1alpha1.ImageSourceTypeRegistry, "", true),
+		Entry("HTTP image with a lowercase digest", osacv1alpha1.ImageSourceTypeHTTPURL,
+			"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", true),
+		Entry("HTTP image with an uppercase digest", osacv1alpha1.ImageSourceTypeHTTPURL,
+			"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF", true),
+		Entry("HTTP image without a digest", osacv1alpha1.ImageSourceTypeHTTPURL, "", false),
+		Entry("HTTP image with a short digest", osacv1alpha1.ImageSourceTypeHTTPURL, "0123456789abcdef", false),
+		Entry("HTTP image with a non-hexadecimal digest", osacv1alpha1.ImageSourceTypeHTTPURL,
+			"g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", false),
+	)
+
 	Describe("Image immutability", func() {
+		It("should reject changing the HTTP image digest", func() {
+			instance := createValidInstance("test-image-digest-immutable")
+			instance.Spec.Image = osacv1alpha1.ImageSpec{
+				SourceType:   osacv1alpha1.ImageSourceTypeHTTPURL,
+				SourceRef:    "https://images.example.com/fedora.qcow2",
+				SHA256Digest: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			}
+			Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), instance)).To(Succeed())
+			instance.Spec.Image.SHA256Digest = "1123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+			err := k8sClient.Update(ctx, instance)
+			Expect(apierrors.IsInvalid(err)).To(BeTrue())
+			Expect(err.Error()).To(ContainSubstring("image is immutable"))
+		})
+
 		It("should reject changing image sourceRef", func() {
 			instance := createValidInstance("test-image-immutable")
 			Expect(k8sClient.Create(ctx, instance)).To(Succeed())
@@ -222,9 +265,9 @@ var _ = Describe("ComputeInstance CEL Validation", func() {
 			// Fetch latest version
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), instance)).To(Succeed())
 
-			// Try to change image sourceType (even though only "registry" is valid)
-			instance.Spec.Image.SourceType = "registry" // Same value but tests whole struct
-			instance.Spec.Image.SourceRef = "new-ref"   // This should trigger immutability
+			instance.Spec.Image.SourceType = osacv1alpha1.ImageSourceTypeHTTPURL
+			instance.Spec.Image.SourceRef = "https://images.example.com/fedora.qcow2"
+			instance.Spec.Image.SHA256Digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 			err := k8sClient.Update(ctx, instance)
 			Expect(err).To(HaveOccurred())
 			Expect(apierrors.IsInvalid(err)).To(BeTrue())

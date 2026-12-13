@@ -639,6 +639,80 @@ func TestCreateVolume_CreateError(t *testing.T) {
 	}
 }
 
+// A StorageClass naming a storage tier that does not exist gets a message
+// built by the driver from the tier the StorageClass names. Nothing from the
+// fulfillment error reaches the caller.
+func TestCreateVolume_MissingTierNamesTheTier(t *testing.T) {
+	for name, params := range map[string]map[string]string{
+		"osac.tier":  {"osac.tier": "no-such-tier"},
+		"legacy key": {"tier": "no-such-tier"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			vc := &mockVolumeClient{
+				createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+					return nil, status.Error(codes.NotFound, "internal detail from fulfillment")
+				},
+			}
+			_, err := newTestController(vc).CreateVolume(context.Background(), &csi.CreateVolumeRequest{
+				Name:               "pvc-123",
+				VolumeCapabilities: defaultCaps(),
+				Parameters:         params,
+			})
+			assertCode(t, err, codes.NotFound)
+			if got, want := status.Convert(err).Message(), `storage tier "no-such-tier" not found`; got != want {
+				t.Fatalf("error message = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Every other CreateVolume failure keeps the generic message and its code.
+func TestCreateVolume_OtherErrorsStayGeneric(t *testing.T) {
+	for _, code := range []codes.Code{
+		codes.Unavailable, codes.FailedPrecondition, codes.InvalidArgument,
+		codes.ResourceExhausted, codes.PermissionDenied, codes.Unknown,
+	} {
+		t.Run(code.String(), func(t *testing.T) {
+			vc := &mockVolumeClient{
+				createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+					return nil, status.Error(code, `storage tier "gold" is not active`)
+				},
+			}
+			_, err := newTestController(vc).CreateVolume(context.Background(), &csi.CreateVolumeRequest{
+				Name:               "pvc-123",
+				VolumeCapabilities: defaultCaps(),
+				Parameters:         map[string]string{"osac.tier": "gold"},
+			})
+			assertCode(t, err, code)
+			if got, want := status.Convert(err).Message(), "volume provisioning failed"; got != want {
+				t.Fatalf("error message = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A volume that disappears while CreateVolume waits for it is not a missing
+// tier, so the poll keeps the generic message.
+func TestCreateVolume_NotFoundWhilePollingStaysGeneric(t *testing.T) {
+	vc := &mockVolumeClient{
+		createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+			return &fulfillment.VolumeInfo{ID: "vol-1", State: fulfillment.VolumeStateCreating}, nil
+		},
+		getVolumeFn: func(_ context.Context, _ string) (*fulfillment.VolumeInfo, error) {
+			return nil, status.Error(codes.NotFound, "volume not found")
+		},
+	}
+	_, err := newTestController(vc).CreateVolume(context.Background(), &csi.CreateVolumeRequest{
+		Name:               "pvc-123",
+		VolumeCapabilities: defaultCaps(),
+		Parameters:         map[string]string{"osac.tier": "gold"},
+	})
+	assertCode(t, err, codes.NotFound)
+	if got, want := status.Convert(err).Message(), "volume provisioning failed"; got != want {
+		t.Fatalf("error message = %q, want %q", got, want)
+	}
+}
+
 // --- DeleteVolume tests ---
 
 func TestDeleteVolume_Success(t *testing.T) {

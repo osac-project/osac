@@ -541,7 +541,10 @@ def test_management_preflight_rejects_a_local_management_vip(monkeypatch):
     monkeypatch.setattr(
         external_ip.network,
         "link_details",
-        lambda namespace, interface: {"flags": ["UP"]},
+        lambda namespace, interface: {
+            "flags": ["UP"],
+            "ifalias": "osac-vn:11111111-1111-4111-8111-111111111111",
+        },
     )
 
     def run(command, check=True):
@@ -572,3 +575,35 @@ def test_management_record_rejects_a_tenant_interface_wildcard():
         external_ip.ExternalIPProviderError, match="tenant interface is invalid"
     ):
         external_ip._management_record(attachment)
+
+
+def test_management_verifier_accepts_its_own_builder_output():
+    for tenant_interfaces in ([], ["osacvn11111111h"], ["osacvn11111111h", "osacvn22222222h"]):
+        attachment = management_attachment()
+        attachment["provider"]["tenant_interfaces"] = tenant_interfaces
+        record = external_ip._management_record(attachment)
+        rules = [
+            *external_ip._management_forward_rules(record),
+            ["-j", "RETURN"],
+        ]
+        external_ip._verify_management_forward_chain(record, rules)
+
+
+def test_management_verifier_rejects_a_sibling_wildcard(monkeypatch):
+    record = external_ip._management_record(management_attachment())
+    other = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    rules = [
+        [
+            "-i", "osacvn+", "-d", f"{MANAGEMENT_VIP}/32",
+            "-m", "conntrack", "--ctstate", "DNAT",
+            "--ctorigdst", f"{MANAGEMENT_EXTERNAL_IP}/32",
+            "-m", "comment", "--comment", f"osac-eia:{other}:in",
+            "-j", "ACCEPT",
+        ],
+        ["-j", "RETURN"],
+    ]
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError, match="tenant interface is invalid"
+    ):
+        external_ip._verify_management_forward_chain(record, rules)

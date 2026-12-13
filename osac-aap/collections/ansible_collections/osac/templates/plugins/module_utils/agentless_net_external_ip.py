@@ -524,6 +524,20 @@ def _management_preflight(record: dict[str, str]) -> None:
         raise ExternalIPProviderError(
             "host IPv4 forwarding must be enabled before management attachment"
         )
+    for interface in record["tenant_interfaces"]:
+        if interface in {record["external_interface"], record["host_interface"]}:
+            raise ExternalIPProviderError(
+                "management tenant interface duplicates a provider interface"
+            )
+        link = network.link_details(None, interface)
+        if (
+            link is None
+            or "UP" not in link.get("flags", [])
+            or not str(link.get("ifalias", "")).startswith("osac-vn:")
+        ):
+            raise ExternalIPProviderError(
+                "management tenant interface is not an owned VirtualNetwork link"
+            )
     try:
         links = network.parse_json_object_list(
             _run(["ip", "-j", "-4", "addr", "show"]).stdout,
@@ -660,34 +674,66 @@ def _verify_management_forward_chain(
 ) -> None:
     if rules is None:
         rules = _chain_rules_for(MANAGEMENT_FORWARD_CHAIN)
-    expected_rules = _management_forward_rules(record)
-    expected_by_comment = {
-        rule[rule.index("--comment") + 1]: rule for rule in expected_rules
-    }
+    expected_signatures: dict[str, list[tuple[Any, ...]]] = {}
+    for expected in _management_forward_rules(record):
+        comment = expected[expected.index("--comment") + 1]
+        expected_signatures.setdefault(comment, []).append(
+            _forwarding_rule_signature(expected)
+        )
     for rule, match in _owned_forward_rules(rules, "management"):
         comment = rule[rule.index("--comment") + 1]
+        signature = _forwarding_rule_signature(rule)
         if comment.startswith(f"{record['owner']}:"):
-            expected = expected_by_comment.get(comment)
-            if expected is None or _forwarding_rule_signature(
-                rule
-            ) != _forwarding_rule_signature(expected):
+            if signature not in expected_signatures.get(comment, []):
                 raise ExternalIPProviderError(
                     "management forwarding rule is broader than its contract"
                 )
             continue
-        # Another attachment shares the chain; require the same canonical shape.
-        if not rule[rule.index("--ctorigdst") + 1].endswith("/32"):
+        # Another attachment owns this rule; require canonical grammar and
+        # reject wildcard or extra selectors.
+        try:
+            origin = rule[rule.index("--ctorigdst") + 1]
+        except (ValueError, IndexError) as error:
+            raise ExternalIPProviderError(
+                "management forwarding rule has no original destination"
+            ) from error
+        if not origin.endswith("/32"):
             raise ExternalIPProviderError(
                 "management forwarding rule has an invalid original destination"
             )
         if match.group(2) == "in":
-            if "-i" not in rule or "DNAT" not in rule:
+            try:
+                interface = rule[rule.index("-i") + 1]
+                destination = rule[rule.index("-d") + 1]
+            except (ValueError, IndexError) as error:
                 raise ExternalIPProviderError(
-                    "management inbound forwarding rule is not interface scoped"
-                )
-        elif "ESTABLISHED,RELATED" not in rule:
+                    "management inbound forwarding rule is incomplete"
+                ) from error
+            _interface(interface, "management tenant interface")
+            expected = [
+                "-i", interface,
+                "-d", destination,
+                "-m", "conntrack", "--ctstate", "DNAT", "--ctorigdst", origin,
+                "-m", "comment", "--comment", comment,
+                "-j", "ACCEPT",
+            ]
+        else:
+            try:
+                source = rule[rule.index("-s") + 1]
+            except (ValueError, IndexError) as error:
+                raise ExternalIPProviderError(
+                    "management reply forwarding rule is incomplete"
+                ) from error
+            expected = [
+                "-s", source,
+                "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED",
+                "--ctorigdst", origin,
+                "-m", "comment", "--comment", comment,
+                "-j", "ACCEPT",
+            ]
+        if signature != _forwarding_rule_signature(expected):
             raise ExternalIPProviderError(
-                "management reply forwarding rule is not connection scoped"
+                "management forwarding rule is broader than its contract"
             )
 
 

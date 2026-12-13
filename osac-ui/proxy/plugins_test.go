@@ -185,14 +185,14 @@ func TestPluginCSP_ContainsUniqueExactFrontendOriginsOnly(t *testing.T) {
 		{ID: "orders", URL: "https://plugins.example.com/orders/remoteEntry.js"},
 		{ID: "reports", URL: "https://reports.example.com/plugins/remoteEntry.js"},
 	}
-	want := "default-src 'self'; script-src 'self' https://plugins.example.com https://reports.example.com; style-src 'self' https://plugins.example.com https://reports.example.com; connect-src 'self' https://plugins.example.com https://reports.example.com"
+	want := "default-src 'self'; script-src 'self' https://plugins.example.com https://reports.example.com; style-src 'self' https://plugins.example.com https://reports.example.com; font-src 'self' https://plugins.example.com https://reports.example.com; connect-src 'self' https://plugins.example.com https://reports.example.com"
 	if got := pluginCSP(plugins); got != want {
 		t.Fatalf("pluginCSP() = %q, want %q", got, want)
 	}
 }
 
 func TestPluginCSP_WithoutPluginsAllowsOnlySelf(t *testing.T) {
-	want := "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'"
+	want := "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'"
 	if got := pluginCSP(nil); got != want {
 		t.Fatalf("pluginCSP(nil) = %q, want %q", got, want)
 	}

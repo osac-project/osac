@@ -1,0 +1,17 @@
+{{/*
+The conformance suite reads the OSAC release under test from this ConfigMap by
+name, so its runner needs get on this object only (no Secret or namespace-wide
+ConfigMap listing). Keep the name, the data keys and the chart name in sync
+with tests/conformance/release.py.
+*/}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: osac-release-info
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac.labels" . | nindent 4 }}
+    osac.openshift.io/release-info: "true"
+data:
+  chart: {{ .Chart.Name | quote }}
+  version: {{ .Chart.Version | quote }}

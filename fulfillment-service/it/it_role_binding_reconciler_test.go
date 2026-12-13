@@ -38,6 +38,102 @@ import (
 const keycloakFixtureTimeout = 30 * time.Second
 const userCleanupRPCTimeout = 10 * time.Second
 
+var _ = Describe("Bootstrap cloud provider admin", func() {
+	It("provisions the binding on the first API request and revokes access after deletion", func(ctx context.Context) {
+		username := "jit-admin-" + uuid.New()
+		code, _, err := tool.KeycloakAdminRequest(ctx, http.MethodPost, "/users", map[string]any{
+			"username": username, "enabled": true, "email": username + "@test.local",
+			"emailVerified": true, "firstName": "Bootstrap", "lastName": "Admin",
+			"credentials": []map[string]any{{"type": "password", "value": usersPassword, "temporary": false}},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(code).To(Equal(http.StatusCreated))
+		keycloakID, err := tool.keycloakUserID(ctx, username)
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(func(cleanupCtx context.Context) {
+			code, _, err := tool.KeycloakAdminRequest(cleanupCtx, http.MethodDelete, "/users/"+keycloakID, nil)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(code).To(BeElementOf(http.StatusNoContent, http.StatusNotFound))
+		})
+
+		Expect(tool.ensureUserInOrg(ctx, username, auth.SystemTenant)).To(Succeed())
+		code, body, err := tool.KeycloakAdminRequest(ctx, http.MethodGet, "/group-by-path/admins", nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(code).To(Equal(http.StatusOK))
+		var group struct{ ID string }
+		Expect(json.Unmarshal(body, &group)).To(Succeed())
+		Expect(group.ID).NotTo(BeEmpty())
+		membership := fmt.Sprintf("/users/%s/groups/%s", keycloakID, group.ID)
+		code, _, err = tool.KeycloakAdminRequest(ctx, http.MethodPut, membership, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(code).To(Equal(http.StatusNoContent))
+
+		adminConn := tool.InternalView().AdminConn()
+		users := privatev1.NewUsersClient(adminConn)
+		bindings := privatev1.NewRoleBindingsClient(adminConn)
+		filter := fmt.Sprintf("this.metadata.tenant == 'system' && this.spec.username == %q", username)
+		userPage, err := users.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(userPage.GetItems()).To(BeEmpty())
+
+		callWithFreshToken := func() error {
+			GinkgoHelper()
+			source, err := tool.makeKeycloakTokenSource(ctx, username, usersPassword)
+			Expect(err).ToNot(HaveOccurred())
+			conn, err := tool.makeGrpcConn(internalServiceAddr, source)
+			Expect(err).ToNot(HaveOccurred())
+			defer conn.Close()
+			_, err = privatev1.NewCapabilitiesClient(conn).Get(ctx, &privatev1.CapabilitiesGetRequest{})
+			return err
+		}
+		Expect(callWithFreshToken()).To(Succeed())
+		userPage, err = users.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(userPage.GetItems()).To(HaveLen(1))
+		user := userPage.GetItems()[0]
+		Expect(user.GetStatus().GetKeycloakUserId()).To(Equal(keycloakID))
+		DeferCleanup(func(cleanupCtx context.Context) {
+			_, err := users.Delete(cleanupCtx, privatev1.UsersDeleteRequest_builder{Id: user.GetId()}.Build())
+			Expect(grpcstatus.Code(err)).To(BeElementOf(grpccodes.OK, grpccodes.NotFound))
+			Eventually(func(g Gomega) {
+				_, err := users.Get(cleanupCtx, privatev1.UsersGetRequest_builder{Id: user.GetId()}.Build())
+				g.Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+			}, time.Minute, time.Second).Should(Succeed())
+		})
+
+		filter = fmt.Sprintf("this.metadata.tenant == 'system' && this.metadata.name == %q", "bootstrap-admin-"+user.GetId())
+		page, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(page.GetItems()).To(HaveLen(1))
+		binding := page.GetItems()[0]
+		Expect(binding.GetSpec().GetRole().GetId()).To(Equal(auth.CloudProviderAdminRoleID))
+		Expect(binding.GetSpec().GetUsers()).To(HaveLen(1))
+		Expect(binding.GetSpec().GetUsers()[0].GetId()).To(Equal(user.GetId()))
+		deleteBinding := func(deleteCtx context.Context) {
+			GinkgoHelper()
+			_, err := bindings.Delete(deleteCtx, privatev1.RoleBindingsDeleteRequest_builder{Id: binding.GetId()}.Build())
+			Expect(grpcstatus.Code(err)).To(BeElementOf(grpccodes.OK, grpccodes.NotFound))
+			Eventually(func(g Gomega) {
+				_, err := bindings.Get(deleteCtx, privatev1.RoleBindingsGetRequest_builder{Id: binding.GetId()}.Build())
+				g.Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+			}, time.Minute, time.Second).Should(Succeed())
+		}
+		DeferCleanup(deleteBinding)
+		Eventually(func(g Gomega) {
+			response, err := bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: binding.GetId()}.Build())
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(response.GetObject().GetStatus().GetState()).To(Equal(privatev1.RoleBindingState_ROLE_BINDING_STATE_READY))
+		}, time.Minute, time.Second).Should(Succeed())
+
+		code, _, err = tool.KeycloakAdminRequest(ctx, http.MethodDelete, membership, nil)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(code).To(Equal(http.StatusNoContent))
+		Expect(callWithFreshToken()).To(Succeed())
+		deleteBinding(ctx)
+		Expect(grpcstatus.Code(callWithFreshToken())).To(Equal(grpccodes.PermissionDenied))
+	})
+})
+
 var _ = Describe("Role binding reconciler", func() {
 	var (
 		ctx            context.Context

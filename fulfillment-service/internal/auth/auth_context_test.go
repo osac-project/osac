@@ -87,6 +87,29 @@ var _ = Describe("Subject inside context", func() {
 		})
 	})
 
+	Describe("controller OAuth client detection", func() {
+		const issuer = "https://keycloak.example.com/realms/osac"
+
+		controllerRequest := func(tokenIssuer, authorizedParty, method string) context.Context {
+			ctx := ContextWithAuthenticationMethod(context.Background(), method)
+			return ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{
+				"iss": tokenIssuer,
+				"azp": authorizedParty,
+			}})
+		}
+
+		It("accepts the controller client from its configured issuer", func() {
+			ctx := controllerRequest(issuer, "osac-controller", "jwt")
+			Expect(IsControllerOAuthClient(ctx, issuer)).To(BeTrue())
+		})
+
+		It("rejects other clients, issuers, and Kubernetes service accounts", func() {
+			Expect(IsControllerOAuthClient(controllerRequest(issuer, "other-client", "jwt"), issuer)).To(BeFalse())
+			Expect(IsControllerOAuthClient(controllerRequest("https://other.example.com", "osac-controller", "jwt"), issuer)).To(BeFalse())
+			Expect(IsControllerOAuthClient(controllerRequest(issuer, "osac-controller", "serviceaccount"), issuer)).To(BeFalse())
+		})
+	})
+
 	Describe("tenant admin detection", func() {
 		It("recognizes the tenant-admin realm role", func() {
 			token := &jwt.Token{Claims: jwt.MapClaims{

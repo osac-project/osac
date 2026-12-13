@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -671,16 +672,62 @@ var _ = Describe("Tenant lifecycle", func() {
 		By(fmt.Sprintf("Creating tenant %q", name))
 		id := createTenant(ctx, tenantsClient, name)
 
+		By("Verifying the break-glass identity and binding were created")
+		waitForTenantSynced(ctx, tenantsClient, id)
+		tenant, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		admin := tool.InternalView().AdminConn()
+		bindings := privatev1.NewRoleBindingsClient(admin)
+		findBinding := func(tenantName string) *privatev1.RoleBinding {
+			filter := fmt.Sprintf("this.metadata.tenant == %q", tenantName)
+			list, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			matches := slices.DeleteFunc(list.GetItems(), func(binding *privatev1.RoleBinding) bool {
+				role := binding.GetSpec().GetRole()
+				return role.GetName() != "tenant-idp-manager" || role.GetTenant() != auth.SharedTenant
+			})
+			Expect(matches).To(HaveLen(1), "tenant %q must have one break-glass binding", tenantName)
+			return matches[0]
+		}
+		binding := findBinding(name)
+		Expect(binding.GetSpec().GetUsers()).To(HaveLen(1))
+		userID := binding.GetSpec().GetUsers()[0].GetId()
+		users := privatev1.NewUsersClient(admin)
+		user, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(user.GetObject().GetSpec().GetEnabled()).To(BeTrue())
+		Expect(user.GetObject().GetStatus().GetKeycloakUserId()).To(Equal(tenant.GetObject().GetStatus().GetBreakGlassUserId()))
+
 		By("Logging in as break-glass user")
 		bgConn, _ := loginAsBreakGlass(ctx, tenantsClient, name, id)
 
+		By("Verifying the existing Keycloak grant still enables tenant identity provider access")
+		_, err = publicv1.NewIdentityProvidersClient(bgConn).List(ctx, &publicv1.IdentityProvidersListRequest{})
+		Expect(err).NotTo(HaveOccurred())
+
 		By("Verifying break-glass user cannot list orgs on private API")
 		bgPrivateClient := privatev1.NewTenantsClient(bgConn)
-		_, err := bgPrivateClient.List(ctx, privatev1.TenantsListRequest_builder{}.Build())
+		_, err = bgPrivateClient.List(ctx, privatev1.TenantsListRequest_builder{}.Build())
 		Expect(err).To(HaveOccurred())
 		status, ok := grpcstatus.FromError(err)
 		Expect(ok).To(BeTrue())
 		Expect(status.Code()).To(Equal(grpccodes.PermissionDenied))
+
+		By("Provisioning another tenant while the first tenant still has its binding")
+		secondName := fmt.Sprintf("test-%s", uuid.New())
+		secondID := createTenant(ctx, tenantsClient, secondName)
+		waitForTenantSynced(ctx, tenantsClient, secondID)
+		secondBinding := findBinding(secondName)
+		Expect(secondBinding.GetMetadata().GetName()).NotTo(Equal(binding.GetMetadata().GetName()))
+
+		By("Verifying tenant deletion archives the binding and User")
+		deleteTenant(ctx, tenantsClient, projectsClient, id, name)
+		_, err = bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: binding.GetId()}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		_, err = users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		_, err = bindings.Get(ctx, privatev1.RoleBindingsGetRequest_builder{Id: secondBinding.GetId()}.Build())
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("Persists the break-glass credentials as a Secret", func(ctx context.Context) {

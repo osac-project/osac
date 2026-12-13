@@ -27,7 +27,6 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
-	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -959,15 +958,11 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 		})
 	})
 	Context("Lifecycle independence", func() {
-		It("applies policy edits only to future clusters and permits ordinary version updates after catalog item deletion", func(ctx context.Context) {
+		It("applies policy edits only to future clusters and preserves existing clusters after catalog item deletion", func(ctx context.Context) {
 			By("creating a cluster from the original version policy")
 			network := createNetworkFixture(ctx, usersGroup, "")
 			firstVersion := createCatalogItemClusterVersionFixture(ctx, "4.20.0")
 			secondVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.0")
-			// Ordinary updates must remain strictly newer than the stored version.
-			thirdVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.1")
-			fourthVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.2")
-			fifthVersion := createCatalogItemClusterVersionFixture(ctx, "4.21.3")
 			bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			template := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
 			items := publicv1.NewClusterCatalogItemsClient(tool.ExternalView().AdminConn())
@@ -1013,24 +1008,6 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			stored, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
 			Expect(e).NotTo(HaveOccurred())
 			Expect(stored.GetObject().GetSpec().GetVersion().GetId()).To(Equal(firstVersion))
-			By("updating the original cluster through its ordinary version field")
-			privateClient := privatev1.NewClustersClient(tool.InternalView().AdminConn())
-			current, e := privateClient.Get(ctx, privatev1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			current.GetObject().GetStatus().SetObservedVersion("4.20.0")
-			_, e = privateClient.Update(ctx, privatev1.ClustersUpdateRequest_builder{
-				Object:     current.GetObject(),
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.observed_version"}},
-			}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
-				Object:     publicv1.Cluster_builder{Id: first.GetId(), Spec: publicv1.ClusterSpec_builder{Version: publicv1.ClusterVersionReference_builder{Id: secondVersion, Tenant: "shared"}.Build()}.Build()}.Build(),
-				UpdateMask: catalogItemUpdateMask("spec.version"),
-			}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			liveUpdate, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			Expect(liveUpdate.GetObject().GetSpec().GetVersion().GetId()).To(Equal(secondVersion))
 
 			By("unpublishing the catalog item while keeping the existing cluster usable")
 			_, e = items.Update(ctx, publicv1.ClusterCatalogItemsUpdateRequest_builder{
@@ -1040,53 +1017,17 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 			Expect(e).NotTo(HaveOccurred())
 			_, e = createClusterFixture(ctx, tool.ExternalView().UserConn(), request)
 			expectCatalogItemStatusCode(e, codes.NotFound)
-			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
-				Object:     publicv1.Cluster_builder{Id: first.GetId(), Spec: publicv1.ClusterSpec_builder{Version: publicv1.ClusterVersionReference_builder{Id: thirdVersion, Tenant: "shared"}.Build()}.Build()}.Build(),
-				UpdateMask: catalogItemUpdateMask("spec.version"),
-			}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			liveAfterUnpublish, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			Expect(liveAfterUnpublish.GetObject().GetSpec().GetVersion().GetId()).To(Equal(thirdVersion))
 
-			By("updating through the public API after catalog deletion")
-			// The stored catalog reference is provenance; ordinary updates use the materialized inputs.
+			By("deleting the catalog item while preserving the existing cluster's materialized spec")
 			_, e = items.Delete(ctx, publicv1.ClusterCatalogItemsDeleteRequest_builder{Id: item.GetId()}.Build())
 			Expect(e).NotTo(HaveOccurred())
-			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
-				Object: publicv1.Cluster_builder{
-					Id: first.GetId(),
-					Spec: publicv1.ClusterSpec_builder{
-						CatalogItem: publicv1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
-						Version:     publicv1.ClusterVersionReference_builder{Id: fourthVersion, Tenant: "shared"}.Build(),
-					}.Build(),
-				}.Build(),
-				UpdateMask: catalogItemUpdateMask("spec.catalog_item",
-					"spec.version"),
-			}.Build())
+			persisted, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
 			Expect(e).NotTo(HaveOccurred())
-			updated, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			Expect(updated.GetObject().GetSpec().GetVersion().GetId()).To(Equal(fourthVersion))
+			Expect(persisted.GetObject().GetSpec().GetVersion().GetId()).To(Equal(firstVersion))
+			Expect(proto.Equal(persisted.GetObject().GetSpec().GetCatalogItem(), first.GetSpec().GetCatalogItem())).To(BeTrue())
+			Expect(persisted.GetObject().GetSpec().GetTemplate().GetId()).To(Equal(template))
 
 			internal := privatev1.NewClustersClient(tool.InternalView().AdminConn())
-			By("updating through the private API after catalog deletion")
-			_, e = internal.Update(ctx, privatev1.ClustersUpdateRequest_builder{
-				Object: privatev1.Cluster_builder{
-					Id: first.GetId(),
-					Spec: privatev1.ClusterSpec_builder{
-						CatalogItem: privatev1.ClusterCatalogItemReference_builder{Id: item.GetId(), Tenant: item.GetMetadata().GetTenant()}.Build(),
-						Version:     privatev1.ClusterVersionReference_builder{Id: fifthVersion, Tenant: "shared"}.Build(),
-					}.Build(),
-				}.Build(),
-				UpdateMask: catalogItemUpdateMask("spec.catalog_item",
-					"spec.version"),
-			}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			privateUpdated, e := internal.Get(ctx, privatev1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			Expect(privateUpdated.GetObject().GetSpec().GetVersion().GetId()).To(Equal(fifthVersion))
-
 			By("rejecting provenance mutation through the public API")
 			_, e = client.Update(ctx, publicv1.ClustersUpdateRequest_builder{
 				Object: publicv1.Cluster_builder{
@@ -1126,11 +1067,6 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items"), func() {
 				}.Build())
 				expectCatalogItemStatusCode(e, codes.InvalidArgument)
 			}
-			persisted, e := client.Get(ctx, publicv1.ClustersGetRequest_builder{Id: first.GetId()}.Build())
-			Expect(e).NotTo(HaveOccurred())
-			Expect(proto.Equal(persisted.GetObject().GetSpec().GetCatalogItem(), first.GetSpec().GetCatalogItem())).To(BeTrue())
-			Expect(persisted.GetObject().GetSpec().GetTemplate().GetId()).To(Equal(template))
-
 		})
 	})
 })

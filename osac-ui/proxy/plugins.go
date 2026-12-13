@@ -72,7 +72,8 @@ func pluginCSP(plugins []pluginDefinition) string {
 	}
 	sources := append([]string{"'self'"}, origins...)
 	joinedSources := strings.Join(sources, " ")
-	return "default-src 'self'; script-src " + joinedSources + "; style-src " + joinedSources + "; connect-src " + joinedSources
+	return "default-src 'self'; script-src " + joinedSources + "; style-src " + joinedSources +
+		"; font-src " + joinedSources + "; connect-src " + joinedSources
 }
 
 func loadPluginConfig(filename string) ([]pluginDefinition, error) {

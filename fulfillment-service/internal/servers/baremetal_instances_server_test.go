@@ -375,6 +375,30 @@ var _ = Describe("Bare metal instances server", func() {
 			}
 		})
 
+		DescribeTable("Rejects changes to the Secure Boot policy through the public API",
+			func(path string) {
+				created, err := server.Create(ctx, publicv1.BareMetalInstancesCreateRequest_builder{
+					Object: publicv1.BareMetalInstance_builder{
+						Metadata: publicv1.Metadata_builder{Name: "secure-boot-policy-update"}.Build(),
+						Spec: publicv1.BareMetalInstanceSpec_builder{
+							DiskImage:      publicv1.DiskImageReference_builder{Id: "default-bmi-disk-image", Tenant: "shared"}.Build(),
+							CatalogItem:    publicv1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
+							UserDataSource: publicv1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+
+				_, err = server.Update(ctx, publicv1.BareMetalInstancesUpdateRequest_builder{
+					Object:     publicv1.BareMetalInstance_builder{Id: created.GetObject().GetId()}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{path}},
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(status.Convert(err).Message()).To(ContainSubstring("secure_boot_policy is immutable"))
+			},
+			Entry("canonical path", "spec.secure_boot_policy"),
+		)
+
 		It("Rejects update that changes immutable catalog_item", func() {
 			createResponse, err := server.Create(ctx, publicv1.BareMetalInstancesCreateRequest_builder{
 				Object: publicv1.BareMetalInstance_builder{
@@ -424,10 +448,14 @@ var _ = Describe("Bare metal instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			id := createResponse.GetObject().GetId()
 
-			_, err = server.Delete(ctx, publicv1.BareMetalInstancesDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, publicv1.BareMetalInstancesDeleteRequest_builder{
 				Id: id,
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(id))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			_, err = server.Get(ctx, publicv1.BareMetalInstancesGetRequest_builder{
 				Id: id,

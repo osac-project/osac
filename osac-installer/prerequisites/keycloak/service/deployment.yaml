@@ -64,7 +64,7 @@ spec:
         - |
           set -e
           if ! oc get secret keycloak-client-secrets > /dev/null 2>&1; then
-            echo "generating osac-controller/osac-admin/osac-csi-driver client secrets"
+            echo "generating OSAC client secrets"
             oc create secret generic keycloak-client-secrets \
               --from-literal=osac-controller="$(openssl rand -base64 18)" \
               --from-literal=osac-admin="$(openssl rand -base64 18)" \
@@ -78,7 +78,7 @@ spec:
           CONTROLLER_SECRET=$(oc get secret keycloak-client-secrets -o jsonpath='{.data.osac-controller}' | base64 -d)
           ADMIN_SECRET=$(oc get secret keycloak-client-secrets -o jsonpath='{.data.osac-admin}' | base64 -d)
           CSI_DRIVER_SECRET=$(oc get secret keycloak-client-secrets -o jsonpath='{.data.osac-csi-driver}' | base64 -d)
-          [[ -n "${CONTROLLER_SECRET}" && -n "${ADMIN_SECRET}" && -n "${CSI_DRIVER_SECRET}" ]] || { echo "ERROR: keycloak-client-secrets is missing osac-controller, osac-admin, or osac-csi-driver" >&2; exit 1; }
+          [[ -n "${CONTROLLER_SECRET}" && -n "${ADMIN_SECRET}" && -n "${CSI_DRIVER_SECRET}" ]] || { echo "ERROR: keycloak-client-secrets is missing an OSAC client credential" >&2; exit 1; }
           [[ -n "${REALM_ADMIN_USERNAME}" && -n "${REALM_ADMIN_PASSWORD}" ]] || { echo "ERROR: keycloak-admin-credentials is missing admin-username or admin-password" >&2; exit 1; }
           # OSAC-3884: Keycloak rejects an absolute browser callback when the
           # osac-ui client's redirectUris are relative, so the UI's real URL is

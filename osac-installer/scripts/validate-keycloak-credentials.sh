@@ -116,7 +116,7 @@ EOF
 # Stub `oc` so the hook script's client-secret bootstrap path is exercised
 # without a real cluster: existence check reports "not found" once (forcing
 # the generate branch), then jsonpath lookups return fixed base64 values for
-# all four client secrets.
+# the client secrets used in the resolved realm.
 mkdir -p "${TMP_DIR}/bin"
 cat >"${TMP_DIR}/bin/oc" <<'EOF'
 #!/usr/bin/env bash
@@ -126,7 +126,8 @@ case "${args}" in
   *"-o jsonpath="*osac-admin*)      printf '%s' "$(printf 'admin-secret' | base64)" ;;
   *"-o jsonpath="*osac-csi-driver*) printf '%s' "$(printf 'csi-driver-secret' | base64)" ;;
   *"-o jsonpath="*osac-ui-backend*) printf '%s' "$(printf 'ui-backend-secret' | base64)" ;;
-  *"-o jsonpath="*osac-aap-secret-reader*) printf '1 %s' "$(printf 'aap-reader-fixture' | base64)" ;;
+  *"-o jsonpath={.metadata.resourceVersion}"*osac-aap-secret-reader*) printf '1|%s' "$(printf 'aap-reader-fixture' | base64)" ;;
+  *"-o jsonpath="*osac-aap-secret-reader*) printf '%s' "$(printf 'aap-reader-fixture' | base64)" ;;
   *"create secret"*)                exit 0 ;;
   *"get secret"*)                   exit 1 ;;  # existence check: force the "generate" branch
   *)                                exit 0 ;;
@@ -153,7 +154,8 @@ if [[ -f "${TMP_DIR}/realm-resolved.json" ]]; then
         python3 -c "
 import json, os, sys
 try:
-    decoded = json.load(open('${TMP_DIR}/realm-resolved.json'))['credentials'][0]['value']
+    realm = json.load(open('${TMP_DIR}/realm-resolved.json'))
+    decoded = realm['credentials'][0]['value']
 except Exception:
     sys.exit(2)
 sys.exit(0 if decoded == os.environ['EXPECTED_REALM_PASSWORD'] else 1)
@@ -163,6 +165,7 @@ sys.exit(0 if decoded == os.environ['EXPECTED_REALM_PASSWORD'] else 1)
         1) fail "Resolved realm.json's decoded password does not match the original" ;;
     esac
     assert_not_contains "${RESOLVED}" '__OSAC_REALM_ADMIN_PASSWORD__' "Placeholder must be fully substituted"
+    assert_not_contains "${RESOLVED}" 'osac-tenant-project-provisioner' "No dedicated system project client should be imported"
 else
     fail "resolve-realm-secrets.sh did not produce ${TMP_DIR}/realm-resolved.json"
 fi

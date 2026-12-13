@@ -24,6 +24,7 @@ import VmCatalogLaunchPage from '@osac/ui-components/components/vm/CreateWizard/
 import VMCatalogItemDetailPage from '@osac/ui-components/components/VMCatalogItem/Details/VMCatalogItemDetailPage';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+import ProviderQuotasPage from '@osac/ui-components/pages/admin/ProviderQuotasPage';
 import AttachNatGatewayWizardPage from '@osac/ui-components/pages/networking/AttachNatGatewayWizardPage';
 import { SecurityGroupCreatePage } from '@osac/ui-components/pages/networking/SecurityGroupCreatePage';
 import { SecurityGroupDetailPage } from '@osac/ui-components/pages/networking/SecurityGroupDetailPage';
@@ -37,6 +38,7 @@ import { VirtualNetworksListPage } from '@osac/ui-components/pages/networking/Vi
 import { BareMetalRoutes } from '@osac/ui-components/pages/tenant/BareMetalRoutes';
 import CatalogPage from '@osac/ui-components/pages/tenant/CatalogPage';
 import { ClusterRoutes } from '@osac/ui-components/pages/tenant/ClusterRoutes';
+import TenantQuotasPage from '@osac/ui-components/pages/tenant/TenantQuotasPage';
 import { VmRoutes } from '@osac/ui-components/pages/tenant/VmRoutes';
 import { VolumeRoutes } from '@osac/ui-components/pages/tenant/VolumeRoutes';
 
@@ -467,6 +469,26 @@ export const AppShell = ({ logout }: { logout: () => Promise<void> }) => {
             </ShellRoute>
           }
         />
+        {role === 'admin' ? (
+          <Route
+            path="/admin/quotas"
+            element={
+              <ShellRoute>
+                <ProviderQuotasPage />
+              </ShellRoute>
+            }
+          />
+        ) : null}
+        {role === 'tenant-admin' ? (
+          <Route
+            path="/quotas"
+            element={
+              <ShellRoute>
+                <TenantQuotasPage />
+              </ShellRoute>
+            }
+          />
+        ) : null}
         <Route
           path="*"
           element={

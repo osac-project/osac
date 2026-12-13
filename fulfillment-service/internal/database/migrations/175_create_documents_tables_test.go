@@ -22,7 +22,7 @@ import (
 
 var _ = DescribeMigration("Create documents tables", func() {
 	BeforeEach(func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 171)).To(Succeed())
+		Expect(tool.Migrate(ctx, 175)).To(Succeed())
 		_, err := conn.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
 			values ('doc-tenant-a', 'doc-tenant-a', 'doc-tenant-a', 'system', '{}')`)
 		Expect(err).ToNot(HaveOccurred())
@@ -49,7 +49,8 @@ var _ = DescribeMigration("Create documents tables", func() {
 			"compute_instances", "compute_instance_catalog_items", "compute_instance_templates",
 			"disk_images", "external_ips", "external_ip_attachments", "external_ip_pools",
 			"fabric_domains", "hubs", "identity_providers", "instance_types", "nat_gateways",
-			"network_classes", "notifications", "projects", "project_memberships", "quota_default_limits",
+			"network_classes", "notifications", "notification_subscription_deliveries",
+			"notification_subscriptions", "projects", "project_memberships", "quota_default_limits",
 			"quota_limits", "quota_limit_requests", "quota_thresholds", "roles",
 			"role_bindings", "secrets", "security_groups", "service_accounts",
 			"storage_backends", "storage_tiers", "subnets", "tenant_billing_assignments", "tenants", "users",

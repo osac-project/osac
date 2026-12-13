@@ -470,9 +470,9 @@ def create_secrets(config: RefreshConfig) -> None:
     print("  Creating secrets...")
     realm = json.loads((REPO_ROOT / config.realm_json).read_text())
 
-    fc_client = next((c for c in realm["clients"] if c.get("serviceAccountsEnabled")), None)
+    fc_client = next((c for c in realm["clients"] if c.get("clientId") == "osac-controller"), None)
     if not fc_client:
-        raise RuntimeError("No client with serviceAccountsEnabled in realm.json")
+        raise RuntimeError("No osac-controller client in realm.json")
     fc_id: str = fc_client["clientId"]
 
     # realm.json ships with an __OSAC_CONTROLLER_CLIENT_SECRET__-style placeholder;

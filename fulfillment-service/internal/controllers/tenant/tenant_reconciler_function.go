@@ -27,6 +27,7 @@ package tenant
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -54,13 +55,14 @@ import (
 
 // FunctionBuilder contains the data needed to build instances of the reconciler function.
 type FunctionBuilder struct {
-	provisioningEnabled *bool
-	hubCache            controllers.HubCache
-	logger              *slog.Logger
-	connection          *grpc.ClientConn
-	idpManager          *idp.TenantManager
-	vaultLifecycle      vault.LifecycleClient
-	defaultNetwork      defaultnetworking.Manager
+	provisioningEnabled  *bool
+	hubCache             controllers.HubCache
+	logger               *slog.Logger
+	connection           *grpc.ClientConn
+	idpManager           *idp.TenantManager
+	vaultLifecycle       vault.LifecycleClient
+	defaultNetwork       defaultnetworking.Manager
+	systemProjectCreator privatev1.ProjectsClient
 }
 
 // NewFunction creates a builder that can be used to configure and create reconciler functions.
@@ -77,6 +79,12 @@ func (b *FunctionBuilder) SetLogger(value *slog.Logger) *FunctionBuilder {
 // SetConnection sets the gRPC connection that the reconciler will use to communicate with the API server.
 func (b *FunctionBuilder) SetConnection(value *grpc.ClientConn) *FunctionBuilder {
 	b.connection = value
+	return b
+}
+
+// SetSystemProjectCreator sets the Projects client used to ensure the tenant's system Project.
+func (b *FunctionBuilder) SetSystemProjectCreator(client privatev1.ProjectsClient) *FunctionBuilder {
+	b.systemProjectCreator = client
 	return b
 }
 
@@ -149,7 +157,9 @@ func (b *FunctionBuilder) Build() (result *function, err error) {
 		logger:                   b.logger,
 		tenantsClient:            privatev1.NewTenantsClient(b.connection),
 		projectsClient:           privatev1.NewProjectsClient(b.connection),
+		systemProjectCreator:     b.systemProjectCreator,
 		usersClient:              privatev1.NewUsersClient(b.connection),
+		roleBindingsClient:       privatev1.NewRoleBindingsClient(b.connection),
 		networkClassesClient:     privatev1.NewNetworkClassesClient(b.connection),
 		virtualNetworksClient:    privatev1.NewVirtualNetworksClient(b.connection),
 		subnetsClient:            privatev1.NewSubnetsClient(b.connection),
@@ -176,7 +186,9 @@ type function struct {
 	logger                   *slog.Logger
 	tenantsClient            privatev1.TenantsClient
 	projectsClient           privatev1.ProjectsClient
+	systemProjectCreator     privatev1.ProjectsClient
 	usersClient              privatev1.UsersClient
+	roleBindingsClient       privatev1.RoleBindingsClient
 	networkClassesClient     privatev1.NetworkClassesClient
 	virtualNetworksClient    privatev1.VirtualNetworksClient
 	subnetsClient            privatev1.SubnetsClient
@@ -306,6 +318,12 @@ func (t *task) updateLifecycle(ctx context.Context) error {
 
 	// For synced tenants, update IDP, ensure vault namespace, and check default networking readiness.
 	if state == privatev1.TenantState_TENANT_STATE_SYNCED {
+		// Backfill the system Project for tenants that were already synced before this feature was installed.
+		if t.r.systemProjectCreator != nil && !t.isBuiltin() {
+			if err := t.ensureSystemProject(ctx); err != nil {
+				return controllers.RequeueAfter(err, defaultRetryTimeout)
+			}
+		}
 		if err := t.updateIDP(ctx); err != nil {
 			return err
 		}
@@ -380,6 +398,20 @@ func (t *task) syncToIDP(ctx context.Context) error {
 			t.tenant.GetStatus().SetBreakGlassUserId(credentials.UserID)
 		}
 	}
+	if t.r.systemProjectCreator != nil && !t.isBuiltin() {
+		if err := t.ensureSystemProject(ctx); err != nil {
+			t.tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_PENDING)
+			t.tenant.GetStatus().SetMessage("System project provisioning pending")
+			return controllers.RequeueAfter(err, defaultRetryTimeout)
+		}
+	}
+
+	if userID := t.tenant.GetStatus().GetBreakGlassUserId(); userID != "" {
+		if err := t.ensureBreakGlassBinding(ctx, userID); err != nil {
+			t.tenant.GetStatus().SetMessage("Waiting for the break-glass RoleBinding")
+			return controllers.RequeueAfter(err, defaultRetryTimeout)
+		}
+	}
 
 	t.tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_SYNCED)
 	t.tenant.GetStatus().ClearMessage()
@@ -389,6 +421,92 @@ func (t *task) syncToIDP(ctx context.Context) error {
 		slog.String("tenant_name", t.tenant.GetMetadata().GetName()),
 	)
 
+	return nil
+}
+
+func (t *task) ensureSystemProject(ctx context.Context) error {
+	_, err := t.r.systemProjectCreator.Create(ctx, privatev1.ProjectsCreateRequest_builder{
+		Object: privatev1.Project_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name: auth.SystemProjectName, Tenant: t.tenant.GetMetadata().GetName(),
+			}.Build(),
+			Spec: privatev1.ProjectSpec_builder{Title: "System"}.Build(),
+		}.Build(),
+	}.Build())
+	if err != nil {
+		return fmt.Errorf("provision tenant system project: %w", err)
+	}
+	return nil
+}
+
+const tenantIDPManagerRole = "tenant-idp-manager"
+const breakGlassResourceName = "osac-break-glass"
+
+func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) error {
+	tenant := t.tenant.GetMetadata().GetName()
+	username := idp.BreakGlassUsername(tenant)
+	// RoleBinding names are globally unique and limited to 63 characters.
+	digest := sha256.Sum256([]byte(t.tenant.GetId()))
+	bindingName := fmt.Sprintf("%s-%x", breakGlassResourceName, digest[:16])
+	const liveRecordFilter = "this.metadata.tenant == %q && this.metadata.name == %q && this.metadata.deletion_timestamp == null"
+	created, err := t.r.usersClient.Create(ctx, privatev1.UsersCreateRequest_builder{
+		Object: privatev1.User_builder{
+			Metadata: privatev1.Metadata_builder{Name: breakGlassResourceName, Tenant: tenant}.Build(),
+			Spec: privatev1.UserSpec_builder{
+				Username: username, Email: idp.BreakGlassEmail(tenant), Enabled: true,
+			}.Build(),
+			Status: privatev1.UserStatus_builder{KeycloakUserId: keycloakID}.Build(),
+		}.Build(),
+	}.Build())
+	user := created.GetObject()
+	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
+		filter := fmt.Sprintf(liveRecordFilter, tenant, breakGlassResourceName)
+		response, listErr := t.r.usersClient.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
+		if listErr != nil {
+			return fmt.Errorf("find existing break-glass User: %w", listErr)
+		}
+		if len(response.GetItems()) != 1 {
+			return errors.New("expected one live break-glass User")
+		}
+		user, err = response.GetItems()[0], nil
+	}
+	if err != nil {
+		return fmt.Errorf("create break-glass User: %w", err)
+	}
+	if user.GetId() == "" || user.GetMetadata().GetTenant() != tenant || user.GetSpec().GetUsername() != username ||
+		!user.GetSpec().GetEnabled() || user.GetStatus().GetKeycloakUserId() != keycloakID {
+		return errors.New("break-glass User does not match the expected tenant and Keycloak identity")
+	}
+
+	_, err = t.r.roleBindingsClient.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+		Object: privatev1.RoleBinding_builder{
+			Metadata: privatev1.Metadata_builder{Name: bindingName, Tenant: tenant}.Build(),
+			Spec: privatev1.RoleBindingSpec_builder{
+				Role:  privatev1.RoleReference_builder{Name: tenantIDPManagerRole, Tenant: auth.SharedTenant}.Build(),
+				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: user.GetId()}.Build()},
+			}.Build(),
+		}.Build(),
+	}.Build())
+	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
+		filter := fmt.Sprintf(liveRecordFilter, tenant, bindingName)
+		bindings, listErr := t.r.roleBindingsClient.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+		if listErr != nil {
+			return fmt.Errorf("find existing break-glass RoleBinding: %w", listErr)
+		}
+		if len(bindings.GetItems()) == 1 {
+			binding := bindings.GetItems()[0]
+			spec := binding.GetSpec()
+			role := spec.GetRole()
+			if binding.GetMetadata().GetTenant() == tenant && role.GetName() == tenantIDPManagerRole &&
+				role.GetTenant() == auth.SharedTenant && len(spec.GetUsers()) == 1 &&
+				spec.GetUsers()[0].GetId() == user.GetId() && len(spec.GetServiceAccounts()) == 0 {
+				return nil
+			}
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("create break-glass RoleBinding: %w", err)
+	}
 	return nil
 }
 
@@ -447,7 +565,7 @@ func (t *task) getBreakGlassSecretPassword(ctx context.Context) (string, error) 
 	if len(data["username"]) == 0 || len(data["password"]) == 0 {
 		return "", errors.New("break-glass credentials secret is missing username or password")
 	}
-	expectedUsername := fmt.Sprintf("%s-osac-break-glass", t.tenant.GetMetadata().GetName())
+	expectedUsername := idp.BreakGlassUsername(t.tenant.GetMetadata().GetName())
 	if string(data["username"]) != expectedUsername {
 		return "", fmt.Errorf("break-glass credentials secret username must be %q", expectedUsername)
 	}
@@ -479,7 +597,7 @@ func (t *task) createBreakGlassSecret(ctx context.Context, password string) erro
 			}.Build(),
 			Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 			Data: map[string][]byte{
-				"username": []byte(fmt.Sprintf("%s-osac-break-glass", tenantName)),
+				"username": []byte(idp.BreakGlassUsername(tenantName)),
 				"password": []byte(password),
 			},
 		}.Build(),
@@ -619,6 +737,17 @@ func (t *task) delete(ctx context.Context) error {
 				return controllers.RequeueAtInterval(wrapped, defaultRetryTimeout)
 			}
 			return wrapped
+		}
+	}
+
+	// Revoke projected roles while their Keycloak identities are still available.
+	if t.r.roleBindingsClient != nil {
+		pending, err := t.deleteTenantRoleBindings(ctx)
+		if err != nil {
+			return err
+		}
+		if pending {
+			return controllers.RequeueAtInterval(errors.New("tenant RoleBindings are still pending deletion"), defaultRetryTimeout)
 		}
 	}
 
@@ -775,6 +904,28 @@ func (t *task) countRemainingProjects(ctx context.Context) (int32, error) {
 		return 0, err
 	}
 	return listResp.GetTotal(), nil
+}
+
+func (t *task) deleteTenantRoleBindings(ctx context.Context) (bool, error) {
+	filter := fmt.Sprintf("this.metadata.tenant == %q", t.tenant.GetMetadata().GetName())
+	client := t.r.roleBindingsClient
+	return controllers.CascadeDeleteAll(ctx, controllers.CascadeDeleteAllOptions[*privatev1.RoleBinding]{
+		Filter: filter,
+		List: func(ctx context.Context, filter string, limit, offset int32) ([]*privatev1.RoleBinding, int32, error) {
+			page, err := client.List(ctx, privatev1.RoleBindingsListRequest_builder{
+				Filter: &filter, Limit: &limit, Offset: &offset,
+			}.Build())
+			return page.GetItems(), page.GetTotal(), err
+		},
+		Delete: func(ctx context.Context, id string) error {
+			_, err := client.Delete(ctx, privatev1.RoleBindingsDeleteRequest_builder{Id: id}.Build())
+			return err
+		},
+		Signal: func(ctx context.Context, id string) error {
+			_, err := client.Signal(ctx, privatev1.RoleBindingsSignalRequest_builder{Id: id}.Build())
+			return err
+		},
+	})
 }
 
 // deleteTenantUsers requests deletion of every user in the tenant. Users are

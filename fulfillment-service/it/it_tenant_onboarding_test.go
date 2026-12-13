@@ -47,6 +47,45 @@ var _ = Describe("Tenant onboarding to hub", func() {
 		projectsClient = privatev1.NewProjectsClient(tool.InternalView().AdminConn())
 	})
 
+	It("provisions one reserved system project and reuses it on retry", func(ctx context.Context) {
+		controller := privatev1.NewProjectsClient(tool.InternalView().ControllerConn())
+		name := "reserved-" + uuid.New()
+		id := createTenant(ctx, tenantsClient, name)
+		waitForTenantSynced(ctx, tenantsClient, id)
+
+		list := privatev1.ProjectsListRequest_builder{
+			Filter: new(fmt.Sprintf("this.metadata.tenant == %q && this.metadata.name == 'system' && this.metadata.project == ''", name)),
+		}.Build()
+		var projectID string
+		Eventually(ctx, func(g Gomega) {
+			response, err := projectsClient.List(ctx, list)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(response.GetTotal()).To(Equal(int32(1)))
+			g.Expect(response.GetItems()).To(HaveLen(1))
+			project := response.GetItems()[0]
+			g.Expect(project.GetStatus().GetState()).To(Equal(privatev1.ProjectState_PROJECT_STATE_ACTIVE))
+			projectID = project.GetId()
+		}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+
+		request := privatev1.ProjectsCreateRequest_builder{
+			Object: privatev1.Project_builder{
+				Metadata: privatev1.Metadata_builder{Tenant: name, Name: "system"}.Build(),
+				Spec:     privatev1.ProjectSpec_builder{Title: "System"}.Build(),
+			}.Build(),
+		}.Build()
+		_, err := projectsClient.Create(ctx, request)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+		reused, err := controller.Create(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(reused.GetObject().GetId()).To(Equal(projectID))
+		controllerList, err := controller.List(ctx, list)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(controllerList.GetTotal()).To(Equal(int32(1)))
+		count, err := projectsClient.List(ctx, list)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(count.GetTotal()).To(Equal(int32(1)))
+	})
+
 	It("Creates Tenant CR and namespace on hub when tenant is created", func(ctx context.Context) {
 		name := fmt.Sprintf("test-%s", uuid.New())
 

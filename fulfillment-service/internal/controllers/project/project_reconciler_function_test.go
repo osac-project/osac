@@ -218,6 +218,23 @@ var _ = Describe("Validation and Activation", func() {
 	})
 
 	Context("Top-level projects (no parent)", func() {
+		It("activates a reserved project without creating tenant access", func() {
+			project := privatev1.Project_builder{
+				Id: "reserved-project",
+				Metadata: privatev1.Metadata_builder{
+					Name: "system", Tenant: "acme", Creator: "system",
+					Finalizers: []string{finalizers.Controller},
+				}.Build(),
+			}.Build()
+			functionObj.maskCalculator = masks.NewCalculator().Build()
+			mockClient.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, request *privatev1.ProjectsUpdateRequest, _ ...grpc.CallOption) (*privatev1.ProjectsUpdateResponse, error) {
+					Expect(request.GetObject().GetStatus().GetState()).To(Equal(privatev1.ProjectState_PROJECT_STATE_ACTIVE))
+					return &privatev1.ProjectsUpdateResponse{}, nil
+				})
+			Expect(functionObj.Run(ctx, project)).To(Succeed())
+		})
+
 		It("should transition to ACTIVE state", func() {
 			project := privatev1.Project_builder{
 				Id: "project-1",

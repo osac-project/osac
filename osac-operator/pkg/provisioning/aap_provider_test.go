@@ -9,7 +9,9 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
@@ -1037,13 +1039,111 @@ var _ = Describe("AAPProvider", func() {
 			Expect(result.JobID).To(Equal("300"))
 		})
 
-		It("should return error when resource has no Kind set", func() {
+		It("derives the template name for a typed resource whose TypeMeta is empty", func() {
+			aapClient.getTemplateFunc = func(ctx context.Context, templateName string) (*aap.Template, error) {
+				Expect(templateName).To(Equal("osac-create-compute-instance"))
+				return &aap.Template{ID: 1, Name: templateName, Type: aap.TemplateTypeJob}, nil
+			}
 			instance := &v1alpha1.ComputeInstance{
 				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
 			}
 			_, err := provider.TriggerProvision(ctx, instance)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(instance.GetObjectKind().GroupVersionKind().Empty()).To(BeTrue(),
+				"the caller's object must keep its empty TypeMeta")
+		})
+
+		It("should return error when the resource's Kind cannot be determined", func() {
+			configMap := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+			}
+			_, err := provider.TriggerProvision(ctx, configMap)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("resource has no Kind set"))
+		})
+	})
+
+	Describe("Resource identity in the job payload", func() {
+		var launched map[string]any
+
+		BeforeEach(func() {
+			launched = nil
+			provider = provisioning.NewAAPProvider(aapClient, "provision-job", "deprovision-job")
+			aapClient.launchJobTemplateFunc = func(ctx context.Context, req aap.LaunchJobTemplateRequest) (*aap.LaunchJobTemplateResponse, error) {
+				launched = extractJobVarsResource(req.ExtraVars)
+				return &aap.LaunchJobTemplateResponse{JobID: 100}, nil
+			}
+		})
+
+		// Objects read through an uncached client, or returned by an Update or
+		// Patch, have an empty TypeMeta. Playbooks still need the kind.
+		It("sends apiVersion and kind for a ClusterOrder whose TypeMeta is empty", func() {
+			clusterOrder := &v1alpha1.ClusterOrder{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-order", Namespace: "default"},
+			}
+			_, err := provider.TriggerProvision(ctx, clusterOrder)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(launched).To(HaveKeyWithValue("kind", "ClusterOrder"))
+			Expect(launched).To(HaveKeyWithValue("apiVersion", v1alpha1.GroupVersion.String()))
+		})
+
+		It("sends apiVersion and kind for a Tenant whose TypeMeta is empty", func() {
+			tenant := &v1alpha1.Tenant{
+				ObjectMeta: metav1.ObjectMeta{Name: "acme", Namespace: "osac-tenants"},
+			}
+			_, err := provider.TriggerProvision(ctx, tenant)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(launched).To(HaveKeyWithValue("kind", "Tenant"))
+			Expect(launched).To(HaveKeyWithValue("apiVersion", v1alpha1.GroupVersion.String()))
+		})
+
+		It("sends apiVersion and kind on deprovision for a resource whose TypeMeta is empty", func() {
+			clusterOrder := &v1alpha1.ClusterOrder{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-order", Namespace: "default"},
+				Status:     v1alpha1.ClusterOrderStatus{Phase: v1alpha1.ClusterOrderPhaseReady},
+			}
+			_, err := provider.TriggerDeprovision(ctx, clusterOrder, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(launched).To(HaveKeyWithValue("kind", "ClusterOrder"))
+		})
+
+		It("leaves the caller's object unchanged", func() {
+			clusterOrder := &v1alpha1.ClusterOrder{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-order", Namespace: "default"},
+			}
+			_, err := provider.TriggerProvision(ctx, clusterOrder)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(clusterOrder.TypeMeta).To(Equal(metav1.TypeMeta{}))
+		})
+
+		It("resolves the kind with the scheme the provider was configured with", func() {
+			coreScheme := runtime.NewScheme()
+			Expect(corev1.AddToScheme(coreScheme)).To(Succeed())
+			configured, err := provisioning.NewProvider(provisioning.ProviderConfig{
+				AAPClient:         aapClient,
+				ProvisionTemplate: "provision-job",
+				Scheme:            coreScheme,
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			configMap := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Name: "settings", Namespace: "default"},
+			}
+			_, err = configured.TriggerProvision(ctx, configMap)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(launched).To(HaveKeyWithValue("kind", "ConfigMap"))
+			Expect(launched).To(HaveKeyWithValue("apiVersion", "v1"))
+		})
+
+		It("keeps a TypeMeta the caller already set", func() {
+			clusterOrder := &v1alpha1.ClusterOrder{
+				ObjectMeta: metav1.ObjectMeta{Name: "test-cluster-order", Namespace: "default"},
+			}
+			clusterOrder.SetGroupVersionKind(v1alpha1.GroupVersion.WithKind("ClusterOrder"))
+			_, err := provider.TriggerProvision(ctx, clusterOrder)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(launched).To(HaveKeyWithValue("kind", "ClusterOrder"))
+			Expect(launched).To(HaveKeyWithValue("apiVersion", v1alpha1.GroupVersion.String()))
 		})
 	})
 

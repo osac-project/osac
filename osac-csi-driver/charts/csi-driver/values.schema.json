@@ -9,6 +9,15 @@
         "",
         "osac-csi"
       ]
+    },
+    "mode": {
+      "type": "string",
+      "description": "all installs controller and node together; hubController installs only the controller, pointed at a guest cluster; guestNode installs only the node half.",
+      "enum": [
+        "all",
+        "hubController",
+        "guestNode"
+      ]
     }
   },
   "additionalProperties": true

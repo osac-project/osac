@@ -145,6 +145,14 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 		created := fixture.createInstance(ctx)
 		id := created.GetId()
 		first := waitComputeStorageLaunch(ctx, id, "osac-create-compute-instance")
+		By("waiting for the initial job status to be persisted before completing the callback")
+		Eventually(func(g Gomega) {
+			cr := getComputeStorageInstance(ctx, g, id)
+			g.Expect(cr.Status.Jobs).To(ContainElement(Satisfy(func(job osacv1alpha1.NetworkJobStatus) bool {
+				return job.Task == "provision" && job.JobID == strconv.Itoa(first.ID) &&
+					job.State == osacv1alpha1.NetworkJobStateRunning
+			})))
+		}, opTimeout, time.Second).Should(Succeed())
 		instances := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn())
 		var observed *publicv1.ComputeInstance
 		waitStatus := func(reason string, failed bool, ready bool) {

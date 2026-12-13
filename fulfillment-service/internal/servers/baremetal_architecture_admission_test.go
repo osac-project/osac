@@ -69,15 +69,17 @@ var _ = Describe("Bare metal architecture admission", func() {
 		for i, cpu := range []string{"amd64", "arm64", "s390x"} {
 			instanceType := bareMetalInstanceTypeFixture("type-"+cpu, bareMetalNetworkPort("data-0", "fabric"))
 			instanceType.GetSpec().GetHardware().GetCpu().SetArchitecture(cpu)
+			instanceType.GetSpec().GetHardware().SetUefiSecureBootSupported(true)
 			_, err = types.Create().SetObject(instanceType).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			_, err = images.Create().SetObject(privatev1.DiskImage_builder{
 				Id:       "image-" + cpu,
 				Metadata: privatev1.Metadata_builder{Name: "image-" + cpu, Tenant: auth.SharedTenant}.Build(),
 				Spec: privatev1.DiskImageSpec_builder{
-					Architecture: []privatev1.Architecture{[]privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_AMD64, privatev1.Architecture_ARCHITECTURE_ARM64, privatev1.Architecture_ARCHITECTURE_S390X}[i]},
-					SourceRef:    "oci://private.example/secret-image",
-					Lifecycle:    privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
+					Architecture:             []privatev1.Architecture{[]privatev1.Architecture{privatev1.Architecture_ARCHITECTURE_AMD64, privatev1.Architecture_ARCHITECTURE_ARM64, privatev1.Architecture_ARCHITECTURE_S390X}[i]},
+					SourceRef:                "oci://private.example/secret-image",
+					Lifecycle:                privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
+					UefiSecureBootCompatible: new(true),
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
@@ -679,6 +681,8 @@ var _ = Describe("Bare metal architecture admission", func() {
 			if err != nil {
 				return nil, err
 			}
+			Expect(response.GetObject().GetSpec().GetSecureBoot()).To(Equal(secureBootPreferred))
+			Expect(response.GetObject().GetSpec().GetSecureBootPolicy()).To(Equal(secureBootPreferred))
 			checkLock("bare_metal_instance_types", "type-amd64", true)
 			checkLock("disk_images", "image-amd64", true)
 			return response, nil

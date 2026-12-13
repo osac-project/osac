@@ -24,11 +24,60 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 var _ = Describe("Public secrets", Ordered, Label("secrets", "vault"), func() {
+	It("preserves shared metadata and platform-global Secret visibility", func(ctx context.Context) {
+		admin := privatev1.NewSecretsClient(tool.InternalView().AdminConn())
+		provider := publicv1.NewSecretsClient(tool.InternalView().AdminConn())
+		tokenSource, err := tool.makeKeycloakTokenSource(ctx, "adam", usersPassword)
+		Expect(err).NotTo(HaveOccurred())
+		connection, err := tool.makeGrpcConn(externalServiceAddr, tokenSource)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(connection.Close)
+		tenant := publicv1.NewSecretsClient(connection)
+		name := "scope-fixture-" + uuid.New()
+		value := []byte("synthetic scope fixture")
+		create := func(owner string) string {
+			GinkgoHelper()
+			response, err := admin.Create(ctx, privatev1.SecretsCreateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{Tenant: owner, Name: name}.Build(),
+					Data:     map[string][]byte{"value": value},
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			id := response.GetObject().GetId()
+			DeferCleanup(func(ctx context.Context) {
+				_, err := admin.Delete(ctx, privatev1.SecretsDeleteRequest_builder{Id: id}.Build())
+				Expect(err).NotTo(HaveOccurred())
+			})
+			return id
+		}
+		sharedID := create(auth.SharedTenant)
+		globalID := create(auth.SystemTenant)
+		visible, err := tenant.List(ctx, publicv1.SecretsListRequest_builder{
+			Filter: new(fmt.Sprintf("this.metadata.name == %q", name)),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(visible.GetTotal()).To(Equal(int32(1)))
+		Expect(visible.GetItems()).To(HaveLen(1))
+		Expect(visible.GetItems()[0].GetId()).To(Equal(sharedID))
+		Expect(visible.GetItems()[0].GetData()).To(BeEmpty())
+		_, err = tenant.Get(ctx, publicv1.SecretsGetRequest_builder{Id: sharedID}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+		global := publicv1.SecretsGetRequest_builder{Id: globalID}.Build()
+		_, err = tenant.Get(ctx, global)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		result, err := provider.Get(ctx, global)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.GetObject().GetData()).To(HaveKeyWithValue("value", value))
+	})
+
 	Describe("CRUD lifecycle", Ordered, func() {
 		var (
 			conn          *grpc.ClientConn

@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -45,5 +47,32 @@ func TestSpaHandlerAppliesCSPToHTMLResponsesOnly(t *testing.T) {
 				t.Fatalf("Content-Security-Policy = %q, want %q", got, test.wantCSP)
 			}
 		})
+	}
+}
+
+func TestSpaHandlerPublishesFreshStyleNonce(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "index.html"), []byte("<html><head></head><body></body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	policy := "default-src 'self'; script-src 'self'; style-src 'self' https://plugins.example.com; connect-src 'self'"
+	handler := SpaHandler{Dir: root, ContentSecurityPolicy: policy, EnableStyleNonce: true}
+	var previous string
+	parseNonce := regexp.MustCompile(`<meta name="csp-nonce" content="([A-Z2-7]+)">`)
+	for _, path := range []string{"/", "/extensions/example"} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+		match := parseNonce.FindStringSubmatch(response.Body.String())
+		if len(match) != 2 || match[1] == previous {
+			t.Fatalf("expected a fresh HTML nonce at %s", path)
+		}
+		previous = match[1]
+		wantPolicy := strings.Replace(policy, "https://plugins.example.com;", "https://plugins.example.com 'nonce-"+previous+"';", 1)
+		if got := response.Header().Get("Content-Security-Policy"); got != wantPolicy {
+			t.Fatalf("policy = %q, want %q", got, wantPolicy)
+		}
+		if got := response.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("Cache-Control = %q, want no-store", got)
+		}
 	}
 }

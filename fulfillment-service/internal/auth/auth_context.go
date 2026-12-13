@@ -91,6 +91,28 @@ func IsControllerServiceAccount(ctx context.Context) bool {
 	return err == nil && !identity.ManagedServiceAccountCandidate && matchesClient(identity, controllerClientID)
 }
 
+// IsControllerOAuthClient reports whether the request carries a validated JWT
+// for the osac-controller OAuth client from the configured issuer.
+func IsControllerOAuthClient(ctx context.Context, issuer string) bool {
+	if issuer == "" {
+		return false
+	}
+	method, ok := ctx.Value(authenticationMethodContextKey).(string)
+	if !ok || method != "jwt" {
+		return false
+	}
+	token := TokenFromContext(ctx)
+	if token == nil {
+		return false
+	}
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok || claims["azp"] != controllerClientID {
+		return false
+	}
+	tokenIssuer, err := claims.GetIssuer()
+	return err == nil && tokenIssuer == issuer
+}
+
 // IsAAPSecretReader reports whether the authorized caller is the dedicated AAP Secret reader.
 func IsAAPSecretReader(ctx context.Context) bool {
 	subject, ok := ctx.Value(subjectContextKey).(*Subject)

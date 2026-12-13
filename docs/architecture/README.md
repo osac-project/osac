@@ -241,7 +241,7 @@ node in the cluster.
 
 OSAC-managed Kubernetes block volumes and file shares use the OSAC CSI driver
 to route storage requests through the Fulfillment Service and configured
-providers. See [OSAC CSI Driver Architecture](csi-driver/) for the CaaS and
+providers. See [OSAC CSI Driver Architecture](csi-driver.md) for the CaaS and
 VMaaS components and flows.
 
 ### Networking

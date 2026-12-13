@@ -300,7 +300,7 @@ The cluster provisioning workflow integrates with several infrastructure compone
 - Cluster templates can expose StorageClasses for local or remote storage
   backends.
 - OSAC-managed block volumes and file shares use the [OSAC CSI driver
-  architecture](csi-driver/) to route storage requests through OSAC and the
+  architecture](csi-driver.md) to route storage requests through OSAC and the
   selected provider integration.
 
 **Identity and Access**:

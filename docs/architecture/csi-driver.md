@@ -99,5 +99,5 @@ Containerized Data Importer (CDI), prepares disk data in a PVC.
    to prepare it. VM I/O still flows directly from the worker to storage.
 
 For more on the general OSAC control plane, see the [OSAC
-architecture](../README.md). For implementation details, see the [OSAC CSI
+architecture](README.md). For implementation details, see the [OSAC CSI
 driver component](https://github.com/osac-project/osac/tree/main/osac-csi-driver).

@@ -16,6 +16,7 @@ import { useTranslation } from '../../../hooks/useTranslation';
 import {
   type CatalogItem,
   catalogItemEditPath,
+  catalogItemListPath,
   getCatalogCreateActionPath,
 } from '../../catalog/catalogItemDisplay';
 import DeleteResourceButton from '../../Resource/DeleteResourceButton';
@@ -27,6 +28,7 @@ interface CatalogItemDetailsProps {
   item: CatalogItem;
   children: ReactNode;
   onDelete: VoidFunction;
+  canEdit?: boolean;
   showStatus?: boolean;
   titleAddon?: ReactNode;
   titlePrefix?: ReactNode;
@@ -36,6 +38,7 @@ const CatalogItemDetails = ({
   item,
   children,
   onDelete,
+  canEdit = true,
   showStatus = true,
   titleAddon,
   titlePrefix,
@@ -47,6 +50,7 @@ const CatalogItemDetails = ({
   const canManage = canManageCatalogItem(role, tenantId, item);
   const canLaunch = (role === 'tenant-admin' || role === 'tenant-user') && item.published;
   const resourceName = item.metadata?.name || '';
+  const catalogListPath = catalogItemListPath(item);
 
   return (
     <>
@@ -63,7 +67,7 @@ const CatalogItemDetails = ({
                 <ResourceDetailHeader
                   parents={[
                     {
-                      to: '/catalog',
+                      to: catalogListPath,
                       label: t('Catalog'),
                     },
                   ]}
@@ -83,7 +87,7 @@ const CatalogItemDetails = ({
               </FlexItem>
               <FlexItem>
                 <Flex spaceItems={{ default: 'spaceItemsSm' }}>
-                  {canManage ? (
+                  {canManage && canEdit ? (
                     <FlexItem>
                       <Button
                         variant="secondary"

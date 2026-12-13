@@ -262,15 +262,15 @@ def _apply_saml_config_customizations():  # isort: skip
                 self.module.fail_json(msg="remove_signed_certs cannot be used with state=absent")
             current = self.get()
             if self._signed_certs_already_removed(current):
-                self.module.exit_json(changed=False, vms_saml_config=current or {})
+                self._exit_json_with_redaction(changed=False, vms_saml_config=current or {})
             if self.check_mode:
-                self.module.exit_json(changed=True, vms_saml_config=current or {})
+                self._exit_json_with_redaction(changed=True, vms_saml_config=current or {})
             try:
                 self._saml_patch_remove_certs()
             except VastAPIError as e:
                 self.module.fail_json(msg=str(e))
             result = self.get() or {}
-            self.module.exit_json(changed=True, vms_saml_config=result)
+            self._exit_json_with_redaction(changed=True, vms_saml_config=result)
             return
 
         state = self.params.get("state", "present")
@@ -278,20 +278,20 @@ def _apply_saml_config_customizations():  # isort: skip
         if state == "absent":
             current = self.get()
             if not current:
-                self.module.exit_json(changed=False, vms_saml_config={})
+                self._exit_json_with_redaction(changed=False, vms_saml_config={})
             if not self.check_mode:
                 try:
                     self._saml_delete()
                 except VastAPIError as e:
                     self.module.fail_json(msg=str(e))
-            self.module.exit_json(changed=True, vms_saml_config={})
+            self._exit_json_with_redaction(changed=True, vms_saml_config={})
             return
 
         desired = self._desired_settings()
         current = self.get()
 
         if not desired:
-            self.module.exit_json(changed=False, vms_saml_config=current or {})
+            self._exit_json_with_redaction(changed=False, vms_saml_config=current or {})
             return
 
         changed = self._settings_changed(current, desired)
@@ -316,7 +316,7 @@ def _apply_saml_config_customizations():  # isort: skip
         output: Dict[str, Any] = {"changed": changed, "vms_saml_config": result}
         if changed:
             output["diff"] = {"before": diff_before, "after": diff_after}
-        self.module.exit_json(**output)
+        self._exit_json_with_redaction(**output)
 
     VmsSamlConfig.__init__ = _saml_init
     VmsSamlConfig.get = _saml_get

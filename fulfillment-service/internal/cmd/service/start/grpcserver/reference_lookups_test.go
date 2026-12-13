@@ -15,6 +15,7 @@ package grpcserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"log/slog"
@@ -24,6 +25,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/prometheus/client_golang/prometheus"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -34,8 +36,11 @@ import (
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/descriptorpb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -58,6 +63,100 @@ var _ = Describe("RegisterReferenceLookups", func() {
 		}
 	})
 
+	It("registers the private billing account reference lookup", func() {
+		name := protoreflect.FullName("osac.private.v1.BillingAccountReference")
+		Expect(validator.HasLookup(name)).To(BeTrue(), "missing lookup for %s", name)
+	})
+
+	DescribeTable("resolves billing-account references through registered DAOs, not account Get RPCs",
+		func(selector string) {
+			db, err := dbContainer.NewInstance().Build()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(db.Close)
+			pool, err := db.Pool(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(pool.Close)
+			tm, err := database.NewTxManager().SetLogger(logger).SetPool(pool).Build()
+			Expect(err).NotTo(HaveOccurred())
+			tx, err := tm.Begin(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() { Expect(tx.End(context.Background())).To(Succeed()) })
+			txCtx := database.TxIntoContext(ctx, tx)
+			const tenantID = "billing-reference-tenant"
+			const accountID = "billing-reference-account"
+			hash := fmt.Sprintf("%x", sha256.Sum256([]byte(accountID)))
+			accountName := "ba-" + hash[:60]
+			tenantDAO, err := dao.NewGenericDAO[*privatev1.Tenant]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+			Expect(err).NotTo(HaveOccurred())
+			_, err = tenantDAO.Create().SetObject(privatev1.Tenant_builder{Id: tenantID,
+				Metadata: privatev1.Metadata_builder{Name: tenantID, Tenant: tenantID}.Build(),
+			}.Build()).Do(txCtx)
+			Expect(err).NotTo(HaveOccurred())
+			accountDAO, err := dao.NewGenericDAO[*privatev1.BillingAccount]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
+			Expect(err).NotTo(HaveOccurred())
+			_, err = accountDAO.Create().SetObject(privatev1.BillingAccount_builder{Id: accountID,
+				Metadata: privatev1.Metadata_builder{Name: accountName, Tenant: auth.SystemTenant, Creator: "system"}.Build(),
+				Status: privatev1.BillingAccountStatus_builder{ProviderKey: "test", ProviderAccountReference: "private-native",
+					State:                     privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE,
+					StateObservationTimestamp: timestamppb.Now(),
+				}.Build(),
+			}.Build()).Do(txCtx)
+			Expect(err).NotTo(HaveOccurred())
+			lookupTenancy := auth.NewMockTenancyLogic(gomock.NewController(GinkgoT()))
+			visibility := auth.TotalVisibility()
+			if selector == "invisible" {
+				visibility, err = auth.NewVisibility().AddVisibleTenant(tenantID).Build()
+				Expect(err).NotTo(HaveOccurred())
+			}
+			lookupTenancy.EXPECT().DetermineVisibility(gomock.Any()).Return(visibility, nil).AnyTimes()
+			v, err := newReferenceValidator(logger, lookupTenancy, prometheus.NewRegistry())
+			Expect(err).NotTo(HaveOccurred())
+			accountRef := fmt.Sprintf(`{"id":%q}`, accountID)
+			switch selector {
+			case "name":
+				accountRef = fmt.Sprintf(`{"name":%q}`, accountName)
+			case "equal":
+				accountRef = fmt.Sprintf(`{"id":%q,"name":%q}`, accountID, accountName)
+			case "contradictory":
+				accountRef = fmt.Sprintf(`{"id":%q,"name":"wrong-account-name"}`, accountID)
+			case "missing":
+				accountRef = `{"id":"missing-account"}`
+			}
+			// Deliberately unrelated project: lookup is platform-scoped, not a claim that
+			// the assignment handler accepts project-scoped ownership (it must reject that).
+			body := fmt.Sprintf(`{"object":{"metadata":{"name":"assignment","tenant":%q,"project":"unrelated"},"spec":{"billing_account":%s}}}`,
+				tenantID, accountRef)
+			request := &privatev1.TenantBillingAssignmentsCreateRequest{}
+			Expect(protojson.Unmarshal([]byte(body), request)).To(Succeed())
+			called := false
+			_, err = v.UnaryServer(txCtx, request, &grpc.UnaryServerInfo{FullMethod: privatev1.TenantBillingAssignments_Create_FullMethodName},
+				func(_ context.Context, actual any) (any, error) {
+					called = true
+					encoded, encodeErr := protojson.MarshalOptions{UseProtoNames: true}.Marshal(actual.(proto.Message))
+					Expect(encodeErr).NotTo(HaveOccurred())
+					canonical := &privatev1.TenantBillingAssignmentsCreateRequest{}
+					Expect(protojson.Unmarshal(encoded, canonical)).To(Succeed())
+					Expect(canonical.GetObject().GetMetadata().GetTenant()).To(Equal(tenantID))
+					Expect(canonical.GetObject().GetSpec().GetBillingAccount().GetId()).To(Equal(accountID))
+					Expect(canonical.GetObject().GetSpec().GetBillingAccount().GetName()).To(Equal(accountName))
+					return "ok", nil
+				})
+			if selector == "contradictory" || selector == "missing" || selector == "invisible" {
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+				Expect(called).To(BeFalse())
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+				Expect(called).To(BeTrue())
+			}
+		},
+		Entry("private id", "id"),
+		Entry("private name", "name"),
+		Entry("private equal pair", "equal"),
+		Entry("private contradictory pair", "contradictory"),
+		Entry("private missing", "missing"),
+		Entry("private invisible account", "invisible"),
+	)
+
 	It("registers lookups for reference uses not handled by their server", func() {
 		var missing []string
 		for _, use := range createOrUpdateReferenceUses() {
@@ -74,7 +173,7 @@ var _ = Describe("RegisterReferenceLookups", func() {
 			strings.Join(missing, "\n  "))
 	})
 
-	It("leaves RoleBinding service-account references for handler validation", func() {
+	It("leaves RoleBinding service-account reference types for handler validation", func() {
 		for _, name := range []protoreflect.FullName{
 			"osac.private.v1.ServiceAccountReference",
 			"osac.public.v1.ServiceAccountReference",
@@ -138,9 +237,9 @@ var _ = Describe("RegisterReferenceLookups", func() {
 			requestType, err := protoregistry.GlobalTypes.FindMessageByName(protoreflect.FullName(prefix + "Clusters" + method + "Request"))
 			Expect(err).ToNot(HaveOccurred())
 			request = requestType.New().Interface()
-			body := `{"object":{"spec":{"nodeSets":{"workers":{"size":1,"baremetalInstanceType":{"name":"worker-type","shared":true}}}}}}`
+			body := `{"object":{"spec":{"nodeSets":{"workers":{"size":1,"bare_metal":{"instanceType":{"name":"worker-type","shared":true}}}}}}}`
 			if method == "Update" {
-				body = `{"object":{"id":"cluster-id","spec":{"nodeSets":{"workers":{"size":1,"baremetalInstanceType":{"name":"worker-type","shared":true}}}}},"updateMask":"spec.nodeSets"}`
+				body = `{"object":{"id":"cluster-id","spec":{"nodeSets":{"workers":{"size":1,"bare_metal":{"instanceType":{"name":"worker-type","shared":true}}}}}},"updateMask":"spec.nodeSets"}`
 			}
 			Expect(protojson.Unmarshal([]byte(body), request)).To(Succeed())
 			info = &grpc.UnaryServerInfo{FullMethod: "/" + prefix + "Clusters/" + method}
@@ -164,7 +263,8 @@ var _ = Describe("RegisterReferenceLookups", func() {
 				object := message.Get(message.Descriptor().Fields().ByName("object")).Message()
 				spec := object.Get(object.Descriptor().Fields().ByName("spec")).Message()
 				node := spec.Get(spec.Descriptor().Fields().ByName("node_sets")).Map().Get(protoreflect.ValueOfString("workers").MapKey()).Message()
-				ref := node.Get(node.Descriptor().Fields().ByName("baremetal_instance_type")).Message()
+				workers := node.Get(node.Descriptor().Fields().ByName("bare_metal")).Message()
+				ref := workers.Get(workers.Descriptor().Fields().ByName("instance_type")).Message()
 				Expect(ref.Get(ref.Descriptor().Fields().ByName("id")).String()).To(Equal("worker-type-id"))
 				return "ok", nil
 			})
@@ -178,7 +278,7 @@ var _ = Describe("RegisterReferenceLookups", func() {
 			Expect(err).ToNot(HaveOccurred())
 			_, err = invokeCatalogRPC(layer, "Clusters", method, string(body))
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			Expect(err).To(MatchError(ContainSubstring(`reference validation failed: object.spec.node_sets["workers"].baremetal_instance_type`)))
+			Expect(err).To(MatchError(ContainSubstring(`reference validation failed: object.spec.node_sets["workers"].bare_metal.instance_type`)))
 		})
 	},
 		Entry("public create", "public", "Create"),
@@ -197,7 +297,7 @@ var _ = Describe("RegisterReferenceLookups", func() {
 		requestType, err := protoregistry.GlobalTypes.FindMessageByName(protoreflect.FullName(prefix + "ClusterCatalogItems" + method + "Request"))
 		Expect(err).ToNot(HaveOccurred())
 		request := requestType.New().Interface()
-		nodeMap := `{"items":{"workers":{"size":1,"baremetalInstanceType":{"name":"unresolved-type","shared":true}}}}`
+		nodeMap := `{"items":{"workers":{"size":1,"bare_metal":{"instanceType":{"name":"unresolved-type","shared":true}}}}}`
 		if behavior == "editable" {
 			nodeMap = `{"defaultValue":` + nodeMap + `}`
 		}
@@ -423,7 +523,7 @@ var _ = Describe("RegisterReferenceLookups", func() {
 		Expect(called).To(BeTrue())
 	})
 
-	It("leaves RoleBinding service-account references for handler validation", func() {
+	It("leaves RoleBinding role and service-account paths for handler validation", func() {
 		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 		tenancy, err := auth.NewGuestTenancyLogic().SetLogger(logger).Build()
 		Expect(err).ToNot(HaveOccurred())
@@ -443,8 +543,9 @@ var _ = Describe("RegisterReferenceLookups", func() {
 			requestType, err := protoregistry.GlobalTypes.FindMessageByName(method.request)
 			Expect(err).ToNot(HaveOccurred())
 			request := requestType.New().Interface()
-			const requestJSON = `{"object":{"spec":{"serviceAccounts":[{"id":"service-account-id"}]}}}`
+			const requestJSON = `{"object":{"spec":{"role":{"name":"shared-only"},"serviceAccounts":[{"id":"service-account-id"}]}}}`
 			Expect(protojson.Unmarshal([]byte(requestJSON), request)).To(Succeed())
+			original := proto.Clone(request)
 
 			called := false
 			_, err = v.UnaryServer(context.Background(), request,
@@ -452,7 +553,70 @@ var _ = Describe("RegisterReferenceLookups", func() {
 				func(context.Context, any) (any, error) { called = true; return nil, nil })
 			Expect(err).ToNot(HaveOccurred(), method.fullMethod)
 			Expect(called).To(BeTrue(), method.fullMethod)
+			Expect(proto.Equal(request, original)).To(BeTrue(), method.fullMethod)
 		}
+	})
+
+	It("validates scoped and role-less RoleBindings through the gRPC path", func() {
+		client := privatev1.NewRoleBindingsClient(conn)
+		create := func(name string, role *privatev1.RoleReference) (*privatev1.RoleBindingsCreateResponse, error) {
+			return client.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+				Object: privatev1.RoleBinding_builder{
+					Metadata: privatev1.Metadata_builder{Name: name, Tenant: auth.SystemTenant}.Build(),
+					Spec:     privatev1.RoleBindingSpec_builder{Role: role}.Build(),
+				}.Build(),
+			}.Build())
+		}
+		unqualified, err := create("grpc-unqualified-reader", privatev1.RoleReference_builder{Name: "tenant-reader"}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(unqualified.GetObject().GetSpec().GetRole().GetId()).ToNot(BeEmpty())
+		Expect(unqualified.GetObject().GetSpec().GetRole().GetTenant()).To(Equal(auth.SharedTenant))
+
+		response, err := create("grpc-explicit-reader", privatev1.RoleReference_builder{
+			Name: "tenant-reader", Tenant: auth.SharedTenant,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.GetObject().GetSpec().GetRole().GetId()).To(Equal(
+			unqualified.GetObject().GetSpec().GetRole().GetId()))
+		Expect(response.GetObject().GetSpec().GetRole().GetTenant()).To(Equal(auth.SharedTenant))
+
+		_, err = create("grpc-roleless-binding", nil)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		Expect(grpcstatus.Convert(err).Message()).To(Equal("a role reference must specify an ID or name"))
+	})
+
+	It("resolves a Tenant default Role by name and ignores an out-of-mask Role through gRPC", func() {
+		client := privatev1.NewTenantsClient(conn)
+		response, err := client.Create(ctx, privatev1.TenantsCreateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{Name: "grpc-default-role"}.Build(),
+				Spec: privatev1.TenantSpec_builder{
+					DefaultRole: privatev1.RoleReference_builder{Name: "tenant-user"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		canonical := response.GetObject().GetSpec().GetDefaultRole()
+		Expect(canonical.GetId()).NotTo(BeEmpty())
+		Expect(canonical.GetTenant()).To(Equal(auth.SharedTenant))
+
+		id := response.GetObject().GetId()
+		_, err = client.Update(ctx, privatev1.TenantsUpdateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Id: id,
+				Spec: privatev1.TenantSpec_builder{
+					Domains:     []string{"example.com"},
+					DefaultRole: privatev1.RoleReference_builder{Name: "missing-default-role"}.Build(),
+				}.Build(),
+			}.Build(),
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.domains"}},
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+
+		stored, err := client.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stored.GetObject().GetSpec().GetDomains()).To(Equal([]string{"example.com"}))
+		Expect(proto.Equal(stored.GetObject().GetSpec().GetDefaultRole(), canonical)).To(BeTrue())
 	})
 })
 
@@ -494,7 +658,9 @@ func isHandlerOwnedReferenceType(name protoreflect.FullName) bool {
 	return name == "osac.private.v1.AddOnOperatorReference" ||
 		name == "osac.public.v1.AddOnOperatorReference" ||
 		name == "osac.private.v1.ServiceAccountReference" ||
-		name == "osac.public.v1.ServiceAccountReference"
+		name == "osac.public.v1.ServiceAccountReference" ||
+		name == "osac.private.v1.NotificationObjectReference" ||
+		name == "osac.public.v1.NotificationObjectReference"
 }
 
 func newTestReferenceValidator() *references.ReferenceValidator {

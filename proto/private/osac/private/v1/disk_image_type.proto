@@ -20,6 +20,7 @@ import "cleanapi/cleanapi.proto";
 import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
 import "osac/private/v1/metadata_type.proto";
+import "osac/private/v1/quota_type.proto";
 
 option (cleanapi.file).package = "osac.public.v1";
 
@@ -72,6 +73,9 @@ enum SourceType {
 
   // OCI container registry artifact.
   SOURCE_TYPE_REGISTRY = 1;
+
+  // Disk image served over HTTP or HTTPS.
+  SOURCE_TYPE_HTTP_URL = 2;
 }
 
 // Contains deprecation details for a disk image.
@@ -85,8 +89,7 @@ message DiskImageDeprecation {
   google.protobuf.Timestamp obsolescence_timestamp = 2;
 }
 
-// Wraps an existing disk image reference (OCI artifact URL) with human-readable metadata, enabling
-// users to discover and select images without knowing raw OCI references.
+// Wraps a disk image reference with human-readable metadata so users can discover and select images by name.
 //
 // Cloud Provider Admins create globally visible DiskImages. Tenant Admins and Tenant Users create
 // tenant-scoped DiskImages visible to all users within the tenant.
@@ -94,6 +97,9 @@ message DiskImageDeprecation {
 // The `spec` contains the desired configuration. The `status` contains the current state of the
 // disk image, is provided by the system and can't be modified by the user.
 message DiskImage {
+  // Quota: one image per tenant-uploaded image.
+  option (osac.private.v1.quota_message) = {dimension: "images.count"};
+
   // Unique identifier of the disk image.
   string id = 1;
 
@@ -110,13 +116,19 @@ message DiskImage {
 // Defines the desired configuration for a DiskImage.
 //
 // The spec contains admin-specified parameters that define the disk image. The `source_type`, `source_ref`,
-// and `guest_os_family` fields are immutable after creation. The `architecture`, `lifecycle`, and `deprecation`
-// fields may be updated.
+// `guest_os_family`, and `sha256_digest` fields are immutable after creation. The `architecture`,
+// `lifecycle`, `deprecation`, and `uefi_secure_boot_compatible` fields may be updated.
 message DiskImageSpec {
+  option (buf.validate.message).cel = {
+    id: "disk_image_http_url_digest_required"
+    message: "sha256_digest is required for HTTP URL disk images"
+    expression: "this.source_type != 2 || has(this.sha256_digest)"
+  };
+
   // Type of source reference. Immutable after creation.
   SourceType source_type = 1 [(buf.validate.field).enum.defined_only = true];
 
-  // Reference to the disk image source (e.g., OCI artifact URL). Immutable after creation.
+  // OCI artifact reference or HTTP(S) URL, according to the source type. Immutable after creation.
   string source_ref = 2 [(buf.validate.field).string.min_len = 1];
 
   // Guest operating system family of the disk image. Affects VM provisioning defaults. Immutable after creation.
@@ -136,6 +148,13 @@ message DiskImageSpec {
 
   // Deprecation details. Only meaningful when lifecycle is DEPRECATED or OBSOLETE.
   DiskImageDeprecation deprecation = 6;
+
+  // Whether the disk image is compatible with UEFI Secure Boot. Absence means incompatible.
+  optional bool uefi_secure_boot_compatible = 7;
+
+  // SHA-256 digest of the image contents as 64 hexadecimal characters. Required for HTTP URL
+  // sources. Immutable after creation.
+  optional string sha256_digest = 8 [(buf.validate.field).string.pattern = "^[0-9a-fA-F]{64}$"];
 }
 
 // Contains the system-provided status of a DiskImage.

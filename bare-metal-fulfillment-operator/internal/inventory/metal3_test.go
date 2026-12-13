@@ -576,6 +576,7 @@ func TestFindFreeHost(t *testing.T) {
 			"hostType":  "gpu-node",
 			"managedBy": "agent",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -635,6 +636,7 @@ func TestFindFreeHost(t *testing.T) {
 			"hostType":  "gpu-node",
 			"managedBy": "agent",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -818,6 +820,7 @@ func TestFindFreeHost(t *testing.T) {
 		host, err := m.FindFreeHost(ctx, map[string]string{
 			"osac.openshift.io/hardware-profile": "gpu-large",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -853,6 +856,7 @@ func TestFindFreeHost(t *testing.T) {
 			"osac.openshift.io/hardware-profile": "gpu-large",
 			"datacenter":                         "dc-west",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -973,6 +977,7 @@ func TestAssignHost(t *testing.T) {
 			"osac.openshift.io/hardware-profile": "gpu-large",
 			"datacenter":                         "dc-west",
 		})
+
 		if err != nil {
 			t.Fatalf("unexpected error during FindFreeHost: %v", err)
 		}
@@ -1235,23 +1240,29 @@ func TestGetHostNICs(t *testing.T) {
 		}
 	})
 
-	t.Run("returns error when neither source has NICs", func(t *testing.T) {
+	t.Run("returns nil when neither source has NICs", func(t *testing.T) {
 		bmh := newBMHBuilder("host-no-hw").Build()
 
 		m := newMetal3ClientForTest(bmh)
-		_, err := m.GetHostNICs(ctx, testNamespace+"/host-no-hw")
-		if err == nil {
-			t.Fatal("expected error when no NIC data in either source, got nil")
+		nics, err := m.GetHostNICs(ctx, testNamespace+"/host-no-hw")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(nics) != 0 {
+			t.Fatalf("expected no NICs, got %d", len(nics))
 		}
 	})
 
-	t.Run("returns error when HardwareData is present but empty and status is empty", func(t *testing.T) {
+	t.Run("returns nil when HardwareData is present but empty and status is empty", func(t *testing.T) {
 		objs := newBMHBuilder("host-empty-hw").WithHardwareDataNICs().BuildObjects()
 
 		m := newMetal3ClientForTest(objs...)
-		_, err := m.GetHostNICs(ctx, testNamespace+"/host-empty-hw")
-		if err == nil {
-			t.Fatal("expected error for empty HardwareData and empty status, got nil")
+		nics, err := m.GetHostNICs(ctx, testNamespace+"/host-empty-hw")
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(nics) != 0 {
+			t.Fatalf("expected no NICs, got %d", len(nics))
 		}
 	})
 
@@ -1270,6 +1281,32 @@ func TestGetHostNICs(t *testing.T) {
 			t.Fatal("expected error for missing BMH, got nil")
 		}
 	})
+}
+
+func TestGetHostNICsDedupesDualStackNICs(t *testing.T) {
+	// OSAC-7263: Metal3 inspection data lists a dual-stack NIC once per IP
+	// family — same MAC, two entries.
+	ctx := context.Background()
+	objs := newBMHBuilder("host-dual-stack").WithHardwareDataNICs(
+		testNIC("FF:00:11:22:33:44"),
+		testNIC("52:54:00:BB:CC:01"),
+		testNIC("52:54:00:bb:cc:01"),
+	).BuildObjects()
+
+	m := newMetal3ClientForTest(objs...)
+	nics, err := m.GetHostNICs(ctx, testNamespace+"/host-dual-stack")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	wantMACs := []string{"52:54:00:bb:cc:01", "ff:00:11:22:33:44"}
+	if len(nics) != len(wantMACs) {
+		t.Fatalf("expected %d NICs, got %d: %+v", len(wantMACs), len(nics), nics)
+	}
+	for i, want := range wantMACs {
+		if nics[i].MAC != want {
+			t.Errorf("NIC[%d].MAC = %q, want %q", i, nics[i].MAC, want)
+		}
+	}
 }
 
 // --- parseMetal3Namespace ---

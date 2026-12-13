@@ -15,6 +15,7 @@ To change a VM's InstanceType after creation, see [Resizing a VM](computeinstanc
 - [Step 2: Choose an instance type](#step-2-choose-an-instance-type)
 - [Register an SSH key](#register-an-ssh-key)
 - [Step 3: Create the ComputeInstance](#step-3-create-the-computeinstance)
+  - [User data: inline or Secret](#user-data-inline-or-secret)
 - [Step 4: Monitor the instance](#step-4-monitor-the-instance)
 - [Step 5: Access the console](#step-5-access-the-console)
 
@@ -460,9 +461,10 @@ curl -fsS $CURL_FLAGS -X POST -H "Authorization: Bearer $TOKEN" \
 ```
 
 > **Note:** The `--ssh-key` flag refers to a registered SSH public key Secret by name. The
-> `--user-data` field uses cloud-init format. The example
+> `--user-data` field in this Linux example uses cloud-init format. The example
 > above creates a user and disables password expiry, allowing you to log in via the VM
-> console. Adjust the username and password as needed.
+> console. Adjust the username and password as needed. Windows DiskImages use Unattend.xml
+> XML instead of cloud-init.
 >
 > The `--network-attachment` flag uses the format
 > `subnet=<subnet-id>[,security-groups=<sg-id1>,<sg-id2>]`. Security groups are optional.
@@ -482,6 +484,82 @@ To attach security groups via the API, add them to each network attachment:
   }
 ]
 ```
+
+### User data: inline or Secret
+
+The examples above provide user data inline. The `--user-data` flag takes the
+content itself, not a file path. You can instead create a Secret and reference
+it by name or ID. The `--user-data` and `--user-data-secret` flags are mutually
+exclusive; API requests set either `spec.user_data_source.inline` or
+`spec.user_data_source.secret`.
+
+For a Linux image, create a `user-data` Secret containing initialization data
+supported by that image, such as cloud-init YAML:
+
+```bash
+osac create secret --name linux-cloud-init --type=user-data \
+  --from-file=userdata=/path/to/cloud-init.yaml
+```
+
+Then replace the inline `--user-data` option in the CLI example above with:
+
+```bash
+  --user-data-secret linux-cloud-init
+```
+
+In gRPC or REST requests, set the following field inside `spec`:
+
+```json
+{
+  "user_data_source": {
+    "secret": {
+      "name": "linux-cloud-init"
+    }
+  }
+}
+```
+
+For a Windows DiskImage, inline XML user data is already supported. The
+catalog item's field policy determines whether you can supply user data.
+
+You can also create a `windows-user-data` Secret from an `Unattend.xml` file.
+OSAC validates its XML before storing the Secret:
+
+```bash
+osac create secret \
+  --name windows-answer \
+  --type=windows-user-data \
+  --from-file=userdata=/path/to/Unattend.xml
+```
+
+Reference the Secret from a Windows ComputeInstance in the same way:
+
+```bash
+  --user-data-secret windows-answer
+```
+
+Windows ComputeInstances require `windows-user-data` Secrets; Linux and
+unspecified images require `user-data`. Creation and updates selecting the
+user-data source enforce this pairing, including unchanged references. The Secret
+must be in the instance's tenant and project, cannot be shared, and must contain
+a nonempty `userdata` value of at most 65,536 bytes (64 KiB).
+
+Inline Windows XML may be edited or switched to a valid `windows-user-data`
+Secret. Once a ComputeInstance uses a Secret source, its reference cannot be
+replaced, removed, or switched to inline data. The Secret's data and type are
+also immutable. Inline Windows XML is validated when submitted to the instance;
+Secret XML is validated when the Secret is created.
+
+Compute catalog items enforce this pairing when the image is locked and declares
+an OS. Otherwise, they allow either user-data Secret type; CI creation validates
+the final image and source together. Shared catalog items cannot define locked or
+default tenant-local Secret references. Bare-metal catalog items require
+`user-data` for user-data Secret references.
+
+For Windows Secret validation and lifecycle rules, see
+[Managing Secrets](../secrets-guide.md#windows-user-data-windows-user-data).
+For update-mask semantics and validation order, see
+[validation boundaries](../../../fulfillment-service/docs/WINDOWS_XML_VALIDATION.md#callers-and-lifecycle).
 
 ### Alternative: Create from a YAML file
 

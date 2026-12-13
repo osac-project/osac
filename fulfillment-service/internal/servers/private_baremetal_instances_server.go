@@ -30,6 +30,8 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	k8svalidation "k8s.io/apimachinery/pkg/util/validation"
+
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
@@ -77,6 +79,7 @@ type PrivateBareMetalInstancesServer struct {
 	externalIPDao           *dao.GenericDAO[*privatev1.ExternalIP]
 	externalIPAttachmentDao *dao.GenericDAO[*privatev1.ExternalIPAttachment]
 	secretsDao              *dao.GenericDAO[*privatev1.Secret]
+	fabricDomainsDao        *dao.GenericDAO[*privatev1.FabricDomain]
 	secretStore             vault.SecretStore
 	settings                NetworkingSettings
 	lifecycle               *externalIPLifecycle
@@ -254,6 +257,10 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 	if err != nil {
 		return
 	}
+	fabricDomainsDao, err := newGuardDAO[*privatev1.FabricDomain](b.logger)
+	if err != nil {
+		return
+	}
 
 	result = &PrivateBareMetalInstancesServer{
 		logger:                  b.logger,
@@ -271,6 +278,7 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 		externalIPDao:           externalIPDao,
 		externalIPAttachmentDao: externalIPAttachmentDao,
 		secretsDao:              secretsDao,
+		fabricDomainsDao:        fabricDomainsDao,
 		secretStore:             b.secretStore,
 		settings:                resolveNetworkingSettings(b.networkingSettings),
 	}
@@ -353,7 +361,7 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 		return
 	}
 	instanceType, err := resolveAndCanonicalizeLockedReference(ctx, s.instanceTypesDao, candidate.GetMetadata(), ref,
-		"bare metal instance type", grpccodes.NotFound)
+		"bare metal instance type", grpccodes.InvalidArgument)
 	if err != nil {
 		return
 	}
@@ -419,6 +427,16 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 		}
 		if err := validation.ValidateBareMetalDiskImageArchitecture(instanceType, resolved); err != nil {
 			return nil, grpcstatus.Error(grpccodes.InvalidArgument, err.Error())
+		}
+		intention := canonicalBareMetalSecureBootIntention(candidate.GetSpec().GetSecureBoot())
+		policy, err := resolveBareMetalSecureBootPolicy(intention, instanceType, resolved)
+		if err != nil {
+			return nil, err
+		}
+		candidate.GetSpec().SetSecureBoot(intention)
+		candidate.GetSpec().SetSecureBootPolicy(policy)
+		if status := candidate.GetStatus(); status != nil {
+			status.ClearSecureBootRequested()
 		}
 		return warnings, nil
 	}
@@ -519,7 +537,15 @@ func (s *PrivateBareMetalInstancesServer) Delete(ctx context.Context,
 	if err != nil {
 		return
 	}
+	if deleteAlreadyAccepted(instance.GetMetadata()) {
+		return &privatev1.BareMetalInstancesDeleteResponse{Object: instance}, nil
+	}
 	if err = s.lifecycle.rejectManualAttachmentDelete(ctx, "BareMetalInstance", id, instance.GetMetadata()); err != nil {
+		return
+	}
+	// Reject before generic.Delete so a referenced host does not enter DELETING
+	// while the tenant removes the FabricDomain and retries.
+	if err = s.rejectDeleteIfFabricDomainReferencesHost(ctx, instance); err != nil {
 		return
 	}
 	if instance.GetSpec().GetAutoExternalIpAttachment() {
@@ -532,8 +558,45 @@ func (s *PrivateBareMetalInstancesServer) Delete(ctx context.Context,
 			return
 		}
 	}
-	err = s.generic.Delete(ctx, request, &response)
+	object, err := s.generic.deleteObject(ctx, request)
+	if err != nil {
+		return
+	}
+	response = &privatev1.BareMetalInstancesDeleteResponse{Object: object}
 	return
+}
+
+// rejectDeleteIfFabricDomainReferencesHost prevents deletion while the projected
+// assigned host is referenced by a same-project FabricDomain. When no host has
+// been projected yet, delete is accepted and the reconciler checks the live CR.
+func (s *PrivateBareMetalInstancesServer) rejectDeleteIfFabricDomainReferencesHost(
+	ctx context.Context, instance *privatev1.BareMetalInstance,
+) error {
+	status := instance.GetStatus()
+	host := status.GetExternalHostName()
+	if host == "" {
+		return nil
+	}
+	metadata := instance.GetMetadata()
+	filter := fmt.Sprintf(
+		"this.metadata.tenant == %q && this.metadata.project == %q && %q in this.spec.servers",
+		metadata.GetTenant(), metadata.GetProject(), host)
+	count, firstID, err := countRecords(ctx, s.fabricDomainsDao, filter)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "Failed to check FabricDomain host references",
+			slog.String("bmi_id", instance.GetId()), slog.Any("error", err))
+		return grpcstatus.Error(grpccodes.Internal, "failed to check FabricDomain references")
+	}
+	if count == 0 {
+		return nil
+	}
+	parentName := fmt.Sprintf("'%s'", instance.GetId())
+	if metadata != nil && metadata.GetName() != "" && metadata.GetName() != instance.GetId() {
+		parentName = fmt.Sprintf("'%s' (id '%s')", metadata.GetName(), instance.GetId())
+	}
+	return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+		"cannot delete BareMetalInstance %s: %d FabricDomain record(s) still reference it (including '%s')",
+		parentName, count, firstID)
 }
 
 func (s *PrivateBareMetalInstancesServer) autoCleanupExternalIP(ctx context.Context, bmiID string) error {
@@ -565,7 +628,7 @@ func (s *PrivateBareMetalInstancesServer) autoCleanupExternalIP(ctx context.Cont
 			s.logger.InfoContext(ctx, "Auto-EIP cleanup: deleted attachment and EIP",
 				slog.String("attachment_id", attachmentID), slog.String("eip_id", eipID))
 		} else {
-			if err = s.lifecycle.deleteAttachment(ctx, attachmentID); err != nil {
+			if _, err = s.lifecycle.deleteAttachment(ctx, attachmentID); err != nil {
 				return fmt.Errorf("auto_external_ip_attachment cleanup: %w", err)
 			}
 		}
@@ -794,7 +857,7 @@ func (s *PrivateBareMetalInstancesServer) resolveDefaultInterface(instanceType *
 			return port.GetName(), nil
 		}
 	}
-	return "", grpcstatus.Errorf(grpccodes.FailedPrecondition,
+	return "", grpcstatus.Errorf(grpccodes.InvalidArgument,
 		"bare metal instance type '%s' has no fabric-role network port for default network attachment", instanceType.GetId())
 }
 
@@ -868,7 +931,7 @@ func (s *PrivateBareMetalInstancesServer) applyBareMetalTemplate(bmi *privatev1.
 }
 
 // validateBareMetalImmutability ensures template, catalog_item, instance_type, disk_image, ssh_key,
-// user_data_source.inline, template_parameters,
+// user_data_source.inline, template_parameters, Secure Boot intention and policy,
 // auto_external_ip_attachment, and network_attachments cannot be changed after creation.
 func validateBareMetalImmutability(
 	current, candidate *privatev1.BareMetalInstance,
@@ -888,6 +951,9 @@ func validateBareMetalImmutability(
 	existingSpec := current.GetSpec()
 	if existingSpec == nil {
 		return grpcstatus.Errorf(grpccodes.Internal, "stored bare metal instance is missing spec")
+	}
+	if err := validateBareMetalSecureBootImmutability(existingSpec, newSpec, mask); err != nil {
+		return err
 	}
 
 	if updatingTemplate && refKey(existingSpec.GetTemplate()) != refKey(newSpec.GetTemplate()) {
@@ -962,6 +1028,36 @@ func validateBareMetalImmutability(
 		}
 	}
 
+	return nil
+}
+
+func validateBareMetalSecureBootImmutability(
+	existingSpec, newSpec *privatev1.BareMetalInstanceSpec,
+	mask *fieldmaskpb.FieldMask,
+) error {
+	if updateIncludesField(mask, "spec.secure_boot") {
+		if newSpec.GetSecureBoot() == privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_UNSPECIFIED ||
+			existingSpec.GetSecureBoot() != newSpec.GetSecureBoot() {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"cannot change spec.secure_boot: secure_boot is immutable after creation")
+		}
+	}
+
+	existingPolicyPresent := existingSpec.HasSecureBootPolicy()
+	newPolicyPresent := newSpec.HasSecureBootPolicy()
+	if updateIncludesField(mask, "spec.secure_boot_policy") {
+		explicitClear := updateMaskIncludesExactPath(mask, "spec.secure_boot_policy") && existingPolicyPresent && !newPolicyPresent
+		policyAdded := !existingPolicyPresent && newPolicyPresent
+		policyChanged := existingPolicyPresent && newPolicyPresent &&
+			existingSpec.GetSecureBootPolicy() != newSpec.GetSecureBootPolicy()
+		if explicitClear || policyAdded || policyChanged {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"cannot change spec.secure_boot_policy: secure_boot_policy is immutable after creation")
+		}
+	}
+	if existingPolicyPresent && !newPolicyPresent {
+		newSpec.SetSecureBootPolicy(existingSpec.GetSecureBootPolicy())
+	}
 	return nil
 }
 
@@ -1076,21 +1172,25 @@ func validateBareMetalAttachmentsForInstanceType(
 
 	instanceTypeID := instanceType.GetId()
 	interfaceRoles := make(map[string]string)
-	validInterfaces := make(map[string]bool)
+	fabricInterfaces := make(map[string]bool)
 	for _, port := range instanceType.GetSpec().GetHardware().GetNetworkPorts() {
 		if port == nil {
 			continue
 		}
 		interfaceRoles[port.GetName()] = port.GetRole()
-		if !strings.EqualFold(port.GetRole(), "lifecycle") {
-			validInterfaces[port.GetName()] = true
+		if strings.EqualFold(port.GetRole(), "fabric") {
+			fabricInterfaces[port.GetName()] = true
 		}
 	}
+	if len(fabricInterfaces) == 0 {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"%sinstance type '%s' has no fabric-role network port for tenant network attachment", prefix, instanceTypeID)
+	}
 
-	if len(attachments) > len(validInterfaces) {
+	if len(attachments) > len(fabricInterfaces) {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"%snumber of network attachments (%d) exceeds available interfaces (%d) on instance type '%s'",
-			prefix, len(attachments), len(validInterfaces), instanceTypeID)
+			prefix, len(attachments), len(fabricInterfaces), instanceTypeID)
 	}
 
 	for i, attachment := range attachments {
@@ -1100,12 +1200,18 @@ func validateBareMetalAttachmentsForInstanceType(
 		}
 		role, found := interfaceRoles[iface]
 		switch {
-		case found && strings.EqualFold(role, "lifecycle"):
+		case found && !strings.EqualFold(role, "fabric"):
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,
-				"%snetwork_attachments[%d]: interface '%s' has role 'lifecycle' and cannot be used for tenant networking", prefix, i, iface)
-		case !validInterfaces[iface]:
+				"%snetwork_attachments[%d]: interface '%s' has role '%s' and cannot be used for tenant networking; interface must have role 'fabric'",
+				prefix, i, iface, role)
+		case !fabricInterfaces[iface]:
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"%snetwork_attachments[%d]: interface '%s' not found in instance type '%s'", prefix, i, iface, instanceTypeID)
+		}
+		if errs := k8svalidation.IsDNS1123Label(iface); len(errs) > 0 {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"%snetwork_attachments[%d]: interface '%s' is not a valid DNS label: %s",
+				prefix, i, iface, strings.Join(errs, ", "))
 		}
 	}
 

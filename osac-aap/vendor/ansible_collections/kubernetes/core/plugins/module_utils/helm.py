@@ -61,22 +61,23 @@ def strip_registry_progress(out):
     so 'helm show chart' can no longer be parsed and 'helm template' no longer
     returns only rendered manifests.
     """
-    lines = out.splitlines(keepends=True)
-    index = 0
-    while index < len(lines):
-        if REGISTRY_PROGRESS_RE.match(lines[index]):
-            index += 1
-        elif lines[index].endswith(REGISTRY_UNDERSCORE_SUFFIX):
+    offset = 0
+    while offset < len(out):
+        newline = out.find("\n", offset)
+        end = len(out) if newline < 0 else newline + 1
+        line = out[offset:end]
+        if REGISTRY_PROGRESS_RE.match(line):
+            offset = end
+        elif line.endswith(REGISTRY_UNDERSCORE_SUFFIX):
             # helm prints its registryUnderscoreMessage right after this line, led
             # by a blank line. Anything else is not a message we know about.
-            start = index + 1
-            end = start + REGISTRY_UNDERSCORE_MESSAGE_LINES
-            if "".join(lines[start:end]) != REGISTRY_UNDERSCORE_MESSAGE:
+            message_end = end + len(REGISTRY_UNDERSCORE_MESSAGE)
+            if out[end:message_end] != REGISTRY_UNDERSCORE_MESSAGE:
                 break
-            index = end
+            offset = message_end
         else:
             break
-    return "".join(lines[index:])
+    return out[offset:]
 
 
 def parse_helm_plugin_list(output=None):

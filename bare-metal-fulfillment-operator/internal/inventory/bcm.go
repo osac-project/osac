@@ -27,7 +27,6 @@ import (
 	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
-	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/certwatcher"
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
@@ -498,33 +497,16 @@ func (c *BCMClient) ensureBMHExists(ctx context.Context, device *bcmclient.Devic
 		return fmt.Errorf("failed to create BMC credentials Secret for host %q: %w", device.Hostname, err)
 	}
 
-	params := bmhCreateParams(bmhName, bmcAddress, device.MAC, bareMetalInstanceID)
+	// BCM-created hosts verify the BMC certificate; a per-host setting is
+	// tracked under OSAC-7116.
+	params := baremetalhost.NewCreateParams(bmhName, bmcAddress, device.MAC, bareMetalInstanceID,
+		baremetalhost.CreateOptions{})
 	if err := c.bmhManager.CreateBMH(ctx, params); err != nil {
 		return fmt.Errorf("failed to create BareMetalHost for %s: %w", device.Hostname, err)
 	}
 
 	log.V(1).Info("BareMetalHost ensured", "hostname", device.Hostname, "bmcAddress", bmcAddress)
 	return nil
-}
-
-// bmhCreateParams builds the BareMetalHost creation parameters. Namespace is
-// intentionally omitted from ConsumerRef: the consumer is identified by an
-// opaque ID, not a resolvable namespace/name — matching the Metal3 adapter's
-// documented convention, which is sufficient for BMO's claim mechanism.
-func bmhCreateParams(bmhName, bmcAddress, bootMAC, bareMetalInstanceID string) baremetalhost.CreateParams {
-	return baremetalhost.CreateParams{
-		Name:           bmhName,
-		BMCAddress:     bmcAddress,
-		BootMACAddress: bootMAC,
-		ConsumerRef: &corev1.ObjectReference{
-			APIVersion: "osac.openshift.io/v1alpha1",
-			Kind:       "BareMetalInstance",
-			Name:       bareMetalInstanceID,
-		},
-		Labels: map[string]string{
-			Metal3ManagedByLabel: shared.OsacDefaultManagedByValue,
-		},
-	}
 }
 
 // resolveBMCCredentials resolves the per-host BMC username/password from BCM,
@@ -755,10 +737,9 @@ func (c *BCMClient) clearBCMAssignment(ctx context.Context, hostname, bareMetalI
 	return false, err
 }
 
-// GetHostNICs reads all NIC MAC addresses from the BareMetalHost CR hardware inspection data.
-// inventoryHostID must be in namespace/hostname format where hostname is the BMH name.
-// Reading from the BMH CR avoids a costly GetDevices round-trip to the BCM API.
-// Returns nil, nil when the BMH has no hardware inspection data (caller treats this as "NIC data unavailable").
+// GetHostNICs returns the inspected NIC inventory for the host.
+// inventoryHostID must be in namespace/hostname format where hostname is the
+// BMH name.
 func (c *BCMClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error) {
 	_, bmhName, err := ParseHostID(inventoryHostID)
 	if err != nil {
@@ -769,13 +750,7 @@ func (c *BCMClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([]
 	if err != nil {
 		return nil, fmt.Errorf("GetHostNICs: failed to get BMH %s: %w", bmhName, err)
 	}
-	if len(macs) == 0 {
-		return nil, nil
-	}
-	nics := make([]HostNIC, 0, len(macs))
-	for _, mac := range macs {
-		nics = append(nics, HostNIC{MAC: mac})
-	}
+	nics := HostNICsFromMACs(macs)
 	return nics, nil
 }
 

@@ -99,7 +99,7 @@ var bmaasHandlers = []string{
 
 var sharedHandlers = []string{
 	"public/v1.RegisterCapabilitiesHandler",
-	"public/v1.RegisterBillingProviderStatusesHandler",
+	"public/v1.RegisterProjectsHandler",
 	"public/v1.RegisterVirtualNetworksHandler",
 	"public/v1.RegisterSubnetsHandler",
 	"public/v1.RegisterSecurityGroupsHandler",
@@ -115,7 +115,12 @@ var sharedHandlers = []string{
 	"public/v1.RegisterStorageTiersHandler",
 	"public/v1.RegisterSelfSubjectAccessReviewsHandler",
 	"private/v1.RegisterCapabilitiesHandler",
+	"private/v1.RegisterProjectsHandler",
+	"private/v1.RegisterBillingAccountsHandler",
 	"private/v1.RegisterBillingProviderStatusesHandler",
+	"private/v1.RegisterTenantBillingAssignmentsHandler",
+	"private/v1.RegisterCatalogPricingInputsHandler",
+	"private/v1.RegisterProviderRateCardItemsHandler",
 	"private/v1.RegisterEventsHandler",
 	"private/v1.RegisterHubsHandler",
 	"private/v1.RegisterNetworkClassesHandler",
@@ -133,6 +138,16 @@ var sharedHandlers = []string{
 	"private/v1.RegisterRoleBindingsHandler",
 	"private/v1.RegisterServiceAccountsHandler",
 	"private/v1.RegisterSelfSubjectAccessReviewsHandler",
+	"public/v1.RegisterQuotaLimitsHandler",
+	"public/v1.RegisterQuotaThresholdsHandler",
+	"public/v1.RegisterQuotaLimitRequestsHandler",
+	"public/v1.RegisterQuotaUsageHandler",
+	"public/v1.RegisterQuotaDefaultLimitsHandler",
+	"private/v1.RegisterQuotaLimitsHandler",
+	"private/v1.RegisterQuotaThresholdsHandler",
+	"private/v1.RegisterQuotaLimitRequestsHandler",
+	"private/v1.RegisterQuotaUsageHandler",
+	"private/v1.RegisterQuotaDefaultLimitsHandler",
 }
 
 var _ = Describe("buildHandlerList", func() {

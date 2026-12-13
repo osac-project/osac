@@ -16,6 +16,20 @@ reviews:
       - "dependabot[bot]"
       - "red-hat-konflux-kflux-prd-rh02[bot]"
 
+  path_instructions:
+    - path: "**/*"
+      instructions: |
+        Review changed runtime and test code for reliability defects.
+        - For flaky tests, look for fixed sleeps without readiness synchronization,
+          order or timing assumptions, and shared mutable fixtures or cleanup
+          that can interfere with parallel tests.
+        - For races, look for unsynchronized shared state, unsafe ordering of
+          callback or worker teardown or cancellation, and non-atomic
+          check-then-update operations.
+        Explain the concrete failure mode and suggest a targeted stabilization
+        for each reliability finding. Skip speculative reliability findings.
+        Apply existing security and correctness guidance at its usual priority.
+
   # Repo-local override of the central no-sensitive-data-in-logs
   # pre-merge check. Inherited arrays merge child-first and dedupe
   # by `name`, so this entry replaces the central definition while

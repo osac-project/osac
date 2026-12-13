@@ -1,7 +1,6 @@
 # Cluster-as-a-Service (CaaS) User Guide
 
-This guide describes how tenants can create, manage, and delete OpenShift clusters through the
-OSAC CLI and API.
+This guide covers bare-metal cluster provisioning through the OSAC CLI and API.
 
 For a live CaaS-over-BMaaS walkthrough, see the [demo runbook](CAAS_BMAAS_DEMO.md).
 
@@ -85,24 +84,13 @@ osac create cluster \
   --catalog-item hosted_cluster_offering
 ```
 
-Every cluster needs at least one node set. Supply `--node-set` with a positive size and a
-BareMetalInstanceType name for each worker group, or use a catalog item whose locked or editable
-default `fields.node_sets` policy supplies the complete map. Cluster templates describe provisioning
-behavior and parameters; they do not supply node sets or hardware. The fulfillment service resolves
-the effective BareMetalInstanceType references in the shared tenant and writes each selected type
-and size to `ClusterOrder.spec.nodeRequests[].bareMetal.instanceType` and `numberOfNodes`. An absent
-map or a set without a valid shared type is rejected before provisioning. The user selects a
-hardware **name**, not a scope flag. Tenant-scoped BareMetalInstanceTypes remain available for
-other resources; CaaS tenant-scoped selection, collisions and workspace policy are not yet defined.
-The privileged worker controller creates fulfillment BareMetalInstances owned by the Cluster's
-tenant through the fixed shared `osac.templates.bm_host_provisioning` template with a shared
-hardware type. Its gRPC BMI retains `osac.openshift.io/cluster-order` for correlation and
-`osac.openshift.io/owner-reference=ClusterOrder/<name>`. The Kubernetes BMI CR receives the
-actual tenant annotation and its BMI UUID label; the API owner-reference annotation is not
-copied to the CR. API ownership metadata and the CR's tenant annotation are not substitutes
-for the controller's authoritative Cluster/worker ownership checks. Worker CRs use the
-configured Hub namespace, **not a per-tenant namespace**; enforcing same-Hub placement across
-multiple Hubs remains a separate rollout gate.
+Every cluster needs at least one node set. You can:
+
+- Use the node sets provided by a catalog item.
+- Specify your own with `--node-set`, if the catalog allows it.
+
+For each node set, specify a positive node count and the name of a shared BareMetalInstanceType.
+Cluster templates do not provide node sets.
 
 For a catalog item with an editable node-set policy, specify a different worker configuration:
 
@@ -256,9 +244,8 @@ Use this when you want to review or change multiple fields at once.
 
 ### Constraints
 
-- The `baremetal_instance_type` of an existing node set cannot be changed (immutable after creation)
-- At least one node set must remain; node sets can be scaled to zero (the control
-  plane continues to run on the hub)
+- An existing node set's `bare_metal.instance_type` is immutable.
+- At least one node set must remain, and every node set must have a positive size.
 
 After either command, the cluster transitions to `PROGRESSING` until the new node
 configuration is applied. Monitor progress with:

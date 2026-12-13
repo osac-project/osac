@@ -24,6 +24,8 @@ type UpdateProjectInput struct {
 }
 
 type ProjectOutput struct {
+	writeResult
+
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Version int32  `json:"version"`

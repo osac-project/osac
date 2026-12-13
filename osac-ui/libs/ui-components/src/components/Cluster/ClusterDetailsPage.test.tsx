@@ -73,6 +73,44 @@ const renderPage = (
   );
 
 describe('ClusterDetailsPage upgrade availability', () => {
+  it('keeps the loading header without obsolete tab placeholders, then shows all sections', async () => {
+    renderPage(readyCluster, []);
+
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download kubeconfig' })).not.toBeInTheDocument();
+    await screen.findByRole('heading', { name: 'cluster-one', level: 1 });
+    expect(screen.getByRole('heading', { name: 'Networking', level: 2 })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Conditions', level: 2 })).toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
+  });
+
+  it('retains the not-found state without mounting detail actions', async () => {
+    renderPage(create(ClusterSchema, { id: 'another-cluster' }), []);
+
+    await screen.findByRole('heading', { name: 'Cluster not found' });
+    expect(screen.getByRole('button', { name: 'Return to clusters' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Download kubeconfig' })).not.toBeInTheDocument();
+  });
+
+  it('retains load-error retry and renders the continuous page after recovery', async () => {
+    let attempts = 0;
+    const { user } = renderPage(readyCluster, [], {
+      onClusterGet: () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new ConnectError('cluster unavailable', Code.Unavailable);
+        }
+        return { object: readyCluster };
+      },
+    });
+
+    await screen.findByRole('heading', { name: 'Could not load cluster' });
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByRole('heading', { name: 'cluster-one' });
+    expect(attempts).toBe(2);
+    expect(screen.getByRole('heading', { name: 'Node sets' })).toBeInTheDocument();
+  });
+
   it('offers the upgrade after resolving the configured version and catalog targets', async () => {
     renderPage(readyCluster, [currentVersion, targetVersion]);
 
@@ -95,7 +133,6 @@ describe('ClusterDetailsPage upgrade availability', () => {
       upgrading.status.state = ClusterState.PROGRESSING;
       upgrading.status.upgradeHistory = [
         create(ClusterUpgradeHistoryEntrySchema, {
-          component: { target: { case: 'controlPlane', value: {} } },
           state,
           sourceVersion: '4.17.0',
           targetVersion: '4.18.0',
@@ -123,7 +160,6 @@ describe('ClusterDetailsPage upgrade availability', () => {
     upgraded.status.observedVersion = '4.18.0';
     upgraded.status.upgradeHistory = [
       create(ClusterUpgradeHistoryEntrySchema, {
-        component: { target: { case: 'controlPlane', value: {} } },
         state: ClusterUpgradeState.SUCCEEDED,
         sourceVersion: '4.17.0',
         targetVersion: '4.18.0',
@@ -137,14 +173,13 @@ describe('ClusterDetailsPage upgrade availability', () => {
     expect(screen.queryByLabelText('Upgrade progress steps')).not.toBeInTheDocument();
   });
 
-  it('ignores node-set attempts for progress and history', async () => {
+  it('shows whole-cluster upgrade progress and history', async () => {
     const upgrading = clone(ClusterSchema, readyCluster);
     if (!upgrading.status) {
       throw new Error('The cluster fixture needs status');
     }
     upgrading.status.upgradeHistory = [
       create(ClusterUpgradeHistoryEntrySchema, {
-        component: { target: { case: 'nodeSetId', value: 'workers' } },
         state: ClusterUpgradeState.PROGRESSING,
         sourceVersion: '4.17.0',
         targetVersion: '4.18.0',
@@ -156,40 +191,38 @@ describe('ClusterDetailsPage upgrade availability', () => {
     await waitFor(() => expect(screen.getByText('Upgrade in progress')).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: 'Upgrade cluster' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Upgrade progress steps')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Upgrade history' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Upgrade history' })).toBeInTheDocument();
+    expect(screen.getByText('Workers are upgrading')).toBeInTheDocument();
   });
 
-  it('uses the newest control-plane attempt when a node-set entry comes first', async () => {
+  it('uses the newest whole-cluster attempt and shows all attempts in history', async () => {
     const upgrading = clone(ClusterSchema, readyCluster);
     if (!upgrading.status) {
       throw new Error('The cluster fixture needs status');
     }
     upgrading.status.upgradeHistory = [
       create(ClusterUpgradeHistoryEntrySchema, {
-        component: { target: { case: 'nodeSetId', value: 'workers' } },
         state: ClusterUpgradeState.FAILED,
         targetVersion: '4.18.0',
-        message: 'Workers failed',
+        message: 'Latest cluster upgrade failed',
       }),
       create(ClusterUpgradeHistoryEntrySchema, {
-        component: { target: { case: 'controlPlane', value: {} } },
-        state: ClusterUpgradeState.PROGRESSING,
+        state: ClusterUpgradeState.SUCCEEDED,
         sourceVersion: '4.17.0',
-        targetVersion: '4.18.0',
-        message: 'Control plane is upgrading',
+        targetVersion: '4.17.1',
+        message: 'An older cluster upgrade succeeded',
       }),
     ];
     const { user } = renderPage(upgrading, [currentVersion, targetVersion]);
 
-    await waitFor(() => expect(screen.getByText('Upgrade in progress')).toBeInTheDocument());
-    expect(screen.getByText('4.17.0 → 4.18.0')).toBeInTheDocument();
-    expect(screen.getByText('Control plane is upgrading')).toBeInTheDocument();
-    expect(screen.queryByText('Workers failed')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Upgrade failed')).toBeInTheDocument());
+    expect(screen.getByText('Latest cluster upgrade failed')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Upgrade history' }));
     const history = screen.getByRole('dialog', { name: 'Upgrade history' });
-    expect(within(history).getAllByRole('row')).toHaveLength(2);
-    expect(within(history).getByText('4.17.0 → 4.18.0')).toBeInTheDocument();
-    expect(within(history).queryByText('Workers failed')).not.toBeInTheDocument();
+    expect(within(history).getAllByRole('row')).toHaveLength(3);
+    expect(within(history).getByText('4.17.0 → 4.17.1')).toBeInTheDocument();
+    expect(within(history).getByText('Latest cluster upgrade failed')).toBeInTheDocument();
+    expect(within(history).getByText('An older cluster upgrade succeeded')).toBeInTheDocument();
   });
 
   it('shows the latest server state after a timed-out attempt succeeds', async () => {
@@ -199,7 +232,6 @@ describe('ClusterDetailsPage upgrade availability', () => {
     }
     returnedCluster.status.upgradeHistory = [
       create(ClusterUpgradeHistoryEntrySchema, {
-        component: { target: { case: 'controlPlane', value: {} } },
         state: ClusterUpgradeState.TIMED_OUT,
         sourceVersion: '4.17.0',
         targetVersion: '4.18.0',
@@ -270,7 +302,6 @@ describe('ClusterDetailsPage upgrade availability', () => {
     failed.spec.version = create(ClusterVersionReferenceSchema, { id: targetVersion.id });
     failed.status.upgradeHistory = [
       create(ClusterUpgradeHistoryEntrySchema, {
-        component: { target: { case: 'controlPlane', value: {} } },
         state: ClusterUpgradeState.FAILED,
         sourceVersion: '4.17.0',
         targetVersion: '4.18.0',
@@ -289,18 +320,15 @@ describe('ClusterDetailsPage upgrade availability', () => {
     expect(screen.queryByLabelText('Upgrade progress steps')).not.toBeInTheDocument();
   });
 
-  it('shows a disabled action when the version catalog request fails', async () => {
+  it('shows the catalog error without an unavailable upgrade action', async () => {
     renderPage(readyCluster, [currentVersion, targetVersion], {
       onClusterVersionList: () => {
         throw new ConnectError('catalog unavailable', Code.Unavailable);
       },
     });
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Upgrade cluster' })).toHaveAccessibleDescription(
-        'Could not load upgrade options.',
-      ),
-    );
+    expect(await screen.findByText('Could not load upgrade options.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Upgrade cluster' })).not.toBeInTheDocument();
   });
 
   it('resolves by ID and offers server-visible targets across projects', async () => {
@@ -410,7 +438,6 @@ describe('ClusterDetailsPage upgrade availability', () => {
     }
     returnedCluster.status.upgradeHistory = [
       create(ClusterUpgradeHistoryEntrySchema, {
-        component: { target: { case: 'controlPlane', value: {} } },
         state: ClusterUpgradeState.PENDING,
         message: 'Waiting for the control plane',
       }),
@@ -450,7 +477,6 @@ describe('ClusterDetailsPage upgrade availability', () => {
         returnedCluster.status.state = ClusterState.PROGRESSING;
         returnedCluster.status.upgradeHistory = [
           create(ClusterUpgradeHistoryEntrySchema, {
-            component: { target: { case: 'controlPlane', value: {} } },
             state: ClusterUpgradeState.PENDING,
             message: 'Waiting for the control plane',
           }),

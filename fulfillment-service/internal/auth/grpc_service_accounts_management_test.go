@@ -19,6 +19,7 @@ package auth
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2"
@@ -33,12 +34,12 @@ import (
 
 var _ = Describe("Service account management authorization", func() {
 	DescribeTable("gates management before the resource handler", func(username, role string, admin, tenantAdmin bool) {
-		evaluator, err := NewEvaluator().Build()
+		evaluator, err := newTestEvaluator().Build()
 		Expect(err).ToNot(HaveOccurred())
 		interceptor, err := NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).Build()
 		Expect(err).ToNot(HaveOccurred())
 		token := testing.MakeTokenObject(nil, jwt.MapClaims{
-			"username": username, "organization": []any{"tenant-a"},
+			"username": username, "azp": strings.TrimPrefix(username, "service-account-"), "organization": []any{"tenant-a"},
 			"realm_access": map[string]any{"roles": []any{role}},
 		})
 		ctx := ContextWithToken(context.Background(), token)

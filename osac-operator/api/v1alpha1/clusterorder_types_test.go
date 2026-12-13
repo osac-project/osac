@@ -83,13 +83,46 @@ var _ = Describe("ClusterOrder upgrade contract", func() {
 		}
 	})
 
-	It("marshals a node request with an empty release image", func() {
-		spec := v1alpha1.ClusterOrderSpec{NodeRequests: []v1alpha1.NodeRequest{{
-			NodeSet: "workers", NumberOfNodes: 3,
-		}}}
-		encoded, err := json.Marshal(spec)
+	It("keeps provider baseline timestamps out of upgrade observations", func() {
+		data, err := os.ReadFile("../../config/crd/bases/osac.openshift.io_clusterorders.yaml")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(encoded)).To(Equal(`{"nodeRequests":[{"nodeSet":"workers","numberOfNodes":3}]}`))
+		var crd struct {
+			Spec struct {
+				Versions []struct {
+					Schema struct {
+						OpenAPIV3Schema struct {
+							Properties map[string]json.RawMessage `json:"properties"`
+						} `json:"openAPIV3Schema"`
+					} `json:"schema"`
+				} `json:"versions"`
+			} `json:"spec"`
+		}
+		Expect(yaml.Unmarshal(data, &crd)).To(Succeed())
+		Expect(crd.Spec.Versions).NotTo(BeEmpty())
+
+		var status struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		Expect(yaml.Unmarshal(crd.Spec.Versions[0].Schema.OpenAPIV3Schema.Properties["status"], &status)).To(Succeed())
+
+		var controlPlane struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		Expect(yaml.Unmarshal(status.Properties["upgradeObservation"], &controlPlane)).To(Succeed())
+		var nodeRequests struct {
+			Items struct {
+				Properties map[string]json.RawMessage `json:"properties"`
+			} `json:"items"`
+		}
+		Expect(yaml.Unmarshal(status.Properties["nodeRequests"], &nodeRequests)).To(Succeed())
+		var nodeSet struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		Expect(yaml.Unmarshal(nodeRequests.Items.Properties["upgradeObservation"], &nodeSet)).To(Succeed())
+		Expect(controlPlane.Properties).To(HaveKey("attemptID"))
+		Expect(nodeSet.Properties).To(HaveKey("attemptID"))
+		Expect(controlPlane.Properties).NotTo(HaveKey("baselineTransitionTime"))
+		Expect(nodeSet.Properties).NotTo(HaveKey("baselineTransitionTime"))
 	})
 
 	It("serializes the SSH key reference as an ID-only secret", func() {

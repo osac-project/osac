@@ -65,6 +65,7 @@ EE_CONTAINER_PLATFORM ?=
 EE_GALAXY_ARGS = --build-arg=ANSIBLE_GALAXY_CLI_COLLECTION_OPTS=--no-deps
 EE_PLATFORM_ARGS = --extra-build-cli-args="$(if $(EE_CONTAINER_PLATFORM),--platform=$(EE_CONTAINER_PLATFORM) )$(EE_GALAXY_ARGS)"
 
+# ansible-builder accepts a runtime name and resolves its executable via PATH.
 execution-environment-build:
 	uv sync --locked --all-extras --group development
 	@case "$(EE_CONTAINER_PLATFORM)" in \
@@ -78,8 +79,9 @@ execution-environment-build:
 				-f context/Containerfile context; \
 			;; \
 		*) \
+			PATH="$$(dirname "$$(command -v "$(CONTAINER_TOOL)")"):$$PATH" \
 			uv tool run ansible-builder build -vvv \
-				--container-runtime $(CONTAINER_TOOL) \
+				--container-runtime $(notdir $(CONTAINER_TOOL)) \
 				--tag "$(EE_LOCAL_TAG)" \
 				$(EE_PLATFORM_ARGS) \
 				-f "./execution-environment/execution-environment.yaml"; \

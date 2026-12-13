@@ -22,13 +22,14 @@ import { file_buf_validate_validate } from "../../../buf/validate/validate_pb";
 import { file_google_api_field_behavior } from "../../../google/api/field_behavior_pb";
 import type { Metadata } from "./metadata_type_pb";
 import { file_osac_private_v1_metadata_type } from "./metadata_type_pb";
+import { file_osac_private_v1_quota_type } from "./quota_type_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file osac/private/v1/virtual_network_type.proto.
  */
 export const file_osac_private_v1_virtual_network_type: GenFile = /*@__PURE__*/
-  fileDesc("Cipvc2FjL3ByaXZhdGUvdjEvdmlydHVhbF9uZXR3b3JrX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSK5AQoOVmlydHVhbE5ldHdvcmsSCgoCaWQYASABKAkSKwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGESMQoEc3BlYxgDIAEoCzIjLm9zYWMucHJpdmF0ZS52MS5WaXJ0dWFsTmV0d29ya1NwZWMSOwoGc3RhdHVzGAQgASgLMiUub3NhYy5wcml2YXRlLnYxLlZpcnR1YWxOZXR3b3JrU3RhdHVzQgTiQQEDIs8BChJWaXJ0dWFsTmV0d29ya1NwZWMSdwoJaXB2NF9jaWRyGAEgASgJQl/iQQEFukhYugFOChNjYW5vbmljYWxfaXB2NF9jaWRyEh1tdXN0IGJlIGEgY2Fub25pY2FsIElQdjQgQ0lEUhoYdGhpcy5pc0lwUHJlZml4KDQsIHRydWUpyAEBcgIQAUgAiAEBQgwKCl9pcHY0X2NpZHJKBAgCEANKBAgDEARKBAgEEAVSCWlwdjZfY2lkclIGcmVnaW9uUg1uZXR3b3JrX2NsYXNzIoIBChRWaXJ0dWFsTmV0d29ya1N0YXR1cxIzCgVzdGF0ZRgBIAEoDjIkLm9zYWMucHJpdmF0ZS52MS5WaXJ0dWFsTmV0d29ya1N0YXRlEhQKB21lc3NhZ2UYAiABKAlIAIgBARITCgNodWIYAyABKAlCBoq1GAIIAUIKCghfbWVzc2FnZSI4ChxWaXJ0dWFsTmV0d29ya0xvY2FsUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkqzAEKE1ZpcnR1YWxOZXR3b3JrU3RhdGUSJQohVklSVFVBTF9ORVRXT1JLX1NUQVRFX1VOU1BFQ0lGSUVEEAASIQodVklSVFVBTF9ORVRXT1JLX1NUQVRFX1BFTkRJTkcQARIfChtWSVJUVUFMX05FVFdPUktfU1RBVEVfUkVBRFkQAhIgChxWSVJUVUFMX05FVFdPUktfU1RBVEVfRkFJTEVEEAMSIgoeVklSVFVBTF9ORVRXT1JLX1NUQVRFX0RFTEVUSU5HEAQiBAgFEAVCFIq1GBASDm9zYWMucHVibGljLnYxYgZwcm90bzM", [file_cleanapi_cleanapi, file_buf_validate_validate, file_google_api_field_behavior, file_osac_private_v1_metadata_type]);
+  fileDesc("Cipvc2FjL3ByaXZhdGUvdjEvdmlydHVhbF9uZXR3b3JrX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSLZAQoOVmlydHVhbE5ldHdvcmsSCgoCaWQYASABKAkSKwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGESMQoEc3BlYxgDIAEoCzIjLm9zYWMucHJpdmF0ZS52MS5WaXJ0dWFsTmV0d29ya1NwZWMSOwoGc3RhdHVzGAQgASgLMiUub3NhYy5wcml2YXRlLnYxLlZpcnR1YWxOZXR3b3JrU3RhdHVzQgTiQQEDOh6atRgaChhuZXR3b3JrLnZpcnR1YWxfbmV0d29ya3MizwEKElZpcnR1YWxOZXR3b3JrU3BlYxJ3CglpcHY0X2NpZHIYASABKAlCX+JBAQW6SFi6AU4KE2Nhbm9uaWNhbF9pcHY0X2NpZHISHW11c3QgYmUgYSBjYW5vbmljYWwgSVB2NCBDSURSGhh0aGlzLmlzSXBQcmVmaXgoNCwgdHJ1ZSnIAQFyAhABSACIAQFCDAoKX2lwdjRfY2lkckoECAIQA0oECAMQBEoECAQQBVIJaXB2Nl9jaWRyUgZyZWdpb25SDW5ldHdvcmtfY2xhc3MiggEKFFZpcnR1YWxOZXR3b3JrU3RhdHVzEjMKBXN0YXRlGAEgASgOMiQub3NhYy5wcml2YXRlLnYxLlZpcnR1YWxOZXR3b3JrU3RhdGUSFAoHbWVzc2FnZRgCIAEoCUgAiAEBEhMKA2h1YhgDIAEoCUIGirUYAggBQgoKCF9tZXNzYWdlImQKF1ZpcnR1YWxOZXR3b3JrUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgSDgoGdGVuYW50GAUgASgJIjgKHFZpcnR1YWxOZXR3b3JrTG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSrMAQoTVmlydHVhbE5ldHdvcmtTdGF0ZRIlCiFWSVJUVUFMX05FVFdPUktfU1RBVEVfVU5TUEVDSUZJRUQQABIhCh1WSVJUVUFMX05FVFdPUktfU1RBVEVfUEVORElORxABEh8KG1ZJUlRVQUxfTkVUV09SS19TVEFURV9SRUFEWRACEiAKHFZJUlRVQUxfTkVUV09SS19TVEFURV9GQUlMRUQQAxIiCh5WSVJUVUFMX05FVFdPUktfU1RBVEVfREVMRVRJTkcQBCIECAUQBUIUirUYEBIOb3NhYy5wdWJsaWMudjFiBnByb3RvMw", [file_cleanapi_cleanapi, file_buf_validate_validate, file_google_api_field_behavior, file_osac_private_v1_metadata_type, file_osac_private_v1_quota_type]);
 
 /**
  * Represents a tenant-isolated virtual network.
@@ -155,6 +156,48 @@ export const VirtualNetworkStatusSchema: GenMessage<VirtualNetworkStatus> = /*@_
   messageDesc(file_osac_private_v1_virtual_network_type, 2);
 
 /**
+ * Reference to a VirtualNetwork resource.
+ *
+ * @generated from message osac.private.v1.VirtualNetworkReference
+ */
+export type VirtualNetworkReference = Message<"osac.private.v1.VirtualNetworkReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * @generated from field: bool shared = 4;
+   */
+  shared: boolean;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
+   * the legacy shared selector can select the shared tenant.
+   *
+   * @generated from field: string tenant = 5;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.private.v1.VirtualNetworkReference.
+ * Use `create(VirtualNetworkReferenceSchema)` to create a new message.
+ */
+export const VirtualNetworkReferenceSchema: GenMessage<VirtualNetworkReference> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_virtual_network_type, 3);
+
+/**
  * Local reference to a VirtualNetwork resource.
  *
  * @generated from message osac.private.v1.VirtualNetworkLocalReference
@@ -176,7 +219,7 @@ export type VirtualNetworkLocalReference = Message<"osac.private.v1.VirtualNetwo
  * Use `create(VirtualNetworkLocalReferenceSchema)` to create a new message.
  */
 export const VirtualNetworkLocalReferenceSchema: GenMessage<VirtualNetworkLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_virtual_network_type, 3);
+  messageDesc(file_osac_private_v1_virtual_network_type, 4);
 
 /**
  * Lifecycle states for VirtualNetwork resources.

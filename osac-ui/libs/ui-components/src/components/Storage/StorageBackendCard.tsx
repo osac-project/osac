@@ -7,7 +7,7 @@ import {
   DescriptionListTerm,
   Divider,
 } from '@patternfly/react-core';
-import { RhUiStorageIcon } from '@patternfly/react-icons/dist/esm/icons/rh-ui-storage-icon';
+import { RhUiStorageDomainIcon } from '@patternfly/react-icons/dist/esm/icons/rh-ui-storage-domain-icon';
 
 import type { StorageBackend } from '@osac/types/private';
 import ListPageCard from '@osac/ui-components/components/Page/ListPageCard';
@@ -15,7 +15,6 @@ import OsacCardFooterRow from '@osac/ui-components/components/Primitives/OsacCar
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 
 import StorageBackendActionsMenu from './StorageBackendActionsMenu';
-import StorageBackendStatusLabel from './StorageBackendStatusLabel';
 import { storageBackendDetailsPath } from './utils';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getStorageBackendProviderLabel } from '../../utils/storageBackendProvider';
@@ -33,8 +32,7 @@ const StorageBackendCard = ({ backend }: StorageBackendCardProps) => {
       title={
         <ResourceNameField resource={backend} detailsUrl={storageBackendDetailsPath(backend.id)} />
       }
-      icon={<RhUiStorageIcon />}
-      statusLabel={<StorageBackendStatusLabel state={backend.status?.state} />}
+      icon={<RhUiStorageDomainIcon />}
       actionMenu={<StorageBackendActionsMenu backend={backend} />}
     >
       <CardBody>

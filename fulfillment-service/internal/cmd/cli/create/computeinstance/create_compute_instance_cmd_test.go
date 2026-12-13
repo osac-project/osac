@@ -15,12 +15,20 @@ package computeinstance
 
 import (
 	"context"
+	"io"
+	"log/slog"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/pflag"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	testutils "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -29,19 +37,19 @@ var _ = Describe("buildSpec", func() {
 		c := &runnerContext{}
 		c.args.sshKey = "login-key"
 
-		spec, err := c.buildSpec("tmpl", nil)
+		spec, err := c.buildSpec("tmpl", "shared", nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.GetSshKey().GetName()).To(Equal("login-key"))
 		Expect(spec.GetSshKey().GetId()).To(BeEmpty())
 		Expect(spec.GetSshKey().GetProject()).To(BeEmpty())
-		Expect(spec.GetSshKey().GetShared()).To(BeFalse())
+		Expect(spec.GetSshKey().GetTenant()).ToNot(Equal("shared"))
 	})
 
 	It("should parse name-only SSH key syntax for template creation", func() {
 		c := &runnerContext{}
 		c.args.sshKey = "name=login-key"
 
-		spec, err := c.buildSpec("tmpl", nil)
+		spec, err := c.buildSpec("tmpl", "shared", nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.GetSshKey().GetName()).To(Equal("login-key"))
 		Expect(spec.GetSshKey().GetProject()).To(BeEmpty())
@@ -51,17 +59,17 @@ var _ = Describe("buildSpec", func() {
 		c := &runnerContext{}
 		c.args.sshKey = "name=login-key,project=apps"
 
-		spec, err := c.buildSpec("tmpl", nil)
+		spec, err := c.buildSpec("tmpl", "shared", nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.GetSshKey().GetName()).To(Equal("login-key"))
 		Expect(spec.GetSshKey().GetProject()).To(Equal("apps"))
-		Expect(spec.GetSshKey().GetShared()).To(BeFalse())
+		Expect(spec.GetSshKey().GetTenant()).ToNot(Equal("shared"))
 	})
 
 	It("should send the resolved instance type ID", func() {
 		c := &runnerContext{}
 		c.args.instanceType = "instance-type-id"
-		spec, err := c.buildSpec("tmpl", nil)
+		spec, err := c.buildSpec("tmpl", "shared", nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.GetInstanceType().GetId()).To(Equal("instance-type-id"))
 	})
@@ -73,11 +81,11 @@ var _ = Describe("buildSpec", func() {
 				SecurityGroups: []*publicv1.SecurityGroupLocalReference{publicv1.SecurityGroupLocalReference_builder{Id: "g1"}.Build()},
 			}.Build(),
 		}
-		spec, err := c.buildSpec("tmpl", nil)
+		spec, err := c.buildSpec("tmpl", "shared", nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		want := publicv1.ComputeInstanceSpec_builder{
-			Template: publicv1.ComputeInstanceTemplateReference_builder{Id: "tmpl"}.Build(),
+			Template: publicv1.ComputeInstanceTemplateReference_builder{Id: "tmpl", Tenant: "shared"}.Build(),
 			NetworkAttachments: []*publicv1.ComputeNetworkAttachment{
 				publicv1.ComputeNetworkAttachment_builder{
 					Subnet:         publicv1.SubnetLocalReference_builder{Id: "n2"}.Build(),
@@ -91,7 +99,7 @@ var _ = Describe("buildSpec", func() {
 	It("should set disk_image when disk-image flag is provided", func() {
 		c := &runnerContext{}
 		c.args.diskImage = "my-disk-image"
-		spec, err := c.buildSpec("tmpl", nil)
+		spec, err := c.buildSpec("tmpl", "shared", nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(spec.HasDiskImage()).To(BeTrue())
@@ -101,7 +109,7 @@ var _ = Describe("buildSpec", func() {
 	It("should leave disk_image unset when disk-image flag is empty", func() {
 		c := &runnerContext{}
 		c.args.diskImage = ""
-		spec, err := c.buildSpec("tmpl", nil)
+		spec, err := c.buildSpec("tmpl", "shared", nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(spec.HasDiskImage()).To(BeFalse())
@@ -110,7 +118,7 @@ var _ = Describe("buildSpec", func() {
 	It("should set user_data_source.secret when user-data-secret is provided", func() {
 		c := &runnerContext{}
 		c.args.userDataSecret = "cloud-init"
-		spec, err := c.buildSpec("tmpl", nil)
+		spec, err := c.buildSpec("tmpl", "shared", nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(spec.GetUserDataSource().GetSecret().GetName()).To(Equal("cloud-init"))
@@ -123,7 +131,7 @@ var _ = Describe("buildSpecFromCatalogItem", func() {
 			c := &runnerContext{}
 			c.args.sshKey = value
 
-			spec, err := c.buildSpecFromCatalogItem("cat-001")
+			spec, err := c.buildSpecFromCatalogItem("cat-001", "shared")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(spec.GetSshKey().GetName()).To(Equal("login-key"))
 			Expect(spec.GetSshKey().GetProject()).To(BeEmpty())
@@ -136,17 +144,17 @@ var _ = Describe("buildSpecFromCatalogItem", func() {
 		c := &runnerContext{}
 		c.args.sshKey = "name=login-key,project=apps"
 
-		spec, err := c.buildSpecFromCatalogItem("cat-001")
+		spec, err := c.buildSpecFromCatalogItem("cat-001", "shared")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.GetSshKey().GetName()).To(Equal("login-key"))
 		Expect(spec.GetSshKey().GetProject()).To(Equal("apps"))
-		Expect(spec.GetSshKey().GetShared()).To(BeFalse())
+		Expect(spec.GetSshKey().GetTenant()).ToNot(Equal("shared"))
 	})
 
 	It("should send the resolved instance type ID", func() {
 		c := &runnerContext{}
 		c.args.instanceType = "instance-type-id"
-		spec, err := c.buildSpecFromCatalogItem("cat-001")
+		spec, err := c.buildSpecFromCatalogItem("cat-001", "shared")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(spec.GetInstanceType().GetId()).To(Equal("instance-type-id"))
 	})
@@ -158,11 +166,11 @@ var _ = Describe("buildSpecFromCatalogItem", func() {
 				SecurityGroups: []*publicv1.SecurityGroupLocalReference{publicv1.SecurityGroupLocalReference_builder{Id: "g1"}.Build()},
 			}.Build(),
 		}
-		spec, err := c.buildSpecFromCatalogItem("cat-001")
+		spec, err := c.buildSpecFromCatalogItem("cat-001", "shared")
 		Expect(err).NotTo(HaveOccurred())
 
 		want := publicv1.ComputeInstanceSpec_builder{
-			CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Id: "cat-001"}.Build(),
+			CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Id: "cat-001", Tenant: "shared"}.Build(),
 			NetworkAttachments: []*publicv1.ComputeNetworkAttachment{
 				publicv1.ComputeNetworkAttachment_builder{
 					Subnet:         publicv1.SubnetLocalReference_builder{Id: "n2"}.Build(),
@@ -175,11 +183,11 @@ var _ = Describe("buildSpecFromCatalogItem", func() {
 
 	It("should return spec without attachments when no network flags are set", func() {
 		c := &runnerContext{}
-		spec, err := c.buildSpecFromCatalogItem("cat-002")
+		spec, err := c.buildSpecFromCatalogItem("cat-002", "shared")
 		Expect(err).NotTo(HaveOccurred())
 
 		want := publicv1.ComputeInstanceSpec_builder{
-			CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Id: "cat-002"}.Build(),
+			CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Id: "cat-002", Tenant: "shared"}.Build(),
 		}.Build()
 		Expect(proto.Equal(spec, want)).To(BeTrue(), "spec should equal expected spec")
 	})
@@ -201,7 +209,7 @@ var _ = Describe("buildSpecFromCatalogItem", func() {
 	It("should set disk_image when disk-image flag is provided", func() {
 		c := &runnerContext{}
 		c.args.diskImage = "my-disk-image"
-		spec, err := c.buildSpecFromCatalogItem("cat-004")
+		spec, err := c.buildSpecFromCatalogItem("cat-004", "shared")
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(spec.HasDiskImage()).To(BeTrue())
@@ -211,7 +219,7 @@ var _ = Describe("buildSpecFromCatalogItem", func() {
 	It("should leave disk_image unset when disk-image flag is empty", func() {
 		c := &runnerContext{}
 		c.args.diskImage = ""
-		spec, err := c.buildSpecFromCatalogItem("cat-005")
+		spec, err := c.buildSpecFromCatalogItem("cat-005", "shared")
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(spec.HasDiskImage()).To(BeFalse())
@@ -220,7 +228,7 @@ var _ = Describe("buildSpecFromCatalogItem", func() {
 	It("should set user_data_source.secret when user-data-secret is provided", func() {
 		c := &runnerContext{}
 		c.args.userDataSecret = "cloud-init"
-		spec, err := c.buildSpecFromCatalogItem("cat-006")
+		spec, err := c.buildSpecFromCatalogItem("cat-006", "shared")
 		Expect(err).NotTo(HaveOccurred())
 
 		Expect(spec.GetUserDataSource().GetSecret().GetName()).To(Equal("cloud-init"))
@@ -433,5 +441,174 @@ var _ = Describe("--additional-disk flag parsing", func() {
 		_, err := parseAdditionalDisks([]string{"size=100,storage-tier="})
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("value is empty"))
+	})
+})
+
+type tenantScopedTemplatesServer struct {
+	publicv1.UnimplementedComputeInstanceTemplatesServer
+	filters []string
+	first   []*publicv1.ComputeInstanceTemplate
+	second  []*publicv1.ComputeInstanceTemplate
+	calls   int
+}
+
+func (s *tenantScopedTemplatesServer) List(
+	_ context.Context, request *publicv1.ComputeInstanceTemplatesListRequest,
+) (*publicv1.ComputeInstanceTemplatesListResponse, error) {
+	s.calls++
+	s.filters = append(s.filters, request.GetFilter())
+	items := s.first
+	if s.calls > 1 {
+		items = s.second
+	}
+	return publicv1.ComputeInstanceTemplatesListResponse_builder{
+		Items: items,
+		Size:  int32(len(items)),
+		Total: int32(len(items)),
+	}.Build(), nil
+}
+
+var _ = Describe("findTemplate tenant scoping", func() {
+	newTemplateRunner := func(address string) (*runnerContext, context.Context, func()) {
+		conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		Expect(err).NotTo(HaveOccurred())
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		console, err := terminal.NewConsole().SetLogger(logger).SetStdout(io.Discard).SetStderr(io.Discard).Build()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(console.AddTemplates(templatesFS, "templates")).To(Succeed())
+
+		ctx := logging.LoggerIntoContext(context.Background(), logger)
+		ctx = terminal.ConsoleIntoContext(ctx, console)
+		ctx = config.TenantIntoContext(ctx, "tenant-a")
+
+		runner := &runnerContext{console: console}
+		runner.args.template = "shared-template"
+		runner.templatesClient = publicv1.NewComputeInstanceTemplatesClient(conn)
+		return runner, ctx, func() { Expect(conn.Close()).To(Succeed()) }
+	}
+
+	It("scopes template lookup to the selected tenant or shared", func() {
+		server := testutils.NewServer()
+		DeferCleanup(server.Stop)
+		templates := &tenantScopedTemplatesServer{
+			first: []*publicv1.ComputeInstanceTemplate{
+				publicv1.ComputeInstanceTemplate_builder{Id: "template-id"}.Build(),
+			},
+		}
+		publicv1.RegisterComputeInstanceTemplatesServer(server.Registrar(), templates)
+		server.Start()
+
+		runner, ctx, closeConn := newTemplateRunner(server.Address())
+		DeferCleanup(closeConn)
+
+		template, err := runner.findTemplate(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(template.GetId()).To(Equal("template-id"))
+		Expect(templates.filters).To(ConsistOf(
+			`(this.id == "shared-template" || this.metadata.name == "shared-template") && this.metadata.tenant in ["tenant-a", "shared"]`,
+		))
+	})
+
+	It("scopes fallback template suggestions to the selected tenant or shared", func() {
+		server := testutils.NewServer()
+		DeferCleanup(server.Stop)
+		templates := &tenantScopedTemplatesServer{
+			second: []*publicv1.ComputeInstanceTemplate{
+				publicv1.ComputeInstanceTemplate_builder{Id: "suggestion-id"}.Build(),
+			},
+		}
+		publicv1.RegisterComputeInstanceTemplatesServer(server.Registrar(), templates)
+		server.Start()
+
+		runner, ctx, closeConn := newTemplateRunner(server.Address())
+		DeferCleanup(closeConn)
+
+		_, err := runner.findTemplate(ctx)
+		Expect(err).To(HaveOccurred())
+		Expect(templates.calls).To(Equal(2))
+		Expect(templates.filters).To(ConsistOf(
+			`(this.id == "shared-template" || this.metadata.name == "shared-template") && this.metadata.tenant in ["tenant-a", "shared"]`,
+			`this.metadata.tenant in ["tenant-a", "shared"]`,
+		))
+	})
+})
+
+type tenantScopedCatalogItemsServer struct {
+	publicv1.UnimplementedComputeInstanceCatalogItemsServer
+	filter string
+	items  []*publicv1.ComputeInstanceCatalogItem
+}
+
+func (s *tenantScopedCatalogItemsServer) List(
+	_ context.Context, request *publicv1.ComputeInstanceCatalogItemsListRequest,
+) (*publicv1.ComputeInstanceCatalogItemsListResponse, error) {
+	s.filter = request.GetFilter()
+	return publicv1.ComputeInstanceCatalogItemsListResponse_builder{
+		Items: s.items,
+		Size:  int32(len(s.items)),
+		Total: int32(len(s.items)),
+	}.Build(), nil
+}
+
+type tenantScopedComputeInstancesServer struct {
+	publicv1.UnimplementedComputeInstancesServer
+	request *publicv1.ComputeInstancesCreateRequest
+}
+
+func (s *tenantScopedComputeInstancesServer) Create(
+	_ context.Context, request *publicv1.ComputeInstancesCreateRequest,
+) (*publicv1.ComputeInstancesCreateResponse, error) {
+	s.request = request
+	return publicv1.ComputeInstancesCreateResponse_builder{
+		Object: request.GetObject(),
+	}.Build(), nil
+}
+
+var _ = Describe("Create compute instance catalog-item tenant scoping", func() {
+	It("scopes the catalog item to the selected tenant or shared", func() {
+		server := testutils.NewServer()
+		DeferCleanup(server.Stop)
+		catalogItems := &tenantScopedCatalogItemsServer{
+			items: []*publicv1.ComputeInstanceCatalogItem{
+				publicv1.ComputeInstanceCatalogItem_builder{Id: "catalog-item-id"}.Build(),
+			},
+		}
+		instances := &tenantScopedComputeInstancesServer{}
+		publicv1.RegisterComputeInstanceCatalogItemsServer(server.Registrar(), catalogItems)
+		publicv1.RegisterComputeInstancesServer(server.Registrar(), instances)
+		server.Start()
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
+		Expect(err).NotTo(HaveOccurred())
+		settings.SetAddress(server.Address())
+		settings.SetPlaintext(true)
+
+		console, err := terminal.NewConsole().SetLogger(logger).SetStdout(io.Discard).SetStderr(io.Discard).Build()
+		Expect(err).NotTo(HaveOccurred())
+		ctx := logging.LoggerIntoContext(context.Background(), logger)
+		ctx = config.SettingsIntoContext(ctx, settings)
+		ctx = terminal.ConsoleIntoContext(ctx, console)
+		ctx = config.TenantIntoContext(ctx, "tenant-a")
+		ctx = config.ProjectIntoContext(ctx, "project-a")
+
+		cmd := Cmd()
+		cmd.SetContext(ctx)
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{
+			"--name", "tenant-vm",
+			"--catalog-item", "tenant-item",
+		})
+		Expect(cmd.Execute()).To(Succeed())
+
+		Expect(catalogItems.filter).To(Equal(
+			`(this.id == "tenant-item" || this.metadata.name == "tenant-item") && this.metadata.tenant in ["tenant-a", "shared"]`,
+		))
+		Expect(instances.request).NotTo(BeNil())
+		Expect(instances.request.GetObject().GetMetadata().GetTenant()).To(Equal("tenant-a"))
+		Expect(instances.request.GetObject().GetMetadata().GetProject()).To(Equal("project-a"))
+		Expect(instances.request.GetObject().GetSpec().GetCatalogItem().GetId()).To(Equal("catalog-item-id"))
 	})
 })

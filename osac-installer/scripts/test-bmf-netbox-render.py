@@ -34,7 +34,6 @@ netbox:
   tokenValue: render-test-netbox-token
   caCert: |
     TEST-CA-CERTIFICATE
-  allowInsecureHTTP: false
 metal3:
   enabled: false
 secretAPI:
@@ -203,7 +202,6 @@ def check_bmf_netbox(docs: list[dict[str, Any]]) -> None:
     assert netbox["url"] == "https://netbox.example.test"
     assert netbox["tokenFile"] == "/etc/osac/secrets/netbox/token"
     assert netbox["caFile"] == "/etc/osac/secrets/netbox-ca/ca.crt"
-    assert netbox["allowInsecureHTTP"] is False
     assert "render-test-netbox-token" not in str(inventory)
     assert "TEST-CA-CERTIFICATE" not in str(inventory)
 
@@ -217,6 +215,8 @@ def check_bmf_netbox(docs: list[dict[str, Any]]) -> None:
 
     bmc_role = resource(docs, "Role", "bmf-operator-bmc-secrets")
     assert bmc_role["metadata"]["namespace"] == "host-inventory"
+    bmh_namespace = resource(docs, "Namespace", "host-inventory")
+    assert bmh_namespace["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
     bmc_verbs = {verb for rule in bmc_role["rules"] for verb in rule.get("verbs", [])}
     assert not {"list", "watch"}.intersection(bmc_verbs)
 
@@ -324,6 +324,7 @@ def check_bmf_metal3() -> None:
     inventory = embedded_config(docs, "osac-inventory-config", "inventory.yaml")
     assert inventory["type"] == "metal3"
     assert "netbox" not in str(inventory)
+    assert_resource_absent(docs, "Namespace", "host-inventory")
 
 
 def check_bmf_bcm() -> None:
@@ -349,6 +350,8 @@ def check_bmf_bcm() -> None:
 
     bmc_role = resource(docs, "Role", "bmf-operator-bmc-secrets")
     assert bmc_role["metadata"]["namespace"] == "host-inventory"
+    bmh_namespace = resource(docs, "Namespace", "host-inventory")
+    assert bmh_namespace["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep"
     certs = resource(docs, "Secret", "osac-bcm-certs")
     assert "TEST-BCM-CERT" in str(certs)
     assert "TEST-BCM-KEY" in str(certs)
@@ -374,6 +377,46 @@ def check_bmf_invalid_values(netbox_values: pathlib.Path) -> None:
         "netbox.tokenValue=render-test",
         "--set-string",
         "netbox.bmhNamespace=host-inventory",
+    )
+    # Authority userinfo for the guard check, assembled at run time so the
+    # source keeps the URL in parts.
+    userinfo = "render-user" + "@"
+    expect_bmf_failure(
+        "netbox.url must not include credentials",
+        "--values",
+        str(netbox_values),
+        "--set-string",
+        "netbox.url=https://" + userinfo + "netbox.example.test",
+    )
+    expect_bmf_failure(
+        "netbox.url must not include credentials",
+        "--values",
+        str(netbox_values),
+        "--set-string",
+        "netbox.url=//" + userinfo + "netbox.example.test",
+    )
+    expect_bmf_failure(
+        "bcm.url must not include credentials",
+        "--set",
+        "bcm.enabled=true",
+        "--set-string",
+        "bcm.url=https://" + userinfo + "bcm.example.test",
+        "--set-string",
+        "bcm.cert=render-test-cert",
+        "--set-string",
+        "bcm.key=render-test-key",
+    )
+    bmf_render(
+        "--set",
+        "bcm.enabled=true",
+        "--set-string",
+        "bcm.url=https://bcm.example.test/proxy" + "@" + "site",
+        "--set-string",
+        "bcm.bmhNamespace=host-inventory",
+        "--set-string",
+        "bcm.cert=render-test-cert",
+        "--set-string",
+        "bcm.key=render-test-key",
     )
     expect_bmf_failure(
         "netbox.tokenValue is required",
@@ -424,9 +467,6 @@ def check_bmf_invalid_values(netbox_values: pathlib.Path) -> None:
         "netbox.url=ftp://netbox.example.test",
     )
     expect_bmf_failure(
-        "netbox.url uses HTTP", "--values", str(netbox_values), "--set-string", "netbox.url=http://netbox.example.test"
-    )
-    expect_bmf_failure(
         "secretAPI.url must use HTTPS when NetBox is enabled",
         "--values",
         str(netbox_values),
@@ -446,11 +486,9 @@ def check_bmf_invalid_values(netbox_values: pathlib.Path) -> None:
         str(netbox_values),
         "--set-string",
         "netbox.url=http://netbox.example.test",
-        "--set",
-        "netbox.allowInsecureHTTP=true",
     )
     inventory = embedded_config(allowed_http, "osac-inventory-config", "inventory.yaml")
-    assert inventory["options"]["netbox"]["allowInsecureHTTP"] is True
+    assert inventory["options"]["netbox"]["url"] == "http://netbox.example.test"
 
 
 def check_bmf_netbox_secret_lookup(netbox_values: pathlib.Path) -> None:

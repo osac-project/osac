@@ -43,8 +43,8 @@ var _ = It("tracks independent NodePool capacity when NodeSets share hardware", 
 
 var _ = It("synchronizes feedback by NodeSet rather than the first matching instance type", func() {
 	remote := privatev1.Cluster_builder{Spec: privatev1.ClusterSpec_builder{NodeSets: map[string]*privatev1.ClusterNodeSet{
-		"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "bm.large"}.Build()}.Build(),
-		"batch":   privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BaremetalInstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "bm.large"}.Build()}.Build(),
+		"compute": privatev1.ClusterNodeSet_builder{Size: proto.Int32(2), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "bm.large"}.Build()}.Build()}.Build(),
+		"batch":   privatev1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Name: "bm.large"}.Build()}.Build()}.Build(),
 	}}.Build(), Status: privatev1.ClusterStatus_builder{}.Build()}.Build()
 	co := &v1alpha1.ClusterOrder{Status: v1alpha1.ClusterOrderStatus{NodeRequests: []v1alpha1.NodeRequestStatus{
 		{NodeSet: "compute", NumberOfNodes: 1, BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: "bm.large"}},

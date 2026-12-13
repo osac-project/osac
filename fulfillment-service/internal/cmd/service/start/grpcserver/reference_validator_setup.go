@@ -36,13 +36,17 @@ import (
 // NATGateway Create ExternalIPs are resolved by the handler, by ID or by name within
 // the NATGateway's tenant and project, after checking that only the system may create
 // a NATGateway for a tenant-default VirtualNetwork.
-// RoleBinding handlers validate service-account references in the request's
-// tenant scope.
+// RoleBinding handlers resolve Role, User, and service-account references after the
+// binding tenant is assigned. An unqualified Role name must not be resolved
+// globally by the interceptor before that tenant is known.
+// Tenant default Roles are resolved after assignment and update-mask merging.
 // Workload ssh_key references are resolved by their private handlers after
 // tenant assignment and catalog/template defaults. Those handlers enforce the
 // tenant-only SSH-key contract, validate key material, and store canonical
 // Secret references. Update exclusions also leave immutable-field handling to
 // the merged candidate rather than resolving a replacement in the interceptor.
+// Notification event/object fields are producer-set opaque or typed wrappers
+// (not DAO id/name references); servers validate shape and object visibility.
 // Other references continue through the interceptor's registered lookups.
 func newReferenceValidator(logger *slog.Logger, tenancy auth.TenancyLogic, registerer prometheus.Registerer) (*references.ReferenceValidator, error) {
 	validator, err := references.NewReferenceValidator().SetLogger(logger).SetMetricsRegisterer(registerer).
@@ -55,10 +59,12 @@ func newReferenceValidator(logger *slog.Logger, tenancy auth.TenancyLogic, regis
 		SetExcludedReferencePaths(serviceAccountControllerSecretReferenceMethods(),
 			"object.status.client_secret", "object.status.registration_secret").
 		SetExcludedReferencePaths(natGatewayCreationMethods(), "object.spec.external_ip").
-		SetExcludedReferencePaths(roleBindingServiceAccountMethods(), "object.spec.service_accounts").
+		SetExcludedReferencePaths(roleBindingReferenceMethods(), "object.spec.role", "object.spec.users", "object.spec.service_accounts").
+		SetExcludedReferencePaths(tenantDefaultRoleMethods(), "object.spec.default_role").
 		SetExcludedReferencePaths(bareMetalInstanceSSHKeyMethods(), "object.spec.ssh_key").
 		SetExcludedReferencePaths(clusterSshKeyMethods(), "object.spec.ssh_key").
 		SetExcludedReferencePaths(clusterTemplateSshKeyMethods(), "object.spec_defaults.ssh_key").
+		SetExcludedReferencePaths(notificationReferenceMethods(), "object.spec.object").
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create reference validator: %w", err)
@@ -87,12 +93,19 @@ func natGatewayCreationMethods() []string {
 	}
 }
 
-func roleBindingServiceAccountMethods() []string {
+func roleBindingReferenceMethods() []string {
 	return []string{
 		publicv1.RoleBindings_Create_FullMethodName,
 		privatev1.RoleBindings_Create_FullMethodName,
 		publicv1.RoleBindings_Update_FullMethodName,
 		privatev1.RoleBindings_Update_FullMethodName,
+	}
+}
+
+func tenantDefaultRoleMethods() []string {
+	return []string{
+		privatev1.Tenants_Create_FullMethodName,
+		privatev1.Tenants_Update_FullMethodName,
 	}
 }
 
@@ -194,5 +207,16 @@ func computeInstanceSSHKeyMethods() []string {
 		privatev1.ComputeInstances_Create_FullMethodName,
 		publicv1.ComputeInstances_Update_FullMethodName,
 		privatev1.ComputeInstances_Update_FullMethodName,
+	}
+}
+
+// notificationReferenceMethods covers opaque event identity and typed resource
+// wrappers on Notifications. These are not resolved as DAO references.
+func notificationReferenceMethods() []string {
+	return []string{
+		publicv1.Notifications_Create_FullMethodName,
+		privatev1.Notifications_Create_FullMethodName,
+		publicv1.Notifications_Update_FullMethodName,
+		privatev1.Notifications_Update_FullMethodName,
 	}
 }

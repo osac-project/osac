@@ -39,7 +39,7 @@ The guide covers the 16 VMaaS task files, the physical CaaS worker path of `appl
   - [Settings and secrets](#settings-and-secrets)
   - [Registration manifest](#registration-manifest)
 - [6. Verify in a lab and go live](#6-verify-in-a-lab-and-go-live)
-  - [Verify in a lab](#verify-in-a-lab)
+  - [Run the conformance suite](#run-the-conformance-suite)
   - [Go-live checklist](#go-live-checklist)
 - [7. Operate and change a manager](#7-operate-and-change-a-manager)
   - [Read the status](#read-the-status)
@@ -83,7 +83,7 @@ Read part 1 first. It explains how OSAC uses your manager. Then follow parts 2 t
 3. **All tasks built.** The 16 VMaaS task files exist, plus the physical worker path and both CaaS ingress files if the deployment enables CaaS ([3. Build your manager](#3-build-your-manager)).
 4. **All tasks tested.** Every task passes without OSAC ([4. Test your tasks](#4-test-your-tasks)).
 5. **Handed over.** The Cloud Infrastructure Admin has what the install needs ([5. Hand over your manager](#5-hand-over-your-manager)).
-6. **Live.** Your manager passes in an OSAC lab and you go live ([6. Verify in a lab and go live](#6-verify-in-a-lab-and-go-live)).
+6. **Live.** Your manager passes the lab data-path checks and, when the release ships your service profile, the conformance suite. Then you go live ([6. Verify in a lab and go live](#6-verify-in-a-lab-and-go-live)).
 
 Part 7 is for running the manager.
 
@@ -349,7 +349,7 @@ You build and test without OSAC. You hand your manager over before OSAC is insta
 - **While you build.** Write and test the tasks ([3. Build your manager](#3-build-your-manager), [4. Test your tasks](#4-test-your-tasks)) and your manager design.
 - **Before the OSAC install.** Agree on the shared values with the Cloud Infrastructure Admin, and prepare your fabric. Hand over your image, settings, secrets, and registration manifest ([5. Hand over your manager](#5-hand-over-your-manager)).
 - **During the install.** The Cloud Infrastructure Admin installs OSAC with your manager, following the [OSAC installation guide](../installation/customer-install-guide.md#44-installing-with-provider-networking).
-- **After the install.** Verify your manager in a lab, then go live ([6. Verify in a lab and go live](#6-verify-in-a-lab-and-go-live)).
+- **After the install.** Repeat the lab data-path checks and, when the release ships your service profile, run the conformance suite. Then go live ([6. Verify in a lab and go live](#6-verify-in-a-lab-and-go-live)).
 
 The shared values are fixed once OSAC is installed ([Shared values](#agree-on-the-shared-values-and-prepare-your-fabric)). Choose them with care, and size the VNI range with headroom. The Acme tasks read that range as `ACME_FABRIC_VNI_RANGE`, so agree on it now, unless your fabric allocates VNIs itself.
 
@@ -431,7 +431,7 @@ OVN-Kubernetes:           gateway 10.0.1.1/24 on every hub node; routes into
                          IP-VRF 20001 (symmetric IRB)
 ```
 
-Your lab verification checks that VMs reach their gateway, each other, and the outside ([Verify in a lab](#verify-in-a-lab)).
+Verify the manager against the release with the conformance suite ([Run the conformance suite](#run-the-conformance-suite)).
 
 ### The task files you write
 
@@ -1468,29 +1468,60 @@ Other rules:
 
 ## 6. Verify in a lab and go live
 
-Do this part once OSAC is installed with your manager in a lab that runs this OSAC release. Verify end to end, through OSAC's API, that OSAC works with your manager and your fabric. Then check every item of the go-live checklist.
+Do this part once OSAC is installed with your manager in a lab that runs this
+OSAC release. Verify your manager against the release with the conformance
+suite and verify the data path in the lab, then check every item of the
+go-live checklist.
 
-### Verify in a lab
+### Run the conformance suite
 
-Use a lab with VMaaS enabled and, when validating the CaaS addendum, standard CaaS enabled. Provider networking must be enabled, with the NetworkClass READY and registered to your manager and `cudn_evpn` ([installation guide, Section 4.4.6](../installation/customer-install-guide.md#446-checking-the-networkclass)). The [networking guide](../developer/networking-guide.md) shows how a tenant creates each resource.
+Run the conformance suite for this OSAC release against your lab. The suite,
+its configuration, its report, and the meaning of each result are covered in
+[Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md).
 
-Check, in order:
+A `conformant` report is evidence only when it covers a service profile with
+tests. Read its individual test results; a `conformant` result alone does not
+mean every test passed. Record your manager's collection version and EE image
+digest with the report; `suiteImageDigest` is the suite, not your manager.
+Attach the report to your manager design. It does not replace the end-to-end
+lab verification below.
 
-1. **VirtualNetwork and Subnet.** A new VirtualNetwork and a Subnet in it become READY. Your fabric shows the VRF with its `l3_vni` and the segment with its `l2_vni`. Both have route targets `0:<VNI>` and are extended to every hub node.
-2. **VMs on one Subnet.** Two VMs on the Subnet become ready, with addresses in the Subnet's overlay range. They reach their gateway and each other.
-3. **A second Subnet.** `cudn_evpn` runs VMs only on the Subnet that owns the VirtualNetwork's hub network ([which Subnet that is](#cudn_evpn-behavior-on-the-hub)). A VM attachment on another Subnet fails as final and names this implementation limit. So you cannot test routing between Subnets with VMs. Check instead:
-   - A second Subnet in the VirtualNetwork becomes READY.
-   - Your fabric routes its `l2_vni` in the IP-VRF with the `l3_vni`, with route targets `0:<VNI>`.
-4. **Egress.** A VM reaches an outside address through the VirtualNetwork's NATGateway. It resolves names through the cluster DNS that `cudn_evpn`'s DHCP gives it.
-5. **Ingress.** An ExternalIP from an ExternalIPPool, attached to a VM, accepts SSH from outside the tenant networks, and the VM sees the client's address. A VM in the same VirtualNetwork reaches that ExternalIP too (hairpin).
-6. **CaaS ingress (when enabled).** Create a standard CaaS cluster and verify its reservation is stable across retries and comes from `lb_vip_ipv4_cidrs`. Delete the cluster and verify the reservation is released; repeat release to confirm an absent reservation succeeds.
-7. **SecurityGroups.** A rule allows traffic, its absence denies it, and a rule update takes effect on running VMs. If your fabric enforces SecurityGroups, also test traffic that crosses your switches.
-8. **Failures.** With your backend unreachable, a create stays PENDING with your message and the next retry time, and becomes READY once the backend is back. The API rejects a create on a full ExternalIPPool, so no job runs. To exercise the final failure of `create_external_ip`, make your backend run out before OSAC's counter does.
-9. **Deletes.** Deleting every resource, in any order the API accepts, leaves nothing in your backend for their API IDs.
+After a fix, build a new image, have the Cloud Infrastructure Admin roll it
+out (`aap.configAsCode.eeImage`), repeat the applicable
+[data-path checks](#verify-the-data-path), and rerun the conformance suite
+when the release ships your service profile.
 
-After a fix, build a new image and have the Cloud Infrastructure Admin roll it out (`aap.configAsCode.eeImage`) before you verify again.
+### Verify the data path
 
-Record the release, your collection version, your image digest, and the results with your manager design.
+The conformance report does not prove the data path in this release. Before
+go-live, verify end to end in the lab.
+
+When VMaaS is enabled:
+
+- two VMs on one Subnet reach their gateway and each other;
+- a VM reaches an outside address through a NATGateway;
+- an ExternalIP attached to a VM accepts ingress from outside the tenant
+  networks.
+
+When standard CaaS is enabled:
+
+- a cluster's ingress reservation is stable across retries and is released on
+  delete, including a repeated release;
+- the cluster's API and `*.apps` endpoints answer, and pod egress uses the
+  NATGateway.
+
+For every manager:
+
+- if your fabric enforces SecurityGroups, a rule allows traffic, its absence
+  denies it, a rule update takes effect, and traffic that crosses your
+  switches is enforced. If your manager has documented SecurityGroup no-ops,
+  skip this check;
+- the VirtualNetwork and Subnet exist on your fabric with route targets
+  `0:<VNI>`, and a second Subnet's `l2_vni` is routed in the IP-VRF;
+- deleting every resource leaves no live object in your backend for its API
+  ID; a tombstone that rejects late writes may remain;
+- with your backend unreachable, a create stays PENDING with your message and
+  the next retry time, and becomes READY once the backend is back.
 
 ### Go-live checklist
 
@@ -1559,8 +1590,16 @@ Record the release, your collection version, your image digest, and the results 
 - [ ] Shared values agreed, and your fabric prepared, before the install.
 - [ ] Image, settings, secrets, and registration manifest handed over.
 - [ ] OSAC installed with your manager.
-- [ ] The lab verification ([Verify in a lab](#verify-in-a-lab)) passed with this OSAC release.
-- [ ] The lab results are recorded with your manager design.
+- [ ] End-to-end lab verification passed for the services you enable: the
+      VMaaS checks when VMaaS is enabled, the CaaS checks when CaaS is
+      enabled, and the fabric, retry, delete, and SecurityGroup checks for
+      every manager.
+- [ ] When this release ships the service profile your lab uses, a
+      `conformant` report that covers it is attached to your manager design,
+      with your manager's collection version and EE image digest.
+      If those profile tests are not available, the report cannot be produced,
+      the production support condition is not met, and the lab checks above
+      are readiness checks only.
 
 ## 7. Operate and change a manager
 
@@ -1608,7 +1647,10 @@ Hub objects your manager creates are not affected. A lost CR (for example after 
 
 1. Rebuild your image on the release's base image.
 2. Have the Cloud Infrastructure Admin roll it out.
-3. Repeat the lab verification ([Verify in a lab](#verify-in-a-lab)).
+3. Repeat the [data-path checks](#verify-the-data-path), including CaaS
+   ingress reservation and release when CaaS is enabled, and rerun the
+   conformance suite when the release ships your service profile
+   ([Run the conformance suite](#run-the-conformance-suite)).
 
 The [installation guide](../installation/customer-install-guide.md#table-42-settings-fixed-at-installation) says which upgrades OSAC supports in place.
 
@@ -1616,7 +1658,9 @@ The [installation guide](../installation/customer-install-guide.md#table-42-sett
 
 1. Build a new image.
 2. Have the Cloud Infrastructure Admin roll it out.
-3. Repeat the lab verification.
+3. Repeat the [data-path checks](#verify-the-data-path), including CaaS
+   ingress reservation and release when CaaS is enabled, and rerun the
+   conformance suite when it ships your service profile.
 
 New code handles state that older versions created for the same API IDs.
 
@@ -2494,4 +2538,5 @@ OSAC accepts the result only when `address` is a canonical IPv4 address and an e
 
 - [OSAC installation guide](../installation/customer-install-guide.md#44-installing-with-provider-networking)
 - [EVPN host networking for VMaaS](../installation/customer-install-guide.md#26-evpn-host-networking-for-vmaas), the hub side of the EVPN connection
+- [Running the OSAC conformance suite](../conformance/running-the-conformance-suite.md)
 - [Setting up networking with OSAC](../developer/networking-guide.md), the tenant's view

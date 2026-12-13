@@ -63,7 +63,7 @@ class KeyedShowCrudMixin:
         result = {"changed": changed, self.resource_name: result_data}
         if changed and (diff_before or diff_after):
             result["diff"] = {"before": diff_before, "after": diff_after}
-        self.module.exit_json(**result)
+        self._exit_json_with_redaction(**result)
 
     def _reconcile_present(
         self, current: Dict[str, Any], identity: Tuple[str, ...]
@@ -127,6 +127,8 @@ class KeyedShowCrudMixin:
         scope = {field: self.params[field] for field in self.list_fallback_scope_fields if self.params.get(field) is not None}
         match_field = self.list_fallback_match_field
         match_value = self.params.get(match_field) if match_field else None
+        if match_field is not None and match_value is not None:
+            scope[match_field] = match_value
         rows = self._unwrap_list_rows(self.client.api[self.resource_name].get(**scope))
         if match_field is None:
             return rows[0] if rows else None

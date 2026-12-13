@@ -12,12 +12,66 @@
     fail_msg: >-
       _provider_tiers must be provided by the service role dispatcher.
 
+- name: Resolve the backend_id this dispatch is scoped to
+  ansible.builtin.include_tasks: _resolve_backend_id.yaml
+
 - name: Include shared tier protocol validation
   ansible.builtin.include_tasks: _validate_tier_protocols.yaml
+
+# StorageClass provisioning creates VMS views, policies and QoS with admin
+# credentials, so it is unsupported in tenant-credentials-only mode. Refuse
+# before any hub Secret read or VAST call.
+- name: Decide whether this backend runs without VAST admin credentials
+  ansible.builtin.include_tasks: _detect_credential_mode.yaml
+
+- name: Build structured failure artifact for StorageClass request without admin credentials
+  when: _vast_tenant_credentials_only | bool
+  ansible.builtin.set_fact:
+    osac_storage_provider_failures:
+      - reason: storage_class_unsupported_without_admin_credentials
+        tiers: "{{ _provider_tiers | map(attribute='name') | list }}"
+        backend_ids:
+          - "{{ _vast_backend_id }}"
+        message: >-
+          VAST backend '{{ _vast_backend_id }}' has no admin credentials
+          (tenant-credentials-only mode); StorageClass provisioning is not supported
+          without admin credentials.
+
+- name: Emit structured failure artifact for StorageClass request without admin credentials
+  when: _vast_tenant_credentials_only | bool
+  ansible.builtin.set_stats:
+    data:
+      osac_storage_provider_failures: "{{ osac_storage_provider_failures }}"
+    aggregate: false
+
+- name: Fail StorageClass provisioning when no admin credentials were supplied
+  when: _vast_tenant_credentials_only | bool
+  ansible.builtin.fail:
+    msg: >-
+      VAST backend '{{ _vast_backend_id }}' has no admin credentials
+      (tenant-credentials-only mode); StorageClass provisioning is not supported
+      without admin credentials.
 
 - name: Compute unique protocols from tiers
   ansible.builtin.set_fact:
     _vast_required_protocols: "{{ _provider_tiers | map(attribute='protocol') | unique | sort | list }}"
+
+# Existing CaaS ClusterOrders with provider: vast still need the VAST CSI
+# operator until OSAC CSI support for CaaS is complete. Keep this compatibility
+# install in the provider role, separate from the new Tenant/VMaaS installer
+# action. The provider dispatcher supplies the ClusterOrder guest kubeconfig via
+# module_defaults, and ensure_csi_operator.yaml leaves already-registered drivers
+# untouched.
+- name: Ensure the legacy CaaS VAST CSI driver when requested
+  when: storage_provider_caas_legacy_vast_csi_install_enabled | default(false) | bool
+  ansible.builtin.include_tasks: ensure_csi_operator.yaml
+  vars:
+    vast_storage_csi_operator_namespace: "{{ storage_provider_csi_driver_matrix.vast.installer.namespace }}"
+    vast_storage_csi_operator_package: "{{ storage_provider_csi_driver_matrix.vast.installer.package }}"
+    vast_storage_csi_operator_channel: "{{ storage_provider_csi_driver_matrix.vast.installer.channel }}"
+    vast_storage_csi_operator_approval: "{{ storage_provider_csi_driver_matrix.vast.installer.install_plan_approval }}"
+    vast_storage_csi_operator_catalog_source: "{{ storage_provider_csi_driver_matrix.vast.installer.catalog_source }}"
+    vast_storage_csi_operator_catalog_namespace: "{{ storage_provider_csi_driver_matrix.vast.installer.catalog_namespace }}"
 
 - name: Build expected StorageClass entries per tier
   ansible.builtin.set_fact:
@@ -99,9 +153,6 @@
     - name: Read per-tenant credentials and config from hub Secret
       ansible.builtin.include_tasks: read_tenant_credentials.yaml
 
-    - name: Ensure VAST CSI Operator is installed
-      ansible.builtin.include_tasks: ensure_csi_operator.yaml
-
     # ── Ensure per-tier VMS resources exist (views, QoS, view policies) ──
     # These are created here (not just in setup) so JIT tiers get their backing
     # VMS resources. Uses admin creds for VMS API access.
@@ -149,7 +200,7 @@
 
     - name: Set CSI Secret resource name
       ansible.builtin.set_fact:
-        _vast_csi_secret_name: "vast-csi-{{ tenant_name }}"
+        _vast_csi_secret_name: "vast-csi-{{ tenant_name }}-{{ _vast_backend_id }}"
 
     - name: Set block encryption passphrase from caller or persisted hub Secret
       ansible.builtin.set_fact:

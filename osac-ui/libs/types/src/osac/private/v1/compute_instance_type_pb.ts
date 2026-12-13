@@ -39,6 +39,7 @@ import { file_osac_private_v1_metadata_type } from "./metadata_type_pb";
 import type { InstanceTypeReference } from "./instance_type_type_pb";
 import { file_osac_private_v1_instance_type_type } from "./instance_type_type_pb";
 import { file_osac_private_v1_metering_type } from "./metering_type_pb";
+import { file_osac_private_v1_quota_type } from "./quota_type_pb";
 import type { SecretReference } from "./secret_type_pb";
 import { file_osac_private_v1_secret_type } from "./secret_type_pb";
 import type { UserDataSource } from "./user_data_source_type_pb";
@@ -49,7 +50,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/compute_instance_type.proto.
  */
 export const file_osac_private_v1_compute_instance_type: GenFile = /*@__PURE__*/
-  fileDesc("Citvc2FjL3ByaXZhdGUvdjEvY29tcHV0ZV9pbnN0YW5jZV90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEivAEKD0NvbXB1dGVJbnN0YW5jZRIKCgJpZBgBIAEoCRIrCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YRIyCgRzcGVjGAMgASgLMiQub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVJbnN0YW5jZVNwZWMSPAoGc3RhdHVzGAQgASgLMiYub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVJbnN0YW5jZVN0YXR1c0IE4kEBAyLZCgoTQ29tcHV0ZUluc3RhbmNlU3BlYxJDCgh0ZW1wbGF0ZRgBIAEoCzIxLm9zYWMucHJpdmF0ZS52MS5Db21wdXRlSW5zdGFuY2VUZW1wbGF0ZVJlZmVyZW5jZRJZChN0ZW1wbGF0ZV9wYXJhbWV0ZXJzGAIgAygLMjwub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVJbnN0YW5jZVNwZWMuVGVtcGxhdGVQYXJhbWV0ZXJzRW50cnkSPQoUcmVzdGFydF9yZXF1ZXN0ZWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSACIAQESPAoJYm9vdF9kaXNrGAggASgLMiQub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVJbnN0YW5jZURpc2tIAYgBARJCChBhZGRpdGlvbmFsX2Rpc2tzGAkgASgLMigub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVJbnN0YW5jZURpc2tMaXN0ElIKDHJ1bl9zdHJhdGVneRgKIAEoDjIrLm9zYWMucHJpdmF0ZS52MS5Db21wdXRlSW5zdGFuY2VSdW5TdHJhdGVneUIKukgHggEEEAEgAEgCiAEBEkwKE25ldHdvcmtfYXR0YWNobWVudHMYDiADKAsyKS5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZU5ldHdvcmtBdHRhY2htZW50QgTiQQEFElIKDGNhdGFsb2dfaXRlbRgPIAEoCzI0Lm9zYWMucHJpdmF0ZS52MS5Db21wdXRlSW5zdGFuY2VDYXRhbG9nSXRlbVJlZmVyZW5jZUIGkrUYAggCEj0KDWluc3RhbmNlX3R5cGUYESABKAsyJi5vc2FjLnByaXZhdGUudjEuSW5zdGFuY2VUeXBlUmVmZXJlbmNlEi4KG2F1dG9fZXh0ZXJuYWxfaXBfYXR0YWNobWVudBgSIAEoCEIE4kEBBUgDiAEBEj8KCmRpc2tfaW1hZ2UYEyABKAsyIy5vc2FjLnByaXZhdGUudjEuRGlza0ltYWdlUmVmZXJlbmNlQgaStRgCCAISNwoHc3NoX2tleRgVIAEoCzIgLm9zYWMucHJpdmF0ZS52MS5TZWNyZXRSZWZlcmVuY2VCBOJBAQUSOQoQdXNlcl9kYXRhX3NvdXJjZRgWIAEoCzIfLm9zYWMucHJpdmF0ZS52MS5Vc2VyRGF0YVNvdXJjZRpPChdUZW1wbGF0ZVBhcmFtZXRlcnNFbnRyeRILCgNrZXkYASABKAkSIwoFdmFsdWUYAiABKAsyFC5nb29nbGUucHJvdG9idWYuQW55OgI4ATp8ukh5GncKImNvbXB1dGVfaW5zdGFuY2Vfc2luZ2xlX2F0dGFjaG1lbnQSK2F0IG1vc3Qgb25lIG5ldHdvcmsgYXR0YWNobWVudCBpcyBzdXBwb3J0ZWQaJHRoaXMubmV0d29ya19hdHRhY2htZW50cy5zaXplKCkgPD0gMUIXChVfcmVzdGFydF9yZXF1ZXN0ZWRfYXRCDAoKX2Jvb3RfZGlza0IPCg1fcnVuX3N0cmF0ZWd5Qh4KHF9hdXRvX2V4dGVybmFsX2lwX2F0dGFjaG1lbnRKBAgEEAVKBAgFEAZKBAgGEAdKBAgHEAhKBAgLEAxKBAgMEA1KBAgNEA5KBAgQEBFKBAgUEBVSBWltYWdlUgVjb3Jlc1IKbWVtb3J5X2dpYlIOc3NoX3B1YmxpY19rZXlSCXVzZXJfZGF0YVIGc3VibmV0Ug9zZWN1cml0eV9ncm91cHNSCmlzX3dpbmRvd3NSEHVzZXJfZGF0YV9zZWNyZXQi9AYKFUNvbXB1dGVJbnN0YW5jZVN0YXR1cxJaCgVzdGF0ZRgBIAEoDjIlLm9zYWMucHJpdmF0ZS52MS5Db21wdXRlSW5zdGFuY2VTdGF0ZUIkkrUYIAgBEhxzdGF0dXMuc3RhdGVfdHJhbnNpdGlvbl90aW1lEj0KCmNvbmRpdGlvbnMYAiADKAsyKS5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZUluc3RhbmNlQ29uZGl0aW9uEhsKE2ludGVybmFsX2lwX2FkZHJlc3MYAyABKAkSOgoRbGFzdF9yZXN0YXJ0ZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSACIAQESGwoTZXh0ZXJuYWxfaXBfYWRkcmVzcxgFIAEoCRI+ChVzdGF0ZV90cmFuc2l0aW9uX3RpbWUYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSAGIAQESEwoDaHViGAcgASgJQgaKtRgCCAESXAojY29tcHV0ZV9uZXR3b3JrX2F0dGFjaG1lbnRfc3RhdHVzZXMYCCADKAsyLy5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZU5ldHdvcmtBdHRhY2htZW50U3RhdHVzEmsKDWluc3RhbmNlX3R5cGUYCSABKAsyJi5vc2FjLnByaXZhdGUudjEuSW5zdGFuY2VUeXBlUmVmZXJlbmNlQiyStRgoCAESJHN0YXR1cy5pbnN0YW5jZV90eXBlX3RyYW5zaXRpb25fdGltZRJGCh1pbnN0YW5jZV90eXBlX3RyYW5zaXRpb25fdGltZRgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAogBARI3Cgd2b2x1bWVzGAsgAygLMiYub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVJbnN0YW5jZVZvbHVtZRJXChN2b2x1bWVfcmVnaXN0cmF0aW9uGAwgAygLMjIub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVJbnN0YW5jZVZvbHVtZVJlZ2lzdHJhdGlvbkIGirUYAggBQhQKEl9sYXN0X3Jlc3RhcnRlZF9hdEIYChZfc3RhdGVfdHJhbnNpdGlvbl90aW1lQiAKHl9pbnN0YW5jZV90eXBlX3RyYW5zaXRpb25fdGltZSI8ChVDb21wdXRlSW5zdGFuY2VWb2x1bWUSEAoIZGlza19rZXkYASABKAkSEQoJdm9sdW1lX2lkGAIgASgJIooCCiFDb21wdXRlSW5zdGFuY2VWb2x1bWVSZWdpc3RyYXRpb24SEAoIZGlza19rZXkYASABKAkSRwoFc3RhdGUYAiABKA4yOC5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZUluc3RhbmNlVm9sdW1lUmVnaXN0cmF0aW9uLlN0YXRlIoEBCgVTdGF0ZRIVChFTVEFURV9VTlNQRUNJRklFRBAAEhkKFVNUQVRFX05FVkVSX0FUVEVNUFRFRBABEh8KG1NUQVRFX05PTl9DT01NSVRURURfRkFJTFVSRRACEhEKDVNUQVRFX1VOS05PV04QAxISCg5TVEFURV9SRVNPTFZFRBAEOgaKtRgCCAEiSAoeQ29tcHV0ZU5ldHdvcmtBdHRhY2htZW50U3RhdHVzEhIKCnN1Ym5ldF9yZWYYASABKAkSEgoKaXBfYWRkcmVzcxgCIAEoCSKFAgoYQ29tcHV0ZUluc3RhbmNlQ29uZGl0aW9uEjsKBHR5cGUYASABKA4yLS5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZUluc3RhbmNlQ29uZGl0aW9uVHlwZRIwCgZzdGF0dXMYAiABKA4yIC5vc2FjLnByaXZhdGUudjEuQ29uZGl0aW9uU3RhdHVzEjgKFGxhc3RfdHJhbnNpdGlvbl90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgZyZWFzb24YBCABKAlIAIgBARIUCgdtZXNzYWdlGAUgASgJSAGIAQFCCQoHX3JlYXNvbkIKCghfbWVzc2FnZSI5Ch1Db21wdXRlSW5zdGFuY2VMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKrsCChRDb21wdXRlSW5zdGFuY2VTdGF0ZRImCiJDT01QVVRFX0lOU1RBTkNFX1NUQVRFX1VOU1BFQ0lGSUVEEAASIwofQ09NUFVURV9JTlNUQU5DRV9TVEFURV9TVEFSVElORxABEiIKHkNPTVBVVEVfSU5TVEFOQ0VfU1RBVEVfUlVOTklORxACEiEKHUNPTVBVVEVfSU5TVEFOQ0VfU1RBVEVfRkFJTEVEEAMSIwofQ09NUFVURV9JTlNUQU5DRV9TVEFURV9ERUxFVElORxAEEiMKH0NPTVBVVEVfSU5TVEFOQ0VfU1RBVEVfU1RPUFBJTkcQBRIiCh5DT01QVVRFX0lOU1RBTkNFX1NUQVRFX1NUT1BQRUQQBhIhCh1DT01QVVRFX0lOU1RBTkNFX1NUQVRFX1BBVVNFRBAHKsgDChxDb21wdXRlSW5zdGFuY2VDb25kaXRpb25UeXBlEi8KK0NPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfVU5TUEVDSUZJRUQQABI5CjVDT01QVVRFX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX0NPTkZJR1VSQVRJT05fQVBQTElFRBABEikKJUNPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUkVBRFkQAhI3CjNDT01QVVRFX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1JFU1RBUlRfSU5fUFJPR1JFU1MQAxIyCi5DT01QVVRFX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1JFU1RBUlRfRkFJTEVEEAQSLworQ09NUFVURV9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9QUk9WSVNJT05FRBAFEjQKMENPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUkVTVEFSVF9SRVFVSVJFRBAGEjEKLUNPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfTkVUV09SS19SRUFEWRAJIgQIBxAHIgQICBAIQhSKtRgQEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_any, file_google_protobuf_timestamp, file_osac_private_v1_compute_instance_catalog_item_type, file_osac_private_v1_compute_instance_common_type, file_osac_private_v1_compute_instance_template_type, file_osac_private_v1_condition_status_type, file_osac_private_v1_disk_image_type, file_osac_private_v1_metadata_type, file_osac_private_v1_instance_type_type, file_osac_private_v1_metering_type, file_osac_private_v1_secret_type, file_osac_private_v1_user_data_source_type]);
+  fileDesc("Citvc2FjL3ByaXZhdGUvdjEvY29tcHV0ZV9pbnN0YW5jZV90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEivAEKD0NvbXB1dGVJbnN0YW5jZRIKCgJpZBgBIAEoCRIrCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YRIyCgRzcGVjGAMgASgLMiQub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVJbnN0YW5jZVNwZWMSPAoGc3RhdHVzGAQgASgLMiYub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVJbnN0YW5jZVN0YXR1c0IE4kEBAyLEDAoTQ29tcHV0ZUluc3RhbmNlU3BlYxJDCgh0ZW1wbGF0ZRgBIAEoCzIxLm9zYWMucHJpdmF0ZS52MS5Db21wdXRlSW5zdGFuY2VUZW1wbGF0ZVJlZmVyZW5jZRJZChN0ZW1wbGF0ZV9wYXJhbWV0ZXJzGAIgAygLMjwub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVJbnN0YW5jZVNwZWMuVGVtcGxhdGVQYXJhbWV0ZXJzRW50cnkSPQoUcmVzdGFydF9yZXF1ZXN0ZWRfYXQYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSACIAQESjwEKCWJvb3RfZGlzaxgIIAEoCzIkLm9zYWMucHJpdmF0ZS52MS5Db21wdXRlSW5zdGFuY2VEaXNrQlGatRhNIksKBlZvbHVtZSoZCg1zcGVjLnNpemVfZ2liEghzaXplX2dpYiomChFzcGVjLnN0b3JhZ2VfdGllchIRc3RvcmFnZV90aWVyLm5hbWVIAYgBARKcAQoQYWRkaXRpb25hbF9kaXNrcxgJIAEoCzIoLm9zYWMucHJpdmF0ZS52MS5Db21wdXRlSW5zdGFuY2VEaXNrTGlzdEJYmrUYVCJSCgZWb2x1bWUSBWl0ZW1zKhkKDXNwZWMuc2l6ZV9naWISCHNpemVfZ2liKiYKEXNwZWMuc3RvcmFnZV90aWVyEhFzdG9yYWdlX3RpZXIubmFtZRJSCgxydW5fc3RyYXRlZ3kYCiABKA4yKy5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZUluc3RhbmNlUnVuU3RyYXRlZ3lCCrpIB4IBBBABIABIAogBARJMChNuZXR3b3JrX2F0dGFjaG1lbnRzGA4gAygLMikub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVOZXR3b3JrQXR0YWNobWVudEIE4kEBBRJSCgxjYXRhbG9nX2l0ZW0YDyABKAsyNC5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZUluc3RhbmNlQ2F0YWxvZ0l0ZW1SZWZlcmVuY2VCBpK1GAIIAhJnCg1pbnN0YW5jZV90eXBlGBEgASgLMiYub3NhYy5wcml2YXRlLnYxLkluc3RhbmNlVHlwZVJlZmVyZW5jZUIomrUYJBIMSW5zdGFuY2VUeXBlGhRzdGF0dXMuaW5zdGFuY2VfdHlwZRJAChthdXRvX2V4dGVybmFsX2lwX2F0dGFjaG1lbnQYEiABKAhCFuJBAQWatRgOIgwKCkV4dGVybmFsSVBIA4gBARI/CgpkaXNrX2ltYWdlGBMgASgLMiMub3NhYy5wcml2YXRlLnYxLkRpc2tJbWFnZVJlZmVyZW5jZUIGkrUYAggCEjcKB3NzaF9rZXkYFSABKAsyIC5vc2FjLnByaXZhdGUudjEuU2VjcmV0UmVmZXJlbmNlQgTiQQEFEjkKEHVzZXJfZGF0YV9zb3VyY2UYFiABKAsyHy5vc2FjLnByaXZhdGUudjEuVXNlckRhdGFTb3VyY2UaTwoXVGVtcGxhdGVQYXJhbWV0ZXJzRW50cnkSCwoDa2V5GAEgASgJEiMKBXZhbHVlGAIgASgLMhQuZ29vZ2xlLnByb3RvYnVmLkFueToCOAE6fLpIeRp3CiJjb21wdXRlX2luc3RhbmNlX3NpbmdsZV9hdHRhY2htZW50EithdCBtb3N0IG9uZSBuZXR3b3JrIGF0dGFjaG1lbnQgaXMgc3VwcG9ydGVkGiR0aGlzLm5ldHdvcmtfYXR0YWNobWVudHMuc2l6ZSgpIDw9IDFCFwoVX3Jlc3RhcnRfcmVxdWVzdGVkX2F0QgwKCl9ib290X2Rpc2tCDwoNX3J1bl9zdHJhdGVneUIeChxfYXV0b19leHRlcm5hbF9pcF9hdHRhY2htZW50SgQIBBAFSgQIBRAGSgQIBhAHSgQIBxAISgQICxAMSgQIDBANSgQIDRAOSgQIEBARSgQIFBAVUgVpbWFnZVIFY29yZXNSCm1lbW9yeV9naWJSDnNzaF9wdWJsaWNfa2V5Ugl1c2VyX2RhdGFSBnN1Ym5ldFIPc2VjdXJpdHlfZ3JvdXBzUgppc193aW5kb3dzUhB1c2VyX2RhdGFfc2VjcmV0IrIIChVDb21wdXRlSW5zdGFuY2VTdGF0dXMSWgoFc3RhdGUYASABKA4yJS5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZUluc3RhbmNlU3RhdGVCJJK1GCAIARIcc3RhdHVzLnN0YXRlX3RyYW5zaXRpb25fdGltZRI9Cgpjb25kaXRpb25zGAIgAygLMikub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVJbnN0YW5jZUNvbmRpdGlvbhI6ChFsYXN0X3Jlc3RhcnRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAIgBARIbChNleHRlcm5hbF9pcF9hZGRyZXNzGAUgASgJEj4KFXN0YXRlX3RyYW5zaXRpb25fdGltZRgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAYgBARITCgNodWIYByABKAlCBoq1GAIIARJcCiNjb21wdXRlX25ldHdvcmtfYXR0YWNobWVudF9zdGF0dXNlcxgIIAMoCzIvLm9zYWMucHJpdmF0ZS52MS5Db21wdXRlTmV0d29ya0F0dGFjaG1lbnRTdGF0dXMSawoNaW5zdGFuY2VfdHlwZRgJIAEoCzImLm9zYWMucHJpdmF0ZS52MS5JbnN0YW5jZVR5cGVSZWZlcmVuY2VCLJK1GCgIARIkc3RhdHVzLmluc3RhbmNlX3R5cGVfdHJhbnNpdGlvbl90aW1lEkYKHWluc3RhbmNlX3R5cGVfdHJhbnNpdGlvbl90aW1lGAogASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgCiAEBEjcKB3ZvbHVtZXMYCyADKAsyJi5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZUluc3RhbmNlVm9sdW1lElcKE3ZvbHVtZV9yZWdpc3RyYXRpb24YDCADKAsyMi5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZUluc3RhbmNlVm9sdW1lUmVnaXN0cmF0aW9uQgaKtRgCCAESWwoZbGFzdF9wcm92aXNpb25pbmdfZmFpbHVyZRgNIAEoCzIzLm9zYWMucHJpdmF0ZS52MS5Db21wdXRlSW5zdGFuY2VQcm92aXNpb25pbmdGYWlsdXJlSAOIAQESQwoKaW50ZXJmYWNlcxgOIAMoCzIvLm9zYWMucHJpdmF0ZS52MS5Db21wdXRlSW5zdGFuY2VJbnRlcmZhY2VTdGF0dXNCFAoSX2xhc3RfcmVzdGFydGVkX2F0QhgKFl9zdGF0ZV90cmFuc2l0aW9uX3RpbWVCIAoeX2luc3RhbmNlX3R5cGVfdHJhbnNpdGlvbl90aW1lQhwKGl9sYXN0X3Byb3Zpc2lvbmluZ19mYWlsdXJlSgQIAxAEUhNpbnRlcm5hbF9pcF9hZGRyZXNzIlcKHkNvbXB1dGVJbnN0YW5jZUludGVyZmFjZVN0YXR1cxIMCgRuYW1lGAEgASgJEhIKCmlwX2FkZHJlc3MYAiABKAkSEwoLbWFjX2FkZHJlc3MYAyABKAkiwgEKIkNvbXB1dGVJbnN0YW5jZVByb3Zpc2lvbmluZ0ZhaWx1cmUSSQoGcmVhc29uGAEgASgOMjkub3NhYy5wcml2YXRlLnYxLkNvbXB1dGVJbnN0YW5jZVByb3Zpc2lvbmluZ0ZhaWx1cmVSZWFzb24SDwoHbWVzc2FnZRgCIAEoCRIPCgdhdHRlbXB0GAMgASgFEi8KC29ic2VydmVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCI8ChVDb21wdXRlSW5zdGFuY2VWb2x1bWUSEAoIZGlza19rZXkYASABKAkSEQoJdm9sdW1lX2lkGAIgASgJIooCCiFDb21wdXRlSW5zdGFuY2VWb2x1bWVSZWdpc3RyYXRpb24SEAoIZGlza19rZXkYASABKAkSRwoFc3RhdGUYAiABKA4yOC5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZUluc3RhbmNlVm9sdW1lUmVnaXN0cmF0aW9uLlN0YXRlIoEBCgVTdGF0ZRIVChFTVEFURV9VTlNQRUNJRklFRBAAEhkKFVNUQVRFX05FVkVSX0FUVEVNUFRFRBABEh8KG1NUQVRFX05PTl9DT01NSVRURURfRkFJTFVSRRACEhEKDVNUQVRFX1VOS05PV04QAxISCg5TVEFURV9SRVNPTFZFRBAEOgaKtRgCCAEiSAoeQ29tcHV0ZU5ldHdvcmtBdHRhY2htZW50U3RhdHVzEhIKCnN1Ym5ldF9yZWYYASABKAkSEgoKaXBfYWRkcmVzcxgCIAEoCSKFAgoYQ29tcHV0ZUluc3RhbmNlQ29uZGl0aW9uEjsKBHR5cGUYASABKA4yLS5vc2FjLnByaXZhdGUudjEuQ29tcHV0ZUluc3RhbmNlQ29uZGl0aW9uVHlwZRIwCgZzdGF0dXMYAiABKA4yIC5vc2FjLnByaXZhdGUudjEuQ29uZGl0aW9uU3RhdHVzEjgKFGxhc3RfdHJhbnNpdGlvbl90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgZyZWFzb24YBCABKAlIAIgBARIUCgdtZXNzYWdlGAUgASgJSAGIAQFCCQoHX3JlYXNvbkIKCghfbWVzc2FnZSJlChhDb21wdXRlSW5zdGFuY2VSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEg4KBnNoYXJlZBgEIAEoCBIOCgZ0ZW5hbnQYBSABKAkiOQodQ29tcHV0ZUluc3RhbmNlTG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSqpBAooQ29tcHV0ZUluc3RhbmNlUHJvdmlzaW9uaW5nRmFpbHVyZVJlYXNvbhI8CjhDT01QVVRFX0lOU1RBTkNFX1BST1ZJU0lPTklOR19GQUlMVVJFX1JFQVNPTl9VTlNQRUNJRklFRBAAEkIKPkNPTVBVVEVfSU5TVEFOQ0VfUFJPVklTSU9OSU5HX0ZBSUxVUkVfUkVBU09OX1BST1ZJREVSX1JFUE9SVEVEEAESQAo8Q09NUFVURV9JTlNUQU5DRV9QUk9WSVNJT05JTkdfRkFJTFVSRV9SRUFTT05fUkVTVUxUX1JFSkVDVEVEEAISOgo2Q09NUFVURV9JTlNUQU5DRV9QUk9WSVNJT05JTkdfRkFJTFVSRV9SRUFTT05fVElNRURfT1VUEAMSOQo1Q09NUFVURV9JTlNUQU5DRV9QUk9WSVNJT05JTkdfRkFJTFVSRV9SRUFTT05fSk9CX0xPU1QQBBJACjxDT01QVVRFX0lOU1RBTkNFX1BST1ZJU0lPTklOR19GQUlMVVJFX1JFQVNPTl9KT0JfTk9UX1NUQVJURUQQBRI/CjtDT01QVVRFX0lOU1RBTkNFX1BST1ZJU0lPTklOR19GQUlMVVJFX1JFQVNPTl9JTlZBTElEX1JFU1VMVBAGEj8KO0NPTVBVVEVfSU5TVEFOQ0VfUFJPVklTSU9OSU5HX0ZBSUxVUkVfUkVBU09OX1BST1ZJREVSX0VSUk9SEAcquwIKFENvbXB1dGVJbnN0YW5jZVN0YXRlEiYKIkNPTVBVVEVfSU5TVEFOQ0VfU1RBVEVfVU5TUEVDSUZJRUQQABIjCh9DT01QVVRFX0lOU1RBTkNFX1NUQVRFX1NUQVJUSU5HEAESIgoeQ09NUFVURV9JTlNUQU5DRV9TVEFURV9SVU5OSU5HEAISIQodQ09NUFVURV9JTlNUQU5DRV9TVEFURV9GQUlMRUQQAxIjCh9DT01QVVRFX0lOU1RBTkNFX1NUQVRFX0RFTEVUSU5HEAQSIwofQ09NUFVURV9JTlNUQU5DRV9TVEFURV9TVE9QUElORxAFEiIKHkNPTVBVVEVfSU5TVEFOQ0VfU1RBVEVfU1RPUFBFRBAGEiEKHUNPTVBVVEVfSU5TVEFOQ0VfU1RBVEVfUEFVU0VEEAcqyAMKHENvbXB1dGVJbnN0YW5jZUNvbmRpdGlvblR5cGUSLworQ09NUFVURV9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9VTlNQRUNJRklFRBAAEjkKNUNPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfQ09ORklHVVJBVElPTl9BUFBMSUVEEAESKQolQ09NUFVURV9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9SRUFEWRACEjcKM0NPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUkVTVEFSVF9JTl9QUk9HUkVTUxADEjIKLkNPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUkVTVEFSVF9GQUlMRUQQBBIvCitDT01QVVRFX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1BST1ZJU0lPTkVEEAUSNAowQ09NUFVURV9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9SRVNUQVJUX1JFUVVJUkVEEAYSMQotQ09NUFVURV9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9ORVRXT1JLX1JFQURZEAkiBAgHEAciBAgIEAhCFIq1GBASDm9zYWMucHVibGljLnYxYgZwcm90bzM", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_any, file_google_protobuf_timestamp, file_osac_private_v1_compute_instance_catalog_item_type, file_osac_private_v1_compute_instance_common_type, file_osac_private_v1_compute_instance_template_type, file_osac_private_v1_condition_status_type, file_osac_private_v1_disk_image_type, file_osac_private_v1_metadata_type, file_osac_private_v1_instance_type_type, file_osac_private_v1_metering_type, file_osac_private_v1_quota_type, file_osac_private_v1_secret_type, file_osac_private_v1_user_data_source_type]);
 
 /**
  * Contains the details of the compute instance.
@@ -180,6 +181,8 @@ export type ComputeInstanceSpec = Message<"osac.private.v1.ComputeInstanceSpec">
   /**
    * Boot disk configuration.
    *
+   * Quota: one volume for the boot disk.
+   *
    * @generated from field: optional osac.private.v1.ComputeInstanceDisk boot_disk = 8;
    */
   bootDisk?: ComputeInstanceDisk | undefined;
@@ -187,6 +190,8 @@ export type ComputeInstanceSpec = Message<"osac.private.v1.ComputeInstanceSpec">
   /**
    * Additional disk configurations. When creating from a Catalog Item, omit this field to use its default.
    * Set `items` to an empty list to request no additional disks.
+   *
+   * Quota: one volume per disk.
    *
    * @generated from field: osac.private.v1.ComputeInstanceDiskList additional_disks = 9;
    */
@@ -219,8 +224,10 @@ export type ComputeInstanceSpec = Message<"osac.private.v1.ComputeInstanceSpec">
 
   /**
    * Reference to an instance type. Specifies the compute configuration (cores, memory)
-   * for this instance. The API validates that the instance type exists and is not OBSOLETE;
-   * resolution of cores/memory_gib happens in the reconciler.
+   * for this instance. The API validates that the instance type exists and is not OBSOLETE.
+   *
+   * Quota: the instance counts the vCPUs and memory of its instance type. While a resize
+   * is in progress it counts the larger of the current and the target type.
    *
    * @generated from field: osac.private.v1.InstanceTypeReference instance_type = 17;
    */
@@ -230,6 +237,8 @@ export type ComputeInstanceSpec = Message<"osac.private.v1.ComputeInstanceSpec">
    * When true, the system auto-selects an ExternalIPPool and creates an ExternalIP
    * with an ExternalIPAttachment for this instance atomically during creation.
    * Immutable after creation.
+   *
+   * Quota: one external IP address, when the field is true.
    *
    * @generated from field: optional bool auto_external_ip_attachment = 18;
    */
@@ -254,7 +263,9 @@ export type ComputeInstanceSpec = Message<"osac.private.v1.ComputeInstanceSpec">
 
   /**
    * Inline user data or a Secret containing a non-empty `userdata` entry.
-   * Inline content may be changed or migrated to a Secret. A Secret reference is immutable once set.
+   * The Secret must have type SECRET_TYPE_WINDOWS_USER_DATA for Windows disk images,
+   * or SECRET_TYPE_USER_DATA for Linux or unspecified OS families.
+   * Inline content may be changed or replaced with a Secret. A Secret reference is immutable once set.
    *
    * @generated from field: osac.private.v1.UserDataSource user_data_source = 22;
    */
@@ -314,7 +325,7 @@ export type ComputeInstanceStatus = Message<"osac.private.v1.ComputeInstanceStat
    *
    * In this example the `PROVISIONED` condition is true (infrastructure is allocated), `CONFIGURATION_APPLIED` is true
    * (the desired configuration has been applied by the provisioning provider), and `READY` is true (the compute
-   * instance is reachable via the internal IP address in `status.internal_ip_address`).
+   * instance is reachable via an IPv4 address in `status.interfaces`).
    *
    * The `state` field reflects the VM power state as reported by the hypervisor. Possible states include
    * `STARTING`, `RUNNING`, `FAILED`, `DELETING`, `STOPPING`, `STOPPED`, and `PAUSED`.
@@ -328,15 +339,6 @@ export type ComputeInstanceStatus = Message<"osac.private.v1.ComputeInstanceStat
    * @generated from field: repeated osac.private.v1.ComputeInstanceCondition conditions = 2;
    */
   conditions: ComputeInstanceCondition[];
-
-  /**
-   * Internal IP address of the compute instance.
-   *
-   * This will be empty if the compute instance isn't running.
-   *
-   * @generated from field: string internal_ip_address = 3;
-   */
-  internalIpAddress: string;
 
   /**
    * LastRestartedAt records when the last restart was initiated by the controller.
@@ -428,6 +430,23 @@ export type ComputeInstanceStatus = Message<"osac.private.v1.ComputeInstanceStat
    * @generated from field: repeated osac.private.v1.ComputeInstanceVolumeRegistration volume_registration = 12;
    */
   volumeRegistration: ComputeInstanceVolumeRegistration[];
+
+  /**
+   * Latest provisioning failure retained while a retry is pending or running, or after a terminal failure.
+   * The system removes this field when provisioning succeeds, is cancelled for deletion, or starts for a new configuration.
+   *
+   * @generated from field: optional osac.private.v1.ComputeInstanceProvisioningFailure last_provisioning_failure = 13;
+   */
+  lastProvisioningFailure?: ComputeInstanceProvisioningFailure | undefined;
+
+  /**
+   * Addresses on the VM's OSAC-managed interfaces. A MAC can be reported before IP discovery.
+   * Without a running VMI, only MACs configured in the VM template are reported.
+   * The list is empty during deletion.
+   *
+   * @generated from field: repeated osac.private.v1.ComputeInstanceInterfaceStatus interfaces = 14;
+   */
+  interfaces: ComputeInstanceInterfaceStatus[];
 };
 
 /**
@@ -436,6 +455,84 @@ export type ComputeInstanceStatus = Message<"osac.private.v1.ComputeInstanceStat
  */
 export const ComputeInstanceStatusSchema: GenMessage<ComputeInstanceStatus> = /*@__PURE__*/
   messageDesc(file_osac_private_v1_compute_instance_type, 2);
+
+/**
+ * Addresses for one guest-facing VM interface.
+ *
+ * @generated from message osac.private.v1.ComputeInstanceInterfaceStatus
+ */
+export type ComputeInstanceInterfaceStatus = Message<"osac.private.v1.ComputeInstanceInterfaceStatus"> & {
+  /**
+   * Interface name from the VMI network definition.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * IPv4 address accepted by the ComputeInstance controller, if known.
+   *
+   * @generated from field: string ip_address = 2;
+   */
+  ipAddress: string;
+
+  /**
+   * Canonical guest-facing MAC reported by the VMI or configured in the VM template, if known.
+   *
+   * @generated from field: string mac_address = 3;
+   */
+  macAddress: string;
+};
+
+/**
+ * Describes the message osac.private.v1.ComputeInstanceInterfaceStatus.
+ * Use `create(ComputeInstanceInterfaceStatusSchema)` to create a new message.
+ */
+export const ComputeInstanceInterfaceStatusSchema: GenMessage<ComputeInstanceInterfaceStatus> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_compute_instance_type, 3);
+
+/**
+ * Describes the latest system-observed provisioning failure.
+ *
+ * @generated from message osac.private.v1.ComputeInstanceProvisioningFailure
+ */
+export type ComputeInstanceProvisioningFailure = Message<"osac.private.v1.ComputeInstanceProvisioningFailure"> & {
+  /**
+   * Observed failure source; this does not determine whether provisioning is retried.
+   *
+   * @generated from field: osac.private.v1.ComputeInstanceProvisioningFailureReason reason = 1;
+   */
+  reason: ComputeInstanceProvisioningFailureReason;
+
+  /**
+   * Fixed public explanation. Provider-reported failures use "Provisioning failed.", timeouts use
+   * "The provisioning attempt timed out.", and other failures use "Internal error".
+   *
+   * @generated from field: string message = 2;
+   */
+  message: string;
+
+  /**
+   * One-based number of the attempt that failed, which can differ from the currently running retry.
+   *
+   * @generated from field: int32 attempt = 3;
+   */
+  attempt: number;
+
+  /**
+   * Time the failure was first observed, retained unchanged while its retry is pending or running.
+   *
+   * @generated from field: google.protobuf.Timestamp observed_at = 4;
+   */
+  observedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message osac.private.v1.ComputeInstanceProvisioningFailure.
+ * Use `create(ComputeInstanceProvisioningFailureSchema)` to create a new message.
+ */
+export const ComputeInstanceProvisioningFailureSchema: GenMessage<ComputeInstanceProvisioningFailure> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_compute_instance_type, 4);
 
 /**
  * Associates a ComputeInstance disk with its Volume record.
@@ -464,7 +561,7 @@ export type ComputeInstanceVolume = Message<"osac.private.v1.ComputeInstanceVolu
  * Use `create(ComputeInstanceVolumeSchema)` to create a new message.
  */
 export const ComputeInstanceVolumeSchema: GenMessage<ComputeInstanceVolume> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_compute_instance_type, 3);
+  messageDesc(file_osac_private_v1_compute_instance_type, 5);
 
 /**
  * Stores the minimal private outcome needed to resume disk registration.
@@ -492,7 +589,7 @@ export type ComputeInstanceVolumeRegistration = Message<"osac.private.v1.Compute
  * Use `create(ComputeInstanceVolumeRegistrationSchema)` to create a new message.
  */
 export const ComputeInstanceVolumeRegistrationSchema: GenMessage<ComputeInstanceVolumeRegistration> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_compute_instance_type, 4);
+  messageDesc(file_osac_private_v1_compute_instance_type, 6);
 
 /**
  * @generated from enum osac.private.v1.ComputeInstanceVolumeRegistration.State
@@ -536,7 +633,7 @@ export enum ComputeInstanceVolumeRegistration_State {
  * Describes the enum osac.private.v1.ComputeInstanceVolumeRegistration.State.
  */
 export const ComputeInstanceVolumeRegistration_StateSchema: GenEnum<ComputeInstanceVolumeRegistration_State> = /*@__PURE__*/
-  enumDesc(file_osac_private_v1_compute_instance_type, 4, 0);
+  enumDesc(file_osac_private_v1_compute_instance_type, 6, 0);
 
 /**
  * Contains the Subnet and IPv4 address reported for a network attachment.
@@ -564,7 +661,7 @@ export type ComputeNetworkAttachmentStatus = Message<"osac.private.v1.ComputeNet
  * Use `create(ComputeNetworkAttachmentStatusSchema)` to create a new message.
  */
 export const ComputeNetworkAttachmentStatusSchema: GenMessage<ComputeNetworkAttachmentStatus> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_compute_instance_type, 5);
+  messageDesc(file_osac_private_v1_compute_instance_type, 7);
 
 /**
  * Contains the details of a condition that describes the status of a compute instance.
@@ -617,7 +714,49 @@ export type ComputeInstanceCondition = Message<"osac.private.v1.ComputeInstanceC
  * Use `create(ComputeInstanceConditionSchema)` to create a new message.
  */
 export const ComputeInstanceConditionSchema: GenMessage<ComputeInstanceCondition> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_compute_instance_type, 6);
+  messageDesc(file_osac_private_v1_compute_instance_type, 8);
+
+/**
+ * Reference to a ComputeInstance resource.
+ *
+ * @generated from message osac.private.v1.ComputeInstanceReference
+ */
+export type ComputeInstanceReference = Message<"osac.private.v1.ComputeInstanceReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * @generated from field: bool shared = 4;
+   */
+  shared: boolean;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
+   * the legacy shared selector can select the shared tenant.
+   *
+   * @generated from field: string tenant = 5;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.private.v1.ComputeInstanceReference.
+ * Use `create(ComputeInstanceReferenceSchema)` to create a new message.
+ */
+export const ComputeInstanceReferenceSchema: GenMessage<ComputeInstanceReference> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_compute_instance_type, 9);
 
 /**
  * Local reference to a ComputeInstance resource.
@@ -641,7 +780,76 @@ export type ComputeInstanceLocalReference = Message<"osac.private.v1.ComputeInst
  * Use `create(ComputeInstanceLocalReferenceSchema)` to create a new message.
  */
 export const ComputeInstanceLocalReferenceSchema: GenMessage<ComputeInstanceLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_compute_instance_type, 7);
+  messageDesc(file_osac_private_v1_compute_instance_type, 10);
+
+/**
+ * Classifies the observed source of a provisioning failure.
+ *
+ * @generated from enum osac.private.v1.ComputeInstanceProvisioningFailureReason
+ */
+export enum ComputeInstanceProvisioningFailureReason {
+  /**
+   * No failure source was specified.
+   *
+   * @generated from enum value: COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The provisioning provider reported a failure.
+   *
+   * @generated from enum value: COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_REPORTED = 1;
+   */
+  PROVIDER_REPORTED = 1,
+
+  /**
+   * The provisioning result could not be accepted.
+   *
+   * @generated from enum value: COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_RESULT_REJECTED = 2;
+   */
+  RESULT_REJECTED = 2,
+
+  /**
+   * The provisioning attempt timed out.
+   *
+   * @generated from enum value: COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT = 3;
+   */
+  TIMED_OUT = 3,
+
+  /**
+   * The provisioning attempt could no longer be found.
+   *
+   * @generated from enum value: COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_LOST = 4;
+   */
+  JOB_LOST = 4,
+
+  /**
+   * The provisioning attempt did not start.
+   *
+   * @generated from enum value: COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_NOT_STARTED = 5;
+   */
+  JOB_NOT_STARTED = 5,
+
+  /**
+   * The provisioning provider returned an invalid result.
+   *
+   * @generated from enum value: COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_INVALID_RESULT = 6;
+   */
+  INVALID_RESULT = 6,
+
+  /**
+   * The provisioning provider encountered an infrastructure error.
+   *
+   * @generated from enum value: COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_ERROR = 7;
+   */
+  PROVIDER_ERROR = 7,
+}
+
+/**
+ * Describes the enum osac.private.v1.ComputeInstanceProvisioningFailureReason.
+ */
+export const ComputeInstanceProvisioningFailureReasonSchema: GenEnum<ComputeInstanceProvisioningFailureReason> = /*@__PURE__*/
+  enumDesc(file_osac_private_v1_compute_instance_type, 0);
 
 /**
  * Represents the overall state of a compute instance.
@@ -710,7 +918,7 @@ export enum ComputeInstanceState {
  * Describes the enum osac.private.v1.ComputeInstanceState.
  */
 export const ComputeInstanceStateSchema: GenEnum<ComputeInstanceState> = /*@__PURE__*/
-  enumDesc(file_osac_private_v1_compute_instance_type, 0);
+  enumDesc(file_osac_private_v1_compute_instance_type, 1);
 
 /**
  * Types of conditions used to describe the status of compute instance.
@@ -745,7 +953,7 @@ export enum ComputeInstanceConditionType {
    * Indicates that the compute instance is ready (reachable per readiness checks).
    *
    * When `status` is `TRUE`, the compute instance is running and the readiness check
-   * has passed. The instance is reachable via the internal IP address in `status.internal_ip_address`.
+   * has passed. The instance is reachable via an IPv4 address in `status.interfaces`.
    *
    * When `status` is `FALSE`, the instance is not yet reachable (e.g. it is still
    * starting, the readiness check has not passed, or the instance is stopped/paused).
@@ -825,5 +1033,5 @@ export enum ComputeInstanceConditionType {
  * Describes the enum osac.private.v1.ComputeInstanceConditionType.
  */
 export const ComputeInstanceConditionTypeSchema: GenEnum<ComputeInstanceConditionType> = /*@__PURE__*/
-  enumDesc(file_osac_private_v1_compute_instance_type, 1);
+  enumDesc(file_osac_private_v1_compute_instance_type, 2);
 

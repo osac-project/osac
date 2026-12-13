@@ -6,6 +6,10 @@ global:
     provisioningEnabled: true
     fabricManager: agentless_net
     k8sManager: ""
+    agentlessNet:
+      # Provider-owned transit pool for VirtualNetwork /31 links. Must not
+      # overlap the tenant address plan or provider infrastructure ranges.
+      transitPoolCidr: 100.64.0.0/16
 aap:
   instanceGroups:
     networkFulfillment:

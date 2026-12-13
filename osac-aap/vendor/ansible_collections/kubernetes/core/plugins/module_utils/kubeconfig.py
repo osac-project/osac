@@ -7,6 +7,7 @@ __metaclass__ = type
 
 import hashlib
 import os
+import tempfile
 import traceback
 
 try:
@@ -90,6 +91,17 @@ def hash_data(data):
 def write_file(dest, data):
     if not dest:
         return False
-    with open(dest, "w") as f:
-        yaml.safe_dump(data, f, sort_keys=False)
+    dest = os.path.realpath(dest)
+    directory = os.path.dirname(os.path.abspath(dest))
+    fd, temporary = tempfile.mkstemp(prefix=".kubeconfig-", dir=directory)
+    try:
+        with os.fdopen(fd, "w") as f:
+            yaml.safe_dump(data, f, sort_keys=False)
+        os.replace(temporary, dest)
+    except Exception:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
     return True

@@ -1,15 +1,58 @@
 import type { TFunction } from 'i18next';
 
-import type {
+import {
   BareMetalInstanceCatalogItem,
+  BareMetalInstanceCatalogItems,
   ClusterCatalogItem,
+  ClusterCatalogItems,
   ComputeInstanceCatalogItem,
+  ComputeInstanceCatalogItems,
+  ServiceTier,
 } from '@osac/types';
+
+export const CATALOG_ITEMS_VIEW_KEY = 'catalog-items';
+export const PUBLISHED_FILTER_PARAM = 'published';
+export const TENANT_FILTER_PARAM = 'tenant';
 
 export const isCatalogItemKind = (value: string | undefined): value is CatalogItemKind =>
   value === 'vm' || value === 'cluster' || value === 'bm';
 
 export type CatalogItemKind = 'vm' | 'bm' | 'cluster';
+
+const CATALOG_SERVICE_TIER_PRIORITY: ServiceTier[] = [
+  ServiceTier.BMAAS,
+  ServiceTier.CAAS,
+  ServiceTier.VMAAS,
+];
+
+export const catalogKindForServiceTier = (tier: ServiceTier): CatalogItemKind | undefined => {
+  switch (tier) {
+    case ServiceTier.BMAAS:
+      return 'bm';
+    case ServiceTier.CAAS:
+      return 'cluster';
+    case ServiceTier.VMAAS:
+      return 'vm';
+    default:
+      return undefined;
+  }
+};
+
+export const catalogCreateLabelForKind = (kind: CatalogItemKind, t: TFunction): string => {
+  switch (kind) {
+    case 'bm':
+      return t('Create bare metal catalog item');
+    case 'cluster':
+      return t('Create cluster catalog item');
+    case 'vm':
+      return t('Create VM catalog item');
+  }
+};
+
+export const enabledCatalogCreateKinds = (enabledServices: ServiceTier[]): CatalogItemKind[] =>
+  CATALOG_SERVICE_TIER_PRIORITY.filter((tier) => enabledServices.includes(tier))
+    .map((tier) => catalogKindForServiceTier(tier))
+    .filter((kind): kind is CatalogItemKind => kind !== undefined);
 
 export type CatalogItem =
   | ClusterCatalogItem
@@ -56,19 +99,6 @@ export const selectCatalogItemValue = <TVm, TBm, TCluster>(
   }
 };
 
-export const catalogItemMetadataLabelEntries = (
-  item: CatalogItem,
-): Array<{ key: string; value: string }> => {
-  const labels = item.metadata?.labels;
-  if (!labels) {
-    return [];
-  }
-  return Object.entries(labels)
-    .map(([key, value]) => ({ key, value: value.trim() }))
-    .filter(({ value }) => value.length > 0)
-    .sort((a, b) => a.key.localeCompare(b.key));
-};
-
 export const searchableCatalogItemText = (item: CatalogItem): string => {
   const labels = item.metadata?.labels ?? {};
 
@@ -93,33 +123,47 @@ export const isCatalogPublishedFilter = (value: string): value is CatalogPublish
 
 export const GLOBAL_TENANT_VALUE = 'shared';
 
-export const getCatalogCreateActionPath = (item: CatalogItem) => {
-  switch (item.$typeName) {
-    case 'osac.public.v1.ComputeInstanceCatalogItem':
-      return `/vms/create/${item.id}`;
-    case 'osac.public.v1.ClusterCatalogItem':
-      return `/clusters/create/${item.id}`;
-    case 'osac.public.v1.BareMetalInstanceCatalogItem':
-      return `/bare-metal/create/${item.id}`;
-    default:
-      return '#';
+export const catalogItemListPathForKind = (kind: CatalogItemKind): string => {
+  switch (kind) {
+    case 'vm':
+      return '/catalog/vms';
+    case 'cluster':
+      return '/catalog/clusters';
+    case 'bm':
+      return '/catalog/bare-metal';
   }
 };
 
+export const getCatalogCreateActionPath = (item: CatalogItem): string => {
+  const kind = getCatalogItemKind(item);
+  return kind ? `${catalogItemListPathForKind(kind)}/${item.id}/launch` : '#';
+};
+
+export const catalogItemListPath = (item: CatalogItem): string => {
+  const kind = getCatalogItemKind(item);
+  return kind ? catalogItemListPathForKind(kind) : '/catalog';
+};
+
 export const catalogItemDetailsPath = (item: CatalogItem): string => {
-  switch (item.$typeName) {
-    case 'osac.public.v1.ComputeInstanceCatalogItem':
-      return `/catalog/vm/${item.id}`;
-    case 'osac.public.v1.BareMetalInstanceCatalogItem':
-      return `/catalog/bm/${item.id}`;
-    case 'osac.public.v1.ClusterCatalogItem':
-      return `/catalog/cluster/${item.id}`;
-    default:
-      return '#';
-  }
+  const listPath = catalogItemListPath(item);
+  return listPath === '/catalog' ? '#' : `${listPath}/${item.id}`;
 };
 
 export const catalogItemEditPath = (item: CatalogItem): string => {
   const kind = getCatalogItemKind(item);
   return kind ? `/catalog/${kind}/${item.id}/edit` : '#';
 };
+
+export const getCatalogItemRef = (catalogItemKind: CatalogItemKind) => {
+  switch (catalogItemKind) {
+    case 'vm':
+      return ComputeInstanceCatalogItems;
+    case 'cluster':
+      return ClusterCatalogItems;
+    case 'bm':
+      return BareMetalInstanceCatalogItems;
+  }
+};
+
+export const isCatalogItemList = (value: unknown): value is { items: CatalogItem[] } =>
+  value !== null && typeof value === 'object' && 'items' in value && Array.isArray(value.items);

@@ -112,10 +112,10 @@ CR independently, is what actually drives provisioning:
 
 **bare-metal-fulfillment-operator:**
 - Location: `bare-metal-fulfillment-operator/`
-- CRD types: BareMetalInstance, BareMetalPool (`api/v1alpha1/`)
-- Controllers: `baremetalinstance_controller.go`, `baremetalpool_controller.go` (`internal/controller/`)
-- Triggers: BareMetalInstance/BareMetalPool resources created/updated in Kubernetes
-- Responsibilities: Orchestrates bare-metal host provisioning via Metal3 integration; manages pool-based allocation of bare-metal hosts
+- CRD types: BareMetalInstance (`api/v1alpha1/`)
+- Controllers: `baremetalinstance_controller.go` (`internal/controller/`)
+- Triggers: BareMetalInstance resources created/updated in Kubernetes
+- Responsibilities: Orchestrates bare-metal host provisioning via Metal3 integration; claims bare-metal hosts directly from the inventory
 
 ## Error Handling
 
@@ -137,7 +137,7 @@ CR independently, is what actually drives provisioning:
 
 **Authentication:** JWT token extraction from gRPC metadata; OAuth2 token file reading for service-to-service auth; token verification delegated to Keycloak
 
-**Multi-tenancy:** Tenant ID stored in resource annotations (`osac.openshift.io/tenant`); all database queries filtered by tenant automatically; OPA policies enforce isolation at authorization layer
+**Multi-tenancy:** Resource annotations (`osac.openshift.io/tenant`) store the tenant ID. PostgreSQL-backed Role grants authorize API methods, and tenant visibility rules scope access to stored resources.
 
 **Observability:**
 - Metrics: Prometheus instrumentation at gRPC interceptor level; controller reconciliation metrics tracked

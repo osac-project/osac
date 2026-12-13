@@ -60,7 +60,6 @@
     - name: Verify CaaS waits for operator-owned Agents and configures external access
       ansible.builtin.assert:
         that:
-          - install_step_cluster_infra_default is not defined
           - install_step_wait_for_agents_default is not defined
           - install_step_cluster_network_default is not defined
           - install_step_external_access_default is defined

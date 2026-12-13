@@ -26,6 +26,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 )
 
@@ -39,7 +40,13 @@ type AuthorizationIdentity struct {
 	ID       string
 	Tenant   string
 	ClientID string
-	Roles    []string
+	Roles    []BoundRole
+}
+
+// BoundRole identifies the live Role selected by a service-account RoleBinding.
+type BoundRole struct {
+	Key  authz.RoleKey
+	Name string
 }
 
 // ResolveAuthorization finds the active service account identified by the JWT
@@ -154,9 +161,9 @@ func ValidateRoleBindingSubject(ctx context.Context, id, tenant string) error {
 	return nil
 }
 
-func resolveRoleBindingGrants(ctx context.Context, tx database.Tx, tenant, accountID string) ([]string, error) {
+func resolveRoleBindingGrants(ctx context.Context, tx database.Tx, tenant, accountID string) ([]BoundRole, error) {
 	rows, err := tx.Query(ctx, `
-		select r.name
+		select distinct r.id, r.tenant, r.name
 		from role_bindings rb
 		join active_role_bindings active_binding on active_binding.id = rb.id
 		join roles r on
@@ -180,20 +187,16 @@ func resolveRoleBindingGrants(ctx context.Context, tx database.Tx, tenant, accou
 	}
 	defer rows.Close()
 
-	seen := make(map[string]struct{})
-	roles := make([]string, 0)
+	var roles []BoundRole
 	for rows.Next() {
-		var role string
-		if err = rows.Scan(&role); err != nil {
+		var role BoundRole
+		if err = rows.Scan(&role.Key.ID, &role.Key.Tenant, &role.Name); err != nil {
 			return nil, fmt.Errorf("failed to read service account RoleBinding role: %w", err)
 		}
-		if !IsAssignableRole(role) {
-			return nil, fmt.Errorf("RoleBinding references unsupported service account role %q", role)
+		if !IsAssignableRole(role.Name) {
+			return nil, fmt.Errorf("RoleBinding references unsupported service account role %q", role.Name)
 		}
-		if _, exists := seen[role]; !exists {
-			seen[role] = struct{}{}
-			roles = append(roles, role)
-		}
+		roles = append(roles, role)
 	}
 	if err = rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to iterate service account RoleBinding grants: %w", err)

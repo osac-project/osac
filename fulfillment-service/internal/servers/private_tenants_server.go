@@ -29,10 +29,11 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
-	"github.com/osac-project/osac/fulfillment-service/internal/password"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+const defaultRoleField = "spec.default_role"
 
 type PrivateTenantsServerBuilder struct {
 	logger            *slog.Logger
@@ -50,6 +51,7 @@ type PrivateTenantsServer struct {
 	generic    *GenericServer[*privatev1.Tenant]
 	dao        *dao.GenericDAO[*privatev1.Tenant]
 	secretsDao *dao.GenericDAO[*privatev1.Secret]
+	rolesDao   *dao.GenericDAO[*privatev1.Role]
 	guards     *networkingGuards
 }
 
@@ -130,6 +132,13 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 	if err != nil {
 		return
 	}
+	rolesDao, err := dao.NewGenericDAO[*privatev1.Role]().
+		SetLogger(b.logger).
+		SetTenancyLogic(b.tenancyLogic).
+		Build()
+	if err != nil {
+		return
+	}
 
 	// Create and populate the object:
 	guards, err := newNetworkingGuards(b.logger)
@@ -142,6 +151,7 @@ func (b *PrivateTenantsServerBuilder) Build() (result *PrivateTenantsServer, err
 		generic:    generic,
 		dao:        tenantsDao,
 		secretsDao: secretsDao,
+		rolesDao:   rolesDao,
 	}
 	return
 }
@@ -198,32 +208,25 @@ func (s *PrivateTenantsServer) Create(ctx context.Context,
 	if tenant == "" {
 		metadata.SetTenant(name)
 	}
+	// Reuse is serialized before validation or any tenant mutation. The lock remains held by
+	// this request transaction through the tenant INSERT.
+	if err = database.CheckTenantIdentityReusable(ctx, name); err != nil {
+		if errors.Is(err, database.ErrTenantIdentityRetained) {
+			err = failedPreconditionWithReason(tenantIdentityRetainedReason,
+				"tenant name is reserved by a previous deleted tenant")
+		} else {
+			err = grpcstatus.Error(grpccodes.Internal, "failed to check tenant identity")
+		}
+		return
+	}
 
 	if err = s.validateBreakGlassCredentialsSecret(ctx, object, false); err != nil {
 		return
 	}
 
-	// Only generate break-glass credentials when the caller did NOT supply a secret reference.
-	// When a reference is provided the reconciler reads the password from the Secret directly.
-	if object.GetSpec().GetBreakGlassCredentialsSecret() == nil {
-		pw, genErr := password.Generate()
-		if genErr != nil {
-			err = grpcstatus.Errorf(grpccodes.Internal, "failed to generate break-glass password: %v", genErr)
-			return
-		}
-		if !object.HasStatus() {
-			object.SetStatus(&privatev1.TenantStatus{})
-		}
-		creds := privatev1.BreakGlassCredentials_builder{
-			Username: fmt.Sprintf("%s-osac-break-glass", name),
-			Password: pw,
-		}.Build()
-		object.GetStatus().SetBreakGlassCredentials(creds)
-	}
-
 	// Domain validation is now handled by protovalidate in the interceptor
 	// Delegate to the generic server:
-	err = s.generic.Create(ctx, request, &response)
+	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, s.prepareDefaultRole)
 	if err != nil {
 		return
 	}
@@ -233,6 +236,11 @@ func (s *PrivateTenantsServer) Create(ctx context.Context,
 
 func (s *PrivateTenantsServer) Update(ctx context.Context,
 	request *privatev1.TenantsUpdateRequest) (response *privatev1.TenantsUpdateResponse, err error) {
+	if id := request.GetObject().GetId(); id != "" {
+		if err = database.LockTenantIdentity(ctx, id); err != nil {
+			return
+		}
+	}
 	// Only validate the break-glass Secret reference when the update actually
 	// touches it. Running the lookup for partial updates that omit the field
 	// would perform a needless Secret resolution and mutate the request object,
@@ -244,21 +252,114 @@ func (s *PrivateTenantsServer) Update(ctx context.Context,
 	}
 	// Domain validation is now handled by protovalidate after update_mask merge in generic server
 	// Delegate to the generic server:
-	err = s.generic.Update(ctx, request, &response)
+	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, s.prepareDefaultRole)
 	if err != nil {
 		return
 	}
-	stripBreakGlassCredentials(response.GetObject())
 	if err = s.clearStaleBreakGlassCredentialsSecretRef(ctx, response.GetObject()); err != nil {
 		return
 	}
 	return
 }
 
+func (s *PrivateTenantsServer) prepareDefaultRole(ctx context.Context, current, candidate *privatev1.Tenant) error {
+	ref := candidate.GetSpec().GetDefaultRole()
+	if ref == nil || proto.Equal(current.GetSpec().GetDefaultRole(), ref) {
+		return nil
+	}
+
+	role, err := s.resolveDefaultRole(ctx, candidate.GetMetadata().GetTenant(), ref)
+	if err != nil {
+		return err
+	}
+	canonicalizeResourceReference(ref, role)
+	return nil
+}
+
+func (s *PrivateTenantsServer) resolveDefaultRole(ctx context.Context, tenant string, ref *privatev1.RoleReference) (*privatev1.Role, error) {
+	refTenant, shared := ref.GetTenant(), ref.GetShared()
+	scope, err := selectedReferenceScope(referenceScope{tenant: tenant}, refTenant, shared, ref.GetProject())
+	if err != nil {
+		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s: %s", defaultRoleField, grpcstatus.Convert(err).Message())
+	}
+	if scope.tenant != tenant && scope.tenant != auth.SharedTenant {
+		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s must reference a Role in the Tenant or shared", defaultRoleField)
+	}
+
+	id, name := ref.GetId(), ref.GetName()
+	allowSharedRole := refTenant == "" && !shared && scope.tenant != auth.SharedTenant
+	if id == "" {
+		if name == "" {
+			return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s must specify an ID or name", defaultRoleField)
+		}
+		id, err = s.lookupDefaultRoleID(ctx, scope, name, allowSharedRole)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	// Keep Role deletion serialized with the Tenant write in this transaction.
+	role, err := getShareLockedReferenceResource(ctx, s.rolesDao, id)
+	if err != nil {
+		return nil, resourceLookupError(err, "Role", id, " in "+defaultRoleField, grpccodes.FailedPrecondition)
+	}
+	if err := validateDefaultRoleTarget(role, scope, name, allowSharedRole); err != nil {
+		return nil, err
+	}
+	return role, nil
+}
+
+func validateDefaultRoleTarget(role *privatev1.Role, scope referenceScope, name string, allowSharedRole bool) error {
+	metadata := role.GetMetadata()
+	roleTenant := metadata.GetTenant()
+	inAllowedTenant := roleTenant == scope.tenant || (allowSharedRole && roleTenant == auth.SharedTenant)
+	inSelectedProject := scope.project == "" || scope.project == metadata.GetProject()
+	switch {
+	case !inAllowedTenant || !inSelectedProject:
+		return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s Role is outside the selected scope", defaultRoleField)
+	case name != "" && name != metadata.GetName():
+		return grpcstatus.Errorf(grpccodes.InvalidArgument, "%s ID and name identify different Roles", defaultRoleField)
+	case metadata.HasDeletionTimestamp():
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "Role %q in %s is being deleted", role.GetId(), defaultRoleField)
+	}
+	return nil
+}
+
+func (s *PrivateTenantsServer) lookupDefaultRoleID(ctx context.Context, scope referenceScope, name string, allowSharedFallback bool) (string, error) {
+	lookup := references.NewScopedDAOLookupFunc(s.rolesDao)
+	result, err := lookup(ctx, scope.tenant, scope.project, "", name)
+	var notFound interface{ IsNotFound() bool }
+	if allowSharedFallback && errors.As(err, &notFound) && notFound.IsNotFound() {
+		result, err = lookup(ctx, auth.SharedTenant, scope.project, "", name)
+	}
+	if err != nil {
+		return "", resourceLookupError(err, "Role", name, " in "+defaultRoleField, grpccodes.FailedPrecondition)
+	}
+	return result.ID, nil
+}
+
 func (s *PrivateTenantsServer) Delete(ctx context.Context,
 	request *privatev1.TenantsDeleteRequest) (response *privatev1.TenantsDeleteResponse, err error) {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return
+	}
+	defer tx.ReportError(&err)
+	if request.GetId() != "" {
+		if err = database.LockTenantIdentity(ctx, request.GetId()); err != nil {
+			return
+		}
+	}
+
 	// Lock the Tenant, so the guard and the creates in the tenant, which lock it too, run one after the other.
 	if err = s.rejectDeleteWhileResourcesExist(ctx, request.GetId()); err != nil {
+		return
+	}
+	// The tenant's unsent quota warnings reference the tenant with a foreign key
+	// and have no API of their own. Remove them here, when the deletion is
+	// accepted, so they cannot block the final removal of the tenant row. For
+	// tenants the identifier is the name.
+	if err = s.deleteQuotaOutbox(ctx, request.GetId()); err != nil {
 		return
 	}
 	getResponse, getErr := s.dao.Get().SetId(request.GetId()).Do(ctx)
@@ -272,23 +373,38 @@ func (s *PrivateTenantsServer) Delete(ctx context.Context,
 			return
 		}
 	}
-	err = s.generic.Delete(ctx, request, &response)
+	subject := auth.SubjectFromContext(ctx)
+	if subject.User != "" {
+		var actor string
+		if err = tx.QueryRow(ctx, `select set_config('osac.tenant_deletion_actor', $1, true)`, subject.User).Scan(&actor); err != nil {
+			return
+		}
+	}
+	object, err := s.generic.deleteObject(ctx, request)
+	if err != nil {
+		return
+	}
+	response = &privatev1.TenantsDeleteResponse{Object: object}
 	return
 }
 
 func (s *PrivateTenantsServer) Signal(ctx context.Context,
 	request *privatev1.TenantsSignalRequest) (response *privatev1.TenantsSignalResponse, err error) {
+	if request.GetId() != "" {
+		if err = database.LockTenantIdentity(ctx, request.GetId()); err != nil {
+			return
+		}
+	}
 	err = s.generic.Signal(ctx, request, &response)
 	return
 }
 
-func stripBreakGlassCredentials(tenant *privatev1.Tenant) {
-	if tenant.HasStatus() && tenant.GetStatus().HasBreakGlassCredentials() {
-		tenant.GetStatus().ClearBreakGlassCredentials()
-	}
-}
-
-const breakGlassCredentialsSecretName = "break-glass-credentials"
+const (
+	breakGlassCredentialsSecretName = "break-glass-credentials"
+	// tenantIdentityRetainedReason is the stable ErrorInfo reason for a reserved deleted tenant name,
+	// independent of whether the prior tenant retained billing history.
+	tenantIdentityRetainedReason = "TENANT_IDENTITY_RETAINED"
+)
 
 // breakGlassCredentialsSecretField is the update-mask path guarding break-glass
 // Secret reference validation on partial updates.
@@ -353,6 +469,18 @@ func (s *PrivateTenantsServer) deleteSecretByID(ctx context.Context, tenant *pri
 			slog.String("secret_id", id),
 			slog.Any("error", err))
 	}
+}
+
+// deleteQuotaOutbox removes the tenant's unsent quota warnings. The outbox rows
+// reference the tenant with a foreign key and have no API of their own, so they
+// are removed in the Tenants/Delete transaction: leaving them behind would keep
+// the tenant from being archived after its finalizers are gone.
+func (s *PrivateTenantsServer) deleteQuotaOutbox(ctx context.Context, tenant string) error {
+	return deleteQuotaOutboxRows(ctx, s.logger,
+		`delete from quota_outbox where tenant = $1`, []any{tenant},
+		fmt.Sprintf("failed to delete tenant '%s'", tenant),
+		slog.String("tenant", tenant),
+	)
 }
 
 func (s *PrivateTenantsServer) clearStaleBreakGlassCredentialsSecretRef(ctx context.Context,
@@ -425,7 +553,7 @@ func (s *PrivateTenantsServer) validateBreakGlassCredentialsSecret(ctx context.C
 			"shared secrets cannot be used as break_glass_credentials_secret references")
 	}
 	if err := validateResolvedSecretType(ctx, s.logger, s.secretsDao, ref, resolved,
-		"break_glass_credentials_secret", privatev1.SecretType_SECRET_TYPE_OPAQUE); err != nil {
+		"break_glass_credentials_secret", privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL); err != nil {
 		return err
 	}
 	resolvedRef := &privatev1.SecretLocalReference{}

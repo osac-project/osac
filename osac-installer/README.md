@@ -59,50 +59,72 @@ The OSAC platform relies on five core components to deliver governed self-servic
    template logic required for provisioning.
 
 5. **Bare Metal Fulfillment Operator:**
-   Kubernetes operator for managing bare-metal host pools. It watches **BareMetalPool**
-   custom resources and reconciles them to their desired state by provisioning pools of
-   bare-metal hosts organized by host type (e.g., GPU nodes, worker nodes). Uses profile
-   templates to configure workflows and apply configuration parameters to selected hosts.
+   Kubernetes operator for managing bare-metal hosts. It watches **BareMetalInstance**
+   custom resources and reconciles them to their desired state by claiming hosts
+   directly from the inventory backends (Metal3, OpenStack, NetBox, BCM) via
+   label-based host selectors.
    It also contains a Kubernetes controller that manages bare-metal hosts via OpenStack
    Ironic. It watches **BareMetalInstance** CRs (defined by the Bare Metal Fulfillment Operator)
    and reconciles power state with Ironic.
 
 ### Prerequisites & Setup
 
-> **System Requirements** This solution requires the following platforms to be installed
-> and operational:
->
-> - Red Hat OpenShift Advanced Cluster Management (RHACM)
-> - Red Hat OpenShift Virtualization (OCP-Virt) - **Optional**: Only required for VM as a Service (VMaaS) support
-> - Red Hat Ansible Automation Platform (AAP)
-> - A Fabric Manager for bare metal networking, registered by the admin
->   (`global.networking` — see [Networking Configuration](#networking-configuration))
+OSAC depends on a set of supporting components - a cluster management layer, an
+identity provider, a message broker, storage, and so on. You have two options for each:
 
-**Configuration Manifests**
+- **Reuse what you have.** The installer does not detect existing installations. To
+  use a component you already run (for example cert-manager or AAP), disable the
+  corresponding values flag.
+- **Let the installer deploy it.** Components not present on the cluster can be
+  installed automatically by `make install-infra` when the corresponding values flag is
+  enabled. Refer to the [Installer-Managed Components](#openshift-installer-managed-components)
+  table below for additional information.
 
-The `/prerequisites` directory contains additional manifests required to configure the
-target Hub cluster.
+For reference or manual installation, the [`prerequisites/`](prerequisites/) directory
+contains example manifests for some components.
 
 > **Warning: Cluster-Wide Impact** If you are using a shared cluster or are not the
-> primary administrator, **do not apply these manifests without consultation.** These
-> files modify cluster-wide settings. Please coordinate with the appropriate cluster
-> administrators before proceeding.
+> primary administrator, **do not apply these manifests without consultation.** The
+> installer and the `prerequisites/` manifests modify cluster-wide settings. Coordinate
+> with your cluster administrators before proceeding.
 
-### Prerequisites Summary
+### OpenShift Hard Prerequisites
 
-| **Category** | **Requirement** | **Notes / Details** |
+These must be satisfied before running the installer. Where a row names a values
+flag, the installer can provide that requirement instead.
+
+| **Category** | **Requirement** | **Notes** |
 | --------------- | ----------------- | ---------------------- |
 | **Platform** | Red Hat OpenShift Container Platform (OCP) 4.17 or later | Must have cluster admin access to the hub cluster. |
-| **Operators** | Red Hat Advanced Cluster Management (RHACM) 2.18+<br>Red Hat OpenShift Virtualization (OCP-Virt) 4.17+<br>Red Hat Ansible Automation Platform (AAP) 2.5+ | These must be installed and running prior to OSAC installation. |
+| **Cluster Management** | Red Hat Advanced Cluster Management (RHACM) 2.17+ | Required for Hosted Control Planes (CaaS). If you want to use RHACM, it must be pre-installed. Otherwise, the installer can deploy a standalone MCE instance — see `mce.enabled` in the [Installer-Managed Components](#openshift-installer-managed-components) table. |
 | **CLI Tools** | `oc` (OpenShift CLI) v4.17+<br>`helm` v3.x<br>`git` | Ensure all CLIs are available in your `PATH`. |
 | **Container Registry Access** | `registry.redhat.io` and `quay.io` | Verify credentials and pull secrets are valid in the target cluster namespace. |
-| **Network / DNS** | Ingress route configured for OSAC services | Required for external access to fulfillment API and AAP UI. |
-| **Authentication / IDM** | Organization Identity Provider (e.g., Keycloak, LDAP, RH-SSO) | Used for tenant and user identity mapping. |
-| **Kafka** | Broker access for fulfillment and metering events | See [external Kafka configuration](../docs/guides/installation/kafka-configuration.md) for connection settings, credentials, ACLs, TLS trust, and a Strimzi example. |
-| **Storage** | Dynamic storage class available (e.g., `ocs-storagecluster-cephfs`, `lvms-storage`) | Required for persistence of operator and AAP components. |
-| **Permissions** | Cluster-admin access to deploy operators and create CRDs | Limited access users can only deploy into namespaces configured by the admin. |
-| **License Files** | `license.zip` (AAP subscription) | Must be placed in your values directory (e.g., `values/<env>/license.zip`). |
-| **Internet Access** | Outbound access to GitHub and `ghcr.io` (for fetching chart dependencies, OCI charts, and releases) | Required during installation and updates. |
+| **Network / DNS** | Cluster ingress and DNS configured | Required for external access to the fulfillment API, Keycloak, and AAP UI. OpenShift's default ingress controller and wildcard DNS (`*.apps.<domain>`) satisfy this. |
+| **Storage** | Dynamic storage class available (e.g., `ocs-storagecluster-cephfs`, `lvms-vg1`) | Required for persistence of OSAC components. If no dynamic storage class exists, the installer can provision one — see `lvms.enabled` in the [Installer-Managed Components](#openshift-installer-managed-components) table. |
+| **Permissions** | Cluster-admin access to deploy operators and create CRDs | Limited-access users can only deploy into namespaces configured by the admin. |
+| **License Files** | `license.zip` (AAP subscription manifest) | Must be placed in your values directory (e.g., `values/<env>/license.zip`). |
+| **Internet Access** | Outbound access to GitHub, `ghcr.io`, and the Helm repositories `https://topolvm.github.io/topolvm` and `https://netbox-community.github.io/netbox-chart/` | Required during installation and updates to fetch chart dependencies, OCI charts, and releases. |
+| **Kafka** | Kafka connection | Required on install (preflight check `kafka-access`; a warning on upgrade). Enable `kafka.enabled`, or configure the `service.kafka.connection` ConfigMap/Secret sources for an external broker — see [kafka-configuration.md](../docs/guides/installation/kafka-configuration.md). |
+| **Networking Fabric Manager** | A Fabric Manager registration name (e.g., `netris`, `agentless_net`), applied by the admin | Required for bare metal provisioning (CaaS). See [Networking Configuration](#networking-configuration). |
+
+### OpenShift Installer-Managed Components
+
+The installer can deploy the following components by setting the corresponding value
+in your infra values file. It does not detect existing installations: if you already
+run one of them, disable its flag.
+
+| **Component** | **Values flag** | **Default** | **Bring your own** |
+| ------------- | --------------- | ----------- | ------------------ |
+| **Keycloak** (authentication / IdP) | `keycloak.enabled` | `true` | The bundled Keycloak is the only supported path via `make install`. The Makefile overrides always derive the issuer URL from the cluster domain (`keycloak-keycloak.$(DOMAIN)/realms/osac`), so disabling this flag and setting `keycloak.hostname` alone does not wire up an external Keycloak. There is no supported values-only path for an external Keycloak. |
+| **AAP** (Ansible Automation Platform 2.6, pinned to a specific operator version; the installer approves the initial InstallPlan, and newer versions are not installed automatically) | `aapOperator.enabled` | `true` | Configure instance groups in `aap.instanceGroups`. To use an external AAP instead, see [Using an External AAP Instance](#using-an-external-aap-instance). |
+| **cert-manager** | `certManager.enabled` | `true` | Disable if cert-manager is already installed on the cluster. |
+| **Kafka** (AMQ Streams / Strimzi) | `kafka.enabled` | `false` | Enable to deploy an in-cluster Kafka. Leave disabled and configure an external broker via [kafka-configuration.md](../docs/guides/installation/kafka-configuration.md). |
+| **LVMS** (local volume storage) | `lvms.enabled` | `false` | Enable to deploy LVM Storage as the dynamic storage backend. |
+| **MetalLB** (bare-metal load balancer) | `metallb.enabled` | `false` | Enable if the cluster has no load balancer. Not needed on OpenShift clusters with cloud provider LB support. |
+| **MCE** (MultiCluster Engine) | `mce.enabled` | `false` | Enable only when this installation owns the MCE lifecycle. Leave disabled when RHACM or an existing MCE is already present. |
+| **CNV / OCP-Virt** (VMaaS only) | `cnv.enabled` | `false` | Enable to deploy OpenShift Virtualization for VM as a Service. |
+| **trust-manager** | `trustManager.enabled` | `true` | Set `trustManager.upstream.enabled: true` if trust-manager is already installed on the cluster. Setting `trustManager.enabled: false` also drops the chart's trust-manager Certificate and Issuer. |
+| **EVPN** (FRR routing, NMState) | `evpn.enabled` | `false` | Enable for EVPN networking. Set `evpn.nmstate.install: false` when the NMState operator is already installed. |
 
 ## Installation
 
@@ -169,6 +191,7 @@ make install-osac  PLATFORM=openshift PROFILE=<profile> NS=<namespace>   # OSAC 
 | `PROFILE` | `dev`, `dev-full`, `vmaas-ci`, `bmaas-ci`, `caas-ci`, or `full-ci` (required; `dev-full` is kind only) |
 | `NS` | Target namespace (required) |
 | `EXTRA_HELM_ARGS` | Extra `--set`/`--set-string` args for the OSAC chart only |
+| `KIND_FAKE_CRDS` | Install placeholder APIs on Kind (default `true`); native-provider suites set `false` |
 | `DRY_RUN=1` | Render all releases from `make install` with `helm template`; no cluster connections or cluster commands are used |
 | `DRY_RUN_CLUSTER_DOMAIN` | Cluster ingress domain required for an OpenShift dry run |
 | `DRY_RUN_OCP_VERSION` | OpenShift major.minor version required for an OpenShift dry run, e.g. `4.20` |
@@ -273,6 +296,14 @@ OSAC deployment. `scripts/setup-remote-cluster.sh prepare` prepares only the
 workload cluster. Without arguments, the script retains the existing
 post-install configuration flow.
 
+#### CaaS integration tests
+
+```bash
+make test PLATFORM=kind PROFILE=dev NS=osac SUITE=caas
+```
+
+See the [CaaS guide](../tests/integration/caas/README.md).
+
 #### Full local dev environment (`PROFILE=dev-full`, kind only)
 
 `PROFILE=dev` on kind stands up only the control plane (cert-manager,
@@ -354,6 +385,30 @@ loading checks the required tools and cluster availability without requiring
 KVM or the virtualization install tools. `CONTAINER_TOOL` selects the runtime
 unless `KIND_EXPERIMENTAL_PROVIDER` is set.
 
+Mac `dev-full` also prepares a separate ARM64 Fedora guest disk from a pinned
+upstream container-disk digest. Its boot configuration includes `pci=nomsi` to
+avoid the PCI interrupt hang seen with nested virtualization on Apple Silicon.
+The build customizes the disk offline using a software-emulated libguestfs
+appliance; it does not need working nested KVM. The first build downloads the
+image and customization tools. Later builds reuse the container build cache.
+
+`install-devstack`, including when run by `install`, prepares and loads
+`localhost/osac-dev/fedora-arm64:pci-nomsi-v1` into every Kind node. CDI's node
+pull method uses the loaded image with its `IfNotPresent` policy. The local
+catalog registers it as `fedora-mac-arm64`, advertising ARM64 only, and makes it
+the editable default for `linux-vm`. Rerunning the catalog hook updates this
+default on an existing deployment; it does not replace existing VM disks.
+To refresh only the development guest image:
+
+```bash
+make kind-prepare-fedora-image PLATFORM=kind PROFILE=dev-full NS=osac
+```
+
+This preparation runs only for Apple Silicon `kind/dev-full`. Linux development
+and product deployments keep their existing images. Custom images selected by
+the user are not modified. A running guest still requires nested KVM support
+from the Mac container runtime; the image workaround does not provide it.
+
 #### Netris + CUDN EVPN CI overlays
 
 Netris networking is an overlay on the service profile, not a separate
@@ -410,6 +465,8 @@ evpn:
     asn: 4209999999
     acceptPrefixes:
       - 10.200.0.0/16
+    activeActive: false
+    activeBackup: false
     waitForEstablished: true
     timeoutSeconds: 900
   nodes:
@@ -421,6 +478,109 @@ evpn:
           peerAddress: 169.254.133.3
           peerASN: 4200300002
 ```
+
+Set `evpn.bgp.activeActive: true` to enable FRR's `as-path multipath-relax`
+and `maximum-paths 16` for IPv4 unicast. For numbered uplinks, also set each
+`address` to the interface's static CIDR. The chart sets each interface's
+NMState `prefix-route-metric` to `100`, so FRR resolves those peers at equal
+IGP cost without adding duplicate static routes. Unnumbered peers use IPv6
+link-local next hops and retain the node's route costs. The default `false`
+restores NMState's default metric. The chart adds no static routes for
+uplinks: each peer is reached through its interface's connected route.
+FRR still installs only paths that meet its other multipath eligibility checks.
+
+For active/backup forwarding, set `evpn.bgp.activeBackup: true` instead; it is
+mutually exclusive with `activeActive`. Set `role: active` or `role: backup`
+on every node uplink; each node needs exactly one active neighbor and at least
+one backup. frr-k8s attaches its own per-neighbor `<peer>-in` and `<peer>-out`
+route-maps in `address-family ipv4 unicast` and applies them after the chart's
+raw block, so the chart adds a `permit 1` entry to those generated maps instead
+of attaching route-maps of its own: the inbound entry matches remote fabric VTEP
+`/32` routes from `acceptPrefixes` and sets local preference to 200 on active
+neighbors or 100 on backups, and the backup outbound entry prepends the node ASN
+three times. L2VPN EVPN route-maps apply the same preferences without prefix
+matching so they cover every EVPN route, and the active peer gets an explicit
+outbound map as well. The L2VPN EVPN address family also activates the EVPN
+neighbors and advertises VNIs.
+
+frr-k8s treats interface-based unnumbered neighbors as dual-stack and generates
+IPv6 deny prefix-lists for them. Those lists filter IPv6 unicast routes only:
+RFC 5549 IPv4 routes are accepted through the IPv4 unicast `<peer>-in` map, and
+IPv6 link-local next hops are resolved independently of the route-map policy.
+The chart does not add or modify any IPv6 prefix-list.
+
+```yaml
+evpn:
+  enabled: true
+  vtepCIDR: 10.200.255.0/24
+  bgp:
+    asn: 4209999999
+    acceptPrefixes: [10.200.0.0/16]
+    activeBackup: true
+  nodes:
+    - name: worker-0
+      vtepIP: 10.200.255.1
+      uplinks:
+        - interface: ens5f0
+          peerAddress: 169.254.133.1
+          peerASN: 4200300002
+          role: active
+        - interface: ens5f1
+          peerAddress: 169.254.133.3
+          peerASN: 4200300003
+          role: backup
+```
+
+Active-backup policy covers both address families: the merged IPv4 unicast
+`<peer>-in` entry prefers the active neighbor for remote VTEP `/32` routes, and
+`EVPN-ACTIVE-IN`/`EVPN-BACKUP-IN` do the same for L2VPN EVPN routes. The backup
+prepends the node ASN on both outbound paths.
+
+Unnumbered peers accept the same policy. The ACLs are `EVPN-REMOTE-VTEPS`
+(chart-owned, built from `acceptPrefixes`) and the frr-k8s generated
+`<interface>-inpl-ipv4` and `<interface>-allowed-ipv4` lists:
+
+```yaml
+evpn:
+  enabled: true
+  vtepCIDR: 10.200.255.0/24
+  bgp:
+    asn: 4209999999
+    acceptPrefixes: [10.200.0.0/16]
+    activeBackup: true
+    bfdProfile: evpn-underlay
+  nodes:
+    - name: worker-0
+      vtepIP: 10.200.255.1
+      uplinks:
+        - interface: ens5f0
+          role: active
+          unnumbered: true
+          peerASN: 4200300002
+        - interface: ens5f1
+          role: backup
+          unnumbered: true
+          peerASN: 4200300003
+```
+
+BFD is opt-in. Set `evpn.bgp.bfdProfile` (and optionally the timer values) to
+attach a profile to every uplink peer:
+
+```yaml
+evpn:
+  bgp:
+    bfdProfile: evpn-underlay
+    bfdReceiveInterval: 300
+    bfdTransmitInterval: 300
+    bfdDetectMultiplier: 3
+```
+
+The chart does not set `ebgp-multihop` on numbered underlay peers, so FRR uses
+single-hop BFD (UDP 3784) on those directly connected links and on unnumbered
+IPv6 link-local links. Configure the fabric side for single-hop BFD as well.
+When a BFD profile is set and `evpn.bgp.waitForEstablished` is true (the
+default), the configure-EVPN hook waits for `bfdStatus: Up` in addition to
+`bgpStatus: Established`.
 
 The Netris fabric side stays external: the fabric admin configures the links,
 VTEP range, and switch-side node ASN. VMs use the cluster DNS that
@@ -462,8 +622,10 @@ not wait for provider-created Subnet namespaces or CUDNs. This supports local
 UI-to-VM development; fabric networking, ExternalIP routing, and NAT require a
 provider-enabled cluster and are not exercised by Kind dev-full.
 
-**Prerequisites** (beyond the base tools) — enforced by `scripts/dev-full/kind-runtime.sh check`:
+**Prerequisites** (`dev-full` checks these with `scripts/dev-full/kind-runtime.sh check`):
 
+- **Both Kind profiles** need `python3` on `PATH` for `make install-infra` and
+  full deployments.
 - A **rootful** container runtime, because KubeVirt chowns `/dev/kvm`:
   - **Linux host** — rootful Podman (using `sudo` or an accessible rootful socket) or Docker.
     Makefile targets and installation scripts prompt for your sudo password when
@@ -477,7 +639,7 @@ provider-enabled cluster and are not exercised by Kind dev-full.
   execution environment. The dev-full preflight checks for it before creating
   the Kind cluster.
 - **`/dev/kvm`** present (Linux), **`fs.inotify.max_user_instances >= 256`**, and
-  `kind`, `helm`, `kubectl`, `jq`, `curl`, `openssl`, and `python3` on `PATH`
+  `kind`, `helm`, `kubectl`, `jq`, `curl`, and `openssl` on `PATH`
 - Override runtime detection with `KIND_EXPERIMENTAL_PROVIDER=docker|podman`.
   On Apple Silicon, an explicit `CONTAINER_TOOL=docker|podman` selects the same
   runtime for installer operations when `KIND_EXPERIMENTAL_PROVIDER` is unset;
@@ -491,6 +653,18 @@ export CONTAINER_TOOL=podman
 export KIND_EXPERIMENTAL_PROVIDER=podman
 make install PLATFORM=kind PROFILE=dev-full NS=osac
 ```
+
+On Apple Silicon, the container runtime's Linux VM may not expose `/dev/kvm`.
+In that case the launcher remains Pending with
+`Insufficient devices.kubevirt.io/kvm`. Check the runtime before testing VMs:
+
+```bash
+podman machine ssh -- ls -l /dev/kvm
+```
+
+The runtime must expose working nested virtualization. KubeVirt v1.9.1 on
+ARM64 permits only the `host-passthrough` CPU model, so enabling software
+emulation does not provide a working fallback for that version.
 
 `dev-full` installs TopoLVM as the tenant `local` storage backend. Before Kind
 is created, `kind-runtime.sh` prepares a disposable sparse disk (20 GiB by
@@ -535,7 +709,12 @@ The `topolvm-provisioner` StorageClass is not the cluster default. Kind's
 `standard` class remains the default for dev-stack components such as AWX
 PostgreSQL. OSAC registers the existing `local` storage tier. AWX's storage
 templates create a tenant-labeled class for that tier, and the operator passes
-the tenant's resolved class to compute provisioning.
+the tenant's resolved class to compute provisioning. When reusing storage after
+a container-runtime reboot, the setup helper reactivates the existing logical
+volumes after checking that the volume group belongs to its backing file.
+The devstack grants CDI read-only access to Kind's placeholder OpenShift Route
+API. Without that permission, CDI's informer cache cannot synchronize and
+DataVolumes remain without PVCs, leaving VMs in `ErrorPvcNotFound`.
 Local AWX jobs receive `OSAC_STORAGE_CONFIG_NAMESPACE` from the selected OSAC
 namespace so they can find storage config Secrets without a mounted
 service-account namespace file.
@@ -645,7 +824,13 @@ Standalone MCE is disabled by default. Set `mce.enabled: true` in the
 infrastructure values when this installation owns its lifecycle; the `caas-ci`
 profile does so explicitly. Leave it `false` when RHACM or an existing MCE
 installation owns the lifecycle. The disabled state also suppresses the
-temporary Assisted image override resources.
+temporary Assisted image override resources. With OSAC-owned MCE, the existing
+hook disables agent-wide HyperShift auto-import while preserving other MCE
+settings, then waits for the agent rollout. On existing hubs the administrator
+configures and verifies that policy before enabling CaaS. AAP doesn't read or
+change the policy; it registers only opted-in templates. See
+[CaaS ACM registration policy](../docs/guides/installation/helm-deployment-guide.md#caas-acm-registration-policy)
+for setup and shared-hub implications.
 
 #### MetalLB address pool
 
@@ -702,6 +887,96 @@ AAP instance groups carry backend credentials for provisioning jobs.
 Configure via Helm values under `aap.instanceGroups.*` in your values file.
 
 See [docs/aap-configuration.md](docs/aap-configuration.md) for details.
+
+#### Using an External AAP Instance
+
+The installer deploys and configures AAP by default. If AAP is already running
+elsewhere, you can point OSAC at it instead. This requires changes in both the
+infra values file and the instance values file.
+
+**In `infra.yaml`** (passed to `install-infra`):
+
+```yaml
+aapOperator:
+  enabled: false   # leave enabled only when this release should own the AAP operator Subscription
+```
+
+**In `instance.yaml`** (passed to `install-osac`):
+
+```yaml
+aap:
+  aap:
+    instance:
+      enabled: false     # do not create the AnsibleAutomationPlatform CR
+  bootstrap:
+    enabled: false       # the bootstrap job only targets the bundled AAP (see below)
+  apiToken:
+    create: false        # do not run the create-api-token hook (see below)
+  instanceGroups:        # rendered as ConfigMaps/Secrets in the OSAC namespace only
+    publishTemplates:
+      enabled: false     # the hook only dials the bundled AAP (see below)
+    clusterFulfillment:
+      enabled: true
+      config:
+        # provider-specific keys; see docs/aap-configuration.md
+      secret:
+        # sensitive keys (e.g. cloud credentials)
+
+operator:
+  aap:
+    url: "https://<external-aap-controller>/api/controller"
+    tokenSecret:
+      name: osac-aap-api-token
+      key: token
+    insecureSkipVerify: "false"
+
+# Include this block when BMaaS is enabled. BMF has its own AAP URL and does
+# not inherit operator.aap.url.
+bmf:
+  env:
+    aapUrl: "https://<external-aap-controller>/api/controller"
+    aapInsecureSkipVerify: "false"
+```
+
+The `create-api-token` hook waits for the bundled AAP admin-password Secret
+and dials the local AAP gateway. It must be disabled when using external AAP
+or the installation will stall waiting for resources that never appear.
+
+**Create the API token Secret manually** before `install-osac`. The hook
+normally creates this Secret. The operators read the token only at startup, so
+after creating it late or rotating it, restart `deployment/osac-operator` (and
+`deployment/bmf-operator-controller-manager` when BMaaS is enabled) in the
+`osac` namespace:
+
+```bash
+oc create secret generic osac-aap-api-token \
+  --from-file=token=/secure/osac-aap-api-token \
+  -n osac
+```
+
+Generate the token from your external AAP's web UI under
+**Users → <admin> → Tokens → Add**, or via its API.
+
+The bootstrap job and the `osac-publish-templates` hook cannot target an external
+AAP. Both derive the AAP hostnames from `aap.aap.instance.name` (in-cluster
+Service names), and the bootstrap job waits for the
+`<aap.aap.instance.name>-admin-password` Secret that only exists for the bundled
+instance. The `aap.bootstrap.gateway.hostname` and
+`aap.bootstrap.controller.hostname` values are not used by any template. Keep both
+disabled as shown above, and configure the objects the bootstrap job would
+otherwise create on your external AAP yourself: project, execution environment,
+inventory, instance groups, and job templates (including
+`<operator.aap.templatePrefix>-publish-templates`, run once after installation).
+
+With bootstrap disabled, `aap.instanceGroups.*` values only render ConfigMaps and
+Secrets in the OSAC namespace; they do not create instance groups in the external
+AAP. Job pods of the external container groups need matching ConfigMaps and Secrets
+in the cluster and namespace where they run, exposed through each group's
+`pod_spec_override`.
+
+For the complete external AAP workflow, see the externally managed AAP part of the
+[customer installation guide](../docs/guides/installation/customer-install-guide.md#42-configuring-the-helm-values). For the `aap.instanceGroups.*` keys, see
+[docs/aap-configuration.md](docs/aap-configuration.md).
 
 #### Networking Configuration
 

@@ -20,12 +20,10 @@ package netboxclient
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	netbox "github.com/netbox-community/go-netbox/v4"
 )
@@ -91,7 +89,7 @@ type Client struct {
 // New validates configuration and creates a client without making a network
 // request. Connectivity and schema checks remain the responsibility of callers.
 func New(config Config) (*Client, error) {
-	endpoint, err := normalizeEndpoint(config.Endpoint, config.AllowInsecureHTTP)
+	endpoint, err := normalizeEndpoint(config.Endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -104,11 +102,7 @@ func New(config Config) (*Client, error) {
 		return nil, err
 	}
 
-	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, errors.New("unsupported default HTTP transport for NetBox")
-	}
-	transport := defaultTransport.Clone()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tlsConfig
 
 	httpClient := &http.Client{
@@ -119,27 +113,32 @@ func New(config Config) (*Client, error) {
 		},
 	}
 
+	return &Client{api: newAPIClient(endpoint, token, httpClient)}, nil
+}
+
+// NewClientForTest creates a Client with an injected HTTP client and API token.
+func NewClientForTest(httpClient *http.Client, endpoint, token string) *Client {
+	testClient := *httpClient
+	transport := testClient.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	testClient.Transport = &requestExtensionTransport{base: transport}
+	testClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+
+	return &Client{api: newAPIClient(strings.TrimRight(endpoint, "/"), token, &testClient)}
+}
+
+// newAPIClient builds the generated SDK client shared by production and tests.
+func newAPIClient(endpoint, token string, httpClient *http.Client) *netbox.APIClient {
 	configuration := netbox.NewConfiguration()
 	configuration.Servers[0].URL = endpoint
 	configuration.Debug = false
-	configuration.AddDefaultHeader("Authorization", netBoxAuthorizationHeader(token))
+	configuration.AddDefaultHeader("Authorization", netBoxAuthorizationScheme+token)
 	configuration.HTTPClient = httpClient
-
-	return &Client{api: netbox.NewAPIClient(configuration)}, nil
-}
-
-const netBoxV1TokenLength = 40
-
-// netBoxAuthorizationHeader selects the authorization scheme for a NetBox token.
-// V1 tokens are 40 characters, so preserve that format even when a custom token
-// starts with "nbt_" and contains a period.
-func netBoxAuthorizationHeader(token string) string {
-	if strings.HasPrefix(token, "nbt_") &&
-		strings.Contains(token, ".") &&
-		utf8.RuneCountInString(token) != netBoxV1TokenLength {
-		return "Bearer " + token
-	}
-	return "Token " + token
+	return netbox.NewAPIClient(configuration)
 }
 
 // ForEachDevice visits matching devices page by page. The visitor returns true

@@ -75,17 +75,12 @@ const RoleBindingsPage = () => {
 
   const {
     data: listResponse,
-    isLoading,
+    isLoading: dataLoading,
+    isPlaceholderData,
     error,
   } = useListResource(RoleBindings, { filter: listFilter });
   const roleBindings = listResponse?.items ?? EMPTY_ROLE_BINDINGS;
-
-  const {
-    data: totalsResponse,
-    isLoading: totalsLoading,
-    error: totalsError,
-  } = useListResource(RoleBindings, { limit: 0 });
-  const totalItems = !totalsLoading && !totalsError ? (totalsResponse?.total ?? 0) : 0;
+  const isLoading = dataLoading || isPlaceholderData;
 
   const { data: roles, error: rolesError } = useListResource(Roles);
 
@@ -118,29 +113,20 @@ const RoleBindingsPage = () => {
     });
   };
 
-  const emptyState =
-    totalItems === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No role bindings found')} headingLevel="h2">
-        <EmptyStateBody>{t('No role bindings are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No role bindings match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different status, role, or search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText =
-    totalsLoading || totalsError || roleBindings.length === totalItems
-      ? t('{{count}} role binding', { count: roleBindings.length })
-      : t('{{shown}} of {{count}} role binding', {
-          shown: roleBindings.length,
-          count: totalItems,
-        });
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No role bindings found')} headingLevel="h2">
+      <EmptyStateBody>{t('No role bindings are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No role bindings match your filters')} headingLevel="h2">
+      <EmptyStateBody>
+        {t('Try a different status, role, or search term.')}{' '}
+        <Button variant="link" isInline onClick={clearAllFilters}>
+          {t('Clear all filters')}
+        </Button>
+      </EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <ListPage
@@ -156,9 +142,8 @@ const RoleBindingsPage = () => {
       <Stack hasGutter>
         <StackItem>
           <ListPageToolbar
-            filteredText={!isLoading && !error && !showEmptyState ? filteredText : undefined}
             isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
+            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
           >
             <Toolbar>
               <ToolbarContent>

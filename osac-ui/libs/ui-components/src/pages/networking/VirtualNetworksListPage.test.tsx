@@ -107,7 +107,6 @@ describe('VirtualNetworksListPage', () => {
     expect(screen.getByRole('heading', { name: 'Virtual networks' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create virtual network' })).toBeInTheDocument();
     await screen.findByRole('link', { name: 'vn-prod' });
-    expect(await screen.findByText('2 virtual networks')).toBeInTheDocument();
   });
 
   it('renders virtual network names as details links', async () => {
@@ -117,6 +116,16 @@ describe('VirtualNetworksListPage', () => {
       'href',
       '/networking/virtual-networks/vn-1',
     );
+  });
+
+  it('offers only View details in the action menu', async () => {
+    const { user } = renderPage();
+    await screen.findByRole('link', { name: 'vn-prod' });
+
+    await user.click(screen.getByRole('button', { name: 'Actions for vn-prod' }));
+
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+    expect(screen.getByRole('menuitem', { name: 'View details' })).toBeInTheDocument();
   });
 
   it('shows an empty state when no virtual networks exist', async () => {

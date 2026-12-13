@@ -145,6 +145,9 @@ func (r *UpdateRequest[O]) do(ctx context.Context) (response *UpdateResponse[O],
 		creator    string
 		version    int32
 	)
+	if err = r.setLocalVariables(ctx); err != nil {
+		return
+	}
 	err = func() (err error) {
 		row := r.queryRow(ctx, updateOpType, sql, r.sql.params...)
 		start := time.Now()
@@ -173,6 +176,7 @@ func (r *UpdateRequest[O]) do(ctx context.Context) (response *UpdateResponse[O],
 
 	// Prepare the result:
 	object := r.cloneObject(r.object)
+	canonicalizeSharedTenantSelectors(object.ProtoReflect())
 	metadata = r.makeMetadata(makeMetadataArgs{
 		creationTs:  creationTs,
 		deletionTs:  deletionTs,

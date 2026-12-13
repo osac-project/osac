@@ -538,10 +538,14 @@ var _ = Describe("Add-on operators server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = privateServer.Delete(ctx, privatev1.AddOnOperatorsDeleteRequest_builder{
+			deleteResponse, err := privateServer.Delete(ctx, privatev1.AddOnOperatorsDeleteRequest_builder{
 				Id: root.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(root.GetObject().GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 		})
 

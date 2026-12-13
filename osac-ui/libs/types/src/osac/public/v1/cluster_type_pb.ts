@@ -21,14 +21,10 @@ import { file_buf_validate_validate } from "../../../buf/validate/validate_pb";
 import { file_google_api_field_behavior } from "../../../google/api/field_behavior_pb";
 import type { Any } from "../../../google/protobuf/any_pb";
 import { file_google_protobuf_any } from "../../../google/protobuf/any_pb";
-import type { Empty } from "../../../google/protobuf/empty_pb";
-import { file_google_protobuf_empty } from "../../../google/protobuf/empty_pb";
 import type { Timestamp } from "../../../google/protobuf/timestamp_pb";
 import { file_google_protobuf_timestamp } from "../../../google/protobuf/timestamp_pb";
 import type { AddOnOperatorReference } from "./add_on_operator_type_pb";
 import { file_osac_public_v1_add_on_operator_type } from "./add_on_operator_type_pb";
-import type { BareMetalInstanceTypeReference } from "./baremetal_instance_type_type_pb";
-import { file_osac_public_v1_baremetal_instance_type_type } from "./baremetal_instance_type_type_pb";
 import type { ClusterCatalogItemReference } from "./cluster_catalog_item_type_pb";
 import { file_osac_public_v1_cluster_catalog_item_type } from "./cluster_catalog_item_type_pb";
 import type { ClusterNetwork, ClusterNetworkAttachment } from "./cluster_common_type_pb";
@@ -37,11 +33,13 @@ import type { ClusterTemplateReference } from "./cluster_template_type_pb";
 import { file_osac_public_v1_cluster_template_type } from "./cluster_template_type_pb";
 import type { ClusterVersionReference } from "./cluster_version_type_pb";
 import { file_osac_public_v1_cluster_version_type } from "./cluster_version_type_pb";
+import type { ClusterBareMetalWorkers, ClusterVirtualMachineWorkers } from "./cluster_worker_type_pb";
+import { file_osac_public_v1_cluster_worker_type } from "./cluster_worker_type_pb";
 import type { ConditionStatus } from "./condition_status_type_pb";
 import { file_osac_public_v1_condition_status_type } from "./condition_status_type_pb";
 import type { Metadata } from "./metadata_type_pb";
 import { file_osac_public_v1_metadata_type } from "./metadata_type_pb";
-import type { SecretLocalReference } from "./secret_type_pb";
+import type { SecretLocalReference, SecretReference } from "./secret_type_pb";
 import { file_osac_public_v1_secret_type } from "./secret_type_pb";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -49,13 +47,10 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/cluster_type.proto.
  */
 export const file_osac_public_v1_cluster_type: GenFile = /*@__PURE__*/
-  fileDesc("CiFvc2FjL3B1YmxpYy92MS9jbHVzdGVyX3R5cGUucHJvdG8SDm9zYWMucHVibGljLnYxIqEBCgdDbHVzdGVyEgoKAmlkGAEgASgJEioKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGESKQoEc3BlYxgDIAEoCzIbLm9zYWMucHVibGljLnYxLkNsdXN0ZXJTcGVjEjMKBnN0YXR1cxgEIAEoCzIdLm9zYWMucHVibGljLnYxLkNsdXN0ZXJTdGF0dXNCBOJBAQMi4QcKC0NsdXN0ZXJTcGVjEjoKCHRlbXBsYXRlGAEgASgLMigub3NhYy5wdWJsaWMudjEuQ2x1c3RlclRlbXBsYXRlUmVmZXJlbmNlElAKE3RlbXBsYXRlX3BhcmFtZXRlcnMYAiADKAsyMy5vc2FjLnB1YmxpYy52MS5DbHVzdGVyU3BlYy5UZW1wbGF0ZVBhcmFtZXRlcnNFbnRyeRJyCglub2RlX3NldHMYAyADKAsyKS5vc2FjLnB1YmxpYy52MS5DbHVzdGVyU3BlYy5Ob2RlU2V0c0VudHJ5QjS6SDGaAS4iLHIqEAEYPzIkXlthLXowLTldKFthLXowLTktXXswLDYxfVthLXowLTldKT8kEhsKDnNzaF9wdWJsaWNfa2V5GAUgASgJSACIAQESOAoHdmVyc2lvbhgGIAEoCzInLm9zYWMucHVibGljLnYxLkNsdXN0ZXJWZXJzaW9uUmVmZXJlbmNlEjQKB25ldHdvcmsYByABKAsyHi5vc2FjLnB1YmxpYy52MS5DbHVzdGVyTmV0d29ya0gBiAEBEkEKDGNhdGFsb2dfaXRlbRgIIAEoCzIrLm9zYWMucHVibGljLnYxLkNsdXN0ZXJDYXRhbG9nSXRlbVJlZmVyZW5jZRJKChJuZXR3b3JrX2F0dGFjaG1lbnQYCSABKAsyKC5vc2FjLnB1YmxpYy52MS5DbHVzdGVyTmV0d29ya0F0dGFjaG1lbnRCBOJBAQUSLgobYXV0b19leHRlcm5hbF9pcF9hdHRhY2htZW50GAogASgIQgTiQQEFSAKIAQESQAoScHVsbF9zZWNyZXRfc2VjcmV0GAsgASgLMiQub3NhYy5wdWJsaWMudjEuU2VjcmV0TG9jYWxSZWZlcmVuY2USTgoQYWRkX29uX29wZXJhdG9ycxgMIAMoCzImLm9zYWMucHVibGljLnYxLkFkZE9uT3BlcmF0b3JSZWZlcmVuY2VCDOJBAQW6SAWSAQIQIBpPChdUZW1wbGF0ZVBhcmFtZXRlcnNFbnRyeRILCgNrZXkYASABKAkSIwoFdmFsdWUYAiABKAsyFC5nb29nbGUucHJvdG9idWYuQW55OgI4ARpPCg1Ob2RlU2V0c0VudHJ5EgsKA2tleRgBIAEoCRItCgV2YWx1ZRgCIAEoCzIeLm9zYWMucHVibGljLnYxLkNsdXN0ZXJOb2RlU2V0OgI4AUIRCg9fc3NoX3B1YmxpY19rZXlCCgoIX25ldHdvcmtCHgocX2F1dG9fZXh0ZXJuYWxfaXBfYXR0YWNobWVudEoECAQQBVILcHVsbF9zZWNyZXQibgoTQWRkT25PcGVyYXRvclN0YXR1cxIMCgRuYW1lGAEgASgJEjgKBXN0YXRlGAIgASgOMikub3NhYy5wdWJsaWMudjEuQWRkT25PcGVyYXRvckluc3RhbGxTdGF0ZRIPCgdtZXNzYWdlGAMgASgJIoYHCg1DbHVzdGVyU3RhdHVzEisKBXN0YXRlGAEgASgOMhwub3NhYy5wdWJsaWMudjEuQ2x1c3RlclN0YXRlEjQKCmNvbmRpdGlvbnMYAiADKAsyIC5vc2FjLnB1YmxpYy52MS5DbHVzdGVyQ29uZGl0aW9uEg8KB2FwaV91cmwYAyABKAkSEwoLY29uc29sZV91cmwYBCABKAkSdAoJbm9kZV9zZXRzGAUgAygLMisub3NhYy5wdWJsaWMudjEuQ2x1c3RlclN0YXR1cy5Ob2RlU2V0c0VudHJ5QjS6SDGaAS4iLHIqEAEYPzIkXlthLXowLTldKFthLXowLTktXXswLDYxfVthLXowLTldKT8kEhQKDGFwaV9lbmRwb2ludBgGIAEoCRIYChBpbmdyZXNzX2VuZHBvaW50GAcgASgJEj4KFXN0YXRlX3RyYW5zaXRpb25fdGltZRgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAIgBARI/ChFrdWJlY29uZmlnX3NlY3JldBgJIAEoCzIkLm9zYWMucHVibGljLnYxLlNlY3JldExvY2FsUmVmZXJlbmNlEj0KD3Bhc3N3b3JkX3NlY3JldBgKIAEoCzIkLm9zYWMucHVibGljLnYxLlNlY3JldExvY2FsUmVmZXJlbmNlEj0KEGFkZF9vbl9vcGVyYXRvcnMYDCADKAsyIy5vc2FjLnB1YmxpYy52MS5BZGRPbk9wZXJhdG9yU3RhdHVzEh4KEG9ic2VydmVkX3ZlcnNpb24YDSABKAlCBOJBAQMSSQoPdXBncmFkZV9oaXN0b3J5GA8gAygLMioub3NhYy5wdWJsaWMudjEuQ2x1c3RlclVwZ3JhZGVIaXN0b3J5RW50cnlCBOJBAQMSRgoXdmVyc2lvbl90cmFuc2l0aW9uX3RpbWUYECABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgTiQQEDSAGIAQEaTwoNTm9kZVNldHNFbnRyeRILCgNrZXkYASABKAkSLQoFdmFsdWUYAiABKAsyHi5vc2FjLnB1YmxpYy52MS5DbHVzdGVyTm9kZVNldDoCOAFCGAoWX3N0YXRlX3RyYW5zaXRpb25fdGltZUIaChhfdmVyc2lvbl90cmFuc2l0aW9uX3RpbWVKBAgOEA9SB3VwZ3JhZGUiewoXQ2x1c3RlclVwZ3JhZGVDb21wb25lbnQSLwoNY29udHJvbF9wbGFuZRgBIAEoCzIWLmdvb2dsZS5wcm90b2J1Zi5FbXB0eUgAEh4KC25vZGVfc2V0X2lkGAIgASgJQge6SARyAhABSABCDwoGdGFyZ2V0EgW6SAIIASLDAgoaQ2x1c3RlclVwZ3JhZGVIaXN0b3J5RW50cnkSQgoJY29tcG9uZW50GAEgASgLMicub3NhYy5wdWJsaWMudjEuQ2x1c3RlclVwZ3JhZGVDb21wb25lbnRCBrpIA8gBARIWCg5zb3VyY2VfdmVyc2lvbhgCIAEoCRIWCg50YXJnZXRfdmVyc2lvbhgDIAEoCRIxCg1hY2NlcHRlZF90aW1lGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI5ChVzdGF0ZV90cmFuc2l0aW9uX3RpbWUYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjIKBXN0YXRlGAYgASgOMiMub3NhYy5wdWJsaWMudjEuQ2x1c3RlclVwZ3JhZGVTdGF0ZRIPCgdtZXNzYWdlGAcgASgJIvMBChBDbHVzdGVyQ29uZGl0aW9uEjIKBHR5cGUYASABKA4yJC5vc2FjLnB1YmxpYy52MS5DbHVzdGVyQ29uZGl0aW9uVHlwZRIvCgZzdGF0dXMYAiABKA4yHy5vc2FjLnB1YmxpYy52MS5Db25kaXRpb25TdGF0dXMSOAoUbGFzdF90cmFuc2l0aW9uX3RpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKBnJlYXNvbhgEIAEoCUgAiAEBEhQKB21lc3NhZ2UYBSABKAlIAYgBAUIJCgdfcmVhc29uQgoKCF9tZXNzYWdlIvcBCg5DbHVzdGVyTm9kZVNldBIaCgRzaXplGAIgASgFQge6SAQaAiAASACIAQESVQoXYmFyZW1ldGFsX2luc3RhbmNlX3R5cGUYBCABKAsyLi5vc2FjLnB1YmxpYy52MS5CYXJlTWV0YWxJbnN0YW5jZVR5cGVSZWZlcmVuY2VCBOJBAQUSOAoHdmVyc2lvbhgFIAEoCzInLm9zYWMucHVibGljLnYxLkNsdXN0ZXJWZXJzaW9uUmVmZXJlbmNlEh4KEG9ic2VydmVkX3ZlcnNpb24YBiABKAlCBOJBAQNCBwoFX3NpemVKBAgBEAJSCWhvc3RfdHlwZSIxChVDbHVzdGVyTG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSr6AQoZQWRkT25PcGVyYXRvckluc3RhbGxTdGF0ZRItCilBRERfT05fT1BFUkFUT1JfSU5TVEFMTF9TVEFURV9VTlNQRUNJRklFRBAAEikKJUFERF9PTl9PUEVSQVRPUl9JTlNUQUxMX1NUQVRFX1BFTkRJTkcQARIsCihBRERfT05fT1BFUkFUT1JfSU5TVEFMTF9TVEFURV9JTlNUQUxMSU5HEAISKwonQUREX09OX09QRVJBVE9SX0lOU1RBTExfU1RBVEVfSU5TVEFMTEVEEAMSKAokQUREX09OX09QRVJBVE9SX0lOU1RBTExfU1RBVEVfRkFJTEVEEAQqngIKE0NsdXN0ZXJVcGdyYWRlU3RhdGUSJQohQ0xVU1RFUl9VUEdSQURFX1NUQVRFX1VOU1BFQ0lGSUVEEAASIQodQ0xVU1RFUl9VUEdSQURFX1NUQVRFX1BFTkRJTkcQARIlCiFDTFVTVEVSX1VQR1JBREVfU1RBVEVfUFJPR1JFU1NJTkcQAhIjCh9DTFVTVEVSX1VQR1JBREVfU1RBVEVfVElNRURfT1VUEAMSIwofQ0xVU1RFUl9VUEdSQURFX1NUQVRFX1NVQ0NFRURFRBAEEiAKHENMVVNURVJfVVBHUkFERV9TVEFURV9GQUlMRUQQBRIqCiZDTFVTVEVSX1VQR1JBREVfU1RBVEVfTk9ERV9TRVRfUkVNT1ZFRBAGKrwBCgxDbHVzdGVyU3RhdGUSHQoZQ0xVU1RFUl9TVEFURV9VTlNQRUNJRklFRBAAEh0KGUNMVVNURVJfU1RBVEVfUFJPR1JFU1NJTkcQARIXChNDTFVTVEVSX1NUQVRFX1JFQURZEAISGAoUQ0xVU1RFUl9TVEFURV9GQUlMRUQQAxIaChZDTFVTVEVSX1NUQVRFX0RFTEVUSU5HEAQSHwobQ0xVU1RFUl9TVEFURV9ERUxFVEVfRkFJTEVEEAUqvwIKFENsdXN0ZXJDb25kaXRpb25UeXBlEiYKIkNMVVNURVJfQ09ORElUSU9OX1RZUEVfVU5TUEVDSUZJRUQQABImCiJDTFVTVEVSX0NPTkRJVElPTl9UWVBFX1BST0dSRVNTSU5HEAESIAocQ0xVU1RFUl9DT05ESVRJT05fVFlQRV9SRUFEWRACEiEKHUNMVVNURVJfQ09ORElUSU9OX1RZUEVfRkFJTEVEEAMSIwofQ0xVU1RFUl9DT05ESVRJT05fVFlQRV9ERUdSQURFRBAEEjUKMUNMVVNURVJfQ09ORElUSU9OX1RZUEVfV09SS0VSX1BST1ZJU0lPTklOR19GQUlMRUQQBRI2CjJDTFVTVEVSX0NPTkRJVElPTl9UWVBFX1dPUktFUl9QUk9WSVNJT05JTkdfQkxPQ0tFRBAGYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_google_protobuf_any, file_google_protobuf_empty, file_google_protobuf_timestamp, file_osac_public_v1_add_on_operator_type, file_osac_public_v1_baremetal_instance_type_type, file_osac_public_v1_cluster_catalog_item_type, file_osac_public_v1_cluster_common_type, file_osac_public_v1_cluster_template_type, file_osac_public_v1_cluster_version_type, file_osac_public_v1_condition_status_type, file_osac_public_v1_metadata_type, file_osac_public_v1_secret_type]);
+  fileDesc("CiFvc2FjL3B1YmxpYy92MS9jbHVzdGVyX3R5cGUucHJvdG8SDm9zYWMucHVibGljLnYxIqEBCgdDbHVzdGVyEgoKAmlkGAEgASgJEioKCG1ldGFkYXRhGAIgASgLMhgub3NhYy5wdWJsaWMudjEuTWV0YWRhdGESKQoEc3BlYxgDIAEoCzIbLm9zYWMucHVibGljLnYxLkNsdXN0ZXJTcGVjEjMKBnN0YXR1cxgEIAEoCzIdLm9zYWMucHVibGljLnYxLkNsdXN0ZXJTdGF0dXNCBOJBAQMi8QkKC0NsdXN0ZXJTcGVjEjoKCHRlbXBsYXRlGAEgASgLMigub3NhYy5wdWJsaWMudjEuQ2x1c3RlclRlbXBsYXRlUmVmZXJlbmNlElAKE3RlbXBsYXRlX3BhcmFtZXRlcnMYAiADKAsyMy5vc2FjLnB1YmxpYy52MS5DbHVzdGVyU3BlYy5UZW1wbGF0ZVBhcmFtZXRlcnNFbnRyeRJyCglub2RlX3NldHMYAyADKAsyKS5vc2FjLnB1YmxpYy52MS5DbHVzdGVyU3BlYy5Ob2RlU2V0c0VudHJ5QjS6SDGaAS4iLHIqEAEYPzIkXlthLXowLTldKFthLXowLTktXXswLDYxfVthLXowLTldKT8kEjYKB3NzaF9rZXkYDyABKAsyHy5vc2FjLnB1YmxpYy52MS5TZWNyZXRSZWZlcmVuY2VCBOJBAQUSOAoHdmVyc2lvbhgGIAEoCzInLm9zYWMucHVibGljLnYxLkNsdXN0ZXJWZXJzaW9uUmVmZXJlbmNlEjQKB25ldHdvcmsYByABKAsyHi5vc2FjLnB1YmxpYy52MS5DbHVzdGVyTmV0d29ya0gAiAEBEkEKDGNhdGFsb2dfaXRlbRgIIAEoCzIrLm9zYWMucHVibGljLnYxLkNsdXN0ZXJDYXRhbG9nSXRlbVJlZmVyZW5jZRJKChJuZXR3b3JrX2F0dGFjaG1lbnQYCSABKAsyKC5vc2FjLnB1YmxpYy52MS5DbHVzdGVyTmV0d29ya0F0dGFjaG1lbnRCBOJBAQUSLgobYXV0b19leHRlcm5hbF9pcF9hdHRhY2htZW50GAogASgIQgTiQQEFSAGIAQESQAoScHVsbF9zZWNyZXRfc2VjcmV0GAsgASgLMiQub3NhYy5wdWJsaWMudjEuU2VjcmV0TG9jYWxSZWZlcmVuY2USTgoQYWRkX29uX29wZXJhdG9ycxgMIAMoCzImLm9zYWMucHVibGljLnYxLkFkZE9uT3BlcmF0b3JSZWZlcmVuY2VCDOJBAQW6SAWSAQIQIBpPChdUZW1wbGF0ZVBhcmFtZXRlcnNFbnRyeRILCgNrZXkYASABKAkSIwoFdmFsdWUYAiABKAsyFC5nb29nbGUucHJvdG9idWYuQW55OgI4ARpPCg1Ob2RlU2V0c0VudHJ5EgsKA2tleRgBIAEoCRItCgV2YWx1ZRgCIAEoCzIeLm9zYWMucHVibGljLnYxLkNsdXN0ZXJOb2RlU2V0OgI4ATrvAbpI6wEa6AEKIGNsdXN0ZXJfc3BlYy5ob21vZ2VuZW91c193b3JrZXJzEkBtaXhlZCBiYXJlLW1ldGFsIGFuZCB2aXJ0dWFsLW1hY2hpbmUgbm9kZSBzZXRzIGFyZSBub3Qgc3VwcG9ydGVkGoEBIXRoaXMubm9kZV9zZXRzLmV4aXN0cyhrLCBoYXModGhpcy5ub2RlX3NldHNba10uYmFyZV9tZXRhbCkpIHx8ICF0aGlzLm5vZGVfc2V0cy5leGlzdHMoaywgaGFzKHRoaXMubm9kZV9zZXRzW2tdLnZpcnR1YWxfbWFjaGluZSkpQgoKCF9uZXR3b3JrQh4KHF9hdXRvX2V4dGVybmFsX2lwX2F0dGFjaG1lbnRKBAgEEAVKBAgFEAZSC3B1bGxfc2VjcmV0Ug5zc2hfcHVibGljX2tleSJuChNBZGRPbk9wZXJhdG9yU3RhdHVzEgwKBG5hbWUYASABKAkSOAoFc3RhdGUYAiABKA4yKS5vc2FjLnB1YmxpYy52MS5BZGRPbk9wZXJhdG9ySW5zdGFsbFN0YXRlEg8KB21lc3NhZ2UYAyABKAkijAcKDUNsdXN0ZXJTdGF0dXMSKwoFc3RhdGUYASABKA4yHC5vc2FjLnB1YmxpYy52MS5DbHVzdGVyU3RhdGUSNAoKY29uZGl0aW9ucxgCIAMoCzIgLm9zYWMucHVibGljLnYxLkNsdXN0ZXJDb25kaXRpb24SDwoHYXBpX3VybBgDIAEoCRITCgtjb25zb2xlX3VybBgEIAEoCRJ0Cglub2RlX3NldHMYBSADKAsyKy5vc2FjLnB1YmxpYy52MS5DbHVzdGVyU3RhdHVzLk5vZGVTZXRzRW50cnlCNLpIMZoBLiIscioQARg/MiReW2EtejAtOV0oW2EtejAtOS1dezAsNjF9W2EtejAtOV0pPyQSFAoMYXBpX2VuZHBvaW50GAYgASgJEhgKEGluZ3Jlc3NfZW5kcG9pbnQYByABKAkSPgoVc3RhdGVfdHJhbnNpdGlvbl90aW1lGAggASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgAiAEBEj8KEWt1YmVjb25maWdfc2VjcmV0GAkgASgLMiQub3NhYy5wdWJsaWMudjEuU2VjcmV0TG9jYWxSZWZlcmVuY2USPQoPcGFzc3dvcmRfc2VjcmV0GAogASgLMiQub3NhYy5wdWJsaWMudjEuU2VjcmV0TG9jYWxSZWZlcmVuY2USPQoQYWRkX29uX29wZXJhdG9ycxgMIAMoCzIjLm9zYWMucHVibGljLnYxLkFkZE9uT3BlcmF0b3JTdGF0dXMSHgoQb2JzZXJ2ZWRfdmVyc2lvbhgNIAEoCUIE4kEBAxJJCg91cGdyYWRlX2hpc3RvcnkYDyADKAsyKi5vc2FjLnB1YmxpYy52MS5DbHVzdGVyVXBncmFkZUhpc3RvcnlFbnRyeUIE4kEBAxJGChd2ZXJzaW9uX3RyYW5zaXRpb25fdGltZRgQIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBOJBAQNIAYgBARpVCg1Ob2RlU2V0c0VudHJ5EgsKA2tleRgBIAEoCRIzCgV2YWx1ZRgCIAEoCzIkLm9zYWMucHVibGljLnYxLkNsdXN0ZXJOb2RlU2V0U3RhdHVzOgI4AUIYChZfc3RhdGVfdHJhbnNpdGlvbl90aW1lQhoKGF92ZXJzaW9uX3RyYW5zaXRpb25fdGltZUoECA4QD1IHdXBncmFkZSL/AQoaQ2x1c3RlclVwZ3JhZGVIaXN0b3J5RW50cnkSFgoOc291cmNlX3ZlcnNpb24YASABKAkSFgoOdGFyZ2V0X3ZlcnNpb24YAiABKAkSMQoNYWNjZXB0ZWRfdGltZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASOQoVc3RhdGVfdHJhbnNpdGlvbl90aW1lGAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIyCgVzdGF0ZRgFIAEoDjIjLm9zYWMucHVibGljLnYxLkNsdXN0ZXJVcGdyYWRlU3RhdGUSDwoHbWVzc2FnZRgGIAEoCSLzAQoQQ2x1c3RlckNvbmRpdGlvbhIyCgR0eXBlGAEgASgOMiQub3NhYy5wdWJsaWMudjEuQ2x1c3RlckNvbmRpdGlvblR5cGUSLwoGc3RhdHVzGAIgASgOMh8ub3NhYy5wdWJsaWMudjEuQ29uZGl0aW9uU3RhdHVzEjgKFGxhc3RfdHJhbnNpdGlvbl90aW1lGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBITCgZyZWFzb24YBCABKAlIAIgBARIUCgdtZXNzYWdlGAUgASgJSAGIAQFCCQoHX3JlYXNvbkIKCghfbWVzc2FnZSKxAgoOQ2x1c3Rlck5vZGVTZXQSGgoEc2l6ZRgCIAEoBUIHukgEGgIgAEgBiAEBEkMKCmJhcmVfbWV0YWwYBiABKAsyJy5vc2FjLnB1YmxpYy52MS5DbHVzdGVyQmFyZU1ldGFsV29ya2Vyc0IE4kEBBUgAEk0KD3ZpcnR1YWxfbWFjaGluZRgHIAEoCzIsLm9zYWMucHVibGljLnYxLkNsdXN0ZXJWaXJ0dWFsTWFjaGluZVdvcmtlcnNCBOJBAQVIAEIPCgZ3b3JrZXISBbpIAggBQgcKBV9zaXplSgQIARACSgQIAxAESgQIBBAFSgQIBRAGUglob3N0X3R5cGVSEGZhYnJpY19pbnRlcmZhY2VSF2JhcmVtZXRhbF9pbnN0YW5jZV90eXBlUgd2ZXJzaW9uIqQCChRDbHVzdGVyTm9kZVNldFN0YXR1cxIaCgRzaXplGAIgASgFQge6SAQaAiAASAGIAQESPQoKYmFyZV9tZXRhbBgHIAEoCzInLm9zYWMucHVibGljLnYxLkNsdXN0ZXJCYXJlTWV0YWxXb3JrZXJzSAASRwoPdmlydHVhbF9tYWNoaW5lGAggASgLMiwub3NhYy5wdWJsaWMudjEuQ2x1c3RlclZpcnR1YWxNYWNoaW5lV29ya2Vyc0gAEh4KEG9ic2VydmVkX3ZlcnNpb24YBiABKAlCBOJBAQNCCAoGd29ya2VyQgcKBV9zaXplSgQIAxAESgQIBBAFUhBmYWJyaWNfaW50ZXJmYWNlUhdiYXJlbWV0YWxfaW5zdGFuY2VfdHlwZSJdChBDbHVzdGVyUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgSDgoGdGVuYW50GAUgASgJIjEKFUNsdXN0ZXJMb2NhbFJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJKvoBChlBZGRPbk9wZXJhdG9ySW5zdGFsbFN0YXRlEi0KKUFERF9PTl9PUEVSQVRPUl9JTlNUQUxMX1NUQVRFX1VOU1BFQ0lGSUVEEAASKQolQUREX09OX09QRVJBVE9SX0lOU1RBTExfU1RBVEVfUEVORElORxABEiwKKEFERF9PTl9PUEVSQVRPUl9JTlNUQUxMX1NUQVRFX0lOU1RBTExJTkcQAhIrCidBRERfT05fT1BFUkFUT1JfSU5TVEFMTF9TVEFURV9JTlNUQUxMRUQQAxIoCiRBRERfT05fT1BFUkFUT1JfSU5TVEFMTF9TVEFURV9GQUlMRUQQBCryAQoTQ2x1c3RlclVwZ3JhZGVTdGF0ZRIlCiFDTFVTVEVSX1VQR1JBREVfU1RBVEVfVU5TUEVDSUZJRUQQABIhCh1DTFVTVEVSX1VQR1JBREVfU1RBVEVfUEVORElORxABEiUKIUNMVVNURVJfVVBHUkFERV9TVEFURV9QUk9HUkVTU0lORxACEiMKH0NMVVNURVJfVVBHUkFERV9TVEFURV9USU1FRF9PVVQQAxIjCh9DTFVTVEVSX1VQR1JBREVfU1RBVEVfU1VDQ0VFREVEEAQSIAocQ0xVU1RFUl9VUEdSQURFX1NUQVRFX0ZBSUxFRBAFKrwBCgxDbHVzdGVyU3RhdGUSHQoZQ0xVU1RFUl9TVEFURV9VTlNQRUNJRklFRBAAEh0KGUNMVVNURVJfU1RBVEVfUFJPR1JFU1NJTkcQARIXChNDTFVTVEVSX1NUQVRFX1JFQURZEAISGAoUQ0xVU1RFUl9TVEFURV9GQUlMRUQQAxIaChZDTFVTVEVSX1NUQVRFX0RFTEVUSU5HEAQSHwobQ0xVU1RFUl9TVEFURV9ERUxFVEVfRkFJTEVEEAUqvwIKFENsdXN0ZXJDb25kaXRpb25UeXBlEiYKIkNMVVNURVJfQ09ORElUSU9OX1RZUEVfVU5TUEVDSUZJRUQQABImCiJDTFVTVEVSX0NPTkRJVElPTl9UWVBFX1BST0dSRVNTSU5HEAESIAocQ0xVU1RFUl9DT05ESVRJT05fVFlQRV9SRUFEWRACEiEKHUNMVVNURVJfQ09ORElUSU9OX1RZUEVfRkFJTEVEEAMSIwofQ0xVU1RFUl9DT05ESVRJT05fVFlQRV9ERUdSQURFRBAEEjUKMUNMVVNURVJfQ09ORElUSU9OX1RZUEVfV09SS0VSX1BST1ZJU0lPTklOR19GQUlMRUQQBRI2CjJDTFVTVEVSX0NPTkRJVElPTl9UWVBFX1dPUktFUl9QUk9WSVNJT05JTkdfQkxPQ0tFRBAGYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_google_protobuf_any, file_google_protobuf_timestamp, file_osac_public_v1_add_on_operator_type, file_osac_public_v1_cluster_catalog_item_type, file_osac_public_v1_cluster_common_type, file_osac_public_v1_cluster_template_type, file_osac_public_v1_cluster_version_type, file_osac_public_v1_cluster_worker_type, file_osac_public_v1_condition_status_type, file_osac_public_v1_metadata_type, file_osac_public_v1_secret_type]);
 
 /**
- * Contains the details of the cluster.
- *
- * The `spec` contains the desired details, and may be modified by the user. The `status` contains the current status of
- * the cluster, is provided by the system and can't be modified by the user.
+ * An OpenShift cluster, including its desired configuration and observed state.
  *
  * @generated from message osac.public.v1.Cluster
  */
@@ -68,16 +63,22 @@ export type Cluster = Message<"osac.public.v1.Cluster"> & {
   id: string;
 
   /**
+   * Name, ownership and lifecycle metadata.
+   *
    * @generated from field: osac.public.v1.Metadata metadata = 2;
    */
   metadata?: Metadata | undefined;
 
   /**
+   * Desired cluster configuration.
+   *
    * @generated from field: osac.public.v1.ClusterSpec spec = 3;
    */
   spec?: ClusterSpec | undefined;
 
   /**
+   * Observed cluster state and access details. Read-only.
+   *
    * @generated from field: osac.public.v1.ClusterStatus status = 4;
    */
   status?: ClusterStatus | undefined;
@@ -91,18 +92,17 @@ export const ClusterSchema: GenMessage<Cluster> = /*@__PURE__*/
   messageDesc(file_osac_public_v1_cluster_type, 0);
 
 /**
- * The spec contains the details of a cluster as desired by the user.
+ * Desired configuration of an OpenShift cluster.
  *
  * @generated from message osac.public.v1.ClusterSpec
  */
 export type ClusterSpec = Message<"osac.public.v1.ClusterSpec"> & {
   /**
-   * Reference to the cluster template. Either `template` or `catalog_item` is required on create.
+   * Cluster template used for provisioning.
    *
-   * Mutually exclusive with `catalog_item` on Create. For catalog-created clusters, the server
-   * populates this reference from the catalog item.
-   *
-   * This can't be modified after the cluster is created.
+   * On creation, supply either `template` or `catalog_item`, not both.
+   * For a cluster created from a Cluster Catalog Item, the response includes
+   * that item's template. Immutable after creation.
    *
    * @generated from field: osac.public.v1.ClusterTemplateReference template = 1;
    */
@@ -111,38 +111,18 @@ export type ClusterSpec = Message<"osac.public.v1.ClusterSpec"> & {
   /**
    * Values of the template parameters.
    *
-   * When using the HTTP+JSON version of the API the values must be represented as documented in the (ProtoJSON format
-   * document)[https://protobuf.dev/programming-guides/json]. For example, if the template has a `number_of_gpus`
-   * parameter of integer type, the complete cluster should be represented like this:
+   * Use the parameter names and types declared by the selected cluster template.
+   * Represent values using the [ProtoJSON format](https://protobuf.dev/programming-guides/json).
+   * For a template declaring a `base_domain` string parameter, set `template_parameters` to:
    *
    * ```json
    * {
-   *   "spec": {
-   *     "template_id": "123",
-   *     "template_parameters": {
-   *       "number_of_gpus": {
-   *         "@type": "type.googleapis.com/google.protobuf.Int32Value",
-   *         "value": 3
-   *       }
-   *     }
+   *   "base_domain": {
+   *     "@type": "type.googleapis.com/google.protobuf.StringValue",
+   *     "value": "example.com"
    *   }
    * }
    * ```
-   *
-   * The possible values of the `@type` are the same as those used by the `type_url` field of the `Any` type:
-   *
-   * | Type                           | Value                                             |
-   * |--------------------------------|---------------------------------------------------|
-   * | Boolean                        | `type.googleapis.com/google.protobuf.BoolValue`   |
-   * | Integer number, 32 bits        | `type.googleapis.com/google.protobuf.Int32Value`  |
-   * | Integer number, 64 bits        | `type.googleapis.com/google.protobuf.Int64Value`  |
-   * | Floating point number, 32 bits | `type.googleapis.com/google.protobuf.FloatValue`  |
-   * | Floating point number, 64 bits | `type.googleapis.com/google.protobuf.DoubleValue` |
-   * | String                         | `type.googleapis.com/google.protobuf.StringValue` |
-   * | Timestamp                      | `type.googleapis.com/google.protobuf.Timestamp`   |
-   * | Duration                       | `type.googleapis.com/google.protobuf.Duration`    |
-   * | Array of bytes                 | `type.googleapis.com/google.protobuf.BytesValue`  |
-   * | Any JSON value                 | `type.googleapis.com/google.protobuf.Value`       |
    *
    * These parameters can't be modified after the cluster is created.
    *
@@ -151,83 +131,64 @@ export type ClusterSpec = Message<"osac.public.v1.ClusterSpec"> & {
   templateParameters: { [key: string]: Any };
 
   /**
-   * Desired node sets of the cluster.
+   * Desired node sets, keyed by name within the cluster.
    *
-   * At creation, supply at least one node set with a positive size and a BareMetalInstanceType reference,
-   * or select a catalog item whose node-set policy supplies the map. Templates do not select hardware.
-   * Users may later change the size of an existing node set.
+   * At least one node set is required after creation defaults are applied.
+   * You can add or remove node sets, but at least one must remain.
+   * The cluster's worker kind cannot be changed, even when replacing its node sets.
    *
-   * The key of the map is the unique identifier of the node set for this cluster.
-   *
-   * For example, a cluster with CPU and GPU node sets could be represented like this:
+   * For example, set `node_sets` to:
    *
    * ```json
    * {
-   *   "id": "123",
-   *   "spec": {
-   *     "node_sets": {
-   *       "compute": {
-   *         "baremetal_instance_type": {"name": "acme-1tb"},
-   *         "size": 3
-   *       },
-   *       "gpu": {
-   *         "baremetal_instance_type": {"name": "acme-1tb-h100"},
-   *         "size": 3
+   *   "cpu": {
+   *     "bare_metal": {
+   *       "instance_type": {
+   *         "name": "acme-1tb",
+   *         "tenant": "shared"
    *       }
-   *     }
+   *     },
+   *     "size": 3
    *   },
-   *   "status": {
-   *     "state": "CLUSTER_STATE_READY",
-   *     "node_sets": {
-   *       "compute": {
-   *         "baremetal_instance_type": {"name": "acme-1tb"},
-   *         "size": 3
-   *       },
-   *       "gpu": {
-   *         "baremetal_instance_type": {"name": "acme-1tb-h100"},
-   *         "size": 3
+   *   "gpu": {
+   *     "bare_metal": {
+   *       "instance_type": {
+   *         "name": "acme-1tb-h100",
+   *         "tenant": "shared"
    *       }
-   *     }
+   *     },
+   *     "size": 3
    *   }
    * }
    * ```
    *
-   * The user cannot change `baremetal_instance_type` on an existing node set.
+   * Cluster quota applies to both worker kinds. Virtual-machine workers do not count
+   * toward compute resource quotas.
    *
-   * The user will be allowed to add new node sets.
-   *
-   * The user will be allowed to remove existing node sets, except when only one node set remains. Clusters
-   * must have at least one node set.
-   *
-   * The user will be allowed to update `size` field.
-   *
-   * If at any time the system can't allocate the number of nodes requested by the user, because of permissions, quota,
-   * availability of resources or system errors, the cluster will be marked as degraded, and the details will be in the
-   * `DEGRADED` condition.
+   * Quota: for each bare-metal node set, as many hosts as its size, of the selected instance type.
    *
    * @generated from field: map<string, osac.public.v1.ClusterNodeSet> node_sets = 3;
    */
   nodeSets: { [key: string]: ClusterNodeSet };
 
   /**
-   * SSH public key installed into the `authorized_keys` file on cluster worker nodes.
+   * Reference to a Secret containing an OpenSSH public key installed into the
+   * `authorized_keys` file on cluster worker nodes.
    *
+   * The Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty
+   * `data["public_key"]` entry.
    * If not provided, the provider's default SSH key is used.
    *
-   * @generated from field: optional string ssh_public_key = 5;
+   * @generated from field: osac.public.v1.SecretReference ssh_key = 15;
    */
-  sshPublicKey?: string | undefined;
+  sshKey?: SecretReference | undefined;
 
   /**
-   * Reference to a ClusterVersion resource.
-   *
-   * The version is resolved with the following precedence:
-   *
-   *   1. Explicit `spec.version` provided by the user.
-   *   2. Template `spec_defaults.version` (template path) or catalog item policy default (catalog-item path).
-   *   3. System default (`is_default = true`).
+   * Reference to the ClusterVersion requested for the cluster.
    *
    * The referenced ClusterVersion must exist, be enabled, and not be in `OBSOLETE` state.
+   * If omitted during creation, a default version is selected.
+   * Update this field to request a whole-cluster upgrade.
    *
    * @generated from field: osac.public.v1.ClusterVersionReference version = 6;
    */
@@ -241,8 +202,12 @@ export type ClusterSpec = Message<"osac.public.v1.ClusterSpec"> & {
   network?: ClusterNetwork | undefined;
 
   /**
-   * Reference to a cluster catalog item. Mutually exclusive with template on Create; retained as immutable provenance afterward.
-   * When set, the server fetches the catalog item and applies its typed field policies.
+   * Cluster Catalog Item used to create the cluster.
+   *
+   * Its policies control which cluster fields and template parameters callers can set.
+   * They also supply locked values and defaults.
+   * On creation, supply either `catalog_item` or `template`, not both.
+   * Immutable after creation.
    *
    * @generated from field: osac.public.v1.ClusterCatalogItemReference catalog_item = 8;
    */
@@ -265,11 +230,15 @@ export type ClusterSpec = Message<"osac.public.v1.ClusterSpec"> & {
   networkAttachment?: ClusterNetworkAttachment | undefined;
 
   /**
-   * When true, the system automatically creates two ExternalIPs and two ExternalIPAttachments
-   * (one for the API server endpoint, one for the ingress endpoint) during cluster creation.
+   * When true and provider networking is enabled, the system creates two ExternalIPs:
+   * one for the API server endpoint and one for the ingress endpoint.
    * The ExternalIP pool is selected automatically based on available capacity.
+   * Attachments are created once the cluster endpoints are ready. VM-backed clusters
+   * retain the addresses without attachments while cluster provisioning is unsupported.
    *
-   * This field is immutable after creation — it cannot be changed on update.
+   * Immutable after creation.
+   *
+   * Quota: two external IP addresses, one for the cluster's API and one for its apps.
    *
    * @generated from field: optional bool auto_external_ip_attachment = 10;
    */
@@ -302,23 +271,27 @@ export const ClusterSpecSchema: GenMessage<ClusterSpec> = /*@__PURE__*/
   messageDesc(file_osac_public_v1_cluster_type, 1);
 
 /**
- * The per-operator status contains the installation state of one add-on operator.
+ * Installation status of one add-on operator.
  *
  * @generated from message osac.public.v1.AddOnOperatorStatus
  */
 export type AddOnOperatorStatus = Message<"osac.public.v1.AddOnOperatorStatus"> & {
   /**
+   * Name of the add-on operator.
+   *
    * @generated from field: string name = 1;
    */
   name: string;
 
   /**
+   * Current installation state.
+   *
    * @generated from field: osac.public.v1.AddOnOperatorInstallState state = 2;
    */
   state: AddOnOperatorInstallState;
 
   /**
-   * Empty on success; bounded error summary on failure.
+   * Error summary when installation fails. Empty on success.
    *
    * @generated from field: string message = 3;
    */
@@ -333,7 +306,7 @@ export const AddOnOperatorStatusSchema: GenMessage<AddOnOperatorStatus> = /*@__P
   messageDesc(file_osac_public_v1_cluster_type, 2);
 
 /**
- * The status contains the details of the cluster provided by the system.
+ * Observed cluster state, access details and upgrade history. Read-only.
  *
  * @generated from message osac.public.v1.ClusterStatus
  */
@@ -346,49 +319,17 @@ export type ClusterStatus = Message<"osac.public.v1.ClusterStatus"> & {
   state: ClusterState;
 
   /**
-   * Contains a list of conditions that describe in detail the status of the cluster.
+   * Readiness, progress and failure details. Each condition type appears at most once.
    *
-   * For example, an cluster that is ready could be represented like this (when converted to JSON):
-   *
-   *    {
-   *      "id": "123",
-   *      "spec": {
-   *      },
-   *      "status": {
-   *        "state": "CLUSTER_STATE_READY",
-   *        "conditions": [
-   *          {
-   *            "type": "CLUSTER_CONDITION_TYPE_READY",
-   *            "status": "CONDITION_STATUS_TRUE",
-   *            "last_transition_time": "2025-03-12 20:15:59+00:00",
-   *            "message": "The cluster is ready to use",
-   *          },
-   *          {
-   *            "type": "CLUSTER_CONDITION_TYPE_FAILED",
-   *            "status": "CONDITION_STATUS_FALSE",
-   *            "last_transition_time": "2025-03-12 20:10:59+00:00"
-   *          }
-   *        ]
-   *      }
-   *    }
-   *
-   * In this example the `READY` condition is true. That tells us that the cluster is ready to use via the API URL
-   * provided in the `status.api_url` field.
-   *
-   * The `FAILED` condition is false. That tells us that the cluster is *not* failed.
-   *
-   * Note that in this example, to make it shorter, only one condition appears. In general all the conditions (except
-   * `UNSPECIFIED`) will appear exactly once.
-   *
-   * Check the documentation of the values of the `ClusterConditionType` enumerated type to see possible conditions and
-   * reasons.
+   * A condition's status says whether it applies; its reason and message provide details.
+   * See `ClusterConditionType` for the available conditions.
    *
    * @generated from field: repeated osac.public.v1.ClusterCondition conditions = 2;
    */
   conditions: ClusterCondition[];
 
   /**
-   * URL of te API server of the cluster.
+   * URL of the cluster's Kubernetes API server.
    *
    * This will be empty if the cluster isn't ready.
    *
@@ -406,47 +347,32 @@ export type ClusterStatus = Message<"osac.public.v1.ClusterStatus"> & {
   consoleUrl: string;
 
   /**
-   * Current node sets of the cluster.
+   * Observed worker groups, keyed by the same names as `spec.node_sets`.
+   * May differ from the desired configuration while changes are in progress or cannot be applied.
    *
-   * This is the current status of the node sets. It will be different to `spec.node_sets` when there is a change that
-   * is in progress, or if the system can't apply the changes requested by the user.
-   *
-   * The key of the map is the unique identifier of the node set for this cluster.
-   *
-   * @generated from field: map<string, osac.public.v1.ClusterNodeSet> node_sets = 5;
+   * @generated from field: map<string, osac.public.v1.ClusterNodeSetStatus> node_sets = 5;
    */
-  nodeSets: { [key: string]: ClusterNodeSet };
+  nodeSets: { [key: string]: ClusterNodeSetStatus };
 
   /**
-   * Internal API server VIP allocated by MetalLB for the cluster.
-   *
-   * This is the cluster-internal address used as the DNAT target for external access. It differs from `api_url`, which
-   * is the external URL used by clients to reach the API server.
-   *
-   * This will be empty until the CaaS template discovers the MetalLB-allocated VIP during cluster provisioning.
+   * Private IP address of the cluster's API endpoint. Empty until available.
+   * Use `api_url` to access the API from outside the cluster network.
    *
    * @generated from field: string api_endpoint = 6;
    */
   apiEndpoint: string;
 
   /**
-   * Internal ingress VIP allocated by MetalLB for the cluster.
-   *
-   * This is the cluster-internal address used as the DNAT target for external access. It differs from `console_url`,
-   * which is the external URL for the cluster console.
-   *
-   * This will be empty until the CaaS template discovers the MetalLB-allocated VIP during cluster provisioning.
+   * Private IP address of the cluster's application ingress endpoint. Empty until available.
+   * Use `console_url` to access the OpenShift console.
    *
    * @generated from field: string ingress_endpoint = 7;
    */
   ingressEndpoint: string;
 
   /**
-   * Records when the cluster entered its current state, as reported by the provisioning backend.
-   * This is the authoritative timestamp of the state transition, suitable for billing interval
-   * calculations.
-   *
-   * This will be empty if no state transition has been reported yet.
+   * Time the cluster entered its current state.
+   * Absent until a state transition has been reported.
    *
    * @generated from field: optional google.protobuf.Timestamp state_transition_time = 8;
    */
@@ -471,8 +397,7 @@ export type ClusterStatus = Message<"osac.public.v1.ClusterStatus"> & {
   passwordSecret?: SecretLocalReference | undefined;
 
   /**
-   * Per-operator installation state, synced from the ClusterOrder's
-   * AddOnOperatorJobs via the feedback controller.
+   * Installation status of the cluster's add-on operators.
    *
    * @generated from field: repeated osac.public.v1.AddOnOperatorStatus add_on_operators = 12;
    */
@@ -486,19 +411,15 @@ export type ClusterStatus = Message<"osac.public.v1.ClusterStatus"> & {
   observedVersion: string;
 
   /**
-   * Component upgrade attempts, newest first. Earlier entries retain their place as their state changes.
+   * Whole-cluster upgrade history, newest first.
    *
    * @generated from field: repeated osac.public.v1.ClusterUpgradeHistoryEntry upgrade_history = 15;
    */
   upgradeHistory: ClusterUpgradeHistoryEntry[];
 
   /**
-   * Records when fulfillment accepted a change to spec.version. This is the authoritative
-   * timestamp of the version transition: metering splits version-dimensioned usage at this
-   * time. It is set in the same transaction that applies the new version and is not re-stamped
-   * while the version stays the same.
-   *
-   * This will be empty if spec.version has never changed since creation.
+   * Time of the most recently accepted change to `spec.version`.
+   * Absent if the requested version has not changed since creation.
    *
    * @generated from field: optional google.protobuf.Timestamp version_transition_time = 16;
    */
@@ -513,92 +434,50 @@ export const ClusterStatusSchema: GenMessage<ClusterStatus> = /*@__PURE__*/
   messageDesc(file_osac_public_v1_cluster_type, 3);
 
 /**
- * Identifies the control plane or a node set within the Cluster being upgraded.
- *
- * @generated from message osac.public.v1.ClusterUpgradeComponent
- */
-export type ClusterUpgradeComponent = Message<"osac.public.v1.ClusterUpgradeComponent"> & {
-  /**
-   * @generated from oneof osac.public.v1.ClusterUpgradeComponent.target
-   */
-  target: {
-    /**
-     * Selects the Cluster's control plane.
-     *
-     * @generated from field: google.protobuf.Empty control_plane = 1;
-     */
-    value: Empty;
-    case: "controlPlane";
-  } | {
-    /**
-     * ID of the selected node set, as keyed in the Cluster's spec.node_sets.
-     *
-     * @generated from field: string node_set_id = 2;
-     */
-    value: string;
-    case: "nodeSetId";
-  } | { case: undefined; value?: undefined };
-};
-
-/**
- * Describes the message osac.public.v1.ClusterUpgradeComponent.
- * Use `create(ClusterUpgradeComponentSchema)` to create a new message.
- */
-export const ClusterUpgradeComponentSchema: GenMessage<ClusterUpgradeComponent> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_cluster_type, 4);
-
-/**
- * State and progress of one component upgrade attempt.
+ * State and result of one whole-cluster upgrade attempt.
  *
  * @generated from message osac.public.v1.ClusterUpgradeHistoryEntry
  */
 export type ClusterUpgradeHistoryEntry = Message<"osac.public.v1.ClusterUpgradeHistoryEntry"> & {
   /**
-   * Control plane or node set selected for this attempt.
+   * OpenShift version observed on the hosted control plane when the attempt was accepted.
    *
-   * @generated from field: osac.public.v1.ClusterUpgradeComponent component = 1;
-   */
-  component?: ClusterUpgradeComponent | undefined;
-
-  /**
-   * OpenShift version observed on the selected component when the attempt was accepted, as a semver string.
-   *
-   * @generated from field: string source_version = 2;
+   * @generated from field: string source_version = 1;
    */
   sourceVersion: string;
 
   /**
-   * OpenShift version requested for the selected component, as a semver string.
+   * OpenShift version requested for the whole cluster.
    *
-   * @generated from field: string target_version = 3;
+   * @generated from field: string target_version = 2;
    */
   targetVersion: string;
 
   /**
-   * Time OSAC accepted the attempt.
+   * Time OSAC accepted the upgrade attempt.
    *
-   * @generated from field: google.protobuf.Timestamp accepted_time = 4;
+   * @generated from field: google.protobuf.Timestamp accepted_time = 3;
    */
   acceptedTime?: Timestamp | undefined;
 
   /**
-   * Time this attempt entered its current state, including a later update after TIMED_OUT.
+   * Time the aggregate attempt entered its current state.
    *
-   * @generated from field: google.protobuf.Timestamp state_transition_time = 5;
+   * @generated from field: google.protobuf.Timestamp state_transition_time = 4;
    */
   stateTransitionTime?: Timestamp | undefined;
 
   /**
-   * Current outcome or progress state of this attempt.
+   * Current outcome or progress of the whole-cluster attempt.
    *
-   * @generated from field: osac.public.v1.ClusterUpgradeState state = 6;
+   * @generated from field: osac.public.v1.ClusterUpgradeState state = 5;
    */
   state: ClusterUpgradeState;
 
   /**
-   * Human-readable explanation of the state, including any failure or timeout reason.
+   * Human-readable explanation of the aggregate state, including any component reason.
    *
-   * @generated from field: string message = 7;
+   * @generated from field: string message = 6;
    */
   message: string;
 };
@@ -608,7 +487,7 @@ export type ClusterUpgradeHistoryEntry = Message<"osac.public.v1.ClusterUpgradeH
  * Use `create(ClusterUpgradeHistoryEntrySchema)` to create a new message.
  */
 export const ClusterUpgradeHistoryEntrySchema: GenMessage<ClusterUpgradeHistoryEntry> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_cluster_type, 5);
+  messageDesc(file_osac_public_v1_cluster_type, 4);
 
 /**
  * Contains the details of a condition that describes the status of a cluster.
@@ -631,14 +510,14 @@ export type ClusterCondition = Message<"osac.public.v1.ClusterCondition"> & {
   status: ConditionStatus;
 
   /**
-   * This time is the last time that the condition was updated.
+   * Time of the condition's last transition.
    *
    * @generated from field: google.protobuf.Timestamp last_transition_time = 3;
    */
   lastTransitionTime?: Timestamp | undefined;
 
   /**
-   * Contains a the reason of the condition in a format suitable for use by programs.
+   * Machine-readable reason for the condition.
    *
    * The possible values will be documented in the object that contains the condition.
    *
@@ -647,9 +526,7 @@ export type ClusterCondition = Message<"osac.public.v1.ClusterCondition"> & {
   reason?: string | undefined;
 
   /**
-   * Contains a text giving more details of the condition.
-   *
-   * This will usually be progress reports, or error messages, and are intended for use by humans, to debug problems.
+   * Human-readable progress or failure details.
    *
    * @generated from field: optional string message = 5;
    */
@@ -661,43 +538,38 @@ export type ClusterCondition = Message<"osac.public.v1.ClusterCondition"> & {
  * Use `create(ClusterConditionSchema)` to create a new message.
  */
 export const ClusterConditionSchema: GenMessage<ClusterCondition> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_cluster_type, 6);
+  messageDesc(file_osac_public_v1_cluster_type, 5);
 
 /**
- * Defines a set of cluster nodes sharing the same bare metal instance type.
+ * A group of worker nodes that can be scaled independently.
  *
  * @generated from message osac.public.v1.ClusterNodeSet
  */
 export type ClusterNodeSet = Message<"osac.public.v1.ClusterNodeSet"> & {
   /**
-   * Number of nodes of the set.
+   * Desired number of worker nodes. Required for a new node set.
+   * Can be changed after creation.
    *
    * @generated from field: optional int32 size = 2;
    */
   size?: number | undefined;
 
   /**
-   * BareMetalInstanceType (hardware profile) for the nodes in this set.
-   *
-   * Immutable after creation.
-   *
-   * @generated from field: osac.public.v1.BareMetalInstanceTypeReference baremetal_instance_type = 4;
+   * @generated from oneof osac.public.v1.ClusterNodeSet.worker
    */
-  baremetalInstanceType?: BareMetalInstanceTypeReference | undefined;
-
-  /**
-   * Desired OpenShift version of this node set.
-   *
-   * @generated from field: osac.public.v1.ClusterVersionReference version = 5;
-   */
-  version?: ClusterVersionReference | undefined;
-
-  /**
-   * OpenShift version observed on this node set. Populated only in Cluster status.
-   *
-   * @generated from field: string observed_version = 6;
-   */
-  observedVersion: string;
+  worker: {
+    /**
+     * @generated from field: osac.public.v1.ClusterBareMetalWorkers bare_metal = 6;
+     */
+    value: ClusterBareMetalWorkers;
+    case: "bareMetal";
+  } | {
+    /**
+     * @generated from field: osac.public.v1.ClusterVirtualMachineWorkers virtual_machine = 7;
+     */
+    value: ClusterVirtualMachineWorkers;
+    case: "virtualMachine";
+  } | { case: undefined; value?: undefined };
 };
 
 /**
@@ -705,20 +577,113 @@ export type ClusterNodeSet = Message<"osac.public.v1.ClusterNodeSet"> & {
  * Use `create(ClusterNodeSetSchema)` to create a new message.
  */
 export const ClusterNodeSetSchema: GenMessage<ClusterNodeSet> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_cluster_type, 6);
+
+/**
+ * Observed state of one cluster node set. Read-only.
+ *
+ * @generated from message osac.public.v1.ClusterNodeSetStatus
+ */
+export type ClusterNodeSetStatus = Message<"osac.public.v1.ClusterNodeSetStatus"> & {
+  /**
+   * Number of nodes most recently observed for this set.
+   *
+   * @generated from field: optional int32 size = 2;
+   */
+  size?: number | undefined;
+
+  /**
+   * Absent until the worker configuration has been reported.
+   *
+   * @generated from oneof osac.public.v1.ClusterNodeSetStatus.worker
+   */
+  worker: {
+    /**
+     * @generated from field: osac.public.v1.ClusterBareMetalWorkers bare_metal = 7;
+     */
+    value: ClusterBareMetalWorkers;
+    case: "bareMetal";
+  } | {
+    /**
+     * @generated from field: osac.public.v1.ClusterVirtualMachineWorkers virtual_machine = 8;
+     */
+    value: ClusterVirtualMachineWorkers;
+    case: "virtualMachine";
+  } | { case: undefined; value?: undefined };
+
+  /**
+   * OpenShift version observed on this node set.
+   *
+   * @generated from field: string observed_version = 6;
+   */
+  observedVersion: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ClusterNodeSetStatus.
+ * Use `create(ClusterNodeSetStatusSchema)` to create a new message.
+ */
+export const ClusterNodeSetStatusSchema: GenMessage<ClusterNodeSetStatus> = /*@__PURE__*/
   messageDesc(file_osac_public_v1_cluster_type, 7);
 
 /**
- * Local reference to a Cluster resource.
+ * Reference to a Cluster resource.
  *
- * @generated from message osac.public.v1.ClusterLocalReference
+ * @generated from message osac.public.v1.ClusterReference
  */
-export type ClusterLocalReference = Message<"osac.public.v1.ClusterLocalReference"> & {
+export type ClusterReference = Message<"osac.public.v1.ClusterReference"> & {
   /**
    * @generated from field: string id = 1;
    */
   id: string;
 
   /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * @generated from field: bool shared = 4;
+   */
+  shared: boolean;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
+   * the legacy shared selector can select the shared tenant.
+   *
+   * @generated from field: string tenant = 5;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ClusterReference.
+ * Use `create(ClusterReferenceSchema)` to create a new message.
+ */
+export const ClusterReferenceSchema: GenMessage<ClusterReference> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_cluster_type, 8);
+
+/**
+ * Reference to a cluster in the same tenant and project. Supply its ID, name or both.
+ *
+ * @generated from message osac.public.v1.ClusterLocalReference
+ */
+export type ClusterLocalReference = Message<"osac.public.v1.ClusterLocalReference"> & {
+  /**
+   * Unique identifier of the cluster.
+   *
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * Name of the cluster.
+   *
    * @generated from field: string name = 2;
    */
   name: string;
@@ -729,7 +694,7 @@ export type ClusterLocalReference = Message<"osac.public.v1.ClusterLocalReferenc
  * Use `create(ClusterLocalReferenceSchema)` to create a new message.
  */
 export const ClusterLocalReferenceSchema: GenMessage<ClusterLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_cluster_type, 8);
+  messageDesc(file_osac_public_v1_cluster_type, 9);
 
 /**
  * States used to describe add-on operator installation.
@@ -738,26 +703,36 @@ export const ClusterLocalReferenceSchema: GenMessage<ClusterLocalReference> = /*
  */
 export enum AddOnOperatorInstallState {
   /**
+   * Installation state is unknown.
+   *
    * @generated from enum value: ADD_ON_OPERATOR_INSTALL_STATE_UNSPECIFIED = 0;
    */
   UNSPECIFIED = 0,
 
   /**
+   * Installation has not started.
+   *
    * @generated from enum value: ADD_ON_OPERATOR_INSTALL_STATE_PENDING = 1;
    */
   PENDING = 1,
 
   /**
+   * Installation is in progress.
+   *
    * @generated from enum value: ADD_ON_OPERATOR_INSTALL_STATE_INSTALLING = 2;
    */
   INSTALLING = 2,
 
   /**
+   * Installation completed successfully.
+   *
    * @generated from enum value: ADD_ON_OPERATOR_INSTALL_STATE_INSTALLED = 3;
    */
   INSTALLED = 3,
 
   /**
+   * Installation failed. See the status message for details.
+   *
    * @generated from enum value: ADD_ON_OPERATOR_INSTALL_STATE_FAILED = 4;
    */
   FAILED = 4,
@@ -770,7 +745,8 @@ export const AddOnOperatorInstallStateSchema: GenEnum<AddOnOperatorInstallState>
   enumDesc(file_osac_public_v1_cluster_type, 0);
 
 /**
- * State of a component upgrade attempt, independent of the cluster's readiness state.
+ * State of a whole-cluster upgrade attempt, independent of the cluster's
+ * readiness state.
  *
  * @generated from enum osac.public.v1.ClusterUpgradeState
  */
@@ -783,48 +759,40 @@ export enum ClusterUpgradeState {
   UNSPECIFIED = 0,
 
   /**
-   * OSAC accepted the attempt, but HyperShift has not reported that the selected component started upgrading.
+   * The attempt was accepted, but upgrade progress has not been observed.
    *
    * @generated from enum value: CLUSTER_UPGRADE_STATE_PENDING = 1;
    */
   PENDING = 1,
 
   /**
-   * HyperShift is working toward the requested version of the selected component.
+   * The attempt is underway and has not completed.
    *
    * @generated from enum value: CLUSTER_UPGRADE_STATE_PROGRESSING = 2;
    */
   PROGRESSING = 2,
 
   /**
-   * The attempt did not reach a definitive result within the timeout. This may be recorded as a terminal history
-   * outcome, but observation continues and a later HyperShift result can update this attempt to SUCCEEDED or FAILED.
+   * The current phase exceeded its expected duration. Observation continues;
+   * progress or success can replace this warning.
    *
    * @generated from enum value: CLUSTER_UPGRADE_STATE_TIMED_OUT = 3;
    */
   TIMED_OUT = 3,
 
   /**
-   * HyperShift completed the upgrade and the selected component reached the requested version.
+   * The control plane and all participating node sets reached the requested version.
    *
    * @generated from enum value: CLUSTER_UPGRADE_STATE_SUCCEEDED = 4;
    */
   SUCCEEDED = 4,
 
   /**
-   * HyperShift reported a terminal error and stopped working toward the requested version.
+   * A participating component reported a terminal upgrade failure.
    *
    * @generated from enum value: CLUSTER_UPGRADE_STATE_FAILED = 5;
    */
   FAILED = 5,
-
-  /**
-   * The node set was removed and its NodePool deleted while this attempt was Pending or Progressing.
-   * An attempt already marked TimedOut retains that outcome after removal.
-   *
-   * @generated from enum value: CLUSTER_UPGRADE_STATE_NODE_SET_REMOVED = 6;
-   */
-  NODE_SET_REMOVED = 6,
 }
 
 /**
@@ -854,14 +822,14 @@ export enum ClusterState {
   PROGRESSING = 1,
 
   /**
-   * Indicates indicates that the cluster is ready.
+   * The cluster is ready to use.
    *
    * @generated from enum value: CLUSTER_STATE_READY = 2;
    */
   READY = 2,
 
   /**
-   * Indicates indicates that the cluster is unusable.
+   * The cluster is unusable.
    *
    * @generated from enum value: CLUSTER_STATE_FAILED = 3;
    */
@@ -902,7 +870,7 @@ export enum ClusterConditionType {
   /**
    * Unspecified indicates that the condition is unknown.
    *
-   * This will never be appear in the `spec.conditions` field of a cluster.
+   * This value does not appear in `status.conditions`.
    *
    * @generated from enum value: CLUSTER_CONDITION_TYPE_UNSPECIFIED = 0;
    */

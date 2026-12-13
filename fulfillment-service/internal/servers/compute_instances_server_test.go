@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/logging"
@@ -356,8 +357,17 @@ var _ = Describe("Compute instances server", func() {
 					}.Build(),
 					Status: publicv1.ComputeInstanceStatus_builder{
 						State: publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
+						LastProvisioningFailure: publicv1.ComputeInstanceProvisioningFailure_builder{
+							Reason:  publicv1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT,
+							Message: "The provisioning attempt timed out.", Attempt: 2, ObservedAt: timestamppb.Now(),
+						}.Build(),
 						Volumes: []*publicv1.ComputeInstanceVolume{
 							publicv1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-spoofed"}.Build(),
+						},
+						Interfaces: []*publicv1.ComputeInstanceInterfaceStatus{
+							publicv1.ComputeInstanceInterfaceStatus_builder{
+								Name: "spoofed", IpAddress: "192.0.2.99", MacAddress: "02:aa:00:00:00:99",
+							}.Build(),
 						},
 						ComputeNetworkAttachmentStatuses: []*publicv1.ComputeNetworkAttachmentStatus{
 							publicv1.ComputeNetworkAttachmentStatus_builder{
@@ -374,12 +384,151 @@ var _ = Describe("Compute instances server", func() {
 			Expect(object).ToNot(BeNil())
 			Expect(object.GetId()).ToNot(BeEmpty())
 			Expect(object.GetSpec().GetTemplate().GetId()).To(Equal("general.small"))
-			// The status is output-only: a caller-supplied state and attachment
-			// statuses are dropped instead of persisted.
+			// Status is output-only; caller-supplied interface data is dropped.
+			Expect(object.GetStatus().GetInterfaces()).To(BeEmpty())
 			Expect(object.GetStatus().GetState()).To(Equal(publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_UNSPECIFIED))
 			Expect(object.GetStatus().GetComputeNetworkAttachmentStatuses()).To(BeEmpty())
 			Expect(object.GetStatus().GetVolumes()).To(BeEmpty())
+			Expect(object.GetStatus().HasLastProvisioningFailure()).To(BeFalse())
 		})
+
+		DescribeTable("Returns the latest provisioning failure through public reads",
+			func(reason privatev1.ComputeInstanceProvisioningFailureReason, publicReason publicv1.ComputeInstanceProvisioningFailureReason, message string) {
+				createTemplate("general.small")
+				created, err := server.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
+					Object: publicv1.ComputeInstance_builder{
+						Metadata: publicv1.Metadata_builder{Name: "failure-status"}.Build(),
+						Spec: publicv1.ComputeInstanceSpec_builder{
+							Template: publicv1.ComputeInstanceTemplateReference_builder{Id: "general.small"}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				id := created.GetObject().GetId()
+				Expect(created.GetObject().GetStatus().HasLastProvisioningFailure()).To(BeFalse())
+
+				instances, err := dao.NewGenericDAO[*privatev1.ComputeInstance]().
+					SetLogger(logger).SetTenancyLogic(tenancy).Build()
+				Expect(err).ToNot(HaveOccurred())
+				observedAt := timestamppb.New(time.Now().Truncate(time.Second))
+				seed, err := instances.Get().SetId(id).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				seed.GetObject().SetStatus(privatev1.ComputeInstanceStatus_builder{
+					State:               privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
+					StateTransitionTime: observedAt,
+				}.Build())
+				_, err = instances.Update().SetObject(seed.GetObject()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				for _, attempt := range []int32{1, 2} {
+					stored, getErr := instances.Get().SetId(id).Do(ctx)
+					Expect(getErr).ToNot(HaveOccurred())
+					object := stored.GetObject()
+					if !object.HasStatus() {
+						object.SetStatus(&privatev1.ComputeInstanceStatus{})
+					}
+					before := proto.Clone(object.GetStatus()).(*privatev1.ComputeInstanceStatus)
+					object.GetStatus().SetLastProvisioningFailure(privatev1.ComputeInstanceProvisioningFailure_builder{
+						Reason: reason, Message: message, Attempt: attempt, ObservedAt: observedAt,
+					}.Build())
+					_, err = instances.Update().SetObject(object).Do(ctx)
+					Expect(err).ToNot(HaveOccurred())
+
+					got, getErr := server.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+					Expect(getErr).ToNot(HaveOccurred())
+					listed, listErr := server.List(ctx, publicv1.ComputeInstancesListRequest_builder{}.Build())
+					Expect(listErr).ToNot(HaveOccurred())
+					Expect(listed.GetItems()).To(HaveLen(1))
+					for _, item := range []*publicv1.ComputeInstance{got.GetObject(), listed.GetItems()[0]} {
+						Expect(item.GetStatus().HasLastProvisioningFailure()).To(BeTrue())
+						failure := item.GetStatus().GetLastProvisioningFailure()
+						Expect(failure.GetReason()).To(Equal(publicReason))
+						Expect(failure.GetMessage()).To(Equal(message))
+						Expect(failure.GetAttempt()).To(Equal(attempt))
+						Expect(proto.Equal(failure.GetObservedAt(), observedAt)).To(BeTrue())
+					}
+					after, getErr := instances.Get().SetId(id).Do(ctx)
+					Expect(getErr).ToNot(HaveOccurred())
+					afterStatus := proto.Clone(after.GetObject().GetStatus()).(*privatev1.ComputeInstanceStatus)
+					before.ClearLastProvisioningFailure()
+					afterStatus.ClearLastProvisioningFailure()
+					Expect(proto.Equal(afterStatus, before)).To(BeTrue())
+				}
+
+				stored, err := instances.Get().SetId(id).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				stored.GetObject().GetStatus().ClearLastProvisioningFailure()
+				_, err = instances.Update().SetObject(stored.GetObject()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				got, err := server.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(got.GetObject().GetStatus().HasLastProvisioningFailure()).To(BeFalse())
+				listed, err := server.List(ctx, publicv1.ComputeInstancesListRequest_builder{}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(listed.GetItems()).To(HaveLen(1))
+				Expect(listed.GetItems()[0].GetStatus().HasLastProvisioningFailure()).To(BeFalse())
+			},
+			Entry("provider reported", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_REPORTED, publicv1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_REPORTED, "Provisioning failed."),
+			Entry("result rejected", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_RESULT_REJECTED, publicv1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_RESULT_REJECTED, "Internal error"),
+			Entry("timed out", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT, publicv1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT, "The provisioning attempt timed out."),
+			Entry("job lost", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_LOST, publicv1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_LOST, "Internal error"),
+			Entry("job not started", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_NOT_STARTED, publicv1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_NOT_STARTED, "Internal error"),
+			Entry("invalid result", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_INVALID_RESULT, publicv1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_INVALID_RESULT, "Internal error"),
+			Entry("provider error", privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_ERROR, publicv1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_ERROR, "Internal error"),
+		)
+
+		DescribeTable("Rejects public provisioning failure writes",
+			func(operation string) {
+				createTemplate("general.small")
+				created, err := server.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
+					Object: publicv1.ComputeInstance_builder{
+						Metadata: publicv1.Metadata_builder{Name: "protected-failure"}.Build(),
+						Spec: publicv1.ComputeInstanceSpec_builder{
+							Template: publicv1.ComputeInstanceTemplateReference_builder{Id: "general.small"}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				id := created.GetObject().GetId()
+				instances, err := dao.NewGenericDAO[*privatev1.ComputeInstance]().
+					SetLogger(logger).SetTenancyLogic(tenancy).Build()
+				Expect(err).ToNot(HaveOccurred())
+				stored, err := instances.Get().SetId(id).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				object := stored.GetObject()
+				object.SetStatus(privatev1.ComputeInstanceStatus_builder{
+					State:               privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
+					StateTransitionTime: timestamppb.Now(),
+				}.Build())
+				if operation != "set" {
+					object.GetStatus().SetLastProvisioningFailure(privatev1.ComputeInstanceProvisioningFailure_builder{
+						Reason:  privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_REPORTED,
+						Message: "Provisioning failed.", Attempt: 1, ObservedAt: timestamppb.Now(),
+					}.Build())
+				}
+				_, err = instances.Update().SetObject(object).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				before, err := instances.Get().SetId(id).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				publicStatus := &publicv1.ComputeInstanceStatus{}
+				if operation != "clear" {
+					publicStatus.SetLastProvisioningFailure(publicv1.ComputeInstanceProvisioningFailure_builder{
+						Reason:  publicv1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT,
+						Message: "The provisioning attempt timed out.", Attempt: 2, ObservedAt: timestamppb.Now(),
+					}.Build())
+				}
+				_, err = server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+					Object:     publicv1.ComputeInstance_builder{Id: id, Status: publicStatus}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.last_provisioning_failure"}},
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				after, err := instances.Get().SetId(id).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(proto.Equal(after.GetObject().GetStatus(), before.GetObject().GetStatus())).To(BeTrue())
+			},
+			Entry("set", "set"),
+			Entry("alter", "alter"),
+			Entry("clear", "clear"),
+		)
 
 		It("List objects", func() {
 			// Create templates and objects:
@@ -657,6 +806,10 @@ var _ = Describe("Compute instances server", func() {
 			storedObject.SetStatus(privatev1.ComputeInstanceStatus_builder{
 				State:               privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
 				StateTransitionTime: storedTime,
+				LastProvisioningFailure: privatev1.ComputeInstanceProvisioningFailure_builder{
+					Reason:  privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT,
+					Message: "The provisioning attempt timed out.", Attempt: 2, ObservedAt: storedTime,
+				}.Build(),
 				Volumes: []*privatev1.ComputeInstanceVolume{
 					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-stored"}.Build(),
 				},
@@ -677,6 +830,8 @@ var _ = Describe("Compute instances server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			tampered := getResponse.GetObject()
+			originalFailure := proto.Clone(tampered.GetStatus().GetLastProvisioningFailure())
+			tampered.GetStatus().GetLastProvisioningFailure().SetMessage("forged failure")
 			tampered.GetStatus().SetState(publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING)
 			tampered.GetStatus().SetStateTransitionTime(timestamppb.New(time.Now().Truncate(time.Second)))
 			Expect(tampered.GetStatus().GetVolumes()).To(HaveLen(1))
@@ -713,6 +868,7 @@ var _ = Describe("Compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(persisted.GetObject().GetStatus().GetVolumeRegistration()[0].GetState()).To(
 				Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED))
+			Expect(proto.Equal(after.GetObject().GetStatus().GetLastProvisioningFailure(), originalFailure)).To(BeTrue())
 		})
 
 		It("projects disk correlations without private registration state in responses and logs", func() {
@@ -989,6 +1145,13 @@ var _ = Describe("Compute instances server", func() {
 			Entry("Rejects the state", "status.state", "status.state is output-only"),
 			Entry("Rejects the state transition time", "status.state_transition_time", "status.state_transition_time is output-only"),
 			Entry("Rejects the conditions", "status.conditions", "status.conditions is output-only"),
+			Entry("Rejects status.last_provisioning_failure", "status.last_provisioning_failure", "status.last_provisioning_failure is output-only"),
+			Entry("Rejects status.last_provisioning_failure.reason", "status.last_provisioning_failure.reason", "status.last_provisioning_failure.reason is output-only"),
+			Entry("Rejects status.last_provisioning_failure.message", "status.last_provisioning_failure.message", "status.last_provisioning_failure.message is output-only"),
+			Entry("Rejects status.last_provisioning_failure.attempt", "status.last_provisioning_failure.attempt", "status.last_provisioning_failure.attempt is output-only"),
+			Entry("Rejects status.last_provisioning_failure.observed_at", "status.last_provisioning_failure.observed_at", "status.last_provisioning_failure.observed_at is output-only"),
+			Entry("Rejects status.last_provisioning_failure.observed_at.seconds", "status.last_provisioning_failure.observed_at.seconds", "status.last_provisioning_failure.observed_at.seconds is output-only"),
+			Entry("Rejects normalized failure path", " status .. last_provisioning_failure ", "status.last_provisioning_failure is output-only"),
 			Entry("Rejects the running instance type", "status.instance_type", "status.instance_type is output-only"),
 			Entry("Rejects a running instance type subpath", "status.instance_type.name", "status.instance_type.name is output-only"),
 			Entry("Rejects the running instance type transition time", "status.instance_type_transition_time", "status.instance_type_transition_time is output-only"),
@@ -1033,6 +1196,10 @@ var _ = Describe("Compute instances server", func() {
 			storedObject.SetStatus(privatev1.ComputeInstanceStatus_builder{
 				State:               privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
 				StateTransitionTime: storedTime,
+				LastProvisioningFailure: privatev1.ComputeInstanceProvisioningFailure_builder{
+					Reason:  privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT,
+					Message: "The provisioning attempt timed out.", Attempt: 2, ObservedAt: storedTime,
+				}.Build(),
 			}.Build())
 			_, err = ciDao.Update().SetObject(storedObject).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
@@ -1044,6 +1211,8 @@ var _ = Describe("Compute instances server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			echoed := getResponse.GetObject()
+			originalFailure := proto.Clone(echoed.GetStatus().GetLastProvisioningFailure())
+			echoed.GetStatus().ClearLastProvisioningFailure()
 			restartTime := timestamppb.New(time.Now().Truncate(time.Second))
 			echoed.GetSpec().SetRestartRequestedAt(restartTime)
 			updateResponse, err := server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
@@ -1066,6 +1235,7 @@ var _ = Describe("Compute instances server", func() {
 				Equal(publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING))
 			Expect(after.GetObject().GetStatus().GetStateTransitionTime().AsTime()).To(
 				Equal(storedTime.AsTime()))
+			Expect(proto.Equal(after.GetObject().GetStatus().GetLastProvisioningFailure(), originalFailure)).To(BeTrue())
 		})
 
 		It("Exposes private status feedback through the public API", func() {
@@ -1098,7 +1268,15 @@ var _ = Describe("Compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			id := createResponse.GetObject().GetId()
 
-			// Report a state transition and attachment feedback through the private API.
+			// Test the private list with both a complete observation and a MAC before IP discovery.
+			interfaces := []*privatev1.ComputeInstanceInterfaceStatus{
+				privatev1.ComputeInstanceInterfaceStatus_builder{
+					Name: "tenant", IpAddress: "192.0.2.11", MacAddress: "02:aa:00:00:00:02",
+				}.Build(),
+				privatev1.ComputeInstanceInterfaceStatus_builder{
+					Name: "second", MacAddress: "02:aa:00:00:00:03",
+				}.Build(),
+			}
 			// The time must be after creation: the source contract clamps a first time on
 			// or before it.
 			feedbackTime := timestamppb.New(time.Now().Truncate(time.Second))
@@ -1108,6 +1286,7 @@ var _ = Describe("Compute instances server", func() {
 					Status: privatev1.ComputeInstanceStatus_builder{
 						State:               privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING,
 						StateTransitionTime: feedbackTime,
+						Interfaces:          interfaces,
 						ComputeNetworkAttachmentStatuses: []*privatev1.ComputeNetworkAttachmentStatus{
 							privatev1.ComputeNetworkAttachmentStatus_builder{
 								SubnetRef: "test-subnet",
@@ -1117,14 +1296,25 @@ var _ = Describe("Compute instances server", func() {
 					}.Build(),
 				}.Build(),
 				UpdateMask: &fieldmaskpb.FieldMask{
-					Paths: []string{"status.state", "status.state_transition_time", "status.compute_network_attachment_statuses"},
+					Paths: []string{
+						"status.state", "status.state_transition_time",
+						"status.compute_network_attachment_statuses", "status.interfaces",
+					},
 				},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(updateResponse.GetObject().GetStatus().GetState()).To(
 				Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING))
 
-			// The feedback is visible through the public API:
+			privateGet, err := privateServer.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			storedInterfaces := privateGet.GetObject().GetStatus().GetInterfaces()
+			Expect(storedInterfaces).To(HaveLen(len(interfaces)))
+			for i, iface := range interfaces {
+				Expect(proto.Equal(storedInterfaces[i], iface)).To(BeTrue())
+			}
+
+			// The public API exposes the same interface data and preserves attachment status.
 			getResponse, err := server.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{
 				Id: id,
 			}.Build())
@@ -1136,6 +1326,28 @@ var _ = Describe("Compute instances server", func() {
 			Expect(statusObject.GetComputeNetworkAttachmentStatuses()).To(HaveLen(1))
 			Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetSubnetRef()).To(Equal("test-subnet"))
 			Expect(statusObject.GetComputeNetworkAttachmentStatuses()[0].GetIpAddress()).To(Equal("192.0.2.11"))
+			Expect(statusObject.ProtoReflect().Descriptor().Fields().ByName("internal_ip_address")).To(BeNil())
+			Expect(statusObject.GetInterfaces()).To(HaveLen(len(interfaces)))
+			for i, iface := range interfaces {
+				observed := statusObject.GetInterfaces()[i]
+				Expect(observed.GetName()).To(Equal(iface.GetName()))
+				Expect(observed.GetIpAddress()).To(Equal(iface.GetIpAddress()))
+				Expect(observed.GetMacAddress()).To(Equal(iface.GetMacAddress()))
+			}
+
+			_, err = server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+				Object: getResponse.GetObject(), UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.interfaces"}},
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+
+			_, err = privateServer.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+				Object:     privatev1.ComputeInstance_builder{Id: id, Status: &privatev1.ComputeInstanceStatus{}}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.interfaces"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			privateGet, err = privateServer.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(privateGet.GetObject().GetStatus().GetInterfaces()).To(BeEmpty())
 		})
 
 		It("Infers supplied writable fields from a maskless update", func() {
@@ -2036,7 +2248,10 @@ var _ = Describe("Compute instances server", func() {
 				Id: id,
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(deleteResponse).ToNot(BeNil())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(id))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Verify the object is deleted:
 			getResponse, err := server.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{
@@ -2237,6 +2452,291 @@ var _ = Describe("Compute instances server", func() {
 			Entry("private registration JSON field", "status.volumeRegistration"),
 			Entry("private registration JSON subfield", "status.volumeRegistration.state"),
 		)
+
+		// Exercise Create and the public update adapter with Windows Secret references.
+		Context("Windows user-data Secret through the public API", func() {
+			var (
+				secretsDao   *dao.GenericDAO[*privatev1.Secret]
+				instancesDao *dao.GenericDAO[*privatev1.ComputeInstance]
+			)
+
+			BeforeEach(func() {
+				var err error
+
+				secretsDao, err = dao.NewGenericDAO[*privatev1.Secret]().
+					SetLogger(logger).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+
+				instancesDao, err = dao.NewGenericDAO[*privatev1.ComputeInstance]().
+					SetLogger(logger).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+
+				// The public suite only fixtures a Linux image, so add the Windows
+				// image, instance type and template the instances refer to.
+				diskImagesDao, err := dao.NewGenericDAO[*privatev1.DiskImage]().
+					SetLogger(logger).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				_, err = diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
+					Id: "test-windows-disk-image",
+					Metadata: privatev1.Metadata_builder{
+						Name:   "test-windows-disk-image",
+						Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.DiskImageSpec_builder{
+						Lifecycle:     privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
+						GuestOsFamily: privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS,
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+
+				instanceTypesDao, err := dao.NewGenericDAO[*privatev1.InstanceType]().
+					SetLogger(logger).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				_, err = instanceTypesDao.Create().SetObject(privatev1.InstanceType_builder{
+					Id: "test-windows-instance-type",
+					Metadata: privatev1.Metadata_builder{
+						Name:   "test-windows-instance-type",
+						Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.InstanceTypeSpec_builder{
+						Vcpus:     4,
+						MemoryGib: 16,
+						State:     privatev1.InstanceTypeState_INSTANCE_TYPE_STATE_ACTIVE,
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+
+				templatesDao, err := dao.NewGenericDAO[*privatev1.ComputeInstanceTemplate]().
+					SetLogger(logger).
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				_, err = templatesDao.Create().SetObject(privatev1.ComputeInstanceTemplate_builder{
+					Id:          "test-windows-template",
+					Title:       "Windows Template",
+					Description: "Template for Windows user-data tests",
+					Metadata: privatev1.Metadata_builder{
+						Name:   "test-windows-template",
+						Tenant: testTenant,
+					}.Build(),
+					SpecDefaults: privatev1.ComputeInstanceTemplateSpecDefaults_builder{
+						InstanceType: privatev1.InstanceTypeReference_builder{Id: "test-windows-instance-type"}.Build(),
+						DiskImage:    privatev1.DiskImageReference_builder{Id: "test-windows-disk-image"}.Build(),
+						BootDisk: privatev1.ComputeInstanceDisk_builder{
+							SizeGib:     proto.Int32(50),
+							StorageTier: privatev1.StorageTierReference_builder{Name: "standard"}.Build(),
+						}.Build(),
+						RunStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS.Enum(),
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+			})
+
+			createSecret := func(secretType privatev1.SecretType, tenant string,
+				data map[string][]byte) *privatev1.Secret {
+				result, err := secretsDao.Create().SetObject(privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:   fmt.Sprintf("windows-userdata-%s", uuid.NewString()[:8]),
+						Tenant: tenant,
+					}.Build(),
+					Type: secretType,
+					Data: data,
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				return result.GetObject()
+			}
+			createWindowsInstance := func() (*privatev1.Secret, *publicv1.ComputeInstance) {
+				secret := createSecret(privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, testTenant,
+					map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")})
+				response, err := server.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
+					Object: publicv1.ComputeInstance_builder{
+						Metadata: publicv1.Metadata_builder{
+							Name: fmt.Sprintf("win-secret-%s", uuid.NewString()[:8]),
+						}.Build(),
+						Spec: publicv1.ComputeInstanceSpec_builder{
+							Template: publicv1.ComputeInstanceTemplateReference_builder{Id: "test-windows-template"}.Build(),
+							UserDataSource: publicv1.UserDataSource_builder{
+								Secret: publicv1.SecretLocalReference_builder{Name: secret.GetMetadata().GetName()}.Build(),
+							}.Build(),
+							NetworkAttachments: []*publicv1.ComputeNetworkAttachment{
+								publicv1.ComputeNetworkAttachment_builder{
+									Subnet: publicv1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				ref := response.GetObject().GetSpec().GetUserDataSource().GetSecret()
+				Expect(ref.GetId()).To(Equal(secret.GetId()))
+				Expect(ref.GetName()).To(Equal(secret.GetMetadata().GetName()))
+				return secret, response.GetObject()
+			}
+			storedInstance := func(id string) *privatev1.ComputeInstance {
+				result, err := instancesDao.Get().SetId(id).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				return result.GetObject()
+			}
+			// specSnapshot captures the persisted spec so tests can prove that an
+			// update left every stored field untouched.
+			specSnapshot := func(id string) *privatev1.ComputeInstanceSpec {
+				return proto.Clone(storedInstance(id).GetSpec()).(*privatev1.ComputeInstanceSpec)
+			}
+			updateSource := func(id string, source *publicv1.UserDataSource) (
+				*publicv1.ComputeInstancesUpdateResponse, error) {
+				return server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+					Object: publicv1.ComputeInstance_builder{
+						Id: id,
+						Spec: publicv1.ComputeInstanceSpec_builder{
+							UserDataSource: source,
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source"}},
+				}.Build())
+			}
+			expectSpecUnchanged := func(id string, before *privatev1.ComputeInstanceSpec) {
+				Expect(proto.Equal(storedInstance(id).GetSpec(), before)).To(BeTrue(),
+					"the persisted spec must be unchanged")
+			}
+
+			// The public adapter infers a mask from the populated fields, so a
+			// request that only sets labels selects metadata.labels alone.
+			It("keeps the Windows Secret source through a maskless metadata update", func() {
+				secret, instance := createWindowsInstance()
+				before := specSnapshot(instance.GetId())
+
+				response, err := server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+					Object: publicv1.ComputeInstance_builder{
+						Id: instance.GetId(),
+						Metadata: publicv1.Metadata_builder{
+							Labels: map[string]string{"stage": "updated"},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(response.GetObject().GetMetadata().GetLabels()).
+					To(HaveKeyWithValue("stage", "updated"))
+				Expect(response.GetObject().GetSpec().GetUserDataSource().GetSecret().GetId()).
+					To(Equal(secret.GetId()))
+				expectSpecUnchanged(instance.GetId(), before)
+			})
+
+			DescribeTable("canonicalizes an unchanged Windows Secret source selected by name",
+				func(mask *fieldmaskpb.FieldMask) {
+					secret, instance := createWindowsInstance()
+					before := specSnapshot(instance.GetId())
+
+					response, err := server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+						Object: publicv1.ComputeInstance_builder{
+							Id: instance.GetId(),
+							Spec: publicv1.ComputeInstanceSpec_builder{
+								UserDataSource: publicv1.UserDataSource_builder{
+									Secret: publicv1.SecretLocalReference_builder{Name: secret.GetMetadata().GetName()}.Build(),
+								}.Build(),
+							}.Build(),
+						}.Build(),
+						UpdateMask: mask,
+					}.Build())
+					Expect(err).ToNot(HaveOccurred())
+					ref := response.GetObject().GetSpec().GetUserDataSource().GetSecret()
+					Expect(ref.GetId()).To(Equal(secret.GetId()))
+					Expect(ref.GetName()).To(Equal(secret.GetMetadata().GetName()))
+					expectSpecUnchanged(instance.GetId(), before)
+				},
+				Entry("omitted mask infers the source", nil),
+				Entry("explicit Secret child", &fieldmaskpb.FieldMask{Paths: []string{"spec.user_data_source.secret"}}),
+			)
+
+			It("treats an explicit empty mask as a no-op without resolving Windows user data", func() {
+				secret, instance := createWindowsInstance()
+				before := storedInstance(instance.GetId())
+				_, err := secretsDao.Delete().SetId(secret.GetId()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				unselectedInline := "not XML"
+
+				response, err := server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+					Object: publicv1.ComputeInstance_builder{
+						Id: instance.GetId(),
+						Spec: publicv1.ComputeInstanceSpec_builder{
+							UserDataSource: publicv1.UserDataSource_builder{Inline: &unselectedInline}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+
+				Expect(response.GetObject().GetMetadata().GetVersion()).To(Equal(before.GetMetadata().GetVersion()))
+				Expect(response.GetObject().GetSpec().GetUserDataSource().GetSecret().GetId()).To(Equal(secret.GetId()))
+				Expect(proto.Equal(storedInstance(instance.GetId()), before)).To(BeTrue())
+			})
+
+			DescribeTable("rejects replacing the Secret source without mutating the instance",
+				func(source *publicv1.UserDataSource) {
+					_, instance := createWindowsInstance()
+					before := storedInstance(instance.GetId())
+
+					_, err := updateSource(instance.GetId(), source)
+					Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+					Expect(err.Error()).To(ContainSubstring("user_data_source.secret is immutable"))
+					Expect(err.Error()).ToNot(ContainSubstring("there is no secret"))
+					Expect(proto.Equal(storedInstance(instance.GetId()), before)).To(BeTrue())
+				},
+				Entry("another Secret", publicv1.UserDataSource_builder{
+					Secret: publicv1.SecretLocalReference_builder{Id: "other-secret"}.Build(),
+				}.Build()),
+				Entry("inline XML", publicv1.UserDataSource_builder{Inline: new("<unattend/>")}.Build()),
+			)
+
+			It("rejects removing the reference without mutating the instance", func() {
+				_, instance := createWindowsInstance()
+				before := storedInstance(instance.GetId())
+
+				// An empty source fails the oneof rule during the generic mask
+				// merge, before the immutability check sees it.
+				_, err := updateSource(instance.GetId(), &publicv1.UserDataSource{})
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(proto.Equal(storedInstance(instance.GetId()), before)).To(BeTrue())
+			})
+
+			It("rejects a USER_DATA Secret reference for a Windows instance on create", func() {
+				secret := createSecret(privatev1.SecretType_SECRET_TYPE_USER_DATA, testTenant,
+					map[string][]byte{userDataSecretDataKey: []byte("#cloud-config")})
+				name := fmt.Sprintf("win-new-%s", uuid.NewString()[:8])
+
+				_, err := server.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
+					Object: publicv1.ComputeInstance_builder{
+						Metadata: publicv1.Metadata_builder{Name: name}.Build(),
+						Spec: publicv1.ComputeInstanceSpec_builder{
+							Template: publicv1.ComputeInstanceTemplateReference_builder{Id: "test-windows-template"}.Build(),
+							UserDataSource: publicv1.UserDataSource_builder{
+								Secret: publicv1.SecretLocalReference_builder{Id: secret.GetId()}.Build(),
+							}.Build(),
+							NetworkAttachments: []*publicv1.ComputeNetworkAttachment{
+								publicv1.ComputeNetworkAttachment_builder{
+									Subnet: publicv1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("SECRET_TYPE_WINDOWS_USER_DATA"))
+
+				stored, err := instancesDao.List().
+					SetFilter(fmt.Sprintf("this.metadata.name == %q", name)).
+					Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+				Expect(stored.GetItems()).To(BeEmpty())
+			})
+		})
 	})
 })
 
@@ -2252,7 +2752,7 @@ var _ = Describe("Catalog publication and references", func() {
 		for _, tenant := range []string{testTenant, auth.SharedTenant} {
 			_, err = catalogs.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{Object: privatev1.ComputeInstanceCatalogItem_builder{
 				Metadata: privatev1.Metadata_builder{Name: "same-name", Tenant: tenant}.Build(), Title: "Offering", Published: tenant == auth.SharedTenant,
-				Template: privatev1.ComputeInstanceTemplateReference_builder{Id: "source-template"}.Build(),
+				Template: privatev1.ComputeInstanceTemplateReference_builder{Id: "source-template", Tenant: "shared"}.Build(),
 			}.Build()}.Build())
 			Expect(err).ToNot(HaveOccurred())
 		}
@@ -2260,7 +2760,7 @@ var _ = Describe("Catalog publication and references", func() {
 		Expect(err).ToNot(HaveOccurred())
 		request := publicv1.ComputeInstancesCreateRequest_builder{Object: publicv1.ComputeInstance_builder{
 			Metadata: publicv1.Metadata_builder{Name: "vm"}.Build(), Spec: publicv1.ComputeInstanceSpec_builder{
-				CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Name: "same-name", Shared: shared}.Build(),
+				CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Name: "same-name", Tenant: map[bool]string{true: "shared"}[shared]}.Build(),
 			}.Build(),
 		}.Build()}.Build()
 		original := proto.Clone(request)

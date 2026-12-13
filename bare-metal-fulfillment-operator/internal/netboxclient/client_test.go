@@ -25,31 +25,34 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
+
+	"github.com/osac-project/osac/bare-metal-fulfillment-operator/test/netboxmock"
 )
 
-const testToken = "test-netbox-api-token"
+const testToken = "nbt_aaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 var (
-	testNetBoxV1Token                       = strings.Repeat("0", netBoxV1TokenLength)
-	testNetBoxV1TokenWithNBTPrefix          = "nbt_" + strings.Repeat("a", netBoxV1TokenLength-len("nbt_"))
-	testNetBoxV1TokenWithNBTPrefixAndPeriod = "nbt_" + strings.Repeat("a", 12) + "." + strings.Repeat("b", 23)
-	testNetBoxV2Token                       = "nbt_" + strings.Repeat("a", 12) + "." + strings.Repeat("b", 40)
+	testNetBoxHexToken       = strings.Repeat("0", 40)
+	testNetBoxV2TokenLongKey = "nbt_" + strings.Repeat("a", 32) + "." + strings.Repeat("b", 40)
 )
 
 var _ = Describe("NetBox client", func() {
 	Describe("endpoint normalization", func() {
 		DescribeTable("normalizes or rejects endpoints",
-			func(endpoint string, allowInsecureHTTP bool, want string, wantErr bool) {
-				got, err := normalizeEndpoint(endpoint, allowInsecureHTTP)
+			func(endpoint string, want string, wantErr bool) {
+				got, err := normalizeEndpoint(endpoint)
 				if wantErr {
 					Expect(err).To(HaveOccurred())
 					return
@@ -58,26 +61,19 @@ var _ = Describe("NetBox client", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(got).To(Equal(want))
 			},
-			Entry("origin", "https://netbox.example.test", false, "https://netbox.example.test", false),
-			Entry("trailing slash", "https://netbox.example.test/", false, "https://netbox.example.test", false),
-			Entry("trailing slash and whitespace", " https://netbox.example.test/ ", false, "https://netbox.example.test", false),
-			Entry("loopback IPv4 HTTP requires opt-in", "http://127.0.0.1:8080", false, "", true),
-			Entry("loopback IPv4 HTTP with opt-in", "http://127.0.0.1:8080", true, "http://127.0.0.1:8080", false),
-			Entry("loopback IPv6 HTTP requires opt-in", "http://[::1]:8080", false, "", true),
-			Entry("loopback IPv6 HTTP with opt-in", "http://[::1]:8080", true, "http://[::1]:8080", false),
-			Entry("localhost HTTP requires opt-in", "http://localhost:8080", false, "", true),
-			Entry("localhost HTTP with opt-in", "http://localhost:8080", true, "http://localhost:8080", false),
-			Entry("remote HTTP requires opt-in", "http://netbox.example.test", false, "", true),
-			Entry("remote HTTP with opt-in", "http://netbox.example.test", true, "http://netbox.example.test", false),
-			Entry("localhost subdomain HTTP requires opt-in", "http://netbox.localhost", false, "", true),
-			Entry("unsupported scheme is rejected", "ftp://netbox.example.test", false, "", true),
-			Entry("API path is rejected", "https://netbox.example.test/api", false, "", true),
-			Entry("other path is rejected", "https://netbox.example.test/netbox", false, "", true),
-			Entry("credentials are rejected", "https://user:password@netbox.example.test", false, "", true),
-			Entry("query is rejected", "https://netbox.example.test?token=secret", false, "", true),
-			Entry("fragment is rejected", "https://netbox.example.test/#devices", false, "", true),
-			Entry("missing host is rejected", "https:///api", false, "", true),
-			Entry("malformed URL is rejected", "not a URL", false, "", true),
+			Entry("origin", "https://netbox.example.test", "https://netbox.example.test", false),
+			Entry("trailing slash", "https://netbox.example.test/", "https://netbox.example.test", false),
+			Entry("trailing slash and whitespace", " https://netbox.example.test/ ", "https://netbox.example.test", false),
+			Entry("HTTP origin", "http://netbox.example.test", "http://netbox.example.test", false),
+			Entry("HTTP loopback origin", "http://127.0.0.1:8080", "http://127.0.0.1:8080", false),
+			Entry("unsupported scheme is rejected", "ftp://netbox.example.test", "", true),
+			Entry("API path is rejected", "https://netbox.example.test/api", "", true),
+			Entry("other path is rejected", "https://netbox.example.test/netbox", "", true),
+			Entry("credentials are rejected", "https://user:password@netbox.example.test", "", true),
+			Entry("query is rejected", "https://netbox.example.test?token=secret", "", true),
+			Entry("fragment is rejected", "https://netbox.example.test/#devices", "", true),
+			Entry("missing host is rejected", "https:///api", "", true),
+			Entry("malformed URL is rejected", "not a URL", "", true),
 		)
 	})
 
@@ -124,9 +120,9 @@ var _ = Describe("NetBox client", func() {
 	})
 
 	Describe("client configuration", func() {
-		DescribeTable("validates HTTP and token-file requirements",
-			func(endpoint string, allowInsecureHTTP, withToken bool, want error) {
-				config := Config{Endpoint: endpoint, AllowInsecureHTTP: allowInsecureHTTP}
+		DescribeTable("validates token-file requirements",
+			func(endpoint string, withToken bool, want error) {
+				config := Config{Endpoint: endpoint}
 				if withToken {
 					config.TokenFile = writeTestToken()
 				}
@@ -138,11 +134,8 @@ var _ = Describe("NetBox client", func() {
 				}
 				Expect(errors.Is(err, want)).To(BeTrue())
 			},
-			Entry("loopback HTTP endpoint requires opt-in", "http://127.0.0.1:8080", false, true, errInsecureHTTPNotAllowed),
-			Entry("loopback HTTP endpoint with opt-in", "http://127.0.0.1:8080", true, true, nil),
-			Entry("remote HTTP endpoint requires opt-in", "http://netbox.example.test", false, true, errInsecureHTTPNotAllowed),
-			Entry("remote HTTP endpoint with opt-in", "http://netbox.example.test", true, true, nil),
-			Entry("missing token file", "https://netbox.example.test", false, false, errInvalidToken),
+			Entry("HTTP endpoint", "http://netbox.example.test", true, nil),
+			Entry("missing token file", "https://netbox.example.test", false, errInvalidToken),
 		)
 	})
 
@@ -151,7 +144,7 @@ var _ = Describe("NetBox client", func() {
 		_, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			Expect(r.Method).To(Equal(http.MethodGet))
 			Expect(r.URL.Path).To(Equal("/api/dcim/devices/42/"))
-			Expect(r.Header.Get("Authorization")).To(Equal("Token " + testToken))
+			Expect(r.Header.Get("Authorization")).To(Equal(netBoxAuthorizationScheme + testToken))
 			w.Header().Set("ETag", etag)
 			writeJSON(w, http.StatusOK, json.RawMessage(deviceResponse(42, "host-42", "active")))
 		}))
@@ -165,20 +158,19 @@ var _ = Describe("NetBox client", func() {
 		Expect(snapshot.Device.CustomFields["osac_instance_id"]).To(Equal("instance-42"))
 	})
 
-	DescribeTable("uses the authorization scheme for the token format",
-		func(token, wantHeader string) {
+	DescribeTable("uses the Bearer authorization scheme",
+		func(token string) {
 			_, client := newTrustedClientWithToken(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				Expect(r.Header.Get("Authorization")).To(Equal(wantHeader))
+				Expect(r.Header.Get("Authorization")).To(Equal(netBoxAuthorizationScheme + token))
 				writeJSON(w, http.StatusOK, json.RawMessage(deviceResponse(42, "host-42", "active")))
 			}), token)
 
 			_, err := client.GetDevice(context.Background(), "42")
 			Expect(err).NotTo(HaveOccurred())
 		},
-		Entry("legacy v1 token", testNetBoxV1Token, "Token "+testNetBoxV1Token),
-		Entry("legacy v1 token with v2 prefix", testNetBoxV1TokenWithNBTPrefix, "Token "+testNetBoxV1TokenWithNBTPrefix),
-		Entry("legacy v1 token with v2 prefix and period", testNetBoxV1TokenWithNBTPrefixAndPeriod, "Token "+testNetBoxV1TokenWithNBTPrefixAndPeriod),
-		Entry("NetBox v2 token", testNetBoxV2Token, "Bearer "+testNetBoxV2Token),
+		Entry("v2 token", testToken),
+		Entry("40-character token", testNetBoxHexToken),
+		Entry("long key", testNetBoxV2TokenLongKey),
 	)
 
 	It("lists native interfaces for a device", func() {
@@ -186,7 +178,7 @@ var _ = Describe("NetBox client", func() {
 			Expect(r.Method).To(Equal(http.MethodGet))
 			Expect(r.URL.Path).To(Equal("/api/dcim/interfaces/"))
 			Expect(r.URL.Query().Get("device_id")).To(Equal("42"))
-			writeJSON(w, http.StatusOK, interfacePage(interfaceResponse("data-0", "52:54:00:16:04:83")))
+			writeJSON(w, http.StatusOK, interfacePage(netboxmock.InterfacePayload(501, 42, "data-0", "52:54:00:16:04:83")))
 		}))
 
 		interfaces, err := client.ListDeviceInterfaces(context.Background(), "42")
@@ -197,7 +189,7 @@ var _ = Describe("NetBox client", func() {
 
 	It("returns an interface without a primary MAC", func() {
 		_, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, http.StatusOK, interfacePage(interfaceResponse("data-0", "")))
+			writeJSON(w, http.StatusOK, interfacePage(netboxmock.InterfacePayload(501, 42, "data-0", "")))
 		}))
 
 		interfaces, err := client.ListDeviceInterfaces(context.Background(), "42")
@@ -208,12 +200,12 @@ var _ = Describe("NetBox client", func() {
 
 	It("encodes status and custom-field filters for device queries", func() {
 		longFieldName := strings.Repeat("x", 51)
-		freeDevice := strings.Replace(
-			deviceResponse(42, "host-42", "staged"),
-			`"custom_fields": {"osac_instance_id": "instance-42"}`,
-			`"custom_fields": {"osac_managed": true, "osac_instance_id": ""}`,
-			1,
-		)
+		freeDevicePayload, err := json.Marshal(netboxmock.DevicePayload(
+			42, "host-42", "staged",
+			map[string]interface{}{"osac_managed": true, "osac_instance_id": ""},
+		))
+		Expect(err).NotTo(HaveOccurred())
+		freeDevice := string(freeDevicePayload)
 		_, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			Expect(r.Method).To(Equal(http.MethodGet))
 			Expect(r.URL.Path).To(Equal("/api/dcim/devices/"))
@@ -227,7 +219,7 @@ var _ = Describe("NetBox client", func() {
 			Expect(query.Get("cf_" + longFieldName)).To(Equal("long-name"))
 			Expect(query.Get("limit")).To(Equal("100"))
 			Expect(query.Get("offset")).To(Equal("0"))
-			Expect(r.Header.Get("Authorization")).To(Equal("Token " + testToken))
+			Expect(r.Header.Get("Authorization")).To(Equal(netBoxAuthorizationScheme + testToken))
 			writeJSON(w, http.StatusOK, map[string]any{
 				"count":    1,
 				"next":     nil,
@@ -237,7 +229,7 @@ var _ = Describe("NetBox client", func() {
 		}))
 
 		var devices []Device
-		err := client.ForEachDevice(context.Background(), DeviceQuery{
+		err = client.ForEachDevice(context.Background(), DeviceQuery{
 			"status":                     "staged",
 			"cf_osac_managed":            "true",
 			"cf_osac_instance_id__empty": "true",
@@ -556,7 +548,7 @@ var _ = Describe("NetBox client", func() {
 			Expect(r.Method).To(Equal(http.MethodPatch))
 			Expect(r.URL.Path).To(Equal("/api/dcim/devices/42/"))
 			Expect(r.Header.Get("If-Match")).To(Equal(expectedETag))
-			Expect(r.Header.Get("Authorization")).To(Equal("Token " + testToken))
+			Expect(r.Header.Get("Authorization")).To(Equal(netBoxAuthorizationScheme + testToken))
 
 			var body map[string]any
 			Expect(json.NewDecoder(r.Body).Decode(&body)).To(Succeed())
@@ -618,8 +610,10 @@ var _ = Describe("NetBox client", func() {
 			var calls atomic.Int32
 			server, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				calls.Add(1)
+				body := fmt.Sprintf("private response body; token=%s", testToken)
+				w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 				w.WriteHeader(statusCode)
-				_, _ = fmt.Fprintf(w, "private response body; token=%s", testToken)
+				_, _ = io.WriteString(w, body)
 			}))
 
 			_, err := client.GetDevice(context.Background(), "42")
@@ -632,18 +626,58 @@ var _ = Describe("NetBox client", func() {
 		Entry("not found", http.StatusNotFound, ErrorKindNotFound),
 	)
 
-	It("stops after three transient GetDevice failures", func() {
+	DescribeTable("stops retrying GetDevice after repeated transient failures",
+		func(statusCode int, wantKind ErrorKind) {
+			var calls atomic.Int32
+			server, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(statusCode)
+				_, _ = fmt.Fprintf(w, "private response body; token=%s", testToken)
+			}))
+
+			_, err := client.GetDevice(context.Background(), "42")
+			expectAPIError(err, wantKind, statusCode)
+			Expect(calls.Load()).To(Equal(int32(maxGETAttempts)))
+			expectDoesNotContain(err.Error(), testToken, "private response body", server.URL)
+		},
+		Entry("internal server error", http.StatusInternalServerError, ErrorKindUnavailable),
+		Entry("service unavailable", http.StatusServiceUnavailable, ErrorKindUnavailable),
+		Entry("rate limited", http.StatusTooManyRequests, ErrorKindRateLimited),
+	)
+
+	It("stops retrying device listing when the NetBox connection is refused", func(ctx SpecContext) {
+		var dialAttempts atomic.Int32
+		httpClient := &http.Client{Transport: &http.Transport{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				dialAttempts.Add(1)
+				return nil, syscall.ECONNREFUSED
+			},
+		}}
+		client := NewClientForTest(httpClient, "https://netbox.example.test", testToken)
+
+		err := client.ForEachDevice(ctx, nil, func(Device) (bool, error) {
+			Fail("visitor called without a NetBox response")
+			return false, nil
+		})
+		expectAPIError(err, ErrorKindTransport, 0)
+		Expect(dialAttempts.Load()).To(Equal(int32(maxGETAttempts)))
+	})
+
+	It("stops device listing at the request deadline when NetBox stalls", func(ctx SpecContext) {
 		var calls atomic.Int32
-		server, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, client := newTrustedClient(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = fmt.Fprintf(w, "private response body; token=%s", testToken)
+			<-r.Context().Done()
 		}))
 
-		_, err := client.GetDevice(context.Background(), "42")
-		expectAPIError(err, ErrorKindUnavailable, http.StatusServiceUnavailable)
-		Expect(calls.Load()).To(Equal(int32(maxGETAttempts)))
-		expectDoesNotContain(err.Error(), testToken, "private response body", server.URL)
+		requestCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		err := client.ForEachDevice(requestCtx, nil, func(Device) (bool, error) {
+			Fail("visitor called without a NetBox response")
+			return false, nil
+		})
+		Expect(err).To(MatchError(context.DeadlineExceeded))
+		Expect(calls.Load()).To(Equal(int32(1)))
 	})
 
 	It("does not retry a PatchDevice failure with an uncertain outcome", func() {
@@ -705,9 +739,11 @@ var _ = Describe("NetBox client", func() {
 		}))
 		DeferCleanup(destination.Close)
 
-		_, client := newTrustedClient(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, destination.URL+"/api/dcim/devices/42/", http.StatusFound)
 		}))
+		DeferCleanup(server.Close)
+		client := newClientWithCAFile(server)
 		_, err := client.GetDevice(context.Background(), "42")
 		expectAPIError(err, ErrorKindRedirect, http.StatusFound)
 		Expect(destinationCalls.Load()).To(Equal(int32(0)))
@@ -747,6 +783,16 @@ var _ = Describe("NetBox client", func() {
 	)
 })
 
+// newClientWithCAFile builds a production client trusting the test server.
+func newClientWithCAFile(server *httptest.Server) *Client {
+	caFile := filepath.Join(GinkgoT().TempDir(), "netbox-ca.pem")
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
+	Expect(os.WriteFile(caFile, caPEM, 0o600)).To(Succeed())
+	client, err := New(Config{Endpoint: server.URL + "/", TokenFile: writeTestToken(), CAFile: caFile})
+	Expect(err).NotTo(HaveOccurred())
+	return client
+}
+
 func newTrustedClient(handler http.Handler) (*httptest.Server, *Client) {
 	return newTrustedClientWithToken(handler, testToken)
 }
@@ -754,14 +800,7 @@ func newTrustedClient(handler http.Handler) (*httptest.Server, *Client) {
 func newTrustedClientWithToken(handler http.Handler, token string) (*httptest.Server, *Client) {
 	server := httptest.NewTLSServer(ginkgoRequestHandler(handler))
 	DeferCleanup(server.Close)
-
-	caFile := filepath.Join(GinkgoT().TempDir(), "netbox-ca.pem")
-	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
-	Expect(os.WriteFile(caFile, caPEM, 0o600)).To(Succeed())
-
-	client, err := New(Config{Endpoint: server.URL + "/", TokenFile: writeToken(token), CAFile: caFile})
-	Expect(err).NotTo(HaveOccurred())
-	return server, client
+	return server, NewClientForTest(server.Client(), server.URL, token)
 }
 
 func ginkgoRequestHandler(handler http.Handler) http.Handler {
@@ -788,54 +827,14 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func deviceResponse(id int, name, status string) string {
-	return fmt.Sprintf(`{
-		"id": %d,
-		"url": "/api/dcim/devices/%d/",
-		"display": %q,
-		"name": %q,
-		"device_type": {
-			"id": 1,
-			"url": "/api/dcim/device-types/1/",
-			"display": "Test device type",
-			"manufacturer": {"id": 1, "url": "/api/dcim/manufacturers/1/", "display": "Test manufacturer", "name": "Test manufacturer", "slug": "test-manufacturer"},
-			"model": "Test model",
-			"slug": "test-device-type"
-		},
-		"role": {"id": 1, "url": "/api/dcim/device-roles/1/", "display": "Server", "name": "Server", "slug": "server", "_depth": 0},
-		"site": {"id": 1, "url": "/api/dcim/sites/1/", "display": "Test site", "name": "Test site", "slug": "test-site"},
-		"status": {"value": %q, "label": "Active"},
-		"custom_fields": {"osac_instance_id": "instance-42"},
-		"console_port_count": 0,
-		"console_server_port_count": 0,
-		"power_port_count": 0,
-		"power_outlet_count": 0,
-		"front_port_count": 0,
-		"rear_port_count": 0,
-		"device_bay_count": 0,
-		"module_bay_count": 0,
-		"inventory_item_count": 0
-	}`, id, id, name, name, status)
+	payload := netboxmock.DevicePayload(id, name, status, map[string]interface{}{"osac_instance_id": "instance-42"})
+	encoded, err := json.Marshal(payload)
+	Expect(err).NotTo(HaveOccurred())
+	return string(encoded)
 }
 
 func interfacePage(results ...map[string]any) map[string]any {
 	return map[string]any{"count": len(results), "next": nil, "previous": nil, "results": results}
-}
-
-func interfaceResponse(name, primaryMAC string) map[string]any {
-	var primary any
-	if primaryMAC != "" {
-		primary = map[string]any{
-			"id": 701, "url": "/api/dcim/mac-addresses/701/", "display": primaryMAC, "mac_address": primaryMAC,
-		}
-	}
-	return map[string]any{
-		"id": 501, "url": "/api/dcim/interfaces/501/", "display": name,
-		"device": map[string]any{"id": 42, "url": "/api/dcim/devices/42/", "display": "host-42"},
-		"name":   name, "type": map[string]any{"value": "1000base-t", "label": "1000BASE-T (1GE)"},
-		"link_peers": []any{}, "connected_endpoints_reachable": false,
-		"count_ipaddresses": 0, "count_fhrp_groups": 0, "_occupied": false,
-		"primary_mac_address": primary,
-	}
 }
 
 func customFieldResult(id int, name string) map[string]any {

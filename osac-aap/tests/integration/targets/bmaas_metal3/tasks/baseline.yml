@@ -111,3 +111,171 @@
         that:
           - "'rootDeviceHints' not in bmh_patch.spec"
           - "'metadata' not in bmh_patch"
+
+- name: BMH Patch Construction - Secure Boot request mapping
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    bm_host_metal3_default_image_url: "oci://quay.io/osac-project/fedora-cloud-bmi:44"
+
+  tasks:
+    - name: Test Secure Boot - set template params with a conflicting request key
+      ansible.builtin.set_fact:
+        template_params:
+          imageURL: "https://example.com/image.qcow2"
+          imageChecksum: "deadbeef1234"
+          checksumType: "md5"
+          networkData: "network-data-content"
+          secure_boot_requested: false
+
+    - name: Apply image defaults to template parameters
+      ansible.builtin.set_fact:
+        template_params: "{{ {'imageURL': bm_host_metal3_default_image_url} | combine(template_params) }}"
+
+    - name: Set variables expected by build_bmh_patch
+      ansible.builtin.set_fact:
+        ssh_key: "ssh-ed25519 TESTKEY osac-test"
+        user_data_secret_ref: "source-user-data"
+        bmh_name: "test-bmh"
+        bmh_namespace: "test-ns"
+        bmh_info:
+          metadata:
+            resourceVersion: "123"
+          spec: {}
+        fallback_root_device_hints: {}
+        secure_boot_requested: true
+
+    - name: Build BMH patch with a true Secure Boot request
+      ansible.builtin.include_role:
+        name: osac.templates.bm_host_provisioning
+        tasks_from: build_bmh_patch.yaml
+
+    - name: Assert true request selects UEFISecureBoot and preserves fields
+      ansible.builtin.assert:
+        that:
+          - bmh_patch.spec.bootMode == "UEFISecureBoot"
+          - bmh_patch.spec.image.url == "https://example.com/image.qcow2"
+          - bmh_patch.spec.image.checksum == "deadbeef1234"
+          - bmh_patch.spec.image.checksumType == "md5"
+          - bmh_patch.spec.online == true
+          - bmh_patch.spec.networkData.name == "test-bmh-network-data"
+          - bmh_patch.spec.networkData.namespace == "test-ns"
+          - bmh_patch.spec.userData.name == "test-bmh-user-data"
+          - bmh_patch.spec.metaData.name == "test-bmh-meta-data"
+        fail_msg: >-
+          A true secure_boot_requested must select UEFISecureBoot without
+          dropping unrelated request fields
+
+    - name: Set an explicit false Secure Boot request
+      ansible.builtin.set_fact:
+        secure_boot_requested: false
+
+    - name: Rebuild BMH patch with a false Secure Boot request
+      ansible.builtin.include_role:
+        name: osac.templates.bm_host_provisioning
+        tasks_from: build_bmh_patch.yaml
+
+    - name: Assert false request selects UEFI and preserves fields
+      ansible.builtin.assert:
+        that:
+          - bmh_patch.spec.bootMode == "UEFI"
+          - bmh_patch.spec.image.url == "https://example.com/image.qcow2"
+          - bmh_patch.spec.image.checksum == "deadbeef1234"
+          - bmh_patch.spec.image.checksumType == "md5"
+          - bmh_patch.spec.networkData.name == "test-bmh-network-data"
+          - bmh_patch.spec.userData.name == "test-bmh-user-data"
+          - bmh_patch.spec.metaData.name == "test-bmh-meta-data"
+        fail_msg: >-
+          A false secure_boot_requested must select UEFI without dropping
+          unrelated request fields
+
+    - name: Clear the Secure Boot request to model legacy absence
+      ansible.builtin.set_fact:
+        secure_boot_requested: null
+
+    - name: Rebuild BMH patch without a Secure Boot request
+      ansible.builtin.include_role:
+        name: osac.templates.bm_host_provisioning
+        tasks_from: build_bmh_patch.yaml
+
+    - name: Assert legacy absence selects UEFI
+      ansible.builtin.assert:
+        that:
+          - bmh_patch.spec.bootMode == "UEFI"
+        fail_msg: >-
+          Legacy absence of secure_boot_requested must select ordinary UEFI
+
+- name: OpenStack instance_info Construction - Secure Boot request mapping
+  hosts: localhost
+  gather_facts: false
+
+  tasks:
+    - name: Test Secure Boot - set template params with hash checksum and a conflicting request key
+      ansible.builtin.set_fact:
+        template_params:
+          imageURL: "https://example.com/image.qcow2"
+          imageChecksum: "deadbeef1234"
+          checksumType: "md5"
+          rootGb: "40"
+          secure_boot_requested: false
+        secure_boot_requested: true
+
+    - name: Build instance_info with a true Secure Boot request
+      ansible.builtin.include_role:
+        name: osac.templates.bm_host_provisioning
+        tasks_from: build_openstack_instance_info.yaml
+
+    - name: Assert true request adds the secure capability and preserves fields
+      ansible.builtin.assert:
+        that:
+          - node_instance_info.capabilities.secure_boot == "true"
+          - node_instance_info.image_source == "https://example.com/image.qcow2"
+          - node_instance_info.image_os_hash_algo == "md5"
+          - node_instance_info.image_os_hash_value == "deadbeef1234"
+          - node_instance_info.root_gb == 40
+        fail_msg: >-
+          A true secure_boot_requested must add the Ironic secure boot
+          capability without dropping unrelated instance_info fields
+
+    - name: Test Secure Boot - set template params with fallback checksum and a conflicting request key
+      ansible.builtin.set_fact:
+        template_params:
+          imageURL: "https://example.com/image.qcow2"
+          imageChecksum: "deadbeef1234"
+          secure_boot_requested: true
+        secure_boot_requested: false
+
+    - name: Build instance_info with a false Secure Boot request
+      ansible.builtin.include_role:
+        name: osac.templates.bm_host_provisioning
+        tasks_from: build_openstack_instance_info.yaml
+
+    - name: Assert false request omits the capability and preserves fields
+      ansible.builtin.assert:
+        that:
+          - "'capabilities' not in node_instance_info"
+          - node_instance_info.image_source == "https://example.com/image.qcow2"
+          - node_instance_info.image_checksum == "deadbeef1234"
+          - "'image_os_hash_algo' not in node_instance_info"
+          - "'root_gb' not in node_instance_info"
+        fail_msg: >-
+          A false secure_boot_requested must omit the Ironic secure boot
+          capability without dropping unrelated instance_info fields
+
+    - name: Clear the Secure Boot request to model legacy absence
+      ansible.builtin.set_fact:
+        secure_boot_requested: null
+
+    - name: Build instance_info without a Secure Boot request
+      ansible.builtin.include_role:
+        name: osac.templates.bm_host_provisioning
+        tasks_from: build_openstack_instance_info.yaml
+
+    - name: Assert legacy absence omits the capability
+      ansible.builtin.assert:
+        that:
+          - "'capabilities' not in node_instance_info"
+        fail_msg: >-
+          Legacy absence of secure_boot_requested must omit the Ironic
+          secure boot capability

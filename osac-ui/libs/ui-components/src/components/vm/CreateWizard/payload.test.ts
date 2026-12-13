@@ -33,7 +33,8 @@ const vmCatalogItem: ComputeInstanceCatalogItem = {
     id: 'tpl-rhel-9',
     name: 'tpl-rhel-9',
     project: '',
-    shared: false,
+    tenant: 'foo',
+    shared: true,
   },
   published: true,
   templateParameters: {},
@@ -395,12 +396,14 @@ describe('buildComputeInstanceCreatePayload — useDefaultNetwork', () => {
 
     const payload = buildComputeInstanceCreatePayload(values, vmCatalogItem);
 
+    expect(payload.spec?.networkAttachments).toHaveLength(1);
     expect(payload.spec?.networkAttachments).toEqual([
       {
         subnet: { id: 'subnet-1' },
         securityGroups: [{ id: 'sg-1' }],
       },
     ]);
+    expect(payload.spec?.networkAttachments?.[0]).not.toHaveProperty('primary');
   });
 
   it('omits networkAttachments when useDefaultNetwork is false but subnet is empty', () => {
@@ -441,7 +444,7 @@ describe('getComputeInstanceInitialValues — instance type', () => {
         instanceType: {
           behavior: {
             case: 'editable',
-            value: { defaultValue: { id: 'it-small', name: 'u1-small', shared: true } },
+            value: { defaultValue: { id: 'it-small', name: 'u1-small', tenant: 'shared' } },
           },
         },
       },
@@ -460,7 +463,7 @@ describe('getComputeInstanceInitialValues — instance type', () => {
         instanceType: {
           behavior: {
             case: 'locked',
-            value: { id: 'it-small', name: 'u1-small', shared: true },
+            value: { id: 'it-small', name: 'u1-small', tenant: 'shared' },
           },
         },
       },

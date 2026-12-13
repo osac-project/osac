@@ -89,7 +89,12 @@ pipeline enforces the maturity it implies:
 
 "OSAC vX.Y.Z" means a specific, tested combination of component versions —
 recorded in the published chart's `Chart.lock` and in that run's release
-notes/Slack summary, not implied by the number itself.
+notes/Slack summary. Since `0.4.0` the umbrella chart and every bundled
+subchart normally share one version, so `helm show chart` usually reports
+`X.Y.Z` for the umbrella and for each subchart it bundles. Each component is
+still tagged and published on its own and only gets a new version when it is
+bumped, though, so a later patch release can carry an older subchart version —
+`Chart.lock` records what a release actually bundles.
 
 `osac-ui` is a mono-repo component like every other one here — built,
 tested, tagged, and published by this same pipeline, with its own
@@ -380,12 +385,9 @@ assume Helm upgrades CRDs automatically. Maintainers should add verified
 release-specific upgrade or migration notes when applicable; do not invent
 an upgrade path from version numbers alone.
 
-Release automation changes have offline regression coverage in the required
-pre-commit CI job. Run the same tests locally without publishing anything:
-
-```sh
-uv run --no-project --with pyyaml==6.0.3 python -m unittest discover -s .github/scripts -p test_umbrella_release.py -v
-```
+For release automation changes, follow the focused validation and publication
+boundaries in [the release automation guide](testing/release-automation.md).
+Do not publish artifacts merely to validate a documentation or workflow edit.
 
 ## Releasing a new component version
 

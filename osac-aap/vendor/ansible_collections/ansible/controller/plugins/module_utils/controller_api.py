@@ -609,18 +609,11 @@ class ControllerAPIModule(ControllerModule):
         # ----------------------------------------------------------------
         max_retries = self.max_retries
         backoff_factor = self.retry_backoff_factor
-        last_response = None
 
         for attempt in range(max_retries + 1):  # attempt 0 = first try
 
             if attempt > 0:
                 sleep_time = (backoff_factor ** (attempt - 1)) * (0.5 + random.random())
-                self.warn(
-                    'Retrying {0} {1} (attempt {2}/{3}) after {4}s due to status {5}'.format(
-                        method, url.path, attempt, max_retries, sleep_time,
-                        last_response if last_response else 'connection error'
-                    )
-                )
                 time.sleep(sleep_time)
             try:
                 response = self.session.open(
@@ -638,7 +631,6 @@ class ControllerAPIModule(ControllerModule):
 
             except (ConnectionError) as con_err:
                 # Connection errors may be transient — retry if we have attempts left
-                last_response = 'ConnectionError'
                 if attempt < max_retries:
                     continue
                 self.fail_json(msg="There was a network error of some kind trying to connect to your host ({0}): {1}.".format(url.netloc, con_err))

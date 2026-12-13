@@ -203,11 +203,12 @@ var _ = Describe("buildSpec", func() {
 				computeInstance: privatev1.ComputeInstance_builder{
 					Id: "test-explicit-fields",
 					Spec: privatev1.ComputeInstanceSpec_builder{
-						Template:     &privatev1.ComputeInstanceTemplateReference{Name: template},
-						InstanceType: &privatev1.InstanceTypeReference{Name: "standard-4-8"},
-						RunStrategy:  privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS.Enum(),
-						SshKey:       privatev1.SecretReference_builder{Id: "test-ssh-key", Name: "login"}.Build(),
-						DiskImage:    &privatev1.DiskImageReference{Id: "test-disk-image"},
+						UserDataSource: privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+						Template:       &privatev1.ComputeInstanceTemplateReference{Name: template},
+						InstanceType:   &privatev1.InstanceTypeReference{Name: "standard-4-8"},
+						RunStrategy:    privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS.Enum(),
+						SshKey:         privatev1.SecretReference_builder{Id: "test-ssh-key", Name: "login"}.Build(),
+						DiskImage:      &privatev1.DiskImageReference{Id: "test-disk-image"},
 						BootDisk: privatev1.ComputeInstanceDisk_builder{
 							SizeGib:     proto.Int32(20),
 							StorageTier: privatev1.StorageTierReference_builder{Name: "fast"}.Build(),
@@ -227,9 +228,8 @@ var _ = Describe("buildSpec", func() {
 						},
 					}.Build(),
 				}.Build(),
-				userDataSecretName: "test-explicit-fields-user-data",
-				hubNamespace:       hubNamespace,
-				hubClient:          fakeClient,
+				hubNamespace: hubNamespace,
+				hubClient:    fakeClient,
 			}
 
 			spec, err := task.buildSpec(ctx)
@@ -761,23 +761,14 @@ var _ = Describe("registered SSH key resolution", func() {
 		Entry("with another error", status.Error(codes.Unavailable, "database unavailable"), false),
 	)
 
-	It("marks initial reconciliation failed when the registered Secret is gone", func() {
-		const (
-			instanceID   = "new-vm-with-deleted-key"
-			hubID        = "initial-ssh-key-hub"
-			hubNamespace = "initial-ssh-key-hub-ns"
-		)
-		ctx := context.Background()
-		ctrl := gomock.NewController(GinkgoT())
-		DeferCleanup(ctrl.Finish)
-
+	newRunner := func(ctrl *gomock.Controller, secretsErr error) (*function, *privatev1.ComputeInstance, *MockComputeInstancesClient) {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 		hubClient := fake.NewClientBuilder().WithScheme(scheme).Build()
 		hubCache := controllers.NewMockHubCache(ctrl)
 		hubCache.EXPECT().
-			Get(gomock.Any(), hubID).
-			Return(&controllers.HubEntry{Namespace: hubNamespace, Client: hubClient}, nil)
+			Get(gomock.Any(), "ssh-key-hub").
+			Return(&controllers.HubEntry{Namespace: "ssh-key-hub-ns", Client: hubClient}, nil)
 		instanceTypesClient := NewMockInstanceTypesClient(ctrl)
 		instanceTypesClient.EXPECT().
 			Get(gomock.Any(), gomock.Any()).
@@ -789,16 +780,10 @@ var _ = Describe("registered SSH key resolution", func() {
 		secretsClient := NewMockSecretsClient(ctrl)
 		secretsClient.EXPECT().
 			Get(gomock.Any(), gomock.Any()).
-			Return(nil, status.Error(codes.NotFound, "Secret is gone"))
+			Return(nil, secretsErr)
 		computeInstancesClient := NewMockComputeInstancesClient(ctrl)
-		computeInstancesClient.EXPECT().
-			Update(gomock.Any(), gomock.Any(), gomock.Any()).
-			DoAndReturn(func(_ context.Context, request *privatev1.ComputeInstancesUpdateRequest, _ ...grpc.CallOption) (*privatev1.ComputeInstancesUpdateResponse, error) {
-				return privatev1.ComputeInstancesUpdateResponse_builder{Object: request.GetObject()}.Build(), nil
-			})
-
 		computeInstance := privatev1.ComputeInstance_builder{
-			Id: instanceID,
+			Id: "ci-ssh-key-run-test",
 			Metadata: privatev1.Metadata_builder{
 				Finalizers: []string{finalizers.Controller},
 				Tenant:     "tenant-a",
@@ -807,11 +792,11 @@ var _ = Describe("registered SSH key resolution", func() {
 				Template:     privatev1.ComputeInstanceTemplateReference_builder{Id: "osac.templates.ocp_virt_vm"}.Build(),
 				InstanceType: privatev1.InstanceTypeReference_builder{Id: "small"}.Build(),
 				RunStrategy:  privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS.Enum(),
-				SshKey:       privatev1.SecretReference_builder{Id: "deleted-secret", Name: "login"}.Build(),
+				SshKey:       privatev1.SecretReference_builder{Id: "secret-id", Name: "login"}.Build(),
 			}.Build(),
 			Status: privatev1.ComputeInstanceStatus_builder{
 				State: privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
-				Hub:   hubID,
+				Hub:   "ssh-key-hub",
 			}.Build(),
 		}.Build()
 		reconciler := &function{
@@ -822,8 +807,20 @@ var _ = Describe("registered SSH key resolution", func() {
 			secretsClient:          secretsClient,
 			maskCalculator:         masks.NewCalculator().Build(),
 		}
+		return reconciler, computeInstance, computeInstancesClient
+	}
 
-		err := reconciler.run(ctx, computeInstance)
+	It("marks initial reconciliation failed when the registered Secret is gone", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		reconciler, computeInstance, instances := newRunner(ctrl, status.Error(codes.NotFound, "Secret is gone"))
+		instances.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, request *privatev1.ComputeInstancesUpdateRequest, _ ...grpc.CallOption) (*privatev1.ComputeInstancesUpdateResponse, error) {
+				return privatev1.ComputeInstancesUpdateResponse_builder{Object: request.GetObject()}.Build(), nil
+			})
+
+		err := reconciler.run(context.Background(), computeInstance)
 		Expect(err).To(MatchError(ContainSubstring("Secret is gone")))
 		Expect(controllers.IsConflict(err)).To(BeFalse())
 		Expect(computeInstance.GetStatus().GetState()).To(
@@ -840,7 +837,31 @@ var _ = Describe("registered SSH key resolution", func() {
 		Expect(provisioned.GetReason()).To(Equal("SecretNotFound"))
 	})
 
-	DescribeTable("classifies SSH key lookup failures", func(code codes.Code, permanent bool, reason string) {
+	It("requeues retryable SSH-key resolution failures without persisting status", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		reconciler, computeInstance, instances := newRunner(ctrl, status.Error(codes.Unavailable, "api unavailable"))
+		instances.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+		err := reconciler.run(context.Background(), computeInstance)
+		Expect(err).To(MatchError(ContainSubstring("api unavailable")))
+		// The wrapped error still carries the resolution failure and its reason.
+		var secretErr *controllers.SSHKeyResolutionError
+		Expect(errors.As(err, &secretErr)).To(BeTrue())
+		Expect(secretErr.Reason).To(Equal(controllers.SSHKeyResolutionReasonSecretUnavailable))
+		// OSAC-7245: run() wraps the retryable failure so the shared
+		// reconciler schedules a bounded retry instead of waiting for an
+		// unrelated event or the periodic sync.
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		var retryable interface{ RequeueAfter() time.Duration }
+		Expect(errors.As(err, &retryable)).To(BeTrue())
+		Expect(retryable.RequeueAfter()).To(Equal(controllers.SSHKeyResolutionRetryDelay))
+		// The prior status is preserved while the retryable failure is retried.
+		Expect(computeInstance.GetStatus().GetState()).To(
+			Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING))
+	})
+
+	DescribeTable("forwards SSH-key lookup failure reasons", func(code codes.Code, reason string) {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		t := newTask(ctrl, privatev1.Secret_builder{
@@ -851,14 +872,13 @@ var _ = Describe("registered SSH key resolution", func() {
 		err := t.addExplicitFields(context.Background(), &osacv1alpha1.ComputeInstanceSpec{})
 		var resolutionErr *controllers.SSHKeyResolutionError
 		Expect(errors.As(err, &resolutionErr)).To(BeTrue())
-		Expect(resolutionErr.Permanent).To(Equal(permanent))
 		Expect(resolutionErr.Reason).To(Equal(reason))
+		// The resolver classifies only; run() decides the retry policy. The
+		// full code-to-reason matrix lives in the controllers suite.
+		Expect(controllers.IsRequeueable(err)).To(BeFalse())
 	},
-		Entry("not found", codes.NotFound, true, "SecretNotFound"),
-		Entry("invalid", codes.InvalidArgument, true, "SecretInvalid"),
-		Entry("unavailable", codes.Unavailable, false, ""),
-		Entry("deadline", codes.DeadlineExceeded, false, ""),
-		Entry("canceled", codes.Canceled, false, ""),
+		Entry("not found", codes.NotFound, controllers.SSHKeyResolutionReasonSecretNotFound),
+		Entry("unavailable", codes.Unavailable, controllers.SSHKeyResolutionReasonSecretUnavailable),
 	)
 
 	DescribeTable("classifies invalid SSH key Secrets as permanent", func(secret *privatev1.Secret) {
@@ -869,8 +889,8 @@ var _ = Describe("registered SSH key resolution", func() {
 		err := t.addExplicitFields(context.Background(), &osacv1alpha1.ComputeInstanceSpec{})
 		var resolutionErr *controllers.SSHKeyResolutionError
 		Expect(errors.As(err, &resolutionErr)).To(BeTrue())
-		Expect(resolutionErr.Permanent).To(BeTrue())
 		Expect(resolutionErr.Reason).To(Equal("SecretInvalid"))
+		Expect(controllers.IsRequeueable(err)).To(BeFalse())
 	},
 		Entry("wrong Secret type", privatev1.Secret_builder{
 			Type: privatev1.SecretType_SECRET_TYPE_VALUE,
@@ -911,8 +931,8 @@ var _ = Describe("registered SSH key resolution", func() {
 		err := t.addExplicitFields(context.Background(), &osacv1alpha1.ComputeInstanceSpec{})
 		var resolutionErr *controllers.SSHKeyResolutionError
 		Expect(errors.As(err, &resolutionErr)).To(BeTrue())
-		Expect(resolutionErr.Permanent).To(BeTrue())
 		Expect(resolutionErr.Reason).To(Equal("SecretInvalid"))
+		Expect(controllers.IsRequeueable(err)).To(BeFalse())
 	})
 })
 
@@ -2479,9 +2499,8 @@ var _ = Describe("ensureUserDataSecret", func() {
 					UserDataSource: privatev1.UserDataSource_builder{Inline: new("#cloud-config\npackages:\n  - vim")}.Build(),
 				}.Build(),
 			}.Build(),
-			hubNamespace:       hubNamespace,
-			hubClient:          fakeClient,
-			userDataSecretName: ciID + userDataSecretSuffix,
+			hubNamespace: hubNamespace,
+			hubClient:    fakeClient,
 		}
 
 		err := t.ensureUserDataSecret(ctx, owner)
@@ -2496,7 +2515,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		stringData, _, _ := unstructured.NestedMap(secret.Object, "stringData")
-		Expect(stringData[userDataSecretKey]).To(Equal("#cloud-config\npackages:\n  - vim"))
+		Expect(stringData[controllers.UserDataSecretKey]).To(Equal("#cloud-config\npackages:\n  - vim"))
 
 		Expect(secret.GetLabels()[labels.ComputeInstanceUuid]).To(Equal(ciID))
 
@@ -2507,50 +2526,58 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(ownerRefs[0].Kind).To(Equal("ComputeInstance"))
 	})
 
-	It("should create a Secret from a referenced OSAC Secret", func() {
+	It("migrates the projected inline reference to Fulfillment without retrieving or staging its payload", func() {
+		const hubID = "user-data-hub"
 		ctrl := gomock.NewController(GinkgoT())
-		secretsClient := NewMockSecretsClient(ctrl)
-		secretsClient.EXPECT().Get(gomock.Any(), gomock.Any()).DoAndReturn(
-			func(_ context.Context, request *privatev1.SecretsGetRequest, _ ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
-				Expect(request.GetId()).To(Equal("source-secret-id"))
-				return privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
-					Data: map[string][]byte{userDataSecretKey: []byte("referenced-data")},
-				}.Build()}.Build(), nil
-			},
-		)
+		owner.Labels = map[string]string{labels.ComputeInstanceUuid: ciID}
+		owner.Spec.UserDataSecretRef = &corev1.LocalObjectReference{Name: ciID + userDataSecretSuffix}
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 		Expect(corev1.AddToScheme(scheme)).To(Succeed())
-		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
+		hubClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(owner).Build()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), hubID).
+			Return(&controllers.HubEntry{Namespace: hubNamespace, Client: hubClient}, nil).Times(2)
+		instanceTypes := NewMockInstanceTypesClient(ctrl)
+		instanceTypes.EXPECT().Get(gomock.Any(), gomock.Any()).
+			Return(privatev1.InstanceTypesGetResponse_builder{
+				Object: privatev1.InstanceType_builder{
+					Spec: privatev1.InstanceTypeSpec_builder{Vcpus: 2, MemoryGib: 4}.Build(),
+				}.Build(),
+			}.Build(), nil).Times(2)
 		t := &task{
-			r: &function{logger: logger, secretsClient: secretsClient},
-			computeInstance: privatev1.ComputeInstance_builder{Id: ciID, Spec: privatev1.ComputeInstanceSpec_builder{
-				UserDataSource: privatev1.UserDataSource_builder{Secret: privatev1.SecretLocalReference_builder{Id: "source-secret-id"}.Build()}.Build(),
-			}.Build()}.Build(),
-			hubNamespace: hubNamespace, hubClient: fakeClient, userDataSecretName: ciID + userDataSecretSuffix,
+			r: &function{logger: logger, hubCache: hubCache, instanceTypesClient: instanceTypes, secretsClient: NewMockSecretsClient(ctrl)},
+			computeInstance: privatev1.ComputeInstance_builder{
+				Id: ciID,
+				Metadata: privatev1.Metadata_builder{
+					Tenant:     "tenant-a",
+					Finalizers: []string{finalizers.Controller},
+				}.Build(),
+				Spec: privatev1.ComputeInstanceSpec_builder{
+					Template:     privatev1.ComputeInstanceTemplateReference_builder{Id: "osac.templates.ocp_virt_vm"}.Build(),
+					InstanceType: &privatev1.InstanceTypeReference{Name: "standard-2-4"},
+					UserDataSource: privatev1.UserDataSource_builder{
+						Secret: privatev1.SecretLocalReference_builder{Id: "source-secret-id"}.Build(),
+					}.Build(),
+				}.Build(),
+				Status: privatev1.ComputeInstanceStatus_builder{Hub: hubID}.Build(),
+			}.Build(),
 		}
-		Expect(t.ensureUserDataSecret(ctx, owner)).To(Succeed())
-		secret := &corev1.Secret{}
-		Expect(fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: ciID + userDataSecretSuffix}, secret)).To(Succeed())
-		Expect(secret.StringData[userDataSecretKey]).To(Equal("referenced-data"))
-	})
-
-	It("should reject a referenced OSAC Secret without userdata", func() {
-		ctrl := gomock.NewController(GinkgoT())
-		secretsClient := NewMockSecretsClient(ctrl)
-		secretsClient.EXPECT().Get(gomock.Any(), gomock.Any()).Return(
-			privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{Data: map[string][]byte{"other": []byte("value")}}.Build()}.Build(), nil)
-		t := &task{r: &function{logger: logger, secretsClient: secretsClient},
-			computeInstance: privatev1.ComputeInstance_builder{Spec: privatev1.ComputeInstanceSpec_builder{
-				UserDataSource: privatev1.UserDataSource_builder{Secret: privatev1.SecretLocalReference_builder{Id: "source-secret-id"}.Build()}.Build(),
-			}.Build()}.Build(), userDataSecretName: ciID + userDataSecretSuffix}
-		Expect(t.ensureUserDataSecret(ctx, owner)).To(MatchError(ContainSubstring("missing non-empty data")))
+		for range 2 {
+			Expect(t.update(ctx)).To(Succeed())
+			stored := &osacv1alpha1.ComputeInstance{}
+			Expect(hubClient.Get(ctx, clnt.ObjectKeyFromObject(owner), stored)).To(Succeed())
+			Expect(stored.Spec.UserDataFulfillmentSecretRef).To(Equal(&osacv1alpha1.FulfillmentSecretReference{ID: "source-secret-id"}))
+			Expect(stored.Spec.UserDataSecretRef).To(BeNil())
+		}
+		stagedSecret := clnt.ObjectKey{Namespace: hubNamespace, Name: ciID + userDataSecretSuffix}
+		Expect(apierrors.IsNotFound(hubClient.Get(ctx, stagedSecret, &corev1.Secret{}))).To(BeTrue())
 	})
 
 	It("should preserve user data when Secret already exists", func() {
 		existingSecret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: ciID + userDataSecretSuffix},
-			StringData: map[string]string{userDataSecretKey: "old-data"},
+			StringData: map[string]string{controllers.UserDataSecretKey: "old-data"},
 		}
 
 		scheme := runtime.NewScheme()
@@ -2569,16 +2596,15 @@ var _ = Describe("ensureUserDataSecret", func() {
 					UserDataSource: privatev1.UserDataSource_builder{Inline: new("some-data")}.Build(),
 				}.Build(),
 			}.Build(),
-			hubNamespace:       hubNamespace,
-			hubClient:          fakeClient,
-			userDataSecretName: ciID + userDataSecretSuffix,
+			hubNamespace: hubNamespace,
+			hubClient:    fakeClient,
 		}
 
 		err := t.ensureUserDataSecret(ctx, owner)
 		Expect(err).ToNot(HaveOccurred())
 		secret := &corev1.Secret{}
 		Expect(fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: ciID + userDataSecretSuffix}, secret)).To(Succeed())
-		Expect(secret.StringData[userDataSecretKey]).To(Equal("old-data"))
+		Expect(secret.StringData[controllers.UserDataSecretKey]).To(Equal("old-data"))
 	})
 
 	It("should propagate error when Secret creation fails", func() {
@@ -2602,9 +2628,8 @@ var _ = Describe("ensureUserDataSecret", func() {
 					UserDataSource: privatev1.UserDataSource_builder{Inline: new("some-data")}.Build(),
 				}.Build(),
 			}.Build(),
-			hubNamespace:       hubNamespace,
-			hubClient:          fakeClient,
-			userDataSecretName: ciID + userDataSecretSuffix,
+			hubNamespace: hubNamespace,
+			hubClient:    fakeClient,
 		}
 
 		err := t.ensureUserDataSecret(ctx, owner)
@@ -2612,7 +2637,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(err.Error()).To(ContainSubstring("create failed"))
 	})
 
-	It("should not create a Secret when userDataSecretName is empty", func() {
+	It("should not create a Secret when user data is absent", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 		Expect(corev1.AddToScheme(scheme)).To(Succeed())

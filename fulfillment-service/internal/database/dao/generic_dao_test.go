@@ -143,6 +143,33 @@ var _ = Describe("Generic DAO", func() {
 		createProject(ctx, "my-tenant", "my-project")
 	})
 
+	It("sets and clears a local variable in the mutation's PostgreSQL transaction", func() {
+		var value any = "O'Reilly"
+		generic, err := NewGenericDAO[*testsv1.Object]().
+			SetLogger(logger).
+			SetTenancyLogic(tenancy).
+			AddLocalVariable("test", func(context.Context) (any, error) { return value, nil }).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		response, err := generic.Create().SetObject(testsv1.Object_builder{
+			Metadata: testsv1.Metadata_builder{Tenant: "my-tenant", Name: "my-object"}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		var stored string
+		readSetting := func() string {
+			Expect(tx.QueryRow(ctx, "select current_setting($1, true)", "osac.test").Scan(&stored)).To(Succeed())
+			return stored
+		}
+		Expect(readSetting()).To(Equal("O'Reilly"))
+
+		value = (*string)(nil)
+		_, err = generic.Update().SetObject(response.GetObject()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(readSetting()).To(BeEmpty())
+	})
+
 	Describe("Creation", func() {
 		It("Can be built if all the required parameters are set", func() {
 			generic, err := NewGenericDAO[*testsv1.Object]().
@@ -693,10 +720,18 @@ var _ = Describe("Generic DAO", func() {
 			object := response.GetObject()
 
 			// Delete the object:
-			_, err = generic.Delete().
+			deleteResponse, err := generic.Delete().
 				SetId(object.GetId()).
 				Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
+
+			// Verify that the response contains the deleted object with its deletion timestamp
+			// set, even though the deletion was immediate:
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMyString()).To(Equal("my value"))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Verify that the object has been deleted and the data copied to the archive table:
 			row := tx.QueryRow(ctx, `select count(*) from objects where id = $1`, object.GetId())
@@ -764,10 +799,18 @@ var _ = Describe("Generic DAO", func() {
 			object := response.GetObject()
 
 			// Delete the object:
-			_, err = generic.Delete().
+			deleteResponse, err := generic.Delete().
 				SetId(object.GetId()).
 				Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
+
+			// Verify that the response contains the deleted object, still carrying its
+			// finalizers and its newly set deletion timestamp:
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetFinalizers()).To(ConsistOf("a"))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Verify that it hasn't been archived:
 			row := tx.QueryRow(ctx, `select count(*) from archived_objects where id = $1`, object.GetId())
@@ -1562,6 +1605,53 @@ var _ = Describe("Generic DAO", func() {
 				SetTenancyLogic(tenancy).Build()
 			Expect(err).ToNot(HaveOccurred())
 		})
+
+		DescribeTable("Filters repeated messages with exists", func(filter string, expected []string) {
+			for _, object := range []*testsv1.Object{
+				testsv1.Object_builder{Id: "a", MyString: "yes", MyRepeated: []*testsv1.Object{
+					testsv1.Object_builder{MyString: "yes", MyInt32: 1, MyRepeated: []*testsv1.Object{
+						testsv1.Object_builder{MyString: "deep"}.Build(),
+					}}.Build(),
+					testsv1.Object_builder{MyString: "no", MyInt32: 2}.Build(),
+				}}.Build(),
+				testsv1.Object_builder{Id: "b", MyRepeated: []*testsv1.Object{
+					testsv1.Object_builder{MyString: "yes"}.Build(),
+					testsv1.Object_builder{MyString: "again"}.Build(),
+					testsv1.Object_builder{MyString: "yes"}.Build(),
+				}}.Build(),
+				testsv1.Object_builder{Id: "c", MyRepeated: []*testsv1.Object{}}.Build(),
+				testsv1.Object_builder{Id: "d"}.Build(),
+			} {
+				object.SetMetadata(testsv1.Metadata_builder{Tenant: "my-tenant", Name: object.GetId()}.Build())
+				_, err := objectsDao.Create().SetObject(object).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+			}
+			response, err := objectsDao.List().SetFilter(filter).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			var ids []string
+			for _, object := range response.GetItems() {
+				ids = append(ids, object.GetId())
+			}
+			Expect(ids).To(ConsistOf(expected))
+			Expect(response.GetTotal()).To(Equal(int32(len(expected)))) // #nosec G115 -- bounded test fixture
+		},
+			Entry("match without duplicate rows", `this.my_repeated.exists(x, x.my_string == 'yes')`, []string{"a", "b"}),
+			Entry("nonmatch", `this.my_repeated.exists(x, x.my_string == 'missing')`, []string{}),
+			Entry("empty and absent arrays", `!this.my_repeated.exists(x, true)`, []string{"c", "d"}),
+			Entry("same element conjunction", `this.my_repeated.exists(x, x.my_string == 'yes' && x.my_int32 == 2)`, []string{}),
+			Entry("disjunction", `this.my_repeated.exists(x, x.my_string == 'yes' || x.my_string == 'no')`, []string{"a", "b"}),
+			Entry("numeric predicate", `this.my_repeated.exists(x, x.my_int32 > 0)`, []string{"a"}),
+			Entry("negated predicate", `this.my_repeated.exists(x, !(x.my_string == 'yes'))`, []string{"a", "b"}),
+			Entry("outer field correlation", `this.my_repeated.exists(x, x.my_string == this.my_string)`, []string{"a"}),
+			Entry("nested shadowing", `this.my_repeated.exists(x, x.my_repeated.exists(x, x.my_string == 'deep') && x.my_string == 'yes')`, []string{"a"}),
+			Entry("outer iterator correlation", `this.my_repeated.exists(x, x.my_repeated.exists(y, x.my_string == 'yes' && y.my_string == 'deep'))`, []string{"a"}),
+			Entry("sibling scopes", `this.my_repeated.exists(x, x.my_string == 'yes') && this.my_repeated.exists(x, x.my_string == 'no')`, []string{"a"}),
+			Entry("shadowing this", `this.my_repeated.exists(this, this.my_string == 'yes')`, []string{"a", "b"}),
+			Entry("shadowing now", `this.my_repeated.exists(now, now.my_string == 'yes')`, []string{"a", "b"}),
+			Entry("presence predicate", `this.my_repeated.exists(x, has(x.my_repeated))`, []string{"a"}),
+			Entry("null predicate under negation", `!this.my_repeated.exists(x, x.my_msg.my_string == 'missing')`, []string{"a", "b", "c", "d"}),
+			Entry("SQL literal escaping", `this.my_repeated.exists(x, x.my_string == "x' OR true --")`, []string{}),
+		)
 
 		It("Filters by identifier", func() {
 			for i := range 10 {
@@ -2375,11 +2465,11 @@ var _ = Describe("Generic DAO", func() {
 				}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			filterSQL, err := clusterDao.filterTranslator.Translate(ctx, `this.metadata.labels['ordinary'] == 'visible'`)
+			filterSQL, filterArgs, err := clusterDao.filterTranslator.Translate(ctx, `this.metadata.labels['ordinary'] == 'visible'`, 0)
 			Expect(err).ToNot(HaveOccurred())
 			_, err = tx.Exec(ctx, `set local enable_seqscan = off`)
 			Expect(err).ToNot(HaveOccurred())
-			rows, err := tx.Query(ctx, `explain select id from clusters where `+filterSQL)
+			rows, err := tx.Query(ctx, `explain select id from clusters where `+filterSQL, filterArgs...)
 			Expect(err).ToNot(HaveOccurred())
 			defer rows.Close()
 			var queryPlan strings.Builder

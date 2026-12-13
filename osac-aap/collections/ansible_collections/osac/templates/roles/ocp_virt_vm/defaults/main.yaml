@@ -7,6 +7,18 @@ guest_os_family: linux
 default_vm_internal_network: "hypershift"
 default_vm_storage_class: "nfs-client"
 default_vm_labels: "{{ {compute_instance_label: compute_instance_name} }}"
+vm_has_user_data: >-
+  {{ vm_user_data_secret_ref | default('') | length > 0
+     or vm_user_data_fulfillment_secret_id | default('') | length > 0 }}
+vm_user_data_workload_secret_name: "{{ compute_instance_name ~ ('-sysprep' if guest_os_family == 'windows' else '-user-data') }}"
+vm_user_data_workload_key: "{{ 'Unattend.xml' if guest_os_family == 'windows' else 'userdata' }}"
+vm_user_data_tenant: "{{ (compute_instance.metadata.annotations | default({}, true)).get('osac.openshift.io/tenant', '') | default('', true) }}"
+vm_user_data_owner: "{{ compute_instance.metadata.uid | default('', true) }}"
+vm_user_data_workload_annotations: >-
+  {{ {'osac.openshift.io/tenant': vm_user_data_tenant,
+      'osac.openshift.io/owner-reference': vm_user_data_owner,
+      'osac.openshift.io/fulfillment-user-data-secret-id': vm_user_data_fulfillment_secret_id | default('')}
+     | dict2items | rejectattr('value', 'equalto', '') | items2dict }}
 
 # Setup the defaults described in the arg_specs (Linux profile).
 default_arg_specs:

@@ -5,6 +5,7 @@ import { WizardStep } from '@patternfly/react-core';
 import type { ClusterCatalogItem } from '@osac/types';
 import { ClusterCatalogItems, ClusterTemplates } from '@osac/types';
 
+import CatalogAddOnOperatorsStep from './CatalogAddOnOperatorsStep';
 import ClusterCatalogConfigurationStep from './ClusterCatalogConfigurationStep';
 import ClusterCatalogNetworkingStep from './ClusterCatalogNetworkingStep';
 import ClusterCatalogReviewStep from './ClusterCatalogReviewStep';
@@ -67,10 +68,10 @@ const ClusterCatalogItemWizard = ({ item }: ClusterCatalogItemWizardProps) => {
     try {
       if (item) {
         await updateAsync(buildClusterCatalogItemUpdateRequest(item, values));
-        navigate(`/catalog/cluster/${item.id}`);
+        navigate(`/catalog/clusters/${item.id}`);
       } else {
         const resp = await createAsync({ object: buildClusterCatalogItemCreatePayload(values) });
-        navigate(resp.object?.id ? `/catalog/cluster/${resp.object.id}` : '/catalog');
+        navigate(resp.object?.id ? `/catalog/clusters/${resp.object.id}` : '/catalog/clusters');
       }
     } catch {
       // nothing to do, tanstack handles the error
@@ -108,6 +109,9 @@ const ClusterCatalogItemWizard = ({ item }: ClusterCatalogItemWizardProps) => {
       </WizardStep>
       <WizardStep id="configuration" name={t('Configuration')}>
         {currentStep === 'configuration' && <ClusterCatalogConfigurationStep />}
+      </WizardStep>
+      <WizardStep id="add-on-operators" name={t('Add-on operators')}>
+        {currentStep === 'add-on-operators' && <CatalogAddOnOperatorsStep />}
       </WizardStep>
       <WizardStep id="networking" name={t('Networking')}>
         {currentStep === 'networking' && <ClusterCatalogNetworkingStep />}

@@ -140,7 +140,6 @@ EXAMPLES = r"""
 """
 
 from ansible.errors import AnsibleLookupError
-from ansible.module_utils.common.text.converters import to_native
 
 from ansible_collections.amazon.aws.plugins.module_utils.tagging import boto3_tag_list_to_ansible_dict
 from ansible_collections.amazon.aws.plugins.plugin_utils.lookup import AWSLookupBase
@@ -205,11 +204,11 @@ class LookupModule(AWSLookupBase):
             paramlist = self.get_path_parameters(term, ssm_dict)
             self._process_parameter_names(paramlist, term)
 
-            self.v_log(4, f"aws_ssm path lookup returned: {to_native(paramlist)}")
+            self.v_log(4, f"aws_ssm path lookup returned {len(paramlist)} parameter(s)")
 
             ret.append(boto3_tag_list_to_ansible_dict(paramlist, tag_name_key_name="Name", tag_value_key_name="Value"))
 
-        self.v_log(4, f"aws_ssm path lookup returning: {to_native(ret)} ")
+        self.v_log(4, f"aws_ssm path lookup returned results for {len(ret)} path(s)")
         return ret
 
     def _lookup_by_name(self, ssm_dict, terms):
@@ -226,7 +225,7 @@ class LookupModule(AWSLookupBase):
         if ret and all(v is None for v in ret):
             ret = []
 
-        self.v_log(4, f"aws_ssm name lookup returning: {to_native(ret)} ")
+        self.v_log(4, f"aws_ssm name lookup returned {len(ret)} value(s)")
         return ret
 
     @LookupErrorHandler.handle_lookup_errors("SSM parameter path", default_value=[{}])

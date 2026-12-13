@@ -24,11 +24,60 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 var _ = Describe("Public secrets", Ordered, Label("secrets", "vault"), func() {
+	It("preserves shared metadata and platform-global Secret visibility", func(ctx context.Context) {
+		admin := privatev1.NewSecretsClient(tool.InternalView().AdminConn())
+		provider := publicv1.NewSecretsClient(tool.InternalView().AdminConn())
+		tokenSource, err := tool.makeKeycloakTokenSource(ctx, "adam", usersPassword)
+		Expect(err).NotTo(HaveOccurred())
+		connection, err := tool.makeGrpcConn(externalServiceAddr, tokenSource)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(connection.Close)
+		tenant := publicv1.NewSecretsClient(connection)
+		name := "scope-fixture-" + uuid.New()
+		value := []byte("synthetic scope fixture")
+		create := func(owner string) string {
+			GinkgoHelper()
+			response, err := admin.Create(ctx, privatev1.SecretsCreateRequest_builder{
+				Object: privatev1.Secret_builder{
+					Metadata: privatev1.Metadata_builder{Tenant: owner, Name: name}.Build(),
+					Data:     map[string][]byte{"value": value},
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			id := response.GetObject().GetId()
+			DeferCleanup(func(ctx context.Context) {
+				_, err := admin.Delete(ctx, privatev1.SecretsDeleteRequest_builder{Id: id}.Build())
+				Expect(err).NotTo(HaveOccurred())
+			})
+			return id
+		}
+		sharedID := create(auth.SharedTenant)
+		globalID := create(auth.SystemTenant)
+		visible, err := tenant.List(ctx, publicv1.SecretsListRequest_builder{
+			Filter: new(fmt.Sprintf("this.metadata.name == %q", name)),
+		}.Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(visible.GetTotal()).To(Equal(int32(1)))
+		Expect(visible.GetItems()).To(HaveLen(1))
+		Expect(visible.GetItems()[0].GetId()).To(Equal(sharedID))
+		Expect(visible.GetItems()[0].GetData()).To(BeEmpty())
+		_, err = tenant.Get(ctx, publicv1.SecretsGetRequest_builder{Id: sharedID}.Build())
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
+		global := publicv1.SecretsGetRequest_builder{Id: globalID}.Build()
+		_, err = tenant.Get(ctx, global)
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		result, err := provider.Get(ctx, global)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.GetObject().GetData()).To(HaveKeyWithValue("value", value))
+	})
+
 	Describe("CRUD lifecycle", Ordered, func() {
 		var (
 			conn          *grpc.ClientConn
@@ -125,6 +174,74 @@ var _ = Describe("Public secrets", Ordered, Label("secrets", "vault"), func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			Expect(response.GetObject().GetData()).To(Equal(updatedData))
+		})
+
+		It("merges selected Vault data and rejects a stale retry", func(ctx context.Context) {
+			current, err := secretsClient.Get(ctx, publicv1.SecretsGetRequest_builder{Id: secretId}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			request := publicv1.SecretsUpdateRequest_builder{
+				Object: publicv1.Secret_builder{
+					Id: secretId,
+					Metadata: publicv1.Metadata_builder{
+						Version: current.GetObject().GetMetadata().GetVersion(),
+					}.Build(),
+					Data: map[string][]byte{
+						"password":          []byte("per-key-password"),
+						".dockerconfigjson": []byte("ignored"),
+						"username":          []byte("ignored"),
+						"":                  []byte("ignored"),
+					},
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data..dockerconfigjson"}},
+				Lock:       true,
+			}.Build()
+			_, err = secretsClient.Update(ctx, request)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+
+			request.SetUpdateMask(&fieldmaskpb.FieldMask{Paths: []string{"data.password"}})
+			response, err := secretsClient.Update(ctx, request)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetObject().GetData()).To(BeEmpty())
+			Expect(response.GetObject().GetMetadata().GetVersion()).To(
+				BeNumerically(">", current.GetObject().GetMetadata().GetVersion()))
+
+			request.GetObject().SetData(map[string][]byte{"password": []byte("stale-password")})
+			_, err = secretsClient.Update(ctx, request)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.Aborted))
+
+			stored, err := secretsClient.Get(ctx, publicv1.SecretsGetRequest_builder{Id: secretId}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetObject().GetData()).To(Equal(map[string][]byte{
+				"username": []byte("admin"),
+				"password": []byte("per-key-password"),
+			}))
+			Expect(stored.GetObject().GetMetadata().GetVersion()).To(Equal(response.GetObject().GetMetadata().GetVersion()))
+		})
+
+		It("keeps the secret readable after deleting its last Vault data key", func(ctx context.Context) {
+			_, err := secretsClient.Update(ctx, publicv1.SecretsUpdateRequest_builder{
+				Object:     publicv1.Secret_builder{Id: secretId}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data.username"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			remaining, err := secretsClient.Get(ctx, publicv1.SecretsGetRequest_builder{Id: secretId}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(remaining.GetObject().GetData()).To(Equal(map[string][]byte{
+				"password": []byte("per-key-password"),
+			}))
+
+			_, err = secretsClient.Update(ctx, publicv1.SecretsUpdateRequest_builder{
+				Object:     publicv1.Secret_builder{Id: secretId}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"data.password"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			empty, err := secretsClient.Get(ctx, publicv1.SecretsGetRequest_builder{Id: secretId}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(empty.GetObject().GetData()).To(BeEmpty())
+			Expect(empty.GetObject().GetMetadata().GetVersion()).To(
+				BeNumerically(">", remaining.GetObject().GetMetadata().GetVersion()))
 		})
 
 		It("deletes the secret", func(ctx context.Context) {

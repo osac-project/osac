@@ -48,5 +48,17 @@ fi
 
 export BASE_UI_URL="${BASE_UI_URL:-http://localhost:5173}"
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../proxy"
-exec nodemon --watch 'proxy/**/*' --exec 'go run' main.go --signal SIGTERM
+ui_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+if [[ -n "${PLUGINS_CONFIG:-}" ]]; then
+  if [[ "$PLUGINS_CONFIG" != /* ]]; then
+    PLUGINS_CONFIG="$ui_dir/$PLUGINS_CONFIG"
+  fi
+  if [[ ! -f "$PLUGINS_CONFIG" ]]; then
+    printf 'dev:proxy: plugin config not found: %s\n' "$PLUGINS_CONFIG" >&2
+    exit 2
+  fi
+  export PLUGINS_CONFIG
+fi
+
+cd "$ui_dir/proxy"
+exec nodemon --signal SIGTERM --watch '**/*.go' --ext go --exec 'go run' . "$@"

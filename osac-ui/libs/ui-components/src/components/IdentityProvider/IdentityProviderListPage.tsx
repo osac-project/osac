@@ -68,15 +68,15 @@ const IdentityProviderListPage = () => {
     [phaseEnumValues, enabledFilter, search],
   );
 
-  const { data, isLoading, error } = useListResource(IdentityProviders, { filter });
+  const {
+    data,
+    isLoading: dataLoading,
+    isPlaceholderData,
+    error,
+  } = useListResource(IdentityProviders, { filter });
 
-  const { data: totalsData, error: totalsError } = useListResource(IdentityProviders, {
-    limit: 0,
-  });
-
+  const isLoading = dataLoading || isPlaceholderData;
   const items = data?.items ?? [];
-  const totalItems = totalsData?.total ?? 0;
-  const hasTotals = totalsData !== undefined && !totalsError;
 
   const isFiltered = Boolean(search || enabledFilter !== undefined || phaseEnumValues.length);
 
@@ -97,30 +97,20 @@ const IdentityProviderListPage = () => {
     });
   };
 
-  const emptyState =
-    totalItems === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No identity providers found')} headingLevel="h2">
-        <EmptyStateBody>{t('No identity providers are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No identity providers match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different state, enablement, or search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText = hasTotals
-    ? items.length === totalItems
-      ? t('{{count}} identity provider', { count: totalItems })
-      : t('{{shown}} of {{count}} identity provider', {
-          shown: items.length,
-          count: totalItems,
-        })
-    : undefined;
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No identity providers found')} headingLevel="h2">
+      <EmptyStateBody>{t('No identity providers are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No identity providers match your filters')} headingLevel="h2">
+      <EmptyStateBody>
+        {t('Try a different state, enablement, or search term.')}{' '}
+        <Button variant="link" isInline onClick={clearAllFilters}>
+          {t('Clear all filters')}
+        </Button>
+      </EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <ListPage
@@ -136,9 +126,8 @@ const IdentityProviderListPage = () => {
       <Stack hasGutter>
         <StackItem>
           <ListPageToolbar
-            filteredText={showEmptyState ? undefined : filteredText}
             isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
+            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
           >
             <Toolbar>
               <ToolbarContent>

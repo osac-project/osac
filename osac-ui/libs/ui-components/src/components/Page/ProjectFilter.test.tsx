@@ -108,6 +108,27 @@ describe('ProjectFilter', () => {
     expect(screen.getByRole('listbox')).toBeInTheDocument();
   });
 
+  it('supports a controlled single-project selection without the root', async () => {
+    const onChange = vi.fn();
+    const { user } = renderWithProviders(
+      <ProjectFilter
+        mode="single"
+        selected={['foo.bar']}
+        onChange={onChange}
+        syncUrl={false}
+        includeRoot={false}
+      />,
+      { apiFixtures: { projects } },
+    );
+
+    await user.click(await screen.findByRole('button', { name: /Project:\s*bar/ }));
+
+    expect(screen.queryByRole('option', { name: 'Root' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: 'foo' }));
+
+    expect(onChange).toHaveBeenCalledWith(['foo']);
+  });
+
   it('distinguishes selecting Root from clearing the filter with All projects', async () => {
     const { user } = renderWithProviders(<ProjectFilter />, { apiFixtures: { projects } });
 

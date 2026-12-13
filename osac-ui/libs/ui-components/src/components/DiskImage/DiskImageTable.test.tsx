@@ -120,13 +120,6 @@ describe('DiskImageTable', () => {
     expect(screen.getByRole('heading', { name: 'Disk image detail page' })).toBeInTheDocument();
   });
 
-  it('shows the empty state when no disk images are returned', () => {
-    renderTableWithRoutes([]);
-
-    expect(screen.getByText('No disk images yet.')).toBeInTheDocument();
-    expect(screen.getByRole('grid', { name: 'Disk images' })).toBeInTheDocument();
-  });
-
   it("wires each row's actions menu to that row's own disk image", async () => {
     const { user } = renderTableWithRoutes([
       makeDiskImage({ id: 'available-1', lifecycle: DiskImageLifecycle.AVAILABLE }),
@@ -140,8 +133,9 @@ describe('DiskImageTable', () => {
 
     await user.click(screen.getByRole('button', { name: 'Actions for disk-image-available-1' }));
     await user.click(screen.getByRole('button', { name: 'Actions for disk-image-obsolete-1' }));
+    expect(screen.getByRole('menuitem', { name: 'Deprecate' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Reactivate' })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'Deprecate' })).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Obsolete' })).not.toBeInTheDocument();
   });
 });

@@ -946,13 +946,17 @@ class InventoryModule(AWSInventoryBase):
         """Get and store the map of resource records to domain names that point to them."""
         route53_excluded_zones = [_remove_trailing_dot(zone) for zone in self.get_option("route53_excluded_zones")]
         route53_map = defaultdict(set)
-        for connection, _region in self.all_clients("route53"):
-            for zone in _list_hosted_zones(connection):
-                if _remove_trailing_dot(zone["Name"]) in route53_excluded_zones:
-                    continue
-                for record in _list_resource_record_sets(client=connection, hosted_zone_id=zone["Id"]):
-                    for resource in record.get("ResourceRecords", []):
-                        route53_map[_remove_trailing_dot(resource["Value"])].add(_remove_trailing_dot(record["Name"]))
+        # Route 53 is global; listing its zones once avoids repeating every API call per EC2 region.
+        route53_client = next(iter(self.all_clients("route53")), None)
+        if route53_client is None:
+            return route53_map
+        connection, _region = route53_client
+        for zone in _list_hosted_zones(connection):
+            if _remove_trailing_dot(zone["Name"]) in route53_excluded_zones:
+                continue
+            for record in _list_resource_record_sets(client=connection, hosted_zone_id=zone["Id"]):
+                for resource in record.get("ResourceRecords", []):
+                    route53_map[_remove_trailing_dot(resource["Value"])].add(_remove_trailing_dot(record["Name"]))
         return route53_map
 
     def _is_matching_route53_hostname(self, hostname: str) -> bool:

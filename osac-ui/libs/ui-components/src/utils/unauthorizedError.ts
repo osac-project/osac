@@ -1,3 +1,5 @@
+export const unauthenticatedEvent = 'osac:unauthenticated';
+
 export class UnauthorizedError extends Error {
   constructor(message = 'You are not authorized to access this resource.') {
     super(message);

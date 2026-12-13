@@ -18,6 +18,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
+	"unicode"
 
 	"github.com/prometheus/client_golang/prometheus"
 	grpccodes "google.golang.org/grpc/codes"
@@ -32,6 +34,8 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+const windowsUserDataSecretMaxBytes = 64 * 1024
 
 type PrivateSecretsServerBuilder struct {
 	logger            *slog.Logger
@@ -141,17 +145,9 @@ func (b *PrivateSecretsServerBuilder) Build() (result *PrivateSecretsServer, err
 // to fetch individual secrets with populated data.
 func (s *PrivateSecretsServer) List(ctx context.Context,
 	request *privatev1.SecretsListRequest) (response *privatev1.SecretsListResponse, err error) {
-	canReadCredentials, err := s.canReadServiceAccountCredentials(ctx)
+	request, err = s.filterProtectedSecrets(ctx, request)
 	if err != nil {
 		return nil, err
-	}
-	if !canReadCredentials {
-		request = proto.Clone(request).(*privatev1.SecretsListRequest)
-		credentialFilter := fmt.Sprintf("this.type != %d", privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL)
-		if filter := request.GetFilter(); filter != "" {
-			credentialFilter = fmt.Sprintf("(%s) && (%s)", filter, credentialFilter)
-		}
-		request.SetFilter(credentialFilter)
 	}
 	err = s.generic.List(ctx, request, &response)
 	return
@@ -168,7 +164,7 @@ func (s *PrivateSecretsServer) Get(ctx context.Context,
 	if err = s.authorizePlatformSecretManagement(ctx, obj); err != nil {
 		return
 	}
-	if err = s.authorizeServiceAccountCredential(ctx, obj, false); err != nil {
+	if err = s.authorizeProtectedSecret(ctx, obj, false); err != nil {
 		return
 	}
 	if obj.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
@@ -216,11 +212,12 @@ func (s *PrivateSecretsServer) Create(ctx context.Context,
 	if err != nil {
 		return
 	}
-	if err = s.authorizeServiceAccountCredential(ctx, secret, true); err != nil {
+	if err = s.authorizeProtectedSecret(ctx, secret, true); err != nil {
 		return
 	}
 
 	secret.SetId("")
+	secret.SetDataRevision(0)
 
 	// Default unspecified backend to Vault.
 	if secret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_UNSPECIFIED {
@@ -299,36 +296,118 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 	if err = s.authorizePlatformSecretManagement(ctx, existingSecret); err != nil {
 		return
 	}
-	if err = s.authorizeServiceAccountCredential(ctx, existingSecret, true); err != nil {
+	if err = s.authorizeProtectedSecret(ctx, existingSecret, true); err != nil {
 		return
 	}
 
-	err = s.validateSecretUpdate(ctx, request.GetObject(), request.GetUpdateMask(), existingSecret)
-	if err != nil {
-		return
+	if existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
+		if err = validateSecretDataMask(request.GetUpdateMask()); err != nil {
+			return
+		}
 	}
 
-	persistInVault := existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT &&
-		len(request.GetObject().GetData()) > 0
-	var data map[string][]byte
-	if persistInVault {
-		data = request.GetObject().GetData()
-		request.GetObject().SetData(nil)
+	genericRequest := request
+	if existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
+		genericRequest = vaultSecretUpdateRequest(request)
 	}
 
 	update := func(opCtx context.Context) error {
-		if updateErr := s.generic.Update(opCtx, request, &response); updateErr != nil {
-			return updateErr
-		}
-		if !persistInVault || isDryRun(opCtx) {
+		var (
+			storeInVault bool
+			mergedData   map[string][]byte
+			vaultSecret  *privatev1.Secret
+			vaultVersion int
+		)
+
+		prepare := func(ctx context.Context, current, candidate *privatev1.Secret) error {
+			if mask := request.GetUpdateMask(); mask != nil && len(mask.GetPaths()) == 0 {
+				return nil
+			}
+			if current.GetBackend() != existingSecret.GetBackend() {
+				return grpcstatus.Error(grpccodes.Aborted, "secret backend changed while preparing update; retry")
+			}
+			if err := validateSecretImmutability(candidate, request.GetUpdateMask(), current); err != nil {
+				return err
+			}
+			candidate.SetDataRevision(current.GetDataRevision())
+			dataPaths := secretDataPaths(request.GetUpdateMask())
+
+			if current.GetBackend() != privatev1.SecretBackend_SECRET_BACKEND_VAULT ||
+				len(dataPaths) == 0 {
+				return s.validateSecretUpdate(ctx, candidate, request.GetUpdateMask(), current)
+			}
+
+			vaultSecret = current
+
+			if dataPaths[0] == "data" {
+				mergedData = request.GetObject().GetData()
+				storeInVault = len(mergedData) > 0
+			} else {
+				vaultData, version, fetchErr := s.secretStore.FetchWithVersion(ctx,
+					current.GetMetadata().GetTenant(),
+					current.GetMetadata().GetProject(),
+					current.GetMetadata().GetName())
+				if fetchErr != nil {
+					return vault.ToGrpcError(fetchErr)
+				}
+				vaultVersion = version
+
+				mergedData = make(map[string][]byte, len(vaultData))
+				for key, value := range vaultData {
+					mergedData[key] = value
+				}
+				for _, path := range dataPaths {
+					key := strings.TrimPrefix(path, "data.")
+					if value, present := request.GetObject().GetData()[key]; present {
+						mergedData[key] = value
+					} else {
+						delete(mergedData, key)
+					}
+				}
+				storeInVault = true
+			}
+			candidate.SetData(mergedData)
+
+			if err := s.validateSecretUpdate(ctx, candidate, request.GetUpdateMask(), current); err != nil {
+				return err
+			}
+			if err := s.generic.validator.Validate(candidate); err != nil {
+				return grpcstatus.Errorf(grpccodes.InvalidArgument, "validation failed: %s", err)
+			}
+
+			candidate.SetData(nil)
+			if storeInVault && !isDryRun(ctx) {
+				if dataPaths[0] == "data" {
+					version, fetchErr := s.secretStore.FetchVersion(ctx,
+						current.GetMetadata().GetTenant(),
+						current.GetMetadata().GetProject(),
+						current.GetMetadata().GetName())
+					switch {
+					case fetchErr == nil:
+						vaultVersion = version
+					case !vault.IsSecretNotFound(fetchErr):
+						return vault.ToGrpcError(fetchErr)
+					}
+				}
+				candidate.SetDataRevision(current.GetDataRevision() + 1)
+			}
 			return nil
 		}
-		storeErr := s.secretStore.Store(
+
+		if err := s.generic.UpdateWithCandidatePreparation(opCtx, genericRequest, &response, prepare); err != nil {
+			return err
+		}
+
+		if !storeInVault || isDryRun(opCtx) {
+			return nil
+		}
+		storeErr := s.secretStore.StoreCAS(
 			opCtx,
-			existingSecret.GetMetadata().GetTenant(),
-			existingSecret.GetMetadata().GetProject(),
-			existingSecret.GetMetadata().GetName(),
-			data,
+			vaultSecret.GetMetadata().GetTenant(),
+			vaultSecret.GetMetadata().GetProject(),
+			vaultSecret.GetMetadata().GetName(),
+			mergedData,
+			vaultVersion,
 		)
 		return vault.ToGrpcError(storeErr)
 	}
@@ -359,14 +438,15 @@ func (s *PrivateSecretsServer) Delete(ctx context.Context,
 	if err = s.authorizePlatformSecretManagement(ctx, obj); err != nil {
 		return
 	}
-	if err = s.authorizeServiceAccountCredential(ctx, obj, true); err != nil {
+	if err = s.authorizeProtectedSecret(ctx, obj, true); err != nil {
 		return
 	}
 
-	err = s.generic.Delete(ctx, request, &response)
+	object, err := s.generic.deleteObject(ctx, request)
 	if err != nil {
 		return
 	}
+	response = &privatev1.SecretsDeleteResponse{Object: object}
 
 	if obj != nil && obj.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
 		tenant := obj.GetMetadata().GetTenant()
@@ -383,8 +463,8 @@ func (s *PrivateSecretsServer) Delete(ctx context.Context,
 	return
 }
 
-// authorizePlatformSecretManagement restricts reads and mutations of shared and system Secrets to
-// platform administrators and controllers. Shared metadata remains listable for template references;
+// authorizePlatformSecretManagement requires universal tenant scope to read or mutate shared and
+// system Secrets. Shared metadata remains listable for template references;
 // system metadata is hidden by tenant visibility filtering.
 func (s *PrivateSecretsServer) authorizePlatformSecretManagement(ctx context.Context, secret *privatev1.Secret) error {
 	if secret == nil {
@@ -415,20 +495,54 @@ func (s *PrivateSecretsServer) canManagePlatformSecrets(ctx context.Context) (bo
 	return assignable.Universal(), nil
 }
 
-func (s *PrivateSecretsServer) canReadServiceAccountCredentials(ctx context.Context) (bool, error) {
+func (s *PrivateSecretsServer) canReadProtectedSecrets(ctx context.Context) (bool, error) {
+	if auth.IsAAPSecretReader(ctx) {
+		return false, nil
+	}
 	if auth.IsTenantAdmin(ctx) || auth.IsControllerServiceAccount(ctx) {
 		return true, nil
 	}
 	return s.canManagePlatformSecrets(ctx)
 }
 
-func (s *PrivateSecretsServer) authorizeServiceAccountCredential(ctx context.Context,
+// filterProtectedSecrets removes all secret classes that ordinary callers must
+// not discover through List. The object-level authorization remains necessary
+// because callers can request a protected object directly by ID.
+func (s *PrivateSecretsServer) filterProtectedSecrets(ctx context.Context,
+	request *privatev1.SecretsListRequest) (*privatev1.SecretsListRequest, error) {
+	allowed, err := s.canReadProtectedSecrets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if allowed {
+		return request, nil
+	}
+
+	if filter := request.GetFilter(); filter != "" {
+		if err := validateCELSyntax(filter); err != nil {
+			return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "invalid filter: %s", err)
+		}
+	}
+
+	request = proto.Clone(request).(*privatev1.SecretsListRequest)
+	protectedFilter := fmt.Sprintf("this.type != %d && this.type != %d",
+		privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL, privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+	)
+	if filter := request.GetFilter(); filter != "" {
+		protectedFilter = fmt.Sprintf("(%s) && (%s)", filter, protectedFilter)
+	}
+	request.SetFilter(protectedFilter)
+	return request, nil
+}
+
+func (s *PrivateSecretsServer) authorizeProtectedSecret(ctx context.Context,
 	secret *privatev1.Secret, mutate bool) error {
-	if secret == nil || secret.GetType() != privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL {
+	if !isProtectedSecret(secret) {
 		return nil
 	}
+
 	if !mutate {
-		allowed, err := s.canReadServiceAccountCredentials(ctx)
+		allowed, err := s.canReadProtectedSecrets(ctx)
 		if err != nil {
 			return err
 		}
@@ -436,7 +550,7 @@ func (s *PrivateSecretsServer) authorizeServiceAccountCredential(ctx context.Con
 			return nil
 		}
 		return grpcstatus.Error(grpccodes.PermissionDenied,
-			"service-account credential Secrets can only be read by tenant admins and managed by platform administrators or controllers")
+			"protected Secrets can only be read by tenant admins and managed by platform administrators or controllers")
 	}
 	if auth.IsControllerServiceAccount(ctx) {
 		return nil
@@ -448,9 +562,16 @@ func (s *PrivateSecretsServer) authorizeServiceAccountCredential(ctx context.Con
 	}
 	if !allowed {
 		return grpcstatus.Error(grpccodes.PermissionDenied,
-			"service-account credential Secrets can only be read by tenant admins and managed by platform administrators or controllers")
+			"protected Secrets can only be read by tenant admins and managed by platform administrators or controllers")
 	}
 	return nil
+}
+
+func isProtectedSecret(secret *privatev1.Secret) bool {
+	if secret == nil {
+		return false
+	}
+	return secret.GetType() == privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL || secret.GetType() == privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL
 }
 
 func (s *PrivateSecretsServer) withSavepoint(ctx context.Context, operation func(context.Context) error) error {
@@ -472,7 +593,7 @@ func (s *PrivateSecretsServer) Signal(ctx context.Context,
 	if err = s.authorizePlatformSecretManagement(ctx, getResponse.GetObject()); err != nil {
 		return
 	}
-	if err = s.authorizeServiceAccountCredential(ctx, getResponse.GetObject(), true); err != nil {
+	if err = s.authorizeProtectedSecret(ctx, getResponse.GetObject(), true); err != nil {
 		return
 	}
 	err = s.generic.Signal(ctx, request, &response)
@@ -489,9 +610,12 @@ func (s *PrivateSecretsServer) validateSecretCreate(secret *privatev1.Secret) er
 	if secret.GetType() == privatev1.SecretType_SECRET_TYPE_UNSPECIFIED {
 		secret.SetType(privatev1.SecretType_SECRET_TYPE_OPAQUE)
 	}
-
 	switch secret.GetBackend() {
 	case privatev1.SecretBackend_SECRET_BACKEND_HUB:
+		if secret.GetType() == privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"secret type %s does not support the HUB backend", secret.GetType())
+		}
 		if err := s.validateHubSecretCreate(secret); err != nil {
 			return err
 		}
@@ -520,10 +644,89 @@ func (s *PrivateSecretsServer) validateHubSecretCreate(secret *privatev1.Secret)
 	return nil
 }
 
-func (s *PrivateSecretsServer) validateSecretUpdate(_ context.Context,
-	newSecret *privatev1.Secret, updateMask *fieldmaskpb.FieldMask, existingSecret *privatev1.Secret) error {
-	if newSecret.GetBackend() != privatev1.SecretBackend_SECRET_BACKEND_UNSPECIFIED &&
-		newSecret.GetBackend() != existingSecret.GetBackend() {
+func validateSecretDataMask(mask *fieldmaskpb.FieldMask) error {
+	for _, path := range mask.GetPaths() {
+		normalized := normalizeFieldMaskPath(path)
+		if normalized != "data" && !strings.HasPrefix(normalized, "data.") {
+			continue
+		}
+		// Match the reference validator's restrictions on scalar map-key paths.
+		parts := strings.Split(path, ".")
+		if len(parts) > 2 || parts[0] != "data" ||
+			(len(parts) == 2 && (parts[1] == "" || strings.IndexFunc(parts[1], unicode.IsSpace) >= 0)) {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"unsupported data mask path %q: expected 'data' or 'data.<key>'",
+				path)
+		}
+	}
+	return nil
+}
+
+// vaultSecretUpdateRequest adapts per-key data masks for generic validation and persistence.
+func vaultSecretUpdateRequest(request *privatev1.SecretsUpdateRequest) *privatev1.SecretsUpdateRequest {
+	if request.GetUpdateMask() == nil {
+		return request
+	}
+	genericRequest := proto.Clone(request).(*privatev1.SecretsUpdateRequest)
+	paths := make([]string, 0, len(request.GetUpdateMask().GetPaths()))
+	dataSelected := false
+	for _, path := range request.GetUpdateMask().GetPaths() {
+		if path == "data" || strings.HasPrefix(path, "data.") {
+			if dataSelected {
+				continue
+			}
+			path = "data"
+			dataSelected = true
+		}
+		paths = append(paths, path)
+	}
+	genericRequest.SetUpdateMask(&fieldmaskpb.FieldMask{Paths: paths})
+	genericRequest.GetObject().SetData(selectedSecretData(
+		genericRequest.GetObject().GetData(),
+		request.GetUpdateMask(),
+	))
+	return genericRequest
+}
+
+// secretDataPaths returns the update-mask paths that select secret data.
+// A nil mask means full replacement, so it selects the whole data field.
+// An exact data path also selects the whole field and takes precedence over child paths.
+func secretDataPaths(mask *fieldmaskpb.FieldMask) []string {
+	if mask == nil {
+		return []string{"data"}
+	}
+
+	paths := make([]string, 0, len(mask.GetPaths()))
+	for _, path := range mask.GetPaths() {
+		if path == "data" {
+			return []string{"data"}
+		}
+		if strings.HasPrefix(path, "data.") {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
+func selectedSecretData(data map[string][]byte, mask *fieldmaskpb.FieldMask) map[string][]byte {
+	paths := secretDataPaths(mask)
+	if len(paths) == 0 || paths[0] == "data" {
+		return data
+	}
+	selected := make(map[string][]byte, len(paths))
+	for _, path := range paths {
+		key := strings.TrimPrefix(path, "data.")
+		if value, present := data[key]; present {
+			selected[key] = value
+		}
+	}
+	return selected
+}
+
+func validateSecretImmutability(newSecret *privatev1.Secret,
+	updateMask *fieldmaskpb.FieldMask, existingSecret *privatev1.Secret) error {
+	backendUpdated := updateMask == nil || updateIncludesField(updateMask, "backend")
+	if backendUpdated && newSecret.GetBackend() != existingSecret.GetBackend() {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'backend' is immutable and cannot be changed from '%s' to '%s'",
 			existingSecret.GetBackend(), newSecret.GetBackend())
@@ -541,9 +744,23 @@ func (s *PrivateSecretsServer) validateSecretUpdate(_ context.Context,
 	if !dataUpdated {
 		return nil
 	}
-	if existingSecret.GetType() == privatev1.SecretType_SECRET_TYPE_USER_DATA {
+	if existingSecret.GetType() == privatev1.SecretType_SECRET_TYPE_USER_DATA ||
+		existingSecret.GetType() == privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'data' is immutable for secrets of type %s", existingSecret.GetType())
+	}
+	return nil
+}
+
+func (s *PrivateSecretsServer) validateSecretUpdate(_ context.Context,
+	newSecret *privatev1.Secret, updateMask *fieldmaskpb.FieldMask, existingSecret *privatev1.Secret) error {
+	if err := validateSecretImmutability(newSecret, updateMask, existingSecret); err != nil {
+		return err
+	}
+	dataUpdated := updateMask == nil || len(updateMask.GetPaths()) == 0 ||
+		updateIncludesField(updateMask, "data")
+	if !dataUpdated {
+		return nil
 	}
 	if existingSecret.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_HUB && len(newSecret.GetData()) > 0 {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
@@ -558,13 +775,13 @@ func (s *PrivateSecretsServer) validateSecretUpdate(_ context.Context,
 func validateSecretData(secretType privatev1.SecretType, data map[string][]byte) error {
 	key := ""
 	switch secretType {
-	case privatev1.SecretType_SECRET_TYPE_OPAQUE, privatev1.SecretType_SECRET_TYPE_UNSPECIFIED:
+	case privatev1.SecretType_SECRET_TYPE_OPAQUE, privatev1.SecretType_SECRET_TYPE_UNSPECIFIED, privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL:
 		return nil
 	case privatev1.SecretType_SECRET_TYPE_PULL_SECRET:
 		key = ".dockerconfigjson"
 	case privatev1.SecretType_SECRET_TYPE_KUBECONFIG:
 		key = "kubeconfig"
-	case privatev1.SecretType_SECRET_TYPE_USER_DATA:
+	case privatev1.SecretType_SECRET_TYPE_USER_DATA, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA:
 		key = "userdata"
 	case privatev1.SecretType_SECRET_TYPE_VALUE:
 		key = "value"
@@ -584,6 +801,25 @@ func validateSecretData(secretType privatev1.SecretType, data map[string][]byte)
 			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"secret type %s has invalid data[%q]: %s", secretType, key, err)
 		}
+	}
+	if secretType == privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA {
+		return validateWindowsUserDataSecret(data[key], isPureXMLNoDTD)
+	}
+	return nil
+}
+
+// validateWindowsUserDataSecret checks size and XML after validateSecretData
+// has enforced the required non-empty userdata key.
+func validateWindowsUserDataSecret(value []byte, xmlValidator func([]byte) error) error {
+	if len(value) > windowsUserDataSecretMaxBytes {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"secret type %s data[%q] exceeds the maximum of %d bytes",
+			privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, userDataSecretDataKey,
+			windowsUserDataSecretMaxBytes)
+	}
+	if err := xmlValidator(value); err != nil {
+		return mapWindowsXMLValidationError(err, fmt.Sprintf("secret type %s data[%q]",
+			privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, userDataSecretDataKey))
 	}
 	return nil
 }

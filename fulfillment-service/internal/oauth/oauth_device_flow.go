@@ -57,7 +57,7 @@ func (f *deviceFlow) run(ctx context.Context) (result *auth.Token, err error) {
 
 	// Send the request to the device authorization endpoint:
 	authResponse, err := f.sendAuthForm(ctx, deviceAuthRequest{
-		ClientId:            f.source.clientId,
+		ClientId:            f.source.clientId.Value,
 		CodeChallenge:       challenge,
 		CodeChallengeMethod: "S256",
 		Scope:               f.source.scopes,
@@ -136,7 +136,7 @@ func (f *deviceFlow) run(ctx context.Context) (result *auth.Token, err error) {
 
 	// Poll for the access token:
 	tokenRequest := tokenEndpointRequest{
-		ClientId:     f.source.clientId,
+		ClientId:     f.source.clientId.Value,
 		CodeVerifier: verifier,
 		DeviceCode:   authResponse.DeviceCode,
 		GrantType:    "urn:ietf:params:oauth:grant-type:device_code",

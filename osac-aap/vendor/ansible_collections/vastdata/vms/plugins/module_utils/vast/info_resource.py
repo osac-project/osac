@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Set
 from ansible.module_utils.basic import AnsibleModule
 
 from .errors import VastError
+from .redaction import redact_module_result
 from .schema_overrides import get_overrides, normalize_list_response
 from .version import VersionAwareMixin
 
@@ -74,6 +75,7 @@ class BaseInfoResource(VersionAwareMixin):
             return
 
         key = self.return_key or self.resource_name
+        redact_module_result(self.module, results)
         self.module.exit_json(changed=False, **{key: results})
 
 

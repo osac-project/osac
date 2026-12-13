@@ -19,11 +19,15 @@ language governing permissions and limitations under the License.
 //go:generate mockgen -destination=security_groups_client_mock.go -package=tenant github.com/osac-project/osac/proto/gen/osac/private/v1 SecurityGroupsClient
 //go:generate mockgen -destination=external_ips_client_mock.go -package=tenant github.com/osac-project/osac/proto/gen/osac/private/v1 ExternalIPsClient
 //go:generate mockgen -destination=nat_gateways_client_mock.go -package=tenant github.com/osac-project/osac/proto/gen/osac/private/v1 NATGatewaysClient
+//go:generate mockgen -destination=quota_limits_client_mock.go -package=tenant github.com/osac-project/osac/proto/gen/osac/private/v1 QuotaLimitsClient
+//go:generate mockgen -destination=quota_thresholds_client_mock.go -package=tenant github.com/osac-project/osac/proto/gen/osac/private/v1 QuotaThresholdsClient
+//go:generate mockgen -destination=quota_limit_requests_client_mock.go -package=tenant github.com/osac-project/osac/proto/gen/osac/private/v1 QuotaLimitRequestsClient
 
 package tenant
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -44,19 +48,21 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
+	"github.com/osac-project/osac/fulfillment-service/internal/password"
 	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 // FunctionBuilder contains the data needed to build instances of the reconciler function.
 type FunctionBuilder struct {
-	provisioningEnabled *bool
-	hubCache            controllers.HubCache
-	logger              *slog.Logger
-	connection          *grpc.ClientConn
-	idpManager          *idp.TenantManager
-	vaultLifecycle      vault.LifecycleClient
-	defaultNetwork      defaultnetworking.Manager
+	provisioningEnabled  *bool
+	hubCache             controllers.HubCache
+	logger               *slog.Logger
+	connection           *grpc.ClientConn
+	idpManager           *idp.TenantManager
+	vaultLifecycle       vault.LifecycleClient
+	defaultNetwork       defaultnetworking.Manager
+	systemProjectCreator privatev1.ProjectsClient
 }
 
 // NewFunction creates a builder that can be used to configure and create reconciler functions.
@@ -73,6 +79,12 @@ func (b *FunctionBuilder) SetLogger(value *slog.Logger) *FunctionBuilder {
 // SetConnection sets the gRPC connection that the reconciler will use to communicate with the API server.
 func (b *FunctionBuilder) SetConnection(value *grpc.ClientConn) *FunctionBuilder {
 	b.connection = value
+	return b
+}
+
+// SetSystemProjectCreator sets the Projects client used to ensure the tenant's system Project.
+func (b *FunctionBuilder) SetSystemProjectCreator(client privatev1.ProjectsClient) *FunctionBuilder {
+	b.systemProjectCreator = client
 	return b
 }
 
@@ -139,48 +151,58 @@ func (b *FunctionBuilder) Build() (result *function, err error) {
 		provisioningEnabled = *b.provisioningEnabled
 	}
 	result = &function{
-		provisioningEnabled:   provisioningEnabled,
-		hubCache:              b.hubCache,
-		hubsClient:            privatev1.NewHubsClient(b.connection),
-		logger:                b.logger,
-		tenantsClient:         privatev1.NewTenantsClient(b.connection),
-		projectsClient:        privatev1.NewProjectsClient(b.connection),
-		usersClient:           privatev1.NewUsersClient(b.connection),
-		networkClassesClient:  privatev1.NewNetworkClassesClient(b.connection),
-		virtualNetworksClient: privatev1.NewVirtualNetworksClient(b.connection),
-		subnetsClient:         privatev1.NewSubnetsClient(b.connection),
-		securityGroupsClient:  privatev1.NewSecurityGroupsClient(b.connection),
-		externalIPsClient:     privatev1.NewExternalIPsClient(b.connection),
-		natGatewaysClient:     privatev1.NewNATGatewaysClient(b.connection),
-		secretsClient:         privatev1.NewSecretsClient(b.connection),
-		idpManager:            b.idpManager,
-		vaultLifecycle:        b.vaultLifecycle,
-		defaultNetwork:        b.defaultNetwork,
-		maskCalculator:        masks.NewCalculator().Build(),
+		provisioningEnabled:      provisioningEnabled,
+		hubCache:                 b.hubCache,
+		hubsClient:               privatev1.NewHubsClient(b.connection),
+		logger:                   b.logger,
+		tenantsClient:            privatev1.NewTenantsClient(b.connection),
+		projectsClient:           privatev1.NewProjectsClient(b.connection),
+		systemProjectCreator:     b.systemProjectCreator,
+		usersClient:              privatev1.NewUsersClient(b.connection),
+		roleBindingsClient:       privatev1.NewRoleBindingsClient(b.connection),
+		networkClassesClient:     privatev1.NewNetworkClassesClient(b.connection),
+		virtualNetworksClient:    privatev1.NewVirtualNetworksClient(b.connection),
+		subnetsClient:            privatev1.NewSubnetsClient(b.connection),
+		securityGroupsClient:     privatev1.NewSecurityGroupsClient(b.connection),
+		externalIPsClient:        privatev1.NewExternalIPsClient(b.connection),
+		natGatewaysClient:        privatev1.NewNATGatewaysClient(b.connection),
+		quotaLimitsClient:        privatev1.NewQuotaLimitsClient(b.connection),
+		quotaThresholdsClient:    privatev1.NewQuotaThresholdsClient(b.connection),
+		quotaLimitRequestsClient: privatev1.NewQuotaLimitRequestsClient(b.connection),
+		secretsClient:            privatev1.NewSecretsClient(b.connection),
+		idpManager:               b.idpManager,
+		vaultLifecycle:           b.vaultLifecycle,
+		defaultNetwork:           b.defaultNetwork,
+		maskCalculator:           masks.NewCalculator().Build(),
 	}
 	return
 }
 
 // function is the implementation of the reconciler function.
 type function struct {
-	provisioningEnabled   bool
-	hubCache              controllers.HubCache
-	hubsClient            privatev1.HubsClient
-	logger                *slog.Logger
-	tenantsClient         privatev1.TenantsClient
-	projectsClient        privatev1.ProjectsClient
-	usersClient           privatev1.UsersClient
-	networkClassesClient  privatev1.NetworkClassesClient
-	virtualNetworksClient privatev1.VirtualNetworksClient
-	subnetsClient         privatev1.SubnetsClient
-	securityGroupsClient  privatev1.SecurityGroupsClient
-	externalIPsClient     privatev1.ExternalIPsClient
-	natGatewaysClient     privatev1.NATGatewaysClient
-	secretsClient         privatev1.SecretsClient
-	defaultNetwork        defaultnetworking.Manager
-	idpManager            *idp.TenantManager
-	vaultLifecycle        vault.LifecycleClient
-	maskCalculator        *masks.Calculator
+	provisioningEnabled      bool
+	hubCache                 controllers.HubCache
+	hubsClient               privatev1.HubsClient
+	logger                   *slog.Logger
+	tenantsClient            privatev1.TenantsClient
+	projectsClient           privatev1.ProjectsClient
+	systemProjectCreator     privatev1.ProjectsClient
+	usersClient              privatev1.UsersClient
+	roleBindingsClient       privatev1.RoleBindingsClient
+	networkClassesClient     privatev1.NetworkClassesClient
+	virtualNetworksClient    privatev1.VirtualNetworksClient
+	subnetsClient            privatev1.SubnetsClient
+	securityGroupsClient     privatev1.SecurityGroupsClient
+	externalIPsClient        privatev1.ExternalIPsClient
+	natGatewaysClient        privatev1.NATGatewaysClient
+	quotaLimitsClient        privatev1.QuotaLimitsClient
+	quotaThresholdsClient    privatev1.QuotaThresholdsClient
+	quotaLimitRequestsClient privatev1.QuotaLimitRequestsClient
+	secretsClient            privatev1.SecretsClient
+	defaultNetwork           defaultnetworking.Manager
+	idpManager               *idp.TenantManager
+	vaultLifecycle           vault.LifecycleClient
+	maskCalculator           *masks.Calculator
 }
 
 // Run executes the reconciliation logic for the given tenant.
@@ -228,7 +250,7 @@ type task struct {
 	defaultNetworkErr      error
 }
 
-const tenantDeletionRetryInterval = time.Second
+const defaultRetryTimeout = 60 * time.Second
 
 // update performs the reconciliation logic for creating or updating a tenant,
 // then refreshes infrastructure conditions independently of lifecycle errors.
@@ -236,8 +258,12 @@ func (t *task) update(ctx context.Context) error {
 	oldTenant := proto.Clone(t.tenant).(*privatev1.Tenant)
 	reconcileErr := t.updateLifecycle(ctx)
 	if reconcileErr != nil {
-		// Failed lifecycle work must not leak partial mutations into the status update.
+		modifiedTenant := t.tenant
+		// Roll back partial mutations, retaining the status and Secret reference needed to retry.
 		t.tenant = oldTenant
+		if controllers.IsRequeueable(reconcileErr) {
+			restoreRetryState(t.tenant, modifiedTenant)
+		}
 	}
 	if t.r != nil && t.r.hubsClient != nil && t.r.hubCache != nil {
 		t.checkInfrastructureConditions(ctx)
@@ -245,6 +271,32 @@ func (t *task) update(ctx context.Context) error {
 		t.projectStorageOnboardingCondition(nil, true)
 	}
 	return reconcileErr
+}
+
+func restoreRetryState(initial, modified *privatev1.Tenant) {
+	// Restore the status if it was modified during the reconciliation attempt.
+	if modified.HasStatus() {
+		initial.SetStatus(proto.Clone(modified.GetStatus()).(*privatev1.TenantStatus))
+	}
+	modifiedRef := modified.GetSpec().GetBreakGlassCredentialsSecret()
+	initialRef := initial.GetSpec().GetBreakGlassCredentialsSecret()
+	if proto.Equal(modifiedRef, initialRef) {
+		return
+	}
+	// Remove the credentials if it was removed during the reconciliation attempt.
+	if modifiedRef == nil {
+		if !initial.HasSpec() {
+			return
+		}
+		initial.GetSpec().ClearBreakGlassCredentialsSecret()
+		return
+	}
+	// Set the credentials if it was set during the reconciliation attempt.
+	if !initial.HasSpec() {
+		initial.SetSpec(&privatev1.TenantSpec{})
+	}
+	initial.GetSpec().SetBreakGlassCredentialsSecret(proto.Clone(
+		modifiedRef).(*privatev1.SecretLocalReference))
 }
 
 // updateLifecycle performs the normal tenant lifecycle reconciliation.
@@ -266,6 +318,12 @@ func (t *task) updateLifecycle(ctx context.Context) error {
 
 	// For synced tenants, update IDP, ensure vault namespace, and check default networking readiness.
 	if state == privatev1.TenantState_TENANT_STATE_SYNCED {
+		// Backfill the system Project for tenants that were already synced before this feature was installed.
+		if t.r.systemProjectCreator != nil && !t.isBuiltin() {
+			if err := t.ensureSystemProject(ctx); err != nil {
+				return controllers.RequeueAfter(err, defaultRetryTimeout)
+			}
+		}
 		if err := t.updateIDP(ctx); err != nil {
 			return err
 		}
@@ -277,6 +335,12 @@ func (t *task) updateLifecycle(ctx context.Context) error {
 		}
 		if t.tenant.GetStatus().GetState() == privatev1.TenantState_TENANT_STATE_FAILED {
 			return nil
+		}
+		if t.tenant.GetSpec().GetBreakGlassCredentialsSecret() != nil {
+			_, err := t.validateBreakGlassSecret(ctx)
+			if err != nil {
+				return err
+			}
 		}
 		if err := t.ensureDefaultNetworking(ctx); err != nil {
 			return err
@@ -290,60 +354,67 @@ func (t *task) updateLifecycle(ctx context.Context) error {
 
 // syncToIDP synchronizes the tenant to the identity provider.
 func (t *task) syncToIDP(ctx context.Context) error {
+	var breakGlassPassword string
 	if t.tenant.GetStatus().GetIdpTenantName() == "" {
 		t.tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_PENDING)
 
 		tenantName := t.tenant.GetMetadata().GetName()
-		password, err := t.resolveBreakGlassPassword(ctx)
-		if err != nil {
+		if err := t.ensureVaultNamespace(ctx); err != nil {
 			return err
 		}
+		if t.r.vaultLifecycle != nil && !t.isConditionTrue(privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY) {
+			return controllers.RequeueAfter(errors.New("vault is not ready"), defaultRetryTimeout)
+		}
+		var err error
+		if tenantName != auth.SharedTenant {
+			breakGlassPassword, err = t.ensureBreakGlassSecret(ctx)
+			if err != nil {
+				t.r.logger.ErrorContext(ctx, "Failed to create break-glass credentials secret",
+					slog.String("tenant_id", t.tenant.GetId()),
+					slog.Any("error", err),
+				)
+				t.tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_PENDING)
+				return controllers.RequeueAfter(err, defaultRetryTimeout)
+			}
+		}
 		config := &idp.TenantConfig{
-			Name:               tenantName,
-			Enabled:            new(!t.isBuiltin()),
-			Domains:            t.tenant.GetSpec().GetDomains(),
-			BreakGlassPassword: password,
+			Name:                    tenantName,
+			Enabled:                 new(tenantName != auth.SharedTenant),
+			CreateBreakGlassAccount: tenantName != auth.SharedTenant,
+			Domains:                 t.tenant.GetSpec().GetDomains(),
+			BreakGlassPassword:      breakGlassPassword,
 		}
 
 		credentials, err := t.r.idpManager.CreateTenant(ctx, config)
 		if err != nil {
-			t.tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_FAILED)
+			t.tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_PENDING)
 			t.tenant.GetStatus().SetMessage(fmt.Sprintf("Tenant creation in IDP failed: %v", err))
-			return nil
+			return controllers.RequeueAfter(err, defaultRetryTimeout)
 		}
 
-		// Record IDP identity before persisting the secret so a later persist
-		// failure does not retry CreateTenant (the IDP tenant already exists).
+		// Record the IdP identity after the tenant and break-glass account exist.
 		t.tenant.GetStatus().SetIdpTenantName(config.Name)
-		t.tenant.GetStatus().SetBreakGlassUserId(credentials.UserID)
+		if credentials != nil {
+			t.tenant.GetStatus().SetBreakGlassUserId(credentials.UserID)
+		}
+	}
+	if t.r.systemProjectCreator != nil && !t.isBuiltin() {
+		if err := t.ensureSystemProject(ctx); err != nil {
+			t.tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_PENDING)
+			t.tenant.GetStatus().SetMessage("System project provisioning pending")
+			return controllers.RequeueAfter(err, defaultRetryTimeout)
+		}
 	}
 
-	// Ensure the Vault namespace exists before attempting to persist the break-glass secret.
-	// The secret will be stored in Vault under the tenant's namespace, so the namespace
-	// must be provisioned first.
-	if err := t.ensureVaultNamespace(ctx); err != nil {
-		return err
-	}
-	// If vault is enabled and provisioning failed, the condition is FALSE and status will be persisted.
-	// Skip break-glass secret persistence since it requires vault.
-	if t.r.vaultLifecycle != nil && !t.isConditionTrue(privatev1.TenantConditionType_TENANT_CONDITION_TYPE_VAULT_READY) {
-		return nil
-	}
-
-	if err := t.persistBreakGlassSecret(ctx); err != nil {
-		t.r.logger.ErrorContext(ctx, "Failed to persist break-glass credentials secret",
-			slog.String("tenant_id", t.tenant.GetId()),
-			slog.Any("error", err),
-		)
-		// Stay PENDING with idpTenantName set so the next reconcile retries
-		// persist without calling CreateTenant again.
-		t.tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_PENDING)
-		return nil
+	if userID := t.tenant.GetStatus().GetBreakGlassUserId(); userID != "" {
+		if err := t.ensureBreakGlassBinding(ctx, userID); err != nil {
+			t.tenant.GetStatus().SetMessage("Waiting for the break-glass RoleBinding")
+			return controllers.RequeueAfter(err, defaultRetryTimeout)
+		}
 	}
 
 	t.tenant.GetStatus().SetState(privatev1.TenantState_TENANT_STATE_SYNCED)
 	t.tenant.GetStatus().ClearMessage()
-	t.tenant.GetStatus().ClearBreakGlassCredentials()
 
 	t.r.logger.DebugContext(ctx, "Tenant synced to IDP",
 		slog.String("tenant_id", t.tenant.GetId()),
@@ -353,78 +424,193 @@ func (t *task) syncToIDP(ctx context.Context) error {
 	return nil
 }
 
-// resolveBreakGlassPassword returns the break-glass password, preferring inline status credentials
-// (legacy / Create fallback) and otherwise fetching data["password"] from the referenced Secret.
-func (t *task) resolveBreakGlassPassword(ctx context.Context) (string, error) {
-	if password := t.tenant.GetStatus().GetBreakGlassCredentials().GetPassword(); password != "" {
-		return password, nil
-	}
-	ref := t.tenant.GetSpec().GetBreakGlassCredentialsSecret()
-	if ref == nil {
-		return "", nil
-	}
-	if t.r.secretsClient == nil {
-		return "", fmt.Errorf("secrets client is required to resolve break_glass_credentials_secret")
-	}
-	id := ref.GetId()
-	if id == "" {
-		return "", fmt.Errorf("break_glass_credentials_secret must have an id")
-	}
-	response, err := t.r.secretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{
-		Id: id,
+func (t *task) ensureSystemProject(ctx context.Context) error {
+	_, err := t.r.systemProjectCreator.Create(ctx, privatev1.ProjectsCreateRequest_builder{
+		Object: privatev1.Project_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name: auth.SystemProjectName, Tenant: t.tenant.GetMetadata().GetName(),
+			}.Build(),
+			Spec: privatev1.ProjectSpec_builder{Title: "System"}.Build(),
+		}.Build(),
 	}.Build())
 	if err != nil {
-		return "", fmt.Errorf("failed to fetch break-glass credentials secret: %w", err)
+		return fmt.Errorf("provision tenant system project: %w", err)
 	}
-	value, ok := response.GetObject().GetData()["password"]
-	if !ok || len(value) == 0 {
-		return "", fmt.Errorf("secret %q is missing data[\"password\"]", id)
+	return nil
+}
+
+const tenantIDPManagerRole = "tenant-idp-manager"
+const breakGlassResourceName = "osac-break-glass"
+
+func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) error {
+	tenant := t.tenant.GetMetadata().GetName()
+	username := idp.BreakGlassUsername(tenant)
+	// RoleBinding names are globally unique and limited to 63 characters.
+	digest := sha256.Sum256([]byte(t.tenant.GetId()))
+	bindingName := fmt.Sprintf("%s-%x", breakGlassResourceName, digest[:16])
+	const liveRecordFilter = "this.metadata.tenant == %q && this.metadata.name == %q && this.metadata.deletion_timestamp == null"
+	created, err := t.r.usersClient.Create(ctx, privatev1.UsersCreateRequest_builder{
+		Object: privatev1.User_builder{
+			Metadata: privatev1.Metadata_builder{Name: breakGlassResourceName, Tenant: tenant}.Build(),
+			Spec: privatev1.UserSpec_builder{
+				Username: username, Email: idp.BreakGlassEmail(tenant), Enabled: true,
+			}.Build(),
+			Status: privatev1.UserStatus_builder{KeycloakUserId: keycloakID}.Build(),
+		}.Build(),
+	}.Build())
+	user := created.GetObject()
+	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
+		filter := fmt.Sprintf(liveRecordFilter, tenant, breakGlassResourceName)
+		response, listErr := t.r.usersClient.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
+		if listErr != nil {
+			return fmt.Errorf("find existing break-glass User: %w", listErr)
+		}
+		if len(response.GetItems()) != 1 {
+			return errors.New("expected one live break-glass User")
+		}
+		user, err = response.GetItems()[0], nil
 	}
-	return string(value), nil
+	if err != nil {
+		return fmt.Errorf("create break-glass User: %w", err)
+	}
+	if user.GetId() == "" || user.GetMetadata().GetTenant() != tenant || user.GetSpec().GetUsername() != username ||
+		!user.GetSpec().GetEnabled() || user.GetStatus().GetKeycloakUserId() != keycloakID {
+		return errors.New("break-glass User does not match the expected tenant and Keycloak identity")
+	}
+
+	_, err = t.r.roleBindingsClient.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+		Object: privatev1.RoleBinding_builder{
+			Metadata: privatev1.Metadata_builder{Name: bindingName, Tenant: tenant}.Build(),
+			Spec: privatev1.RoleBindingSpec_builder{
+				Role:  privatev1.RoleReference_builder{Name: tenantIDPManagerRole, Tenant: auth.SharedTenant}.Build(),
+				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: user.GetId()}.Build()},
+			}.Build(),
+		}.Build(),
+	}.Build())
+	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
+		filter := fmt.Sprintf(liveRecordFilter, tenant, bindingName)
+		bindings, listErr := t.r.roleBindingsClient.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+		if listErr != nil {
+			return fmt.Errorf("find existing break-glass RoleBinding: %w", listErr)
+		}
+		if len(bindings.GetItems()) == 1 {
+			binding := bindings.GetItems()[0]
+			spec := binding.GetSpec()
+			role := spec.GetRole()
+			if binding.GetMetadata().GetTenant() == tenant && role.GetName() == tenantIDPManagerRole &&
+				role.GetTenant() == auth.SharedTenant && len(spec.GetUsers()) == 1 &&
+				spec.GetUsers()[0].GetId() == user.GetId() && len(spec.GetServiceAccounts()) == 0 {
+				return nil
+			}
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("create break-glass RoleBinding: %w", err)
+	}
+	return nil
 }
 
 const breakGlassSecretName = "break-glass-credentials"
 
-// persistBreakGlassSecret stores the break-glass username as a Secret and records the reference
-// on the tenant spec. The password is only shown once at tenant creation and is not persisted.
-// No-op when a reference is already set or no secrets client is configured (unit tests). If the
-// Secret already exists (retry after a failed status save), the existing object is adopted.
-func (t *task) persistBreakGlassSecret(ctx context.Context) error {
-	if t.tenant.GetSpec().GetBreakGlassCredentialsSecret() != nil {
-		return nil
-	}
+func (t *task) ensureBreakGlassSecret(ctx context.Context) (string, error) {
 	if t.r.secretsClient == nil {
-		return nil
-	}
-	creds := t.tenant.GetStatus().GetBreakGlassCredentials()
-	if creds.GetPassword() == "" {
-		return nil
+		return "", fmt.Errorf("secrets client is required to ensure break-glass credentials")
 	}
 	tenantName := t.tenant.GetMetadata().GetName()
+
+	if t.tenant.GetSpec().GetBreakGlassCredentialsSecret() != nil {
+		storedPassword, err := t.getBreakGlassSecretPassword(ctx)
+		if err == nil {
+			return storedPassword, nil
+		}
+		if grpcstatus.Code(err) == grpccodes.NotFound &&
+			t.tenant.GetStatus().GetIdpTenantName() == "" {
+			t.clearBreakGlassSecretRef()
+		} else {
+			return "", err
+		}
+	}
+	breakGlassPassword, err := password.Generate()
+	if err != nil {
+		return "", fmt.Errorf("failed to generate break-glass password: %w", err)
+	}
+	if err := t.createBreakGlassSecret(ctx, breakGlassPassword); err != nil {
+		if grpcstatus.Code(err) == grpccodes.AlreadyExists {
+			return t.adoptExistingBreakGlassSecret(ctx, tenantName)
+		}
+		return "", fmt.Errorf("failed to store break-glass credentials secret: %w", err)
+	}
+	return breakGlassPassword, nil
+}
+
+func (t *task) getBreakGlassSecretPassword(ctx context.Context) (string, error) {
+	ref := t.tenant.GetSpec().GetBreakGlassCredentialsSecret()
+	if ref == nil || ref.GetId() == "" {
+		return "", errors.New("break_glass_credentials_secret must have an id")
+	}
+	response, err := t.r.secretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: ref.GetId()}.Build())
+	if err != nil {
+		return "", err
+	}
+	if response.GetObject() == nil {
+		return "", errors.New("break-glass credentials secret not found")
+	}
+	if response.GetObject().GetMetadata().GetTenant() != t.tenant.GetMetadata().GetName() {
+		return "", errors.New("break-glass credentials secret is not owned by the tenant")
+	}
+	if response.GetObject().GetType() != privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL {
+		return "", errors.New("break-glass credentials secret is not a break-glass credentials secret")
+	}
+	data := response.GetObject().GetData()
+	if len(data["username"]) == 0 || len(data["password"]) == 0 {
+		return "", errors.New("break-glass credentials secret is missing username or password")
+	}
+	expectedUsername := idp.BreakGlassUsername(t.tenant.GetMetadata().GetName())
+	if string(data["username"]) != expectedUsername {
+		return "", fmt.Errorf("break-glass credentials secret username must be %q", expectedUsername)
+	}
+	storedPassword := string(data["password"])
+	return storedPassword, nil
+}
+
+func (t *task) validateBreakGlassSecret(ctx context.Context) (string, error) {
+	if t.r.secretsClient == nil {
+		return "", fmt.Errorf("secrets client is required to validate break-glass credentials")
+	}
+	password, err := t.getBreakGlassSecretPassword(ctx)
+	if err != nil {
+		return "", err
+	}
+	return password, nil
+}
+
+func (t *task) createBreakGlassSecret(ctx context.Context, password string) error {
+	tenantName := t.tenant.GetMetadata().GetName()
+	if password == "" {
+		return errors.New("cannot create break-glass credentials secret without a password")
+	}
 	response, err := t.r.secretsClient.Create(ctx, privatev1.SecretsCreateRequest_builder{
 		Object: privatev1.Secret_builder{
 			Metadata: privatev1.Metadata_builder{
 				Name:   breakGlassSecretName,
 				Tenant: tenantName,
 			}.Build(),
-			Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 			Data: map[string][]byte{
-				"username": []byte(creds.GetUsername()),
+				"username": []byte(idp.BreakGlassUsername(tenantName)),
+				"password": []byte(password),
 			},
 		}.Build(),
 	}.Build())
 	if err != nil {
-		if grpcstatus.Code(err) == grpccodes.AlreadyExists {
-			return t.adoptExistingBreakGlassSecret(ctx, tenantName)
-		}
-		return fmt.Errorf("failed to store break-glass credentials secret: %w", err)
+		return err
 	}
 	created := response.GetObject()
 	t.setBreakGlassSecretRef(created.GetId(), created.GetMetadata().GetName())
 	return nil
 }
 
-func (t *task) adoptExistingBreakGlassSecret(ctx context.Context, tenantName string) error {
+func (t *task) adoptExistingBreakGlassSecret(ctx context.Context, tenantName string) (string, error) {
 	filter := fmt.Sprintf(
 		"this.metadata.name == %s && this.metadata.tenant == %s",
 		strconv.Quote(breakGlassSecretName), strconv.Quote(tenantName),
@@ -434,15 +620,15 @@ func (t *task) adoptExistingBreakGlassSecret(ctx context.Context, tenantName str
 		Limit:  new(int32(1)),
 	}.Build())
 	if err != nil {
-		return fmt.Errorf("failed to look up existing break-glass credentials secret: %w", err)
+		return "", fmt.Errorf("failed to look up existing break-glass credentials secret: %w", err)
 	}
 	items := listResp.GetItems()
 	if len(items) == 0 {
-		return fmt.Errorf("break-glass credentials secret already exists but could not be found")
+		return "", fmt.Errorf("break-glass credentials secret already exists but could not be found")
 	}
 	existing := items[0]
 	t.setBreakGlassSecretRef(existing.GetId(), existing.GetMetadata().GetName())
-	return nil
+	return t.validateBreakGlassSecret(ctx)
 }
 
 func (t *task) setBreakGlassSecretRef(id, name string) {
@@ -518,8 +704,7 @@ func (t *task) removeFinalizer() {
 	}
 }
 
-// isBuiltin returns true if the tenant is a builtin tenant that should not be user-accessible in the
-// identity provider. Builtin tenants like "shared" and "system" are created disabled.
+// isBuiltin returns true if the tenant is a builtin tenant like "shared" and "system".
 func (t *task) isBuiltin() bool {
 	name := t.tenant.GetMetadata().GetName()
 	return name == auth.SharedTenant || name == auth.SystemTenant
@@ -549,9 +734,20 @@ func (t *task) delete(ctx context.Context) error {
 				t.updateCondition(privatev1.TenantConditionType_TENANT_CONDITION_TYPE_DEFAULT_NETWORKING_READY,
 					privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "Deleting",
 					"Deleting the default networking resources: "+strings.Join(t.remainingDefaults(ctx), ", "))
-				return controllers.RequeueAtInterval(wrapped, tenantDeletionRetryInterval)
+				return controllers.RequeueAtInterval(wrapped, defaultRetryTimeout)
 			}
 			return wrapped
+		}
+	}
+
+	// Revoke projected roles while their Keycloak identities are still available.
+	if t.r.roleBindingsClient != nil {
+		pending, err := t.deleteTenantRoleBindings(ctx)
+		if err != nil {
+			return err
+		}
+		if pending {
+			return controllers.RequeueAtInterval(errors.New("tenant RoleBindings are still pending deletion"), defaultRetryTimeout)
 		}
 	}
 
@@ -565,7 +761,22 @@ func (t *task) delete(ctx context.Context) error {
 	if pendingUsers {
 		return controllers.RequeueAtInterval(
 			errors.New("tenant users are still pending deletion"),
-			tenantDeletionRetryInterval,
+			defaultRetryTimeout,
+		)
+	}
+
+	// Quota rows are tenant-owned and reference the tenant and its projects,
+	// including the root project, with foreign keys. Remove them before
+	// requesting project deletion so they cannot block project archival or the
+	// final removal of the tenant row.
+	pendingQuota, err := t.deleteTenantQuota(ctx)
+	if err != nil {
+		return err
+	}
+	if pendingQuota {
+		return controllers.RequeueAtInterval(
+			errors.New("tenant quota rows are still pending deletion"),
+			defaultRetryTimeout,
 		)
 	}
 
@@ -579,7 +790,7 @@ func (t *task) delete(ctx context.Context) error {
 	if pendingProjects {
 		return controllers.RequeueAtInterval(
 			errors.New("tenant projects are still pending deletion"),
-			tenantDeletionRetryInterval,
+			defaultRetryTimeout,
 		)
 	}
 
@@ -595,7 +806,7 @@ func (t *task) delete(ctx context.Context) error {
 		)
 		return controllers.RequeueAtInterval(
 			fmt.Errorf("tenant still has %d project(s) pending deletion", remaining),
-			tenantDeletionRetryInterval,
+			defaultRetryTimeout,
 		)
 	}
 
@@ -695,6 +906,28 @@ func (t *task) countRemainingProjects(ctx context.Context) (int32, error) {
 	return listResp.GetTotal(), nil
 }
 
+func (t *task) deleteTenantRoleBindings(ctx context.Context) (bool, error) {
+	filter := fmt.Sprintf("this.metadata.tenant == %q", t.tenant.GetMetadata().GetName())
+	client := t.r.roleBindingsClient
+	return controllers.CascadeDeleteAll(ctx, controllers.CascadeDeleteAllOptions[*privatev1.RoleBinding]{
+		Filter: filter,
+		List: func(ctx context.Context, filter string, limit, offset int32) ([]*privatev1.RoleBinding, int32, error) {
+			page, err := client.List(ctx, privatev1.RoleBindingsListRequest_builder{
+				Filter: &filter, Limit: &limit, Offset: &offset,
+			}.Build())
+			return page.GetItems(), page.GetTotal(), err
+		},
+		Delete: func(ctx context.Context, id string) error {
+			_, err := client.Delete(ctx, privatev1.RoleBindingsDeleteRequest_builder{Id: id}.Build())
+			return err
+		},
+		Signal: func(ctx context.Context, id string) error {
+			_, err := client.Signal(ctx, privatev1.RoleBindingsSignalRequest_builder{Id: id}.Build())
+			return err
+		},
+	})
+}
+
 // deleteTenantUsers requests deletion of every user in the tenant. Users are
 // paginated because tenants may have many users; existing deletion requests are
 // signaled again on retries so their finalizers can make progress.
@@ -755,6 +988,99 @@ func (t *task) deleteTenantUsers(ctx context.Context) (bool, error) {
 			return err
 		},
 	})
+}
+
+// deleteTenantQuota lists and deletes the tenant's quota limits, thresholds and limit requests,
+// reading every page before deleting so a tenant with more rows than one page drains in a single
+// pass. The quota outbox is cleared by the tenants server when the deletion is accepted, because
+// it has no API.
+func (t *task) deleteTenantQuota(ctx context.Context) (bool, error) {
+	tenantName := t.tenant.GetMetadata().GetName()
+	filter := fmt.Sprintf("this.metadata.tenant == %q", tenantName)
+	pending := false
+
+	if t.r.quotaLimitsClient != nil {
+		deleted, err := controllers.CascadeDeleteAll(ctx, controllers.CascadeDeleteAllOptions[*privatev1.QuotaLimit]{
+			Filter: filter,
+			List: func(ctx context.Context, filter string, limit, offset int32) ([]*privatev1.QuotaLimit, int32, error) {
+				response, err := t.r.quotaLimitsClient.List(ctx, privatev1.QuotaLimitsListRequest_builder{
+					Filter: &filter, Limit: &limit, Offset: &offset,
+				}.Build())
+				if err != nil {
+					return nil, 0, fmt.Errorf("failed to list quota limits for tenant deletion: %w", err)
+				}
+				return response.GetItems(), response.GetTotal(), nil
+			},
+			Delete: func(ctx context.Context, id string) error {
+				_, err := t.r.quotaLimitsClient.Delete(ctx, privatev1.QuotaLimitsDeleteRequest_builder{Id: id}.Build())
+				return err
+			},
+			Signal: func(ctx context.Context, id string) error {
+				_, err := t.r.quotaLimitsClient.Signal(ctx, privatev1.QuotaLimitsSignalRequest_builder{Id: id}.Build())
+				return err
+			},
+		})
+		if err != nil {
+			return false, err
+		}
+		pending = pending || deleted
+	}
+
+	if t.r.quotaThresholdsClient != nil {
+		deleted, err := controllers.CascadeDeleteAll(ctx, controllers.CascadeDeleteAllOptions[*privatev1.QuotaThreshold]{
+			Filter: filter,
+			List: func(ctx context.Context, filter string, limit, offset int32) ([]*privatev1.QuotaThreshold, int32, error) {
+				response, err := t.r.quotaThresholdsClient.List(ctx, privatev1.QuotaThresholdsListRequest_builder{
+					Filter: &filter, Limit: &limit, Offset: &offset,
+				}.Build())
+				if err != nil {
+					return nil, 0, fmt.Errorf("failed to list quota thresholds for tenant deletion: %w", err)
+				}
+				return response.GetItems(), response.GetTotal(), nil
+			},
+			Delete: func(ctx context.Context, id string) error {
+				_, err := t.r.quotaThresholdsClient.Delete(ctx, privatev1.QuotaThresholdsDeleteRequest_builder{Id: id}.Build())
+				return err
+			},
+			Signal: func(ctx context.Context, id string) error {
+				_, err := t.r.quotaThresholdsClient.Signal(ctx, privatev1.QuotaThresholdsSignalRequest_builder{Id: id}.Build())
+				return err
+			},
+		})
+		if err != nil {
+			return false, err
+		}
+		pending = pending || deleted
+	}
+
+	if t.r.quotaLimitRequestsClient != nil {
+		deleted, err := controllers.CascadeDeleteAll(ctx, controllers.CascadeDeleteAllOptions[*privatev1.QuotaLimitRequest]{
+			Filter: filter,
+			List: func(ctx context.Context, filter string, limit, offset int32) ([]*privatev1.QuotaLimitRequest, int32, error) {
+				response, err := t.r.quotaLimitRequestsClient.List(ctx, privatev1.QuotaLimitRequestsListRequest_builder{
+					Filter: &filter, Limit: &limit, Offset: &offset,
+				}.Build())
+				if err != nil {
+					return nil, 0, fmt.Errorf("failed to list quota limit requests for tenant deletion: %w", err)
+				}
+				return response.GetItems(), response.GetTotal(), nil
+			},
+			Delete: func(ctx context.Context, id string) error {
+				_, err := t.r.quotaLimitRequestsClient.Delete(ctx, privatev1.QuotaLimitRequestsDeleteRequest_builder{Id: id}.Build())
+				return err
+			},
+			Signal: func(ctx context.Context, id string) error {
+				_, err := t.r.quotaLimitRequestsClient.Signal(ctx, privatev1.QuotaLimitRequestsSignalRequest_builder{Id: id}.Build())
+				return err
+			},
+		})
+		if err != nil {
+			return false, err
+		}
+		pending = pending || deleted
+	}
+
+	return pending, nil
 }
 
 // deleteTenantProjects requests deletion of every project in the tenant. Existing

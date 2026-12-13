@@ -34,8 +34,9 @@ options:
     type: bool
 
   headers:
-    description: "Webhook headers"
+    description: "Webhook headers, which may contain authentication credentials."
     type: dict
+    no_log: true
 
   method:
     description: "Webhook method"
@@ -168,7 +169,7 @@ ARGUMENT_SPEC: Dict[str, Any] = {
     "certificate_id": {"type": "int", "default": None},
     "data": {"type": "str", "default": None},
     "enabled": {"type": "bool", "default": None},
-    "headers": {"type": "dict", "default": None},
+    "headers": {"type": "dict", "default": None, "no_log": True},
     "method": {"type": "str", "default": None, "choices": ["GET", "POST", "PUT", "PATCH", "DELETE"]},
     "name": {"type": "str", "default": None},
     "url": {"type": "str", "default": None},

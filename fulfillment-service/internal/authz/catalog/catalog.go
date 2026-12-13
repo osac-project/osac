@@ -17,21 +17,23 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
+	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
+	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 
-	// This is needed to ensure that the types and services are loaded into the protocol buffers registry, otherwise
-	// they will be visible only if they are explicitly used in some part of the code.
-	_ "github.com/osac-project/osac/proto/gen/osac/private/v1"
-	_ "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"github.com/osac-project/osac/fulfillment-service/internal/collections"
+	"github.com/osac-project/osac/fulfillment-service/internal/packages"
+	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-const (
-	publicPackage  = protoreflect.FullName("osac.public.v1")
-	privatePackage = protoreflect.FullName("osac.private.v1")
+var (
+	publicPackage  = protoreflect.FullName(packages.PublicV1)
+	privatePackage = protoreflect.FullName(packages.PrivateV1)
 )
 
 const (
@@ -48,12 +50,21 @@ const (
 	AllMethodsWildcard = "*"
 )
 
-// excludedServices lists services of the scanned packages that are never grantable through
-// permission rules.
-var excludedServices = map[protoreflect.Name]struct{}{
-	// Capabilities must be usable before login, for issuer discovery, and is anonymous today, so
-	// it stays outside of role composition.
-	"Capabilities": {},
+// anonymousServices contains the fully qualified names of services whose RPCs bypass both auth interceptors.
+var anonymousServices = collections.NewSet(
+	publicv1.Capabilities_ServiceDesc.ServiceName,
+	publicv1.JsonWebKeySet_ServiceDesc.ServiceName,
+	healthv1.Health_ServiceDesc.ServiceName,
+)
+
+// AnonymousMethodRegex matches gRPC method paths for the anonymous services excluded from the catalog.
+func AnonymousMethodRegex() string {
+	services := anonymousServices.Inclusions()
+	slices.Sort(services)
+	for i, service := range services {
+		services[i] = regexp.QuoteMeta(service)
+	}
+	return `^/(` + strings.Join(services, "|") + `)/[^/]+$`
 }
 
 // Service describes one gRPC service of the catalog
@@ -121,11 +132,10 @@ func (c *Catalog) LookupService(name string) *Service {
 	return c.services[name]
 }
 
-// Build creates the permission catalog, scanning the given registry of protobuf files. All the
-// services and methods of the `osac.public.v1` and `osac.private.v1` packages are included, except
-// those explicitly excluded. Production code passes `protoregistry.GlobalFiles`; tests can pass an
-// isolated registry. The catalog is built once at startup, as it never changes while the process
-// is running.
+// Build creates the permission catalog from the given registry of protobuf files. It includes the
+// public and private OSAC services that require authorization, along with gRPC v1 reflection.
+// Production builds the catalog once at startup using protoregistry.GlobalFiles. Tests can pass
+// an isolated registry.
 func Build(files *protoregistry.Files) (result *Catalog, err error) {
 	if files == nil {
 		return nil, errors.New("registry is mandatory")
@@ -145,14 +155,9 @@ func Build(files *protoregistry.Files) (result *Catalog, err error) {
 	return result, nil
 }
 
-// scanFile scans one file of the registry, adding all its services to the catalog. Files that
-// don't belong to one of the API packages are ignored. This excludes the gRPC infrastructure
-// methods, like metadata, reflection and health, which live in different packages.
+// scanFile catalogs OSAC API services and the registered v1 reflection service.
 func (c *Catalog) scanFile(fileDesc protoreflect.FileDescriptor) error {
 	packageDesc := fileDesc.Package()
-	if packageDesc != publicPackage && packageDesc != privatePackage {
-		return nil
-	}
 	serviceDescs := fileDesc.Services()
 	for i := range serviceDescs.Len() {
 		if err := c.scanService(packageDesc, serviceDescs.Get(i)); err != nil {
@@ -167,14 +172,21 @@ func (c *Catalog) scanFile(fileDesc protoreflect.FileDescriptor) error {
 // `Events.Watch`, `ServiceAccounts.RegenerateSecret` or the review services, are cataloged as
 // grantable methods.
 func (c *Catalog) scanService(packageDesc protoreflect.FullName, serviceDesc protoreflect.ServiceDescriptor) error {
-	serviceName := serviceDesc.Name()
-	if _, ok := excludedServices[serviceName]; ok {
+	fullName := string(serviceDesc.FullName())
+	var ruleName string
+	switch {
+	case anonymousServices.Contains(fullName):
+		return nil
+	case fullName == reflectionv1.ServerReflection_ServiceDesc.ServiceName:
+		ruleName = "osac.private.reflection"
+	case packageDesc == publicPackage || packageDesc == privatePackage:
+		ruleName = serviceRuleName(packageDesc, serviceDesc.Name())
+	default:
 		return nil
 	}
-	ruleName := serviceRuleName(packageDesc, serviceName)
 	existing, ok := c.services[ruleName]
 	if ok {
-		first, second := existing.fullName, string(serviceDesc.FullName())
+		first, second := existing.fullName, fullName
 		if second < first {
 			first, second = second, first
 		}
@@ -185,7 +197,7 @@ func (c *Catalog) scanService(packageDesc protoreflect.FullName, serviceDesc pro
 	}
 	service := &Service{
 		name:     ruleName,
-		fullName: string(serviceDesc.FullName()),
+		fullName: fullName,
 		methods:  make(map[string]string, serviceDesc.Methods().Len()),
 	}
 	methodDescs := serviceDesc.Methods()
@@ -217,7 +229,7 @@ func (c *Catalog) sort() {
 	for _, service := range c.all {
 		if strings.HasPrefix(service.name, publicLayerPrefix) {
 			c.public = append(c.public, service)
-		} else {
+		} else if strings.HasPrefix(service.name, privateLayerPrefix) {
 			c.private = append(c.private, service)
 		}
 	}

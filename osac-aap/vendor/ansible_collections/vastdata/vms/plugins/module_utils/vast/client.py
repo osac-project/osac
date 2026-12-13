@@ -99,7 +99,7 @@ class RESTFailure(VastAPIError):
         self.url = url
         self.status = status
         self.body = body
-        super().__init__(f"{method} {url} -> {status}: {body}")
+        super().__init__(f"{method} request failed with HTTP {status}")
 
 
 # ---------------------------------------------------------------------------
@@ -388,21 +388,18 @@ class VastClient:
                     kwargs["params"] = _expand_params(params)
 
             if self.debug:
-                self._debug_traces.append(
-                    f">>> {method} {url} params={params} data={data} " f"files={list(files) if files else None}"
-                )
+                self._debug_traces.append(f">>> {method}")
 
             try:
                 resp = self._session.request(method, url, **kwargs)
-            except requests.RequestException as e:
-                # Connection refused/reset, read timeouts, DNS failures: the VMS
-                # never answered. Typed as transport so pollers can wait out an
-                # HA failover / service restart instead of failing fast.
-                raise VastTransportError(f"{method} {url} failed: {e}") from e
+            except requests.RequestException:
+                # Do not include the requests exception: it may contain query values.
+                raise VastTransportError(
+                    f"{method} request failed before receiving an HTTP response"
+                ) from None
 
         if self.debug:
-            body_preview = (resp.text or "")[:2000]
-            self._debug_traces.append(f"<<< {resp.status_code} ({len(resp.content or b'')}B) {body_preview}")
+            self._debug_traces.append(f"<<< {resp.status_code} ({len(resp.content or b'')}B)")
 
         try:
             resp.raise_for_status()
@@ -410,10 +407,10 @@ class VastClient:
             # 404 gets a typed exception so callers can treat "absent" distinctly
             # from genuine API/transport failures (no message string-matching).
             if resp.status_code == 404:
-                raise VastNotFoundError(f"{method} {url} -> 404: {resp.text}") from None
+                raise VastNotFoundError(f"{method} request returned HTTP 404") from None
             if resp.status_code in _GATEWAY_STATUSES:
                 # Transport, not an API answer (see _GATEWAY_STATUSES).
-                raise VastTransportError(f"{method} {url} -> {resp.status_code}: {resp.text}") from None
+                raise VastTransportError(f"{method} request returned HTTP {resp.status_code}") from None
             raise RESTFailure(method, url, resp.status_code, resp.text) from None
 
         if resp.content and "application/json" in resp.headers.get("Content-Type", ""):

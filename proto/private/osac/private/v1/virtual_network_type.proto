@@ -19,6 +19,7 @@ import "cleanapi/cleanapi.proto";
 import "buf/validate/validate.proto";
 import "google/api/field_behavior.proto";
 import "osac/private/v1/metadata_type.proto";
+import "osac/private/v1/quota_type.proto";
 
 option (cleanapi.file).package = "osac.public.v1";
 
@@ -29,6 +30,9 @@ option (cleanapi.file).package = "osac.public.v1";
 //
 // Tenant isolation is enforced via the standard Metadata tenant field.
 message VirtualNetwork {
+  // Quota: one virtual network per resource.
+  option (osac.private.v1.quota_message) = {dimension: "network.virtual_networks"};
+
   // Unique identifier of the virtual network.
   string id = 1;
 
@@ -139,6 +143,17 @@ enum VirtualNetworkState {
 
   // Field number 5 is reserved (DELETE_FAILED is not a state).
   reserved 5;
+}
+
+// Reference to a VirtualNetwork resource.
+message VirtualNetworkReference {
+  string id = 1;
+  string name = 2;
+  string project = 3;
+  bool shared = 4;
+  // Tenant where the referenced object lives. If omitted, the owner tenant is used;
+  // the legacy shared selector can select the shared tenant.
+  string tenant = 5;
 }
 
 // Local reference to a VirtualNetwork resource.

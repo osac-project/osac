@@ -31,6 +31,18 @@ func registerReferenceLookups(
 	tenancyLogic auth.TenancyLogic,
 	metricsRegisterer prometheus.Registerer,
 ) error {
+	// Billing references are platform scoped: assignment ownership must not scope a
+	// system-owned account name to the billed tenant/project. DAO visibility still applies.
+	billingAccountsDAO, err := dao.NewGenericDAO[*privatev1.BillingAccount]().
+		SetLogger(logger).
+		SetTenancyLogic(tenancyLogic).
+		SetMetricsRegisterer(metricsRegisterer).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create BillingAccount DAO for reference lookups: %w", err)
+	}
+	references.RegisterPlatformScopedDAOLookup(validator, "osac.private.v1.BillingAccountReference", billingAccountsDAO)
+
 	// Networking references
 	virtualNetworksDAO, err := dao.NewGenericDAO[*privatev1.VirtualNetwork]().
 		SetLogger(logger).
@@ -40,6 +52,8 @@ func registerReferenceLookups(
 	if err != nil {
 		return fmt.Errorf("failed to create VirtualNetwork DAO for reference lookups: %w", err)
 	}
+	references.RegisterDAOLookup(validator, "osac.private.v1.VirtualNetworkReference", virtualNetworksDAO)
+	references.RegisterDAOLookup(validator, "osac.public.v1.VirtualNetworkReference", virtualNetworksDAO)
 	references.RegisterDAOLookup(validator, "osac.private.v1.VirtualNetworkLocalReference", virtualNetworksDAO)
 	references.RegisterDAOLookup(validator, "osac.public.v1.VirtualNetworkLocalReference", virtualNetworksDAO)
 
@@ -61,6 +75,8 @@ func registerReferenceLookups(
 	if err != nil {
 		return fmt.Errorf("failed to create Subnet DAO for reference lookups: %w", err)
 	}
+	references.RegisterDAOLookup(validator, "osac.private.v1.SubnetReference", subnetsDAO)
+	references.RegisterDAOLookup(validator, "osac.public.v1.SubnetReference", subnetsDAO)
 	references.RegisterDAOLookup(validator, "osac.private.v1.SubnetLocalReference", subnetsDAO)
 	references.RegisterDAOLookup(validator, "osac.public.v1.SubnetLocalReference", subnetsDAO)
 
@@ -83,6 +99,8 @@ func registerReferenceLookups(
 	if err != nil {
 		return fmt.Errorf("failed to create ExternalIP DAO for reference lookups: %w", err)
 	}
+	references.RegisterDAOLookup(validator, "osac.private.v1.ExternalIPReference", externalIPsDAO)
+	references.RegisterDAOLookup(validator, "osac.public.v1.ExternalIPReference", externalIPsDAO)
 	references.RegisterDAOLookup(validator, "osac.private.v1.ExternalIPLocalReference", externalIPsDAO)
 	references.RegisterDAOLookup(validator, "osac.public.v1.ExternalIPLocalReference", externalIPsDAO)
 
@@ -115,6 +133,8 @@ func registerReferenceLookups(
 	if err != nil {
 		return fmt.Errorf("failed to create ComputeInstance DAO for reference lookups: %w", err)
 	}
+	references.RegisterDAOLookup(validator, "osac.private.v1.ComputeInstanceReference", computeInstancesDAO)
+	references.RegisterDAOLookup(validator, "osac.public.v1.ComputeInstanceReference", computeInstancesDAO)
 	references.RegisterDAOLookup(validator, "osac.private.v1.ComputeInstanceLocalReference", computeInstancesDAO)
 	references.RegisterDAOLookup(validator, "osac.public.v1.ComputeInstanceLocalReference", computeInstancesDAO)
 
@@ -172,8 +192,18 @@ func registerReferenceLookups(
 	if err != nil {
 		return fmt.Errorf("failed to create StorageTier DAO for reference lookups: %w", err)
 	}
-	references.RegisterDAOLookup(validator, "osac.private.v1.StorageTierReference", storageTiersDAO)
-	references.RegisterDAOLookup(validator, "osac.public.v1.StorageTierReference", storageTiersDAO)
+	// OSAC-7515: StorageTiers are platform-scoped; resolve names across the
+	// caller-visible tiers instead of restricting them to the instance tenant.
+	references.RegisterPlatformScopedDAOLookup(
+		validator,
+		"osac.private.v1.StorageTierReference",
+		storageTiersDAO,
+	)
+	references.RegisterPlatformScopedDAOLookup(
+		validator,
+		"osac.public.v1.StorageTierReference",
+		storageTiersDAO,
+	)
 
 	// Cluster and bare metal references
 	clustersDAO, err := dao.NewGenericDAO[*privatev1.Cluster]().
@@ -184,6 +214,8 @@ func registerReferenceLookups(
 	if err != nil {
 		return fmt.Errorf("failed to create Cluster DAO for reference lookups: %w", err)
 	}
+	references.RegisterDAOLookup(validator, "osac.private.v1.ClusterReference", clustersDAO)
+	references.RegisterDAOLookup(validator, "osac.public.v1.ClusterReference", clustersDAO)
 	references.RegisterDAOLookup(validator, "osac.private.v1.ClusterLocalReference", clustersDAO)
 	references.RegisterDAOLookup(validator, "osac.public.v1.ClusterLocalReference", clustersDAO)
 
@@ -228,6 +260,8 @@ func registerReferenceLookups(
 	if err != nil {
 		return fmt.Errorf("failed to create BareMetalInstance DAO for reference lookups: %w", err)
 	}
+	references.RegisterDAOLookup(validator, "osac.private.v1.BareMetalInstanceReference", bareMetalInstancesDAO)
+	references.RegisterDAOLookup(validator, "osac.public.v1.BareMetalInstanceReference", bareMetalInstancesDAO)
 	references.RegisterDAOLookup(validator, "osac.private.v1.BareMetalInstanceLocalReference", bareMetalInstancesDAO)
 	references.RegisterDAOLookup(validator, "osac.public.v1.BareMetalInstanceLocalReference", bareMetalInstancesDAO)
 
@@ -321,6 +355,20 @@ func registerReferenceLookups(
 		"osac.public.v1.SecretLocalReference",
 		references.NewScopedDAOLookupFunc(secretsDAO),
 	)
+
+	// Notification subscription references on delivery objects.
+	notificationSubscriptionsDAO, err := dao.NewGenericDAO[*privatev1.NotificationSubscription]().
+		SetLogger(logger).
+		SetTenancyLogic(tenancyLogic).
+		SetMetricsRegisterer(metricsRegisterer).
+		Build()
+	if err != nil {
+		return fmt.Errorf("failed to create NotificationSubscription DAO for reference lookups: %w", err)
+	}
+	references.RegisterDAOLookup(validator,
+		"osac.private.v1.NotificationSubscriptionLocalReference", notificationSubscriptionsDAO)
+	references.RegisterDAOLookup(validator,
+		"osac.public.v1.NotificationSubscriptionLocalReference", notificationSubscriptionsDAO)
 
 	return nil
 }

@@ -30,7 +30,8 @@ from .sub_endpoint_resource import CrudCapability
 def _keyed_collection_list_rows(self) -> List[Dict[str, Any]]:
     """List the collection, unwrapping the paginated ``{count, results}`` envelope."""
     try:
-        raw = self._api_base.get() or []
+        filters = {param: self.params[param] for param in self.collection_identity}
+        raw = self._api_base.get(**filters) or []
     except VastError as e:
         self.module.fail_json(msg=f"Failed to list {self.sub_path}: {str(e)}")
     return unwrap_list_envelope(raw)
@@ -82,13 +83,13 @@ def _keyed_collection_run(self) -> None:
 
     if state == "absent":
         if not current:
-            self.module.exit_json(changed=False, **{result_key: {}})
+            self._exit_json_with_redaction(changed=False, **{result_key: {}})
         if not self.check_mode:
             try:
                 self._api_base[current["id"]].delete()
             except VastError as e:
                 self.module.fail_json(msg=f"Failed to delete {self.sub_path}: {str(e)}")
-        self.module.exit_json(
+        self._exit_json_with_redaction(
             changed=True,
             diff={"before": dict(current), "after": {}},
             **{result_key: {}},
@@ -98,7 +99,7 @@ def _keyed_collection_run(self) -> None:
 
     if not current:
         if self.check_mode:
-            self.module.exit_json(
+            self._exit_json_with_redaction(
                 changed=True,
                 diff={"before": {}, "after": payload},
                 **{result_key: payload},
@@ -107,7 +108,7 @@ def _keyed_collection_run(self) -> None:
             created = self.create(payload)
         except VastAPIError as e:
             self.module.fail_json(msg=str(e))
-        self.module.exit_json(
+        self._exit_json_with_redaction(
             changed=True,
             diff={"before": {}, "after": dict(created)},
             **{result_key: created},
@@ -119,11 +120,11 @@ def _keyed_collection_run(self) -> None:
     changed = bool(mutable) and can_update and has_changes(current, mutable, self.overrides)
 
     if not changed:
-        self.module.exit_json(changed=False, **{result_key: current})
+        self._exit_json_with_redaction(changed=False, **{result_key: current})
 
     after = {**current, **mutable}
     if self.check_mode:
-        self.module.exit_json(
+        self._exit_json_with_redaction(
             changed=True,
             diff={"before": dict(current), "after": after},
             **{result_key: after},
@@ -132,7 +133,7 @@ def _keyed_collection_run(self) -> None:
         updated = self._api_base[current["id"]].patch(**mutable)
     except VastError as e:
         self.module.fail_json(msg=f"Failed to update {self.sub_path}: {str(e)}")
-    self.module.exit_json(
+    self._exit_json_with_redaction(
         changed=True,
         diff={"before": dict(current), "after": dict(updated or after)},
         **{result_key: updated or after},

@@ -41,6 +41,7 @@ import { file_osac_private_v1_disk_image_type } from "./disk_image_type_pb";
 import type { Metadata } from "./metadata_type_pb";
 import { file_osac_private_v1_metadata_type } from "./metadata_type_pb";
 import { file_osac_private_v1_metering_type } from "./metering_type_pb";
+import { file_osac_private_v1_quota_type } from "./quota_type_pb";
 import type { SecretReference } from "./secret_type_pb";
 import { file_osac_private_v1_secret_type } from "./secret_type_pb";
 import type { UserDataSource } from "./user_data_source_type_pb";
@@ -51,7 +52,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/baremetal_instance_type.proto.
  */
 export const file_osac_private_v1_baremetal_instance_type: GenFile = /*@__PURE__*/
-  fileDesc("Ci1vc2FjL3ByaXZhdGUvdjEvYmFyZW1ldGFsX2luc3RhbmNlX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSLCAQoRQmFyZU1ldGFsSW5zdGFuY2USCgoCaWQYASABKAkSKwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGESNAoEc3BlYxgDIAEoCzImLm9zYWMucHJpdmF0ZS52MS5CYXJlTWV0YWxJbnN0YW5jZVNwZWMSPgoGc3RhdHVzGAQgASgLMigub3NhYy5wcml2YXRlLnYxLkJhcmVNZXRhbEluc3RhbmNlU3RhdHVzQgTiQQEDIvsIChVCYXJlTWV0YWxJbnN0YW5jZVNwZWMSWAoMY2F0YWxvZ19pdGVtGAEgASgLMjYub3NhYy5wcml2YXRlLnYxLkJhcmVNZXRhbEluc3RhbmNlQ2F0YWxvZ0l0ZW1SZWZlcmVuY2VCCuJBAQWStRgCCAISIwoOc3NoX3B1YmxpY19rZXkYAiABKAlCBhgB4kEBBUgAiAEBEkgKDHJ1bl9zdHJhdGVneRgEIAEoDjItLm9zYWMucHJpdmF0ZS52MS5CYXJlTWV0YWxJbnN0YW5jZVJ1blN0cmF0ZWd5SAGIAQESFwoPcmVzdGFydF90cmlnZ2VyGAUgASgDEmEKE3RlbXBsYXRlX3BhcmFtZXRlcnMYBiADKAsyPi5vc2FjLnByaXZhdGUudjEuQmFyZU1ldGFsSW5zdGFuY2VTcGVjLlRlbXBsYXRlUGFyYW1ldGVyc0VudHJ5QgTiQQEFEk4KE25ldHdvcmtfYXR0YWNobWVudHMYCCADKAsyKy5vc2FjLnByaXZhdGUudjEuQmFyZU1ldGFsTmV0d29ya0F0dGFjaG1lbnRCBOJBAQUSLgobYXV0b19leHRlcm5hbF9pcF9hdHRhY2htZW50GAkgASgIQgTiQQEFSAKIAQESSwoIdGVtcGxhdGUYCiABKAsyMy5vc2FjLnByaXZhdGUudjEuQmFyZU1ldGFsSW5zdGFuY2VUZW1wbGF0ZVJlZmVyZW5jZUIE4kEBBRJSCg1pbnN0YW5jZV90eXBlGAsgASgLMi8ub3NhYy5wcml2YXRlLnYxLkJhcmVNZXRhbEluc3RhbmNlVHlwZVJlZmVyZW5jZUIK4kEBBZK1GAIIAhI9CgpkaXNrX2ltYWdlGAwgASgLMiMub3NhYy5wcml2YXRlLnYxLkRpc2tJbWFnZVJlZmVyZW5jZUIE4kEBBRI5ChB1c2VyX2RhdGFfc291cmNlGA4gASgLMh8ub3NhYy5wcml2YXRlLnYxLlVzZXJEYXRhU291cmNlEjcKB3NzaF9rZXkYDyABKAsyIC5vc2FjLnByaXZhdGUudjEuU2VjcmV0UmVmZXJlbmNlQgTiQQEFGk8KF1RlbXBsYXRlUGFyYW1ldGVyc0VudHJ5EgsKA2tleRgBIAEoCRIjCgV2YWx1ZRgCIAEoCzIULmdvb2dsZS5wcm90b2J1Zi5Bbnk6AjgBOn66SHsaeQokYmFyZW1ldGFsX2luc3RhbmNlX3NpbmdsZV9hdHRhY2htZW50EithdCBtb3N0IG9uZSBuZXR3b3JrIGF0dGFjaG1lbnQgaXMgc3VwcG9ydGVkGiR0aGlzLm5ldHdvcmtfYXR0YWNobWVudHMuc2l6ZSgpIDw9IDFCEQoPX3NzaF9wdWJsaWNfa2V5Qg8KDV9ydW5fc3RyYXRlZ3lCHgocX2F1dG9fZXh0ZXJuYWxfaXBfYXR0YWNobWVudEoECAMQBEoECAcQCEoECA0QDlIJdXNlcl9kYXRhUgVpbWFnZVIQdXNlcl9kYXRhX3NlY3JldCKDBQoXQmFyZU1ldGFsSW5zdGFuY2VTdGF0dXMSXAoFc3RhdGUYASABKA4yJy5vc2FjLnByaXZhdGUudjEuQmFyZU1ldGFsSW5zdGFuY2VTdGF0ZUIkkrUYIAgBEhxzdGF0dXMuc3RhdGVfdHJhbnNpdGlvbl90aW1lEj8KCmNvbmRpdGlvbnMYAiADKAsyKy5vc2FjLnByaXZhdGUudjEuQmFyZU1ldGFsSW5zdGFuY2VDb25kaXRpb24SFwoPcmVzdGFydF90cmlnZ2VyGAMgASgDElYKG25ldHdvcmtfYXR0YWNobWVudF9zdGF0dXNlcxgEIAMoCzIxLm9zYWMucHJpdmF0ZS52MS5CYXJlTWV0YWxOZXR3b3JrQXR0YWNobWVudFN0YXR1cxI5CghoYXJkd2FyZRgFIAEoCzIiLm9zYWMucHJpdmF0ZS52MS5CYXJlTWV0YWxIYXJkd2FyZUgAiAEBEhMKA2h1YhgGIAEoCUIGirUYAggBEj4KFXN0YXRlX3RyYW5zaXRpb25fdGltZRgHIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAYgBARJICgdjbHVzdGVyGAggASgLMiYub3NhYy5wcml2YXRlLnYxLkNsdXN0ZXJMb2NhbFJlZmVyZW5jZUIPkrUYCwgDGgdDbHVzdGVyEkoKCG5vZGVfc2V0GAkgASgJQjO6SCpyKBg/MiReW2EtejAtOV0oW2EtejAtOS1dezAsNjF9W2EtejAtOV0pPySStRgCCANIAogBAUILCglfaGFyZHdhcmVCGAoWX3N0YXRlX3RyYW5zaXRpb25fdGltZUILCglfbm9kZV9zZXQibgogQmFyZU1ldGFsTmV0d29ya0F0dGFjaG1lbnRTdGF0dXMSEQoJaW50ZXJmYWNlGAEgASgJEhIKCnN1Ym5ldF9yZWYYAiABKAkSEgoKaXBfYWRkcmVzcxgDIAEoCRIPCgdwcmltYXJ5GAQgASgIIiEKEkJhcmVNZXRhbE5JQ1N0YXR1cxILCgNtYWMYASABKAkiRgoRQmFyZU1ldGFsSGFyZHdhcmUSMQoEbmljcxgBIAMoCzIjLm9zYWMucHJpdmF0ZS52MS5CYXJlTWV0YWxOSUNTdGF0dXMiiQIKGkJhcmVNZXRhbEluc3RhbmNlQ29uZGl0aW9uEj0KBHR5cGUYASABKA4yLy5vc2FjLnByaXZhdGUudjEuQmFyZU1ldGFsSW5zdGFuY2VDb25kaXRpb25UeXBlEjAKBnN0YXR1cxgCIAEoDjIgLm9zYWMucHJpdmF0ZS52MS5Db25kaXRpb25TdGF0dXMSOAoUbGFzdF90cmFuc2l0aW9uX3RpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKBnJlYXNvbhgEIAEoCUgAiAEBEhQKB21lc3NhZ2UYBSABKAlIAYgBAUIJCgdfcmVhc29uQgoKCF9tZXNzYWdlIjsKH0JhcmVNZXRhbEluc3RhbmNlTG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSrbAgoWQmFyZU1ldGFsSW5zdGFuY2VTdGF0ZRIpCiVCQVJFX01FVEFMX0lOU1RBTkNFX1NUQVRFX1VOU1BFQ0lGSUVEEAASKgomQkFSRV9NRVRBTF9JTlNUQU5DRV9TVEFURV9QUk9WSVNJT05JTkcQARIlCiFCQVJFX01FVEFMX0lOU1RBTkNFX1NUQVRFX1JVTk5JTkcQAhIkCiBCQVJFX01FVEFMX0lOU1RBTkNFX1NUQVRFX0ZBSUxFRBADEiYKIkJBUkVfTUVUQUxfSU5TVEFOQ0VfU1RBVEVfREVMRVRJTkcQBBImCiJCQVJFX01FVEFMX0lOU1RBTkNFX1NUQVRFX1NUQVJUSU5HEAUSJgoiQkFSRV9NRVRBTF9JTlNUQU5DRV9TVEFURV9TVE9QUElORxAGEiUKIUJBUkVfTUVUQUxfSU5TVEFOQ0VfU1RBVEVfU1RPUFBFRBAHKqADCh5CYXJlTWV0YWxJbnN0YW5jZUNvbmRpdGlvblR5cGUSMgouQkFSRV9NRVRBTF9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9VTlNQRUNJRklFRBAAEjIKLkJBUkVfTUVUQUxfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUFJPVklTSU9ORUQQARI8CjhCQVJFX01FVEFMX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX0NPTkZJR1VSQVRJT05fQVBQTElFRBACEiwKKEJBUkVfTUVUQUxfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUkVBRFkQAxI6CjZCQVJFX01FVEFMX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1JFU1RBUlRfSU5fUFJPR1JFU1MQBBI1CjFCQVJFX01FVEFMX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1JFU1RBUlRfRkFJTEVEEAUSNwozQkFSRV9NRVRBTF9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9SRVNUQVJUX1JFUVVJUkVEEAZCFIq1GBASDm9zYWMucHVibGljLnYxYgZwcm90bzM", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_any, file_google_protobuf_timestamp, file_osac_private_v1_baremetal_instance_catalog_item_type, file_osac_private_v1_baremetal_instance_common_type, file_osac_private_v1_baremetal_instance_template_type, file_osac_private_v1_baremetal_instance_type_type, file_osac_private_v1_cluster_type, file_osac_private_v1_condition_status_type, file_osac_private_v1_disk_image_type, file_osac_private_v1_metadata_type, file_osac_private_v1_metering_type, file_osac_private_v1_secret_type, file_osac_private_v1_user_data_source_type]);
+  fileDesc("Ci1vc2FjL3ByaXZhdGUvdjEvYmFyZW1ldGFsX2luc3RhbmNlX3R5cGUucHJvdG8SD29zYWMucHJpdmF0ZS52MSLCAQoRQmFyZU1ldGFsSW5zdGFuY2USCgoCaWQYASABKAkSKwoIbWV0YWRhdGEYAiABKAsyGS5vc2FjLnByaXZhdGUudjEuTWV0YWRhdGESNAoEc3BlYxgDIAEoCzImLm9zYWMucHJpdmF0ZS52MS5CYXJlTWV0YWxJbnN0YW5jZVNwZWMSPgoGc3RhdHVzGAQgASgLMigub3NhYy5wcml2YXRlLnYxLkJhcmVNZXRhbEluc3RhbmNlU3RhdHVzQgTiQQEDIoYJChVCYXJlTWV0YWxJbnN0YW5jZVNwZWMSWAoMY2F0YWxvZ19pdGVtGAEgASgLMjYub3NhYy5wcml2YXRlLnYxLkJhcmVNZXRhbEluc3RhbmNlQ2F0YWxvZ0l0ZW1SZWZlcmVuY2VCCuJBAQWStRgCCAISSAoMcnVuX3N0cmF0ZWd5GAQgASgOMi0ub3NhYy5wcml2YXRlLnYxLkJhcmVNZXRhbEluc3RhbmNlUnVuU3RyYXRlZ3lIAIgBARIXCg9yZXN0YXJ0X3RyaWdnZXIYBSABKAMSYQoTdGVtcGxhdGVfcGFyYW1ldGVycxgGIAMoCzI+Lm9zYWMucHJpdmF0ZS52MS5CYXJlTWV0YWxJbnN0YW5jZVNwZWMuVGVtcGxhdGVQYXJhbWV0ZXJzRW50cnlCBOJBAQUSTgoTbmV0d29ya19hdHRhY2htZW50cxgIIAMoCzIrLm9zYWMucHJpdmF0ZS52MS5CYXJlTWV0YWxOZXR3b3JrQXR0YWNobWVudEIE4kEBBRJAChthdXRvX2V4dGVybmFsX2lwX2F0dGFjaG1lbnQYCSABKAhCFuJBAQWatRgOIgwKCkV4dGVybmFsSVBIAYgBARJLCgh0ZW1wbGF0ZRgKIAEoCzIzLm9zYWMucHJpdmF0ZS52MS5CYXJlTWV0YWxJbnN0YW5jZVRlbXBsYXRlUmVmZXJlbmNlQgTiQQEFEm0KDWluc3RhbmNlX3R5cGUYCyABKAsyLy5vc2FjLnByaXZhdGUudjEuQmFyZU1ldGFsSW5zdGFuY2VUeXBlUmVmZXJlbmNlQiXiQQEFkrUYAggCmrUYFxIVQmFyZU1ldGFsSW5zdGFuY2VUeXBlEj0KCmRpc2tfaW1hZ2UYDCABKAsyIy5vc2FjLnByaXZhdGUudjEuRGlza0ltYWdlUmVmZXJlbmNlQgTiQQEFEjkKEHVzZXJfZGF0YV9zb3VyY2UYDiABKAsyHy5vc2FjLnByaXZhdGUudjEuVXNlckRhdGFTb3VyY2USNwoHc3NoX2tleRgPIAEoCzIgLm9zYWMucHJpdmF0ZS52MS5TZWNyZXRSZWZlcmVuY2VCBOJBAQUaTwoXVGVtcGxhdGVQYXJhbWV0ZXJzRW50cnkSCwoDa2V5GAEgASgJEiMKBXZhbHVlGAIgASgLMhQuZ29vZ2xlLnByb3RvYnVmLkFueToCOAE6frpIexp5CiRiYXJlbWV0YWxfaW5zdGFuY2Vfc2luZ2xlX2F0dGFjaG1lbnQSK2F0IG1vc3Qgb25lIG5ldHdvcmsgYXR0YWNobWVudCBpcyBzdXBwb3J0ZWQaJHRoaXMubmV0d29ya19hdHRhY2htZW50cy5zaXplKCkgPD0gMUIPCg1fcnVuX3N0cmF0ZWd5Qh4KHF9hdXRvX2V4dGVybmFsX2lwX2F0dGFjaG1lbnRKBAgCEANKBAgDEARKBAgHEAhKBAgNEA5SDnNzaF9wdWJsaWNfa2V5Ugl1c2VyX2RhdGFSBWltYWdlUhB1c2VyX2RhdGFfc2VjcmV0IowHChdCYXJlTWV0YWxJbnN0YW5jZVN0YXR1cxJcCgVzdGF0ZRgBIAEoDjInLm9zYWMucHJpdmF0ZS52MS5CYXJlTWV0YWxJbnN0YW5jZVN0YXRlQiSStRggCAESHHN0YXR1cy5zdGF0ZV90cmFuc2l0aW9uX3RpbWUSPwoKY29uZGl0aW9ucxgCIAMoCzIrLm9zYWMucHJpdmF0ZS52MS5CYXJlTWV0YWxJbnN0YW5jZUNvbmRpdGlvbhIXCg9yZXN0YXJ0X3RyaWdnZXIYAyABKAMSVgobbmV0d29ya19hdHRhY2htZW50X3N0YXR1c2VzGAQgAygLMjEub3NhYy5wcml2YXRlLnYxLkJhcmVNZXRhbE5ldHdvcmtBdHRhY2htZW50U3RhdHVzEjkKCGhhcmR3YXJlGAUgASgLMiIub3NhYy5wcml2YXRlLnYxLkJhcmVNZXRhbEhhcmR3YXJlSACIAQESEwoDaHViGAYgASgJQgaKtRgCCAESPgoVc3RhdGVfdHJhbnNpdGlvbl90aW1lGAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgBiAEBElcKB2NsdXN0ZXIYCCABKAsyJi5vc2FjLnByaXZhdGUudjEuQ2x1c3RlckxvY2FsUmVmZXJlbmNlQh6StRgLCAMaB0NsdXN0ZXKatRgLKgkKB0NsdXN0ZXISSgoIbm9kZV9zZXQYCSABKAlCM7pIKnIoGD8yJF5bYS16MC05XShbYS16MC05LV17MCw2MX1bYS16MC05XSk/JJK1GAIIA0gCiAEBEiIKEmV4dGVybmFsX2hvc3RfbmFtZRgKIAEoCUIGirUYAggBEkwKG25ldHdvcmtfaGFuZG9mZl9jb21wbGV0ZV9hdBgLIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBoq1GAIIAUgDiAEBEkkKGGlwX2Rpc2NvdmVyeV9jb21wbGV0ZV9hdBgMIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBCBoq1GAIIAUgEiAEBQgsKCV9oYXJkd2FyZUIYChZfc3RhdGVfdHJhbnNpdGlvbl90aW1lQgsKCV9ub2RlX3NldEIeChxfbmV0d29ya19oYW5kb2ZmX2NvbXBsZXRlX2F0QhsKGV9pcF9kaXNjb3ZlcnlfY29tcGxldGVfYXQiiwEKIEJhcmVNZXRhbE5ldHdvcmtBdHRhY2htZW50U3RhdHVzEhEKCWludGVyZmFjZRgBIAEoCRISCgpzdWJuZXRfcmVmGAIgASgJEhIKCmlwX2FkZHJlc3MYAyABKAkSDwoHcHJpbWFyeRgEIAEoCBIbCgttYWNfYWRkcmVzcxgFIAEoCUIGirUYAggBIiEKEkJhcmVNZXRhbE5JQ1N0YXR1cxILCgNtYWMYASABKAkiRgoRQmFyZU1ldGFsSGFyZHdhcmUSMQoEbmljcxgBIAMoCzIjLm9zYWMucHJpdmF0ZS52MS5CYXJlTWV0YWxOSUNTdGF0dXMiiQIKGkJhcmVNZXRhbEluc3RhbmNlQ29uZGl0aW9uEj0KBHR5cGUYASABKA4yLy5vc2FjLnByaXZhdGUudjEuQmFyZU1ldGFsSW5zdGFuY2VDb25kaXRpb25UeXBlEjAKBnN0YXR1cxgCIAEoDjIgLm9zYWMucHJpdmF0ZS52MS5Db25kaXRpb25TdGF0dXMSOAoUbGFzdF90cmFuc2l0aW9uX3RpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKBnJlYXNvbhgEIAEoCUgAiAEBEhQKB21lc3NhZ2UYBSABKAlIAYgBAUIJCgdfcmVhc29uQgoKCF9tZXNzYWdlImcKGkJhcmVNZXRhbEluc3RhbmNlUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgSDgoGdGVuYW50GAUgASgJIjsKH0JhcmVNZXRhbEluc3RhbmNlTG9jYWxSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCSrbAgoWQmFyZU1ldGFsSW5zdGFuY2VTdGF0ZRIpCiVCQVJFX01FVEFMX0lOU1RBTkNFX1NUQVRFX1VOU1BFQ0lGSUVEEAASKgomQkFSRV9NRVRBTF9JTlNUQU5DRV9TVEFURV9QUk9WSVNJT05JTkcQARIlCiFCQVJFX01FVEFMX0lOU1RBTkNFX1NUQVRFX1JVTk5JTkcQAhIkCiBCQVJFX01FVEFMX0lOU1RBTkNFX1NUQVRFX0ZBSUxFRBADEiYKIkJBUkVfTUVUQUxfSU5TVEFOQ0VfU1RBVEVfREVMRVRJTkcQBBImCiJCQVJFX01FVEFMX0lOU1RBTkNFX1NUQVRFX1NUQVJUSU5HEAUSJgoiQkFSRV9NRVRBTF9JTlNUQU5DRV9TVEFURV9TVE9QUElORxAGEiUKIUJBUkVfTUVUQUxfSU5TVEFOQ0VfU1RBVEVfU1RPUFBFRBAHKtYDCh5CYXJlTWV0YWxJbnN0YW5jZUNvbmRpdGlvblR5cGUSMgouQkFSRV9NRVRBTF9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9VTlNQRUNJRklFRBAAEjIKLkJBUkVfTUVUQUxfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUFJPVklTSU9ORUQQARI8CjhCQVJFX01FVEFMX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX0NPTkZJR1VSQVRJT05fQVBQTElFRBACEiwKKEJBUkVfTUVUQUxfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUkVBRFkQAxI6CjZCQVJFX01FVEFMX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1JFU1RBUlRfSU5fUFJPR1JFU1MQBBI1CjFCQVJFX01FVEFMX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1JFU1RBUlRfRkFJTEVEEAUSNwozQkFSRV9NRVRBTF9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9SRVNUQVJUX1JFUVVJUkVEEAYSNAowQkFSRV9NRVRBTF9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9ORVRXT1JLX1JFQURZEAdCFIq1GBASDm9zYWMucHVibGljLnYxYgZwcm90bzM", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_any, file_google_protobuf_timestamp, file_osac_private_v1_baremetal_instance_catalog_item_type, file_osac_private_v1_baremetal_instance_common_type, file_osac_private_v1_baremetal_instance_template_type, file_osac_private_v1_baremetal_instance_type_type, file_osac_private_v1_cluster_type, file_osac_private_v1_condition_status_type, file_osac_private_v1_disk_image_type, file_osac_private_v1_metadata_type, file_osac_private_v1_metering_type, file_osac_private_v1_quota_type, file_osac_private_v1_secret_type, file_osac_private_v1_user_data_source_type]);
 
 /**
  * Contains the details of a bare metal instance.
@@ -108,19 +109,6 @@ export type BareMetalInstanceSpec = Message<"osac.private.v1.BareMetalInstanceSp
    * @generated from field: osac.private.v1.BareMetalInstanceCatalogItemReference catalog_item = 1;
    */
   catalogItem?: BareMetalInstanceCatalogItemReference | undefined;
-
-  /**
-   * SSH public key injected into the OS at provisioning time. Immutable after creation.
-   * Must be a valid SSH public key in OpenSSH format (ssh-rsa, ssh-ed25519, etc.).
-   * Invalid keys are rejected at create time with a 400 error.
-   *
-   * Deprecated: use `ssh_key` with a registered SSH public-key Secret instead.
-   * Mutually exclusive with `ssh_key`.
-   *
-   * @generated from field: optional string ssh_public_key = 2 [deprecated = true];
-   * @deprecated
-   */
-  sshPublicKey?: string | undefined;
 
   /**
    * Run strategy controls the power state of the bare metal instance.
@@ -198,6 +186,8 @@ export type BareMetalInstanceSpec = Message<"osac.private.v1.BareMetalInstanceSp
    * with an ExternalIPAttachment for this instance atomically during creation.
    * Immutable after creation.
    *
+   * Quota: one external IP address, when the field is true.
+   *
    * @generated from field: optional bool auto_external_ip_attachment = 9;
    */
   autoExternalIpAttachment?: boolean | undefined;
@@ -243,9 +233,7 @@ export type BareMetalInstanceSpec = Message<"osac.private.v1.BareMetalInstanceSp
   /**
    * Reference to a tenant-scoped Secret containing an OpenSSH public key for bare metal access.
    * The Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty data["public_key"] entry.
-   * The reference is resolved to its canonical ID, name, and project during creation and cannot be changed afterwards.
-   *
-   * Mutually exclusive with `ssh_public_key`.
+   * The reference is resolved to its canonical values and is immutable after creation.
    *
    * @generated from field: osac.private.v1.SecretReference ssh_key = 15;
    */
@@ -339,6 +327,36 @@ export type BareMetalInstanceStatus = Message<"osac.private.v1.BareMetalInstance
    * @generated from field: optional string node_set = 9;
    */
   nodeSet?: string | undefined;
+
+  /**
+   * Name of the assigned host from external inventory. Used by Fulfillment to
+   * protect host references held by FabricDomains. BMF assigns a host once and
+   * does not reassign after failure, so a non-empty projected value is current.
+   *
+   * @generated from field: string external_host_name = 10;
+   */
+  externalHostName: string;
+
+  /**
+   * Records when the network handoff to the fabric port completed, as reported
+   * by the provisioning backend. CaaS worker binding uses this as the origin of
+   * its agent registration deadline.
+   *
+   * This will be empty until the handoff has completed.
+   *
+   * @generated from field: optional google.protobuf.Timestamp network_handoff_complete_at = 11;
+   */
+  networkHandoffCompleteAt?: Timestamp | undefined;
+
+  /**
+   * Records when DHCP lease discovery completed, as reported by the
+   * provisioning backend.
+   *
+   * This will be empty until discovery has completed.
+   *
+   * @generated from field: optional google.protobuf.Timestamp ip_discovery_complete_at = 12;
+   */
+  ipDiscoveryCompleteAt?: Timestamp | undefined;
 };
 
 /**
@@ -381,6 +399,14 @@ export type BareMetalNetworkAttachmentStatus = Message<"osac.private.v1.BareMeta
    * @generated from field: bool primary = 4;
    */
   primary: boolean;
+
+  /**
+   * MAC address the fabric bound to the discovered lease, lowercased
+   * (e.g. "aa:bb:cc:dd:ee:ff"). Empty until the lease is discovered.
+   *
+   * @generated from field: string mac_address = 5;
+   */
+  macAddress: string;
 };
 
 /**
@@ -474,6 +500,48 @@ export const BareMetalInstanceConditionSchema: GenMessage<BareMetalInstanceCondi
   messageDesc(file_osac_private_v1_baremetal_instance_type, 6);
 
 /**
+ * Reference to a BareMetalInstance resource.
+ *
+ * @generated from message osac.private.v1.BareMetalInstanceReference
+ */
+export type BareMetalInstanceReference = Message<"osac.private.v1.BareMetalInstanceReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * @generated from field: bool shared = 4;
+   */
+  shared: boolean;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
+   * the legacy shared selector can select the shared tenant.
+   *
+   * @generated from field: string tenant = 5;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.private.v1.BareMetalInstanceReference.
+ * Use `create(BareMetalInstanceReferenceSchema)` to create a new message.
+ */
+export const BareMetalInstanceReferenceSchema: GenMessage<BareMetalInstanceReference> = /*@__PURE__*/
+  messageDesc(file_osac_private_v1_baremetal_instance_type, 7);
+
+/**
  * Local reference to a BareMetalInstance resource.
  *
  * @generated from message osac.private.v1.BareMetalInstanceLocalReference
@@ -495,7 +563,7 @@ export type BareMetalInstanceLocalReference = Message<"osac.private.v1.BareMetal
  * Use `create(BareMetalInstanceLocalReferenceSchema)` to create a new message.
  */
 export const BareMetalInstanceLocalReferenceSchema: GenMessage<BareMetalInstanceLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_private_v1_baremetal_instance_type, 7);
+  messageDesc(file_osac_private_v1_baremetal_instance_type, 8);
 
 /**
  * Represents the overall state of a bare metal instance.
@@ -603,6 +671,13 @@ export enum BareMetalInstanceConditionType {
    * @generated from enum value: BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_REQUIRED = 6;
    */
   RESTART_REQUIRED = 6,
+
+  /**
+   * Tenant networking for this instance is ready.
+   *
+   * @generated from enum value: BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY = 7;
+   */
+  NETWORK_READY = 7,
 }
 
 /**

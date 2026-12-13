@@ -218,6 +218,23 @@ var _ = Describe("Validation and Activation", func() {
 	})
 
 	Context("Top-level projects (no parent)", func() {
+		It("activates a reserved project without creating tenant access", func() {
+			project := privatev1.Project_builder{
+				Id: "reserved-project",
+				Metadata: privatev1.Metadata_builder{
+					Name: "system", Tenant: "acme", Creator: "system",
+					Finalizers: []string{finalizers.Controller},
+				}.Build(),
+			}.Build()
+			functionObj.maskCalculator = masks.NewCalculator().Build()
+			mockClient.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, request *privatev1.ProjectsUpdateRequest, _ ...grpc.CallOption) (*privatev1.ProjectsUpdateResponse, error) {
+					Expect(request.GetObject().GetStatus().GetState()).To(Equal(privatev1.ProjectState_PROJECT_STATE_ACTIVE))
+					return &privatev1.ProjectsUpdateResponse{}, nil
+				})
+			Expect(functionObj.Run(ctx, project)).To(Succeed())
+		})
+
 		It("should transition to ACTIVE state", func() {
 			project := privatev1.Project_builder{
 				Id: "project-1",
@@ -305,6 +322,7 @@ var _ = Describe("Validation and Activation", func() {
 				Id: "project-1",
 				Metadata: privatev1.Metadata_builder{
 					Tenant:     "acme",
+					Creator:    "system",
 					Finalizers: []string{finalizers.Controller},
 				}.Build(),
 				Status: privatev1.ProjectStatus_builder{
@@ -312,6 +330,7 @@ var _ = Describe("Validation and Activation", func() {
 				}.Build(),
 			}.Build()
 			functionObj.maskCalculator = masks.NewCalculator().Build()
+			functionObj.projectMembershipsClient = NewMockProjectMembershipsClient(ctrl)
 			keycloakCondition := func(status *privatev1.ProjectStatus) *privatev1.ProjectCondition {
 				for _, condition := range status.GetConditions() {
 					if condition.GetType() == privatev1.ProjectConditionType_PROJECT_CONDITION_TYPE_KEYCLOAK_SYNC {
@@ -1049,6 +1068,32 @@ var _ = Describe("ProjectMembership Creation During Activation", func() {
 		Expect(err.Error()).To(ContainSubstring("failed to create ProjectMembership for creator"))
 		Expect(project.GetStatus().GetState()).To(Equal(privatev1.ProjectState_PROJECT_STATE_PENDING))
 	})
+
+	DescribeTable("activates system-attributed projects without a creator membership", func(name string) {
+		project := privatev1.Project_builder{
+			Id: "project-1",
+			Metadata: privatev1.Metadata_builder{
+				Name: name, Tenant: "acme", Creator: "system",
+			}.Build(),
+			Status: privatev1.ProjectStatus_builder{
+				State: privatev1.ProjectState_PROJECT_STATE_PENDING,
+			}.Build(),
+		}.Build()
+		path := "/" + name
+		if name == "" {
+			path = ""
+		}
+		mockIdpClient.EXPECT().CreateGroup(gomock.Any(), "acme", path+"/system:viewers").Return("viewers-id", nil)
+		mockIdpClient.EXPECT().CreateGroup(gomock.Any(), "acme", path+"/system:managers").Return("managers-id", nil)
+		task := &task{r: functionObj, project: project}
+
+		Expect(task.validateAndActivate(ctx)).To(Succeed())
+		Expect(project.GetStatus().GetState()).To(Equal(privatev1.ProjectState_PROJECT_STATE_ACTIVE))
+		Expect(project.GetMetadata().GetCreator()).To(Equal("system"))
+	},
+		Entry("tenant root", ""),
+		Entry("named private-API project", "admin-project"),
+	)
 
 	It("should not attempt ProjectMembership creation when creator is empty", func() {
 		project := privatev1.Project_builder{
@@ -2102,6 +2147,148 @@ var _ = Describe("Deletion Cleanup", func() {
 
 			task := &task{
 				r:       functionObj,
+				project: project,
+			}
+
+			err := task.delete(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(project.GetMetadata().GetFinalizers()).ToNot(ContainElement(finalizers.Controller))
+		})
+
+		It("should delete the project's quota rows and requeue before archival", func() {
+			project := privatev1.Project_builder{
+				Id: "project-1",
+				Metadata: privatev1.Metadata_builder{
+					Name:       "test-project",
+					Tenant:     "acme",
+					Finalizers: []string{finalizers.Controller},
+				}.Build(),
+			}.Build()
+			limit := privatev1.QuotaLimit_builder{
+				Id: "limit-1",
+				Metadata: privatev1.Metadata_builder{
+					Name:    "compute-vcpus",
+					Tenant:  "acme",
+					Project: "test-project",
+				}.Build(),
+			}.Build()
+			threshold := privatev1.QuotaThreshold_builder{
+				Id: "threshold-1",
+				Metadata: privatev1.Metadata_builder{
+					Name:    "compute-vcpus",
+					Tenant:  "acme",
+					Project: "test-project",
+				}.Build(),
+			}.Build()
+			mockLimitsClient := NewMockQuotaLimitsClient(ctrl)
+			mockThresholdsClient := NewMockQuotaThresholdsClient(ctrl)
+			reconciler := *functionObj
+			reconciler.quotaLimitsClient = mockLimitsClient
+			reconciler.quotaThresholdsClient = mockThresholdsClient
+
+			// Expect query for children (returns 0)
+			mockClient.EXPECT().
+				List(gomock.Any(), gomock.Any()).
+				Return(&privatev1.ProjectsListResponse{Size: 0}, nil)
+
+			// Expect query for memberships (returns 0)
+			mockProjectMembershipsClient.EXPECT().
+				List(gomock.Any(), gomock.Any()).
+				Return(&privatev1.ProjectMembershipsListResponse{}, nil)
+
+			quotaFilter := `this.metadata.tenant == "acme" && this.metadata.project == "test-project"`
+			mockLimitsClient.EXPECT().
+				List(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, req *privatev1.QuotaLimitsListRequest, _ ...grpc.CallOption) (*privatev1.QuotaLimitsListResponse, error) {
+					Expect(req.GetFilter()).To(Equal(quotaFilter))
+					return &privatev1.QuotaLimitsListResponse{
+						Items: []*privatev1.QuotaLimit{limit},
+						Total: 1,
+						Size:  1,
+					}, nil
+				})
+			mockLimitsClient.EXPECT().
+				Delete(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, req *privatev1.QuotaLimitsDeleteRequest, _ ...grpc.CallOption) (*privatev1.QuotaLimitsDeleteResponse, error) {
+					Expect(req.GetId()).To(Equal("limit-1"))
+					return &privatev1.QuotaLimitsDeleteResponse{}, nil
+				})
+			mockThresholdsClient.EXPECT().
+				List(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, req *privatev1.QuotaThresholdsListRequest, _ ...grpc.CallOption) (*privatev1.QuotaThresholdsListResponse, error) {
+					Expect(req.GetFilter()).To(Equal(quotaFilter))
+					return &privatev1.QuotaThresholdsListResponse{
+						Items: []*privatev1.QuotaThreshold{threshold},
+						Total: 1,
+						Size:  1,
+					}, nil
+				})
+			mockThresholdsClient.EXPECT().
+				Delete(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, req *privatev1.QuotaThresholdsDeleteRequest, _ ...grpc.CallOption) (*privatev1.QuotaThresholdsDeleteResponse, error) {
+					Expect(req.GetId()).To(Equal("threshold-1"))
+					return &privatev1.QuotaThresholdsDeleteResponse{}, nil
+				})
+
+			task := &task{
+				r:       &reconciler,
+				project: project,
+			}
+
+			err := task.delete(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(project.GetStatus().GetState()).To(Equal(privatev1.ProjectState_PROJECT_STATE_DELETING))
+			Expect(project.GetStatus().GetMessage()).To(Equal("Pending quota row deletion prior to project deletion"))
+			var retryable interface{ RequeueAfter() time.Duration }
+			Expect(errors.As(task.retryErr, &retryable)).To(BeTrue())
+			Expect(retryable.RequeueAfter()).To(Equal(projectChildDeleteRetryDelay))
+			Expect(project.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.Controller))
+		})
+
+		It("should archive the project once its quota rows are gone", func() {
+			project := privatev1.Project_builder{
+				Id: "project-1",
+				Metadata: privatev1.Metadata_builder{
+					Name:       "test-project",
+					Tenant:     "acme",
+					Finalizers: []string{finalizers.Controller},
+				}.Build(),
+			}.Build()
+			mockLimitsClient := NewMockQuotaLimitsClient(ctrl)
+			mockThresholdsClient := NewMockQuotaThresholdsClient(ctrl)
+			reconciler := *functionObj
+			reconciler.quotaLimitsClient = mockLimitsClient
+			reconciler.quotaThresholdsClient = mockThresholdsClient
+
+			// Expect query for children (returns 0)
+			mockClient.EXPECT().
+				List(gomock.Any(), gomock.Any()).
+				Return(&privatev1.ProjectsListResponse{Size: 0}, nil)
+
+			// Expect query for memberships (returns 0)
+			mockProjectMembershipsClient.EXPECT().
+				List(gomock.Any(), gomock.Any()).
+				Return(&privatev1.ProjectMembershipsListResponse{}, nil)
+
+			// The quota rows were archived by the previous pass.
+			mockLimitsClient.EXPECT().
+				List(gomock.Any(), gomock.Any()).
+				Return(&privatev1.QuotaLimitsListResponse{}, nil)
+			mockThresholdsClient.EXPECT().
+				List(gomock.Any(), gomock.Any()).
+				Return(&privatev1.QuotaThresholdsListResponse{}, nil)
+
+			// With the quota rows gone the Keycloak group deletion runs and the
+			// finalizer is removed, so the project can be archived.
+			mockIdpClient.EXPECT().
+				GetGroupIDByPath(gomock.Any(), "acme", "/test-project").
+				Return("project-group-id", nil)
+			mockIdpClient.EXPECT().
+				DeleteGroup(gomock.Any(), "acme", "project-group-id").
+				Return(nil)
+
+			task := &task{
+				r:       &reconciler,
 				project: project,
 			}
 

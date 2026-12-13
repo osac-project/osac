@@ -12,6 +12,7 @@ from ansible.module_utils.basic import AnsibleModule
 from .client import VastClient, select_file_params
 from .diff import compute_patch, normalize_resource
 from .errors import VastAPIError, VastError, VastNotFoundError
+from .redaction import redact_module_result
 from .schema_overrides import get_overrides, normalize_list_response
 from .timeouts import DEFAULT_TASK_TIMEOUT
 from .utils.coerce import coerce
@@ -627,6 +628,10 @@ class BaseResource(VersionAwareMixin):
                 required = f"Either '{self.lookup_field}' or 'id' parameter is required when state=present"
             raise VastAPIError(required)
 
+    def _exit_json_with_redaction(self, **kwargs: Any) -> None:
+        redact_module_result(self.module, kwargs)
+        self.module.exit_json(**kwargs)
+
     def run(self) -> None:
         """Main execution entry point.
 
@@ -655,7 +660,7 @@ class BaseResource(VersionAwareMixin):
 
         if active_special_ops:
             if self.check_mode:
-                self.module.exit_json(
+                self._exit_json_with_redaction(
                     changed=True,
                     msg=f"Check mode: Would perform special operation(s): {', '.join(active_special_ops)}",
                     **{self.resource_name: {}},
@@ -771,7 +776,7 @@ class BaseResource(VersionAwareMixin):
         if changed and (diff_before or diff_after):
             result["diff"] = {"before": diff_before, "after": diff_after}
 
-        self.module.exit_json(**result)
+        self._exit_json_with_redaction(**result)
 
     def _wait_for_task(self, response: Dict[str, Any]) -> None:
         """Wait for an async task to complete.

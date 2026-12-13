@@ -67,6 +67,12 @@ const defaultPools = [
   ),
 ];
 
+interface ExternalIpPoolListResponse {
+  items: ExternalIPPool[];
+  size: number;
+  total: number;
+}
+
 const renderPage = (
   privateExternalIpPools: ExternalIPPool[] = defaultPools,
   routerEntries?: string[],
@@ -118,7 +124,6 @@ describe('ExternalIpPoolsListPage', () => {
     expect(screen.getByText('dev-v6')).toBeInTheDocument();
     expect(screen.queryByText('IPv6')).not.toBeInTheDocument();
     expect(screen.getByText('2001:db8::/64')).toBeInTheDocument();
-    expect(screen.getByText('2 external IP pools')).toBeInTheDocument();
   });
 
   it('shows a single CIDR inline and summarizes multiple CIDRs by count', async () => {
@@ -175,6 +180,78 @@ describe('ExternalIpPoolsListPage', () => {
     expect(screen.getByText('Try a different state, or search term.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Clear all filters' })).toBeInTheDocument();
     expect(screen.queryByText('No external IP pools are available yet.')).not.toBeInTheDocument();
+  });
+
+  it('hides stale rows while a state-filter request is pending', async () => {
+    localStorage.setItem(getViewTypePrefKey('external-ip-pools'), 'list');
+    let resolveFiltered: ((response: ExternalIpPoolListResponse) => void) | undefined;
+
+    const { user } = renderWithProviders(<ExternalIpPoolsListPage />, {
+      transportOverrides: {
+        onExternalIPPoolList: (request) => {
+          if (!request.filter?.includes('status.state')) {
+            return { items: defaultPools, size: defaultPools.length, total: defaultPools.length };
+          }
+          return new Promise<ExternalIpPoolListResponse>((resolve) => {
+            resolveFiltered = resolve;
+          });
+        },
+      },
+    });
+
+    await screen.findByText('prod-v4');
+    await user.click(screen.getByRole('button', { name: 'All states' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Provisioning' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('grid', { name: 'External IP pools' })).not.toBeInTheDocument();
+    });
+
+    if (!resolveFiltered) {
+      throw new Error('The filtered external IP pool request did not start.');
+    }
+    resolveFiltered({ items: [defaultPools[1]], size: 1, total: 1 });
+
+    await screen.findByText('dev-v6');
+    expect(screen.queryByText('prod-v4')).not.toBeInTheDocument();
+  });
+
+  it('hides stale rows while an unfiltered request follows Clear all filters', async () => {
+    localStorage.setItem(getViewTypePrefKey('external-ip-pools'), 'list');
+    let resolveUnfiltered: ((response: ExternalIpPoolListResponse) => void) | undefined;
+
+    const { user } = renderWithProviders(<ExternalIpPoolsListPage />, {
+      routerEntries: ['/admin/infrastructure/external-ip-pools?search=prod'],
+      transportOverrides: {
+        onExternalIPPoolList: (request) => {
+          if (request.filter?.includes('prod')) {
+            return { items: [defaultPools[0]], size: 1, total: 1 };
+          }
+          return new Promise<ExternalIpPoolListResponse>((resolve) => {
+            resolveUnfiltered = resolve;
+          });
+        },
+      },
+    });
+
+    await screen.findByText('prod-v4');
+    await user.click(screen.getByRole('button', { name: 'Clear all filters' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('grid', { name: 'External IP pools' })).not.toBeInTheDocument();
+    });
+
+    if (!resolveUnfiltered) {
+      throw new Error('The unfiltered external IP pool request did not start.');
+    }
+    resolveUnfiltered({
+      items: defaultPools,
+      size: defaultPools.length,
+      total: defaultPools.length,
+    });
+
+    await screen.findByText('dev-v6');
+    expect(screen.getByText('prod-v4')).toBeInTheDocument();
   });
 
   it('renders the search input', async () => {

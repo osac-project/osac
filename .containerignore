@@ -11,6 +11,7 @@
 !osac-operator/
 !osac-csi-driver/
 !osac-metering/
+!osac-notifications/
 !osac-ui/
 
 # osac-aap: ansible-builder execution-environment component, built from a
@@ -21,3 +22,20 @@
 # Shared proto module: every Containerfile now COPYs proto/ for the single
 # generated Go tree at proto/gen/ that all components import.
 !proto/
+
+# Standalone CaaS simulator: allow this module without other integration data.
+!tests/
+tests/*
+!tests/integration/
+tests/integration/*
+!tests/integration/caas/
+tests/integration/caas/go.work.sum
+
+# Conformance suite image: setuptools reads the root build metadata and the
+# packaged tests. Both are excluded by the allowlist above.
+!pyproject.toml
+!tests/
+
+# The conformance harness's own unit tests: they run in CI, not inside the
+# shipped suite image.
+tests/conformance/unit

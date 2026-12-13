@@ -147,6 +147,18 @@
           },
           "additionalProperties": false
         },
+        "quota": {
+          "type": "object",
+          "description": "Enable quota enforcement. The quota APIs stay registered either way.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enable quota enforcement.",
+              "default": false
+            }
+          },
+          "additionalProperties": false
+        },
         "services": {
           "type": "object",
           "description": "Service tier enablement flags. Controls which tiers are active across all OSAC components. At least one tier must be enabled.",
@@ -205,6 +217,36 @@
         "osacDeploymentId": {
           "type": "string",
           "description": "Required stable identity for this OSAC/fulfillment-service deployment"
+        },
+        "eventTopicPrefix": {
+          "type": "string",
+          "description": "Prefix fulfillment prepends to a tenant name to form that tenant's event topic. Metering discovery and the event-topic Kafka permissions use the same value. Include the trailing dot. Empty uses osac.events. A prefix of osac.metering. (such as osac. or osac.metering.) is rejected: those Kafka prefix permissions also cover metering's own topics. A tenant name is at most 63 characters and a Kafka topic name is at most 249, so this prefix is at most 186 characters. Changing this value stops metering from reading events that were not folded under the previous prefix. A metering pod that still uses the previous prefix deletes a tenant's folded history and progress after that tenant is absent from its topic listing. An ACL change that hides the previous topics from that pod makes the tenant absent. Coordinate that ACL change with removing the pod so those facts are preserved.",
+          "default": "osac.events.",
+          "anyOf": [
+            {
+              "enum": [""]
+            },
+            {
+              "allOf": [
+                {
+                  "maxLength": 186
+                },
+                {
+                  "pattern": "^[A-Za-z0-9._-]*\\.$"
+                },
+                {
+                  "not": {
+                    "enum": ["osac."]
+                  }
+                },
+                {
+                  "not": {
+                    "pattern": "^osac\\.metering\\."
+                  }
+                }
+              ]
+            }
+          ]
         },
         "networking": {
           "$ref": "#/$defs/globalNetworking"
@@ -725,12 +767,24 @@
         },
         "vendorControllers": {
           "type": "object",
-          "description": "Map provider identifiers to vendor controller gRPC endpoints consumed by the Volume controller. Use 'none' for node-local providers such as LVMS.",
+          "description": "Map provider or provider/protocol routes to vendor controller gRPC endpoints consumed by the Volume controller. Use 'none' for node-local providers such as LVMS.",
           "default": {},
           "additionalProperties": {
             "type": "string",
             "minLength": 1
           }
+        },
+        "csiInstall": {
+          "type": "object",
+          "description": "Launch one AAP job per Ready ClusterOrder that installs the OSAC CSI driver for that cluster.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Enable the ClusterOrder CSI install controller"
+            }
+          },
+          "additionalProperties": false
         },
         "global": {
           "type": "object",
@@ -775,6 +829,66 @@
           "type": "string",
           "minLength": 1,
           "description": "Hostname for the internal API Route"
+        },
+        "ingress": {
+          "type": "object",
+          "description": "Ingress driver for the public/internal APIs (mirrors fulfillment-service chart)",
+          "additionalProperties": false,
+          "properties": {
+            "driver": {
+              "type": "string",
+              "description": "envoy deploys the bundled fulfillment-ingress-proxy; gatewayapi uses the OpenShift CIO-managed Gateway API",
+              "enum": ["envoy", "gatewayapi"],
+              "default": "envoy"
+            },
+            "gatewayapi": {
+              "type": "object",
+              "description": "gatewayapi driver settings",
+              "additionalProperties": false,
+              "properties": {
+                "gatewayNamespace": {
+                  "type": "string",
+                  "description": "Namespace of the CIO-managed Gateway"
+                },
+                "gatewayClassName": {
+                  "type": "string",
+                  "description": "GatewayClass installed as a cluster prerequisite by osac-infra"
+                },
+                "gatewayName": {
+                  "type": "string",
+                  "description": "Name of the CIO-managed Gateway"
+                },
+                "gatewayAddress": {
+                  "type": "string",
+                  "description": "In-cluster address of the gateway (a Pod IP); empty lets the installer gateway-bridge script resolve it"
+                },
+                "grpcRequestTimeout": {
+                  "type": "string",
+                  "description": "gRPC route request timeout; must stay 0s (uncapped) for streams"
+                },
+                "grpcUnaryRequestTimeout": {
+                  "type": "string",
+                  "description": "Request timeout for the unary gRPC catch-all; bounded (300s) like the Envoy driver, while stream routes stay uncapped"
+                },
+                "restRequestTimeout": {
+                  "type": "string",
+                  "description": "REST route request timeout"
+                },
+                "jwksRequestTimeout": {
+                  "type": "string",
+                  "description": "JWKS route request timeout"
+                },
+                "backendCaConfigMap": {
+                  "type": "string",
+                  "description": "ConfigMap (keyed ca.crt) for BackendTLSPolicy upstream validation"
+                },
+                "backendCaSecret": {
+                  "type": "string",
+                  "description": "ClusterIssuer CA Secret sourced by the trust-manager Bundle; defaults to certs.issuerRef.name"
+                }
+              }
+            }
+          }
         },
         "mcp": {
           "type": "object",
@@ -1299,12 +1413,17 @@
               "default": 3,
               "minimum": 1
             },
+            "skipWhenUnchanged": {
+              "type": "boolean",
+              "description": "Skip the config-as-code playbook when the inputs the last successful run applied are unchanged",
+              "default": true
+            },
             "gateway": {
               "type": "object",
               "properties": {
                 "hostname": {
                   "type": "string",
-                  "description": "AAP gateway route hostname"
+                  "description": "Unused; the bootstrap job derives the AAP gateway hostname from aap.aap.instance.name"
                 }
               },
               "additionalProperties": false
@@ -1314,7 +1433,7 @@
               "properties": {
                 "hostname": {
                   "type": "string",
-                  "description": "AAP automation controller route hostname"
+                  "description": "Unused; the bootstrap job derives the AAP controller hostname from aap.aap.instance.name"
                 }
               },
               "additionalProperties": false
@@ -1344,6 +1463,16 @@
             "projectGitBranch": {
               "type": "string",
               "description": "Git branch for config-as-code project"
+            },
+            "projectArchiveUri": {
+              "type": "string",
+              "description": "Tar or zip archive URI used as the config-as-code project source instead of git"
+            },
+            "fulfillmentInternalApiUrl": {
+              "type": "string",
+              "pattern": "^https://[^/?#@\\s]+/?$",
+              "description": "HTTPS origin for Fulfillment's private API as seen by the ComputeInstance runner",
+              "default": "https://fulfillment-internal-api:8001"
             },
             "remoteClusterKubeconfigSecretName": {
               "type": "string",
@@ -1440,6 +1569,11 @@
                     "EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS": {
                       "type": "string",
                       "description": "Comma-separated list of supported base domains"
+                    },
+                    "CI_GUEST_INGRESS_IP_RANGE": {
+                      "type": "string",
+                      "description": "Provider-reserved IPv4 range (first-last, for example 10.10.0.240-10.10.0.243) for guest ingress VIPs. Required by the CI CaaS template (osac.templates.ocp_ci_small): each ClusterOrder claims one address from the range for its *.apps record, and guest cluster provisioning fails loudly when the variable is missing. Empty by default: set it only when the CI CaaS template is deployed.",
+                      "pattern": "^$|^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])-((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$"
                     },
                     "EXTERNAL_ACCESS_API_INTERNAL_NETWORK": {
                       "type": "string",
@@ -1638,6 +1772,40 @@
             }
           },
           "additionalProperties": false
+        },
+        "plugins": {
+          "type": "array",
+          "description": "Runtime-loaded UI plugins: unique ID, frontend base URL and optional plugin backend upstream URL; see osac-ui/charts/ui/README.md",
+          "default": [],
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Unique plugin ID; its plugin backend is served at /api/plugin/<id>"
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Plugin frontend base URL; HTTPS unless the proxy sets PLUGINS_INSECURE=1"
+              },
+              "backend": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Plugin backend upstream URL; HTTPS unless the proxy sets PLUGINS_INSECURE=1"
+                  }
+                },
+                "required": ["url"],
+                "additionalProperties": false
+              }
+            },
+            "required": ["id", "url"],
+            "additionalProperties": false
+          }
         },
         "api": {
           "type": "object",
@@ -2121,18 +2289,6 @@
           },
           "additionalProperties": false
         },
-        "configMaps": {
-          "type": "object",
-          "description": "Names of ConfigMaps mounted into the operator pod",
-          "properties": {
-            "profiles": {
-              "type": "string",
-              "description": "ConfigMap name for OSAC profiles",
-              "default": "osac-profiles"
-            }
-          },
-          "additionalProperties": false
-        },
         "env": {
           "type": "object",
           "description": "Environment variable overrides for the BMF operator pod",
@@ -2204,6 +2360,32 @@
           },
           "additionalProperties": false
         },
+        "nico": {
+          "type": "object",
+          "description": "NICo Machine inventory for BMaaS.",
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "url": { "type": "string", "description": "NICo REST API base URL." },
+            "org": { "type": "string", "description": "NICo organization for the inventory identity." },
+            "siteId": { "type": "string", "description": "Optional site UUID restricting the installation pool." },
+            "hostClass": { "type": "string", "default": "nico" },
+            "credentials": {
+              "type": "object",
+              "properties": {
+                "tokenUrl": { "type": "string", "description": "OAuth client credentials token endpoint." },
+                "clientId": { "type": "string" },
+                "clientSecret": { "type": "string", "writeOnly": true }
+              },
+              "additionalProperties": false
+            },
+            "machinePoolSelector": {
+              "type": "object",
+              "description": "Exact Machine label pairs identifying the pool dedicated to this installation.",
+              "additionalProperties": { "type": "string" }
+            }
+          },
+          "additionalProperties": false
+        },
         "secretAPI": {
           "type": "object",
           "description": "Secret API connection settings for the BMF operator.",
@@ -2266,7 +2448,7 @@
             },
             "tokenValue": {
               "type": "string",
-              "description": "NetBox API token stored under tokenSecretKey when the named Secret does not already exist.",
+              "description": "NetBox v2 API token (nbt_<key>.<token>) stored under tokenSecretKey when the named Secret does not already exist.",
               "default": ""
             },
             "caCert": {
@@ -2274,10 +2456,10 @@
               "description": "Optional PEM CA certificate for the NetBox endpoint, stored in a separate Kubernetes Secret.",
               "default": ""
             },
-            "allowInsecureHTTP": {
+            "enableBMCCertificateVerification": {
               "type": "boolean",
-              "description": "Allow NetBox endpoint URLs using HTTP.",
-              "default": false
+              "description": "Verify BMC TLS certificates on the BareMetalHosts the NetBox inventory backend creates. The NetBox device custom field osac_bmc_certificate_verification overrides it per device.",
+              "default": true
             }
           },
           "additionalProperties": false
@@ -2571,6 +2753,26 @@
           ],
           "default": ""
         },
+        "agentlessNet": {
+          "type": "object",
+          "description": "AgentlessNet provider settings. Required when global.networking.fabricManager is agentless_net.",
+          "properties": {
+            "transitPoolCidr": {
+              "type": "string",
+              "description": "Provider-owned IPv4 pool that every VirtualNetwork transit /31 is allocated from. Required when fabricManager is agentless_net and provisioningEnabled is true. /19 or shorter: it must hold two addresses for each of the 4094 provider VLANs. It may not overlap the tenant address plan or any excluded IPv4 range, and it cannot change while VirtualNetworks exist.",
+              "default": "",
+              "anyOf": [
+                {
+                  "enum": [""]
+                },
+                {
+                  "$ref": "#/$defs/ipv4Cidr"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
         "networkClass": {
           "type": "object",
           "description": "NetworkClass values. defaults and eastWestCapabilities cannot change after installation.",
@@ -2799,46 +3001,6 @@
             }
           }
         ]
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "global": {
-            "properties": {
-              "services": {
-                "properties": {
-                  "maas": {
-                    "properties": {
-                      "enabled": {
-                        "const": true
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "global": {
-            "properties": {
-              "services": {
-                "properties": {
-                  "caas": {
-                    "properties": {
-                      "enabled": {
-                        "const": true
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
       }
     },
     {

@@ -19,53 +19,66 @@ import {
 } from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
-import { type NATGateway, SecurityGroups, Subnets, VirtualNetworkState } from '@osac/types';
+import {
+  type NATGateway,
+  SecurityGroups,
+  Subnets,
+  type VirtualNetwork,
+  VirtualNetworkState,
+  VirtualNetworks,
+} from '@osac/types';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
+import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
+import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import ResourceNameField from '@osac/ui-components/components/Resource/ResourceNameField.tsx';
 
+import { useDeleteResource, useGetResource, useListResource } from '../../api/use-resource';
 import {
+  isDefaultNetworkingResource,
   useNatGateway,
-  useSecurityGroups,
-  useSubnets,
-  useVirtualNetwork,
   virtualNetworkScopeFilter,
 } from '../../api/v1/networking';
 import { DetachNatGatewayModal } from '../../components/networking/DetachNatGatewayModal';
 import NatGatewayCard from '../../components/networking/NatGatewayCard';
-import { SecurityGroupCreateModal } from '../../components/networking/SecurityGroupCreateModal';
 import { SecurityGroupStatusLabel } from '../../components/networking/SecurityGroupStatusLabel';
-import { SubnetCreateModal } from '../../components/networking/SubnetCreateModal';
-import { SubnetStatusLabel } from '../../components/networking/SubnetStatusLabel';
+import { subnetsCreatePath } from '../../components/networking/subnet-list-utils';
+import { SubnetsTable } from '../../components/networking/SubnetsTable';
 import { VirtualNetworkStatusLabel } from '../../components/networking/VirtualNetworkStatusLabel';
 import ListPage from '../../components/Page/ListPage';
 import ListPageBody from '../../components/Page/ListPageBody';
 import { SubtleContent } from '../../components/SubtleContent/SubtleContent';
 import { useTranslation } from '../../hooks/useTranslation';
 import { getErrorMessage } from '../../utils/error';
+import { defaultResourceDeleteReason } from '../../utils/networking';
+
+const EMPTY_VIRTUAL_NETWORKS = new Map<string, VirtualNetwork>();
 
 export const VirtualNetworkDetailPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id = '' } = useParams<{ id: string }>();
-  const [isSubnetModalOpen, setIsSubnetModalOpen] = useState(false);
-  const [isSecurityGroupModalOpen, setIsSecurityGroupModalOpen] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [detachTarget, setDetachTarget] = useState<NATGateway>();
 
-  const { data: vn, isLoading, error } = useVirtualNetwork(id);
+  const { data: vnResponse, isLoading, error } = useGetResource(VirtualNetworks, { id });
+  const vn = vnResponse?.object;
+  const deleteVirtualNetwork = useDeleteResource(VirtualNetworks);
   const {
-    data: subnets = [],
+    data: subnetsResponse,
     isLoading: isLoadingSubnets,
     error: subnetsError,
-  } = useSubnets({
+  } = useListResource(Subnets, {
     filter: virtualNetworkScopeFilter(id),
   });
+  const subnets = subnetsResponse?.items ?? [];
   const {
-    data: securityGroups = [],
+    data: securityGroupsResponse,
     isLoading: isLoadingSecurityGroups,
     error: securityGroupsError,
-  } = useSecurityGroups({
+  } = useListResource(SecurityGroups, {
     filter: virtualNetworkScopeFilter(id),
   });
+  const securityGroups = securityGroupsResponse?.items ?? [];
   const {
     natGateway,
     natAddress,
@@ -75,12 +88,25 @@ export const VirtualNetworkDetailPage = () => {
 
   const vnName = vn?.metadata?.name ?? id;
   const isFailed = vn?.status?.state === VirtualNetworkState.FAILED;
+  const isDefault = isDefaultNetworkingResource(vn);
+  const canDelete = Boolean(vn) && !isDefault;
 
   return (
     <>
       <ListPage
         title={vnName}
         description={t('View the virtual network configuration and related resources.')}
+        actions={
+          <DeleteResourceButton
+            canDelete={canDelete}
+            disabledReason={isDefault ? defaultResourceDeleteReason(t) : undefined}
+            onClick={() => {
+              if (canDelete) {
+                setIsDeleteModalOpen(true);
+              }
+            }}
+          />
+        }
         breadcrumb={
           <Breadcrumb>
             <BreadcrumbItem>
@@ -141,7 +167,7 @@ export const VirtualNetworkDetailPage = () => {
                         <CreateButton
                           service={Subnets}
                           variant="secondary"
-                          onClick={() => setIsSubnetModalOpen(true)}
+                          to={subnetsCreatePath(id)}
                         >
                           {t('Create subnet')}
                         </CreateButton>
@@ -162,28 +188,11 @@ export const VirtualNetworkDetailPage = () => {
                         {t('No subnets yet. Create one to get started.')}
                       </SubtleContent>
                     ) : (
-                      <Table aria-label={t('Subnets')} variant="compact" borders>
-                        <Thead>
-                          <Tr>
-                            <Th>{t('Name')}</Th>
-                            <Th>{t('Status')}</Th>
-                            <Th>{t('CIDR')}</Th>
-                          </Tr>
-                        </Thead>
-                        <Tbody>
-                          {subnets.map((subnet) => (
-                            <Tr key={subnet.id}>
-                              <Td dataLabel="Name">
-                                <ResourceNameField resource={subnet} />
-                              </Td>
-                              <Td dataLabel="Status">
-                                <SubnetStatusLabel state={subnet.status?.state} />
-                              </Td>
-                              <Td dataLabel="CIDR">{subnet.spec?.ipv4Cidr ?? '—'}</Td>
-                            </Tr>
-                          ))}
-                        </Tbody>
-                      </Table>
+                      <SubnetsTable
+                        subnets={subnets}
+                        virtualNetworksById={EMPTY_VIRTUAL_NETWORKS}
+                        showVirtualNetwork={false}
+                      />
                     )}
                   </CardBody>
                 </Card>
@@ -195,7 +204,11 @@ export const VirtualNetworkDetailPage = () => {
                         <CreateButton
                           service={SecurityGroups}
                           variant="secondary"
-                          onClick={() => setIsSecurityGroupModalOpen(true)}
+                          onClick={() =>
+                            navigate(
+                              `/networking/security-groups/create?virtualNetwork=${encodeURIComponent(id)}`,
+                            )
+                          }
                         >
                           {t('Create security group')}
                         </CreateButton>
@@ -268,24 +281,24 @@ export const VirtualNetworkDetailPage = () => {
         </ListPageBody>
       </ListPage>
 
-      {isSecurityGroupModalOpen && (
-        <SecurityGroupCreateModal
-          onClose={() => setIsSecurityGroupModalOpen(false)}
-          virtualNetworkId={id}
-        />
-      )}
-
-      {isSubnetModalOpen && vn && (
-        <SubnetCreateModal
-          onClose={() => setIsSubnetModalOpen(false)}
-          parentVN={vn}
-          existingSubnets={subnets}
-        />
-      )}
       {detachTarget && (
         <DetachNatGatewayModal
           natGateway={detachTarget}
           onClose={() => setDetachTarget(undefined)}
+        />
+      )}
+
+      {isDeleteModalOpen && canDelete && (
+        <DeleteResourceModal
+          resourceName={vnName}
+          label={t(
+            'This will permanently delete the virtual network. This action cannot be undone. Remove all dependent resources first.',
+          )}
+          errorLabel={t('Failed to delete virtual network')}
+          onClose={() => setIsDeleteModalOpen(false)}
+          onSuccess={() => navigate('/networking/virtual-networks')}
+          mutation={deleteVirtualNetwork}
+          variables={{ id }}
         />
       )}
     </>

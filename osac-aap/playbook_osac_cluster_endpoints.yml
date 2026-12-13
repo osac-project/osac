@@ -30,6 +30,10 @@
           - remove_public_dns_api
           - publish_public_dns_ingress
           - remove_public_dns_ingress
+          - initialize_public_dns_api
+          - initialize_public_dns_ingress
+          - activate_replacement_public_dns_api
+          - activate_replacement_public_dns_ingress
 
     - name: Reject unapproved extra variables
       ansible.builtin.assert:

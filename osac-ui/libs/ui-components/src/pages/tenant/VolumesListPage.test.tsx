@@ -102,7 +102,6 @@ describe('VolumesListPage', () => {
     expect(await screen.findByRole('link', { name: 'web-vol' })).toBeInTheDocument();
     expect(screen.getByText('50 GiB')).toBeInTheDocument();
     expect(screen.getByText('Available')).toBeInTheDocument();
-    expect(screen.getByText('1 volume')).toBeInTheDocument();
   });
 
   it('renders loading state', () => {

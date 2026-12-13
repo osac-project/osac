@@ -120,7 +120,6 @@ _raw:
 import json
 
 from ansible.errors import AnsibleLookupError
-from ansible.module_utils.common.text.converters import to_native
 
 from ansible_collections.amazon.aws.plugins.plugin_utils.lookup import AWSLookupBase
 from ansible_collections.amazon.aws.plugins.plugin_utils.lookup import LookupErrorHandler
@@ -187,7 +186,7 @@ class LookupModule(AWSLookupBase):
                 if value is not None:
                     secrets[secret_obj["Name"]] = value
 
-        self.v_log(4, f"secretsmanager_secret path lookup returning: {to_native(secrets)}")
+        self.v_log(4, f"secretsmanager_secret path lookup returned {len(secrets)} secret(s)")
         return [secrets] if secrets else []
 
     def _lookup_by_name(self, terms):
@@ -206,10 +205,10 @@ class LookupModule(AWSLookupBase):
 
         if self.get_option("join"):
             joined = ["".join(secrets)]
-            self.v_log(4, f"secretsmanager_secret name lookup returning (joined): {to_native(joined)}")
+            self.v_log(4, "secretsmanager_secret name lookup returned joined result")
             return joined
 
-        self.v_log(4, f"secretsmanager_secret name lookup returning: {to_native(secrets)}")
+        self.v_log(4, f"secretsmanager_secret name lookup returned {len(secrets)} secret(s)")
         return secrets
 
     @LookupErrorHandler.handle_lookup_errors("secret")

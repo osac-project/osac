@@ -25,14 +25,15 @@ import (
 )
 
 // validateAndCanonicalizeClusterCatalogItemPolicies checks the locked values and editable defaults
-// of the Cluster Catalog Item being saved. It resolves version, secret, network, and bare metal instance type
+// of the Cluster Catalog Item being saved. It resolves version, secret, network, and worker instance type
 // references using each field's full or local reference rules, then stores target IDs and names
 // in the policy. The request transaction holds dependency locks until the save ends.
 // On error, the caller discards this copy of the item; Template parameters are checked separately.
 func validateAndCanonicalizeClusterCatalogItemPolicies(
 	ctx context.Context,
 	item *privatev1.ClusterCatalogItem,
-	instanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType],
+	bareMetalInstanceTypesDao *dao.GenericDAO[*privatev1.BareMetalInstanceType],
+	instanceTypesDao *dao.GenericDAO[*privatev1.InstanceType],
 	clusterVersionsDao *dao.GenericDAO[*privatev1.ClusterVersion],
 	secretsDao *dao.GenericDAO[*privatev1.Secret],
 	subnetsDao *dao.GenericDAO[*privatev1.Subnet],
@@ -75,7 +76,7 @@ func validateAndCanonicalizeClusterCatalogItemPolicies(
 	if err := validateClusterCatalogItemAddOnOperatorPolicy(ctx, fields.GetAddOnOperators(), addOnOperatorsDao); err != nil {
 		return err
 	}
-	return validateClusterCatalogItemNodeSetPolicy(ctx, item, instanceTypesDao)
+	return validateClusterCatalogItemNodeSetPolicy(ctx, item, bareMetalInstanceTypesDao, instanceTypesDao)
 }
 
 // applyClusterCatalogItemPolicies merges the offering's field rules into a new Cluster spec.
@@ -373,12 +374,13 @@ func validateClusterCatalogItemNetworkAttachmentPolicy(
 }
 
 // validateClusterCatalogItemNodeSetPolicy checks hardware selections in a Catalog Item's
-// locked or default NodeSets. A concrete network policy requires each selected type to
+// locked or default NodeSets. A concrete network policy requires each bare-metal type to
 // provide a fabric port. Dependency locks are held until the transaction finishes.
 func validateClusterCatalogItemNodeSetPolicy(
 	ctx context.Context,
 	item *privatev1.ClusterCatalogItem,
-	instanceTypes *dao.GenericDAO[*privatev1.BareMetalInstanceType],
+	bareMetalInstanceTypes *dao.GenericDAO[*privatev1.BareMetalInstanceType],
+	instanceTypes *dao.GenericDAO[*privatev1.InstanceType],
 ) error {
 	policy := item.GetFields().GetNodeSets()
 	state, err := decodeClusterNodeSetMapPolicy(policy)
@@ -405,9 +407,23 @@ func validateClusterCatalogItemNodeSetPolicy(
 		return catalogItemPolicyError("fields.node_sets", err.Error())
 	}
 	for name, node := range nodeMap.GetItems() {
-		field := "fields.node_sets." + name + ".baremetal_instance_type"
-		ref := node.GetBaremetalInstanceType()
-		resolved, err := resolveLockedFullResourceReference(ctx, instanceTypes, catalogItemScope(item), ref,
+		if node.HasVirtualMachine() {
+			field := "fields.node_sets." + name + ".virtual_machine.instance_type"
+			ref := node.GetVirtualMachine().GetInstanceType()
+			resolved, err := resolveLockedFullResourceReference(ctx, instanceTypes, catalogItemScope(item), ref,
+				"instance type", " in "+field, grpccodes.InvalidArgument)
+			if err != nil {
+				return err
+			}
+			if err := validateResourceNotDeleted("instance type", refKey(ref), " in "+field, resolved.GetMetadata()); err != nil {
+				return err
+			}
+			canonicalizeResourceReference(ref, resolved)
+			continue
+		}
+		field := "fields.node_sets." + name + ".bare_metal.instance_type"
+		ref := node.GetBareMetal().GetInstanceType()
+		resolved, err := resolveLockedFullResourceReference(ctx, bareMetalInstanceTypes, catalogItemScope(item), ref,
 			"bare metal instance type", " in "+field, grpccodes.InvalidArgument)
 		if err != nil {
 			return err
@@ -421,7 +437,6 @@ func validateClusterCatalogItemNodeSetPolicy(
 				return catalogItemPolicyError("fields.node_sets."+name, err.Error())
 			}
 		}
-		node.SetBaremetalInstanceType(ref)
 	}
 	return nil
 }
@@ -439,7 +454,7 @@ func convertCatalogNodeSets(value map[string]*privatev1.ClusterCatalogNodeSet) m
 		}
 		size := node.GetSize()
 		result[name] = privatev1.ClusterNodeSet_builder{
-			Size: &size, BaremetalInstanceType: cloneMessage(node.GetBaremetalInstanceType()),
+			Size: &size, BareMetal: cloneMessage(node.GetBareMetal()), VirtualMachine: cloneMessage(node.GetVirtualMachine()),
 		}.Build()
 	}
 	return result

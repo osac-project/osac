@@ -26,17 +26,11 @@ const pullSecret = create(SecretSchema, {
 
 const createTransport = (items = [pullSecret]) => {
   let listFilter: string | undefined;
-  let totalsFilter: string | undefined;
 
   const transport = wrapWithAuthInterceptor(
     createRouterTransport((router) => {
       router.service(Secrets, {
         list: (req) => {
-          const limit = Number(req.limit);
-          if (limit === 0) {
-            totalsFilter = req.filter;
-            return { items: [], total: items.length };
-          }
           listFilter = req.filter;
           if (req.filter) {
             return { items: [], total: 0 };
@@ -55,7 +49,6 @@ const createTransport = (items = [pullSecret]) => {
   return {
     transport,
     getListFilter: () => listFilter,
-    getTotalsFilter: () => totalsFilter,
   };
 };
 
@@ -71,7 +64,6 @@ describe('SecretListPage', () => {
     await waitFor(() => {
       expect(screen.getByRole('link', { name: 'pull-creds' })).toBeInTheDocument();
     });
-    expect(screen.getByText('1 secret')).toBeInTheDocument();
   });
 
   it('shows the type filter toggle', async () => {
@@ -139,12 +131,11 @@ describe('SecretListPage', () => {
   });
 
   it('limits administrators to shared and system tenants and hides the project filter', async () => {
-    const { transport, getListFilter, getTotalsFilter } = createTransport();
+    const { transport, getListFilter } = createTransport();
     renderWithProviders(<SecretListPage />, { transport, session: { role: 'admin' } });
 
     await waitFor(() => {
       expect(getListFilter()).toBe('this.metadata.tenant in ["shared", "system"]');
-      expect(getTotalsFilter()).toBe('this.metadata.tenant in ["shared", "system"]');
     });
 
     expect(screen.queryByRole('button', { name: /Project:/ })).not.toBeInTheDocument();

@@ -99,6 +99,18 @@ var _ = Describe("Catalog item views", func() {
 		requireContains(output, "Full catalog item definition: osac get computeinstancecatalogitem postgresql --tenant shared -o yaml")
 	})
 
+	It("renders virtual-machine worker catalog configurations", func() {
+		nodes := map[string]*publicv1.ClusterCatalogNodeSet{
+			"workers": publicv1.ClusterCatalogNodeSet_builder{
+				Size: 3,
+				VirtualMachine: publicv1.ClusterVirtualMachineWorkers_builder{
+					InstanceType: publicv1.InstanceTypeReference_builder{Name: "vm-medium", Tenant: "shared"}.Build(),
+				}.Build(),
+			}.Build(),
+		}
+		Expect(nodeSetDetails(nodes)).To(Equal([]string{"workers: 3 nodes; virtual machine instance type: vm-medium (shared)"}))
+	})
+
 	It("renders cluster policies", func() {
 		item := publicv1.ClusterCatalogItem_builder{
 			Id: "cluster-id", Metadata: publicv1.Metadata_builder{Name: "cluster-item", Tenant: "org", Project: "platform"}.Build(),
@@ -112,11 +124,11 @@ var _ = Describe("Catalog item views", func() {
 					ServiceCidr: publicv1.StringFieldPolicy_builder{Editable: publicv1.EditableStringField_builder{DefaultValue: new("172.30.0.0/16")}.Build()}.Build(),
 				}.Build(),
 				NodeSets: publicv1.ClusterNodeSetMapPolicy_builder{Locked: publicv1.ClusterNodeSetMap_builder{Items: map[string]*publicv1.ClusterCatalogNodeSet{
-					"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 3, BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Name: "compute", Tenant: "shared"}.Build()}.Build(),
+					"workers": publicv1.ClusterCatalogNodeSet_builder{Size: 3, BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Name: "compute", Tenant: "shared"}.Build()}.Build()}.Build(),
 				}}.Build()}.Build(),
 				AddOnOperators: publicv1.AddOnOperatorReferenceListFieldPolicy_builder{Locked: publicv1.AddOnOperatorReferenceList_builder{Items: []*publicv1.AddOnOperatorReference{
-					publicv1.AddOnOperatorReference_builder{Name: "cert-manager", Shared: true}.Build(),
-					publicv1.AddOnOperatorReference_builder{Name: "openshift-ai", Shared: true}.Build(),
+					publicv1.AddOnOperatorReference_builder{Name: "cert-manager", Tenant: "shared"}.Build(),
+					publicv1.AddOnOperatorReference_builder{Name: "openshift-ai", Tenant: "shared"}.Build(),
 				}}.Build()}.Build(),
 				AutoExternalIpAttachment: publicv1.BoolFieldPolicy_builder{Editable: publicv1.EditableBoolField_builder{DefaultValue: new(false)}.Build()}.Build(),
 				NetworkAttachment:        publicv1.ClusterNetworkAttachmentFieldPolicy_builder{Locked: publicv1.ClusterNetworkAttachment_builder{Subnet: publicv1.SubnetLocalReference_builder{Name: "net"}.Build()}.Build()}.Build(),
@@ -135,7 +147,7 @@ var _ = Describe("Catalog item views", func() {
 			Fields: publicv1.ClusterCatalogItemFields_builder{
 				AddOnOperators: publicv1.AddOnOperatorReferenceListFieldPolicy_builder{Editable: publicv1.EditableAddOnOperatorReferenceList_builder{
 					DefaultValue: publicv1.AddOnOperatorReferenceList_builder{Items: []*publicv1.AddOnOperatorReference{
-						publicv1.AddOnOperatorReference_builder{Name: "cert-manager", Shared: true}.Build(),
+						publicv1.AddOnOperatorReference_builder{Name: "cert-manager", Tenant: "shared"}.Build(),
 					}}.Build(),
 				}.Build()}.Build(),
 			}.Build(),
@@ -162,7 +174,7 @@ var _ = Describe("Catalog item views", func() {
 			Editable: publicv1.EditableClusterNodeSetMap_builder{
 				DefaultValue: publicv1.ClusterNodeSetMap_builder{Items: map[string]*publicv1.ClusterCatalogNodeSet{
 					"workers": publicv1.ClusterCatalogNodeSet_builder{
-						Size: 3, BaremetalInstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "type-id", Project: "infra"}.Build(),
+						Size: 3, BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "type-id", Project: "infra"}.Build()}.Build(),
 					}.Build(),
 					"accelerators": publicv1.ClusterCatalogNodeSet_builder{Size: 0}.Build(),
 				}}.Build(),

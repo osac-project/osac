@@ -27,6 +27,7 @@ import (
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
 )
@@ -55,7 +56,7 @@ var _ = Describe("Service account authorization state", func() {
 			},
 		})
 		tx.EXPECT().Query(gomock.Any(), gomock.Any(), "tenant-a", accountID).Return(
-			&authorizationRows{values: []string{"tenant-automation"}}, nil,
+			&authorizationRows{values: [][]string{{"cd33ed2b-5a5f-4b0a-adcb-5a0a567fa511", "shared", "tenant-automation"}}}, nil,
 		)
 
 		ctx = database.TxIntoContext(ctx, tx)
@@ -65,7 +66,7 @@ var _ = Describe("Service account authorization state", func() {
 		Expect(identity.ID).To(Equal(accountID))
 		Expect(identity.Tenant).To(Equal("tenant-a"))
 		Expect(identity.ClientID).To(Equal(clientID))
-		Expect(identity.Roles).To(Equal([]string{"tenant-automation"}))
+		Expect(identity.Roles).To(Equal([]serviceaccounts.BoundRole{{Key: authz.RoleKey{ID: "cd33ed2b-5a5f-4b0a-adcb-5a0a567fa511", Tenant: "shared"}, Name: "tenant-automation"}}))
 	})
 
 	It("fails closed when the tenant annotation does not match", func(ctx context.Context) {
@@ -106,7 +107,7 @@ var _ = Describe("Service account authorization state", func() {
 			},
 		})
 		tx.EXPECT().Query(gomock.Any(), gomock.Any(), "system", accountID).Return(
-			&authorizationRows{values: []string{"osac-csi-driver"}}, nil,
+			&authorizationRows{values: [][]string{{"6eafb57d-4344-43fc-86eb-8ce17749f5ec", "system", "osac-csi-driver"}}}, nil,
 		)
 
 		ctx = database.TxIntoContext(ctx, tx)
@@ -114,7 +115,7 @@ var _ = Describe("Service account authorization state", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(identity).ToNot(BeNil())
 		Expect(identity.Tenant).To(Equal("system"))
-		Expect(identity.Roles).To(Equal([]string{"osac-csi-driver"}))
+		Expect(identity.Roles).To(Equal([]serviceaccounts.BoundRole{{Key: authz.RoleKey{ID: "6eafb57d-4344-43fc-86eb-8ce17749f5ec", Tenant: "system"}, Name: "osac-csi-driver"}}))
 	})
 
 	It("fails closed until the credential Secret is ready", func(ctx context.Context) {
@@ -166,7 +167,7 @@ func (r authorizationRow) Scan(dest ...any) error {
 }
 
 type authorizationRows struct {
-	values []string
+	values [][]string
 	next   int
 }
 
@@ -187,14 +188,13 @@ func (r *authorizationRows) Next() bool {
 }
 
 func (r *authorizationRows) Scan(dest ...any) error {
-	if len(dest) != 1 {
-		return fmt.Errorf("expected one scan destination, got %d", len(dest))
+	values := r.values[r.next-1]
+	if len(dest) != len(values) {
+		return fmt.Errorf("expected %d scan destinations, got %d", len(values), len(dest))
 	}
-	target, ok := dest[0].(*string)
-	if !ok {
-		return fmt.Errorf("unsupported scan destination %T", dest[0])
+	for i, value := range values {
+		*dest[i].(*string) = value
 	}
-	*target = r.values[r.next-1]
 	return nil
 }
 
@@ -202,7 +202,7 @@ func (r *authorizationRows) Values() ([]any, error) {
 	if r.next == 0 || r.next > len(r.values) {
 		return nil, fmt.Errorf("no current row")
 	}
-	return []any{r.values[r.next-1]}, nil
+	return []any{r.values[r.next-1][0], r.values[r.next-1][1], r.values[r.next-1][2]}, nil
 }
 
 func (r *authorizationRows) RawValues() [][]byte { return nil }

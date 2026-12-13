@@ -35,13 +35,7 @@ const clusterCatalogItem = create(ClusterCatalogItemSchema, {
     version: {
       behavior: { case: 'locked', value: { id: VERSION_ID, name: '4-17-0' } },
     },
-    sshPublicKey: {
-      behavior: {
-        case: 'locked',
-        value:
-          'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBJACfzqANDyW1ygNn0FWP7YBZ6XLt+XPGpSw5PyknOW user@host',
-      },
-    },
+    sshKey: { behavior: { case: 'locked', value: { name: 'tenant-ssh-key' } } },
     pullSecretSecret: {
       behavior: { case: 'locked', value: { id: PULL_SECRET_ID, name: 'my-pull-secret' } },
     },
@@ -54,7 +48,15 @@ const clusterCatalogItem = create(ClusterCatalogItemSchema, {
         case: 'locked',
         value: {
           items: {
-            worker: { size: 3, baremetalInstanceType: { id: 'bm-1', name: 'standard' } },
+            worker: {
+              size: 3,
+              worker: {
+                case: 'bareMetal',
+                value: {
+                  instanceType: { id: 'bm-1', name: 'standard' },
+                },
+              },
+            },
           },
         },
       },
@@ -109,6 +111,19 @@ const advanceThroughRemainingSteps = async (user: ReturnType<typeof renderWizard
 describe('ClusterCreateWizard', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
+  });
+
+  it('starts on General without a catalog step for catalog launches', async () => {
+    renderWithProviders(
+      <ClusterCreateWizard catalogItem={clusterCatalogItem} onClosed={vi.fn()} />,
+      {
+        apiFixtures: { clusterCatalogItems: [clusterCatalogItem] },
+        session: { role: 'tenant-user' },
+      },
+    );
+
+    expect(await screen.findByRole('textbox', { name: 'Name' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Catalog item' })).not.toBeInTheDocument();
   });
 
   it('submits the catalog-governed payload and navigates to the new cluster on success', async () => {

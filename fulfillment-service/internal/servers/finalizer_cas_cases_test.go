@@ -27,6 +27,21 @@ import (
 
 // Parents are seeded directly through DAOs, bypassing the typed servers' create gates.
 
+// These descriptors advertise Delete, but the real servers deliberately do not implement a deletable lifecycle.
+// Each case must prove that boundary before either inventory counts it; implementing Delete requires full CAS cases.
+func descriptorOnlyFinalizerCases() []struct {
+	service string
+	verify  func()
+} {
+	return []struct {
+		service string
+		verify  func()
+	}{
+		{privatev1.BillingAccounts_ServiceDesc.ServiceName, verifyBillingAccountUpdateUnsupported},
+		{privatev1.TenantBillingAssignments_ServiceDesc.ServiceName, verifyAssignmentDeleteUnsupported},
+	}
+}
+
 // finalizerPlatformCases returns the cases for platform-wide private resources.
 func finalizerPlatformCases() []finalizerCase {
 	return []finalizerCase{
@@ -308,6 +323,57 @@ func finalizerTenantCases() []finalizerCase {
 				b.AddAllowedTenants(auth.SharedTenant, auth.SystemTenant)
 			},
 		),
+		newFinalizerCase(privatev1.Notifications_ServiceDesc,
+			func() *privatev1.Notification {
+				return privatev1.Notification_builder{
+					Metadata: privatev1.Metadata_builder{Name: finalizerName("notif")}.Build(),
+					Spec: privatev1.NotificationSpec_builder{
+						Kind:     privatev1.NotificationKind_NOTIFICATION_KIND_ANNOUNCEMENT,
+						Severity: privatev1.NotificationSeverity_NOTIFICATION_SEVERITY_INFO,
+						Type:     "osac.notification.announcement.maintenance",
+						Scope:    privatev1.NotificationScope_NOTIFICATION_SCOPE_TENANT,
+						Title:    "finalizer CAS",
+					}.Build(),
+				}.Build()
+			},
+			func(b *GenericServerBuilder[*privatev1.Notification]) {
+				b.AddAllowedTenants(auth.SharedTenant)
+			},
+		),
+		newFinalizerCase(privatev1.NotificationSubscriptions_ServiceDesc,
+			func() *privatev1.NotificationSubscription {
+				return privatev1.NotificationSubscription_builder{
+					Metadata: privatev1.Metadata_builder{Name: finalizerName("whsub")}.Build(),
+					Spec: privatev1.NotificationSubscriptionSpec_builder{
+						Channel: privatev1.NotificationSubscriptionChannel_builder{
+							Type:   privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+							Target: "https://8.8.8.8/osac-hooks/finalizer-cas",
+						}.Build(),
+						Filter: `true`,
+					}.Build(),
+				}.Build()
+			},
+		),
+		newFinalizerCase(privatev1.NotificationSubscriptionDeliveries_ServiceDesc,
+			func() *privatev1.NotificationSubscriptionDelivery {
+				return privatev1.NotificationSubscriptionDelivery_builder{
+					Metadata: privatev1.Metadata_builder{Name: finalizerName("whdeliv")}.Build(),
+					Spec: privatev1.NotificationSubscriptionDeliverySpec_builder{
+						Subscription: privatev1.NotificationSubscriptionLocalReference_builder{
+							Id:   uuid.NewString(),
+							Name: finalizerName("whsub"),
+						}.Build(),
+						Event: privatev1.NotificationSubscriptionDeliveryEvent_builder{
+							Id:     fmt.Sprintf("evt-%s", uuid.NewString()[:8]),
+							Source: "osac-notifications",
+						}.Build(),
+					}.Build(),
+					Status: privatev1.NotificationSubscriptionDeliveryStatus_builder{
+						State: privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING,
+					}.Build(),
+				}.Build()
+			},
+		),
 		newFinalizerCase(privatev1.Secrets_ServiceDesc,
 			func() *privatev1.Secret {
 				return privatev1.Secret_builder{
@@ -417,10 +483,24 @@ func finalizerTenantCases() []finalizerCase {
 					Title:    "Cluster test template",
 				}.Build()).Do(ctx)
 				Expect(err).ToNot(HaveOccurred())
+				typeID := templateID + "-worker"
+				_, err = fixtureDAO[*privatev1.BareMetalInstanceType]().Create().SetObject(privatev1.BareMetalInstanceType_builder{
+					Id:       typeID,
+					Metadata: privatev1.Metadata_builder{Name: typeID, Tenant: auth.SharedTenant}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
 				return privatev1.Cluster_builder{
 					Metadata: privatev1.Metadata_builder{Name: finalizerName("cluster")}.Build(),
 					Spec: privatev1.ClusterSpec_builder{
 						Template: privatev1.ClusterTemplateReference_builder{Id: templateID}.Build(),
+						NodeSets: map[string]*privatev1.ClusterNodeSet{
+							"workers": privatev1.ClusterNodeSet_builder{
+								Size: new(int32(1)),
+								BareMetal: privatev1.ClusterBareMetalWorkers_builder{
+									InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: typeID, Name: typeID, Shared: true}.Build(),
+								}.Build(),
+							}.Build(),
+						},
 					}.Build(),
 				}.Build()
 			},
@@ -443,8 +523,10 @@ func finalizerTenantCases() []finalizerCase {
 				return privatev1.BareMetalInstance_builder{
 					Metadata: privatev1.Metadata_builder{Name: finalizerName("bmi")}.Build(),
 					Spec: privatev1.BareMetalInstanceSpec_builder{
-						Template:  privatev1.BareMetalInstanceTemplateReference_builder{Id: templateID}.Build(),
-						DiskImage: privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						Template:         privatev1.BareMetalInstanceTemplateReference_builder{Id: templateID}.Build(),
+						DiskImage:        privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						SecureBoot:       privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED,
+						SecureBootPolicy: privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_DISABLED.Enum(),
 					}.Build(),
 				}.Build()
 			},

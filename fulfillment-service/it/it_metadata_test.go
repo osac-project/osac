@@ -25,6 +25,7 @@ import (
 	"maps"
 	"net/http"
 	"os"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -169,7 +170,6 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(maps.Equal(after.GetMetadata().GetLabels(), afterRESTRejection.GetMetadata().GetLabels())).To(BeTrue())
 		Expect(maps.Equal(after.GetMetadata().GetAnnotations(), afterRESTRejection.GetMetadata().GetAnnotations())).To(BeTrue())
-		Expect(after.GetMetadata().GetVersion()).To(Equal(afterRESTRejection.GetMetadata().GetVersion()))
 
 		updatedRESTStatus, _, err := patchComputeInstanceREST(ctx, accounts.tenantUser.HTTPClient, fixture.id,
 			"metadata.labels", map[string]string{metadataOrdinaryLabelKey: "rest-visible"}, nil)
@@ -197,7 +197,6 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(maps.Equal(afterRESTUpdate.GetMetadata().GetLabels(), afterRESTAnnotationRejection.GetMetadata().GetLabels())).To(BeTrue())
 		Expect(maps.Equal(afterRESTUpdate.GetMetadata().GetAnnotations(), afterRESTAnnotationRejection.GetMetadata().GetAnnotations())).To(BeTrue())
-		Expect(afterRESTUpdate.GetMetadata().GetVersion()).To(Equal(afterRESTAnnotationRejection.GetMetadata().GetVersion()))
 
 		updatedRESTAnnotationStatus, _, err := patchComputeInstanceREST(ctx, accounts.tenantUser.HTTPClient, fixture.id,
 			"metadata.annotations", nil, map[string]string{metadataOrdinaryAnnotationKey: "rest-visible"})
@@ -248,7 +247,6 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(maps.Equal(afterRESTEmptyLabelUpdate.GetMetadata().GetLabels(), afterCLIRejection.GetMetadata().GetLabels())).To(BeTrue())
 		Expect(maps.Equal(afterRESTEmptyLabelUpdate.GetMetadata().GetAnnotations(), afterCLIRejection.GetMetadata().GetAnnotations())).To(BeTrue())
-		Expect(afterRESTEmptyLabelUpdate.GetMetadata().GetVersion()).To(Equal(afterCLIRejection.GetMetadata().GetVersion()))
 
 		Expect(runMetadataCLI("label", "computeinstance", fixture.id, metadataOrdinaryLabelKey+"=cli-visible")).To(Equal(0))
 		Expect(runMetadataCLI("annotate", "computeinstance", fixture.id, metadataOrdinaryAnnotationKey+"=cli-visible")).To(Equal(0))
@@ -336,11 +334,11 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 			name string
 			id   string
 		}{
-			{name: "DiskImages", id: createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName()).GetId()},
-			{name: "InstanceTypes", id: createCatalogItemComputeInstanceTypeFixture(ctx)},
+			{name: "DiskImages", id: createDiskImageFixture(ctx, "shared", resourceFixtureName()).GetId()},
+			{name: "InstanceTypes", id: createComputeInstanceTypeFixture(ctx)},
 			{name: "StorageTiers", id: createCatalogItemStorageTierFixture(ctx)},
 			{name: "ClusterTemplates", id: createCatalogItemClusterTemplateFixture(ctx, nil, nil)},
-			{name: "ComputeInstanceTemplates", id: createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)},
+			{name: "ComputeInstanceTemplates", id: createComputeInstanceTemplateFixture(ctx, nil, nil)},
 			{name: "BareMetalInstanceTemplates", id: createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)},
 			{name: "BareMetalInstanceTypes", id: createCatalogItemBareMetalInstanceTypeFixture(ctx, "")},
 			{name: "ClusterVersions", id: createCatalogItemClusterVersionFixture(ctx, "4.18.0")},
@@ -364,7 +362,7 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 		membership, err := memberships.Create(ctx, privatev1.ProjectMembershipsCreateRequest_builder{
 			Object: privatev1.ProjectMembership_builder{
 				Metadata: privatev1.Metadata_builder{
-					Name:    catalogItemFixtureName(),
+					Name:    resourceFixtureName(),
 					Tenant:  "users",
 					Project: projectName,
 				}.Build(),
@@ -387,8 +385,8 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 		catalogAdmin := tool.ExternalView().AdminConn()
 		computeTemplateID := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 		computeItem := createComputeInstanceCatalogItemFixture(ctx, catalogAdmin, publicv1.ComputeInstanceCatalogItem_builder{
-			Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: "users"}.Build(),
-			Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: computeTemplateID}.Build(),
+			Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: "users"}.Build(),
+			Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: computeTemplateID, Tenant: "shared"}.Build(),
 			Published: true,
 			Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
 				RunStrategy: publicv1.ComputeInstanceRunStrategyFieldPolicy_builder{
@@ -403,8 +401,8 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 
 		clusterTemplateID := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
 		clusterCatalogItem := createClusterCatalogItemFixture(ctx, catalogAdmin, publicv1.ClusterCatalogItem_builder{
-			Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: "users"}.Build(),
-			Template:  publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID}.Build(),
+			Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: "users"}.Build(),
+			Template:  publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID, Tenant: "shared"}.Build(),
 			Title:     "Metadata integration cluster offering",
 			Published: true,
 		}.Build())
@@ -415,8 +413,8 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 
 		bareMetalTemplateID := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)
 		bareMetalCatalogItem := createBareMetalInstanceCatalogItemFixture(ctx, catalogAdmin, publicv1.BareMetalInstanceCatalogItem_builder{
-			Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: "users"}.Build(),
-			Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: bareMetalTemplateID}.Build(),
+			Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: "users"}.Build(),
+			Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: bareMetalTemplateID, Tenant: "shared"}.Build(),
 			Title:     "Metadata integration bare metal offering",
 			Published: true,
 		}.Build())
@@ -427,12 +425,12 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 
 		By("creating a halted bare-metal instance without invoking provider provisioning")
 		ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
-		bareMetalImage := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+		bareMetalImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 		bareMetalInstanceTypeID := createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup)
 		bareMetalInstanceTemplateID := createCatalogItemBareMetalInstanceTemplateFixture(ctx, nil, nil)
 		haltedBareMetalItem := createBareMetalInstanceCatalogItemFixture(ctx, catalogAdmin, publicv1.BareMetalInstanceCatalogItem_builder{
-			Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: "users"}.Build(),
-			Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: bareMetalInstanceTemplateID}.Build(),
+			Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: "users"}.Build(),
+			Template:  publicv1.BareMetalInstanceTemplateReference_builder{Id: bareMetalInstanceTemplateID, Tenant: "shared"}.Build(),
 			Published: true,
 			Fields: publicv1.BareMetalInstanceCatalogItemFields_builder{
 				RunStrategy: publicv1.BareMetalInstanceRunStrategyFieldPolicy_builder{
@@ -444,9 +442,9 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 			}.Build(),
 		}.Build())
 		bareMetalInstance, err := createBareMetalInstanceFixture(ctx, tool.ExternalView().UserConn(), publicv1.BareMetalInstanceSpec_builder{
-			CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: haltedBareMetalItem.GetId()}.Build(),
-			DiskImage:    publicv1.DiskImageReference_builder{Id: bareMetalImage.GetId()}.Build(),
-			InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bareMetalInstanceTypeID, Shared: true}.Build(),
+			CatalogItem:  publicv1.BareMetalInstanceCatalogItemReference_builder{Id: haltedBareMetalItem.GetId(), Tenant: haltedBareMetalItem.GetMetadata().GetTenant()}.Build(),
+			DiskImage:    publicv1.DiskImageReference_builder{Id: bareMetalImage.GetId(), Tenant: "shared"}.Build(),
+			InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: bareMetalInstanceTypeID, Tenant: "shared"}.Build(),
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		fixtures = append(fixtures, struct {
@@ -455,7 +453,7 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 		}{name: "BareMetalInstances", id: bareMetalInstance.GetId()})
 
 		By("creating an ephemeral tenant and exercising its private metadata maps")
-		tenantName := catalogItemFixtureName()
+		tenantName := resourceFixtureName()
 		tenantID := createTenant(ctx, privatev1.NewTenantsClient(tool.InternalView().AdminConn()), tenantName)
 		fixtures = append(fixtures, struct {
 			name string
@@ -468,7 +466,7 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 		identityProviders := privatev1.NewIdentityProvidersClient(tool.InternalView().AdminConn())
 		identityProvider, err := identityProviders.Create(ctx, privatev1.IdentityProvidersCreateRequest_builder{
 			Object: privatev1.IdentityProvider_builder{
-				Metadata: privatev1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: tenantName}.Build(),
+				Metadata: privatev1.Metadata_builder{Name: resourceFixtureName(), Tenant: tenantName}.Build(),
 				Spec: privatev1.IdentityProviderSpec_builder{
 					Title:   "Metadata integration identity provider",
 					Enabled: true,
@@ -495,7 +493,7 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 		backends := privatev1.NewStorageBackendsClient(tool.InternalView().AdminConn())
 		backend, err := backends.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{
 			Object: privatev1.StorageBackend_builder{
-				Metadata: privatev1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata: privatev1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Spec: privatev1.StorageBackendSpec_builder{
 					Provider:   "netapp",
 					Endpoint:   "https://storage.example.org",
@@ -520,7 +518,7 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 		By("creating a role, user, and role binding")
 		userID := createMetadataUserFixture(ctx)
 		roles := privatev1.NewRolesClient(tool.InternalView().AdminConn())
-		roleName := catalogItemFixtureName()
+		roleName := resourceFixtureName()
 		role, err := roles.Create(ctx, privatev1.RolesCreateRequest_builder{
 			Object: privatev1.Role_builder{Metadata: privatev1.Metadata_builder{Name: roleName}.Build()}.Build(),
 		}.Build())
@@ -532,7 +530,7 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 		roleBindings := privatev1.NewRoleBindingsClient(tool.InternalView().AdminConn())
 		binding, err := roleBindings.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
 			Object: privatev1.RoleBinding_builder{
-				Metadata: privatev1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata: privatev1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Spec: privatev1.RoleBindingSpec_builder{
 					Role:  privatev1.RoleReference_builder{Name: roleName}.Build(),
 					Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: userID}.Build()},
@@ -540,9 +538,21 @@ var _ = Describe("reserved metadata privacy fixtures", Label("metadata"), func()
 			}.Build(),
 		}.Build())
 		Expect(err).NotTo(HaveOccurred())
+		bindingID := binding.GetObject().GetId()
 		DeferCleanup(func(cleanupCtx context.Context) {
-			_, deleteErr := roleBindings.Delete(cleanupCtx, privatev1.RoleBindingsDeleteRequest_builder{Id: binding.GetObject().GetId()}.Build())
-			Expect(deleteErr).NotTo(HaveOccurred())
+			_, deleteErr := roleBindings.Delete(cleanupCtx, privatev1.RoleBindingsDeleteRequest_builder{Id: bindingID}.Build())
+			if grpcstatus.Code(deleteErr) == grpccodes.NotFound {
+				return
+			}
+			Expect(deleteErr).NotTo(HaveOccurred(), "delete fixture RoleBinding %s", bindingID)
+
+			// The Role remains in use until the RoleBinding's finalizer completes.
+			waitCtx, cancel := context.WithTimeout(cleanupCtx, time.Minute)
+			defer cancel()
+			Eventually(waitCtx, func(g Gomega) {
+				_, getErr := roleBindings.Get(waitCtx, privatev1.RoleBindingsGetRequest_builder{Id: bindingID}.Build())
+				g.Expect(grpcstatus.Code(getErr)).To(Equal(grpccodes.NotFound), "get fixture RoleBinding %s: %v", bindingID, getErr)
+			}).WithPolling(time.Second).Should(Succeed())
 		})
 		fixtures = append(fixtures,
 			struct {

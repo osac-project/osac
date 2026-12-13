@@ -29,6 +29,7 @@ import "osac/private/v1/condition_status_type.proto";
 import "osac/private/v1/disk_image_type.proto";
 import "osac/private/v1/metadata_type.proto";
 import "osac/private/v1/metering_type.proto";
+import "osac/private/v1/quota_type.proto";
 import "osac/private/v1/secret_type.proto";
 import "osac/private/v1/user_data_source_type.proto";
 
@@ -133,7 +134,12 @@ message BareMetalInstanceSpec {
   // When true, the system auto-selects an ExternalIPPool and creates an ExternalIP
   // with an ExternalIPAttachment for this instance atomically during creation.
   // Immutable after creation.
-  optional bool auto_external_ip_attachment = 9 [(google.api.field_behavior) = IMMUTABLE];
+  //
+  // Quota: one external IP address, when the field is true.
+  optional bool auto_external_ip_attachment = 9 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (osac.private.v1.quota) = {creates: {kind: "ExternalIP"}}
+  ];
 
   // Reference to the bare metal instance template. Either `template` or `catalog_item` is required on create.
   //
@@ -145,7 +151,11 @@ message BareMetalInstanceSpec {
   // Reference to the BareMetalInstanceType used for hardware placement.
   // If omitted from the create request, a catalog item or template may provide it.
   // The resolved reference is immutable after creation.
-  BareMetalInstanceTypeReference instance_type = 11 [(google.api.field_behavior) = IMMUTABLE, (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_CONSTANT}];
+  BareMetalInstanceTypeReference instance_type = 11 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_CONSTANT},
+    (osac.private.v1.quota) = {through: "BareMetalInstanceType"}
+  ];
 
   // Reference to a DiskImage resource, selected by ID or name. The reference is immutable after creation.
   // Catalog items can provide a default when callers omit it. The reference must resolve to an image in the instance
@@ -164,6 +174,21 @@ message BareMetalInstanceSpec {
   // The Secret must have type SECRET_TYPE_SSH_PUBLIC_KEY and a non-empty data["public_key"] entry.
   // The reference is resolved to its canonical values and is immutable after creation.
   SecretReference ssh_key = 15 [(google.api.field_behavior) = IMMUTABLE];
+
+  // Requested UEFI Secure Boot behavior. If unspecified, the service stores preferred.
+  // The intention is immutable after creation.
+  BareMetalInstanceSecureBootIntention secure_boot = 16 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (buf.validate.field).enum = {defined_only: true}
+  ];
+
+  // Declaration-resolved UEFI Secure Boot policy stored by the service. Absence
+  // is retained only for instances created before policy resolution was added.
+  optional BareMetalInstanceSecureBootIntention secure_boot_policy = 17 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (cleanapi.field).private = true,
+    (buf.validate.field).enum = {defined_only: true, not_in: [0]}
+  ];
 }
 
 // The status contains the details of the bare metal instance provided by the system.
@@ -201,7 +226,10 @@ message BareMetalInstanceStatus {
   // For a cluster worker this names the cluster the worker serves for its whole life. Empty for
   // standalone instances. The system sets it once, at creation, and it never changes; users can't
   // set or change it.
-  ClusterLocalReference cluster = 8 [(osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET, owner_resource: "Cluster"}];
+  ClusterLocalReference cluster = 8 [
+    (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET, owner_resource: "Cluster"},
+    (osac.private.v1.quota) = {created_for: {parent: "Cluster"}}
+  ];
 
   // The node set that the bare metal instance serves within its cluster. For a cluster worker
   // this is the identifier of the node set in the cluster's spec that the worker belongs to.
@@ -212,6 +240,28 @@ message BareMetalInstanceStatus {
     },
     (osac.private.v1.metering) = {kind: METERING_FIELD_KIND_FIXED_ONCE_SET}
   ];
+
+  // Name of the assigned host from external inventory. Used by Fulfillment to
+  // protect host references held by FabricDomains. BMF assigns a host once and
+  // does not reassign after failure, so a non-empty projected value is current.
+  string external_host_name = 10 [(cleanapi.field).private = true];
+
+  // Records when the network handoff to the fabric port completed, as reported
+  // by the provisioning backend. CaaS worker binding uses this as the origin of
+  // its agent registration deadline.
+  //
+  // This will be empty until the handoff has completed.
+  optional google.protobuf.Timestamp network_handoff_complete_at = 11 [(cleanapi.field).private = true];
+
+  // Records when DHCP lease discovery completed, as reported by the
+  // provisioning backend.
+  //
+  // This will be empty until discovery has completed.
+  optional google.protobuf.Timestamp ip_discovery_complete_at = 12 [(cleanapi.field).private = true];
+
+  // Whether the provisioning provider requested UEFI Secure Boot. This reports
+  // the provider decision, not observed firmware state.
+  optional bool secure_boot_requested = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // Runtime networking state for a single bare metal network attachment.
@@ -227,6 +277,10 @@ message BareMetalNetworkAttachmentStatus {
 
   // Whether this attachment is the primary (default gateway) attachment.
   bool primary = 4;
+
+  // MAC address the fabric bound to the discovered lease, lowercased
+  // (e.g. "aa:bb:cc:dd:ee:ff"). Empty until the lease is discovered.
+  string mac_address = 5 [(cleanapi.field).private = true];
 }
 
 // Physical NIC MAC address discovered from the inventory backend.
@@ -286,6 +340,28 @@ enum BareMetalInstanceConditionType {
 
   // Configuration changes require a restart to take effect.
   BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_REQUIRED      = 6;
+
+  // Tenant networking for this instance is ready.
+  BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY         = 7;
+}
+
+// Requested and declaration-resolved UEFI Secure Boot behavior.
+enum BareMetalInstanceSecureBootIntention {
+  BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_UNSPECIFIED = 0;
+  BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_DISABLED = 1;
+  BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED = 2;
+  BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_REQUIRED = 3;
+}
+
+// Reference to a BareMetalInstance resource.
+message BareMetalInstanceReference {
+  string id = 1;
+  string name = 2;
+  string project = 3;
+  bool shared = 4;
+  // Tenant where the referenced object lives. If omitted, the owner tenant is used;
+  // the legacy shared selector can select the shared tenant.
+  string tenant = 5;
 }
 
 // Local reference to a BareMetalInstance resource.

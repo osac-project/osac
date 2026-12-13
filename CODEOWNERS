@@ -67,7 +67,7 @@
 # CaaS (Cluster-as-a-Service) working group
 # Tests
 /tests/e2e/caas/ @osac-project/wg-caas
-/tests/unit/test_caas_*.py @osac-project/wg-caas
+/tests/integration/caas/ @osac-project/wg-caas
 /osac-aap/tests/integration/targets/cluster_create_caas/ @osac-project/wg-caas
 /osac-aap/tests/integration/targets/cluster_delete_caas/ @osac-project/wg-caas
 # CaaS CI installer values
@@ -111,9 +111,13 @@
 /osac-aap/tests/unit/test_cluster_infra_agent_namespace.py @osac-project/wg-caas
 /osac-aap/tests/unit/test_server_cluster_identity.py @osac-project/wg-caas
 /osac-aap/collections/ansible_collections/osac/test_overrides/roles/cluster_hooks/ @osac-project/wg-caas
-# Cluster unit tests and the CaaS E2E helper
-/tests/unit/test_cluster_*.py @osac-project/wg-caas
+# CaaS E2E helper
 /tests/e2e/core/caas_versions.py @osac-project/wg-caas
+# The module checksums change mechanically with the module's dependencies (go mod tidy and dependabot bumps) and carry
+# no CaaS semantics, so they are not the CaaS group's to review. They go back to the default rule (a member of any
+# working group, other than the author, approves); named explicitly below because the last matching rule wins.
+/tests/integration/caas/go.mod @osac-project/maintainers
+/tests/integration/caas/go.sum @osac-project/maintainers
 
 # VMaaS (VM-as-a-Service) working group
 ## E2E Tests
@@ -240,7 +244,6 @@
 /osac-aap/collections/ansible_collections/osac/service/roles/external_access/ @osac-project/wg-connectivity
 /osac-aap/collections/ansible_collections/osac/templates/roles/agentless_net/ @osac-project/wg-connectivity
 /osac-aap/collections/ansible_collections/osac/templates/roles/bm_host_private_network/ @osac-project/wg-connectivity
-/osac-aap/collections/ansible_collections/osac/templates/roles/bm_private_network/ @osac-project/wg-connectivity
 /osac-aap/collections/ansible_collections/osac/templates/roles/cudn_evpn/ @osac-project/wg-connectivity
 /osac-aap/collections/ansible_collections/osac/templates/roles/cudn_net/ @osac-project/wg-connectivity
 /osac-aap/collections/ansible_collections/osac/templates/roles/netris/ @osac-project/wg-connectivity
@@ -274,4 +277,3 @@
 ## Tests
 /tests/e2e/networking/ @osac-project/wg-connectivity
 /tests/contract/network-task/ @osac-project/wg-connectivity
-/tests/unit/test_external_ip_*.py @osac-project/wg-connectivity

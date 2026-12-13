@@ -15,6 +15,9 @@ spec:
     metadata:
       annotations:
         kubectl.kubernetes.io/default-container: manager
+        # The operator reads its inventory config at startup; this checksum
+        # rolls the pod when that configuration changes.
+        checksum/inventory-config: {{ printf "%s%s%s%s" (include (print $.Template.BasePath "/netbox-inventory-config.yaml") .) (include (print $.Template.BasePath "/bcm-inventory-config.yaml") .) (include (print $.Template.BasePath "/metal3-inventory-config.yaml") .) (include (print $.Template.BasePath "/nico-inventory-config.yaml") . | fromYaml | dig "stringData" "inventory.yaml" "") | sha256sum }}
       labels:
         {{- include "bare-metal-fulfillment-operator.selectorLabels" . | nindent 8 }}
     spec:
@@ -134,8 +137,6 @@ spec:
             mountPath: /etc/osac/management/
           - name: clouds
             mountPath: /etc/openstack/
-          - name: profiles
-            mountPath: /etc/osac/profile/
           {{- if .Values.bcm.enabled }}
           - name: bcm-certs
             mountPath: /etc/osac/certs/{{ .Values.secrets.bcmCerts }}/
@@ -171,10 +172,6 @@ spec:
         - name: clouds
           secret:
             secretName: {{ .Values.secrets.osClouds }}
-            optional: true
-        - name: profiles
-          configMap:
-            name: {{ .Values.configMaps.profiles }}
             optional: true
         {{- if .Values.bcm.enabled }}
         - name: bcm-certs

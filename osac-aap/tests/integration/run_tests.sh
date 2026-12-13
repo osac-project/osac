@@ -20,6 +20,10 @@ export POD_UID="00000000-0000-0000-0000-000000000000"
 # provides one. This is test-only data and is never used outside the suite.
 export OSAC_CLUSTER_UPGRADE_PULL_SECRET="${OSAC_CLUSTER_UPGRADE_PULL_SECRET:-$(printf '{"auths":{"quay.io":{"auth":"%s"}}}' "$(printf '%s:%s' "$(openssl rand -hex 8)" "$(openssl rand -hex 8)" | base64)")}"
 
+# Test-only installer overrides are enabled in this local integration process.
+# Production AAP launches cannot select an arbitrary role/task through extra vars.
+export OSAC_AAP_ENABLE_TEST_INSTALL_OVERRIDES=true
+
 # Suppress inventory parsing warnings
 export ANSIBLE_INVENTORY_UNPARSED_WARNING=False
 export ANSIBLE_LOCALHOST_WARNING=False
@@ -82,15 +86,18 @@ ROLE_TESTS=(
   "netris_fabric"
   "cudn_evpn"
   "network_task_playbook"
+  "osac_csi_storage_class"
 )
 
 ROLE_SCENARIO_TESTS=(
   "cluster_working_namespace:test_not_found"
+  "compute_instance_create:missing_target_namespace"
   "cluster_working_namespace:test_predefined"
   "cluster_working_namespace:test_found"
   "caas_core_lifecycle:install"
   "caas_core_lifecycle:delete"
   "compute_instance_create:sysprep_secret_copy"
+  "compute_instance_create:user_data_sources"
   "compute_instance_create:volume_id_validation"
   "compute_instance_create:volume_id_annotations"
   "compute_instance_create:storage_tier_mapping"
@@ -192,7 +199,11 @@ for entry in "${ROLE_SCENARIO_TESTS[@]}"; do
     if [ "$entry" = "compute_instance_create:volume_id_annotations" ]; then
       export ANSIBLE_JINJA2_NATIVE=true
     fi
-    run_ansible_playbook "targets/${role}/tasks/${scenario}.yml" -e "@common_vars.yml" -v
+    if [ "$entry" = "compute_instance_create:user_data_sources" ]; then
+      "${ANSIBLE_PYTHON_INTERPRETER}" targets/compute_instance_create/files/user_data_api.py
+    else
+      run_ansible_playbook "targets/${role}/tasks/${scenario}.yml" -e "@common_vars.yml" -v
+    fi
   ); then
     echo "  ✓ Passed"
     PASSED+=("$role:$scenario")
@@ -209,7 +220,10 @@ echo ""
 
 OCP_VIRT_VM_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/templates/roles/ocp_virt_vm/tests/test.yml"
 
-for scenario in test_windows_userdata_sysprep test_windows_no_userdata test_linux_userdata_cloudinit; do
+for scenario in test_windows_userdata_sysprep test_windows_no_userdata \
+    test_linux_userdata_cloudinit test_linux_ssh_key_only_configdrive \
+    test_linux_userdata_and_ssh_key test_linux_no_first_boot_inputs \
+    test_root_disk_image_url; do
   echo "Testing ocp_virt_vm: ${scenario}"
   if run_ansible_playbook "${OCP_VIRT_VM_TEST}" -e "${scenario}=true"; then
     PASSED+=("ocp_virt_vm:${scenario}")
@@ -230,6 +244,21 @@ for scenario in test_happy_path test_tier_not_available test_empty_list test_dup
     PASSED+=("tenant_storage_class:${scenario}")
   else
     FAILED+=("tenant_storage_class:${scenario}")
+  fi
+done
+echo ""
+
+echo "=== Running OSAC CSI Storage Role Tests ==="
+echo ""
+
+OSAC_CSI_STORAGE_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/templates/roles/osac_csi_storage/tests/test.yml"
+
+for scenario in test_hub_path_rejected test_input_validation test_install_driver_values; do
+  echo "Testing osac_csi_storage: ${scenario}"
+  if run_ansible_playbook "${OSAC_CSI_STORAGE_TEST}" -e "${scenario}=true"; then
+    PASSED+=("osac_csi_storage:${scenario}")
+  else
+    FAILED+=("osac_csi_storage:${scenario}")
   fi
 done
 echo ""
@@ -260,13 +289,25 @@ done
 echo "=== Running Storage Provider Dispatcher Unit Tests ==="
 echo ""
 
-# Validation-only tests for the storage_provider role's dispatcher logic -- no kind cluster
-# or mock VMS server required, so these run unconditionally (not gated behind
-# STORAGE_TESTS_ENABLED). Requires two separate invocations: ansible-core raises a
-# runner-level ERROR! when include_role targets a genuinely-missing role name (the "invalid
-# provider" scenario), which aborts the whole process even though that scenario's own rescue
-# block already passed. The second invocation resumes at the next scenario to cover
-# everything after it.
+# Verify that CSI namespace configuration is read from the AAP process environment.
+CSI_NAMESPACE_DEFAULTS_TEST="targets/storage_provider_csi_namespace_defaults/tasks/baseline.yml"
+if NETAPP_CSI_OPERATOR_NAMESPACE=trident-integration-test \
+  VAST_CSI_OPERATOR_NAMESPACE=vast-integration-test \
+  run_ansible_playbook "${CSI_NAMESPACE_DEFAULTS_TEST}"; then
+  echo "  ✓ CSI operator namespace environment overrides passed"
+  PASSED+=("storage_provider_namespace_defaults")
+else
+  echo "  ✗ CSI operator namespace environment overrides failed"
+  FAILED+=("storage_provider_namespace_defaults")
+fi
+
+# Dispatcher tests for the storage_provider role. They need no mock VMS server and run
+# unconditionally (not gated behind STORAGE_TESTS_ENABLED); the tenant-credentials-only
+# setup plays read the hub Secret, so they need the Kind cluster. Requires two separate
+# invocations: ansible-core raises a runner-level ERROR! when include_role targets a
+# genuinely-missing role name (the "invalid provider" scenario), which aborts the whole
+# process even though that scenario's own rescue block already passed. The second
+# invocation resumes at the next scenario to cover everything after it.
 STORAGE_PROVIDER_UNIT_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/service/roles/storage_provider/tests/test.yml"
 
 if run_ansible_playbook "${STORAGE_PROVIDER_UNIT_TEST}" -v -e storage_provider_csi_backends_enabled=false; then
@@ -317,9 +358,10 @@ if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
   echo "=== Running Storage Provider Tests ==="
   echo ""
 
-  # Reset mock server once before tests (individual tests re-reset when they
-  # assert on the call log or seed state)
+  # Reset mock servers once before parallel tests (individual tests no longer reset).
+  # Port 18445 is the second VAST array used by the multi-backend scenarios.
   curl -sk -X POST https://127.0.0.1:18443/_reset > /dev/null 2>&1 || true
+  curl -sk -X POST https://127.0.0.1:18445/_reset > /dev/null 2>&1 || true
 
   # Storage tests share a mock VMS server with a global call log and object
   # store. Tests that assert on the call log or pre-seed VMS resources cannot
@@ -331,7 +373,16 @@ if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
     "storage_provider_ensure_sc"
     "storage_provider_onboarding"
     "storage_provider_setup_rollback"
+    "storage_provider_rollback_no_log"
+    "storage_provider_teardown_retry_state"
+    "storage_provider_teardown_same_endpoint"
     "netapp_storage_provider"
+    # Pure FlashBlade setup target: runs tasks/main.yml (not the ROLE_TESTS
+    # baseline.yml entrypoint) and needs the mock FlashBlade server that
+    # setup_test_env.sh starts under this same STORAGE_TESTS_ENABLED gate.
+    "pure_storage_setup"
+    "pure_storage_ensure_sc"
+    "pure_storage_multi_tenant"
     # Playbook-level wiring tests for osac.service.csi_driver_install (stub the
     # real Helm install via csi_driver_install_override, run the real
     # storage_provider dispatch after it) -- share this gate/mock server since

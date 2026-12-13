@@ -33,8 +33,8 @@ const bareMetalCatalogItem = create(BareMetalInstanceCatalogItemSchema, {
   description: 'A small bare metal instance',
   published: true,
   fields: {
-    sshPublicKey: {
-      behavior: { case: 'locked', value: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexample' },
+    sshKey: {
+      behavior: { case: 'locked', value: { name: 'tenant-ssh-key' } },
     },
     runStrategy: { behavior: { case: 'locked', value: BareMetalInstanceRunStrategy.HALTED } },
     userDataSource: {
@@ -105,6 +105,19 @@ const advanceThroughRemainingSteps = async (user: ReturnType<typeof renderWizard
 describe('BareMetalInstanceCreateWizard', () => {
   beforeEach(() => {
     mockNavigate.mockReset();
+  });
+
+  it('starts on General without a catalog step for catalog launches', async () => {
+    renderWithProviders(
+      <BareMetalInstanceCreateWizard catalogItem={bareMetalCatalogItem} onClosed={vi.fn()} />,
+      {
+        apiFixtures: { bareMetalCatalogItems: [bareMetalCatalogItem] },
+        session: { role: 'tenant-user' },
+      },
+    );
+
+    expect(await screen.findByRole('textbox', { name: 'Name' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Catalog item' })).not.toBeInTheDocument();
   });
 
   it('submits the catalog-governed payload and navigates to the new instance on success', async () => {

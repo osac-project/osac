@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -45,6 +46,51 @@ type request[O Object] struct {
 		filter strings.Builder
 		params []any
 	}
+}
+
+func (r *request[O]) setLocalVariables(ctx context.Context) error {
+	// A callback may perform a nested write in this transaction. Prepare all values
+	// first so the outer write's settings are applied after any nested writes.
+	type setting struct{ name, value string }
+	settings := make([]setting, 0, len(r.dao.localVariables))
+	for _, variable := range r.dao.localVariables {
+		name := "osac." + variable.name
+		value, err := variable.value(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to evaluate local variable %q: %w", name, err)
+		}
+
+		data, err := r.marshalLocalVariable(value)
+		if err != nil {
+			return fmt.Errorf("failed to encode local variable %q: %w", name, err)
+		}
+		settings = append(settings, setting{name: name, value: string(data)})
+	}
+	for _, setting := range settings {
+		_, err := r.tx.Exec(ctx, "select set_config($1, $2, true)", setting.name, setting.value)
+		if err != nil {
+			return fmt.Errorf("failed to set local variable %q: %w", setting.name, err)
+		}
+	}
+	return nil
+}
+
+func (r *request[O]) marshalLocalVariable(value any) ([]byte, error) {
+	// An empty string clears any previous value, unlike explicit JSON null.
+	reflected := reflect.ValueOf(value)
+	if value == nil || (reflected.Kind() == reflect.Pointer && reflected.IsNil()) {
+		return nil, nil
+	}
+	if message, ok := value.(proto.Message); ok {
+		if !message.ProtoReflect().IsValid() {
+			return nil, nil
+		}
+		return r.dao.marshalOptions.Marshal(message)
+	}
+	if reflected.Kind() == reflect.String {
+		return []byte(reflected.String()), nil
+	}
+	return json.Marshal(value)
 }
 
 type archiveArgs struct {
@@ -245,7 +291,8 @@ func (r *request[O]) addVisibilityFilter(ctx context.Context) (result bool, err 
 
 	// If the visibility is unrestricted, it means that the user has permission to see all tenants and projects,
 	// so we don't need to apply any filtering:
-	if r.visibility.IsTotal() {
+	if r.visibility.GrantsAllProjects() {
+		r.addSystemProjectExclusion()
 		result = true
 		return
 	}
@@ -338,8 +385,26 @@ func (r *request[O]) addVisibilityFilter(ctx context.Context) (result bool, err 
 	result = filters > 0
 	if !result {
 		r.sql.filter.Reset()
+	} else {
+		r.addSystemProjectExclusion()
 	}
 	return
+}
+
+func (r *request[O]) addSystemProjectExclusion() {
+	if !r.visibility.HidesSystemProjects() {
+		return
+	}
+	if r.sql.filter.Len() > 0 {
+		r.sql.filter.WriteString(" and ")
+	}
+	index := len(r.sql.params) + 1
+	r.sql.params = append(r.sql.params, auth.SharedTenant, auth.SystemTenant, auth.SystemProjectName)
+	fmt.Fprintf(&r.sql.filter, "not (tenant not in ($%d, $%d) and (project <@ $%d::ltree", index, index+1, index+2)
+	if r.dao.table == "projects" {
+		fmt.Fprintf(&r.sql.filter, " or (project = ''::ltree and name = $%d::ltree)", index+2)
+	}
+	r.sql.filter.WriteString("))")
 }
 
 type makeMetadataArgs struct {
@@ -401,12 +466,20 @@ func (r *request[O]) cloneObject(object O) O {
 }
 
 func (r *request[O]) marshalData(object O) (result []byte, err error) {
-	result, err = r.dao.jsonEncoder.Marshal(object)
+	normalized := r.cloneObject(object)
+	if err = normalizeReferenceSelectors(normalized.ProtoReflect()); err != nil {
+		return nil, fmt.Errorf("failed to normalize reference selectors: %w", err)
+	}
+	result, err = r.dao.jsonEncoder.Marshal(normalized)
 	return
 }
 
 func (r *request[O]) unmarshalData(data []byte, object O) error {
-	return r.dao.unmarshalOptions.Unmarshal(data, object)
+	if err := r.dao.unmarshalOptions.Unmarshal(data, object); err != nil {
+		return err
+	}
+	canonicalizeSharedTenantSelectors(object.ProtoReflect())
+	return nil
 }
 
 func (r *request[O]) getFinalizers(metadata metadataIface) []string {

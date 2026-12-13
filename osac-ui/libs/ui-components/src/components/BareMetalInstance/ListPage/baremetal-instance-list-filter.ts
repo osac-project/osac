@@ -20,6 +20,7 @@ export type BareMetalListFilterCriteria = {
 };
 
 export const buildBareMetalListFilter = (
+  projectFilter: CelFilter<BareMetalInstance> | undefined,
   criteria: BareMetalListFilterCriteria,
 ): CelFilter<BareMetalInstance> | undefined => {
   const search = criteria.search?.trim();
@@ -28,7 +29,7 @@ export const buildBareMetalListFilter = (
   );
 
   if (!hasCriteria) {
-    return undefined;
+    return projectFilter;
   }
 
   return cel<BareMetalInstance>((filter) => {
@@ -57,6 +58,6 @@ export const buildBareMetalListFilter = (
       clauses.push(filter.field('spec.diskImage.name').equals(criteria.diskImage));
     }
 
-    return filter.and(...clauses);
+    return filter.and(projectFilter, ...clauses);
   });
 };

@@ -545,10 +545,14 @@ var _ = Describe("Private hubs server", func() {
 			object := createResponse.GetObject()
 
 			// Delete the object:
-			_, err = server.Delete(ctx, privatev1.HubsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.HubsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Get and verify:
 			getResponse, err := server.Get(ctx, privatev1.HubsGetRequest_builder{

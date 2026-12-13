@@ -441,10 +441,12 @@ def run_module():
     changed = False
     old_data = {}
 
+    destination_is_insecure = False
     if os.path.exists(dest):
         try:
             with open(dest, "r") as f:
                 old_data = yaml.safe_load(f) or {}
+            destination_is_insecure = bool(os.stat(dest).st_mode & 0o077)
         except Exception as e:
             module.fail_json(
                 msg="Failed to read destination file: %s" % to_native(e),
@@ -454,7 +456,7 @@ def run_module():
     old_hash = hash_data(old_data)
     new_hash = hash_data(kubeconfig)
 
-    if old_hash != new_hash:
+    if old_hash != new_hash or destination_is_insecure:
         if not module.check_mode:
             try:
                 write_file(dest, kubeconfig)

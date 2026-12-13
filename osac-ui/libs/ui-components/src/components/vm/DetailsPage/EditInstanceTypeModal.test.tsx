@@ -1,9 +1,11 @@
+import { create, toJson } from '@bufbuild/protobuf';
 import { Code, ConnectError, createRouterTransport } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
   type ComputeInstance,
+  ComputeInstanceSchema,
   ComputeInstanceState,
   ComputeInstances,
   type InstanceType,
@@ -12,6 +14,7 @@ import {
 } from '@osac/types';
 
 import EditInstanceTypeModal from './EditInstanceTypeModal';
+import { connectErrorInterceptor } from '../../../api/api-context';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 const cpu = {
@@ -26,6 +29,12 @@ const cpuLarge = {
   spec: { state: InstanceTypeState.ACTIVE, vcpus: 8, memoryGib: 16 },
 } as InstanceType;
 
+const a100Gpu = {
+  count: 1,
+  resourceName: 'nvidia.com/A100',
+  pciDeviceSelector: '10DE:20B0',
+};
+
 const gpu = {
   id: 'gpu-1',
   metadata: { name: 'GPU small' },
@@ -33,17 +42,50 @@ const gpu = {
     state: InstanceTypeState.ACTIVE,
     vcpus: 4,
     memoryGib: 16,
-    gpu: { count: 1, resourceName: 'nvidia.com/gpu' },
+    gpu: a100Gpu,
+  },
+} as InstanceType;
+
+const gpuMedium = {
+  id: 'gpu-2',
+  metadata: { name: 'GPU medium' },
+  spec: {
+    state: InstanceTypeState.ACTIVE,
+    vcpus: 8,
+    memoryGib: 32,
+    gpu: { ...a100Gpu },
+  },
+} as InstanceType;
+
+const gpuNegative = {
+  id: 'gpu-3',
+  metadata: { name: 'GPU negative' },
+  spec: {
+    state: InstanceTypeState.ACTIVE,
+    vcpus: 4,
+    memoryGib: 16,
+    gpu: {
+      count: 2,
+      resourceName: 'nvidia.com/Tesla-T4',
+      pciDeviceSelector: '10DE:1EB8',
+    },
   },
 } as InstanceType;
 
 const vm = (state: ComputeInstanceState, instanceTypeId: string): ComputeInstance =>
-  ({
+  create(ComputeInstanceSchema, {
     id: 'vm-1',
     metadata: { name: 'web-01' },
-    status: { state },
-    spec: { instanceType: { id: instanceTypeId } },
-  }) as ComputeInstance;
+    status: {
+      state,
+      computeNetworkAttachmentStatuses: [{ subnetRef: 'subnet-1', ipAddress: '10.0.0.5' }],
+    },
+    spec: {
+      instanceType: { id: instanceTypeId },
+      networkAttachments: [{ subnet: { id: 'subnet-1' }, securityGroups: [{ id: 'sg-1' }] }],
+      autoExternalIpAttachment: true,
+    },
+  });
 
 const renderWrapper = ({
   instance = vm(ComputeInstanceState.RUNNING, 'cpu-1'),
@@ -53,6 +95,7 @@ const renderWrapper = ({
   onUpdate,
   onList,
   rejectUpdate = false,
+  immutableNetworkError = false,
 }: {
   instance?: ComputeInstance;
   types?: InstanceType[];
@@ -61,37 +104,48 @@ const renderWrapper = ({
   onUpdate?: (request: unknown) => void;
   onList?: (request: { filter?: string }) => void;
   rejectUpdate?: boolean;
+  immutableNetworkError?: boolean;
 } = {}) => {
   let getCalls = 0;
-  const transport = createRouterTransport((router) => {
-    router.service(InstanceTypes, {
-      list: (request) => {
-        onList?.(request);
-        return { items: types };
-      },
-      get: () => {
-        getCalls += 1;
-        if (getMode === 'error') {
-          throw new ConnectError('lookup failed', Code.Unavailable);
-        }
-        if (getMode === 'loading' && getCalls === 1) {
-          return new Promise(() => undefined);
-        }
-        return {
-          object: currentType ?? types.find((item) => item.id === instance.spec?.instanceType?.id),
-        };
-      },
-    });
-    router.service(ComputeInstances, {
-      update: (request) => {
-        onUpdate?.(request);
-        if (rejectUpdate) {
-          throw new ConnectError('cannot change GPU configuration', Code.FailedPrecondition);
-        }
-        return { object: request.object, warnings: [] };
-      },
-    });
-  });
+  const transport = createRouterTransport(
+    (router) => {
+      router.service(InstanceTypes, {
+        list: (request) => {
+          onList?.(request);
+          return { items: types };
+        },
+        get: () => {
+          getCalls += 1;
+          if (getMode === 'error') {
+            throw new ConnectError('lookup failed', Code.Unavailable);
+          }
+          if (getMode === 'loading' && getCalls === 1) {
+            return new Promise(() => undefined);
+          }
+          return {
+            object:
+              currentType ?? types.find((item) => item.id === instance.spec?.instanceType?.id),
+          };
+        },
+      });
+      router.service(ComputeInstances, {
+        update: (request) => {
+          onUpdate?.(request);
+          if (immutableNetworkError) {
+            throw new ConnectError(
+              'spec.network_attachments is immutable after creation',
+              Code.InvalidArgument,
+            );
+          }
+          if (rejectUpdate) {
+            throw new ConnectError('cannot change GPU configuration', Code.FailedPrecondition);
+          }
+          return { object: request.object, warnings: [] };
+        },
+      });
+    },
+    { transport: { interceptors: [connectErrorInterceptor] } },
+  );
 
   const onClose = vi.fn();
   const view = renderWithProviders(<EditInstanceTypeModal vm={instance} onClose={onClose} />, {
@@ -174,6 +228,38 @@ describe('EditInstanceTypeModal wrapper', () => {
     expect(screen.queryByRole('option', { name: /CPU small/ })).not.toBeInTheDocument();
   });
 
+  it('offers only instance types with a matching GPU specification', async () => {
+    const { user } = renderWrapper({
+      instance: vm(ComputeInstanceState.RUNNING, 'gpu-1'),
+      types: [cpu, gpu, gpuMedium, gpuNegative],
+    });
+
+    await user.click(await screen.findByRole('combobox'));
+    const smallOption = await screen.findByRole('option', { name: /GPU small/ });
+    const mediumOption = screen.getByRole('option', { name: /GPU medium/ });
+    expect(smallOption.querySelector('.pf-v6-c-menu__item-description')).toHaveTextContent(
+      '4 vCPUs · 16 GiB · 1 GPU (nvidia.com/A100)',
+    );
+    expect(mediumOption.querySelector('.pf-v6-c-menu__item-description')).toHaveTextContent(
+      '8 vCPUs · 32 GiB · 1 GPU (nvidia.com/A100)',
+    );
+    expect(screen.queryByRole('option', { name: /GPU negative/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /CPU small/ })).not.toBeInTheDocument();
+  });
+
+  it('explains that GPU configuration cannot change during resize', async () => {
+    renderWrapper({
+      instance: vm(ComputeInstanceState.RUNNING, 'gpu-1'),
+      types: [gpu, gpuMedium],
+    });
+
+    expect(
+      await screen.findByText(
+        'GPU configuration cannot change during resize. Only instance types with the same GPU configuration are listed.',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('passes the next-start alert for a stopped VM after the selection changes', async () => {
     const { user } = renderWrapper({
       instance: vm(ComputeInstanceState.STOPPED, 'cpu-1'),
@@ -196,7 +282,25 @@ describe('EditInstanceTypeModal wrapper', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText('Failed to update the instance type')).toBeInTheDocument();
+    expect(screen.getByText('cannot change GPU configuration')).toBeInTheDocument();
+    expect(screen.queryByText(/Delete and recreate/)).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Edit instance type' })).toBeInTheDocument();
+  });
+
+  it('displays the immutable networking error exactly as returned by the server', async () => {
+    const { user } = renderWrapper({
+      instance: vm(ComputeInstanceState.RUNNING, 'cpu-1'),
+      immutableNetworkError: true,
+    });
+
+    await user.click(await screen.findByRole('combobox'));
+    await user.click(await screen.findByRole('option', { name: /CPU large/ }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Failed to update the instance type')).toBeInTheDocument();
+    expect(
+      screen.getByText('spec.network_attachments is immutable after creation', { exact: true }),
+    ).toBeInTheDocument();
   });
 
   it('updates with the explicit instance type mask', async () => {
@@ -219,6 +323,10 @@ describe('EditInstanceTypeModal wrapper', () => {
 
     await waitFor(() => expect(request?.updateMask?.paths).toEqual(['spec.instance_type']));
     expect(request?.object?.spec?.instanceType?.id).toBe('cpu-2');
+    expect(toJson(ComputeInstanceSchema, request?.object as ComputeInstance)).toEqual({
+      id: 'vm-1',
+      spec: { instanceType: { id: 'cpu-2' } },
+    });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 });

@@ -51,6 +51,9 @@ var (
 	// osacTenantIDLabel stores the immutable fulfillment-service identifier of the tenant.
 	osacTenantIDLabel string = fmt.Sprintf("%s/tenant-id", osacPrefix)
 
+	// osacTenantUIDLabel identifies the Tenant object that owns a remote namespace.
+	osacTenantUIDLabel = osacPrefix + "/tenant-uid"
+
 	// osacTenantRefLabel the label used to reference the tenant object
 	osacTenantRefLabel string = fmt.Sprintf("%s/tenant-ref", osacPrefix)
 
@@ -58,14 +61,20 @@ var (
 	osacProjectRefLabel string = fmt.Sprintf("%s/project", osacPrefix)
 
 	// osacTenantKey is the key used to associate resources with a tenant.
-	// Used as a label on StorageClasses/Secrets and as an annotation on ComputeInstances.
+	// Tenant-scoped resources use it as a label or annotation.
 	osacTenantKey string = fmt.Sprintf("%s/tenant", osacPrefix)
 
 	// osacStorageTierLabel is the label key that identifies the storage tier of a StorageClass
 	osacStorageTierLabel string = fmt.Sprintf("%s/storage-tier", osacPrefix)
 
-	// osacStorageProviderLabel is the label key that identifies the storage provider of a hub Secret
+	// osacStorageProviderLabel is the label key that identifies the storage provider of a hub Secret.
+	// Readiness is keyed on osacStorageBackendIDLabel instead, so this constant has no production
+	// reader here; osac-aap still writes the label for CSI vendor routing, so it must not be deleted
+	// as dead code. See docs/storage-backend-identity.md.
 	osacStorageProviderLabel string = fmt.Sprintf("%s/storage-provider", osacPrefix)
+
+	// osacStorageBackendIDLabel is the label key that identifies the backend ID of a hub Secret
+	osacStorageBackendIDLabel string = fmt.Sprintf("%s/storage-backend-id", osacPrefix)
 )
 
 func tenantNamespacePredicate(namespace string) predicate.Predicate {

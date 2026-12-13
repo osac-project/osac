@@ -1,6 +1,6 @@
 module github.com/osac-project/osac/proto
 
-go 1.26.10
+go 1.26.3
 
 // Direct requires for the generated code under gen/. Versions are pinned to
 // match fulfillment-service/go.mod (the previous owner of this generated code).

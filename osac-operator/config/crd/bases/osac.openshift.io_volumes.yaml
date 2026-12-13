@@ -60,7 +60,12 @@ spec:
           metadata:
             type: object
           spec:
-            description: VolumeSpec defines the desired state of Volume.
+            description: |-
+              VolumeSpec defines the desired state of Volume. The type-level rules keep
+              the optional immutable fields' presence stable across updates: a field-level
+              self == oldSelf rule alone is skipped by the API server when the field is
+              absent from the old or the new object, so removing and re-adding the field
+              would bypass the value check.
             properties:
               accessMode:
                 allOf:
@@ -81,6 +86,69 @@ spec:
                 x-kubernetes-validations:
                 - message: accessMode is immutable
                   rule: self == oldSelf
+              cluster:
+                description: |-
+                  Cluster that owns this volume. See the computeInstance field for
+                  owner semantics.
+                properties:
+                  id:
+                    description: ID is the Cluster API identifier.
+                    minLength: 1
+                    type: string
+                  name:
+                    description: Name is the Cluster name, carried for observability.
+                    minLength: 1
+                    type: string
+                required:
+                - id
+                type: object
+              computeInstance:
+                description: |-
+                  Owner: the workload that owns this volume's lifecycle. At most one
+                  owner field may be set; unset means a standalone volume. Once set,
+                  the owner is immutable — no owner-to-owner moves and no un-adopting.
+                  CaaS volumes are owned by their CaaS cluster, for which a dedicated
+                  owner arm is future work.
+                properties:
+                  id:
+                    description: ID is the ComputeInstance API identifier.
+                    minLength: 1
+                    type: string
+                  name:
+                    description: Name is the ComputeInstance name, carried for observability.
+                    minLength: 1
+                    type: string
+                required:
+                - id
+                type: object
+              diskImage:
+                description: |-
+                  DiskImage references the DiskImage catalog object the volume is
+                  provisioned from. Absent for blank disks. Immutable after creation.
+                properties:
+                  id:
+                    description: ID is the fulfillment record identifier of the DiskImage.
+                    minLength: 1
+                    type: string
+                  name:
+                    description: Name is the DiskImage name, carried for observability.
+                    minLength: 1
+                    type: string
+                  project:
+                    description: Project is the DiskImage project, carried for observability.
+                    minLength: 1
+                    type: string
+                required:
+                - id
+                type: object
+              diskKey:
+                description: |-
+                  DiskKey is which of the owner's disks this volume is ("boot",
+                  "disk-1", ...), projected from the record. The Volume controller
+                  uses it with the owner arm to derive the DataVolume name
+                  (`ci-<owner-id>-<disk-key>`).
+                minLength: 1
+                type: string
               sizeGiB:
                 description: SizeGiB is the requested storage capacity in gibibytes.
                 format: int64
@@ -117,14 +185,30 @@ spec:
                       Keys mirror CSI topology keys; values are scheduler-resolved.
                     type: object
                 type: object
-                x-kubernetes-validations:
-                - message: topology is immutable
-                  rule: self == oldSelf
             required:
             - accessMode
             - sizeGiB
             - storageTier
             type: object
+            x-kubernetes-validations:
+            - message: topology is immutable
+              rule: has(self.topology) == has(oldSelf.topology) && (!has(self.topology)
+                || self.topology == oldSelf.topology)
+            - message: computeInstance owner is immutable
+              rule: has(self.computeInstance) == has(oldSelf.computeInstance) && (!has(self.computeInstance)
+                || self.computeInstance == oldSelf.computeInstance)
+            - message: cluster owner is immutable
+              rule: has(self.cluster) == has(oldSelf.cluster) && (!has(self.cluster)
+                || self.cluster == oldSelf.cluster)
+            - message: at most one owner may be set
+              rule: '(has(self.computeInstance) ? 1 : 0) + (has(self.cluster) ? 1
+                : 0) <= 1'
+            - message: diskImage is immutable
+              rule: has(self.diskImage) == has(oldSelf.diskImage) && (!has(self.diskImage)
+                || self.diskImage == oldSelf.diskImage)
+            - message: diskKey is immutable
+              rule: has(self.diskKey) == has(oldSelf.diskKey) && (!has(self.diskKey)
+                || self.diskKey == oldSelf.diskKey)
           status:
             description: VolumeStatus defines the observed state of Volume.
             properties:

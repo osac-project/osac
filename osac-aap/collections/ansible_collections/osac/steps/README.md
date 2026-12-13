@@ -4,7 +4,6 @@ ESI-based step implementations for cluster infrastructure and external access pr
 
 ## Roles
 
-- `cluster_infra` — creates and deletes the bare metal pool and cluster network for a hosted cluster
 - `external_access` — allocates floating IPs, configures DNS records, and sets up port forwarding for cluster API and ingress endpoints
 
 ## Usage

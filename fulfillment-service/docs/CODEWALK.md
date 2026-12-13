@@ -1,11 +1,10 @@
 # Codewalk: request lifecycle
 
-This document explains how four parts of the fulfillment service fit together: why there is a
-single data model instead of the usual DTO/domain/persistence split, how the gRPC transaction
-interceptor works and why it exists, how a `Create` call turns into a Kubernetes custom resource on
-a workload cluster, and how tenant and project deletion proceeds through child cleanup while
-finalizers are retained. Read this after [docs/API.md](API.md), which covers the public/private API
-split referenced throughout.
+This document explains why the fulfillment service uses a single data model, how the gRPC
+transaction interceptor works, when request validation runs, how a `Create` call turns into a
+Kubernetes custom resource on a workload cluster, and how tenant and project deletion proceeds
+through child cleanup while finalizers are retained. Read this after [docs/API.md](API.md), which
+covers the public/private API split referenced throughout.
 
 File paths below link to `main`; if you're reading this from a different branch or commit, the
 line numbers in the linked files may have moved.
@@ -71,7 +70,7 @@ per resource purely through Go generics plus protobuf reflection over the resour
 
 `TxInterceptor.UnaryServer`
 ([`internal/database/database_tx_interceptor.go`](https://github.com/osac-project/osac/blob/main/fulfillment-service/internal/database/database_tx_interceptor.go))
-wraps every unary gRPC call: it begins a transaction before the handler runs, injects it into the
+normally wraps unary gRPC calls: it begins a transaction before the handler runs, injects it into the
 context (`TxIntoContext`), and commits or rolls back in a deferred block after the handler returns.
 Any code downstream retrieves the current transaction with
 `database.TxFromContext(ctx)` instead of receiving it as a parameter.
@@ -101,6 +100,51 @@ by the type system. A handler that panics is rolled back before the panic propag
 
 Use `Tx.OnCommit` for work that must only happen once a change is stored, such as logging it. It
 never runs after a rollback or a failed commit.
+
+**Quota enforcement rides the same transaction.** When quota enforcement is enabled
+(`global.quota.enabled=true`), every create or update of a quota-annotated kind (except types) that
+a private server sends through the generic server passes one quota gate. When enforcement is
+disabled, the generic server still takes the tenant lock but runs no quota check. The quota APIs
+stay registered.
+Opening the gate locks the tenant's row in `tenants` (`FOR NO KEY UPDATE`, before any other row),
+and closing it runs the quota check after the fill-in: it prices the request from the annotations,
+counts the tenant's usage from the database, and refuses with `QUOTA_EXCEEDED` when a scope would
+go over a limit. Because the check and the write share the request's transaction, a refused
+request writes nothing, and the tenant lock serializes two concurrent requests in one tenant so
+they cannot both pass the check at READ COMMITTED. A request that crosses a warning threshold
+writes its warning to `quota_outbox` in the same transaction.
+
+The check runs before the write and adds the request's price to the tenant's usage. A resource the
+operator creates for an admitted parent adds nothing, because the check subtracts the room the
+parent's ask already reserved for it: the counter prices each parent row as its ask beyond what
+OSAC has already created for it, so a linked child converts reserved room into an existing row and
+moves no total. Only creates the system makes net this way, so a user cannot claim a parent and get
+room for free. A child beyond its parent's ask still adds its full price.
+
+**Provider-backed billing RPCs use that same ordinary transaction.** Account discovery
+(`BillingAccounts.List`) includes its full inventory, unseen sweep, requested page and private mapping
+before the outer commit. `Tx.OnCommit` opens freshness only after that commit; a page, mapping or
+commit failure leaves both rows and freshness unchanged. Local discovery admission is released when the
+handler returns, while the commit hook publishes freshness after the commit; a List in that short
+window may start a redundant walk, which the transaction-scoped advisory lock still serialises.
+Assignment Create, Update and private Signal
+read an unlocked snapshot, then gather bounded read-only provider evidence before any business locks.
+Finalization locks tenant → the complete original selected/previous account set in SQL id order →
+current interval, rereads material inputs and merges observations before token/interval writes. One
+database clock sample after I/O and locks, clamped to all history and the current tenant's
+`creation_timestamp`, closes and opens contiguous intervals.
+There are no billing nested transactions, durable operation leases or remote account writes. A bounded
+provider read may occupy a pooled connection; cancellation releases admission and the request transaction.
+All billing handlers report their final RPC error, including mapping failures.
+
+The billing tables use the same metadata columns and private protobuf JSON body as other objects.
+Their provider-observation columns are read-only projections for existing indexes, constraints and
+selectors, not a second writable model. Account Spec is empty and provider observations are nested in
+Status; assignments retain canonical typed tenant/account references and timestamped interval
+history. Billing deliberately has no generic change trigger or controller: discovery, assignment
+mutation and private Signal do not enqueue billing object events. Generic outbox behavior for other
+objects is unchanged. Billing also keeps no durable operation-lease table: no runtime consumer
+acquires, reserves or fences a billing operation, so there is nothing to expire or reap.
 
 ### Event delivery and reconciliation recovery
 
@@ -142,6 +186,17 @@ for latency, but every controller is written to tolerate a missed or replayed wa
 relist will eventually re-deliver the same state. Here it means the interesting failure mode isn't
 "lost update" (the periodic sync heals that) but "stale until the next sync", bounded by
 `syncInterval` when synchronization is enabled.
+
+## Request validation
+
+The gRPC [Protovalidate interceptor](https://github.com/osac-project/osac/blob/main/fulfillment-service/internal/validation/protovalidate_interceptor.go)
+checks `Create` requests against their protobuf constraints before invoking the handler.
+
+For `Update`, the interceptor leaves protobuf validation to the server. When a request includes
+`update_mask`, [`GenericServer`](https://github.com/osac-project/osac/blob/main/fulfillment-service/internal/servers/generic_server.go)
+copies the stored object, applies the selected fields, and validates the merged result before saving
+it. Required fields outside the mask keep their stored values and are validated with the updated
+fields.
 
 ## End-to-end flow: `Create` for a `BareMetalInstance`
 

@@ -86,7 +86,9 @@ on:
           publish-proto.yaml's "Publish proto (fulfillment-service)" job
           (release mode only, when fulfillment-service is actually bumped
           this run).
-        required: true
+          Needed in release mode only; prepare fails a release run when it
+          is empty. A nightly does not pass it.
+        required: false
       KONFLUX_SA_TOKEN:
         description: >-
           Token for the konflux-bot-0 ServiceAccount, used by
@@ -101,7 +103,9 @@ on:
           workflow validation at call time); a caller that maps it to an
           expression which itself resolves to nothing (secret doesn't
           exist, is empty, etc.) still passes silently either way.
-        required: true
+          Needed in release mode only; prepare fails a release run when it
+          is empty. A nightly does not pass it.
+        required: false
       CI_OBSERVE_OTLP_PASSWORD:
         description: >-
           Password for the central ci-observe OTLP ingest. Passed to each
@@ -144,6 +148,24 @@ jobs:
       base-version: ${{ steps.umbrella-version.outputs.base-version }}
 
     steps:
+    # BUF_TOKEN and KONFLUX_SA_TOKEN are optional in workflow_call so a
+    # nightly does not have to receive credentials it never uses. A release
+    # does need them, and an unmapped or empty secret would otherwise fail
+    # late, after the images are published and tagged.
+    - name: Require release-only secrets
+      if: inputs.mode == 'release'
+      env:
+        HAS_BUF_TOKEN: ${{ secrets.BUF_TOKEN != '' }}
+        HAS_KONFLUX_SA_TOKEN: ${{ secrets.KONFLUX_SA_TOKEN != '' }}
+      run: |
+        missing=()
+        [[ "${HAS_BUF_TOKEN}" == "true" ]] || missing+=(BUF_TOKEN)
+        [[ "${HAS_KONFLUX_SA_TOKEN}" == "true" ]] || missing+=(KONFLUX_SA_TOKEN)
+        if (( ${#missing[@]} )); then
+          echo "::error::A release needs these secrets, but they are empty or not mapped by the caller: ${missing[*]}"
+          exit 1
+        fi
+
     - name: Checkout repository
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
       with:
@@ -1487,7 +1509,10 @@ jobs:
   tag:
     name: Tag release
     needs: [prepare, promote-and-publish, publish-umbrella]
-    runs-on: osac-ci
+    # A hosted runner: this job only needs git and the GitHub App token, and
+    # on the self-hosted osac-ci runner an unavailable host left published
+    # images and charts without their tag.
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     # Bare success() checks the WHOLE transitive dependency graph, not just
     # this job's direct needs -- confirmed live: with skip_e2e=true, the
@@ -2198,7 +2223,7 @@ jobs:
     - name: Log in to Konflux cluster
       uses: redhat-actions/oc-login@2a1614bc977c054c8786c8e35fc9534bd0ddc156  # v2.0.1
       with:
-        openshift_server_url: https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443
+        openshift_server_url: ${{ vars.KONFLUX_API_URL }}
         openshift_token: ${{ secrets.KONFLUX_SA_TOKEN }}
         namespace: osac-tenant
 
@@ -2508,7 +2533,7 @@ jobs:
     - name: Log in to Konflux cluster
       uses: redhat-actions/oc-login@2a1614bc977c054c8786c8e35fc9534bd0ddc156  # v2.0.1
       with:
-        openshift_server_url: https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443
+        openshift_server_url: ${{ vars.KONFLUX_API_URL }}
         openshift_token: ${{ secrets.KONFLUX_SA_TOKEN }}
         namespace: osac-tenant
 
@@ -2745,7 +2770,7 @@ jobs:
     - name: Log in to Konflux cluster
       uses: redhat-actions/oc-login@2a1614bc977c054c8786c8e35fc9534bd0ddc156  # v2.0.1
       with:
-        openshift_server_url: https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443
+        openshift_server_url: ${{ vars.KONFLUX_API_URL }}
         openshift_token: ${{ secrets.KONFLUX_SA_TOKEN }}
         namespace: osac-tenant
 
@@ -3576,7 +3601,7 @@ jobs:
     - name: Log in to Konflux cluster
       uses: redhat-actions/oc-login@2a1614bc977c054c8786c8e35fc9534bd0ddc156  # v2.0.1
       with:
-        openshift_server_url: https://api.kflux-prd-rh02.0fk9.p1.openshiftapps.com:6443
+        openshift_server_url: ${{ vars.KONFLUX_API_URL }}
         openshift_token: ${{ secrets.KONFLUX_SA_TOKEN }}
         namespace: osac-tenant
 

@@ -2,9 +2,11 @@ import { type Page, expect } from '@playwright/test';
 
 import { CatalogMainPage } from '../../locators/catalog';
 import { DiskImagesMainPage } from '../../locators/disk_images';
+import { ExternalIpPoolsPage, ExternalIpsPage } from '../../locators/external_ips';
 import { InstanceTypesMainPage } from '../../locators/instance_types';
 import { MainPage } from '../../locators/main_page';
 import { StorageBackendsPage, StorageTiersPage } from '../../locators/storage';
+import { SubnetsPage } from '../../locators/subnets';
 import { TenantsMainPage } from '../../locators/tenants';
 
 export type MainPageOption = Exclude<keyof typeof MainPage, 'navigation'>;
@@ -25,6 +27,7 @@ const parentByNestedOption: Partial<Record<MainPageOption, ExpandableMainPageOpt
   externalIpPools: 'infrastructure',
   diskImages: 'infrastructure',
   virtualNetworks: 'networking',
+  subnets: 'networking',
   securityGroups: 'networking',
   externalIps: 'networking',
 };
@@ -105,4 +108,25 @@ export const openStorageTiersPage = async (page: Page): Promise<void> => {
   await openMainPageOption(page, 'storageTiers');
 
   await expect(page.getByRole(...StorageTiersPage.pageTitle)).toBeVisible();
+};
+
+/** Open Networking > External IPs and verify the page title. */
+export const openExternalIpsPage = async (page: Page): Promise<void> => {
+  await openMainPageOption(page, 'externalIps');
+
+  await expect(page.getByRole(...ExternalIpsPage.pageTitle)).toBeVisible();
+};
+
+/** Open Infrastructure > External IP pools and verify the page title. */
+export const openExternalIpPoolsPage = async (page: Page): Promise<void> => {
+  await openMainPageOption(page, 'externalIpPools');
+
+  await expect(page.getByRole(...ExternalIpPoolsPage.pageTitle)).toBeVisible();
+};
+
+/** Open Networking > Subnets and verify the page title. */
+export const openSubnetsPage = async (page: Page): Promise<void> => {
+  await openMainPageOption(page, 'subnets');
+
+  await expect(page.getByRole(...SubnetsPage.pageTitle)).toBeVisible();
 };

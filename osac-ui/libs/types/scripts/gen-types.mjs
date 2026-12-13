@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -8,33 +8,31 @@ const typesDirectory = dirname(dirname(fileURLToPath(import.meta.url)));
 const sourceDirectory = join(typesDirectory, 'src');
 const bufConfigTemplatePath = join(typesDirectory, 'buf.gen.yaml.template');
 const bufApiVersionPath = join(typesDirectory, '.buf-api-version');
-const apiVersionPattern =
-  /^v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
-const readApiVersion = () => {
-  const lines = readFileSync(bufApiVersionPath, 'utf8').split(/\r?\n/);
-  if (lines.at(-1) === '') {
-    lines.pop();
+const readApiInputs = () => {
+  const pin = readFileSync(bufApiVersionPath, 'utf8');
+  const match = /^(commit|release):[ \t]+(\S+)[ \t]*(?:\r?\n)?$/.exec(pin);
+  if (!match) {
+    throw new Error(`Expected 'release: <version>' or 'commit: <sha>' on one line in ${bufApiVersionPath}`);
   }
 
-  const [version] = lines;
-  if (lines.length !== 1 || !apiVersionPattern.test(version)) {
-    throw new Error(`Expected one valid API version in ${bufApiVersionPath}`);
+  const [, kind, version] = match;
+  if (kind === 'commit') {
+    if (!/^[0-9a-f]{40}$/i.test(version)) {
+      throw new Error(`Expected a full 40-character Git commit SHA in ${bufApiVersionPath}`);
+    }
+    return [
+      {
+        tarball: `https://github.com/osac-project/osac/archive/${version}.tar.gz`,
+        strip_components: 1,
+        subdir: 'proto',
+        // Buf requires paths inside each module, relative to the proto workspace.
+        paths: ['public/osac', 'private/osac'],
+      },
+    ];
   }
 
-  return version;
-};
-
-const renderBufConfig = () => {
-  const template = readFileSync(bufConfigTemplatePath, 'utf8');
-  const placeholder = '__OSAC_API_VERSION__';
-  const placeholderCount = template.split(placeholder).length - 1;
-
-  if (placeholderCount !== 2) {
-    throw new Error(`Expected two ${placeholder} placeholders in ${bufConfigTemplatePath}`);
-  }
-
-  return template.replaceAll(placeholder, readApiVersion());
+  return ['public', 'private'].map((api) => ({ module: `buf.build/osac-project/${api}-api:${version}` }));
 };
 
 const removeGeneratedBindings = (directory) => {
@@ -52,12 +50,10 @@ const removeGeneratedBindings = (directory) => {
 let tempDirectory;
 try {
   tempDirectory = mkdtempSync(join(tmpdir(), 'osac-buf-generate-'));
-  const bufConfigPath = join(tempDirectory, 'buf.gen.yaml');
-  writeFileSync(bufConfigPath, renderBufConfig());
-  removeGeneratedBindings(sourceDirectory);
-
-  const result = spawnSync('buf', ['generate', '--template', bufConfigPath], {
-    cwd: typesDirectory,
+  const template = readFileSync(bufConfigTemplatePath, 'utf8');
+  const bufConfig = `${template}\ninputs: ${JSON.stringify(readApiInputs())}`;
+  const result = spawnSync('buf', ['generate', '--template', bufConfig], {
+    cwd: tempDirectory,
     stdio: 'inherit',
   });
 
@@ -65,6 +61,10 @@ try {
     throw result.error;
   }
 
+  if (result.status === 0) {
+    removeGeneratedBindings(sourceDirectory);
+    cpSync(join(tempDirectory, 'src'), sourceDirectory, { recursive: true });
+  }
   process.exitCode = result.status ?? 1;
 } catch (error) {
   process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);

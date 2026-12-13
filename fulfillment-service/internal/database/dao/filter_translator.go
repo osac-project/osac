@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"strings"
 	"unicode"
@@ -53,6 +54,16 @@ type FilterTranslator struct {
 	isProject bool
 	isPublic  bool
 	celEnv    *cel.Env
+}
+
+// filterTranslation holds state for one translation; FilterTranslator is shared by requests.
+type filterTranslation struct {
+	*FilterTranslator
+	baseArgs    int
+	args        []any
+	sourceInfo  *ast.SourceInfo
+	variables   map[string]filterTranslatorResult
+	existsDepth int
 }
 
 // filterTranslatorResultKind is the type of the result inferred during the translation process.
@@ -116,8 +127,7 @@ type filterTranslatorResult struct {
 	// kind is the type of the result.
 	kind filterTranslatorResultKind
 
-	// desc is the descriptor of the type of the result. Will only be set when the kind of the result is a protobuf
-	// message.
+	// desc describes a JSON message, or the element type of a repeated message field.
 	desc protoreflect.MessageDescriptor
 
 	// enumDesc is the descriptor of the enum type. Set when the result is an enum field extracted from JSON.
@@ -199,7 +209,7 @@ func (b *FilterTranslatorBuilder) SetLogger(value *slog.Logger) *FilterTranslato
 // pass the public message descriptor here so that private-only fields are rejected at compile time.
 //
 // SECURITY: this is the sole enforcement point for the filter-oracle boundary between public and private data.
-// OPA authorization policies operate on the gRPC method path and identity only — they have no visibility into CEL
+// Role permissions gate the gRPC method independently of CEL
 // filter expression content — so there is no defense-in-depth layer behind this check. Every public-fronted
 // server over private storage must ultimately configure this with the public descriptor.
 func (b *FilterTranslatorBuilder) SetDescriptor(value protoreflect.MessageDescriptor) *FilterTranslatorBuilder {
@@ -260,14 +270,15 @@ func (b *FilterTranslatorBuilder) createCelEnv() (result *cel.Env, err error) {
 
 	// Declare the current date:
 	options = append(options, cel.Variable("now", cel.TimestampType))
+	options = append(options, cel.EnableMacroCallTracking())
 
 	// Create the CEL environment:
 	result, err = cel.NewEnv(options...)
 	return
 }
 
-// Translate translate the given filter expression into a SQL where statement.
-func (t *FilterTranslator) Translate(ctx context.Context, filter string) (sql string, err error) {
+// Translate converts a filter to SQL and bound arguments, starting after baseArgs existing arguments.
+func (t *FilterTranslator) Translate(ctx context.Context, filter string, baseArgs int) (sql string, args []any, err error) {
 	tree, issues := t.celEnv.Compile(filter)
 	if issues != nil {
 		err = issues.Err()
@@ -280,18 +291,28 @@ func (t *FilterTranslator) Translate(ctx context.Context, filter string) (sql st
 		err = errors.New("filter references reserved metadata key")
 		return
 	}
-	result, err := t.translate(expr)
+	// Leave dynamically typed expressions to the existing lowering rules.
+	switch tree.OutputType().Kind() {
+	case cel.BoolKind, cel.DynKind, cel.AnyKind:
+	default:
+		return "", nil, &ErrValidation{Reason: fmt.Sprintf("filter must return a Boolean, got %s", tree.OutputType())}
+	}
+	translation := &filterTranslation{FilterTranslator: t, baseArgs: baseArgs, sourceInfo: tree.NativeRep().SourceInfo()}
+	result, err := translation.translate(expr)
 	if err != nil {
 		return
 	}
 	sql = result.sql
+	args = translation.args
 	return
 }
 
-func (t *FilterTranslator) translate(expr ast.Expr) (result filterTranslatorResult, err error) {
+func (t *filterTranslation) translate(expr ast.Expr) (result filterTranslatorResult, err error) {
 	switch expr.Kind() {
 	case ast.CallKind:
 		result, err = t.translateCall(expr.AsCall())
+	case ast.ComprehensionKind:
+		result, err = t.translateExists(expr)
 	case ast.IdentKind:
 		result, err = t.translateIdent(expr.AsIdent())
 	case ast.LiteralKind:
@@ -305,7 +326,53 @@ func (t *FilterTranslator) translate(expr ast.Expr) (result filterTranslatorResu
 	return
 }
 
-func (t *FilterTranslator) translateCall(expr ast.CallExpr) (result filterTranslatorResult, err error) {
+// translateExists handles only CEL's standard exists macro, not arbitrary folds.
+// Read the predicate from the checked expansion: macro source arguments can
+// contain placeholders for nested macros rather than their expanded expressions.
+func (t *filterTranslation) translateExists(expr ast.Expr) (filterTranslatorResult, error) {
+	macro, ok := t.sourceInfo.GetMacroCall(expr.ID())
+	if !ok || macro.Kind() != ast.CallKind || macro.AsCall().FunctionName() != "exists" {
+		return filterTranslatorResult{}, errors.New("only the exists comprehension is supported")
+	}
+	comprehension := expr.AsComprehension()
+	array, err := t.translate(comprehension.IterRange())
+	if err != nil {
+		return filterTranslatorResult{}, err
+	}
+	if array.kind != filterTranslatorJsonArrayKind || array.desc == nil {
+		return filterTranslatorResult{}, errors.New("exists is supported only on repeated message fields")
+	}
+
+	// Copy the lexical scope so nested/shadowed variables cannot leak into a
+	// sibling expression. SQL aliases are generated, never taken from CEL input.
+	scope := *t
+	scope.variables = maps.Clone(t.variables)
+	if scope.variables == nil {
+		scope.variables = make(map[string]filterTranslatorResult)
+	}
+	alias := fmt.Sprintf("cel_element_%d", t.existsDepth)
+	scope.existsDepth++
+	scope.variables[comprehension.IterVar()] = filterTranslatorResult{
+		sql:        alias + ".value",
+		kind:       filterTranslatorJsonKind,
+		desc:       array.desc,
+		precedence: filterTranslatorMaxPrecedence,
+	}
+	// The standard exists expansion folds accumulator || predicate.
+	predicate, err := scope.translate(comprehension.LoopStep().AsCall().Args()[1])
+	if err != nil {
+		return filterTranslatorResult{}, err
+	}
+	t.args = scope.args
+	return filterTranslatorResult{
+		sql: fmt.Sprintf("exists (select 1 from jsonb_array_elements(%s) as %s(value) where %s)",
+			array.sql, alias, predicate.sql),
+		kind:       filterTranslatorBooleanKind,
+		precedence: filterTranslatorMaxPrecedence,
+	}, nil
+}
+
+func (t *filterTranslation) translateCall(expr ast.CallExpr) (result filterTranslatorResult, err error) {
 	funcName := expr.FunctionName()
 	funcArgs := expr.Args()
 	switch funcName {
@@ -390,7 +457,7 @@ func (t *FilterTranslator) translateCall(expr ast.CallExpr) (result filterTransl
 	return
 }
 
-func (t *FilterTranslator) translateBinary(name string, left, right ast.Expr) (result filterTranslatorResult, err error) {
+func (t *filterTranslation) translateBinary(name string, left, right ast.Expr) (result filterTranslatorResult, err error) {
 	leftTr, err := t.translate(left)
 	if err != nil {
 		return
@@ -516,7 +583,7 @@ func assembleBinarySQL(leftTr, rightTr filterTranslatorResult, operatorSQL strin
 	}
 }
 
-func (t *FilterTranslator) translateNot(value ast.Expr) (result filterTranslatorResult, err error) {
+func (t *filterTranslation) translateNot(value ast.Expr) (result filterTranslatorResult, err error) {
 	valueTr, err := t.translate(value)
 	if err != nil {
 		return
@@ -536,7 +603,10 @@ func (t *FilterTranslator) translateNot(value ast.Expr) (result filterTranslator
 	return
 }
 
-func (t *FilterTranslator) translateIdent(name string) (result filterTranslatorResult, err error) {
+func (t *filterTranslation) translateIdent(name string) (result filterTranslatorResult, err error) {
+	if variable, ok := t.variables[name]; ok {
+		return variable, nil
+	}
 	switch name {
 	case "this":
 		result.sql = ""
@@ -589,8 +659,23 @@ func (t *FilterTranslator) translateLiteral(value ref.Val) (result filterTransla
 func (t *FilterTranslator) translateString(value, special string) (text string, escaped bool) {
 	var buffer bytes.Buffer
 	buffer.Grow(len(value))
+	if special != "" {
+		// E-string syntax doubles backslashes; decide it first.
+		escaped = strings.ContainsFunc(value, func(r rune) bool {
+			return r == '\\' || r == '\'' || !unicode.IsPrint(r) || r > unicode.MaxASCII
+		})
+	}
 	for _, r := range value {
-		if r == '\\' || strings.ContainsRune(special, r) {
+		if r == '\\' {
+			buffer.WriteString(`\\`)
+			if special != "" {
+				buffer.WriteString(`\\`)
+			}
+			escaped = true
+		} else if strings.ContainsRune(special, r) {
+			if escaped {
+				buffer.WriteRune('\\')
+			}
 			buffer.WriteRune('\\')
 			buffer.WriteRune(r)
 		} else if r == '\'' {
@@ -616,7 +701,7 @@ func (t *FilterTranslator) translateString(value, special string) (text string, 
 	return
 }
 
-func (t *FilterTranslator) translateIn(args []ast.Expr) (result filterTranslatorResult, err error) {
+func (t *filterTranslation) translateIn(args []ast.Expr) (result filterTranslatorResult, err error) {
 	key := args[0]
 	values := args[1]
 	switch values.Kind() {
@@ -631,7 +716,7 @@ func (t *FilterTranslator) translateIn(args []ast.Expr) (result filterTranslator
 	return
 }
 
-func (t *FilterTranslator) translateIndex(args []ast.Expr) (result filterTranslatorResult, err error) {
+func (t *filterTranslation) translateIndex(args []ast.Expr) (result filterTranslatorResult, err error) {
 	if len(args) != 2 {
 		err = fmt.Errorf("expected exactly two arguments for index but got %d", len(args))
 		return
@@ -779,7 +864,7 @@ func (t *FilterTranslator) extractEnumComparison(leftTr, rightTr filterTranslato
 	return nil, 0, "", false
 }
 
-func (t *FilterTranslator) translateInList(key ast.Expr, list ast.ListExpr) (result filterTranslatorResult, err error) {
+func (t *filterTranslation) translateInList(key ast.Expr, list ast.ListExpr) (result filterTranslatorResult, err error) {
 	values := list.Elements()
 	if len(values) == 0 {
 		result.sql = "false"
@@ -839,11 +924,12 @@ func (t *FilterTranslator) translateInList(key ast.Expr, list ast.ListExpr) (res
 	}
 	buffer.WriteString(")")
 	result.sql = buffer.String()
+	result.kind = filterTranslatorBooleanKind
 	result.precedence = filterTranslatorInPrecedence
 	return
 }
 
-func (t *FilterTranslator) translateInField(key ast.Expr, value ast.SelectExpr) (result filterTranslatorResult, err error) {
+func (t *filterTranslation) translateInField(key ast.Expr, value ast.SelectExpr) (result filterTranslatorResult, err error) {
 	keyTr, err := t.translate(key)
 	if err != nil {
 		return
@@ -874,6 +960,24 @@ func (t *FilterTranslator) translateInField(key ast.Expr, value ast.SelectExpr) 
 		}
 		result.precedence = filterTranslatorOtherPrecedence
 	case filterTranslatorJsonArrayKind:
+		// Repeated enums are stored as names, while CEL uses integer values.
+		if valueTr.enumDesc != nil {
+			if !keyTr.hasIntValue {
+				err = fmt.Errorf("membership of enum '%s' requires a literal integer value", valueTr.enumDesc.FullName())
+				return
+			}
+			if keyTr.intValue == 0 {
+				err = fmt.Errorf("membership of enum '%s' does not support zero values stored as null", valueTr.enumDesc.FullName())
+				return
+			}
+			name, found := t.resolveEnumName(valueTr.enumDesc, keyTr.intValue)
+			if !found {
+				err = fmt.Errorf("unknown enum value %d for %s", keyTr.intValue, valueTr.enumDesc.FullName())
+				return
+			}
+			t.args = append(t.args, name)
+			keyTr.sql = fmt.Sprintf("$%d::text", t.baseArgs+len(t.args))
+		}
 		buffer.WriteString(valueTr.sql)
 		buffer.WriteString(" @> jsonb_build_array(")
 		buffer.WriteString(keyTr.sql)
@@ -884,10 +988,11 @@ func (t *FilterTranslator) translateInField(key ast.Expr, value ast.SelectExpr) 
 		return
 	}
 	result.sql = buffer.String()
+	result.kind = filterTranslatorBooleanKind
 	return
 }
 
-func (t *FilterTranslator) translateToLike(funcName string, target ast.Expr, pattern ast.Expr,
+func (t *filterTranslation) translateToLike(funcName string, target ast.Expr, pattern ast.Expr,
 	patternPrefix, patternSuffix string) (result filterTranslatorResult,
 	err error) {
 	var buffer bytes.Buffer
@@ -932,7 +1037,7 @@ func (t *FilterTranslator) translateToLike(funcName string, target ast.Expr, pat
 	return
 }
 
-func (t *FilterTranslator) translateSelectField(expr ast.SelectExpr) (result filterTranslatorResult, err error) {
+func (t *filterTranslation) translateSelectField(expr ast.SelectExpr) (result filterTranslatorResult, err error) {
 	operandTr, err := t.translate(expr.Operand())
 	if err != nil {
 		return
@@ -946,6 +1051,9 @@ func (t *FilterTranslator) translateSelectField(expr ast.SelectExpr) (result fil
 		result, err = t.translateSelectThisMdField(fieldName, testOnly)
 	case filterTranslatorJsonKind:
 		result, err = t.translateSelectJsonField(operandTr.sql, operandTr.desc, fieldName, testOnly)
+		if err == nil && testOnly {
+			result.sql = "coalesce(" + result.sql + ", false)"
+		}
 	default:
 		err = fmt.Errorf("select of field '%s' of kind '%s' isn't supported", fieldName, operandTr.kind)
 		return
@@ -1148,6 +1256,10 @@ func (t *FilterTranslator) translateSelectJsonField(operandSql string, msgDesc p
 	if fieldDesc.IsList() {
 		result.sql = fmt.Sprintf("%s->%s", operandSql, fieldSql)
 		result.kind = filterTranslatorJsonArrayKind
+		result.desc = fieldDesc.Message()
+		if fieldDesc.Kind() == protoreflect.EnumKind {
+			result.enumDesc = fieldDesc.Enum()
+		}
 		result.precedence = filterTranslatorMaxPrecedence
 		return
 	}

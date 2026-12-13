@@ -122,6 +122,12 @@ describe('navRowsForRole', () => {
         },
         {
           kind: 'link',
+          id: 'subnets',
+          label: 'Subnets',
+          path: '/networking/subnets',
+        },
+        {
+          kind: 'link',
           id: 'security-groups',
           label: 'Security groups',
           path: '/networking/security-groups',
@@ -148,16 +154,18 @@ describe('navRowsForRole', () => {
     expect(networking).toBeUndefined();
   });
 
-  it('Administration section shows up only for admin role', () => {
+  it('Administration section shows up for admin and tenant admin only', () => {
     expect(findSection('admin', 'nav-administration')).toBeDefined();
-    for (const role of ['tenant-user', 'tenant-admin', 'tenant-idp-manager'] as UserRole[]) {
+    expect(findSection('tenant-admin', 'nav-administration')).toBeDefined();
+    for (const role of ['tenant-user', 'tenant-idp-manager'] as UserRole[]) {
       expect(findSection(role, 'nav-administration')).toBeUndefined();
     }
   });
 
-  it('includes only Tenants under Administration for admin role', () => {
+  it('includes Tenants and Quotas under Administration for admin role', () => {
     expect(findSection('admin', 'nav-administration')?.children).toEqual([
       { kind: 'link', id: 'tenant', label: 'Tenants', path: '/admin/tenants' },
+      { kind: 'link', id: 'quotas', label: 'Quotas', path: '/admin/quotas' },
     ]);
   });
 
@@ -167,6 +175,13 @@ describe('navRowsForRole', () => {
       id: 'nav-infrastructure',
       label: 'Infrastructure',
       children: [
+        {
+          kind: 'link',
+          id: 'add-on-operators',
+          label: 'Add-on operators',
+          path: '/admin/infrastructure/add-on-operators',
+          service: ServiceTier.CAAS,
+        },
         {
           kind: 'link',
           id: 'instance-types',

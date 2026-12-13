@@ -14,12 +14,35 @@ language governing permissions and limitations under the License.
 package diskimage
 
 import (
+	"bytes"
+	"context"
+	"io"
+	"log/slog"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/fieldutil"
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	"github.com/osac-project/osac/fulfillment-service/internal/testing"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+type diskImagesCreateServer struct {
+	publicv1.UnimplementedDiskImagesServer
+	createRequests chan *publicv1.DiskImagesCreateRequest
+}
+
+func (s *diskImagesCreateServer) Create(
+	_ context.Context, request *publicv1.DiskImagesCreateRequest,
+) (*publicv1.DiskImagesCreateResponse, error) {
+	s.createRequests <- request
+	return publicv1.DiskImagesCreateResponse_builder{
+		Object: request.GetObject(),
+	}.Build(), nil
+}
 
 var _ = Describe("Create diskimage flag registration", func() {
 	It("should create command without error", func() {
@@ -61,6 +84,100 @@ var _ = Describe("Create diskimage flag registration", func() {
 		flag := cmd.Flags().Lookup("architecture")
 		Expect(flag).NotTo(BeNil())
 		Expect(flag.Usage).To(ContainSubstring("architecture"))
+	})
+
+	It("should register --uefi-secure-boot-compatible flag as optional bool", func() {
+		cmd := Cmd()
+		flag := cmd.Flags().Lookup("uefi-secure-boot-compatible")
+		Expect(flag).NotTo(BeNil())
+		Expect(flag.Value.Type()).To(Equal("bool"))
+		Expect(flag.DefValue).To(Equal("false"))
+		Expect(flag.NoOptDefVal).To(Equal("true"))
+		Expect(flag.Usage).To(ContainSubstring("UEFI Secure Boot"))
+		Expect(flag.Usage).To(ContainSubstring("omitted"))
+		Expect(flag.Usage).To(ContainSubstring("incompatible"))
+	})
+})
+
+var _ = Describe("Create diskimage request", func() {
+	var cliContext context.Context
+	var createRequests chan *publicv1.DiskImagesCreateRequest
+
+	BeforeEach(func() {
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		createRequests = make(chan *publicv1.DiskImagesCreateRequest, 1)
+		publicv1.RegisterDiskImagesServer(server.Registrar(), &diskImagesCreateServer{
+			createRequests: createRequests,
+		})
+		server.Start()
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
+		Expect(err).NotTo(HaveOccurred())
+		settings.SetAddress(server.Address())
+		settings.SetPlaintext(true)
+
+		var stdout, stderr bytes.Buffer
+		console, err := terminal.NewConsole().SetLogger(logger).SetStdout(&stdout).SetStderr(&stderr).Build()
+		Expect(err).NotTo(HaveOccurred())
+		cliContext = logging.LoggerIntoContext(context.Background(), logger)
+		cliContext = config.SettingsIntoContext(cliContext, settings)
+		cliContext = terminal.ConsoleIntoContext(cliContext, console)
+	})
+
+	createSpec := func(sourceRef string, extraArgs ...string) *publicv1.DiskImageSpec {
+		GinkgoHelper()
+		cmd := Cmd()
+		cmd.SetContext(cliContext)
+		cmd.SetArgs(append([]string{
+			"--name", "example",
+			"--source-ref", sourceRef,
+			"--architecture", "amd64",
+		}, extraArgs...))
+		Expect(cmd.Execute()).To(Succeed())
+
+		var request *publicv1.DiskImagesCreateRequest
+		Eventually(createRequests).Should(Receive(&request))
+		return request.GetObject().GetSpec()
+	}
+
+	DescribeTable("sends the secure boot declaration only when the flag is given",
+		func(extraArgs []string, wantSet bool, wantValue bool) {
+			spec := createSpec("quay.io/test:v1", extraArgs...)
+			if wantSet {
+				Expect(spec.HasUefiSecureBootCompatible()).To(BeTrue())
+				Expect(spec.GetUefiSecureBootCompatible()).To(Equal(wantValue))
+			} else {
+				Expect(spec.HasUefiSecureBootCompatible()).To(BeFalse())
+			}
+		},
+		Entry("omits the declaration when the flag is not given", nil, false, false),
+		Entry("declares compatibility with --uefi-secure-boot-compatible",
+			[]string{"--uefi-secure-boot-compatible"}, true, true),
+		Entry("declares incompatibility with --uefi-secure-boot-compatible=false",
+			[]string{"--uefi-secure-boot-compatible=false"}, true, false),
+	)
+
+	It("sends the selected HTTP URL source and digest", func() {
+		const digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		const sourceRef = "https://images.example.com/fedora.qcow2"
+		spec := createSpec(sourceRef, "--source-type", "http-url", "--sha256-digest", digest)
+		Expect(spec.GetSourceType()).To(Equal(publicv1.SourceType_SOURCE_TYPE_HTTP_URL))
+		Expect(spec.GetSourceRef()).To(Equal(sourceRef))
+		Expect(spec.GetSha256Digest()).To(Equal(digest))
+	})
+
+	It("omits the digest for a default registry image", func() {
+		spec := createSpec("quay.io/test:v1")
+		Expect(spec.GetSourceType()).To(Equal(publicv1.SourceType_SOURCE_TYPE_REGISTRY))
+		Expect(spec.HasSha256Digest()).To(BeFalse())
+	})
+
+	It("preserves an explicitly empty digest for API validation", func() {
+		spec := createSpec("https://images.example.com/fedora.qcow2", "--source-type", "http-url", "--sha256-digest=")
+		Expect(spec.HasSha256Digest()).To(BeTrue())
+		Expect(spec.GetSha256Digest()).To(BeEmpty())
 	})
 })
 
@@ -132,5 +249,59 @@ var _ = Describe("Enum parsing", func() {
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("invalid architecture"))
 		})
+	})
+})
+
+type tenantScopedDiskImagesServer struct {
+	publicv1.UnimplementedDiskImagesServer
+	request *publicv1.DiskImagesCreateRequest
+}
+
+func (s *tenantScopedDiskImagesServer) Create(
+	_ context.Context, request *publicv1.DiskImagesCreateRequest,
+) (*publicv1.DiskImagesCreateResponse, error) {
+	s.request = request
+	return publicv1.DiskImagesCreateResponse_builder{
+		Object: request.GetObject(),
+	}.Build(), nil
+}
+
+var _ = Describe("Create diskimage metadata", func() {
+	It("uses the effective tenant and project", func() {
+		server := testing.NewServer()
+		DeferCleanup(server.Stop)
+		images := &tenantScopedDiskImagesServer{}
+		publicv1.RegisterDiskImagesServer(server.Registrar(), images)
+		server.Start()
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
+		Expect(err).NotTo(HaveOccurred())
+		settings.SetAddress(server.Address())
+		settings.SetPlaintext(true)
+
+		console, err := terminal.NewConsole().SetLogger(logger).SetStdout(io.Discard).SetStderr(io.Discard).Build()
+		Expect(err).NotTo(HaveOccurred())
+		ctx := logging.LoggerIntoContext(context.Background(), logger)
+		ctx = config.SettingsIntoContext(ctx, settings)
+		ctx = terminal.ConsoleIntoContext(ctx, console)
+		ctx = config.TenantIntoContext(ctx, "tenant-a")
+		ctx = config.ProjectIntoContext(ctx, "project-a")
+
+		cmd := Cmd()
+		cmd.SetContext(ctx)
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{
+			"--name", "tenant-image",
+			"--source-ref", "quay.io/example/image:latest",
+			"--architecture", "amd64",
+		})
+		Expect(cmd.Execute()).To(Succeed())
+
+		Expect(images.request).NotTo(BeNil())
+		Expect(images.request.GetObject().GetMetadata().GetTenant()).To(Equal("tenant-a"))
+		Expect(images.request.GetObject().GetMetadata().GetProject()).To(Equal("project-a"))
+		Expect(images.request.GetObject().GetMetadata().GetName()).To(Equal("tenant-image"))
 	})
 })

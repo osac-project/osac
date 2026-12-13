@@ -1,0 +1,16 @@
+---
+_cluster_endpoints_dns_operations:
+  initialize_public_dns_api: {kind: api, operation: initialize}
+  initialize_public_dns_ingress: {kind: ingress, operation: initialize}
+  activate_replacement_public_dns_api: {kind: api, operation: activate_replacement}
+  activate_replacement_public_dns_ingress: {kind: ingress, operation: activate_replacement}
+  publish_public_dns_api: {kind: api, operation: publish}
+  publish_public_dns_ingress: {kind: ingress, operation: publish}
+  remove_public_dns_api: {kind: api, operation: revoke_and_remove}
+  remove_public_dns_ingress: {kind: ingress, operation: revoke_and_remove}
+_cluster_endpoints_legacy_tasks:
+  - configure_guest_ingress
+  - publish_public_dns_api
+  - publish_public_dns_ingress
+  - remove_public_dns_api
+  - remove_public_dns_ingress

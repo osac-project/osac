@@ -130,25 +130,25 @@ var _ = Describe("Scheme Initialization", func() {
 		Expect(scheme.IsGroupRegistered(corev1.SchemeGroupVersion.Group)).To(BeTrue(),
 			"client-go core types should be registered")
 
-		// Verify OSAC BareMetalPool types are registered
+		// Verify OSAC BareMetalInstance types are registered
 		Expect(scheme.IsGroupRegistered(osacv1alpha1.GroupVersion.Group)).To(BeTrue(),
 			"OSAC bare-metal-fulfillment-operator types should be registered")
 	})
 
-	It("should recognize BareMetalPool type", func() {
-		gvks, _, err := scheme.ObjectKinds(&osacv1alpha1.BareMetalPool{})
+	It("should recognize BareMetalInstance type", func() {
+		gvks, _, err := scheme.ObjectKinds(&osacv1alpha1.BareMetalInstance{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(gvks).To(HaveLen(1))
-		Expect(gvks[0].Kind).To(Equal("BareMetalPool"))
+		Expect(gvks[0].Kind).To(Equal("BareMetalInstance"))
 		Expect(gvks[0].Group).To(Equal(osacv1alpha1.GroupVersion.Group))
 		Expect(gvks[0].Version).To(Equal(osacv1alpha1.GroupVersion.Version))
 	})
 
-	It("should recognize BareMetalPoolList type", func() {
-		gvks, _, err := scheme.ObjectKinds(&osacv1alpha1.BareMetalPoolList{})
+	It("should recognize BareMetalInstanceList type", func() {
+		gvks, _, err := scheme.ObjectKinds(&osacv1alpha1.BareMetalInstanceList{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(gvks).To(HaveLen(1))
-		Expect(gvks[0].Kind).To(Equal("BareMetalPoolList"))
+		Expect(gvks[0].Kind).To(Equal("BareMetalInstanceList"))
 		Expect(gvks[0].Group).To(Equal(osacv1alpha1.GroupVersion.Group))
 		Expect(gvks[0].Version).To(Equal(osacv1alpha1.GroupVersion.Version))
 	})
@@ -259,7 +259,8 @@ var _ = Describe("createInventoryClient", func() {
 
 	It("constructs a NetBox backend with Metal3 startup configuration", func() {
 		tokenFile := filepath.Join(GinkgoT().TempDir(), "netbox-token")
-		Expect(os.WriteFile(tokenFile, []byte("test-token\n"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(tokenFile, []byte(
+			"nbt_aaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n"), 0o600)).To(Succeed())
 		clientIDFile := filepath.Join(GinkgoT().TempDir(), "secret-api-client-id")
 		Expect(os.WriteFile(clientIDFile, []byte("osac-controller\n"), 0o600)).To(Succeed())
 		clientSecretFile := filepath.Join(GinkgoT().TempDir(), "secret-api-client-secret")

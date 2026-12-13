@@ -38,8 +38,13 @@ import "osac/private/v1/identity_provider_type.proto";
 import "osac/private/v1/instance_type_type.proto";
 import "osac/private/v1/nat_gateway_type.proto";
 import "osac/private/v1/network_class_type.proto";
+import "osac/private/v1/notification_subscription_type.proto";
+import "osac/private/v1/notification_type.proto";
 import "osac/private/v1/project_membership_type.proto";
 import "osac/private/v1/project_type.proto";
+import "osac/private/v1/quota_limit_request_type.proto";
+import "osac/private/v1/quota_limit_type.proto";
+import "osac/private/v1/quota_threshold_type.proto";
 import "osac/private/v1/tenant_type.proto";
 import "osac/private/v1/role_binding_type.proto";
 import "osac/private/v1/role_type.proto";
@@ -111,10 +116,30 @@ message Event {
     AddOnOperator add_on_operator = 37 [(cleanapi.field).private = true];
     FabricDomain fabric_domain = 38 [(cleanapi.field).private = true];
     ServiceAccount service_account = 39 [(cleanapi.field).private = true];
+    QuotaLimit quota_limit = 41 [(cleanapi.field).private = true];
+    QuotaDefaultLimit quota_default_limit = 42 [(cleanapi.field).private = true];
+    QuotaThreshold quota_threshold = 43 [(cleanapi.field).private = true];
+    QuotaLimitRequest quota_limit_request = 44 [(cleanapi.field).private = true];
+    Notification notification = 46 [(cleanapi.field).private = true];
+    NotificationSubscription notification_subscription = 47 [(cleanapi.field).private = true];
+    NotificationSubscriptionDelivery notification_subscription_delivery = 48 [(cleanapi.field).private = true];
   }
 
   reserved 10;
   reserved "host_type";
+
+  // Authenticated principal that initiated the object change, when available.
+  EventActor actor = 45 [(cleanapi.field).private = true];
+}
+
+// Scoped reference to the principal that initiated an event.
+message EventActor {
+  option (cleanapi.message).private = true;
+
+  oneof subject {
+    UserReference user = 1;
+    ServiceAccountReference service_account = 2;
+  }
 }
 
 enum EventType {

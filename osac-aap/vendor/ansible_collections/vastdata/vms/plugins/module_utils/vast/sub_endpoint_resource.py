@@ -19,6 +19,7 @@ from ansible.module_utils.basic import AnsibleModule
 from .client import VastClient, select_file_params
 from .diff import has_changes
 from .errors import VastAPIError, VastError
+from .redaction import redact_module_result
 from .schema_overrides import get_overrides, has_overrides, normalize_list_response
 from .version import VersionAwareMixin
 
@@ -227,6 +228,10 @@ class SubEndpointResource(VersionAwareMixin):
             self._wait_for_task(result)
         return result or {}
 
+    def _exit_json_with_redaction(self, **kwargs: Any) -> None:
+        redact_module_result(self.module, kwargs)
+        self.module.exit_json(**kwargs)
+
     def run(self) -> None:
         """Main execution logic -- dispatches based on supported_operations."""
         caps = self.supported_operations
@@ -256,7 +261,7 @@ class SubEndpointResource(VersionAwareMixin):
 
     def _run_read_only(self) -> None:
         """Read-only query module."""
-        self.module.exit_json(changed=False, **{self.module_result_key: self.get()})
+        self._exit_json_with_redaction(changed=False, **{self.module_result_key: self.get()})
 
     def _run_read_update(self, state: str) -> None:
         """Read + update sub-resource (idempotent)."""
@@ -265,11 +270,11 @@ class SubEndpointResource(VersionAwareMixin):
         if state == "absent":
             if CrudCapability.DELETE in self.supported_operations and current:
                 self._perform_delete()
-            self.module.exit_json(changed=False, **{self.module_result_key: current or {}})
+            self._exit_json_with_redaction(changed=False, **{self.module_result_key: current or {}})
 
         payload = self._build_payload()
         if not payload:
-            self.module.exit_json(changed=False, **{self.module_result_key: current or {}})
+            self._exit_json_with_redaction(changed=False, **{self.module_result_key: current or {}})
 
         desired = {k: v for k, v in payload.items() if k not in self.identity_params}
         if current:
@@ -294,7 +299,7 @@ class SubEndpointResource(VersionAwareMixin):
         output: Dict[str, Any] = {"changed": changed, self.module_result_key: result}
         if changed:
             output["diff"] = {"before": diff_before, "after": diff_after}
-        self.module.exit_json(**output)
+        self._exit_json_with_redaction(**output)
 
     def _entity_ref(self) -> str:
         """Human-readable identifier used in error messages ('kerberos/42/keytab')."""
@@ -357,7 +362,7 @@ class SubEndpointResource(VersionAwareMixin):
                 result = upload_files
             else:
                 result = payload
-            self.module.exit_json(changed=reports_changed, result=result)
+            self._exit_json_with_redaction(changed=reports_changed, result=result)
 
         try:
             if is_upload:
@@ -374,7 +379,7 @@ class SubEndpointResource(VersionAwareMixin):
         except VastAPIError as e:
             self.module.fail_json(msg=str(e))
 
-        self.module.exit_json(
+        self._exit_json_with_redaction(
             changed=reports_changed,
             result=self._normalize_action_result(result),
         )
@@ -400,21 +405,21 @@ class SubEndpointResource(VersionAwareMixin):
                 self.delete()
             except VastAPIError as e:
                 self.module.fail_json(msg=str(e))
-        self.module.exit_json(changed=True, **{self.module_result_key: {}})
+        self._exit_json_with_redaction(changed=True, **{self.module_result_key: {}})
 
     def _run_action_trigger(self) -> None:
         """Multi-action trigger (e.g. encryption_group_control)."""
         action = self.params.get("action", self.sub_path)
 
         if self.check_mode:
-            self.module.exit_json(changed=True, result={})
+            self._exit_json_with_redaction(changed=True, result={})
 
         try:
             result = self.trigger_action(action)
         except VastAPIError as e:
             self.module.fail_json(msg=str(e))
 
-        self.module.exit_json(changed=True, result=result)
+        self._exit_json_with_redaction(changed=True, result=result)
 
     @property
     def module_result_key(self) -> str:

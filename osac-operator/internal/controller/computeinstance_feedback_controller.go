@@ -97,11 +97,18 @@ func newComputeInstanceFeedbackBridge(hubClient clnt.Client, ciClient privatev1.
 		Save: func(ctx context.Context, remote *privatev1.ComputeInstance) error {
 			_, err := ciClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
 				Object: remote,
+				// The fetched object carries its version, so a write that
+				// races a concurrent update fails with Aborted and the
+				// reconcile retries from a fresh fetch instead of silently
+				// overwriting the newer state.
+				Lock: true,
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
 					feedbackStatusConditionsPath, feedbackStatusStatePath, feedbackStatusStateTransitionTimePath,
-					"status.external_ip_address", "status.internal_ip_address",
+					feedbackStatusVolumesPath,
+					"status.external_ip_address", "status.interfaces",
 					"status.compute_network_attachment_statuses", "status.last_restarted_at",
 					"status.instance_type", "status.instance_type_transition_time",
+					"status.last_provisioning_failure",
 				}},
 			}.Build())
 			return err
@@ -121,8 +128,10 @@ func syncComputeInstanceUpdate(ctx context.Context, obj *ckv1alpha1.ComputeInsta
 	syncCIConditions(obj, remote)
 	syncCIPhase(ctx, obj, remote)
 	syncCIIPAddresses(obj, remote)
+	syncCIInterfaces(obj, remote)
 	syncCILastRestartedAt(obj, remote)
 	syncCIRunningInstanceType(obj, remote)
+	syncCIProvisioningFailure(obj, remote)
 	return nil
 }
 
@@ -278,7 +287,6 @@ func findComputeInstanceCondition(remote *privatev1.ComputeInstance, kind privat
 
 func syncCIIPAddresses(obj *ckv1alpha1.ComputeInstance, remote *privatev1.ComputeInstance) {
 	remote.GetStatus().SetExternalIpAddress(obj.Status.ExternalIPAddress)
-	remote.GetStatus().SetInternalIpAddress(obj.Status.IPAddress)
 	statuses := make([]*privatev1.ComputeNetworkAttachmentStatus, 0, len(obj.Status.ComputeNetworkAttachmentStatuses))
 	for _, status := range obj.Status.ComputeNetworkAttachmentStatuses {
 		statuses = append(statuses, privatev1.ComputeNetworkAttachmentStatus_builder{
@@ -287,6 +295,22 @@ func syncCIIPAddresses(obj *ckv1alpha1.ComputeInstance, remote *privatev1.Comput
 		}.Build())
 	}
 	remote.GetStatus().SetComputeNetworkAttachmentStatuses(statuses)
+}
+
+func syncCIInterfaces(obj *ckv1alpha1.ComputeInstance, remote *privatev1.ComputeInstance) {
+	if !obj.GetDeletionTimestamp().IsZero() || len(obj.Status.Interfaces) == 0 {
+		remote.GetStatus().SetInterfaces(nil)
+		return
+	}
+	interfaces := make([]*privatev1.ComputeInstanceInterfaceStatus, 0, len(obj.Status.Interfaces))
+	for _, iface := range obj.Status.Interfaces {
+		interfaces = append(interfaces, privatev1.ComputeInstanceInterfaceStatus_builder{
+			Name:       iface.Name,
+			IpAddress:  iface.IPAddress,
+			MacAddress: iface.MACAddress,
+		}.Build())
+	}
+	remote.GetStatus().SetInterfaces(interfaces)
 }
 
 func syncCILastRestartedAt(obj *ckv1alpha1.ComputeInstance, remote *privatev1.ComputeInstance) {
@@ -341,4 +365,37 @@ func sameInstanceTypeRef(a, b *privatev1.InstanceTypeReference) bool {
 		return a.GetId() == b.GetId()
 	}
 	return a.GetName() != "" && a.GetName() == b.GetName()
+}
+
+func syncCIProvisioningFailure(obj *ckv1alpha1.ComputeInstance, remote *privatev1.ComputeInstance) {
+	status := remote.GetStatus()
+	failure := obj.Status.LastProvisioningFailure
+	if failure == nil {
+		status.ClearLastProvisioningFailure()
+		return
+	}
+	reason := privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_UNSPECIFIED
+	message := failure.Message
+	switch failure.Reason {
+	case "ProviderReported":
+		reason = privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_REPORTED
+	case "ResultRejected":
+		reason = privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_RESULT_REJECTED
+	case "TimedOut":
+		reason = privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_TIMED_OUT
+	case "JobLost":
+		reason = privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_LOST
+	case "JobNotStarted":
+		reason = privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_JOB_NOT_STARTED
+	case "InvalidResult":
+		reason = privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_INVALID_RESULT
+	case "ProviderError":
+		reason = privatev1.ComputeInstanceProvisioningFailureReason_COMPUTE_INSTANCE_PROVISIONING_FAILURE_REASON_PROVIDER_ERROR
+	default:
+		message = "Internal error"
+	}
+	status.SetLastProvisioningFailure(privatev1.ComputeInstanceProvisioningFailure_builder{
+		Reason: reason, Message: message, Attempt: failure.Attempt,
+		ObservedAt: timestamppb.New(failure.ObservedAt.Time),
+	}.Build())
 }

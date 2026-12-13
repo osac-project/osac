@@ -1,80 +1,143 @@
 ---
-- name: Create a PVC referencing the existing StorageClass
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: v1
-      kind: PersistentVolumeClaim
+- name: Allocate a directory for the concurrent writer fixture
+  ansible.builtin.tempfile:
+    state: directory
+  register: _sc_fixture_dir
+
+- name: Exercise create-only StorageClass provisioning
+  vars:
+    storage_provider_action: ensure_storage_class
+    storage_provider_tiers:
+      - "{{ _sibling_tier | combine({'name': 'preserved'}) }}"
+      - "{{ _sibling_tier }}"
+      - "{{ _sibling_tier | combine({'name': 'raced'}) }}"
+    _preserved: "netapp-{{ _t_assignment_key }}-{{ ('preserved' | hash('sha256'))[:16] }}"
+    _sibling: "netapp-{{ _t_assignment_key }}-{{ (_sibling_tier.name | hash('sha256'))[:16] }}"
+    _raced: "netapp-{{ _t_assignment_key }}-{{ ('raced' | hash('sha256'))[:16] }}"
+    _names: "{{ [_preserved, _sibling, _raced] }}"
+    _fixture_definition:
+      apiVersion: storage.k8s.io/v1
+      kind: StorageClass
       metadata:
-        namespace: default
-        name: "{{ _fixture_sc.metadata.name }}-claim"
-      spec:
-        storageClassName: "{{ _fixture_sc.metadata.name }}"
-        accessModes: [ReadWriteOnce]
-        resources:
-          requests:
-            storage: 1Gi
-  register: _fixture_claim
-
-- name: Exercise in-place StorageClass reconciliation with a PVC
+        name: "{{ _preserved }}"
+        labels:
+          example.org/owner: fixture
+      provisioner: csi.trident.netapp.io
+      parameters:
+        selector: tier=legacy
+        csi.storage.k8s.io/fstype: xfs
+      reclaimPolicy: Retain
+      volumeBindingMode: WaitForFirstConsumer
+  environment:
+    PATH: "{{ playbook_dir }}/../files:{{ lookup('ansible.builtin.env', 'PATH') }}"
+    NETAPP_TEST_KUBECTL: "{{ lookup('ansible.builtin.pipe', 'command -v kubectl') }}"
+    NETAPP_TEST_DIR: "{{ _sc_fixture_dir.path }}"
   block:
-    - name: Introduce drift in a managed label
+    - name: Seed an independently managed class with different routing and filesystem parameters
       kubernetes.core.k8s:
-        state: patched
+        state: present
+        definition: "{{ _fixture_definition }}"
+      register: _preserved_sc
+
+    - name: Create a PVC that references the seeded class
+      kubernetes.core.k8s:
+        state: present
         definition:
-          apiVersion: storage.k8s.io/v1
-          kind: StorageClass
+          apiVersion: v1
+          kind: PersistentVolumeClaim
           metadata:
-            name: "{{ _fixture_sc.metadata.name }}"
-            labels:
-              osac.openshift.io/storage-tier: incorrect
-      register: _drifted_sc
+            name: "{{ _preserved }}-claim"
+            namespace: default
+          spec:
+            storageClassName: "{{ _preserved }}"
+            accessModes: [ReadWriteOnce]
+            resources:
+              requests:
+                storage: 1Gi
+      register: _fixture_claim
 
-    - name: Reconcile the requested tiers
-      block:
-        - name: Dispatch ensure_storage_class
-          ansible.builtin.include_tasks: dispatch.yaml
-          vars:
-            storage_provider_action: ensure_storage_class
-
-        - name: Require the requested class update to be compatible on success
-          ansible.builtin.assert:
-            that: not _expect_immutable_conflict
-
-      rescue:
-        - name: Require the Kubernetes parameter validation error for the conflicting class
-          ansible.builtin.assert:
-            that:
-              - _expect_immutable_conflict
-              - _fixture_sc.metadata.name in ansible_failed_result.msg
-              - >-
-                ('updates to parameters are forbidden' in ansible_failed_result.msg) or
-                ('field is immutable' in ansible_failed_result.msg)
-
-    - name: Read back the class and its claim
+    - name: Read the sibling before provisioning
       kubernetes.core.k8s_info:
-        api_version: "{{ item.apiVersion }}"
-        kind: "{{ item.kind }}"
-        name: "{{ item.metadata.name }}"
-        namespace: "{{ item.metadata.namespace | default(omit) }}"
-      loop: "{{ [_fixture_sc, _fixture_claim.result] }}"
-      loop_control:
-        label: "{{ item.metadata.name }}"
-      register: _after_ensure
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: "{{ _sibling }}"
+      register: _sibling_before
 
-    - name: Check class and claim identity and the atomic outcome of the patch
+    - name: Schedule a competing create immediately after the initial StorageClass list
+      ansible.builtin.copy:
+        dest: "{{ _sc_fixture_dir.path }}/create.json"
+        content: "{{ _fixture_definition | combine({'metadata': {'name': _raced}}, recursive=true) | to_json }}"
+        mode: "0600"
+
+    - name: Ensure the mixed set of classes
+      ansible.builtin.include_tasks: dispatch.yaml
+
+    - name: Read the preserved, newly provisioned and concurrently created classes
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: "{{ item }}"
+      loop: "{{ _names }}"
+      register: _mixed_classes
+
+    - name: Check the complete manifests including labels, UIDs and resourceVersions
       ansible.builtin.assert:
         that:
-          - _class.metadata.uid == _fixture_sc.metadata.uid
-          - _class.parameters == _fixture_sc.parameters
-          - _class.metadata.labels['osac.openshift.io/storage-tier'] == _expected_tier_label
-          - not _expect_immutable_conflict or _class.metadata.resourceVersion == _drifted_sc.result.metadata.resourceVersion
-          - _claim.metadata.uid == _fixture_claim.result.metadata.uid
-          - _claim.spec.storageClassName == _class.metadata.name
-      vars:
-        _class: "{{ _after_ensure.results[0].resources[0] }}"
-        _claim: "{{ _after_ensure.results[1].resources[0] }}"
-        _expected_tier_label: "{{ 'incorrect' if _expect_immutable_conflict else _fixture_sc.metadata.labels['osac.openshift.io/storage-tier'] }}"
+          - _mixed_classes.results[0].resources == [_preserved_sc.result]
+          - _sibling_before.resources | length == 0
+          - _mixed_classes.results[1].resources | length == 1
+          - _mixed_classes.results[1].resources[0].metadata.labels['osac.openshift.io/storage-tier'] == _sibling_tier.name
+          - _mixed_classes.results[2].resources == [lookup('ansible.builtin.file', _sc_fixture_dir.path ~ '/winner.json') | from_json]
+          - storage_provider_storage_class_names | map(attribute='name') | list == _names
+
+    - name: Ensure the same tiers with every name already present
+      ansible.builtin.include_tasks: dispatch.yaml
+
+    - name: Read all classes after the all-present run
+      kubernetes.core.k8s_info:
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: "{{ item }}"
+      loop: "{{ _names }}"
+      register: _present_classes
+
+    - name: Read the existing claim after both runs
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: PersistentVolumeClaim
+        name: "{{ _preserved }}-claim"
+        namespace: default
+      register: _claim_after
+
+    - name: Check that the all-present run only read the classes and preserved the claim
+      ansible.builtin.assert:
+        that:
+          - _present_classes.results | map(attribute='resources') | list == _mixed_classes.results | map(attribute='resources') | list
+          - _claim_after.resources[0].metadata.uid == _fixture_claim.result.metadata.uid
+          - _claim_after.resources[0].spec.storageClassName == _preserved
+          - storage_provider_storage_class_names | map(attribute='name') | list == _names
+          - lookup('ansible.builtin.file', _sc_fixture_dir.path ~ '/verbs').splitlines() == ['get', 'create', 'create', 'get', 'get', 'get']
+
+    - name: Schedule removal of the unclaimed raced class after the next all-present list
+      ansible.builtin.copy:
+        dest: "{{ _sc_fixture_dir.path }}/disappear"
+        content: "{{ _raced }}\n"
+        mode: "0600"
+
+    - name: Require disappearance to fail before publishing the output
+      block:
+        - name: Ensure with the concurrent removal
+          ansible.builtin.include_tasks: dispatch.yaml
+
+        - name: Reject success with a missing class
+          ansible.builtin.fail:
+            msg: Ensure succeeded after a requested StorageClass disappeared.
+      rescue:
+        - name: Check that the failure names the missing class and leaves the output empty
+          ansible.builtin.assert:
+            that:
+              - "ansible_failed_result.msg == 'NetApp StorageClasses missing at completion: ' ~ _raced"
+              - storage_provider_storage_class_names == []
 
   always:
     - name: Remove the test claim before the teardown cases
@@ -83,5 +146,19 @@
         api_version: v1
         kind: PersistentVolumeClaim
         namespace: default
-        name: "{{ _fixture_sc.metadata.name }}-claim"
+        name: "{{ _preserved }}-claim"
         wait: true
+
+    - name: Remove classes seeded by the fixture writers
+      kubernetes.core.k8s:
+        state: absent
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: "{{ item }}"
+        wait: true
+      loop: "{{ [_preserved, _raced] }}"
+
+    - name: Remove the concurrent writer fixture directory
+      ansible.builtin.file:
+        path: "{{ _sc_fixture_dir.path }}"
+        state: absent

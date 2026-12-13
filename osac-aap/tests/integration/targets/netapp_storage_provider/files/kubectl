@@ -1,0 +1,16 @@
+#!/bin/sh
+# Interleave one fixture operation after the real list has produced its snapshot.
+set -eu
+printf '%s\n' "$1" >> "$NETAPP_TEST_DIR/verbs"
+"$NETAPP_TEST_KUBECTL" --request-timeout=15s "$@"
+[ "$1" = get ] || exit 0
+
+if [ -f "$NETAPP_TEST_DIR/create.json" ]; then
+    "$NETAPP_TEST_KUBECTL" --request-timeout=15s create -f "$NETAPP_TEST_DIR/create.json" \
+        -o json --show-managed-fields > "$NETAPP_TEST_DIR/winner.json"
+    rm "$NETAPP_TEST_DIR/create.json"
+elif [ -f "$NETAPP_TEST_DIR/disappear" ]; then
+    read -r name < "$NETAPP_TEST_DIR/disappear"
+    "$NETAPP_TEST_KUBECTL" --request-timeout=15s delete storageclass "$name" --timeout=15s >&2
+    rm "$NETAPP_TEST_DIR/disappear"
+fi

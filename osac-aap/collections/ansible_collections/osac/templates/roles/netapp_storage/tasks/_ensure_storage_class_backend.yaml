@@ -3,9 +3,8 @@
 # ensure_storage_class.yaml with loop_var _netapp_backend_id).
 #
 # Kubeconfig routing: the dispatcher's module_defaults route k8s/k8s_info to
-# the target cluster via storage_provider_target_kubeconfig. All resources
-# created here (CSI Secret, TridentBackendConfig, StorageClasses) live on the
-# target cluster and use the routed default.
+# the target cluster via storage_provider_target_kubeconfig. The StorageClass
+# create uses the corresponding kubectl options from ensure_storage_class.yaml.
 #
 # Resource naming & mapping:
 #   assignment_key = lowercase sha256(backend_id + "|" + tenant_name)[:16]
@@ -389,49 +388,41 @@
         )
       no_log: true
 
-    - name: Ensure StorageClasses
-      block:
-        - name: Create or update the StorageClass per tier
-          kubernetes.core.k8s:
-            state: present
-            definition:
-              apiVersion: storage.k8s.io/v1
-              kind: StorageClass
-              metadata:
-                name: "{{ _tbc_name }}-{{ (item | hash('sha256'))[:16] }}"
-                labels:
-                  app.kubernetes.io/managed-by: osac-aap
-                  osac.openshift.io/tenant: "{{ tenant_name }}"
-                  osac.openshift.io/storage-tier: "{{ item }}"
-                  osac.openshift.io/storage-protocol: block
-                  osac.openshift.io/storage-provider: netapp
-              provisioner: csi.trident.netapp.io
-              parameters: "{{ _sc_parameters }}"
-              reclaimPolicy: Delete
-              volumeBindingMode: WaitForFirstConsumer
-          vars:
-            _dedicated_parameters:
-              backendType: ontap-san
-              selector: "osac_backend={{ _tbc_name }};tier={{ item }}"
-            _sc_parameters: >-
-              {{ _netapp_shared_sc_desired_params[item] if (_netapp_is_shared_tbc | bool) else _dedicated_parameters }}
-          loop: "{{ _backend_tiers | map(attribute='name') | list }}"
-          register: _netapp_sc_write
-          # Merge patch keeps unrequested parameters; require an exact match.
-          failed_when: >-
-            _netapp_sc_write is failed or
-            (_netapp_sc_write.result.parameters | default(none)) != _sc_parameters
-          no_log: true
-      rescue:
-        - name: Fail on StorageClasses that could not be updated
-          ansible.builtin.fail:
-            msg: >-
-              Kubernetes could not reconcile NetApp StorageClasses:
-              {% for write in ansible_failed_result.results | default([]) | select('failed') -%}
-              {{ _tbc_name }}-{{ (write.item | hash('sha256'))[:16] }}
-              ({{ (write.msg | default('') | regex_search('updates to [a-zA-Z]+ are forbidden|field is immutable'))
-                  or write.reason | default('requested parameters were not confirmed', true) }}){{ ', ' if not loop.last else '.' }}
-              {%- endfor %}
+    # A same-name class can appear after the initial read. A create request
+    # lets that writer win without patching its class or taking ownership.
+    - name: Create missing StorageClasses for this backend
+      ansible.builtin.command:
+        argv: "{{ ['kubectl', 'create', '-f', '-', '-o', 'name'] + _netapp_kubectl_options }}"
+        stdin: "{{ _sc_definition | to_json }}"
+      vars:
+        _sc_definition:
+          apiVersion: storage.k8s.io/v1
+          kind: StorageClass
+          metadata:
+            name: "{{ item.name }}"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+              osac.openshift.io/tenant: "{{ tenant_name }}"
+              osac.openshift.io/storage-tier: "{{ item.tier }}"
+              osac.openshift.io/storage-protocol: block
+              osac.openshift.io/storage-provider: netapp
+          provisioner: csi.trident.netapp.io
+          parameters: "{{ _netapp_shared_sc_desired_params[item.tier] if (_netapp_is_shared_tbc | bool) else _dedicated_parameters }}"
+          reclaimPolicy: Delete
+          volumeBindingMode: WaitForFirstConsumer
+        _dedicated_parameters:
+          backendType: ontap-san
+          selector: "osac_backend={{ _tbc_name }};tier={{ item.tier }}"
+      loop: >-
+        {{ _netapp_expected_sc_entries | selectattr('name', 'in', _netapp_missing_sc_names)
+           | selectattr('name', 'match', '^' ~ _tbc_name ~ '-') | list }}
+      loop_control:
+        label: "{{ item.name }}"
+      register: _netapp_sc_create
+      changed_when: _netapp_sc_create.rc == 0
+      failed_when: >-
+        _netapp_sc_create.rc != 0 and
+        not (_netapp_sc_create.stderr_lines | select('match', '^Error from server [(]AlreadyExists[)]:') | list)
 
   always:
     - name: Clear credential-bearing facts
@@ -455,7 +446,6 @@
         _netapp_shared_profile_map: {}
         _netapp_referenced_profiles: []
         _netapp_shared_sc_desired_params: {}
-        _netapp_sc_write: {}
         _netapp_is_shared_tbc: false
         _netapp_qos_tier_names: []
         _netapp_qos_policies: {}

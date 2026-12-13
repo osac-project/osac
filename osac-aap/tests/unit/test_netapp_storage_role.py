@@ -193,14 +193,14 @@ def test_netapp_virtual_pools_use_labels_and_selector_not_storage_pools(
         "cluster-mgmt"
     )
 
-    # Render the parameters used by the native StorageClass task in both modes.
-    reconcile = _find_task(block_tasks, "Ensure StorageClasses")["block"][0]
-    manifest_params = reconcile["kubernetes.core.k8s"]["definition"]["parameters"]
+    # Render the parameters sent on create in both modes.
+    create = _find_task(block_tasks, "Create missing StorageClasses for this backend")
+    manifest_params = create["vars"]["_sc_definition"]["parameters"]
     dedicated = {
-        **reconcile["vars"],
+        **create["vars"],
         "_netapp_is_shared_tbc": False,
         "_tbc_name": "netapp-0000000000000001",
-        "item": "gold",
+        "item": {"name": "netapp-0000000000000001-test", "tier": "gold"},
     }
     dedicated_sc_params = _render(manifest_params, dedicated)
     assert dedicated_sc_params == {
@@ -258,16 +258,6 @@ def test_netapp_virtual_pools_use_labels_and_selector_not_storage_pools(
         )
         is True
     )
-    # The module can return success with no object (a create race), or with
-    # extra live routing parameters that a merge patch left in place.
-    for result, failed in (
-        ({"result": {"parameters": dedicated_sc_params}}, False),
-        ({"result": {"parameters": {**dedicated_sc_params, "storagePools": "other:.*"}}}, True),
-        ({"result": {}}, True),
-        ({"failed": True}, True),
-    ):
-        assert _render_when(reconcile["failed_when"], {**dedicated, "_netapp_sc_write": result}) is failed
-
     # 3. Evaluate netapp_storage_validate_certs default and CA bundle fail-fast conditions.
     defaults = _load_yaml(NETAPP_ROLE_DIR / "defaults" / "main.yaml")
     monkeypatch.delenv("NETAPP_VALIDATE_CERTS", raising=False)
@@ -340,6 +330,65 @@ def test_netapp_virtual_pools_use_labels_and_selector_not_storage_pools(
         )
         is False
     )
+
+
+def test_netapp_creates_only_missing_names_on_the_dispatched_backend(monkeypatch):
+    tasks = NETAPP_ROLE_DIR / "tasks"
+    provision = _find_task(
+        _load_yaml(tasks / "ensure_storage_class.yaml"),
+        "Provision TridentBackendConfig and StorageClasses on target cluster",
+    )
+    backend = _load_yaml(tasks / "_ensure_storage_class_backend.yaml")[0]["block"]
+    create = _find_task(backend, "Create missing StorageClasses for this backend")
+    entries = [
+        {"name": "netapp-first-one", "tier": "gold"},
+        {"name": "netapp-first-two", "tier": "silver"},
+        {"name": "netapp-second-two", "tier": "silver"},
+    ]
+    names = [entry["name"] for entry in entries]
+    inputs = {**provision["vars"], "_netapp_expected_sc_entries": entries}
+
+    # The explicit target takes precedence over the AAP-injected kubeconfig.
+    options = provision["vars"]["_netapp_kubectl_options"]
+    monkeypatch.delenv("K8S_AUTH_KUBECONFIG", raising=False)
+    assert _render(options, inputs) == []
+    monkeypatch.setenv("K8S_AUTH_KUBECONFIG", "/worker/config")
+    assert _render(options, inputs) == ["--kubeconfig", "/worker/config"]
+    target = {
+        **inputs,
+        "storage_provider_target_kubeconfig": "/guest/config",
+        "storage_provider_target_kubeconfig_insecure": True,
+    }
+    assert _render(options, target) == ["--kubeconfig", "/guest/config", "--insecure-skip-tls-verify"]
+
+    missing = _find_task(provision["block"], "Determine missing StorageClasses")["ansible.builtin.set_fact"]
+    for seen, expected in (([names[0], "unrelated"], [entries[1]]), (names, [])):
+        initial = {**inputs, "_netapp_initial_sc": {"stdout_lines": seen}}
+        missing_names = _render(missing["_netapp_missing_sc_names"], initial)
+        dispatched = {**inputs, "_netapp_missing_sc_names": missing_names, "_tbc_name": "netapp-first"}
+        assert _render(create["loop"], dispatched) == expected
+
+    # Only a server AlreadyExists response is a successful no-op.
+    for rc, error, failed in [
+        (0, "", False),
+        (1, 'Error from server (AlreadyExists): storageclasses.storage.k8s.io "netapp-first-one" already exists', False),
+        (1, "Error from server (Forbidden): denied (AlreadyExists)", True),
+        (1, "Unable to connect to the server", True),
+        (1, "Error from server (Invalid): invalid StorageClass", True),
+    ]:
+        result = {"_netapp_sc_create": {"rc": rc, "stderr_lines": [error]}}
+        assert _render_when(create["failed_when"], result) is failed
+        assert _render_when(create["changed_when"], result) is (rc == 0)
+
+    # Even names that existed at the initial read must still exist at completion.
+    check = _find_task(provision["block"], "Require all requested StorageClasses at completion")
+    for seen in (list(reversed(names)), [names[1]], []):
+        absent = sorted(set(names) - set(seen))
+        completion = {**inputs, **check["vars"], "_netapp_completed_sc": {"stdout_lines": seen}}
+        assert _render_when(check["ansible.builtin.assert"]["that"][0], completion) is (not absent)
+        assert _render(check["ansible.builtin.assert"]["fail_msg"], completion) == (
+            "NetApp StorageClasses missing at completion: " + ", ".join(absent)
+        )
 
 
 def test_netapp_tbc_write_keeps_pools_of_tiers_not_in_the_dispatch():
@@ -1813,7 +1862,6 @@ def test_netapp_dual_mode_validation_and_shared_tbc_contracts():
         "_tbc_written",
         "_shared_tbc_lookups",
         "_netapp_shared_sc_desired_params",
-        "_netapp_sc_write",
     ):
         assert fact_name in cleared_facts
     # The runtime password fact is dropped (null), not overwritten with a literal.

@@ -568,7 +568,10 @@ func callWithAuthRetry[T any](c *Client, ctx context.Context, call func(context.
 	}
 	token, err = c.accessToken(ctx, token)
 	if err != nil {
-		return zero, resp, err
+		// Return a nil response so the caller's asAPIError does not
+		// classify the failure from the stale API 401 — the refresh error
+		// is the actual cause and must surface unchanged.
+		return zero, nil, err
 	}
 	return call(context.WithValue(ctx, sdk.ContextAccessToken, token))
 }

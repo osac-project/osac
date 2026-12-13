@@ -273,11 +273,10 @@ func (s *PrivateDiskImagesServer) validateArchitectureUpdate(ctx context.Context
 
 func (s *PrivateDiskImagesServer) Delete(ctx context.Context,
 	request *privatev1.DiskImagesDeleteRequest) (response *privatev1.DiskImagesDeleteResponse, err error) {
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.DiskImagesDeleteResponse{Object: object}
 	return
 }
 

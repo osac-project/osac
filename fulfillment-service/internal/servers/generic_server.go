@@ -1159,15 +1159,32 @@ func (s *GenericServer[O]) compilePath(path string) (result *masks.Path[O], err 
 	return
 }
 
+// responseWithDeletedObject populates the deleted object when the response
+// schema supports it. Some delete responses intentionally have no object
+// field, so those messages must be returned unchanged.
+func (s *GenericServer[O]) responseWithDeletedObject(
+	responseMsg proto.Message, object O,
+) proto.Message {
+	type responseIface interface {
+		SetObject(O)
+	}
+	if responseMsg, ok := responseMsg.(responseIface); ok {
+		responseMsg.SetObject(object)
+	}
+	return responseMsg
+}
+
 func (s *GenericServer[O]) Delete(ctx context.Context, request any, response any) error {
 	// Delete the object:
-	_, err := s.deleteObject(ctx, request)
+	object, err := s.deleteObject(ctx, request)
 	if err != nil {
 		return err
 	}
 
 	// Create the response message:
-	responseMsg := proto.Clone(s.deleteResponse)
+	responseMsg := s.responseWithDeletedObject(
+		proto.Clone(s.deleteResponse), object,
+	)
 	s.setPointer(response, responseMsg)
 
 	return nil

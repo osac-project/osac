@@ -321,11 +321,10 @@ func (s *PrivateSecurityGroupsServer) Delete(ctx context.Context,
 	if err = markDeleting(ctx, s.generic.dao, securityGroup); err != nil {
 		return
 	}
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.SecurityGroupsDeleteResponse{Object: object}
 	return
 }
 

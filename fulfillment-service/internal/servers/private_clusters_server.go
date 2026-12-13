@@ -699,11 +699,10 @@ func (s *PrivateClustersServer) Delete(ctx context.Context,
 			return
 		}
 	}
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.ClustersDeleteResponse{Object: object}
 	return
 }
 

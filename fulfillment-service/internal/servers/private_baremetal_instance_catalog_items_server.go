@@ -304,11 +304,10 @@ func (s *PrivateBareMetalInstanceCatalogItemsServer) validateAndCanonicalizeTemp
 
 func (s *PrivateBareMetalInstanceCatalogItemsServer) Delete(ctx context.Context,
 	request *privatev1.BareMetalInstanceCatalogItemsDeleteRequest) (response *privatev1.BareMetalInstanceCatalogItemsDeleteResponse, err error) {
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.BareMetalInstanceCatalogItemsDeleteResponse{Object: object}
 	return
 }
 

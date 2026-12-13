@@ -290,11 +290,10 @@ func (s *PrivateComputeInstanceCatalogItemsServer) validateAndCanonicalizeTempla
 
 func (s *PrivateComputeInstanceCatalogItemsServer) Delete(ctx context.Context,
 	request *privatev1.ComputeInstanceCatalogItemsDeleteRequest) (response *privatev1.ComputeInstanceCatalogItemsDeleteResponse, err error) {
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.ComputeInstanceCatalogItemsDeleteResponse{Object: object}
 	return
 }
 

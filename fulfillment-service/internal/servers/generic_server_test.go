@@ -31,6 +31,39 @@ import (
 )
 
 var _ = Describe("Generic server", func() {
+	It("returns the deleted object", func() {
+		server, err := NewGenericServer[*privatev1.BareMetalInstanceTemplate]().
+			SetLogger(logger).
+			SetService(privatev1.BareMetalInstanceTemplates_ServiceDesc.ServiceName).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		createResponse := &privatev1.BareMetalInstanceTemplatesCreateResponse{}
+		err = server.Create(ctx, privatev1.BareMetalInstanceTemplatesCreateRequest_builder{
+			Object: privatev1.BareMetalInstanceTemplate_builder{
+				Id: "generic-delete-returns-object",
+				Metadata: privatev1.Metadata_builder{
+					Name: "generic-delete-returns-object",
+				}.Build(),
+				Description: "delete me",
+			}.Build(),
+		}.Build(), &createResponse)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(createResponse.GetObject()).ToNot(BeNil())
+
+		deleteResponse := &privatev1.BareMetalInstanceTemplatesDeleteResponse{}
+		err = server.Delete(ctx, privatev1.BareMetalInstanceTemplatesDeleteRequest_builder{
+			Id: createResponse.GetObject().GetId(),
+		}.Build(), &deleteResponse)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(deleteResponse).ToNot(BeNil())
+		Expect(deleteResponse.GetObject()).ToNot(BeNil())
+		Expect(deleteResponse.GetObject().GetId()).To(Equal(createResponse.GetObject().GetId()))
+		Expect(deleteResponse.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+	})
+
 	It("preserves reserved metadata from the locked object on public updates", func() {
 		server, err := NewGenericServer[*privatev1.BareMetalInstanceTemplate]().
 			SetLogger(logger).

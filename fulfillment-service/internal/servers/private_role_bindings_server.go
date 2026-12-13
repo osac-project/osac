@@ -182,11 +182,10 @@ func (s *PrivateRoleBindingsServer) Delete(ctx context.Context,
 			return nil, err
 		}
 	}
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.RoleBindingsDeleteResponse{Object: object}
 	return
 }
 

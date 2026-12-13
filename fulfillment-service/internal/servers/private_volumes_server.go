@@ -444,11 +444,10 @@ func volumeOwnersEqual(merged, existing *privatev1.VolumeSpec) bool {
 
 func (s *PrivateVolumesServer) Delete(ctx context.Context,
 	request *privatev1.VolumesDeleteRequest) (response *privatev1.VolumesDeleteResponse, err error) {
-	object, err := s.generic.deleteObject(ctx, request)
+	err = s.generic.Delete(ctx, request, &response)
 	if err != nil {
 		return
 	}
-	response = &privatev1.VolumesDeleteResponse{Object: object}
 	return
 }
 

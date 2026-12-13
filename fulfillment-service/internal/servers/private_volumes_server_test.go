@@ -1031,6 +1031,34 @@ var _ = Describe("Private volumes server", func() {
 				}.Build()),
 		)
 
+		DescribeTable("Rejects masked updates naming removed spec fields",
+			func(maskPath string) {
+				created := createVolume()
+
+				_, err := server.Update(ctx, privatev1.VolumesUpdateRequest_builder{
+					Object: privatev1.Volume_builder{
+						Id: created.GetId(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{maskPath}},
+				}.Build())
+				Expect(err).To(HaveOccurred())
+				st, ok := status.FromError(err)
+				Expect(ok).To(BeTrue())
+				Expect(st.Code()).To(Equal(codes.InvalidArgument))
+				Expect(st.Message()).To(ContainSubstring("invalid update mask"))
+
+				// The rejected update writes nothing.
+				stored, err := server.Get(ctx, privatev1.VolumesGetRequest_builder{
+					Id: created.GetId(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				Expect(proto.Equal(stored.GetObject().GetSpec(), created.GetSpec())).To(BeTrue())
+			},
+			Entry("disk_image", "spec.disk_image"),
+			Entry("disk_key", "spec.disk_key"),
+			Entry("supplied_hub", "spec.supplied_hub"),
+		)
+
 		It("Allows a masked update that repeats the stored owner", func() {
 			created := createVolumeWithOwner("ci-original")
 

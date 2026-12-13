@@ -51,6 +51,11 @@ unspecified images require `USER_DATA`. BareMetalInstances require `USER_DATA`.
 An unchanged selected reference receives the full type, tenant/project,
 non-shared, required-key, and size checks.
 
+Only on ComputeInstance Create, an editable catalog Secret default is skipped
+when the caller omits user data and its `USER_DATA` or `WINDOWS_USER_DATA` type
+is the opposite of what the final disk image requires. See
+[Catalog items](CATALOG_ITEMS.md#available-fields).
+
 Update validation runs on the candidate produced by applying the mask to the
 stored instance. Parent `spec`, exact `spec.user_data_source`, and child paths
 select the source. A private API request with a nil mask replaces the object;

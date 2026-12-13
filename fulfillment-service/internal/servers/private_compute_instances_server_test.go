@@ -2159,15 +2159,52 @@ var _ = Describe("Private compute instances server", func() {
 				}
 			})
 
+			DescribeTable("does not mark inline or absent defaults as inherited Secrets", func(policyMode string) {
+				var policy *privatev1.UserDataSourceFieldPolicy
+				switch policyMode {
+				case "editable-inline":
+					policy = privatev1.UserDataSourceFieldPolicy_builder{
+						Editable: privatev1.EditableUserDataSourceField_builder{
+							DefaultValue: privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
+						}.Build(),
+					}.Build()
+				case "editable-empty":
+					policy = privatev1.UserDataSourceFieldPolicy_builder{
+						Editable: privatev1.EditableUserDataSourceField_builder{}.Build(),
+					}.Build()
+				case "none":
+				default:
+					Fail("unknown policy mode: " + policyMode)
+				}
+				createCICatalogItem("ci-cat-source-origin", true, privatev1.ComputeInstanceCatalogItemFields_builder{
+					UserDataSource: policy,
+				}.Build())
+				spec := privatev1.ComputeInstanceSpec_builder{
+					CatalogItem: privatev1.ComputeInstanceCatalogItemReference_builder{Id: "ci-cat-source-origin"}.Build(),
+				}.Build()
+				template, inherited, err := server.resolveCreationSource(ctx, privatev1.ComputeInstance_builder{
+					Metadata: privatev1.Metadata_builder{Tenant: testTenant}.Build(),
+					Spec:     spec,
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(template.GetId()).To(Equal("ci-template-id"))
+				Expect(inherited).To(BeFalse())
+				if policyMode == "editable-inline" {
+					Expect(spec.GetUserDataSource().GetInline()).To(Equal("#cloud-config"))
+				} else {
+					Expect(spec.GetUserDataSource()).To(BeNil())
+				}
+			},
+				Entry("inline default is not a Secret default", "editable-inline"),
+				Entry("editable policy without a default", "editable-empty"),
+				Entry("no user-data policy", "none"),
+			)
+
 			DescribeTable("checks catalog-provided Secret against the final caller-selected OS", func(
-				family privatev1.GuestOSFamily, secretType privatev1.SecretType, sourceLocked, invalid bool,
+				family privatev1.GuestOSFamily, secretType, expectedSecretType privatev1.SecretType,
+				sourceMode, outcome string,
 			) {
-				image, err := server.diskImagesDao.Get().SetId("test-disk-image").Do(ctx)
-				Expect(err).NotTo(HaveOccurred())
-				image.GetObject().GetSpec().SetGuestOsFamily(privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX)
-				_, err = server.diskImagesDao.Update().SetObject(image.GetObject()).Do(ctx)
-				Expect(err).NotTo(HaveOccurred())
-				selectedImage, err := server.diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
+				_, err := server.diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
 					Id: "caller-selected-image",
 					Metadata: privatev1.Metadata_builder{
 						Name: "caller-selected-image", Tenant: testTenant,
@@ -2184,7 +2221,7 @@ var _ = Describe("Private compute instances server", func() {
 				Expect(err).NotTo(HaveOccurred())
 				source := privatev1.UserDataSource_builder{Secret: privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build()}.Build()
 				policy := privatev1.UserDataSourceFieldPolicy_builder{Locked: source}.Build()
-				if !sourceLocked {
+				if sourceMode != "locked" {
 					policy = privatev1.UserDataSourceFieldPolicy_builder{
 						Editable: privatev1.EditableUserDataSourceField_builder{DefaultValue: source}.Build(),
 					}.Build()
@@ -2201,7 +2238,7 @@ var _ = Describe("Private compute instances server", func() {
 					}.Build(),
 				}.Build())
 				Expect(err).NotTo(HaveOccurred())
-				response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+				request := privatev1.ComputeInstancesCreateRequest_builder{
 					Object: privatev1.ComputeInstance_builder{
 						Metadata: privatev1.Metadata_builder{Name: "catalog-secret-instance"}.Build(),
 						Spec: privatev1.ComputeInstanceSpec_builder{
@@ -2212,20 +2249,218 @@ var _ = Describe("Private compute instances server", func() {
 							},
 						}.Build(),
 					}.Build(),
-				}.Build())
-				if invalid {
+				}.Build()
+				switch sourceMode {
+				case "explicit":
+					request.GetObject().GetSpec().SetUserDataSource(proto.Clone(source).(*privatev1.UserDataSource))
+				case "explicit-linux":
+					callerSecret := createUserDataSecret()
+					request.GetObject().GetSpec().SetUserDataSource(privatev1.UserDataSource_builder{
+						Secret: privatev1.SecretLocalReference_builder{Id: callerSecret.GetId()}.Build(),
+					}.Build())
+				}
+				response, err := server.Create(ctx, request)
+				if outcome == "invalid" {
 					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-					Expect(err.Error()).To(ContainSubstring("expected " + userDataSecretTypeForImage(selectedImage.GetObject()).String()))
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring(expectedSecretType.String()))
 					return
 				}
 				Expect(err).NotTo(HaveOccurred())
-				Expect(response.GetObject().GetSpec().GetUserDataSource().GetSecret().GetId()).To(Equal(secret.GetId()))
-				Expect(response.GetObject().GetSpec().GetDiskImage().GetId()).To(Equal("caller-selected-image"))
+				stored, err := server.generic.dao.Get().SetId(response.GetObject().GetId()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				if outcome == "skipped" {
+					Expect(response.GetObject().GetSpec().GetUserDataSource()).To(BeNil())
+					Expect(stored.GetObject().GetSpec().GetUserDataSource()).To(BeNil())
+				} else {
+					Expect(response.GetObject().GetSpec().GetUserDataSource().GetSecret().GetId()).To(Equal(secret.GetId()))
+					Expect(stored.GetObject().GetSpec().GetUserDataSource().GetSecret().GetId()).To(Equal(secret.GetId()))
+				}
+				Expect(stored.GetObject().GetSpec().GetDiskImage().GetId()).To(Equal("caller-selected-image"))
 			},
-				Entry("Windows with locked Windows Secret", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, true, false),
-				Entry("Linux with default regular Secret", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, privatev1.SecretType_SECRET_TYPE_USER_DATA, false, false),
-				Entry("rejects regular default for Windows", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, privatev1.SecretType_SECRET_TYPE_USER_DATA, false, true),
-				Entry("rejects locked Windows Secret for Linux", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, true, true),
+				Entry("Windows with locked Windows Secret", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, "locked", "retained"),
+				Entry("Windows with default Windows Secret", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, "editable", "retained"),
+				Entry("Linux with default regular Secret", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, privatev1.SecretType_SECRET_TYPE_USER_DATA, privatev1.SecretType_SECRET_TYPE_USER_DATA, "editable", "retained"),
+				Entry("skips Windows default for Linux", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, privatev1.SecretType_SECRET_TYPE_USER_DATA, "editable", "skipped"),
+				Entry("skips Windows default for an unspecified guest OS", privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, privatev1.SecretType_SECRET_TYPE_USER_DATA, "editable", "skipped"),
+				Entry("rejects locked Windows Secret for Linux", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, privatev1.SecretType_SECRET_TYPE_USER_DATA, "locked", "invalid"),
+				Entry("rejects explicitly selected regular default for Windows", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, privatev1.SecretType_SECRET_TYPE_USER_DATA, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, "explicit", "invalid"),
+				Entry("rejects explicitly selected Windows default for Linux", privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, privatev1.SecretType_SECRET_TYPE_USER_DATA, "explicit", "invalid"),
+				Entry("rejects a distinct caller Linux Secret despite a compatible Windows default", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, "explicit-linux", "invalid"),
+			)
+
+			DescribeTable("handles editable Secrets when both image and user data come from catalog defaults", func(
+				secretType privatev1.SecretType, retained bool,
+			) {
+				By("preparing a catalog with image and user-data defaults")
+				_, err := server.diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
+					Id: "catalog-default-windows-image",
+					Metadata: privatev1.Metadata_builder{
+						Name: "catalog-default-windows-image", Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.DiskImageSpec_builder{
+						Lifecycle:     privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
+						GuestOsFamily: privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS,
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				secret := createUserDataSecret()
+				secret.SetType(secretType)
+				secret.SetData(map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")})
+				_, err = server.secretsDao.Update().SetObject(secret).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				catalogs, err := NewPrivateComputeInstanceCatalogItemsServer().SetLogger(logger).
+					SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+				Expect(err).NotTo(HaveOccurred())
+				catalog, err := catalogs.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+					Object: privatev1.ComputeInstanceCatalogItem_builder{
+						Metadata:  privatev1.Metadata_builder{Name: "catalog-defaults-catalog", Tenant: testTenant}.Build(),
+						Template:  privatev1.ComputeInstanceTemplateReference_builder{Id: "ci-template-id"}.Build(),
+						Published: true,
+						Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
+							DiskImage: privatev1.DiskImageReferenceFieldPolicy_builder{
+								Editable: privatev1.EditableDiskImageReferenceField_builder{
+									DefaultValue: privatev1.DiskImageReference_builder{Id: "catalog-default-windows-image"}.Build(),
+								}.Build(),
+							}.Build(),
+							UserDataSource: privatev1.UserDataSourceFieldPolicy_builder{
+								Editable: privatev1.EditableUserDataSourceField_builder{
+									DefaultValue: privatev1.UserDataSource_builder{
+										Secret: privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build(),
+									}.Build(),
+								}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+
+				By("creating an instance without caller image or user-data overrides")
+				response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "catalog-defaults-instance"}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							CatalogItem: privatev1.ComputeInstanceCatalogItemReference_builder{Id: catalog.GetObject().GetId()}.Build(),
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build()}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+
+				By("verifying the resolved defaults in the response and stored instance")
+				stored, err := server.generic.dao.Get().SetId(response.GetObject().GetId()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				for _, object := range []*privatev1.ComputeInstance{response.GetObject(), stored.GetObject()} {
+					Expect(object.GetSpec().GetDiskImage().GetId()).To(Equal("catalog-default-windows-image"))
+					if retained {
+						Expect(object.GetSpec().GetUserDataSource().GetSecret().GetId()).To(Equal(secret.GetId()))
+					} else {
+						Expect(object.GetSpec().GetUserDataSource()).To(BeNil())
+					}
+				}
+			},
+				Entry("skips an incompatible Linux Secret", privatev1.SecretType_SECRET_TYPE_USER_DATA, false),
+				Entry("retains a compatible Windows Secret", privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA, true),
+			)
+
+			DescribeTable("handles caller user data when a Windows image overrides Linux catalog defaults", func(sourceMode string) {
+				image, err := server.diskImagesDao.Get().SetId("test-disk-image").Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				image.GetObject().GetSpec().SetGuestOsFamily(privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX)
+				_, err = server.diskImagesDao.Update().SetObject(image.GetObject()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+
+				_, err = server.diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
+					Id: "caller-selected-windows-image",
+					Metadata: privatev1.Metadata_builder{
+						Name: "caller-selected-windows-image", Tenant: testTenant,
+					}.Build(),
+					Spec: privatev1.DiskImageSpec_builder{
+						Lifecycle:     privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE,
+						GuestOsFamily: privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS,
+					}.Build(),
+				}.Build()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+
+				secret := createUserDataSecret()
+				createCICatalogItem("ci-cat-linux-defaults", true, privatev1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: privatev1.DiskImageReferenceFieldPolicy_builder{
+						Editable: privatev1.EditableDiskImageReferenceField_builder{
+							DefaultValue: privatev1.DiskImageReference_builder{Id: "test-disk-image"}.Build(),
+						}.Build(),
+					}.Build(),
+					UserDataSource: privatev1.UserDataSourceFieldPolicy_builder{
+						Editable: privatev1.EditableUserDataSourceField_builder{
+							DefaultValue: privatev1.UserDataSource_builder{
+								Secret: privatev1.SecretLocalReference_builder{Id: secret.GetId()}.Build(),
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+
+				var callerSource *privatev1.UserDataSource
+				var callerSecret *privatev1.Secret
+				switch sourceMode {
+				case "omitted":
+				case "inline":
+					callerSource = privatev1.UserDataSource_builder{Inline: new("<unattend><settings/></unattend>")}.Build()
+				case "invalid-inline":
+					callerSource = privatev1.UserDataSource_builder{Inline: new("<unattend>")}.Build()
+				case "secret":
+					callerSecret = createUserDataSecret()
+					callerSecret.SetType(privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA)
+					callerSecret.SetData(map[string][]byte{userDataSecretDataKey: []byte("<unattend/>")})
+					_, err = server.secretsDao.Update().SetObject(callerSecret).Do(ctx)
+					Expect(err).NotTo(HaveOccurred())
+					callerSource = privatev1.UserDataSource_builder{
+						Secret: privatev1.SecretLocalReference_builder{Id: callerSecret.GetId()}.Build(),
+					}.Build()
+				default:
+					Fail("unknown caller source mode: " + sourceMode)
+				}
+				response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
+					Object: privatev1.ComputeInstance_builder{
+						Metadata: privatev1.Metadata_builder{Name: "windows-catalog-override"}.Build(),
+						Spec: privatev1.ComputeInstanceSpec_builder{
+							CatalogItem:    privatev1.ComputeInstanceCatalogItemReference_builder{Id: "ci-cat-linux-defaults"}.Build(),
+							DiskImage:      privatev1.DiskImageReference_builder{Id: "caller-selected-windows-image"}.Build(),
+							UserDataSource: callerSource,
+							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+								privatev1.ComputeNetworkAttachment_builder{
+									Subnet: privatev1.SubnetLocalReference_builder{Id: "test-subnet"}.Build(),
+								}.Build(),
+							},
+						}.Build(),
+					}.Build(),
+				}.Build())
+				if sourceMode == "invalid-inline" {
+					Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+					Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("user_data_source.inline"))
+					return
+				}
+				Expect(err).NotTo(HaveOccurred())
+
+				stored, err := server.generic.dao.Get().SetId(response.GetObject().GetId()).Do(ctx)
+				Expect(err).NotTo(HaveOccurred())
+				for _, object := range []*privatev1.ComputeInstance{response.GetObject(), stored.GetObject()} {
+					source := object.GetSpec().GetUserDataSource()
+					switch sourceMode {
+					case "omitted":
+						Expect(source).To(BeNil())
+					case "inline":
+						Expect(source.GetInline()).To(Equal("<unattend><settings/></unattend>"))
+					case "secret":
+						Expect(source.GetSecret().GetId()).To(Equal(callerSecret.GetId()))
+						Expect(source.GetSecret().GetName()).To(Equal(callerSecret.GetMetadata().GetName()))
+					}
+					Expect(object.GetSpec().GetDiskImage().GetId()).To(Equal("caller-selected-windows-image"))
+				}
+			},
+				Entry("skips the incompatible editable Secret default when user data is omitted", "omitted"),
+				Entry("retains caller-provided inline data instead of the catalog Secret", "inline"),
+				Entry("rejects malformed caller-provided inline data", "invalid-inline"),
+				Entry("retains a compatible caller-provided Secret instead of the catalog Secret", "secret"),
 			)
 
 			It("Creates compute instance with catalog item specified by name", func() {

@@ -41,7 +41,7 @@ func validateUserDataSecret(
 	ref *privatev1.SecretLocalReference,
 ) (*privatev1.SecretLocalReference, error) {
 	return validateUserDataSecretOfType(ctx, logger, secretsDao, secretStore, ref,
-		privatev1.SecretType_SECRET_TYPE_USER_DATA, referenceScope{})
+		privatev1.SecretType_SECRET_TYPE_USER_DATA, referenceScope{}, false)
 }
 
 // userDataSecretTypeForImage returns the required user-data Secret type for an
@@ -56,9 +56,10 @@ func userDataSecretTypeForImage(diskImage *privatev1.DiskImage) privatev1.Secret
 }
 
 // validateUserDataSecretOfType resolves a user_data_source.secret reference and
-// requires its type to match the type expected by the caller. Every other
-// check still applies: the Secret must exist and be in scope, must not be shared,
-// and must carry a non-empty "userdata" entry within the size limit.
+// requires its type to match the type expected by the caller. An inherited editable
+// default with the opposite Linux/Windows user-data type returns no reference and no
+// error. The Secret must exist, be in scope, and not be shared. Retained references
+// must carry a non-empty "userdata" entry within the size limit.
 func validateUserDataSecretOfType(
 	ctx context.Context,
 	logger *slog.Logger,
@@ -67,6 +68,7 @@ func validateUserDataSecretOfType(
 	ref *privatev1.SecretLocalReference,
 	expected privatev1.SecretType,
 	scope referenceScope,
+	inheritedEditableDefault bool,
 ) (*privatev1.SecretLocalReference, error) {
 	if ref == nil {
 		return nil, nil
@@ -102,6 +104,12 @@ func validateUserDataSecretOfType(
 		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to resolve user_data_source.secret reference")
 	}
 	secret := secretResponse.GetObject()
+	actual := secret.GetType()
+	if inheritedEditableDefault &&
+		((actual == privatev1.SecretType_SECRET_TYPE_USER_DATA && expected == privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA) ||
+			(actual == privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA && expected == privatev1.SecretType_SECRET_TYPE_USER_DATA)) {
+		return nil, nil
+	}
 	if err := validateSecretType(secret, refKey(ref), "user_data_source.secret", expected); err != nil {
 		return nil, err
 	}

@@ -342,7 +342,7 @@ func (s *PrivateComputeInstancesServer) Create(ctx context.Context, request *pri
 // resulting image, instance type, network, and other required inputs.
 func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candidate *privatev1.ComputeInstance) (warnings []string, err error) {
 	spec := candidate.GetSpec()
-	template, err := s.resolveCreationSource(ctx, candidate)
+	template, inheritedEditableUserDataSecret, err := s.resolveCreationSource(ctx, candidate)
 	if err != nil {
 		return
 	}
@@ -369,7 +369,7 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 	warnings = append(warnings, diskImageWarnings...)
 	if err = s.validateAndResolveUserDataSecret(ctx, referenceScope{
 		tenant: candidate.GetMetadata().GetTenant(), project: candidate.GetMetadata().GetProject(),
-	}, spec, userDataSecretTypeForImage(diskImage)); err != nil {
+	}, spec, userDataSecretTypeForImage(diskImage), inheritedEditableUserDataSecret); err != nil {
 		return
 	}
 	if err = validateWindowsUserData(candidate, diskImage); err != nil {
@@ -431,21 +431,23 @@ func validateWindowsUserData(
 // resolveCreationSource accepts exactly one provisioning source: spec.catalog_item or
 // spec.template. For a Catalog Item it finds the item's Template and applies its field rules;
 // for a direct Template it resolves that reference under the VM's assigned tenant/project.
+// The boolean reports whether an editable Catalog Item Secret default supplied user data.
 func (s *PrivateComputeInstancesServer) resolveCreationSource(ctx context.Context,
-	candidate *privatev1.ComputeInstance) (*privatev1.ComputeInstanceTemplate, error) {
+	candidate *privatev1.ComputeInstance) (*privatev1.ComputeInstanceTemplate, bool, error) {
 	spec := candidate.GetSpec()
 	if spec.GetCatalogItem() != nil && spec.GetTemplate() != nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return nil, false, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"catalog_item and template are mutually exclusive")
 	}
 	if spec.GetCatalogItem() != nil {
 		return s.resolveCatalogItem(ctx, candidate)
 	}
 	if spec.GetTemplate() == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "template is mandatory")
+		return nil, false, grpcstatus.Errorf(grpccodes.InvalidArgument, "template is mandatory")
 	}
-	return resolveAndCanonicalizeReference(ctx, s.templatesDao, candidate.GetMetadata(), spec.GetTemplate(),
+	template, err := resolveAndCanonicalizeReference(ctx, s.templatesDao, candidate.GetMetadata(), spec.GetTemplate(),
 		"template", grpccodes.InvalidArgument)
+	return template, false, err
 }
 
 func (s *PrivateComputeInstancesServer) Update(ctx context.Context,
@@ -494,7 +496,7 @@ func (s *PrivateComputeInstancesServer) Update(ctx context.Context,
 			}
 			if err := s.validateAndResolveUserDataSecret(ctx, referenceScope{
 				tenant: current.GetMetadata().GetTenant(), project: current.GetMetadata().GetProject(),
-			}, candidate.GetSpec(), userDataSecretTypeForImage(diskImage)); err != nil {
+			}, candidate.GetSpec(), userDataSecretTypeForImage(diskImage), false); err != nil {
 				return err
 			}
 			if err := validateWindowsUserData(candidate, diskImage); err != nil {
@@ -670,15 +672,20 @@ func (s *PrivateComputeInstancesServer) validateAndResolveUserDataSecret(
 	scope referenceScope,
 	spec *privatev1.ComputeInstanceSpec,
 	expected privatev1.SecretType,
+	inheritedEditableDefault bool,
 ) error {
 	if spec.GetUserDataSource().GetSecret() == nil {
 		return nil
 	}
 	resolved, err := validateUserDataSecretOfType(
-		ctx, s.logger, s.secretsDao, s.secretStore, spec.GetUserDataSource().GetSecret(), expected, scope,
+		ctx, s.logger, s.secretsDao, s.secretStore, spec.GetUserDataSource().GetSecret(), expected, scope, inheritedEditableDefault,
 	)
 	if err != nil {
 		return err
+	}
+	if resolved == nil {
+		spec.ClearUserDataSource()
+		return nil
 	}
 	spec.GetUserDataSource().SetSecret(resolved)
 	return nil
@@ -1207,48 +1214,53 @@ func storageTierRefsEqual(a, b *privatev1.StorageTierReference) bool {
 // resolveCatalogItem finds the VM's published Catalog Item in the VM's selected tenant/project
 // or shared scope, then finds the item's Template under the item's ownership. It applies locked
 // and editable field and parameter rules to the new VM and returns that Template for defaults.
+// The boolean reports whether an editable user-data Secret default was inherited.
 func (s *PrivateComputeInstancesServer) resolveCatalogItem(
 	ctx context.Context, ci *privatev1.ComputeInstance,
-) (*privatev1.ComputeInstanceTemplate, error) {
+) (*privatev1.ComputeInstanceTemplate, bool, error) {
 	if ci == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
+		return nil, false, grpcstatus.Errorf(grpccodes.InvalidArgument, "object is mandatory")
 	}
 	catalogItemRef := ci.GetSpec().GetCatalogItem()
 	if catalogItemRef == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog_item is mandatory")
+		return nil, false, grpcstatus.Errorf(grpccodes.InvalidArgument, "catalog_item is mandatory")
 	}
 	catalogItemRefStr := refKey(catalogItemRef)
 
 	catalogItem, err := resolveAndCanonicalizeLockedReference(ctx, s.catalogItemsDao, ci.GetMetadata(), catalogItemRef, "catalog item", grpccodes.NotFound)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	if err := validateCatalogItemForCreation(catalogItem, catalogItemRefStr); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	templateRef := catalogItem.GetTemplate()
 	if templateRef == nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return nil, false, grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"catalog item '%s' does not reference a template", catalogItemRefStr)
 	}
 	templateRef = cloneMessage(templateRef)
 	resolvedTemplate, resolveErr := resolveAndCanonicalizeLockedReference(ctx, s.templatesDao, catalogItem.GetMetadata(), templateRef, "template", grpccodes.InvalidArgument)
 	if resolveErr != nil {
-		return nil, resolveErr
+		return nil, false, resolveErr
 	}
+	// Capture caller presence before catalog policies fill omitted fields.
+	policy := catalogItem.GetFields().GetUserDataSource()
+	inheritedEditableUserDataSecret := ci.GetSpec().GetUserDataSource() == nil &&
+		policy.HasEditable() && policy.GetEditable().GetDefaultValue().HasSecret()
 	if err := applyComputeInstanceCatalogItemPolicies(ci.GetSpec(), catalogItem.GetFields()); err != nil {
-		return nil, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
+		return nil, false, grpcstatus.Errorf(grpccodes.InvalidArgument, "%s", err)
 	}
 	parameters, parameterErr := applyCatalogItemTemplateParameterPolicies(
 		utils.ComputeInstanceTemplateAdapter{ComputeInstanceTemplate: resolvedTemplate},
 		catalogItem.GetTemplateParameters(), ci.GetSpec().GetTemplateParameters())
 	if parameterErr != nil {
-		return nil, parameterErr
+		return nil, false, parameterErr
 	}
 	ci.GetSpec().SetTemplateParameters(parameters)
-	return resolvedTemplate, nil
+	return resolvedTemplate, inheritedEditableUserDataSecret, nil
 }
 
 // resolveNetworkAttachments resolves the network attachment field of a new VM: at most one attachment, defaulted from

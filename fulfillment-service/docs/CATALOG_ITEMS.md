@@ -310,13 +310,19 @@ enabled, those two addresses also count against the tenant's quota.
 | `ssh_key` | Optional immutable reference to an SSH public key Secret |
 | `instance_type` | InstanceType reference defining CPU cores, memory, and optional GPUs |
 | `run_strategy` | VM run strategy (`COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS`, `COMPUTE_INSTANCE_RUN_STRATEGY_HALTED`) |
-| `user_data_source` | Inline cloud-init/ignition content or a user data Secret reference |
+| `user_data_source` | Inline user data or a user data Secret reference |
 | `disk_image` | DiskImage reference |
 | `boot_disk.size_gib` | Boot disk size in GiB |
 | `boot_disk.storage_tier` | StorageTier reference for the boot disk |
 | `additional_disks` | Policy for the complete list of additional disk configurations |
 | `network_attachments` | Policy for the complete list of network attachments |
 | `auto_external_ip_attachment` | Whether to provision an external IP attachment automatically |
+
+When creating a VM from a catalog item, if you omit `user_data_source`, OSAC skips an editable
+Secret default only when its `USER_DATA` or `WINDOWS_USER_DATA` type is the opposite of what the
+final disk image requires. The VM has no user-data source in that case. Compatible defaults still
+apply. Caller-provided inline data or a Secret overrides the editable default and is validated
+normally; locked incompatible Secrets still fail validation.
 
 **BareMetalInstanceCatalogItem** policies:
 

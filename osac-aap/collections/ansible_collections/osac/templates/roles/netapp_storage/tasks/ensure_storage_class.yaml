@@ -62,6 +62,76 @@
     _netapp_expected_csi_secret_names: "{{ _netapp_dedicated_assignment_keys | map('regex_replace', '^', 'netapp-csi-') | list }}"
   no_log: true
 
+- name: Identify the Python interpreter Ansible uses on the worker
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', python]
+    filter: ansible_python
+  register: _netapp_python_discovery
+
+- name: Select the worker identity and kubeconfig before accessing the target cluster
+  ansible.builtin.command:
+    argv:
+      - "{{ _netapp_python_discovery.ansible_facts.ansible_python.executable }}"
+      - "-"
+    stdin: |
+      import json
+      import os
+      import sys
+      from pathlib import Path
+
+      env = os.environ
+      overrides = ("API_KEY", "USERNAME", "PASSWORD", "IMPERSONATE_USER", "IMPERSONATE_GROUPS", "CLIENT_CERT", "CLIENT_KEY")
+      # The collection also applies the cert_file/key_file aliases when explicitly empty.
+      if (any(env.get("K8S_AUTH_" + name) for name in overrides)
+              or "K8S_AUTH_CERT_FILE" in env or "K8S_AUTH_KEY_FILE" in env):
+          sys.exit("Supply Kubernetes credentials and impersonation through the target kubeconfig")
+
+      explicit = env.get("NETAPP_TARGET_KUBECONFIG") or env.get("K8S_AUTH_KUBECONFIG")
+      context = env.get("K8S_AUTH_CONTEXT", "")
+      config = explicit or env.get("KUBECONFIG", "")
+      incluster = False
+      if not explicit and not context and env.get("KUBERNETES_SERVICE_HOST") and env.get("KUBERNETES_SERVICE_PORT"):
+          mount = Path("/var/run/secrets/kubernetes.io/serviceaccount")
+          incluster = all(path.is_file() and path.stat().st_size for path in (mount / "token", mount / "ca.crt"))
+      file_list = ""
+      if incluster:
+          config = "/dev/null"
+      elif os.pathsep in config:
+          from kubernetes.config.kube_config import KubeConfigLoader, KubeConfigMerger
+
+          # Both clients keep the first named entries. Python takes the last
+          # current-context, so give kubectl the Python selection explicitly.
+          try:
+              merged = KubeConfigMerger(config)
+              selected = KubeConfigLoader(merged.config, active_context=env.get("K8S_AUTH_CONTEXT")).current_context
+              context = selected["name"]
+              if not isinstance(context, str) or not context or any(os.pathsep in path for path in merged.paths):
+                  raise ValueError
+              file_list = os.pathsep.join(merged.paths)
+              cluster = merged.config["clusters"].get_with_name(selected["context"]["cluster"])
+              user = merged.config["users"].get_with_name(selected["context"].get("user"), safe=True)
+              if user and os.path.dirname(os.path.abspath(cluster.path)) != os.path.dirname(os.path.abspath(user.path)):
+                  # Python resolves client cert/key and relative exec commands from
+                  # the cluster file. Client-go resolves them from the user file.
+                  auth = user["user"].value
+                  paths = [auth.get(field) for field in ("client-certificate", "client-key") if not auth.get(field + "-data")]
+                  command = auth.get("exec", {}).get("command", "")
+                  if os.sep in command:
+                      paths.append(command)
+                  if any(path and not os.path.isabs(path) for path in paths):
+                      sys.exit("Use absolute client certificate, key and exec paths when kubeconfig entries span directories")
+          except Exception:
+              sys.exit("Cannot select a context from the target kubeconfig file list")
+          config = ""
+      else:
+          config = os.path.expanduser(config)
+      print(json.dumps(dict(kubeconfig=config, file_list=file_list, context=context, incluster=incluster)))
+  environment:
+    NETAPP_TARGET_KUBECONFIG: "{{ storage_provider_target_kubeconfig | default('', true) }}"
+  register: _netapp_worker_config
+  changed_when: false
+  check_mode: false
+
 - name: Verify TridentBackendConfig CRD is installed on the target cluster
   when: _netapp_dedicated_backend_ids | length > 0
   kubernetes.core.k8s_info:
@@ -205,6 +275,9 @@
 
 - name: Provision TridentBackendConfig and StorageClasses on target cluster
   vars:
+    _netapp_config: "{{ _netapp_worker_config.stdout | from_json }}"
+    _netapp_kubectl_environment:
+      KUBECONFIG: "{{ _netapp_config.file_list }}"
     # Preserve argument boundaries even for paths with whitespace or newlines.
     _netapp_kubectl_options: "{{ _netapp_worker_options.stdout.split('\u0000')[:-1] }}"
     _netapp_list_sc: >-
@@ -214,32 +287,26 @@
     - name: Resolve Kubernetes client options on the worker
       ansible.builtin.shell: |
         set -eu
-        # kubectl does not consume separate Python client credential overrides.
-        # Never substitute the file or pod identity for a different requested identity.
-        if [ -n "${K8S_AUTH_API_KEY:+x}${K8S_AUTH_USERNAME:+x}${K8S_AUTH_PASSWORD:+x}" ] ||
-           [ -n "${K8S_AUTH_IMPERSONATE_USER:+x}${K8S_AUTH_IMPERSONATE_GROUPS:+x}" ]; then
-          echo 'Supply Kubernetes credentials and impersonation through the target kubeconfig' >&2
-          exit 1
-        fi
-        config=${NETAPP_TARGET_KUBECONFIG:-${K8S_AUTH_KUBECONFIG:-}}
-        incluster=false
-        if [ -z "$config" ] && [ -z "${K8S_AUTH_CONTEXT:-}" ] &&
-           [ -n "${KUBERNETES_SERVICE_HOST:-}" ] && [ -n "${KUBERNETES_SERVICE_PORT:-}" ] &&
-           [ -s /var/run/secrets/kubernetes.io/serviceaccount/token ] &&
-           [ -s /var/run/secrets/kubernetes.io/serviceaccount/ca.crt ]; then
-          # Like the Python client, prefer the pod service account to an ambient CLI config.
-          set -- --kubeconfig /dev/null
-          incluster=true
+        config_field() {
+          field=$1
+          shift
+          # Config decoder errors can include the input. Report only the field being inspected.
+          kubectl "$@" config view --minify -o "jsonpath={.clusters[0].cluster.$field}" 2>/dev/null || {
+            echo "Cannot read $field from the selected kubeconfig" >&2
+            return 1
+          }
+        }
+        set --
+        if [ -n "$NETAPP_CONFIG" ]; then set -- --kubeconfig "$NETAPP_CONFIG"; fi
+        if [ -n "$NETAPP_CONTEXT" ]; then set -- "$@" --context "$NETAPP_CONTEXT"; fi
+        if [ "$NETAPP_INCLUSTER" = true ]; then
           case "$KUBERNETES_SERVICE_HOST" in
             *:*) server="https://[$KUBERNETES_SERVICE_HOST]:$KUBERNETES_SERVICE_PORT" ;;
             *) server="https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT" ;;
           esac
         else
-          set --
-          if [ -n "$config" ]; then set -- --kubeconfig "$config"; fi
-          if [ -n "${K8S_AUTH_CONTEXT:-}" ]; then set -- "$@" --context "$K8S_AUTH_CONTEXT"; fi
           # An empty kubeconfig must fail here, before client-go can fall back to the pod.
-          server=$(kubectl "$@" config view --minify -o 'jsonpath={.clusters[0].cluster.server}')
+          server=$(config_field server "$@")
           if [ -z "$server" ]; then echo 'Selected kubeconfig has no API server' >&2; exit 1; fi
         fi
         host=${K8S_AUTH_HOST:-}
@@ -247,19 +314,15 @@
           echo 'K8S_AUTH_HOST and the selected Kubernetes configuration target different API servers' >&2
           exit 1
         fi
-        cert=${K8S_AUTH_CLIENT_CERT:-${K8S_AUTH_CERT_FILE:-}}
-        key=${K8S_AUTH_CLIENT_KEY:-${K8S_AUTH_KEY_FILE:-}}
-        if [ -n "$cert" ]; then set -- "$@" --client-certificate "$cert"; fi
-        if [ -n "$key" ]; then set -- "$@" --client-key "$key"; fi
         ca=${K8S_AUTH_CA_CERT:-${K8S_AUTH_SSL_CA_CERT:-}}
         verify=${K8S_AUTH_VALIDATE_CERTS:-${K8S_AUTH_VERIFY_SSL:-}}
         if [ "$NETAPP_TARGET_INSECURE" = true ]; then verify=false; fi
         case "$(printf '%s' "$verify" | tr '[:upper:]' '[:lower:]')" in
           0|false|no) set -- "$@" --insecure-skip-tls-verify ;;
           *)
-            if [ -n "$verify" ] && [ -z "$ca" ] && [ "$incluster" = false ]; then
+            if [ -n "$verify" ] && [ -z "$ca" ] && [ "$NETAPP_INCLUSTER" = false ]; then
               # client-go cannot clear an insecure kubeconfig with the false flag alone.
-              insecure=$(kubectl "$@" config view --minify -o 'jsonpath={.clusters[0].cluster.insecure-skip-tls-verify}')
+              insecure=$(config_field insecure-skip-tls-verify "$@")
               if [ "$insecure" = true ]; then ca=$("$NETAPP_PYTHON" -m certifi); fi
             fi
             if [ -n "$ca" ]; then set -- "$@" --certificate-authority "$ca"; fi
@@ -267,9 +330,12 @@
         esac
         if [ "$#" -gt 0 ]; then printf '%s\0' "$@"; fi
       environment:
-        NETAPP_TARGET_KUBECONFIG: "{{ storage_provider_target_kubeconfig | default('', true) }}"
+        KUBECONFIG: "{{ _netapp_config.file_list }}"
+        NETAPP_CONFIG: "{{ _netapp_config.kubeconfig }}"
+        NETAPP_CONTEXT: "{{ _netapp_config.context }}"
+        NETAPP_INCLUSTER: "{{ _netapp_config.incluster | ternary('true', 'false') }}"
         NETAPP_TARGET_INSECURE: "{{ (storage_provider_target_kubeconfig_insecure | default(false) | bool) | ternary('true', 'false') }}"
-        NETAPP_PYTHON: "{{ ansible_python_interpreter | default(ansible_playbook_python) }}"
+        NETAPP_PYTHON: "{{ _netapp_python_discovery.ansible_facts.ansible_python.executable }}"
       register: _netapp_worker_options
       changed_when: false
       check_mode: false
@@ -279,6 +345,7 @@
         argv: "{{ _netapp_list_sc }}"
         expand_argument_vars: false
       register: _netapp_initial_sc
+      environment: "{{ _netapp_kubectl_environment }}"
       changed_when: false
       check_mode: false
 
@@ -299,6 +366,7 @@
         argv: "{{ _netapp_list_sc }}"
         expand_argument_vars: false
       register: _netapp_completed_sc
+      environment: "{{ _netapp_kubectl_environment }}"
       changed_when: false
       check_mode: false
 

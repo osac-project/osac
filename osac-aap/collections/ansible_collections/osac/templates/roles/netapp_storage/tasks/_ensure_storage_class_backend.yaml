@@ -420,6 +420,7 @@
       loop_control:
         label: "{{ item.name }}"
       register: _netapp_sc_create
+      environment: "{{ _netapp_kubectl_environment }}"
       changed_when: _netapp_sc_create.rc == 0
       failed_when: >-
         _netapp_sc_create.rc != 0 and

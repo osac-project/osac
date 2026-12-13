@@ -14,11 +14,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package management provides a backend-agnostic interface to the bare metal
-// host-management plane. This file implements the NICo backend: BMF reads the
-// observed power state through the provider org's tray API, changes Machine
-// power in the provider org after verifying allocation ownership, and reboots
-// the Instance attached to the Machine in the configured tenant org.
 package management
 
 import (
@@ -36,28 +31,23 @@ var (
 	_ NewClientFunc = NewClientFunc(NewNICoManagementClient)
 )
 
-// ErrPowerUnconfirmed means the power state could not be observed as settled:
-// the reading was transitional, unavailable or unknown. The caller must
-// observe again before acting; a prior power write may still be running.
+// ErrPowerUnconfirmed means the reading was transitional or unavailable;
+// the caller must observe again before acting.
 var ErrPowerUnconfirmed = errors.New("nico power state is not confirmed")
 
-// ErrNotOwner means the Machine or its attached Instance belongs to a
-// different BareMetalInstance, so no power operation may be issued.
+// ErrNotOwner means the Machine or its attached Instance belongs to
+// a different BareMetalInstance.
 var ErrNotOwner = errors.New("nico allocation is not owned by the requesting bare metal instance")
 
-// ownerKey types the context key carrying the BareMetalInstance UID on whose
-// behalf BMF performs an operation. The NICo backend reads it before writing
-// power; Metal3 and OpenStack backends do not use it.
 type ownerKey struct{}
 
-// WithOwnerUID returns a context carrying the UID of the BareMetalInstance on
-// whose behalf BMF performs an operation.
+// WithOwnerUID returns a context carrying the UID of the BareMetalInstance
+// making the request.
 func WithOwnerUID(ctx context.Context, uid string) context.Context {
 	return context.WithValue(ctx, ownerKey{}, uid)
 }
 
-// OwnerUIDFromContext returns the UID of the BareMetalInstance on whose behalf
-// BMF performs an operation.
+// OwnerUIDFromContext returns the BareMetalInstance UID making the request.
 func OwnerUIDFromContext(ctx context.Context) (string, bool) {
 	uid, ok := ctx.Value(ownerKey{}).(string)
 	return uid, ok
@@ -67,8 +57,7 @@ func init() {
 	newClientFuncs["nico"] = NewNICoManagementClient
 }
 
-// nicoPowerAPI is the subset of the NICo REST client the management adapter
-// needs. It is an interface so tests can exercise the adapter without HTTP.
+// nicoPowerAPI is the subset of the NICo REST client the adapter needs.
 type nicoPowerAPI interface {
 	GetMachine(ctx context.Context, machineID string, includeMetadata bool) (*nico.Machine, error)
 	CurrentInfrastructureProvider(ctx context.Context) (*nico.InfrastructureProvider, error)
@@ -78,17 +67,14 @@ type nicoPowerAPI interface {
 	TriggerInstanceReboot(ctx context.Context, tenantOrg, instanceID string) error
 }
 
-// NICoManagementClient implements the management Client interface for NICo
-// Machines. Machine power and observed power run in the provider org that
-// hosts each Machine; Instance reboots run in the configured tenant org.
+// NICoManagementClient implements management.Client for NICo.
+// Machine and tray power run in the provider org; Instance reboots
+// run in the configured tenant org.
 type NICoManagementClient struct {
 	api       nicoPowerAPI
 	tenantOrg string
 }
 
-// nicoManagementOptions are the settings under the nico key of the management
-// config. They mirror the inventory settings because BMF and AAP share one
-// OAuth client identity for both roles (design §4.7).
 type nicoManagementOptions struct {
 	URL         string                    `json:"url"`
 	Org         string                    `json:"org"`
@@ -103,8 +89,6 @@ type nicoManagementCredentials struct {
 	CAFile           string `json:"caFile"`
 }
 
-// NewNICoManagementClient builds the NICo management client from the
-// management config.
 func NewNICoManagementClient(_ context.Context, cfg *Config) (Client, error) {
 	raw, ok := cfg.Options["nico"]
 	if !ok {
@@ -133,15 +117,11 @@ func NewNICoManagementClient(_ context.Context, cfg *Config) (Client, error) {
 	return &NICoManagementClient{api: api, tenantOrg: opts.Org}, nil
 }
 
-// Capabilities reports the provider's capabilities. NICo Secure Boot support
-// is out of scope for this integration.
 func (c *NICoManagementClient) Capabilities() ProviderCapabilities {
 	return ProviderCapabilities{SecureBoot: SecureBootSupportUnsupported}
 }
 
-// GetPowerState returns the observed power state of the Machine's tray
-// hardware in the provider org. Transitional or unavailable observations
-// leave the power state unconfirmed.
+// GetPowerState returns the observed power state from the tray hardware.
 func (c *NICoManagementClient) GetPowerState(ctx context.Context, hostID string) (*PowerStatus, error) {
 	machine, err := c.getMachine(ctx, hostID)
 	if err != nil {
@@ -172,9 +152,7 @@ func (c *NICoManagementClient) GetPowerState(ctx context.Context, hostID string)
 	}
 }
 
-// SetPowerState requests a Machine power change in the provider org. Both the
-// Machine claim and the attached Instance must carry the requesting
-// BareMetalInstance's UID before a change is issued.
+// SetPowerState verifies ownership and requests a Machine power change.
 func (c *NICoManagementClient) SetPowerState(ctx context.Context, hostID string, target PowerState) error {
 	machine, err := c.getMachine(ctx, hostID)
 	if err != nil {
@@ -205,9 +183,7 @@ func (c *NICoManagementClient) SetPowerState(ctx context.Context, hostID string,
 	return nil
 }
 
-// TriggerRestart reboots the Instance attached to the Machine in the
-// configured tenant org. A Machine without an attached Instance has nothing
-// to restart.
+// TriggerRestart reboots the Instance attached to the Machine.
 func (c *NICoManagementClient) TriggerRestart(ctx context.Context, hostID string) error {
 	machine, err := c.getMachine(ctx, hostID)
 	if err != nil {
@@ -228,8 +204,6 @@ func (c *NICoManagementClient) TriggerRestart(ctx context.Context, hostID string
 	return nil
 }
 
-// IsRestartComplete reports whether the Instance attached to the Machine has
-// returned to Ready after a reboot.
 func (c *NICoManagementClient) IsRestartComplete(ctx context.Context, hostID string) (bool, error) {
 	machine, err := c.getMachine(ctx, hostID)
 	if err != nil {
@@ -245,45 +219,29 @@ func (c *NICoManagementClient) IsRestartComplete(ctx context.Context, hostID str
 	return instance.Status == nico.InstanceStatusReady, nil
 }
 
-// getMachine reads the Machine backing the BMF host.
 func (c *NICoManagementClient) getMachine(ctx context.Context, hostID string) (*nico.Machine, error) {
-	if hostID == "" {
-		return nil, fmt.Errorf("invalid input: hostID is empty")
-	}
 	machine, err := c.api.GetMachine(ctx, hostID, false)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read nico machine %s: %w", hostID, err)
 	}
-	if machine == nil {
-		return nil, fmt.Errorf("nico machine %s response was empty", hostID)
-	}
 	return machine, nil
 }
 
-// providerOrgFor resolves the provider org that owns the Machine. The first
-// call resolves the infrastructure provider serving the configured tenant and
-// caches it; a Machine from a different provider is rejected because this
-// integration manages one provider per installation.
+// providerOrgFor resolves the provider org. The provider is cached after
+// the first lookup; machines from a different provider are rejected.
 func (c *NICoManagementClient) providerOrgFor(ctx context.Context, machine *nico.Machine) (string, error) {
 	provider, err := c.api.CurrentInfrastructureProvider(ctx)
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve nico infrastructure provider: %w", err)
 	}
-	if provider.Org == "" {
-		return "", fmt.Errorf("nico infrastructure provider has no organization")
-	}
-	if machine.InfrastructureProviderID != nil && *machine.InfrastructureProviderID != "" &&
-		provider.ID != "" && *machine.InfrastructureProviderID != provider.ID {
-		return "", fmt.Errorf("nico machine belongs to infrastructure provider %q, not the installation provider %q",
-			*machine.InfrastructureProviderID, provider.ID)
+	if id := machine.InfrastructureProviderID; id != nil && *id != "" && provider.ID != "" && *id != provider.ID {
+		return "", fmt.Errorf("nico machine belongs to infrastructure provider %q, not the installation provider %q", *id, provider.ID)
 	}
 	return provider.Org, nil
 }
 
-// verifyOwner checks that the requesting BareMetalInstance still owns the
-// Machine claim and, when an Instance is attached, that the Instance carries
-// the same BareMetalInstance UID. Power must never reach another BMI's
-// allocation.
+// verifyOwner checks the Machine's claim and, when an Instance is attached,
+// its UID label against the requesting BMI's UID.
 func (c *NICoManagementClient) verifyOwner(ctx context.Context, machine *nico.Machine, hostID string) error {
 	owner, ok := OwnerUIDFromContext(ctx)
 	if !ok || owner == "" {

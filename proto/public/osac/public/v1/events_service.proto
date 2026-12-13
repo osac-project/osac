@@ -15,6 +15,7 @@ syntax = "proto3";
 
 package osac.public.v1;
 
+import "buf/validate/validate.proto";
 import "google/api/annotations.proto";
 import "osac/public/v1/event_type.proto";
 
@@ -33,6 +34,18 @@ message EventsWatchRequest {
   // If this isn't provided, or if the value is empty, then all the events that the user has permission to see will be
   // sent by the server.
   optional string filter = 1;
+
+  // Tenant to watch. A non-empty value scopes the stream to that tenant while applying the caller's existing
+  // authorization and visibility. The public stream also includes visible shared events, unless `shared` is selected,
+  // in which case it watches only shared events. An omitted or empty value uses the endpoint's existing no-selector
+  // behavior: the public stream uses the caller's default tenant plus shared, and private consumers retain their
+  // existing behavior. An empty value is not a tenant and does not bypass authorization.
+  optional string tenant = 3 [
+    (buf.validate.field).string = {
+      max_len: 63,
+      pattern: "^$|^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+    }
+  ];
 }
 
 message EventsWatchResponse {

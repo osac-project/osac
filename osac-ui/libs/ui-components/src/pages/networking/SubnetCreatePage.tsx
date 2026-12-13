@@ -50,10 +50,10 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { subnetCidrExample } from '../../components/networking/subnet-cidr-example';
 import {
   SUBNETS_LIST_PATH,
-  VIRTUAL_NETWORK_FILTER_PARAM,
   subnetReturnPath,
   virtualNetworkDetailsPath,
 } from '../../components/networking/subnet-list-utils';
+import { VIRTUAL_NETWORK_FILTER_PARAM } from '../../components/networking/virtual-network-list-utils';
 import { virtualNetworkOptionLabel } from '../../components/networking/virtual-network-option-label';
 import { isTenantDefaultVirtualNetwork } from '../../components/networking/virtual-network-readiness';
 import { getErrorMessage } from '../../utils/error';

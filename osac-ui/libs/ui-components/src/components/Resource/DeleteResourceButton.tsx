@@ -37,6 +37,7 @@ const DeleteResourceButton: FC<DeleteResourceButtonProps> = (allProps) => {
       <DropdownItem
         isDanger={canDelete}
         isAriaDisabled={!canDelete || isDisabled}
+        description={disabledReason}
         {...(rest as DropdownItemProps)}
       >
         {showIcon ? (
@@ -65,7 +66,11 @@ const DeleteResourceButton: FC<DeleteResourceButtonProps> = (allProps) => {
     );
   }
 
-  return disabledReason ? <Tooltip content={disabledReason}>{component}</Tooltip> : component;
+  return disabledReason && !isDropdown ? (
+    <Tooltip content={disabledReason}>{component}</Tooltip>
+  ) : (
+    component
+  );
 };
 
 export default DeleteResourceButton;

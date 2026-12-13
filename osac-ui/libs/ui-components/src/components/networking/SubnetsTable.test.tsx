@@ -26,14 +26,8 @@ const makeSubnet = (overrides: Record<string, unknown> = {}) =>
     ...overrides,
   }) as Subnet;
 
-const renderTable = (subnets: Subnet[], options: { showVirtualNetwork?: boolean } = {}) =>
-  renderWithProviders(
-    <SubnetsTable
-      subnets={subnets}
-      virtualNetworksById={networks}
-      showVirtualNetwork={options.showVirtualNetwork}
-    />,
-  );
+const renderTable = (subnets: Subnet[]) =>
+  renderWithProviders(<SubnetsTable subnets={subnets} virtualNetworksById={networks} />);
 
 describe('SubnetsTable', () => {
   it('renders Name, Status, IPv4 CIDR, Virtual network and Project', () => {
@@ -80,12 +74,6 @@ describe('SubnetsTable', () => {
 
     expect(screen.getByText('Default')).toBeInTheDocument();
     expect(screen.getByText('Auto')).toBeInTheDocument();
-  });
-
-  it('can hide the parent column inside a network', () => {
-    renderTable([makeSubnet()], { showVirtualNetwork: false });
-
-    expect(screen.queryByText('Virtual network')).not.toBeInTheDocument();
   });
 
   it('renders the row actions from the caller', () => {

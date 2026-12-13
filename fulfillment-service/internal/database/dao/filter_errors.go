@@ -51,7 +51,7 @@ func (t *FilterTranslator) userFriendlyCompileError(filter string, compileErr er
 	if values == "" {
 		return compileErr
 	}
-	return fmt.Errorf("filter field '%s' expects an integer enum value, not %s; valid values are %s",
+	return fmt.Errorf("filter field '%s' requires an integer enum value, not %s; valid values are %s",
 		fieldPath, strconv.Quote(value), values)
 }
 

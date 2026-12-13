@@ -46,7 +46,7 @@ func TestStringEnumMembershipCompileErrorIsActionable(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an invalid enum membership expression to be rejected")
 	}
-	if !strings.Contains(err.Error(), "filter field 'spec.architecture' expects an integer enum value") {
+	if !strings.Contains(err.Error(), "filter field 'spec.architecture' requires an integer enum value") {
 		t.Fatalf("error does not provide actionable field guidance: %v", err)
 	}
 }

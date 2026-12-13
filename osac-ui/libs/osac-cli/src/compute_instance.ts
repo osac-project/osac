@@ -40,6 +40,7 @@ interface ComputeInstance {
     instance_type?: InstanceTypeReference;
   };
   status?: {
+    state?: string;
     last_restarted_at?: string;
     instance_type?: InstanceTypeReference;
   };
@@ -73,6 +74,21 @@ const parseResource = <T>(stdout: string, description: string): T => {
     return parsed as T;
   }
   throw new Error(`The CLI returned an unexpected response while getting ${description}.`);
+};
+
+/** Wait until the CLI reports the expected power state. */
+export const expectComputeInstanceState = async (
+  tenantName: string,
+  name: string,
+  state: 'RUNNING' | 'STOPPED',
+): Promise<void> => {
+  await expect
+    .poll(async () => (await getComputeInstance(tenantName, name)).status?.state, {
+      message: `Wait for CLI to report compute instance '${name}' as ${state}`,
+      timeout: 180_000,
+      intervals: [1_000, 2_000, 5_000],
+    })
+    .toBe(`COMPUTE_INSTANCE_STATE_${state}`);
 };
 
 const getComputeInstance = async (tenantName: string, name: string): Promise<ComputeInstance> => {

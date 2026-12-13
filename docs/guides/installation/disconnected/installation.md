@@ -107,6 +107,7 @@ record.
 export OSAC_INSTALL_RECORD="$PWD/osac-install.json"
 
 HELM_MAJOR=$(helm version --short | sed -nE 's/^v([0-9]+).*/\1/p')
+test -n "$HELM_MAJOR" || { echo "ERROR: cannot parse Helm version" >&2; exit 1; }
 if [ "${HELM_MAJOR}" = "4" ]; then
   # Helm 4 requires server-side apply for the AAP operator's field ownership.
   HELM_APPLY_ARGS="--server-side=true --force-conflicts"
@@ -201,10 +202,13 @@ The source runtime wiring clause is received here once: selected mirror-backed s
 
 ### 6.1.2 CDI consumer contract and configuration decision
 
-Do not infer Containerized Data Importer (CDI) registry-import routing or node mirror resolution from ImageDigestMirrorSet (IDMS) or ImageTagMirrorSet (ITMS) policy alone. The CDI API distinguishes between pullMethod: pod (the default importer-client path) and pullMethod: node (the node-cache path). Under pullMethod: node, CDI delegates container disk retrieval to the host node's container runtime and node cache, uses the node runtime’s applicable credentials and mirror configuration. Under pullMethod: pod, the dedicated cdi-importer pod handles the import directly. Always inspect generated DataVolume and actual Pod containers as well as any DataImportCron template,effective pull Method, importer pods logs and registry configuration. Protect diagnostic logs and redact sensitive content before display or exporting. For official details, see the
-[OpenShift 4.22 Virtualization boot source updates documentation](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/virtualization/index%5D)
-[Managing Automatic Boot Source Updates (DataImportCron & pullMethod details)](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/virtualization/managing-automatic-boot-source-updates)
- [Virtualization Storage & Data Volume Configuration Overview](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/virtualization/storage-configuration-overview)
+Do not infer Containerized Data Importer (CDI) registry-import routing or node mirror resolution from ImageDigestMirrorSet (IDMS) or ImageTagMirrorSet (ITMS) policy alone. The CDI API distinguishes between `pullMethod: pod` (the default importer-client path) and `pullMethod: node` (the node-cache path). Under `pullMethod: node`, CDI delegates container disk retrieval to the host node's container runtime and node cache, and uses the node runtime's applicable credentials and mirror configuration. Under `pullMethod: pod`, the dedicated cdi-importer pod handles the import directly. Always inspect generated DataVolume and actual Pod containers as well as any DataImportCron template, effective pull method, importer pod logs and registry configuration. Protect diagnostic logs and redact sensitive content before display or export.
+
+For official details, see:
+
+- [OpenShift 4.22 Virtualization boot source updates documentation](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/virtualization/index)
+- [Managing Automatic Boot Source Updates (DataImportCron & pullMethod details)](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/virtualization/managing-automatic-boot-source-updates)
+- [Virtualization Storage & Data Volume Configuration Overview](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/virtualization/storage-configuration-overview)
 An IDMS/ITMS policy check or exact-tag/digest mirror lookup does not waive the actual
 selected-image CDI import acceptance in Section 7.1.
 

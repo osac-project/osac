@@ -52,11 +52,22 @@ Release-source cross-check only: the `osac/v0.6.0` source resolves to the releas
 **Repository readiness check:** the chart pins `projectGitBranch` to the full
 40-character commit, and the AAP bootstrap configures the project refspec from
 that value. `git ls-remote` alone is not proof that the internal server can
-serve the commit. From the consumer's network context, verify:
+serve the commit.
+
+On the bastion, verify the repository is complete:
 
 ```bash
 git -C /srv/git/osac.git rev-parse --is-shallow-repository   # must print false
-git fetch git://<bastion-internal-ip>:9418/osac.git "$AAP_COMMIT"  # must succeed
+```
+
+From the cluster execution context, verify the exact commit is fetchable in a
+scratch Git repository:
+
+```bash
+scratch=$(mktemp -d)
+git -C "$scratch" init -q
+git -C "$scratch" fetch git://<bastion-internal-ip>:9418/osac.git "$AAP_COMMIT"
+rm -rf "$scratch"
 ```
 
 A shallow bare clone rejects the fetch with `shallow roots are not allowed to

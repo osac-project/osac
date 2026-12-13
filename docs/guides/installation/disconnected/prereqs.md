@@ -185,9 +185,10 @@ oc get idms -o json | jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
   echo "MISSING: quay.io/sclorg/postgresql-18-c10s digest mapping"
 ```
 
-If it is missing, add it to the IDMS named by the mirror handoff (for example
-`idms-oc-mirror` or the installer's `image-digest-mirror`) and re-apply it with
-`NeverContactSource`:
+If it is missing, stop and return the exact IDMS identity, generated workspace
+lineage and missing source to the mirror owner. The owner applies the change to
+the reviewed IDMS with a server-enforced precondition; do not patch a live IDMS
+from this prerequisite role:
 
 ```bash
 IDMS_NAME=idms-oc-mirror
@@ -197,8 +198,13 @@ oc get idms "$IDMS_NAME" -o json |
       "source": "quay.io/sclorg/postgresql-18-c10s",
       "mirrors": [$m],
       "mirrorSourcePolicy": "NeverContactSource"
-    }] | del(.metadata.resourceVersion, .metadata.uid, .status)' |
-  oc apply -f -
+    }] | del(.status)' |
+  oc replace -f -
+
+# Re-run the source check after the write.
+oc get idms "$IDMS_NAME" -o json | jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
+  'any(.spec.imageDigestMirrors[]?; .source == $s)' >/dev/null ||
+  echo "MISSING: quay.io/sclorg/postgresql-18-c10s digest mapping after replace"
 ```
 
 Wait for the machine config pools to converge before Phase 2:
@@ -207,8 +213,10 @@ Wait for the machine config pools to converge before Phase 2:
 oc wait mcp --all --for=condition=Updated --timeout=30m
 ```
 
-Record the exact IDMS change and the observed `Updated` condition in the
-handoff evidence; a version match alone does not prove the digest mapping.
+Record the IDMS identity/resourceVersion, owner approval, the exact change and
+the observed `Updated` condition in the handoff evidence; a version match alone
+does not prove the digest mapping. A stale `oc replace` fails with a conflict;
+re-read and re-review rather than forcing.
 
 The platform/network prerequisites are assumed to provide approved egress
 restrictions; network-egress testing is outside this workflow. NCS is a
@@ -373,7 +381,11 @@ This checkpoint does not create a Namespace, OperatorGroup, Subscription or brok
 
 **What OSAC metering expects from the Kafka cluster.** The chart defaults assume TLS + SCRAM-SHA-512; verify the Kafka cluster configuration is compatible:
 
-- TLS enabled — the metering deployment mounts a CA bundle through `KAFKA_TLS_CA_CERT`; metering TLS trust uses the shared OSAC CA, not the Strimzi cluster CA.
+- TLS enabled — the metering deployment mounts a CA bundle through
+  `KAFKA_TLS_CA_CERT`. The selected bundle must include the CA that issued the
+  Kafka listener certificate (the Strimzi cluster CA when it issued the
+  listener); the shared OSAC CA is not sufficient on its own. See
+  `metering.certs.caBundle.configMap` in the canonical metering configuration.
 - SCRAM-SHA-512 authentication — the chart creates a `KafkaUser` with this mechanism; the metering deployment reads `KAFKA_SASL_USERNAME` and `KAFKA_SASL_PASSWORD_FILE`.
 - Two topics reconciled by the Topic Operator — `osac.metering.inference` and its dead-letter topic.
 

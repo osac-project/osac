@@ -88,9 +88,9 @@ The digest-pinned PostgreSQL entry is handled by an ImageDigestMirrorSet
 (IDMS); the tagged entries are handled by an ImageTagMirrorSet (ITMS).
 `oc-mirror` normally generates the matching resource type for each entry, but a
 digest-pinned additional image can be omitted from the generated IDMS. The
-Step 2d check validates and applies both kinds and must also verify that the
-`quay.io/sclorg/postgresql-18-c10s` source is present; add it to the reviewed
-IDMS if missing. Without that mapping the OSAC `db-init` pod falls back to
+Step 2d validates and applies both kinds. Verify the digest-pinned source with
+the [digest-pinned additional-image check in the mirror handoff](prereqs.md#2-consume-the-mirror-handoff)
+before handoff; add it to the reviewed IDMS if missing. Without that mapping the OSAC `db-init` pod falls back to
 `quay.io` and stalls in `ImagePullBackOff`.
 
 | Image | Version | Purpose |

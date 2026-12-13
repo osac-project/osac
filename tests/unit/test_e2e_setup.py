@@ -4,6 +4,7 @@ import importlib
 import inspect
 import json
 import subprocess
+from collections.abc import Iterator
 from typing import Any
 from unittest.mock import Mock, call
 
@@ -111,6 +112,17 @@ def test_pool_create_race_adopts_the_winning_pool() -> None:
     assert ensure_external_ip_pool(grpc, name=NAME, cidr=CIDR, retries=2, delay=0) == "raced"
 
     grpc.get_external_ip_pool.assert_called_with(pool_id="raced")
+
+
+def test_pool_create_race_adopts_a_multi_cidr_pool() -> None:
+    pool = _pool("raced", "other-session", ["203.0.113.0/29", CIDR])
+    lists = iter([[], [pool]])
+    grpc = Mock(spec=GRPCClient)
+    grpc.call.side_effect = lambda *, service, data=None: {"items": next(lists)}
+    grpc.create_external_ip_pool.side_effect = subprocess.CalledProcessError(1, "grpcurl", stderr="overlaps")
+    grpc.get_external_ip_pool.return_value = {"object": pool}
+
+    assert ensure_external_ip_pool(grpc, name=NAME, cidr=CIDR, retries=2, delay=0) == "raced"
 
 
 def test_pool_create_failure_without_a_matching_pool_is_raised() -> None:
@@ -330,6 +342,46 @@ def test_existing_tier_skipped() -> None:
     grpc.create_storage_tier.assert_not_called()
 
 
+def test_reused_tier_without_quota_default_gets_one() -> None:
+    grpc = _storage_grpc([], existing_tiers={"vast-block"})
+    grpc.get_quota_default.return_value = None
+
+    ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier=None, block_tier="vast-block")
+
+    grpc.get_quota_default.assert_called_once_with(dimension="storage.vast-block.gib")
+    grpc.set_quota_default.assert_called_once_with(dimension="storage.vast-block.gib")
+
+
+def test_reused_tier_with_quota_default_is_left_alone() -> None:
+    grpc = _storage_grpc([], existing_tiers={"vast-block"})
+    grpc.get_quota_default.return_value = {"id": "q1"}
+
+    ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier=None, block_tier="vast-block")
+
+    grpc.set_quota_default.assert_not_called()
+
+
+def test_created_tier_does_not_reseed_its_quota_default() -> None:
+    grpc = _storage_grpc([])
+
+    ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier="vast-nfs", block_tier=None)
+
+    grpc.get_quota_default.assert_not_called()
+
+
+def test_backend_listing_retries_while_the_route_converges(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("tests.e2e.core.grpc_client.time.sleep", lambda _s: None)
+    grpc = _storage_grpc([])
+    grpc.list_storage_backends.side_effect = [
+        subprocess.CalledProcessError(1, "grpcurl", stderr="code = Unavailable desc = connection refused"),
+        [{"id": "b1", "metadata": {"name": "vast-lab"}}],
+    ]
+
+    ensure_storage_backend_and_tiers(grpc, **BACKEND, nfs_tier=None, block_tier=None)
+
+    grpc.create_storage_backend.assert_not_called()
+
+
 def test_tier_already_exists_ok() -> None:
     grpc = _storage_grpc([])
     grpc.create_storage_tier.side_effect = subprocess.CalledProcessError(
@@ -540,7 +592,17 @@ def test_network_class_wait_polls_until_ready() -> None:
 
     wait_for_ready_network_class(grpc, retries=3, delay=0)
 
-    assert grpc.list_network_classes.call_count == 3
+    assert grpc.list_network_classes.call_count == 2
+
+
+def test_network_class_wait_validates_the_listing_it_accepted() -> None:
+    grpc = Mock(spec=GRPCClient)
+    grpc.list_network_classes.side_effect = [[_network_class()], [_network_class("NETWORK_CLASS_STATE_FAILED")]]
+
+    item = wait_for_ready_network_class(grpc, retries=2, delay=0)
+
+    assert item["status"]["state"] == "NETWORK_CLASS_STATE_READY"
+    assert grpc.list_network_classes.call_count == 1
 
 
 def test_network_class_wait_two_ready_fails_naming_states() -> None:
@@ -605,8 +667,58 @@ def test_cluster_template_wait_polls_until_listed() -> None:
     assert grpc.call.call_count == 2
 
 
+def test_cluster_template_wait_retries_a_failed_listing() -> None:
+    grpc = Mock(spec=GRPCClient)
+    grpc.call.side_effect = [
+        subprocess.CalledProcessError(1, "grpcurl", stderr="Code: Unavailable"),
+        {"items": [{"id": "t", "metadata": {"name": CLUSTER_TEMPLATE}}]},
+    ]
+
+    wait_for_cluster_template(grpc, name=CLUSTER_TEMPLATE, retries=3, delay=0)
+
+    assert grpc.call.call_count == 2
+
+
 def test_cluster_template_wait_times_out_naming_template() -> None:
     grpc = _cluster_template_grpc([[{"id": "x", "metadata": {"name": "other"}}]])
 
     with pytest.raises(Exception, match=CLUSTER_TEMPLATE):
         wait_for_cluster_template(grpc, name=CLUSTER_TEMPLATE, retries=2, delay=0)
+
+
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_cluster_template_empty_means_default(monkeypatch: pytest.MonkeyPatch, value: str | None) -> None:
+    if value is None:
+        monkeypatch.delenv("OSAC_CLUSTER_TEMPLATE", raising=False)
+    else:
+        monkeypatch.setenv("OSAC_CLUSTER_TEMPLATE", value)
+    conftest = importlib.import_module("tests.e2e.caas.conftest")
+
+    assert conftest.cluster_template.__wrapped__() == "ocp-ci-small"
+
+
+def test_cluster_template_wait_uses_the_cluster_template_fixture() -> None:
+    conftest = importlib.import_module("tests.e2e.caas.conftest")
+
+    assert "cluster_template" in inspect.signature(conftest._cluster_template_published.__wrapped__).parameters
+
+
+@pytest.mark.parametrize(
+    "module", ["tests.e2e.bmaas.conftest", "tests.e2e.references.test_cluster_baremetal_references"]
+)
+def test_bmi_type_fixtures_use_the_shared_type(monkeypatch: pytest.MonkeyPatch, module: str) -> None:
+    monkeypatch.delenv("OSAC_BMI_INSTANCE_TYPE", raising=False)
+    mod = importlib.import_module(module)
+    seen: dict[str, Any] = {}
+
+    def fake(*_args: object, configured: str, **_kwargs: object) -> Iterator[str]:
+        seen["configured"] = configured
+        yield configured
+
+    monkeypatch.setattr(mod, "bmi_instance_type_for_tests", fake)
+    params = inspect.signature(mod.bmi_instance_type.__wrapped__).parameters
+    kwargs: dict[str, Any] = {name: Mock() for name in params}
+    kwargs["shared_bmi_instance_type"] = "lab-bm"
+
+    assert next(mod.bmi_instance_type.__wrapped__(**kwargs)) == "lab-bm"
+    assert seen["configured"] == "lab-bm"

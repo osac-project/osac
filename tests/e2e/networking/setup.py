@@ -45,7 +45,7 @@ def ensure_external_ip_pool(
                 (
                     item
                     for item in private_grpc.call(service=f"{PRIVATE_API}.ExternalIPPools/List").get("items", [])
-                    if item.get("spec", {}).get("cidrs", []) == [cidr]
+                    if cidr in item.get("spec", {}).get("cidrs", [])
                 ),
                 None,
             )
@@ -194,10 +194,12 @@ def wait_for_ready_network_class(
     The installer creates the NetworkClass; the operator sets READY once it resolved the managers' registrations.
     """
 
+    snapshot: list[dict[str, Any]] = []
+
     def states() -> str:
-        return ",".join(
-            str(item.get("status", {}).get("state", "UNSET")) for item in private_grpc.list_network_classes()
-        )
+        # Keep the listing the poll accepts: a second read could see the class leave READY.
+        snapshot[:] = private_grpc.list_network_classes()
+        return ",".join(str(item.get("status", {}).get("state", "UNSET")) for item in snapshot)
 
     poll_until(
         fn=states,
@@ -209,7 +211,7 @@ def wait_for_ready_network_class(
         resource_id=f"{fabric_manager}/{k8s_manager}",
     )
 
-    items = private_grpc.list_network_classes()
+    items = snapshot
     observed = [item.get("status") for item in items]
     assert len(items) == 1, f"expected exactly one NetworkClass, observed statuses: {observed}"
     item = items[0]

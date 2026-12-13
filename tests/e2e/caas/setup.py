@@ -21,6 +21,7 @@ def wait_for_cluster_template(private_grpc: GRPCClient, *, name: str, retries: i
         until=bool,
         retries=retries,
         delay=delay,
+        retry_on_error=True,
         description=(
             f"ClusterTemplate '{name}' to be published by AAP (check the osac-publish-templates AAP job output)"
         ),

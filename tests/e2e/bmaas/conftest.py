@@ -33,7 +33,7 @@ def bmi_instance_type(
     yield from bmi_instance_type_for_tests(
         private_grpc,
         template_name=bmi_template,
-        configured=env("OSAC_BMI_INSTANCE_TYPE", "").strip(),
+        configured=shared_bmi_instance_type or env("OSAC_BMI_INSTANCE_TYPE", "").strip(),
         host_selector=inventory_backend.default_host_selector(),
     )
 

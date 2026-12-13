@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 
-from tests.e2e.core.grpc_client import GRPCClient
+from tests.e2e.core.grpc_client import GRPCClient, _retry_transport
 
 
 def _is_already_exists(error: subprocess.CalledProcessError) -> bool:
@@ -44,7 +44,10 @@ def ensure_storage_backend_and_tiers(
     __tracebackhide__ = True  # the frame's locals hold the password
     if bool(username) != bool(password):
         raise ValueError(f"Storage backend '{backend_name}' needs both username and password, or neither")
-    backend_id = _find_backend_id(private_grpc, backend_name)
+    # The session's first private-API call when storage is set: retry the route converging after install.
+    backend_id = _retry_transport(
+        lambda: _find_backend_id(private_grpc, backend_name), f"list storage backends for '{backend_name}'"
+    )
     if backend_id is None:
         try:
             backend_id = private_grpc.create_storage_backend(
@@ -65,12 +68,16 @@ def ensure_storage_backend_and_tiers(
             continue
         try:
             private_grpc.get_storage_tier(name=tier)
-            continue
         except ValueError:
-            pass
-        try:
-            private_grpc.create_storage_tier(name=tier, backend_id=backend_id, protocol=protocol)
-        except subprocess.CalledProcessError as e:
-            if not _is_already_exists(e):
-                detail = _redacted_output(e, password)
-                raise RuntimeError(f"Failed to create storage tier '{tier}': {detail}") from None
+            try:
+                private_grpc.create_storage_tier(name=tier, backend_id=backend_id, protocol=protocol)
+                continue  # create_storage_tier sets the tier's quota default
+            except subprocess.CalledProcessError as e:
+                if not _is_already_exists(e):
+                    detail = _redacted_output(e, password)
+                    raise RuntimeError(f"Failed to create storage tier '{tier}': {detail}") from None
+        # A reused tier may lack its quota default (an earlier run can fail between the
+        # create and the default); without it, volumes on the tier are refused under quota.
+        dimension = f"storage.{tier}.gib"
+        if private_grpc.get_quota_default(dimension=dimension) is None:
+            private_grpc.set_quota_default(dimension=dimension)

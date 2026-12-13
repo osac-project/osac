@@ -103,6 +103,9 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 		statusValue = &publicv1.SubscriptionStatus{}
 	}
 	if reportErr != nil {
+		// Per-model readiness from an earlier observation can no longer be
+		// verified, so do not carry it forward.
+		statusValue.ModelRefStatuses = nil
 		if isSoftStatusErr(reportErr) {
 			// Catalog Application observations are not populated on this lab's
 			// (or no) MaaS Hub, so Hub status cannot be mirrored. Desired state
@@ -159,8 +162,8 @@ func (o *SubscriptionsStatusObserver) Observe(ctx context.Context, maasHubID str
 	return privateStatus, nil
 }
 
-// errMaaSHubUnavailable reports that no MaaS Hub WorkloadCluster could be
-// resolved at all, so there is nothing to mirror. Like
+// errMaaSHubUnavailable reports that no MaaS Hub WorkloadCluster is registered
+// (or no WorkloadClusters client is configured), so there is nothing to mirror. Like
 // errCatalogObservationsUnavailable it soft-fails to SavedToGit in the
 // observer, because desired state is still saved to Git.
 var errMaaSHubUnavailable = status.Error(codes.Unavailable, "registered MAAS_HUB WorkloadCluster is unavailable")
@@ -173,10 +176,26 @@ func isSoftStatusErr(err error) bool {
 }
 
 func (o *SubscriptionsStatusObserver) statusReports(ctx context.Context, maasHubID string) (map[string]ObjectReports, error) {
-	if maasHubID == "" {
+	if o.workloadClusters == nil {
 		return nil, errMaaSHubUnavailable
 	}
+	// Callers pass an empty ID when they could not resolve the hub. Resolve it
+	// again so that only "no hub registered" is soft; a failure to list hubs
+	// is a real read failure.
+	if maasHubID == "" {
+		id, err := registeredMaaSHubID(ctx, o.workloadClusters)
+		if err != nil {
+			if errors.Is(err, errNoMaaSHubRegistered) {
+				return nil, errMaaSHubUnavailable
+			}
+			return nil, err
+		}
+		maasHubID = id
+	}
 	reader, err := catalogStatusReaderForMaaSHub(ctx, o.workloadClusters, maasHubID)
+	if errors.Is(err, errNoMaaSHubRegistered) {
+		return nil, errMaaSHubUnavailable
+	}
 	if err != nil {
 		return nil, err
 	}

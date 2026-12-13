@@ -82,6 +82,10 @@ func listWorkloadClusters(ctx context.Context, client workloadClustersLister, fi
 	}
 }
 
+// errNoMaaSHubRegistered reports that the WorkloadClusters API answered and no
+// MAAS_HUB WorkloadCluster is registered, as opposed to a failure to list them.
+var errNoMaaSHubRegistered = status.Error(codes.FailedPrecondition, "no MaaS Hub WorkloadCluster is registered")
+
 func registeredMaaSHub(ctx context.Context, client workloadClustersLister) (*privatev1.WorkloadCluster, error) {
 	filter := fmt.Sprintf("%d in this.spec.cluster_types", privatev1.ClusterType_CLUSTER_TYPE_MAAS_HUB)
 	clusters, err := listWorkloadClusters(ctx, client, filter)
@@ -90,7 +94,7 @@ func registeredMaaSHub(ctx context.Context, client workloadClustersLister) (*pri
 	}
 	switch len(clusters) {
 	case 0:
-		return nil, status.Error(codes.FailedPrecondition, "no MaaS Hub WorkloadCluster is registered")
+		return nil, errNoMaaSHubRegistered
 	case 1:
 		return clusters[0], nil
 	default:

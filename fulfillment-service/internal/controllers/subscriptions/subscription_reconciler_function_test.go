@@ -94,8 +94,10 @@ func TestRunProjectsSubscriptionAndRemovesGitBeforeFinalizer(t *testing.T) {
 	if len(api.signals) != 1 || api.signals[0].GetObservedStatus() == nil {
 		t.Fatalf("status reports = %v, want one observed status report", api.signals)
 	}
-	if got := api.signals[0].GetObservedStatus().GetConditions()[0].GetReason(); got != "HubUnavailable" {
-		t.Fatalf("observed status reason = %q, want HubUnavailable", got)
+	// No MAAS_HUB WorkloadCluster is registered, which is the soft case:
+	// desired state is in Git, so status reports SavedToGit.
+	if got := api.signals[0].GetObservedStatus().GetConditions()[0].GetReason(); got != "SavedToGit" {
+		t.Fatalf("observed status reason = %q, want SavedToGit", got)
 	}
 	if api.signals[0].GetResourceVersion() != subscription.GetMetadata().GetVersion() {
 		t.Fatalf("report version = %d, want %d", api.signals[0].GetResourceVersion(), subscription.GetMetadata().GetVersion())

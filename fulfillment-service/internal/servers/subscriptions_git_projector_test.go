@@ -87,6 +87,70 @@ func TestSubscriptionsStatusObserverReportsHubUnavailableOnRealErrors(t *testing
 	}
 }
 
+func TestSubscriptionsStatusObserverReportsHubUnavailableWhenHubCannotBeResolved(t *testing.T) {
+	ctx := context.Background()
+	// The reconciler passes an empty hub ID whenever it cannot resolve the
+	// hub. A failure to list hubs must not be mistaken for "no hub
+	// registered" and reported as SavedToGit.
+	observer, err := NewSubscriptionsStatusObserver(failingWorkloadClustersLister{err: context.DeadlineExceeded}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	if err != nil {
+		t.Fatalf("create status observer: %v", err)
+	}
+	statusValue, err := observer.Observe(ctx, "", testPrivateSubscription())
+	if err != nil {
+		t.Fatalf("observe Subscription status: %v", err)
+	}
+	if statusValue.GetPhase() != "Pending" || len(statusValue.GetConditions()) != 1 || statusValue.GetConditions()[0].GetReason() != "HubUnavailable" {
+		t.Fatalf("status = %v, want Pending/HubUnavailable", statusValue)
+	}
+}
+
+func TestSubscriptionsStatusObserverReportsSavedToGitWhenNoHubRegistered(t *testing.T) {
+	ctx := context.Background()
+	observer, err := NewSubscriptionsStatusObserver(staticWorkloadClustersLister{}, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	if err != nil {
+		t.Fatalf("create status observer: %v", err)
+	}
+	statusValue, err := observer.Observe(ctx, "", testPrivateSubscription())
+	if err != nil {
+		t.Fatalf("observe Subscription status: %v", err)
+	}
+	if statusValue.GetPhase() != "Active" || len(statusValue.GetConditions()) != 2 || statusValue.GetConditions()[0].GetReason() != "SavedToGit" {
+		t.Fatalf("status = %v, want Active/SavedToGit", statusValue)
+	}
+}
+
+func TestSubscriptionsStatusObserverDropsStaleModelRefStatuses(t *testing.T) {
+	ctx := context.Background()
+	for name, lister := range map[string]workloadClustersLister{
+		"observations missing": staticWorkloadClustersLister{items: []*privatev1.WorkloadCluster{
+			maasHubWorkloadClusterWithObservations("hub-id", nil),
+		}},
+		"hub read fails": failingWorkloadClustersLister{err: context.DeadlineExceeded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			observer, err := NewSubscriptionsStatusObserver(lister, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+			if err != nil {
+				t.Fatalf("create status observer: %v", err)
+			}
+			subscription := testPrivateSubscription()
+			subscription.SetStatus(privatev1.SubscriptionStatus_builder{
+				Phase: "Active",
+				ModelRefStatuses: []*privatev1.ResourceRefStatus{privatev1.ResourceRefStatus_builder{
+					Name: "granite-3b", Ready: true,
+				}.Build()},
+			}.Build())
+			statusValue, err := observer.Observe(ctx, "hub-id", subscription)
+			if err != nil {
+				t.Fatalf("observe Subscription status: %v", err)
+			}
+			if len(statusValue.GetModelRefStatuses()) != 0 {
+				t.Fatalf("ModelRefStatuses = %v, want none when hub status cannot be read", statusValue.GetModelRefStatuses())
+			}
+		})
+	}
+}
+
 func TestSubscriptionsGitProjectorReconcilesAndDeletesProjection(t *testing.T) {
 	ctx := context.Background()
 	writer := gitops.NewMemoryWriter(map[string][]byte{modelDeploymentPath("granite-3b"): []byte("kind: Deployment\n")})

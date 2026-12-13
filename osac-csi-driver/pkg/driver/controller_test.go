@@ -13,6 +13,7 @@ import (
 	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -639,6 +640,18 @@ func TestCreateVolume_CreateError(t *testing.T) {
 	}
 }
 
+// notFoundWithReason returns a NotFound error from fulfillment carrying an
+// ErrorInfo detail.
+func notFoundWithReason(t *testing.T, reason, domain string) error {
+	t.Helper()
+	st, err := status.New(codes.NotFound, "internal detail from fulfillment").
+		WithDetails(&errdetails.ErrorInfo{Reason: reason, Domain: domain})
+	if err != nil {
+		t.Fatalf("attaching error details: %v", err)
+	}
+	return st.Err()
+}
+
 // A StorageClass naming a storage tier that does not exist gets a message
 // built by the driver from the tier the StorageClass names. Nothing from the
 // fulfillment error reaches the caller.
@@ -650,7 +663,7 @@ func TestCreateVolume_MissingTierNamesTheTier(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			vc := &mockVolumeClient{
 				createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
-					return nil, status.Error(codes.NotFound, "internal detail from fulfillment")
+					return nil, notFoundWithReason(t, "STORAGE_TIER_NOT_FOUND", "osac")
 				},
 			}
 			_, err := newTestController(vc).CreateVolume(context.Background(), &csi.CreateVolumeRequest{
@@ -660,6 +673,34 @@ func TestCreateVolume_MissingTierNamesTheTier(t *testing.T) {
 			})
 			assertCode(t, err, codes.NotFound)
 			if got, want := status.Convert(err).Message(), `storage tier "no-such-tier" not found`; got != want {
+				t.Fatalf("error message = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Only fulfillment's missing tier reason names the tier. A NotFound without
+// it, or with another reason or domain, keeps the generic message.
+func TestCreateVolume_NotFoundWithoutTierReasonStaysGeneric(t *testing.T) {
+	for name, fulfillmentErr := range map[string]error{
+		"no reason":      status.Error(codes.NotFound, "internal detail from fulfillment"),
+		"other reason":   notFoundWithReason(t, "VOLUME_CREATE_NOT_PERSISTED", "osac"),
+		"other domain":   notFoundWithReason(t, "STORAGE_TIER_NOT_FOUND", "example.com"),
+		"missing domain": notFoundWithReason(t, "STORAGE_TIER_NOT_FOUND", ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			vc := &mockVolumeClient{
+				createVolumeFn: func(_ context.Context, _ fulfillment.CreateVolumeParams) (*fulfillment.VolumeInfo, error) {
+					return nil, fulfillmentErr
+				},
+			}
+			_, err := newTestController(vc).CreateVolume(context.Background(), &csi.CreateVolumeRequest{
+				Name:               "pvc-123",
+				VolumeCapabilities: defaultCaps(),
+				Parameters:         map[string]string{"osac.tier": "gold"},
+			})
+			assertCode(t, err, codes.NotFound)
+			if got, want := status.Convert(err).Message(), "volume provisioning failed"; got != want {
 				t.Fatalf("error message = %q, want %q", got, want)
 			}
 		})

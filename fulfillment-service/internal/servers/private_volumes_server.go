@@ -31,7 +31,6 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/computeinstance"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
-	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -59,7 +58,6 @@ type PrivateVolumesServerBuilder struct {
 	metricsRegisterer prometheus.Registerer
 	tierResolver      TierResolverFunc
 	filterDesc        protoreflect.MessageDescriptor
-	diskImagesDao     *dao.GenericDAO[*privatev1.DiskImage]
 }
 
 var _ privatev1.VolumesServer = (*PrivateVolumesServer)(nil)
@@ -71,7 +69,6 @@ type PrivateVolumesServer struct {
 	generic          *GenericServer[*privatev1.Volume]
 	computeInstances *GenericServer[*privatev1.ComputeInstance]
 	tierResolver     TierResolverFunc
-	diskImagesDao    *dao.GenericDAO[*privatev1.DiskImage]
 }
 
 func NewPrivateVolumesServer() *PrivateVolumesServerBuilder {
@@ -124,18 +121,6 @@ func (b *PrivateVolumesServerBuilder) Build() (result *PrivateVolumesServer, err
 	// tierResolver is required only for the mutating Create path; the read-only public volumes
 	// server builds this delegate without one. Its absence is enforced in Create instead of here.
 
-	diskImagesDao := b.diskImagesDao
-	if diskImagesDao == nil {
-		diskImagesDao, err = dao.NewGenericDAO[*privatev1.DiskImage]().
-			SetLogger(b.logger).
-			SetTenancyLogic(b.tenancyLogic).
-			SetMetricsRegisterer(b.metricsRegisterer).
-			Build()
-		if err != nil {
-			return
-		}
-	}
-
 	generic, err := NewGenericServer[*privatev1.Volume]().
 		SetLogger(b.logger).
 		SetService(privatev1.Volumes_ServiceDesc.ServiceName).
@@ -163,7 +148,6 @@ func (b *PrivateVolumesServerBuilder) Build() (result *PrivateVolumesServer, err
 		generic:          generic,
 		computeInstances: computeInstances,
 		tierResolver:     b.tierResolver,
-		diskImagesDao:    diskImagesDao,
 	}
 	return
 }
@@ -221,23 +205,6 @@ func (s *PrivateVolumesServer) Create(ctx context.Context,
 
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _ *privatev1.Volume, candidate *privatev1.Volume) error {
-			// Resolve the disk image reference to its canonical form before
-			// storing, through the same shared resolution the ComputeInstance
-			// flow uses: a name-only reference selects the image by name
-			// within the volume's tenant, an identifier selects it directly.
-			// The stored reference always carries the resolved identifier,
-			// whatever form the writer sent.
-			if ref := candidate.GetSpec().GetDiskImage(); ref != nil {
-				diskImage, err := resolveDiskImageReference(ctx, s.diskImagesDao,
-					referenceScope{
-						tenant:  candidate.GetMetadata().GetTenant(),
-						project: candidate.GetMetadata().GetProject(),
-					}, ref, "")
-				if err != nil {
-					return err
-				}
-				candidate.GetSpec().SetDiskImage(canonicalDiskImageReference(diskImage))
-			}
 			inventory, err := computeinstance.IsComputeInstanceVolumeInventory(ctx,
 				func(ctx context.Context, id string) (*privatev1.ComputeInstance, error) {
 					var parent *privatev1.ComputeInstancesGetResponse
@@ -380,7 +347,7 @@ func (s *PrivateVolumesServer) applyVolumeUpdate(
 }
 
 // validateVolumeImmutability checks that immutable volume fields have not been changed.
-// storage_tier, size_gib, access_mode, topology, owner, disk_image, disk_key, supplied_hub, provider, and protocol
+// storage_tier, size_gib, access_mode, topology, owner, provider, and protocol
 // are immutable after creation because they are provisioned directly into the vendor CSI call and
 // cannot be modified post-creation.
 func validateVolumeImmutability(merged, existing *privatev1.Volume) error {
@@ -403,18 +370,6 @@ func validateVolumeImmutability(merged, existing *privatev1.Volume) error {
 	if !volumeOwnersEqual(merged.GetSpec(), existing.GetSpec()) {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.owner' is immutable and cannot be changed after creation")
-	}
-	if !proto.Equal(merged.GetSpec().GetDiskImage(), existing.GetSpec().GetDiskImage()) {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.disk_image' is immutable and cannot be changed after creation")
-	}
-	if merged.GetSpec().GetDiskKey() != existing.GetSpec().GetDiskKey() {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.disk_key' is immutable and cannot be changed after creation")
-	}
-	if merged.GetSpec().GetSuppliedHub() != existing.GetSpec().GetSuppliedHub() {
-		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.supplied_hub' is immutable and cannot be changed after creation")
 	}
 	if existing.GetStatus().GetProvider() != "" &&
 		merged.GetStatus().GetProvider() != existing.GetStatus().GetProvider() {

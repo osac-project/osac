@@ -139,7 +139,6 @@ message VolumeSpec {
       expression: "this.id != ''"
     }];
   }
-
 }
 
 // Represents the current operational state of a Volume.

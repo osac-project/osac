@@ -345,11 +345,8 @@ func (t *task) delete(ctx context.Context) (err error) {
 // selectHub assigns a hub to the volume. A volume whose owner is a
 // ComputeInstance inherits the hub of the owning instance — its Volume CR is
 // co-located with the owner's CR — and the reconcile fails closed while the
-// owner's hub cannot be resolved; any hub supplied by the writer is ignored
-// for such owners. For every other volume — an owner kind whose hub cannot
-// be calculated, or no owner at all — a hub supplied by the writer is
-// trusted; without one, the reconciler picks a hub randomly from the
-// available hubs (same as ComputeInstance).
+// owner's hub cannot be resolved. Every other volume gets a hub picked
+// randomly from the available hubs (same as ComputeInstance).
 func (t *task) selectHub(ctx context.Context) error {
 	t.hubId = t.volume.GetStatus().GetHub()
 	if t.hubId == "" {
@@ -359,8 +356,6 @@ func (t *task) selectHub(ctx context.Context) error {
 				return err
 			}
 			t.hubId = hubId
-		} else if supplied := t.volume.GetSpec().GetSuppliedHub(); supplied != "" {
-			t.hubId = supplied
 		} else {
 			response, err := t.r.hubsClient.List(ctx, privatev1.HubsListRequest_builder{}.Build())
 			if err != nil {
@@ -505,10 +500,6 @@ func (t *task) setFailed(err error) {
 
 // buildSpec maps the proto VolumeSpec to the osac-operator CRD VolumeSpec.
 // Access mode is converted from the proto enum to the CRD typed string.
-// disk_key is projected so the Volume controller can derive the DataVolume
-// name with the owner arm; supplied_hub is deliberately not projected — it
-// is fulfillment-internal routing input, consumed by hub selection, and the
-// operator never reads it.
 func (t *task) buildSpec() osacv1alpha1.VolumeSpec {
 	var topology *osacv1alpha1.VolumeTopology
 	if source := t.volume.GetSpec().GetTopology(); source != nil {
@@ -526,8 +517,6 @@ func (t *task) buildSpec() osacv1alpha1.VolumeSpec {
 		Topology:        topology,
 		ComputeInstance: protoComputeInstanceRefToCRD(t.volume.GetSpec().GetComputeInstance()),
 		Cluster:         protoClusterRefToCRD(t.volume.GetSpec().GetCluster()),
-		DiskKey:         t.volume.GetSpec().GetDiskKey(),
-		DiskImage:       protoDiskImageToCRD(t.volume.GetSpec().GetDiskImage()),
 	}
 }
 
@@ -552,20 +541,6 @@ func protoClusterRefToCRD(source *privatev1.ClusterLocalReference) *osacv1alpha1
 	return &osacv1alpha1.ClusterLocalReference{
 		ID:   source.GetId(),
 		Name: source.GetName(),
-	}
-}
-
-// protoDiskImageToCRD converts the proto DiskImageReference to the CRD
-// DiskImageReference. The legacy `shared` selector is not projected: it is
-// stripped before the record is persisted, so it is always false here.
-func protoDiskImageToCRD(source *privatev1.DiskImageReference) *osacv1alpha1.DiskImageReference {
-	if source == nil {
-		return nil
-	}
-	return &osacv1alpha1.DiskImageReference{
-		ID:      source.GetId(),
-		Name:    source.GetName(),
-		Project: source.GetProject(),
 	}
 }
 

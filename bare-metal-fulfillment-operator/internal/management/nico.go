@@ -118,6 +118,8 @@ func NewNICoManagementClient(_ context.Context, cfg *Config) (Client, error) {
 }
 
 func (c *NICoManagementClient) Capabilities() ProviderCapabilities {
+	// TODO: NICo has firmware APIs but the current design excludes
+	// firmware/BIOS management; revisit when a design task adds it.
 	return ProviderCapabilities{SecureBoot: SecureBootSupportUnsupported}
 }
 

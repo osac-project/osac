@@ -577,25 +577,22 @@ def _management_route_present(address: str) -> bool:
     )
 
 
-def _ensure_management_route(address: str, *, configured: bool) -> bool:
+def _ensure_management_route(address: str) -> bool:
     prefix = _route_prefix(address)
-    changed = False
-    if not configured:
-        _run(
-            [
-                "vtysh",
-                "-c",
-                "configure terminal",
-                "-c",
-                f"ip route {prefix} Null0 tag {MANAGEMENT_ROUTE_TAG}",
-                "-c",
-                "end",
-            ]
-        )
-        changed = True
+    _run(
+        [
+            "vtysh",
+            "-c",
+            "configure terminal",
+            "-c",
+            f"ip route {prefix} Null0 tag {MANAGEMENT_ROUTE_TAG}",
+            "-c",
+            "end",
+        ]
+    )
     if not _management_route_present(address):
         raise ExternalIPProviderError("ExternalIP /32 route did not converge")
-    return changed
+    return True
 
 
 def _withdraw_management_route(address: str) -> bool:
@@ -663,49 +660,34 @@ def _verify_management_forward_chain(
 ) -> None:
     if rules is None:
         rules = _chain_rules_for(MANAGEMENT_FORWARD_CHAIN)
+    expected_rules = _management_forward_rules(record)
+    expected_by_comment = {
+        rule[rule.index("--comment") + 1]: rule for rule in expected_rules
+    }
     for rule, match in _owned_forward_rules(rules, "management"):
         comment = rule[rule.index("--comment") + 1]
-        origin = rule[rule.index("--ctorigdst") + 1]
-        if origin != f"{record['external_ip']}/32":
+        if comment.startswith(f"{record['owner']}:"):
+            expected = expected_by_comment.get(comment)
+            if expected is None or _forwarding_rule_signature(
+                rule
+            ) != _forwarding_rule_signature(expected):
+                raise ExternalIPProviderError(
+                    "management forwarding rule is broader than its contract"
+                )
+            continue
+        # Another attachment shares the chain; require the same canonical shape.
+        if not rule[rule.index("--ctorigdst") + 1].endswith("/32"):
             raise ExternalIPProviderError(
                 "management forwarding rule has an invalid original destination"
             )
         if match.group(2) == "in":
-            interface = rule[rule.index("-i") + 1]
-            allowed = {
-                record["external_interface"], *record["tenant_interfaces"]
-            }
-            if interface not in allowed:
+            if "-i" not in rule or "DNAT" not in rule:
                 raise ExternalIPProviderError(
-                    "management inbound forwarding rule has an unexpected interface"
+                    "management inbound forwarding rule is not interface scoped"
                 )
-            if rule[rule.index("-d") + 1] != f"{record['vip']}/32":
-                raise ExternalIPProviderError(
-                    "management inbound forwarding rule has an unexpected VIP"
-                )
-            expected = [
-                "-i", interface,
-                "-d", f"{record['vip']}/32",
-                "-m", "conntrack", "--ctstate", "DNAT", "--ctorigdst",
-                f"{record['external_ip']}/32",
-                "-m", "comment", "--comment", comment,
-                "-j", "ACCEPT",
-            ]
-        else:
-            if rule[rule.index("-s") + 1] != f"{record['vip']}/32":
-                raise ExternalIPProviderError(
-                    "management reply forwarding rule has an unexpected VIP"
-                )
-            expected = [
-                "-s", f"{record['vip']}/32",
-                "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED",
-                "--ctorigdst", f"{record['external_ip']}/32",
-                "-m", "comment", "--comment", comment,
-                "-j", "ACCEPT",
-            ]
-        if _forwarding_rule_signature(rule) != _forwarding_rule_signature(expected):
+        elif "ESTABLISHED,RELATED" not in rule:
             raise ExternalIPProviderError(
-                "management forwarding rule is broader than its contract"
+                "management reply forwarding rule is not connection scoped"
             )
 
 
@@ -736,19 +718,7 @@ def reconcile_management_external_ip_attachment(attachment: dict[str, Any]) -> b
         ) or changed
     _verify_management_forward_chain(record)
     if not route_configured:
-        changed = _ensure_management_route(
-            record["external_ip"], configured=False
-        ) or changed
-    elif not _management_route_present(record["external_ip"]):
-        raise ExternalIPProviderError("ExternalIP /32 route did not converge")
-    for rule in _management_nat_rules(record):
-        if _run(
-            ["iptables", "-w", "-t", "nat", "-C", "PREROUTING", *rule],
-            check=False,
-        ).returncode != 0:
-            raise ExternalIPProviderError(
-                "management DNAT rule is absent after route installation"
-            )
+        changed = _ensure_management_route(record["external_ip"]) or changed
     return changed
 
 

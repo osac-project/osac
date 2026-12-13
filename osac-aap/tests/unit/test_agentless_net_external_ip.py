@@ -344,7 +344,7 @@ def test_management_attach_uses_host_and_publishes_the_route_last(monkeypatch):
     monkeypatch.setattr(
         external_ip,
         "_ensure_management_route",
-        lambda address, *, configured: events.append(("route", address)) or True,
+        lambda address: events.append(("route", address)) or True,
     )
     monkeypatch.setattr(
         external_ip,
@@ -411,9 +411,7 @@ def test_management_attach_retry_keeps_the_existing_route(monkeypatch):
     monkeypatch.setattr(
         external_ip,
         "_ensure_management_route",
-        lambda address, *, configured: pytest.fail(
-            "existing owned route must not be re-added"
-        ),
+        lambda address: pytest.fail("existing owned route must not be re-added"),
     )
     monkeypatch.setattr(
         external_ip,
@@ -533,7 +531,9 @@ def test_management_forward_chain_rejects_a_broad_accept(monkeypatch):
     with pytest.raises(
         external_ip.ExternalIPProviderError, match="owner comment"
     ):
-        external_ip._verify_management_forward_chain(management_attachment())
+        external_ip._verify_management_forward_chain(
+            external_ip._management_record(management_attachment())
+        )
 
 
 def test_management_preflight_rejects_a_local_management_vip(monkeypatch):

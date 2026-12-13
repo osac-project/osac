@@ -563,9 +563,6 @@ def cleanup_chain_if_empty(
         return False
     prefix = iptables_prefix(table, namespace)
     hook = ["-j", chain]
-    parent_rules = iptables_chain_rules(
-        runner, table, parent_chain, namespace=namespace
-    )
     remove_repeated_rule(
         runner,
         [*prefix, "-C", parent_chain, *hook],

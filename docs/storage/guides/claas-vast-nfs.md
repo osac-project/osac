@@ -541,6 +541,9 @@ the controller on the hub.
 - NFS only. VAST block tiers are not offered on CLaaS clusters.
 - Network isolation between tenants is the CSP's to set up on VAST and on the
   network. A tenant is cluster admin on its own hosted cluster.
+- OSAC keeps tenants apart, not the clusters of one tenant. A static PV that
+  names a volume of another cluster of the same tenant can mount that volume,
+  and with `reclaimPolicy: Delete` deleting the PV deletes the volume.
 
 ## See also
 

@@ -6,7 +6,6 @@ import {
   Flex,
   FlexItem,
   Icon,
-  Label,
   Stack,
   StackItem,
   Title,
@@ -111,20 +110,6 @@ const ClusterAddOnOperatorStatus = ({ status, reference }: ClusterAddOnOperatorS
             {operator?.description && (
               <StackItem>
                 <Content component="p">{operator.description}</Content>
-              </StackItem>
-            )}
-            {operator && operator.dependencies.length > 0 && (
-              <StackItem>
-                <Flex spaceItems={{ default: 'spaceItemsXs' }} flexWrap={{ default: 'wrap' }}>
-                  <FlexItem>{t('Includes')}:</FlexItem>
-                  {operator.dependencies.map((dependency) => (
-                    <FlexItem key={dependency.id || dependency.name}>
-                      <Label color="purple" isCompact>
-                        {dependency.name || dependency.id}
-                      </Label>
-                    </FlexItem>
-                  ))}
-                </Flex>
               </StackItem>
             )}
             {reference?.id && isLoading && (

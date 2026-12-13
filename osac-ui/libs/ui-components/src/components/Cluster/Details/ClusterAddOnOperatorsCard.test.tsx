@@ -35,7 +35,7 @@ const operator = create(AddOnOperatorSchema, {
   description: 'Installs GPU workloads',
   minOcpVersion: '4.17',
   maxOcpVersion: '4.19',
-  dependencies: [{ name: 'certificate-operator' }, { name: 'logging-operator' }],
+  dependencies: [{ name: 'certificate-operator' }],
   exclusions: [{ name: 'legacy-gpu' }],
 });
 
@@ -162,14 +162,10 @@ describe('cluster add-on operator outcomes', () => {
     await screen.findByRole('heading', { name: 'GPU Operator' });
     const row = screen.getByRole('article', { name: 'GPU Operator' });
     expect(screen.getByText('Installs GPU workloads')).toBeInTheDocument();
-    expect(within(row).getAllByText('Includes:')).toHaveLength(1);
-    expect(within(row).getByText('certificate-operator')).toBeInTheDocument();
-    expect(within(row).getByText('logging-operator')).toBeInTheDocument();
+    expect(within(row).queryByText('Includes:')).not.toBeInTheDocument();
+    expect(within(row).queryByText('certificate-operator')).not.toBeInTheDocument();
     expect(within(row).queryByText(/OpenShift compatibility/)).not.toBeInTheDocument();
     expect(within(row).queryByText(/Excludes/)).not.toBeInTheDocument();
-    expect(within(row).getByText('certificate-operator').closest('.pf-v6-c-label')).toHaveClass(
-      'pf-m-purple',
-    );
     expect(
       unary.mock.calls.filter(([method]) => method === AddOnOperators.method.get),
     ).toHaveLength(1);

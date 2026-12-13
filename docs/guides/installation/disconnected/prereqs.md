@@ -191,6 +191,7 @@ the reviewed IDMS with a server-enforced precondition; do not patch a live IDMS
 from this prerequisite role:
 
 ```bash
+set -euo pipefail
 IDMS_NAME=idms-oc-mirror
 oc get idms "$IDMS_NAME" -o json |
   jq --arg m "<mirror-registry>/sclorg/postgresql-18-c10s" '
@@ -199,13 +200,20 @@ oc get idms "$IDMS_NAME" -o json |
       "mirrors": [$m],
       "mirrorSourcePolicy": "NeverContactSource"
     }] | del(.status)' |
-  oc replace -f -
+  oc replace -f - || {
+    echo "ERROR: IDMS replace failed; re-read and re-review before retrying" >&2
+    exit 1
+  }
 
 # Re-run the source check after the write and stop on failure.
-set -o pipefail
-oc get idms "$IDMS_NAME" -o json | jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
-  'any(.spec.imageDigestMirrors[]?; .source == $s)' >/dev/null || {
-    echo "ERROR: quay.io/sclorg/postgresql-18-c10s digest mapping missing after replace" >&2
+oc get idms "$IDMS_NAME" -o json |
+  jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
+    --arg m "<mirror-registry>/sclorg/postgresql-18-c10s" \
+    'any(.spec.imageDigestMirrors[]?;
+         .source == $s and
+         .mirrorSourcePolicy == "NeverContactSource" and
+         any(.mirrors[]?; . == $m))' >/dev/null || {
+    echo "ERROR: reviewed quay.io/sclorg/postgresql-18-c10s mapping missing after replace" >&2
     exit 1
   }
 ```

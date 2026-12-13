@@ -81,41 +81,54 @@ func NewAuditConsumer() *AuditConsumerBuilder {
 	return &AuditConsumerBuilder{}
 }
 
+// SetLogger sets the logger used by the audit consumer. This is mandatory.
 func (b *AuditConsumerBuilder) SetLogger(value *slog.Logger) *AuditConsumerBuilder {
 	b.logger = value
 	return b
 }
 
+// SetPool sets the database connection pool used to create transactions for persisting audit records. This is mandatory.
 func (b *AuditConsumerBuilder) SetPool(value *pgxpool.Pool) *AuditConsumerBuilder {
 	b.pool = value
 	return b
 }
 
+// SetBrokers sets the Kafka broker addresses used for topic discovery and consumption. This is mandatory and must
+// contain at least one address.
 func (b *AuditConsumerBuilder) SetBrokers(value []string) *AuditConsumerBuilder {
 	b.brokers = value
 	return b
 }
 
+// SetConfig sets the Sarama configuration used for topic discovery and consumption. This is mandatory.
 func (b *AuditConsumerBuilder) SetConfig(value *sarama.Config) *AuditConsumerBuilder {
 	b.config = value
 	return b
 }
 
+// SetTopicPrefix sets the prefix used to discover audit topics. The suffix must match the record's owning tenant.
+// This is mandatory and must not be empty.
 func (b *AuditConsumerBuilder) SetTopicPrefix(value string) *AuditConsumerBuilder {
 	b.topicPrefix = value
 	return b
 }
 
+// SetGroupID sets the Kafka consumer group ID used to coordinate consumption and track offsets. This is mandatory
+// and must not be empty.
 func (b *AuditConsumerBuilder) SetGroupID(value string) *AuditConsumerBuilder {
 	b.groupID = value
 	return b
 }
 
+// SetTopicDiscoveryBackoff sets the delay before rediscovering topics when discovery fails, no audit topics exist,
+// or a consumption session returns a retryable error. This is mandatory and must be positive.
 func (b *AuditConsumerBuilder) SetTopicDiscoveryBackoff(value time.Duration) *AuditConsumerBuilder {
 	b.topicDiscoveryBackoff = value
 	return b
 }
 
+// SetSessionLimit sets the timeout for each consumption session, after which audit topics are rediscovered.
+// This is mandatory and must be positive.
 func (b *AuditConsumerBuilder) SetSessionLimit(value time.Duration) *AuditConsumerBuilder {
 	b.sessionLimit = value
 	return b

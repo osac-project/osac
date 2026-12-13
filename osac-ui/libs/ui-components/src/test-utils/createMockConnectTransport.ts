@@ -369,16 +369,33 @@ const matchesVirtualNetworkScopeFilter = (
   return matchesStringEqualityFilter(filter, 'this.spec.virtual_network.id', virtualNetwork);
 };
 
+const nameContainsSearchTerm = (filter: string | undefined): string | undefined => {
+  const searchLiteral = filter?.match(/this\.metadata\.name\.contains\(("(?:\\.|[^"\\])*")\)/)?.[1];
+  return searchLiteral ? (JSON.parse(searchLiteral) as string) : undefined;
+};
+
 const matchesNameContainsFilter = (
   filter: string | undefined,
   name: string | undefined,
 ): boolean => {
-  const searchLiteral = filter?.match(/this\.metadata\.name\.contains\(("(?:\\.|[^"\\])*")\)/)?.[1];
-  if (!searchLiteral) {
+  const search = nameContainsSearchTerm(filter);
+  return search === undefined || (name ?? '').includes(search);
+};
+
+/**
+ * Matches the virtual network search, which accepts a name or a CIDR:
+ * `(this.metadata.name.contains(q) || this.spec.ipv4_cidr.contains(q))`.
+ */
+const matchesNameOrCidrContainsFilter = (
+  filter: string | undefined,
+  name: string | undefined,
+  cidr: string | undefined,
+): boolean => {
+  const search = nameContainsSearchTerm(filter);
+  if (search === undefined || (name ?? '').includes(search)) {
     return true;
   }
-  const search = JSON.parse(searchLiteral) as string;
-  return (name ?? '').includes(search);
+  return /this\.spec\.ipv4_cidr\.contains\(/.test(filter ?? '') && (cidr ?? '').includes(search);
 };
 
 const matchesMetadataProjectFilter = (
@@ -1091,7 +1108,12 @@ export const createMockConnectTransport = (
               matchesIdInFilter(req.filter, item.id) &&
               matchesReadyStateFilter(req.filter, item.status?.state) &&
               matchesVirtualNetworkScopeFilter(req.filter, undefined) &&
-              matchesNameContainsFilter(req.filter, item.metadata?.name) &&
+              matchesNameOrCidrContainsFilter(
+                req.filter,
+                item.metadata?.name,
+                item.spec?.ipv4Cidr,
+              ) &&
+              matchesMetadataProjectFilter(req.filter, item.metadata?.project) &&
               matchesStatusStateInFilter(req.filter, item.status?.state),
           );
           const total = items.length;

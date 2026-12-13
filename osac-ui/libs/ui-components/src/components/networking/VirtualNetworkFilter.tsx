@@ -12,6 +12,8 @@ interface VirtualNetworkFilterProps {
   virtualNetworks: readonly VirtualNetwork[];
   selectedId: string;
   onChange: (virtualNetworkId: string) => void;
+  /** Lets a caller load the option list lazily when the filter is first opened. */
+  onOpen?: () => void;
 }
 
 /** URL-backed `All virtual networks` filter shared by the list page toolbar. */
@@ -19,6 +21,7 @@ const VirtualNetworkFilter = ({
   virtualNetworks,
   selectedId,
   onChange,
+  onOpen,
 }: VirtualNetworkFilterProps) => {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
@@ -39,7 +42,12 @@ const VirtualNetworkFilter = ({
         toggle={(toggleRef) => (
           <MenuToggle
             ref={toggleRef}
-            onClick={() => setIsOpen((open) => !open)}
+            onClick={() => {
+              if (!isOpen) {
+                onOpen?.();
+              }
+              setIsOpen((open) => !open);
+            }}
             isExpanded={isOpen}
             aria-label={t('Filter by virtual network')}
           >

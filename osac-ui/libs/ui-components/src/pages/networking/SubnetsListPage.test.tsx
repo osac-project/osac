@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Subnet, VirtualNetwork } from '@osac/types';
 import { SubnetState, VirtualNetworkState } from '@osac/types';
-import { buildSubnetListFilter } from '@osac/ui-components/components/networking/subnet-list-utils';
+import { buildNetworkingListFilter } from '@osac/ui-components/components/networking/virtual-network-list-utils';
 
 import { SubnetsListPage } from './SubnetsListPage';
 import { renderWithProviders } from '../../test-utils/TestProviders';
@@ -136,7 +136,7 @@ describe('SubnetsListPage', () => {
     await user.type(screen.getByRole('textbox', { name: 'Search subnets by name' }), 'web');
 
     await waitFor(() => {
-      expect(lastFilter).toBe(buildSubnetListFilter(undefined, 'web'));
+      expect(lastFilter).toBe(buildNetworkingListFilter(undefined, 'web'));
       expect(screen.queryByText('db-a')).not.toBeInTheDocument();
     });
     expect(screen.getByText('web-a')).toBeInTheDocument();

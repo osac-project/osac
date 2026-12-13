@@ -54,36 +54,7 @@ storage system enforces data isolation.
 
 The diagram shows how the control path and datapath fit together:
 
-```mermaid
-flowchart LR
-  subgraph tenant["Tenant cluster"]
-    workload["Pod or VM"]
-    claim["PVC and StorageClass"]
-    osacController["OSAC CSI controller"]
-    osacNode["OSAC CSI node plugin"]
-    vendorNode["Vendor CSI node plugin"]
-  end
-
-  subgraph control["OSAC control plane"]
-    fulfillment["Fulfillment<br/>tenant/project scope<br/>policy, quota, audit, records"]
-    operator["OSAC operator"]
-    credentials["Storage credentials<br/>kept in OSAC management"]
-  end
-
-  subgraph provider["Storage provider"]
-    vendorController["Vendor CSI controller"]
-    boundary["Tenant or project storage boundary"]
-    array[("Shared storage array")]
-  end
-
-  workload --> claim --> osacController
-  osacController -->|tenant/project-scoped request| fulfillment --> operator
-  credentials -.-> operator
-  operator -->|CSI control operations| vendorController
-  vendorController -->|Provision or delete| boundary --> array
-  osacNode --> vendorNode -->|Establish data access| boundary
-  workload -->|Read and write directly| array
-```
+![OSAC CSI control and data paths](csi-driver-control-data-path.png)
 
 ## CaaS components and flow
 

@@ -82,48 +82,37 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	return renderDiskImage(c.console, matched)
+	renderDiskImage(c.console, matched)
+
+	return nil
 }
 
-func renderDiskImage(w io.Writer, di *publicv1.DiskImage) error {
+func renderDiskImage(w io.Writer, di *publicv1.DiskImage) {
 	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 
-	if _, err := fmt.Fprintf(writer, "Name:\t%s\n", di.GetMetadata().GetName()); err != nil {
-		return err
-	}
+	fmt.Fprintf(writer, "Name:\t%s\n", di.GetMetadata().GetName())
 
 	spec := di.GetSpec()
 	if spec != nil {
 		sourceType := strings.TrimPrefix(spec.GetSourceType().String(), "SOURCE_TYPE_")
-		if _, err := fmt.Fprintf(writer, "Source Type:\t%s\n", sourceType); err != nil {
-			return err
-		}
-		if _, err := fmt.Fprintf(writer, "Source Ref:\t%s\n", spec.GetSourceRef()); err != nil {
-			return err
-		}
+		fmt.Fprintf(writer, "Source Type:\t%s\n", sourceType)
+
+		fmt.Fprintf(writer, "Source Ref:\t%s\n", spec.GetSourceRef())
 		if spec.HasSha256Digest() {
-			if _, err := fmt.Fprintf(writer, "SHA-256 Digest:\t%s\n", spec.GetSha256Digest()); err != nil {
-				return err
-			}
+			fmt.Fprintf(writer, "SHA-256 Digest:\t%s\n", spec.GetSha256Digest())
 		}
 
 		guestOsFamily := strings.TrimPrefix(spec.GetGuestOsFamily().String(), "GUEST_OS_FAMILY_")
-		if _, err := fmt.Fprintf(writer, "Guest OS Family:\t%s\n", guestOsFamily); err != nil {
-			return err
-		}
+		fmt.Fprintf(writer, "Guest OS Family:\t%s\n", guestOsFamily)
 
 		archStrings := make([]string, len(spec.GetArchitecture()))
 		for i, a := range spec.GetArchitecture() {
 			archStrings[i] = strings.ToLower(strings.TrimPrefix(a.String(), "ARCHITECTURE_"))
 		}
-		if _, err := fmt.Fprintf(writer, "Architecture:\t%s\n", strings.Join(archStrings, ", ")); err != nil {
-			return err
-		}
+		fmt.Fprintf(writer, "Architecture:\t%s\n", strings.Join(archStrings, ", "))
 
 		lifecycle := strings.TrimPrefix(spec.GetLifecycle().String(), "DISK_IMAGE_LIFECYCLE_")
-		if _, err := fmt.Fprintf(writer, "Lifecycle:\t%s\n", lifecycle); err != nil {
-			return err
-		}
+		fmt.Fprintf(writer, "Lifecycle:\t%s\n", lifecycle)
 
 		secureBoot := "not declared (incompatible)"
 		if spec.HasUefiSecureBootCompatible() {
@@ -133,24 +122,23 @@ func renderDiskImage(w io.Writer, di *publicv1.DiskImage) error {
 				secureBoot = "incompatible"
 			}
 		}
-		if _, err := fmt.Fprintf(writer, "UEFI Secure Boot:\t%s\n", secureBoot); err != nil {
-			return err
-		}
+		fmt.Fprintf(writer, "UEFI Secure Boot:\t%s\n", secureBoot)
 
-		dep := spec.GetDeprecation()
-		if ts := dep.GetDeprecationTimestamp(); ts != nil {
-			if _, err := fmt.Fprintf(writer, "Deprecated At:\t%s\n", ts.AsTime().Format(time.RFC3339)); err != nil {
-				return err
-			}
-		}
-		if ts := dep.GetObsolescenceTimestamp(); ts != nil {
-			if _, err := fmt.Fprintf(writer, "Obsolete At:\t%s\n", ts.AsTime().Format(time.RFC3339)); err != nil {
-				return err
+		if dep := spec.GetDeprecation(); dep != nil {
+			hasContent := dep.GetDeprecationTimestamp() != nil ||
+				dep.GetObsolescenceTimestamp() != nil
+			if hasContent {
+				if ts := dep.GetDeprecationTimestamp(); ts != nil {
+					fmt.Fprintf(writer, "Deprecated At:\t%s\n", ts.AsTime().Format(time.RFC3339))
+				}
+				if ts := dep.GetObsolescenceTimestamp(); ts != nil {
+					fmt.Fprintf(writer, "Obsolete At:\t%s\n", ts.AsTime().Format(time.RFC3339))
+				}
 			}
 		}
 	}
 
-	return writer.Flush()
+	writer.Flush()
 }
 
 const shortHelp = `Describe a disk image`

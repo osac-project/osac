@@ -53,10 +53,10 @@ To change a VM's InstanceType after creation, see [Resizing a VM](computeinstanc
 - At least one storage tier is available to the tenant. Each disk must receive
   a tier directly or through a catalog item or template default.
 
-VMs can boot from a registry DiskImage or a standalone QCOW2 registered as
-`http-url`. The CDI importer must be able to reach the URL from the VM cluster.
-Use a trusted image URL: registration requires a SHA-256 digest, but CDI does not
-verify it during VM import.
+VMs can boot from a registry DiskImage or a standalone, uncompressed QCOW2 registered as
+`http-url`. CDI verifies the SHA-256 digest of the served file; a mismatch prevents boot.
+HTTP imports require target CDI `spec.source.http.checksum` support (upstream 1.65+ or downstream equivalent).
+The importer must reach the URL from the VM namespace. Registry images retain node pulls.
 
 ---
 

@@ -41,7 +41,10 @@
   ansible.builtin.set_fact:
     vm_root_disk_source: >-
       {{
-        dict(http=dict(url=vm_image_source))
+        dict(http=dict(
+          url=vm_image_source,
+          checksum='sha256:' ~ (compute_instance.spec.image.sha256Digest | lower),
+        ))
         if (compute_instance.spec.image.sourceType | default('registry')) == 'http-url'
         else dict(registry=dict(
           url='docker://' ~ (vm_image_source | regex_replace('^(docker://)+', '')),

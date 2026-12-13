@@ -161,6 +161,11 @@ spec:
               image:
                 description: Image defines the VM image configuration
                 properties:
+                  sha256Digest:
+                    description: SHA256Digest is the expected digest of the downloaded
+                      image.
+                    pattern: ^[0-9a-fA-F]{64}$
+                    type: string
                   sourceRef:
                     description: |-
                       SourceRef is the OCI image reference or HTTP(S) URL for the VM.
@@ -180,6 +185,8 @@ spec:
                 x-kubernetes-validations:
                 - message: image is immutable
                   rule: self == oldSelf
+                - message: sha256Digest is required for HTTP images
+                  rule: self.sourceType != 'http-url' || has(self.sha256Digest)
               memoryGiB:
                 description: MemoryGiB is the memory in gibibytes
                 format: int32

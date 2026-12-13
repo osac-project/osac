@@ -35,7 +35,8 @@ const (
 	ImageSourceTypeHTTPURL ImageSourceType = "http-url"
 )
 
-// ImageSpec defines the VM image configuration
+// ImageSpec defines the VM image configuration.
+// +kubebuilder:validation:XValidation:rule="self.sourceType != 'http-url' || has(self.sha256Digest)",message="sha256Digest is required for HTTP images"
 type ImageSpec struct {
 	// SourceType specifies the type of image source.
 	// +kubebuilder:validation:Required
@@ -46,6 +47,11 @@ type ImageSpec struct {
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	SourceRef string `json:"sourceRef"`
+
+	// SHA256Digest is the expected digest of the downloaded image.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9a-fA-F]{64}$`
+	SHA256Digest string `json:"sha256Digest,omitempty"`
 }
 
 // DiskSpec defines disk configuration

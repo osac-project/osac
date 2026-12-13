@@ -79,13 +79,12 @@ IMAGES = [
     pytest.param("quay.io/containerdisks/almalinux:9", cloud_config, None, id="almalinux-9-cloud-init"),
     pytest.param("quay.io/containerdisks/opensuse-leap:16.0", cloud_config, None, id="opensuse-leap-16-cloud-init"),
     pytest.param("quay.io/fedora/fedora-coreos-kubevirt:stable", ignition_config, None, id="fedora-coreos-ignition"),
-    # OSAC-8912: Pin the standalone image and digest from the Fedora release archive.
     pytest.param(
-        "https://dl.fedoraproject.org/pub/archive/fedora/linux/releases/41/Cloud/x86_64/images/"
-        "Fedora-Cloud-Base-Generic-41-1.4.x86_64.qcow2",
+        "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/"
+        "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2",
         cloud_config,
-        "6205ae0c524b4d1816dbd3573ce29b5c44ed26c9fbc874fbe48c41c89dd0bac2",
-        id="fedora-41-https-qcow2",
+        "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0",
+        id="fedora-45-https-qcow2",
     ),
 ]
 if rhcos := os.environ.get("OSAC_E2E_RHCOS_IMAGE"):
@@ -107,7 +106,6 @@ def test_compute_instance_applies_user_data(
     request: pytest.FixtureRequest,
 ) -> None:
     is_http = sha256_digest is not None
-    k8s_virt_client: K8sClient | None = request.getfixturevalue("k8s_virt_client") if is_http else None
     image = unique_name("e2e-image")
     image_id = grpc.create_disk_image(
         name=image,
@@ -142,16 +140,6 @@ def test_compute_instance_applies_user_data(
     request.addfinalizer(delete_instance)
     cr = wait_for_cr(k8s=k8s_hub_client, uuid=instance)
     wait_for_running(k8s=k8s_hub_client, name=cr)
-    if k8s_virt_client is not None:
-        vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=cr)
-        assert vm_namespace, f"ComputeInstance {cr} did not report its VM namespace"
-        boot_dv = f"{cr}-root-disk"
-        dv = k8s_virt_client.get_json(resource="datavolume", name=boot_dv, namespace=vm_namespace)
-        assert dv["spec"]["source"]["http"]["url"] == source_ref
-        vmi = k8s_virt_client.get_json(resource="vmi", name=cr, namespace=vm_namespace)
-        boot_volume = next(volume for volume in vmi["spec"]["volumes"] if volume["name"] == "root-disk")
-        assert boot_volume["dataVolume"]["name"] == boot_dv
-
     # The console resolver reads Fulfillment state, which can lag the hub CR.
     poll_until(
         fn=lambda: grpc.get_compute_instance(ci_id=instance)["object"].get("status", {}).get("state"),

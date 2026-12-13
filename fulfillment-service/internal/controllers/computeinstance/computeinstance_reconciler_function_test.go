@@ -258,7 +258,7 @@ var _ = Describe("buildSpec", func() {
 		})
 
 		DescribeTable("Projects the resolved DiskImage to the CRD spec", func(sourceType privatev1.SourceType, sourceRef string,
-			guestOS privatev1.GuestOSFamily, wantSourceType, wantGuestOS string,
+			guestOS privatev1.GuestOSFamily, wantSourceType, wantGuestOS string, digest *string,
 		) {
 			ctx := context.Background()
 			ctrl := gomock.NewController(GinkgoT())
@@ -304,6 +304,7 @@ var _ = Describe("buildSpec", func() {
 							SourceType:    sourceType,
 							SourceRef:     sourceRef,
 							GuestOsFamily: guestOS,
+							Sha256Digest:  digest,
 						}.Build(),
 					}.Build(),
 				}.Build(), nil)
@@ -334,11 +335,17 @@ var _ = Describe("buildSpec", func() {
 			Expect(spec.GuestOSFamily).To(Equal(wantGuestOS))
 			Expect(string(spec.Image.SourceType)).To(Equal(wantSourceType))
 			Expect(spec.Image.SourceRef).To(Equal(sourceRef))
+			if digest == nil {
+				Expect(spec.Image.SHA256Digest).To(BeEmpty())
+			} else {
+				Expect(spec.Image.SHA256Digest).To(Equal(*digest))
+			}
 		},
 			Entry("registry Windows image", privatev1.SourceType_SOURCE_TYPE_REGISTRY, "quay.io/osac/win2022:latest",
-				privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, "registry", "windows"),
+				privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, "registry", "windows", (*string)(nil)),
 			Entry("HTTPS Linux image", privatev1.SourceType_SOURCE_TYPE_HTTP_URL, "https://images.example.com/fedora.qcow2",
-				privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, "http-url", "linux"),
+				privatev1.GuestOSFamily_GUEST_OS_FAMILY_LINUX, "http-url", "linux",
+				new("0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF")),
 		)
 
 		It("Returns error when DiskImage Get fails", func() {

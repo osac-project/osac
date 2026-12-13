@@ -510,7 +510,8 @@ enum ClusterConditionType {
   CLUSTER_CONDITION_TYPE_WORKERS_READY = 8;
 
   // Indicates whether a new cluster upgrade request may be admitted.
-  CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE = 9;}
+  CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE = 9;
+}
 
 // A group of worker nodes that can be scaled independently.
 message ClusterNodeSet {

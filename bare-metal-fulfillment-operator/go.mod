@@ -3,6 +3,7 @@ module github.com/osac-project/osac/bare-metal-fulfillment-operator
 go 1.26.10
 
 require (
+	github.com/NVIDIA/infra-controller/rest-api/sdk/standard v0.0.0-20261125154658-214110370749
 	github.com/go-logr/logr v1.4.4
 	github.com/google/cel-go v0.30.0
 	github.com/google/uuid v1.6.0

@@ -3,6 +3,9 @@ import { useSearchParams } from 'react-router-dom';
 
 export const SEARCH_PARAM = 'search';
 
+/** Accept any non-empty URL segment; resource lists resolve labels only. */
+export const isNonEmptyArrayPageFilterValue = (value: string): value is string => value.length > 0;
+
 export const serializePageFilter = (filters: string[]): string | null =>
   filters.length > 0 ? filters.join(',') : null;
 

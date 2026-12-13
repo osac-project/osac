@@ -811,6 +811,7 @@ func setupStorageController(mgr mcmanager.Manager, grpcConn grpc.ClientConnInter
 		pollInterval,
 		maxJobHistory,
 	)
+	reconciler.CSIInstallEnabled = csiInstallEnabled()
 	if grpcConn != nil {
 		reconciler.BackendsClient = privatev1.NewStorageBackendsClient(grpcConn)
 		reconciler.TiersClient = privatev1.NewStorageTiersClient(grpcConn)

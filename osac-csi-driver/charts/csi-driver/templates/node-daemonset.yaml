@@ -1,3 +1,5 @@
+{{- if include "csi-driver.renderNode" . -}}
+{{- $vendorSockets := include "csi-driver.nodeVendorSockets" . -}}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -27,8 +29,8 @@ spec:
             - "--node-id=$(KUBE_NODE_NAME)"
             - "--node-only"
             - "--node-state-dir=/csi/osac/volumes"
-            {{- if .Values.node.vendorSockets }}
-            - "--vendor-sockets={{ .Values.node.vendorSockets }}"
+            {{- if $vendorSockets }}
+            - "--vendor-sockets={{ $vendorSockets }}"
             {{- end }}
             - "--v=2"
           env:
@@ -95,3 +97,4 @@ spec:
           hostPath:
             path: {{ .Values.node.lvmsNodeSocketHostPath }}
             type: DirectoryOrCreate
+{{- end }}

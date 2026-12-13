@@ -452,8 +452,8 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 		nodeSetStatus[name] = status
 	}
 	candidate.GetStatus().SetNodeSets(nodeSetStatus)
-	setClusterUpgradeAdmissible(candidate.GetStatus(), nil, false, "AwaitingReadiness",
-		"Observed control-plane and node-pool versions are not yet established.")
+	setClusterUpgradeAdmissible(candidate.GetStatus(), nil, false, clusterUpgradeReasonAwaitingReadiness,
+		clusterUpgradeMessageAwaitingReadiness)
 
 	return
 }
@@ -556,7 +556,7 @@ func (s *PrivateClustersServer) prepareUpdatedCluster(ctx context.Context, curre
 	}
 	mergeClusterUpgradeHistory(current, candidate, mask,
 		request.GetObject().GetStatus().GetUpgradeAttemptId(),
-		request.GetObject().GetStatus().GetActiveUpgradeAttempt(), resolvedTarget)
+		request.GetObject().GetStatus().GetActiveUpgradeAttempt())
 	preserveNodeSetVersions(current, candidate)
 	s.initializeAddedNodeSetVersions(current, candidate)
 	if err := s.prepareClusterVersionChange(ctx, current, candidate, mask, resolvedTarget); err != nil {

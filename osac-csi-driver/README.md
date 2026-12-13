@@ -29,16 +29,72 @@ The driver runs in two modes controlled by Kubernetes deployment topology:
   without calling the vendor, and its unstage is a no-op, so drain volumes whose
   vendor implements node staging before upgrading.
 
-Node routing through `--vendor-sockets` uses `<backend>/<protocol>` keys (for
-example `vast/nfs`), with a bare `<backend>` key serving every protocol that has
-no protocol-specific entry. The controller plugin routes `--vendor-controllers`
-by `osac.backend` alone, so that map takes bare `<backend>` keys only.
+Vendor socket and controller maps are keyed `<backend>/<protocol>` (for example
+`vast/nfs`), with a bare `<backend>` key serving every protocol that has no
+protocol-specific entry. The chart's default controller map sets
+`vast/nfs=none`, which makes controller attach and detach a no-op for VAST NFS
+while VAST block still goes to the `vast` controller.
 
 A vendor socket or controller mapping must stay unchanged and available while
 volumes routed to it are active, until they drain. Do not add a
 protocol-specific key, such as `vast/nfs`, for a backend whose active volumes
-use its bare key: unstage and unpublish resolve the recorded backend and
-protocol against the current map, so the new key redirects those volumes.
+use its bare key, in either map: node unstage and unpublish, and controller
+unpublish, resolve the volume's backend and protocol against the current map,
+so the new key redirects those volumes.
+
+### Deployment modes
+
+The `csi-driver` chart's `mode` value selects which half it installs:
+
+| Mode | Installs | Where |
+|------|----------|-------|
+| `all` (default) | Controller Deployment, node DaemonSet, CSIDriver, vendor node plugins, both RBAC sets, and fulfillment trust when enabled | One cluster |
+| `hubController` | Controller Deployment and its ServiceAccount only | The hosted cluster's control-plane namespace on the hub, with `namespace: ""` |
+| `guestNode` | CSIDriver, node DaemonSet (`--node-only`), vendor node plugins, node RBAC and SCC, and the controller ClusterRole bound to ServiceAccount `osac-csi-hub-controller` | The hosted (guest) cluster, in `namespace` or else the Helm release namespace; set the hub release's `controller.guestNamespace` to the same namespace |
+
+A hosted cluster uses a `hubController` release and a `guestNode` release,
+following the HyperShift KubeVirt-CSI pattern. The hub controller calls the
+fulfillment service in the hub cluster with the hub fulfillment ConfigMap and
+credentials Secret; fulfillment trust is not used. Its `csi-provisioner` and
+`csi-attacher` sidecars reach the guest API server through the kubeconfig in
+`controller.guestKubeconfigSecret`, issued for `osac-csi-hub-controller`, and
+hold their leader-election leases in `controller.guestNamespace`. The deployer
+task that installs both releases creates that kubeconfig Secret.
+`hubController` also requires `controller.tenant` and `controller.clusterID`
+(the fulfillment Cluster id the controller records as each volume's owner),
+and fails when
+`controller.fulfillment.allowStub` is true. To verify fulfillment and its token
+issuer against a private CA, set `controller.fulfillment.tls.useCABundle: true`
+with `controller.fulfillment.tls.caBundle.configMap` and `key` naming a
+ConfigMap in the release namespace; this cannot be combined with
+`controller.fulfillment.tls.insecureSkipVerify`.
+
+The guest holds no fulfillment credential: the node runs with `--node-only`.
+The VAST NFS node plugin holds no VAST credential either; it reads everything
+from the volume and publish context. A `guestNode` render fails when
+`vendors.vast.config.credentialsSecret` is set.
+
+The CSIDriver keeps `attachRequired: true`, so the hub attacher still creates a
+VolumeAttachment for NFS volumes. The `vast/nfs=none` entry in
+`controller.vendorControllers` makes that attach a no-op.
+
+With `vendors.vast.enabled`, the block node DaemonSet `<fullname>-vast-node`
+renders as before from `vendors.vast.config`. Setting
+`vendors.vast.protocols.nfs.enabled` adds `<fullname>-vast-node-nfs`, with its
+socket under `vendors.vast.node.socketPath` plus `-nfs`, host networking, and a
+`csi-nfs-services` sidecar running statd and rpcbind. It runs as its own
+ServiceAccount `<fullname>-vast-node-nfs` with its own SCC, so host networking
+stays off in the shared node SCC. Both containers run privileged and as root,
+as in the vendor chart: the plugin mounts NFS exports into kubelet pod
+directories with Bidirectional mount propagation (`SYS_ADMIN` for mount(2)),
+and the sidecar's rpcbind and rpc.statd bind privileged ports on the host
+network. `allowPrivilegeEscalation` stays true because Kubernetes rejects
+`privileged: true` without it. It never mounts
+`vendors.vast.config.credentialsSecret`. The node DaemonSet's `--vendor-sockets`
+then adds `vast/nfs=<socket>` to `node.vendorSockets`, unless that value already
+has a `vast/nfs` entry. A `controller.vendorControllers` value supplied at
+install replaces the chart default, so it must include `vast/nfs=none` when NFS
+is enabled.
 
 ## Build
 
@@ -64,7 +120,7 @@ make image-push   # Push container image
 | `--fulfillment-ca-file` | (empty) | PEM CA bundle for verified fulfillment-service and OAuth TLS connections |
 | `--grpc-insecure` | `false` | Skip TLS server certificate verification |
 | `--vendor-sockets` | (empty) | Comma-separated `backend=socketpath` pairs for node routing; keys may be `backend/protocol` |
-| `--vendor-controllers` | (empty) | Comma-separated `backend=endpoint` pairs for attach and detach, keyed by backend only; `none` makes attach a no-op |
+| `--vendor-controllers` | (empty) | Comma-separated `backend=endpoint` pairs for attach and detach; keys may be `backend/protocol`, and `none` makes attach a no-op |
 | `--node-state-dir` | (empty, routes kept in memory) | Directory where the node plugin keeps each volume's route across restarts |
 | `--node-only` | `false` | Serve only the Identity and Node services; no fulfillment configuration is needed |
 

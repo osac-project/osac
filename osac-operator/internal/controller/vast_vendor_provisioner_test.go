@@ -248,15 +248,6 @@ func TestCreateVolumeVipPoolFQDNPreferred(t *testing.T) {
 	}
 }
 
-func TestCreateVolumeRejectsNonBlock(t *testing.T) {
-	p, _ := newProvisioner(t, &fakeCSIClient{}, fullSecret())
-	req := blockCreateReq()
-	req.Protocol = v1alpha1.VolumeProtocolNFS
-	if _, err := p.CreateVolume(context.Background(), req); err == nil {
-		t.Fatalf("expected error for NFS protocol, got nil")
-	}
-}
-
 func TestCreateVolumeRejectsUnknownProtocol(t *testing.T) {
 	for _, protocol := range []v1alpha1.VolumeProtocol{"", "iSCSI"} {
 		p, cli := newProvisioner(t, &fakeCSIClient{}, fullSecret())

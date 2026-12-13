@@ -122,7 +122,7 @@ def test_cluster_create_with_two_node_sets(
         )
         capture_snapshot(request.config, request.node.nodeid)
 
-        upgrade_start_deadline = time.monotonic() + upgrade.UPGRADE_START_TIMEOUT_SECONDS
+        admission_deadline = time.monotonic() + upgrade.UPGRADE_ADMISSIBILITY_TIMEOUT_SECONDS
         refs, node_counts = upgrade.resolve_cluster_references(
             k8s=k8s_hub_client, uuid=uuid, expected_node_sets=set(instance_types)
         )
@@ -143,7 +143,7 @@ def test_cluster_create_with_two_node_sets(
             os.environ.get("OSAC_DEPLOYED_REVISION", "unreported"),
         )
         _starting_cluster, starting_state = upgrade.wait_for_upgrade_admissibility(
-            grpc=grpc, uuid=uuid, deadline=upgrade_start_deadline
+            grpc=grpc, uuid=uuid, deadline=admission_deadline
         )
 
         with ExitStack() as stack:
@@ -174,7 +174,6 @@ def test_cluster_create_with_two_node_sets(
 
             requested_utc = datetime.now(UTC).isoformat()
             request_started = time.monotonic()
-            assert request_started < upgrade_start_deadline, "Upgrade start timed out before the Update request"
             response = jwt_grpc_tenant1.call(
                 service="osac.public.v1.Clusters/Update",
                 data={
@@ -183,7 +182,6 @@ def test_cluster_create_with_two_node_sets(
                 },
             )
             accepted_at = time.monotonic()
-            assert accepted_at < upgrade_start_deadline, "Upgrade start timed out before Update was accepted"
             updated = response["object"]
             target_release = upgrade.release_version(upgrade.TARGET_VERSION)
             assert updated.get("spec", {}).get("version", {}).get("name") == target["name"]

@@ -30,9 +30,9 @@ CONDITION_STATUS_FALSE = "CONDITION_STATUS_FALSE"
 CLUSTER_STATE_PROGRESSING = "CLUSTER_STATE_PROGRESSING"
 CLUSTER_STATE_READY = "CLUSTER_STATE_READY"
 ADMISSIBLE_PROVISIONING_STATES = {CLUSTER_STATE_PROGRESSING, CLUSTER_STATE_READY}
-UPGRADE_START_TIMEOUT_SECONDS = 30 * 60
-# 40m control plane + 20m one-worker NodePool + 20m pending windows + 20m margin.
-UPGRADE_COMPLETION_TIMEOUT_SECONDS = 100 * 60
+UPGRADE_ADMISSIBILITY_TIMEOUT_SECONDS = 20 * 60
+# 10m pending + 40m control plane + 20m one-worker NodePool + 10m pending + 10m grace.
+UPGRADE_COMPLETION_TIMEOUT_SECONDS = 90 * 60
 GATE_POLL_SECONDS = 10
 POLL_SECONDS = 20
 
@@ -162,7 +162,7 @@ def assert_provisioning_state(cluster: dict[str, Any], previous_state: str, cont
 
 
 def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str, deadline: float) -> tuple[dict[str, Any], str]:
-    """Wait for the public gate within the upgrade-start deadline."""
+    """Wait for the public gate within the post-installation admission deadline."""
     last_gate: dict[str, Any] = {}
     last_error = ""
     while True:
@@ -187,8 +187,8 @@ def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str, deadline: flo
         if now >= deadline:
             raise E2EFailure(
                 Kind.STUCK_STATE,
-                f"Upgrade did not start within {UPGRADE_START_TIMEOUT_SECONDS // 60} minutes "
-                f"of installation completion while waiting for admission; "
+                f"Upgrade admission gate did not open within {UPGRADE_ADMISSIBILITY_TIMEOUT_SECONDS // 60} minutes "
+                f"of installation completion; "
                 f"last status={last_gate.get('status', '')!r}, last reason={last_gate.get('reason', '')!r}"
                 + (f", last read={last_error}" if last_error else ""),
                 ids={"cluster": uuid},

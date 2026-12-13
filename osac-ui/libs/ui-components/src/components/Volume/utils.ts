@@ -11,7 +11,6 @@ export const STATE_FILTER_VALUES = [
   'failed',
   'deleting',
   'deleted',
-  'pending',
 ] as const;
 
 export type VolumeStateFilterValue = (typeof STATE_FILTER_VALUES)[number];
@@ -28,7 +27,6 @@ export const VOLUME_STATE_FILTER_TO_ENUM: Record<VolumeStateFilterValue, VolumeS
   failed: VolumeState.FAILED,
   deleting: VolumeState.DELETING,
   deleted: VolumeState.DELETED,
-  pending: VolumeState.PENDING,
 };
 
 export const getVolumeStatusMap = (
@@ -41,7 +39,6 @@ export const getVolumeStatusMap = (
   [VolumeState.FAILED]: { status: 'failed', text: t('Failed') },
   [VolumeState.DELETING]: { status: 'unspecified', text: t('Deleting') },
   [VolumeState.DELETED]: { status: 'unspecified', text: t('Deleted') },
-  [VolumeState.PENDING]: { status: 'unspecified', text: t('Pending') },
 });
 
 export const buildVolumeListFilter = (

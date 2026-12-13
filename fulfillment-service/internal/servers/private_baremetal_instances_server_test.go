@@ -589,7 +589,7 @@ var _ = Describe("Private bare metal instances server", func() {
 						Spec: privatev1.BareMetalInstanceSpec_builder{
 							CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
 							InstanceType:   bareMetalInstanceTypeReference("default-type"),
-							DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+							DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image", Tenant: "shared"}.Build(),
 							UserDataSource: privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
 							SecureBoot:     secureBootPreferred,
 						}.Build(),
@@ -2637,7 +2637,7 @@ var _ = Describe("Private bare metal instances server", func() {
 						Finalizers: []string{"test/hold"},
 					}.Build(),
 					Spec: privatev1.BareMetalInstanceSpec_builder{
-						DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image", Tenant: "shared"}.Build(),
 						CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catalogItemID}.Build(),
 						UserDataSource: privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
 					}.Build(),
@@ -3058,7 +3058,7 @@ var _ = Describe("Private bare metal instances server", func() {
 					Spec: privatev1.BareMetalInstanceSpec_builder{
 						CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catIDNoType}.Build(),
 						InstanceType:   bareMetalInstanceTypeReference(instanceTypeID),
-						DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						DiskImage:      privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image", Tenant: "shared"}.Build(),
 						UserDataSource: privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
 						NetworkAttachments: []*privatev1.BareMetalNetworkAttachment{
 							privatev1.BareMetalNetworkAttachment_builder{

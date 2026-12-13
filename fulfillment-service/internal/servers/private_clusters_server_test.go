@@ -5683,7 +5683,7 @@ var _ = Describe("Private clusters server", func() {
 					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.conditions"}},
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
-				Expect(findUpgradeAdmissibleCondition(response.GetObject()).GetLastTransitionTime()).To(Equal(openTime))
+				Expect(proto.Equal(findUpgradeAdmissibleCondition(response.GetObject()).GetLastTransitionTime(), openTime)).To(BeTrue())
 
 				candidate = proto.Clone(opened).(*privatev1.Cluster)
 				conditions := make([]*privatev1.ClusterCondition, 0, len(candidate.GetStatus().GetConditions()))
@@ -5702,7 +5702,7 @@ var _ = Describe("Private clusters server", func() {
 				gate := findUpgradeAdmissibleCondition(response.GetObject())
 				Expect(gate).NotTo(BeNil())
 				Expect(gate.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_TRUE))
-				Expect(gate.GetLastTransitionTime()).To(Equal(openTime))
+				Expect(proto.Equal(gate.GetLastTransitionTime(), openTime)).To(BeTrue())
 			})
 
 			It("leaves an idle-added node set unobserved until feedback", func() {

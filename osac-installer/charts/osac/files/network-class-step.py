@@ -3,8 +3,10 @@
 
 Creates the NetworkClass through the fulfillment private API when none exists.
 When one exists, it fails on a changed fabric_manager, k8s_manager,
-spec.defaults, spec.east_west_capabilities or spec.address_plan: the
-NetworkClass spec is immutable after creation.
+spec.defaults, spec.east_west_capabilities, spec.external_ip_protocol_ports or
+spec.address_plan: the NetworkClass spec is immutable after creation. While a
+record is still deleting, the step waits for it to disappear: the
+one-NetworkClass gate blocks its replacement.
 
 Input: the JSON in NETWORK_CLASS_STEP_INPUT (rendered by the osac chart's
 osac.networking.stepInput helper), the access token in AUTH_TOKEN, the API URL
@@ -34,7 +36,16 @@ FAILED_PRECONDITION = 9
 DEFAULTS_PATH = "global.networking.networkClass.defaults"
 PLAN_PATH = "global.networking.networkClass.addressPlan"
 EXCLUDED_PATH = "global.networking.excludedIpv4Cidrs"
+PAIRS_PATH = "global.networking.kubernetesOnly.externalIPProtocolPorts"
 PLAN_SHARES = (("overlay", "overlay"), ("fabric", "fabric"), ("lb_vip", "lbVip"))
+
+# The chart names the protocols the way the NetworkClass CR does; the private
+# API carries the proto enum names.
+PROTOCOL_TO_API = {
+    "TCP": "EXTERNAL_IP_SERVICE_PROTOCOL_TCP",
+    "UDP": "EXTERNAL_IP_SERVICE_PROTOCOL_UDP",
+}
+API_TO_PROTOCOL = {api: name for name, api in PROTOCOL_TO_API.items()}
 
 
 class StepError(Exception):
@@ -156,6 +167,8 @@ def validate(inp: dict) -> None:
                     f"{DEFAULTS_PATH}.{name}[{i}]: portFrom ({rule['port_from']}) must be <= portTo ({rule['port_to']})"
                 )
 
+    _pairs(inp.get("external_ip_protocol_ports"))
+
     excluded = [
         _network(cidr, f"{EXCLUDED_PATH}[{i}]")
         for i, cidr in enumerate(inp.get("excluded_ipv4_cidrs") or [])
@@ -165,6 +178,33 @@ def validate(inp: dict) -> None:
             # The CIDRs stay out of the message: the step's log is collected
             # on failure, and both ranges are customer infrastructure data.
             raise StepError(f"{EXCLUDED_PATH}[{i}] overlaps the default VirtualNetwork CIDR")
+
+
+def _pairs(pairs: list | None) -> list:
+    """Validate the inbound pairs and project them to (protocol, port).
+
+    The list is empty unless the installation is Kubernetes-only: a Netris
+    ExternalIP is an address mapping, not a port surface, so the chart leaves
+    the section out. A list that is present is checked here because the chart
+    renders it from a section the chart itself rejects today.
+    """
+    projected = []
+    seen = {}
+    for i, pair in enumerate(pairs):
+        protocol = pair.get("protocol") if isinstance(pair, dict) else None
+        if protocol not in PROTOCOL_TO_API:
+            raise StepError(f"{PAIRS_PATH}[{i}].protocol must be TCP or UDP")
+        port = pair.get("port")
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise StepError(f"{PAIRS_PATH}[{i}].port must be an integer from 1 to 65535")
+        if (protocol, port) in seen:
+            raise StepError(
+                f"{PAIRS_PATH} must not repeat a protocol and port pair: "
+                f"{protocol}/{port} appears at [{seen[(protocol, port)]}] and [{i}]"
+            )
+        seen[(protocol, port)] = i
+        projected.append((protocol, port))
+    return projected
 
 
 def _rules(rules: list | None) -> list:
@@ -205,7 +245,19 @@ def changed_fields(stored: dict, inp: dict) -> list[str]:
         fields.append("spec.defaults")
     if stored_ew != wanted_ew:
         fields.append("spec.east_west_capabilities")
+    if _stored_pairs(spec.get("external_ip_protocol_ports")) != _pairs(inp.get("external_ip_protocol_ports")):
+        fields.append("spec.external_ip_protocol_ports")
     return fields
+
+
+def _stored_pairs(pairs: list | None) -> list:
+    """Project the API's enum names to the chart's names for comparison."""
+    projected = []
+    for pair in pairs or []:
+        pair = pair or {}
+        protocol = pair.get("protocol") or ""
+        projected.append((API_TO_PROTOCOL.get(protocol, protocol), pair.get("port")))
+    return projected
 
 
 def create_body(inp: dict) -> dict:
@@ -217,6 +269,10 @@ def create_body(inp: dict) -> dict:
         "spec": {
             "defaults": inp["defaults"],
             "east_west_capabilities": inp["east_west_capabilities"],
+            "external_ip_protocol_ports": [
+                {"protocol": PROTOCOL_TO_API[protocol], "port": port}
+                for protocol, port in _pairs(inp.get("external_ip_protocol_ports"))
+            ],
             "address_plan": normalize_plan(inp["address_plan"]),
         },
     }
@@ -246,6 +302,16 @@ def run(client: Client, inp: dict, attempts: int = 30, delay: float = 10, sleep=
                 raise StepError(f"creating the NetworkClass failed: {err}") from None
 
         stored = items[0]
+        if (stored.get("metadata") or {}).get("deletion_timestamp"):
+            # Replacing the NetworkClass: the previous record is still going away and the
+            # one-NetworkClass gate keeps the replacement from being created.
+            if attempt < attempts:
+                print("NetworkClass is still deleting; waiting", file=sys.stderr)
+                sleep(delay)
+                continue
+            raise StepError(
+                "NetworkClass is still deleting; wait for the deletion to finish and roll out again"
+            )
         fields = changed_fields(stored, inp)
         stored_plan = normalize_plan((stored.get("spec") or {}).get("address_plan"))
         if stored_plan != plan:

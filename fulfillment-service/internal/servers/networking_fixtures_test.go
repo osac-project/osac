@@ -62,6 +62,16 @@ func fixtureAddressPlan() *privatev1.AddressPlan {
 	return privatev1.AddressPlan_builder{Overlay: 0.75, Fabric: 0.125, LbVip: 0.125}.Build()
 }
 
+// fixtureExternalIPProtocolPorts is the installation-wide inbound pair list every NetworkClass must carry.
+func fixtureExternalIPProtocolPorts() []*privatev1.ExternalIPProtocolPort {
+	return []*privatev1.ExternalIPProtocolPort{
+		privatev1.ExternalIPProtocolPort_builder{
+			Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+			Port:     22,
+		}.Build(),
+	}
+}
+
 // seedNetworkClass creates the deployment NetworkClass in the given state.
 func seedNetworkClass(state privatev1.NetworkClassState) *privatev1.NetworkClass {
 	response, err := fixtureDAO[*privatev1.NetworkClass]().Create().SetObject(privatev1.NetworkClass_builder{
@@ -79,7 +89,8 @@ func seedNetworkClass(state privatev1.NetworkClassState) *privatev1.NetworkClass
 			EastWestCapabilities: privatev1.NetworkClassEastWestCapabilities_builder{
 				SupportsEastWestEthernet: true,
 			}.Build(),
-			AddressPlan: fixtureAddressPlan(),
+			AddressPlan:             fixtureAddressPlan(),
+			ExternalIpProtocolPorts: fixtureExternalIPProtocolPorts(),
 		}.Build(),
 		Status: privatev1.NetworkClassStatus_builder{
 			State: state,

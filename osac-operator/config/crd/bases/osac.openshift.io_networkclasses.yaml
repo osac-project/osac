@@ -255,6 +255,37 @@ spec:
                       FabricDomains.
                     type: boolean
                 type: object
+              externalIPProtocolPorts:
+                description: |-
+                  ExternalIPProtocolPorts are the inbound protocol and port pairs a Kubernetes-only installation offers to tenant
+                  VMs. A Fabric-backed class carries none: its ExternalIP is an address mapping, not a port surface.
+                items:
+                  description: NetworkClassExternalIPProtocolPort is one inbound ExternalIP
+                    protocol and port pair.
+                  properties:
+                    port:
+                      description: Port is the Service port.
+                      format: int32
+                      maximum: 65535
+                      minimum: 1
+                      type: integer
+                    protocol:
+                      description: Protocol is the Service protocol.
+                      enum:
+                      - TCP
+                      - UDP
+                      type: string
+                  required:
+                  - port
+                  - protocol
+                  type: object
+                maxItems: 64
+                minItems: 1
+                type: array
+                x-kubernetes-validations:
+                - message: externalIPProtocolPorts must not repeat a protocol and
+                    port pair
+                  rule: self.all(x, self.exists_one(y, y == x))
               fabricManager:
                 description: FabricManager is the registration name of the Fabric
                   Manager.
@@ -282,6 +313,10 @@ spec:
               rule: has(self.eastWestCapabilities) == has(oldSelf.eastWestCapabilities)
                 && (!has(self.eastWestCapabilities) || self.eastWestCapabilities ==
                 oldSelf.eastWestCapabilities)
+            - message: externalIPProtocolPorts is immutable
+              rule: has(self.externalIPProtocolPorts) == has(oldSelf.externalIPProtocolPorts)
+                && (!has(self.externalIPProtocolPorts) || self.externalIPProtocolPorts
+                == oldSelf.externalIPProtocolPorts)
           status:
             description: status defines the observed state of NetworkClass
             properties:

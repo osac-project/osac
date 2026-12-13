@@ -176,7 +176,8 @@ func finalizerPlatformCases() []finalizerCase {
 						EastWestCapabilities: privatev1.NetworkClassEastWestCapabilities_builder{
 							SupportsEastWestEthernet: true,
 						}.Build(),
-						AddressPlan: fixtureAddressPlan(),
+						AddressPlan:             fixtureAddressPlan(),
+						ExternalIpProtocolPorts: fixtureExternalIPProtocolPorts(),
 					}.Build(),
 					Status: privatev1.NetworkClassStatus_builder{
 						State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,

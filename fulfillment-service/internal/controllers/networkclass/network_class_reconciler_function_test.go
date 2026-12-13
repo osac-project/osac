@@ -420,3 +420,53 @@ func fullNetworkClass() *privatev1.NetworkClass {
 		}.Build(),
 	}.Build()
 }
+
+var _ = Describe("buildSpec", func() {
+	record := func(ports ...*privatev1.ExternalIPProtocolPort) *privatev1.NetworkClass {
+		return privatev1.NetworkClass_builder{
+			Spec: privatev1.NetworkClassSpec_builder{
+				Defaults: privatev1.NetworkDefaults_builder{
+					VirtualNetworkIpv4Cidr: "10.0.0.0/16",
+					SubnetIpv4Cidr:         "10.0.1.0/24",
+				}.Build(),
+				AddressPlan:             privatev1.AddressPlan_builder{Overlay: 1}.Build(),
+				ExternalIpProtocolPorts: ports,
+			}.Build(),
+		}.Build()
+	}
+
+	It("carries the ExternalIP protocol and port pairs in order", func() {
+		spec, err := buildSpec(record(
+			privatev1.ExternalIPProtocolPort_builder{
+				Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+				Port:     22,
+			}.Build(),
+			privatev1.ExternalIPProtocolPort_builder{
+				Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_UDP,
+				Port:     53,
+			}.Build(),
+		))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(spec.ExternalIPProtocolPorts).To(Equal(
+			[]osacv1alpha1.NetworkClassExternalIPProtocolPort{
+				{Protocol: "TCP", Port: 22},
+				{Protocol: "UDP", Port: 53},
+			}))
+	})
+
+	It("leaves the pairs empty when the record has none", func() {
+		spec, err := buildSpec(record())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(spec.ExternalIPProtocolPorts).To(BeEmpty())
+	})
+
+	It("rejects a pair the CR cannot carry", func() {
+		_, err := buildSpec(record(privatev1.ExternalIPProtocolPort_builder{Port: 22}.Build()))
+		Expect(err).To(MatchError("unsupported ExternalIP protocol 'EXTERNAL_IP_SERVICE_PROTOCOL_UNSPECIFIED'"))
+		_, err = buildSpec(record(privatev1.ExternalIPProtocolPort_builder{
+			Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+			Port:     65536,
+		}.Build()))
+		Expect(err).To(MatchError("ExternalIP port 65536 is outside the valid range 1..65535"))
+	})
+})

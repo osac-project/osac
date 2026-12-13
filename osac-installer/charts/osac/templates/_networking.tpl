@@ -77,6 +77,13 @@ address as an integer, the prefix length, and whether the host bits are zero.
 {{- $networking := .Values.global.networking -}}
 {{- $services := include "osac.networking.enabledServices" . | fromJson -}}
 {{- $nc := $networking.networkClass | default dict -}}
+{{- /* A Kubernetes-only installation has no Fabric Manager, and the rest of the
+stack cannot resolve it yet: Fulfillment still requires fabric_manager and the
+operator resolves the Fabric Manager first. Reject the section until OSAC-7848
+and OSAC-7849 make the profile deployable. */}}
+{{- if $networking.kubernetesOnly -}}
+  {{- fail "global.networking.kubernetesOnly is not available yet: a Kubernetes-only installation needs standalone manager resolution (OSAC-7848) and standalone provisioning (OSAC-7849). Set global.networking.fabricManager and global.networking.k8sManager: cudn_evpn" -}}
+{{- end -}}
 {{- if not $networking.fabricManager -}}
   {{- fail "global.networking.fabricManager is required: set it to the name in the Fabric Manager registration" -}}
 {{- end -}}
@@ -219,6 +226,7 @@ address as an integer, the prefix length, and whether the host bits are zero.
 {{- $input := dict
   "fabric_manager" $networking.fabricManager
   "k8s_manager" ($networking.k8sManager | default "")
+  "external_ip_protocol_ports" ((($networking.kubernetesOnly | default dict).externalIPProtocolPorts) | default list)
   "defaults" (dict
     "virtual_network_ipv4_cidr" $nc.defaults.virtualNetworkIPv4CIDR
     "subnet_ipv4_cidr" $nc.defaults.subnetIPv4CIDR

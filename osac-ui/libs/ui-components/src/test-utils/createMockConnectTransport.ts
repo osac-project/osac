@@ -9,6 +9,7 @@ import type {
 import {
   AddOnOperator,
   AddOnOperators,
+  type AddOnOperatorsGetRequest,
   type AddOnOperatorsListRequest,
   AddOnOperatorsListResponseSchema,
   BareMetalInstanceCatalogItem,
@@ -569,6 +570,9 @@ export type MockTransportOverrides = {
   ) =>
     | MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>
     | Promise<MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>>;
+  onAddOnOperatorGet?: (
+    req: AddOnOperatorsGetRequest,
+  ) => { object?: AddOnOperator } | Promise<{ object?: AddOnOperator }>;
   onComputeInstanceCatalogItemGet?: () =>
     | { object?: ComputeInstanceCatalogItem | undefined }
     | Promise<{ object?: ComputeInstanceCatalogItem | undefined }>;
@@ -621,7 +625,11 @@ export type MockTransportOverrides = {
     | MessageInitShape<typeof BareMetalInstanceCatalogItemsDeleteResponseSchema>
     | Promise<MessageInitShape<typeof BareMetalInstanceCatalogItemsDeleteResponseSchema>>;
   onClusterCreate?: (req: ClustersCreateRequest) => ClustersCreateResponse;
-  onClusterGet?: (req: ClustersGetRequest) => MessageInitShape<typeof ClustersGetResponseSchema>;
+  onClusterGet?: (
+    req: ClustersGetRequest,
+  ) =>
+    | MessageInitShape<typeof ClustersGetResponseSchema>
+    | Promise<MessageInitShape<typeof ClustersGetResponseSchema>>;
   onClusterUpdate?: (
     req: ClustersUpdateRequest,
   ) => MessageInitShape<typeof ClustersUpdateResponseSchema>;
@@ -873,7 +881,10 @@ export const createMockConnectTransport = (
           );
           return { items, size: items.length, total: matching.length };
         },
-        get: (req) => ({ object: addOnOperators.find((operator) => operator.id === req.id) }),
+        get: (req) =>
+          overrides.onAddOnOperatorGet?.(req) ?? {
+            object: addOnOperators.find((operator) => operator.id === req.id),
+          },
       });
 
       router.service(PrivateAddOnOperators, {

@@ -71,6 +71,8 @@ def _target_environment(config: Config) -> dict[str, str]:
     }
     if config.target_public_token_file is not None:
         environment["OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE"] = str(config.target_public_token_file)
+    if config.target_tenant2_token_file is not None:
+        environment["OSAC_CONFORMANCE_TENANT2_TOKEN_FILE"] = str(config.target_tenant2_token_file)
     return environment
 
 
@@ -97,9 +99,12 @@ class PytestTestTree:
 
     def _run_env(self, context: RunContext, results_path: Path) -> dict[str, str]:
         env = os.environ.copy()
-        env.update(_target_environment(context.config))
-        # Explicit environment entries override the target-derived defaults.
         env.update(context.config.environment)
+        # Target-derived values are applied last: the hub and namespace the
+        # release check verified must be the ones the E2E fixtures use, even if
+        # a hand-built Config carries a conflicting environment entry.
+        # `load_config` also rejects these keys outright.
+        env.update(_target_environment(context.config))
         env["OSAC_CONFORMANCE_RESULTS"] = str(results_path)
         env["OSAC_CONFORMANCE_RUN_ID"] = context.run_id
         env["OSAC_CONFORMANCE_RESULTS_DIR"] = str(context.results_dir)

@@ -17,6 +17,7 @@ _REDACTION_MARKER_D = "redaction-marker-d"
 _REDACTION_MARKER_B = "redaction-marker-b"
 _REDACTION_MARKER_C = "redaction-marker-c"
 _REDACTION_MARKER_E = "redaction-marker-e"
+_REDACTION_MARKER_F = "redaction-marker-f"
 
 
 def _write(path: Path, data: dict[str, object]) -> Path:
@@ -69,6 +70,58 @@ def test_public_token_file_is_loaded(tmp_path: Path) -> None:
     assert cfg.target_public_token_file == Path("/config/public-token")
 
 
+def test_tenant2_token_file_is_optional(tmp_path: Path) -> None:
+    cfg = load_config(_write(tmp_path / "conformance.yaml", _valid_data()))
+
+    assert cfg.target_tenant2_token_file is None
+
+
+def test_tenant2_token_file_is_loaded(tmp_path: Path) -> None:
+    data = _valid_data()
+    data["target"]["tenant2TokenFile"] = "/config/tenant2-token"  # type: ignore[index]
+
+    cfg = load_config(_write(tmp_path / "conformance.yaml", data))
+
+    assert cfg.target_tenant2_token_file == Path("/config/tenant2-token")
+
+
+def test_tenant2_token_file_must_differ_from_public_token_file(tmp_path: Path) -> None:
+    data = _valid_data()
+    data["target"]["publicTokenFile"] = "/config/public-token"  # type: ignore[index]
+    data["target"]["tenant2TokenFile"] = "/config/public-token"  # type: ignore[index]
+
+    with pytest.raises(ConfigError) as exc:
+        load_config(_write(tmp_path / "conformance.yaml", data))
+
+    assert "two distinct identities" in "\n".join(exc.value.checks)
+
+
+def test_public_token_file_must_differ_from_private_token_file(tmp_path: Path) -> None:
+    data = _valid_data()
+    data["target"]["tokenFile"] = "/config/shared-token"  # type: ignore[index]
+    data["target"]["publicTokenFile"] = "/config/shared-token"  # type: ignore[index]
+
+    with pytest.raises(ConfigError) as exc:
+        load_config(_write(tmp_path / "conformance.yaml", data))
+
+    assert "two distinct identities" in "\n".join(exc.value.checks)
+
+
+def test_token_files_with_the_same_contents_are_rejected(tmp_path: Path) -> None:
+    public_token = tmp_path / "public-token"
+    tenant2_token = tmp_path / "tenant2-token"
+    public_token.write_text("same-token")
+    tenant2_token.write_text("same-token")
+    data = _valid_data()
+    data["target"]["publicTokenFile"] = str(public_token)  # type: ignore[index]
+    data["target"]["tenant2TokenFile"] = str(tenant2_token)  # type: ignore[index]
+
+    with pytest.raises(ConfigError) as exc:
+        load_config(_write(tmp_path / "conformance.yaml", data))
+
+    assert "must not repeat the token" in "\n".join(exc.value.checks)
+
+
 def test_environment_entries_are_loaded(tmp_path: Path) -> None:
     data = _valid_data()
     data["environment"] = {"OSAC_VM_KUBECONFIG": "/config/vm.kubeconfig", "OSAC_JWT_PASSWORD": "secret"}
@@ -88,11 +141,24 @@ def test_environment_defaults_to_empty(tmp_path: Path) -> None:
     ("environment", "message"),
     [
         ({"OSAC_CONFORMANCE_CONFIG": "/tmp/other"}, "internal variable"),
+        ({"KUBECONFIG": "/tmp/other"}, "set target.kubeconfig instead"),
+        ({"OSAC_NAMESPACE": "other"}, "set target.namespace instead"),
+        ({"OSAC_FULFILLMENT_ADDRESS": "other:443"}, "set target.apiURL instead"),
+        ({"OSAC_FULFILLMENT_PRIVATE_ADDRESS": "other:443"}, "set target.apiURL instead"),
         ({"1BAD": "x"}, "valid environment variable names"),
         ({"OSAC_FLAG": 1}, "must be a string"),
         (["OSAC_FLAG"], "must be a mapping"),
     ],
-    ids=["internal", "invalid-name", "non-string", "not-mapping"],
+    ids=[
+        "internal",
+        "kubeconfig",
+        "namespace",
+        "public-address",
+        "private-address",
+        "invalid-name",
+        "non-string",
+        "not-mapping",
+    ],
 )
 def test_environment_validation(tmp_path: Path, environment: object, message: str) -> None:
     data = _valid_data()
@@ -176,6 +242,8 @@ def test_redactor_covers_api_and_kubeconfig_credentials(tmp_path: Path) -> None:
     )
     public_token = tmp_path / "public-token"
     public_token.write_text(_REDACTION_MARKER_C)
+    tenant2_token = tmp_path / "tenant2-token"
+    tenant2_token.write_text(_REDACTION_MARKER_F)
 
     config = Config(
         path=tmp_path / "conformance.yaml",
@@ -185,17 +253,19 @@ def test_redactor_covers_api_and_kubeconfig_credentials(tmp_path: Path) -> None:
         target_api_url="https://api.target.example.test",
         target_token_file=token,
         target_public_token_file=public_token,
+        target_tenant2_token_file=tenant2_token,
         environment={},
     )
 
     text = redactor_for_config(config).text(
-        f"{_REDACTION_MARKER_D} {_REDACTION_MARKER_B} {_REDACTION_MARKER_C} "
+        f"{_REDACTION_MARKER_D} {_REDACTION_MARKER_B} {_REDACTION_MARKER_C} {_REDACTION_MARKER_F} "
         "api.hub.example.test api.target.example.test"
     )
 
     assert _REDACTION_MARKER_D not in text
     assert _REDACTION_MARKER_B not in text
     assert _REDACTION_MARKER_C not in text
+    assert _REDACTION_MARKER_F not in text
     assert "api.hub.example.test" not in text
     assert "api.target.example.test" not in text
 
@@ -209,6 +279,7 @@ def test_redactor_covers_environment_secrets(tmp_path: Path) -> None:
         target_api_url="https://api.target.example.test",
         target_token_file=tmp_path / "token",
         target_public_token_file=None,
+        target_tenant2_token_file=None,
         environment={
             "OSAC_JWT_PASSWORD": _REDACTION_MARKER_D,
             "OSAC_API_KEY": _REDACTION_MARKER_E,
@@ -241,7 +312,7 @@ def test_configured_paths_are_canonicalized(tmp_path: Path) -> None:
     assert cfg.target_public_token_file == Path("/config/public-token")
 
 
-@pytest.mark.parametrize("key", ["kubeconfig", "tokenFile", "publicTokenFile"])
+@pytest.mark.parametrize("key", ["kubeconfig", "tokenFile", "publicTokenFile", "tenant2TokenFile"])
 def test_parent_directory_traversal_is_a_config_error(tmp_path: Path, key: str) -> None:
     data = _valid_data()
     data["target"][key] = "/config/../outside/credential"  # type: ignore[index]

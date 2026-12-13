@@ -23,6 +23,7 @@ class Config:
     target_api_url: str
     target_token_file: Path
     target_public_token_file: Path | None
+    target_tenant2_token_file: Path | None
     environment: Mapping[str, str]
 
 
@@ -87,6 +88,17 @@ def _profiles(value: object, checks: list[str]) -> tuple[str, ...]:
 
 _ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
+# The target section is the only place these are configured. Keeping them out
+# of ``environment`` means the hub and namespace the release check verified are
+# the ones the E2E fixtures use: nothing later in the child environment can
+# point the run at a different target.
+_RESERVED_ENVIRONMENT = {
+    "KUBECONFIG": "target.kubeconfig",
+    "OSAC_NAMESPACE": "target.namespace",
+    "OSAC_FULFILLMENT_ADDRESS": "target.apiURL",
+    "OSAC_FULFILLMENT_PRIVATE_ADDRESS": "target.apiURL",
+}
+
 
 def _environment(value: object, checks: list[str]) -> dict[str, str]:
     """Read extra child-process environment entries, rejecting runner internals."""
@@ -103,11 +115,49 @@ def _environment(value: object, checks: list[str]) -> dict[str, str]:
         if key.startswith("OSAC_CONFORMANCE_"):
             checks.append(f"environment must not set the internal variable {key}")
             continue
+        if key in _RESERVED_ENVIRONMENT:
+            checks.append(f"environment must not set {key}; set {_RESERVED_ENVIRONMENT[key]} instead")
+            continue
         if not isinstance(item, str):
             checks.append(f"environment.{key} must be a string")
             continue
         environment[key] = item
     return environment
+
+
+def _distinct_token_files(files: Mapping[str, Path | None], checks: list[str]) -> None:
+    """Reject token files that cannot hold distinct identities.
+
+    The isolation checks compare two tenant-scoped clients. Reusing a file, or
+    copying the same token into two files, silently gives both sides the same
+    identity and invalidates those checks. Contents are compared only when the
+    files are readable here; a missing file is reported when it is used.
+    """
+    seen_paths: dict[Path, str] = {}
+    seen_tokens: dict[str, str] = {}
+    for name, token_path in files.items():
+        if token_path is None:
+            continue
+        if token_path in seen_paths:
+            checks.append(
+                f"{name} must differ from {seen_paths[token_path]}; "
+                "the cross-tenant isolation checks need two distinct identities"
+            )
+            continue
+        seen_paths[token_path] = name
+        try:
+            token = token_path.read_text().strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if not token:
+            continue
+        if token in seen_tokens:
+            checks.append(
+                f"{name} must not repeat the token in {seen_tokens[token]}; "
+                "the cross-tenant isolation checks need two distinct identities"
+            )
+            continue
+        seen_tokens[token] = name
 
 
 def load_config(path: Path) -> Config:
@@ -138,9 +188,20 @@ def load_config(path: Path) -> Config:
         public_token_file = None
         if target.get("publicTokenFile") is not None:
             public_token_file = _path(target.get("publicTokenFile"), "target.publicTokenFile", checks)
+        tenant2_token_file = None
+        if target.get("tenant2TokenFile") is not None:
+            tenant2_token_file = _path(target.get("tenant2TokenFile"), "target.tenant2TokenFile", checks)
     else:
-        kubeconfig = api_url = token_file = public_token_file = None  # type: ignore[assignment]
+        kubeconfig = api_url = token_file = public_token_file = tenant2_token_file = None  # type: ignore[assignment]
 
+    _distinct_token_files(
+        {
+            "target.tokenFile": token_file,
+            "target.publicTokenFile": public_token_file,
+            "target.tenant2TokenFile": tenant2_token_file,
+        },
+        checks,
+    )
     environment = _environment(document.get("environment"), checks)
 
     if checks:
@@ -156,5 +217,6 @@ def load_config(path: Path) -> Config:
         target_api_url=api_url,
         target_token_file=token_file,
         target_public_token_file=public_token_file,
+        target_tenant2_token_file=tenant2_token_file,
         environment=environment,
     )

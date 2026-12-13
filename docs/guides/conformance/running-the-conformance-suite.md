@@ -69,12 +69,28 @@ You need:
 - a target installation running the same OSAC release as the suite image;
 - a runner with Podman or Docker, and network access from the runner to the
   target installation's hub;
-- the target installation's hub kubeconfig;
+- the target installation's hub kubeconfig. The suite uses the identity in
+  that kubeconfig and never impersonates `system:admin`. The read-only
+  profiles (`generic`, `netris`) need only the read permissions in
+  [Grant the service account read access](#grant-the-service-account-read-access);
+  the networking profiles (`networking`, `vm`, `baremetal`) also read the OSAC
+  resources their tests create and need the additional rules documented there;
 - a service-account token for the fulfillment API and the internal API URL.
   The configuration requires both. Profiles whose tests use the fulfillment
   API need them; in this release the networking profiles create resources
   through the API and read the target installation's hub through the
-  kubeconfig.
+  kubeconfig;
+- the install namespace's Tenant and the `shared` Tenant already present in
+  the target installation. The suite reads them at session start and does not
+  create them with the read-only kubeconfig; an administrator must apply them
+  before the run;
+- for the networking profiles, two distinct identities as described in
+  [E2E settings for the shipped profiles](#e2e-settings-for-the-shipped-profiles):
+  a tenant-1 public API token (or tenant-1 JWT credentials) and a separate
+  tenant-2 token (or tenant-2 Keycloak credentials). Supplying both token
+  files makes Keycloak optional; a Keycloak-backed identity also needs the
+  Keycloak URL and admin credentials the suite uses to prepare its
+  organization membership.
 
 The image runs as UID 1001 by default. Rootless Podman with
 `--userns=keep-id:uid=1001,gid=1001` maps that UID to you, so you can read the
@@ -98,7 +114,8 @@ target:
   kubeconfig: /config/hub.kubeconfig   # target installation hub
   apiURL: https://fulfillment-internal-api-osac.example.com
   tokenFile: /config/suite-token       # service-account token for the API
-  publicTokenFile: /config/suite-public-token  # optional tenant-scoped token for E2E public-API tests
+  publicTokenFile: /config/suite-public-token  # optional tenant-1 token for E2E public-API tests
+  tenant2TokenFile: /config/suite-tenant2-token  # optional tenant-2 token for isolation tests
 environment:                            # optional, domain-specific E2E settings
   OSAC_VM_KUBECONFIG: /config/vm.kubeconfig
   OSAC_BMH_SSH_HOSTS: '{"virtual-bmh-1":"198.51.100.10"}'
@@ -117,8 +134,9 @@ file.
 | `target.kubeconfig` | The target installation's hub kubeconfig. |
 | `target.apiURL` | An absolute URL for the target installation's internal fulfillment API. |
 | `target.tokenFile` | A file holding a service-account token for the fulfillment API. Create a fresh, time-limited token for the run and delete the file afterwards. The private-API fixtures use this token. |
-| `target.publicTokenFile` | Optional file holding a tenant-scoped token for the public API. The E2E public-API fixtures use it so creates default to that tenant instead of the shared tenant an admin service-account token resolves to. When omitted, those fixtures fall back to Keycloak JWT credentials from `OSAC_KEYCLOAK_URL`, `OSAC_JWT_USERNAME`, and `OSAC_JWT_PASSWORD`. |
-| `environment` | Optional mapping of extra environment variables for the E2E tests. The target namespace, kubeconfig, API address and token files are exported automatically; use this map for the remaining lab-specific settings. Keys starting with `OSAC_CONFORMANCE_` are rejected. |
+| `target.publicTokenFile` | Optional file holding a tenant-scoped token for the public API. The E2E public-API fixtures use it so creates default to that tenant instead of the shared tenant an admin service-account token resolves to. For the networking profiles it must be a tenant-1 token. When omitted, those fixtures fall back to Keycloak JWT credentials from `OSAC_KEYCLOAK_URL`, `OSAC_JWT_USERNAME`, and `OSAC_JWT_PASSWORD`. |
+| `target.tenant2TokenFile` | Optional file holding the tenant-2 token for the networking profiles' cross-tenant isolation checks. It must be a different identity from `target.publicTokenFile`. When both token files are supplied, the suite does not call the Keycloak admin API; when this file is omitted, the networking profiles log in as the `tenant2_admin` Keycloak user. See [E2E settings for the shipped profiles](#e2e-settings-for-the-shipped-profiles). |
+| `environment` | Optional mapping of extra environment variables for the E2E tests. The target namespace, kubeconfig, API address and token files are exported automatically; use this map for the remaining lab-specific settings. Keys starting with `OSAC_CONFORMANCE_` are rejected. `KUBECONFIG`, `OSAC_NAMESPACE`, `OSAC_FULFILLMENT_ADDRESS`, and `OSAC_FULFILLMENT_PRIVATE_ADDRESS` are also rejected: set `target.kubeconfig`, `target.namespace`, and `target.apiURL` instead, so the tests cannot run against a different hub, namespace, or API than the release check verified. |
 
 The configuration does not name the release. The suite reads the installed
 release from the `osac-release-info` ConfigMap and requires the suite image
@@ -209,7 +227,8 @@ upgrade the installation or use the development escape hatch below.
 
 The check needs only `get` on that one ConfigMap. The reader Role above grants
 it with `resourceNames`; no Secret access and no namespace-wide ConfigMap
-listing is required.
+listing is required. A networking run needs both Roles: this one for the
+release check and diagnostics, and the networking Role for the OSAC resources.
 
 `--skip-release-check` runs `list` and `run` without the agreement check. Use
 it only to test a development image against a different OSAC release. The
@@ -308,9 +327,15 @@ kubectl verifies the hub with the system trust store. The block never sets
 `insecure-skip-tls-verify`; if your hub uses a private CA, stage a kubeconfig
 that embeds it.
 
-Grant the service account read access to the OSAC namespace. It needs `get`
-on the named ConfigMaps the suite reads, `get`/`list` on `pods`, `events`, and
-`deployments`, and `get` on `pods/log`. For example:
+### Grant the service account read access
+
+The suite uses the kubeconfig's own identity. It does not impersonate
+`system:admin`, so every permission below must be granted to the service
+account itself.
+
+The read-only profiles (`generic`, `netris`) need `get` on the named
+ConfigMaps the suite reads, `get`/`list` on `pods`, `events`, and
+`deployments`, and `get` on `pods/log` in the OSAC namespace. For example:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -334,8 +359,108 @@ rules:
   verbs: ["get"]
 ```
 
-Bind the Role to the service account with a RoleBinding. When the run collects
-a test Tenant's resources, the diagnostics bundle runs
+Bind the Role to the service account with a RoleBinding.
+
+The networking profiles (`networking`, `vm`, `baremetal`) also wait on the
+OSAC custom resources their tests create, and the BMaaS tests read
+BareMetalHosts. Add these rules to the same Role, or bind a second Role:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: osac-conformance-networking-reader
+  namespace: osac
+rules:
+- apiGroups: ["osac.openshift.io"]
+  resources:
+  - tenants
+  - computeinstances
+  - virtualnetworks
+  - subnets
+  - securitygroups
+  - externalips
+  - externalippools
+  - externalipattachments
+  - natgateways
+  - baremetalinstances
+  verbs: ["get", "list"]
+```
+
+The BMaaS tests also list `BareMetalHost` objects in `OSAC_BMH_NAMESPACE`
+(default `host-inventory`). Grant the service account `get`/`list` on
+`baremetalhosts.metal3.io` in that namespace, for example:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: osac-conformance-bmh-reader
+  namespace: host-inventory
+rules:
+- apiGroups: ["metal3.io"]
+  resources: ["baremetalhosts"]
+  verbs: ["get", "list"]
+```
+
+Bind both Roles with RoleBindings in their namespaces.
+
+Before the run, an administrator must create the install namespace's Tenant
+and the `shared` Tenant with an administrator kubeconfig. The suite validates
+that they exist and never applies them:
+
+```sh
+TARGET_KUBECONFIG="$HOME/.kube/target-hub.kubeconfig"  # administrator kubeconfig
+NAMESPACE=osac
+for tenant in "$NAMESPACE" shared; do
+  cat <<EOF | kubectl --kubeconfig "$TARGET_KUBECONFIG" apply -f -
+apiVersion: osac.openshift.io/v1alpha1
+kind: Tenant
+metadata:
+  name: $tenant
+  namespace: $NAMESPACE
+spec: {}
+EOF
+done
+```
+
+Validate the permissions before starting the run. Every command must print
+`yes`. The tests use label-selected `kubectl get` calls, which are `list`
+operations, so check both verbs:
+
+```sh
+KUBECONFIG_PATH=config/hub.kubeconfig
+NAMESPACE=osac
+BMH_NAMESPACE="${OSAC_BMH_NAMESPACE:-host-inventory}"
+for verb in get list; do
+  for resource in \
+    configmaps \
+    tenants.osac.openshift.io \
+    computeinstances.osac.openshift.io \
+    virtualnetworks.osac.openshift.io \
+    subnets.osac.openshift.io \
+    securitygroups.osac.openshift.io \
+    externalips.osac.openshift.io \
+    externalippools.osac.openshift.io \
+    externalipattachments.osac.openshift.io \
+    natgateways.osac.openshift.io \
+    baremetalinstances.osac.openshift.io
+  do
+    kubectl --kubeconfig "$KUBECONFIG_PATH" auth can-i "$verb" "$resource" -n "$NAMESPACE"
+  done
+done
+for verb in get list; do
+  kubectl --kubeconfig "$KUBECONFIG_PATH" auth can-i "$verb" baremetalhosts.metal3.io -n "$BMH_NAMESPACE"
+done
+kubectl --kubeconfig "$KUBECONFIG_PATH" get pods -n "$NAMESPACE" > /dev/null
+```
+
+`kubectl auth can-i` does not evaluate RBAC `resourceNames`, so the
+`configmaps` check is only an approximation for the named ConfigMaps; the
+release check performs the actual named read. The VM cluster kubeconfig is
+validated by its own permissions and is not covered by this loop.
+
+When the run collects a test Tenant's resources, the diagnostics bundle runs
 `kubectl get all -A` with the tenant label and needs cluster-wide read access.
 
 Create a token long enough for a full run. At the end of the run, delete both
@@ -610,6 +735,60 @@ keys in the `environment:` map of `conformance.yaml`:
 | `OSAC_VM_KUBECONFIG` | `vm`, `networking` | Path, inside the container, to the kubeconfig of the workload cluster that runs the test VMs. |
 | `OSAC_BMH_SSH_HOSTS` | `baremetal`, `networking` | JSON object mapping each BareMetalHost name to the SSH host used to inspect the provisioned guest, for example `{"virtual-bmh-1":"198.51.100.10"}`. |
 | `OSAC_BMI_NETWORK_INTERFACE` | `baremetal`, `networking` | Guest-visible interface the BMaaS networking tests attach to the external network, for example `eth9`. |
+
+#### Networking identity and Keycloak prerequisites
+
+The networking profiles exercise cross-tenant isolation, so they use two
+distinct identities. Keep them distinct:
+
+- the tenant-1 identity is the public-API client. Supplying
+  `target.publicTokenFile` makes the public-API fixtures use that token;
+  otherwise they obtain a tenant-1 JWT from Keycloak using
+  `OSAC_JWT_USERNAME` (default `tenant1_admin`) and `OSAC_JWT_PASSWORD`;
+- the tenant-2 identity is used for the other side of the isolation checks.
+  Supplying `target.tenant2TokenFile` makes those fixtures use that token; it
+  must not be the same file as `target.publicTokenFile`. Otherwise they log in
+  as the `tenant2_admin` Keycloak user with `OSAC_KEYCLOAK_URL` and
+  `OSAC_JWT_PASSWORD`.
+
+Even when both identities are supplied as token files, keep
+`OSAC_JWT_USERNAME` pointed at a tenant-1 user (the default `tenant1_admin`).
+The suite derives the tenant used by its default-networking and
+ExternalIP-ownership checks from it, even though it no longer authenticates
+the token-file clients.
+
+When either identity comes from Keycloak, the session also prepares Keycloak
+organizations. It logs in to the Keycloak admin API with
+`OSAC_KEYCLOAK_ADMIN_PASSWORD` (username `admin`) and adds the test users
+(`tenant1_user`, `tenant1_admin`, `tenant2_user`, `tenant2_admin`) to their
+Tenants' organizations; without that a JWT can lack its tenant claim and the
+tenant-scoped reads return nothing. Supplying both token files skips that
+step, so no Keycloak admin access is required. When a Keycloak-backed identity
+is used, the lab needs:
+
+- `OSAC_KEYCLOAK_URL` set to the Keycloak base URL. Do not rely on the
+  suite's cluster-domain fallback: it reads an OpenShift ingress with the
+  read-only kubeconfig and is not granted there;
+- `OSAC_KEYCLOAK_ADMIN_PASSWORD` for the realm's `admin` user;
+- the test users above, or the private-API access that `target.tokenFile`
+  grants to create them, and a password matching `OSAC_JWT_PASSWORD` for each
+  user the suite logs in as.
+
+Set the Keycloak settings in the `environment:` map, for example:
+
+```yaml
+environment:
+  OSAC_KEYCLOAK_URL: https://keycloak-keycloak.apps.example.com
+  OSAC_JWT_USERNAME: tenant1_admin
+  OSAC_JWT_PASSWORD: change-me
+  OSAC_KEYCLOAK_ADMIN_PASSWORD: change-me
+```
+
+The VM cluster kubeconfig named by `OSAC_VM_KUBECONFIG` must be able to
+create and delete the helper Pods, Secrets, and NetworkPolicies in the test VM
+namespaces, read their VMIs, and check whether a namespace still exists. The
+suite uses that kubeconfig's identity directly and does not impersonate
+`system:admin`.
 
 The BMaaS suites also read catalog-item and ExternalIP-pool settings, which
 have code defaults (`ci-bm-default`, `ci-bm-auto-eip`, `tenant-external-pool`,

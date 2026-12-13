@@ -9,8 +9,11 @@ FROM registry.k8s.io/kubectl:v1.32.1@sha256:6ae337221866ae69380cfa08e2b38fa113fd
 # The shipped E2E suites shell out to grpcurl for every gRPC call.
 FROM docker.io/fullstorydev/grpcurl:v1.9.3@sha256:085e183ca334eb4e81ca81ee12cbb2b2737505d1d77f5e33dabc5d066593d998 AS grpcurl
 
-# The E2E session applies Tenant manifests and exposes the metering adapter
-# through oc. Use the same client line as osac-installer's kind devstack.
+# The E2E helpers use oc for their non-conformance fallbacks (creating a
+# service-account token, applying Tenant manifests, exposing the metering
+# adapter); a conformance run with the configured token and kubeconfig files
+# reads the target instead. Use the same client line as osac-installer's kind
+# devstack.
 FROM quay.io/openshift/origin-cli:4.20.0@sha256:a983a2865a8c82fad779eb362f45e31d8c55c3b8d0d41227f63cbafc1fbe42c6 AS oc
 
 # The shipped E2E fixtures create resources through the osac CLI.

@@ -245,33 +245,35 @@ def test_cluster_create_with_two_node_sets(
         cleanup_error: BaseException | None = None
         if uuid:
             try:
-                with contextlib.suppress(subprocess.SubprocessError):
-                    cli.delete_cluster(uuid=uuid)
-                # OSAC-8724: quota counts a deleting cluster until it is
-                # archived, so wait for removal before the next test samples
-                # the tenant baseline. A cleanup timeout must not mask the
-                # original failure.
-                if cluster is not None:
-                    _assert_cluster_deleted(
-                        grpc=grpc, k8s=k8s_hub_client, metering=metering, uuid=uuid, cluster=cluster
-                    )
-                else:
-                    co_name = k8s_hub_client.get_cluster_order_name(uuid=uuid, checked=False)
-                    if co_name:
-                        wait_for_cluster_deletion_without_cleanup(k8s=k8s_hub_client, name=co_name)
-                    wait_for_cluster_grpc_removal(grpc=grpc, uuid=uuid)
-                cluster_deleted = True
-            except (Exception, pytest.fail.Exception) as exc:
-                cleanup_error = exc
-        if created_target_id and cluster_deleted:
-            try:
-                private_grpc.delete_cluster_version(version_id=created_target_id)
-            except (Exception, pytest.fail.Exception) as exc:
-                cleanup_error = exc
-        _restore_operator_publication(private_grpc, publication_states)
-        if cleanup_error is not None:
-            if test_failed:
-                logger.error("Cleanup failed after test failure: %s", classify(cleanup_error).summary)
-            else:
-                capture_failure(request.config, cleanup_error, request.node.nodeid)
-                raise cleanup_error
+                try:
+                    with contextlib.suppress(subprocess.SubprocessError):
+                        cli.delete_cluster(uuid=uuid)
+                    # OSAC-8724: quota counts a deleting cluster until it is
+                    # archived, so wait for removal before the next test samples
+                    # the tenant baseline. A cleanup timeout must not mask the
+                    # original failure.
+                    if cluster is not None:
+                        _assert_cluster_deleted(
+                            grpc=grpc, k8s=k8s_hub_client, metering=metering, uuid=uuid, cluster=cluster
+                        )
+                    else:
+                        co_name = k8s_hub_client.get_cluster_order_name(uuid=uuid, checked=False)
+                        if co_name:
+                            wait_for_cluster_deletion_without_cleanup(k8s=k8s_hub_client, name=co_name)
+                        wait_for_cluster_grpc_removal(grpc=grpc, uuid=uuid)
+                    cluster_deleted = True
+                except (Exception, pytest.fail.Exception) as exc:
+                    cleanup_error = exc
+                if created_target_id and cluster_deleted:
+                    try:
+                        private_grpc.delete_cluster_version(version_id=created_target_id)
+                    except (Exception, pytest.fail.Exception) as exc:
+                        cleanup_error = exc
+            finally:
+                _restore_operator_publication(private_grpc, publication_states)
+                if cleanup_error is not None:
+                    if test_failed:
+                        logger.error("Cleanup failed after test failure: %s", classify(cleanup_error).summary)
+                    else:
+                        capture_failure(request.config, cleanup_error, request.node.nodeid)
+                        raise cleanup_error

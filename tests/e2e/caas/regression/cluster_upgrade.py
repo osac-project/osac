@@ -325,14 +325,16 @@ def wait_for_upgrade(
                 raise E2EFailure(
                     Kind.STUCK_STATE,
                     f"Provisioning state did not reach READY within {UPGRADE_COMPLETION_TIMEOUT_SECONDS // 60} minutes "
-                    f"of the upgrade request; last state={current_state!r}",
+                    f"of the upgrade request; last state={current_state!r}"
+                    + (f", last read={last_read_error}" if last_read_error else ""),
                     ids={"cluster": refs.uuid},
                 )
             if state == "CLUSTER_UPGRADE_STATE_SUCCEEDED":
                 raise E2EFailure(
                     Kind.STUCK_STATE,
                     f"Upgrade admission gate did not reopen within {UPGRADE_COMPLETION_TIMEOUT_SECONDS // 60} minutes "
-                    f"of the upgrade request; last gate={gate_status!r}",
+                    f"of the upgrade request; last gate={gate_status!r}"
+                    + (f", last read={last_read_error}" if last_read_error else ""),
                     ids={"cluster": refs.uuid},
                 )
             raise E2EFailure(

@@ -540,12 +540,10 @@ def ensure_shared_chain(
         runner([*prefix, "-I", parent_chain, str(insertion), *hook])
         changed = True
     elif parent_rules.index(hook) != insertion - 1:
+        remaining = [rule for rule in parent_rules if rule != hook]
+        insertion = insertion_index(remaining)
         runner([*prefix, "-D", parent_chain, *hook])
         changed = True
-        parent_rules = iptables_chain_rules(
-            runner, table, parent_chain, namespace=namespace, checked=True
-        )
-        insertion = insertion_index(parent_rules)
         runner([*prefix, "-I", parent_chain, str(insertion), *hook])
 
     chain_rules = iptables_chain_rules(runner, table, chain, namespace=namespace)

@@ -661,7 +661,7 @@ def test_ensure_shared_chain_stops_when_the_parent_read_fails():
     assert not any("-I" in command for command in commands)
 
 
-def test_ensure_shared_chain_stops_when_the_post_removal_read_fails():
+def test_ensure_shared_chain_repositions_without_a_second_parent_read():
     commands = []
     parent_reads = 0
 
@@ -672,28 +672,31 @@ def test_ensure_shared_chain_stops_when_the_post_removal_read_fails():
             return completed(command)
         if command[-2:] == ["-S", "FORWARD"]:
             parent_reads += 1
-            if parent_reads == 1:
-                return completed(
-                    command,
-                    stdout=(
-                        "-A FORWARD -j mgmt\n"
-                        "-A FORWARD -j ANCHOR\n"
-                    ),
-                )
-            return completed(command, returncode=1)
+            return completed(
+                command,
+                stdout=(
+                    "-A FORWARD -j mgmt\n"
+                    "-A FORWARD -j ANCHOR\n"
+                ),
+            )
         return completed(command)
 
-    with pytest.raises(
-        agentless_net_network.NetworkCommandError, match="could not read"
-    ):
-        agentless_net_network.ensure_shared_chain(
-            run,
-            "filter",
-            "FORWARD",
-            "mgmt",
-            anchor_chains=["ANCHOR"],
-        )
-    assert not any("-I" in command for command in commands)
+    changed = agentless_net_network.ensure_shared_chain(
+        run,
+        "filter",
+        "FORWARD",
+        "mgmt",
+        anchor_chains=["ANCHOR"],
+    )
+
+    assert changed is True
+    assert parent_reads == 1
+    assert [
+        "iptables", "-w", "-t", "filter", "-D", "FORWARD", "-j", "mgmt"
+    ] in commands
+    assert [
+        "iptables", "-w", "-t", "filter", "-I", "FORWARD", "2", "-j", "mgmt"
+    ] in commands
 
 
 def test_ensure_shared_chain_places_management_after_snat_then_external():

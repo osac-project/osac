@@ -82,6 +82,10 @@ tiers.
       naming a different host refused the mount. A host rule that admits
       one tenant's workers and refuses another's was not shown, because
       every test client reached VAST from one address (all observed).
+      Host rules match the source address VAST sees. If workers reach VAST
+      through NAT, list the NAT addresses, not the workers' own addresses,
+      and give each tenant its own egress address or VIP network: tenants
+      that share one NAT address cannot be told apart.
 - [ ] **Versions:** VAST 5.3.3 or later and VAST CSI driver 2.6.3 or later.
       2.6.3 is the first driver version that accepts a tenant-admin account
       ([VAST CSI driver 2.6.3 release notes](https://docs.vastdata.com/develop/docs/vast-csi-driver-263-release-notes-2-6),

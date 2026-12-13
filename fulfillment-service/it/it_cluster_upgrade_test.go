@@ -278,7 +278,7 @@ var _ = Describe("Cluster upgrade", func() {
 				Id:       cluster.GetId(),
 				Metadata: publicv1.Metadata_builder{Version: metadataVersion}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Version: publicv1.ClusterVersionReference_builder{Name: versionName, Shared: true}.Build(),
+					Version: publicv1.ClusterVersionReference_builder{Name: versionName, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
@@ -291,7 +291,7 @@ var _ = Describe("Cluster upgrade", func() {
 			Object: publicv1.Cluster_builder{
 				Id: cluster.GetId(),
 				Spec: publicv1.ClusterSpec_builder{
-					Version: publicv1.ClusterVersionReference_builder{Name: targetVersionName, Shared: true}.Build(),
+					Version: publicv1.ClusterVersionReference_builder{Name: targetVersionName, Tenant: "shared"}.Build(),
 				}.Build(),
 			}.Build(),
 			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},

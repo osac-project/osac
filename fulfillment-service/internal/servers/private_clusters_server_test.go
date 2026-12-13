@@ -5557,7 +5557,7 @@ var _ = Describe("Private clusters server", func() {
 				}
 				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
 					Size:      proto.Int32(1),
-					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 				}.Build()
 				candidate.GetSpec().SetNodeSets(nodeSets)
 
@@ -5633,7 +5633,7 @@ var _ = Describe("Private clusters server", func() {
 				}
 				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
 					Size:      proto.Int32(1),
-					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 				}.Build()
 				candidate.GetSpec().SetNodeSets(nodeSets)
 
@@ -5720,7 +5720,7 @@ var _ = Describe("Private clusters server", func() {
 				}
 				nodeSets["storage"] = privatev1.ClusterNodeSet_builder{
 					Size:      proto.Int32(1),
-					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 				}.Build()
 				candidate.GetSpec().SetNodeSets(nodeSets)
 
@@ -6611,7 +6611,7 @@ var _ = Describe("Private clusters server", func() {
 				}
 				candidate.GetSpec().GetNodeSets()["storage"] = privatev1.ClusterNodeSet_builder{
 					Size:      proto.Int32(1),
-					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Shared: true}.Build()}.Build(),
+					BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "acme-bmit-id", Tenant: "shared"}.Build()}.Build(),
 				}.Build()
 
 				response, err := server.Update(ctx, privatev1.ClustersUpdateRequest_builder{
@@ -8656,7 +8656,7 @@ var _ = Describe("Private clusters server", func() {
 						Id: object.GetId(),
 						Spec: privatev1.ClusterSpec_builder{
 							Version: privatev1.ClusterVersionReference_builder{
-								Name: "4-19-0-shared", Shared: true, Project: "cluster-version-shared-different",
+								Name: "4-19-0-shared", Tenant: "shared", Project: "cluster-version-shared-different",
 							}.Build(),
 						}.Build(),
 					}.Build(),

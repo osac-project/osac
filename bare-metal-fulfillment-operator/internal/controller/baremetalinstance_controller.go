@@ -697,10 +697,6 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 	needsPowerUpdate := desiredOn != currentlyOn
 	if !needsPowerUpdate {
 		log.Info("Power state already matches desired", "runStrategy", bareMetalInstance.Spec.RunStrategy, "power_state", powerStatus.State)
-		// Clear any recorded outstanding power request when the observed
-		// settled state matches the recorded target. A record for a
-		// superseded target stays until it is observed or superseded by a
-		// new write, because the provider can still apply it.
 		if err := r.clearPendingPower(ctx, bareMetalInstance, powerStatus); err != nil {
 			log.Info("failed to clear pending power record", "nodeID", bareMetalInstance.Spec.ExternalHostID, "error", err.Error())
 		}
@@ -714,13 +710,9 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 		action = "on"
 	}
 
-	// Record the outstanding request before the write: the call may time out
-	// while NICo can still apply the change, and release must wait for it.
-	// The record is best-effort — a failure to persist it must not block the
-	// power operation itself.
+	// Best-effort record: the write proceeds if persistence fails.
 	if err := r.setPendingPower(ctx, bareMetalInstance, targetState); err != nil {
-		log.Info("failed to record pending power request; the write proceeds unprotected",
-			"nodeID", bareMetalInstance.Spec.ExternalHostID, "error", err.Error())
+		log.Info("failed to record pending power request", "nodeID", bareMetalInstance.Spec.ExternalHostID, "error", err.Error())
 	}
 
 	log.Info("Powering "+action+" node", "nodeID", bareMetalInstance.Spec.ExternalHostID)
@@ -737,66 +729,44 @@ func (r *BareMetalInstanceReconciler) reconcilePower(ctx context.Context, bareMe
 	return true, nil
 }
 
-// PendingPowerAnnotation records an outstanding Machine power request on the
-// BareMetalInstance. A power write can time out while the provider can still
-// apply the change, so the record survives operator restarts and release
-// (deletion) must honor it until the provider can no longer change power.
+// PendingPowerAnnotation records an outstanding Machine power request so the
+// release flow (OSAC-8778) can wait until the provider can no longer apply it.
 const PendingPowerAnnotation = shared.OsacPrefix + "/pending-power"
 
-// setPendingPower records the outstanding power target on the BareMetalInstance.
-// The annotation is set before the write so a timeout mid-flight leaves the
-// record in place.
-func (r *BareMetalInstanceReconciler) setPendingPower(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance, target management.PowerState) error {
-	value := string(target)
-	if bareMetalInstance.Annotations[PendingPowerAnnotation] == value {
-		return nil
-	}
-	if bareMetalInstance.Annotations == nil {
-		bareMetalInstance.Annotations = map[string]string{}
-	}
-	bareMetalInstance.Annotations[PendingPowerAnnotation] = value
-	// The main-resource update response carries the cluster's stored status
-	// subresource, overwriting the reconciler's in-memory status changes from
-	// earlier in this pass. Preserve them.
-	status := *bareMetalInstance.Status.DeepCopy()
-	if err := r.Update(ctx, bareMetalInstance); err != nil {
+// updateMetadataPreservingStatus updates the BMI and restores the in-memory
+// status that r.Update's response overwrites with the cluster's stored copy.
+func (r *BareMetalInstanceReconciler) updateMetadataPreservingStatus(ctx context.Context, bmi *v1alpha1.BareMetalInstance) error {
+	status := *bmi.Status.DeepCopy()
+	if err := r.Update(ctx, bmi); err != nil {
 		return err
 	}
-	bareMetalInstance.Status = status
+	bmi.Status = status
 	return nil
 }
 
-// clearPendingPower removes a recorded outstanding power request when the
-// observed settled state matches the recorded target. A record whose target
-// differs from the observed state is kept because the provider may still
-// apply that request, and release (OSAC-8778) must wait for it.
-func (r *BareMetalInstanceReconciler) clearPendingPower(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance, powerStatus *management.PowerStatus) error {
-	if bareMetalInstance.Annotations == nil {
+// setPendingPower records the outstanding power target so release can wait
+// until the provider can no longer apply the change.
+func (r *BareMetalInstanceReconciler) setPendingPower(ctx context.Context, bmi *v1alpha1.BareMetalInstance, target management.PowerState) error {
+	value := string(target)
+	if bmi.Annotations[PendingPowerAnnotation] == value {
 		return nil
 	}
-	recorded, present := bareMetalInstance.Annotations[PendingPowerAnnotation]
-	if !present {
+	if bmi.Annotations == nil {
+		bmi.Annotations = map[string]string{}
+	}
+	bmi.Annotations[PendingPowerAnnotation] = value
+	return r.updateMetadataPreservingStatus(ctx, bmi)
+}
+
+// clearPendingPower removes the record only when the observed settled state
+// matches the recorded target; a still-in-flight request must keep it.
+func (r *BareMetalInstanceReconciler) clearPendingPower(ctx context.Context, bmi *v1alpha1.BareMetalInstance, powerStatus *management.PowerStatus) error {
+	recorded, present := bmi.Annotations[PendingPowerAnnotation]
+	if !present || powerStatus.IsTransitioning || string(powerStatus.State) != recorded {
 		return nil
 	}
-	// Only clear when the observed state is settled and matches the
-	// recorded target. A still-transitioning host or a mismatched target
-	// means the record must survive: the provider can apply the request.
-	if powerStatus.IsTransitioning {
-		return nil
-	}
-	if string(powerStatus.State) != recorded {
-		return nil
-	}
-	delete(bareMetalInstance.Annotations, PendingPowerAnnotation)
-	// The main-resource update response carries the cluster's stored status
-	// subresource, overwriting the reconciler's in-memory status changes from
-	// earlier in this pass. Preserve them.
-	status := *bareMetalInstance.Status.DeepCopy()
-	if err := r.Update(ctx, bareMetalInstance); err != nil {
-		return err
-	}
-	bareMetalInstance.Status = status
-	return nil
+	delete(bmi.Annotations, PendingPowerAnnotation)
+	return r.updateMetadataPreservingStatus(ctx, bmi)
 }
 
 // provisionRetryMessagePrefix is the operator-facing prefix for retryable

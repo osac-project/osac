@@ -593,9 +593,11 @@ Record the canonical service-owner handoff and each rendered credential/CA-refer
 - The broker listener CA is in the fulfillment trust bundle (`ca-bundle`), or
   the listener certificate is signed by the OSAC CA. Otherwise fulfillment
   fails with `x509: certificate signed by unknown authority`.
-- `kafkauser/fulfillment-service` is `Ready` and the `fulfillment-service`
-  Secret exists in the Kafka namespace before the OSAC release is installed.
-  The chart's copy Job waits about five minutes for that Secret.
+- The temporary probe identity `prereq-kafka-$RUN_ID` can authenticate to the
+  TLS listener and exercise the canonical topic/group ACLs. Do not require the
+  final `fulfillment-service` KafkaUser before installation; the OSAC Helm
+  release creates it, and [installation.md §7](installation.md#7-verifying-the-installation)
+  checks it after the release is installed.
 
 See [Kafka configuration](../kafka-configuration.md) for the listener, ACL,
 certificate-trust, and rotation details.

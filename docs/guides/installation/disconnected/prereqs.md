@@ -16,9 +16,9 @@
     - [Secret-key acceptance reference](#secret-key-acceptance-reference)
 
 > [!IMPORTANT]
-> This is Doc 2a for OSAC **0.4.0-rc.5** on OpenShift **4.22**. The normal sequence is the selected-profile [mirroring handoff](README.md), then §2 and the rest of this guide, then [AAP Git source handoff](aap-git-source.md), then [operators and shared infrastructure](operators.md). During Doc 1 only, after full mirroring and before catalog application, its administrator may invoke just the [pre-handoff node transport checkpoint](#pre-handoff-node-transport-checkpoint); this does not start the remaining Doc 2 preparation. [installation.md](installation.md) owns the OSAC Helm release.
+> This is Doc 2a for OSAC **0.6.0** on OpenShift **4.22**. The normal sequence is the selected-profile [mirroring handoff](README.md), then §2 and the rest of this guide, then [AAP Git source handoff](aap-git-source.md), then [operators and shared infrastructure](operators.md). During Doc 1 only, after full mirroring and before catalog application, its administrator may invoke just the [pre-handoff node transport checkpoint](#pre-handoff-node-transport-checkpoint); this does not start the remaining Doc 2 preparation. [installation.md](installation.md) owns the OSAC Helm release.
 
-This guide specifies disconnected inputs and acceptance gates. It does not install operators, shared services, provider operands, or the OSAC release. Use the canonical guides for configuration semantics; use the actual downloaded 0.4.0-rc.5 chart for schema, defaults, images, and rendered consumers. Do not copy a different release's image inventory or version table.
+This guide specifies disconnected inputs and acceptance gates. It does not install operators, shared services, provider operands, or the OSAC release. Use the canonical guides for configuration semantics; use the actual downloaded 0.6.0 chart for schema, defaults, images, and rendered consumers. Do not copy a different release's image inventory or version table.
 
 | Canonical reference | Responsibility retained there |
 | --- | --- |
@@ -29,7 +29,7 @@ This guide specifies disconnected inputs and acceptance gates. It does not insta
 
 The dependency and infrastructure charts remain reference implementations: do not install or render them as customer prerequisites. BMaaS and CaaS provisioning are outside this workflow.
 
-This workflow covers Core + VMaaS, including the shared Core components. **Core-only support is TBD for OSAC 0.4.0-rc.5.** The released chart rejects values with all service tiers disabled.
+This workflow covers Core + VMaaS, including the shared Core components. **Core-only support is TBD for OSAC 0.6.0.** The released chart rejects values with all service tiers disabled.
 
 ## 1. Execution and input contract
 
@@ -42,17 +42,17 @@ Keep values, endpoint identities, discovery documents, renders, credentials, and
 
 ### Evidence contract
 
-Validation is manual and evidence-based. Record the exact inputs, observed identities, and result of each printed check separately in protected runtime evidence. A result covers only that observation; it does not certify the whole preparation workflow or a consistent snapshot across resources. The actual **0.4.0-rc.5** chart, its schema, and the commands in this guide are the validation surface; no companion toolkit is used. Missing, stale, ambiguous, or malformed evidence is failure, not a skip. No gate creates an operator, approves an InstallPlan, or repairs Doc 1.
+Validation is manual and evidence-based. Record the exact inputs, observed identities, and result of each printed check separately in protected runtime evidence. A result covers only that observation; it does not certify the whole preparation workflow or a consistent snapshot across resources. The actual **0.6.0** chart, its schema, and the commands in this guide are the validation surface; no companion toolkit is used. Missing, stale, ambiguous, or malformed evidence is failure, not a skip. No gate creates an operator, approves an InstallPlan, or repairs Doc 1.
 
 | Private input | Required value or source |
 | --- | --- |
-| `OSAC_CHART_REF`, `OSAC_CHART_VERSION` | `oci://ghcr.io/osac-project/charts/osac`, `0.4.0-rc.5` |
+| `OSAC_CHART_REF`, `OSAC_CHART_VERSION` | `oci://ghcr.io/osac-project/charts/osac`, `0.6.0` |
 | `OSAC_NAMESPACE` | `osac`, or the approved consistent release namespace |
 | `DOC1_WORKSPACE` | Original oc-mirror workspace; ISC at its recorded authoritative location |
 | `MIRROR_HOST` | Exact registry authority including port; never substring matching |
 | `MIRROR_CA_FILE`, `MIRROR_AUTH_FILE` | Approved CA path; owner-readable authfile containing only the exact mirror entry and read-only credentials |
 | `CATALOG_SOURCE`, `CATALOG_NAMESPACE` | `redhat-operators`, `openshift-marketplace` |
-| `VALUES_FILE`, `OSAC_CHART_DIR` | Protected `values-osac.yaml` and exact path to the downloaded/extracted `0.4.0-rc.5` chart |
+| `VALUES_FILE`, `OSAC_CHART_DIR` | Protected `values-osac.yaml` and exact path to the downloaded/extracted `0.6.0` chart |
 | Approved service inputs | Endpoint, namespace, credential/CA references, and owner evidence; no credential bytes in handoffs |
 
 ### Pre-handoff node transport checkpoint
@@ -158,6 +158,7 @@ VMaaS, manually match each selected **upstream** repository against `source`
 **most-specific** source across all ITMS objects. Evaluate wildcard-host rules
 using the [API semantics](https://github.com/openshift/api/blob/f94a02c852f17a74216c277542c391b2c851d6ce/config/v1/types_image_tag_mirror_set.go#L44-L65).
 Review all entries for the effective source, including merged destinations;
+
 a safe parent cannot hide an unsafe or empty child. For example,
 `quay.io/team/disk` does not cover `quay.io/team/disk-evil`.
 Replace the matched source prefix with the mirror prefix, preserve the
@@ -168,6 +169,46 @@ tags block handoff. Apply the same most-specific source review to digest
 selections against IDMS and read the exact selected mirror digest, using the
 [IDMS semantics](https://github.com/openshift/api/blob/f94a02c852f17a74216c277542c391b2c851d6ce/config/v1/types_image_digest_mirror_set.go#L44-L65).
 Neither all-entry policy check proves selected tag or digest availability.
+
+**Digest-pinned additional images:** the policy check above does not prove that
+`oc-mirror` generated a mapping for every `additionalImages` entry. A
+digest-pinned additional image can be absent from the generated
+`ImageDigestMirrorSet`; in particular, the OSAC `db-init` hook pulls
+`quay.io/sclorg/postgresql-18-c10s@sha256:...`. Without a mapping the hook
+falls back to `quay.io` and stalls in `ImagePullBackOff`.
+
+Verify the source is present in the reviewed IDMS state:
+
+```bash
+oc get idms -o json | jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
+  'any(.items[]; any(.spec.imageDigestMirrors[]?; .source == $s))' >/dev/null ||
+  echo "MISSING: quay.io/sclorg/postgresql-18-c10s digest mapping"
+```
+
+If it is missing, add it to the IDMS named by the mirror handoff (for example
+`idms-oc-mirror` or the installer's `image-digest-mirror`) and re-apply it with
+`NeverContactSource`:
+
+```bash
+IDMS_NAME=idms-oc-mirror
+oc get idms "$IDMS_NAME" -o json |
+  jq --arg m "<mirror-registry>/sclorg/postgresql-18-c10s" '
+    .spec.imageDigestMirrors += [{
+      "source": "quay.io/sclorg/postgresql-18-c10s",
+      "mirrors": [$m],
+      "mirrorSourcePolicy": "NeverContactSource"
+    }] | del(.metadata.resourceVersion, .metadata.uid, .status)' |
+  oc apply -f -
+```
+
+Wait for the machine config pools to converge before Phase 2:
+
+```bash
+oc wait mcp --all --for=condition=Updated --timeout=30m
+```
+
+Record the exact IDMS change and the observed `Updated` condition in the
+handoff evidence; a version match alone does not prove the digest mapping.
 
 The platform/network prerequisites are assumed to provide approved egress
 restrictions; network-egress testing is outside this workflow. NCS is a
@@ -324,7 +365,7 @@ Record each applicable canonical identity check separately; a single observation
 
 ### 4.1 Mandatory metering provider checkpoint
 
-Metering is a mandatory shared Core component in the OSAC **0.4.0-rc.5** Core + VMaaS profile. AMQ Streams (Strimzi) is therefore a **mandatory prerequisite for OSAC installation**: the `osac-metering` subchart is an unconditional chart dependency (no `condition` key in `Chart.yaml`) and always renders a `KafkaUser` CR (`kafka.strimzi.io/v1`, SCRAM-SHA-512) and two `KafkaTopic` CRs (`kafka.strimzi.io/v1` — `osac.metering.inference` and its dead-letter topic, 3 partitions, 1 replica, 30-day retention). There is no `metering.enabled` toggle — metering is always active. Without a running Strimzi Entity Operator, the `KafkaUser` and `KafkaTopic` CRs sit unreconciled and metering fails silently. `kafka_provider` and `kafka.enabled` select the Fulfillment Kafka path; `external`/`false` does not suppress metering's `KafkaUser`/`KafkaTopic` resources or its required same-cluster Strimzi User Operator and Topic Operator. Use the [canonical metering configuration](../kafka-configuration.md#metering); Fulfillment credentials do not configure metering.
+Metering is a mandatory shared Core component in the OSAC **0.6.0** Core + VMaaS profile. AMQ Streams (Strimzi) is therefore a **mandatory prerequisite for OSAC installation**: the `osac-metering` subchart is an unconditional chart dependency (no `condition` key in `Chart.yaml`) and always renders a `KafkaUser` CR (`kafka.strimzi.io/v1`, SCRAM-SHA-512) and two `KafkaTopic` CRs (`kafka.strimzi.io/v1` — `osac.metering.inference` and its dead-letter topic, 3 partitions, 1 replica, 30-day retention). There is no `metering.enabled` toggle — metering is always active. Without a running Strimzi Entity Operator, the `KafkaUser` and `KafkaTopic` CRs sit unreconciled and metering fails silently. `kafka_provider` and `kafka.enabled` select the Fulfillment Kafka path; `external`/`false` does not suppress metering's `KafkaUser`/`KafkaTopic` resources or its required same-cluster Strimzi User Operator and Topic Operator. Use the [canonical metering configuration](../kafka-configuration.md#metering); Fulfillment credentials do not configure metering.
 
 > **Resolved — production Strimzi/metering provider (formerly Q-0012): AMQ Streams is the accepted production Kafka provider for OSAC.** Do not substitute an unapproved provider or adopt a temporary configuration to pass the checkpoint. For each deployment, the Kafka/platform owners still approve the actual metering broker/cluster coordinates, same-cluster User/Topic Operator ownership and watch scope, served `kafka.strimzi.io/v1` APIs, credential-access RBAC, CA/authentication and availability/retention/recovery contract; those site bindings are per-deployment approvals, not an open product decision. For the reference AMQ Streams installation, retain channel `stable`, Manual approval and the exact resolved-release compatibility review in `operators.md`; a running Pod or floating channel alone is not that review.
 
@@ -359,13 +400,13 @@ Expected local result for each independent read: `true` and exit status zero. Mi
 The chart-delivery path is a controlled connected workstation/bastion with approved tunnel/VPN access to the disconnected API. Pull the published OCI chart there; do not use a repository checkout as the release artifact, push the chart into Quay Mirror, or assume oc-mirror v2 mirrors it. Cluster workloads must not fetch public registries or GitHub. Use a fresh chart staging directory; verify/adopt an existing approved chart instead of overwriting it on retry.
 
 ```bash
-helm pull oci://ghcr.io/osac-project/charts/osac --version 0.4.0-rc.5 --untar --untardir .
+helm pull oci://ghcr.io/osac-project/charts/osac --version 0.6.0 --untar --untardir .
 ```
 
 Expected: successful pull and extracted `osac/` chart. Registry login is not required for this public chart.
 
 ```bash
-yq -e '.version == "0.4.0-rc.5"' osac/Chart.yaml
+yq -e '.version == "0.6.0"' osac/Chart.yaml
 ```
 
 Expected local result: `true`. **Chart acceptance:** Before rendering or handoff, require successful signature verification of the pulled chart's exact OCI digest and approved OSAC publisher identity per the [repository chart-signature guidance](https://github.com/osac-project/osac/blob/37a47700819b4a1e4e51057dd503630f05a426e2/README.md). Retain the verified digest/result in existing private integrity state, bound to the complete chart/dependency contents actually used. A version match or local checksum alone is insufficient; failed verification or changed/unbound chart contents block use.
@@ -376,7 +417,7 @@ helm show values ./osac
 
 Expected local result: released defaults. Initialize the protected `VALUES_FILE` only when absent, using a no-clobber workflow; never truncate an existing approved file. Edit values through the canonical contracts; subsequent corrections modify values, not rendered manifests.
 
-| Values delta | OSAC 0.4.0-rc.5 requirement |
+| Values delta | OSAC 0.6.0 requirement |
 | --- | --- |
 | `cliImage`, `aap.bootstrap.cliImage` | Merge `{cliImage: "<approved-mirror-cli-ref>", aap: {bootstrap: {cliImage: "<approved-mirror-cli-ref>"}}}` into protected `$VALUES_FILE`, preserving other `aap` keys; these independent settings otherwise retain Origin `4.20.0` defaults. Do not rely on a root-only or transient `--set` override. |
 | CLI-specific acceptance before Helm | Review each rendered CLI consumer and its exact mirror lineage/availability; perform a fresh cluster pull and non-mutating required-tool smoke test in an approved existing probe context. Pull success alone does not prove script compatibility. |
@@ -423,7 +464,7 @@ Review the individual check results and outstanding work with the change owner. 
 | Artifact | Consumer and boundary |
 | --- | --- |
 | `prerequisite-selection.env` | Protected, data-only selections; retain explicit fields and consistent approved inputs |
-| `prereqs-completion.txt` | Private `profile`, `enable_vmaas`, `with_lvms`, `with_metallb`, `kafka_provider`, `storage_class`, `chart_version=0.4.0-rc.5`, original `values_sha256` |
+| `prereqs-completion.txt` | Private `profile`, `enable_vmaas`, `with_lvms`, `with_metallb`, `kafka_provider`, `storage_class`, `chart_version=0.6.0`, original `values_sha256` |
 | `prereqs-artifacts.sha256` and private input state | Retain the original values/render, approved chart identity and protected `OSAC_CHART_DIR` path (consume unchanged in `aap-git-source.md`), plus Doc 1 lineage and owner/resource references for review and resume, not audit export. A checksum comparison observes local bytes against an already approved record; it is not provenance, live-readiness or cross-resource consistency proof. |
 | Fresh prerequisite audit directory | Only schema-versioned allowlisted outcomes, timestamp, release/selections and approved configuration checksums; never endpoints, raw logs, source paths, credential-derived hashes or private input files |
 

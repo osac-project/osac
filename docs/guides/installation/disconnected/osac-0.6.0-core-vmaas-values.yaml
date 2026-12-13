@@ -1,23 +1,23 @@
-# OSAC umbrella 0.4.0-rc.5, core + VMaaS on the same SNO hub (dev, disconnected).
-# Generated from the 0.4.0-rc.5 chart defaults:
-#   helm show values oci://ghcr.io/osac-project/charts/osac --version 0.4.0-rc.5
+# OSAC umbrella 0.6.0, core + VMaaS on the same SNO hub (dev, disconnected).
+# Generated from the 0.6.0 chart defaults:
+#   helm show values oci://ghcr.io/osac-project/charts/osac --version 0.6.0
 # Service selection per the disconnected installation guide Section 6.1;
 # disconnected overrides (cliImage, AAP EE, internal Git) per Section 5.
-# Replace <approved-site-apps-domain> in all four domain-bearing fields below
-# with the same exact owner-approved application domain before use. This is
-# a documentation placeholder, not Helm interpolation; no shell variable or
-# tpl expansion is implied. Supply credentials, license and mirrors separately.
+# Replace <approved-site-apps-domain> and the example.com service hostnames
+# (keycloak.example.com, postgres.example.com, vault.example.com) with the
+# owner-approved names before use. This is a documentation placeholder, not
+# Helm interpolation; no shell variable or tpl expansion is implied. Supply
+# credentials, license and mirrors separately.
 # Keep global.clusterDomain and the explicit service/issuer hostnames in this
 # protected values file; do not correct only the command-line clusterDomain.
 # Identity endpoint URL forms:
 # service.idp.url is the Keycloak BASE URL, for example:
-#   https://keycloak-keycloak.<approved-site-apps-domain>
+#   https://keycloak.example.com
 # Do not append /realms/<realm> to that base URL.
 # ui.auth.oidcIssuerURL, service.auth.issuerUrl and
 # service.vault.keycloakIssuerUrl are full REALM ISSUER URLs, for example:
-#   https://keycloak-keycloak.<approved-site-apps-domain>/realms/osac
+#   https://keycloak.example.com/realms/osac
 # Keep these three issuer URLs equal to the exact approved OIDC issuer.
-# The application-domain placeholder remains valid for this reference profile.
 # If the approved identity hostname or realm differs, explicitly override
 # these issuer fields and the corresponding Keycloak base URL rather than
 # inferring the identity hostname or realm from the application domain.
@@ -37,8 +37,9 @@ global:
     maas:
       enabled: false
   networking:
-    fabricManager: ''
-    k8sManager: k8s_only
+    provisioningEnabled: false
+    fabricManager: netris
+    k8sManager: cudn_evpn
 # Disconnected requirement (Section 5): approved mirror-resident CLI image.
 # aap.bootstrap.cliImage is an independent override; setting cliImage alone
 # does not change it. Replace with the approved mirror reference.
@@ -46,7 +47,7 @@ cliImage: quay.io/openshift/origin-cli:4.20.0
 operator:
   replicaCount: 1
   aap:
-    # Dev-lab-only override: the 0.4.0-rc.5 chart has no AAP CA-bundle input
+    # Dev-lab-only override: the 0.6.0 chart has no AAP CA-bundle input
     # , so certificate verification against the AAP route cannot be enabled here.
     #  Do not copy this into a production profile.
     insecureSkipVerify: "true"
@@ -59,7 +60,7 @@ operator:
     networking: true
     storage: true
     volume: true
-  # 0.4.0-rc.5 replaced operator.fulfillment.tokenFile with OIDC client
+  # 0.6.0 replaced operator.fulfillment.tokenFile with OIDC client
   # credentials; defaults already point at the prepared Secret.
   fulfillment:
     serverAddress: fulfillment-internal-api:8001
@@ -75,13 +76,18 @@ kafka:
   clusterName: osac-kafka
   clusterNamespace: osac-kafka
   replicas: 1
+# External PostgreSQL prepared per the disconnected prerequisites. The chart
+# creates osac-db-config, osac-db-client-cert, osac-db-metering-config and
+# osac-db-metering-client-cert; do not pre-create them.
 dbInit:
-  host: postgres.osac-infra.svc.cluster.local
+  host: postgres.example.com
 service:
   variant: openshift
   externalHostname: fulfillment-api-osac.<approved-site-apps-domain>
   internalHostname: fulfillment-internal-api-osac.<approved-site-apps-domain>
   auth:
+    # Full realm issuer URL for the external Keycloak.
+    issuerUrl: https://keycloak.example.com/realms/osac
     controllerCredentials:
     - secret:
         name: fulfillment-controller-credentials
@@ -91,6 +97,9 @@ service:
         - key: client-secret
           param: client-secret
   idp:
+    # service.idp.url is the Keycloak BASE URL; do not append /realms/<realm>.
+    provider: keycloak
+    url: https://keycloak.example.com
     credentials:
     - secret:
         name: fulfillment-controller-credentials
@@ -116,10 +125,13 @@ service:
         - key: ca.crt
           param: sslrootcert
   vault:
+    # External Vault/OpenBao prepared per the canonical secrets guide.
+    endpoint: https://vault.example.com:8200
     namespace: osac
     kvMountPath: secret
     lifecycleRole: lifecycle
     lifecycleMountPath: jwt
+    keycloakIssuerUrl: https://keycloak.example.com/realms/osac
     keycloakClientId: osac-controller
     keycloakAudience: osac-api
     caBundle:
@@ -133,7 +145,7 @@ service:
 ui:
   auth:
     # tpl is not applied for subcharts: set the issuer URL explicitly.
-    oidcIssuerURL: https://keycloak-keycloak.<approved-site-apps-domain>/realms/osac
+    oidcIssuerURL: https://keycloak.example.com/realms/osac
     certs:
       caBundle:
         configMap: ca-bundle
@@ -144,14 +156,14 @@ ui:
           configMap: ca-bundle
 aap:
   bootstrap:
-    image: ghcr.io/osac-project/osac-aap:0.4.0-rc.5
+    image: ghcr.io/osac-project/osac-aap:0.6.0
     # Independent CLI image override; keep aligned with the top-level cliImage.
     cliImage: quay.io/openshift/origin-cli:4.20.0
   configAsCode:
-    eeImage: registry-vm-svc.aap-portal-lab.svc.cluster.local:8443/osac-project/osac-aap:0.4.0-rc.5
+    eeImage: ghcr.io/osac-project/osac-aap:0.6.0
     eeImagePull: missing
-    projectGitUri: git://192.168.100.2:9418/osac.git
-    projectGitBranch: b33ad54c89a95a54826802bd923c3166f200fac5
+    projectGitUri: git://<internal-git-host>:9418/osac.git
+    projectGitBranch: 5bdd094f5f9d1487ee1ef1224e929161b799e215
     addonOperatorMaxConcurrentJobs: 1
   instanceGroups:
     clusterFulfillment:
@@ -162,14 +174,15 @@ aap:
       enabled: true
     publishTemplates:
       enabled: true
-# Metering is always deployed in 0.4.0-rc.5 and wires its database through the
-# chart-created osac-db-metering-config / osac-db-metering-client-cert
-# Secrets for dbInit.host; no override is needed here.
+# Metering is always deployed in 0.6.0 (there is no metering.enabled switch).
+# It wires its database through the chart-created osac-db-metering-config /
+# osac-db-metering-client-cert Secrets for dbInit.host; no override is needed.
+# If the mirror inventory does not include the echo or Monetize360 adapter
+# images, set metering.echoAdapter.enabled=false and
+# metering.m360Adapter.enabled=false.
 validation:
   enabled: true
 hubAccess:
   enabled: true
 lvms:
   enabled: true  # Registers backend local / block tier local, NOT StorageClass lvms-vg1.
-# The umbrella csiDriver block was removed in 0.4.0-rc.5; hub/tenant CSI is no
-# longer configured through this chart.

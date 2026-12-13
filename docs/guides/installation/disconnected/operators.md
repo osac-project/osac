@@ -32,7 +32,7 @@
     - [Day-2 boundaries](#day-2-boundaries)
     - [Existing-site DiskImage inventory — post-Phase 2 only](#existing-site-diskimage-inventory--post-phase-2-only)
 
-This is Doc 2b for OSAC **0.4.0-rc.5**. Complete the [mirroring handoff](README.md), [installation prerequisites](prereqs.md) and [AAP Git source handoff](aap-git-source.md) first, in that order. This guide prepares Phase 1; [installation.md](installation.md) owns the OSAC Helm release and Phase 2 acceptance.
+This is Doc 2b for OSAC **0.6.0**. Complete the [mirroring handoff](README.md), [installation prerequisites](prereqs.md) and [AAP Git source handoff](aap-git-source.md) first, in that order. This guide prepares Phase 1; [installation.md](installation.md) owns the OSAC Helm release and Phase 2 acceptance.
 
 This procedure prepares Core + VMaaS, including the shared Core components. BMaaS and CaaS provisioning are outside this procedure. Mirroring an operator package does not select it for installation.
 
@@ -40,7 +40,7 @@ Use the [customer installation guide](../customer-install-guide.md) for OSAC con
 
 > Do not install the internal dependency or infrastructure charts. Use their release source only as reference. Production PostgreSQL, Keycloak and Vault/OpenBao remain customer-managed services.
 >
-> Validation in this guide is manual and evidence-based. The actual **0.4.0-rc.5** chart, its schema, and the commands below are the validation surface; no companion toolkit is used.
+> Validation in this guide is manual and evidence-based. The actual **0.6.0** chart, its schema, and the commands below are the validation surface; no companion toolkit is used.
 
 ## 1. Entry Contract
 
@@ -50,8 +50,8 @@ Set `NS="$OSAC_NAMESPACE"` from the protected prerequisite value; `$NS` is the s
 
 | Input | Required value or contract |
 | --- | --- |
-| OSAC chart | Actual downloaded `osac` chart, version `0.4.0-rc.5` |
-| Release source | Approved checkout of `osac/v0.4.0-rc.5`, with Git provenance |
+| OSAC chart | Actual downloaded `osac` chart, version `0.6.0` |
+| Release source | Approved checkout of `osac/v0.6.0`, with Git provenance |
 | OSAC namespace | `$OSAC_NAMESPACE`, `osac` in examples; use the namespace bound by prerequisites |
 | Values | Existing protected `values-osac.yaml`; never regenerate defaults over it |
 | Selection | `profile`, `enable_vmaas`, `with_lvms`, `with_metallb`, `kafka_provider`, `storage_class` |
@@ -140,7 +140,7 @@ All OLM rows use `source: redhat-operators` and `sourceNamespace: openshift-mark
 
 ### Namespace preparation
 
-Before installing each selected operator, run only its namespace block below after the ownership review in the OLM pattern. The product-specific labels and annotations match the Namespace templates under `osac-installer/charts/osac-deps/templates/` at [`osac/v0.4.0-rc.5`](https://github.com/osac-project/osac/tree/osac/v0.4.0-rc.5/osac-installer/charts/osac-deps/templates). These are explicit administrator-managed resources, not an instruction to install the `osac-deps` or `osac-infra` Helm charts. Do not copy the common Helm release-tracking labels from `osac-deps.labels` onto these manually managed namespaces.
+Before installing each selected operator, run only its namespace block below after the ownership review in the OLM pattern. The product-specific labels and annotations match the Namespace templates under `osac-installer/charts/osac-deps/templates/` at [`osac/v0.6.0`](https://github.com/osac-project/osac/tree/osac/v0.6.0/osac-installer/charts/osac-deps/templates). These are explicit administrator-managed resources, not an instruction to install the `osac-deps` or `osac-infra` Helm charts. Do not copy the common Helm release-tracking labels from `osac-deps.labels` onto these manually managed namespaces.
 
 | Product | Namespace | Product-specific labels | Product-specific annotations | Release template |
 | --- | --- | --- | --- | --- |
@@ -201,7 +201,7 @@ trust-manager reuses the `cert-manager` namespace prepared above. The upstream r
 
 ### Operator acceptance prerequisites
 
-> **CVE-2026-75884:** This AAP CSV is the last release before the CVE fix; the pin is accepted as source-correct for OSAC 0.4.0.
+> **CVE-2026-75884:** This AAP CSV is the last release before the CVE fix; the pin is accepted as source-correct for OSAC 0.6.0.
 > Source correctness is not security approval. No automatic pin change is authorized; monitor for a patched CSV.
 
 **AAP security prerequisite** — before approving its Manual plan or accepting an adopted installation, require a recorded security-owner disposition in protected runtime evidence. Continuing with this pin requires an explicit, acknowledged risk-acceptance exception for CVE-2026-75884, bound to the exact CSV, reviewed bundle/image digests and verified CSV-to-image mapping. Missing, denied or deferred authorization blocks approval and acceptance; a patch decision returns to the release/security owners rather than silently changing the pin. Recheck this authorization and mapping at final acceptance; this guide does not grant an exception.
@@ -410,7 +410,7 @@ This read-only certificate verification is not an admission probe or proof of AP
 
 Adopt the approved enterprise CA-backed issuer where available. A new OSAC-local CA requires explicit CA-owner approval; never regenerate an existing `default-ca` to clear a readiness failure.
 
-The [0.4.0-rc.5 CA template](https://github.com/osac-project/osac/blob/osac/v0.4.0-rc.5/osac-installer/charts/osac-infra/templates/ca-issuer.yaml) is gated by `caIssuer.enabled`. When enabled, Helm bootstraps the self-signed Issuer, CA Certificate and CA-backed ClusterIssuer shown below; cert-manager creates and reconciles the Certificate's `cert-manager/default-ca` Secret. That Secret holds this deployment's self-signed signing CA and private key, not a Red Hat CA bundle. Its `ca.crt` is the public trust source; `tls.crt` and `tls.key` support signing. The private key must never be distributed in a trust bundle.
+The [0.6.0 CA template](https://github.com/osac-project/osac/blob/osac/v0.6.0/osac-installer/charts/osac-infra/templates/ca-issuer.yaml) is gated by `caIssuer.enabled`. When enabled, Helm bootstraps the self-signed Issuer, CA Certificate and CA-backed ClusterIssuer shown below; cert-manager creates and reconciles the Certificate's `cert-manager/default-ca` Secret. That Secret holds this deployment's self-signed signing CA and private key, not a Red Hat CA bundle. Its `ca.crt` is the public trust source; `tls.crt` and `tls.key` support signing. The private key must never be distributed in a trust bundle.
 
 These internal-chart resources are source references, not authorization to install `osac-infra` in this disconnected procedure. Each fragment belongs to the named resource; these are field references, not a multi-document apply file. With `caIssuer.enabled=false`, the internal chart creates neither this CA chain nor its Bundle hook; the approved external issuer and public-trust distribution must be supplied separately.
 
@@ -458,9 +458,9 @@ oc --request-timeout=30s wait "$ISSUER_RESOURCE" --for=condition=Ready --timeout
 
 Expected: the selected issuer condition is met in its bound namespace or cluster scope. Missing, mismatched or unsupported kind/name blocks progress; do not retry against a same-name issuer in another scope.
 
-The [0.4.0-rc.5 Bundle hook](https://github.com/osac-project/osac/blob/osac/v0.4.0-rc.5/osac-installer/charts/osac-infra/files/hooks/apply-ca-bundle.sh), also gated by `caIssuer.enabled` in its [Job template](https://github.com/osac-project/osac/blob/osac/v0.4.0-rc.5/osac-installer/charts/osac-infra/templates/hooks/apply-ca-bundle.yaml), reads `ca.crt` from the `default-ca` **Secret** in the cert-manager source namespace (here `cert-manager`). Trust-manager publishes the public certificates as `bundle.pem` in the target `ca-bundle` ConfigMaps. It never distributes `tls.key`.
+The [0.6.0 Bundle hook](https://github.com/osac-project/osac/blob/osac/v0.6.0/osac-installer/charts/osac-infra/files/hooks/apply-ca-bundle.sh), also gated by `caIssuer.enabled` in its [Job template](https://github.com/osac-project/osac/blob/osac/v0.6.0/osac-installer/charts/osac-infra/templates/hooks/apply-ca-bundle.yaml), reads `ca.crt` from the `default-ca` **Secret** in the cert-manager source namespace (here `cert-manager`). Trust-manager publishes the public certificates as `bundle.pem` in the target `ca-bundle` ConfigMaps. It never distributes `tls.key`.
 
-For **0.4.0-rc.5**, the target selector is `namespaceSelector.matchExpressions` on the standard `kubernetes.io/metadata.name` label, with `operator: In` and values from `RELEASE_NAMESPACE`, `OSAC_NAMESPACE` and, when configured, `KEYCLOAK_NAMESPACE`. Bind these to the approved infrastructure release, OSAC and applicable Keycloak namespaces; do not invent a consumer opt-in label. The YAML below illustrates the default `osac`/`osac` bindings, not an additional apply step. The actual approved namespace values and rendered Bundle name remain authoritative.
+For **0.6.0**, the target selector is `namespaceSelector.matchExpressions` on the standard `kubernetes.io/metadata.name` label, with `operator: In` and values from `RELEASE_NAMESPACE`, `OSAC_NAMESPACE` and, when configured, `KEYCLOAK_NAMESPACE`. Bind these to the approved infrastructure release, OSAC and applicable Keycloak namespaces; do not invent a consumer opt-in label. The YAML below illustrates the default `osac`/`osac` bindings, not an additional apply step. The actual approved namespace values and rendered Bundle name remain authoritative.
 
 ```yaml
 apiVersion: trust.cert-manager.io/v1alpha1
@@ -506,9 +506,9 @@ Expected: `true`.
 
 A failed set-equality or signer-membership check, or missing or unapproved certificates, blocks the affected consumers. PEM presence alone is not acceptance; retain the separate comparison and signer observations rather than a compound `signer-bundle: pass`.
 
-**Lifecycle and rotation** — Helm bootstraps the CA Certificate and issuers; cert-manager reconciles certificate issuance, renewal and the resulting Secret; trust-manager maintains the published public bundle as its configured sources change. For eligible tenant clusters with fulfillment trust enabled, OSAC's [FulfillmentTrustReconciler](https://github.com/osac-project/osac/blob/osac/v0.4.0-rc.5/osac-operator/internal/controller/fulfillment_trust_controller.go) reads the management bundle, synchronizes tenant trust and verifies convergence. This is not a blanket update to every tenant's system trust store or to independent component trust.
+**Lifecycle and rotation** — Helm bootstraps the CA Certificate and issuers; cert-manager reconciles certificate issuance, renewal and the resulting Secret; trust-manager maintains the published public bundle as its configured sources change. For eligible tenant clusters with fulfillment trust enabled, OSAC's [FulfillmentTrustReconciler](https://github.com/osac-project/osac/blob/osac/v0.6.0/osac-operator/internal/controller/fulfillment_trust_controller.go) reads the management bundle, synchronizes tenant trust and verifies convergence. This is not a blanket update to every tenant's system trust store or to independent component trust.
 
-Automated certificate renewal is not an operational CA-root rollover procedure. Ordinary leaf renewal under an unchanged root does not change the trust set. Replacing a root requires overlapping old and new public roots and verified client convergence before removing the old root; follow the [CA bundle rotation design](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-5343-cross-cluster-authentication-and-tls-trust-for-tenant-cluster-workloads/design.md#ca-bundle-rotation). For 0.4.0-rc.5, the trust owner reviews the effective Bundle sources, including any approved label-selected sources, before relying on root overlap. This lifecycle description does not authorize rotation as a readiness repair or assign operational rollover ownership.
+Automated certificate renewal is not an operational CA-root rollover procedure. Ordinary leaf renewal under an unchanged root does not change the trust set. Replacing a root requires overlapping old and new public roots and verified client convergence before removing the old root; follow the [CA bundle rotation design](https://github.com/osac-project/enhancement-proposals/blob/main/enhancements/OSAC-5343-cross-cluster-authentication-and-tls-trust-for-tenant-cluster-workloads/design.md#ca-bundle-rotation). For 0.6.0, the trust owner reviews the effective Bundle sources, including any approved label-selected sources, before relying on root overlap. This lifecycle description does not authorize rotation as a readiness repair or assign operational rollover ownership.
 
 ### Runtime Secret and ConfigMap contracts
 
@@ -556,12 +556,12 @@ Use the canonical guides rather than duplicating service provisioning:
 
 Record each applicable canonical identity observation separately; cleanup of temporary token inputs is required on failure as well as success. A token alone does not prove authorization.
 
-**Keycloak Route — reference/adopted setup only:** production Keycloak remains a governed customer-managed prerequisite; this note does not instruct customers to install the internal infrastructure chart or add its server-management fields to the `osac` umbrella values. If the identity owner used the approved 0.4.0-rc.5 reference implementation, its Route renders only when both `keycloak.enabled=true` and the render capabilities include `route.openshift.io/v1`. For an approved offline render of that reference, supply the target cluster's reviewed Route API capability and inspect the emitted Route; setting a hostname or `publicIngress` alone does not establish that a Route exists. `keycloak.route.publicIngress=true` selects `reencrypt`; false selects `passthrough`.
+**Keycloak Route — reference/adopted setup only:** production Keycloak remains a governed customer-managed prerequisite; this note does not instruct customers to install the internal infrastructure chart or add its server-management fields to the `osac` umbrella values. If the identity owner used the approved 0.6.0 reference implementation, its Route renders only when both `keycloak.enabled=true` and the render capabilities include `route.openshift.io/v1`. For an approved offline render of that reference, supply the target cluster's reviewed Route API capability and inspect the emitted Route; setting a hostname or `publicIngress` alone does not establish that a Route exists. `keycloak.route.publicIngress=true` selects `reencrypt`; false selects `passthrough`.
 
 For a selected `reencrypt` Route, complete the following before accepting routed identity checks:
 
 1. The identity/PKI owner identifies the actual Route, hostname, backend Service and certificate chain currently served by Keycloak. Obtain the approved **public backend-CA chain**; do not substitute the frontend ingress CA or access a signer private key merely to obtain public material.
-2. Check `spec.tls.destinationCACertificate`. In 0.4.0-rc.5, `patch-keycloak-route` is additionally gated on `caIssuer.enabled` (as well as enabled Keycloak and public ingress). When Phase 1 separately owns the issuer and `caIssuer.enabled=false`, the helper is absent: the authorized Route owner must manually set `spec.tls.destinationCACertificate` to the reviewed backend-CA chain. Read the live Route's UID/resourceVersion and submit a reviewed JSON Patch with those identity/version tests in the same request, preserving unrelated Route fields and the intended `reencrypt`/Service binding. A conflict requires a fresh read and review, not a stale retry or permission expansion.
+2. Check `spec.tls.destinationCACertificate`. In 0.6.0, `patch-keycloak-route` is additionally gated on `caIssuer.enabled` (as well as enabled Keycloak and public ingress). When Phase 1 separately owns the issuer and `caIssuer.enabled=false`, the helper is absent: the authorized Route owner must manually set `spec.tls.destinationCACertificate` to the reviewed backend-CA chain. Read the live Route's UID/resourceVersion and submit a reviewed JSON Patch with those identity/version tests in the same request, preserving unrelated Route fields and the intended `reencrypt`/Service binding. A conflict requires a fresh read and review, not a stale retry or permission expansion.
 3. Read back the exact destination public chain; verify the intended Route/host/service and admission state, router-to-backend TLS, and hostname/chain-validated issuer discovery from the required client contexts.
 
 **Database gate** — confirm rendered `dbInit.host`, database names, subjects and signer, including bootstrap `postgres` authorization and verify-full TLS.
@@ -583,6 +583,22 @@ Record the canonical service-owner handoff and each rendered credential/CA-refer
 - Reference coordinates are `osac-kafka/osac-kafka`; retain any approved override in `kafka.clusterNamespace` and `kafka.clusterName`.
 
 - For in-cluster Kafka, the Phase 1 identity is unique `phase1-kafka-$RUN_ID`, with its recorded UID and canonical permission contract. Final fulfillment KafkaUser/password/destination Secret remain Phase 2-owned.
+
+**In-cluster Kafka gate — before Phase 2:**
+
+- `Kafka.spec.kafka.authorization.type` is `simple`. The chart's
+  `KafkaUser` uses simple ACLs; without this the user stays `NotReady` with
+  `Simple authorization ACL rules are configured but not supported in the Kafka
+  cluster configuration`.
+- The broker listener CA is in the fulfillment trust bundle (`ca-bundle`), or
+  the listener certificate is signed by the OSAC CA. Otherwise fulfillment
+  fails with `x509: certificate signed by unknown authority`.
+- `kafkauser/fulfillment-service` is `Ready` and the `fulfillment-service`
+  Secret exists in the Kafka namespace before the OSAC release is installed.
+  The chart's copy Job waits about five minutes for that Secret.
+
+See [Kafka configuration](../kafka-configuration.md) for the listener, ACL,
+certificate-trust, and rotation details.
 
 **Broker gate** — in-cluster only:
 
@@ -622,7 +638,7 @@ operator:
     insecureSkipVerify: "false"
 ```
 
-The string `"false"` is deliberate for the 0.4.0-rc.5 template. The shipped default is `"true"`; Bundle readiness does not by itself configure AAP HTTP-client trust. Do not invent an unconsumed AAP CA values key or use Fulfillment gRPC trust as proof of AAP HTTP trust.
+The string `"false"` is deliberate for the 0.6.0 template. The shipped default is `"true"`; Bundle readiness does not by itself configure AAP HTTP-client trust. Do not invent an unconsumed AAP CA values key or use Fulfillment gRPC trust as proof of AAP HTTP trust.
 
 **AAP input gate** — exact approved ZIP, Secret ownership/label, pinned operator/API, Git source and rendered explicit HTTPS/verification settings.
 

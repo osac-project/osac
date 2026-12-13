@@ -52,6 +52,17 @@ Core component images are listed in
 separate ISC or workspace for a service-specific guide; add its images to the
 single selected inventory and run the canonical mirror commands once.
 
+## Disconnected installation guides
+
+After the mirror handoff, continue with the installation sequence:
+
+| Guide | What it covers |
+| ----- | -------------- |
+| [Prerequisites](prereqs.md) | Release chart and values, mirror handoff consumption, IDMS/ITMS coverage, trust and provider inputs |
+| [AAP Git source](aap-git-source.md) | Internal Git publication and the exact commit pin |
+| [Operators and shared infrastructure](operators.md) | OLM operators, CA/trust, external services, AAP |
+| [Install OSAC](installation.md) | Helm install and acceptance |
+
 ## How mirroring works
 
 1. Compose one `ImageSetConfiguration` from the operator packages and the

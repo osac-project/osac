@@ -43,11 +43,11 @@
   - [12. Glossary](#12-glossary)
 
 > [!IMPORTANT]
-> This is the final document in the disconnected installation sequence for OSAC **0.4.0-rc.5**: [prereqs.md](prereqs.md) → [aap-git-source.md](aap-git-source.md) → [operators.md](operators.md) → **installation.md**. Complete all three preparation guides before continuing.
+> This is the final document in the disconnected installation sequence for OSAC **0.6.0**: [prereqs.md](prereqs.md) → [aap-git-source.md](aap-git-source.md) → [operators.md](operators.md) → **installation.md**. Complete all three preparation guides before continuing.
 
 ## 1. OSAC installation architecture
 
-This guide installs the **0.4.0-rc.5** `osac` Helm release for Core + VMaaS on a cluster prepared through [prerequisites](prereqs.md), [AAP Git source preparation](aap-git-source.md) and [Operator and infrastructure installation](operators.md). It does not install prerequisite Helm releases.
+This guide installs the **0.6.0** `osac` Helm release for Core + VMaaS on a cluster prepared through [prerequisites](prereqs.md), [AAP Git source preparation](aap-git-source.md) and [Operator and infrastructure installation](operators.md). It does not install prerequisite Helm releases.
 
 ### 1.1 What is released
 
@@ -61,7 +61,7 @@ Complete the three preparation guides above for the same cluster, namespace and 
 
 - After that provider setup and before Section 4, complete the [mandatory metering provider checkpoint](prereqs.md#41-mandatory-metering-provider-checkpoint), including when Fulfillment uses external Kafka. AMQ Streams is the accepted production provider; resolve the site's actual provider/API/watch-scope/RBAC/client contract and observe its exact User and Topic Operator containers with the bounded reads there. Missing or unresolved capability blocks Helm; do not infer a skip from `kafka.enabled=false`, a CSV alone or prepared values.
 
-- Keep the approved `OSAC_NAMESPACE`, `OSAC_CHART_DIR` and `VALUES_FILE` available in the installation shell. `OSAC_CHART_DIR` is the exact downloaded/extracted **0.4.0-rc.5** chart path; `VALUES_FILE` is the complete prepared values file.
+- Keep the approved `OSAC_NAMESPACE`, `OSAC_CHART_DIR` and `VALUES_FILE` available in the installation shell. `OSAC_CHART_DIR` is the exact downloaded/extracted **0.6.0** chart path; `VALUES_FILE` is the complete prepared values file.
 
 - Mirror policies, pull credentials, required CLI images, EE and internal Git source are already prepared. Keep the selected service scope and credential/trust references unchanged; return missing preparation to its owning guide.
 
@@ -69,7 +69,7 @@ Complete the three preparation guides above for the same cluster, namespace and 
 
 | Item | Source for this installation |
 | --- | --- |
-| OSAC chart | Prepared **0.4.0-rc.5** chart at `$OSAC_CHART_DIR` |
+| OSAC chart | Prepared **0.6.0** chart at `$OSAC_CHART_DIR` |
 | Component images | Release identities and mirror coverage established in [prereqs.md](prereqs.md), not the connected guide's example version table |
 | AAP Git and EE | Internal source/full commit and effective EE from [aap-git-source.md](aap-git-source.md) and the prepared values |
 
@@ -95,7 +95,7 @@ Use the same protected `$VALUES_FILE` that passed the [prerequisite lint and
 render](prereqs.md#5-prepare-the-release-chart-and-values), including its OSAC
 network provisioning settings.
 
-For a new `osac` release, run one installation against the prepared namespace and
+For a new `osac` release, run one `helm upgrade --install` against the prepared namespace and
 local chart. Save Helm's JSON release record for Section 7; it includes the
 validation hook's explicit success result even after the Job is deleted. Use a new
 file path for each attempt and protect this record like the values file: it can
@@ -105,21 +105,36 @@ record.
 
 ```bash
 export OSAC_INSTALL_RECORD="$PWD/osac-install.json"
+
+HELM_MAJOR=$(helm version --short | sed -nE 's/^v([0-9]+).*/\1/p')
+if [ "${HELM_MAJOR}" = "4" ]; then
+  # Helm 4 requires server-side apply for the AAP operator's field ownership.
+  HELM_APPLY_ARGS="--server-side=true --force-conflicts"
+else
+  # Helm 3 does not accept --force-conflicts.
+  HELM_APPLY_ARGS=""
+fi
+
 (
   umask 077
   set -o noclobber
-  helm install osac "$OSAC_CHART_DIR" \
+  helm upgrade --install osac "$OSAC_CHART_DIR" \
     --namespace "$NS" \
     --values "$VALUES_FILE" \
+    ${HELM_APPLY_ARGS} \
     --wait --timeout 40m --output json > "$OSAC_INSTALL_RECORD"
 )
 ```
+
+On Helm 4, the `--server-side=true --force-conflicts` flags are required
+because the AAP operator takes field ownership of the `osac-aap` resource.
+Helm 3 does not accept `--force-conflicts`, so keep the conditional above.
 
 Do not run competing installations for this target. If Helm fails, stop and use [Section 11](#11-troubleshooting); do not continue to acceptance or bypass hooks. When it completes, verify the installation through [Section 7](#7-verifying-the-installation).
 
 ## 5. Helm chart configuration parameters
 
-Use the **0.4.0-rc.5** umbrella and subchart defaults/schemas for the parameter reference; the [connected parameter tables](../customer-install-guide.md#5-helm-chart-configuration-parameters) explain common settings. Merge the following inputs into the complete values, preserving other keys. The CLI overrides do not replace `aap.bootstrap.image` or the EE.
+Use the **0.6.0** umbrella and subchart defaults/schemas for the parameter reference; the [connected parameter tables](../customer-install-guide.md#5-helm-chart-configuration-parameters) explain common settings. Merge the following inputs into the complete values, preserving other keys. The CLI overrides do not replace `aap.bootstrap.image` or the EE.
 
 | Parameter | Disconnected requirement |
 | --- | --- |
@@ -132,13 +147,33 @@ Use the **0.4.0-rc.5** umbrella and subchart defaults/schemas for the parameter 
 
 The connected command supplies `global.clusterDomain`, `service.externalHostname` and `service.internalHostname` with `--set`. Keep their approved site values in `$VALUES_FILE` here so the installation uses the prepared configuration. There is no `global.imageRegistry` replacement for individual image settings or mirror mappings.
 
+`$VALUES_FILE` must also set `global.osacDeploymentId` to a stable deployment
+identity; the chart template fails without it.
+
+For the external-service path, the 0.6.0 chart schema requires:
+
+- `service.auth.issuerUrl` and `ui.auth.oidcIssuerURL`: full realm issuer URLs,
+  for example `https://keycloak.example.com/realms/osac`.
+- `service.idp.provider: keycloak` and `service.idp.url`: the Keycloak base URL,
+  for example `https://keycloak.example.com`. `service.idp` accepts only
+  `provider`, `url`, and `credentials`; do not add issuer or CA keys there.
+- `dbInit.host`: the external PostgreSQL hostname. Keep the chart-created
+  `osac-db-config`, `osac-db-client-cert`, `osac-db-metering-config`, and
+  `osac-db-metering-client-cert` Secrets.
+- `service.vault.endpoint`, `keycloakIssuerUrl`, `keycloakAudience`,
+  `caBundle`, and `credentials` for the external Vault/OpenBao.
+- `metering` has no `enabled` key in 0.6.0. If the mirrored inventory does not
+  include the echo or Monetize360 adapter images, set
+  `metering.echoAdapter.enabled: false` and `metering.m360Adapter.enabled: false`.
+  Metering itself remains a chart dependency.
+
 ## 6. Installation workflows by service
 
 Use only the service selected during preparation; retain the limits in [Section 9](#9-supported-configurations). Reuse [Section 4](#4-installing-osac), not the connected guide's public downloads or example backend endpoints.
 
 ### 6.1 Installing OSAC for VMaaS
 
-Follow the [VMaaS workflow](../customer-install-guide.md#61-installing-osac-for-vmaas) with the prepared storage/LoadBalancer providers, network settings, mirrored disk images, internal AAP Git source and EE. Keep the required compute templates and storage-tier registration; do not enable an unselected provider. Use [`osac-0.4.0-rc.5-core-vmaas-values.yaml`](osac-0.4.0-rc.5-core-vmaas-values.yaml) only as a starting point for the protected site-local `$VALUES_FILE`. Apply the [provisioning-off settings](prereqs.md#5-prepare-the-release-chart-and-values) and replace the remaining site values, credential references and mirror references before linting and rendering.
+Follow the [VMaaS workflow](../customer-install-guide.md#61-installing-osac-for-vmaas) with the prepared storage/LoadBalancer providers, network settings, mirrored disk images, internal AAP Git source and EE. Keep the required compute templates and storage-tier registration; do not enable an unselected provider. Use [`osac-0.6.0-core-vmaas-values.yaml`](osac-0.6.0-core-vmaas-values.yaml) only as a starting point for the protected site-local `$VALUES_FILE`. Apply the [provisioning-off settings](prereqs.md#5-prepare-the-release-chart-and-values) and replace the remaining site values, credential references and mirror references before linting and rendering.
 
 **Execution order:** select the prepared Core + VMaaS values → install once through Section 4 → pass the platform checks in Section 7 steps 1–9 → prepare the selected mirror-backed DiskImage and resolved CDI consumer contract in Sections 6.1.1–6.1.2 → complete the one VMaaS acceptance procedure in Section 7.1 → record the selected-service result in Section 7 step 10 → record mandatory metering functional acceptance in step 11 using Section 7.2's approved contract. If that contract uses this service test as its stimulus, arrange its baseline before the test rather than requiring a metering pass first. Do not require all of Section 7 to be complete before the first test VM, and do not treat ready Pods alone as VM acceptance.
 
@@ -264,7 +299,7 @@ Perform platform checks 1–9 in order, using the prepared namespace `$NS`, sele
    ' "$OSAC_INSTALL_RECORD"
    ```
 
-   In 0.4.0-rc.5, the pre-install validation Job has `hook-succeeded` cleanup: Helm
+   In 0.6.0, the pre-install validation Job has `hook-succeeded` cleanup: Helm
    records `last_run.phase: Succeeded` before deleting it. Successful database-init
    and publishing Jobs are also deleted. Later `NotFound` or absence is never
    proof of success; a missing record, missing validation hook or any result other
@@ -275,7 +310,7 @@ Perform platform checks 1–9 in order, using the prepared namespace `$NS`, sele
 
 4. Confirm prepared database, Kafka, secret-store and identity services remain ready. Use the configured issuer's discovery URL, not the connected example's Keycloak hostname or infrastructure namespace.
 
-5. Inspect `oc get pods -n "$NS"` and the selected Deployment/DaemonSet rollouts. Require ready current workloads, including Fulfillment, OSAC Operator, AAP and enabled UI, without image-pull or crash loops. Do not require OSAC CSI components in this namespace: the **0.4.0-rc.5** chart does not deploy the OSAC CSI routing meta-driver, and provider CSI setup is separately owned.
+5. Inspect `oc get pods -n "$NS"` and the selected Deployment/DaemonSet rollouts. Require ready current workloads, including Fulfillment, OSAC Operator, AAP and enabled UI, without image-pull or crash loops. Do not require OSAC CSI components in this namespace: the **0.6.0** chart does not deploy the OSAC CSI routing meta-driver, and provider CSI setup is separately owned.
 
 6. Require the release's Certificates to be `Ready` and database initialization to have succeeded; if it failed, inspect the retained `osac-db-init` Pod/container logs rather than creating its generated certificate Secret yourself.
 
@@ -462,7 +497,7 @@ See the existing [network, DNS and AAP configuration references](../customer-ins
 
 ### 9.1 Supported for production
 
-Use the tagged **0.4.0-rc.5** release with the external database, identity and secret-store contracts prepared through [operators.md](operators.md). The [connected production section](../customer-install-guide.md#91-supported-for-production) describes the common topology; follow this guide's release-specific resource ownership when examples differ. Mirrored content does not broaden service qualification.
+Use the tagged **0.6.0** release with the external database, identity and secret-store contracts prepared through [operators.md](operators.md). The [connected production section](../customer-install-guide.md#91-supported-for-production) describes the common topology; follow this guide's release-specific resource ownership when examples differ. Mirrored content does not broaden service qualification.
 
 ### 9.2 Evaluation only
 
@@ -470,7 +505,7 @@ Bundled database/secret-store deployments, development identity fixtures and dev
 
 ### 9.3 Not covered by this guide
 
-**Core-only support is TBD for OSAC 0.4.0-rc.5.** The released chart rejects values with all service tiers disabled.
+**Core-only support is TBD for OSAC 0.6.0.** The released chart rejects values with all service tiers disabled.
 
 Prerequisite setup belongs to the three earlier disconnected guides. Detailed external identity setup and multi-hub topologies remain outside this guide; see [the common scope limitations](../customer-install-guide.md#93-not-covered-by-this-guide).
 
@@ -522,6 +557,47 @@ After the responsible owner corrects the evidenced cause, repeat the failed plat
 - **Fulfillment crash, identity failure or login loop:** inspect the exact failing release workload's logs and compare actual issuer/API hostnames with the prepared identity, database and secret-store contracts. If a separately managed Keycloak workload is in CrashLoopBackOff, its owner must distinguish database availability/authentication from CA/hostname verification and application configuration using that deployment's own logs and health evidence. Do not assume this OSAC release owns a Keycloak Pod, PostgreSQL StatefulSet or trust-manager Bundle. Reuse the database/Certificate diagnosis above and the actual service-owner runbook; do not restart or reconfigure shared services, install bundled replacements or skip TLS checks as an automatic repair.
 
 - **First request fails with healthy Pods:** for selected VMaaS, follow [Section 11.3](#113-vmaas-and-cdi-import-failures) using the exact request/generated-object identities, storage tier/provider registration, mirror-backed disk source and corresponding AAP task. Reuse the one [Section 7.1](#71-vmaas-acceptance) acceptance path after correction; healthy platform Pods alone do not establish successful provisioning.
+
+- **Kafka user or connection Secret not ready:** inspect
+  `oc get kafkauser -n "$KAFKA_CLUSTER_NAMESPACE"` and the
+  `osac-copy-fulfillment-kafka-*` Job. A `KafkaUser` message like
+  `Simple authorization ACL rules are configured but not supported in the Kafka
+  cluster configuration` means the `Kafka` resource lacks
+  `spec.kafka.authorization.type: simple`. Fix the broker resource first; the
+  User Operator then creates the `fulfillment-service` Secret. The copy Job
+  waits about five minutes and then fails, so re-run the Helm upgrade after the
+  KafkaUser is Ready rather than pre-creating the destination Secret.
+
+- **Kafka TLS verification failure:** `x509: certificate signed by unknown
+  authority` when fulfillment connects to the broker means the broker CA is
+  missing from the trust bundle mounted by fulfillment. Either use a listener
+  certificate signed by the OSAC CA (as the reference `osac-infra` chart does)
+  or add the broker CA to `$NS/ca-bundle`. For a Strimzi cluster CA, copy its
+  `ca.crt` into the `cert-manager` source namespace and add it to the Bundle,
+  then wait for `Bundle/ca-bundle` to report `Synced`. See
+  [Kafka configuration §3](../kafka-configuration.md#3-configure-certificate-trust).
+
+- **`no healthy upstream` / fulfillment crash loops:** the controller, REST
+  gateway and UI proxy call `fulfillment-grpc-server` through the internal API.
+  If the gRPC server is not Ready, check its Pod events first: a missing
+  `fulfillment-service-kafka` key, database client certificate, or Kafka CA
+  keeps the Pod in `ContainerCreating` or CrashLoop. Resolve the underlying
+  Secret/CA and restart the deployment; do not treat `no healthy upstream` as an
+  identity failure.
+
+- **Helm `--wait` ends with `Progress deadline exceeded`:** the error lists the
+  Deployments and Jobs that did not become ready. Fix the first underlying
+  failure (usually the Kafka copy Job, a missing Secret/CA, or the AAP
+  bootstrap), then run the same `helm upgrade --install` again. Do not uninstall
+  a pending release to clear the status; a failed release can be upgraded in
+  place.
+
+- **AAP bootstrap reports Git failure or `shallow roots are not allowed to be
+  updated`:** the chart pins `projectGitBranch` to the full commit and sets the
+  AAP project refspec to that SHA. `git ls-remote` is not sufficient; verify the
+  internal repository is complete and can serve the exact commit, as described
+  in [aap-git-source.md](aap-git-source.md). A shallow bare clone rejects the
+  fetch even when the commit is present in its object store.
 
 ### 11.2.1 Bounded event diagnostics
 

@@ -66,7 +66,7 @@ func findStringEnumMembership(expr ast.Expr, message protoreflect.MessageDescrip
 		call := expr.AsCall()
 		args := call.Args()
 		if call.FunctionName() == operators.In && len(args) == 2 && args[0].Kind() == ast.LiteralKind {
-			literal, ok := args[0].AsLiteral().Value().Value().(string)
+			literal, ok := args[0].AsLiteral().Value().(string)
 			if ok && args[1].Kind() == ast.SelectKind {
 				fieldPath, enumDesc, ok := repeatedEnumField(message, args[1].AsSelect())
 				if ok {
@@ -129,8 +129,8 @@ func findStringEnumMembership(expr ast.Expr, message protoreflect.MessageDescrip
 func repeatedEnumField(message protoreflect.MessageDescriptor, expr ast.SelectExpr) (
 	fieldPath string, enumDesc protoreflect.EnumDescriptor, found bool,
 ) {
-	fields := make([]string, 0, 4)
-	var operand ast.Expr = expr
+	fields := []string{expr.FieldName()}
+	operand := expr.Operand()
 	for operand != nil && operand.Kind() == ast.SelectKind {
 		selectExpr := operand.AsSelect()
 		fields = append(fields, selectExpr.FieldName())
@@ -165,8 +165,8 @@ func repeatedEnumField(message protoreflect.MessageDescriptor, expr ast.SelectEx
 }
 
 func selectFieldPath(expr ast.SelectExpr) string {
-	fields := make([]string, 0, 4)
-	var operand ast.Expr = expr
+	fields := []string{expr.FieldName()}
+	operand := expr.Operand()
 	for operand != nil && operand.Kind() == ast.SelectKind {
 		selectExpr := operand.AsSelect()
 		fields = append(fields, selectExpr.FieldName())

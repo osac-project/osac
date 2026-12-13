@@ -19,7 +19,10 @@ package dao
 import (
 	"context"
 	"fmt"
+	"io"
+	"log/slog"
 	"strings"
+	"testing"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
@@ -29,6 +32,24 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+func TestStringEnumMembershipCompileErrorIsActionable(t *testing.T) {
+	translator, err := NewFilterTranslator().
+		SetLogger(slog.New(slog.NewTextHandler(io.Discard, nil))).
+		SetDescriptor((*publicv1.DiskImage)(nil).ProtoReflect().Descriptor()).
+		Build()
+	if err != nil {
+		t.Fatalf("build filter translator: %v", err)
+	}
+
+	_, _, err = translator.Translate(context.Background(), `'ARCHITECTURE_AMD64' in this.spec.architecture`, 0)
+	if err == nil {
+		t.Fatal("expected an invalid enum membership expression to be rejected")
+	}
+	if !strings.Contains(err.Error(), "filter field 'spec.architecture' expects an integer enum value") {
+		t.Fatalf("error does not provide actionable field guidance: %v", err)
+	}
+}
 
 var _ = Describe("Repeated enum filter translation", func() {
 	for _, desc := range []protoreflect.MessageDescriptor{

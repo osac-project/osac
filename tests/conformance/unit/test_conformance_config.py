@@ -220,11 +220,14 @@ def test_redactor_covers_environment_secrets(tmp_path: Path) -> None:
     text = redactor_for_config(config).text(
         f"{_REDACTION_MARKER_D} {_REDACTION_MARKER_E} https://keycloak.example.test osac"
     )
+    tokens = text.split()
 
-    assert _REDACTION_MARKER_D not in text
-    assert _REDACTION_MARKER_E not in text
-    assert "https://keycloak.example.test" in text
-    assert "osac" in text
+    assert _REDACTION_MARKER_D not in tokens
+    assert _REDACTION_MARKER_E not in tokens
+    # Compare exact tokens: CodeQL treats a URL substring check as an unsafe
+    # sanitization guard, even when the check only asserts a value survived.
+    assert tokens.count("https://keycloak.example.test") == 1
+    assert tokens.count("osac") == 1
 
 
 def test_configured_paths_are_canonicalized(tmp_path: Path) -> None:

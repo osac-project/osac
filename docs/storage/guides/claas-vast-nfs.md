@@ -272,12 +272,11 @@ sequenceDiagram
 
 ## Example: ReadWriteMany across two workers
 
-Run as the tenant, logged in to the hosted cluster with rights to create a
-project. Replace the StorageClass name and the two worker names.
+Run as any user of the hosted cluster who can create a project. The cluster
+needs at least two workers. Replace the StorageClass name.
 
 ```shell
 oc new-project nfs-demo
-oc get nodes -l node-role.kubernetes.io/worker
 ```
 
 Save as `nfs-demo.yaml`:
@@ -300,12 +299,23 @@ kind: Pod
 metadata:
   name: writer
   namespace: nfs-demo
+  labels:
+    app: nfs-demo-writer
+  annotations:
+    openshift.io/required-scc: restricted-v2
 spec:
-  nodeName: <worker-1>
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
   containers:
     - name: c
       image: docker.io/library/busybox:1.36
       command: ["sh", "-c", "echo hello-from-writer > /data/demo.txt && sync && sleep 3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
       readinessProbe:
         exec:
           command: ["test", "-s", "/data/demo.txt"]
@@ -322,12 +332,29 @@ kind: Pod
 metadata:
   name: reader
   namespace: nfs-demo
+  annotations:
+    openshift.io/required-scc: restricted-v2
 spec:
-  nodeName: <worker-2>
+  # Run on a different worker than the writer.
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app: nfs-demo-writer
+          topologyKey: kubernetes.io/hostname
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
   containers:
     - name: c
       image: docker.io/library/busybox:1.36
       command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
       volumeMounts:
         - name: data
           mountPath: /data
@@ -337,22 +364,23 @@ spec:
         claimName: shared
 ```
 
-Bind the claim, then read on one worker what the other wrote. `oc apply` warns
-that the pods would violate PodSecurity `restricted:latest`; they still run.
-Both pods can show a `FailedMount` event, "PVC is not bound", until the claim
-binds, and the writer a `Readiness probe failed` event until it has written the
-file.
+Both pods run as an ordinary non-root user: the `required-scc` annotation keeps
+them in `restricted-v2` even when a cluster admin creates them.
+
+Bind the claim, then read on one worker what the other wrote. Both pods can show
+a `FailedScheduling` event until the claim binds, and the writer a
+`Readiness probe failed` event until it has written the file.
 
 ```shell
 oc apply -f nfs-demo.yaml
 oc -n nfs-demo wait pvc/shared --for=jsonpath='{.status.phase}'=Bound --timeout=120s
 oc -n nfs-demo wait pod/writer pod/reader --for=condition=Ready --timeout=300s
+oc -n nfs-demo get pods -o wide
 oc -n nfs-demo exec reader -- cat /data/demo.txt
 ```
 
-Expected: `hello-from-writer`. With the cluster-admin kubeconfig the pods run
-as root, and VAST's default view policy squashes root, so the file is owned by
-65534 (nobody). The mount inside either pod is the share:
+Expected: the pods are on different nodes, and the reader prints
+`hello-from-writer`. The mount inside either pod is the share:
 
 ```shell
 oc -n nfs-demo exec reader -- grep ' /data ' /proc/mounts
@@ -361,7 +389,7 @@ oc -n nfs-demo exec reader -- grep ' /data ' /proc/mounts
 
 ### Check the tenant and tier (CSP)
 
-Get the volume id from the PV, on the hosted cluster:
+Get the volume id from the PV, as a cluster admin of the hosted cluster:
 
 ```shell
 PV=$(oc -n nfs-demo get pvc shared -o jsonpath='{.spec.volumeName}')
@@ -392,22 +420,22 @@ private certificate authority.
 
 ### Delete and confirm cleanup
 
-As the tenant:
+As the user who created the project:
 
 ```shell
 oc -n nfs-demo delete pod writer reader
 oc -n nfs-demo delete pvc shared
-oc get pv "$PV"
 ```
 
-Expected: the PV is not found. As the CSP, the Volume is gone from the hub,
+Expected: `oc get pv "$PV"`, as a cluster admin, says the PV is not found. As the CSP, the Volume is gone from the hub,
 and both VAST queries above return `[]`:
 
 ```shell
 oc -n <osac-namespace> get vol <volume id>
 ```
 
-Then remove the project with `oc delete namespace nfs-demo`.
+Then remove the project with
+`oc delete projects.project.openshift.io nfs-demo`.
 
 Delete all PVCs before you delete the cluster; otherwise their volumes are left
 behind in OSAC and on VAST.

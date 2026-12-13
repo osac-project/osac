@@ -64,10 +64,11 @@ From the cluster execution context, verify the exact commit is fetchable in a
 scratch Git repository:
 
 ```bash
+: "${AAP_COMMIT:?Set AAP_COMMIT to the full chart-derived commit before this probe}"
 scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
 git -C "$scratch" init -q
 git -C "$scratch" fetch git://<bastion-internal-ip>:9418/osac.git "$AAP_COMMIT"
-rm -rf "$scratch"
 ```
 
 A shallow bare clone rejects the fetch with `shallow roots are not allowed to

@@ -201,10 +201,13 @@ oc get idms "$IDMS_NAME" -o json |
     }] | del(.status)' |
   oc replace -f -
 
-# Re-run the source check after the write.
+# Re-run the source check after the write and stop on failure.
+set -o pipefail
 oc get idms "$IDMS_NAME" -o json | jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
-  'any(.spec.imageDigestMirrors[]?; .source == $s)' >/dev/null ||
-  echo "MISSING: quay.io/sclorg/postgresql-18-c10s digest mapping after replace"
+  'any(.spec.imageDigestMirrors[]?; .source == $s)' >/dev/null || {
+    echo "ERROR: quay.io/sclorg/postgresql-18-c10s digest mapping missing after replace" >&2
+    exit 1
+  }
 ```
 
 Wait for the machine config pools to converge before Phase 2:

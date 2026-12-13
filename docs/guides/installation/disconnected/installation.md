@@ -206,9 +206,7 @@ Do not infer Containerized Data Importer (CDI) registry-import routing or node m
 
 For official details, see:
 
-- [OpenShift 4.22 Virtualization boot source updates documentation](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/virtualization/index)
-- [Managing Automatic Boot Source Updates (DataImportCron & pullMethod details)](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/virtualization/managing-automatic-boot-source-updates)
-- [Virtualization Storage & Data Volume Configuration Overview](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/virtualization/storage-configuration-overview)
+- [Red Hat OpenShift Virtualization 4.22 documentation](https://docs.redhat.com/en/documentation/red_hat_openshift_virtualization/4.22)
 An IDMS/ITMS policy check or exact-tag/digest mirror lookup does not waive the actual
 selected-image CDI import acceptance in Section 7.1.
 

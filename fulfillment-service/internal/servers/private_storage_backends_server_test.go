@@ -448,7 +448,7 @@ var _ = Describe("Private storage backends server", func() {
 
 			Expect(created.GetId()).ToNot(BeEmpty())
 			Expect(created.GetSpec().GetProvider()).To(Equal("vast"))
-			Expect(created.GetSpec().GetEndpoint()).To(Equal("https://storage.example.com:8443"))
+			Expect(created.GetSpec().GetEndpoint()).To(Equal("storage.example.com:8443"))
 			Expect(created.GetSpec().GetCredentials().GetUsername()).To(Equal("admin"))
 			Expect(created.GetSpec().GetCredentials().GetPassword()).To(Equal(testPassword))
 			Expect(created.GetStatus().GetState()).To(Equal(
@@ -462,9 +462,61 @@ var _ = Describe("Private storage backends server", func() {
 			obj := getResponse.GetObject()
 			Expect(obj.GetId()).To(Equal(created.GetId()))
 			Expect(obj.GetSpec().GetProvider()).To(Equal("vast"))
-			Expect(obj.GetSpec().GetEndpoint()).To(Equal("https://storage.example.com:8443"))
+			Expect(obj.GetSpec().GetEndpoint()).To(Equal("storage.example.com:8443"))
 			Expect(obj.GetSpec().GetCredentials().GetUsername()).To(Equal("admin"))
 		})
+
+		DescribeTable("normalizes OSAC-managed VAST endpoints to host:port on create",
+			func(input, expected string) {
+				response, err := server.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{
+					Object: privatev1.StorageBackend_builder{
+						Metadata: privatev1.Metadata_builder{Name: "backend-" + uuid.NewString()}.Build(),
+						Spec: privatev1.StorageBackendSpec_builder{
+							Provider: "vast",
+							Endpoint: input,
+							Credentials: privatev1.StorageBackendCredentials_builder{
+								Username: "admin", Password: testPassword,
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(response.GetObject().GetSpec().GetEndpoint()).To(Equal(expected))
+			},
+			Entry("HTTPS URL", "https://storage.example.com:8443", "storage.example.com:8443"),
+			Entry("HTTP URL", "http://storage.example.com:8443", "storage.example.com:8443"),
+			Entry("host and port", "storage.example.com:8443", "storage.example.com:8443"),
+			Entry("root path", "https://storage.example.com:8443/", "storage.example.com:8443"),
+		)
+
+		DescribeTable("rejects VAST endpoints that cannot be safely normalized",
+			func(input string) {
+				_, err := server.Create(ctx, privatev1.StorageBackendsCreateRequest_builder{
+					Object: privatev1.StorageBackend_builder{
+						Metadata: privatev1.Metadata_builder{Name: "backend-" + uuid.NewString()}.Build(),
+						Spec: privatev1.StorageBackendSpec_builder{
+							Provider: "vast",
+							Endpoint: input,
+							Credentials: privatev1.StorageBackendCredentials_builder{
+								Username: "admin", Password: testPassword,
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+				Expect(err.Error()).To(ContainSubstring("field 'spec.endpoint'"))
+			},
+			Entry("path", "https://storage.example.com/api"),
+			Entry("query", "https://storage.example.com?tenant=one"),
+			Entry("empty query", "https://storage.example.com?"),
+			Entry("fragment", "https://storage.example.com#"),
+			Entry("userinfo", "https://user:password@storage.example.com"),
+			Entry("unsupported scheme", "ftp://storage.example.com"),
+			Entry("nonnumeric port", "https://storage.example.com:abc"),
+			Entry("empty port", "https://storage.example.com:"),
+			Entry("port zero", "https://storage.example.com:0"),
+			Entry("port above range", "https://storage.example.com:65536"),
+		)
 
 		It("List objects", func() {
 			const count = 5
@@ -564,7 +616,7 @@ var _ = Describe("Private storage backends server", func() {
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.endpoint"}},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(updateResponse.GetObject().GetSpec().GetEndpoint()).To(Equal("https://new-storage.example.com:9443"))
+			Expect(updateResponse.GetObject().GetSpec().GetEndpoint()).To(Equal("new-storage.example.com:9443"))
 		})
 
 		It("Update credentials", func() {

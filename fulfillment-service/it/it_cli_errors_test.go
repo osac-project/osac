@@ -21,7 +21,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("CLI Error Handling", Label("cli", "errors"), func() {
+var _ = Describe("CLI Error Handling", Label("cli", "errors", "area:core"), func() {
 	var homeDir string
 
 	BeforeEach(func() {

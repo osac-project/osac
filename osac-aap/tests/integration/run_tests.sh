@@ -86,6 +86,7 @@ ROLE_TESTS=(
   "netris_fabric"
   "cudn_evpn"
   "network_task_playbook"
+  "osac_csi_storage_class"
 )
 
 ROLE_SCENARIO_TESTS=(
@@ -247,6 +248,21 @@ for scenario in test_happy_path test_tier_not_available test_empty_list test_dup
 done
 echo ""
 
+echo "=== Running OSAC CSI Storage Role Tests ==="
+echo ""
+
+OSAC_CSI_STORAGE_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/templates/roles/osac_csi_storage/tests/test.yml"
+
+for scenario in test_hub_path_rejected test_input_validation test_install_driver_values; do
+  echo "Testing osac_csi_storage: ${scenario}"
+  if run_ansible_playbook "${OSAC_CSI_STORAGE_TEST}" -e "${scenario}=true"; then
+    PASSED+=("osac_csi_storage:${scenario}")
+  else
+    FAILED+=("osac_csi_storage:${scenario}")
+  fi
+done
+echo ""
+
 echo "=== Running Config-as-Code Role Tests ==="
 echo ""
 
@@ -361,6 +377,12 @@ if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
     "storage_provider_teardown_retry_state"
     "storage_provider_teardown_same_endpoint"
     "netapp_storage_provider"
+    # Pure FlashBlade setup target: runs tasks/main.yml (not the ROLE_TESTS
+    # baseline.yml entrypoint) and needs the mock FlashBlade server that
+    # setup_test_env.sh starts under this same STORAGE_TESTS_ENABLED gate.
+    "pure_storage_setup"
+    "pure_storage_ensure_sc"
+    "pure_storage_multi_tenant"
     # Playbook-level wiring tests for osac.service.csi_driver_install (stub the
     # real Helm install via csi_driver_install_override, run the real
     # storage_provider dispatch after it) -- share this gate/mock server since

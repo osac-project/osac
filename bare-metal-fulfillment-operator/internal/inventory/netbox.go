@@ -653,7 +653,7 @@ func (c *NetBoxClient) stageNetBoxDevice(ctx context.Context, deviceID, etag str
 	return nil
 }
 
-// GetHostNICs reads inspected NICs from the allocated BareMetalHost.
+// GetHostNICs returns the inspected NIC inventory for the host.
 func (c *NetBoxClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error) {
 	_, deviceID, err := c.parseNetBoxHostID(inventoryHostID)
 	if err != nil {
@@ -664,14 +664,7 @@ func (c *NetBoxClient) GetHostNICs(ctx context.Context, inventoryHostID string) 
 	if err != nil {
 		return nil, err
 	}
-	if len(macs) == 0 {
-		return nil, fmt.Errorf("BareMetalHost %s has no NIC inventory despite being allocated", bmhName)
-	}
-	nics := make([]HostNIC, len(macs))
-	for i, mac := range macs {
-		nics[i] = HostNIC{MAC: strings.ToLower(mac)}
-	}
-	return nics, nil
+	return HostNICsFromMACs(macs), nil
 }
 
 // GetHostLogicalPortMACs returns the logical-port MAC mapping for a NetBox device.

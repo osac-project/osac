@@ -52,6 +52,7 @@ def evaluate(
     *,
     osac_release: str,
     suite_image_digest: str,
+    release_check_skipped: bool = False,
 ) -> Report:
     by_id = {outcome.identity.id: outcome for outcome in outcomes}
     tests = tuple(_outcome_for(plan, by_id, test.id) for test in plan.tests)
@@ -108,7 +109,12 @@ def evaluate(
             message=complete_message,
         ),
     ]
-    overall = Verdict.CONFORMANT if all(check.result is CheckResult.PASS for check in checks) else Verdict.IN_PROGRESS
+    if release_check_skipped:
+        overall = Verdict.UNVERIFIED
+    elif all(check.result is CheckResult.PASS for check in checks):
+        overall = Verdict.CONFORMANT
+    else:
+        overall = Verdict.IN_PROGRESS
     return Report(
         osac_release=osac_release,
         suite_image_digest=suite_image_digest,
@@ -119,12 +125,15 @@ def evaluate(
         leftovers=tuple(leftovers),
         complete=plan.complete,
         result=overall,
+        release_check_skipped=release_check_skipped,
     )
 
 
 def exit_code(report: Report, *, focused: bool = False) -> int:
     if report.result is Verdict.CONFORMANT:
         return 0
+    if report.result is Verdict.UNVERIFIED:
+        return 1
     if focused and not report.leftovers:
         selected_blocking = [test for test in report.tests if test.identity.classification is Classification.BLOCKING]
         if selected_blocking and all(test.result is Result.PASS for test in selected_blocking):

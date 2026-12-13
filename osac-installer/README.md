@@ -485,7 +485,8 @@ and `maximum-paths 16` for IPv4 unicast. For numbered uplinks, also set each
 NMState `prefix-route-metric` to `100`, so FRR resolves those peers at equal
 IGP cost without adding duplicate static routes. Unnumbered peers use IPv6
 link-local next hops and retain the node's route costs. The default `false`
-restores NMState's default metric and removes any obsolete metric routes.
+restores NMState's default metric. The chart adds no static routes for
+uplinks: each peer is reached through its interface's connected route.
 FRR still installs only paths that meet its other multipath eligibility checks.
 
 For active/backup forwarding, set `evpn.bgp.activeBackup: true` instead; it is

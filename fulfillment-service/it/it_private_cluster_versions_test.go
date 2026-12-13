@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -34,7 +35,7 @@ func nextCVVersion() string {
 	return fmt.Sprintf("100.0.%d", cvVersionCounter.Add(1))
 }
 
-var _ = Describe("Private cluster versions", func() {
+var _ = Describe("Private cluster versions", Label("area:caas"), func() {
 	var (
 		ctx    context.Context
 		client privatev1.ClusterVersionsClient

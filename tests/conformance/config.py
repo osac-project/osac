@@ -15,7 +15,6 @@ from tests.conformance.errors import ConfigError
 
 @dataclass(frozen=True)
 class Config:
-    osac_release: str
     path: Path
     profiles: tuple[str, ...]
     target_namespace: str
@@ -91,7 +90,6 @@ def load_config(path: Path) -> Config:
     if document is None:
         raise ConfigError(checks)
 
-    release = _string(document.get("osacRelease"), "osacRelease", checks)
     profiles = _profiles(document.get("profiles"), checks)
     target = _mapping(document.get("target"), "target", checks)
     namespace = "osac"
@@ -109,11 +107,9 @@ def load_config(path: Path) -> Config:
     if checks:
         raise ConfigError(checks)
 
-    assert release is not None
     assert namespace
     assert kubeconfig is not None and api_url is not None and token_file is not None
     return Config(
-        osac_release=release,
         path=path,
         profiles=profiles,
         target_namespace=namespace,

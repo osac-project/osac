@@ -14,12 +14,12 @@ import yaml
 from tests.conformance import cli
 from tests.conformance.catalog import load_catalog
 from tests.conformance.cleaner import Delete
-from tests.conformance.config import Config
 from tests.conformance.errors import ConfigError
 from tests.conformance.interrupt import Interrupted, InterruptGate
 from tests.conformance.model import Classification, CreationPath, Plan, Result, RunContext, TestIdentity, TestOutcome
 from tests.conformance.output import OutputSink, conformance_name
 from tests.conformance.redact import Redactor
+from tests.conformance.testing import make_config
 
 
 class _NoopDiagnostics:
@@ -64,19 +64,16 @@ def _identity(classification: Classification = Classification.BLOCKING) -> TestI
     )
 
 
+@pytest.fixture(autouse=True)
+def _release_agreement(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests exercise cleanup, not the release gate."""
+    monkeypatch.setattr(cli, "verify_releases", lambda *_args, **_kwargs: "0.0.1")
+
+
 def _runtime(tmp_path: Path, tree: _FakeTree) -> cli.Runtime:
-    config = Config(
-        osac_release="0.0.1",
-        path=tmp_path / "conformance.yaml",
-        profiles=("generic",),
-        target_namespace="osac",
-        target_kubeconfig=tmp_path / "hub.kubeconfig",
-        target_api_url="https://example.test",
-        target_token_file=tmp_path / "token",
-    )
     redactor = Redactor()
     return cli.Runtime(
-        config=config,
+        config=make_config(tmp_path),
         catalog=load_catalog(Path(__file__).parents[1] / "catalog.yaml"),
         tree=tree,
         results=tmp_path,

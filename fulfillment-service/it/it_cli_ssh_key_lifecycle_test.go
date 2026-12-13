@@ -26,7 +26,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 )
 
-var _ = Describe("CLI SSH public key Secret lifecycle", Label("cli", "secrets"), func() {
+var _ = Describe("CLI SSH public key Secret lifecycle", Label("cli", "secrets", "area:vmaas"), func() {
 	var homeDir string
 
 	BeforeEach(func() {

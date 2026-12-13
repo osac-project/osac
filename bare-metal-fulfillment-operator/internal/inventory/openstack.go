@@ -360,19 +360,17 @@ func getNestedLabel(node *nodes.Node, labelKey string) (string, bool) {
 	return "", false
 }
 
+// GetHostNICs returns the inspected NIC inventory for the host.
 func (c *OpenStackClient) GetHostNICs(ctx context.Context, inventoryHostID string) ([]HostNIC, error) {
 	portList, err := c.listNodePorts(ctx, inventoryHostID)
 	if err != nil {
 		return nil, fmt.Errorf("getting node ports for node %s: %w", inventoryHostID, err)
 	}
-	if len(portList) == 0 {
-		return nil, fmt.Errorf("node %s has no NIC inventory despite being allocated", inventoryHostID)
-	}
-	nics := make([]HostNIC, 0, len(portList))
+	macs := make([]string, 0, len(portList))
 	for _, p := range portList {
-		nics = append(nics, HostNIC{MAC: strings.ToLower(p.Address)})
+		macs = append(macs, p.Address)
 	}
-	return nics, nil
+	return HostNICsFromMACs(macs), nil
 }
 
 // listNodePorts fetches and extracts the Ironic ports for the given node UUID.

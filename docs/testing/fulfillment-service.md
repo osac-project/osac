@@ -332,9 +332,11 @@ The same make targets also emit Ginkgo JUnit reports, gated on the
 `JUNIT_REPORT_DIR` variable (empty by default, in both the installer and the
 CaaS integration Makefiles): one `<phase>.xml` file per phase, with the same
 stale-report clearing as the JSON reports. CI sets the variable and merges the
-phase files into the single `junit.xml` at the root of the run's
-`osac-logs-it-<suite>-<run_id>` log bundle, which the ci-observe monitoring
-reads; the phases of one suite share Ginkgo's suite description, so each
-merged `<testsuite>` name carries the phase file's stem.
+phase files into the single `junit.xml` at the root of each
+`osac-logs-it-<suite>-<run_id>` log bundle. Fulfillment bundles append
+`-group-<number>`; repeated runs also append their repetition suffix. The
+ci-observe readers must collect all Fulfillment group bundles. The phases of
+one suite share Ginkgo's suite description, so each merged `<testsuite>` name
+carries the phase file's stem.
 
 BMaaS validation and public network-status coverage is tracked by [OSAC-7619](https://redhat.atlassian.net/browse/OSAC-7619).

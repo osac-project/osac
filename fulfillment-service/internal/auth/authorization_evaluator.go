@@ -165,6 +165,16 @@ func ResolveControllerOAuthIssuer(trustedIssuers []string, configuredIssuer stri
 }
 
 func resolveGrantIssuer(trustedIssuers []string, configuredIssuer, grant string) (string, error) {
+	issuer, err := resolveTrustedIssuer(trustedIssuers, configuredIssuer)
+	if errors.Is(err, errIssuerNotTrusted) {
+		return "", fmt.Errorf("%s %w", grant, err)
+	}
+	return issuer, err
+}
+
+var errIssuerNotTrusted = errors.New("issuer must be one of the trusted token issuers")
+
+func resolveTrustedIssuer(trustedIssuers []string, configuredIssuer string) (string, error) {
 	issuers := make(map[string]struct{}, len(trustedIssuers))
 	for _, issuer := range trustedIssuers {
 		normalized, err := normalizeIssuerURL(issuer)
@@ -187,7 +197,7 @@ func resolveGrantIssuer(trustedIssuers []string, configuredIssuer, grant string)
 		return "", err
 	}
 	if _, ok := issuers[issuer]; !ok {
-		return "", fmt.Errorf("%s issuer must be one of the trusted token issuers", grant)
+		return "", errIssuerNotTrusted
 	}
 	return issuer, nil
 }

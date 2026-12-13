@@ -5,7 +5,7 @@
 #
 # Default: OCI registry. For local development or CI, override via the
 # OSAC_CSI_BACKENDS_CHART_REF env var (e.g., path to the local chart).
-# Gated by storage_provider_csi_backends_enabled (default false; umbrella owns csi-backends).
+# Gated by storage_provider_csi_backends_enabled (default false; opt-in hub install).
 storage_provider_csi_backends_enabled: false
 storage_provider_csi_backends_chart_ref: >-
   {{ lookup('env', 'OSAC_CSI_BACKENDS_CHART_REF')

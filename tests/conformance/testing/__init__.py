@@ -15,7 +15,6 @@ def make_config(root: Path, *, namespace: str = "osac") -> Config:
     value.
     """
     return Config(
-        osac_release="0.0.1",
         path=root / "conformance.yaml",
         profiles=("generic",),
         target_namespace=namespace,

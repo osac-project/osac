@@ -469,6 +469,7 @@ evpn:
     activeBackup: false
     waitForEstablished: true
     timeoutSeconds: 900
+    pathTimeoutSeconds: 300
   nodes:
     - name: worker-0
       vtepIP: 10.200.255.1
@@ -581,6 +582,19 @@ IPv6 link-local links. Configure the fabric side for single-hop BFD as well.
 When a BFD profile is set and `evpn.bgp.waitForEstablished` is true (the
 default), the configure-EVPN hook waits for `bfdStatus: Up` in addition to
 `bgpStatus: Established`.
+
+With `waitForEstablished` the hook waits `evpn.bgp.pathTimeoutSeconds` (default
+300) for the underlay path to each peer -- a route and a neighbour entry, or an
+up interface for an unnumbered peer -- before it starts the
+`evpn.bgp.timeoutSeconds` session wait. A missing path is logged there, which
+separates an unreachable peer from an unconverged session; the session wait
+still decides the install, so a node where the check cannot run does not fail
+the hook by itself. Set it to 0 to skip the path check.
+A failing hook now keeps its Job for a day (`ttlSecondsAfterFinished: 86400`)
+so `oc logs job/osac-infra-configure-evpn` can be read afterwards. Its
+diagnostics name peers by their `peers.txt` entry; set
+`evpn.diagnostics.verbose: true` to also log node names, addresses and the full
+FRR/NNCP resources (those logs are published with the installation artifacts).
 
 The Netris fabric side stays external: the fabric admin configures the links,
 VTEP range, and switch-side node ASN. VMs use the cluster DNS that

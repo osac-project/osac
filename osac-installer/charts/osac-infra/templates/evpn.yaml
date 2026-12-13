@@ -92,6 +92,8 @@ data:
     WAIT_FOR_ESTABLISHED={{ .Values.evpn.bgp.waitForEstablished }}
     WAIT_FOR_BFD={{ if $bfdProfile }}true{{ else }}false{{ end }}
     BGP_TIMEOUT_SECONDS={{ int .Values.evpn.bgp.timeoutSeconds }}
+    PATH_TIMEOUT_SECONDS={{ int .Values.evpn.bgp.pathTimeoutSeconds }}
+    VERBOSE_DIAGNOSTICS={{ .Values.evpn.diagnostics.verbose }}
   nodes.txt: {{ $nodeNames := list }}{{- range .Values.evpn.nodes }}{{- $nodeNames = append $nodeNames .name }}{{- end }}{{ join "\n" $nodeNames | quote }}
   peers.txt: {{ $peerLines := list }}{{- range $node := .Values.evpn.nodes }}{{- range $uplink := $node.uplinks }}{{- $peerID := $uplink.peerAddress | default $uplink.interface }}{{- $peerLines = append $peerLines (printf "%s %s" $node.name $peerID) }}{{- end }}{{- end }}{{ join "\n" $peerLines | quote }}
   cluster-network-patch.json: |

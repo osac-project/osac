@@ -452,6 +452,8 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 		nodeSetStatus[name] = status
 	}
 	candidate.GetStatus().SetNodeSets(nodeSetStatus)
+	setClusterUpgradeAdmissible(candidate.GetStatus(), nil, false, clusterUpgradeReasonAwaitingReadiness,
+		clusterUpgradeMessageAwaitingReadiness)
 
 	return
 }
@@ -554,51 +556,33 @@ func (s *PrivateClustersServer) prepareUpdatedCluster(ctx context.Context, curre
 	}
 	mergeClusterUpgradeHistory(current, candidate, mask,
 		request.GetObject().GetStatus().GetUpgradeAttemptId(),
-		request.GetObject().GetStatus().GetActiveUpgradeAttempt(), resolvedTarget)
+		request.GetObject().GetStatus().GetActiveUpgradeAttempt())
 	preserveNodeSetVersions(current, candidate)
-	initializeAddedNodeSetVersions(current, candidate)
+	s.initializeAddedNodeSetVersions(current, candidate)
 	if err := s.prepareClusterVersionChange(ctx, current, candidate, mask, resolvedTarget); err != nil {
 		return err
 	}
 	advanceClusterUpgradeAfterControlPlaneSuccess(candidate)
+	reconcileClusterUpgradeAdmissibility(current, candidate)
 	if err := s.validateUpdatedClusterSpec(ctx, current, candidate, mask); err != nil {
 		return err
 	}
 	return s.prepareUpdatedClusterReferences(ctx, current, candidate, mask, sizeOnlyNodeSets)
 }
 
-// initializeAddedNodeSetVersions seeds the selected version for node sets
-// added by an update. A new node set follows the control-plane version in the
-// candidate Cluster spec.
-func initializeAddedNodeSetVersions(current, candidate *privatev1.Cluster) {
-	hasNewNodeSet := false
-	for name, nodeSet := range candidate.GetSpec().GetNodeSets() {
-		if current.GetSpec().GetNodeSets()[name] == nil && nodeSet != nil {
-			hasNewNodeSet = true
-			break
-		}
-	}
+// initializeAddedNodeSetVersions pins newly added node sets to the selected
+// ClusterVersion. Their observed version remains empty until operator
+// feedback reports the NodePool baseline.
+func (s *PrivateClustersServer) initializeAddedNodeSetVersions(current, candidate *privatev1.Cluster) {
 	selectedVersion := candidate.GetSpec().GetVersion()
-	if !hasNewNodeSet || selectedVersion == nil {
+	if selectedVersion == nil {
 		return
-	}
-	if !candidate.HasStatus() {
-		candidate.SetStatus(&privatev1.ClusterStatus{})
-	}
-	statuses := candidate.GetStatus().GetNodeSets()
-	if statuses == nil {
-		statuses = map[string]*privatev1.ClusterNodeSetStatus{}
-		candidate.GetStatus().SetNodeSets(statuses)
 	}
 	for name, nodeSet := range candidate.GetSpec().GetNodeSets() {
 		if current.GetSpec().GetNodeSets()[name] != nil || nodeSet == nil {
 			continue
 		}
-		status := statuses[name]
-		if status == nil {
-			status = &privatev1.ClusterNodeSetStatus{}
-			statuses[name] = status
-		}
+		status := ensureClusterNodeSetStatus(candidate, name)
 		status.SetVersion(cloneMessage(selectedVersion))
 		status.SetObservedVersion("")
 	}
@@ -715,7 +699,11 @@ func (s *PrivateClustersServer) Delete(ctx context.Context,
 			return
 		}
 	}
-	err = s.generic.Delete(ctx, request, &response)
+	object, err := s.generic.deleteObject(ctx, request)
+	if err != nil {
+		return
+	}
+	response = &privatev1.ClustersDeleteResponse{Object: object}
 	return
 }
 
@@ -734,7 +722,7 @@ func (s *PrivateClustersServer) autoCleanupExternalIP(ctx context.Context, clust
 		if eipID != "" {
 			err = s.lifecycle.deleteAttachmentAndExternalIP(ctx, attachmentID, eipID)
 		} else {
-			err = s.lifecycle.deleteAttachment(ctx, attachmentID)
+			_, err = s.lifecycle.deleteAttachment(ctx, attachmentID)
 		}
 		if err != nil {
 			return fmt.Errorf("auto_external_ip_attachment cleanup: %w", err)
@@ -836,6 +824,24 @@ func (s *PrivateClustersServer) ensureClusterVersion(
 	return version, nil
 }
 
+// findClusterCondition returns the first condition of the requested type, or nil
+// when no such condition exists.
+func findClusterCondition(conditions []*privatev1.ClusterCondition,
+	conditionType privatev1.ClusterConditionType) *privatev1.ClusterCondition {
+	for _, condition := range conditions {
+		if condition.GetType() == conditionType {
+			return condition
+		}
+	}
+	return nil
+}
+
+// conditionIsTrue reports whether a condition explicitly has status TRUE. Both
+// FALSE and UNSPECIFIED are treated as not true.
+func conditionIsTrue(condition *privatev1.ClusterCondition) bool {
+	return condition.GetStatus() == privatev1.ConditionStatus_CONDITION_STATUS_TRUE
+}
+
 func (s *PrivateClustersServer) validateNoDuplicateConditions(object *privatev1.Cluster) error {
 	conditions := object.GetStatus().GetConditions()
 	if conditions == nil {
@@ -878,20 +884,25 @@ func (s *PrivateClustersServer) getExistingCluster(ctx context.Context,
 	return existingCluster, true, nil
 }
 
+// clusterStateAllowsSpecUpdate reports whether the reconciler can process a cluster
+// in this state. UNSPECIFIED is included because creation defaults transition it
+// to PROGRESSING.
+func clusterStateAllowsSpecUpdate(state privatev1.ClusterState) bool {
+	return state == privatev1.ClusterState_CLUSTER_STATE_UNSPECIFIED ||
+		state == privatev1.ClusterState_CLUSTER_STATE_PROGRESSING ||
+		state == privatev1.ClusterState_CLUSTER_STATE_READY
+}
+
 // validateClusterStateForSpecUpdate rejects a spec change while the cluster is in a terminal or
-// non-reconcilable state. The reconciler processes UNSPECIFIED (by transitioning to PROGRESSING
-// via setDefaults), PROGRESSING, and READY clusters — it returns nil for every other state — so a
-// spec change outside those states would be silently ignored. The caller passes the stored
-// cluster, read under the update's row lock, so a concurrent status change can't slip under the
-// check before the update writes the spec.
+// non-reconcilable state. The caller passes the stored cluster, read under the update's row
+// lock, so a concurrent status change can't slip under the check before the update writes the
+// spec.
 func validateClusterStateForSpecUpdate(mask *fieldmaskpb.FieldMask, current *privatev1.Cluster) error {
 	if !updateIncludesField(mask, "spec") {
 		return nil
 	}
 	state := current.GetStatus().GetState()
-	if state != privatev1.ClusterState_CLUSTER_STATE_UNSPECIFIED &&
-		state != privatev1.ClusterState_CLUSTER_STATE_PROGRESSING &&
-		state != privatev1.ClusterState_CLUSTER_STATE_READY {
+	if !clusterStateAllowsSpecUpdate(state) {
 		return grpcstatus.Errorf(
 			grpccodes.InvalidArgument,
 			"cannot update cluster spec when cluster state is %s",

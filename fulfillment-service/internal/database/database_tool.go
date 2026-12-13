@@ -505,10 +505,11 @@ func (t *tool) listObjectTables(ctx context.Context, pool *pgxpool.Pool) (result
 			c.relname not like 'active_%' and
 			c.relname not like 'archived_%' and
 			c.relname not in (
+				'audit_records',
 				'changes',
 				'deleted_tenant_identities',
 				'installation_settings',
-				'audit_records',
+				'notification_intent',
 				'project_membership_subjects',
 				'quota_outbox',
 				'schema_migrations',

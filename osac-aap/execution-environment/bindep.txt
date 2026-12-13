@@ -9,7 +9,7 @@
 systemd-libs
 systemd-devel
 gcc
-python3.12-devel
+python3.14-devel
 git-core
 bind-utils
 krb5-devel

@@ -1,4 +1,9 @@
 ---
+- name: Reject RFC 2136 for legacy ingress DNS cleanup
+  ansible.builtin.fail:
+    msg: RFC 2136 requires a generation-aware ClusterOrder DNS job.
+  when: dns_class | default('dns.route53.dns') == 'dns.rfc2136.dns'
+
 - name: Set ingress DNS removal inputs
   ansible.builtin.set_fact:
     _cluster_endpoint_dns_domain: "{{ hosted_cluster_base_domain }}"

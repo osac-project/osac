@@ -688,6 +688,21 @@ provider VNI range are fixed after setup. Include the VTEP, fabric loopback,
 and uplink ranges in `global.networking.excludedIpv4Cidrs` before installing
 OSAC ([Section 4.4.1](#441-choosing-the-networking-settings)).
 
+Agree on the BGP mode as well. In the Helm example,
+`evpn.bgp.activeActive: true` enables up to 16 eligible IPv4-unicast paths.
+Alternatively, `evpn.bgp.activeBackup: true` applies VTEP-route and L2VPN EVPN
+route preferences using exactly one uplink with `role: active` and at least one
+with `role: backup` per node. Both settings default to `false` and cannot be
+enabled together. Unnumbered uplinks are supported in either mode. Set
+`evpn.bgp.bfdProfile` to add single-hop BFD to every peer; with the default
+`waitForEstablished`, the install then waits for BFD to come up as well as for
+BGP to establish. These settings
+configure the OpenShift FRR side; the fabric administrator configures the
+corresponding leaf behavior and BFD mode. The
+[Helm Deployment Guide](helm-deployment-guide.md#evpn-host-networking-vmaas)
+contains the values plus active-active, active-backup, unnumbered, and BFD
+examples.
+
 Platform administrators own the host-network values, BGP readiness checks,
 node additions and removals, and cleanup. Follow the administrator procedure
 for your environment. For the example setup using Helm, lifecycle procedures,
@@ -1761,6 +1776,7 @@ subchart's own `values.yaml` file.
 | `global.services.caas.enabled` | schema | Enables the CaaS tier. | `true` |
 | `global.services.bmaas.enabled` | schema | Enables the BMaaS tier and gates the `bmf` subchart. | `true` |
 | `global.services.maas.enabled` | schema | Enables the MaaS tier. | `true` |
+| `global.quota.enabled` | schema | Enables quota enforcement. | `false` |
 
 **Table 5.2. OSAC Operator (`operator.*`)**
 
@@ -1855,11 +1871,13 @@ Helm directly; the installation command in Section 4.3 supplies both.
 | `aap.aap.instance.redisMode` | `standalone` or `cluster`. |
 | `aap.aap.instance.routeTlsTerminationMechanism` | `Edge`, `Passthrough`, or `Reencrypt` for the AAP routes. |
 | `aap.bootstrap.enabled`, `aap.bootstrap.image`, `aap.bootstrap.backoffLimit` | The postinstallation bootstrap job that loads config-as-code. Disable the job when AAP is externally managed and bootstrap it separately. `aap.bootstrap.image` is also the base image that a provider builds its execution environment image on. |
+| `aap.bootstrap.skipWhenUnchanged` | Skip the config-as-code playbook when the inputs the last successful run applied are unchanged. The job is a `post-upgrade` hook, so it runs on every Helm upgrade; the playbook is idempotent but takes minutes. Only archive projects can be skipped, because a Git ref cannot be fingerprinted from inside the cluster. Replacing the subscription manifest Secret, the Fulfillment reader Secret or the Fulfillment reader ConfigMap also invalidates the skip state; configure applies their contents to the Controller credential. The fingerprint is stored in the `<fullname>-bootstrap-state` ConfigMap (`<release>-bootstrap-state` for the default release name; see `osac-aap.bootstrapStateName`); only the bootstrap job writes it, so a Helm rollback cannot restore a stale skip. The skip path is not yet verified in a deployed environment (tracked by OSAC-4843 and OSAC-4850). |
 | `aap.apiToken.create` | Creates an API token for Operator provisioning after chart-managed AAP is ready. Set to `false` for externally managed AAP and supply the token Secret yourself. |
 | `aap.configAsCode.eeImage` | The execution environment and job pod image of every OSAC instance group. With a provider Fabric Manager, set the provider's image, built on the release's `aap.bootstrap.image`. See [Section 4.4.3](#443-setting-the-networking-helm-values). |
 | `aap.configAsCode.manifestSecret` | Secret that holds `license.zip`. |
 | `aap.configAsCode.secret` | Secret with config-as-code runtime flags. |
 | `aap.configAsCode.projectGitUri`, `aap.configAsCode.projectGitBranch` | Git source for the Ansible content that the bootstrap job imports. |
+| `aap.configAsCode.projectArchiveUri` | Tar or zip archive used as the project source instead of git. Takes precedence over `projectGitUri`/`projectGitBranch`; use it to serve a tree that is not published as a branch, such as the working tree a development environment just built. |
 | `aap.configAsCode.remoteClusterKubeconfigSecretName`, `aap.configAsCode.remoteClusterKubeconfigSecretKey` | Secret name and key that AAP config-as-code uses for VM operations on a separate workload cluster. The key defaults to `kubeconfig`. This scenario is not fully supported in this release; see [Section 9.4](#94-not-supported). |
 | `aap.instanceGroups.clusterFulfillment.enabled`, `aap.instanceGroups.clusterFulfillment.config`, `aap.instanceGroups.clusterFulfillment.secret` | The `cluster-fulfillment` instance group for CaaS provisioning. See [Section 6.2](#62-installing-osac-for-caas). |
 | `aap.instanceGroups.networkFulfillment.enabled`, `aap.instanceGroups.networkFulfillment.config`, `aap.instanceGroups.networkFulfillment.secret` | The Fabric Manager settings (`config`) and secrets (`secret`) exposed to networking jobs as environment variables. With chart-managed AAP, the chart writes the `network-fulfillment-ig` ConfigMap and Secret at every rollout. With external AAP, maintain copies in the external job cluster as described in [Section 4.4.3](#443-setting-the-networking-helm-values). Leave `enabled: true` (the default); `false` renders empty local resources and is rejected with provider networking enabled. |
@@ -3580,6 +3598,23 @@ Common causes:
   times.
 - The config-as-code Git source (`aap.configAsCode.projectGitUri` and
   `aap.configAsCode.projectGitBranch`) is unreachable.
+
+With `aap.bootstrap.skipWhenUnchanged` (the default) an upgrade whose inputs did
+not change completes the job in seconds: it logs `Bootstrap inputs unchanged`
+and applies nothing. That is not a failure. When you need the playbook to run
+again, delete the fingerprint so the next upgrade cannot match it:
+
+```console
+oc get configmaps -n <namespace> | grep bootstrap-state
+oc delete configmap <fullname>-bootstrap-state -n <namespace>
+```
+
+The job skips only for an archive project (`aap.configAsCode.projectArchiveUri`);
+with a Git project it always runs. Replacing the subscription manifest Secret or
+rotating the Fulfillment reader credentials (the reader Secret or ConfigMap)
+also forces a run. The skip path is not yet verified in a
+deployed environment; the deployed-AAP boundary is tracked by OSAC-4843 and
+OSAC-4850.
 
 ### 11.9 The `osac-publish-templates` hook fails
 

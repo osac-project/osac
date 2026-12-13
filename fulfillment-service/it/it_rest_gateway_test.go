@@ -44,7 +44,7 @@ var _ = Describe("REST gateway", func() {
 		templatesClient = privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
 	})
 
-	It("Should use protobuf field names in JSON representation", func() {
+	It("Should use protobuf field names in JSON representation", Label("area:core"), func() {
 		// Create a cluster template:
 		templateID := newTemplateID("my")
 		_, err := templatesClient.Create(ctx, privatev1.ClusterTemplatesCreateRequest_builder{
@@ -84,7 +84,44 @@ var _ = Describe("REST gateway", func() {
 		Expect(body).NotTo(HaveKey("node_sets"))
 	})
 
-	It("Should be possible to fetch cluster templates via private REST API", func() {
+	It("Should return the deleted object directly from the public REST gateway", Label("area:core"), func() {
+		// Create a cluster template with no finalizers, so the delete is accepted immediately:
+		templateID := newTemplateID("rest-delete")
+		_, err := templatesClient.Create(ctx, privatev1.ClusterTemplatesCreateRequest_builder{
+			Object: privatev1.ClusterTemplate_builder{
+				Id:          templateID,
+				Title:       "REST delete template",
+				Description: "REST delete template.",
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		request, err := http.NewRequestWithContext(
+			ctx,
+			http.MethodDelete,
+			fmt.Sprintf("/api/fulfillment/v1/cluster_templates/%s", templateID),
+			nil,
+		)
+		Expect(err).ToNot(HaveOccurred())
+		response, err := tool.ExternalView().AdminClient().Do(request)
+		Expect(err).ToNot(HaveOccurred())
+		defer response.Body.Close()
+		data, err := io.ReadAll(response.Body)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(response.StatusCode).To(Equal(http.StatusOK), string(data))
+
+		var body map[string]any
+		Expect(json.Unmarshal(data, &body)).To(Succeed())
+		Expect(body).To(HaveKeyWithValue("id", templateID))
+		metadata, ok := body["metadata"].(map[string]any)
+		Expect(ok).To(BeTrue(), string(data))
+		deletionTimestamp, ok := metadata["deletion_timestamp"].(string)
+		Expect(ok).To(BeTrue(), string(data))
+		Expect(deletionTimestamp).ToNot(BeEmpty())
+		Expect(body).NotTo(HaveKey("object"))
+	})
+
+	It("Should be possible to fetch cluster templates via private REST API", Label("area:core"), func() {
 		// Create a cluster template:
 		templateID := newTemplateID("my")
 		_, err := templatesClient.Create(ctx, privatev1.ClusterTemplatesCreateRequest_builder{
@@ -131,7 +168,7 @@ var _ = Describe("REST gateway", func() {
 
 	})
 
-	It("returns an unauthenticated error for an expired Keycloak token", func(ctx context.Context) {
+	It("returns an unauthenticated error for an expired Keycloak token", Label("area:core"), func(ctx context.Context) {
 		ctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 
@@ -217,7 +254,7 @@ var _ = Describe("REST gateway", func() {
 	// Billing is private-only, so the public routes do not exist and return 404. The dev deployment configures no
 	// billing provider, so the private billing routes carry the disabled-mode error: FAILED_PRECONDITION over gRPC
 	// maps to HTTP 400 here.
-	It("Should return 404 for public billing routes and 400 for private ones when billing is not configured", Label("billing"), func() {
+	It("Should return 404 for public billing routes and 400 for private ones when billing is not configured", Label("billing", "area:metering"), func() {
 		for _, path := range []string{
 			"/api/fulfillment/v1/billing/accounts",
 			"/api/fulfillment/v1/billing/tenant_billing_assignments",
@@ -247,7 +284,7 @@ var _ = Describe("REST gateway", func() {
 	})
 })
 
-var _ = Describe("Projects REST gateway", Label("projects-rest"), func() {
+var _ = Describe("Projects REST gateway", Label("projects-rest", "area:core"), func() {
 	It("serves tenant-filtered Lists and administrator Gets through public and private routes", func(ctx context.Context) {
 		projects := privatev1.NewProjectsClient(tool.InternalView().AdminConn())
 		filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.name == ''", usersGroup)

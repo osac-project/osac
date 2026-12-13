@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 
 import yaml
 
-from tests.conformance.model import CheckResult, Report, Result
+from tests.conformance.model import CheckResult, Report, Result, record_document
 from tests.conformance.redact import Redactor
 
 # XML 1.0 forbids most C0 controls, lone surrogates and the two non-characters at
@@ -36,6 +36,7 @@ def report_document(report: Report, redactor: Redactor) -> dict[str, Any]:
     return {
         "osacRelease": report.osac_release,
         "suiteImageDigest": report.suite_image_digest,
+        "releaseCheckSkipped": report.release_check_skipped,
         "selectors": [
             {"id": selector.id, "type": selector.type, "markers": list(selector.markers)}
             for selector in report.selectors
@@ -72,7 +73,7 @@ def report_document(report: Report, redactor: Redactor) -> dict[str, Any]:
             }
             for check in report.checks
         ],
-        "leftovers": list(report.leftovers),
+        "leftovers": [record_document(item) for item in report.leftovers],
         "complete": report.complete,
         "result": report.result.value,
     }

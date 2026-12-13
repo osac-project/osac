@@ -350,10 +350,14 @@ var _ = Describe("Private add-on operators server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, privatev1.AddOnOperatorsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.AddOnOperatorsDeleteRequest_builder{
 				Id: createResponse.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResponse.GetObject().GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Signal object", func() {

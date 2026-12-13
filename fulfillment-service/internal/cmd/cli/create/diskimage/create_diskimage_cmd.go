@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/fieldutil"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/metautil"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -27,6 +28,7 @@ import (
 
 var sourceTypeMap = map[string]publicv1.SourceType{
 	"registry": publicv1.SourceType_SOURCE_TYPE_REGISTRY,
+	"http-url": publicv1.SourceType_SOURCE_TYPE_HTTP_URL,
 }
 
 var guestOsFamilyMap = map[string]publicv1.GuestOSFamily{
@@ -72,6 +74,12 @@ func Cmd() *cobra.Command {
 		sourceRefFlagHelp,
 	)
 	flags.StringVar(
+		&runner.sha256Digest,
+		"sha256-digest",
+		"",
+		sha256DigestFlagHelp,
+	)
+	flags.StringVar(
 		&runner.guestOsFamily,
 		"guest-os-family",
 		"linux",
@@ -83,16 +91,24 @@ func Cmd() *cobra.Command {
 		nil,
 		architectureFlagHelp,
 	)
+	flags.BoolVar(
+		&runner.uefiSecureBootCompatible,
+		"uefi-secure-boot-compatible",
+		false,
+		uefiSecureBootCompatibleFlagHelp,
+	)
 	return result
 }
 
 type runnerContext struct {
-	console       *terminal.Console
-	name          string
-	sourceType    string
-	sourceRef     string
-	guestOsFamily string
-	architecture  []string
+	console                  *terminal.Console
+	name                     string
+	sourceType               string
+	sourceRef                string
+	sha256Digest             string
+	guestOsFamily            string
+	architecture             []string
+	uefiSecureBootCompatible bool
 }
 
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
@@ -140,17 +156,23 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	client := publicv1.NewDiskImagesClient(conn)
 
+	spec := publicv1.DiskImageSpec_builder{
+		SourceType:    sourceType,
+		SourceRef:     c.sourceRef,
+		GuestOsFamily: guestOsFamily,
+		Architecture:  architectures,
+	}
+	if cmd.Flags().Changed("sha256-digest") {
+		spec.Sha256Digest = proto.String(c.sha256Digest)
+	}
+	if cmd.Flags().Changed("uefi-secure-boot-compatible") {
+		spec.UefiSecureBootCompatible = proto.Bool(c.uefiSecureBootCompatible)
+	}
+
 	diskImage := publicv1.DiskImage_builder{
-		Id: c.name,
-		Metadata: publicv1.Metadata_builder{
-			Name: c.name,
-		}.Build(),
-		Spec: publicv1.DiskImageSpec_builder{
-			SourceType:    sourceType,
-			SourceRef:     c.sourceRef,
-			GuestOsFamily: guestOsFamily,
-			Architecture:  architectures,
-		}.Build(),
+		Id:       c.name,
+		Metadata: metautil.ForCreate(ctx, c.name).Build(),
+		Spec:     spec.Build(),
 	}.Build()
 
 	response, err := client.Create(ctx, publicv1.DiskImagesCreateRequest_builder{
@@ -170,9 +192,8 @@ const shortHelp = `Create a disk image`
 const longHelp = `
 Create a disk image.
 
-A disk image defines a reference to an OCI container disk artifact with curated metadata — guest OS
-family, architecture, and lifecycle state. Disk images provide a discoverable catalog for VM
-provisioning.
+A disk image records an OCI registry artifact or an HTTP(S) URL together with its guest OS family,
+supported architectures, and lifecycle state.
 
 To create a disk image:
 
@@ -199,13 +220,17 @@ _NAME_ - Name of the disk image. Must be a unique, human-readable identifier
 `
 
 const sourceTypeFlagHelp = `
-_SOURCE_TYPE_ - Type of the disk image source. Valid values: {{ bt }}registry{{ bt }}. Defaults to
-{{ bt }}registry{{ bt }}.
+_SOURCE_TYPE_ - Type of the disk image source. Accepts {{ bt }}registry{{ bt }}
+or {{ bt }}http-url{{ bt }}. Defaults to {{ bt }}registry{{ bt }}.
 `
 
 const sourceRefFlagHelp = `
-_SOURCE_REF_ - Reference to the disk image source (e.g.,
-{{ bt }}quay.io/containerdisks/fedora:41{{ bt }}).
+_SOURCE_REF_ - Reference to an OCI artifact or an HTTP(S) URL, according to the source type.
+`
+
+const sha256DigestFlagHelp = `
+_SHA256_DIGEST_ - SHA-256 digest of the image contents as 64 hexadecimal characters.
+Required for {{ bt }}http-url{{ bt }} sources. Immutable after creation.
 `
 
 const guestOsFamilyFlagHelp = `
@@ -216,4 +241,9 @@ _GUEST_OS_FAMILY_ - Guest operating system family. Valid values: {{ bt }}linux{{
 const architectureFlagHelp = `
 _ARCHITECTURE_ - CPU architecture supported by this disk image. Repeatable. Valid values:
 {{ bt }}amd64{{ bt }}, {{ bt }}arm64{{ bt }}, {{ bt }}s390x{{ bt }}.
+`
+
+const uefiSecureBootCompatibleFlagHelp = `
+_[BOOLEAN]_ - Whether this disk image is compatible with UEFI Secure Boot. When omitted no
+declaration is created and the image is interpreted as incompatible.
 `

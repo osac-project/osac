@@ -231,10 +231,14 @@ var _ = Describe("Public role bindings server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = roleBindingsServer.Delete(ctx, publicv1.RoleBindingsDeleteRequest_builder{
+			deleteResponse, err := roleBindingsServer.Delete(ctx, publicv1.RoleBindingsDeleteRequest_builder{
 				Id: createResponse.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResponse.GetObject().GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Returns error when creating with nil object", func() {

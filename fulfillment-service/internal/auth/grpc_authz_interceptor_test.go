@@ -39,10 +39,10 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Rego authorization interceptor", func() {
+var _ = Describe("Role authorization interceptor", func() {
 	Describe("Creation", func() {
 		It("Can be built if all the required parameters are set", func() {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -56,7 +56,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 		})
 
 		It("Can't be built without a logger", func() {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -156,7 +156,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			var err error
 
 			// Create the authorization evaluator with emergency service accounts:
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{
 					"admin",
 					"template-publisher",
@@ -247,7 +247,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 			Expect(handled).To(BeTrue())
 		})
 
-		DescribeTable("Allows admin through OPA without a role mutation decision", func(ctx context.Context, method string) {
+		DescribeTable("Allows platform administrators without a tenant delegation decision", func(ctx context.Context, method string) {
 			token := createKeycloakUserToken("", "my-user", jwt.MapClaims{
 				"organization": []any{"tenant-a", "tenant-b"},
 				"groups": []any{
@@ -827,6 +827,9 @@ var _ = Describe("Rego authorization interceptor", func() {
 				ctx = ContextWithToken(ctx, token)
 				for _, api := range []string{"public", "private"} {
 					for _, operation := range []string{"Create", "Get", "List", "Update", "Delete"} {
+						if api == "public" && operation == "Update" {
+							continue // Public FabricDomains has no Update RPC.
+						}
 						method := fmt.Sprintf("/osac.%s.v1.FabricDomains/%s", api, operation)
 						handled := false
 						_, err := interceptor.UnaryServer(ctx, nil,
@@ -1228,8 +1231,34 @@ var _ = Describe("Rego authorization interceptor", func() {
 			Expect(handled).To(BeTrue())
 		})
 
+		It("does not let a reserved project group distinguish an ID from a missing one", func(ctx context.Context) {
+			evaluator, err := NewEvaluator().Build()
+			Expect(err).NotTo(HaveOccurred())
+			fetch := func(_ context.Context, id string) *ObjectMetadata {
+				if id == "hidden" {
+					return &ObjectMetadata{Tenant: "my-tenant", Name: "system"}
+				}
+				return nil
+			}
+			interceptor, err := NewGrpcAuthzInterceptor().SetLogger(logger).SetEvaluator(evaluator).
+				SetMetadataFetcher(fetch).Build()
+			Expect(err).NotTo(HaveOccurred())
+			ctx = ContextWithToken(ctx, createKeycloakUserToken("", "my-user", jwt.MapClaims{
+				"organization": map[string]any{"my-tenant": map[string]any{
+					"groups": []any{"/system/system:managers"},
+				}},
+			}))
+			handler := func(context.Context, any) (any, error) {
+				return nil, grpcstatus.Error(grpccodes.NotFound, "project not found")
+			}
+			info := &grpc.UnaryServerInfo{FullMethod: "/osac.public.v1.Projects/Get"}
+			_, missing := interceptor.UnaryServer(ctx, &publicv1.ProjectsGetRequest{Id: "missing"}, info, handler)
+			_, hidden := interceptor.UnaryServer(ctx, &publicv1.ProjectsGetRequest{Id: "hidden"}, info, handler)
+			Expect(grpcstatus.Code(hidden)).To(Equal(grpcstatus.Code(missing)))
+		})
+
 		It("Allows project manager to get project memberships", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -1273,7 +1302,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 		})
 
 		It("Allows project manager to update project memberships", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -1320,7 +1349,7 @@ var _ = Describe("Rego authorization interceptor", func() {
 		})
 
 		It("Allows project manager to delete project memberships", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
+			evaluator, err := newTestEvaluator().
 				AddEmergencyServiceAccounts([]string{"admin"}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())

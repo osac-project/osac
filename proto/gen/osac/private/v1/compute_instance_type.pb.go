@@ -591,7 +591,9 @@ type ComputeInstanceSpec struct {
 	// The reference is resolved to its canonical ID, name, and project during creation and cannot be changed afterwards.
 	SshKey *SecretReference `protobuf:"bytes,21,opt,name=ssh_key,json=sshKey,proto3" json:"ssh_key,omitempty"`
 	// Inline user data or a Secret containing a non-empty `userdata` entry.
-	// Inline content may be changed or migrated to a Secret. A Secret reference is immutable once set.
+	// The Secret must have type SECRET_TYPE_WINDOWS_USER_DATA for Windows disk images,
+	// or SECRET_TYPE_USER_DATA for Linux or unspecified OS families.
+	// Inline content may be changed or replaced with a Secret. A Secret reference is immutable once set.
 	UserDataSource *UserDataSource `protobuf:"bytes,22,opt,name=user_data_source,json=userDataSource,proto3" json:"user_data_source,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -995,7 +997,9 @@ type ComputeInstanceSpec_builder struct {
 	// The reference is resolved to its canonical ID, name, and project during creation and cannot be changed afterwards.
 	SshKey *SecretReference
 	// Inline user data or a Secret containing a non-empty `userdata` entry.
-	// Inline content may be changed or migrated to a Secret. A Secret reference is immutable once set.
+	// The Secret must have type SECRET_TYPE_WINDOWS_USER_DATA for Windows disk images,
+	// or SECRET_TYPE_USER_DATA for Linux or unspecified OS families.
+	// Inline content may be changed or replaced with a Secret. A Secret reference is immutable once set.
 	UserDataSource *UserDataSource
 }
 

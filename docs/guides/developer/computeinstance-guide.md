@@ -522,13 +522,44 @@ In gRPC or REST requests, set the following field inside `spec`:
 For a Windows DiskImage, inline XML user data is already supported. The
 catalog item's field policy determines whether you can supply user data.
 
-Current `user_data_source.secret` references require a `user-data` Secret,
-including for Windows DiskImages, where its contents are checked as XML during
-VM admission. The new `windows-user-data` type supports Secret creation and
-retrieval; ComputeInstance references are pending
-[OSAC-7713](https://redhat.atlassian.net/browse/OSAC-7713). See
-[Managing Secrets](../secrets-guide.md#windows-user-data-windows-user-data)
-for its creation example and XML validation rules.
+You can also create a `windows-user-data` Secret from an `Unattend.xml` file.
+OSAC validates its XML before storing the Secret:
+
+```bash
+osac create secret \
+  --name windows-answer \
+  --type=windows-user-data \
+  --from-file=userdata=/path/to/Unattend.xml
+```
+
+Reference the Secret from a Windows ComputeInstance in the same way:
+
+```bash
+  --user-data-secret windows-answer
+```
+
+Windows ComputeInstances require `windows-user-data` Secrets; Linux and
+unspecified images require `user-data`. Creation and updates selecting the
+user-data source enforce this pairing, including unchanged references. The Secret
+must be in the instance's tenant and project, cannot be shared, and must contain
+a nonempty `userdata` value of at most 65,536 bytes (64 KiB).
+
+Inline Windows XML may be edited or switched to a valid `windows-user-data`
+Secret. Once a ComputeInstance uses a Secret source, its reference cannot be
+replaced, removed, or switched to inline data. The Secret's data and type are
+also immutable. Inline Windows XML is validated when submitted to the instance;
+Secret XML is validated when the Secret is created.
+
+Compute catalog items enforce this pairing when the image is locked and declares
+an OS. Otherwise, they allow either user-data Secret type; CI creation validates
+the final image and source together. Shared catalog items cannot define locked or
+default tenant-local Secret references. Bare-metal catalog items require
+`user-data` for user-data Secret references.
+
+For Windows Secret validation and lifecycle rules, see
+[Managing Secrets](../secrets-guide.md#windows-user-data-windows-user-data).
+For update-mask semantics and validation order, see
+[validation boundaries](../../../fulfillment-service/docs/WINDOWS_XML_VALIDATION.md#callers-and-lifecycle).
 
 ### Alternative: Create from a YAML file
 

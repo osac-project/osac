@@ -249,10 +249,14 @@ var _ = Describe("Public roles server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = rolesServer.Delete(ctx, publicv1.RolesDeleteRequest_builder{
+			deleteResponse, err := rolesServer.Delete(ctx, publicv1.RolesDeleteRequest_builder{
 				Id: createResponse.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResponse.GetObject().GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Returns error when getting cloud-provider role", func() {
@@ -306,7 +310,7 @@ var _ = Describe("Public roles server", func() {
 			response, err := rolesServer.Create(ctx, publicv1.RolesCreateRequest_builder{
 				Object: publicv1.Role_builder{
 					Metadata: publicv1.Metadata_builder{
-						Name: "cluster-viewer",
+						Name: "test-cluster-viewer",
 					}.Build(),
 					Spec: publicv1.RoleSpec_builder{
 						Permissions: []*publicv1.PermissionRule{
@@ -379,7 +383,7 @@ var _ = Describe("Public roles server", func() {
 			createResponse, err := rolesServer.Create(ctx, publicv1.RolesCreateRequest_builder{
 				Object: publicv1.Role_builder{
 					Metadata: publicv1.Metadata_builder{
-						Name: "cluster-viewer",
+						Name: "test-cluster-viewer",
 					}.Build(),
 				}.Build(),
 			}.Build())

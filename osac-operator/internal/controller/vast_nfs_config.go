@@ -178,6 +178,11 @@ func vastNFSSecretReadError(operation string, err error) error {
 	return status.Errorf(code, "cannot %s VAST NFS preparation Secret", operation)
 }
 
+func isVASTNFSPreparationSecretNotFound(err error) bool {
+	return status.Code(err) == codes.NotFound &&
+		strings.Contains(status.Convert(err).Message(), "VAST NFS preparation Secret")
+}
+
 func decodeVASTNFSConfig(payload []byte, endpoint string) (VASTNFSConfig, error) {
 	var bundle struct {
 		SchemaVersion any    `yaml:"schema_version"`

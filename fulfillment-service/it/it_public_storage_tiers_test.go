@@ -18,6 +18,7 @@ import (
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -32,7 +33,7 @@ import (
 // duration of a test and is never used to reach a real system.
 const testBackendPassword = "secret"
 
-var _ = Describe("Public storage tiers", func() {
+var _ = Describe("Public storage tiers", Label("area:storage"), func() {
 	var (
 		ctx              context.Context
 		publicClient     publicv1.StorageTiersClient

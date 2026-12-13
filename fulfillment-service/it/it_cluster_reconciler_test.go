@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
@@ -49,7 +50,7 @@ func verifyNotFound(g Gomega, err error) {
 	g.Expect(st.Code()).To(Equal(grpccodes.NotFound))
 }
 
-var _ = Describe("Cluster reconciler", func() {
+var _ = Describe("Cluster reconciler", Label("area:caas"), func() {
 	var (
 		ctx                          context.Context
 		clustersClient               publicv1.ClustersClient
@@ -60,7 +61,7 @@ var _ = Describe("Cluster reconciler", func() {
 		vmInstanceTypeName           string
 		templatesClient              privatev1.ClusterTemplatesClient
 		templateId                   string
-		network                      catalogItemNetworkFixture
+		network                      resourceNetworkFixture
 	)
 
 	makeAny := func(value proto.Message) *anypb.Any {
@@ -79,7 +80,7 @@ var _ = Describe("Cluster reconciler", func() {
 		bareMetalInstanceTypesClient = privatev1.NewBareMetalInstanceTypesClient(tool.InternalView().AdminConn())
 		vmInstanceTypesClient = privatev1.NewInstanceTypesClient(tool.InternalView().AdminConn())
 		templatesClient = privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
-		network = createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network = createNetworkFixture(ctx, usersGroup, "")
 
 		// Create a bare metal instance type for testing:
 		bareMetalInstanceTypeName = fmt.Sprintf("test-bmit-%s", uuid.New()[24:32])

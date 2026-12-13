@@ -127,6 +127,10 @@ EXAMPLES = r"""
 """
 
 RETURN = r"""
+operation_verified:
+  description: Whether execution verified the requested operation against the primary.
+  type: bool
+  returned: on success
 failure:
   description: Fixed diagnostic category without DNS data.
   type: str
@@ -461,7 +465,7 @@ def main() -> None:
         changed = False if module.check_mode else apply_request(request)
     except DriverError as error:
         module.fail_json(msg="RFC 2136 endpoint operation failed.", failure=error.args[0])
-    module.exit_json(changed=changed)
+    module.exit_json(changed=changed, operation_verified=not module.check_mode)
 
 
 if __name__ == "__main__":

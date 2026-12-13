@@ -67,10 +67,16 @@ func (c *listRunner) run(cmd *cobra.Command, args []string) (err error) {
 
 	client := publicv1.NewVolumesClient(conn)
 
-	project := config.ProjectFromContext(ctx)
+	var predicates []string
+	if tenant := config.TenantFromContext(ctx); tenant != "" {
+		predicates = append(predicates, fmt.Sprintf("this.metadata.tenant == %s", strconv.Quote(tenant)))
+	}
+	if project := config.ProjectFromContext(ctx); project != "" {
+		predicates = append(predicates, fmt.Sprintf("this.metadata.project == %s", strconv.Quote(project)))
+	}
 	var filter *string
-	if project != "" {
-		f := fmt.Sprintf("this.metadata.project == %s", strconv.Quote(project))
+	if len(predicates) > 0 {
+		f := strings.Join(predicates, " && ")
 		filter = &f
 	}
 

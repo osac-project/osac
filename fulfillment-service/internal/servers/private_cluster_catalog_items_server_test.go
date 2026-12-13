@@ -684,10 +684,14 @@ var _ = Describe("Private cluster catalog items server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := createResponse.GetObject()
 
-			_, err = server.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResponse, err := server.Get(ctx, privatev1.ClusterCatalogItemsGetRequest_builder{
 				Id: object.GetId(),
@@ -729,10 +733,14 @@ var _ = Describe("Private cluster catalog items server", func() {
 			).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{
 				Id: catalogItem.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(catalogItem.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Rejects duplicate name within same tenant", func() {

@@ -62,6 +62,9 @@
 #
 #   Test 19 (Linux without first-boot inputs):
 #     ansible-playbook ... -e test_linux_no_first_boot_inputs=true
+#
+#   Test 20 (root disk image URL has exactly one docker:// scheme):
+#     ansible-playbook ... -e test_root_disk_image_url=true
 
 # ──────────────────────────────────────────────────────────────
 # Test 1: Verify spec defaults are merged into a minimal fixture
@@ -136,6 +139,56 @@
               - vm_run_strategy is defined
               - vm_run_strategy == "Always"
             fail_msg: "Expected default run strategy of Always, got {{ vm_run_strategy | default('undefined') }}"
+
+# ──────────────────────────────────────────────────────────────
+# Test 20: Root disk URL handles source references with or without docker://
+# ──────────────────────────────────────────────────────────────
+- name: "Test ocp_virt_vm -- root disk image URL has exactly one docker scheme"
+  hosts: localhost
+
+  collections:
+    - osac.templates
+
+  vars:
+    compute_instance_label: "osac.openshift.io/computeinstance"
+    vm_network_networks: [{name: tenant, pod: {}}]
+    vm_network_interfaces: [{name: tenant, binding: {name: l2bridge}}]
+
+  tasks:
+    - when: test_root_disk_image_url | default(false) | bool
+      block:
+        - name: Load fixture with an unprefixed image reference
+          ansible.builtin.set_fact:
+            compute_instance: "{{ lookup('file', 'fixtures/computeinstance-defaults-test.yaml') | from_yaml | combine({'spec': {'image': {'sourceRef': 'quay.io/containerdisks/fedora:latest'}}}, recursive=True) }}"
+            template_parameters: {}
+
+        - name: Set compute instance name
+          ansible.builtin.set_fact:
+            compute_instance_name: "{{ compute_instance.metadata.name }}"
+
+        - name: Run create_validate for the unprefixed reference
+          ansible.builtin.include_role:
+            name: osac.templates.ocp_virt_vm
+            tasks_from: create_validate.yaml
+
+        - name: Verify the unprefixed reference receives one docker scheme
+          ansible.builtin.assert:
+            that:
+              - vm_root_disk_image_url == "docker://quay.io/containerdisks/fedora:latest"
+
+        - name: Load fixture with a docker-prefixed image reference
+          ansible.builtin.set_fact:
+            compute_instance: "{{ lookup('file', 'fixtures/computeinstance-defaults-test.yaml') | from_yaml | combine({'spec': {'image': {'sourceRef': 'docker://quay.io/containerdisks/fedora:latest'}}}, recursive=True) }}"
+
+        - name: Run create_validate for the docker-prefixed reference
+          ansible.builtin.include_role:
+            name: osac.templates.ocp_virt_vm
+            tasks_from: create_validate.yaml
+
+        - name: Verify the docker-prefixed reference is not duplicated
+          ansible.builtin.assert:
+            that:
+              - vm_root_disk_image_url == "docker://quay.io/containerdisks/fedora:latest"
 
 # ──────────────────────────────────────────────────────────────
 # Test 2: Valid template parameters are accepted

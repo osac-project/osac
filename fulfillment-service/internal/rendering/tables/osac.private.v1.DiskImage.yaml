@@ -34,5 +34,8 @@ columns:
   value: this.spec.lifecycle
   type: osac.private.v1.DiskImageLifecycle
 
+- header: UEFI_SECURE_BOOT_COMPATIBLE
+  value: "has(this.spec.uefi_secure_boot_compatible) ? (this.spec.uefi_secure_boot_compatible ? 'compatible' : 'incompatible') : 'not declared (incompatible)'"
+
 - header: TENANT
   value: "has(this.metadata.tenant)? this.metadata.tenant: '-'"

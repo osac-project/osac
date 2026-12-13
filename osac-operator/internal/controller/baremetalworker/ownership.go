@@ -29,8 +29,22 @@ const (
 	// the fulfillment-service Cluster UUID. Same key as controller.osacClusterOrderIDLabel (unexported).
 	clusterOrderIDLabel      = "osac.openshift.io/clusterorder-uuid"
 	clusterOrderLabel        = "osac.openshift.io/cluster-order"
+	legacyClusterOrderLabel  = "osac.openshift.io/clusterorder"
 	ownerReferenceAnnotation = "osac.openshift.io/owner-reference"
+	jsonNameField            = "name"
+	literalTrue              = "true"
+	conditionStatusTrue      = "True"
+	v1beta1APIVersion        = "v1beta1"
 )
+
+// nodeRequestFabricInterface returns the host NIC stored on a bare-metal node
+// request, or empty when the request has no bare-metal spec.
+func nodeRequestFabricInterface(nr *v1alpha1.NodeRequest) string {
+	if nr == nil || nr.BareMetal == nil {
+		return ""
+	}
+	return nr.BareMetal.FabricInterface
+}
 
 // authoritativeCluster loads the fulfillment Cluster that owns this order's workers. Neither the
 // label nor the order annotation is a source of BMI ownership; the loaded Cluster is.

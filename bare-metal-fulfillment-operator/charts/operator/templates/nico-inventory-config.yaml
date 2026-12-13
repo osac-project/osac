@@ -1,0 +1,46 @@
+{{- if .Values.nico.enabled }}
+{{- if .Values.metal3.enabled }}
+{{- fail "nico.enabled and metal3.enabled are mutually exclusive" }}
+{{- end }}
+{{- if .Values.netbox.enabled }}
+{{- fail "nico.enabled and netbox.enabled are mutually exclusive" }}
+{{- end }}
+{{- if .Values.bcm.enabled }}
+{{- fail "nico.enabled and bcm.enabled are mutually exclusive" }}
+{{- end }}
+{{- if not .Values.nico.machinePoolSelector }}
+{{- fail "nico.machinePoolSelector is required" }}
+{{- end }}
+{{- range $key, $url := dict "url" .Values.nico.url "credentials.tokenUrl" .Values.nico.credentials.tokenUrl }}
+{{- if not (or (hasPrefix "https://" $url) (hasPrefix "http://" $url)) }}
+{{- fail (printf "nico.%s must start with http:// or https://" $key) }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Values.secrets.inventoryConfig }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "bare-metal-fulfillment-operator.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  client-secret: {{ required "nico.credentials.clientSecret is required" .Values.nico.credentials.clientSecret | quote }}
+  inventory.yaml: |
+    name: nico-inventory
+    type: nico
+    hostClass: {{ .Values.nico.hostClass | quote }}
+    options:
+      nico:
+        url: {{ .Values.nico.url | quote }}
+        org: {{ required "nico.org is required" .Values.nico.org | quote }}
+        {{- if .Values.nico.siteId }}
+        siteId: {{ .Values.nico.siteId | quote }}
+        {{- end }}
+        credentials:
+          tokenUrl: {{ .Values.nico.credentials.tokenUrl | quote }}
+          clientId: {{ required "nico.credentials.clientId is required" .Values.nico.credentials.clientId | quote }}
+          clientSecretFile: "/etc/osac/inventory/client-secret"
+        machinePoolSelector:
+          {{- toYaml .Values.nico.machinePoolSelector | nindent 10 }}
+{{- end }}

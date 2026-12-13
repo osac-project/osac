@@ -19,6 +19,7 @@ import (
 	"net/http"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -27,7 +28,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Service enablement", func() {
+var _ = Describe("Service enablement", Label("area:core"), func() {
 	BeforeEach(func() {
 		if config.TestSuite == "" {
 			Skip("focused service enablement scenarios require IT_TEST_SUITE")
@@ -38,7 +39,7 @@ var _ = Describe("Service enablement", func() {
 		var (
 			expectedPublicServices  []publicv1.ServiceTier
 			expectedPrivateServices []privatev1.ServiceTier
-			disabledRestPath        string
+			disabledRestPaths       []string
 			disabledGrpcError       error
 		)
 
@@ -52,7 +53,10 @@ var _ = Describe("Service enablement", func() {
 				privatev1.ServiceTier_SERVICE_TIER_CAAS,
 				privatev1.ServiceTier_SERVICE_TIER_VMAAS,
 			}
-			disabledRestPath = "/api/fulfillment/v1/baremetal_instances"
+			disabledRestPaths = []string{
+				"/api/fulfillment/v1/bare_metal_instances",
+				"/api/fulfillment/v1/baremetal_instances",
+			}
 
 			client := publicv1.NewBareMetalInstancesClient(tool.ExternalView().UserConn())
 			_, disabledGrpcError = client.List(ctx, publicv1.BareMetalInstancesListRequest_builder{}.Build())
@@ -65,7 +69,7 @@ var _ = Describe("Service enablement", func() {
 				privatev1.ServiceTier_SERVICE_TIER_CAAS,
 				privatev1.ServiceTier_SERVICE_TIER_BMAAS,
 			}
-			disabledRestPath = "/api/fulfillment/v1/compute_instances"
+			disabledRestPaths = []string{"/api/fulfillment/v1/compute_instances"}
 
 			client := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn())
 			_, disabledGrpcError = client.List(ctx, publicv1.ComputeInstancesListRequest_builder{}.Build())
@@ -87,12 +91,13 @@ var _ = Describe("Service enablement", func() {
 		Expect(grpcstatus.Code(disabledGrpcError)).To(Equal(grpccodes.Unavailable))
 
 		// The REST gateway registers all routes and translates an unavailable gRPC service to HTTP 503.
-		restRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, disabledRestPath, nil)
-		Expect(err).ToNot(HaveOccurred())
-		restResponse, err := tool.ExternalView().UserClient().Do(restRequest)
-		Expect(err).ToNot(HaveOccurred())
-		defer restResponse.Body.Close()
-		Expect(restResponse.StatusCode).To(Equal(http.StatusServiceUnavailable))
-
+		for _, path := range disabledRestPaths {
+			restRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
+			Expect(err).ToNot(HaveOccurred())
+			restResponse, err := tool.ExternalView().UserClient().Do(restRequest)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(restResponse.Body.Close()).To(Succeed())
+			Expect(restResponse.StatusCode).To(Equal(http.StatusServiceUnavailable), "GET %s", path)
+		}
 	})
 })

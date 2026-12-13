@@ -659,6 +659,9 @@ func (s *GenericServer[O]) prepareForCreate(ctx context.Context, request any) (O
 	if err = s.checkAllowedTenant(assignedTenant); err != nil {
 		return nilObject, err
 	}
+	if auth.HideSystemProjects(ctx) && auth.IsInReservedSystemProjectScope(assignedTenant, requestMetadata.GetProject()) {
+		return nilObject, grpcstatus.Error(grpccodes.PermissionDenied, "project is unavailable")
+	}
 
 	return requestObject, nil
 }

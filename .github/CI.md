@@ -28,6 +28,13 @@ the decision runs it through `workflows/e2e-pr-bmaas-netris.yml`, which calls `w
 ("E2E BMaaS Netris Full Install", Run workflow, with the pull request's number, repository, branch and commit). A label no longer
 starts it. A new commit does not cancel a run that is already going.
 
+## BMaaS AgentlessNet
+
+The BMaaS AgentlessNet suite deploys the SNO management cluster, OSAC with the BMaaS profile, and the containerlab fabric.
+Start it on a pull request with `/test bmaas-agentless`; it is manual-only and does not block the regular `E2E` check.
+The suite has its own `E2E / BMaaS Agentless Full Install` line and uses the AgentlessNet deploy workflow from
+osac-test-infra. It stops after confirming the lab is ready; creating a BareMetalInstance is a separate follow-up suite.
+
 ## A merge queue entry that fails
 
 The merge queue runs `CI` and the E2E suites on the same commit. When something that is required fails there, everything
@@ -37,7 +44,7 @@ suites and the other required checks of the commit (`CI`, `jira-reference`; the 
 component are jobs of the `CI` run). On the first failure it writes the required `E2E` check at once, `Failed: bmaas`
 for a suite or `Cancelled: stopped, CI / <job> failed` when another workflow caused it, and cancels every run of the
 commit that has not ended. GitHub then removes the entry. The jobs that were cancelled shut their clusters down after
-that, which can take a few minutes, without holding the queue. Only the first failure is shown: the legs that were still
+that, which can take a few minutes, without holding the queue. Only the first failure is shown: the tests that were still
 running are cancelled, so a second failure shows on the next attempt. Workflows that provide no required check (CodeQL,
 dependency review) do not stop an entry. When every suite passed, `result` writes `E2E` as passed.
 
@@ -103,7 +110,7 @@ policy has that key nobody may, and the workflow refuses. The refusals, what it 
   token, so GitHub attributes it to GitHub Actions, as the ruleset requires), after the runs of this workflow (`ci.yml`)
   for the commit are stopped: no CI run is needed, so with the review the pull request can be queued at once. The Jira
   check is not skipped. (Without `ci_check` the form runs `ci.yml` again, and its `plan` job finds the fast track and runs
-  no leg.)
+  no tests.)
 - The merge queue entry of the pull request is not tested either (`e2e-queue.yml`, and the `plan` job of `ci.yml`).
 - The emergency override (`CI_GATING_ENABLED == 'false'`, which runs every check) wins over a fast track: the plan runs
   everything while it is on.
@@ -134,7 +141,7 @@ change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filte
 | `osac-aap/` | `ansible-lint`, integration test, Helm chart lint |
 | `osac-installer/` | integration test, Helm chart lint |
 | `osac-metering/` | unit tests (service, adapters, schema), Helm chart lint |
-| `osac-ui/` | generated TypeScript types, unit tests, lint (the UI and its Go proxy), typecheck |
+| `osac-ui/` | generated TypeScript types, unit tests, lint (the UI and its Go proxy), typecheck; installer Helm chart lint for `osac-ui/charts/` |
 | `osac-csi-driver/` | Helm chart lint only (its Go tests are not run in CI yet) |
 | `proto/` | generated-code check, and the tests of the components that use it |
 | `tests/integration/caas/` | static and chart checks with internal unit tests, deployed CaaS Kind integration test |
@@ -142,13 +149,25 @@ change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filte
 
 The CaaS Kind integration test is separate from full-install `E2E`.
 
-## A leg that repeats on a pull request
+## A test suite that repeats on a pull request
 
-A leg in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is
-only the fulfillment-service integration test: five jobs over the same commit, so a test that fails once in a while is
-caught before the change merges. Every repetition must pass: one failure fails `CI` like any other leg, and the run
-shows the five as separate rows. The merge queue, the scheduled and manual runs of `integration-tests.yml` and the
-flake-detection campaigns keep one execution per leg.
+A suite in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is
+only the fulfillment-service integration test: five executions over the same commit, so a test that fails once in a while is
+caught before the change merges. Every repetition must pass: one failure fails `CI` like any other suite. The `plan` jobs in
+`ci.yml` and `integration-tests.yml` expand the configured `fulfillment_group_count` into group numbers, without running Go.
+Each Fulfillment runner receives only its group number and discovers its area assignment after Go setup. Discovery is
+quiet on success and prints diagnostics on failure. Two groups mean ten Fulfillment runners per PR, two in the merge queue
+and two per integration flake repetition. Other test kinds have no Fulfillment dependency. `.github/scripts/plan_fulfillment_it.py` multiplies discovered area counts by the integer
+weights in `.github/scripts/fulfillment_it_weights.json`; new areas default to weight 1. The planning summary shows raw
+counts and weighted scores. Recalibrate the weights when test fixtures or per-test costs change. Flake reports keep
+test runs and matrix entries separate, checking every expected group and repetition. The merge queue, the scheduled
+and manual runs of `integration-tests.yml` and the flake-detection campaigns keep one execution per suite.
+
+Fulfillment CI limits infrastructure installation and test preparation to 15 minutes each. Service-only tests have a
+60-minute Ginkgo deadline and a 65-minute step limit; networking and BMaaS-disabled phases have 5-minute Ginkgo deadlines
+and 10-minute step limits. Compute-storage has a 10-minute Ginkgo deadline and a 15-minute step limit. Each runner keeps
+the 120-minute job limit. CI sets `FULFILLMENT_GINKGO_TIMEOUT` for the Make invocation; an unset value preserves each
+phase's local default. Ginkgo deadlines include compilation and suite setup/cleanup; step limits also include deployment.
 
 A rule that a change must also add or change tests is not enforced: `CI` checks that the tests which exist pass.
 
@@ -192,20 +211,24 @@ comes within about a quarter of an hour). Anything else gets a person.
   `e2e-queue.yml` (copy the `vmaas` job) and, for pull requests, a run-of-its-own workflow `e2e-pr-<suite>.yml` (copy
   `e2e-pr-vmaas.yml`, see below). The line on the pull request follows that run (waiting for a runner, running, then passed
   or failed, with a link to its log); a suite the policy did not pick does not run and has no line.
+- A `manual_only` suite is never selected automatically and has no merge-queue job: it starts only from `/test <suite id>`
+  or its checkbox. Its pull-request workflow still goes in both `workflow_run` allowlists below.
 - **A suite as a run of its own:** every suite (its policy job names a `workflow:`: `e2e-pr-vmaas.yml`, `e2e-pr-caas.yml`, `e2e-pr-bmaas.yml`,
-  `e2e-pr-bmaas-netris.yml`, `e2e-pr-vmaas-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
+  `e2e-pr-bmaas-netbox.yml`, `e2e-pr-bmaas-netbox-full.yml`, `e2e-pr-bmaas-netris.yml`,
+  `e2e-pr-bmaas-agentless.yml`, `e2e-pr-vmaas-netris.yml`) is not a job of `e2e-pr.yml`: the decision starts that workflow with `workflow_dispatch` for the approved commit, so a failed suite can be
   run again at once (GitHub's Re-run of its run, or `/test vmaas`) without waiting for the others, and the `E2E` check is
   still the sum of the suites' lines. The workflow takes the inputs `repo`, `sha`, `pr-number` (and ignores `fork-pr-author`
   and `fork-pr-author-association`, which the decision also sends), names its run
   `"E2E suite · <suite id> · #<pr> · <sha>"` (the format is how its end is recognised), starts with the shared `verify` job
   of osac-ci (`suite-inputs.yml`: the commit must be the head of the pull request; the fork author and association come
   from the pull request) and calls the suite's `e2e-<suite>-full-install.yml` with `needs: verify`. Its name goes into the
-  `workflow_run` list of `e2e-pr.yml` and of `e2e-pr-rerun.yml`. The merge queue still runs the suite as a job of `e2e-queue.yml`. To add a suite, copy
+  `workflow_run` list of `e2e-pr.yml` and of `e2e-pr-rerun.yml`. Automatic suites also run in the merge queue; manual-only
+  suites do not. To add a suite, copy
   `e2e-pr-vmaas.yml` (CaaS has the `tier` input to copy), add `workflow:` to its policy job, list the workflow's name in
-  `e2e-pr.yml` and `e2e-pr-rerun.yml` and give `e2e-queue.yml` its job. Step (3) of "Add an E2E suite" above then means the queue job only.
+  `e2e-pr.yml` and `e2e-pr-rerun.yml`, and add its `e2e-queue.yml` job unless it is `manual_only`.
 - **Run again with GitHub's button:** the new attempt of a suite's run sends `workflow_run` `in_progress` and no `requested`, so
   `e2e-pr.yml` never hears of it. `e2e-pr-rerun.yml` (a workflow of its own, because `in_progress` is also sent for every job
-  of CI) listens to `in_progress` of the six suite workflows and calls the shared workflow of osac-ci: the suite's line says
+  of CI) listens to `in_progress` of the eight suite workflows and calls the shared workflow of osac-ci: the suite's line says
   `Running`, linked to the job of the new attempt, and a failed `E2E` check says `Waiting: <suite> running again` until the
   attempt ends, which `e2e-pr.yml` adds up as before. The first attempt of each suite also starts it; it ignores that.
 - **The decision and the `E2E` check** (approval, CI result, the wording above) and the queue plan are the shared
@@ -214,12 +237,13 @@ comes within about a quarter of an hour). Anything else gets a person.
   `/test vmaas caas` (those suites), or from the comment the decision keeps on a pull request written by a member
   (a checkbox per suite; any approval state, a draft and a fork of a member included; a pull
   request by someone outside the organization gets no comment). `/test bmaas-netris` starts the BMaaS Netris suite;
-  `/test vmaas-netris` starts the separate VMaaS Netris suite. Each requires a dedicated Netris lab. The rules they apply
+  `/test bmaas-agentless` starts the BMaaS AgentlessNet deployment; `/test vmaas-netris` starts the separate VMaaS Netris suite.
+  Each suite requires its dedicated lab. The rules they apply
   are one page:
   osac-ci `docs/RULES.md`. The callers pin a full commit of an osac-ci release (the tag in a comment); the Dependabot group
   `osac-ci` opens one pull request per release, reviewed by wg-infra.
 - **Emergency:** setting the repository variable `CI_GATING_ENABLED` to `false` makes `CI` run every part.
-- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the six `E2E <Suite> PR suite` workflows
-  (`e2e-pr-rerun.yml` lists the six); renaming any of them needs the lists changed.
+- `workflow_run` lists workflows by exact name. `e2e-pr.yml` lists `CI`, `E2E review relay`, `E2E comment` and the eight `E2E <Suite> PR suite` workflows
+  (`e2e-pr-rerun.yml` lists the same eight); renaming any of them needs both lists changed.
 - Changes to `.github/workflows`, `.github/actions`, `.github/scripts`, `.github/filters` and `CODEOWNERS` need a code
   owner's approval.

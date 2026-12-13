@@ -232,7 +232,6 @@ const fabricDomainEventFilter = "has(event.fabric_domain) || (has(event.virtual_
 // run runs the `start controllers` command.
 func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:gocyclo
 	var err error
-
 	// Get the context:
 	ctx, cancel := context.WithCancel(cmd.Context())
 	defer cancel()
@@ -1102,6 +1101,7 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		SetHubCache(hubCache).
 		SetLogger(r.logger).
 		SetConnection(r.client).
+		SetSystemProjectCreator(privatev1.NewProjectsClient(r.client)).
 		SetIdpManager(idpManager).
 		SetVaultLifecycle(vaultLifecycleClient).
 		SetDefaultNetworking(defaultNetworking).
@@ -1458,7 +1458,10 @@ func (r *runnerContext) createTokenSource(ctx context.Context, caPool *trust.Cer
 		slog.String("!client_id", clientId),
 		slog.String("!client_secret", clientSecret),
 	)
+	return r.buildClientTokenSource(caPool, issuerUrl, clientId, clientSecret)
+}
 
+func (r *runnerContext) buildClientTokenSource(caPool *trust.CertPool, issuerURL, clientID, clientSecret string) (auth.TokenSource, error) {
 	// Create a token store that saves the token in memory:
 	tokenStore, err := auth.NewMemoryTokenStore().
 		SetLogger(r.logger).
@@ -1467,23 +1470,19 @@ func (r *runnerContext) createTokenSource(ctx context.Context, caPool *trust.Cer
 		return nil, fmt.Errorf("failed to create token store: %w", err)
 	}
 
-	// Create an token source:
 	tokenSource, err := oauth.NewTokenSource().
 		SetLogger(r.logger).
 		SetStore(tokenStore).
 		SetCaPool(caPool).
-		SetIssuer(issuerUrl).
+		SetIssuer(issuerURL).
 		SetFlow(oauth.CredentialsFlow).
-		SetClientId(clientId).
+		SetClientId(clientID).
 		SetClientSecret(clientSecret).
 		Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create token source: %w", err)
 	}
-
-	// Return the token source:
-	result = tokenSource
-	return
+	return tokenSource, nil
 }
 
 // createIDPClient creates the IDP client. The IDP URL and credentials are mandatory.

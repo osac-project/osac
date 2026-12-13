@@ -28,7 +28,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Annotations", func() {
+var _ = Describe("Annotations", Label("area:core"), func() {
 	var (
 		ctx                       context.Context
 		clustersClient            publicv1.ClustersClient
@@ -38,7 +38,7 @@ var _ = Describe("Annotations", func() {
 		templatesClient           privatev1.ClusterTemplatesClient
 		bmitName                  string
 		templateId                string
-		network                   catalogItemNetworkFixture
+		network                   resourceNetworkFixture
 	)
 
 	BeforeEach(func() {
@@ -49,7 +49,7 @@ var _ = Describe("Annotations", func() {
 		adminClustersClient = privatev1.NewClustersClient(tool.InternalView().AdminConn())
 		instanceTypesClient = privatev1.NewBareMetalInstanceTypesClient(tool.InternalView().AdminConn())
 		templatesClient = privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
-		network = createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network = createNetworkFixture(ctx, usersGroup, "")
 
 		bmitName = fmt.Sprintf("test-bmit-%s", uuid.New()[24:32])
 		_, err := instanceTypesClient.Create(ctx, privatev1.BareMetalInstanceTypesCreateRequest_builder{

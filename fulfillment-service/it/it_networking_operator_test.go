@@ -58,7 +58,7 @@ func opExpectProvisioningDisabled(g Gomega, kind string, conditions []metav1.Con
 	g.Expect(jobs).To(BeZero(), "%s CR recorded a networking job although provider networking is disabled", kind)
 }
 
-var _ = Describe("Networking with operator", Label(networkingOperatorLabel), func() {
+var _ = Describe("Networking with operator", Label(networkingOperatorLabel, "area:networking"), func() {
 	var c ndClients
 
 	BeforeEach(func(ctx context.Context) {

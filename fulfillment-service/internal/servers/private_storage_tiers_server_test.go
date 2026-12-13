@@ -477,10 +477,14 @@ var _ = Describe("Private storage tiers server", func() {
 		It("Delete removes the object", func() {
 			created := createStorageTier()
 
-			_, err := server.Delete(ctx, privatev1.StorageTiersDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.StorageTiersDeleteRequest_builder{
 				Id: created.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(created.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			_, err = server.Get(ctx, privatev1.StorageTiersGetRequest_builder{
 				Id: created.GetId(),
@@ -914,10 +918,14 @@ var _ = Describe("Private storage tiers server", func() {
 			It("Create after delete of same name succeeds", func() {
 				created := createStorageTierWithName("reusable-name")
 
-				_, err := server.Delete(ctx, privatev1.StorageTiersDeleteRequest_builder{
+				deleteResponse, err := server.Delete(ctx, privatev1.StorageTiersDeleteRequest_builder{
 					Id: created.GetId(),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
+				deleted := deleteResponse.GetObject()
+				Expect(deleted).ToNot(BeNil())
+				Expect(deleted.GetId()).To(Equal(created.GetId()))
+				Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 				second := createStorageTierWithName("reusable-name")
 				Expect(second.GetId()).To(Equal("reusable-name"))

@@ -31,3 +31,11 @@ func ForCreate(ctx context.Context, name string) publicv1.Metadata_builder {
 		Project: config.ProjectFromContext(ctx),
 	}
 }
+
+// ForTenantCreate returns metadata populated with the effective tenant and no project.
+func ForTenantCreate(ctx context.Context, name string) publicv1.Metadata_builder {
+	return publicv1.Metadata_builder{
+		Name:   name,
+		Tenant: config.TenantFromContext(ctx),
+	}
+}

@@ -376,10 +376,14 @@ var _ = Describe("Bare metal instance catalog items server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			id := createResponse.GetObject().GetId()
 
-			_, err = server.Delete(ctx, publicv1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, publicv1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
 				Id: id,
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(id))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			_, err = server.Get(ctx, publicv1.BareMetalInstanceCatalogItemsGetRequest_builder{
 				Id: id,
@@ -429,10 +433,14 @@ var _ = Describe("Bare metal instance catalog items server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, publicv1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, publicv1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
 				Id: catalogItemID,
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(catalogItemID))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Returns not found for a nonexistent object", func() {

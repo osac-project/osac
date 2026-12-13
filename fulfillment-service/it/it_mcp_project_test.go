@@ -6,6 +6,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -18,7 +19,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("MCP Project administration", func() {
+var _ = Describe("MCP Project administration", Label("area:ai-sdlc"), func() {
 	It("creates and updates display fields as a tenant administrator", func(ctx context.Context) {
 		tenant, username, tokenSource := createMCPTenantAdmin(ctx)
 		publicConn, err := tool.makeGrpcConn(externalServiceAddr, tokenSource)
@@ -296,6 +297,12 @@ func createMCPProjectMembership(
 		if status.Code(err) != codes.NotFound {
 			ExpectWithOffset(1, err).ToNot(HaveOccurred())
 		}
+		Eventually(func(g Gomega) {
+			_, err := client.Get(ctx, privatev1.ProjectMembershipsGetRequest_builder{
+				Id: membershipID,
+			}.Build())
+			g.Expect(status.Code(err)).To(Equal(codes.NotFound))
+		}, time.Minute, time.Second).WithContext(ctx).Should(Succeed())
 	})
 	EventuallyWithOffset(1, func(g Gomega) {
 		getResponse, err := client.Get(ctx, privatev1.ProjectMembershipsGetRequest_builder{

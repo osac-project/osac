@@ -30,7 +30,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Version", func() {
+var _ = Describe("Version", Label("area:core"), func() {
 	var (
 		ctx                 context.Context
 		clustersClient      publicv1.ClustersClient
@@ -38,19 +38,19 @@ var _ = Describe("Version", func() {
 		templatesClient     privatev1.ClusterTemplatesClient
 		bmitName            string
 		templateId          string
-		network             catalogItemNetworkFixture
+		network             resourceNetworkFixture
 	)
 
 	BeforeEach(func() {
 		ctx = context.Background()
 		// Version tests pin explicit ready networking so their metadata
 		// assertions survive the tenant default readiness changing to False.
-		network = createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network = createNetworkFixture(ctx, usersGroup, "")
 
 		clustersClient = publicv1.NewClustersClient(tool.ExternalView().UserConn())
 		instanceTypesClient = privatev1.NewBareMetalInstanceTypesClient(tool.InternalView().AdminConn())
 		templatesClient = privatev1.NewClusterTemplatesClient(tool.InternalView().AdminConn())
-		network = createCatalogItemNetworkFixture(ctx, usersGroup, "")
+		network = createNetworkFixture(ctx, usersGroup, "")
 
 		bmitName = fmt.Sprintf("test-bmit-%s", uuid.New()[24:32])
 		_, err := instanceTypesClient.Create(ctx, privatev1.BareMetalInstanceTypesCreateRequest_builder{

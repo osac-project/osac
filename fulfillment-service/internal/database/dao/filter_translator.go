@@ -209,7 +209,7 @@ func (b *FilterTranslatorBuilder) SetLogger(value *slog.Logger) *FilterTranslato
 // pass the public message descriptor here so that private-only fields are rejected at compile time.
 //
 // SECURITY: this is the sole enforcement point for the filter-oracle boundary between public and private data.
-// OPA authorization policies operate on the gRPC method path and identity only — they have no visibility into CEL
+// Role permissions gate the gRPC method independently of CEL
 // filter expression content — so there is no defense-in-depth layer behind this check. Every public-fronted
 // server over private storage must ultimately configure this with the public descriptor.
 func (b *FilterTranslatorBuilder) SetDescriptor(value protoreflect.MessageDescriptor) *FilterTranslatorBuilder {

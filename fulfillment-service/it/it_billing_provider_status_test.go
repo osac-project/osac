@@ -42,7 +42,7 @@ import (
 
 // The dev deployment configures no billing provider, so these specs exercise disabled mode end to end. They need no
 // provider, hence no provider call can happen.
-var _ = Describe("Billing provider status", Label("billing"), func() {
+var _ = Describe("Billing provider status", Label("billing", "area:metering"), func() {
 	It("is shown by the CLI as NOT_CONFIGURED", func(ctx context.Context) {
 		homeDir, err := tool.NewCLIHomeDir()
 		Expect(err).ToNot(HaveOccurred())
@@ -82,7 +82,7 @@ var _ = Describe("Billing provider status", Label("billing"), func() {
 //	OSAC_IT_BILLING_STUB_URL     URL of that listener as seen from the cluster, such as https://172.18.0.1:18443
 //
 // They restart the shared grpc-server, so they must not overlap other specs.
-var _ = Describe("Billing provider status with a stub M360", Label("billing", "billing-configured"), Serial, func() {
+var _ = Describe("Billing provider status with a stub M360", Label("billing", "billing-configured", "area:metering"), Serial, func() {
 	var (
 		stub           *billingstub.Stub
 		stubURL        string
@@ -674,16 +674,16 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 
 	It("lists provider rate-card items through the deployed M360 adapter", func(ctx context.Context) {
 		By("seeding a catalog item locked to a known instance type before the first rate-card read")
-		instanceTypeID := createCatalogItemComputeInstanceTypeFixture(ctx)
+		instanceTypeID := createComputeInstanceTypeFixture(ctx)
 		instanceType, err := privatev1.NewInstanceTypesClient(tool.InternalView().AdminConn()).Get(ctx,
 			privatev1.InstanceTypesGetRequest_builder{Id: instanceTypeID}.Build())
 		Expect(err).ToNot(HaveOccurred())
 		instanceTypeName := instanceType.GetObject().GetMetadata().GetName()
 		Expect(instanceTypeName).ToNot(BeEmpty())
-		template := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
+		template := createComputeInstanceTemplateFixture(ctx, nil, nil)
 		item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(),
 			publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: "shared"}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: "shared"}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{

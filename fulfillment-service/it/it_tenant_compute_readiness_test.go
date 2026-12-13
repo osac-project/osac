@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
@@ -29,7 +30,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("Tenant compute readiness feedback", func() {
+var _ = Describe("Tenant compute readiness feedback", Label("area:core"), func() {
 	It("reports ready after Tenant status feedback", func(ctx context.Context) {
 		tenants := privatev1.NewTenantsClient(tool.InternalView().AdminConn())
 		projects := privatev1.NewProjectsClient(tool.InternalView().AdminConn())

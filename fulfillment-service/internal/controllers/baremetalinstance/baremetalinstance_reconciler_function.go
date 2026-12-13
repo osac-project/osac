@@ -32,7 +32,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
-	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,9 +51,7 @@ import (
 
 const objectPrefix = "bmi-"
 
-const userDataSecretSuffix = "-user-data"
-
-const userDataSecretKey = "userdata"
+const userDataSecretSuffix = controllers.UserDataSecretSuffix
 
 // Curated tenant-facing condition messages.
 const (
@@ -84,8 +81,9 @@ const (
 	messageFailureIPDiscovery       = "IP address discovery did not complete."
 	messageFailureReadyTimeout      = "The instance did not reach its powered-on ready state."
 
-	// Controller-side failure that never reaches the operator's lifecycle.
-	messageFailureSSHKey = "The registered SSH-key Secret could not be resolved."
+	// Controller-side failures that never reach the operator's lifecycle.
+	messageFailureSSHKey   = "The registered SSH-key Secret could not be resolved."
+	messageFailureUserData = "The user-data Secret could not be resolved."
 )
 
 // FunctionBuilder contains the data and logic needed to build a function that reconciles bare metal instances.
@@ -196,25 +194,21 @@ func (r *function) run(ctx context.Context, bareMetalInstance *privatev1.BareMet
 	}
 	var reconcileRetryErr error
 	var secretErr *controllers.SSHKeyResolutionError
+	var userDataErr *controllers.UserDataResolutionError
 	if errors.As(err, &secretErr) {
 		if !secretErr.Permanent() {
 			// Retryable lookup failure: keep the prior status and wrap the error
 			// so the shared reconciler schedules a bounded retry with backoff.
 			return controllers.RequeueAfter(err, controllers.SSHKeyResolutionRetryDelay)
 		}
-		// Create validates the reference before persistence, but its data can
-		// become invalid before reconciliation. Do not persist partial changes
-		// from that failure; retain only the failure status below.
-		proto.Reset(bareMetalInstance)
-		proto.Merge(bareMetalInstance, oldBareMetalInstance)
-		t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_FAILED, nil)
-		t.updateCondition(
-			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
-			privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-			secretErr.Reason, messageFailureSSHKey)
-		t.updateCondition(
-			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
-			privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+		t.setSecretResolutionFailed(oldBareMetalInstance, secretErr.Reason, messageFailureSSHKey)
+	} else if errors.As(err, &userDataErr) {
+		if !userDataErr.Permanent() {
+			// Retryable lookup failure: keep the prior status and wrap the error
+			// so the shared reconciler schedules a bounded retry with backoff.
+			return controllers.RequeueAfter(err, controllers.UserDataResolutionRetryDelay)
+		}
+		t.setSecretResolutionFailed(oldBareMetalInstance, userDataErr.Reason, messageFailureUserData)
 	} else if err != nil {
 		handled, retry := controllers.HandleResourceNetworkingHubResolutionError(err, t.setPending, t.setFailed)
 		if !handled {
@@ -444,7 +438,6 @@ func (t *task) delete(ctx context.Context) (err error) {
 	if err = controllers.ReconcileWorkloadNetworkingCleanup(ctx, t.r.networkingCleanup, t.bareMetalInstance.GetId()); err != nil {
 		return err
 	}
-
 	if object.GetDeletionTimestamp() == nil {
 		// Fence an empty-to-assigned host update that races with the check above.
 		resourceVersion := object.GetResourceVersion()
@@ -660,31 +653,99 @@ func (t *task) setPending(err error) {
 	)
 }
 
+// setSecretResolutionFailed discards the partial changes of a failed pass and
+// persists only the terminal failure status. It is shared by the SSH-key and
+// user-data resolution paths.
+func (t *task) setSecretResolutionFailed(old *privatev1.BareMetalInstance, reason, message string) {
+	proto.Reset(t.bareMetalInstance)
+	proto.Merge(t.bareMetalInstance, old)
+	t.setState(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_FAILED, nil)
+	t.updateCondition(
+		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
+		privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
+		reason, message)
+	t.updateCondition(
+		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY,
+		privatev1.ConditionStatus_CONDITION_STATUS_FALSE, "", "")
+}
+
 func (t *task) updateCondition(conditionType privatev1.BareMetalInstanceConditionType, status privatev1.ConditionStatus,
 	reason string, message string) {
+	t.setCondition(conditionType, status, reason, message, nil)
+}
+
+// mirrorCondition projects an operator condition, keeping the source transition
+// time when it is the newest observation of that condition.
+func (t *task) mirrorCondition(
+	conditionType privatev1.BareMetalInstanceConditionType, source *metav1.Condition,
+) {
+	if source == nil {
+		return
+	}
+	t.setCondition(conditionType, mapConditionStatus(source.Status), source.Reason,
+		sanitizeConditionMessage(bmfov1alpha1.BareMetalInstanceConditionType(source.Type), source.Status),
+		&source.LastTransitionTime)
+}
+
+// setCondition sets a condition. The transition time is preserved while the
+// status is unchanged; when the status changes it is taken from the reporting
+// source if one is given, otherwise from the current time.
+func (t *task) setCondition(conditionType privatev1.BareMetalInstanceConditionType,
+	status privatev1.ConditionStatus, reason string, message string, source *metav1.Time) {
 	conditions := t.bareMetalInstance.GetStatus().GetConditions()
-	updated := false
 	for i, condition := range conditions {
 		if condition.GetType() == conditionType {
+			transition := condition.GetLastTransitionTime()
+			if condition.GetStatus() != status {
+				transition = transitionTimestamp(source)
+			} else {
+				// A re-provisioned instance can move the source condition
+				// True -> False -> True between syncs; the newest observation
+				// stays authoritative even when the mirrored status is unchanged.
+				transition = latestTransition(transition, source)
+			}
 			conditions[i] = privatev1.BareMetalInstanceCondition_builder{
-				Type:    conditionType,
-				Status:  status,
-				Reason:  &reason,
-				Message: &message,
+				Type:               conditionType,
+				Status:             status,
+				Reason:             &reason,
+				Message:            &message,
+				LastTransitionTime: transition,
 			}.Build()
-			updated = true
-			break
+			t.bareMetalInstance.GetStatus().SetConditions(conditions)
+			return
 		}
 	}
-	if !updated {
-		conditions = append(conditions, privatev1.BareMetalInstanceCondition_builder{
-			Type:    conditionType,
-			Status:  status,
-			Reason:  &reason,
-			Message: &message,
-		}.Build())
-	}
+	conditions = append(conditions, privatev1.BareMetalInstanceCondition_builder{
+		Type:               conditionType,
+		Status:             status,
+		Reason:             &reason,
+		Message:            &message,
+		LastTransitionTime: transitionTimestamp(source),
+	}.Build())
 	t.bareMetalInstance.GetStatus().SetConditions(conditions)
+}
+
+// latestTransition returns the newest of two observation times, falling back to
+// the current time when neither is available.
+func latestTransition(current *timestamppb.Timestamp, source *metav1.Time) *timestamppb.Timestamp {
+	var latest time.Time
+	if current != nil && current.IsValid() {
+		latest = current.AsTime()
+	}
+	if source != nil && !source.IsZero() && source.After(latest) {
+		return transitionTimestamp(source)
+	}
+	if latest.IsZero() {
+		return transitionTimestamp(nil)
+	}
+	return current
+}
+
+func transitionTimestamp(source *metav1.Time) *timestamppb.Timestamp {
+	if source != nil && !source.IsZero() {
+		return timestamppb.New(source.Time)
+	}
+	return controllers.NowTruncated()
 }
 
 func (t *task) removeCondition(conditionType privatev1.BareMetalInstanceConditionType) {
@@ -784,14 +845,16 @@ func (t *task) syncStatus(object *bmfov1alpha1.BareMetalInstance) {
 	}
 
 	t.syncNetworkReady(object)
+	t.syncNetworkStageTimes(object)
 
 	protoStatuses := make([]*privatev1.BareMetalNetworkAttachmentStatus, 0, len(object.Status.NetworkAttachmentStatuses))
 	for _, nas := range object.Status.NetworkAttachmentStatuses {
 		protoStatuses = append(protoStatuses, privatev1.BareMetalNetworkAttachmentStatus_builder{
-			Interface: nas.Interface,
-			SubnetRef: nas.SubnetRef,
-			IpAddress: nas.IPAddress,
-			Primary:   nas.Primary,
+			Interface:  nas.Interface,
+			SubnetRef:  nas.SubnetRef,
+			IpAddress:  nas.IPAddress,
+			Primary:    nas.Primary,
+			MacAddress: strings.ToLower(nas.MACAddress),
 		}.Build())
 	}
 	t.bareMetalInstance.GetStatus().SetNetworkAttachmentStatuses(protoStatuses)
@@ -814,13 +877,11 @@ func (t *task) syncStatus(object *bmfov1alpha1.BareMetalInstance) {
 
 	for _, cond := range object.Status.Conditions {
 		condType := bmfov1alpha1.BareMetalInstanceConditionType(cond.Type)
-		status := mapConditionStatus(cond.Status)
 
 		switch condType {
 		case bmfov1alpha1.HostConditionProvisionTemplateComplete:
-			t.updateCondition(
-				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED,
-				status, cond.Reason, sanitizeConditionMessage(condType, cond.Status))
+			t.mirrorCondition(
+				privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED, &cond)
 		case bmfov1alpha1.HostConditionPowerSynced:
 			if !restartPending {
 				continue
@@ -874,6 +935,29 @@ func (t *task) syncNetworkReady(object *bmfov1alpha1.BareMetalInstance) {
 		privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING {
 		t.removeCondition(privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY)
 	}
+}
+
+// syncNetworkStageTimes projects the completion times of the networking stages
+// that CaaS worker binding needs. They are private: NETWORK_READY remains the
+// user-visible signal.
+func (t *task) syncNetworkStageTimes(object *bmfov1alpha1.BareMetalInstance) {
+	status := t.bareMetalInstance.GetStatus()
+	if at := conditionTransitionTime(object, bmfov1alpha1.HostConditionNetworkHandoffComplete); at != nil {
+		status.SetNetworkHandoffCompleteAt(timestamppb.New(at.Time))
+	}
+	if at := conditionTransitionTime(object, bmfov1alpha1.HostConditionIPDiscoveryComplete); at != nil {
+		status.SetIpDiscoveryCompleteAt(timestamppb.New(at.Time))
+	}
+}
+
+func conditionTransitionTime(object *bmfov1alpha1.BareMetalInstance,
+	conditionType bmfov1alpha1.BareMetalInstanceConditionType,
+) *metav1.Time {
+	condition := object.GetStatusCondition(conditionType)
+	if condition == nil || condition.Status != metav1.ConditionTrue || condition.LastTransitionTime.IsZero() {
+		return nil
+	}
+	return &condition.LastTransitionTime
 }
 
 func networkReadyCondition(object *bmfov1alpha1.BareMetalInstance) (
@@ -1245,69 +1329,15 @@ func equalNetworkAttachments(left, right []bmfov1alpha1.BareMetalNetworkAttachme
 // provided via the fulfillment API. The Secret is owned by the BareMetalInstance CR so that
 // Kubernetes garbage collection handles cleanup automatically on deletion.
 func (t *task) ensureUserDataSecret(ctx context.Context, owner *bmfov1alpha1.BareMetalInstance) error {
-	if t.userDataSecretName == "" {
-		return nil
-	}
-	userData, err := t.resolveUserData(ctx)
-	if err != nil {
-		return err
-	}
-
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: t.hubNamespace,
-			Name:      t.userDataSecretName,
-			Labels: map[string]string{
-				labels.BareMetalInstanceUuid: t.bareMetalInstance.GetId(),
-			},
-			OwnerReferences: []metav1.OwnerReference{
-				{
-					APIVersion: bmfov1alpha1.GroupVersion.String(),
-					Kind:       "BareMetalInstance",
-					Name:       owner.GetName(),
-					UID:        owner.GetUID(),
-				},
-			},
-		},
-		StringData: map[string]string{
-			userDataSecretKey: userData,
-		},
-	}
-
-	err = t.hubClient.Create(ctx, secret)
-	if apierrors.IsAlreadyExists(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	t.r.logger.DebugContext(
-		ctx,
-		"Created user data secret",
-		slog.String("namespace", secret.GetNamespace()),
-		slog.String("name", secret.GetName()),
-	)
-	return nil
-}
-
-func (t *task) resolveUserData(ctx context.Context) (string, error) {
-	ref := t.bareMetalInstance.GetSpec().GetUserDataSource().GetSecret()
-	if ref == nil {
-		return t.bareMetalInstance.GetSpec().GetUserDataSource().GetInline(), nil
-	}
-	if t.r.secretsClient == nil {
-		return "", errors.New("secrets client is required to resolve user_data_source.secret")
-	}
-	if ref.GetId() == "" {
-		return "", errors.New("user_data_source.secret must have an id")
-	}
-	response, err := t.r.secretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: ref.GetId()}.Build())
-	if err != nil {
-		return "", fmt.Errorf("failed to fetch user_data_source.secret: %w", err)
-	}
-	value, ok := response.GetObject().GetData()[userDataSecretKey]
-	if !ok || len(value) == 0 {
-		return "", fmt.Errorf("secret %q is missing non-empty data[%q]", ref.GetId(), userDataSecretKey)
-	}
-	return string(value), nil
+	return controllers.EnsureUserDataSecret(ctx, controllers.UserDataSecretRequest{
+		Client:        t.hubClient,
+		Logger:        t.r.logger,
+		Namespace:     t.hubNamespace,
+		Name:          t.userDataSecretName,
+		LabelKey:      labels.BareMetalInstanceUuid,
+		LabelValue:    t.bareMetalInstance.GetId(),
+		Owner:         owner,
+		Source:        t.bareMetalInstance.GetSpec().GetUserDataSource(),
+		SecretsClient: t.r.secretsClient,
+	})
 }

@@ -1,0 +1,32 @@
+---
+- name: Resolve authoritative nameserver for the endpoint DNS zone
+  ansible.builtin.command:
+    argv:
+      - dig
+      - +short
+      - NS
+      - "{{ _cluster_endpoint_dns_zone }}"
+  register: _cluster_endpoint_zone_ns
+  changed_when: false
+  failed_when: false
+  no_log: true
+  when:
+    - external_access_dns_wait_use_authoritative | default(false) | bool
+    - dns_server | default('') | length == 0
+
+- name: Wait for public endpoint DNS records
+  ansible.builtin.include_role:
+    name: osac.service.wait_for
+    tasks_from: wait_for_dns
+  vars:
+    wait_for_dns_record: "{{ _cluster_endpoint_wait_record }}"
+    wait_for_dns_expected_value: "{{ _cluster_endpoint_wait_address }}"
+    wait_for_dns_server: >-
+      {{ dns_server if (dns_server | default('') | length > 0) else
+         (_cluster_endpoint_zone_ns.stdout_lines | default([]))
+         | first | default('') | regex_replace('\\.$', '') }}
+  loop: "{{ _cluster_endpoint_wait_records }}"
+  loop_control:
+    loop_var: _cluster_endpoint_wait_record
+    label: endpoint-dns-wait
+  no_log: true

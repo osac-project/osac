@@ -342,7 +342,7 @@ pnpm --filter @osac/playwright exec playwright test \
 
 The Storage tier specs read `storage_tier.name`, `description`, `backend`, and
 `protocol` from `apps/e2e-tests/extravars.yaml`. The configured backend must
-already exist. The create test checks that it is Ready and uses the `lvms`
+already exist. The create test checks that the backend uses the `lvms`
 provider on Storage Backends, then verifies that it is selectable in the create
 form. The runner appends `--instance=INDEX` to `storage_tier.name`; use the
 same instance value for separate create and delete commands.

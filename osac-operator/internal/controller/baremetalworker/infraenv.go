@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -361,7 +362,7 @@ func (r *Reconciler) resolveClusterSSHAuthorizedKey(
 	if err != nil {
 		return "", err
 	}
-	key := string(response.GetObject().GetData()["public_key"])
+	key := strings.TrimSpace(string(response.GetObject().GetData()["public_key"]))
 	if key == "" {
 		return "", fmt.Errorf("SSH key Secret %q: %w", id, errSSHKeyDataMissing)
 	}
@@ -379,7 +380,7 @@ func (r *Reconciler) buildInfraEnv(co *v1alpha1.ClusterOrder, name, sshAuthorize
 	// Leave clusterRef unset so Agents register unbound and CAP-Agent can
 	// claim them after OSAC matches their MACs.
 	spec := map[string]interface{}{
-		"pullSecretRef": map[string]interface{}{"name": co.Name + pullSecretNameSuffix},
+		"pullSecretRef": map[string]interface{}{jsonNameField: co.Name + pullSecretNameSuffix},
 	}
 	if sshAuthorizedKey != "" {
 		spec["sshAuthorizedKey"] = sshAuthorizedKey

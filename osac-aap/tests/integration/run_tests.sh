@@ -86,6 +86,7 @@ ROLE_TESTS=(
   "netris_fabric"
   "cudn_evpn"
   "network_task_playbook"
+  "osac_csi_storage_class"
 )
 
 ROLE_SCENARIO_TESTS=(
@@ -221,7 +222,8 @@ OCP_VIRT_VM_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/templ
 
 for scenario in test_windows_userdata_sysprep test_windows_no_userdata \
     test_linux_userdata_cloudinit test_linux_ssh_key_only_configdrive \
-    test_linux_userdata_and_ssh_key test_linux_no_first_boot_inputs; do
+    test_linux_userdata_and_ssh_key test_linux_no_first_boot_inputs \
+    test_root_disk_image_url; do
   echo "Testing ocp_virt_vm: ${scenario}"
   if run_ansible_playbook "${OCP_VIRT_VM_TEST}" -e "${scenario}=true"; then
     PASSED+=("ocp_virt_vm:${scenario}")
@@ -242,6 +244,21 @@ for scenario in test_happy_path test_tier_not_available test_empty_list test_dup
     PASSED+=("tenant_storage_class:${scenario}")
   else
     FAILED+=("tenant_storage_class:${scenario}")
+  fi
+done
+echo ""
+
+echo "=== Running OSAC CSI Storage Role Tests ==="
+echo ""
+
+OSAC_CSI_STORAGE_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/templates/roles/osac_csi_storage/tests/test.yml"
+
+for scenario in test_hub_path_rejected test_input_validation test_install_driver_values; do
+  echo "Testing osac_csi_storage: ${scenario}"
+  if run_ansible_playbook "${OSAC_CSI_STORAGE_TEST}" -e "${scenario}=true"; then
+    PASSED+=("osac_csi_storage:${scenario}")
+  else
+    FAILED+=("osac_csi_storage:${scenario}")
   fi
 done
 echo ""
@@ -284,13 +301,13 @@ else
   FAILED+=("storage_provider_namespace_defaults")
 fi
 
-# Validation-only tests for the storage_provider role's dispatcher logic -- no kind cluster
-# or mock VMS server required, so these run unconditionally (not gated behind
-# STORAGE_TESTS_ENABLED). Requires two separate invocations: ansible-core raises a
-# runner-level ERROR! when include_role targets a genuinely-missing role name (the "invalid
-# provider" scenario), which aborts the whole process even though that scenario's own rescue
-# block already passed. The second invocation resumes at the next scenario to cover
-# everything after it.
+# Dispatcher tests for the storage_provider role. They need no mock VMS server and run
+# unconditionally (not gated behind STORAGE_TESTS_ENABLED); the tenant-credentials-only
+# setup plays read the hub Secret, so they need the Kind cluster. Requires two separate
+# invocations: ansible-core raises a runner-level ERROR! when include_role targets a
+# genuinely-missing role name (the "invalid provider" scenario), which aborts the whole
+# process even though that scenario's own rescue block already passed. The second
+# invocation resumes at the next scenario to cover everything after it.
 STORAGE_PROVIDER_UNIT_TEST="${SCRIPT_DIR}/../../collections/ansible_collections/osac/service/roles/storage_provider/tests/test.yml"
 
 if run_ansible_playbook "${STORAGE_PROVIDER_UNIT_TEST}" -v -e storage_provider_csi_backends_enabled=false; then
@@ -360,6 +377,12 @@ if [ "${STORAGE_TESTS_ENABLED:-}" = "true" ]; then
     "storage_provider_teardown_retry_state"
     "storage_provider_teardown_same_endpoint"
     "netapp_storage_provider"
+    # Pure FlashBlade setup target: runs tasks/main.yml (not the ROLE_TESTS
+    # baseline.yml entrypoint) and needs the mock FlashBlade server that
+    # setup_test_env.sh starts under this same STORAGE_TESTS_ENABLED gate.
+    "pure_storage_setup"
+    "pure_storage_ensure_sc"
+    "pure_storage_multi_tenant"
     # Playbook-level wiring tests for osac.service.csi_driver_install (stub the
     # real Helm install via csi_driver_install_override, run the real
     # storage_provider dispatch after it) -- share this gate/mock server since

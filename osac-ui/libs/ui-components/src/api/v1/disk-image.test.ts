@@ -52,12 +52,17 @@ describe('buildDiskImageListFilter', () => {
     [
       'single architecture value',
       { architecture: [Architecture.AMD64] },
-      `this.spec.architecture.exists(a, a == ${Architecture.AMD64})`,
+      `(${Architecture.AMD64} in this.spec.architecture)`,
     ],
     [
       'multiple architecture values',
       { architecture: [Architecture.AMD64, Architecture.ARM64] },
-      `this.spec.architecture.exists(a, a == ${Architecture.AMD64} || a == ${Architecture.ARM64})`,
+      `(${Architecture.AMD64} in this.spec.architecture || ${Architecture.ARM64} in this.spec.architecture)`,
+    ],
+    [
+      'multiple architecture values keep their grouping next to other criteria',
+      { search: 'fedora', architecture: [Architecture.AMD64, Architecture.ARM64] },
+      `this.metadata.name.contains("fedora") && (${Architecture.AMD64} in this.spec.architecture || ${Architecture.ARM64} in this.spec.architecture)`,
     ],
     ['scope global', { scope: 'global' as const }, 'this.metadata.tenant == "shared"'],
     ['scope tenant', { scope: 'tenant' as const }, 'this.metadata.tenant != "shared"'],

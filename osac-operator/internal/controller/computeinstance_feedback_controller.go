@@ -97,8 +97,14 @@ func newComputeInstanceFeedbackBridge(hubClient clnt.Client, ciClient privatev1.
 		Save: func(ctx context.Context, remote *privatev1.ComputeInstance) error {
 			_, err := ciClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
 				Object: remote,
+				// The fetched object carries its version, so a write that
+				// races a concurrent update fails with Aborted and the
+				// reconcile retries from a fresh fetch instead of silently
+				// overwriting the newer state.
+				Lock: true,
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
 					feedbackStatusConditionsPath, feedbackStatusStatePath, feedbackStatusStateTransitionTimePath,
+					feedbackStatusVolumesPath,
 					"status.external_ip_address", "status.interfaces",
 					"status.compute_network_attachment_statuses", "status.last_restarted_at",
 					"status.instance_type", "status.instance_type_transition_time",

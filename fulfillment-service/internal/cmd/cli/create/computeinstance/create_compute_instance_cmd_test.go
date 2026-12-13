@@ -15,12 +15,20 @@ package computeinstance
 
 import (
 	"context"
+	"io"
+	"log/slog"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/pflag"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
+	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
+	testutils "github.com/osac-project/osac/fulfillment-service/internal/testing"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -433,5 +441,174 @@ var _ = Describe("--additional-disk flag parsing", func() {
 		_, err := parseAdditionalDisks([]string{"size=100,storage-tier="})
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("value is empty"))
+	})
+})
+
+type tenantScopedTemplatesServer struct {
+	publicv1.UnimplementedComputeInstanceTemplatesServer
+	filters []string
+	first   []*publicv1.ComputeInstanceTemplate
+	second  []*publicv1.ComputeInstanceTemplate
+	calls   int
+}
+
+func (s *tenantScopedTemplatesServer) List(
+	_ context.Context, request *publicv1.ComputeInstanceTemplatesListRequest,
+) (*publicv1.ComputeInstanceTemplatesListResponse, error) {
+	s.calls++
+	s.filters = append(s.filters, request.GetFilter())
+	items := s.first
+	if s.calls > 1 {
+		items = s.second
+	}
+	return publicv1.ComputeInstanceTemplatesListResponse_builder{
+		Items: items,
+		Size:  int32(len(items)),
+		Total: int32(len(items)),
+	}.Build(), nil
+}
+
+var _ = Describe("findTemplate tenant scoping", func() {
+	newTemplateRunner := func(address string) (*runnerContext, context.Context, func()) {
+		conn, err := grpc.NewClient(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		Expect(err).NotTo(HaveOccurred())
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		console, err := terminal.NewConsole().SetLogger(logger).SetStdout(io.Discard).SetStderr(io.Discard).Build()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(console.AddTemplates(templatesFS, "templates")).To(Succeed())
+
+		ctx := logging.LoggerIntoContext(context.Background(), logger)
+		ctx = terminal.ConsoleIntoContext(ctx, console)
+		ctx = config.TenantIntoContext(ctx, "tenant-a")
+
+		runner := &runnerContext{console: console}
+		runner.args.template = "shared-template"
+		runner.templatesClient = publicv1.NewComputeInstanceTemplatesClient(conn)
+		return runner, ctx, func() { Expect(conn.Close()).To(Succeed()) }
+	}
+
+	It("scopes template lookup to the selected tenant or shared", func() {
+		server := testutils.NewServer()
+		DeferCleanup(server.Stop)
+		templates := &tenantScopedTemplatesServer{
+			first: []*publicv1.ComputeInstanceTemplate{
+				publicv1.ComputeInstanceTemplate_builder{Id: "template-id"}.Build(),
+			},
+		}
+		publicv1.RegisterComputeInstanceTemplatesServer(server.Registrar(), templates)
+		server.Start()
+
+		runner, ctx, closeConn := newTemplateRunner(server.Address())
+		DeferCleanup(closeConn)
+
+		template, err := runner.findTemplate(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(template.GetId()).To(Equal("template-id"))
+		Expect(templates.filters).To(ConsistOf(
+			`(this.id == "shared-template" || this.metadata.name == "shared-template") && this.metadata.tenant in ["tenant-a", "shared"]`,
+		))
+	})
+
+	It("scopes fallback template suggestions to the selected tenant or shared", func() {
+		server := testutils.NewServer()
+		DeferCleanup(server.Stop)
+		templates := &tenantScopedTemplatesServer{
+			second: []*publicv1.ComputeInstanceTemplate{
+				publicv1.ComputeInstanceTemplate_builder{Id: "suggestion-id"}.Build(),
+			},
+		}
+		publicv1.RegisterComputeInstanceTemplatesServer(server.Registrar(), templates)
+		server.Start()
+
+		runner, ctx, closeConn := newTemplateRunner(server.Address())
+		DeferCleanup(closeConn)
+
+		_, err := runner.findTemplate(ctx)
+		Expect(err).To(HaveOccurred())
+		Expect(templates.calls).To(Equal(2))
+		Expect(templates.filters).To(ConsistOf(
+			`(this.id == "shared-template" || this.metadata.name == "shared-template") && this.metadata.tenant in ["tenant-a", "shared"]`,
+			`this.metadata.tenant in ["tenant-a", "shared"]`,
+		))
+	})
+})
+
+type tenantScopedCatalogItemsServer struct {
+	publicv1.UnimplementedComputeInstanceCatalogItemsServer
+	filter string
+	items  []*publicv1.ComputeInstanceCatalogItem
+}
+
+func (s *tenantScopedCatalogItemsServer) List(
+	_ context.Context, request *publicv1.ComputeInstanceCatalogItemsListRequest,
+) (*publicv1.ComputeInstanceCatalogItemsListResponse, error) {
+	s.filter = request.GetFilter()
+	return publicv1.ComputeInstanceCatalogItemsListResponse_builder{
+		Items: s.items,
+		Size:  int32(len(s.items)),
+		Total: int32(len(s.items)),
+	}.Build(), nil
+}
+
+type tenantScopedComputeInstancesServer struct {
+	publicv1.UnimplementedComputeInstancesServer
+	request *publicv1.ComputeInstancesCreateRequest
+}
+
+func (s *tenantScopedComputeInstancesServer) Create(
+	_ context.Context, request *publicv1.ComputeInstancesCreateRequest,
+) (*publicv1.ComputeInstancesCreateResponse, error) {
+	s.request = request
+	return publicv1.ComputeInstancesCreateResponse_builder{
+		Object: request.GetObject(),
+	}.Build(), nil
+}
+
+var _ = Describe("Create compute instance catalog-item tenant scoping", func() {
+	It("scopes the catalog item to the selected tenant or shared", func() {
+		server := testutils.NewServer()
+		DeferCleanup(server.Stop)
+		catalogItems := &tenantScopedCatalogItemsServer{
+			items: []*publicv1.ComputeInstanceCatalogItem{
+				publicv1.ComputeInstanceCatalogItem_builder{Id: "catalog-item-id"}.Build(),
+			},
+		}
+		instances := &tenantScopedComputeInstancesServer{}
+		publicv1.RegisterComputeInstanceCatalogItemsServer(server.Registrar(), catalogItems)
+		publicv1.RegisterComputeInstancesServer(server.Registrar(), instances)
+		server.Start()
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		settings, err := config.NewSettings().SetLogger(logger).SetDir(GinkgoT().TempDir()).Build()
+		Expect(err).NotTo(HaveOccurred())
+		settings.SetAddress(server.Address())
+		settings.SetPlaintext(true)
+
+		console, err := terminal.NewConsole().SetLogger(logger).SetStdout(io.Discard).SetStderr(io.Discard).Build()
+		Expect(err).NotTo(HaveOccurred())
+		ctx := logging.LoggerIntoContext(context.Background(), logger)
+		ctx = config.SettingsIntoContext(ctx, settings)
+		ctx = terminal.ConsoleIntoContext(ctx, console)
+		ctx = config.TenantIntoContext(ctx, "tenant-a")
+		ctx = config.ProjectIntoContext(ctx, "project-a")
+
+		cmd := Cmd()
+		cmd.SetContext(ctx)
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{
+			"--name", "tenant-vm",
+			"--catalog-item", "tenant-item",
+		})
+		Expect(cmd.Execute()).To(Succeed())
+
+		Expect(catalogItems.filter).To(Equal(
+			`(this.id == "tenant-item" || this.metadata.name == "tenant-item") && this.metadata.tenant in ["tenant-a", "shared"]`,
+		))
+		Expect(instances.request).NotTo(BeNil())
+		Expect(instances.request.GetObject().GetMetadata().GetTenant()).To(Equal("tenant-a"))
+		Expect(instances.request.GetObject().GetMetadata().GetProject()).To(Equal("project-a"))
+		Expect(instances.request.GetObject().GetSpec().GetCatalogItem().GetId()).To(Equal("catalog-item-id"))
 	})
 })

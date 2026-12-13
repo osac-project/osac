@@ -33,14 +33,14 @@ import (
 
 // These specs drive the deployed gateway's private pricing REST routes end to end - route resolution, method mapping,
 // the interceptor chain and handler - and pin that the REST result matches the private gRPC path.
-var _ = Describe("Billing pricing REST routes", Label("billing"), Serial, func() {
+var _ = Describe("Billing pricing REST routes", Label("billing", "area:metering"), Serial, func() {
 	It("lists the catalog pricing inputs over private REST identically to private gRPC", func(ctx context.Context) {
 		// Seed one published item offering any instance type, so the spec asserts a real aggregated row through the
 		// deployed routes instead of passing on an empty catalog.
-		template := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
+		template := createComputeInstanceTemplateFixture(ctx, nil, nil)
 		item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(),
 			publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{

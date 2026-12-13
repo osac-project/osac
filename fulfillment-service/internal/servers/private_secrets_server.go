@@ -320,6 +320,9 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 		)
 
 		prepare := func(ctx context.Context, current, candidate *privatev1.Secret) error {
+			if mask := request.GetUpdateMask(); mask != nil && len(mask.GetPaths()) == 0 {
+				return nil
+			}
 			if current.GetBackend() != existingSecret.GetBackend() {
 				return grpcstatus.Error(grpccodes.Aborted, "secret backend changed while preparing update; retry")
 			}
@@ -336,7 +339,7 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 
 			vaultSecret = current
 
-			if len(dataPaths) == 1 && dataPaths[0] == "data" {
+			if dataPaths[0] == "data" {
 				mergedData = request.GetObject().GetData()
 				storeInVault = len(mergedData) > 0
 			} else {
@@ -379,11 +382,11 @@ func (s *PrivateSecretsServer) Update(ctx context.Context,
 						current.GetMetadata().GetTenant(),
 						current.GetMetadata().GetProject(),
 						current.GetMetadata().GetName())
-					if fetchErr != nil && !vault.IsSecretNotFound(fetchErr) {
-						return vault.ToGrpcError(fetchErr)
-					}
-					if fetchErr == nil {
+					switch {
+					case fetchErr == nil:
 						vaultVersion = version
+					case !vault.IsSecretNotFound(fetchErr):
+						return vault.ToGrpcError(fetchErr)
 					}
 				}
 				candidate.SetDataRevision(current.GetDataRevision() + 1)
@@ -439,10 +442,11 @@ func (s *PrivateSecretsServer) Delete(ctx context.Context,
 		return
 	}
 
-	err = s.generic.Delete(ctx, request, &response)
+	object, err := s.generic.deleteObject(ctx, request)
 	if err != nil {
 		return
 	}
+	response = &privatev1.SecretsDeleteResponse{Object: object}
 
 	if obj != nil && obj.GetBackend() == privatev1.SecretBackend_SECRET_BACKEND_VAULT {
 		tenant := obj.GetMetadata().GetTenant()

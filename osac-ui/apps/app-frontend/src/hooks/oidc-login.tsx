@@ -2,6 +2,10 @@ import * as React from 'react';
 
 import type { UserRole } from '@osac/ui-components/shellTypes';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
+import { unauthenticatedEvent } from '@osac/ui-components/utils/unauthorizedError';
+
+import { type LoginInfo, exchangeCode, fetchLoginInfo } from './oidc-session';
+import { clearSessionExpiry, saveSessionExpiry, startSessionRefresh } from './session-refresh';
 
 export const roleFromRoles = (roles: string[] = [], groups: string[] = []): UserRole => {
   if (groups.includes('admins') || roles.includes('cloud-provider-admin')) {
@@ -16,37 +20,24 @@ export const roleFromRoles = (roles: string[] = [], groups: string[] = []): User
   return 'tenant-user';
 };
 
-const fetchLoginInfo = async (): Promise<{
-  username: string;
-  roles: string[];
-  groups: string[];
-  tenantId: string;
-} | null> => {
-  try {
-    const resp = await fetch('/api/login/info', { credentials: 'include' });
-    if (resp.status === 401) {
-      return null;
+const readSession = async (): Promise<LoginInfo | null> => {
+  if (window.location.pathname === '/callback') {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('code');
+    const state = params.get('state');
+    const callbackError = params.get('error');
+    if (callbackError) {
+      throw new Error(params.get('error_description') ?? callbackError);
     }
-    if (!resp.ok) {
-      return null;
+    if (!code || !state) {
+      throw new Error('Missing code or state in callback URL.');
     }
-    return (await resp.json()) as {
-      username: string;
-      roles: string[];
-      groups: string[];
-      tenantId: string;
-    };
-  } catch {
-    return null;
+    const expiresIn = await exchangeCode(code, state);
+    saveSessionExpiry(expiresIn);
   }
+
+  return fetchLoginInfo();
 };
-
-const EXPIRATION_KEY = 'osac.sessionExpiry';
-
-const nowInSeconds = () => Math.round(Date.now() / 1000);
-
-// max value for setTimeout
-const maxTimeout = 2 ** 31 - 1;
 
 export const useOIDCLogin = (): [
   string,
@@ -56,141 +47,99 @@ export const useOIDCLogin = (): [
   string | undefined,
   () => Promise<void>,
 ] => {
-  const [triggerRelogin, setTriggerRelogin] = React.useState(0);
-  const [isLoading, setIsLoading] = React.useState(true);
-  const [username, setUsername] = React.useState<string>('');
-  const [role, setRole] = React.useState<UserRole>('tenant-user');
-  const [tenantId, setTenantId] = React.useState<string>('');
+  const [session, setSession] = React.useState<LoginInfo | null>(null);
   const [error, setError] = React.useState<string>();
+  const redirecting = React.useRef(false);
+  const initialSession = React.useRef<Promise<LoginInfo | null> | null>(null);
 
-  const refreshTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const scheduleRefresh = React.useCallback(() => {
-    const expiresAt = parseInt(sessionStorage.getItem(EXPIRATION_KEY) || '0', 10);
-    if (refreshTimerRef.current) {
-      clearTimeout(refreshTimerRef.current);
-    }
-    if (expiresAt <= 0) {
+  const startLogin = React.useCallback(async () => {
+    if (redirecting.current) {
       return;
     }
-    const now = nowInSeconds();
-    // refresh 15s before expiration
-    const expiresIn = expiresAt - now - 15;
-    const timeout = Math.min(maxTimeout, expiresIn * 1000);
-    if (timeout > 0) {
-      refreshTimerRef.current = setTimeout(async () => {
-        try {
-          const resp = await fetch('/api/login/refresh', { credentials: 'include' });
-          if (!resp.ok) {
-            return null;
-          }
-          const result = (await resp.json()) as { expiresIn: number };
-          if (result) {
-            sessionStorage.setItem(EXPIRATION_KEY, `${nowInSeconds() + result.expiresIn}`);
-            scheduleRefresh();
-          }
-        } catch {
-          return null;
-        }
-      }, timeout);
+    redirecting.current = true;
+    setSession(null);
+    setError(undefined);
+    try {
+      const redirectBase = encodeURIComponent(window.location.origin);
+      const resp = await fetch(`/api/login?redirect_base=${redirectBase}`, {
+        credentials: 'include',
+      });
+      if (!resp.ok) {
+        throw new Error((await resp.text()) || `Failed to start login (HTTP ${resp.status})`);
+      }
+      const { url } = (await resp.json()) as { url?: string };
+      if (!url) {
+        throw new Error('No authorization URL returned by proxy');
+      }
+      window.location.href = url;
+    } catch (err) {
+      setError(getErrorMessage(err));
+      redirecting.current = false;
     }
   }, []);
-
-  const loginInProgressRef = React.useRef(false);
 
   React.useEffect(() => {
-    (async () => {
-      if (loginInProgressRef.current) {
+    let active = true;
+    // StrictMode can mount the effect twice. A callback code can only be exchanged once.
+    initialSession.current ??= readSession();
+    void initialSession.current.then(
+      (info) => {
+        if (active && !redirecting.current) {
+          if (info) {
+            setSession(info);
+          } else {
+            void startLogin();
+          }
+        }
+      },
+      (err: unknown) => {
+        if (active) {
+          setError(getErrorMessage(err));
+        }
+      },
+    );
+    window.addEventListener(unauthenticatedEvent, startLogin);
+    return () => {
+      active = false;
+      window.removeEventListener(unauthenticatedEvent, startLogin);
+    };
+  }, [startLogin]);
+
+  React.useEffect(() => {
+    if (!session) {
+      return;
+    }
+    return startSessionRefresh(async (signal) => {
+      const response = await fetch('/api/login/refresh', { credentials: 'include', signal });
+      if (response.status === 401) {
+        void startLogin();
         return;
       }
-      try {
-        loginInProgressRef.current = true;
-        let expiresIn = 1;
-        if (window.location.pathname === '/callback') {
-          localStorage.removeItem(EXPIRATION_KEY);
-          const params = new URLSearchParams(window.location.search);
-          const code = params.get('code');
-          const state = params.get('state');
-          const errorParam = params.get('error');
-          const errorDescription = params.get('error_description');
-
-          if (errorParam) {
-            setError(errorDescription ?? errorParam);
-            return;
-          }
-          if (!code || !state) {
-            setError('Missing code or state in callback URL.');
-            return;
-          }
-
-          try {
-            const resp = await fetch(`/api/login?state=${encodeURIComponent(state)}`, {
-              method: 'POST',
-              credentials: 'include',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ code }),
-            });
-            if (!resp.ok) {
-              const text = await resp.text().catch(() => '');
-              throw new Error(text || `Login failed (HTTP ${resp.status})`);
-            }
-            expiresIn = ((await resp.json()) as { expiresIn: number }).expiresIn;
-            sessionStorage.setItem(EXPIRATION_KEY, `${nowInSeconds() + expiresIn}`);
-          } catch (err) {
-            setError(getErrorMessage(err));
-          }
+      if (!response.ok) {
+        if (response.status >= 500) {
+          throw new Error(`Session refresh failed (HTTP ${response.status})`);
         }
-        const result = await fetchLoginInfo();
-        if (result) {
-          setError(undefined);
-          setUsername(result.username);
-          setRole(roleFromRoles(result.roles, result.groups));
-          setTenantId(result.tenantId ?? '');
-          setIsLoading(false);
-          scheduleRefresh();
-        } else {
-          const redirectBase = encodeURIComponent(window.location.origin);
-          try {
-            const resp = await fetch(`/api/login?redirect_base=${redirectBase}`, {
-              credentials: 'include',
-            });
-            if (!resp.ok) {
-              const text = await resp.text().catch(() => '');
-              setError(text || `Failed to start login (HTTP ${resp.status})`);
-              return;
-            }
-            const { url } = (await resp.json()) as { url?: string };
-            if (!url) {
-              setError('No authorization URL returned by proxy');
-              return;
-            }
-            window.location.href = url;
-          } catch (e) {
-            setError(`Failed to get login info: ${getErrorMessage(e)}`);
-          }
-        }
-      } finally {
-        loginInProgressRef.current = false;
+        return;
       }
-    })();
-  }, [triggerRelogin, scheduleRefresh]);
+      return ((await response.json()) as { expiresIn: number }).expiresIn;
+    });
+  }, [session, startLogin]);
 
-  const logout = React.useCallback(async () => {
+  const logout = async () => {
     const resp = await fetch('/api/logout', { method: 'POST', credentials: 'include' });
-    if (!resp.ok) {
-      let text = '';
-      try {
-        text = await resp.text();
-      } catch (e) {
-        // eslint-disable-next-line no-console
-        console.warn('Failed to parse logout response', e);
-      }
-      throw new Error(`Logout failed (HTTP ${resp.status})${text ? `: ${text}` : ''}`);
-    } else {
-      setIsLoading(true);
-      setTriggerRelogin((val) => val + 1);
+    if (!resp.ok && resp.status !== 401) {
+      throw new Error((await resp.text()) || `Logout failed (HTTP ${resp.status})`);
     }
-  }, []);
+    clearSessionExpiry();
+    await startLogin();
+  };
 
-  return [username, role, tenantId, isLoading, error, logout];
+  return [
+    session?.username ?? '',
+    roleFromRoles(session?.roles, session?.groups),
+    session?.tenantId ?? '',
+    !session && error === undefined,
+    error,
+    logout,
+  ];
 };

@@ -30,7 +30,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("MCP network resources", func() {
+var _ = Describe("MCP network resources", Label("area:ai-sdlc"), func() {
 	var (
 		ctx                   context.Context
 		networkClassesClient  privatev1.NetworkClassesClient

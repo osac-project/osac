@@ -70,7 +70,7 @@ func (c *getRunner) run(cmd *cobra.Command, args []string) (err error) {
 
 	client := publicv1.NewVolumesClient(conn)
 
-	matched, err := lookup.Find(ref, "volume", func(filter string, limit int32) ([]*publicv1.Volume, error) {
+	matched, err := lookup.FindScoped(ctx, ref, "volume", func(filter string, limit int32) ([]*publicv1.Volume, error) {
 		if project := config.ProjectFromContext(ctx); project != "" {
 			filter = fmt.Sprintf("(%s) && this.metadata.project == %s", filter, strconv.Quote(project))
 		}

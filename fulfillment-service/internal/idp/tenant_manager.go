@@ -267,16 +267,6 @@ func (m *TenantManager) rollback(ctx context.Context, tenantName string, deleteT
 	}
 }
 
-// BreakGlassUsername returns the default username for a tenant's break-glass account.
-func BreakGlassUsername(tenant string) string {
-	return tenant + "-osac-break-glass"
-}
-
-// BreakGlassEmail returns the default email for a tenant's break-glass account.
-func BreakGlassEmail(tenant string) string {
-	return fmt.Sprintf("break-glass@%s.osac.local", tenant)
-}
-
 // createBreakGlassAccount creates the break-glass account for a tenant.
 // Returns the break-glass credentials and error.
 // The break-glass account is a built-in OSAC user with limited privileges (idp-manager role)
@@ -285,12 +275,12 @@ func (m *TenantManager) createBreakGlassAccount(ctx context.Context, config *Ten
 	// Set defaults if not provided
 	username := config.BreakGlassUsername
 	if username == "" {
-		username = BreakGlassUsername(config.Name)
+		username = fmt.Sprintf("%s-osac-break-glass", config.Name)
 	}
 
 	email := config.BreakGlassEmail
 	if email == "" {
-		email = BreakGlassEmail(config.Name)
+		email = fmt.Sprintf("break-glass@%s.osac.local", config.Name)
 	}
 	pw := config.BreakGlassPassword
 	if pw == "" {

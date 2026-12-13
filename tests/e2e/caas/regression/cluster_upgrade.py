@@ -269,19 +269,28 @@ def wait_for_upgrade(
     current_state = starting_state
     last_sample: tuple[str, str, tuple[tuple[str, str], ...]] | None = None
     last_log_at = started_at
+    state = observed = ""
+    pool_versions: dict[str, str] = {}
+    gate_status = ""
+    last_read_error = ""
     while True:
         on_poll()
-        cluster = grpc.get_cluster(cluster_id=refs.uuid)["object"]
-        current_state = assert_provisioning_state(cluster, current_state, "public upgrade poll")
+        try:
+            cluster = grpc.get_cluster(cluster_id=refs.uuid)["object"]
+        except (CommandFailed, CommandTimedOut) as exc:
+            last_read_error = type(exc).__name__
+        else:
+            last_read_error = ""
+            current_state = assert_provisioning_state(cluster, current_state, "public upgrade poll")
+            state, observed, pool_versions, gate_status = _public_upgrade_sample(
+                cluster,
+                source=source,
+                target=target,
+                target_name=target_name,
+                node_sets=set(node_counts),
+                accepted=accepted,
+            )
         now = time.monotonic()
-        state, observed, pool_versions, gate_status = _public_upgrade_sample(
-            cluster,
-            source=source,
-            target=target,
-            target_name=target_name,
-            node_sets=set(node_counts),
-            accepted=accepted,
-        )
         sample = (state, observed, tuple(sorted(pool_versions.items())))
         if sample != last_sample or now - last_log_at >= 60:
             logger.info(
@@ -330,7 +339,7 @@ def wait_for_upgrade(
                 Kind.STUCK_STATE,
                 f"Upgrade checks did not complete within {UPGRADE_COMPLETION_TIMEOUT_SECONDS // 60} minutes "
                 f"of the request; last state={state}, control-plane version={observed!r}, "
-                f"node-set versions={pool_versions!r}",
+                f"node-set versions={pool_versions!r}" + (f", last read={last_read_error}" if last_read_error else ""),
                 ids={"cluster": refs.uuid},
             )
         time.sleep(min(POLL_SECONDS, deadline - now))

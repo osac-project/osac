@@ -18,6 +18,7 @@ _REDACTION_MARKER_B = "redaction-marker-b"
 _REDACTION_MARKER_C = "redaction-marker-c"
 _REDACTION_MARKER_E = "redaction-marker-e"
 _REDACTION_MARKER_F = "redaction-marker-f"
+_REDACTION_MARKER_G = "redaction-marker-g"
 
 
 def _write(path: Path, data: dict[str, object]) -> Path:
@@ -283,18 +284,21 @@ def test_redactor_covers_environment_secrets(tmp_path: Path) -> None:
         environment={
             "OSAC_JWT_PASSWORD": _REDACTION_MARKER_D,
             "OSAC_API_KEY": _REDACTION_MARKER_E,
+            "DOCKER_AUTH_CONFIG": _REDACTION_MARKER_G,
             "OSAC_KEYCLOAK_URL": "https://keycloak.example.test",
             "OSAC_NAMESPACE": "osac",
         },
     )
 
     text = redactor_for_config(config).text(
-        f"{_REDACTION_MARKER_D} {_REDACTION_MARKER_E} https://keycloak.example.test osac"
+        f"{_REDACTION_MARKER_D} {_REDACTION_MARKER_E} {_REDACTION_MARKER_G} "
+        "https://keycloak.example.test osac"
     )
     tokens = text.split()
 
     assert _REDACTION_MARKER_D not in tokens
     assert _REDACTION_MARKER_E not in tokens
+    assert _REDACTION_MARKER_G not in tokens
     # Compare exact tokens: CodeQL treats a URL substring check as an unsafe
     # sanitization guard, even when the check only asserts a value survived.
     assert tokens.count("https://keycloak.example.test") == 1
@@ -351,3 +355,14 @@ def test_target_api_url_rejects_an_invalid_port(tmp_path: Path) -> None:
         load_config(_write(tmp_path / "conformance.yaml", data))
 
     assert "target.apiURL must have a valid port" in "\n".join(exc.value.checks)
+
+
+@pytest.mark.parametrize("url", ["http://fulfillment.example.test", "ftp://fulfillment.example.test"])
+def test_target_api_url_must_use_https(tmp_path: Path, url: str) -> None:
+    data = _valid_data()
+    data["target"]["apiURL"] = url  # type: ignore[index]
+
+    with pytest.raises(ConfigError) as exc:
+        load_config(_write(tmp_path / "conformance.yaml", data))
+
+    assert "target.apiURL must use https" in "\n".join(exc.value.checks)

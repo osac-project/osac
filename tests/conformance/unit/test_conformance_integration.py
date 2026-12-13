@@ -33,7 +33,7 @@ def _config(path: Path, token: Path, hub: Path) -> Path:
             {
                 "osacRelease": "1.4.0",
                 "profiles": ["vm"],
-                "target": {"kubeconfig": str(hub), "apiURL": "http://target.example.test", "tokenFile": str(token)},
+                "target": {"kubeconfig": str(hub), "apiURL": "https://target.example.test", "tokenFile": str(token)},
             },
             sort_keys=False,
         )
@@ -154,7 +154,7 @@ def test_unknown_profile_is_a_config_error(tmp_path: Path, capsys: pytest.Captur
             {
                 "osacRelease": "1.4.0",
                 "profiles": ["frobnicate"],
-                "target": {"kubeconfig": str(hub), "apiURL": "http://target.example.test", "tokenFile": str(token)},
+                "target": {"kubeconfig": str(hub), "apiURL": "https://target.example.test", "tokenFile": str(token)},
             },
             sort_keys=False,
         )

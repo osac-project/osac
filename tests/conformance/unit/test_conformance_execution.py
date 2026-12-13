@@ -121,6 +121,19 @@ def test_run_env_brackets_ipv6_target(tmp_path: Path) -> None:
     assert "OSAC_CONFORMANCE_TENANT2_TOKEN_FILE" not in env
 
 
+def test_run_env_drops_inherited_optional_token_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE", "/stale/public-token")
+    monkeypatch.setenv("OSAC_CONFORMANCE_TENANT2_TOKEN_FILE", "/stale/tenant2-token")
+    config = make_config(tmp_path)
+    context = RunContext(run_id="abcdefgh", results_dir=tmp_path / "results", config=config)
+    tree = PytestTestTree(root=tmp_path, python=sys.executable)
+
+    env = tree._run_env(context, tmp_path / "pytest-results.jsonl")
+
+    assert "OSAC_CONFORMANCE_PUBLIC_TOKEN_FILE" not in env
+    assert "OSAC_CONFORMANCE_TENANT2_TOKEN_FILE" not in env
+
+
 def test_run_env_preserves_explicit_target_port(tmp_path: Path) -> None:
     config = replace(make_config(tmp_path), target_api_url="https://fulfillment.example.test:8443")
     context = RunContext(run_id="abcdefgh", results_dir=tmp_path / "results", config=config)

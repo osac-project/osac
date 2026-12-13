@@ -99,7 +99,12 @@ def _hostname(value: object) -> str:
         return ""
 
 
-_SENSITIVE_ENVIRONMENT_PARTS = frozenset({"TOKEN", "PASSWORD", "SECRET", "KEY", "CREDENTIAL"})
+# Match whole name components so an unrelated key such as OSAC_KEYCLOAK_URL
+# stays readable, while credential aliases and *_AUTH_CONFIG-style names are
+# still registered as secrets.
+_SENSITIVE_ENVIRONMENT_PARTS = frozenset(
+    {"TOKEN", "PASSWORD", "PASSWD", "PASSPHRASE", "SECRET", "KEY", "CREDENTIAL", "AUTH"}
+)
 
 
 def _is_sensitive_environment_name(key: str) -> bool:

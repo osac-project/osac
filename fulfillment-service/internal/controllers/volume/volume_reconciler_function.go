@@ -68,6 +68,7 @@ type function struct {
 	hubCache               controllers.HubCache
 	volumesClient          privatev1.VolumesClient
 	computeInstancesClient privatev1.ComputeInstancesClient
+	clustersClient         privatev1.ClustersClient
 	hubsClient             privatev1.HubsClient
 	maskCalculator         *masks.Calculator
 }
@@ -125,6 +126,7 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		logger:                 b.logger,
 		volumesClient:          privatev1.NewVolumesClient(b.connection),
 		computeInstancesClient: privatev1.NewComputeInstancesClient(b.connection),
+		clustersClient:         privatev1.NewClustersClient(b.connection),
 		hubsClient:             privatev1.NewHubsClient(b.connection),
 		hubCache:               b.hubCache,
 		maskCalculator:         masks.NewCalculator().Build(),
@@ -343,15 +345,22 @@ func (t *task) delete(ctx context.Context) (err error) {
 }
 
 // selectHub assigns a hub to the volume. A volume whose owner is a
-// ComputeInstance inherits the hub of the owning instance — its Volume CR is
-// co-located with the owner's CR — and the reconcile fails closed while the
-// owner's hub cannot be resolved. Every other volume gets a hub picked
-// randomly from the available hubs (same as ComputeInstance).
+// ComputeInstance or a Cluster inherits the hub of the owning workload —
+// its Volume CR is co-located with the owner's CR — and the reconcile
+// fails closed while the owner's hub cannot be resolved. Every other
+// volume gets a hub picked randomly from the available hubs (same as
+// ComputeInstance).
 func (t *task) selectHub(ctx context.Context) error {
 	t.hubId = t.volume.GetStatus().GetHub()
 	if t.hubId == "" {
 		if owner := t.volume.GetSpec().GetComputeInstance(); owner != nil {
 			hubId, err := t.ownerHub(ctx, owner)
+			if err != nil {
+				return err
+			}
+			t.hubId = hubId
+		} else if owner := t.volume.GetSpec().GetCluster(); owner != nil {
+			hubId, err := t.clusterHub(ctx, owner)
 			if err != nil {
 				return err
 			}
@@ -414,6 +423,45 @@ func (t *task) ownerHub(ctx context.Context, owner *privatev1.ComputeInstanceLoc
 	if hubId == "" {
 		return "", controllers.RequeueAfter(
 			fmt.Errorf("owning compute instance %q has no hub assigned", owner.GetId()),
+			requeueOwnerHubDelay,
+		)
+	}
+	return hubId, nil
+}
+
+// clusterHub resolves the hub of the Cluster that owns the volume. Its
+// semantics mirror ownerHub: a retryable error — the reconcile is requeued —
+// when the owner cannot be fetched or has no hub assigned yet, and a
+// permanent error when the owner belongs to a different tenant or project
+// than the volume.
+func (t *task) clusterHub(ctx context.Context, owner *privatev1.ClusterLocalReference) (string, error) {
+	if t.r.clustersClient == nil {
+		return "", fmt.Errorf("clusters client is required to resolve the owning workload %q", owner.GetId())
+	}
+	response, err := t.r.clustersClient.Get(ctx, privatev1.ClustersGetRequest_builder{
+		Id: owner.GetId(),
+	}.Build())
+	if err != nil {
+		return "", controllers.RequeueAfter(
+			fmt.Errorf("failed to get the owning cluster %q: %w", owner.GetId(), err),
+			requeueOwnerHubDelay,
+		)
+	}
+	cluster := response.GetObject()
+	if cluster.GetMetadata().GetTenant() != t.volume.GetMetadata().GetTenant() ||
+		cluster.GetMetadata().GetProject() != t.volume.GetMetadata().GetProject() {
+		return "", fmt.Errorf(
+			"%w: owning cluster %q belongs to tenant %q (project %q), but the volume belongs to tenant %q (project %q)",
+			errOwnerScopeMismatch,
+			owner.GetId(),
+			cluster.GetMetadata().GetTenant(), cluster.GetMetadata().GetProject(),
+			t.volume.GetMetadata().GetTenant(), t.volume.GetMetadata().GetProject(),
+		)
+	}
+	hubId := cluster.GetStatus().GetHub()
+	if hubId == "" {
+		return "", controllers.RequeueAfter(
+			fmt.Errorf("owning cluster %q has no hub assigned", owner.GetId()),
 			requeueOwnerHubDelay,
 		)
 	}

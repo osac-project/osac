@@ -24,10 +24,32 @@ import (
 )
 
 var (
-	logicalVolumeVerbs  = []string{"create", "delete", "get", "list", "watch"}
-	storageClassROVerbs = []string{"get", "list", "watch"}
-	serviceWatchVerbs   = []string{"get", "list", "watch"}
+	logicalVolumeVerbs       = []string{"create", "delete", "get", "list", "watch"}
+	storageClassROVerbs      = []string{"get", "list", "watch"}
+	serviceWatchVerbs        = []string{"get", "list", "watch"}
+	registryProbePodVerbs    = []string{"create", "delete", "get", "list", "watch"}
+	registryProbeSecretVerbs = []string{"create", "delete", "get", "list", "update", "watch"}
 )
+
+// TestManagerRoleGrantsRegistryProbeLifecycle verifies that the kustomize
+// ClusterRole lets the management registry probe create and remove its Pod and
+// pull-secret copy.
+func TestManagerRoleGrantsRegistryProbeLifecycle(t *testing.T) {
+	rolePath := filepath.Join(repoRoot(), "osac-operator/config/rbac/role.yaml")
+	role := loadClusterRoleFile(t, rolePath)
+	assertClusterRoleRuleVerbs(t, role, rolePath, "", []string{"pods"}, registryProbePodVerbs)
+	assertClusterRoleRuleVerbs(t, role, rolePath, "", []string{"secrets"}, registryProbeSecretVerbs)
+}
+
+// TestManagerHelmClusterRoleGrantsRegistryProbeLifecycle verifies that the Helm
+// ClusterRole grants the same registry probe permissions; without them a fresh
+// Helm install cannot start CaaS provisioning.
+func TestManagerHelmClusterRoleGrantsRegistryProbeLifecycle(t *testing.T) {
+	rolePath := filepath.Join(repoRoot(), "osac-operator/charts/operator/templates/clusterrole.yaml")
+	role := loadHelmClusterRoleTemplate(t, rolePath)
+	assertClusterRoleRuleVerbs(t, role, rolePath, "", []string{"pods"}, registryProbePodVerbs)
+	assertClusterRoleRuleVerbs(t, role, rolePath, "", []string{"secrets"}, registryProbeSecretVerbs)
+}
 
 // TestManagerRoleGrantsLogicalVolumeLifecycle verifies that the kustomize
 // ClusterRole grants LogicalVolume lifecycle verbs.

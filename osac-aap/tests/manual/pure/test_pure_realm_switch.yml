@@ -301,12 +301,14 @@
                 [
                   {
                     'name': pure_switch_tenant_a,
+                    'namespace': pure_switch_ns_a,
                     'endpoint': _pure_switch_hub_secrets.results[0].resources[0].data.nfs_endpoint | b64decode,
                     'server': _pure_switch_hub_secrets.results[0].resources[0].data.nfs_server | b64decode,
                     'policy': _pure_switch_hub_secrets.results[0].resources[0].data.nfs_policy | b64decode
                   },
                   {
                     'name': pure_switch_tenant_b,
+                    'namespace': pure_switch_ns_b,
                     'endpoint': _pure_switch_hub_secrets.results[1].resources[0].data.nfs_endpoint | b64decode,
                     'server': _pure_switch_hub_secrets.results[1].resources[0].data.nfs_server | b64decode,
                     'policy': _pure_switch_hub_secrets.results[1].resources[0].data.nfs_policy | b64decode
@@ -417,12 +419,12 @@
               apiVersion: v1
               kind: Namespace
               metadata:
-                name: "{{ item.name }}"
+                name: "{{ item.namespace }}"
                 labels:
                   osac.openshift.io/tenant: "{{ item.name }}"
           loop: "{{ _pure_switch_tenants }}"
           loop_control:
-            label: "{{ item.name }}"
+            label: "{{ item.namespace }}"
 
         - name: Load tenant A's Realm credentials into the controller
           ansible.builtin.include_tasks: _pure_switch_set_driver_realm.yml

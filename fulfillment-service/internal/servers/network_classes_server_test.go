@@ -360,7 +360,7 @@ var _ = Describe("Network classes server", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		It("round-trips the secondary manager and vm_dhcp status", func() {
+		It("round-trips the secondary manager status", func() {
 			_, err := server.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
 				Object: privatev1.NetworkClass_builder{
 					Id: object.GetId(),
@@ -375,11 +375,10 @@ var _ = Describe("Network classes server", func() {
 								Name: "openperouter_evpn", AnsibleRole: "osac.templates.openperouter_evpn",
 							}.Build(),
 						}.Build(),
-						VmDhcp: new(false),
 					}.Build(),
 				}.Build(),
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
-					"status.state", "status.network_managers", "status.vm_dhcp",
+					"status.state", "status.network_managers",
 				}},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
@@ -389,8 +388,6 @@ var _ = Describe("Network classes server", func() {
 			Expect(status.GetNetworkManagers().GetSecondaryKubernetes().GetName()).To(Equal("openperouter_evpn"))
 			Expect(status.GetNetworkManagers().GetSecondaryKubernetes().GetAnsibleRole()).
 				To(Equal("osac.templates.openperouter_evpn"))
-			Expect(status.HasVmDhcp()).To(BeTrue())
-			Expect(status.GetVmDhcp()).To(BeFalse())
 		})
 	})
 

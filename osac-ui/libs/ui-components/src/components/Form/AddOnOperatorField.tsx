@@ -26,9 +26,9 @@ import {
   type OperatorReferenceValue,
   operatorDisabledReason,
   operatorDisplayName,
-  operatorReference,
   requiredDependencyIds,
   resolveOperatorReference,
+  selectedReferencesWithDependencies,
   toggleOperatorSelection,
 } from '../AddOnOperator/operatorSelection';
 import { useOperatorSelectionMetadata } from '../AddOnOperator/useOperatorSelectionMetadata';
@@ -100,12 +100,7 @@ const AddOnOperatorField = ({
   const total = pageQuery.data?.total ?? 0;
   const includedIds = new Set([...selectedIds, ...requiredIds]);
   const displayReferences = readOnly
-    ? [
-        ...selected,
-        ...operators
-          .filter((operator) => requiredIds.has(operator.id) && !selectedIds.includes(operator.id))
-          .map(operatorReference),
-      ]
+    ? selectedReferencesWithDependencies(operators, selected, requiredIds)
     : selected;
 
   const toggle = (id: string) => {

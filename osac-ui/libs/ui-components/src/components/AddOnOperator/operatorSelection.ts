@@ -93,6 +93,20 @@ export const requiredDependencyIds = (
   return required;
 };
 
+export const selectedReferencesWithDependencies = (
+  operators: AddOnOperator[],
+  selected: OperatorReferenceValue[],
+  requiredIds: Set<string>,
+): OperatorReferenceValue[] => {
+  const selectedIds = new Set(selected.map((reference) => reference.id));
+  return [
+    ...selected,
+    ...operators
+      .filter((operator) => requiredIds.has(operator.id) && !selectedIds.has(operator.id))
+      .map(operatorReference),
+  ];
+};
+
 const incompatibleVersion = (operator: AddOnOperator, version?: string): boolean => {
   const selected = version && coerce(version, { includePrerelease: true });
   if (!selected) {

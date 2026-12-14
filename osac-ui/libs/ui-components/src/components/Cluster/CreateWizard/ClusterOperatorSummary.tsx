@@ -6,6 +6,7 @@ import {
   operatorDisplayName,
   requiredDependencyIds,
   resolveOperatorReference,
+  selectedReferencesWithDependencies,
 } from '../../AddOnOperator/operatorSelection';
 import type { OperatorReferenceValue } from '../../AddOnOperator/operatorSelection';
 import { useOperatorSelectionMetadata } from '../../AddOnOperator/useOperatorSelectionMetadata';
@@ -20,17 +21,7 @@ const ClusterOperatorSummary = ({ references }: Props) => {
   const { data, isPending, error, refetch } = useOperatorSelectionMetadata([], ids, ids.length > 0);
   const operators = data ?? [];
   const requiredIds = requiredDependencyIds(operators, ids);
-  const selected = [
-    ...references,
-    ...operators
-      .filter((operator) => requiredIds.has(operator.id) && !ids.includes(operator.id))
-      .map((operator) => ({
-        id: operator.id,
-        name: operator.metadata?.name ?? '',
-        project: operator.metadata?.project ?? '',
-        tenant: operator.metadata?.tenant ?? '',
-      })),
-  ];
+  const selected = selectedReferencesWithDependencies(operators, references, requiredIds);
 
   if (!selected.length) {
     return <span>{t('No operators selected')}</span>;

@@ -8,6 +8,7 @@ import {
   operatorDisabledReason,
   requiredDependencyIds,
   resolveOperatorReference,
+  selectedReferencesWithDependencies,
   toggleOperatorSelection,
 } from './operatorSelection';
 
@@ -32,6 +33,21 @@ const tracing = create(AddOnOperatorSchema, {
 });
 
 describe('operator selection', () => {
+  it('shows required dependencies once alongside catalog-selected operators', () => {
+    const selected = [{ id: 'metrics', name: 'metrics', tenant: 'shared', project: '' }];
+    const required = requiredDependencyIds([core, metrics], ['metrics']);
+    expect(
+      selectedReferencesWithDependencies([core, metrics], selected, required).map(({ id }) => id),
+    ).toEqual(['metrics', 'core']);
+    expect(
+      selectedReferencesWithDependencies(
+        [core, metrics],
+        [...selected, { id: 'core', name: 'core', tenant: 'shared', project: '' }],
+        required,
+      ).map(({ id }) => id),
+    ).toEqual(['metrics', 'core']);
+  });
+
   it('includes transitive dependencies and prevents removal while required', () => {
     const selected = toggleOperatorSelection([core, metrics, tracing], [], 'tracing');
     expect(selected.map(({ id }) => id)).toEqual(['tracing', 'metrics', 'core']);

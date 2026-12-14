@@ -100,6 +100,10 @@ const maxRequeueDelay = time.Minute
 // conflictRetryDelay is the initial delay before retrying a reconciliation that failed with an update conflict.
 const conflictRetryDelay = time.Second
 
+// defaultRetryDelay is the initial delay before retrying a reconciliation that failed with any other
+// non-terminal error, mirroring the default of sigs.k8s.io/controller-runtime.
+const defaultRetryDelay = time.Second
+
 // ReconcilerBuilder contains the data and logic needed to create a controller. Don't create instances f this directly,
 // use the NewReconciler function instead.
 type ReconcilerBuilder[O dao.Object] struct {
@@ -519,9 +523,11 @@ func (c *Reconciler[O]) getObject(ctx context.Context, id string) (result O, err
 
 // Start starts the controller. To stop it cancel the context.
 //
-// Each reconciliation starts from a fresh read, and retries use a copy taken before the function ran. Conflicts
-// (Aborted) without their own retry interval are retried after conflictRetryDelay with exponential backoff. A
-// conflict-only failure logs at DEBUG until the backoff is capped, then at WARN; anything else logs at ERROR.
+// Each reconciliation starts from a fresh read, and retries use a copy taken before the function ran. Errors
+// marked with TerminalError are logged but never retried. Every other error is retried with exponential backoff:
+// conflicts (Aborted) without their own retry interval after conflictRetryDelay, anything else after
+// defaultRetryDelay. A conflict-only failure logs at DEBUG until the backoff is capped, then at WARN; anything
+// else logs at ERROR.
 func (c *Reconciler[O]) Start(ctx context.Context) error {
 	defer c.stopRetries()
 
@@ -566,7 +572,9 @@ func (c *Reconciler[O]) Start(ctx context.Context) error {
 			snapshot := proto.Clone(fresh).(O)
 			err = c.function(ctx, fresh)
 			if err != nil {
-				conflict := !IsRequeueable(err) && IsConflict(err)
+				// Terminal errors are final: they log as failures and are never retried, even when they wrap
+				// a conflict.
+				conflict := !IsRequeueable(err) && !IsTerminal(err) && IsConflict(err)
 				if conflict && isOnlyConflict(err) {
 					level := c.conflictLogLevel(snapshot.GetId())
 					message := "Reconciliation conflicted with a concurrent update, will retry"
@@ -610,12 +618,19 @@ func (c *Reconciler[O]) conflictLogLevel(id string) slog.Level {
 	return slog.LevelDebug
 }
 
+// requeue schedules a retry of a failed reconciliation. Errors marked with TerminalError are final and are never
+// retried. Errors that carry their own retry interval keep it. Any other error is retried after defaultRetryDelay
+// with the per-object exponential backoff.
 func (c *Reconciler[O]) requeue(ctx context.Context, object O, err error) {
 	if ctx.Err() != nil {
 		return
 	}
+	if IsTerminal(err) {
+		return
+	}
 	var retryable interface{ RequeueAfter() time.Duration }
 	if !errors.As(err, &retryable) {
+		c.scheduleRetry(ctx, object, defaultRetryDelay, true)
 		return
 	}
 	useBackoff := true

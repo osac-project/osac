@@ -294,16 +294,90 @@ var _ = Describe("Reconciler", func() {
 			status.Error(codes.Internal, "boom"), failureMessage, slog.LevelError, conflictMessage),
 	)
 
-	It("does not retry non-conflict errors", func() {
-		objects, calls := recordCalls(func(int32, *privatev1.Tenant) error {
-			return status.Error(codes.Internal, "boom")
+	It("retries non-conflict errors with the default delay", func() {
+		objects, calls := recordCalls(func(call int32, _ *privatev1.Tenant) error {
+			if call == 1 {
+				return status.Error(codes.Internal, "boom")
+			}
+			return nil
+		})
+		start()
+		pushTenantEvent("t1")
+		Eventually(objects, 5*time.Second).Should(Receive())
+		Eventually(calls.Load, 5*time.Second).Should(Equal(int32(2)))
+	})
+
+	It("does not retry terminal errors", func() {
+		objects, calls := recordCalls(func(call int32, _ *privatev1.Tenant) error {
+			if call == 1 {
+				return controllers.TerminalError(status.Error(codes.Internal, "bad state"))
+			}
+			return nil
 		})
 		start()
 		pushTenantEvent("t1")
 		Eventually(objects, 5*time.Second).Should(Receive())
 
-		// Longer than the conflict delay, so a misclassified retry would show.
+		// Longer than the default delay, so a misclassified retry would show.
 		Consistently(calls.Load, 2*time.Second).Should(Equal(int32(1)))
+	})
+
+	DescribeTable("does not retry terminal errors found through wrapping or joining",
+		func(firstErr error) {
+			objects, calls := recordCalls(func(call int32, _ *privatev1.Tenant) error {
+				if call == 1 {
+					return firstErr
+				}
+				return nil
+			})
+			start()
+			pushTenantEvent("t1")
+			Eventually(objects, 5*time.Second).Should(Receive())
+			Consistently(calls.Load, 2*time.Second).Should(Equal(int32(1)))
+		},
+		Entry("wrapped", fmt.Errorf("reconcile: %w", controllers.TerminalError(status.Error(codes.Internal, "bad state")))),
+		Entry("joined", errors.Join(controllers.TerminalError(status.Error(codes.Internal, "bad state")), errors.New("x"))),
+	)
+
+	It("treats a terminal Aborted error as terminal", func() {
+		logs := &testing.LogRecorder{}
+		builder.SetLogger(slog.New(logs))
+		objects, calls := recordCalls(func(call int32, _ *privatev1.Tenant) error {
+			if call == 1 {
+				return controllers.TerminalError(status.Error(codes.Aborted, "modified"))
+			}
+			return nil
+		})
+		start()
+		pushTenantEvent("t1")
+		Eventually(objects, 5*time.Second).Should(Receive())
+		Consistently(calls.Load, 2*time.Second).Should(Equal(int32(1)))
+
+		// A terminal error is a failure, not a conflict, even when it wraps an Aborted status.
+		Eventually(func() []slog.Level { return logs.Levels(failureMessage) }, 5*time.Second).Should(
+			ConsistOf(slog.LevelError))
+		Expect(logs.Levels(conflictMessage)).To(BeEmpty())
+	})
+
+	It("starts the backoff over after a success", func() {
+		objects, _ := recordCalls(func(call int32, _ *privatev1.Tenant) error {
+			if call == 2 {
+				return status.Error(codes.Internal, "boom")
+			}
+			return nil
+		})
+		start()
+		pushTenantEvent("t1")
+		var first, second, third received
+		Eventually(objects, 5*time.Second).Should(Receive(&first))
+		pushTenantEvent("t1")
+		Eventually(objects, 5*time.Second).Should(Receive(&second))
+
+		// The first retry after the failure uses the base interval, not a doubled one.
+		Eventually(objects, 5*time.Second).Should(Receive(&third))
+		gap := third.at.Sub(second.at)
+		Expect(gap).To(BeNumerically(">=", 900*time.Millisecond))
+		Expect(gap).To(BeNumerically("<", 2*time.Second))
 	})
 
 	It("keeps the explicit delay of requeueable errors", func() {

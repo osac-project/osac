@@ -1,6 +1,22 @@
+/** A missing result after a failed create is inconclusive: the request may still complete. */
+export const confirmPossiblyCreatedVm = (stdout: string, name: string): void => {
+  const result: unknown = JSON.parse(stdout);
+  const instances = Array.isArray(result) ? result : [result];
+  if (
+    instances.length !== 1 ||
+    instances[0] === null ||
+    typeof instances[0] !== 'object' ||
+    (instances[0] as { metadata?: { name?: string } }).metadata?.name !== name
+  ) {
+    throw new Error(
+      `Cannot confirm creation of VM '${name}'; retaining its resources for inspection.`,
+    );
+  }
+};
+
 /** Clean up independent resources even if another cleanup step fails. */
 export const cleanupGpuResizeResources = async (options: {
-  vmCreated: boolean;
+  vmCreationAttempted: boolean;
   currentType: string;
   createdTypes: readonly string[];
   deleteVm: () => Promise<void>;
@@ -10,8 +26,8 @@ export const cleanupGpuResizeResources = async (options: {
   reportRetainedType: (name: string) => void;
 }): Promise<unknown[]> => {
   const errors: unknown[] = [];
-  let vmDeleted = !options.vmCreated;
-  if (options.vmCreated) {
+  let vmDeleted = !options.vmCreationAttempted;
+  if (options.vmCreationAttempted) {
     try {
       await options.deleteVm();
       vmDeleted = true;

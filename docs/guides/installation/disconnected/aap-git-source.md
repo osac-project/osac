@@ -147,22 +147,26 @@ scratch Git repository. Run only the block that matches the returned
 Reference `git://` source:
 
 ```bash
-: "${AAP_COMMIT:?Set AAP_COMMIT to the full chart-derived commit before this probe}"
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
-git -C "$scratch" init -q
-git -C "$scratch" fetch git://<bastion-internal-ip>:9418/osac.git "$AAP_COMMIT"
+(
+  : "${AAP_COMMIT:?Set AAP_COMMIT to the full chart-derived commit before this probe}"
+  scratch=$(mktemp -d)
+  trap 'rm -rf "$scratch"' EXIT
+  git -C "$scratch" init -q
+  git -C "$scratch" fetch git://<bastion-internal-ip>:9418/osac.git "$AAP_COMMIT"
+)
 ```
 
 Production HTTPS source (unauthenticated read-only endpoint):
 
 ```bash
-: "${AAP_COMMIT:?Set AAP_COMMIT to the full chart-derived commit before this probe}"
-: "${AAP_PROJECT_GIT_URI:?Set the full projectGitUri returned in the handoff}"
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
-git -C "$scratch" init -q
-git -C "$scratch" fetch "$AAP_PROJECT_GIT_URI" "$AAP_COMMIT"
+(
+  : "${AAP_COMMIT:?Set AAP_COMMIT to the full chart-derived commit before this probe}"
+  : "${AAP_PROJECT_GIT_URI:?Set the full projectGitUri returned in the handoff}"
+  scratch=$(mktemp -d)
+  trap 'rm -rf "$scratch"' EXIT
+  git -C "$scratch" init -q
+  git -C "$scratch" fetch "$AAP_PROJECT_GIT_URI" "$AAP_COMMIT"
+)
 ```
 
 For a production HTTPS source, use the HTTPS fetch line above with the
@@ -200,12 +204,14 @@ Accept the handoff only after chart/provenance, complete-tree, and cluster-workl
 cluster context with the control-plane EE CA trust:
 
 ```bash
-: "${AAP_COMMIT:?Set AAP_COMMIT to the full chart-derived commit before this probe}"
-: "${AAP_PROJECT_GIT_URI:?Set the full projectGitUri returned in the handoff}"
-scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT
-git -C "$scratch" init -q
-git -C "$scratch" fetch "$AAP_PROJECT_GIT_URI" "$AAP_COMMIT"
+(
+  : "${AAP_COMMIT:?Set AAP_COMMIT to the full chart-derived commit before this probe}"
+  : "${AAP_PROJECT_GIT_URI:?Set the full projectGitUri returned in the handoff}"
+  scratch=$(mktemp -d)
+  trap 'rm -rf "$scratch"' EXIT
+  git -C "$scratch" init -q
+  git -C "$scratch" fetch "$AAP_PROJECT_GIT_URI" "$AAP_COMMIT"
+)
 ```
 
 Require success and record the exact `AAP_PROJECT_GIT_URI` and `AAP_COMMIT`. An unauthenticated `git ls-remote` is not a private-repository check. If the source is private and the credential cannot be attached before bootstrap, 0.6.0 cannot install it; stop rather than relying on a post-install credential. A bastion-only check or raw log line is insufficient. Keep endpoints, credentials, and raw logs private; retain the fixed failure class, duration, and run correlation for diagnosis.

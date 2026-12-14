@@ -102,6 +102,9 @@ func NewNICoManagementClient(_ context.Context, cfg *Config) (Client, error) {
 	if err := json.Unmarshal(encoded, &opts); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal nico options: %w", err)
 	}
+	if opts.Org == "" {
+		return nil, fmt.Errorf("nico org is required")
+	}
 	// providerOrg defaults to org in single-org environments.
 	providerOrg := opts.ProviderOrg
 	if providerOrg == "" {

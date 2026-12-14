@@ -807,7 +807,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
 			Expect(resp.GetObject().GetStatus().GetReason()).To(Equal(
 				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION))
-			Expect(resp.GetObject().GetStatus().GetMessage()).To(ContainSubstring("set externalId on the account in the provider"))
+			Expect(resp.GetObject().GetStatus().GetMessage()).To(Equal(
+				billing.ReasonProviderCorrelationWriteUnsupported + ": set externalId on the account in the provider"))
 			Expect(resp.GetObject().GetMetadata().GetTenant()).To(Equal(testTenant))
 			Expect(resp.GetObject().GetSpec().GetBillingAccount().GetId()).To(Equal(account))
 			Expect(resp.GetObject().GetId()).ToNot(BeEmpty())
@@ -862,7 +863,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
 			Expect(resp.GetObject().GetStatus().GetReason()).To(Equal(
 				privatev1.TenantBillingAssignmentReason_TENANT_BILLING_ASSIGNMENT_REASON_MANUAL_PROVIDER_REMEDIATION))
-			Expect(resp.GetObject().GetStatus().GetMessage()).To(ContainSubstring(billing.ReasonProviderCorrelationWriteUnsupported))
+			Expect(resp.GetObject().GetStatus().GetMessage()).To(Equal(
+				billing.ReasonProviderCorrelationWriteUnsupported + ": set externalId on the account in the provider"))
 			Expect(readAccount(server, account).GetStatus().HasExternalBillingAccountId()).To(BeFalse())
 		})
 

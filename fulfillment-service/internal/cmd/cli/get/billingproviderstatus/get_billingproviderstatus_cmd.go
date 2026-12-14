@@ -15,7 +15,6 @@ package billingproviderstatus
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"text/tabwriter"
@@ -23,21 +22,15 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/output"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/packages"
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
-)
-
-const (
-	formatTable = "table"
-	formatJson  = "json"
-	formatYaml  = "yaml"
 )
 
 // Cmd creates the command that shows the billing provider status.
@@ -52,7 +45,7 @@ func Cmd() *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE:    runner.run,
 	}
-	result.Flags().StringVarP(&runner.format, "output", "o", formatTable, outputFlagHelp)
+	result.Flags().StringVarP(&runner.format, "output", "o", output.Table, output.FormatFlagHelp)
 	return result
 }
 
@@ -63,9 +56,8 @@ type runnerContext struct {
 // run fetches the status over gRPC and renders it in the requested format.
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	if c.format != formatTable && c.format != formatJson && c.format != formatYaml {
-		return fmt.Errorf("unknown output format '%s', should be '%s', '%s' or '%s'",
-			c.format, formatTable, formatJson, formatYaml)
+	if err := output.Validate(c.format); err != nil {
+		return err
 	}
 	cfg := config.SettingsFromContext(ctx)
 	if !cfg.Armed() {
@@ -89,7 +81,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 // render writes the status as a table, JSON or YAML.
 func render(ctx context.Context, console *terminal.Console, format string, status proto.Message) error {
-	if format == formatTable {
+	if format == output.Table {
 		switch status := status.(type) {
 		case *privatev1.BillingProviderStatus:
 			return renderTable(console, status)
@@ -100,15 +92,11 @@ func render(ctx context.Context, console *terminal.Console, format string, statu
 	if err != nil {
 		return fmt.Errorf("failed to encode billing provider status: %w", err)
 	}
-	data, err := protojson.MarshalOptions{UseProtoNames: true}.Marshal(object)
+	value, err := output.Encode(object)
 	if err != nil {
 		return fmt.Errorf("failed to encode billing provider status: %w", err)
 	}
-	var value any
-	if err := json.Unmarshal(data, &value); err != nil {
-		return fmt.Errorf("failed to encode billing provider status: %w", err)
-	}
-	if format == formatJson {
+	if format == output.JSON {
 		console.RenderJson(ctx, value)
 	} else {
 		console.RenderYaml(ctx, value)
@@ -182,5 +170,3 @@ const example = `  # Show the status
 
   # Show the status as JSON
   osac get billingproviderstatus -o json`
-
-const outputFlagHelp = `_FORMAT_ - Output format. Must be one of {{ bt }}table{{ bt }}, {{ bt }}json{{ bt }} or {{ bt }}yaml{{ bt }}.`

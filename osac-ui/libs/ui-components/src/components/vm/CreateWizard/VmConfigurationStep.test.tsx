@@ -3,7 +3,12 @@ import { screen, waitFor } from '@testing-library/react';
 import { Formik } from 'formik';
 import { describe, expect, it } from 'vitest';
 
-import { ComputeInstanceCatalogItemSchema, DiskImageLifecycle, DiskImageSchema } from '@osac/types';
+import {
+  ComputeInstanceCatalogItemSchema,
+  DiskImageLifecycle,
+  DiskImageSchema,
+  GuestOSFamily,
+} from '@osac/types';
 
 import { getComputeInstanceInitialValues } from './fields';
 import { createEmptyComputeInstanceValues } from './payload';
@@ -81,4 +86,51 @@ describe('VmConfigurationStep', () => {
       expect(getResourceSelectInput(/^Select the image reference/)).toHaveValue('rhel'),
     );
   });
+});
+
+describe('VM user-data selection on OS changes', () => {
+  it.each([false, true])(
+    'preserves the initial Windows default during image hydration (locked=%s)',
+    async (locked) => {
+      const initialValues = createEmptyComputeInstanceValues();
+      initialValues.spec.diskImage.value = { id: 'windows-image', name: 'windows' };
+      initialValues.spec.userData = {
+        locked,
+        value: { source: 'secret', secret: 'windows-default', inline: '' },
+      };
+      renderWithProviders(
+        <Formik initialValues={initialValues} onSubmit={() => undefined}>
+          {({ values }) => (
+            <>
+              <VmConfigurationStep />
+              <output aria-label="guest-family">{values.spec.guestOsFamily}</output>
+              <output aria-label="user-data">{JSON.stringify(values.spec.userData)}</output>
+            </>
+          )}
+        </Formik>,
+        {
+          apiFixtures: {
+            diskImages: [
+              create(DiskImageSchema, {
+                id: 'windows-image',
+                metadata: { name: 'windows' },
+                spec: {
+                  guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_WINDOWS,
+                  lifecycle: DiskImageLifecycle.AVAILABLE,
+                },
+              }),
+            ],
+          },
+        },
+      );
+      await waitFor(() =>
+        expect(screen.getByLabelText('guest-family')).toHaveTextContent(
+          String(GuestOSFamily.GUEST_OS_FAMILY_WINDOWS),
+        ),
+      );
+      expect(JSON.parse(screen.getByLabelText('user-data').textContent || '{}')).toEqual(
+        initialValues.spec.userData,
+      );
+    },
+  );
 });

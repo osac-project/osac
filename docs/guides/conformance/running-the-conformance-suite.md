@@ -796,11 +796,13 @@ identity must use a value that matches the password configured for those users
 in the lab realm.
 
 The VM cluster kubeconfig named by `OSAC_VM_KUBECONFIG` must be able to
-create and delete the helper Pods, Secrets, and NetworkPolicies in the test VM
-namespaces, `get`/`list`/`watch` those Pods, `get`/`list` Events, `create`
-`pods/exec` to run commands in them, read their VMIs, and check whether a
-namespace still exists. The suite uses that kubeconfig's identity directly
-and does not impersonate `system:admin`.
+`create`, `get`, `patch`, and `delete` the helper Pods, Secrets, and
+NetworkPolicies in the test VM namespaces (`kubectl apply` reads each object
+before it creates or patches it, so `get` is required even on the first run),
+`get`/`list`/`watch` those Pods, `get`/`list` Events, `create` `pods/exec` to
+run commands in them, read their VMIs, and check whether a namespace still
+exists. The suite uses that kubeconfig's identity directly and does not
+impersonate `system:admin`.
 
 The BMaaS suites also read catalog-item and ExternalIP-pool settings, which
 have code defaults (`ci-bm-default`, `ci-bm-auto-eip`, `tenant-external-pool`,
@@ -824,8 +826,10 @@ there, readable by the image UID, or point the suite at them:
   checks (`guest_ssh`). The SSH readiness probe remains key-only.
 - `OSAC_BMI_SSH_USER`: guest login user. Default `fedora`.
 
-Both the readiness probe and the guest checks use `OSAC_BMI_SSH_IDENTITY` and
-`OSAC_BMI_SSH_USER`.
+The readiness probe always authenticates with the key at
+`OSAC_BMI_SSH_IDENTITY`. The guest checks use `OSAC_BMI_SSH_USER` and, while
+`OSAC_BMI_SSH_PASSWORD` is unset, the same identity file; when the password is
+set they authenticate through `sshpass` and do not use the identity file.
 
 For example:
 

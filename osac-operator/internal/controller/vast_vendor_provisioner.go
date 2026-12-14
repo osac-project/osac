@@ -330,12 +330,6 @@ func (p *VastVendorProvisioner) createNFSVolume(ctx context.Context, req VendorC
 			vendorContext[key] = value
 		}
 	}
-	// VAST CSI v2.6.8 omits this key from volume_context when the requested
-	// value is false. Its node plugin defaults a missing key to true, so preserve
-	// the explicit setting that was sent with CreateVolume.
-	if nfsParams.VipPoolFQDN != "" {
-		vendorContext["vip_pool_fqdn_random_prefix"] = "false"
-	}
 	return VendorCreateVolumeResponse{
 		VendorVolumeID: vol.GetVolumeId(),
 		Protocol:       string(v1alpha1.VolumeProtocolNFS),

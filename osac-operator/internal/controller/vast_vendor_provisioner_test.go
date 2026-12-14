@@ -147,16 +147,15 @@ func nfsVendorResponse() *csi.CreateVolumeResponse {
 	return &csi.CreateVolumeResponse{Volume: &csi.Volume{
 		VolumeId: "pvc-n",
 		VolumeContext: map[string]string{
-			"root_export":                 "/osac/acme/silver",
-			"mount_options":               "",
-			"view_policy":                 "acme-nfs",
-			"protocol":                    "NFS",
-			"vip_pool_fqdn":               "pool.acme.example",
-			"vip_pool_fqdn_random_prefix": "true",
-			"volume_name":                 "pvc-n",
-			"quota_id":                    "11",
-			"view_id":                     "22",
-			"tenant_id":                   "33",
+			"root_export":   "/osac/acme/silver",
+			"mount_options": "",
+			"view_policy":   "acme-nfs",
+			"protocol":      "NFS",
+			"vip_pool_fqdn": "pool.acme.example",
+			"volume_name":   "pvc-n",
+			"quota_id":      "11",
+			"view_id":       "22",
+			"tenant_id":     "33",
 		},
 	}}
 }
@@ -336,10 +335,9 @@ func TestCreateVolumeNFSVendorContextAllowList(t *testing.T) {
 		t.Errorf("VendorVolumeID = %q, want pvc-n", resp.VendorVolumeID)
 	}
 	want := map[string]string{
-		"root_export":                 "/osac/acme/silver",
-		"vip_pool_fqdn":               "pool.acme.example",
-		"vip_pool_fqdn_random_prefix": "false", // Preserve the explicit request setting.
-		"mount_options":               "",
+		"root_export":   "/osac/acme/silver",
+		"vip_pool_fqdn": "pool.acme.example",
+		"mount_options": "",
 	}
 	if !maps.Equal(resp.VendorContext, want) {
 		t.Errorf("VendorContext = %v, want %v", resp.VendorContext, want)
@@ -717,8 +715,8 @@ func TestVastVendorProvisionerNFSUsesResolvedPreparation(t *testing.T) {
 		time.Until(csiClient.createDeadline) > vastNFSCSIRPCTimeout {
 		t.Fatalf("NFS CreateVolume deadline = %v, want a deadline within %s", csiClient.createDeadline, vastNFSCSIRPCTimeout)
 	}
-	if response.VendorContext["vip_pool_fqdn_random_prefix"] != "false" {
-		t.Fatalf("node volume context random-prefix flag = %q, want explicit false", response.VendorContext["vip_pool_fqdn_random_prefix"])
+	if value, exists := response.VendorContext["vip_pool_fqdn_random_prefix"]; exists {
+		t.Fatalf("node volume context random-prefix flag = %q, want omitted", value)
 	}
 	wantSecrets := map[string]string{
 		"username": "prepared-user",

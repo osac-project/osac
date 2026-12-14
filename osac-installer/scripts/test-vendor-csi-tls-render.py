@@ -33,11 +33,20 @@ def resource(manifests: list[dict], kind: str, name: str) -> dict:
 
 def check_vendor() -> None:
     assert not render(BACKENDS, "vast.protocols.nfs.enabled=true")
-    block_values = ("vast.enabled=true", "vast.protocols.block.enabled=true")
+    block_values = (
+        "vast.enabled=true", "vast.protocols.block.enabled=true",
+        "vast.config.credentialsSecret=block-test-credentials",
+    )
     block_only = render(BACKENDS, *block_values)
     block = resource(block_only, "Deployment", BLOCK)
     block_service = resource(block_only, "Service", BLOCK)
-    assert [c["name"] for c in block["spec"]["template"]["spec"]["containers"]] == ["vast-csi"]
+    block_pod = block["spec"]["template"]["spec"]
+    assert [c["name"] for c in block_pod["containers"]] == ["vast-csi"]
+    block_vendor = block_pod["containers"][0]
+    assert any(mount["name"] == "vast-credentials" for mount in block_vendor["volumeMounts"])
+    block_volumes = {volume["name"]: volume for volume in block_pod["volumes"]}
+    assert block_volumes["vast-credentials"]["secret"]["secretName"] == "block-test-credentials"
+    assert "X_CSI_DISABLE_USAGE_STATS" not in {env["name"] for env in block_vendor["env"]}
     assert not any(r["metadata"]["name"].startswith(NFS) for r in block_only)
 
     mixed = render(BACKENDS, *block_values, "vast.protocols.nfs.enabled=true")
@@ -70,7 +79,10 @@ def check_vendor() -> None:
     assert not vendor.get("ports")
     upstream = "tcp://127.0.0.1:50052"
     assert {"name": "CSI_ENDPOINT", "value": upstream} in vendor["env"]
-    assert "csi-serving-cert" not in {m["name"] for m in vendor.get("volumeMounts", [])}
+    assert {"name": "X_CSI_DISABLE_USAGE_STATS", "value": "true"} in vendor["env"]
+    vendor_mounts = {mount["name"] for mount in vendor.get("volumeMounts", [])}
+    assert not {"csi-serving-cert", "vast-credentials"} & vendor_mounts
+    assert "vast-credentials" not in {volume["name"] for volume in pod["volumes"]}
     haproxy = containers["haproxy"]
     assert haproxy["image"] == "registry.access.redhat.com/hi/haproxy:3.0.32-1796945064"
     assert haproxy["ports"] == [{"name": "csi-grpc-tls", "containerPort": 8443, "protocol": "TCP"}]

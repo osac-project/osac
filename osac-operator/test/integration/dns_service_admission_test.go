@@ -542,4 +542,140 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 				Expect(stored.GetDeletionTimestamp()).To(BeNil(), "a denied dry-run delete must not mark the Service")
 			}
 		})
+
+		It("garbage collects only the owned DNS Service", func() {
+			ns := nss[0]
+			selected := map[string]string{dnsPublisherLabel: "publisher-a"}
+
+			By("creating an unmanaged hub ExternalIP as the fixture admin in " + ns)
+			eipName := "dns-it-eip-" + sfx
+			parent := unmanaged(newObject("ExternalIP", eipName, sampleSpec("ExternalIP")))
+			parent.SetNamespace(ns)
+			output, err := createAs("", parent)
+			expectAllowed(output, err, "the fixture admin's ExternalIP create")
+			DeferCleanup(func(namespace, name string) {
+				_, _ = kubectl("", "delete", resourceOf("ExternalIP"), name,
+					"-n", namespace, "--ignore-not-found", "--wait=false")
+			}, ns, eipName)
+			storedParent, err := testhelpers.Get(ns, resourceOf("ExternalIP"), eipName)
+			Expect(err).NotTo(HaveOccurred(), "the stored parent must be readable")
+			parentUID := storedParent.GetUID()
+			Expect(parentUID).NotTo(BeEmpty())
+
+			ownedChild := func(name string) *unstructured.Unstructured {
+				child := dnsService(ns, name, selected)
+				child.Object["metadata"].(map[string]any)["ownerReferences"] = []any{map[string]any{
+					"apiVersion": osacAPIVersion,
+					"kind":       "ExternalIP",
+					"name":       eipName,
+					"uid":        string(parentUID),
+					"controller": true,
+				}}
+				return child
+			}
+
+			By("creating two owned selected children as the operator")
+			explicitChild := "dns-it-child-a-" + sfx
+			collectedChild := "dns-it-child-b-" + sfx
+			for _, name := range []string{explicitChild, collectedChild} {
+				output, err = createAs(operator, ownedChild(name))
+				expectAllowed(output, err, "the operator's owned child create in "+ns)
+				DeferCleanup(func(namespace, svc string) {
+					_, _ = dnsDelete(operator, namespace, svc, "--ignore-not-found")
+				}, ns, name)
+				stored, err := dnsGetService(ns, name)
+				Expect(err).NotTo(HaveOccurred())
+				refs := stored.GetOwnerReferences()
+				Expect(refs).To(HaveLen(1), "the child must carry exactly one owner reference")
+				Expect(refs[0].APIVersion).To(Equal(osacAPIVersion))
+				Expect(refs[0].Kind).To(Equal("ExternalIP"))
+				Expect(refs[0].Name).To(Equal(eipName))
+				Expect(refs[0].UID).To(Equal(parentUID))
+				Expect(refs[0].Controller).NotTo(BeNil())
+				Expect(*refs[0].Controller).To(BeTrue(), "the owner reference must be the controller")
+			}
+
+			By("keeping an unowned selected control")
+			unownedCtl := "dns-it-gcctl-" + sfx
+			output, err = createAs(operator, dnsService(ns, unownedCtl, selected))
+			expectAllowed(output, err, "the operator's unowned control create in "+ns)
+			DeferCleanup(func(namespace, svc string) {
+				_, _ = dnsDelete(operator, namespace, svc, "--ignore-not-found")
+			}, ns, unownedCtl)
+			storedCtl, err := dnsGetService(ns, unownedCtl)
+			Expect(err).NotTo(HaveOccurred())
+			controlUID := storedCtl.GetUID()
+
+			By("denying the writer deletion of an owned child despite its valid ownership")
+			output, err = dnsDelete(writer, ns, collectedChild)
+			expectDNSDenied(output, err, "the writer's delete of the owned child")
+			stored, err := dnsGetService(ns, collectedChild)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetDeletionTimestamp()).To(BeNil(), "a denied delete must not mark the child")
+
+			By("deleting one owned child explicitly as the operator and proving the parent remains")
+			output, err = dnsDelete(operator, ns, explicitChild)
+			expectAllowed(output, err, "the operator's explicit delete of the owned child")
+			gone, err := dnsServiceAbsent(ns, explicitChild)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(gone).To(BeTrue())
+			_, err = testhelpers.Get(ns, resourceOf("ExternalIP"), eipName)
+			Expect(err).NotTo(HaveOccurred(), "the parent must survive an explicit child delete")
+
+			By("denying the garbage collector a selected child with a wrong-kind owner")
+			cm := &unstructured.Unstructured{Object: map[string]any{
+				"apiVersion": "v1",
+				"kind":       "ConfigMap",
+				"metadata":   map[string]any{"name": "dns-it-wrong-owner-" + sfx, "namespace": ns},
+				"data":       map[string]any{"owner": "configmap"},
+			}}
+			output, err = createAs("", cm)
+			expectAllowed(output, err, "the wrong-owner ConfigMap create in "+ns)
+			DeferCleanup(func(namespace, name string) {
+				_, _ = kubectl("", "delete", "configmap", name, "-n", namespace, "--ignore-not-found")
+			}, ns, cm.GetName())
+			createdCM := &unstructured.Unstructured{}
+			Expect(createdCM.UnmarshalJSON([]byte(output))).To(Succeed())
+			wrongKind := dnsService(ns, "dns-it-wrongkind-"+sfx, selected)
+			wrongKind.Object["metadata"].(map[string]any)["ownerReferences"] = []any{map[string]any{
+				"apiVersion": "v1",
+				"kind":       "ConfigMap",
+				"name":       cm.GetName(),
+				"uid":        string(createdCM.GetUID()),
+				"controller": true,
+			}}
+			output, err = createAs(operator, wrongKind)
+			expectAllowed(output, err, "the operator's wrong-kind-owner child create in "+ns)
+			DeferCleanup(func(namespace, svc string) {
+				_, _ = dnsDelete(operator, namespace, svc, "--ignore-not-found")
+			}, ns, wrongKind.GetName())
+			output, err = dnsDelete(gcIdentity, ns, wrongKind.GetName(), "--dry-run=server")
+			expectDNSDenied(output, err, "the garbage collector's delete of a wrong-kind-owned child")
+
+			By("deleting only the ExternalIP with background propagation")
+			output, err = kubectl("", "delete", resourceOf("ExternalIP"), eipName,
+				"-n", ns, "--cascade=background", "--wait=false")
+			Expect(err).NotTo(HaveOccurred(), output)
+
+			By("waiting for the garbage collector to remove the owned child and the parent")
+			Eventually(func(g Gomega) {
+				gone, err := dnsServiceAbsent(ns, collectedChild)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(gone).To(BeTrue(), "the owned child must be garbage-collected")
+			}, readyTimeout, time.Second).Should(Succeed(),
+				"the owned child was not garbage-collected; check the generic-garbage-collector "+
+					"identity and admission evidence before adding any fallback account")
+			gone, err = testhelpers.Absent(ns, resourceOf("ExternalIP"), eipName)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(gone).To(BeTrue(), "the parent must be gone after background deletion")
+
+			By("the unowned control survives and the policy stays active")
+			storedCtl, err = dnsGetService(ns, unownedCtl)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(storedCtl.GetUID()).To(Equal(controlUID),
+				"garbage collection must not touch the unowned selected control")
+			output, err = createAs(writer, dnsService(ns, "dns-it-after-gc-"+sfx, selected),
+				"--dry-run=server")
+			expectDNSDenied(output, err, "the writer's selected create after garbage collection")
+		})
 	})

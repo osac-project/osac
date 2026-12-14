@@ -244,7 +244,9 @@ type ClusterCatalogItem_builder struct {
 	TemplateParameters map[string]*TemplateParameterPolicy
 	// Policies that govern cluster fields during resource creation.
 	Fields *ClusterCatalogItemFields
-	// Pricing for the item's default configuration, when available.
+	// Price of the item's default configuration. Absent when billing is not configured, when the
+	// caller has no CONNECTED assignment to an active billing account, or when the item has no
+	// priced part.
 	Pricing *CatalogItemPricing
 }
 

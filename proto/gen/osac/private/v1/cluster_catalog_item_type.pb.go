@@ -61,7 +61,9 @@ type ClusterCatalogItem struct {
 	TemplateParameters map[string]*TemplateParameterPolicy `protobuf:"bytes,9,rep,name=template_parameters,json=templateParameters,proto3" json:"template_parameters,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Policies that govern cluster fields during resource creation.
 	Fields *ClusterCatalogItemFields `protobuf:"bytes,10,opt,name=fields,proto3" json:"fields,omitempty"`
-	// Pricing for the item's default configuration, when available.
+	// Price of the item's default configuration. Absent when billing is not configured, when the
+	// caller has no CONNECTED assignment to an active billing account, or when the item has no
+	// priced part.
 	Pricing       *CatalogItemPricing `protobuf:"bytes,11,opt,name=pricing,proto3" json:"pricing,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -255,7 +257,9 @@ type ClusterCatalogItem_builder struct {
 	TemplateParameters map[string]*TemplateParameterPolicy
 	// Policies that govern cluster fields during resource creation.
 	Fields *ClusterCatalogItemFields
-	// Pricing for the item's default configuration, when available.
+	// Price of the item's default configuration. Absent when billing is not configured, when the
+	// caller has no CONNECTED assignment to an active billing account, or when the item has no
+	// priced part.
 	Pricing *CatalogItemPricing
 }
 

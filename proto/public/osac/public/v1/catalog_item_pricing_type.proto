@@ -26,43 +26,51 @@ enum CatalogPricingStatus {
   CATALOG_PRICING_STATUS_UNAVAILABLE = 3;
 }
 
-// One provider rate used to price a metered catalog value.
+// One priced part of a catalog item's default configuration.
 message CatalogPriceComponent {
-  // Stable catalog-derived identifier for this priced component.
+  // Stable identifier of this price component.
   string id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Metered attribute priced by this component.
+  // The part of the configuration this component prices, such as a machine size, a disk size or
+  // a node count.
   string attribute = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Provider rate as a decimal string. OSAC does not round it.
+  // Exact decimal price for this part, as a string. It applies to the time unit given in unit.
   string amount = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Unit advertised by the provider.
+  // Time unit the amount applies to, such as second.
   string unit = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Short label for the priced catalog value.
+  // Short label describing this part of the price.
   string description = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // Output-only pricing information for a catalog item's default configuration.
 message CatalogItemPricing {
+  // Whether the amounts are current, stale or unavailable. CURRENT amounts are confirmed with the
+  // provider. STALE amounts are the last known amounts, returned while the provider cannot be
+  // reached. UNAVAILABLE means no amounts are returned.
   CatalogPricingStatus status = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // ISO-4217 currency used to resolve the components, when known.
+  // ISO 4217 currency code of the amounts, when known.
   optional string currency_code = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // One entry for each priced metered part of the default configuration.
+  // One entry for each priced part of the default configuration.
   repeated CatalogPriceComponent components = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // True when an editable billable value can change the price.
+  // True when the price depends on a value the caller chooses, such as an extra disk or the
+  // number of nodes. The amounts shown are then indicative.
   bool price_may_vary = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Time at which fulfillment resolved a CURRENT price.
+  // When the price was last confirmed with the provider. Present only when status is
+  // CATALOG_PRICING_STATUS_CURRENT.
   google.protobuf.Timestamp as_of = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Start of the provider rate's effective period, when supplied.
+  // Start of the period in which the amounts take effect. Present only when all components share
+  // the same effective period.
   google.protobuf.Timestamp effective_from = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // End of the provider rate's effective period, when supplied.
+  // End of the period in which the amounts take effect. Present only when all components share
+  // the same effective period.
   google.protobuf.Timestamp effective_to = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
 }

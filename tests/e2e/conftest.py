@@ -841,12 +841,16 @@ def jwt_password() -> str:
 
 
 def _make_jwt_token_script(keycloak_url: str, username: str, password: str) -> str:
-    return (
-        f"curl -sk -X POST {keycloak_url}/realms/osac/protocol/openid-connect/token"
-        f" -d grant_type=password -d client_id=osac-cli"
-        f" -d username={username} -d password={password} -d 'scope=openid organization'"
-        " | python3 -c \"import sys,json;print(json.load(sys.stdin)['access_token'])\""
-    )
+    url = shlex.quote(f"{keycloak_url}/realms/osac/protocol/openid-connect/token")
+    form = {
+        "grant_type": "password",
+        "client_id": "osac-cli",
+        "username": username,
+        "password": password,
+        "scope": "openid organization",
+    }
+    data = " ".join(f"--data-urlencode {shlex.quote(f'{key}={value}')}" for key, value in form.items())
+    return f"curl -sk -X POST {url} {data} | python3 -c \"import sys,json;print(json.load(sys.stdin)['access_token'])\""
 
 
 @pytest.fixture(scope="session")

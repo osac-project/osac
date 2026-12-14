@@ -126,7 +126,7 @@ def _redactor_from_document(document: Mapping[str, object]) -> Redactor:
     for key in ("tokenFile", "publicTokenFile", "tenant2TokenFile"):
         token_file = target.get(key)
         if isinstance(token_file, str):
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError, UnicodeDecodeError):
                 redactor.add_secret(Path(token_file).read_text().strip())
     hub: object = None
     kubeconfig = target.get("kubeconfig")

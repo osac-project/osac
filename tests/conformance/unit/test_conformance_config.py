@@ -305,6 +305,27 @@ def test_redactor_covers_environment_secrets(tmp_path: Path) -> None:
     assert tokens.count("osac") == 1
 
 
+def test_redactor_ignores_undecodable_token_files(tmp_path: Path) -> None:
+    token = tmp_path / "token"
+    token.write_bytes(b"\xff\xfe\x00")
+
+    config = Config(
+        path=tmp_path / "conformance.yaml",
+        profiles=("generic",),
+        target_namespace="osac",
+        target_kubeconfig=tmp_path / "hub.kubeconfig",
+        target_api_url="https://api.target.example.test",
+        target_token_file=token,
+        target_public_token_file=None,
+        target_tenant2_token_file=None,
+        environment={},
+    )
+
+    # Best-effort redaction must not replace the configuration diagnostic with
+    # a UnicodeDecodeError when a token file is not valid UTF-8.
+    redactor_for_config(config)
+
+
 def test_configured_paths_are_canonicalized(tmp_path: Path) -> None:
     data = _valid_data()
     data["target"]["tokenFile"] = "/config/./target-token"  # type: ignore[index]

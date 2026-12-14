@@ -432,9 +432,11 @@ operations, so check both verbs:
 KUBECONFIG_PATH=config/hub.kubeconfig
 NAMESPACE=osac
 BMH_NAMESPACE="${OSAC_BMH_NAMESPACE:-host-inventory}"
+for cm in osac-release-info network-fulfillment-ig ca-bundle osac-fulfillment-ca; do
+  kubectl --kubeconfig "$KUBECONFIG_PATH" auth can-i get "configmap/$cm" -n "$NAMESPACE"
+done
 for verb in get list; do
   for resource in \
-    configmaps \
     tenants.osac.openshift.io \
     computeinstances.osac.openshift.io \
     virtualnetworks.osac.openshift.io \
@@ -455,10 +457,10 @@ done
 kubectl --kubeconfig "$KUBECONFIG_PATH" get pods -n "$NAMESPACE" > /dev/null
 ```
 
-`kubectl auth can-i` does not evaluate RBAC `resourceNames`, so the
-`configmaps` check is only an approximation for the named ConfigMaps; the
-release check performs the actual named read. The VM cluster kubeconfig is
-validated by its own permissions and is not covered by this loop.
+`kubectl auth can-i` evaluates RBAC `resourceNames` only when the check names
+the resource, so the named ConfigMaps are checked as `configmap/<name>`. The
+VM cluster kubeconfig is validated by its own permissions and is not covered
+by this loop.
 
 When the run collects a test Tenant's resources, the diagnostics bundle runs
 `kubectl get all -A` with the tenant label and needs cluster-wide read access.
@@ -637,14 +639,15 @@ and the `no-leftovers` check cannot fail.
 This matters for any profile whose tests create resources. In this release
 those are the networking profiles (`networking`, `vm`, `baremetal`), which
 create and delete VNets, Subnets, SecurityGroups, NAT gateways, ExternalIPs,
-and BareMetalInstances in the target installation. A full run deletes what it
-created during teardown. A focused `run --plan`, or a run that is interrupted,
-can stop before teardown and leave resources behind. A teardown delete can
-also fail in a full run, and those resources are not recorded in
-`leftovers[]` either.
+BareMetalInstances, and DiskImages in the target installation. A full run
+deletes what it created during teardown. A focused `run --plan`, or a run that
+is interrupted, can stop before teardown and leave resources behind. A
+teardown delete can also fail in a full run, and those resources are not
+recorded in `leftovers[]` either. The DiskImage cleanup logs a warning
+instead of failing teardown, so a full run can leave one silently.
 
-Inspect the target installation after a focused or interrupted run and after
-any teardown error, and delete anything it left.
+Inspect the target installation after every full run, after a focused or
+interrupted run, and after any teardown error, and delete anything it left.
 
 ## 9. Share the report and state support
 
@@ -794,9 +797,10 @@ in the lab realm.
 
 The VM cluster kubeconfig named by `OSAC_VM_KUBECONFIG` must be able to
 create and delete the helper Pods, Secrets, and NetworkPolicies in the test VM
-namespaces, read their VMIs, and check whether a namespace still exists. The
-suite uses that kubeconfig's identity directly and does not impersonate
-`system:admin`.
+namespaces, `get`/`list`/`watch` those Pods, `get`/`list` Events, `create`
+`pods/exec` to run commands in them, read their VMIs, and check whether a
+namespace still exists. The suite uses that kubeconfig's identity directly
+and does not impersonate `system:admin`.
 
 The BMaaS suites also read catalog-item and ExternalIP-pool settings, which
 have code defaults (`ci-bm-default`, `ci-bm-auto-eip`, `tenant-external-pool`,
@@ -816,9 +820,12 @@ there, readable by the image UID, or point the suite at them:
 - `OSAC_BMI_SSH_IDENTITY`: private key path. Default `/root/.ssh/id_rsa`.
 - `OSAC_BMI_SSH_PUBLIC_KEY`: public key path or the key material itself
   (`ssh-ed25519 ...`). Defaults to `<OSAC_BMI_SSH_IDENTITY>.pub`.
-- `OSAC_BMI_SSH_PASSWORD`: optional password. When set, the suite uses
-  `sshpass` and password authentication instead of the key.
+- `OSAC_BMI_SSH_PASSWORD`: optional password for the guest connectivity
+  checks (`guest_ssh`). The SSH readiness probe remains key-only.
 - `OSAC_BMI_SSH_USER`: guest login user. Default `fedora`.
+
+Both the readiness probe and the guest checks use `OSAC_BMI_SSH_IDENTITY` and
+`OSAC_BMI_SSH_USER`.
 
 For example:
 

@@ -330,6 +330,57 @@ var _ = Describe("run user-data failure handling", func() {
 	})
 })
 
+var _ = Describe("run unclassified error handling", func() {
+	It("returns a non-requeueable, non-terminal error without persisting status", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+
+		expected := errors.New("etcdserver: request timed out")
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(newFakeScheme()).
+			WithInterceptorFuncs(interceptor.Funcs{
+				List: func(context.Context, clnt.WithWatch, clnt.ObjectList, ...clnt.ListOption) error {
+					return expected
+				},
+			}).
+			Build()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), "hub-1").Return(&controllers.HubEntry{
+			Namespace: "hub-ns",
+			Client:    fakeClient,
+		}, nil)
+		instances := NewMockBareMetalInstancesClient(ctrl)
+		instances.EXPECT().Update(gomock.Any(), gomock.Any()).Times(0)
+
+		f := &function{
+			logger:                   logger,
+			hubCache:                 hubCache,
+			bareMetalInstancesClient: instances,
+			maskCalculator:           masks.NewCalculator().Build(),
+		}
+		bmi := privatev1.BareMetalInstance_builder{
+			Id: "bmi-run-test",
+			Metadata: privatev1.Metadata_builder{
+				Tenant:     "tenant-a",
+				Finalizers: []string{finalizers.Controller},
+			}.Build(),
+			Status: privatev1.BareMetalInstanceStatus_builder{Hub: "hub-1"}.Build(),
+			Spec: privatev1.BareMetalInstanceSpec_builder{
+				Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+				InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+			}.Build(),
+		}.Build()
+
+		err := f.run(context.Background(), bmi)
+		// The catch-all returns the error untouched: not terminal, so the
+		// shared reconciler retries it with the default backoff (OSAC-9038).
+		Expect(err).To(MatchError(expected))
+		Expect(controllers.IsTerminal(err)).To(BeFalse())
+		// No update is sent, so the instance keeps its persisted status while
+		// the failure is retried.
+	})
+})
+
 func newBareMetalInstanceCR(id, namespace, name string, deletionTimestamp *metav1.Time) *bmfov1alpha1.BareMetalInstance {
 	obj := &bmfov1alpha1.BareMetalInstance{
 		ObjectMeta: metav1.ObjectMeta{
@@ -788,6 +839,9 @@ var _ = Describe("mutateBMI", func() {
 		err := t.mutateBMI(ctx, &obj)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("materialized template"))
+		// A missing materialized template is a permanent input error: retrying
+		// cannot materialize it, so the error must be terminal.
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 
 	It("should include imageURL in templateParameters when disk_image is set", func() {
@@ -1397,6 +1451,9 @@ var _ = Describe("mutateBMI", func() {
 		err := t.mutateBMI(ctx, &obj)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("instance_type"))
+		// A missing instance_type is a permanent input error stored with the
+		// instance: retrying cannot add it, so the error must be terminal.
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 })
 

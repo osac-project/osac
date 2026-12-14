@@ -1207,12 +1207,12 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 	// The API materializes the Template; the catalog reference is provenance only.
 	templateID := t.bareMetalInstance.GetSpec().GetTemplate().GetId()
 	if templateID == "" {
-		return fmt.Errorf("BareMetalInstance must have a materialized template")
+		return controllers.TerminalError(fmt.Errorf("BareMetalInstance must have a materialized template"))
 	}
 
 	instanceTypeRef := t.bareMetalInstance.GetSpec().GetInstanceType()
 	if instanceTypeRef == nil {
-		return fmt.Errorf("BareMetalInstance '%s' has no instance_type", t.bareMetalInstance.GetId())
+		return controllers.TerminalError(fmt.Errorf("BareMetalInstance '%s' has no instance_type", t.bareMetalInstance.GetId()))
 	}
 
 	// Replace any prior selector so updates cannot retain legacy placement labels.

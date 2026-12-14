@@ -2703,6 +2703,71 @@ var _ = Describe("Kubernetes validation error handling", func() {
 	})
 })
 
+var _ = Describe("run unclassified error handling", func() {
+	const (
+		clusterID    = "cluster-catchall-test"
+		tenantName   = "test-tenant"
+		hubID        = "hub-1"
+		hubNamespace = "test-ns"
+	)
+
+	It("returns a non-requeueable, non-terminal error without persisting status", func() {
+		ctx := context.Background()
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+
+		expected := errors.New("etcdserver: request timed out")
+		scheme := runtime.NewScheme()
+		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithInterceptorFuncs(interceptor.Funcs{
+				List: func(context.Context, clnt.WithWatch, clnt.ObjectList, ...clnt.ListOption) error {
+					return expected
+				},
+			}).
+			Build()
+
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().
+			Get(gomock.Any(), hubID).
+			Return(&controllers.HubEntry{Namespace: hubNamespace, Client: fakeClient}, nil)
+
+		clustersClient := NewMockClustersClient(ctrl)
+		clustersClient.EXPECT().Update(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
+
+		cluster := privatev1.Cluster_builder{
+			Id: clusterID,
+			Metadata: privatev1.Metadata_builder{
+				Finalizers: []string{finalizers.Controller},
+				Tenant:     tenantName,
+			}.Build(),
+			Spec: privatev1.ClusterSpec_builder{
+				Template: &privatev1.ClusterTemplateReference{Name: "test-template"},
+			}.Build(),
+			Status: privatev1.ClusterStatus_builder{
+				State: privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
+				Hub:   hubID,
+			}.Build(),
+		}.Build()
+
+		f := &function{
+			logger:         logger,
+			hubCache:       hubCache,
+			clustersClient: clustersClient,
+			maskCalculator: masks.NewCalculator().Build(),
+		}
+
+		err := f.run(ctx, cluster)
+		// The catch-all returns the error untouched: not terminal, so the
+		// shared reconciler retries it with the default backoff (OSAC-9038).
+		Expect(err).To(MatchError(expected))
+		Expect(controllers.IsTerminal(err)).To(BeFalse())
+		// No update is sent, so the cluster keeps its persisted status while
+		// the failure is retried.
+	})
+})
+
 var _ = Describe("ensureClusterSecrets", func() {
 	const (
 		clusterID    = "test-cluster-id"

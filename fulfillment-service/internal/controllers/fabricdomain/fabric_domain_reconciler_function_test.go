@@ -268,20 +268,26 @@ var _ = Describe("FabricDomain fulfillment reconciler", func() {
 	})
 
 	DescribeTable("refuses unsafe or incomplete VN placement",
-		func(change func(*privatev1.FabricDomain, *privatev1.VirtualNetwork), message string) {
+		func(change func(*privatev1.FabricDomain, *privatev1.VirtualNetwork), message string, terminal bool) {
 			allowVN()
 			change(domain, vn)
-			Expect(r.run(ctx, domain)).To(MatchError(ContainSubstring(message)))
+			err := r.run(ctx, domain)
+			Expect(err).To(MatchError(ContainSubstring(message)))
+			// Permanent input errors are terminal so the reconciler stops
+			// re-running them; dependency waits stay non-terminal so the
+			// default retry keeps polling for the missing dependency.
+			Expect(controllers.IsTerminal(err)).To(Equal(terminal))
 			Expect(listCRs()).To(BeEmpty())
 			Expect(updates).To(BeEmpty())
 		},
-		Entry("no tenant", func(fd *privatev1.FabricDomain, _ *privatev1.VirtualNetwork) { fd.GetMetadata().SetTenant("") }, "tenant assigned"),
-		Entry("different tenant", func(_ *privatev1.FabricDomain, vn *privatev1.VirtualNetwork) { vn.GetMetadata().SetTenant("tenant-b") }, "same tenant"),
+		Entry("no tenant", func(fd *privatev1.FabricDomain, _ *privatev1.VirtualNetwork) { fd.GetMetadata().SetTenant("") }, "tenant assigned", true),
+		Entry("no virtual network reference", func(fd *privatev1.FabricDomain, _ *privatev1.VirtualNetwork) { fd.GetSpec().SetVirtualNetwork("") }, "must reference a virtual network", true),
+		Entry("different tenant", func(_ *privatev1.FabricDomain, vn *privatev1.VirtualNetwork) { vn.GetMetadata().SetTenant("tenant-b") }, "same tenant", true),
 		Entry("deleting VN", func(_ *privatev1.FabricDomain, vn *privatev1.VirtualNetwork) {
 			vn.GetMetadata().SetDeletionTimestamp(timestamppb.Now())
-		}, "missing or deleting"),
-		Entry("no VN hub", func(_ *privatev1.FabricDomain, vn *privatev1.VirtualNetwork) { vn.GetStatus().SetHub("") }, "waiting for virtual network"),
-		Entry("changed VN hub", func(_ *privatev1.FabricDomain, vn *privatev1.VirtualNetwork) { vn.GetStatus().SetHub("different-hub") }, "recorded hub"),
+		}, "missing or deleting", false),
+		Entry("no VN hub", func(_ *privatev1.FabricDomain, vn *privatev1.VirtualNetwork) { vn.GetStatus().SetHub("") }, "waiting for virtual network", false),
+		Entry("changed VN hub", func(_ *privatev1.FabricDomain, vn *privatev1.VirtualNetwork) { vn.GetStatus().SetHub("different-hub") }, "recorded hub", false),
 	)
 
 	It("rejects unsupported fabric types instead of silently mapping them to Ethernet", func() {

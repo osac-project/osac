@@ -190,7 +190,7 @@ func (t *task) update(ctx context.Context) error {
 func (t *task) selectHub(ctx context.Context) error {
 	vnID := t.fabricDomain.GetSpec().GetVirtualNetwork()
 	if vnID == "" {
-		return errors.New("fabric domain must reference a virtual network")
+		return controllers.TerminalError(errors.New("fabric domain must reference a virtual network"))
 	}
 	response, err := t.r.virtualNetworksClient.Get(ctx, privatev1.VirtualNetworksGetRequest_builder{Id: vnID}.Build())
 	if err != nil {
@@ -201,7 +201,7 @@ func (t *task) selectHub(ctx context.Context) error {
 		return errors.New("referenced virtual network is missing or deleting")
 	}
 	if vn.GetMetadata().GetTenant() != t.fabricDomain.GetMetadata().GetTenant() {
-		return errors.New("fabric domain and virtual network must belong to the same tenant")
+		return controllers.TerminalError(errors.New("fabric domain and virtual network must belong to the same tenant"))
 	}
 	hubID := vn.GetStatus().GetHub()
 	if hubID == "" {

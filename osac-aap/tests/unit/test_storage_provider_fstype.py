@@ -27,9 +27,10 @@ def test_every_discovered_dispatch_emits_declared_protocols(tmp_path, case):
     classes = created_classes(calls)
     assert len(classes) == len(case.protocols)
     contract = CONTRACTS[case.role]
+    tier_label = contract.get("tier_label", "osac.openshift.io/storage-tier")
     for protocol in case.protocols:
         emitted = next(entry for entry in classes
-                       if entry["metadata"]["labels"]["osac.openshift.io/storage-tier"] == protocol)
+                       if entry["metadata"]["labels"][tier_label] == protocol)
         assert emitted["provisioner"] == contract.get(f"{protocol}_provisioner", contract["provisioner"])
         if protocol == "block" and "driver_chart" not in contract:
             assert emitted["parameters"][FSTYPE] == "ext4"
@@ -100,9 +101,7 @@ def test_partial_creates_only_new_filesystem_selection(tmp_path, snapshot):
     new = [entry for entry in classes if entry["metadata"]["name"] != existing["metadata"]["name"]]
     assert len(new) == 1
     assert new[0]["parameters"][FSTYPE] == "xfs"
-    for entry in classes:
-        if entry["metadata"]["name"] == existing["metadata"]["name"]:
-            assert entry["parameters"] == existing["parameters"]
+    assert classes == new
     assert not [call for call in calls if call.get("state") == "absent"]
 
 
@@ -153,11 +152,10 @@ def test_existing_filesystem_and_absence_survive_unused_bad_override(tmp_path, s
                                  overrides={"storage_provider_block_fstype": {"bad": "unused"}}, expected=expected)
     assert_success(result)
     assert not [call for call in calls if call.get("state") == "absent"]
-    for entry in created_classes(calls):
-        assert entry["parameters"].get(FSTYPE) == original
-        assert (FSTYPE in entry["parameters"]) == (original is not None)
+    assert not created_classes(calls)
+    assert [entry for entry in json.loads((tmp_path / "objects.json").read_text())
+            if entry["kind"] == "StorageClass"] == [entry for entry in objects if entry["kind"] == "StorageClass"]
     if case.role == "vast_storage":
-        assert not created_classes(calls)
         assert len(calls) == 1
 
 
@@ -247,7 +245,7 @@ def file_policy_class(case, protocol):
         "reclaimPolicy": "Delete", "volumeBindingMode": "WaitForFirstConsumer" if case == LOCAL else "Immediate",
     }
     if case != LOCAL:
-        definition["allowVolumeExpansion"] = True
+        definition["allowVolumeExpansion"] = False
     return definition
 
 
@@ -260,10 +258,10 @@ def test_file_policy_routes_preserve_baseline_reapplication(tmp_path, case, file
     result, calls = run_provider(tmp_path / "create", case, overrides=variables)
     assert_success(result)
     assert created_classes(calls) == expected
-    objects = json.loads((tmp_path / "create/objects.json").read_text())
+    objects = [entry for entry in json.loads((tmp_path / "create/objects.json").read_text())
+               if entry["kind"] == "StorageClass"]
     for entry in objects:
-        if entry.get("kind") == "StorageClass":
-            entry["metadata"]["labels"]["app.kubernetes.io/managed-by"] = "stale"
+        entry["metadata"]["labels"]["app.kubernetes.io/managed-by"] = "stale"
     result, calls = run_provider(tmp_path / "reapply", case, existing=objects, overrides=variables)
     assert_success(result)
     assert created_classes(calls) == expected
@@ -285,17 +283,38 @@ def test_local_baseline_rejects_immutable_parameter_drift(tmp_path, field, file_
 
 @pytest.mark.parametrize("case", [case for case in BLOCK_CREATORS if case.role == "netapp_storage"],
                          ids=lambda case: case.id)
-def test_native_trident_still_reconciles_other_immutable_mismatches(tmp_path, case):
-    result, calls = run_provider(tmp_path / "seed", case)
+@pytest.mark.parametrize("existing_fstype", [None, "ext4"])
+def test_native_trident_leaves_existing_class_and_creates_missing_sibling(tmp_path, case, existing_fstype):
+    result, calls = run_provider(tmp_path / "seed", case, protocols=("block",), names=("existing",))
     assert_success(result)
-    objects = json.loads((tmp_path / "seed/objects.json").read_text())
-    for entry in objects:
-        if entry.get("kind") == "StorageClass":
-            entry["parameters"]["backendType"] = "wrong"
-    result, calls = run_provider(tmp_path / "reconcile", case, existing=objects)
+    original = created_classes(calls)[0]
+    existing = copy.deepcopy(original)
+    existing["metadata"] = {"name": original["metadata"]["name"], "uid": "fixture-uid", "resourceVersion": "7"}
+    existing["parameters"]["selector"] = "tier=legacy"
+    if existing_fstype is None:
+        existing["parameters"].pop(FSTYPE)
+    else:
+        existing["parameters"][FSTYPE] = existing_fstype
+
+    target = tmp_path / "ensure"
+    result, calls = run_provider(
+        target, case, protocols=("block", "block"), names=("existing", "new"), existing=[existing],
+        environment={"OSAC_STORAGE_BLOCK_FSTYPE": "xfs"},
+    )
     assert_success(result)
-    assert any(call.get("state") == "absent" and call["kind"] == "StorageClass" for call in calls)
-    assert created_classes(calls)[0]["parameters"]["backendType"] == "ontap-san"
+    (created,) = created_classes(calls)
+    assert created["metadata"]["name"] != existing["metadata"]["name"]
+    assert created["parameters"]["backendType"] == "ontap-san"
+    assert created["parameters"][FSTYPE] == "xfs"
+    if case.mode == "shared":
+        assert created["parameters"]["selector"] == "tier=new"
+        assert created["parameters"]["storagePools"] == "fixture:.*"
+    else:
+        assert created["parameters"]["selector"].endswith(";tier=new")
+        assert "storagePools" not in created["parameters"]
+    assert not [call for call in calls if call["kind"] == "StorageClass" and call["state"] == "absent"]
+    retained = json.loads((target / "objects.json").read_text())
+    assert [entry for entry in retained if entry["metadata"]["name"] == existing["metadata"]["name"]] == [existing]
 
 
 @pytest.fixture

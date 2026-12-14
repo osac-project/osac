@@ -1,5 +1,6 @@
 """Discover effective provider routes and execute their real class creators."""
 
+import base64
 from dataclasses import dataclass
 
 from ansible.parsing.dataloader import DataLoader
@@ -103,6 +104,18 @@ def run_provider(directory, case, *, protocols=None, names=None, existing=(),
         "netapp_storage_validate_certs": False, "_cluster_name": "fixture-cluster",
         **(overrides or {}),
     }
+    if case.role == "pure_storage":
+        realm = {
+            "api_token": "fixture-only", "mgmt_endpoint": "https://fixture.invalid",
+            "nfs_endpoint": "nfs.fixture.invalid", "nfs_server": "fixture-nfs-server",
+            "nfs_policy": "fixture-nfs-policy", "realm_name": "fixture-realm",
+        }
+        objects.append({
+            "kind": "Secret", "metadata": {"name": "pure-tenant-config-fstype-test-fixture", "namespace": "osac-system"},
+            "data": {key: base64.b64encode(value.encode()).decode() for key, value in realm.items()},
+        })
+    if case.role in ("pure_storage", "osac_csi_storage"):
+        objects.append({"kind": "CSIDriver", "metadata": {"name": CONTRACTS[case.role]["provisioner"]}})
     if case.role == "osac_csi_storage":
         variables["_remote_kubeconfig"] = "/fixture/guest"
         variables["fulfillment_endpoint"] = "https://fulfillment.invalid"
@@ -112,14 +125,21 @@ def run_provider(directory, case, *, protocols=None, names=None, existing=(),
         variables["csi_driver_install_tiers"] = tiers
         include["ansible.builtin.include_role"] = {"name": "osac.service.csi_driver_install", "tasks_from": "storage_classes"}
     tasks = [include]
-    if case != LOCAL and action == "ensure_storage_class":
-        tasks.append({"name": "Verify every requested tier is returned", "ansible.builtin.assert": {"that": [
-            "storage_provider_storage_class_names | map(attribute='tier') | sort | list == storage_provider_tiers | map(attribute='name') | sort | list",
-            "storage_provider_storage_class_names | map(attribute='name') | unique | length == storage_provider_tiers | length",
-        ]}})
+    class_names = "storage_provider_storage_class_names"
+    if case.role == "pure_storage":
+        # The native Pure role returns class names directly.
+        if expected is None and action == "ensure_storage_class":
+            expected = [f"pure-{tier['protocol']}-fstype-test-{tier['name']}" for tier in tiers]
+    elif case != LOCAL:
+        class_names += " | map(attribute='name')"
+        if action == "ensure_storage_class":
+            tasks.append({"name": "Verify every requested tier is returned", "ansible.builtin.assert": {"that": [
+                "storage_provider_storage_class_names | map(attribute='tier') | sort | list == storage_provider_tiers | map(attribute='name') | sort | list",
+                f"{class_names} | unique | length == storage_provider_tiers | length",
+            ]}})
     if expected is not None:
         tasks.append({"name": "Verify complete output", "ansible.builtin.assert": {"that":
-            "storage_provider_storage_class_names | map(attribute='name') | sort | list == expected_names | sort"},
+            f"{class_names} | sort | list == expected_names | sort"},
             "vars": {"expected_names": expected}})
     return run_tasks(directory, tasks, variables, objects, environment)
 

@@ -28,9 +28,7 @@ name = definition.get("metadata", {}).get("name", params["name"])
 resources = [entry for entry in objects if entry.get("kind") == kind]
 if name:
     resources = [entry for entry in resources if entry["metadata"]["name"] == name]
-if kind == "CSIDriver":
-    resources = [{"metadata": {"name": name}}]
-elif kind == "CustomResourceDefinition" and name == "tridentbackendconfigs.trident.netapp.io":
+if kind == "CustomResourceDefinition" and name == "tridentbackendconfigs.trident.netapp.io":
     resources = [{"metadata": {"name": name}}]
 elif kind == "Secret" and params["state"] is None and not resources:
     values = {

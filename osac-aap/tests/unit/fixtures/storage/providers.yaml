@@ -15,6 +15,15 @@ netapp_storage:
   provisioner: csi.trident.netapp.io
   protocols: [block]
   modes: [shared, dedicated]
+pure_storage:
+  provisioner: pxd.portworx.com
+  protocols: [nfs]
+  modes: [default]
+  tier_label: osac.openshift.io/tier
+  nfs_parameters:
+    backend: pure_file
+    pure_nfs_server: fixture-nfs-server
+    pure_nfs_policy: fixture-nfs-policy
 osac_csi_storage:
   provisioner: csi.osac.openshift.io
   protocols: [block, nfs]

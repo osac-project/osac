@@ -276,6 +276,10 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 		} else if !errors.Is(reconcileErr, errTransientK8sError) &&
 			!errors.Is(reconcileErr, errDiskRegistrationRetry) && !controllers.IsRequeueable(reconcileErr) {
 			t.setReconciliationFailed(reconcileErr)
+			// Mark the returned error terminal only after it is recorded above, so the
+			// recorded status message keeps its exact text: a FAILED instance is final,
+			// while the marker and requeueable errors excluded here stay retried.
+			reconcileErr = controllers.TerminalError(reconcileErr)
 		}
 	}
 	// Calculate which fields the reconciler actually modified and use a field mask
@@ -1053,7 +1057,7 @@ func (t *task) buildSpecNetworkAttachments(_ context.Context, spec *osacv1alpha1
 	ciSpec := t.computeInstance.GetSpec()
 	err := computeinstancespec.ValidateNetworkAttachments(ciSpec.GetNetworkAttachments())
 	if err != nil {
-		return fmt.Errorf("invalid network_attachments in database: %w", err)
+		return controllers.TerminalError(fmt.Errorf("invalid network_attachments in database: %w", err))
 	}
 	networkAttachments := make([]osacv1alpha1.ComputeNetworkAttachment, 0, len(ciSpec.GetNetworkAttachments()))
 	for _, att := range ciSpec.GetNetworkAttachments() {
@@ -1123,7 +1127,7 @@ func (t *task) addExplicitFields(ctx context.Context, spec *osacv1alpha1.Compute
 	source := ciSpec.GetUserDataSource()
 	if ref := source.GetSecret(); ref != nil {
 		if ref.GetId() == "" {
-			return errors.New("user_data_source.secret must have an id")
+			return controllers.TerminalError(errors.New("user_data_source.secret must have an id"))
 		}
 		spec.UserDataFulfillmentSecretRef = &osacv1alpha1.FulfillmentSecretReference{ID: ref.GetId()}
 	} else if source.HasInline() {
@@ -1187,7 +1191,10 @@ func (t *task) addDiskVolumeIDs(spec *osacv1alpha1.ComputeInstanceSpec) error {
 	diskVolumeIDs := make(map[string]string, len(volumes))
 	for key, volume := range volumes {
 		if volume.GetVolumeId() == "" {
-			return fmt.Errorf("ComputeInstance '%s' disk '%s' has an empty persisted Volume ID", t.computeInstance.GetId(), key)
+			return controllers.TerminalError(fmt.Errorf(
+				"ComputeInstance '%s' disk '%s' has an empty persisted Volume ID",
+				t.computeInstance.GetId(), key,
+			))
 		}
 		diskVolumeIDs[key] = volume.GetVolumeId()
 	}

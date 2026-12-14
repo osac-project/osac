@@ -868,6 +868,8 @@ var _ = Describe("registered SSH key resolution", func() {
 		// reconciler schedules a bounded retry instead of waiting for an
 		// unrelated event or the periodic sync.
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		// Terminal would cancel the bounded retry the requeue schedules.
+		Expect(controllers.IsTerminal(err)).To(BeFalse())
 		var retryable interface{ RequeueAfter() time.Duration }
 		Expect(errors.As(err, &retryable)).To(BeTrue())
 		Expect(retryable.RequeueAfter()).To(Equal(controllers.SSHKeyResolutionRetryDelay))
@@ -1059,6 +1061,7 @@ var _ = Describe("disk Volume ID handoff", func() {
 
 		_, err := t.buildSpecWithNetworkAttachments(context.Background(), false)
 		Expect(err).To(MatchError(ContainSubstring("empty persisted Volume ID")))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 })
 
@@ -3490,9 +3493,27 @@ var _ = Describe("hub persistence", func() {
 		err := f.run(ctx, computeInstance)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("there are no hubs"))
+		// OSAC-9038: the catch-all records FAILED and then returns the error
+		// terminal, so a FAILED instance does not loop on the default retry.
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 
 		// Verify status was set to FAILED with error details
 		Expect(computeInstance.GetStatus().GetState()).To(Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_FAILED))
+
+		// The recorded PROVISIONED message is the raw reconciler error, byte-identical
+		// to the pre-terminal text: the "terminal error: " prefix of TerminalError
+		// must not leak into the recorded status, because the error is wrapped only
+		// after setReconciliationFailed has recorded it.
+		var provisioned *privatev1.ComputeInstanceCondition
+		for _, condition := range computeInstance.GetStatus().GetConditions() {
+			if condition.GetType() == privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED {
+				provisioned = condition
+				break
+			}
+		}
+		Expect(provisioned).NotTo(BeNil())
+		Expect(provisioned.GetReason()).To(Equal("ReconciliationFailed"))
+		Expect(provisioned.GetMessage()).To(Equal("there are no hubs"))
 
 		// Verify ComputeInstance was NOT created
 		list := &osacv1alpha1.ComputeInstanceList{}
@@ -4568,6 +4589,9 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		err := f.run(ctx, computeInstance)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("connection refused"))
+		// The transient marker keeps the error retryable: the catch-all's
+		// terminal wrap only applies to failures recorded as FAILED.
+		Expect(controllers.IsTerminal(err)).To(BeFalse())
 
 		Expect(computeInstance.GetStatus().GetState()).To(
 			Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING),
@@ -4642,6 +4666,89 @@ var _ = Describe("validateTenant", func() {
 		err := task.validateTenant()
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("tenant"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+})
+
+var _ = Describe("terminal error classification", func() {
+	It("waiting for SSH key and disk registration stays retryable", func() {
+		// The exact shapes run() returns for retryable failures. None of them may
+		// be terminal, or the shared reconciler stops scheduling retries.
+		transient := fmt.Errorf("%w: %w", errTransientK8sError, errors.New("connection refused"))
+		Expect(controllers.IsTerminal(transient)).To(BeFalse())
+
+		diskRetry := diskRegistrationRetry(errors.New("volume create failed"))
+		Expect(controllers.IsTerminal(diskRetry)).To(BeFalse())
+
+		sshRetry := controllers.RequeueAfter(&controllers.SSHKeyResolutionError{
+			Reason: controllers.SSHKeyResolutionReasonSecretUnavailable,
+			Err:    errors.New("api unavailable"),
+		}, controllers.SSHKeyResolutionRetryDelay)
+		Expect(controllers.IsTerminal(sshRetry)).To(BeFalse())
+
+		userDataRetry := controllers.RequeueAfter(
+			errors.Join(errors.New("save failed"), errors.New("write conflicted")),
+			time.Second,
+		)
+		Expect(controllers.IsTerminal(userDataRetry)).To(BeFalse())
+	})
+
+	It("marks invalid stored network attachments terminal", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		instanceTypes := NewMockInstanceTypesClient(ctrl)
+		instanceTypes.EXPECT().Get(gomock.Any(), gomock.Any()).Return(privatev1.InstanceTypesGetResponse_builder{
+			Object: privatev1.InstanceType_builder{Spec: privatev1.InstanceTypeSpec_builder{}.Build()}.Build(),
+		}.Build(), nil).AnyTimes()
+		t := &task{
+			r: &function{
+				logger:              logger,
+				instanceTypesClient: instanceTypes,
+			},
+			computeInstance: privatev1.ComputeInstance_builder{
+				Id: "test-instance",
+				Spec: privatev1.ComputeInstanceSpec_builder{
+					Template:     &privatev1.ComputeInstanceTemplateReference{Name: "osac.templates.ocp_virt_vm"},
+					InstanceType: &privatev1.InstanceTypeReference{Name: "test-type"},
+					NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
+						privatev1.ComputeNetworkAttachment_builder{
+							Subnet: &privatev1.SubnetLocalReference{},
+						}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		}
+
+		_, err := t.buildSpec(context.Background())
+		Expect(err).To(MatchError(ContainSubstring("invalid network_attachments in database")))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a user-data Secret reference without an id terminal", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		instanceTypes := NewMockInstanceTypesClient(ctrl)
+		instanceTypes.EXPECT().Get(gomock.Any(), gomock.Any()).Return(privatev1.InstanceTypesGetResponse_builder{
+			Object: privatev1.InstanceType_builder{Spec: privatev1.InstanceTypeSpec_builder{}.Build()}.Build(),
+		}.Build(), nil).AnyTimes()
+		t := &task{
+			r: &function{
+				logger:              logger,
+				instanceTypesClient: instanceTypes,
+			},
+			computeInstance: privatev1.ComputeInstance_builder{
+				Id: "test-instance",
+				Spec: privatev1.ComputeInstanceSpec_builder{
+					InstanceType: &privatev1.InstanceTypeReference{Name: "test-type"},
+					UserDataSource: privatev1.UserDataSource_builder{
+						Secret: privatev1.SecretLocalReference_builder{Name: "user-data"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}
+
+		err := t.addExplicitFields(context.Background(), &osacv1alpha1.ComputeInstanceSpec{})
+		Expect(err).To(MatchError(ContainSubstring("user_data_source.secret must have an id")))
 		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 })

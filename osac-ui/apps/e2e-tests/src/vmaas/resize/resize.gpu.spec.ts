@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
-import { cleanupGpuResizeResources } from './resize.gpu.cleanup';
+import { cleanupGpuResizeResources, confirmPossiblyCreatedVm } from './resize.gpu.cleanup';
 import { expectOsacCommandSucceeded, runOsacCommand } from '../../../../../libs/osac-cli/src/cli';
 import { expectComputeInstanceDeleted } from '../../../../../libs/osac-cli/src/compute_instance';
 import { openAndLogin } from '../../../../../libs/test-utils/src/general/open_and_login';
@@ -60,6 +60,7 @@ test('OSAC-7772 (TC-FR1-01, TC-FR1-04): GPU resize dropdown compatibility', asyn
     ignoreHTTPSErrors: process.env.IGNORE_HTTPS_ERRORS === 'true',
   });
   const createdTypes: string[] = [];
+  let vmCreationAttempted = false;
   let vmCreated = false;
   let quotaId: string | undefined;
   let testError: unknown;
@@ -121,6 +122,7 @@ test('OSAC-7772 (TC-FR1-01, TC-FR1-04): GPU resize dropdown compatibility', asyn
         type.gpu,
       );
     }
+    vmCreationAttempted = true;
     const create = await runOsacCommand([
       '--tenant',
       tenant,
@@ -156,10 +158,24 @@ test('OSAC-7772 (TC-FR1-01, TC-FR1-04): GPU resize dropdown compatibility', asyn
   }
 
   const cleanupErrors = await cleanupGpuResizeResources({
-    vmCreated,
+    vmCreationAttempted,
     currentType: types[0].name,
     createdTypes,
     deleteVm: async () => {
+      if (!vmCreated) {
+        const found = await runOsacCommand([
+          '--tenant',
+          tenant,
+          'get',
+          'computeinstance',
+          '--filter',
+          `this.metadata.name == ${JSON.stringify(vmName)}`,
+          '--output',
+          'json',
+        ]);
+        expectOsacCommandSucceeded(found, `Find possibly created VM '${vmName}'`);
+        confirmPossiblyCreatedVm(found.stdout, vmName);
+      }
       const deleted = await runOsacCommand([
         '--tenant',
         tenant,

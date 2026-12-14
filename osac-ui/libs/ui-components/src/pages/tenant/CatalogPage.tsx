@@ -1,53 +1,35 @@
 import { useMemo } from 'react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
-  Gallery,
-  GalleryItem,
-  SearchInput,
+  Label,
+  Spinner,
   Stack,
   StackItem,
-  Toolbar,
-  ToolbarContent,
-  ToolbarGroup,
-  ToolbarItem,
+  Tab,
+  TabContent,
+  TabContentBody,
+  TabTitleText,
+  Tabs,
 } from '@patternfly/react-core';
 import type { TFunction } from 'i18next';
 
-import {
-  BareMetalInstanceCatalogItems,
-  ClusterCatalogItems,
-  ComputeInstanceCatalogItems,
-  ServiceTier,
-} from '@osac/types';
-import { type CatalogListFilterCriteria } from '@osac/ui-components/api/v1/catalog-item-list-filter';
-import CatalogItemCard from '@osac/ui-components/components/catalog/CatalogItemCard';
+import { ServiceTier } from '@osac/types';
+import CatalogCreateDropdown from '@osac/ui-components/components/catalog/CatalogCreateDropdown';
 import {
   type CatalogItemKind,
   catalogItemListPathForKind,
-  isCatalogPublishedFilter,
+  catalogKindForServiceTier,
+  enabledCatalogCreateKinds,
+  isCatalogItemKind,
 } from '@osac/ui-components/components/catalog/catalogItemDisplay';
-import { useCatalogItemResourceLookups } from '@osac/ui-components/components/catalog/catalogItemResourceLookups';
-import CatalogItemTable from '@osac/ui-components/components/catalog/CatalogItemTable';
-import CatalogPublishedStatusFilter from '@osac/ui-components/components/catalog/CatalogPublishedStatusFilter';
-import CatalogServiceTierFilter from '@osac/ui-components/components/catalog/CatalogServiceTierFilter';
-import CatalogTenantFilter from '@osac/ui-components/components/catalog/CatalogTenantFilter';
+import CatalogPageBody from '@osac/ui-components/components/catalog/CatalogPageBody';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
-import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
-import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
-import CreateButton from '@osac/ui-components/components/Primitives/CreateButton';
-import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
-import { useCatalogItems } from '@osac/ui-components/hooks/use-catalog-items';
-import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter';
-import type { ServiceWithMethod } from '@osac/ui-components/hooks/use-permissions';
+import { useCatalogItemTotals } from '@osac/ui-components/hooks/use-catalog-item-totals';
 import { useSession } from '@osac/ui-components/hooks/use-session';
-import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { UserRole } from '@osac/ui-components/shellTypes';
-
-export const CATALOG_ITEMS_VIEW_KEY = 'catalog-items';
 
 const getPageDescription = (t: TFunction, enabledServices: ServiceTier[], role: UserRole) => {
   const hasBareMetal = enabledServices.includes(ServiceTier.BMAAS);
@@ -138,62 +120,8 @@ const CATALOG_SERVICE_TIER_PRIORITY: ServiceTier[] = [
   ServiceTier.VMAAS,
 ];
 
-const catalogKindForServiceTier = (tier: ServiceTier): CatalogItemKind | undefined => {
-  switch (tier) {
-    case ServiceTier.BMAAS:
-      return 'bm';
-    case ServiceTier.CAAS:
-      return 'cluster';
-    case ServiceTier.VMAAS:
-      return 'vm';
-    default:
-      return undefined;
-  }
-};
-
-const catalogCreateLabelForKind = (kind: CatalogItemKind | undefined, t: TFunction): string => {
-  if (!kind) {
-    return t('Create catalog item');
-  }
-
-  switch (kind) {
-    case 'bm':
-      return t('Create bare metal catalog item');
-    case 'cluster':
-      return t('Create cluster catalog item');
-    case 'vm':
-      return t('Create VM catalog item');
-  }
-};
-
-const catalogServiceForKind = (
-  kind: CatalogItemKind | undefined,
-): ServiceWithMethod<'create'> | undefined => {
-  switch (kind) {
-    case 'bm':
-      return BareMetalInstanceCatalogItems;
-    case 'cluster':
-      return ClusterCatalogItems;
-    case 'vm':
-      return ComputeInstanceCatalogItems;
-  }
-};
-
-const serviceTierForFilter = (filter?: string): ServiceTier | undefined => {
-  switch (filter) {
-    case 'bm':
-      return ServiceTier.BMAAS;
-    case 'vm':
-      return ServiceTier.VMAAS;
-    case 'cluster':
-      return ServiceTier.CAAS;
-    default:
-      return undefined;
-  }
-};
-
-const PUBLISHED_FILTER_PARAM = 'published';
-const TENANT_FILTER_PARAM = 'tenant';
+const CATALOG_RESOURCE_TABS_ID = 'catalog-resource-type';
+const catalogResourceTabPanelId = `${CATALOG_RESOURCE_TABS_ID}-panel`;
 
 interface CatalogPageProps {
   routeKind?: CatalogItemKind;
@@ -203,16 +131,6 @@ const CatalogPage = ({ routeKind }: CatalogPageProps) => {
   const { enabledServices, role } = useSession();
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const location = useLocation();
-  const [, setSearchParams] = useSearchParams();
-  const [publishedFilterParam, setPublishedFilterParam] = usePageFilter(PUBLISHED_FILTER_PARAM);
-  const [tenantFilter, setTenantFilter] = usePageFilter(TENANT_FILTER_PARAM);
-  const [searchFilter, setSearchFilter] = usePageFilter(SEARCH_PARAM);
-  const publishedFilter = isCatalogPublishedFilter(publishedFilterParam)
-    ? publishedFilterParam
-    : undefined;
-  const isFiltered = Boolean(publishedFilter || tenantFilter || searchFilter);
-  const [viewType] = useViewType(CATALOG_ITEMS_VIEW_KEY);
 
   const defaultKind = useMemo<CatalogItemKind | undefined>(() => {
     for (const tier of CATALOG_SERVICE_TIER_PRIORITY) {
@@ -226,77 +144,15 @@ const CatalogPage = ({ routeKind }: CatalogPageProps) => {
   // Kind routes are wrapped in ServiceRoute, so routeKind is enabled by
   // construction; defaultKind only picks enabled tiers.
   const selectedKind = routeKind ?? defaultKind;
-  const selectedServiceTier = selectedKind ? serviceTierForFilter(selectedKind) : undefined;
+  const activeTabKey = selectedKind;
 
-  const filterCriteria = useMemo<CatalogListFilterCriteria>(
-    () => ({
-      search: searchFilter,
-      published: publishedFilter,
-      tenant: tenantFilter,
-    }),
-    [publishedFilter, searchFilter, tenantFilter],
-  );
-
-  const serviceTierFilter: ServiceTier[] = useMemo(
-    () => (selectedServiceTier ? [selectedServiceTier] : []),
-    [selectedServiceTier],
-  );
-
-  const { vms, bms, clusters, isLoading, error, hasSuccessfulQuery, typeCounts } = useCatalogItems(
-    filterCriteria,
-    serviceTierFilter,
-    true,
-  );
-
-  const data =
-    selectedServiceTier === ServiceTier.VMAAS
-      ? vms
-      : selectedServiceTier === ServiceTier.CAAS
-        ? clusters
-        : selectedServiceTier === ServiceTier.BMAAS
-          ? bms
-          : [];
-  const selectedTotalItems =
-    selectedServiceTier === undefined ? 0 : typeCounts[selectedServiceTier];
-
-  const shouldLoadResourceLookups =
-    data.length > 0 && !isLoading && !error && (viewType === 'cards' || selectedKind !== 'vm');
-
-  const resourceLookups = useCatalogItemResourceLookups({
-    enabled: shouldLoadResourceLookups,
-  });
+  const { error, bmsLoading, clustersLoading, vmsLoading, typeCounts } = useCatalogItemTotals();
 
   const pageDescription = getPageDescription(t, enabledServices, role);
 
-  const catalogCreateService = catalogServiceForKind(selectedKind);
   const canCreateCatalogItem =
-    (role === 'admin' || role === 'tenant-admin') && !!catalogCreateService;
-
-  // react-router's setSearchParams does not compose across synchronous calls;
-  // each updater receives the render-captured params. Clear every filter in one
-  // update so none of them is overwritten.
-  const clearAllFilters = () => {
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.delete(PUBLISHED_FILTER_PARAM);
-        next.delete(TENANT_FILTER_PARAM);
-        next.delete(SEARCH_PARAM);
-        return next;
-      },
-      { replace: true },
-    );
-  };
-
-  const filteredText =
-    selectedTotalItems === undefined
-      ? undefined
-      : data.length === selectedTotalItems
-        ? t('{{count}} catalog item', { count: selectedTotalItems })
-        : t('{{shown}} of {{count}} catalog item', {
-            shown: data.length,
-            count: selectedTotalItems,
-          });
+    (role === 'admin' || role === 'tenant-admin') &&
+    enabledCatalogCreateKinds(enabledServices).length > 0;
 
   return (
     <ListPage
@@ -304,107 +160,94 @@ const CatalogPage = ({ routeKind }: CatalogPageProps) => {
       description={pageDescription}
       error={error}
       actions={
-        canCreateCatalogItem ? (
-          <CreateButton service={catalogCreateService} to={`/catalog/${selectedKind}/create`}>
-            {catalogCreateLabelForKind(selectedKind, t)}
-          </CreateButton>
-        ) : null
+        canCreateCatalogItem ? <CatalogCreateDropdown enabledServices={enabledServices} /> : null
       }
     >
       <Stack hasGutter>
-        <StackItem>
-          <ListPageToolbar
-            filteredText={data.length === 0 || error || isLoading ? undefined : filteredText}
-            isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
-          >
-            <Toolbar>
-              <ToolbarContent>
-                <ToolbarItem>
-                  <CatalogServiceTierFilter
-                    selected={selectedServiceTier}
-                    typeCounts={typeCounts}
-                    onSelect={(tier) => {
-                      const kind = catalogKindForServiceTier(tier);
-                      if (kind) {
-                        const nextSearch = new URLSearchParams(location.search);
-                        const search = nextSearch.toString();
-                        navigate(
-                          `${catalogItemListPathForKind(kind)}${search ? `?${search}` : ''}`,
-                        );
-                      }
-                    }}
+        {!selectedKind ? (
+          <StackItem>
+            <EmptyState titleText={t('No catalog items found')} headingLevel="h2">
+              <EmptyStateBody>{t('No catalog services are enabled.')}</EmptyStateBody>
+            </EmptyState>
+          </StackItem>
+        ) : (
+          <>
+            <StackItem>
+              <Tabs
+                id={CATALOG_RESOURCE_TABS_ID}
+                activeKey={activeTabKey}
+                onSelect={(_event, tier) => {
+                  if (isCatalogItemKind(String(tier))) {
+                    navigate(catalogItemListPathForKind(tier as CatalogItemKind));
+                  }
+                }}
+                aria-label={t('catalog resource type')}
+                role="region"
+              >
+                {enabledServices.includes(ServiceTier.BMAAS) ? (
+                  <Tab
+                    eventKey={'bm'}
+                    tabContentId={catalogResourceTabPanelId}
+                    title={
+                      <TabTitleText>
+                        {t('Bare Metal Machines')}{' '}
+                        {bmsLoading ? (
+                          <Spinner className="pf-v6-u-ml-xs" size="sm" />
+                        ) : (
+                          <Label isCompact>{typeCounts[ServiceTier.BMAAS]}</Label>
+                        )}
+                      </TabTitleText>
+                    }
                   />
-                </ToolbarItem>
-                {role === 'admin' || role === 'tenant-admin' ? (
-                  <ToolbarItem>
-                    <CatalogPublishedStatusFilter
-                      selected={publishedFilter}
-                      onChange={(value) => setPublishedFilterParam(value ?? '')}
-                    />
-                  </ToolbarItem>
                 ) : null}
-                {role === 'admin' ? (
-                  <ToolbarItem>
-                    <CatalogTenantFilter
-                      selected={tenantFilter}
-                      onChange={(value) => setTenantFilter(value ?? '')}
-                    />
-                  </ToolbarItem>
-                ) : null}
-                <ToolbarItem>
-                  <SearchInput
-                    placeholder={t('Search catalog items')}
-                    value={searchFilter}
-                    onChange={(_event, value) => setSearchFilter(value)}
-                    onClear={() => setSearchFilter('')}
-                    aria-label={t('Filter catalog by keyword')}
-                    isDisabled={isLoading || !hasSuccessfulQuery}
+                {enabledServices.includes(ServiceTier.CAAS) ? (
+                  <Tab
+                    eventKey={'cluster'}
+                    tabContentId={catalogResourceTabPanelId}
+                    title={
+                      <TabTitleText>
+                        {t('Clusters')}{' '}
+                        {clustersLoading ? (
+                          <Spinner className="pf-v6-u-ml-xs" size="sm" />
+                        ) : (
+                          <Label isCompact>{typeCounts[ServiceTier.CAAS]}</Label>
+                        )}
+                      </TabTitleText>
+                    }
                   />
-                </ToolbarItem>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={CATALOG_ITEMS_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
-          </ListPageToolbar>
-        </StackItem>
-        <StackItem>
-          <ListPageBody isLoading={isLoading} error={error}>
-            {!data.length ? (
-              selectedTotalItems === 0 && !isFiltered ? (
-                <EmptyState titleText={t('No catalog items found')} headingLevel="h2">
-                  {enabledServices.length === 0 ? (
-                    <EmptyStateBody>{t('No catalog services are enabled.')}</EmptyStateBody>
-                  ) : (
-                    <EmptyStateBody>{t('No catalog items are available yet.')}</EmptyStateBody>
-                  )}
-                </EmptyState>
-              ) : (
-                <EmptyState titleText={t('No catalog items match your filters')} headingLevel="h2">
-                  <EmptyStateBody>
-                    {t('Try a different service, publish status, tenant, or search term.')}{' '}
-                    <Button variant="link" isInline onClick={clearAllFilters}>
-                      {t('Clear all filters')}
-                    </Button>
-                  </EmptyStateBody>
-                </EmptyState>
-              )
-            ) : viewType === 'cards' ? (
-              <Gallery hasGutter minWidths={{ default: '400px' }} maxWidths={{ default: '400px' }}>
-                {data.map((item) => (
-                  <GalleryItem key={item.id}>
-                    <CatalogItemCard item={item} resourceLookups={resourceLookups} />
-                  </GalleryItem>
-                ))}
-              </Gallery>
-            ) : (
-              <CatalogItemTable items={data} resourceLookups={resourceLookups} />
-            )}
-          </ListPageBody>
-        </StackItem>
+                ) : null}
+                {enabledServices.includes(ServiceTier.VMAAS) ? (
+                  <Tab
+                    eventKey={'vm'}
+                    tabContentId={catalogResourceTabPanelId}
+                    title={
+                      <TabTitleText>
+                        {t('Virtual Machines')}{' '}
+                        {vmsLoading ? (
+                          <Spinner className="pf-v6-u-ml-xs" size="sm" />
+                        ) : (
+                          <Label isCompact>{typeCounts[ServiceTier.VMAAS]}</Label>
+                        )}
+                      </TabTitleText>
+                    }
+                  />
+                ) : null}
+              </Tabs>
+            </StackItem>
+            <StackItem>
+              <TabContent
+                id={catalogResourceTabPanelId}
+                eventKey={activeTabKey}
+                activeKey={activeTabKey}
+                aria-label={t('catalog resource type listing')}
+              >
+                <TabContentBody>
+                  <CatalogPageBody routeKind={selectedKind} />
+                </TabContentBody>
+              </TabContent>
+            </StackItem>
+          </>
+        )}
       </Stack>
     </ListPage>
   );

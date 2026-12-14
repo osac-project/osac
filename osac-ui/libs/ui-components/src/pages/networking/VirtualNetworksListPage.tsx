@@ -1,15 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -50,10 +49,11 @@ export const VirtualNetworksListPage = () => {
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const [stateFilters, toggleStateFilter] = useArrayPageFilter<VirtualNetworkStateFilterValue>(
-    STATE_FILTER_PARAM,
-    isVirtualNetworkStateFilterValue,
-  );
+  const [stateFilters, toggleStateFilter, clearStateFilter] =
+    useArrayPageFilter<VirtualNetworkStateFilterValue>(
+      STATE_FILTER_PARAM,
+      isVirtualNetworkStateFilterValue,
+    );
   const [viewType] = useViewType(VIRTUAL_NETWORKS_VIEW_KEY);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
@@ -67,11 +67,13 @@ export const VirtualNetworksListPage = () => {
     [stateEnumValues, search],
   );
 
-  const { data, isLoading, error } = useListResource(VirtualNetworks, { filter });
-
-  const { data: totalsData, error: totalsError } = useListResource(VirtualNetworks, {
-    limit: 0,
-  });
+  const {
+    data,
+    isLoading: dataLoading,
+    isPlaceholderData,
+    error,
+  } = useListResource(VirtualNetworks, { filter });
+  const isLoading = dataLoading || isPlaceholderData;
 
   const virtualIdsFilter = useMemo(() => {
     if (isLoading || error || !data?.items?.length) {
@@ -133,8 +135,6 @@ export const VirtualNetworksListPage = () => {
   );
 
   const items = data?.items ?? [];
-  const totalItems = totalsData?.total ?? 0;
-  const hasTotals = totalsData !== undefined && !totalsError;
 
   const isFiltered = Boolean(search.trim() || stateEnumValues.length);
   const showEmptyState = !isLoading && !error && items.length === 0;
@@ -152,30 +152,15 @@ export const VirtualNetworksListPage = () => {
     );
   };
 
-  const emptyState =
-    totalItems === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No virtual networks found')} headingLevel="h2">
-        <EmptyStateBody>{t('No virtual networks are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No virtual networks match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different state or search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText = hasTotals
-    ? items.length === totalItems
-      ? t('{{count}} virtual network', { count: totalItems })
-      : t('{{shown}} of {{count}} virtual network', {
-          shown: items.length,
-          count: totalItems,
-        })
-    : undefined;
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No virtual networks found')} headingLevel="h2">
+      <EmptyStateBody>{t('No virtual networks are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No virtual networks match your filters')} headingLevel="h2">
+      <EmptyStateBody>{t('Try a different state or search term.')}</EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <>
@@ -191,35 +176,34 @@ export const VirtualNetworksListPage = () => {
       >
         <Stack hasGutter>
           <StackItem>
-            <ListPageToolbar
-              filteredText={showEmptyState ? undefined : filteredText}
-              isFiltered={isFiltered}
-              onClearAllFilters={clearAllFilters}
-            >
-              <Toolbar>
-                <ToolbarContent>
-                  <ToolbarGroup>
-                    <VirtualNetworkStateFilter
-                      stateFilters={stateFilters}
-                      onToggle={toggleStateFilter}
+            <ListPageToolbar clearAllFilters={clearAllFilters}>
+              <ToolbarContent>
+                <ToolbarGroup>
+                  <VirtualNetworkStateFilter
+                    stateFilters={stateFilters}
+                    onToggle={toggleStateFilter}
+                    onClear={clearStateFilter}
+                  />
+                  <ToolbarFilter
+                    categoryName={t('Search')}
+                    labels={search ? [search] : undefined}
+                    deleteLabel={() => setSearch('')}
+                  >
+                    <DebounceSearchInput
+                      placeholder={t('Search virtual networks')}
+                      value={search}
+                      resetKey={searchResetKey}
+                      onChange={setSearch}
+                      aria-label={t('Search virtual networks')}
                     />
-                    <ToolbarItem>
-                      <DebounceSearchInput
-                        placeholder={t('Search virtual networks')}
-                        value={search}
-                        resetKey={searchResetKey}
-                        onChange={setSearch}
-                        aria-label={t('Search virtual networks')}
-                      />
-                    </ToolbarItem>
-                  </ToolbarGroup>
-                  <ToolbarGroup align={{ default: 'alignEnd' }}>
-                    <ToolbarItem>
-                      <ViewSwitcher pageKey={VIRTUAL_NETWORKS_VIEW_KEY} />
-                    </ToolbarItem>
-                  </ToolbarGroup>
-                </ToolbarContent>
-              </Toolbar>
+                  </ToolbarFilter>
+                </ToolbarGroup>
+                <ToolbarGroup align={{ default: 'alignEnd' }}>
+                  <ToolbarItem>
+                    <ViewSwitcher pageKey={VIRTUAL_NETWORKS_VIEW_KEY} />
+                  </ToolbarItem>
+                </ToolbarGroup>
+              </ToolbarContent>
             </ListPageToolbar>
           </StackItem>
           <StackItem>

@@ -58,7 +58,7 @@ func opExpectProvisioningDisabled(g Gomega, kind string, conditions []metav1.Con
 	g.Expect(jobs).To(BeZero(), "%s CR recorded a networking job although provider networking is disabled", kind)
 }
 
-var _ = Describe("Networking with operator", Label(networkingOperatorLabel), func() {
+var _ = Describe("Networking with operator", Label(networkingOperatorLabel, "area:networking"), func() {
 	var c ndClients
 
 	BeforeEach(func(ctx context.Context) {
@@ -353,7 +353,7 @@ var _ = Describe("Networking with operator", Label(networkingOperatorLabel), fun
 				Object: publicv1.ExternalIP_builder{
 					Metadata: publicv1.Metadata_builder{Name: ndUniqueName("op-eip")}.Build(),
 					Spec: publicv1.ExternalIPSpec_builder{
-						Pool: publicv1.ExternalIPPoolReference_builder{Id: poolID}.Build(),
+						Pool: publicv1.ExternalIPPoolReference_builder{Id: poolID, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())

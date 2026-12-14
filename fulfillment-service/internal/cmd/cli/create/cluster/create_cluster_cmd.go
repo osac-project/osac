@@ -34,9 +34,11 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/clusterversions"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/fieldutil"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/metautil"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/netutil"
+	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/create/templateutil"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/lookup"
 	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	"github.com/osac-project/osac/fulfillment-service/internal/exit"
@@ -256,7 +258,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	// Resolve the version reference to a ClusterVersion metadata.name:
 	if c.args.version != "" {
-		version, err := c.findVersion(ctx)
+		version, err := clusterversions.Find(ctx, c.clusterVersionsClient, c.console, c.args.version)
 		if err != nil {
 			return err
 		}
@@ -265,7 +267,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	if c.args.catalogItem != "" {
 		// Catalog item path: resolve an ID or visible name, then skip template lookup (per D-04).
-		catalogItem, err := lookup.Find(c.args.catalogItem, "cluster catalog item",
+		catalogItem, err := lookup.FindScopedOrShared(ctx, c.args.catalogItem, "cluster catalog item",
 			func(filter string, limit int32) ([]*publicv1.ClusterCatalogItem, error) {
 				response, err := c.catalogItemsClient.List(ctx, publicv1.ClusterCatalogItemsListRequest_builder{
 					Filter: proto.String(filter),
@@ -280,7 +282,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		specBuilder := publicv1.ClusterSpec_builder{
-			CatalogItem: &publicv1.ClusterCatalogItemReference{Id: catalogItem.GetId()},
+			CatalogItem: &publicv1.ClusterCatalogItemReference{
+				Id: catalogItem.GetId(), Tenant: catalogItem.GetMetadata().GetTenant(),
+			},
 		}
 		if err := c.applyOptionalSpecFields(&specBuilder); err != nil {
 			return err
@@ -323,7 +327,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	// Build the cluster spec:
 	specBuilder := publicv1.ClusterSpec_builder{
-		Template:           &publicv1.ClusterTemplateReference{Id: template.GetId()},
+		Template:           &publicv1.ClusterTemplateReference{Id: template.GetId(), Tenant: template.GetMetadata().GetTenant()},
 		TemplateParameters: templateParameterValues,
 	}
 	if err := c.applyOptionalSpecFields(&specBuilder); err != nil {
@@ -410,111 +414,37 @@ func (c *runnerContext) createCluster(ctx context.Context, spec *publicv1.Cluste
 	return nil
 }
 
-// findTemplate finds a cluster template by identifier or name using a server-side filter. If there is
-// exactly one match it returns it. If there are multiple matches it displays them to the user and returns an error. If
-// there are no matches it displays available templates and returns an error.
-func (c *runnerContext) findTemplate(ctx context.Context) (result *publicv1.ClusterTemplate, err error) {
-	// Try to find the template by identifier or name using a filter:
-	filter := fmt.Sprintf(
-		"this.id == %[1]q || this.metadata.name == %[1]q",
+// findTemplate finds a cluster template by identifier or name. It shares the
+// selected-tenant-or-shared lookup, conflict, and suggestion behavior with the
+// compute-instance template path.
+func (c *runnerContext) findTemplate(ctx context.Context) (*publicv1.ClusterTemplate, error) {
+	return templateutil.FindScopedOrShared(
+		ctx,
 		c.args.template,
-	)
-	response, err := c.templatesClient.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
-		Filter: proto.String(filter),
-		Limit:  proto.Int32(10),
-	}.Build())
-	if err != nil {
-		return nil, fmt.Errorf("failed to list templates: %w", err)
-	}
-	total := response.GetTotal()
-	matches := response.GetItems()
-
-	// If there is exactly one match, use it:
-	if len(matches) == 1 {
-		result = matches[0]
-		return
-	}
-
-	// If there are multiple matches, display them and advise to use the identifier:
-	if len(matches) > 1 {
-		c.console.Render(ctx, "template_conflict.txt", map[string]any{
-			"Matches": matches,
-			"Ref":     c.args.template,
-			"Total":   total,
-		})
-		err = exit.Error(1)
-		return
-	}
-
-	// If we are here then no matches were found, we will show to the user some of the available templates:
-	response, err = c.templatesClient.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
-		Limit: proto.Int32(10),
-	}.Build())
-	if err != nil {
-		return nil, fmt.Errorf("failed to list templates: %w", err)
-	}
-	examples := response.GetItems()
-	c.console.Render(ctx, "template_not_found.txt", map[string]any{
-		"Examples": examples,
-		"Ref":      c.args.template,
-	})
-	err = exit.Error(1)
-	return
-}
-
-// findVersion finds a cluster version by metadata.name or spec.version. If the reference matches a metadata.name and a
-// spec.version of different versions, the metadata.name match takes precedence. If no match is found it displays
-// available versions and returns an error.
-func (c *runnerContext) findVersion(ctx context.Context) (result *publicv1.ClusterVersion, err error) {
-	// Try to find the version by metadata.name or spec.version using a filter:
-	filter := fmt.Sprintf(
-		"this.metadata.name == %[1]q || this.spec.version == %[1]q",
-		c.args.version,
-	)
-	// At most 2 matches: one by metadata.name + one by spec.version (both are unique per tenant).
-	response, err := c.clusterVersionsClient.List(ctx, publicv1.ClusterVersionsListRequest_builder{
-		Filter: proto.String(filter),
-		Limit:  proto.Int32(2),
-	}.Build())
-	if err != nil {
-		return nil, fmt.Errorf("failed to list cluster versions: %w", err)
-	}
-	matches := response.GetItems()
-
-	// If there is exactly one match, use it:
-	if len(matches) == 1 {
-		result = matches[0]
-		return
-	}
-
-	// If there are two matches, one matched by metadata.name and one by spec.version. The metadata.name match takes
-	// precedence:
-	if len(matches) == 2 {
-		for _, m := range matches {
-			if m.GetMetadata().GetName() == c.args.version {
-				result = m
-				return
+		func(filter string, limit int32) ([]*publicv1.ClusterTemplate, int32, error) {
+			response, err := c.templatesClient.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+				Filter: proto.String(filter),
+				Limit:  proto.Int32(limit),
+			}.Build())
+			if err != nil {
+				return nil, 0, err
 			}
-		}
-		// Both matched but neither has metadata.name == ref; fall back to the first match:
-		result = matches[0]
-		return
-	}
-
-	// If we are here then no matches were found, we will show to the user some of the available versions:
-	response, err = c.clusterVersionsClient.List(ctx, publicv1.ClusterVersionsListRequest_builder{
-		Limit: proto.Int32(10),
-	}.Build())
-	if err != nil {
-		return nil, fmt.Errorf("failed to list cluster versions: %w", err)
-	}
-	examples := response.GetItems()
-	c.console.Render(ctx, "version_not_found.txt", map[string]any{
-		"Examples": examples,
-		"Ref":      c.args.version,
-	})
-	err = exit.Error(1)
-	return
+			return response.GetItems(), response.GetTotal(), nil
+		},
+		func(ctx context.Context, matches []*publicv1.ClusterTemplate, total int32) {
+			c.console.Render(ctx, "template_conflict.txt", map[string]any{
+				"Matches": matches,
+				"Ref":     c.args.template,
+				"Total":   total,
+			})
+		},
+		func(ctx context.Context, examples []*publicv1.ClusterTemplate) {
+			c.console.Render(ctx, "template_not_found.txt", map[string]any{
+				"Examples": examples,
+				"Ref":      c.args.template,
+			})
+		},
+	)
 }
 
 // parseTemplateParameters parses the '--template-parameter' and '--template-parameter-file' flags into a map of
@@ -993,9 +923,9 @@ func parseClusterNodeSetFlag(s string) (string, *publicv1.ClusterNodeSet, error)
 	}
 
 	if bmitName := values["baremetal-instance-type"]; bmitName != "" {
-		builder.BaremetalInstanceType = publicv1.BareMetalInstanceTypeReference_builder{
-			Name: bmitName, Tenant: auth.SharedTenant, Shared: true,
-		}.Build()
+		builder.BareMetal = publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
+			Name: bmitName, Tenant: auth.SharedTenant,
+		}.Build()}.Build()
 	}
 
 	return name, builder.Build(), nil

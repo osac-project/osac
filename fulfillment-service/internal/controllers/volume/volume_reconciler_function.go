@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"slices"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -42,6 +43,15 @@ import (
 )
 
 const objectPrefix = "vol-"
+
+// requeueOwnerHubDelay is the retry delay used while the owning workload's
+// hub cannot be resolved yet.
+const requeueOwnerHubDelay = time.Second
+
+// errOwnerScopeMismatch signals that a volume's owner belongs to another
+// tenant or project. The condition is permanent, so the reconcile marks the
+// volume FAILED instead of requeueing.
+var errOwnerScopeMismatch = errors.New("volume owner belongs to a different tenant or project")
 
 // FunctionBuilder contains the data and logic needed to build a function that
 // reconciles volumes. It follows the same builder pattern as other reconciler
@@ -188,6 +198,10 @@ func (t *task) update(ctx context.Context) error {
 
 	hubJustSelected := t.volume.GetStatus().GetHub() == ""
 	if err := t.selectHub(ctx); err != nil {
+		if errors.Is(err, errOwnerScopeMismatch) {
+			t.setFailed(err)
+			return nil
+		}
 		return err
 	}
 	t.volume.GetStatus().SetHub(t.hubId)
@@ -261,7 +275,7 @@ func (t *task) setDefaults() {
 		t.volume.SetStatus(&privatev1.VolumeStatus{})
 	}
 	if t.volume.GetStatus().GetState() == privatev1.VolumeState_VOLUME_STATE_UNSPECIFIED {
-		t.volume.GetStatus().SetState(privatev1.VolumeState_VOLUME_STATE_CREATING)
+		t.volume.GetStatus().SetState(privatev1.VolumeState_VOLUME_STATE_PENDING)
 		t.volume.GetStatus().SetStateTransitionTime(controllers.NowTruncated())
 	}
 }
@@ -328,21 +342,35 @@ func (t *task) delete(ctx context.Context) (err error) {
 	return controllers.RequeueAfterKubernetesDeletion("volume")
 }
 
-// selectHub assigns a hub to the volume. Unlike resources that inherit their
-// hub from a parent (e.g. NATGateway inherits from VirtualNetwork), volumes
-// are independent, so the reconciler picks a hub randomly from the available
-// hubs (same as ComputeInstance).
+// selectHub assigns a hub to the volume. A volume whose owner is a
+// ComputeInstance inherits the hub of the owning instance — its Volume CR is
+// co-located with the owner's CR — and the reconcile fails closed while the
+// owner's hub cannot be resolved; any hub supplied by the writer is ignored
+// for such owners. For every other volume — an owner kind whose hub cannot
+// be calculated, or no owner at all — a hub supplied by the writer is
+// trusted; without one, the reconciler picks a hub randomly from the
+// available hubs (same as ComputeInstance).
 func (t *task) selectHub(ctx context.Context) error {
 	t.hubId = t.volume.GetStatus().GetHub()
 	if t.hubId == "" {
-		response, err := t.r.hubsClient.List(ctx, privatev1.HubsListRequest_builder{}.Build())
-		if err != nil {
-			return err
+		if owner := t.volume.GetSpec().GetComputeInstance(); owner != nil {
+			hubId, err := t.ownerHub(ctx, owner)
+			if err != nil {
+				return err
+			}
+			t.hubId = hubId
+		} else if supplied := t.volume.GetSpec().GetSuppliedHub(); supplied != "" {
+			t.hubId = supplied
+		} else {
+			response, err := t.r.hubsClient.List(ctx, privatev1.HubsListRequest_builder{}.Build())
+			if err != nil {
+				return err
+			}
+			if response == nil || len(response.Items) == 0 {
+				return errors.New("no hubs available")
+			}
+			t.hubId = response.Items[rand.IntN(len(response.Items))].GetId()
 		}
-		if response == nil || len(response.Items) == 0 {
-			return errors.New("no hubs available")
-		}
-		t.hubId = response.Items[rand.IntN(len(response.Items))].GetId()
 	}
 	t.r.logger.DebugContext(
 		ctx,
@@ -356,6 +384,45 @@ func (t *task) selectHub(ctx context.Context) error {
 	t.hubNamespace = hubEntry.Namespace
 	t.hubClient = hubEntry.Client
 	return nil
+}
+
+// ownerHub resolves the hub of the ComputeInstance that owns the volume. It
+// returns a retryable error — the reconcile is requeued — when the owner
+// cannot be fetched or has no hub assigned yet. An owner that belongs to a
+// different tenant or project than the volume fails the reconcile
+// permanently: the mismatch never resolves on retry.
+func (t *task) ownerHub(ctx context.Context, owner *privatev1.ComputeInstanceLocalReference) (string, error) {
+	if t.r.computeInstancesClient == nil {
+		return "", fmt.Errorf("ComputeInstances client is required to resolve the owning workload %q", owner.GetId())
+	}
+	response, err := t.r.computeInstancesClient.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{
+		Id: owner.GetId(),
+	}.Build())
+	if err != nil {
+		return "", controllers.RequeueAfter(
+			fmt.Errorf("failed to get the owning compute instance %q: %w", owner.GetId(), err),
+			requeueOwnerHubDelay,
+		)
+	}
+	instance := response.GetObject()
+	if instance.GetMetadata().GetTenant() != t.volume.GetMetadata().GetTenant() ||
+		instance.GetMetadata().GetProject() != t.volume.GetMetadata().GetProject() {
+		return "", fmt.Errorf(
+			"%w: owning compute instance %q belongs to tenant %q (project %q), but the volume belongs to tenant %q (project %q)",
+			errOwnerScopeMismatch,
+			owner.GetId(),
+			instance.GetMetadata().GetTenant(), instance.GetMetadata().GetProject(),
+			t.volume.GetMetadata().GetTenant(), t.volume.GetMetadata().GetProject(),
+		)
+	}
+	hubId := instance.GetStatus().GetHub()
+	if hubId == "" {
+		return "", controllers.RequeueAfter(
+			fmt.Errorf("owning compute instance %q has no hub assigned", owner.GetId()),
+			requeueOwnerHubDelay,
+		)
+	}
+	return hubId, nil
 }
 
 func (t *task) getHub(ctx context.Context) error {
@@ -438,6 +505,10 @@ func (t *task) setFailed(err error) {
 
 // buildSpec maps the proto VolumeSpec to the osac-operator CRD VolumeSpec.
 // Access mode is converted from the proto enum to the CRD typed string.
+// disk_key is projected so the Volume controller can derive the DataVolume
+// name with the owner arm; supplied_hub is deliberately not projected — it
+// is fulfillment-internal routing input, consumed by hub selection, and the
+// operator never reads it.
 func (t *task) buildSpec() osacv1alpha1.VolumeSpec {
 	var topology *osacv1alpha1.VolumeTopology
 	if source := t.volume.GetSpec().GetTopology(); source != nil {
@@ -449,10 +520,52 @@ func (t *task) buildSpec() osacv1alpha1.VolumeSpec {
 	}
 
 	return osacv1alpha1.VolumeSpec{
-		StorageTier: t.volume.GetSpec().GetStorageTier(),
-		SizeGiB:     t.volume.GetSpec().GetSizeGib(),
-		AccessMode:  protoAccessModeToCRD(t.volume.GetSpec().GetAccessMode()),
-		Topology:    topology,
+		StorageTier:     t.volume.GetSpec().GetStorageTier(),
+		SizeGiB:         t.volume.GetSpec().GetSizeGib(),
+		AccessMode:      protoAccessModeToCRD(t.volume.GetSpec().GetAccessMode()),
+		Topology:        topology,
+		ComputeInstance: protoComputeInstanceRefToCRD(t.volume.GetSpec().GetComputeInstance()),
+		Cluster:         protoClusterRefToCRD(t.volume.GetSpec().GetCluster()),
+		DiskKey:         t.volume.GetSpec().GetDiskKey(),
+		DiskImage:       protoDiskImageToCRD(t.volume.GetSpec().GetDiskImage()),
+	}
+}
+
+// protoComputeInstanceRefToCRD converts the proto ComputeInstanceLocalReference to
+// the CRD ComputeInstanceLocalReference, carrying the reference verbatim.
+func protoComputeInstanceRefToCRD(source *privatev1.ComputeInstanceLocalReference) *osacv1alpha1.ComputeInstanceLocalReference {
+	if source == nil {
+		return nil
+	}
+	return &osacv1alpha1.ComputeInstanceLocalReference{
+		ID:   source.GetId(),
+		Name: source.GetName(),
+	}
+}
+
+// protoClusterRefToCRD converts the proto ClusterLocalReference to the CRD
+// ClusterLocalReference, carrying the reference verbatim.
+func protoClusterRefToCRD(source *privatev1.ClusterLocalReference) *osacv1alpha1.ClusterLocalReference {
+	if source == nil {
+		return nil
+	}
+	return &osacv1alpha1.ClusterLocalReference{
+		ID:   source.GetId(),
+		Name: source.GetName(),
+	}
+}
+
+// protoDiskImageToCRD converts the proto DiskImageReference to the CRD
+// DiskImageReference. The legacy `shared` selector is not projected: it is
+// stripped before the record is persisted, so it is always false here.
+func protoDiskImageToCRD(source *privatev1.DiskImageReference) *osacv1alpha1.DiskImageReference {
+	if source == nil {
+		return nil
+	}
+	return &osacv1alpha1.DiskImageReference{
+		ID:      source.GetId(),
+		Name:    source.GetName(),
+		Project: source.GetProject(),
 	}
 }
 

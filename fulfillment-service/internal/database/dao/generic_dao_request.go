@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -47,6 +48,51 @@ type request[O Object] struct {
 	}
 }
 
+func (r *request[O]) setLocalVariables(ctx context.Context) error {
+	// A callback may perform a nested write in this transaction. Prepare all values
+	// first so the outer write's settings are applied after any nested writes.
+	type setting struct{ name, value string }
+	settings := make([]setting, 0, len(r.dao.localVariables))
+	for _, variable := range r.dao.localVariables {
+		name := "osac." + variable.name
+		value, err := variable.value(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to evaluate local variable %q: %w", name, err)
+		}
+
+		data, err := r.marshalLocalVariable(value)
+		if err != nil {
+			return fmt.Errorf("failed to encode local variable %q: %w", name, err)
+		}
+		settings = append(settings, setting{name: name, value: string(data)})
+	}
+	for _, setting := range settings {
+		_, err := r.tx.Exec(ctx, "select set_config($1, $2, true)", setting.name, setting.value)
+		if err != nil {
+			return fmt.Errorf("failed to set local variable %q: %w", setting.name, err)
+		}
+	}
+	return nil
+}
+
+func (r *request[O]) marshalLocalVariable(value any) ([]byte, error) {
+	// An empty string clears any previous value, unlike explicit JSON null.
+	reflected := reflect.ValueOf(value)
+	if value == nil || (reflected.Kind() == reflect.Pointer && reflected.IsNil()) {
+		return nil, nil
+	}
+	if message, ok := value.(proto.Message); ok {
+		if !message.ProtoReflect().IsValid() {
+			return nil, nil
+		}
+		return r.dao.marshalOptions.Marshal(message)
+	}
+	if reflected.Kind() == reflect.String {
+		return []byte(reflected.String()), nil
+	}
+	return json.Marshal(value)
+}
+
 type archiveArgs struct {
 	id              string
 	creationTs      time.Time
@@ -55,6 +101,7 @@ type archiveArgs struct {
 	tenant          string
 	project         string
 	name            string
+	description     *string
 	labelsData      []byte
 	annotationsData []byte
 	version         int32
@@ -70,6 +117,7 @@ type storedObject struct {
 	creator         string
 	tenant          string
 	project         string
+	description     *string
 	labelsData      []byte
 	annotationsData []byte
 	version         int32
@@ -100,6 +148,7 @@ func (r *request[O]) objectFromRow(row storedObject) (O, error) {
 		name:        row.name,
 		labels:      labels,
 		annotations: annotations,
+		description: row.description,
 		version:     row.version,
 	}))
 	object.SetId(row.id)
@@ -118,6 +167,7 @@ func (r *request[O]) archive(ctx context.Context, args archiveArgs) error {
 			creator,
 			tenant,
 			project,
+			description,
 			labels,
 			annotations,
 			version,
@@ -133,7 +183,8 @@ func (r *request[O]) archive(ctx context.Context, args archiveArgs) error {
 			$8,
 			$9,
 			$10,
-			$11
+			$11,
+			$12
 		)
 		`,
 		r.dao.table,
@@ -149,6 +200,7 @@ func (r *request[O]) archive(ctx context.Context, args archiveArgs) error {
 		args.creator,
 		args.tenant,
 		args.project,
+		args.description,
 		args.labelsData,
 		args.annotationsData,
 		args.version,
@@ -245,7 +297,8 @@ func (r *request[O]) addVisibilityFilter(ctx context.Context) (result bool, err 
 
 	// If the visibility is unrestricted, it means that the user has permission to see all tenants and projects,
 	// so we don't need to apply any filtering:
-	if r.visibility.IsTotal() {
+	if r.visibility.GrantsAllProjects() {
+		r.addSystemProjectExclusion()
 		result = true
 		return
 	}
@@ -338,8 +391,37 @@ func (r *request[O]) addVisibilityFilter(ctx context.Context) (result bool, err 
 	result = filters > 0
 	if !result {
 		r.sql.filter.Reset()
+	} else {
+		r.addSystemProjectExclusion()
 	}
 	return
+}
+
+// metadataDescription preserves optional description presence. A nil metadata
+// message or an unset field maps to nil, while an explicitly empty string maps
+// to a non-nil pointer to the empty string.
+func metadataDescription(metadata metadataIface) *string {
+	if metadata == nil || !metadata.HasDescription() {
+		return nil
+	}
+	description := metadata.GetDescription()
+	return &description
+}
+
+func (r *request[O]) addSystemProjectExclusion() {
+	if !r.visibility.HidesSystemProjects() {
+		return
+	}
+	if r.sql.filter.Len() > 0 {
+		r.sql.filter.WriteString(" and ")
+	}
+	index := len(r.sql.params) + 1
+	r.sql.params = append(r.sql.params, auth.SharedTenant, auth.SystemTenant, auth.SystemProjectName)
+	fmt.Fprintf(&r.sql.filter, "not (tenant not in ($%d, $%d) and (project <@ $%d::ltree", index, index+1, index+2)
+	if r.dao.table == "projects" {
+		fmt.Fprintf(&r.sql.filter, " or (project = ''::ltree and name = $%d::ltree)", index+2)
+	}
+	r.sql.filter.WriteString("))")
 }
 
 type makeMetadataArgs struct {
@@ -350,6 +432,7 @@ type makeMetadataArgs struct {
 	tenant      string
 	project     string
 	name        string
+	description *string
 	labels      map[string]string
 	annotations map[string]string
 	version     int32
@@ -368,6 +451,9 @@ func (r *request[O]) makeMetadata(args makeMetadataArgs) metadataIface {
 	result.SetCreator(args.creator)
 	result.SetTenant(args.tenant)
 	result.SetProject(args.project)
+	if args.description != nil {
+		result.SetDescription(*args.description)
+	}
 	result.SetLabels(args.labels)
 	result.SetAnnotations(args.annotations)
 	result.SetVersion(args.version)

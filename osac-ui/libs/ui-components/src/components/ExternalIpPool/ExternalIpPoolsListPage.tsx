@@ -1,15 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -48,10 +47,11 @@ export const ExternalIpPoolsListPage = () => {
   const { t } = useTranslation();
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
-  const [stateFilters, toggleStateFilter] = useArrayPageFilter<ExternalIpPoolStateFilterValue>(
-    STATE_FILTER_PARAM,
-    isExternalIpPoolStateFilterValue,
-  );
+  const [stateFilters, toggleStateFilter, clearStateFilter] =
+    useArrayPageFilter<ExternalIpPoolStateFilterValue>(
+      STATE_FILTER_PARAM,
+      isExternalIpPoolStateFilterValue,
+    );
   const [viewType] = useViewType(EXTERNAL_IP_POOLS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
 
@@ -65,15 +65,15 @@ export const ExternalIpPoolsListPage = () => {
     [stateEnumValues, search],
   );
 
-  const { data, isLoading, error } = useListResource(ExternalIPPools, { filter });
-
-  const { data: totalsData, error: totalsError } = useListResource(ExternalIPPools, {
-    limit: 0,
-  });
+  const {
+    data,
+    isLoading: dataLoading,
+    isPlaceholderData,
+    error,
+  } = useListResource(ExternalIPPools, { filter });
 
   const items = data?.items ?? [];
-  const totalItems = totalsData?.total ?? 0;
-  const hasTotals = totalsData !== undefined && !totalsError;
+  const isLoading = dataLoading || isPlaceholderData;
 
   const isFiltered = Boolean(search || stateEnumValues.length);
   const showEmptyState = !isLoading && !error && items.length === 0;
@@ -91,30 +91,15 @@ export const ExternalIpPoolsListPage = () => {
     );
   };
 
-  const emptyState =
-    items.length === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No external IP pools found')} headingLevel="h2">
-        <EmptyStateBody>{t('No external IP pools are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No external IP pools match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different state, or search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText = hasTotals
-    ? items.length === totalItems
-      ? t('{{count}} external IP pool', { count: totalItems })
-      : t('{{shown}} of {{total}} external IP pools', {
-          shown: items.length,
-          total: totalItems,
-        })
-    : undefined;
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No external IP pools found')} headingLevel="h2">
+      <EmptyStateBody>{t('No external IP pools are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No external IP pools match your filters')} headingLevel="h2">
+      <EmptyStateBody>{t('Try a different state, or search term.')}</EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <ListPage
@@ -129,35 +114,34 @@ export const ExternalIpPoolsListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            filteredText={showEmptyState ? undefined : filteredText}
-            isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
-          >
-            <Toolbar>
-              <ToolbarContent>
-                <ToolbarGroup>
-                  <ExternalIpPoolStateFilter
-                    stateFilters={stateFilters}
-                    onToggle={toggleStateFilter}
+          <ListPageToolbar clearAllFilters={clearAllFilters}>
+            <ToolbarContent>
+              <ToolbarGroup>
+                <ExternalIpPoolStateFilter
+                  stateFilters={stateFilters}
+                  onToggle={toggleStateFilter}
+                  onClear={clearStateFilter}
+                />
+                <ToolbarFilter
+                  categoryName={t('Search')}
+                  labels={search ? [search] : undefined}
+                  deleteLabel={() => setSearch('')}
+                >
+                  <DebounceSearchInput
+                    placeholder={t('Search external IP pools')}
+                    value={search}
+                    onChange={(v) => setSearch(v)}
+                    resetKey={searchResetKey}
+                    aria-label={t('Search external IP pools')}
                   />
-                  <ToolbarItem>
-                    <DebounceSearchInput
-                      placeholder={t('Search external IP pools')}
-                      value={search}
-                      onChange={(v) => setSearch(v)}
-                      resetKey={searchResetKey}
-                      aria-label={t('Search external IP pools')}
-                    />
-                  </ToolbarItem>
-                </ToolbarGroup>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={EXTERNAL_IP_POOLS_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
+                </ToolbarFilter>
+              </ToolbarGroup>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
+                <ToolbarItem>
+                  <ViewSwitcher pageKey={EXTERNAL_IP_POOLS_VIEW_KEY} />
+                </ToolbarItem>
+              </ToolbarGroup>
+            </ToolbarContent>
           </ListPageToolbar>
         </StackItem>
         <StackItem>

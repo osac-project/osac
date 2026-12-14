@@ -66,7 +66,7 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 
 	client := publicv1.NewSecretsClient(conn)
 
-	matched, err := lookup.Find(ref, "secret", func(filter string, limit int32) ([]*publicv1.Secret, error) {
+	matched, err := lookup.FindScoped(ctx, ref, "secret", func(filter string, limit int32) ([]*publicv1.Secret, error) {
 		resp, err := client.List(ctx, publicv1.SecretsListRequest_builder{
 			Filter: proto.String(filter),
 			Limit:  proto.Int32(limit),
@@ -162,6 +162,8 @@ func formatSecretType(value publicv1.SecretType) string {
 		return "Kubeconfig"
 	case publicv1.SecretType_SECRET_TYPE_USER_DATA:
 		return "User Data"
+	case publicv1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA:
+		return "Windows User Data"
 	case publicv1.SecretType_SECRET_TYPE_OPAQUE:
 		return "Opaque"
 	case publicv1.SecretType_SECRET_TYPE_VALUE:

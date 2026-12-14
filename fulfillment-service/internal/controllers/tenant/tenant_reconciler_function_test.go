@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	vaultapi "github.com/hashicorp/vault/api"
@@ -270,11 +271,71 @@ var _ = Describe("IDP Sync", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		reconciler = &function{
-			logger:        logger,
-			idpManager:    idpManager,
+			logger:      logger,
+			idpManager:  idpManager,
+			usersClient: testBreakGlassUsersClient{}, roleBindingsClient: testBreakGlassBindingsClient{},
 			secretsClient: testBreakGlassSecretsClient(),
 		}
 	})
+
+	It("retries system project creation without repeating tenant identity setup", func() {
+		projectCreator := NewMockProjectsClient(ctrl)
+		tenants := &readinessTenantsClient{}
+		reconciler.systemProjectCreator = projectCreator
+		reconciler.tenantsClient = tenants
+		reconciler.maskCalculator = masks.NewCalculator().Build()
+		tenant := privatev1.Tenant_builder{
+			Id: "tenant-id",
+			Metadata: privatev1.Metadata_builder{
+				Name: "test-org", Tenant: "test-org",
+				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+			}.Build(),
+		}.Build()
+		mockClient.EXPECT().CreateTenant(gomock.Any(), gomock.Any()).Return(&idp.Tenant{Name: "test-org"}, nil)
+		mockClient.EXPECT().CreateUser(gomock.Any(), "test-org", gomock.Any()).Return(&idp.User{ID: "user-123"}, nil)
+		mockClient.EXPECT().AssignIdpManagerPermissions(gomock.Any(), "user-123").Return(nil)
+		gomock.InOrder(
+			projectCreator.EXPECT().Create(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, req *privatev1.ProjectsCreateRequest, _ ...grpc.CallOption) (*privatev1.ProjectsCreateResponse, error) {
+					metadata := req.GetObject().GetMetadata()
+					Expect(metadata.GetTenant()).To(Equal("test-org"))
+					Expect(metadata.GetName()).To(Equal("system"))
+					Expect(metadata.GetProject()).To(BeEmpty())
+					return nil, grpcstatus.Error(grpccodes.Unavailable, "temporary test failure")
+				}),
+			projectCreator.EXPECT().Create(gomock.Any(), gomock.Any()).Return(&privatev1.ProjectsCreateResponse{}, nil),
+		)
+
+		Expect(controllers.IsRequeueable(reconciler.Run(ctx, tenant))).To(BeTrue())
+		Expect(tenants.updates).To(HaveLen(1))
+		pending := tenants.updates[0].GetObject()
+		Expect(pending.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_PENDING))
+		Expect(pending.GetStatus().GetIdpTenantName()).To(Equal("test-org"))
+
+		Expect(reconciler.Run(ctx, pending)).To(Succeed())
+		Expect(tenants.updates).To(HaveLen(2))
+		Expect(tenants.updates[1].GetObject().GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+	})
+
+	DescribeTable("does not provision projects for built-in tenants",
+		func(name string) {
+			reconciler.systemProjectCreator = NewMockProjectsClient(ctrl)
+			reconciler.tenantsClient = &readinessTenantsClient{}
+			reconciler.maskCalculator = masks.NewCalculator().Build()
+			tenant := privatev1.Tenant_builder{
+				Id: name,
+				Metadata: privatev1.Metadata_builder{
+					Name: name, Tenant: name,
+					Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+				}.Build(),
+				Status: privatev1.TenantStatus_builder{IdpTenantName: name}.Build(),
+			}.Build()
+			Expect(reconciler.Run(ctx, tenant)).To(Succeed())
+			Expect(tenant.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+		},
+		Entry("shared", auth.SharedTenant),
+		Entry("global system", auth.SystemTenant),
+	)
 
 	It("should sync tenant to IDP successfully", func() {
 		tenant := privatev1.Tenant_builder{
@@ -326,7 +387,6 @@ var _ = Describe("IDP Sync", func() {
 		Expect(tenant.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 		Expect(tenant.GetStatus().GetIdpTenantName()).To(Equal("test-org"))
 		Expect(tenant.GetStatus().GetBreakGlassUserId()).To(Equal("user-123"))
-		Expect(tenant.GetStatus().HasBreakGlassCredentials()).To(BeFalse())
 	})
 
 	It("should set state to PENDING before sync", func() {
@@ -335,12 +395,6 @@ var _ = Describe("IDP Sync", func() {
 				Name:       "test-org",
 				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
 				Tenant:     "tenant-1",
-			}.Build(),
-			Status: privatev1.TenantStatus_builder{
-				BreakGlassCredentials: privatev1.BreakGlassCredentials_builder{
-					Username: "test-org-osac-break-glass",
-					Password: testPreGeneratedPassword,
-				}.Build(),
 			}.Build(),
 		}.Build()
 
@@ -430,8 +484,9 @@ var _ = Describe("IDP Sync", func() {
 	It("should persist the break-glass reference and IDP failure message when retrying", func() {
 		var updateRequest *privatev1.TenantsUpdateRequest
 		reconciler = &function{
-			logger:         logger,
-			idpManager:     idpManager,
+			logger:      logger,
+			idpManager:  idpManager,
+			usersClient: testBreakGlassUsersClient{}, roleBindingsClient: testBreakGlassBindingsClient{},
 			secretsClient:  testBreakGlassSecretsClient(),
 			maskCalculator: masks.NewCalculator().Build(),
 			tenantsClient: finalizerClient{update: func(req *privatev1.TenantsUpdateRequest) (*privatev1.TenantsUpdateResponse, error) {
@@ -467,19 +522,13 @@ var _ = Describe("IDP Sync", func() {
 		))
 	})
 
-	It("should create builtin tenants as disabled", func() {
+	It("should create the shared tenant as disabled", func() {
 		tenant := privatev1.Tenant_builder{
 			Id: "org-shared",
 			Metadata: privatev1.Metadata_builder{
 				Name:       auth.SharedTenant,
 				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
 				Tenant:     "tenant-1",
-			}.Build(),
-			Status: privatev1.TenantStatus_builder{
-				BreakGlassCredentials: privatev1.BreakGlassCredentials_builder{
-					Username: auth.SharedTenant + "-osac-break-glass",
-					Password: testPreGeneratedPassword,
-				}.Build(),
 			}.Build(),
 		}.Build()
 
@@ -505,54 +554,6 @@ var _ = Describe("IDP Sync", func() {
 		Expect(tenant.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 		Expect(tenant.GetStatus().GetBreakGlassUserId()).To(BeEmpty())
 		Expect(tenant.GetSpec().GetBreakGlassCredentialsSecret()).To(BeNil())
-	})
-
-	It("should create system tenant as disabled", func() {
-		tenant := privatev1.Tenant_builder{
-			Id: "org-system",
-			Metadata: privatev1.Metadata_builder{
-				Name:       auth.SystemTenant,
-				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
-				Tenant:     "tenant-1",
-			}.Build(),
-			Status: privatev1.TenantStatus_builder{
-				BreakGlassCredentials: privatev1.BreakGlassCredentials_builder{
-					Username: auth.SystemTenant + "-osac-break-glass",
-					Password: testPreGeneratedPassword,
-				}.Build(),
-			}.Build(),
-		}.Build()
-
-		mockClient.EXPECT().
-			CreateTenant(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(ctx context.Context, org *idp.Tenant) (*idp.Tenant, error) {
-				Expect(org.Name).To(Equal(auth.SystemTenant))
-				Expect(org.Enabled).To(BeFalse())
-				return &idp.Tenant{
-					Name:    auth.SystemTenant,
-					Enabled: false,
-				}, nil
-			}).
-			Times(1)
-
-		mockClient.EXPECT().
-			CreateUser(gomock.Any(), auth.SystemTenant, gomock.Any()).
-			Return(&idp.User{ID: "user-system"}, nil).
-			Times(1)
-
-		mockClient.EXPECT().
-			AssignIdpManagerPermissions(gomock.Any(), "user-system").
-			Return(nil).
-			Times(1)
-
-		task := &task{
-			r:      reconciler,
-			tenant: tenant,
-		}
-
-		err := task.update(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(tenant.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
 	})
 
 	It("should restore SYNCED without re-creating when IDP tenant already exists", func() {
@@ -601,12 +602,6 @@ var _ = Describe("IDP Sync", func() {
 					"example.com",
 					"corp.example.org",
 				},
-			}.Build(),
-			Status: privatev1.TenantStatus_builder{
-				BreakGlassCredentials: privatev1.BreakGlassCredentials_builder{
-					Username: "domain-org-osac-break-glass",
-					Password: testPreGeneratedPassword,
-				}.Build(),
 			}.Build(),
 		}.Build()
 
@@ -734,7 +729,11 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				Expect(req.GetId()).To(Equal("secret-id"))
 				return privatev1.SecretsGetResponse_builder{
 					Object: privatev1.Secret_builder{
-						Id: "secret-id",
+						Id:   "secret-id",
+						Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+						Metadata: privatev1.Metadata_builder{
+							Tenant: "test-org",
+						}.Build(),
 						Data: map[string][]byte{
 							"username": []byte("test-org-osac-break-glass"),
 							"password": []byte(testSecretPassword),
@@ -744,8 +743,9 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 			},
 		}
 		reconciler = &function{
-			logger:        logger,
-			idpManager:    idpManager,
+			logger:      logger,
+			idpManager:  idpManager,
+			usersClient: testBreakGlassUsersClient{}, roleBindingsClient: testBreakGlassBindingsClient{},
 			secretsClient: secrets,
 		}
 
@@ -784,63 +784,6 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 		Expect(tenant.GetStatus().GetBreakGlassUserId()).To(Equal("user-123"))
 	})
 
-	It("should prefer inline status credentials over the Secret reference", func() {
-		reconciler = &function{
-			logger:     logger,
-			idpManager: idpManager,
-			secretsClient: &mockSecretsClient{
-				getFunc: func(context.Context, *privatev1.SecretsGetRequest) (*privatev1.SecretsGetResponse, error) {
-					return privatev1.SecretsGetResponse_builder{
-						Object: privatev1.Secret_builder{
-							Id: "secret-id",
-							Data: map[string][]byte{
-								"username": []byte("test-org-osac-break-glass"),
-								"password": []byte(testInlinePassword),
-							},
-						}.Build(),
-					}.Build(), nil
-				},
-			},
-		}
-
-		tenant := privatev1.Tenant_builder{
-			Id: "org-123",
-			Metadata: privatev1.Metadata_builder{
-				Name:       "test-org",
-				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
-				Tenant:     "tenant-1",
-			}.Build(),
-			Spec: privatev1.TenantSpec_builder{
-				BreakGlassCredentialsSecret: privatev1.SecretLocalReference_builder{
-					Id: "secret-id",
-				}.Build(),
-			}.Build(),
-			Status: privatev1.TenantStatus_builder{
-				BreakGlassCredentials: privatev1.BreakGlassCredentials_builder{
-					Username: "test-org-osac-break-glass",
-					Password: testInlinePassword,
-				}.Build(),
-			}.Build(),
-		}.Build()
-
-		mockClient.EXPECT().
-			CreateTenant(gomock.Any(), gomock.Any()).
-			Return(&idp.Tenant{Name: "test-org", Enabled: true}, nil)
-		mockClient.EXPECT().
-			CreateUser(gomock.Any(), "test-org", gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ string, user *idp.User) (*idp.User, error) {
-				Expect(user.Credentials[0].Value).To(Equal(testInlinePassword))
-				user.ID = "user-123"
-				return user, nil
-			})
-		mockClient.EXPECT().
-			AssignIdpManagerPermissions(gomock.Any(), "user-123").
-			Return(nil)
-
-		task := &task{r: reconciler, tenant: tenant}
-		Expect(task.update(ctx)).To(Succeed())
-	})
-
 	It("should return an error when the Secret is missing required data", func() {
 		reconciler = &function{
 			logger:     logger,
@@ -850,6 +793,10 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 					return privatev1.SecretsGetResponse_builder{
 						Object: privatev1.Secret_builder{
 							Id:   "secret-id",
+							Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+							Metadata: privatev1.Metadata_builder{
+								Tenant: "test-org",
+							}.Build(),
 							Data: map[string][]byte{"username": []byte("only-user")},
 						}.Build(),
 					}.Build(), nil
@@ -908,6 +855,10 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				getFunc: func(context.Context, *privatev1.SecretsGetRequest) (*privatev1.SecretsGetResponse, error) {
 					return privatev1.SecretsGetResponse_builder{
 						Object: privatev1.Secret_builder{
+							Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+							Metadata: privatev1.Metadata_builder{
+								Tenant: "test-org",
+							}.Build(),
 							Data: map[string][]byte{
 								"username": []byte("another-org-osac-break-glass"),
 								"password": []byte(testSecretPassword),
@@ -936,7 +887,7 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				Expect(generatedPassword).To(HaveLen(password.Length))
 				Expect(secret.GetMetadata().GetName()).To(Equal("break-glass-credentials"))
 				Expect(secret.GetMetadata().GetTenant()).To(Equal("test-org"))
-				Expect(secret.GetType()).To(Equal(privatev1.SecretType_SECRET_TYPE_OPAQUE))
+				Expect(secret.GetType()).To(Equal(privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL))
 				Expect(secret.GetData()).To(HaveKeyWithValue("username", []byte("test-org-osac-break-glass")))
 				Expect(secret.GetData()).To(HaveKeyWithValue("password", []byte(generatedPassword)))
 				secret.SetId("created-secret-id")
@@ -944,8 +895,9 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 			},
 		}
 		reconciler = &function{
-			logger:        logger,
-			idpManager:    idpManager,
+			logger:      logger,
+			idpManager:  idpManager,
+			usersClient: testBreakGlassUsersClient{}, roleBindingsClient: testBreakGlassBindingsClient{},
 			secretsClient: secrets,
 		}
 
@@ -979,7 +931,6 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 		Expect(ref).ToNot(BeNil())
 		Expect(ref.GetId()).To(Equal("created-secret-id"))
 		Expect(ref.GetName()).To(Equal("break-glass-credentials"))
-		Expect(tenant.GetStatus().HasBreakGlassCredentials()).To(BeFalse())
 	})
 
 	It("should adopt an existing Secret when Create returns AlreadyExists", func() {
@@ -994,7 +945,8 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				return privatev1.SecretsListResponse_builder{
 					Items: []*privatev1.Secret{
 						privatev1.Secret_builder{
-							Id: "existing-secret-id",
+							Id:   "existing-secret-id",
+							Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
 							Metadata: privatev1.Metadata_builder{
 								Name:   "break-glass-credentials",
 								Tenant: "test-org",
@@ -1007,7 +959,11 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				Expect(req.GetId()).To(Equal("existing-secret-id"))
 				return privatev1.SecretsGetResponse_builder{
 					Object: privatev1.Secret_builder{
-						Id: "existing-secret-id",
+						Id:   "existing-secret-id",
+						Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+						Metadata: privatev1.Metadata_builder{
+							Tenant: "test-org",
+						}.Build(),
 						Data: map[string][]byte{
 							"username": []byte("test-org-osac-break-glass"),
 							"password": []byte(testPreGeneratedPassword),
@@ -1017,8 +973,9 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 			},
 		}
 		reconciler = &function{
-			logger:        logger,
-			idpManager:    idpManager,
+			logger:      logger,
+			idpManager:  idpManager,
+			usersClient: testBreakGlassUsersClient{}, roleBindingsClient: testBreakGlassBindingsClient{},
 			secretsClient: secrets,
 		}
 
@@ -1028,12 +985,6 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				Name:       "test-org",
 				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
 				Tenant:     "tenant-1",
-			}.Build(),
-			Status: privatev1.TenantStatus_builder{
-				BreakGlassCredentials: privatev1.BreakGlassCredentials_builder{
-					Username: "test-org-osac-break-glass",
-					Password: testPreGeneratedPassword,
-				}.Build(),
 			}.Build(),
 		}.Build()
 
@@ -1067,8 +1018,9 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 			},
 		}
 		reconciler = &function{
-			logger:        logger,
-			idpManager:    idpManager,
+			logger:      logger,
+			idpManager:  idpManager,
+			usersClient: testBreakGlassUsersClient{}, roleBindingsClient: testBreakGlassBindingsClient{},
 			secretsClient: secrets,
 		}
 
@@ -1078,12 +1030,6 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				Name:       "test-org",
 				Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
 				Tenant:     "tenant-1",
-			}.Build(),
-			Status: privatev1.TenantStatus_builder{
-				BreakGlassCredentials: privatev1.BreakGlassCredentials_builder{
-					Username: "test-org-osac-break-glass",
-					Password: testPreGeneratedPassword,
-				}.Build(),
 			}.Build(),
 		}.Build()
 
@@ -1112,7 +1058,11 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				Expect(req.GetId()).To(Equal("break-glass-secret"))
 				return privatev1.SecretsGetResponse_builder{
 					Object: privatev1.Secret_builder{
-						Id: req.GetId(),
+						Id:   req.GetId(),
+						Type: privatev1.SecretType_SECRET_TYPE_BREAKGLASS_CREDENTIAL,
+						Metadata: privatev1.Metadata_builder{
+							Tenant: "test-org",
+						}.Build(),
 						Data: map[string][]byte{
 							"username": []byte("test-org-osac-break-glass"),
 							"password": []byte(persistedPassword),
@@ -1122,8 +1072,9 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 			},
 		}
 		reconciler = &function{
-			logger:         logger,
-			idpManager:     idpManager,
+			logger:      logger,
+			idpManager:  idpManager,
+			usersClient: testBreakGlassUsersClient{}, roleBindingsClient: testBreakGlassBindingsClient{},
 			secretsClient:  secrets,
 			maskCalculator: masks.NewCalculator().Build(),
 			tenantsClient: finalizerClient{update: func(req *privatev1.TenantsUpdateRequest) (*privatev1.TenantsUpdateResponse, error) {
@@ -1183,14 +1134,11 @@ var _ = Describe("Break-glass credentials secret resolution", func() {
 				return privatev1.SecretsCreateResponse_builder{Object: secret}.Build(), nil
 			},
 		}
-		reconciler = &function{logger: logger, idpManager: idpManager, secretsClient: secrets}
+		reconciler = &function{logger: logger, idpManager: idpManager, usersClient: testBreakGlassUsersClient{}, roleBindingsClient: testBreakGlassBindingsClient{}, secretsClient: secrets}
 		tenant := privatev1.Tenant_builder{
 			Metadata: privatev1.Metadata_builder{Name: "test-org", Tenant: "tenant-1"}.Build(),
 			Spec: privatev1.TenantSpec_builder{
 				BreakGlassCredentialsSecret: privatev1.SecretLocalReference_builder{Id: "deleted-secret"}.Build(),
-			}.Build(),
-			Status: privatev1.TenantStatus_builder{
-				BreakGlassCredentials: privatev1.BreakGlassCredentials_builder{Password: testInlinePassword}.Build(),
 			}.Build(),
 		}.Build()
 		mockClient.EXPECT().CreateTenant(gomock.Any(), gomock.Any()).Return(&idp.Tenant{Name: "test-org"}, nil)
@@ -2852,12 +2800,6 @@ var _ = Describe("Vault namespace provisioning", func() {
 				Finalizers: []string{finalizers.Controller},
 				Tenant:     "tenant-1",
 			}.Build(),
-			Status: privatev1.TenantStatus_builder{
-				BreakGlassCredentials: privatev1.BreakGlassCredentials_builder{
-					Username: "vault-fail-org-osac-break-glass",
-					Password: testPreGeneratedPassword,
-				}.Build(),
-			}.Build(),
 		}.Build()
 
 		mockVaultClient.EXPECT().
@@ -3206,5 +3148,108 @@ var _ = Describe("Vault namespace cleanup during deletion", func() {
 		err := t.delete(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(tenant.GetMetadata().GetFinalizers()).ToNot(ContainElement(finalizers.TenantLifecycle))
+	})
+})
+
+type testBreakGlassUsersClient struct {
+	privatev1.UsersClient
+	existing *privatev1.User
+}
+
+func (c testBreakGlassUsersClient) List(context.Context, *privatev1.UsersListRequest, ...grpc.CallOption) (*privatev1.UsersListResponse, error) {
+	return privatev1.UsersListResponse_builder{Items: []*privatev1.User{c.existing}}.Build(), nil
+}
+
+func (c testBreakGlassUsersClient) Create(_ context.Context, request *privatev1.UsersCreateRequest, _ ...grpc.CallOption) (*privatev1.UsersCreateResponse, error) {
+	if c.existing != nil {
+		return nil, grpcstatus.Error(grpccodes.AlreadyExists, "User already exists")
+	}
+	user := request.GetObject()
+	Expect(user.GetStatus().GetKeycloakUserId()).NotTo(BeEmpty())
+	Expect(user.GetSpec().GetEnabled()).To(BeTrue())
+	user.SetId("break-glass-user")
+	return privatev1.UsersCreateResponse_builder{Object: user}.Build(), nil
+}
+
+type testBreakGlassBindingsClient struct {
+	privatev1.RoleBindingsClient
+	existing *privatev1.RoleBinding
+	onCreate func(*privatev1.RoleBinding)
+}
+
+func (c testBreakGlassBindingsClient) Create(_ context.Context, request *privatev1.RoleBindingsCreateRequest, _ ...grpc.CallOption) (*privatev1.RoleBindingsCreateResponse, error) {
+	binding := request.GetObject()
+	if c.onCreate != nil {
+		c.onCreate(binding)
+	}
+	if c.existing != nil {
+		return nil, grpcstatus.Error(grpccodes.AlreadyExists, "RoleBinding already exists")
+	}
+	Expect(binding.GetSpec().GetRole().GetName()).To(Equal("tenant-idp-manager"))
+	Expect(binding.GetSpec().GetUsers()).To(HaveLen(1))
+	Expect(binding.GetSpec().GetUsers()[0].GetId()).To(Equal("break-glass-user"))
+	return privatev1.RoleBindingsCreateResponse_builder{Object: binding}.Build(), nil
+}
+
+func (c testBreakGlassBindingsClient) List(context.Context, *privatev1.RoleBindingsListRequest, ...grpc.CallOption) (*privatev1.RoleBindingsListResponse, error) {
+	if c.existing == nil {
+		return &privatev1.RoleBindingsListResponse{}, nil
+	}
+	return privatev1.RoleBindingsListResponse_builder{Items: []*privatev1.RoleBinding{c.existing}}.Build(), nil
+}
+
+var _ = Describe("Break-glass RoleBinding provisioning", func() {
+	It("uses stable, distinct binding names for maximum-length tenants", func(ctx context.Context) {
+		prefix := strings.Repeat("a", 62)
+		var names []string
+		r := &function{
+			usersClient: testBreakGlassUsersClient{},
+			roleBindingsClient: testBreakGlassBindingsClient{onCreate: func(binding *privatev1.RoleBinding) {
+				name := binding.GetMetadata().GetName()
+				Expect(name).To(MatchRegexp(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`))
+				names = append(names, name)
+			}},
+		}
+
+		for _, tenantID := range []string{prefix + "a", prefix + "a", prefix + "b"} {
+			t := task{
+				r: r,
+				tenant: privatev1.Tenant_builder{
+					Id:       tenantID,
+					Metadata: privatev1.Metadata_builder{Name: tenantID}.Build(),
+				}.Build(),
+			}
+			Expect(t.ensureBreakGlassBinding(ctx, "keycloak-id")).To(Succeed())
+		}
+		Expect(names).To(HaveLen(3))
+		Expect(names[0]).To(Equal(names[1]))
+		Expect(names[0]).NotTo(Equal(names[2]))
+	})
+
+	It("reuses existing verified records and rejects a mismatched identity on retry", func(ctx context.Context) {
+		metadata := privatev1.Metadata_builder{Name: "osac-break-glass", Tenant: "acme"}.Build()
+		user := privatev1.User_builder{
+			Id: "user-id", Metadata: metadata,
+			Spec:   privatev1.UserSpec_builder{Username: "acme-osac-break-glass", Enabled: true}.Build(),
+			Status: privatev1.UserStatus_builder{KeycloakUserId: "keycloak-id"}.Build(),
+		}.Build()
+		binding := privatev1.RoleBinding_builder{
+			Metadata: metadata,
+			Spec: privatev1.RoleBindingSpec_builder{
+				Role:  privatev1.RoleReference_builder{Name: "tenant-idp-manager", Tenant: "shared"}.Build(),
+				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: "user-id"}.Build()},
+			}.Build(),
+		}.Build()
+		t := task{
+			tenant: privatev1.Tenant_builder{Metadata: privatev1.Metadata_builder{Name: "acme"}.Build()}.Build(),
+			r: &function{
+				usersClient:        testBreakGlassUsersClient{existing: user},
+				roleBindingsClient: testBreakGlassBindingsClient{existing: binding},
+			},
+		}
+		Expect(t.ensureBreakGlassBinding(ctx, "keycloak-id")).To(Succeed())
+		binding.GetSpec().GetUsers()[0].SetId("another-user")
+		Expect(grpcstatus.Code(t.ensureBreakGlassBinding(ctx, "keycloak-id"))).To(Equal(grpccodes.AlreadyExists))
+		Expect(t.ensureBreakGlassBinding(ctx, "different-keycloak-id")).To(MatchError(ContainSubstring("does not match")))
 	})
 })

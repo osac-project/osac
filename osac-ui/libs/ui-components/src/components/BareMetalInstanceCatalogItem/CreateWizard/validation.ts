@@ -9,8 +9,11 @@ import {
   catalogGeneralStepSchema,
   catalogLockedResourceField,
 } from '../../CatalogItem/catalogValidation';
+import { bareMetalTypeDiskImageArchitectureValidationMessage } from '../../DiskImage/utils';
 
 export type BareMetalCatalogWizardStepId = 'general' | 'configuration' | 'review';
+
+export { diskImageSupportsInstanceTypeCpuArchitecture } from '../../DiskImage/utils';
 
 export const buildBareMetalCatalogStepSchema = (
   stepId: BareMetalCatalogWizardStepId,
@@ -24,7 +27,33 @@ export const buildBareMetalCatalogStepSchema = (
       return yup
         .object({
           instanceType: catalogLockedResourceField(t('Instance type is required when locked')),
-          diskImage: catalogLockedResourceField(t('Disk image is required when locked')),
+          diskImage: yup.lazy((_value, options) => {
+            const root = options.parent as BareMetalCatalogItemValues | undefined;
+            return catalogLockedResourceField(t('Disk image is required when locked')).test(
+              'bare-metal-type-disk-image-architecture',
+              t(
+                'Disk image supports {{imageArchitectures}}, instance type uses {{typeArchitecture}}. Select a compatible disk image.',
+                { imageArchitectures: '', typeArchitecture: '' },
+              ),
+              function bareMetalTypeDiskImageArchitecture() {
+                const instanceTypeValue = root?.instanceType?.value;
+                const message = bareMetalTypeDiskImageArchitectureValidationMessage(t, {
+                  hasInstanceTypeRef: Boolean(instanceTypeValue?.id || instanceTypeValue?.name),
+                  diskImageId: root?.diskImage?.value?.id ?? '',
+                  typeArchitecture: root?.instanceTypeArchitecture ?? '',
+                  imageArchitectures: root?.diskImageArchitectures ?? [],
+                });
+                if (!message) {
+                  return true;
+                }
+
+                return this.createError({
+                  path: `${this.path}.value`,
+                  message,
+                });
+              },
+            );
+          }),
           userData: yup.lazy((_value, options) => {
             const root = options.parent as BareMetalCatalogItemValues | undefined;
             return yup.object({

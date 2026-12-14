@@ -1,23 +1,29 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
-  SearchInput,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
+  ToolbarToggleGroup,
 } from '@patternfly/react-core';
+import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-filter-fill-icon';
 
-import { type BareMetalInstance, BareMetalInstances } from '@osac/types';
+import {
+  type BareMetalInstance,
+  BareMetalInstanceTypes,
+  BareMetalInstances,
+  DiskImages,
+} from '@osac/types';
 import { type CelFilter } from '@osac/ui-components/api/cel';
-import { useBareMetalInstances } from '@osac/ui-components/api/v1/baremetal-instance';
+import { useListResource } from '@osac/ui-components/api/use-resource';
+import { diskImageListRequestFilter } from '@osac/ui-components/api/v1/disk-image';
 import { isBareMetalPowerStateFilter } from '@osac/ui-components/components/BareMetalInstance/bareMetalInstanceDisplay';
 import { buildBareMetalListFilter } from '@osac/ui-components/components/BareMetalInstance/ListPage/baremetal-instance-list-filter';
 import BareMetalInstanceCard from '@osac/ui-components/components/BareMetalInstance/ListPage/BareMetalInstanceCard';
@@ -30,15 +36,22 @@ import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
+import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
 import ViewSwitcher from '@osac/ui-components/components/Primitives/ViewSwitcher';
-import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter';
+import {
+  SEARCH_PARAM,
+  isNonEmptyArrayPageFilterValue,
+  useArrayPageFilter,
+  usePageFilter,
+} from '@osac/ui-components/hooks/use-page-filter';
+import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { PROJECT_FILTER_PARAM, useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 const POWER_STATE_FILTER_PARAM = 'powerState';
 const INSTANCE_TYPE_FILTER_PARAM = 'instanceType';
-const DISK_IMAGE_FILTER_PARAM = 'diskImage';
+export const DISK_IMAGE_FILTER_PARAM = 'diskImage';
 
 const BARE_METAL_LIST_VIEW_KEY = 'bare-metal-list';
 
@@ -47,44 +60,68 @@ export const BareMetalListPage = () => {
   const [, setSearchParams] = useSearchParams();
   const { projects, setProjects } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
-  const [powerStateFilterParam, setPowerStateFilterParam] = usePageFilter(POWER_STATE_FILTER_PARAM);
-  const [instanceTypeFilterParam, setInstanceTypeFilterParam] = usePageFilter(
-    INSTANCE_TYPE_FILTER_PARAM,
+  const [powerStateFilters, togglePowerStateFilter, clearPowerStateFilter] = useArrayPageFilter(
+    POWER_STATE_FILTER_PARAM,
+    isBareMetalPowerStateFilter,
   );
-  const [diskImageFilterParam, setDiskImageFilterParam] = usePageFilter(DISK_IMAGE_FILTER_PARAM);
-  const powerStateFilter = isBareMetalPowerStateFilter(powerStateFilterParam)
-    ? powerStateFilterParam
-    : undefined;
+  const [instanceTypeFilters, toggleInstanceTypeFilter, clearInstanceTypeFilter] =
+    useArrayPageFilter(INSTANCE_TYPE_FILTER_PARAM, isNonEmptyArrayPageFilterValue);
+  const [diskImageFilters, toggleDiskImageFilter, clearDiskImageFilters] = useArrayPageFilter(
+    DISK_IMAGE_FILTER_PARAM,
+    isNonEmptyArrayPageFilterValue,
+  );
   const [viewType] = useViewType(BARE_METAL_LIST_VIEW_KEY);
+  const [searchResetKey, setSearchResetKey] = useState(0);
+
+  const projectFilter = useProjectFilterQuery<BareMetalInstance>();
+
+  const {
+    data: instanceTypes,
+    isLoading: instanceTypesLoading,
+    error: instanceTypesError,
+  } = useListResource(BareMetalInstanceTypes);
+
+  const {
+    data: diskImageData,
+    isLoading: diskImagesLoading,
+    error: diskImagesError,
+  } = useListResource(DiskImages, {
+    filter: diskImageListRequestFilter({}),
+  });
+  const diskImages = useMemo(() => diskImageData?.items ?? [], [diskImageData?.items]);
 
   const listFilter = useMemo(
     (): CelFilter<BareMetalInstance> | undefined =>
-      buildBareMetalListFilter({
+      buildBareMetalListFilter(projectFilter, {
         search,
-        powerState: powerStateFilter,
-        instanceType: instanceTypeFilterParam.trim(),
-        diskImage: diskImageFilterParam.trim(),
+        powerStates: powerStateFilters,
+        instanceTypes: instanceTypeFilters,
+        diskImages: diskImageFilters,
       }),
-    [diskImageFilterParam, instanceTypeFilterParam, powerStateFilter, search],
+    [diskImageFilters, instanceTypeFilters, powerStateFilters, search, projectFilter],
   );
 
   const {
-    instances,
-    isLoading,
+    data,
+    isLoading: dataLoading,
+    isPlaceholderData,
     error: instancesError,
-    totalItems,
-  } = useBareMetalInstances(listFilter);
+  } = useListResource(BareMetalInstances, { filter: listFilter });
+
+  const instances = data?.items ?? [];
+  const isLoading = dataLoading || isPlaceholderData;
 
   const isFiltered = Boolean(
     search ||
     projects.length ||
-    powerStateFilter ||
-    instanceTypeFilterParam.trim() ||
-    diskImageFilterParam.trim(),
+    powerStateFilters.length ||
+    instanceTypeFilters.length ||
+    diskImageFilters.length,
   );
   const showEmptyState = !isLoading && !instancesError && instances.length === 0;
 
   const clearAllFilters = () => {
+    setSearchResetKey((key) => key + 1);
     setProjects([]);
     requestAnimationFrame(() => {
       setSearchParams(
@@ -102,29 +139,17 @@ export const BareMetalListPage = () => {
     });
   };
 
-  const emptyState =
-    totalItems === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No bare metal instances found')} headingLevel="h2">
-        <EmptyStateBody>{t('No bare metal instances are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No bare metal instances match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different project, power state, instance type, disk image, or search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText =
-    instances.length === totalItems
-      ? t('{{count}} bare metal instance', { count: totalItems })
-      : t('{{shown}} of {{count}} bare metal instance', {
-          shown: instances.length,
-          count: totalItems,
-        });
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No bare metal instances found')} headingLevel="h2">
+      <EmptyStateBody>{t('No bare metal instances are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No bare metal instances match your filters')} headingLevel="h2">
+      <EmptyStateBody>
+        {t('Try a different project, power state, instance type, disk image, or search term.')}
+      </EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <ListPage
@@ -139,50 +164,51 @@ export const BareMetalListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            filteredText={showEmptyState ? undefined : filteredText}
-            isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
-          >
-            <Toolbar>
-              <ToolbarContent>
+          <ListPageToolbar clearAllFilters={clearAllFilters}>
+            <ToolbarContent>
+              <ToolbarToggleGroup toggleIcon={<RhUiFilterFillIcon />} breakpoint="2xl">
+                <ProjectFilter />
+                <BareMetalPowerStateFilter
+                  selected={powerStateFilters}
+                  onTogglePowerState={togglePowerStateFilter}
+                  onClearPowerStates={clearPowerStateFilter}
+                />
+                <BareMetalInstanceTypeFilter
+                  selected={instanceTypeFilters}
+                  instanceTypes={instanceTypes?.items}
+                  isLoading={instanceTypesLoading}
+                  loadError={instanceTypesError}
+                  onToggleInstanceType={toggleInstanceTypeFilter}
+                  onClearInstanceTypes={clearInstanceTypeFilter}
+                />
+                <DiskImageFilter
+                  selected={diskImageFilters}
+                  diskImages={diskImages}
+                  isLoading={diskImagesLoading}
+                  loadError={diskImagesError}
+                  onToggleDiskImage={toggleDiskImageFilter}
+                  onClearDiskImages={clearDiskImageFilters}
+                />
+              </ToolbarToggleGroup>
+              <ToolbarFilter
+                categoryName={t('Search')}
+                labels={search ? [search] : undefined}
+                deleteLabel={() => setSearch('')}
+              >
+                <DebounceSearchInput
+                  placeholder={t('Search by name')}
+                  value={search}
+                  onChange={(v) => setSearch(v)}
+                  aria-label={t('Search by name')}
+                  resetKey={searchResetKey}
+                />
+              </ToolbarFilter>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
                 <ToolbarItem>
-                  <ProjectFilter />
+                  <ViewSwitcher pageKey={BARE_METAL_LIST_VIEW_KEY} />
                 </ToolbarItem>
-                <ToolbarItem>
-                  <BareMetalPowerStateFilter
-                    selected={powerStateFilter}
-                    onChange={(value) => setPowerStateFilterParam(value ?? '')}
-                  />
-                </ToolbarItem>
-                <ToolbarItem>
-                  <BareMetalInstanceTypeFilter
-                    selected={instanceTypeFilterParam.trim()}
-                    onChange={(value) => setInstanceTypeFilterParam(value ?? '')}
-                  />
-                </ToolbarItem>
-                <ToolbarItem>
-                  <DiskImageFilter
-                    selected={diskImageFilterParam.trim()}
-                    onChange={(value) => setDiskImageFilterParam(value ?? '')}
-                  />
-                </ToolbarItem>
-                <ToolbarItem>
-                  <SearchInput
-                    placeholder={t('Search by name')}
-                    value={search}
-                    onChange={(_e, v) => setSearch(v)}
-                    onClear={() => setSearch('')}
-                    aria-label={t('Filter bare metal instances by name')}
-                  />
-                </ToolbarItem>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={BARE_METAL_LIST_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
+              </ToolbarGroup>
+            </ToolbarContent>
           </ListPageToolbar>
         </StackItem>
         <StackItem>

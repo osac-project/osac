@@ -17,7 +17,6 @@ const vm = {
   },
   status: {
     state: ComputeInstanceState.RUNNING,
-    internalIpAddress: '10.0.0.5',
     externalIpAddress: '203.0.113.1',
   },
 } as ComputeInstance;
@@ -40,9 +39,7 @@ describe('VmListPage', () => {
     expect(await screen.findByRole('link', { name: 'web-01' })).toBeInTheDocument();
     expect(screen.getByText('Standard 4 vCPU / 8 GiB')).toBeInTheDocument();
 
-    await user.click(
-      screen.getByRole('button', { name: 'Filter instance type by All instance types' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'Instance type' }));
 
     expect(await screen.findByText('Unable to load instance types')).toBeInTheDocument();
     expect(screen.getByText('Instance types unavailable')).toBeInTheDocument();

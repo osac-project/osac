@@ -1,15 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -48,7 +47,7 @@ const AdminInstanceTypeListPage = () => {
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const [lifecycleFilters, toggleLifecycleFilter] = useArrayPageFilter(
+  const [lifecycleFilters, toggleLifecycleFilter, clearLifecycleFilter] = useArrayPageFilter(
     LIFECYCLE_FILTER_PARAM,
     isAdminInstanceTypeLifecycleFilter,
   );
@@ -65,17 +64,13 @@ const AdminInstanceTypeListPage = () => {
 
   const {
     data: listResponse,
-    isLoading,
+    isLoading: dataLoading,
+    isPlaceholderData,
     error,
   } = useListResource(InstanceTypes, { filter: listFilter });
-  const instanceTypes = listResponse?.items ?? EMPTY_INSTANCE_TYPES;
 
-  const {
-    data: totalsResponse,
-    isLoading: totalsLoading,
-    error: totalsError,
-  } = useListResource(InstanceTypes, { limit: 0 });
-  const totalItems = !totalsLoading && !totalsError ? (totalsResponse?.total ?? 0) : 0;
+  const instanceTypes = listResponse?.items ?? EMPTY_INSTANCE_TYPES;
+  const isLoading = dataLoading || isPlaceholderData;
 
   const isFiltered = Boolean(search.trim() || lifecycleFilters.length);
   const showEmptyState = !isLoading && !error && instanceTypes.length === 0;
@@ -95,29 +90,15 @@ const AdminInstanceTypeListPage = () => {
     });
   };
 
-  const emptyState =
-    totalItems === 0 && !isFiltered ? (
-      <EmptyState titleText={t('No instance types found')} headingLevel="h2">
-        <EmptyStateBody>{t('No instance types are available yet.')}</EmptyStateBody>
-      </EmptyState>
-    ) : (
-      <EmptyState titleText={t('No instance types match your filters')} headingLevel="h2">
-        <EmptyStateBody>
-          {t('Try a different lifecycle state or search term.')}{' '}
-          <Button variant="link" isInline onClick={clearAllFilters}>
-            {t('Clear all filters')}
-          </Button>
-        </EmptyStateBody>
-      </EmptyState>
-    );
-
-  const filteredText =
-    totalsLoading || totalsError || instanceTypes.length === totalItems
-      ? t('{{count}} instance type', { count: instanceTypes.length })
-      : t('{{shown}} of {{count}} instance type', {
-          shown: instanceTypes.length,
-          count: totalItems,
-        });
+  const emptyState = !isFiltered ? (
+    <EmptyState titleText={t('No instance types found')} headingLevel="h2">
+      <EmptyStateBody>{t('No instance types are available yet.')}</EmptyStateBody>
+    </EmptyState>
+  ) : (
+    <EmptyState titleText={t('No instance types match your filters')} headingLevel="h2">
+      <EmptyStateBody>{t('Try a different lifecycle state or search term.')}</EmptyStateBody>
+    </EmptyState>
+  );
 
   return (
     <ListPage
@@ -132,35 +113,32 @@ const AdminInstanceTypeListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            filteredText={!isLoading && !error && !showEmptyState ? filteredText : undefined}
-            isFiltered={isFiltered}
-            onClearAllFilters={clearAllFilters}
-          >
-            <Toolbar>
-              <ToolbarContent>
+          <ListPageToolbar clearAllFilters={clearAllFilters}>
+            <ToolbarContent>
+              <AdminInstanceTypeLifecycleFilter
+                lifecycleFilters={lifecycleFilters}
+                onToggle={toggleLifecycleFilter}
+                onClear={clearLifecycleFilter}
+              />
+              <ToolbarFilter
+                categoryName={t('Search')}
+                labels={search ? [search] : undefined}
+                deleteLabel={() => setSearch('')}
+              >
+                <DebounceSearchInput
+                  placeholder={t('Search by name')}
+                  value={search}
+                  onChange={setSearch}
+                  resetKey={searchResetKey}
+                  aria-label={t('Filter instance types by name')}
+                />
+              </ToolbarFilter>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
                 <ToolbarItem>
-                  <AdminInstanceTypeLifecycleFilter
-                    lifecycleFilters={lifecycleFilters}
-                    onToggle={toggleLifecycleFilter}
-                  />
+                  <ViewSwitcher pageKey={ADMIN_INSTANCE_TYPES_VIEW_KEY} />
                 </ToolbarItem>
-                <ToolbarItem>
-                  <DebounceSearchInput
-                    placeholder={t('Search by name')}
-                    value={search}
-                    onChange={setSearch}
-                    resetKey={searchResetKey}
-                    aria-label={t('Filter instance types by name')}
-                  />
-                </ToolbarItem>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={ADMIN_INSTANCE_TYPES_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
+              </ToolbarGroup>
+            </ToolbarContent>
           </ListPageToolbar>
         </StackItem>
         <StackItem>

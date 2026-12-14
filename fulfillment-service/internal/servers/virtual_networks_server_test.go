@@ -247,10 +247,14 @@ var _ = Describe("Virtual networks server", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// Delete the object via public server:
-			_, err = publicServer.Delete(ctx, publicv1.VirtualNetworksDeleteRequest_builder{
+			deleteResponse, err := publicServer.Delete(ctx, publicv1.VirtualNetworksDeleteRequest_builder{
 				Id: privateObj.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(privateObj.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Get and verify via public server:
 			getResponse, err := publicServer.Get(ctx, publicv1.VirtualNetworksGetRequest_builder{

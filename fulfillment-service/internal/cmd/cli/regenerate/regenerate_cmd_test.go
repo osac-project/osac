@@ -29,6 +29,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/config"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -196,4 +197,26 @@ func testAccount() *publicv1.ServiceAccount {
 			ClientSecret: publicv1.SecretLocalReference_builder{Id: "secret-reference-id"}.Build(),
 		}.Build(),
 	}.Build()
+}
+
+func TestFindAccountScopesLookupToSelectedTenant(t *testing.T) {
+	var gotFilter string
+	accounts := &serviceAccountsClientStub{
+		list: func(_ context.Context, request *publicv1.ServiceAccountsListRequest,
+			_ ...grpc.CallOption) (*publicv1.ServiceAccountsListResponse, error) {
+			gotFilter = request.GetFilter()
+			return publicv1.ServiceAccountsListResponse_builder{}.Build(), nil
+		},
+	}
+	runner := &runnerContext{accounts: accounts}
+	ctx := config.TenantIntoContext(context.Background(), "tenant-a")
+
+	_, err := runner.findAccount(ctx, "worker")
+	if err == nil {
+		t.Fatal("findAccount() unexpectedly succeeded")
+	}
+	want := `(this.id == "worker" || this.metadata.name == "worker") && this.metadata.tenant == "tenant-a"`
+	if gotFilter != want {
+		t.Fatalf("List filter = %q, want %q", gotFilter, want)
+	}
 }

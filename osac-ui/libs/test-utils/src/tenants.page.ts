@@ -24,9 +24,7 @@ export interface TenantIdentity {
   creationTimestamp: string;
 }
 
-interface TenantRecord extends TenantIdentity {
-  breakGlassSecretId?: string;
-}
+type TenantRecord = TenantIdentity;
 
 export interface TenantCredentials {
   username: string;
@@ -222,7 +220,6 @@ const readTenantRecord = async (
       object?: {
         id?: string;
         metadata?: { creationTimestamp?: string };
-        spec?: { breakGlassCredentialsSecret?: { id?: string } };
       };
     };
     const creationTimestamp = object?.metadata?.creationTimestamp;
@@ -234,7 +231,6 @@ const readTenantRecord = async (
       return {
         id: object.id,
         creationTimestamp,
-        breakGlassSecretId: object.spec?.breakGlassCredentialsSecret?.id,
       };
     }
   } catch {
@@ -247,19 +243,20 @@ const readTenantRecord = async (
 export const submitTenantAndReadIdentity = async (
   page: Page,
   tenantName: string,
+  domainName = '',
 ): Promise<TenantIdentity> => {
   const createUrl = new URL(`${tenantApiPath}/Create`, page.url()).href;
   const [response] = await Promise.all([
     page.waitForResponse(
       (result) => result.url() === createUrl && result.request().method() === 'POST',
     ),
-    submitTenantForm(page, tenantName),
+    submitTenantForm(page, tenantName, domainName),
   ]);
   const { id, creationTimestamp } = await readTenantRecord(response, tenantName);
   return { id, creationTimestamp };
 };
 
-/** Read identity and the secret reference through the authenticated OSAC browser session. */
+/** Read tenant identity through the authenticated OSAC browser session. */
 export const getTenantFromBrowser = async (
   page: Page,
   tenantName: string,
@@ -300,37 +297,40 @@ export const saveTenantCredentials = async (
   }
 };
 
-/** Create a tenant and save the credentials shown in the dialog. */
+/** Create a tenant and save credentials from its details page. */
 export const createTenant = async (
   page: Page,
   tenantName: string,
+  onCreated: (tenant: TenantIdentity) => Promise<void>,
   domainName = '',
 ): Promise<void> => {
-  await submitTenantForm(page, tenantName, domainName);
+  const tenant = await submitTenantAndReadIdentity(page, tenantName, domainName);
+  await onCreated(tenant);
 
-  // Verify that the break-glass credentials dialog is displayed.
-  const credentialsDialog = page.getByRole(...TenantsCredentialsPage.breakGlassDialog);
-  await expect(credentialsDialog).toBeVisible();
-  await expect(
-    credentialsDialog.getByText(...TenantsCredentialsPage.breakGlassWarning),
-  ).toBeVisible();
+  await page.goto('/admin/tenants');
+  await expectTenantToBeSynced(page, tenantName, '', 120_000);
+  const current = await getTenantFromBrowser(page, tenantName);
+  if (!current || current.creationTimestamp !== tenant.creationTimestamp) {
+    throw new Error('The tenant in the browser does not match the tenant created by this run.');
+  }
 
-  // Verify that both generated credentials are present and non-empty.
-  const copyableInputs = credentialsDialog.getByRole(...TenantsCredentialsPage.copyableInput);
-  await expect(copyableInputs).toHaveCount(2);
+  await page.goto(`/admin/tenants/${encodeURIComponent(tenantName)}`);
+  await page.getByRole(...TenantsCredentialsPage.revealValues).click();
+  let username: string;
+  let password: string;
+  try {
+    username = await page.getByRole(...TenantsCredentialsPage.username).inputValue();
+    password = await page.getByRole(...TenantsCredentialsPage.password).inputValue();
+  } finally {
+    await page.getByRole(...TenantsCredentialsPage.hideValues).click();
+  }
+  // Avoid assertion errors that could include the displayed credentials.
+  if (username !== `${tenantName}-osac-break-glass` || !password || password === '********') {
+    throw new Error('The UI did not display usable tenant credentials.');
+  }
+  await saveTenantCredentials(tenantName, { username, password });
 
-  const username = copyableInputs.nth(0);
-  const password = copyableInputs.nth(1);
-  await expect(username).toHaveValue(/.+/);
-  await expect(password).toHaveValue(/.+/);
-
-  await saveTenantCredentials(tenantName, {
-    username: await username.inputValue(),
-    password: await password.inputValue(),
-  });
-
-  // Close the credentials dialog and return to the Tenants main page.
-  await page.getByRole(...TenantsCredentialsPage.savedCredentials).click();
+  await page.goto('/admin/tenants');
   await expect(page.getByRole(...TenantsMainPage.pageTitle)).toBeVisible();
 };
 
@@ -339,9 +339,12 @@ export const expectTenantToBeSynced = async (
   page: Page,
   tenantName: string,
   domainName = '',
+  timeout = 15_000,
 ): Promise<void> => {
   const tenantRow = await expectTenantToExist(page, tenantName);
-  await expect(tenantRow.locator(...TenantsMainPage.tenantStatusCell)).toHaveText('Synced');
+  await expect(tenantRow.locator(...TenantsMainPage.tenantStatusCell)).toHaveText('Synced', {
+    timeout,
+  });
   if (domainName) {
     await expect(tenantRow.locator(...TenantsMainPage.tenantPrimaryDomainCell)).toHaveText(
       exactText(domainName),

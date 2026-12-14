@@ -31,6 +31,12 @@ export interface VmResizeTarget {
   memoryGib: number;
 }
 
+/** Match the instance-type name and sizing shown in a typeahead option. */
+export const instanceTypeOptionName = (target: VmResizeTarget): RegExp =>
+  new RegExp(
+    `^${escapeRegExp(target.name.normalize('NFC'))}\\s+${target.vcpus} vCPUs\\s+·\\s+${target.memoryGib} GiB(?:\\s+·\\s+.+)?$`,
+  );
+
 const getVmRow = (page: Page, name: string): Locator =>
   getTableRowByCellText(
     page.getByRole(...VmsMainPage.vmsTable),
@@ -320,11 +326,7 @@ export const resizeVmInstanceType = async (page: Page, target: VmResizeTarget): 
   await dialog.getByRole('combobox').click();
   // PatternFly renders the open typeahead menu in a portal outside the dialog.
   // Keep the dialog scope for the form controls, but locate the option globally.
-  const option = page.getByRole('option', {
-    name: new RegExp(
-      `^${escapeRegExp(target.name)}\\s+—\\s+${target.vcpus} vCPUs, ${target.memoryGib} GiB$`,
-    ),
-  });
+  const option = page.getByRole('option', { name: instanceTypeOptionName(target) });
   await expect(option).toBeVisible();
   await option.click();
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
@@ -366,7 +368,6 @@ export const deleteVmIfPresent = async (page: Page, name: string): Promise<boole
   if (/\/vms\/[^/]+$/.test(new URL(page.url()).pathname)) {
     await deleteVm(page, name);
   } else {
-    await openVmsPage(page);
     // Clear URL filters and override any persisted project selection before discovery.
     await page.goto('/vms?project=', { waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL((url) => url.pathname === '/vms');

@@ -97,7 +97,6 @@ describe('TenantListPage', () => {
       expect(screen.getByText('acme')).toBeInTheDocument();
     });
     expect(screen.getByText('globex')).toBeInTheDocument();
-    expect(screen.getByText('2 tenants')).toBeInTheDocument();
   });
 
   it('renders status labels for each tenant', async () => {
@@ -159,7 +158,7 @@ describe('TenantListPage', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'All states' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'State' })).toBeInTheDocument();
     });
   });
 
@@ -178,7 +177,7 @@ describe('TenantListPage', () => {
 
       await screen.findByText('acme');
 
-      await user.click(screen.getByRole('button', { name: 'All states' }));
+      await user.click(screen.getByRole('button', { name: 'State' }));
       await user.click(screen.getByRole('checkbox', { name: 'Pending' }));
 
       const expected = buildTenantListFilter([TenantState.PENDING], '');
@@ -207,7 +206,7 @@ describe('TenantListPage', () => {
 
       await waitFor(() => {
         expect(screen.getByRole('textbox', { name: 'Search tenants' })).toHaveValue('acme');
-        expect(screen.getByRole('button', { name: 'Synced' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^State/ })).toBeInTheDocument();
       });
 
       const expected = buildTenantListFilter([TenantState.SYNCED], 'acme');
@@ -222,7 +221,7 @@ describe('TenantListPage', () => {
 
       await waitFor(() => {
         expect(screen.getByRole('textbox', { name: 'Search tenants' })).toHaveValue('no-such');
-        expect(screen.getByRole('button', { name: 'Pending' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^State/ })).toBeInTheDocument();
       });
 
       const clearFiltersButtons = await screen.findAllByRole('button', {
@@ -237,7 +236,7 @@ describe('TenantListPage', () => {
         expect(getTenantListFilter()).toBeUndefined();
       });
 
-      expect(screen.getByRole('button', { name: 'All states' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'State' })).toBeInTheDocument();
     });
   });
 });

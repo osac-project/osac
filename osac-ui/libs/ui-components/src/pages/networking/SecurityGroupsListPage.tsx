@@ -1,15 +1,14 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -18,6 +17,7 @@ import { SecurityGroup, SecurityGroups, type VirtualNetwork, VirtualNetworks } f
 import { cel } from '@osac/ui-components/api/cel';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import {
+  SECURITY_GROUPS_LIST_PATH,
   buildSecurityGroupListFilter,
   uniqueVirtualNetworkIds,
 } from '@osac/ui-components/components/networking/security-group-list-utils';
@@ -25,6 +25,7 @@ import SecurityGroupCard from '@osac/ui-components/components/networking/Securit
 import { SecurityGroupsTable } from '@osac/ui-components/components/networking/SecurityGroupsTable';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import ProjectFilter from '@osac/ui-components/components/Page/ProjectFilter';
 import CreateButton from '@osac/ui-components/components/Primitives/CreateButton.tsx';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
@@ -35,18 +36,16 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
-import { SecurityGroupCreateModal } from '../../components/networking/SecurityGroupCreateModal';
-
 const SECURITY_GROUPS_VIEW_KEY = 'security-groups';
 
 export const SecurityGroupsListPage = () => {
   const { t } = useTranslation();
   const { projects, setProjects } = useSession();
+  const navigate = useNavigate();
   const [, setSearchParams] = useSearchParams();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [viewType] = useViewType(SECURITY_GROUPS_VIEW_KEY);
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   const projectFilter = useProjectFilterQuery<SecurityGroup>();
 
@@ -96,12 +95,7 @@ export const SecurityGroupsListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No security groups match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different project or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different project or search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -112,20 +106,25 @@ export const SecurityGroupsListPage = () => {
         description={t('Manage firewall rules for your virtual networks.')}
         error={error}
         actions={
-          <CreateButton service={SecurityGroups} onClick={() => setIsCreateModalOpen(true)}>
+          <CreateButton
+            service={SecurityGroups}
+            onClick={() => navigate(`${SECURITY_GROUPS_LIST_PATH}/create`)}
+          >
             {t('Create security group')}
           </CreateButton>
         }
       >
         <Stack hasGutter>
           <StackItem>
-            <Toolbar>
+            <ListPageToolbar clearAllFilters={clearAllFilters}>
               <ToolbarContent>
                 <ToolbarGroup>
-                  <ToolbarItem>
-                    <ProjectFilter />
-                  </ToolbarItem>
-                  <ToolbarItem>
+                  <ProjectFilter />
+                  <ToolbarFilter
+                    categoryName={t('Search')}
+                    labels={search ? [search] : undefined}
+                    deleteLabel={() => setSearch('')}
+                  >
                     <DebounceSearchInput
                       placeholder={t('Search security groups')}
                       value={search}
@@ -133,7 +132,7 @@ export const SecurityGroupsListPage = () => {
                       resetKey={searchResetKey}
                       aria-label={t('Search security groups')}
                     />
-                  </ToolbarItem>
+                  </ToolbarFilter>
                 </ToolbarGroup>
                 <ToolbarGroup align={{ default: 'alignEnd' }}>
                   <ToolbarItem>
@@ -141,7 +140,7 @@ export const SecurityGroupsListPage = () => {
                   </ToolbarItem>
                 </ToolbarGroup>
               </ToolbarContent>
-            </Toolbar>
+            </ListPageToolbar>
           </StackItem>
           <StackItem>
             <ListPageBody isLoading={isLoading} error={error}>
@@ -168,10 +167,6 @@ export const SecurityGroupsListPage = () => {
           </StackItem>
         </Stack>
       </ListPage>
-
-      {isCreateModalOpen && (
-        <SecurityGroupCreateModal onClose={() => setIsCreateModalOpen(false)} />
-      )}
     </>
   );
 };

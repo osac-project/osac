@@ -22,6 +22,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -194,6 +195,10 @@ func (r *ClusterOrderReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	val, exists := instance.Annotations[osacManagementStateAnnotation]
 	if instance.ObjectMeta.DeletionTimestamp.IsZero() && exists && val == ManagementStateUnmanaged {
 		log.Info("ignoring ClusterOrder due to management-state annotation", "management-state", val)
+		return ctrl.Result{}, nil
+	}
+	if instance.DeletionTimestamp.IsZero() && instance.HasVirtualMachineNodeSet() {
+		log.Info("VM worker provisioning is pending implementation")
 		return ctrl.Result{}, nil
 	}
 	if instance.ObjectMeta.DeletionTimestamp.IsZero() {
@@ -406,7 +411,7 @@ func (r *ClusterOrderReconciler) patchStatusWithRetry(ctx context.Context, key c
 		// Workers[] and its aggregate counts are owned by the BareMetalWorkerReconciler.
 		// Leave them from the fresh read so a concurrent worker status update is preserved.
 		for _, c := range computed.Conditions {
-			if c.Type == v1alpha1.ConditionWorkersFailed ||
+			if c.Type == v1alpha1.ConditionWorkersFailed || c.Type == v1alpha1.ConditionWorkersStalled ||
 				(terminalPhase && c.Type == v1alpha1.ConditionProgressing) ||
 				(deleting && c.Type == v1alpha1.ConditionDeleting) ||
 				c.Type == string(v1alpha1.ClusterOrderConditionAddOnOperatorsReady) {
@@ -509,9 +514,11 @@ func (r *ClusterOrderReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 		Complete(r)
 }
 
-// mapObjectToCluster maps an event for a watched object to the associated
-// ClusterOrder resource.
-func (r *ClusterOrderReconciler) mapObjectToCluster(ctx context.Context, obj client.Object) []reconcile.Request {
+// mapObjectToClusterOrder maps a labeled management-cluster object to the
+// ClusterOrder in the controller's namespace. It is shared by controllers that
+// need to reconcile from HostedCluster and NodePool changes.
+func mapObjectToClusterOrder(ctx context.Context, obj client.Object,
+	reader client.Reader, namespace string) []reconcile.Request {
 	log := ctrllog.FromContext(ctx)
 
 	clusterOrderName, exists := obj.GetLabels()[osacClusterOrderNameLabel]
@@ -524,16 +531,16 @@ func (r *ClusterOrderReconciler) mapObjectToCluster(ctx context.Context, obj cli
 	clusterOrder := &v1alpha1.ClusterOrder{}
 	key := client.ObjectKey{
 		Name:      clusterOrderName,
-		Namespace: r.ClusterOrderNamespace,
+		Namespace: namespace,
 	}
-	if err := r.Get(ctx, key, clusterOrder); err != nil {
+	if err := reader.Get(ctx, key, clusterOrder); err != nil {
 		// ClusterOrder doesn't exist in our namespace, ignore this notification
 		log.V(2).Info("ignoring notification for resource not managed by this controller instance",
 			"kind", obj.GetObjectKind().GroupVersionKind().Kind,
 			"namespace", obj.GetNamespace(),
 			"name", obj.GetName(),
 			"clusterorder", clusterOrderName,
-			"controller_namespace", r.ClusterOrderNamespace,
+			"controller_namespace", namespace,
 		)
 		return nil
 	}
@@ -550,6 +557,12 @@ func (r *ClusterOrderReconciler) mapObjectToCluster(ctx context.Context, obj cli
 			NamespacedName: key,
 		},
 	}
+}
+
+// mapObjectToCluster maps an event for a watched object to the associated
+// ClusterOrder resource.
+func (r *ClusterOrderReconciler) mapObjectToCluster(ctx context.Context, obj client.Object) []reconcile.Request {
+	return mapObjectToClusterOrder(ctx, obj, r.Client, r.ClusterOrderNamespace)
 }
 
 func (r *ClusterOrderReconciler) mapControlPlaneServiceToCluster(
@@ -764,7 +777,19 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 	if err := r.handleNodePools(ctx, instance, nodePools); err != nil {
 		return err
 	}
-	recordObservedClusterVersions(instance, hc, nodePools.Items)
+	workersReady := nodePoolsMatchRequests(instance.Spec.NodeRequests, nodePools.Items)
+	if workersReady {
+		instance.SetStatusCondition(v1alpha1.ConditionWorkersReady, metav1.ConditionTrue,
+			"All requested workers are ready.", v1alpha1.ReasonAsExpected)
+	} else {
+		instance.SetStatusCondition(v1alpha1.ConditionWorkersReady, metav1.ConditionFalse,
+			"Workers are still joining.", v1alpha1.ReasonWorkersJoining)
+	}
+	hcp, err := fetchHostedControlPlane(ctx, r.Client, hc)
+	if err != nil {
+		return err
+	}
+	recordObservedClusterVersions(instance, hc, hcp, nodePools.Items)
 	recordUpgradeObservations(instance, hc, nodePools.Items)
 	// A successful provisioning job only means that the infrastructure request
 	// was accepted. Derive terminal readiness from the live HostedCluster and
@@ -1039,6 +1064,27 @@ func (r *ClusterOrderReconciler) handleNodePool(ctx context.Context, instance *v
 		return nil
 	}
 
+	index := slices.IndexFunc(instance.Spec.NodeRequests, func(request v1alpha1.NodeRequest) bool {
+		return request.NodeSet == nodeSet
+	})
+	if index < 0 {
+		log.Info("node pool has no requested NodeSet, will ignore it", "node_pool", nodePool.Name)
+		return nil
+	}
+	request := &instance.Spec.NodeRequests[index]
+
+	var requestedInstanceType string
+	switch {
+	case request.IsBareMetal():
+		requestedInstanceType = request.BareMetal.InstanceType
+	case request.IsVirtualMachine():
+		requestedInstanceType = request.VirtualMachine.InstanceType
+	}
+	if requestedInstanceType != instanceType {
+		log.Info("node pool instance type does not match the request", "node_pool", nodePool.Name)
+		return nil
+	}
+
 	// Skip the status update while observed replicas is zero.
 	// A newly created NodePool reports Status.Replicas == 0
 	// before any node joins.  Publishing zero would violate the
@@ -1079,13 +1125,13 @@ func (r *ClusterOrderReconciler) handleNodePool(ctx context.Context, instance *v
 	if nodeRequestStatus == nil {
 		instance.Status.NodeRequests = append(
 			instance.Status.NodeRequests,
-			v1alpha1.NodeRequestStatus{
-				NodeSet:   nodeSet,
-				BareMetal: &v1alpha1.BareMetalNodeSpec{InstanceType: instanceType},
-			},
+			v1alpha1.NodeRequestStatus{NodeSet: nodeSet},
 		)
 		nodeRequestStatus = &instance.Status.NodeRequests[len(instance.Status.NodeRequests)-1]
 	}
+
+	nodeRequestStatus.BareMetal = request.BareMetal.DeepCopy()
+	nodeRequestStatus.VirtualMachine = request.VirtualMachine.DeepCopy()
 
 	// Update the selected `nodeRequests` item with the NodePool's
 	// observed replica count.  The zero-guard above ensures this
@@ -1189,21 +1235,16 @@ func nodePoolInstanceType(nodePool *hypershiftv1beta1.NodePool) (string, bool) {
 }
 
 func nodePoolMatchesRequest(nodePool *hypershiftv1beta1.NodePool, expectedReplicas int) bool {
-	return nodePoolIsReady(nodePool) && int(nodePool.Status.Replicas) == expectedReplicas
-}
-
-func nodePoolIsReady(nodePool *hypershiftv1beta1.NodePool) bool {
-	allMachinesReady := false
-	poolReady := false
-	for _, condition := range nodePool.Status.Conditions {
-		switch condition.Type {
-		case hypershiftv1beta1.NodePoolAllMachinesReadyConditionType:
-			allMachinesReady = condition.Status == corev1.ConditionTrue
-		case hypershiftv1beta1.NodePoolReadyConditionType:
-			poolReady = condition.Status == corev1.ConditionTrue
-		}
+	if nodePool == nil || nodePool.Status.Version == "" {
+		return false
 	}
-	return allMachinesReady && poolReady
+	return currentNodePoolConditionStatus(nodePool,
+		hypershiftv1beta1.NodePoolUpdatingVersionConditionType, corev1.ConditionFalse) &&
+		currentNodePoolConditionStatus(nodePool,
+			hypershiftv1beta1.NodePoolAllMachinesReadyConditionType, corev1.ConditionTrue) &&
+		currentNodePoolConditionStatus(nodePool,
+			hypershiftv1beta1.NodePoolReadyConditionType, corev1.ConditionTrue) &&
+		int(nodePool.Status.Replicas) == expectedReplicas
 }
 
 func provisioningJobSucceeded(instance *v1alpha1.ClusterOrder) bool {
@@ -1289,7 +1330,6 @@ func (r *ClusterOrderReconciler) findNamespace(ctx context.Context, instance *v1
 func (r *ClusterOrderReconciler) handleDelete(ctx context.Context, _ reconcile.Request, instance *v1alpha1.ClusterOrder) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 	log.Info("deleting clusterorder")
-
 	setClusterOrderPhase(&instance.Status, v1alpha1.ClusterOrderPhaseDeleting)
 	instance.SetStatusCondition(v1alpha1.ConditionDeleting, metav1.ConditionTrue,
 		"ClusterOrder is being deleted", v1alpha1.ReasonDeleting)
@@ -1325,7 +1365,6 @@ func (r *ClusterOrderReconciler) handleDelete(ctx context.Context, _ reconcile.R
 	if err != nil || !done {
 		return cleanupResult, err
 	}
-
 	// Handle deprovisioning via provider
 	// Waits for provision job termination and polls deprovision job if needed
 	deprovisionResult, err := r.handleDeprovisioning(ctx, instance)
@@ -1609,6 +1648,12 @@ func (r *ClusterOrderReconciler) initializeStatusConditions(instance *v1alpha1.C
 	r.initializeStatusCondition(
 		instance,
 		v1alpha1.ConditionControlPlaneAvailable,
+		metav1.ConditionFalse,
+		v1alpha1.ReasonInitialized,
+	)
+	r.initializeStatusCondition(
+		instance,
+		v1alpha1.ConditionWorkersReady,
 		metav1.ConditionFalse,
 		v1alpha1.ReasonInitialized,
 	)

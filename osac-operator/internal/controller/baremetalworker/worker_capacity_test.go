@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"testing"
+	"testing/synctest"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -15,11 +17,51 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+// Used inside synctest: the retry deadline passes during the readiness fetch
+// without sleeping in real time.
+type slowReadinessIgnition struct{}
+
+func (slowReadinessIgnition) FetchIgnition(context.Context, string) ([]byte, error) {
+	time.Sleep(2 * time.Second)
+	return []byte("{}"), nil
+}
+
+func TestRetryBecomingDueDuringReadinessRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		ctx := t.Context()
+		worker := newWorkerStatus("standard", "standard", "retry", "", workerPhaseFailed)
+		due := metav1.NewTime(time.Now().Add(time.Second))
+		worker.NextRetryTime = &due
+		co := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: "test"}}
+		co.Spec.NodeRequests = []v1alpha1.NodeRequest{nodeRequest("standard", 1)}
+		co.Status.Workers = []v1alpha1.WorkerStatus{worker}
+		scheme := runtime.NewScheme()
+		g.Expect(v1alpha1.AddToScheme(scheme)).To(Succeed())
+		kube := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(co).WithObjects(co).Build()
+		r := &Reconciler{Client: kube, apiReader: kube, ignition: slowReadinessIgnition{},
+			fulfillment: &capacityMutationClient{beforeType: func() { t.Fatal("entered BMI creation without resolved inputs") }}}
+		infra := &unstructured.Unstructured{Object: map[string]any{}}
+		g.Expect(unstructured.SetNestedField(infra.Object, "https://ignition.test", "status", "bootArtifacts", "discoveryIgnitionURL")).To(Succeed())
+		wait := ctrl.Result{RequeueAfter: time.Minute}
+
+		created, res, err := r.reconcileWorkerCreation(ctx, co, nil, nil, infraEnvEvidence{object: infra}, wait)
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(created).To(BeFalse())
+		g.Expect(res).To(Equal(wait))
+		g.Expect(time.Now().After(due.Time)).To(BeTrue(), "readiness refresh must still run")
+	})
+}
 
 type capacityMutationClient struct {
 	*nodeSetClient
@@ -300,9 +342,60 @@ var _ = It("stops capacity actions after a foreign reference is added concurrent
 	mutateCapacityOrder(r, co, func(latest *v1alpha1.ClusterOrder) {
 		latest.Status.Workers = append(latest.Status.Workers, v1alpha1.WorkerStatus{Name: "foreign", Kind: workerKindBMI, NodeSet: "standard", Phase: workerPhaseReady, BareMetalInstance: v1alpha1.BareMetalInstanceReference{Name: "foreign-bmi", ID: "foreign-id"}, CreationTimestamp: metav1.Now()})
 	})
-	if _, err := r.reconcileDueWorkerCreation(context.Background(), initial,
-		authoritativeTestCluster(context.Background(), r, co), workerCreationInputs{}, observed); err == nil {
+	if err := r.reconcileIdleWorkerCapacity(context.Background(), initial); err == nil {
 		Fail("unverified refreshed reference permitted capacity actions")
 	}
 	Expect(fc.names).To(BeEmpty(), "provisioned after foreign reference refresh")
+})
+
+var _ = It("keeps a persisted probe gate when an Attempted Create outcome is unknown", func() {
+	r, _, co := workerReadHarness()
+	ctx := context.Background()
+	co.Spec.SupportsAutomaticCaaSEndpoints = true
+	Expect(r.Update(ctx, co)).To(Succeed())
+	co.Status.Workers[0].BMICreateState = v1alpha1.WorkerBMICreateStateAttempted
+	co.Status.Workers[0].BareMetalInstance = v1alpha1.BareMetalInstanceReference{}
+	co.Status.Workers[0].RegistryProbePrepared = true
+	co.Status.Workers[0].Phase = workerPhaseProvisioning
+	Expect(r.Status().Update(ctx, co)).To(Succeed())
+
+	worker := co.Status.Workers[0]
+	Expect(r.recordRegistryProbePreparationFailure(ctx, co, &worker, "registry.example.test/ocp/release:4.22.0",
+		errors.New("guest API unavailable"))).To(Succeed())
+
+	latest := &v1alpha1.ClusterOrder{}
+	Expect(r.apiReader.Get(ctx, client.ObjectKeyFromObject(co), latest)).To(Succeed())
+	Expect(latest.Status.Workers[0].RegistryProbePrepared).To(BeTrue(),
+		"an accepted BMI may already carry probe ignition")
+	Expect(latest.Status.Workers[0].Phase).To(Equal(workerPhaseProvisioning))
+})
+
+var _ = It("re-prepares the probe callback when the API URL changes before Create", func() {
+	r, _, co := workerReadHarness()
+	r.NetworkingProvisioningEnabled = true
+	ctx := context.Background()
+	co.Spec.SupportsAutomaticCaaSEndpoints = true
+	Expect(r.Update(ctx, co)).To(Succeed())
+	now := metav1.NewTime(time.Now())
+	co.Status.APIURL = "https://api.old.example.test:6443"
+	co.Status.APIDNSRecordsPublishedTime = &now
+	co.Status.Jobs = []v1alpha1.NetworkJobStatus{{
+		Task: "publish_public_dns_api", Manager: v1alpha1.NetworkJobManagerNone,
+		State: v1alpha1.NetworkJobStateSucceeded,
+	}}
+	co.Status.Conditions = []metav1.Condition{{
+		Type:   string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
+		Status: metav1.ConditionTrue, LastTransitionTime: now,
+	}}
+	Expect(r.Status().Update(ctx, co)).To(Succeed())
+
+	stale := co.DeepCopy()
+	stale.Status.APIURL = "https://api.new.example.test:6443"
+	res, err := r.ensureManagementPublicationBeforeCreate(ctx, stale)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(res.IsZero()).To(BeFalse(), "a stale probe callback authorized Create")
+
+	res, err = r.ensureManagementPublicationBeforeCreate(ctx, co.DeepCopy())
+	Expect(err).NotTo(HaveOccurred())
+	Expect(res.IsZero()).To(BeTrue())
 })

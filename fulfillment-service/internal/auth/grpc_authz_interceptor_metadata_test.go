@@ -18,6 +18,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -28,28 +29,20 @@ import (
 var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", func() {
 	Describe("Projects Get operation", func() {
 		It("Should fetch metadata from database and include in context extensions", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
-				AddEmergencyServiceAccounts([]string{"admin"}).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
+			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
+			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, input *AuthContext, _ string) (*AuthzDecision, error) {
+					Expect(input.ID).To(Equal("project-123"))
+					Expect(input.Tenant).To(Equal("authoritative-tenant"))
+					Expect(input.Name).To(Equal("parent/child"))
+					return &AuthzDecision{}, nil
+				})
 
 			interceptor, err := NewGrpcAuthzInterceptor().
 				SetLogger(logger).
 				SetEvaluator(evaluator).
 				SetMetadataFetcher(func(ctx context.Context, id string) *ObjectMetadata {
 					return &ObjectMetadata{Tenant: "authoritative-tenant", Name: "parent.child"}
-				}).
-				SetInputCallback(func(ctx context.Context, input map[string]any) error {
-					Expect(input).To(HaveKey("context"))
-					context, ok := input["context"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(context).To(HaveKey("context_extensions"))
-					extensions, ok := context["context_extensions"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(extensions).To(HaveKeyWithValue("id", "project-123"))
-					Expect(extensions).To(HaveKeyWithValue("tenant", "authoritative-tenant"))
-					Expect(extensions).To(HaveKeyWithValue("name", "parent/child"))
-					return nil
 				}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -73,28 +66,20 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 
 	Describe("Projects Delete operation", func() {
 		It("Should fetch metadata from database and include in context extensions", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
-				AddEmergencyServiceAccounts([]string{"admin"}).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
+			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
+			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, input *AuthContext, _ string) (*AuthzDecision, error) {
+					Expect(input.ID).To(Equal("project-456"))
+					Expect(input.Tenant).To(Equal("authoritative-tenant"))
+					Expect(input.Name).To(Equal("parent/child"))
+					return &AuthzDecision{}, nil
+				})
 
 			interceptor, err := NewGrpcAuthzInterceptor().
 				SetLogger(logger).
 				SetEvaluator(evaluator).
 				SetMetadataFetcher(func(ctx context.Context, id string) *ObjectMetadata {
 					return &ObjectMetadata{Tenant: "authoritative-tenant", Name: "parent.child"}
-				}).
-				SetInputCallback(func(ctx context.Context, input map[string]any) error {
-					Expect(input).To(HaveKey("context"))
-					context, ok := input["context"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(context).To(HaveKey("context_extensions"))
-					extensions, ok := context["context_extensions"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(extensions).To(HaveKeyWithValue("id", "project-456"))
-					Expect(extensions).To(HaveKeyWithValue("tenant", "authoritative-tenant"))
-					Expect(extensions).To(HaveKeyWithValue("name", "parent/child"))
-					return nil
 				}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -118,28 +103,20 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 
 	Describe("Projects Update operation", func() {
 		It("Should fetch metadata from database and include in context extensions", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
-				AddEmergencyServiceAccounts([]string{"admin"}).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
+			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
+			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, input *AuthContext, _ string) (*AuthzDecision, error) {
+					Expect(input.ID).To(Equal("project-789"))
+					Expect(input.Tenant).To(Equal("authoritative-tenant"))
+					Expect(input.Name).To(Equal("parent/child"))
+					return &AuthzDecision{}, nil
+				})
 
 			interceptor, err := NewGrpcAuthzInterceptor().
 				SetLogger(logger).
 				SetEvaluator(evaluator).
 				SetMetadataFetcher(func(ctx context.Context, id string) *ObjectMetadata {
 					return &ObjectMetadata{Tenant: "authoritative-tenant", Name: "parent.child"}
-				}).
-				SetInputCallback(func(ctx context.Context, input map[string]any) error {
-					Expect(input).To(HaveKey("context"))
-					context, ok := input["context"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(context).To(HaveKey("context_extensions"))
-					extensions, ok := context["context_extensions"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(extensions).To(HaveKeyWithValue("id", "project-789"))
-					Expect(extensions).To(HaveKeyWithValue("tenant", "authoritative-tenant"))
-					Expect(extensions).To(HaveKeyWithValue("name", "parent/child"))
-					return nil
 				}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -168,29 +145,21 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 		})
 
 		It("Should ignore client-provided metadata values and use authoritative database values", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
-				AddEmergencyServiceAccounts([]string{"admin"}).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
+			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
+			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, input *AuthContext, _ string) (*AuthzDecision, error) {
+					Expect(input.Tenant).To(Equal("authoritative-tenant"))
+					Expect(input.Name).To(Equal("authoritative-project"))
+					Expect(input.Tenant).ToNot(Equal("malicious-tenant"))
+					Expect(input.Name).ToNot(Equal("malicious-project"))
+					return &AuthzDecision{}, nil
+				})
 
 			interceptor, err := NewGrpcAuthzInterceptor().
 				SetLogger(logger).
 				SetEvaluator(evaluator).
 				SetMetadataFetcher(func(ctx context.Context, id string) *ObjectMetadata {
 					return &ObjectMetadata{Tenant: "authoritative-tenant", Name: "authoritative-project"}
-				}).
-				SetInputCallback(func(ctx context.Context, input map[string]any) error {
-					Expect(input).To(HaveKey("context"))
-					context, ok := input["context"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(context).To(HaveKey("context_extensions"))
-					extensions, ok := context["context_extensions"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(extensions["tenant"]).To(Equal("authoritative-tenant"))
-					Expect(extensions["name"]).To(Equal("authoritative-project"))
-					Expect(extensions["tenant"]).ToNot(Equal("malicious-tenant"))
-					Expect(extensions["name"]).ToNot(Equal("malicious-project"))
-					return nil
 				}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -221,27 +190,19 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 
 	Describe("Projects List operation", func() {
 		It("Should not fetch metadata for list operations", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
-				AddEmergencyServiceAccounts([]string{"admin"}).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
+			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
+			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, input *AuthContext, _ string) (*AuthzDecision, error) {
+					Expect(input.Tenant).To(BeEmpty())
+					Expect(input.Name).To(BeEmpty())
+					return &AuthzDecision{}, nil
+				})
 
 			interceptor, err := NewGrpcAuthzInterceptor().
 				SetLogger(logger).
 				SetEvaluator(evaluator).
 				SetMetadataFetcher(func(ctx context.Context, id string) *ObjectMetadata {
 					Fail("metadata fetcher should not be called for list operations")
-					return nil
-				}).
-				SetInputCallback(func(ctx context.Context, input map[string]any) error {
-					Expect(input).To(HaveKey("context"))
-					context, ok := input["context"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(context).To(HaveKey("context_extensions"))
-					extensions, ok := context["context_extensions"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(extensions).ToNot(HaveKey("tenant"))
-					Expect(extensions).ToNot(HaveKey("name"))
 					return nil
 				}).
 				Build()
@@ -264,10 +225,14 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 
 	Describe("ProjectMemberships Get operation", func() {
 		It("Should fetch project membership metadata and include in context extensions", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
-				AddEmergencyServiceAccounts([]string{"admin"}).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
+			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
+			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, input *AuthContext, _ string) (*AuthzDecision, error) {
+					Expect(input.ID).To(Equal("pm-123"))
+					Expect(input.Tenant).To(Equal("authoritative-tenant"))
+					Expect(input.Project).To(Equal("authoritative-project"))
+					return &AuthzDecision{}, nil
+				})
 
 			interceptor, err := NewGrpcAuthzInterceptor().
 				SetLogger(logger).
@@ -275,18 +240,6 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 				SetProjectMembershipMetadataFetcher(func(ctx context.Context, id string) *ObjectMetadata {
 					Expect(id).To(Equal("pm-123"))
 					return &ObjectMetadata{Tenant: "authoritative-tenant", Project: "authoritative-project"}
-				}).
-				SetInputCallback(func(ctx context.Context, input map[string]any) error {
-					Expect(input).To(HaveKey("context"))
-					context, ok := input["context"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(context).To(HaveKey("context_extensions"))
-					extensions, ok := context["context_extensions"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(extensions).To(HaveKeyWithValue("id", "pm-123"))
-					Expect(extensions).To(HaveKeyWithValue("tenant", "authoritative-tenant"))
-					Expect(extensions).To(HaveKeyWithValue("project", "authoritative-project"))
-					return nil
 				}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -310,28 +263,20 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 
 	Describe("ProjectMemberships Delete operation", func() {
 		It("Should fetch project membership metadata and include in context extensions", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
-				AddEmergencyServiceAccounts([]string{"admin"}).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
+			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
+			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, input *AuthContext, _ string) (*AuthzDecision, error) {
+					Expect(input.ID).To(Equal("pm-456"))
+					Expect(input.Tenant).To(Equal("authoritative-tenant"))
+					Expect(input.Project).To(Equal("authoritative-project"))
+					return &AuthzDecision{}, nil
+				})
 
 			interceptor, err := NewGrpcAuthzInterceptor().
 				SetLogger(logger).
 				SetEvaluator(evaluator).
 				SetProjectMembershipMetadataFetcher(func(ctx context.Context, id string) *ObjectMetadata {
 					return &ObjectMetadata{Tenant: "authoritative-tenant", Project: "authoritative-project"}
-				}).
-				SetInputCallback(func(ctx context.Context, input map[string]any) error {
-					Expect(input).To(HaveKey("context"))
-					context, ok := input["context"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(context).To(HaveKey("context_extensions"))
-					extensions, ok := context["context_extensions"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(extensions).To(HaveKeyWithValue("id", "pm-456"))
-					Expect(extensions).To(HaveKeyWithValue("tenant", "authoritative-tenant"))
-					Expect(extensions).To(HaveKeyWithValue("project", "authoritative-project"))
-					return nil
 				}).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -355,27 +300,19 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 
 	Describe("ProjectMemberships Create operation", func() {
 		It("Should extract project name from request body and include in context extensions", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
-				AddEmergencyServiceAccounts([]string{"admin"}).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
+			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
+			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, input *AuthContext, _ string) (*AuthzDecision, error) {
+					Expect(input.Project).To(Equal("my-project"))
+					Expect(input.Tenant).To(BeEmpty())
+					return &AuthzDecision{}, nil
+				})
 
 			interceptor, err := NewGrpcAuthzInterceptor().
 				SetLogger(logger).
 				SetEvaluator(evaluator).
 				SetProjectMembershipMetadataFetcher(func(ctx context.Context, id string) *ObjectMetadata {
 					Fail("project membership metadata fetcher should not be called for Create")
-					return nil
-				}).
-				SetInputCallback(func(ctx context.Context, input map[string]any) error {
-					Expect(input).To(HaveKey("context"))
-					context, ok := input["context"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(context).To(HaveKey("context_extensions"))
-					extensions, ok := context["context_extensions"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(extensions).To(HaveKeyWithValue("project", "my-project"))
-					Expect(extensions).ToNot(HaveKey("tenant"))
 					return nil
 				}).
 				Build()
@@ -405,27 +342,19 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 
 	Describe("ProjectMemberships List operation", func() {
 		It("Should not fetch metadata for list operations", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
-				AddEmergencyServiceAccounts([]string{"admin"}).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
+			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
+			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, input *AuthContext, _ string) (*AuthzDecision, error) {
+					Expect(input.Tenant).To(BeEmpty())
+					Expect(input.Project).To(BeEmpty())
+					return &AuthzDecision{}, nil
+				})
 
 			interceptor, err := NewGrpcAuthzInterceptor().
 				SetLogger(logger).
 				SetEvaluator(evaluator).
 				SetProjectMembershipMetadataFetcher(func(ctx context.Context, id string) *ObjectMetadata {
 					Fail("project membership metadata fetcher should not be called for List")
-					return nil
-				}).
-				SetInputCallback(func(ctx context.Context, input map[string]any) error {
-					Expect(input).To(HaveKey("context"))
-					context, ok := input["context"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(context).To(HaveKey("context_extensions"))
-					extensions, ok := context["context_extensions"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(extensions).ToNot(HaveKey("tenant"))
-					Expect(extensions).ToNot(HaveKey("project"))
 					return nil
 				}).
 				Build()
@@ -448,28 +377,20 @@ var _ = Describe("GrpcExternalAuthInterceptor project metadata authorization", f
 
 	Describe("Other resource operations", func() {
 		It("Should not fetch project metadata for Clusters operations", func(ctx context.Context) {
-			evaluator, err := NewEvaluator().
-				AddEmergencyServiceAccounts([]string{"admin"}).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
+			evaluator := NewMockAuthorizationEvaluator(gomock.NewController(GinkgoT()))
+			evaluator.EXPECT().Evaluate(gomock.Any(), gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, input *AuthContext, _ string) (*AuthzDecision, error) {
+					Expect(input.ID).To(Equal("cluster-123"))
+					Expect(input.Tenant).To(BeEmpty())
+					Expect(input.Name).To(BeEmpty())
+					return &AuthzDecision{}, nil
+				})
 
 			interceptor, err := NewGrpcAuthzInterceptor().
 				SetLogger(logger).
 				SetEvaluator(evaluator).
 				SetMetadataFetcher(func(ctx context.Context, id string) *ObjectMetadata {
 					Fail("metadata fetcher should not be called for non-Projects resources")
-					return nil
-				}).
-				SetInputCallback(func(ctx context.Context, input map[string]any) error {
-					Expect(input).To(HaveKey("context"))
-					context, ok := input["context"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(context).To(HaveKey("context_extensions"))
-					extensions, ok := context["context_extensions"].(map[string]any)
-					Expect(ok).To(BeTrue())
-					Expect(extensions).To(HaveKeyWithValue("id", "cluster-123"))
-					Expect(extensions).ToNot(HaveKey("tenant"))
-					Expect(extensions).ToNot(HaveKey("name"))
 					return nil
 				}).
 				Build()

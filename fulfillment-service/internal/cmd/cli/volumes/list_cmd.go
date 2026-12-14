@@ -38,19 +38,11 @@ func listCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE:  runner.run,
 	}
-	flags := result.Flags()
-	flags.StringVar(
-		&runner.project,
-		"project",
-		"",
-		listProjectFlagHelp,
-	)
 	return result
 }
 
 type listRunner struct {
 	console *terminal.Console
-	project string
 }
 
 func (c *listRunner) run(cmd *cobra.Command, args []string) (err error) {
@@ -75,9 +67,16 @@ func (c *listRunner) run(cmd *cobra.Command, args []string) (err error) {
 
 	client := publicv1.NewVolumesClient(conn)
 
+	var predicates []string
+	if tenant := config.TenantFromContext(ctx); tenant != "" {
+		predicates = append(predicates, fmt.Sprintf("this.metadata.tenant == %s", strconv.Quote(tenant)))
+	}
+	if project := config.ProjectFromContext(ctx); project != "" {
+		predicates = append(predicates, fmt.Sprintf("this.metadata.project == %s", strconv.Quote(project)))
+	}
 	var filter *string
-	if c.project != "" {
-		f := fmt.Sprintf("this.metadata.project == %s", strconv.Quote(c.project))
+	if len(predicates) > 0 {
+		f := strings.Join(predicates, " && ")
 		filter = &f
 	}
 
@@ -124,7 +123,7 @@ func listAllVolumes(ctx context.Context, client publicv1.VolumesClient, filter *
 // renderVolumeTable writes a compact table of volumes to the console and returns any write error.
 func renderVolumeTable(w *terminal.Console, volumes []*publicv1.Volume) error {
 	writer := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	if _, err := fmt.Fprintln(writer, "ID\tNAME\tSTORAGE TIER\tSIZE (GiB)\tACCESS MODE\tSTATE"); err != nil {
+	if _, err := fmt.Fprintln(writer, "ID\tNAME\tSTORAGE TIER\tSIZE (GiB)\tACCESS MODE\tSTATE\tOWNER"); err != nil {
 		return fmt.Errorf("failed to render volume table header: %w", err)
 	}
 	for _, v := range volumes {
@@ -139,8 +138,8 @@ func renderVolumeTable(w *terminal.Console, volumes []*publicv1.Volume) error {
 		sizeGib := strconv.FormatInt(v.GetSpec().GetSizeGib(), 10)
 		accessMode := strings.TrimPrefix(v.GetSpec().GetAccessMode().String(), "VOLUME_ACCESS_MODE_")
 		state := strings.TrimPrefix(v.GetStatus().GetState().String(), "VOLUME_STATE_")
-		if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			v.GetId(), name, storageTier, sizeGib, accessMode, state); err != nil {
+		if _, err := fmt.Fprintf(writer, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			v.GetId(), name, storageTier, sizeGib, accessMode, state, volumeOwnerLabel(v)); err != nil {
 			return fmt.Errorf("failed to render volume table row: %w", err)
 		}
 	}
@@ -150,21 +149,10 @@ func renderVolumeTable(w *terminal.Console, volumes []*publicv1.Volume) error {
 const listShortHelp = `List volumes`
 
 const listLongHelp = `
-List all volumes visible to the current tenant.
+List volumes visible to the current tenant.
 
 To list all volumes:
 
 {{ bt 3 }}shell
 {{ binary }} volumes list
-{{ bt 3 }}
-
-To list volumes in a specific project:
-
-{{ bt 3 }}shell
-{{ binary }} volumes list --project team-a.frontend
-{{ bt 3 }}
-`
-
-const listProjectFlagHelp = `
-_PROJECT_ - Filter volumes by project name.
-`
+{{ bt 3 }}`

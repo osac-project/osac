@@ -11,6 +11,7 @@ import {
 import type { Tenant } from '@osac/types/private';
 import ListPageCard from '@osac/ui-components/components/Page/ListPageCard';
 
+import { tenantDetailsPath } from './routes';
 import TenantActionsMenu from './TenantActionsMenu';
 import TenantExternalBillingId from './TenantExternalBillingId';
 import TenantStatusLabel from './TenantStatusLabel';
@@ -28,7 +29,13 @@ const TenantCard = ({ tenant }: TenantCardProps) => {
 
   return (
     <ListPageCard
-      title={<ResourceNameField resource={tenant} title={tenantName} />}
+      title={
+        <ResourceNameField
+          resource={tenant}
+          title={tenantName}
+          detailsUrl={tenantDetailsPath(tenant.id)}
+        />
+      }
       icon={<Content component={ContentVariants.h1}>{tenantName[0].toUpperCase()}</Content>}
       statusLabel={<TenantStatusLabel state={tenant.status?.state} />}
       actionMenu={<TenantActionsMenu tenant={tenant} />}

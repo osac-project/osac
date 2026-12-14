@@ -7,11 +7,19 @@ interface PageRequest {
   start: number;
 }
 
+interface EvaluateArgument {
+  request: { limit: number; offset: number };
+}
+
 const stubPage = (respond: (request: PageRequest) => unknown, calls: PageRequest[]): Page =>
   ({
-    evaluate: (_callback: unknown, argument: PageRequest) => {
-      calls.push({ limit: argument.limit, start: argument.start });
-      return Promise.resolve(respond(argument));
+    evaluate: (_callback: unknown, argument: EvaluateArgument) => {
+      const request = { limit: argument.request.limit, start: argument.request.offset };
+      calls.push(request);
+      return Promise.resolve({
+        status: 200,
+        body: JSON.stringify(respond(request)),
+      });
     },
   }) as unknown as Page;
 

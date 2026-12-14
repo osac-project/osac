@@ -1,6 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
-import { type MessageInitShape } from '@bufbuild/protobuf';
+import { useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Alert,
   Breadcrumb,
@@ -13,127 +12,53 @@ import {
   DescriptionListDescription,
   DescriptionListGroup,
   DescriptionListTerm,
+  Flex,
+  FlexItem,
+  Stack,
+  StackItem,
   Tab,
   TabTitleText,
   Tabs,
+  Title,
+  Tooltip,
 } from '@patternfly/react-core';
-import type { TFunction } from 'i18next';
 
-import {
-  type SecurityGroup,
-  SecurityGroupSchema,
-  SecurityGroupState,
-  SecurityGroups,
-  VirtualNetworks,
-} from '@osac/types';
+import { SecurityGroupState, SecurityGroups, VirtualNetworks } from '@osac/types';
+import { securityGroupDetailsPath } from '@osac/ui-components/components/networking/security-group-list-utils';
 import SecurityGroupDeleteConfirmModal from '@osac/ui-components/components/networking/SecurityGroupDeleteConfirmModal';
+import { securityGroupRulesEditingDisabledReason } from '@osac/ui-components/components/networking/securityGroupRuleUtils';
 import DeleteResourceButton from '@osac/ui-components/components/Resource/DeleteResourceButton';
 
-import { useGetResource, useListResource, useUpdateResource } from '../../api/use-resource';
+import { useGetResource, useListResource } from '../../api/use-resource';
 import { isDefaultNetworkingResource, resourceDisplayName } from '../../api/v1/networking';
-import { SecurityGroupRuleModal } from '../../components/networking/SecurityGroupRuleModal';
 import { SecurityGroupRulesTable } from '../../components/networking/SecurityGroupRulesTable';
 import { SecurityGroupStatusLabel } from '../../components/networking/SecurityGroupStatusLabel';
 import ListPage from '../../components/Page/ListPage';
 import ListPageBody from '../../components/Page/ListPageBody';
-import DeleteResourceModal from '../../components/Resource/DeleteResourceModal';
 import { useTranslation } from '../../hooks/useTranslation';
 import { defaultResourceDeleteReason } from '../../utils/networking';
 
-type RuleTarget = { direction: 'ingress' | 'egress'; ruleIndex?: number };
-
-const securityGroupWithoutRule = (
-  sg: SecurityGroup,
-  target: Required<RuleTarget>,
-): MessageInitShape<typeof SecurityGroupSchema> => {
-  const spec = {
-    egress: [...(sg.spec?.egress || [])],
-    ingress: [...(sg.spec?.ingress || [])],
-  };
-
-  const targetList = target.direction === 'ingress' ? spec.ingress : spec.egress;
-  targetList.splice(target.ruleIndex, 1);
-
-  return {
-    id: sg.id,
-    spec,
-  };
-};
-
-export const securityGroupRuleEditingDisabledReason = (
-  securityGroup: SecurityGroup | undefined,
-  ruleMutationPending: boolean,
-  t: TFunction,
-): string | undefined => {
-  if (!securityGroup) {
-    return undefined;
-  }
-
-  const labels = securityGroup.metadata?.labels;
-  if (
-    labels?.['osac.openshift.io/auto-created'] === 'true' ||
-    securityGroup.metadata?.name?.startsWith('auto-sg-')
-  ) {
-    return t('Automatic security group rules cannot be edited.');
-  }
-
-  const state = securityGroup.status?.state;
-  if (state === SecurityGroupState.PENDING || state === SecurityGroupState.DELETING) {
-    return t('Rules cannot be edited while the security group is being provisioned or deleted.');
-  }
-
-  if (ruleMutationPending) {
-    return t('Rules cannot be edited while a rule change is in progress.');
-  }
-
-  if (state === SecurityGroupState.READY && securityGroup.status?.message?.startsWith('Updating')) {
-    return t('Rules cannot be edited while the security group is updating.');
-  }
-
-  if (state !== SecurityGroupState.READY && state !== SecurityGroupState.FAILED) {
-    return t('Rules cannot be edited while the security group is not ready.');
-  }
-
-  return undefined;
-};
+const DETAILS_TAB = 'details';
+const RULES_TAB = 'rules';
+type SecurityGroupTabKey = typeof DETAILS_TAB | typeof RULES_TAB;
 
 export const SecurityGroupDetailPage = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { id } = useParams() as { id: string };
-  const [activeTabKey, setActiveTabKey] = useState<string | number>(0);
-  const [ruleEditor, setRuleEditor] = useState<RuleTarget | null>(null);
-  const [deleteRuleTarget, setDeleteRuleTarget] = useState<Required<RuleTarget> | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [showDeleteSgModal, setShowDeleteSgModal] = useState(false);
+
+  const activeTabKey: SecurityGroupTabKey =
+    searchParams.get('tab') === RULES_TAB ? RULES_TAB : DETAILS_TAB;
 
   const { data: securityGroupResponse, isLoading, error } = useGetResource(SecurityGroups, { id });
   const sg = securityGroupResponse?.object;
   const { data: virtualNetworksResponse } = useListResource(VirtualNetworks);
   const virtualNetworks = virtualNetworksResponse?.items ?? [];
-  const updateSecurityGroup = useUpdateResource(SecurityGroups);
-  const editingDisabledReason = securityGroupRuleEditingDisabledReason(
-    sg,
-    updateSecurityGroup.isPending,
-    t,
-  );
 
-  useEffect(() => {
-    if (editingDisabledReason && !updateSecurityGroup.isPending) {
-      setDeleteRuleTarget(null);
-    }
-  }, [editingDisabledReason, updateSecurityGroup.isPending]);
-
-  const canEditRules = editingDisabledReason === undefined;
-  const openRuleEditor = (target: RuleTarget) => {
-    if (canEditRules) {
-      setRuleEditor(target);
-    }
-  };
-  const openDeleteRule = (target: Required<RuleTarget>) => {
-    if (canEditRules) {
-      setDeleteRuleTarget(target);
-    }
-  };
+  const editingDisabledReason = securityGroupRulesEditingDisabledReason(sg, t);
+  const canEditRules = Boolean(sg) && editingDisabledReason === undefined;
 
   const sgName = sg?.metadata?.name ?? id;
   const isFailed = sg?.status?.state === SecurityGroupState.FAILED;
@@ -144,19 +69,63 @@ export const SecurityGroupDetailPage = () => {
   const isDefault = isDefaultNetworkingResource(sg);
   const canDeleteSg = Boolean(sg) && !isDefault;
 
+  const ingressRules = sg?.spec?.ingress ?? [];
+  const egressRules = sg?.spec?.egress ?? [];
+
+  const onSelectTab = (_event: unknown, tabKey: string | number) => {
+    const nextTab: SecurityGroupTabKey = tabKey === RULES_TAB ? RULES_TAB : DETAILS_TAB;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (nextTab === RULES_TAB) {
+          next.set('tab', RULES_TAB);
+        } else {
+          next.delete('tab');
+        }
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const editRulesButton = (
+    <Button
+      variant="primary"
+      isAriaDisabled={!canEditRules}
+      onClick={() => {
+        if (canEditRules) {
+          navigate(`${securityGroupDetailsPath(id)}/edit-rules`);
+        }
+      }}
+    >
+      {t('Edit rules')}
+    </Button>
+  );
+
   return (
     <ListPage
       title={sgName}
       actions={
-        <DeleteResourceButton
-          canDelete={canDeleteSg}
-          disabledReason={isDefault ? defaultResourceDeleteReason(t) : undefined}
-          onClick={() => {
-            if (canDeleteSg) {
-              setShowDeleteSgModal(true);
-            }
-          }}
-        />
+        <Flex spaceItems={{ default: 'spaceItemsSm' }}>
+          <FlexItem>
+            {editingDisabledReason ? (
+              <Tooltip content={editingDisabledReason}>{editRulesButton}</Tooltip>
+            ) : (
+              editRulesButton
+            )}
+          </FlexItem>
+          <FlexItem>
+            <DeleteResourceButton
+              canDelete={canDeleteSg}
+              disabledReason={isDefault ? defaultResourceDeleteReason(t) : undefined}
+              onClick={() => {
+                if (canDeleteSg) {
+                  setShowDeleteSgModal(true);
+                }
+              }}
+            />
+          </FlexItem>
+        </Flex>
       }
       breadcrumb={
         <Breadcrumb>
@@ -181,12 +150,8 @@ export const SecurityGroupDetailPage = () => {
           </Alert>
         )}
 
-        <Tabs
-          activeKey={activeTabKey}
-          onSelect={(_event, tabIndex) => setActiveTabKey(tabIndex)}
-          aria-label="Security group tabs"
-        >
-          <Tab eventKey={0} title={<TabTitleText>{t('Details')}</TabTitleText>}>
+        <Tabs activeKey={activeTabKey} onSelect={onSelectTab} aria-label="Security group tabs">
+          <Tab eventKey={DETAILS_TAB} title={<TabTitleText>{t('Details')}</TabTitleText>}>
             <Card>
               <CardTitle>{t('Details')}</CardTitle>
               <CardBody>
@@ -233,53 +198,24 @@ export const SecurityGroupDetailPage = () => {
             </Card>
           </Tab>
 
-          <Tab eventKey={1} title={<TabTitleText>{t('Inbound Rules')}</TabTitleText>}>
-            <SecurityGroupRulesTable
-              rules={sg?.spec?.ingress ?? []}
-              direction="ingress"
-              editingDisabledReason={editingDisabledReason}
-              onAddRule={() => openRuleEditor({ direction: 'ingress' })}
-              onEditRule={(ruleIndex) => openRuleEditor({ direction: 'ingress', ruleIndex })}
-              onDeleteRule={(ruleIndex) => openDeleteRule({ direction: 'ingress', ruleIndex })}
-            />
-          </Tab>
-
-          <Tab eventKey={2} title={<TabTitleText>{t('Outbound Rules')}</TabTitleText>}>
-            <SecurityGroupRulesTable
-              rules={sg?.spec?.egress ?? []}
-              direction="egress"
-              editingDisabledReason={editingDisabledReason}
-              onAddRule={() => openRuleEditor({ direction: 'egress' })}
-              onEditRule={(ruleIndex) => openRuleEditor({ direction: 'egress', ruleIndex })}
-              onDeleteRule={(ruleIndex) => openDeleteRule({ direction: 'egress', ruleIndex })}
-            />
+          <Tab eventKey={RULES_TAB} title={<TabTitleText>{t('Rules')}</TabTitleText>}>
+            <Stack hasGutter>
+              <StackItem>
+                <Title headingLevel="h2" size="lg">
+                  {t('Inbound rules')} ({ingressRules.length})
+                </Title>
+                <SecurityGroupRulesTable rules={ingressRules} direction="ingress" />
+              </StackItem>
+              <StackItem>
+                <Title headingLevel="h2" size="lg">
+                  {t('Outbound rules')} ({egressRules.length})
+                </Title>
+                <SecurityGroupRulesTable rules={egressRules} direction="egress" />
+              </StackItem>
+            </Stack>
           </Tab>
         </Tabs>
       </ListPageBody>
-
-      {ruleEditor && sg && (
-        <SecurityGroupRuleModal
-          onClose={() => setRuleEditor(null)}
-          securityGroup={sg}
-          direction={ruleEditor.direction}
-          editingDisabledReason={editingDisabledReason}
-          ruleIndex={ruleEditor.ruleIndex}
-        />
-      )}
-
-      {deleteRuleTarget && sg && (
-        <DeleteResourceModal
-          resourceName={t('rule')}
-          label={t(
-            'This will permanently delete the rule. This action cannot be undone. Traffic matching this rule will be blocked.',
-          )}
-          errorLabel={t('Failed to delete rule')}
-          onClose={() => setDeleteRuleTarget(null)}
-          onSuccess={() => setDeleteRuleTarget(null)}
-          mutation={updateSecurityGroup}
-          variables={{ object: securityGroupWithoutRule(sg, deleteRuleTarget) }}
-        />
-      )}
 
       {showDeleteSgModal && canDeleteSg && sg && (
         <SecurityGroupDeleteConfirmModal
@@ -291,3 +227,5 @@ export const SecurityGroupDetailPage = () => {
     </ListPage>
   );
 };
+
+export default SecurityGroupDetailPage;

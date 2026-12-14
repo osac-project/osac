@@ -25,6 +25,7 @@ import (
 	vaultapi "github.com/hashicorp/vault/api"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/oauth"
 	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 )
 
@@ -58,7 +59,7 @@ type VaultLifecycleClientBuilder struct {
 	transitMountPath  string
 	keycloakIssuerURL string
 	keycloakAudience  string
-	serviceClientID   string
+	serviceClientID   oauth.ClientID
 	caPool            *trust.CertPool
 	caPEM             string
 }
@@ -72,7 +73,7 @@ type VaultLifecycleClient struct {
 	transitMountPath  string
 	keycloakIssuerURL string
 	keycloakAudience  string
-	serviceClientID   string
+	serviceClientID   oauth.ClientID
 	caPEM             string
 }
 
@@ -130,7 +131,12 @@ func (b *VaultLifecycleClientBuilder) SetCaPool(value *trust.CertPool) *VaultLif
 }
 
 func (b *VaultLifecycleClientBuilder) SetServiceClientID(value string) *VaultLifecycleClientBuilder {
-	b.serviceClientID = value
+	b.serviceClientID.Value = value
+	return b
+}
+
+func (b *VaultLifecycleClientBuilder) SetServiceClientIDFile(path string) *VaultLifecycleClientBuilder {
+	b.serviceClientID.File = path
 	return b
 }
 
@@ -160,8 +166,7 @@ func (b *VaultLifecycleClientBuilder) Build() (result *VaultLifecycleClient, err
 		err = errors.New("keycloak issuer URL is mandatory")
 		return
 	}
-	if b.serviceClientID == "" {
-		err = errors.New("service client ID is mandatory")
+	if err = b.serviceClientID.Validate("service client ID"); err != nil {
 		return
 	}
 	if err = validatePathComponent(b.kvMountPath, "KV mount path"); err != nil {
@@ -215,6 +220,11 @@ func (c *VaultLifecycleClient) EnsureTenantNamespace(ctx context.Context, tenant
 		return err
 	}
 
+	serviceID, err := c.serviceClientID.Resolve()
+	if err != nil {
+		return fmt.Errorf("resolve client ID for tenant Vault role: %w", err)
+	}
+
 	parentClient, err := c.parentClient(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to create parent namespace client: %w", err)
@@ -245,9 +255,15 @@ func (c *VaultLifecycleClient) EnsureTenantNamespace(ctx context.Context, tenant
 	if err := c.createPolicy(ctx, tenantClient, tenantName); err != nil {
 		return err
 	}
-	if err := c.createRole(ctx, tenantClient, tenantName); err != nil {
+	if err := c.createRole(ctx, tenantClient, tenantName, serviceID); err != nil {
 		return err
 	}
+	// The identifier is not a secret, and recording it shows which identity a
+	// re-bind picked up.
+	c.logger.DebugContext(ctx, "Tenant Vault role bound to client ID",
+		slog.String("tenant", tenantName),
+		slog.String("client_id", serviceID),
+	)
 
 	c.logger.InfoContext(ctx, "Tenant vault namespace provisioned",
 		slog.String("tenant", tenantName),
@@ -383,13 +399,13 @@ path "%s/metadata/*" {
 }
 
 func (c *VaultLifecycleClient) createRole(ctx context.Context, client *vaultapi.Client,
-	tenantName string) error {
+	tenantName, serviceID string) error {
 	_, err := client.Logical().WriteWithContext(ctx,
 		fmt.Sprintf("auth/%s/role/%s", TenantAuthMountPath, ServiceAuthRole), map[string]any{
 			"role_type":       "jwt",
 			"bound_audiences": []string{c.keycloakAudience},
 			"bound_claims": map[string]any{
-				"azp": []string{c.serviceClientID},
+				"azp": []string{serviceID},
 			},
 			"user_claim": "azp",
 			"policies":   []string{TenantKVAccessPolicy},

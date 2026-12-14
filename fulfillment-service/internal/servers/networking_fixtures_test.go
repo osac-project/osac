@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
@@ -50,13 +51,25 @@ func newAdminTenancy() *auth.MockTenancyLogic {
 }
 
 // controllerContext returns the suite context as seen by the fulfillment controller service account.
-func controllerContext() context.Context {
-	return auth.ContextWithSubject(ctx, &auth.Subject{User: "service-account-osac-controller"})
+func controllerContext(ctx context.Context) context.Context {
+	const username = "service-account-osac-controller"
+	ctx = auth.ContextWithSubject(ctx, &auth.Subject{User: username})
+	return auth.ContextWithToken(ctx, &jwt.Token{Claims: jwt.MapClaims{"preferred_username": username, "azp": "osac-controller"}})
 }
 
 // fixtureAddressPlan is the default address plan: shares 12/16, 2/16 and 2/16, so the prefix limit is /25.
 func fixtureAddressPlan() *privatev1.AddressPlan {
 	return privatev1.AddressPlan_builder{Overlay: 0.75, Fabric: 0.125, LbVip: 0.125}.Build()
+}
+
+// fixtureExternalIPProtocolPorts is the installation-wide inbound pair list every NetworkClass must carry.
+func fixtureExternalIPProtocolPorts() []*privatev1.ExternalIPProtocolPort {
+	return []*privatev1.ExternalIPProtocolPort{
+		privatev1.ExternalIPProtocolPort_builder{
+			Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+			Port:     22,
+		}.Build(),
+	}
 }
 
 // seedNetworkClass creates the deployment NetworkClass in the given state.
@@ -76,7 +89,8 @@ func seedNetworkClass(state privatev1.NetworkClassState) *privatev1.NetworkClass
 			EastWestCapabilities: privatev1.NetworkClassEastWestCapabilities_builder{
 				SupportsEastWestEthernet: true,
 			}.Build(),
-			AddressPlan: fixtureAddressPlan(),
+			AddressPlan:             fixtureAddressPlan(),
+			ExternalIpProtocolPorts: fixtureExternalIPProtocolPorts(),
 		}.Build(),
 		Status: privatev1.NetworkClassStatus_builder{
 			State: state,

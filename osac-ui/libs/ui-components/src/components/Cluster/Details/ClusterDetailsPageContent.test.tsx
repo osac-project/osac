@@ -34,8 +34,24 @@ const cluster = create(ClusterSchema, {
   spec: {
     catalogItem: { id: 'catalog-1', name: 'Standard' },
     nodeSets: {
-      compute: { size: 3, baremetalInstanceType: { name: 'standard-host' } },
-      gpu: { size: 2, baremetalInstanceType: { name: 'accelerated-host' } },
+      compute: {
+        size: 3,
+        worker: {
+          case: 'bareMetal',
+          value: {
+            instanceType: { name: 'standard-host' },
+          },
+        },
+      },
+      gpu: {
+        size: 2,
+        worker: {
+          case: 'bareMetal',
+          value: {
+            instanceType: { name: 'accelerated-host' },
+          },
+        },
+      },
     },
     networkAttachment: {
       subnet: { name: 'tenant-subnet' },
@@ -113,6 +129,7 @@ describe('ClusterDetailsPageContent', () => {
       'Overview',
       'Lifecycle',
       'Networking',
+      'Add-on operators',
       'Conditions',
       'Cluster version',
       'External IP endpoints',
@@ -143,11 +160,11 @@ describe('ClusterDetailsPageContent', () => {
     expect(grid?.children).toHaveLength(2);
     expect(grid?.firstElementChild).toBe(mainColumn);
     expect(grid?.lastElementChild).toBe(rail);
-    for (const name of ['Overview', 'Lifecycle', 'Networking', 'Conditions']) {
+    for (const name of ['Overview', 'Lifecycle', 'Networking', 'Add-on operators', 'Conditions']) {
       expect(mainColumn).toContainElement(screen.getByRole('heading', { name }));
       expect(rail).not.toContainElement(screen.getByRole('heading', { name }));
     }
-    expect(mainColumn?.querySelectorAll('hr')).toHaveLength(2);
+    expect(mainColumn?.querySelectorAll('hr')).toHaveLength(3);
     expect(rail?.querySelectorAll('hr')).toHaveLength(4);
     for (const card of cards) {
       expect(rail).toContainElement(card);

@@ -14,11 +14,14 @@ language governing permissions and limitations under the License.
 package idp
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/logging"
 )
 
 const testBreakGlassPassword = "***REDACTED_SECRET_ASSIGNMENT***"
@@ -316,6 +319,12 @@ var _ = Describe("TenantManager", func() {
 
 	Describe("CreateTenant", func() {
 		It("creates a tenant with break-glass account", func() {
+			var logBuffer bytes.Buffer
+			capture, err := logging.NewLogger().SetWriter(&logBuffer).SetLevel("debug").Build()
+			Expect(err).ToNot(HaveOccurred())
+			manager, err = NewTenantManager().SetLogger(capture).SetClient(mock).Build()
+			Expect(err).ToNot(HaveOccurred())
+
 			config := &TenantConfig{
 				Name:                    "test-tenant",
 				DisplayName:             "Test Tenant",
@@ -350,6 +359,9 @@ var _ = Describe("TenantManager", func() {
 			// Verify password is temporary
 			Expect(breakGlassUser.Credentials).To(HaveLen(1))
 			Expect(breakGlassUser.Credentials[0].Temporary).To(BeTrue())
+
+			// Verify password is not logged
+			Expect(logBuffer.String()).ToNot(ContainSubstring(testBreakGlassPassword))
 		})
 
 		It("creates a disabled tenant when Enabled is false", func() {

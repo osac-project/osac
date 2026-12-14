@@ -22,6 +22,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -46,7 +47,7 @@ import (
 // This fixture gives the Hub cache two valid entries with distinct target
 // namespaces on the component test cluster. It exercises canonical Hub entry
 // and namespace routing; it does not model isolation between separate clusters.
-var _ = Describe("Canonical networking Hub cache-entry routing", func() {
+var _ = Describe("Canonical networking Hub cache-entry routing", Label("area:networking"), func() {
 	It("places all networking CR families on the canonical Hub when an alternate Hub is available", func(ctx context.Context) {
 		ndSkipUnlessProviderNetworkingEnabled(ctx, "ExternalIP, ExternalIPAttachment and NATGateway placement")
 		hubsClient := privatev1.NewHubsClient(tool.InternalView().AdminConn())
@@ -221,7 +222,7 @@ var _ = Describe("Canonical networking Hub cache-entry routing", func() {
 					Id:       ipID,
 					Metadata: publicv1.Metadata_builder{Name: ipID}.Build(),
 					Spec: publicv1.ExternalIPSpec_builder{
-						Pool: publicv1.ExternalIPPoolReference_builder{Id: poolID}.Build(),
+						Pool: publicv1.ExternalIPPoolReference_builder{Id: poolID, Tenant: "shared"}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -268,7 +269,7 @@ var _ = Describe("Canonical networking Hub cache-entry routing", func() {
 			Object: publicv1.Cluster_builder{
 				Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("test-hub-a-cluster-%s", uuid.New()[24:])}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(instanceTypeID, 1),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetID}.Build(),
@@ -290,7 +291,7 @@ var _ = Describe("Canonical networking Hub cache-entry routing", func() {
 			Object: publicv1.Cluster_builder{
 				Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("test-hub-a-cluster-%s", uuid.New()[24:])}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(instanceTypeID, 1),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetID}.Build(),
@@ -442,7 +443,7 @@ var _ = Describe("Canonical networking Hub cache-entry routing", func() {
 				Id:       crossHubClusterID,
 				Metadata: publicv1.Metadata_builder{Name: crossHubClusterID}.Build(),
 				Spec: publicv1.ClusterSpec_builder{
-					Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID}.Build(),
+					Template: publicv1.ClusterTemplateReference_builder{Id: clusterTemplateID, Tenant: "shared"}.Build(),
 					NodeSets: testClusterNodeSets(instanceTypeID, 1),
 					NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 						Subnet: publicv1.SubnetLocalReference_builder{Id: subnetID}.Build(),

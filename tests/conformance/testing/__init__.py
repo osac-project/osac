@@ -15,14 +15,10 @@ def make_config(root: Path, *, namespace: str = "osac") -> Config:
     value.
     """
     return Config(
-        osac_release="0.0.1",
         path=root / "conformance.yaml",
         profiles=("generic",),
         target_namespace=namespace,
         target_kubeconfig=root / "target-hub.kubeconfig",
         target_api_url="https://fulfillment.example.test",
         target_token_file=root / "target-token",
-        target_ca_file=root / "api-ca.pem",
-        target_aap=None,
-        timeouts={},
     )

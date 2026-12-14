@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -57,25 +58,26 @@ const (
 // authorization code flow, device flow, or resource owner password credentials flow to obtain and automatically renew
 // access tokens.
 type TokenSourceBuilder struct {
-	logger       *slog.Logger
-	store        auth.TokenStore
-	flow         Flow
-	listener     FlowListener
-	issuer       string
-	clientId     string
-	clientSecret string
-	username     string
-	password     string
-	scopes       []string
-	audience     string
-	insecure     bool
-	caPool       *trust.CertPool
-	interactive  bool
-	timeout      time.Duration
-	httpClient   *http.Client
-	openFunc     func(ctx context.Context, url string) error
-	pollInterval time.Duration
-	redirectUri  string
+	logger           *slog.Logger
+	store            auth.TokenStore
+	flow             Flow
+	listener         FlowListener
+	issuer           string
+	clientId         ClientID
+	clientSecret     string
+	clientSecretFile string
+	username         string
+	password         string
+	scopes           []string
+	audience         string
+	insecure         bool
+	caPool           *trust.CertPool
+	interactive      bool
+	timeout          time.Duration
+	httpClient       *http.Client
+	openFunc         func(ctx context.Context, url string) error
+	pollInterval     time.Duration
+	redirectUri      string
 }
 
 type TokenSource struct {
@@ -84,8 +86,9 @@ type TokenSource struct {
 	flow             Flow
 	flowRunner       flowRunner
 	issuer           string
-	clientId         string
+	clientId         ClientID
 	clientSecret     string
+	clientSecretFile string
 	username         string
 	password         string
 	scopes           []string
@@ -175,16 +178,29 @@ func (b *TokenSourceBuilder) SetIssuer(value string) *TokenSourceBuilder {
 	return b
 }
 
-// SetClientId sets the client identifier. This is mandatory for the client credentials flow, and optional for the other
-// flows.
+// SetClientId sets the inline client identifier. It cannot be combined with SetClientIdFile.
 func (b *TokenSourceBuilder) SetClientId(value string) *TokenSourceBuilder {
-	b.clientId = value
+	b.clientId.Value = value
 	return b
 }
 
-// SetClientSecret sets the client secret. This is mandatory for client credentials flow and optional for other flows.
+// SetClientIdFile configures a file checked on every Token call, including cache
+// hits, so the client credentials flow can detect rotation before reusing a token.
+func (b *TokenSourceBuilder) SetClientIdFile(path string) *TokenSourceBuilder {
+	b.clientId.File = path
+	return b
+}
+
+// SetClientSecret sets an inline client secret. The client credentials flow requires this or a secret file.
 func (b *TokenSourceBuilder) SetClientSecret(value string) *TokenSourceBuilder {
 	b.clientSecret = value
+	return b
+}
+
+// SetClientSecretFile sets the path read for each client credentials grant.
+// It cannot be combined with SetClientSecret or used with other flows.
+func (b *TokenSourceBuilder) SetClientSecretFile(path string) *TokenSourceBuilder {
+	b.clientSecretFile = path
 	return b
 }
 
@@ -298,8 +314,11 @@ func (b *TokenSourceBuilder) Build() (result *TokenSource, err error) {
 		err = errors.New("issuer is mandatory")
 		return
 	}
-	if b.clientId == "" {
-		err = errors.New("client identifier is mandatory")
+	if err = b.clientId.Validate("client identifier"); err != nil {
+		return
+	}
+	if b.clientId.File != "" && b.flow != CredentialsFlow {
+		err = errors.New("client identifier file is only supported for the client credentials flow")
 		return
 	}
 	if err = b.validateFlowParameters(); err != nil {
@@ -328,6 +347,7 @@ func (b *TokenSourceBuilder) Build() (result *TokenSource, err error) {
 		issuer:           b.issuer,
 		clientId:         b.clientId,
 		clientSecret:     b.clientSecret,
+		clientSecretFile: b.clientSecretFile,
 		username:         b.username,
 		password:         b.password,
 		scopes:           resolved.scopes,
@@ -362,12 +382,17 @@ type resolvedConfig struct {
 
 // validateFlowParameters validates per-flow parameter requirements.
 func (b *TokenSourceBuilder) validateFlowParameters() error {
+	if b.clientSecretFile != "" {
+		if b.clientSecret != "" {
+			return errors.New("inline client secret and client secret file are mutually exclusive")
+		}
+		if b.flow != CredentialsFlow {
+			return errors.New("client secret file is only supported for the client credentials flow")
+		}
+	}
 	switch b.flow {
 	case CredentialsFlow:
-		if b.clientId == "" {
-			return errors.New("client identifier is mandatory for the client credentials flow")
-		}
-		if b.clientSecret == "" {
+		if b.clientSecret == "" && b.clientSecretFile == "" {
 			return errors.New("client secret is mandatory for the client credentials flow")
 		}
 	case CodeFlow:
@@ -487,10 +512,11 @@ func (b *TokenSourceBuilder) resolveDefaults() (cfg resolvedConfig, err error) {
 func (b *TokenSourceBuilder) createFlowRunner(source *TokenSource) flowRunner {
 	switch b.flow {
 	case CredentialsFlow:
-		return &credentialsFlow{
-			source: source,
-			logger: b.logger.With("flow", "credentials"),
+		flow := &credentialsFlow{source: source}
+		if source.clientId.File != "" {
+			flow.tokenOwnership = make(chan struct{}, 1)
 		}
+		return flow
 	case CodeFlow:
 		return &codeFlow{
 			source:   source,
@@ -513,8 +539,15 @@ func (b *TokenSourceBuilder) createFlowRunner(source *TokenSource) flowRunner {
 	}
 }
 
-// Token returns the a token, renewing it or requesting a new one as needed.
-func (s *TokenSource) Token(ctx context.Context) (result *auth.Token, err error) {
+// Token returns a token, renewing it or requesting a new one as needed.
+func (s *TokenSource) Token(ctx context.Context) (*auth.Token, error) {
+	if flow, ok := s.flowRunner.(*credentialsFlow); ok && flow.tokenOwnership != nil {
+		return flow.tokenWithFileID(ctx)
+	}
+	return s.token(ctx)
+}
+
+func (s *TokenSource) token(ctx context.Context) (result *auth.Token, err error) {
 	// Try to load an existing token first, and remember to save it if there was no error and the returned token
 	// is different to the one we initially loaded.
 	loaded, err := s.store.Load(ctx)
@@ -543,7 +576,9 @@ func (s *TokenSource) Token(ctx context.Context) (result *auth.Token, err error)
 
 	// If we have a refresh token, then we can try to use it to renew the access token. If this fails we will
 	// report it in the log, and continue with the next step to get a new token.
-	if loaded != nil && loaded.Refresh != "" {
+	// A file-backed ID can rotate between grants. Don't send a refresh token
+	// issued to the previous client. Obtain a fresh client credentials grant.
+	if loaded != nil && loaded.Refresh != "" && s.clientId.File == "" {
 		result, err = s.runRefresh(ctx, loaded.Refresh)
 		if err == nil {
 			return
@@ -573,7 +608,6 @@ func (s *TokenSource) Token(ctx context.Context) (result *auth.Token, err error)
 		s.logger.WarnContext(
 			ctx,
 			"Using token that expires soon",
-			slog.String("!access", loaded.Access),
 			slog.Time("expiry", loaded.Expiry),
 		)
 		result = loaded
@@ -687,7 +721,7 @@ func (s *TokenSource) runRefresh(ctx context.Context, refreshToken string) (resu
 
 	// Send the request to get the new tokens:
 	tokenResponse, err := s.sendTokenForm(ctx, tokenEndpointRequest{
-		ClientId:     s.clientId,
+		ClientId:     s.clientId.Value,
 		GrantType:    "refresh_token",
 		RefreshToken: refreshToken,
 	})
@@ -707,7 +741,6 @@ func (s *TokenSource) runRefresh(ctx context.Context, refreshToken string) (resu
 		s.logger.DebugContext(
 			ctx,
 			"Server didn't return a new refresh token, will keep the old one",
-			slog.String("!refresh", refreshToken),
 		)
 		token.Refresh = refreshToken
 	}
@@ -738,8 +771,6 @@ func (s *TokenSource) runFlow(ctx context.Context) (result *auth.Token, err erro
 	s.logger.DebugContext(
 		ctx,
 		"Successfully obtained token",
-		slog.String("!access", token.Access),
-		slog.String("!refresh", token.Refresh),
 		slog.Time("expiry", token.Expiry),
 	)
 
@@ -752,8 +783,6 @@ func (s *TokenSource) runFlow(ctx context.Context) (result *auth.Token, err erro
 	s.logger.DebugContext(
 		ctx,
 		"Successfully saved token",
-		slog.String("!access", token.Access),
-		slog.String("!refresh", token.Refresh),
 		slog.Time("expiry", token.Expiry),
 	)
 
@@ -765,25 +794,80 @@ func (s *TokenSource) runFlow(ctx context.Context) (result *auth.Token, err erro
 // sendForm sends a request containing a set of fields and returns the response. The request should be a struct with
 // `url` tags that will be used to encode the request into a URL encoded form. If the response code is 200 it writes
 // the result into the given response, which should be a pointer to a struct that has JSON tags. If the response code
-// is not 200 then an error is returned. The error will be of type `endpointError` if the server returned a valid JSON
-// error response with at least the `error` field. Otherwise will be a generic error.
+// is not 200 then an error is returned. A decoded OAuth error response is returned as an endpointError.
 func (s *TokenSource) sendForm(ctx context.Context, endpoint string, form any, result any) error {
-	values, err := query.Values(form)
+	response, err := s.postForm(ctx, endpoint, form)
+	// For service credentials, classify errors before any caller can log or
+	// wrap provider-controlled details. This also covers refresh requests.
+	if s.flow == CredentialsFlow {
+		if err != nil {
+			return s.grantErrorCause(err, "token endpoint request failed")
+		}
+		defer response.Body.Close()
+		return s.decodeGrantResponse(response, result)
+	}
 	if err != nil {
 		return err
+	}
+	return s.decodeFormResponse(ctx, endpoint, response, result)
+}
+
+func (s *TokenSource) postForm(ctx context.Context, endpoint string, form any) (*http.Response, error) {
+	values, err := query.Values(form)
+	if err != nil {
+		return nil, err
 	}
 	// Build the request with the caller's context explicitly rather than using http.Client.PostForm,
 	// which always issues its request with context.Background() and therefore ignores cancellation
 	// and deadlines set by the caller.
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(values.Encode()))
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	response, err := s.httpClient.Do(request)
-	if err != nil {
-		return err
+	return s.httpClient.Do(request)
+}
+
+// grantErrorCause preserves only known local causes, never the original error
+// chain, which may contain a URL, header, or body from the token endpoint.
+func (*TokenSource) grantErrorCause(err error, operation string) error {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, io.ErrUnexpectedEOF, io.EOF} {
+		if errors.Is(err, cause) {
+			return fmt.Errorf("%s: %w", operation, cause)
+		}
 	}
+	return errors.New(operation)
+}
+
+func (s *TokenSource) decodeGrantResponse(response *http.Response, result any) error {
+	status := response.StatusCode
+	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	if status == http.StatusOK {
+		if mediaType != "application/json" {
+			return errors.New("token endpoint returned a non-JSON success response (HTTP 200)")
+		}
+		if err := json.NewDecoder(response.Body).Decode(result); err != nil {
+			return s.grantErrorCause(err, "failed to decode token endpoint response (HTTP 200)")
+		}
+		return nil
+	}
+	if (status == http.StatusBadRequest || status == http.StatusUnauthorized) && mediaType == "application/json" {
+		var body struct {
+			Code string `json:"error"`
+		}
+		// Only RFC 6749 token error codes are useful here. Descriptions,
+		// extension codes, and error URIs can contain submitted credentials.
+		if err := json.NewDecoder(io.LimitReader(response.Body, 8<<10)).Decode(&body); err == nil {
+			switch body.Code {
+			case "invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope":
+				return fmt.Errorf("token endpoint rejected grant (HTTP %d): %s", status, body.Code)
+			}
+		}
+	}
+	return fmt.Errorf("token endpoint rejected grant (HTTP %d)", status)
+}
+
+func (s *TokenSource) decodeFormResponse(ctx context.Context, endpoint string, response *http.Response, result any) error {
 	defer func() {
 		err := response.Body.Close()
 		if err != nil {
@@ -855,16 +939,22 @@ func (s *TokenSource) sendForm(ctx context.Context, endpoint string, form any, r
 func (s *TokenSource) sendTokenForm(ctx context.Context,
 	request tokenEndpointRequest) (response tokenEndpointResponse, err error) {
 	err = s.sendForm(ctx, s.tokenEndpoint, &request, &response)
-	if err != nil {
-		s.logger.ErrorContext(
-			ctx,
-			"Failed to send token form",
-			slog.String("endpoint", s.tokenEndpoint),
-			slog.Any("!request", request),
-			slog.Any("error", err),
-		)
+	if err == nil {
 		return
 	}
+	if s.flow == CredentialsFlow {
+		s.logger.ErrorContext(ctx, "Failed to send token form", slog.String("grant_type", request.GrantType), slog.Any("error", err))
+		return
+	}
+	// Pass only safe fields to logging so disabling redaction never logs the form.
+	details := slog.Any("!request", map[string]any{
+		"endpoint":   s.tokenEndpoint,
+		"grant_type": request.GrantType,
+		"audience":   request.Audience,
+		"scopes":     request.Scope,
+		"client_id":  request.ClientId,
+	})
+	s.logger.ErrorContext(ctx, "Failed to send token form", details, slog.Any("error", err))
 	return
 }
 

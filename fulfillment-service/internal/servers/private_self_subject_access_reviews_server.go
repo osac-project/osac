@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -168,6 +169,7 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 	// For other methods (Create, Update, etc.), use shared tenant determination logic
 	method := spec.GetMethod()
 	var determinedTenant string
+	var tenantDenial error
 	if method == "Get" || method == "List" || method == "Delete" {
 		determinedTenant = requestedTenant
 	} else {
@@ -176,31 +178,16 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 		var err error
 		determinedTenant, err = auth.DetermineTenantForOperation(ctx, s.tenancyLogic, requestedTenant, "")
 		if err != nil {
-			// Convert to gRPC error using shared mapper to ensure consistent error messages
-			grpcErr := convertTenantErrorToGRPC(ctx, err, s.logger, requestedTenant)
-
-			// For tenant denial errors (TenantInvisibleError and TenantUnassignableError),
-			// return an Allowed: false response. For other errors, return the gRPC error.
-			var tenantInvisibleErr *auth.TenantInvisibleError
-			var tenantUnassignableErr *auth.TenantUnassignableError
-			if errors.As(err, &tenantInvisibleErr) || errors.As(err, &tenantUnassignableErr) {
-				return &privatev1.SelfSubjectAccessReviewsCreateResponse{
-					Object: &privatev1.SelfSubjectAccessReview{
-						Metadata: review.Metadata,
-						Spec:     review.Spec,
-						Status: &privatev1.SelfSubjectAccessReviewStatus{
-							Allowed: false,
-							Reason:  status.Convert(grpcErr).Message(),
-						},
-					},
-				}, nil
+			if !isTenantAssignmentDenial(err) {
+				return nil, convertTenantErrorToGRPC(ctx, err, s.logger, requestedTenant)
 			}
-			// For other errors, return the gRPC error directly
-			return nil, grpcErr
+			// The reviewed RPC may have wider tenant visibility than the review RPC.
+			determinedTenant = requestedTenant
+			tenantDenial = err
 		}
 
 		// For Create method, reject empty determinedTenant
-		if method == "Create" && determinedTenant == "" {
+		if method == "Create" && determinedTenant == "" && tenantDenial == nil {
 			return &privatev1.SelfSubjectAccessReviewsCreateResponse{
 				Object: &privatev1.SelfSubjectAccessReview{
 					Metadata: review.Metadata,
@@ -220,6 +207,11 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 			"/osac.public.v1.Projects/Update",
 			"/osac.public.v1.Projects/Delete":
 			authContext.Name = auth.NormalizeProjectNameForAuthorization(metadata.GetName())
+		case "/osac.public.v1.ProjectMemberships/Create",
+			"/osac.public.v1.ProjectMemberships/Get",
+			"/osac.public.v1.ProjectMemberships/Update",
+			"/osac.public.v1.ProjectMemberships/Delete":
+			authContext.Project = metadata.GetProject()
 		}
 	}
 
@@ -232,6 +224,22 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 
 	if decision == nil {
 		decision = &auth.AuthzDecision{Allowed: false}
+	}
+	if tenantDenial != nil {
+		if subject, present := auth.SubjectPresent(ctx); present && decision.Allowed && slices.Contains(decision.SubjectTenants, "*") {
+			reviewedSubject := *subject
+			reviewedSubject.Tenant = decision.SubjectTenant
+			reviewedSubject.Tenants = auth.AllTenants
+			reviewedContext := auth.ContextWithSubject(ctx, &reviewedSubject)
+			tenantDenial = auth.ValidateTenantAssignment(reviewedContext, s.tenancyLogic, requestedTenant)
+		}
+		if tenantDenial != nil {
+			grpcErr := convertTenantErrorToGRPC(ctx, tenantDenial, s.logger, requestedTenant)
+			if !isTenantAssignmentDenial(tenantDenial) {
+				return nil, grpcErr
+			}
+			decision = &auth.AuthzDecision{Reason: status.Convert(grpcErr).Message()}
+		}
 	}
 
 	// Build the response with the authorization decision
@@ -247,6 +255,13 @@ func (s *PrivateSelfSubjectAccessReviewsServer) Create(ctx context.Context, requ
 	}
 
 	return response, nil
+}
+
+// isTenantAssignmentDenial reports whether a tenant error represents an authorization denial.
+func isTenantAssignmentDenial(err error) bool {
+	var invisible *auth.TenantInvisibleError
+	var unassignable *auth.TenantUnassignableError
+	return errors.As(err, &invisible) || errors.As(err, &unassignable)
 }
 
 // buildGRPCMethodPath validates that the service exists and supports the requested method,

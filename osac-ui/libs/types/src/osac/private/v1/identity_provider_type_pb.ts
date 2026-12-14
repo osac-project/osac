@@ -152,7 +152,17 @@ export const IdentityProviderSpecSchema: GenMessage<IdentityProviderSpec> = /*@_
 export type OidcConfig = Message<"osac.private.v1.OidcConfig"> & {
   /**
    * Authorization endpoint URL where users are redirected to authenticate.
-   * Example: "https://accounts.google.com/o/oauth2/v2/auth"
+   *
+   * A query component is allowed, but only for the `acr_values` parameter: every other query parameter name is
+   * rejected, so the URL cannot carry security sensitive values. Use one `acr_values` parameter and separate
+   * multiple values with spaces. URL fragments are not allowed. Values must use URL encoding.
+   *
+   * For example, to ask the identity provider to require multi-factor authentication, use the `acr_values` query
+   * parameter with the value `mfa`:
+   *
+   * ```text
+   * https://oidc.example.com/authorize?acr_values=mfa
+   * ```
    *
    * @generated from field: string authorization_url = 1;
    */

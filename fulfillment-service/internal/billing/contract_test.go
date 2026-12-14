@@ -26,6 +26,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing/m360"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 )
 
 const testContractToken = "super-secret-token"
@@ -97,7 +98,6 @@ var _ = Describe("Adapter contract", func() {
 	type provider struct {
 		name      string
 		build     func() billing.Adapter
-		canWrite  bool
 		rawStatus string // the provider-native status text, kept raw for the caller to map
 		afterEach func()
 	}
@@ -120,7 +120,7 @@ var _ = Describe("Adapter contract", func() {
 				}
 			},
 		},
-		{name: "write-capable fake", build: func() billing.Adapter { return seededFake() }, canWrite: true, rawStatus: "enabled"},
+		{name: "native-shape fake", build: func() billing.Adapter { return seededFake() }, rawStatus: "enabled"},
 	}
 
 	for _, p := range providers {
@@ -180,18 +180,26 @@ var _ = Describe("Adapter contract", func() {
 				Expect(err).To(MatchError(billing.ErrRateCardNotFound))
 			})
 
-			It("honours the correlation write capability it advertises", func() {
-				Expect(adapter.SupportsCorrelationWrite()).To(Equal(p.canWrite))
-				err := adapter.SetCorrelationValue(ctx, billing.NewAccountRef("acct-1"), "ext-2")
-				if !p.canWrite {
-					Expect(contractReasonOf(err)).To(Equal(billing.ReasonUnsupported))
-					return
+			It("resolves the same normalized price through the pricing resolver, despite each provider's own native field names", func() {
+				resolver := pricing.NewResolver(adapter)
+				req := pricing.Request{
+					Account:  billing.NewAccountRef("acct-1"),
+					Currency: "USD",
+					Components: []pricing.ComponentRequest{
+						{Service: "GPU Hours", Dimension: "gpu_hours", Values: map[string]string{"gpu_hours": "1"}},
+					},
 				}
+				result, err := resolver.Resolve(ctx, req)
 				Expect(err).ToNot(HaveOccurred())
-				v, _, err := adapter.CorrelationValue(ctx, billing.NewAccountRef("acct-1"))
-				Expect(err).ToNot(HaveOccurred())
-				Expect(v).To(Equal("ext-2"))
+				Expect(result.Aggregate).To(Equal(pricing.AggregateCurrent))
+				Expect(result.Components).To(HaveLen(1))
+				c := result.Components[0]
+				Expect(c.State).To(Equal(pricing.StateCovered))
+				Expect(c.Currency).To(Equal("USD"))
+				Expect(c.Unit).To(Equal("second"))
+				Expect(c.PerSecond.String()).To(Equal("0.25"))
 			})
+
 		})
 	}
 })

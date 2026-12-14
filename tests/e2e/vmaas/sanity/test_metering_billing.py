@@ -177,21 +177,16 @@ def _wait_for_running_vm(k8s: K8sClient, *, uuid: str) -> str:
     return ci_name
 
 
-def _deleting_transition(grpc: GRPCClient, *, uuid: str) -> datetime:
-    """The fulfillment DELETING transition time, the instant metering stops billing.
-
-    The CR's deletionTimestamp is not used: the operator dates the DELETING
-    transition from the CR's phase time on one path and from the deletion
-    timestamp on another, so the CR stamp can disagree with the billed end.
-    The record is archived after the CR is gone, so this must be read during
-    the teardown.
-    """
+def _fulfillment_transition(
+    grpc: GRPCClient, *, uuid: str, state: str, description: str, retries: int, delay: int
+) -> datetime:
+    """Poll the fulfillment record until it reports state; return that state's transition time."""
     instance = poll_until(
         fn=lambda: grpc.get_compute_instance(ci_id=uuid),
-        until=lambda inst: inst.get("object", {}).get("status", {}).get("state") == "COMPUTE_INSTANCE_STATE_DELETING",
-        retries=60,
-        delay=1,
-        description=f"ComputeInstance {uuid} DELETING state in fulfillment",
+        until=lambda inst: inst.get("object", {}).get("status", {}).get("state") == state,
+        retries=retries,
+        delay=delay,
+        description=description,
         resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
         resource_id=uuid,
     )
@@ -204,11 +199,25 @@ def _delete_vm(
     """Delete the VM and wait for its teardown.
 
     With observe_stop, return the billing stop: the fulfillment DELETING
-    transition, read right after the delete request because the record is
-    archived once the teardown finishes. Otherwise return None.
+    transition, which metering stops billing at. The CR's deletionTimestamp is
+    not used: the operator dates DELETING from the CR's phase time on one path
+    and from the deletion timestamp on another, so the CR stamp can disagree
+    with the billed end. The record is archived once the teardown finishes, so
+    the transition is read right after the delete request. Otherwise return None.
     """
     cli.delete_compute_instance(uuid=uuid)
-    billing_stop = _deleting_transition(grpc, uuid=uuid) if observe_stop else None
+    billing_stop = (
+        _fulfillment_transition(
+            grpc,
+            uuid=uuid,
+            state="COMPUTE_INSTANCE_STATE_DELETING",
+            description=f"ComputeInstance {uuid} DELETING state in fulfillment",
+            retries=60,
+            delay=1,
+        )
+        if observe_stop
+        else None
+    )
     if ci_name is not None:
         wait_for_deletion(k8s=k8s, name=ci_name)
     wait_for_grpc_removal(grpc=grpc, uuid=uuid)
@@ -333,18 +342,14 @@ def test_metering_stop_ends_billing(
             # CR's STOPPING phase, which precedes STOPPED: a VM stops billing when it
             # starts stopping. The watch was established before the halt, so a short
             # STOPPING phase cannot be missed.
-            instance = poll_until(
-                fn=lambda: grpc.get_compute_instance(ci_id=uuid),
-                until=lambda inst: (
-                    inst.get("object", {}).get("status", {}).get("state") == "COMPUTE_INSTANCE_STATE_STOPPED"
-                ),
+            fulfillment_stopped_at = _fulfillment_transition(
+                grpc,
+                uuid=uuid,
+                state="COMPUTE_INSTANCE_STATE_STOPPED",
+                description=f"{ci_name} instance STOPPED in fulfillment",
                 retries=30,
                 delay=5,
-                description=f"{ci_name} instance STOPPED in fulfillment",
-                resource_kind=WaitResourceKind.COMPUTE_INSTANCE,
-                resource_id=uuid,
             )
-            fulfillment_stopped_at = parse_time(instance["object"]["status"]["stateTransitionTime"])
             phase_stamps = poll_until(
                 fn=phase_snapshot,
                 until=lambda stamps: "Stopped" in stamps,

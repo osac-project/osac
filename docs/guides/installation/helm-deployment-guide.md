@@ -742,6 +742,75 @@ method, while `--force-conflicts` requires server-side apply. After
 installation, the AAP operator owns `app.kubernetes.io/managed-by` on the `osac-aap` custom
 resource. Helm 3 does not support `--force-conflicts`.
 
+#### DNS publisher Service protection
+
+Phase 2 also installs a `ValidatingAdmissionPolicy` named
+`<namespace>-osac-dns-services` (`osac-osac-dns-services` with the default
+`NS=osac`) while `operator.enabled=true`. The policy reserves the
+`osac.openshift.io/dns-publisher` Service label: a Service carrying that
+label — with any value, including an empty or unknown one — may only be
+created, modified or deleted by the OSAC operator's service account. The
+Kubernetes garbage collector may additionally delete a labeled Service
+when it is owned by an `ExternalIP`. The policy compares both the stored
+and incoming label sets,
+so adding, changing or removing the label cannot bypass admission, and the
+binding selects no namespace or object, so the protection applies to
+Services in every namespace of the cluster. The OSAC operator does not yet
+create or consume these Services; the policy is a reservation ahead of
+publisher activation. Installs with `operator.enabled=false` render no
+policy and trust no writer for this label.
+
+Before activating anything that relies on the reserved label, verify that
+the API server enforces the policy. Run this probe as an identity that may
+create Services in `$NS` but is not the OSAC operator's service account —
+for example your own administrator identity (working directory: anywhere
+with `kubectl` access to the hub cluster):
+
+```bash
+kubectl create -n "$NS" -f - <<'EOF'
+apiVersion: v1
+kind: Service
+metadata:
+  name: dns-publisher-admission-probe
+  labels:
+    osac.openshift.io/dns-publisher: probe
+spec:
+  clusterIP: None
+  ports:
+    - port: 53
+      protocol: TCP
+EOF
+```
+
+The request must fail with the message `OSAC protects DNS publisher
+Services`. An RBAC `cannot create services` error instead means the
+identity lacked permission and enforcement was not verified — rerun the
+probe with a permitted identity. If the create succeeds, the policy is not
+enforced and no publisher may be activated. A rejected create leaves
+nothing behind, so the probe needs no cleanup.
+
+If another component publishes Services with a label filter that could
+overlap the reserved label, exclude it before activation. Append to that
+publisher's existing Service selector, in
+`spec.source.labelFilter.matchExpressions`:
+
+```yaml
+matchExpressions:
+  - key: osac.openshift.io/dns-publisher
+    operator: DoesNotExist
+```
+
+Keep every other selector entry unchanged so ordinary Services remain
+selected.
+
+Do not remove the protection while managed Services still carry the label.
+Drain them first — delete them through the OSAC operator or remove the
+reserved label from every affected Service — because once the policy is
+gone, arbitrary writers can modify publication sources, and re-enabling the
+policy will deny any labeled Service another identity has touched. Two OSAC
+releases with different operator identities would also deny each other's
+writes; run a single controlling release per hub cluster.
+
 `my-infra-values.yaml` configures `osac-deps` and `osac-infra`; see
 [Phase-1 Parameters](#phase-1-parameters) below. For Phase 2,
 `my-values.yaml` contains per-service configuration, its full parameter

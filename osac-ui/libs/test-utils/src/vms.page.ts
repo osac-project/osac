@@ -341,9 +341,10 @@ export const expectGpuResizeOptions = async (
       .getByRole('option')
       .filter({ has: page.getByText(type.name, { exact: true }) });
     await expect(option).toBeVisible();
-    await expect(option).toContainText(`${type.vcpus} vCPUs`);
-    await expect(option).toContainText(`${type.memoryGib} GiB`);
-    await expect(option).toContainText(`${type.gpu.count} GPU (${type.gpu.resourceName})`);
+    const sizing = `${type.vcpus} vCPUs · ${type.memoryGib} GiB · ${type.gpu.count} GPU (${type.gpu.resourceName})`;
+    await expect(option).toHaveText(
+      new RegExp(`^\\s*${escapeRegExp(type.name)}\\s*${escapeRegExp(sizing)}\\s*$`),
+    );
   }
   for (const name of incompatibleNames) {
     await expect(page.getByRole('option').filter({ hasText: name })).toHaveCount(0);

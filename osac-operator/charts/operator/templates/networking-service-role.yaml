@@ -1,0 +1,37 @@
+{{- /*
+The operator mutates core Services only in its release namespace. The
+shared manager ClusterRole already grants Service reads for ClusterOrder,
+and this grant stays independent of the registration ConfigMap Role.
+*/ -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "osac-operator.fullname" . }}-networking-services
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-operator.labels" . | nindent 4 }}
+rules:
+- apiGroups:
+  - ""
+  resources:
+  - services
+  verbs:
+  - create
+  - patch
+  - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "osac-operator.fullname" . }}-networking-services
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "osac-operator.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "osac-operator.fullname" . }}-networking-services
+subjects:
+- kind: ServiceAccount
+  name: {{ include "osac-operator.serviceAccountName" . }}
+  namespace: {{ .Release.Namespace }}

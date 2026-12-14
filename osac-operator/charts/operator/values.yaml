@@ -6,8 +6,8 @@ global:
     enabled: false
     tenantNamespace: osac-csi
 image:
-  repository: ghcr.io/osac-project/osac-operator
-  tag: sha-9c92a89 # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+  repository: registry.stage.redhat.io/cloud-extensions/rhce-operator-rhel10
+  tag: 0.5.0-rc.2 # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
   pullPolicy: Always
 replicaCount: 1
 resources:

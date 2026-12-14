@@ -143,8 +143,8 @@ httpCorsAllowedOrigins: []
 # Image configuration:
 images:
   service:
-    repository: ghcr.io/osac-project/fulfillment-service
-    tag: sha-9c92a89 # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
+    repository: registry.stage.redhat.io/cloud-extensions/rhce-fulfillment-service-rhel10
+    tag: 0.5.0-rc.2 # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml
     pullPolicy: Always
   envoy:
     repository: docker.io/envoyproxy/envoy

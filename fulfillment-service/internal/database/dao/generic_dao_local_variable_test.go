@@ -162,7 +162,7 @@ var _ = Describe("Generic DAO local variables", func() {
 				tx.EXPECT().Exec(ctx, setConfig, "osac.test", ""),
 				tx.EXPECT().QueryRow(ctx, gomock.Regex(`update objects`), object.GetId()).
 					Return(localVariableRow(func(dest ...any) error {
-						*dest[10].(*[]byte) = []byte("{}")
+						*dest[11].(*[]byte) = []byte("{}")
 						return nil
 					})),
 				tx.EXPECT().Exec(ctx, gomock.Regex(`insert into archived_objects`), gomock.Any()),

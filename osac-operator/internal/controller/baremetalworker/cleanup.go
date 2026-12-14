@@ -19,6 +19,7 @@ import (
 
 var errWorkerRegistryProbeCleanup = errors.New("worker registry probe cleanup pending")
 var errReplacementAgentPending = errors.New("replacement Agent association pending")
+var errConflictingAgentPending = errors.New("conflicting Agent association pending")
 
 // cleanupWorker retains the incarnation until both its old Agent and BMI are
 // authoritatively absent. A successful Delete is pending, never completion.
@@ -167,8 +168,8 @@ func (r *Reconciler) cleanupAgent(ctx context.Context, co *v1alpha1.ClusterOrder
 					}
 				}
 				if agent.GetLabels()[workerNameLabel] == w.Name || macsIntersect(extractAgentMACs(agent), nicMACs(bmi)) {
-					return nil, fmt.Errorf("a different Agent %s is associated with worker %s; cleanup is not authorized",
-						agent.GetName(), w.Name)
+					return nil, fmt.Errorf("%w: a different Agent %s is associated with worker %s; cleanup is not authorized",
+						errConflictingAgentPending, agent.GetName(), w.Name)
 				}
 				continue
 			}

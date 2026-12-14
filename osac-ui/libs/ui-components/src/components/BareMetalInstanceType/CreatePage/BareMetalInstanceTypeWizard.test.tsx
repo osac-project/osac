@@ -26,7 +26,7 @@ const makeBareMetalInstanceType = (id: string): PrivateBareMetalInstanceType =>
     spec: {
       description: `${id} description`,
       hardware: {
-        cpu: { cores: 64, architecture: 'x86_64', model: 'EPYC', threadsPerCore: 2 },
+        cpu: { cores: 64, architecture: 'amd64', model: 'EPYC', threadsPerCore: 2 },
         memory: { totalGb: 256n, type: 'DDR5' },
         disks: [{ type: 'NVMe', capacityGb: 1000n, interface: 'NVMe' }],
         accelerators: [],
@@ -63,7 +63,8 @@ const fillGeneralStep = async (user: UserEvent, name: string) => {
 
 const fillCpuMemoryStep = async (user: UserEvent) => {
   await user.type(await screen.findByRole('spinbutton', { name: 'Cores' }), '64');
-  await user.type(screen.getByRole('textbox', { name: 'Architecture' }), 'x86_64');
+  await user.click(screen.getByRole('button', { name: 'Architecture' }));
+  await user.click(screen.getByRole('option', { name: 'amd64' }));
   await user.type(screen.getByRole('spinbutton', { name: 'Threads per core' }), '2');
   await user.type(screen.getByRole('textbox', { name: 'Total (GB)' }), '256');
 };
@@ -252,6 +253,9 @@ describe('AdminBareMetalInstanceTypeFormPage — edit wizard', () => {
     await clickNext(user);
 
     await screen.findByRole('heading', { name: 'CPU & Memory' });
+    const architectureControl = screen.getByRole('button', { name: 'Architecture' });
+    expect(architectureControl).toBeDisabled();
+    expect(architectureControl).toHaveTextContent('amd64');
     await clickNext(user);
     await screen.findByRole('heading', { name: 'Accelerators' });
     await clickNext(user);

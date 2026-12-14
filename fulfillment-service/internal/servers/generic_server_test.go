@@ -27,10 +27,159 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
+	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 var _ = Describe("Generic server", func() {
+	It("treats absent and empty metadata descriptions as different", func() {
+		server, err := NewGenericServer[*privatev1.BareMetalInstanceTemplate]().
+			SetLogger(logger).
+			SetService(privatev1.BareMetalInstanceTemplates_ServiceDesc.ServiceName).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		absent := privatev1.Metadata_builder{}.Build().ProtoReflect()
+		empty := privatev1.Metadata_builder{Description: proto.String("")}.Build().ProtoReflect()
+		Expect(server.equivalentMetadata(absent, empty)).To(BeFalse())
+		Expect(server.equivalentMetadata(empty, absent)).To(BeFalse())
+	})
+
+	It("keeps metadata description read-only on API requests", func() {
+		server, err := NewGenericServer[*privatev1.BareMetalInstanceTemplate]().
+			SetLogger(logger).
+			SetService(privatev1.BareMetalInstanceTemplates_ServiceDesc.ServiceName).
+			SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		apiContexts := []struct {
+			name string
+			ctx  context.Context
+		}{
+			{name: "private", ctx: ctx},
+			{name: "public", ctx: withPublicAPIView(ctx)},
+		}
+
+		for _, apiContext := range apiContexts {
+			By(apiContext.name + " create")
+			createResponse := &privatev1.BareMetalInstanceTemplatesCreateResponse{}
+			err = server.Create(apiContext.ctx, privatev1.BareMetalInstanceTemplatesCreateRequest_builder{
+				Object: privatev1.BareMetalInstanceTemplate_builder{
+					Id: "metadata_description_" + apiContext.name,
+					Metadata: privatev1.Metadata_builder{
+						Name:        "metadata-description-" + apiContext.name,
+						Description: proto.String("client-document-id"),
+					}.Build(),
+				}.Build(),
+			}.Build(), &createResponse)
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+			Expect(err.Error()).To(ContainSubstring(metadataDescriptionReadOnlyError))
+		}
+
+		createResponse := &privatev1.BareMetalInstanceTemplatesCreateResponse{}
+		err = server.Create(ctx, privatev1.BareMetalInstanceTemplatesCreateRequest_builder{
+			Object: privatev1.BareMetalInstanceTemplate_builder{
+				Id:       "metadata_description_storage",
+				Metadata: privatev1.Metadata_builder{Name: "metadata-description-storage"}.Build(),
+			}.Build(),
+		}.Build(), &createResponse)
+		Expect(err).ToNot(HaveOccurred())
+		created := createResponse.GetObject()
+
+		metadataDAO, err := dao.NewGenericDAO[*privatev1.BareMetalInstanceTemplate]().
+			SetLogger(logger).
+			SetTenancyLogic(tenancy).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		seeded := proto.Clone(created).(*privatev1.BareMetalInstanceTemplate)
+		seeded.GetMetadata().SetDescription("document-id")
+		_, err = metadataDAO.Update().SetObject(seeded).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		for _, apiContext := range apiContexts {
+			By(apiContext.name + " update with a supplied value")
+			updateResponse := &privatev1.BareMetalInstanceTemplatesUpdateResponse{}
+			err = server.Update(apiContext.ctx, privatev1.BareMetalInstanceTemplatesUpdateRequest_builder{
+				Object: privatev1.BareMetalInstanceTemplate_builder{
+					Id: created.GetId(),
+					Metadata: privatev1.Metadata_builder{
+						Name:        created.GetMetadata().GetName(),
+						Description: proto.String("client-document-id"),
+					}.Build(),
+				}.Build(),
+			}.Build(), &updateResponse)
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+			Expect(err.Error()).To(ContainSubstring(metadataDescriptionReadOnlyError))
+
+			By(apiContext.name + " update with an explicit mask")
+			maskResponse := &privatev1.BareMetalInstanceTemplatesUpdateResponse{}
+			err = server.Update(apiContext.ctx, privatev1.BareMetalInstanceTemplatesUpdateRequest_builder{
+				Object: privatev1.BareMetalInstanceTemplate_builder{
+					Id: created.GetId(),
+					Metadata: privatev1.Metadata_builder{
+						Name: created.GetMetadata().GetName(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.description"}},
+			}.Build(), &maskResponse)
+			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+			Expect(err.Error()).To(ContainSubstring("metadata.description is read-only"))
+
+			By(apiContext.name + " labels-only update ignores the supplied description")
+			labelsResponse := &privatev1.BareMetalInstanceTemplatesUpdateResponse{}
+			err = server.Update(apiContext.ctx, privatev1.BareMetalInstanceTemplatesUpdateRequest_builder{
+				Object: privatev1.BareMetalInstanceTemplate_builder{
+					Id: created.GetId(),
+					Metadata: privatev1.Metadata_builder{
+						Name:        created.GetMetadata().GetName(),
+						Description: proto.String("client-document-id"),
+						Labels:      map[string]string{"ordinary": apiContext.name + "-labels"},
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.labels"}},
+			}.Build(), &labelsResponse)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(labelsResponse.GetObject().GetMetadata().GetDescription()).To(Equal("document-id"))
+		}
+
+		for _, apiContext := range apiContexts {
+			By(apiContext.name + " parent metadata mask preserves the stored value")
+			parentMaskResponse := &privatev1.BareMetalInstanceTemplatesUpdateResponse{}
+			err = server.Update(apiContext.ctx, privatev1.BareMetalInstanceTemplatesUpdateRequest_builder{
+				Object: privatev1.BareMetalInstanceTemplate_builder{
+					Id: created.GetId(),
+					Metadata: privatev1.Metadata_builder{
+						Name:    created.GetMetadata().GetName(),
+						Creator: created.GetMetadata().GetCreator(),
+						Labels:  map[string]string{"ordinary": apiContext.name + "-parent-mask"},
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata"}},
+			}.Build(), &parentMaskResponse)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(parentMaskResponse.GetObject().GetMetadata().GetDescription()).To(Equal("document-id"))
+
+			By(apiContext.name + " maskless update preserves the stored value")
+			masklessResponse := &privatev1.BareMetalInstanceTemplatesUpdateResponse{}
+			err = server.Update(apiContext.ctx, privatev1.BareMetalInstanceTemplatesUpdateRequest_builder{
+				Object: privatev1.BareMetalInstanceTemplate_builder{
+					Id: created.GetId(),
+					Metadata: privatev1.Metadata_builder{
+						Name:   created.GetMetadata().GetName(),
+						Labels: map[string]string{"ordinary": apiContext.name + "-maskless"},
+					}.Build(),
+				}.Build(),
+			}.Build(), &masklessResponse)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(masklessResponse.GetObject().GetMetadata().GetDescription()).To(Equal("document-id"))
+		}
+	})
+
 	It("preserves reserved metadata from the locked object on public updates", func() {
 		server, err := NewGenericServer[*privatev1.BareMetalInstanceTemplate]().
 			SetLogger(logger).
@@ -739,6 +888,16 @@ var _ = Describe("Generic server", func() {
 		Expect(err).ToNot(HaveOccurred())
 		created := createResponse.GetObject()
 
+		metadataDAO, err := dao.NewGenericDAO[*privatev1.BareMetalInstanceTemplate]().
+			SetLogger(logger).
+			SetTenancyLogic(tenancy).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		seeded := proto.Clone(created).(*privatev1.BareMetalInstanceTemplate)
+		seeded.GetMetadata().SetDescription("document-id")
+		_, err = metadataDAO.Update().SetObject(seeded).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
 		updateResponse := &privatev1.BareMetalInstanceTemplatesUpdateResponse{}
 		err = server.UpdateWithCandidatePreparation(ctx, privatev1.BareMetalInstanceTemplatesUpdateRequest_builder{
 			Object: privatev1.BareMetalInstanceTemplate_builder{
@@ -754,6 +913,7 @@ var _ = Describe("Generic server", func() {
 		)
 		Expect(err).To(HaveOccurred())
 		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(err.Error()).To(ContainSubstring("metadata is required"))
 
 		getResponse := &privatev1.BareMetalInstanceTemplatesGetResponse{}
 		err = server.Get(ctx, privatev1.BareMetalInstanceTemplatesGetRequest_builder{Id: created.GetId()}.Build(), &getResponse)

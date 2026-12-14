@@ -365,16 +365,16 @@ test.describe('independent CLI checks', () => {
     process.env.OSAC_CLI_TEST_FAIL = '1';
     await expect(
       expectComputeInstanceState('test-tenant', 'test-vm', 'RUNNING', 1_500),
-    ).rejects.toThrow();
+    ).rejects.toThrow("Wait for CLI to report compute instance 'test-vm' as RUNNING");
     delete process.env.OSAC_CLI_TEST_FAIL;
     process.env.OSAC_CLI_TEST_OUTPUT = '{"status":{"state":"COMPUTE_INSTANCE_STATE_STOPPED"}}';
     await expect(
       expectComputeInstanceState('test-tenant', 'test-vm', 'RUNNING', 1_500),
-    ).rejects.toThrow();
+    ).rejects.toThrow("Wait for CLI to report compute instance 'test-vm' as RUNNING");
     process.env.OSAC_CLI_TEST_OUTPUT = 'not-json';
     await expect(
       expectComputeInstanceState('test-tenant', 'test-vm', 'RUNNING', 1_500),
-    ).rejects.toThrow();
+    ).rejects.toThrow(SyntaxError);
   });
 });
 

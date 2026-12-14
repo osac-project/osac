@@ -318,13 +318,7 @@ const waitForVmDetails = async (
 };
 
 const instanceTypeEditButton = (page: Page): Locator =>
-  page.getByRole(...VmDetailsPage.instanceTypeEditButton).or(
-    page
-      .getByRole(...VmDetailsPage.instanceTypeTerm)
-      .filter({ hasText: exactText('Instance type') })
-      .locator('..')
-      .getByRole('button'),
-  );
+  page.getByRole(...VmDetailsPage.instanceTypeEditButton);
 
 /** Verify GPU resize choices without changing the VM. */
 export const expectGpuResizeOptions = async (
@@ -341,7 +335,8 @@ export const expectGpuResizeOptions = async (
       .getByRole('option')
       .filter({ has: page.getByText(type.name, { exact: true }) });
     await expect(option).toBeVisible();
-    const sizing = `${type.vcpus} vCPUs · ${type.memoryGib} GiB · ${type.gpu.count} GPU (${type.gpu.resourceName})`;
+    const gpuLabel = type.gpu.count === 1 ? 'GPU' : 'GPUs';
+    const sizing = `${type.vcpus} vCPUs · ${type.memoryGib} GiB · ${type.gpu.count} ${gpuLabel} (${type.gpu.resourceName})`;
     await expect(option).toHaveText(
       new RegExp(`^\\s*${escapeRegExp(type.name)}\\s*${escapeRegExp(sizing)}\\s*$`),
     );

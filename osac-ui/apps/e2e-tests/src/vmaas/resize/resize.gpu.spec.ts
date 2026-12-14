@@ -28,6 +28,7 @@ import {
   storageTierTestData,
   tenantNameOrSkip,
 } from '../../shared/test_data';
+import { readOwnedTenant } from '../../shared/vm_tenant_setup';
 
 const gpu = { count: 1, resourceName: 'nvidia.com/A100', pciDeviceSelector: '10DE:20B0' };
 const runId = randomUUID().slice(0, 8);
@@ -36,11 +37,21 @@ const types = [
   { name: `gpu-small-${runId}`, vcpus: 2, memoryGib: 4, gpu },
   { name: `gpu-medium-${runId}`, vcpus: 4, memoryGib: 8, gpu },
   { name: `gpu-incompatible-${runId}`, vcpus: 2, memoryGib: 4, gpu: { ...gpu, count: 2 } },
+  {
+    name: `gpu-other-model-${runId}`,
+    vcpus: 2,
+    memoryGib: 4,
+    gpu: { ...gpu, resourceName: 'nvidia.com/H100' },
+  },
 ];
 
 // Related to TC-FR1-01 and TC-FR1-04: verify compatible simulated GPU
 // options and exclude incompatible configurations in the stopped VM resize
 // dropdown. This checks the UI only; it does not submit a resize or start the VM.
+// Setup creates a compute.gpu.nvidia.com/A100 quota, two compatible types,
+// two incompatible types (GPU count and model), and a VM with run strategy Halted.
+// Cleanup deletes the VM first, then instance types, then the quota. If VM
+// deletion is unconfirmed, its current type and quota are retained for inspection.
 test('OSAC-7772 (TC-FR1-01, TC-FR1-04): GPU resize dropdown compatibility', async ({
   browser,
   page,
@@ -73,19 +84,7 @@ test('OSAC-7772 (TC-FR1-01, TC-FR1-04): GPU resize dropdown compatibility', asyn
       'admin',
     );
     const api = '/api/fulfillment/osac.private.v1';
-    const tenantResponse = await admin.request.post(
-      new URL(`${api}.Tenants/Get`, admin.url()).href,
-      {
-        data: { id: tenant },
-        headers: { 'Connect-Protocol-Version': '1' },
-      },
-    );
-    expect(tenantResponse.ok()).toBeTruthy();
-    const tenantBody = (await tenantResponse.json()) as {
-      object?: { id?: string; metadata?: { creationTimestamp?: string } };
-    };
-    expect(tenantBody.object?.id).toBe(ownedTenant.id);
-    expect(tenantBody.object?.metadata?.creationTimestamp).toBe(ownedTenant.creationTimestamp);
+    await readOwnedTenant(admin, ownedTenant);
     const quotaResponse = await admin.request.post(
       new URL(`${api}.QuotaLimits/Create`, admin.url()).href,
       {
@@ -148,7 +147,11 @@ test('OSAC-7772 (TC-FR1-01, TC-FR1-04): GPU resize dropdown compatibility', asyn
     await openVmsPage(page);
     await waitForVmDetailsStatus(page, vmName, 'Stopped', 300_000);
     logProgress('gpu-resize', 'Checking dropdown options.');
-    await expectGpuResizeOptions(page, types.slice(0, 2), [types[2].name]);
+    await expectGpuResizeOptions(
+      page,
+      types.slice(0, 2),
+      types.slice(2).map(({ name }) => name),
+    );
     logProgress(
       'gpu-resize',
       'Compatible options and incompatible exclusion verified; dialog closed.',

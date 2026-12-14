@@ -3344,6 +3344,25 @@ class StateStore:
                 "ExternalIPAttachment management attachments use the management state actions"
             )
 
+    def _require_management_external_ip_reservation(
+        self,
+        connection: sqlite3.Connection,
+        external_ip_uid: str,
+        tenant_id: str,
+        external_address: str,
+    ) -> None:
+        external_ip = self._external_ip_for_uid(connection, external_ip_uid)
+        if external_ip is None:
+            raise StateError("ExternalIPAttachment ExternalIP state is missing")
+        if external_ip["tenant_id"] != tenant_id:
+            raise StateError(
+                "ExternalIPAttachment tenant does not match the ExternalIP reservation"
+            )
+        if external_ip["address"] != external_address:
+            raise StateError(
+                "ExternalIPAttachment context does not match the ExternalIP reservation"
+            )
+
     def ensure_external_ip_attachment(
         self,
         uid: str,
@@ -3607,19 +3626,12 @@ class StateStore:
                 connection.execute("BEGIN IMMEDIATE")
             try:
                 self._reject_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
-                external_ip = self._external_ip_for_uid(
-                    connection, requested["external_ip_uid"]
+                self._require_management_external_ip_reservation(
+                    connection,
+                    requested["external_ip_uid"],
+                    tenant_id,
+                    requested["external_address"],
                 )
-                if external_ip is None:
-                    raise StateError("ExternalIPAttachment ExternalIP state is missing")
-                if external_ip["tenant_id"] != tenant_id:
-                    raise StateError(
-                        "ExternalIPAttachment tenant does not match the ExternalIP reservation"
-                    )
-                if external_ip["address"] != requested["external_address"]:
-                    raise StateError(
-                        "ExternalIPAttachment context does not match the ExternalIP reservation"
-                    )
                 existing = self._attachment_for_uid(connection, uid)
                 self._require_new_attachment_row(
                     connection, requested, existing=existing
@@ -3904,19 +3916,12 @@ class StateStore:
                 if connection is None:
                     raise StateError("AgentlessNet state database is missing")
                 self._reject_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
-                external_ip = self._external_ip_for_uid(
-                    connection, normalized_context["external_ip"]["id"]
+                self._require_management_external_ip_reservation(
+                    connection,
+                    normalized_context["external_ip"]["id"],
+                    tenant_id,
+                    normalized_context["external_ip"]["address"],
                 )
-                if external_ip is None:
-                    raise StateError("ExternalIPAttachment ExternalIP state is missing")
-                if external_ip["tenant_id"] != tenant_id:
-                    raise StateError(
-                        "ExternalIPAttachment tenant does not match the ExternalIP reservation"
-                    )
-                if external_ip["address"] != normalized_context["external_ip"]["address"]:
-                    raise StateError(
-                        "ExternalIPAttachment context does not match the ExternalIP reservation"
-                    )
                 existing = self._attachment_for_uid(connection, uid)
                 if existing is not None:
                     self._require_attachment_ownership(existing, fulfillment_id, tenant_id)
@@ -3930,7 +3935,11 @@ class StateStore:
                         raise StateError("ExternalIPAttachment net-node does not match saved state")
                     if existing["provider"]["external_interface"] != external_interface:
                         raise StateError("ExternalIPAttachment identity does not match saved state")
-                tenant_links = self._management_tenant_network_links(connection, tenant_id)
+                tenant_links = (
+                    []
+                    if existing is not None
+                    else self._management_tenant_network_links(connection, tenant_id)
+                )
 
             vip = normalized_context["destination"]["address"]
             try:
@@ -3976,7 +3985,7 @@ class StateStore:
             ready, ready_changed = self._mark_management_attachment_ready(
                 uid, fulfillment_id, tenant_id
             )
-            return ready, (existing is None or existing["phase"] != "ready" or ready_changed or provider_changed)
+            return ready, ready_changed or provider_changed
 
     def delete_management_external_ip_attachment(
         self,
@@ -4990,6 +4999,30 @@ def _present_forwarding_hooks(rules: list[str]) -> list[str]:
     return [chain_hook for chain_hook in _host_forwarding_hook_rules() if chain_hook in rules]
 
 
+def _reject_duplicate_forwarding_hooks(rules: list[str]) -> None:
+    for label, chain_hook in (
+        ("ExternalIP", _external_forwarding_chain_hook()),
+        ("NATGateway", _nat_gateway_forwarding_chain_hook()),
+        ("management", _management_forwarding_chain_hook()),
+    ):
+        if rules.count(chain_hook) > 1:
+            raise StateError(f"duplicate {label} forwarding chain hooks exist")
+
+
+def _reposition_forward_hook(
+    rules: list[str], chain_name: str, expected_index: int
+) -> None:
+    """Move a FORWARD chain hook back to its required slot."""
+    _run(["iptables", "-w", "-t", "filter", "-D", "FORWARD", "-j", chain_name])
+    _run([
+        "iptables", "-w", "-t", "filter", "-I", "FORWARD",
+        str(expected_index + 1), "-j", chain_name,
+    ])
+    chain_hook = f"-A FORWARD -j {chain_name}"
+    rules.remove(chain_hook)
+    rules.insert(expected_index, chain_hook)
+
+
 def _valid_host_isolation_prefix(rule: str) -> bool:
     return rule in set(_host_forwarding_hook_rules()) or _is_unconditional_forward_drop(rule)
 
@@ -4999,13 +5032,7 @@ def _verify_host_forwarding_isolation() -> None:
     hook = _external_forwarding_chain_hook()
     nat_gateway_hook = _nat_gateway_forwarding_chain_hook()
     management_hook = _management_forwarding_chain_hook()
-    for label, chain_hook in (
-        ("ExternalIP", hook),
-        ("NATGateway", nat_gateway_hook),
-        ("management", management_hook),
-    ):
-        if rules.count(chain_hook) > 1:
-            raise StateError(f"duplicate {label} forwarding chain hooks exist")
+    _reject_duplicate_forwarding_hooks(rules)
     if hook in rules:
         if rules[0] != hook:
             raise StateError("ExternalIP forwarding chain hook is below host isolation rules")
@@ -5016,6 +5043,11 @@ def _verify_host_forwarding_isolation() -> None:
     if nat_gateway_hook in rules:
         try:
             agentless_net_nat_gateway.verify_snat_forwarding_hook()
+        except NetworkCommandError as error:
+            raise RetryableStateError(str(error)) from error
+    if management_hook in rules:
+        try:
+            agentless_net_external_ip.verify_management_forward_chain()
         except NetworkCommandError as error:
             raise RetryableStateError(str(error)) from error
     present_hooks = _present_forwarding_hooks(rules)
@@ -5043,23 +5075,16 @@ def _ensure_host_forwarding_isolation() -> bool:
     hook = _external_forwarding_chain_hook()
     nat_gateway_hook = _nat_gateway_forwarding_chain_hook()
     management_hook = _management_forwarding_chain_hook()
-    for label, chain_hook in (
-        ("ExternalIP", hook),
-        ("NATGateway", nat_gateway_hook),
-        ("management", management_hook),
-    ):
-        if rules.count(chain_hook) > 1:
-            raise StateError(f"duplicate {label} forwarding chain hooks exist")
+    _reject_duplicate_forwarding_hooks(rules)
     if hook in rules:
         try:
             agentless_net_external_ip.verify_external_forwarding_chain()
         except NetworkCommandError as error:
             raise RetryableStateError(str(error)) from error
         if rules[0] != hook:
-            _run(["iptables", "-w", "-t", "filter", "-D", "FORWARD", "-j", agentless_net_external_ip.EXTERNAL_FORWARD_CHAIN])
-            _run(["iptables", "-w", "-t", "filter", "-I", "FORWARD", "1", "-j", agentless_net_external_ip.EXTERNAL_FORWARD_CHAIN])
-            rules.remove(hook)
-            rules.insert(0, hook)
+            _reposition_forward_hook(
+                rules, agentless_net_external_ip.EXTERNAL_FORWARD_CHAIN, 0
+            )
             changed = True
     if nat_gateway_hook in rules:
         try:
@@ -5068,33 +5093,20 @@ def _ensure_host_forwarding_isolation() -> bool:
             raise RetryableStateError(str(error)) from error
         expected_index = 1 if hook in rules else 0
         if rules.index(nat_gateway_hook) != expected_index:
-            _run([
-                "iptables", "-w", "-t", "filter", "-D", "FORWARD",
-                "-j", agentless_net_nat_gateway.SNAT_FORWARD_CHAIN,
-            ])
-            _run([
-                "iptables", "-w", "-t", "filter", "-I", "FORWARD",
-                str(expected_index + 1), "-j", agentless_net_nat_gateway.SNAT_FORWARD_CHAIN,
-            ])
-            rules.remove(nat_gateway_hook)
-            rules.insert(expected_index, nat_gateway_hook)
+            _reposition_forward_hook(
+                rules, agentless_net_nat_gateway.SNAT_FORWARD_CHAIN, expected_index
+            )
             changed = True
     present_hooks = _present_forwarding_hooks(rules)
     management_expected_index = len(
         [chain_hook for chain_hook in present_hooks if chain_hook != management_hook]
     )
     if management_hook in rules and rules.index(management_hook) != management_expected_index:
-        _run([
-            "iptables", "-w", "-t", "filter", "-D", "FORWARD",
-            "-j", agentless_net_external_ip.MANAGEMENT_FORWARD_CHAIN,
-        ])
-        _run([
-            "iptables", "-w", "-t", "filter", "-I", "FORWARD",
-            str(management_expected_index + 1),
-            "-j", agentless_net_external_ip.MANAGEMENT_FORWARD_CHAIN,
-        ])
-        rules.remove(management_hook)
-        rules.insert(management_expected_index, management_hook)
+        _reposition_forward_hook(
+            rules,
+            agentless_net_external_ip.MANAGEMENT_FORWARD_CHAIN,
+            management_expected_index,
+        )
         changed = True
     hook_count = len(present_hooks)
     for direction in ("-i", "-o"):

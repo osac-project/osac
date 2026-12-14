@@ -889,6 +889,11 @@ def test_first_virtual_network_places_drops_below_the_management_hook(monkeypatc
     monkeypatch.setattr(
         agentless_net_state, "_run", _stateful_forward_runner(rules, commands)
     )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "verify_management_forward_chain",
+        lambda: None,
+    )
 
     assert agentless_net_state._ensure_host_forwarding_isolation() is True
     assert rules == [
@@ -916,6 +921,11 @@ def test_recreated_virtual_network_keeps_drops_below_the_management_hook(monkeyp
         agentless_net_state,
         "_run",
         _stateful_forward_runner(rules, commands, links),
+    )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "verify_management_forward_chain",
+        lambda: None,
     )
 
     links.clear()
@@ -952,6 +962,11 @@ def test_ensure_restores_the_required_hook_order(monkeypatch):
         "verify_snat_forwarding_hook",
         lambda: None,
     )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "verify_management_forward_chain",
+        lambda: None,
+    )
 
     assert agentless_net_state._ensure_host_forwarding_isolation() is True
     assert rules == [
@@ -973,6 +988,11 @@ def test_verify_rejects_a_hook_below_the_isolation_drops(monkeypatch):
     commands = []
     monkeypatch.setattr(
         agentless_net_state, "_run", _stateful_forward_runner(rules, commands)
+    )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "verify_management_forward_chain",
+        lambda: None,
     )
 
     with pytest.raises(
@@ -1004,6 +1024,11 @@ def test_verify_rejects_disordered_forwarding_hooks(monkeypatch):
         "verify_snat_forwarding_hook",
         lambda: None,
     )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "verify_management_forward_chain",
+        lambda: None,
+    )
 
     with pytest.raises(StateError, match="forwarding chain hooks are out of order"):
         agentless_net_state._verify_host_forwarding_isolation()
@@ -1017,21 +1042,11 @@ def test_shared_host_forwarding_rules_remain_until_last_agentless_veth_is_delete
     ]
     links = [{"ifname": f"{interface_prefix}12345678h"}]
 
-    def command_runner(command, check=True):
-        if command == ["ip", "-j", "link", "show"]:
-            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(links), stderr="")
-        direction = next((part for part in ("-i", "-o") if part in command), None)
-        interface_pattern = command[command.index(direction) + 1]
-        expected = f"-A FORWARD {direction} {interface_pattern} -j DROP"
-        if "-C" in command:
-            return subprocess.CompletedProcess(
-                command, 0 if expected in rules else 1, stdout="", stderr=""
-            )
-        if "-D" in command:
-            rules.remove(expected)
-        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(agentless_net_state, "_run", command_runner)
+    monkeypatch.setattr(
+        agentless_net_state,
+        "_run",
+        _stateful_forward_runner(rules, [], links),
+    )
     assert agentless_net_state._remove_host_forwarding_isolation() is False
     assert len(rules) == 2
 
@@ -4403,6 +4418,12 @@ def test_management_attach_retry_reuses_the_saved_path(tmp_path, monkeypatch):
         "net-node-1.example.test",
     )
     events.clear()
+    verify_calls = []
+    monkeypatch.setattr(
+        agentless_net_state,
+        "_verify_management_tenant_links",
+        lambda links: (verify_calls.append(links), [])[1],
+    )
 
     ready, changed = store.ensure_management_external_ip_attachment(
         ATTACHMENT_UID,
@@ -4415,6 +4436,7 @@ def test_management_attach_retry_reuses_the_saved_path(tmp_path, monkeypatch):
     assert changed is False
     assert ready["phase"] == "ready"
     assert ready["provider"]["host_interface"] == "eth1"
+    assert verify_calls == []
     assert [event[0] for event in events] == ["preflight", "reconcile"]
     preflight_attachment = events[0][1]
     assert preflight_attachment["provider"] == ready["provider"]

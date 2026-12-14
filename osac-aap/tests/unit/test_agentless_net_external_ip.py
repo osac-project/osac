@@ -747,6 +747,72 @@ def test_resolve_management_egress_reports_an_unreachable_destination(monkeypatc
         external_ip.resolve_management_egress(MANAGEMENT_VIP)
 
 
+def test_resolve_management_egress_rejects_a_tenant_uplink_egress(monkeypatch):
+    def run(command, check=True):
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(
+                [{"dst": "10.20.0.0/16", "dev": "osacvn12345678h"}]
+            ),
+        )
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError,
+        match="tenant VirtualNetwork uplink",
+    ):
+        external_ip.resolve_management_egress(MANAGEMENT_VIP)
+
+
+def test_management_record_rejects_a_tenant_uplink_egress(key=None):
+    attachment = management_attachment()
+    attachment["provider"]["host_interface"] = "osacvn12345678h"
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError,
+        match="tenant VirtualNetwork uplink",
+    ):
+        external_ip._management_record(attachment)
+
+    attachment = management_attachment()
+    attachment["provider"]["external_interface"] = "osacvn12345678h"
+    with pytest.raises(
+        external_ip.ExternalIPProviderError,
+        match="tenant VirtualNetwork uplink",
+    ):
+        external_ip._management_record(attachment)
+
+
+def test_record_free_management_chain_verifier_rejects_a_broad_rule():
+    record = external_ip._management_record(management_attachment())
+    rules = external_ip._management_forward_rules(record)
+    broad = list(rules[0])
+    origin_index = broad.index("--ctorigdst")
+    del broad[origin_index : origin_index + 2]
+    rules[0] = broad
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError, match="no original destination"
+    ):
+        external_ip.verify_management_forward_chain([*rules, ["-j", "RETURN"]])
+
+
+def test_record_free_management_chain_verifier_accepts_canonical_rules():
+    record = external_ip._management_record(management_attachment())
+    rules = external_ip._management_forward_rules(record)
+    # A foreign attachment's canonical rules pass without knowing its record.
+    rules[0][rules[0].index("--comment") + 1] = (
+        "osac-eia:99999999-9999-4999-8999-999999999999:in"
+    )
+
+    external_ip.verify_management_forward_chain([*rules, ["-j", "RETURN"]])
+
+
+def test_record_free_management_chain_verifier_tolerates_an_empty_chain():
+    external_ip.verify_management_forward_chain([])
+
+
 def test_management_record_rejects_a_tenant_interface_wildcard():
     attachment = management_attachment()
     attachment["provider"]["tenant_interfaces"] = ["osacvn+"]

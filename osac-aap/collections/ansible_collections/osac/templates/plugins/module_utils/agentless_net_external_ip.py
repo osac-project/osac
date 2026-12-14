@@ -69,6 +69,16 @@ def _management_interface(value: Any, context: str) -> str:
     return value
 
 
+def _management_provider_interface(value: Any, context: str) -> str:
+    """Reject provider interfaces that are tenant VirtualNetwork uplinks."""
+    interface = _management_interface(value, f"management {context}")
+    if interface.startswith(network.AGENTLESS_NET_HOST_INTERFACE_PREFIX):
+        raise ExternalIPProviderError(
+            f"management {context} is a tenant VirtualNetwork uplink"
+        )
+    return interface
+
+
 def _owner(uid: str) -> str:
     if not isinstance(uid, str) or OWNER_COMMENT.fullmatch(f"osac-eia:{uid}:in") is None:
         raise ExternalIPProviderError("ExternalIPAttachment UID is invalid")
@@ -546,11 +556,11 @@ def _management_record(attachment: dict[str, Any]) -> _ManagementRecord:
         "owner": owner,
         "external_ip": external_ip,
         "vip": vip,
-        "host_interface": _management_interface(
-            provider.get("host_interface"), "management host interface"
+        "host_interface": _management_provider_interface(
+            provider.get("host_interface"), "host interface"
         ),
-        "external_interface": _management_interface(
-            provider.get("external_interface"), "management external interface"
+        "external_interface": _management_provider_interface(
+            provider.get("external_interface"), "external interface"
         ),
         "tenant_interfaces": tenant_interfaces,
     }
@@ -633,7 +643,12 @@ def resolve_management_egress(vip: str) -> str:
         raise ExternalIPProviderError("management route has no egress interface")
     if device == "lo" or route.get("type") == "local":
         raise ExternalIPProviderError("management VIP is local to the net-node")
-    return _management_interface(device, "management egress interface")
+    device = _management_interface(device, "management egress interface")
+    if device.startswith(network.AGENTLESS_NET_HOST_INTERFACE_PREFIX):
+        raise ExternalIPProviderError(
+            "management route egress is a tenant VirtualNetwork uplink"
+        )
+    return device
 
 
 def preflight_management_external_ip_attachment(attachment: dict[str, Any]) -> None:
@@ -757,6 +772,71 @@ def _management_forward_rules(
     return [*(inbound(interface) for interface in interfaces), outbound]
 
 
+def _verify_management_rule_grammar(rule: list[str], match: re.Match) -> None:
+    """Require a foreign management rule's canonical grammar and selectors."""
+    signature = _normalized_forwarding_signature(rule)
+    # Another attachment owns this rule; require canonical grammar and
+    # reject wildcard or extra selectors.
+    try:
+        origin = rule[rule.index("--ctorigdst") + 1]
+    except (ValueError, IndexError) as error:
+        raise ExternalIPProviderError(
+            "management forwarding rule has no original destination"
+        ) from error
+    try:
+        origin = _host_selector(
+            origin, "management forwarding original destination"
+        )
+    except ExternalIPProviderError as error:
+        raise ExternalIPProviderError(
+            "management forwarding rule has an invalid original destination"
+        ) from error
+    if match.group(2) == "in":
+        try:
+            interface = rule[rule.index("-i") + 1]
+            destination = rule[rule.index("-d") + 1]
+        except (ValueError, IndexError) as error:
+            raise ExternalIPProviderError(
+                "management inbound forwarding rule is incomplete"
+            ) from error
+        _management_interface(interface, "management tenant interface")
+        expected = [
+            "-i", interface,
+            "-d", destination,
+            "-m", "conntrack", "--ctstate", "DNAT", "--ctorigdst", f"{origin}/32",
+            "-m", "comment", "--comment", rule[rule.index("--comment") + 1],
+            "-j", "ACCEPT",
+        ]
+    else:
+        try:
+            source = rule[rule.index("-s") + 1]
+        except (ValueError, IndexError) as error:
+            raise ExternalIPProviderError(
+                "management reply forwarding rule is incomplete"
+            ) from error
+        expected = [
+            "-s", source,
+            "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED",
+            "--ctorigdst", f"{origin}/32",
+            "-m", "comment", "--comment", rule[rule.index("--comment") + 1],
+            "-j", "ACCEPT",
+        ]
+    if signature != _normalized_forwarding_signature(expected):
+        raise ExternalIPProviderError(
+            "management forwarding rule is broader than its contract"
+        )
+
+
+def verify_management_forward_chain(rules: list[list[str]] | None = None) -> None:
+    """Reject broad or foreign rules in the shared management chain."""
+    if rules is None:
+        rules = _chain_rules_for(MANAGEMENT_FORWARD_CHAIN)
+    if not rules:
+        return
+    for rule, match in _owned_forward_rules(rules, "management"):
+        _verify_management_rule_grammar(rule, match)
+
+
 def _verify_management_forward_chain(
     record: _ManagementRecord, rules: list[list[str]] | None = None
 ) -> None:
@@ -777,56 +857,7 @@ def _verify_management_forward_chain(
                     "management forwarding rule is broader than its contract"
                 )
             continue
-        # Another attachment owns this rule; require canonical grammar and
-        # reject wildcard or extra selectors.
-        try:
-            origin = rule[rule.index("--ctorigdst") + 1]
-        except (ValueError, IndexError) as error:
-            raise ExternalIPProviderError(
-                "management forwarding rule has no original destination"
-            ) from error
-        try:
-            origin = _host_selector(
-                origin, "management forwarding original destination"
-            )
-        except ExternalIPProviderError as error:
-            raise ExternalIPProviderError(
-                "management forwarding rule has an invalid original destination"
-            ) from error
-        if match.group(2) == "in":
-            try:
-                interface = rule[rule.index("-i") + 1]
-                destination = rule[rule.index("-d") + 1]
-            except (ValueError, IndexError) as error:
-                raise ExternalIPProviderError(
-                    "management inbound forwarding rule is incomplete"
-                ) from error
-            _management_interface(interface, "management tenant interface")
-            expected = [
-                "-i", interface,
-                "-d", destination,
-                "-m", "conntrack", "--ctstate", "DNAT", "--ctorigdst", f"{origin}/32",
-                "-m", "comment", "--comment", comment,
-                "-j", "ACCEPT",
-            ]
-        else:
-            try:
-                source = rule[rule.index("-s") + 1]
-            except (ValueError, IndexError) as error:
-                raise ExternalIPProviderError(
-                    "management reply forwarding rule is incomplete"
-                ) from error
-            expected = [
-                "-s", source,
-                "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED",
-                "--ctorigdst", f"{origin}/32",
-                "-m", "comment", "--comment", comment,
-                "-j", "ACCEPT",
-            ]
-        if signature != _normalized_forwarding_signature(expected):
-            raise ExternalIPProviderError(
-                "management forwarding rule is broader than its contract"
-            )
+        _verify_management_rule_grammar(rule, match)
 
 
 def _ensure_management_forward_chain() -> bool:

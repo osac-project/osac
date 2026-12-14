@@ -160,10 +160,8 @@ read under `config/` and name them by their container paths.
 
 The suite image reference is
 `ghcr.io/osac-project/osac-conformance:<release>`, where `<release>` is the
-chart version installed on the target. The current release workflow does not
-build this image. Verify the pull before you use it; if it fails, do not run a
-cached image. Until the release publishes it, use the local developer build in
-the [suite README](../../../tests/conformance/README.md).
+chart version installed on the target. Every OSAC release publishes this image.
+Verify the pull before you use it; if it fails, do not run a cached image.
 
 Set the shared values once, then use either runtime:
 

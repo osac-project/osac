@@ -575,11 +575,8 @@ func (s *PrivateTenantsServer) validateBreakGlassCredentialsSecret(ctx context.C
 // - Valid DNS labels (CEL: valid_dns_labels, validates each segment)
 // - No duplicates (unique: true)
 
-// rejectDeleteWhileResourcesExist locks the Tenant record and rejects its delete while any workload, any networking
-// resource without the default label, any RoleBinding, or any tenant-owned catalog item exists in the tenant. The
-// default networking resources are deleted by the tenant reconciler after the delete is accepted, but the resources
-// checked here have no cascading cleanup: if one is left behind it blocks project archival and the delete would hang
-// with an opaque error, so it is named up front instead.
+// rejectDeleteWhileResourcesExist locks the Tenant record and names resources that require manual cleanup.
+// The tenant reconciler removes default networking and RoleBindings after deletion is accepted.
 func (s *PrivateTenantsServer) rejectDeleteWhileResourcesExist(ctx context.Context, tenant string) error {
 	locked, err := lockRecord(ctx, s.guards.tenants, tenant)
 	if err != nil {
@@ -602,9 +599,6 @@ func (s *PrivateTenantsServer) rejectDeleteWhileResourcesExist(ctx context.Conte
 			return countRecords(ctx, s.guards.bareMetalInstances, inTenant)
 		}},
 		{"Cluster", func() (int, string, error) { return countRecords(ctx, s.guards.clusters, inTenant) }},
-		{"RoleBinding", func() (int, string, error) {
-			return countRecordsByName(ctx, s.guards.roleBindings, inTenant)
-		}},
 		{"ComputeInstanceCatalogItem", func() (int, string, error) {
 			return countRecordsByName(ctx, s.guards.computeCatalogItems, inTenant)
 		}},

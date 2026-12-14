@@ -1730,12 +1730,12 @@ address plan, for example to enable CaaS on a plan without `lbVip`: once the
 **Procedure**
 
 1. Delete every workload, then every networking resource that is not a tenant
-   default, then every `RoleBinding` and every tenant-owned catalog item
+   default, then every tenant-owned catalog item
    (`ComputeInstanceCatalogItem`, `BareMetalInstanceCatalogItem`,
-   `ClusterCatalogItem`), then every Tenant, which deletes its defaults. Leave
-   the catalog items of the `shared` tenant alone. The reserved tenants
-   `system` and `shared` have no defaults; keep them. A Tenant delete that is
-   still blocked names the kind and the first blocking object, for example:
+   `ClusterCatalogItem`). Then delete each customer Tenant. Tenant deletion
+   removes its RoleBindings and default networking. Keep the reserved `system`
+   and `shared` tenants and the `shared` tenant's catalog items. A Tenant delete
+   that is still blocked names the kind and the first blocking object, for example:
 
    ```console
    cannot delete tenant 'souvik': 1 ComputeInstanceCatalogItem resource(s) still exist (including 'vm-delete')

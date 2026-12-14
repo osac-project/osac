@@ -297,28 +297,30 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		))
 	})
 
-	It("Cannot delete a tenant that still has a RoleBinding, and names it", func() {
+	It("Accepts tenant deletion with break-glass and tenant-admin RoleBindings", func() {
 		createResponse, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
 			Object: privatev1.Tenant_builder{
-				Metadata: privatev1.Metadata_builder{Name: "rb-tenant"}.Build(),
+				Metadata: privatev1.Metadata_builder{
+					Name:       "rb-tenant",
+					Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+				}.Build(),
 			}.Build(),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 
 		_, err = suiteTx.Exec(ctx, `
 			insert into role_bindings (id, name, tenant, project, data)
-			values ($1, $2, $3, ''::ltree, '{}')
-		`, "rb-blocker-id", "rb-blocker-tenant-admin", "rb-tenant")
+			values ('rb-break-glass-id', 'osac-break-glass-test', $1, ''::ltree, '{}'),
+			       ('rb-admin-id', 'tenant-admin', $1, ''::ltree, '{}')
+		`, createResponse.GetObject().GetId())
 		Expect(err).ToNot(HaveOccurred())
 
-		_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+		deleted, err := tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
 			Id: createResponse.GetObject().GetId(),
 		}.Build())
-		status, ok := grpcstatus.FromError(err)
-		Expect(ok).To(BeTrue())
-		Expect(status.Code()).To(Equal(grpccodes.FailedPrecondition))
-		Expect(status.Message()).To(ContainSubstring("RoleBinding"))
-		Expect(status.Message()).To(ContainSubstring("rb-blocker-tenant-admin"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(deleted.GetObject().GetMetadata().HasDeletionTimestamp()).To(BeTrue())
+		Expect(deleted.GetObject().GetMetadata().GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
 	})
 
 	DescribeTable("Cannot delete a tenant that still has a tenant-owned catalog item, and names it",
@@ -376,11 +378,6 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// Blockers that belong to a different tenant must not be counted:
-		_, err = suiteTx.Exec(ctx, `
-			insert into role_bindings (id, name, tenant, project, data)
-			values ($1, $2, $3, ''::ltree, '{}')
-		`, "foreign-rb-id", "foreign-rb-name", testTenant)
-		Expect(err).ToNot(HaveOccurred())
 		_, err = suiteTx.Exec(ctx, `
 			insert into compute_instance_catalog_items (id, name, tenant, project, data)
 			values ($1, $2, $3, ''::ltree, '{}')

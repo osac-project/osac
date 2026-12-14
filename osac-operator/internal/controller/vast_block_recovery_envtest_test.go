@@ -62,7 +62,7 @@ func (w vastBlockStatusFaultWriter) Update(ctx context.Context, obj client.Objec
 }
 
 var _ = Describe("VAST block controller recovery", func() {
-	DescribeTable("reconciles checkpointed block requests", func(failure string) {
+	DescribeTable("reconciles VAST block requests", func(failure string) {
 		ctx := context.Background()
 		fixture := startVASTBlockFixture(GinkgoT())
 		vol := &v1alpha1.Volume{
@@ -72,6 +72,9 @@ var _ = Describe("VAST block controller recovery", func() {
 			Spec: v1alpha1.VolumeSpec{
 				StorageTier: "gold", SizeGiB: 1, AccessMode: v1alpha1.VolumeAccessModeReadWriteOnce,
 			},
+		}
+		if failure == "oversize" {
+			vol.Spec.SizeGiB = maxCapacityGiB + 1
 		}
 		Expect(k8sClient.Create(ctx, vol)).To(Succeed())
 		key := client.ObjectKeyFromObject(vol)
@@ -91,6 +94,9 @@ var _ = Describe("VAST block controller recovery", func() {
 		primary := backendBlockSecret("be-001", fixture.host)
 		primary.Namespace = vol.Namespace
 		primary.UID = ""
+		if failure == "malformed-tenant-id" {
+			primary.Data[secretKeyVASTTenantID] = []byte("invalid-fixture-value")
+		}
 		Expect(k8sClient.Create(ctx, primary)).To(Succeed())
 		DeferCleanup(func() error { return client.IgnoreNotFound(k8sClient.Delete(ctx, primary)) })
 
@@ -126,17 +132,25 @@ var _ = Describe("VAST block controller recovery", func() {
 			},
 		}
 		writer := k8sClient
+		localFailure := ""
 		switch failure {
+		case "malformed-tenant-id":
+			localFailure = "VAST block hub Secret key vast_tenant_id must be a positive 64-bit integer"
+		case "oversize":
+			localFailure = "requested capacity 8589934592 GiB is outside the supported range"
 		case "provider":
 			first.createErr = grpcstatus.Error(codes.Unavailable, "fixture RPC result unavailable")
 		case "status", "pruned":
 			writer = vastBlockStatusFault{Client: k8sClient, dropPin: failure == "pruned"}
 		}
-		newReconciler := func(c client.Client, vendor *fakeCSIClient) *VolumeReconciler {
+		newReconciler := func(c client.Client, vendor *fakeCSIClient, enableRecovery bool) *VolumeReconciler {
 			provisioner, err := NewVastVendorProvisioner(k8sClient, vol.Namespace, perProtocolEndpoints())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(provisioner.ConfigureBlockRecovery("be-001="+fixture.host, fixture.caFile)).To(Succeed())
+			if enableRecovery {
+				Expect(provisioner.ConfigureBlockRecovery("be-001="+fixture.host, fixture.caFile)).To(Succeed())
+			}
 			provisioner.dial = func(context.Context, string) (vendorCSIClient, func() error, error) {
+				vendor.dials++
 				return vendor, func() error { return nil }, nil
 			}
 			return &VolumeReconciler{
@@ -145,10 +159,40 @@ var _ = Describe("VAST block controller recovery", func() {
 			}
 		}
 
+		if localFailure != "" {
+			// A malformed tenant ID must fail even without direct VMS recovery.
+			first.onCreate = nil
+			_, err := newReconciler(writer, first, false).Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+			Expect(current.Status.VASTBlockCreate).To(BeNil())
+			Expect(current.Status.VendorVolumeID).To(BeEmpty())
+			Expect(current.Status.VendorContext).To(BeEmpty())
+			Expect(current.Status.Phase).To(Equal(v1alpha1.VolumePhaseFailed))
+			condition := apimeta.FindStatusCondition(current.Status.Conditions, string(v1alpha1.VolumeConditionVendorProvisioned))
+			Expect(condition).NotTo(BeNil())
+			Expect(condition.Reason).To(Equal("ProvisioningFailed"))
+			Expect(condition.Message).To(Equal(localFailure))
+			Expect(current.Finalizers).To(ContainElement(osacVolumeFinalizer))
+			Expect(k8sClient.Delete(ctx, current)).To(Succeed())
+			reconciler := newReconciler(k8sClient, first, true)
+			for range 3 {
+				_, err := reconciler.Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, current))).To(BeTrue())
+			Expect(first.dials).To(BeZero())
+			Expect(first.createReq).To(BeNil())
+			Expect(first.deleteReq).To(BeNil())
+			Expect(fixture.authCalls.Load()).To(BeZero())
+			Expect(fixture.volumeGets.Load()).To(BeZero())
+			return
+		}
+
 		if failure == "in-flight" {
 			fixture.setVolumes("[]")
 			restartedCSI := &fakeCSIClient{}
-			restarted := newReconciler(k8sClient, restartedCSI)
+			restarted := newReconciler(k8sClient, restartedCSI, true)
 			checkpoint := first.onCreate
 			first.onCreate = func() {
 				checkpoint()
@@ -166,7 +210,7 @@ var _ = Describe("VAST block controller recovery", func() {
 				Expect(restartedCSI.createReq).To(BeNil())
 				Expect(restartedCSI.deleteReq).To(BeNil())
 			}
-			_, err := newReconciler(writer, first).Reconcile(ctx, request)
+			_, err := newReconciler(writer, first, true).Reconcile(ctx, request)
 			Expect(err).To(MatchError(ContainSubstring("changed during provisioning")))
 			Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
 			Expect(current.Status.VendorVolumeID).To(BeEmpty())
@@ -176,7 +220,7 @@ var _ = Describe("VAST block controller recovery", func() {
 		if failure == "legacy" {
 			vol.Status.VASTCreateBackendID = "be-001"
 			Expect(k8sClient.Status().Update(ctx, vol)).To(Succeed())
-			reconciler := newReconciler(k8sClient, first)
+			reconciler := newReconciler(k8sClient, first, true)
 			_, err := reconciler.Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
@@ -196,7 +240,7 @@ var _ = Describe("VAST block controller recovery", func() {
 			return
 		}
 
-		_, err := newReconciler(writer, first).Reconcile(ctx, request)
+		_, err := newReconciler(writer, first, true).Reconcile(ctx, request)
 		if failure == "pruned" {
 			Expect(err).To(MatchError(ContainSubstring("did not retain")))
 			Expect(first.createReq).To(BeNil())
@@ -215,7 +259,7 @@ var _ = Describe("VAST block controller recovery", func() {
 			Expect(current.Status.Phase).To(Equal(v1alpha1.VolumePhaseReady))
 			Expect(current.Status.VASTBlockCreate.BackendID).To(Equal("be-001"))
 			Expect(k8sClient.Delete(ctx, current)).To(Succeed())
-			reconciler := newReconciler(k8sClient, first)
+			reconciler := newReconciler(k8sClient, first, true)
 			_, err := reconciler.Reconcile(ctx, request)
 			Expect(err).NotTo(HaveOccurred())
 			_, err = reconciler.Reconcile(ctx, request)
@@ -239,7 +283,7 @@ var _ = Describe("VAST block controller recovery", func() {
 		tier.GetSpec().SetBackends([]*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: "be-002"}.Build()})
 
 		restartedCSI := &fakeCSIClient{}
-		restarted := newReconciler(k8sClient, restartedCSI)
+		restarted := newReconciler(k8sClient, restartedCSI, true)
 		res, err := restarted.Reconcile(ctx, request)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.RequeueAfter).To(Equal(vastBlockLookupInterval))
@@ -277,5 +321,7 @@ var _ = Describe("VAST block controller recovery", func() {
 		Entry("when deletion starts before the original CSI call finishes", "in-flight"),
 		Entry("when an older checkpoint identifies only the backend", "legacy"),
 		Entry("when CSI returns a durable handle and the volume is deleted normally", "success"),
+		Entry("locally rejects a malformed tenant ID before create", "malformed-tenant-id"),
+		Entry("locally rejects capacity above the CSI byte conversion limit", "oversize"),
 	)
 })

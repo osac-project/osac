@@ -54,6 +54,44 @@ func backendBlockSecret(backend, endpoint string) *corev1.Secret {
 	return s
 }
 
+func TestReadVASTSecretTenantID(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw  string
+		absent     bool
+		wantID     int64
+		wantReject bool
+	}{
+		{name: "positive", raw: "42", wantID: 42},
+		{name: "largest supported ID", raw: "9223372036854775807", wantID: 1<<63 - 1},
+		{name: "absent legacy ID", absent: true},
+		{name: "present empty", wantReject: true},
+		{name: "malformed", raw: "invalid-fixture-value", wantReject: true},
+		{name: "overflow", raw: "9223372036854775808", wantReject: true},
+		{name: "zero", raw: "0", wantReject: true},
+		{name: "negative", raw: "-1", wantReject: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			secret := backendBlockSecret("be-001", "vms.example.test")
+			if tc.absent {
+				delete(secret.Data, secretKeyVASTTenantID)
+			} else {
+				secret.Data[secretKeyVASTTenantID] = []byte(tc.raw)
+			}
+			creds, err := readVASTSecret(secret, v1alpha1.VolumeProtocolBlock)
+			if tc.wantReject {
+				if err == nil || err.Error() != "VAST block hub Secret key vast_tenant_id must be a positive 64-bit integer" {
+					t.Fatal("expected a sanitized block tenant ID configuration error")
+				}
+			} else if err != nil || creds.tenantID != tc.wantID {
+				t.Fatal("block tenant ID did not match the expected value")
+			}
+			if _, err := readVASTSecret(secret, v1alpha1.VolumeProtocolNFS); err != nil {
+				t.Fatal("legacy NFS rejected a Secret based on its block tenant ID")
+			}
+		})
+	}
+}
+
 func TestVASTBlockBackendSelection(t *testing.T) {
 	for _, tc := range []struct {
 		name, backend        string
@@ -357,12 +395,14 @@ func TestVASTBlockRejectsLegacyDeleteWithoutBinding(t *testing.T) {
 func TestVASTBlockCredentialReplacement(t *testing.T) {
 	for _, tc := range []struct {
 		name, tenant, backend, tenantID string
+		checkpointTenantID              int64
 		allowed                         bool
 	}{
-		{"rotated credentials on original scope", "acme", "be-001", "42", true},
-		{"other tenant's Secret", "other", "be-001", "42", false},
-		{"other backend on original endpoint", "acme", "be-002", "42", false},
-		{"replacement VMS tenant with same name", "acme", "be-001", "43", false},
+		{"rotated credentials on original scope", "acme", "be-001", "42", 42, true},
+		{"other tenant's Secret", "other", "be-001", "42", 42, false},
+		{"other backend on original endpoint", "acme", "be-002", "42", 42, false},
+		{"replacement VMS tenant with same name", "acme", "be-001", "43", 42, false},
+		{"malformed replacement for unknown tenant ID", "acme", "be-001", "invalid-fixture-value", 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			secret := backendBlockSecret(tc.backend, "vms.example.test")
@@ -374,7 +414,7 @@ func TestVASTBlockCredentialReplacement(t *testing.T) {
 				reader: fake.NewClientBuilder().WithObjects(secret).Build(), configNamespace: secret.Namespace,
 			}
 			identity := &v1alpha1.VASTBlockCreateIdentity{
-				Tenant: "acme", TenantID: 42, BackendID: "be-001", SecretUID: "original-fixture",
+				Tenant: "acme", TenantID: tc.checkpointTenantID, BackendID: "be-001", SecretUID: "original-fixture",
 				EndpointKey: vastEndpointKey("vms.example.test"),
 			}
 			creds, err := p.boundBlockCreds(t.Context(), identity.Tenant, identity)

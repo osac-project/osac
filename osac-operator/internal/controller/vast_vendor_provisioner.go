@@ -564,7 +564,6 @@ func (p *VastVendorProvisioner) readTenantCreds(ctx context.Context, tenant stri
 
 func readVASTSecret(secret *corev1.Secret, protocol v1alpha1.VolumeProtocol) (tenantCreds, error) {
 	name := client.ObjectKeyFromObject(secret)
-	tenantID, _ := strconv.ParseInt(string(secret.Data[secretKeyVASTTenantID]), 10, 64)
 	creds := tenantCreds{
 		username:     string(secret.Data[secretKeyManagerUsername]),
 		password:     string(secret.Data[secretKeyManagerPassword]),
@@ -574,7 +573,6 @@ func readVASTSecret(secret *corev1.Secret, protocol v1alpha1.VolumeProtocol) (te
 		uidHash:      string(secret.Data[secretKeyTenantUIDHash]),
 		backendID:    secret.Labels[osacStorageBackendIDLabel],
 		secretUID:    string(secret.UID),
-		tenantID:     tenantID,
 	}
 	if creds.username == "" || creds.password == "" {
 		return tenantCreds{}, fmt.Errorf("hub secret %s missing manager credentials", name)
@@ -590,6 +588,14 @@ func readVASTSecret(secret *corev1.Secret, protocol v1alpha1.VolumeProtocol) (te
 	}
 	if creds.uidHash == "" {
 		return tenantCreds{}, fmt.Errorf("hub secret %s missing %s", name, secretKeyTenantUIDHash)
+	}
+	// Older block Secrets may omit the tenant ID, leaving it unknown.
+	if raw, present := secret.Data[secretKeyVASTTenantID]; present {
+		tenantID, err := strconv.ParseInt(string(raw), 10, 64)
+		if err != nil || tenantID <= 0 {
+			return tenantCreds{}, fmt.Errorf("VAST block hub Secret key %s must be a positive 64-bit integer", secretKeyVASTTenantID)
+		}
+		creds.tenantID = tenantID
 	}
 	return creds, nil
 }

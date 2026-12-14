@@ -202,11 +202,6 @@ message NetworkClassStatus {
   // protocol icmp. Written by the operator with network_managers. Unset while the managers are not resolved, for
   // example with provider networking disabled.
   optional bool security_group_icmp = 8;
-
-  // Whether the resolved Fabric Manager declares the vm_dhcp capability, so it serves DHCP for VM interfaces on
-  // Subnets of secondary-role VirtualNetworks. Written by the operator with network_managers; unset while the
-  // managers are not resolved.
-  optional bool vm_dhcp = 10;
 }
 
 // The managers of a NetworkClass as the operator resolved them from their registrations.

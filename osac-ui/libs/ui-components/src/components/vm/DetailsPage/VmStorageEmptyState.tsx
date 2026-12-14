@@ -1,6 +1,7 @@
 import { EmptyState } from '@patternfly/react-core';
 
 import type { ComputeInstanceCondition } from '@osac/types';
+import { ConditionStatus } from '@osac/types';
 
 import { useTranslation } from '../../../hooks/useTranslation';
 
@@ -12,11 +13,13 @@ const VmStorageEmptyState = ({ condition }: VmStorageEmptyStateProps) => {
   const { t } = useTranslation();
 
   const title =
-    condition?.reason === 'VolumeRegistrationPending'
-      ? t('Registering volumes…')
-      : condition?.reason === 'VolumeRegistrationFailed'
+    !condition || condition.status === ConditionStatus.TRUE
+      ? t('No volumes registered.')
+      : condition.reason === 'VolumeRegistrationFailed'
         ? t('Volume registration failed')
-        : t('No volumes registered.');
+        : condition.reason === 'VolumeRegistrationPending'
+          ? t('Registering volumes…')
+          : t('Volume registration pending');
 
   return <EmptyState titleText={title} headingLevel="h3" />;
 };

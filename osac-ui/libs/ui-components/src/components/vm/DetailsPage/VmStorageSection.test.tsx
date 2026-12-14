@@ -7,10 +7,13 @@ import { ComputeInstanceConditionType, ConditionStatus } from '@osac/types';
 import VmStorageSection from './VmStorageSection';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 
-const makeCondition = (reason: string): ComputeInstanceCondition =>
+const makeCondition = (
+  reason?: string,
+  status: ConditionStatus = ConditionStatus.FALSE,
+): ComputeInstanceCondition =>
   ({
     type: ComputeInstanceConditionType.PROVISIONED,
-    status: ConditionStatus.FALSE,
+    status,
     reason,
   }) as ComputeInstanceCondition;
 
@@ -52,17 +55,19 @@ describe('VmStorageSection', () => {
   });
 
   it.each([
-    ['VolumeRegistrationPending', 'Registering volumes…'],
-    ['VolumeRegistrationFailed', 'Volume registration failed'],
-    [undefined, 'No volumes registered.'],
-  ])('shows the correct empty state for %s', (reason, title) => {
+    ['VolumeRegistrationPending', 'Registering volumes…', ConditionStatus.FALSE],
+    ['VolumeRegistrationFailed', 'Volume registration failed', ConditionStatus.FALSE],
+    ['InfrastructureProvisioning', 'Volume registration pending', ConditionStatus.FALSE],
+    ['VolumeRegistrationPending', 'No volumes registered.', ConditionStatus.TRUE],
+    ['AsExpected', 'No volumes registered.', ConditionStatus.TRUE],
+  ])('shows the correct empty state for %s (status %s)', (reason, title, status) => {
     renderWithProviders(
       <VmStorageSection
         vm={
           {
             status: {
               volumes: [],
-              conditions: reason ? [makeCondition(reason)] : [],
+              conditions: [makeCondition(reason, status)],
             },
           } as unknown as ComputeInstance
         }
@@ -72,6 +77,16 @@ describe('VmStorageSection', () => {
     expect(screen.getByRole('heading', { name: 'Storage (0)' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
     expect(screen.queryByRole('grid', { name: 'Virtual machine volumes' })).not.toBeInTheDocument();
+  });
+
+  it('shows the neutral empty state when no conditions are reported', () => {
+    renderWithProviders(
+      <VmStorageSection
+        vm={{ status: { volumes: [], conditions: [] } } as unknown as ComputeInstance}
+      />,
+    );
+
+    expect(screen.getByRole('heading', { name: 'No volumes registered.' })).toBeInTheDocument();
   });
 
   it('explains the disk lifecycle in the Storage help', async () => {

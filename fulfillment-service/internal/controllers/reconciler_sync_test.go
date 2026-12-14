@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"sync/atomic"
 	"time"
 
@@ -29,6 +30,8 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/testing"
@@ -305,6 +308,30 @@ var _ = Describe("Reconciler", func() {
 		pushTenantEvent("t1")
 		Eventually(objects, 5*time.Second).Should(Receive())
 		Eventually(calls.Load, 5*time.Second).Should(Equal(int32(2)))
+	})
+
+	// The OSAC-9014 shape: a hub API timeout surfaces as a Kubernetes StatusError carrying no
+	// retry interval. Requeue used to drop those, leaving the object stuck until an unrelated
+	// event arrived; the default retry now picks them up.
+	It("retries a hub API timeout that carries no retry interval", func() {
+		objects, calls := recordCalls(func(call int32, _ *privatev1.Tenant) error {
+			if call == 1 {
+				return &apierrors.StatusError{ErrStatus: metav1.Status{
+					Status:  metav1.StatusFailure,
+					Code:    http.StatusInternalServerError,
+					Message: "etcdserver: request timed out",
+				}}
+			}
+			return nil
+		})
+		start()
+		pushTenantEvent("t1")
+
+		var first, second received
+		Eventually(objects, 5*time.Second).Should(Receive(&first))
+		Eventually(objects, 5*time.Second).Should(Receive(&second))
+		Expect(second.at.Sub(first.at)).To(BeNumerically("<", 5*time.Second))
+		Expect(calls.Load()).To(Equal(int32(2)))
 	})
 
 	It("does not retry terminal errors", func() {

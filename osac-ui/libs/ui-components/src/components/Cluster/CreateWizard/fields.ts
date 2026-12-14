@@ -21,18 +21,16 @@ export interface ClusterNodeSetRow {
 }
 
 export interface ClusterWizardValues {
-  catalogItemReference: { name: string; id: string; tenant?: string };
+  catalogItemReference: { name: string; id: string };
   metadata: {
     name: string;
     project: string;
   };
   spec: {
     sshKey: ProvisioningFieldValue<string>;
-    sshKeyTenant?: string;
     pullSecretSecret: ProvisioningFieldValue<string>;
     /** Selected ClusterVersion metadata.name (e.g. "4-17-0"); wrapped into spec.version at payload build. */
     versionName: ProvisioningFieldValue<string>;
-    versionTenant?: string;
     nodeSetRows: ProvisioningFieldValue<ClusterNodeSetRow[]>;
     network: {
       podCidr: ProvisioningFieldValue<string>;
@@ -75,14 +73,12 @@ export const createEmptyNodeSetRow = (): ClusterNodeSetRow => ({
 });
 
 export const createEmptyClusterValues = (): ClusterWizardValues => ({
-  catalogItemReference: { name: '', id: '', tenant: '' },
+  catalogItemReference: { name: '', id: '' },
   metadata: { name: '', project: '' },
   spec: {
     sshKey: provisioningFieldValue(''),
-    sshKeyTenant: '',
     pullSecretSecret: provisioningFieldValue(''),
     versionName: provisioningFieldValue(''),
-    versionTenant: '',
     nodeSetRows: provisioningFieldValue([createEmptyNodeSetRow()]),
     network: {
       podCidr: provisioningFieldValue(''),
@@ -100,34 +96,31 @@ export const getInitialFormValues = (catalogItem?: ClusterCatalogItem): ClusterW
   }
   const fields = catalogItem.fields;
   const networkAttachment = networkAttachmentFieldsFromPolicy(fields?.networkAttachment);
-  const sshKeyField = getFieldFromCatalogItemPolicy<{ name: string; tenant?: string }>(
-    fields?.sshKey,
-    { name: '' },
-  );
-  const versionField = getFieldFromCatalogItemPolicy<ResourceSelectValue>(
-    fields?.version,
-    emptyResourceSelectValue(),
-  );
   return {
     ...values,
     catalogItemReference: {
       name: catalogItem.metadata?.name ?? '',
       id: catalogItem.id,
-      tenant: catalogItem.metadata?.tenant ?? '',
     },
 
     spec: {
       ...values.spec,
-      sshKey: provisioningFieldValue(sshKeyField.value.name ?? '', sshKeyField.locked),
-      sshKeyTenant: sshKeyField.value.tenant ?? '',
+      sshKey: (() => {
+        const field = getFieldFromCatalogItemPolicy<{ name: string }>(fields?.sshKey, { name: '' });
+        return provisioningFieldValue(field.value.name ?? '', field.locked);
+      })(),
       pullSecretSecret: (() => {
         const field = getFieldFromCatalogItemPolicy<{ name: string }>(fields?.pullSecretSecret, {
           name: '',
         });
         return provisioningFieldValue(field.value.name ?? '', field.locked);
       })(),
-      versionName: provisioningFieldValue(versionField.value.name ?? '', versionField.locked),
-      versionTenant: versionField.value.tenant ?? '',
+      versionName: (() => {
+        const field = getFieldFromCatalogItemPolicy<{ name: string }>(fields?.version, {
+          name: '',
+        });
+        return provisioningFieldValue(field.value.name ?? '', field.locked);
+      })(),
       nodeSetRows: nodeSetRowsFromPolicy(fields?.nodeSets),
       network: {
         podCidr: getFieldFromCatalogItemPolicy(fields?.network?.podCidr, ''),

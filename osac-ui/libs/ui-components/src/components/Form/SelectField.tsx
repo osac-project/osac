@@ -34,8 +34,6 @@ export interface SelectFieldProps {
   label: string;
   fieldId: string;
   options: SelectFieldOption[];
-  /** Shows a selection while leaving the Formik field value to the caller. */
-  selectedValue?: string | number;
   isRequired?: boolean;
   isDisabled?: boolean;
   isLoading?: boolean;
@@ -55,7 +53,6 @@ export const SelectField = ({
   label,
   fieldId,
   options,
-  selectedValue: selectedValueProp,
   isRequired = false,
   isDisabled = false,
   isLoading = false,
@@ -87,32 +84,15 @@ export const SelectField = ({
     ) {
       return;
     }
-    if (selectedValueProp === undefined) {
-      void helpers.setValue(options[0].value, false);
-    }
-    onSelectProp?.(options[0].value);
-  }, [
-    autoSelectSingleOption,
-    field.value,
-    helpers,
-    isDisabled,
-    isLoading,
-    onSelectProp,
-    options,
-    selectedValueProp,
-  ]);
+    void helpers.setValue(options[0].value, false);
+  }, [autoSelectSingleOption, field.value, helpers, isDisabled, isLoading, options]);
 
   const toggleLabel = useMemo(() => {
-    const value = selectedValueProp ?? field.value;
-    return (
-      options.find(({ value: optionValue }) => optionValue === value)?.label ?? effectivePlaceholder
-    );
-  }, [effectivePlaceholder, field.value, options, selectedValueProp]);
+    return options.find(({ value }) => value === field.value)?.label ?? effectivePlaceholder;
+  }, [effectivePlaceholder, field.value, options]);
 
   const onSelect = (_event: MouseEvent<Element> | undefined, value: string | number) => {
-    if (selectedValueProp === undefined) {
-      helpers.setValue(value, true);
-    }
+    helpers.setValue(value, true);
     void helpers.setTouched(true, false);
     onSelectProp?.(value);
     setIsOpen(false);
@@ -151,7 +131,7 @@ export const SelectField = ({
       <Select
         id={`${fieldId}-select`}
         isOpen={isOpen}
-        selected={selectedValueProp ?? field.value}
+        selected={field.value}
         onSelect={onSelect}
         onOpenChange={setIsOpen}
         toggle={toggle}

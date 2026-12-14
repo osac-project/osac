@@ -57,11 +57,7 @@ export const ClusterReviewStep = () => {
   const isCustomNetwork = !values.spec.networkAttachment.value.useDefaultNetwork;
 
   const versionDisplay = versionDisplayName(
-    findVersionByName(
-      versions,
-      values.spec.versionName.value,
-      values.spec.versionTenant || values.catalogItemReference.tenant,
-    ),
+    findVersionByName(versions, values.spec.versionName.value),
     values.spec.versionName.value,
   );
 

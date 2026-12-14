@@ -27,7 +27,6 @@ const testVolume = create(VolumeSchema, {
     storageTier: 'balanced',
     sizeGib: 50n,
     accessMode: VolumeAccessMode.READ_WRITE_ONCE,
-    owner: { case: undefined },
   },
   status: { state: VolumeState.AVAILABLE },
 });

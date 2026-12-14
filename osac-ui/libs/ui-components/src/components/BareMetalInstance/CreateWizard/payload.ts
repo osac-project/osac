@@ -23,20 +23,11 @@ export const buildBareMetalInstanceCreatePayload = (
     spec: {
       catalogItem: {
         id: values.catalogItemReference.id,
-        ...(values.catalogItemReference.tenant
-          ? { tenant: values.catalogItemReference.tenant }
-          : {}),
       },
       ...(!catalogFieldPolicyLocked(catalogItem?.fields?.runStrategy) && {
         runStrategy: BareMetalInstanceRunStrategy.ALWAYS,
       }),
-      ...(!values.spec.sshKey.locked &&
-        sshKey && {
-          sshKey: {
-            name: sshKey,
-            ...(values.spec.sshKeyTenant ? { tenant: values.spec.sshKeyTenant } : {}),
-          },
-        }),
+      ...(!values.spec.sshKey.locked && sshKey && { sshKey: { name: sshKey } }),
       ...(userDataSource && { userDataSource }),
       ...(!values.spec.instanceType.locked &&
         values.spec.instanceType.value && {
@@ -48,9 +39,6 @@ export const buildBareMetalInstanceCreatePayload = (
       ...(!values.spec.diskImage.locked && {
         diskImage: {
           id: values.spec.diskImage.value.id,
-          ...(values.spec.diskImage.value.tenant
-            ? { tenant: values.spec.diskImage.value.tenant }
-            : {}),
         },
       }),
     },

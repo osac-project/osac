@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Alert, Button, Stack, StackItem } from '@patternfly/react-core';
-import { useField, useFormikContext } from 'formik';
+import { useField } from 'formik';
 
 import { ClusterVersions } from '@osac/types';
 
@@ -10,7 +10,6 @@ import { useTranslation } from '../../../../hooks/useTranslation';
 import { getErrorMessage } from '../../../../utils/error';
 import { SelectField } from '../../../Form/SelectField';
 import type { ProvisioningFieldControlProps } from '../../../ProvisioningWizard/fields/provisioningFieldValue';
-import type { ClusterWizardValues } from '../fields';
 import { findVersionByName, isDeprecatedVersion, versionDisplayName } from '../versionUtils';
 
 interface ClusterVersionFieldProps extends ProvisioningFieldControlProps {
@@ -27,7 +26,6 @@ const ClusterVersionField = ({
   autoSelectSingleOption = true,
 }: ClusterVersionFieldProps) => {
   const { t } = useTranslation();
-  const { setFieldValue, values } = useFormikContext<ClusterWizardValues>();
   const {
     data: versionReply,
     isLoading: versionsLoading,
@@ -37,22 +35,15 @@ const ClusterVersionField = ({
   const versions = versionReply?.items ?? [];
 
   const [versionField] = useField<string>(name);
-  const [versionTenantField] = useField<string>('spec.versionTenant');
-  const selectedTenant = versionTenantField.value || values.catalogItemReference?.tenant;
-  const selectedVersion = findVersionByName(versions, versionField.value, selectedTenant);
-  const isSelectedDeprecated = isDeprecatedVersion(selectedVersion);
+  const isSelectedDeprecated = isDeprecatedVersion(findVersionByName(versions, versionField.value));
 
   const versionOptions = useMemo(
     () =>
       (versionReply?.items ?? []).map((version) => {
         const versionName = version.metadata?.name ?? '';
-        const duplicateName = (versionReply?.items ?? []).some(
-          (other) => other.id !== version.id && other.metadata?.name === versionName,
-        );
-        const tenantLabel = duplicateName ? ` (${version.metadata?.tenant ?? ''})` : '';
-        const label = `${versionDisplayName(version, versionName)}${tenantLabel}`;
+        const label = versionDisplayName(version, versionName);
         return {
-          value: version.id,
+          value: versionName,
           label: isDeprecatedVersion(version)
             ? t('{{version}} (deprecated)', { version: label })
             : label,
@@ -88,12 +79,6 @@ const ClusterVersionField = ({
           isLoading={versionsLoading}
           placeholder={t('Select a version')}
           options={versionOptions}
-          selectedValue={selectedVersion?.id ?? ''}
-          onSelect={(id) => {
-            const selected = versions.find((version) => version.id === id);
-            void setFieldValue(name, selected?.metadata?.name ?? '');
-            void setFieldValue('spec.versionTenant', selected?.metadata?.tenant ?? '');
-          }}
           labelInfo={labelInfo}
         />
         {isSelectedDeprecated ? (

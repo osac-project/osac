@@ -28,14 +28,13 @@ export const BM_INSTANCE_TYPE_FORM_PATH = 'spec.instanceType';
 export const BM_DISK_IMAGE_FORM_PATH = 'spec.diskImage';
 
 export interface BareMetalInstanceWizardValues {
-  catalogItemReference: { name: string; id: string; tenant?: string };
+  catalogItemReference: { name: string; id: string };
   metadata: {
     name: string;
     project: string;
   };
   spec: {
     sshKey: ProvisioningFieldValue<string>;
-    sshKeyTenant?: string;
     guestOsFamily: GuestOSFamily | undefined;
     userData: UserDataSourceFormField;
     instanceType: ProvisioningFieldValue<string>;
@@ -53,11 +52,10 @@ export const getBareMetalNetworkAttachment = (catalogItem?: BareMetalInstanceCat
 };
 
 export const createEmptyBareMetalInstanceValues = (): BareMetalInstanceWizardValues => ({
-  catalogItemReference: { name: '', id: '', tenant: '' },
+  catalogItemReference: { name: '', id: '' },
   metadata: { name: '', project: '' },
   spec: {
     sshKey: provisioningFieldValue(''),
-    sshKeyTenant: '',
     guestOsFamily: undefined,
     userData: provisioningFieldValue({ source: 'inline', inline: '', secret: '' }),
     instanceType: provisioningFieldValue(''),
@@ -74,11 +72,7 @@ const diskImageSelectValueFromCatalog = (
   if (!reference?.id && !reference?.name) {
     return emptyResourceSelectValue();
   }
-  return {
-    id: reference.id,
-    name: reference.name,
-    ...(reference.tenant ? { tenant: reference.tenant } : {}),
-  };
+  return { id: reference.id, name: reference.name };
 };
 
 export const getBareMetalInstanceInitialValues = (
@@ -88,22 +82,21 @@ export const getBareMetalInstanceInitialValues = (
   if (!catalogItem) {
     return values;
   }
-  const sshKeyField = getFieldFromCatalogItemPolicy<{ name: string; tenant?: string }>(
-    catalogItem.fields?.sshKey,
-    { name: '' },
-  );
 
   return {
     ...values,
     catalogItemReference: {
       name: catalogItem.metadata?.name || '',
       id: catalogItem.id,
-      tenant: catalogItem.metadata?.tenant ?? '',
     },
     spec: {
       ...values.spec,
-      sshKey: provisioningFieldValue(sshKeyField.value.name ?? '', sshKeyField.locked),
-      sshKeyTenant: sshKeyField.value.tenant ?? '',
+      sshKey: (() => {
+        const field = getFieldFromCatalogItemPolicy<{ name: string }>(catalogItem.fields?.sshKey, {
+          name: '',
+        });
+        return provisioningFieldValue(field.value.name ?? '', field.locked);
+      })(),
       userData: getUserDataSourceFieldsFromPolicy(catalogItem.fields?.userDataSource),
       instanceType: (() => {
         const field = getFieldFromCatalogItemPolicy(catalogItem.fields?.instanceType, undefined);

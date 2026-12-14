@@ -34,6 +34,7 @@ const vmCatalogItem: ComputeInstanceCatalogItem = {
     name: 'tpl-rhel-9',
     project: '',
     tenant: 'foo',
+    shared: true,
   },
   published: true,
   templateParameters: {},
@@ -450,7 +451,7 @@ describe('getComputeInstanceInitialValues — instance type', () => {
     } as ComputeInstanceCatalogItem);
 
     expect(values.spec.instanceType).toEqual({
-      value: { id: 'it-small', name: 'u1-small', tenant: 'shared' },
+      value: { id: 'it-small', name: 'u1-small' },
       locked: false,
     });
   });
@@ -469,7 +470,7 @@ describe('getComputeInstanceInitialValues — instance type', () => {
     } as ComputeInstanceCatalogItem);
 
     expect(values.spec.instanceType).toEqual({
-      value: { id: 'it-small', name: 'u1-small', tenant: 'shared' },
+      value: { id: 'it-small', name: 'u1-small' },
       locked: true,
     });
   });

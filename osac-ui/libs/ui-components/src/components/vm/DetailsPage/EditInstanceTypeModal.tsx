@@ -80,15 +80,10 @@ const EditInstanceTypeModal = ({ vm, onClose }: EditInstanceTypeModalProps) => {
       ? {
           id: currentType.id,
           label: currentType.metadata?.name || currentType.id,
-          tenant: currentType.metadata?.tenant,
         }
       : undefined;
   const initialValue = initialInstanceType
-    ? {
-        id: initialInstanceType.id,
-        name: initialInstanceType.label,
-        ...(initialInstanceType.tenant ? { tenant: initialInstanceType.tenant } : {}),
-      }
+    ? { id: initialInstanceType.id, name: initialInstanceType.label }
     : emptyResourceSelectValue();
   const listFilter = cel<InstanceType>((filter) =>
     filter.or(
@@ -111,7 +106,6 @@ const EditInstanceTypeModal = ({ vm, onClose }: EditInstanceTypeModalProps) => {
         vm,
         values.instanceType.id,
         values.instanceType.name || values.instanceType.id,
-        values.instanceType.tenant,
       );
       onClose();
     } catch (error) {

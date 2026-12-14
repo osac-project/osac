@@ -10,7 +10,6 @@ export const buildClusterCreatePayload = (
   const spec: MessageInitShape<typeof ClusterSchema>['spec'] = {
     catalogItem: {
       id: values.catalogItemReference.id,
-      ...(values.catalogItemReference.tenant ? { tenant: values.catalogItemReference.tenant } : {}),
     },
   };
 
@@ -22,17 +21,11 @@ export const buildClusterCreatePayload = (
 
   const sshKey = values.spec.sshKey.value.trim();
   if (!values.spec.sshKey.locked && sshKey) {
-    spec.sshKey = {
-      name: sshKey,
-      ...(values.spec.sshKeyTenant ? { tenant: values.spec.sshKeyTenant } : {}),
-    };
+    spec.sshKey = { name: sshKey };
   }
 
   if (!values.spec.versionName.locked && values.spec.versionName.value) {
-    spec.version = {
-      name: values.spec.versionName.value,
-      ...(values.spec.versionTenant ? { tenant: values.spec.versionTenant } : {}),
-    };
+    spec.version = { name: values.spec.versionName.value };
   }
 
   if (!values.spec.nodeSetRows.locked && !!values.spec.nodeSetRows.value.length) {
@@ -42,12 +35,7 @@ export const buildClusterCreatePayload = (
         size: row.size,
         worker: {
           case: 'bareMetal',
-          value: {
-            instanceType: {
-              id: row.hostType.id,
-              ...(row.hostType.tenant ? { tenant: row.hostType.tenant } : {}),
-            },
-          },
+          value: { instanceType: { id: row.hostType.id } },
         },
       };
       nodeSets[row.name] = nodeSet;

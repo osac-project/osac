@@ -1,10 +1,4 @@
-import { create } from '@bufbuild/protobuf';
-
-import {
-  type ComputeInstanceCatalogItem,
-  type GuestOSFamily,
-  StorageTierReferenceSchema,
-} from '@osac/types';
+import type { ComputeInstanceCatalogItem, GuestOSFamily } from '@osac/types';
 
 import { type ResourceSelectValue, emptyResourceSelectValue } from '../../Form/resourceSelectValue';
 import {
@@ -40,14 +34,13 @@ interface ComputeInstanceDiskListPolicyValue {
 }
 
 export interface ComputeInstanceWizardValues {
-  catalogItemReference: { name: string; id: string; tenant?: string };
+  catalogItemReference: { name: string; id: string };
   metadata: {
     name: string;
     project: string;
   };
   spec: {
     sshKey: ProvisioningFieldValue<string>;
-    sshKeyTenant?: string;
     guestOsFamily: GuestOSFamily | undefined;
     diskImage: ProvisioningFieldValue<ResourceSelectValue>;
     instanceType: ProvisioningFieldValue<ResourceSelectValue>;
@@ -62,11 +55,10 @@ export interface ComputeInstanceWizardValues {
 }
 
 export const createEmptyComputeInstanceValues = (): ComputeInstanceWizardValues => ({
-  catalogItemReference: { name: '', id: '', tenant: '' },
+  catalogItemReference: { name: '', id: '' },
   metadata: { name: '', project: '' },
   spec: {
     sshKey: provisioningFieldValue(''),
-    sshKeyTenant: '',
     guestOsFamily: undefined,
     diskImage: provisioningFieldValue(emptyResourceSelectValue()),
     instanceType: provisioningFieldValue(emptyResourceSelectValue()),
@@ -104,22 +96,21 @@ export const getComputeInstanceInitialValues = (
   if (!catalogItem) {
     return values;
   }
-  const sshKeyField = getFieldFromCatalogItemPolicy<{ name: string; tenant?: string }>(
-    catalogItem.fields?.sshKey,
-    { name: '' },
-  );
   return {
     ...values,
     catalogItemReference: {
       name: catalogItem.metadata?.name || '',
       id: catalogItem.id,
-      tenant: catalogItem.metadata?.tenant ?? '',
     },
     spec: {
       ...values.spec,
       userData: getUserDataSourceFieldsFromPolicy(catalogItem.fields?.userDataSource),
-      sshKey: provisioningFieldValue(sshKeyField.value.name ?? '', sshKeyField.locked),
-      sshKeyTenant: sshKeyField.value.tenant ?? '',
+      sshKey: (() => {
+        const field = getFieldFromCatalogItemPolicy<{ name: string }>(catalogItem.fields?.sshKey, {
+          name: '',
+        });
+        return provisioningFieldValue(field.value.name ?? '', field.locked);
+      })(),
       diskImage: getFieldFromCatalogItemPolicy(
         catalogItem.fields?.diskImage,
         emptyResourceSelectValue(),
@@ -130,11 +121,7 @@ export const getComputeInstanceInitialValues = (
           emptyResourceSelectValue(),
         );
         return provisioningFieldValue(
-          {
-            id: field.value.id || '',
-            name: field.value.name || '',
-            ...(field.value.tenant ? { tenant: field.value.tenant } : {}),
-          },
+          { id: field.value.id || '', name: field.value.name || '' },
           field.locked,
         );
       })(),
@@ -142,7 +129,7 @@ export const getComputeInstanceInitialValues = (
         sizeGib: getFieldFromCatalogItemPolicy(catalogItem.fields?.bootDisk?.sizeGib, undefined),
         storageTier: getFieldFromCatalogItemPolicy(
           catalogItem.fields?.bootDisk?.storageTier,
-          create(StorageTierReferenceSchema),
+          emptyResourceSelectValue(),
         ),
       },
       additionalDisks: (() => {

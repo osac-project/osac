@@ -5,12 +5,12 @@ import { type CelFilter, cel } from '@osac/ui-components/api/cel';
 import type { StatusKind } from '@osac/ui-components/components/Resource/ResourceStatusLabel';
 
 export const STATE_FILTER_VALUES = [
-  'pending',
   'creating',
   'available',
   'failed',
   'deleting',
   'deleted',
+  'pending',
 ] as const;
 
 export type VolumeStateFilterValue = (typeof STATE_FILTER_VALUES)[number];
@@ -21,24 +21,24 @@ export const isVolumeStateFilterValue = (value: string): value is VolumeStateFil
   STATE_FILTER_VALUES.includes(value as VolumeStateFilterValue);
 
 export const VOLUME_STATE_FILTER_TO_ENUM: Record<VolumeStateFilterValue, VolumeState> = {
-  pending: VolumeState.PENDING,
   creating: VolumeState.CREATING,
   available: VolumeState.AVAILABLE,
   failed: VolumeState.FAILED,
   deleting: VolumeState.DELETING,
   deleted: VolumeState.DELETED,
+  pending: VolumeState.PENDING,
 };
 
 export const getVolumeStatusMap = (
   t: TFunction,
 ): Record<VolumeState, { status: StatusKind; text: string }> => ({
   [VolumeState.UNSPECIFIED]: { status: 'unspecified', text: t('Unspecified') },
-  [VolumeState.PENDING]: { status: 'progressing', text: t('Pending') },
   [VolumeState.CREATING]: { status: 'progressing', text: t('Creating') },
   [VolumeState.AVAILABLE]: { status: 'ready', text: t('Available') },
   [VolumeState.FAILED]: { status: 'failed', text: t('Failed') },
   [VolumeState.DELETING]: { status: 'unspecified', text: t('Deleting') },
   [VolumeState.DELETED]: { status: 'unspecified', text: t('Deleted') },
+  [VolumeState.PENDING]: { status: 'unspecified', text: t('Pending') },
 });
 
 export const buildVolumeListFilter = (

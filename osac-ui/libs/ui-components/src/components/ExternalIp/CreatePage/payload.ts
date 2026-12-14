@@ -15,7 +15,6 @@ export const buildExternalIpCreatePayload = (
     pool: {
       id: values.pool.id,
       name: values.pool.name,
-      ...(values.pool.tenant ? { tenant: values.pool.tenant } : {}),
     },
   },
 });

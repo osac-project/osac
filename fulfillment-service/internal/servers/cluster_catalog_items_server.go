@@ -23,17 +23,13 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
-	"github.com/osac-project/osac/fulfillment-service/internal/billing"
-	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
 type ClusterCatalogItemsServerBuilder struct {
 	logger            *slog.Logger
-	provider          *billing.Provider
-	pricingResolver   catalogPricingResolver
-	pricer            *pricing.CatalogPricer
+	pricing           *CatalogPricing
 	attributionLogic  auth.AttributionLogic
 	tenancyLogic      auth.TenancyLogic
 	metricsRegisterer prometheus.Registerer
@@ -44,13 +40,11 @@ var _ publicv1.ClusterCatalogItemsServer = (*ClusterCatalogItemsServer)(nil)
 type ClusterCatalogItemsServer struct {
 	publicv1.UnimplementedClusterCatalogItemsServer
 
-	logger          *slog.Logger
-	pricingResolver catalogPricingResolver
-	pricer          *pricing.CatalogPricer
-	pricingMetrics  *catalogPricingMetrics
-	delegate        *PrivateClusterCatalogItemsServer
-	inMapper        *GenericMapper[*publicv1.ClusterCatalogItem, *privatev1.ClusterCatalogItem]
-	outMapper       *GenericMapper[*privatev1.ClusterCatalogItem, *publicv1.ClusterCatalogItem]
+	logger    *slog.Logger
+	pricing   *CatalogPricing
+	delegate  *PrivateClusterCatalogItemsServer
+	inMapper  *GenericMapper[*publicv1.ClusterCatalogItem, *privatev1.ClusterCatalogItem]
+	outMapper *GenericMapper[*privatev1.ClusterCatalogItem, *publicv1.ClusterCatalogItem]
 }
 
 func NewClusterCatalogItemsServer() *ClusterCatalogItemsServerBuilder {
@@ -62,21 +56,9 @@ func (b *ClusterCatalogItemsServerBuilder) SetLogger(value *slog.Logger) *Cluste
 	return b
 }
 
-// SetProvider sets the billing provider used for optional catalog pricing.
-func (b *ClusterCatalogItemsServerBuilder) SetProvider(value *billing.Provider) *ClusterCatalogItemsServerBuilder {
-	b.provider = value
-	return b
-}
-
-// SetPricingResolver replaces the optional resolver used to enrich catalog reads.
-func (b *ClusterCatalogItemsServerBuilder) SetPricingResolver(value catalogPricingResolver) *ClusterCatalogItemsServerBuilder {
-	b.pricingResolver = value
-	return b
-}
-
-// SetCatalogPricer sets the pricer that owns the pricing cache and the budgets of catalog reads. Nil keeps the default.
-func (b *ClusterCatalogItemsServerBuilder) SetCatalogPricer(value *pricing.CatalogPricer) *ClusterCatalogItemsServerBuilder {
-	b.pricer = value
+// SetCatalogPricing sets the component that prices the catalog reads. This is mandatory.
+func (b *ClusterCatalogItemsServerBuilder) SetCatalogPricing(value *CatalogPricing) *ClusterCatalogItemsServerBuilder {
+	b.pricing = value
 	return b
 }
 
@@ -104,9 +86,8 @@ func (b *ClusterCatalogItemsServerBuilder) Build() (result *ClusterCatalogItemsS
 		err = errors.New("tenancy logic is mandatory")
 		return
 	}
-	pricer, pricingResolver, pricingMetrics, err := newCatalogPricingSupport(b.logger, b.provider, b.pricer,
-		b.pricingResolver, b.metricsRegisterer)
-	if err != nil {
+	if b.pricing == nil {
+		err = errors.New("catalog pricing is mandatory")
 		return
 	}
 
@@ -136,13 +117,11 @@ func (b *ClusterCatalogItemsServerBuilder) Build() (result *ClusterCatalogItemsS
 	}
 
 	result = &ClusterCatalogItemsServer{
-		logger:          b.logger,
-		pricingResolver: pricingResolver,
-		pricer:          pricer,
-		pricingMetrics:  pricingMetrics,
-		delegate:        delegate,
-		inMapper:        inMapper,
-		outMapper:       outMapper,
+		logger:    b.logger,
+		pricing:   b.pricing,
+		delegate:  delegate,
+		inMapper:  inMapper,
+		outMapper: outMapper,
 	}
 	return
 }
@@ -177,10 +156,10 @@ func (s *ClusterCatalogItemsServer) List(ctx context.Context,
 			s.logger.ErrorContext(ctx, "Failed to map private cluster catalog item to public", slog.Any("error", err))
 			return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster catalog items")
 		}
-		inputs[i] = clusterCatalogPricingInput(privateItem)
+		inputs[i] = s.clusterCatalogPricingInput(privateItem)
 		publicItems[i] = publicItem
 	}
-	pricings := priceCatalogItems(ctx, s.pricingResolver, s.pricer, s.pricingMetrics, inputs)
+	pricings := s.pricing.Price(ctx, inputs)
 	for i, publicItem := range publicItems {
 		if pricings[i] != nil {
 			publicItem.SetPricing(pricings[i])
@@ -210,8 +189,7 @@ func (s *ClusterCatalogItemsServer) Get(ctx context.Context,
 		s.logger.ErrorContext(ctx, "Failed to map private cluster catalog item to public", slog.Any("error", err))
 		return nil, grpcstatus.Errorf(grpccodes.Internal, "failed to process cluster catalog item")
 	}
-	pricings := priceCatalogItems(ctx, s.pricingResolver, s.pricer, s.pricingMetrics,
-		[]catalogPricingInput{clusterCatalogPricingInput(privateResponse.GetObject())})
+	pricings := s.pricing.Price(ctx, []catalogPricingInput{s.clusterCatalogPricingInput(privateResponse.GetObject())})
 	if pricings[0] != nil {
 		publicCatalogItem.SetPricing(pricings[0])
 	}

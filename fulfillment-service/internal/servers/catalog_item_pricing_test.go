@@ -123,25 +123,32 @@ func computeCatalogPricingFields() *privatev1.ComputeInstanceCatalogItemFields {
 	}.Build()
 }
 
+// testCatalogPricing builds the catalog pricing that test servers share. A nil provider or resolver keeps the defaults.
+func testCatalogPricing(provider *billing.Provider, resolver catalogPricingResolver) *CatalogPricing {
+	catalogPricing, err := NewCatalogPricing().SetLogger(logger).SetProvider(provider).SetResolver(resolver).Build()
+	Expect(err).ToNot(HaveOccurred())
+	return catalogPricing
+}
+
 func catalogPricingServerSpy(resolver *catalogPricingResolverSpy) *ComputeInstanceCatalogItemsServer {
 	server, err := NewComputeInstanceCatalogItemsServer().
 		SetLogger(logger).
 		SetAttributionLogic(attribution).
 		SetTenancyLogic(tenancy).
-		SetPricingResolver(resolver).
+		SetCatalogPricing(testCatalogPricing(nil, resolver)).
 		Build()
 	Expect(err).ToNot(HaveOccurred())
 	return server
 }
 
-func findCatalogPricingComponent(input catalogPricingInput, dimension, value string) catalogPricingComponent {
+func findCatalogPricingComponent(input catalogPricingInput, dimension, value string) pricedComponent {
 	for _, component := range input.components {
 		if component.request.Dimension == dimension && component.request.Values[dimension] == value {
 			return component
 		}
 	}
 	Fail("no component for " + dimension + "=" + value)
-	return catalogPricingComponent{}
+	return pricedComponent{}
 }
 
 var _ = Describe("Public catalog item pricing", func() {
@@ -214,7 +221,7 @@ var _ = Describe("Public catalog item pricing", func() {
 		resolver := &catalogPricingResolverSpy{}
 		server, err := NewClusterCatalogItemsServer().
 			SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).
-			SetPricingResolver(resolver).Build()
+			SetCatalogPricing(testCatalogPricing(nil, resolver)).Build()
 		Expect(err).ToNot(HaveOccurred())
 		fields := privatev1.ClusterCatalogItemFields_builder{
 			NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
@@ -256,7 +263,7 @@ var _ = Describe("Public catalog item pricing", func() {
 		})
 		resolver := &catalogPricingResolverSpy{}
 		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
-			SetTenancyLogic(tenancy).SetPricingResolver(resolver).Build()
+			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(nil, resolver)).Build()
 		Expect(err).ToNot(HaveOccurred())
 		_, err = server.Get(callCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: uuid.NewString()}.Build())
 		Expect(err).To(HaveOccurred())
@@ -303,7 +310,7 @@ var _ = Describe("Catalog pricing resolver", func() {
 			},
 		}}})
 		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
-			SetTenancyLogic(tenancy).SetProvider(fake.Provider()).Build()
+			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(fake.Provider(), nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
 
 		usd, err := server.Get(catalogPricingCallerContext(tenantUSD),
@@ -348,7 +355,7 @@ var _ = Describe("Catalog pricing resolver", func() {
 			}}}},
 		}}})
 		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
-			SetTenancyLogic(tenancy).SetProvider(fake.Provider()).Build()
+			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(fake.Provider(), nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
 
 		before := time.Now().UTC()
@@ -390,7 +397,7 @@ var _ = Describe("Catalog pricing resolver", func() {
 			}}},
 		}}})
 		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
-			SetTenancyLogic(tenancy).SetProvider(fake.Provider()).Build()
+			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(fake.Provider(), nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
 		got, err := server.Get(catalogPricingCallerContext(tenantID),
 			publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
@@ -410,7 +417,7 @@ var _ = Describe("Catalog pricing resolver", func() {
 		seedCatalogPricingAssignment(ctx, inactiveTenant, inactiveAccount)
 		fake := billingfake.New(billingfake.Scenario{})
 		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
-			SetTenancyLogic(tenancy).SetProvider(fake.Provider()).Build()
+			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(fake.Provider(), nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
 
 		unassigned, err := server.Get(catalogPricingCallerContext(unassignedTenant),
@@ -429,7 +436,7 @@ var _ = Describe("Catalog pricing resolver", func() {
 		id := seedSharedComputeCatalogPricingItem(ctx)
 		fake := billingfake.New(billingfake.Scenario{})
 		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
-			SetTenancyLogic(tenancy).SetProvider(billing.NewProvider("", fake, nil)).Build()
+			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(billing.NewProvider("", fake, nil), nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
 		got, err := server.Get(callCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: id}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -452,7 +459,7 @@ var _ = Describe("Catalog pricing resolver", func() {
 		id := seedComputeCatalogPricingItem(callCtx, "condition-only-"+uuid.NewString(), testTenant, true, fields)
 		fake := billingfake.New(billingfake.Scenario{})
 		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
-			SetTenancyLogic(tenancy).SetProvider(fake.Provider()).Build()
+			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(fake.Provider(), nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
 		got, err := server.Get(callCtx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: id}.Build())
 		Expect(err).ToNot(HaveOccurred())

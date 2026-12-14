@@ -78,8 +78,11 @@ func cacheTestScenario(amount string) billingfake.Scenario {
 
 func cacheTestServer(provider *billing.Provider, pricer *pricing.CatalogPricer,
 	registerer prometheus.Registerer) *ComputeInstanceCatalogItemsServer {
+	catalogPricing, err := NewCatalogPricing().SetLogger(logger).SetProvider(provider).SetCatalogPricer(pricer).
+		SetMetricsRegisterer(registerer).Build()
+	Expect(err).ToNot(HaveOccurred())
 	server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
-		SetTenancyLogic(tenancy).SetProvider(provider).SetCatalogPricer(pricer).SetMetricsRegisterer(registerer).Build()
+		SetTenancyLogic(tenancy).SetCatalogPricing(catalogPricing).Build()
 	Expect(err).ToNot(HaveOccurred())
 	return server
 }

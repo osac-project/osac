@@ -15,13 +15,12 @@ package servers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -32,7 +31,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-type catalogPricingComponent struct {
+type pricedComponent struct {
 	id          string
 	description string
 	request     pricing.ComponentRequest
@@ -40,38 +39,8 @@ type catalogPricingComponent struct {
 
 type catalogPricingInput struct {
 	itemID       string
-	components   []catalogPricingComponent
+	components   []pricedComponent
 	priceMayVary bool
-}
-
-// newCatalogPricingSupport builds what a catalog server needs to price its reads: the pricer, the resolver and the
-// metrics. A nil pricer or resolver is built by default, and the resolver is only built when billing is configured.
-func newCatalogPricingSupport(logger *slog.Logger, provider *billing.Provider, pricer *pricing.CatalogPricer,
-	resolver catalogPricingResolver, registerer prometheus.Registerer,
-) (*pricing.CatalogPricer, catalogPricingResolver, *catalogPricingMetrics, error) {
-	var err error
-	if pricer == nil {
-		pricer, err = pricing.NewCatalogPricer(pricing.CatalogOptions{})
-		if err != nil {
-			return nil, nil, nil, err
-		}
-	}
-	if resolver == nil && provider != nil && provider.IsConfigured() {
-		tenantResolver, err := newTenantCatalogPricingResolver(logger, provider, pricer)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		resolver = tenantResolver
-	}
-	providerKey := ""
-	if provider != nil {
-		providerKey = provider.Key()
-	}
-	metrics, err := newCatalogPricingMetrics(registerer, providerKey)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return pricer, resolver, metrics, nil
 }
 
 // catalogPricingTarget is the caller's priced billing account. It is read once per catalog read, before any item is
@@ -95,43 +64,101 @@ type tenantCatalogPricingResolver struct {
 	pricer      *pricing.CatalogPricer
 }
 
-func newTenantCatalogPricingResolver(logger *slog.Logger, provider *billing.Provider,
-	pricer *pricing.CatalogPricer) (*tenantCatalogPricingResolver, error) {
-	tenantAssignments, err := dao.NewGenericDAO[*privatev1.TenantBillingAssignment]().
-		SetLogger(logger).
-		SetTableName("tenant_billing_assignments").
-		SetTenancyLogic(billingAssignmentTenancy{inventory: true}).
-		Build()
-	if err != nil {
-		return nil, err
+type TenantCatalogPricingResolverBuilder struct {
+	logger   *slog.Logger
+	provider *billing.Provider
+	pricer   *pricing.CatalogPricer
+	bindings *dao.GenericDAO[*privatev1.TenantBillingAssignment]
+	accounts *dao.GenericDAO[*privatev1.BillingAccount]
+	tenants  *dao.GenericDAO[*privatev1.Tenant]
+}
+
+// NewTenantCatalogPricingResolver returns a builder for the resolver that prices catalog items for the caller's tenant.
+func NewTenantCatalogPricingResolver() *TenantCatalogPricingResolverBuilder {
+	return &TenantCatalogPricingResolverBuilder{}
+}
+
+// SetLogger sets the logger. This is mandatory.
+func (b *TenantCatalogPricingResolverBuilder) SetLogger(value *slog.Logger) *TenantCatalogPricingResolverBuilder {
+	b.logger = value
+	return b
+}
+
+// SetProvider sets the billing provider whose adapter prices the items. This is mandatory.
+func (b *TenantCatalogPricingResolverBuilder) SetProvider(
+	value *billing.Provider) *TenantCatalogPricingResolverBuilder {
+	b.provider = value
+	return b
+}
+
+// SetPricer sets the pricer that owns the pricing cache and the budgets. This is mandatory.
+func (b *TenantCatalogPricingResolverBuilder) SetPricer(
+	value *pricing.CatalogPricer) *TenantCatalogPricingResolverBuilder {
+	b.pricer = value
+	return b
+}
+
+// SetBindings sets the inventory-visibility assignment DAO, so a foreign current assignment is still detected. This is
+// mandatory.
+func (b *TenantCatalogPricingResolverBuilder) SetBindings(
+	value *dao.GenericDAO[*privatev1.TenantBillingAssignment]) *TenantCatalogPricingResolverBuilder {
+	b.bindings = value
+	return b
+}
+
+// SetAccounts sets the billing account DAO. This is mandatory.
+func (b *TenantCatalogPricingResolverBuilder) SetAccounts(
+	value *dao.GenericDAO[*privatev1.BillingAccount]) *TenantCatalogPricingResolverBuilder {
+	b.accounts = value
+	return b
+}
+
+// SetTenants sets the tenant DAO. This is mandatory.
+func (b *TenantCatalogPricingResolverBuilder) SetTenants(
+	value *dao.GenericDAO[*privatev1.Tenant]) *TenantCatalogPricingResolverBuilder {
+	b.tenants = value
+	return b
+}
+
+// Build validates the mandatory dependencies and returns the configured resolver.
+func (b *TenantCatalogPricingResolverBuilder) Build() (result *tenantCatalogPricingResolver, err error) {
+	if b.logger == nil {
+		err = errors.New("logger is mandatory")
+		return
 	}
-	billingAccounts, err := dao.NewGenericDAO[*privatev1.BillingAccount]().
-		SetLogger(logger).
-		SetTableName("billing_accounts").
-		SetTenancyLogic(billingAccountsTenancy{}).
-		Build()
-	if err != nil {
-		return nil, err
+	if b.provider == nil {
+		err = errors.New("provider is mandatory")
+		return
 	}
-	tenants, err := dao.NewGenericDAO[*privatev1.Tenant]().
-		SetLogger(logger).
-		SetTenancyLogic(billingAssignmentTenancy{inventory: true}).
-		Build()
-	if err != nil {
-		return nil, err
+	if b.pricer == nil {
+		err = errors.New("pricer is mandatory")
+		return
+	}
+	if b.bindings == nil {
+		err = errors.New("bindings is mandatory")
+		return
+	}
+	if b.accounts == nil {
+		err = errors.New("accounts is mandatory")
+		return
+	}
+	if b.tenants == nil {
+		err = errors.New("tenants is mandatory")
+		return
 	}
 	attribution, err := NewTenantBillingAttribution().
-		SetBindings(tenantAssignments).
-		SetAccounts(billingAccounts).
-		SetTenants(tenants).
+		SetBindings(b.bindings).
+		SetAccounts(b.accounts).
+		SetTenants(b.tenants).
 		Build()
 	if err != nil {
-		return nil, err
+		return
 	}
-	return &tenantCatalogPricingResolver{
-		logger: logger, provider: provider, attribution: attribution,
-		pricer: pricer,
-	}, nil
+	result = &tenantCatalogPricingResolver{
+		logger: b.logger, provider: b.provider, attribution: attribution,
+		pricer: b.pricer,
+	}
+	return
 }
 
 // prepare reads the caller's billing account. It returns nil, with no pricing shown, when billing is off, the caller has
@@ -246,55 +273,9 @@ func unavailableCatalogPricing(input catalogPricingInput, currency string) *publ
 	return result
 }
 
-// pricedCatalogItem is one item's pricing with the time its resolution took.
-type pricedCatalogItem struct {
-	pricing *publicv1.CatalogItemPricing
-	elapsed time.Duration
-}
-
-// priceCatalogItems prices the inputs that carry metered components within the pricer's budgets, and records the
-// state and latency of each pricing it returns. An item that does not finish within its budget is UNAVAILABLE, so one
-// slow item never fails the page. The result is aligned with inputs; nil means no pricing is shown for that item.
-func priceCatalogItems(ctx context.Context, resolver catalogPricingResolver, pricer *pricing.CatalogPricer,
-	metrics *catalogPricingMetrics, inputs []catalogPricingInput) []*publicv1.CatalogItemPricing {
-	pricings := make([]*publicv1.CatalogItemPricing, len(inputs))
-	if resolver == nil {
-		return pricings
-	}
-	priced := make([]int, 0, len(inputs))
-	for index, input := range inputs {
-		if len(input.components) > 0 {
-			priced = append(priced, index)
-		}
-	}
-	if len(priced) == 0 {
-		return pricings
-	}
-	target := resolver.prepare(ctx)
-	if target == nil {
-		return pricings
-	}
-	start := time.Now()
-	results, done := pricing.ForEach(ctx, pricer, len(priced), func(itemCtx context.Context, position int) pricedCatalogItem {
-		itemStart := time.Now()
-		item := resolver.resolve(itemCtx, target, inputs[priced[position]])
-		return pricedCatalogItem{pricing: item, elapsed: time.Since(itemStart)}
-	})
-	for position, index := range priced {
-		if !done[position] {
-			pricings[index] = unavailableCatalogPricing(inputs[index], "")
-			metrics.record(publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_UNAVAILABLE, time.Since(start))
-			continue
-		}
-		pricings[index] = results[position].pricing
-		if results[position].pricing != nil {
-			metrics.record(results[position].pricing.GetStatus(), results[position].elapsed)
-		}
-	}
-	return pricings
-}
-
-func computeInstanceCatalogPricingInput(item *privatev1.ComputeInstanceCatalogItem) catalogPricingInput {
+// computeInstanceCatalogPricingInput converts a compute instance catalog item into the input that prices it.
+func (s *ComputeInstanceCatalogItemsServer) computeInstanceCatalogPricingInput(
+	item *privatev1.ComputeInstanceCatalogItem) catalogPricingInput {
 	if item == nil {
 		return catalogPricingInput{}
 	}
@@ -302,7 +283,8 @@ func computeInstanceCatalogPricingInput(item *privatev1.ComputeInstanceCatalogIt
 	return catalogPricingInputFromInventory(inventory, serviceComputeInstance, item.GetId())
 }
 
-func clusterCatalogPricingInput(item *privatev1.ClusterCatalogItem) catalogPricingInput {
+// clusterCatalogPricingInput converts a cluster catalog item into the input that prices it.
+func (s *ClusterCatalogItemsServer) clusterCatalogPricingInput(item *privatev1.ClusterCatalogItem) catalogPricingInput {
 	if item == nil {
 		return catalogPricingInput{}
 	}
@@ -404,7 +386,7 @@ func appendCatalogPricingComponent(input *catalogPricingInput, service, dimensio
 			return
 		}
 	}
-	input.components = append(input.components, catalogPricingComponent{
+	input.components = append(input.components, pricedComponent{
 		id: service + "." + dimension + "." + value, description: value, request: request,
 	})
 }
@@ -417,7 +399,7 @@ func catalogPricingRequestKey(request pricing.ComponentRequest) string {
 	return strings.Join(parts, "\x00")
 }
 
-func assignCatalogPricingComponentIDs(components []catalogPricingComponent) {
+func assignCatalogPricingComponentIDs(components []pricedComponent) {
 	counts := make(map[string]int, len(components))
 	for _, component := range components {
 		counts[component.id]++

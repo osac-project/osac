@@ -111,12 +111,29 @@
         kubernetes.core.k8s:
           kubeconfig: "{{ none }}"
 
+    - name: Remove the tenant's controller ClusterRoleBinding
+      when: _pure_secret_existed | bool
+      kubernetes.core.k8s:
+        state: absent
+        api_version: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        name: "pure-vendor-crb-{{ _pure_tenant_hash }}"
+      register: _pure_teardown_controller_crb_delete
+      ignore_errors: true  # noqa: ignore-errors
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+
     - name: Fail when a controller resource could not be deleted
       vars:
         _pure_teardown_delete_failures: >-
-          {{ _pure_teardown_controller_delete.results | default([])
-             | selectattr('failed', 'defined') | selectattr('failed')
-             | map(attribute='item.kind') | list }}
+          {{ (_pure_teardown_controller_delete.results | default([])
+              | selectattr('failed', 'defined') | selectattr('failed')
+              | map(attribute='item.kind') | list)
+             + (['ClusterRoleBinding']
+                if (_pure_teardown_controller_crb_delete is defined
+                    and _pure_teardown_controller_crb_delete.failed | default(false))
+                else []) }}
       ansible.builtin.fail:
         msg: >-
           Failed to delete controller resources for tenant '{{ tenant_name }}':

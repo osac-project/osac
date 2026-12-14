@@ -354,15 +354,16 @@ PURECSIEOF
 
   # The driver's controller-runtime cache watches PersistentVolumes and other
   # cluster-scoped resources at startup. The csi-backends chart normally owns
-  # this RBAC, but this fixture installs no chart, so mirror its ClusterRole
-  # (osac-csi-driver/charts/csi-backends/templates/pure-controller.yaml) and
-  # bind it to the namespace ServiceAccount group. setup.yaml creates the
-  # per-tenant ServiceAccount and its resourceNames-scoped Secret Role.
+  # this ClusterRole, but this fixture installs no chart, so mirror it under the
+  # chart's name (the release defaults to osac-csi-backends, so the ClusterRole
+  # is osac-csi-backends-pure, matching pure_storage_controller_cluster_role).
+  # setup.yaml creates the per-tenant ServiceAccount, its ClusterRoleBinding to
+  # this ClusterRole, and its resourceNames-scoped Secret Role/RoleBinding.
   kubectl apply -f - <<'EOF'
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: osac-tests-pure-vendor
+  name: osac-csi-backends-pure
 rules:
   - apiGroups: ["purestorage.com"]
     resources: ["purevolumes", "puresnapshots", "storagenodeinitiators"]
@@ -391,19 +392,6 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["list", "watch", "create", "update", "patch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: osac-tests-pure-vendor
-subjects:
-  - kind: Group
-    name: system:serviceaccounts:osac-csi-backends
-    apiGroup: rbac.authorization.k8s.io
-roleRef:
-  kind: ClusterRole
-  name: osac-tests-pure-vendor
-  apiGroup: rbac.authorization.k8s.io
 EOF
 
 # Write storage-test environment values for run_tests.sh (Make runs each recipe line

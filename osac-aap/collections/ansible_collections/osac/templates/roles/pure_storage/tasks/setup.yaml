@@ -454,6 +454,8 @@
           {{ pure_storage_controller_service_account }}-{{ (tenant_name | hash('sha256'))[:16] | lower }}
         _pure_controller_secret_role: >-
           pure-vendor-secrets-{{ (tenant_name | hash('sha256'))[:16] | lower }}
+        _pure_controller_cluster_role_binding: >-
+          pure-vendor-crb-{{ (tenant_name | hash('sha256'))[:16] | lower }}
 
     # OpenShift assigns runAsUser/fsGroup from the namespace range of its SCC
     # and rejects pods that pin a UID outside it, so the numeric values are
@@ -502,6 +504,31 @@
               osac.openshift.io/storage-provider: pure
               osac.openshift.io/tenant: "{{ tenant_name }}"
               osac.openshift.io/storage-backend-id: "{{ _pure_backend_id }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+
+    - name: Bind the cluster-scoped ClusterRole to the tenant controller
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRoleBinding
+          metadata:
+            name: "{{ _pure_controller_cluster_role_binding }}"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+              osac.openshift.io/storage-provider: pure
+              osac.openshift.io/tenant: "{{ tenant_name }}"
+              osac.openshift.io/storage-backend-id: "{{ _pure_backend_id }}"
+          subjects:
+            - kind: ServiceAccount
+              name: "{{ _pure_controller_service_account }}"
+              namespace: "{{ pure_storage_backends_namespace }}"
+          roleRef:
+            kind: ClusterRole
+            name: "{{ pure_storage_controller_cluster_role }}"
+            apiGroup: rbac.authorization.k8s.io
       module_defaults:
         kubernetes.core.k8s:
           kubeconfig: "{{ none }}"
@@ -898,6 +925,21 @@
           kubeconfig: "{{ none }}"
       ignore_errors: true  # noqa: ignore-errors
 
+    - name: Rollback - delete the tenant controller ClusterRoleBinding
+      when:
+        - not (_pure_secret_preexisting | default(false) | bool)
+        - _pure_controller_cluster_role_binding is defined
+        - _pure_controller_cluster_role_binding | length > 0
+      kubernetes.core.k8s:
+        state: absent
+        api_version: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        name: "{{ _pure_controller_cluster_role_binding }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      ignore_errors: true  # noqa: ignore-errors
+
     - name: Rollback - delete px-pure-secret
       when:
         - not (_pure_secret_preexisting | default(false) | bool)
@@ -1026,6 +1068,7 @@
         _pure_controller_name: ""
         _pure_controller_service_account: ""
         _pure_controller_secret_role: ""
+        _pure_controller_cluster_role_binding: ""
         _pure_csi_controller_endpoint: ""
       no_log: true
 

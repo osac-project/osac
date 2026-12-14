@@ -2,11 +2,12 @@
 # Pure FlashBlade CSI Controller RBAC
 #
 # Per-tenant controller model:
-# - AAP renders one Deployment, Service, px-pure-secret and a Secret-scoped
-#   Role/RoleBinding per tenant into this namespace.
-# - This chart owns the cluster-scoped ClusterRole the controllers need and
-#   binds it to every ServiceAccount in the namespace. Binding the namespace
-#   group keeps the cluster-scoped grants constant as tenants are added.
+# - AAP renders one Deployment, Service, px-pure-secret, a Secret-scoped
+#   Role/RoleBinding and a per-tenant ClusterRoleBinding (referencing this
+#   ClusterRole) for each tenant.
+# - This chart owns only the cluster-scoped ClusterRole. AAP binds it to each
+#   tenant controller ServiceAccount and only those, so unrelated
+#   ServiceAccounts in the namespace never inherit its cluster-scoped grants.
 # - Each tenant's ServiceAccount can read only its own Secret through the
 #   resourceNames-scoped Role that AAP creates.
 apiVersion: rbac.authorization.k8s.io/v1
@@ -44,20 +45,4 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["list", "watch", "create", "update", "patch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: {{ include "csi-backends.fullname" . }}-pure
-  labels:
-    {{- include "csi-backends.labels" . | nindent 4 }}
-    app.kubernetes.io/name: pure-csi-controller
-subjects:
-  - kind: Group
-    name: system:serviceaccounts:{{ .Values.namespace }}
-    apiGroup: rbac.authorization.k8s.io
-roleRef:
-  kind: ClusterRole
-  name: {{ include "csi-backends.fullname" . }}-pure
-  apiGroup: rbac.authorization.k8s.io
 {{- end }}

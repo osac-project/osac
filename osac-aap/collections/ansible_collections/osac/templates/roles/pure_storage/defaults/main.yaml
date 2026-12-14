@@ -43,6 +43,14 @@ pure_storage_config_namespace: "{{ lookup('env', 'OSAC_STORAGE_CONFIG_NAMESPACE'
 # osac-csi-driver Pure controller resources (per-tenant controllers)
 pure_storage_backends_namespace: "osac-csi-backends"
 pure_storage_controller_service_account: "pure-vendor-sa"
+
+# ClusterRole the csi-backends chart creates for the Pure controllers (chart
+# fullname + "-pure"; the csi-backends release defaults to osac-csi-backends).
+# AAP creates one per-tenant ClusterRoleBinding per tenant controller
+# ServiceAccount referencing it, so unrelated ServiceAccounts in the backends
+# namespace do not inherit its cluster-scoped grants. Keep this in sync if the
+# csi-backends release name is overridden.
+pure_storage_controller_cluster_role: "osac-csi-backends-pure"
 pure_storage_controller_image: "docker.io/portworx/px-pure-csi-driver:26.3.0"
 pure_storage_controller_cpu_request: "100m"
 pure_storage_controller_memory_request: "128Mi"

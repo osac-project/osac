@@ -268,6 +268,10 @@
           metadata:
             name: "pure-vendor-sa-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
             namespace: osac-csi-backends
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRoleBinding
+          metadata:
+            name: "pure-vendor-crb-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
         - apiVersion: v1
           kind: Secret
           metadata:
@@ -307,6 +311,7 @@
         _rollback_secret_name: "px-pure-secret-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
         _rollback_role_name: "pure-vendor-secrets-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
         _rollback_service_account: "pure-vendor-sa-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
+        _rollback_cluster_role_binding: "pure-vendor-crb-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
 
     - name: Corrupt Realm pool to trigger failure after controller creation
       kubernetes.core.k8s:
@@ -405,6 +410,13 @@
         namespace: osac-csi-backends
       register: _rollback_service_account_state
 
+    - name: Check if the controller ClusterRoleBinding was cleaned up
+      kubernetes.core.k8s_info:
+        api_version: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        name: "{{ _rollback_cluster_role_binding }}"
+      register: _rollback_cluster_role_binding_state
+
     - name: Check if hub Secret was cleaned up
       kubernetes.core.k8s_info:
         api_version: v1
@@ -422,6 +434,7 @@
           - _rollback_role.resources | length == 0
           - _rollback_role_binding.resources | length == 0
           - _rollback_service_account_state.resources | length == 0
+          - _rollback_cluster_role_binding_state.resources | length == 0
           - _rollback_hub_secret.resources | length == 0
         fail_msg: >-
           Rescue block failed to clean up resources:
@@ -431,6 +444,7 @@
           Role={{ _rollback_role.resources | length }},
           RoleBinding={{ _rollback_role_binding.resources | length }},
           ServiceAccount={{ _rollback_service_account_state.resources | length }},
+          ClusterRoleBinding={{ _rollback_cluster_role_binding_state.resources | length }},
           Hub Secret={{ _rollback_hub_secret.resources | length }}
         success_msg: "Rescue block successfully cleaned up all controller resources"
 
@@ -451,6 +465,8 @@
         _test_service_account: "pure-vendor-sa-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
         _rollback_role_name: "pure-vendor-secrets-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
         _rollback_service_account: "pure-vendor-sa-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
+        _test_cluster_role_binding: "pure-vendor-crb-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+        _rollback_cluster_role_binding: "pure-vendor-crb-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
 
     - name: Delete controller Deployments
       kubernetes.core.k8s:
@@ -504,6 +520,17 @@
         - {kind: ServiceAccount, api_version: v1, name: "{{ _rollback_service_account }}"}
       loop_control:
         label: "{{ item.kind }} {{ item.name }}"
+      failed_when: false
+
+    - name: Delete controller ClusterRoleBindings
+      kubernetes.core.k8s:
+        state: absent
+        api_version: rbac.authorization.k8s.io/v1
+        kind: ClusterRoleBinding
+        name: "{{ item }}"
+      loop:
+        - "{{ _test_cluster_role_binding }}"
+        - "{{ _rollback_cluster_role_binding }}"
       failed_when: false
 
     - name: Delete hub Secrets

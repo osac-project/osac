@@ -390,11 +390,13 @@ def test_pure_export_policy_suffix():
 
 
 def test_controller_identity_is_scoped_to_its_own_secret():
-    """Each controller gets its own ServiceAccount and a resourceNames Role."""
+    """Each controller gets its own ServiceAccount, a resourceNames Role, and a
+    per-tenant ClusterRoleBinding instead of a namespace-wide group grant."""
     setup_tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "setup.yaml")
     variables = {
         "tenant_name": "tenant-a",
         "pure_storage_controller_service_account": "pure-vendor-sa",
+        "pure_storage_controller_cluster_role": "osac-csi-backends-pure",
         "pure_storage_backends_namespace": "osac-csi-backends",
         "_pure_backend_id": "be-pure",
     }
@@ -402,12 +404,16 @@ def test_controller_identity_is_scoped_to_its_own_secret():
         setup_tasks, "Compute tenant hash for per-tenant controller resources"
     )
     for fact in ("_pure_tenant_hash", "_pure_controller_service_account",
-                 "_pure_controller_secret_role"):
+                 "_pure_controller_secret_role",
+                 "_pure_controller_cluster_role_binding"):
         variables[fact] = _render(
             names_task["ansible.builtin.set_fact"][fact], variables
         )
 
     service_account = _find_task(setup_tasks, "Create a ServiceAccount for the tenant controller")
+    cluster_binding = _find_task(
+        setup_tasks, "Bind the cluster-scoped ClusterRole to the tenant controller"
+    )
     role = _find_task(setup_tasks, "Create a Secret-scoped Role for the tenant controller")
     binding = _find_task(setup_tasks, "Bind the Secret-scoped Role to the tenant controller")
     deployment = _find_task(setup_tasks, "Create Portworx controller Deployment for tenant")
@@ -416,6 +422,15 @@ def test_controller_identity_is_scoped_to_its_own_secret():
         service_account["kubernetes.core.k8s"]["definition"]["metadata"]["name"], variables
     )
     assert expected_account == "pure-vendor-sa-80a707af7dc77ee1"
+
+    # Cluster-scoped permissions go only to this tenant's ServiceAccount.
+    crb = cluster_binding["kubernetes.core.k8s"]["definition"]
+    assert crb["kind"] == "ClusterRoleBinding"
+    assert _render(crb["metadata"]["name"], variables) == "pure-vendor-crb-80a707af7dc77ee1"
+    crb_subject = crb["subjects"][0]
+    assert crb_subject["kind"] == "ServiceAccount"
+    assert _render(crb_subject["name"], variables) == expected_account
+    assert _render(crb["roleRef"]["name"], variables) == "osac-csi-backends-pure"
 
     role_name = _render(role["kubernetes.core.k8s"]["definition"]["metadata"]["name"], variables)
     rule = role["kubernetes.core.k8s"]["definition"]["rules"][0]
@@ -452,3 +467,11 @@ def test_teardown_removes_the_scoped_identity():
     assert ("ServiceAccount", "pure-vendor-sa-80a707af7dc77ee1") in names
     assert ("Role", "pure-vendor-secrets-80a707af7dc77ee1") in names
     assert ("RoleBinding", "pure-vendor-secrets-80a707af7dc77ee1") in names
+
+    cluster_binding_delete = _find_task(
+        teardown_tasks, "Remove the tenant's controller ClusterRoleBinding"
+    )
+    k8s = cluster_binding_delete["kubernetes.core.k8s"]
+    assert k8s["state"] == "absent"
+    assert k8s["kind"] == "ClusterRoleBinding"
+    assert _render(k8s["name"], variables) == "pure-vendor-crb-80a707af7dc77ee1"

@@ -31,15 +31,19 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
+// pricedComponent is one priced part of a catalog item: the id and description the caller sees and the request that
+// prices it.
 type pricedComponent struct {
 	id          string
 	description string
 	request     pricing.ComponentRequest
 }
 
+// catalogPricingInput is the set of priced parts of one catalog item, ready for resolve.
 type catalogPricingInput struct {
-	itemID       string
-	components   []pricedComponent
+	itemID     string
+	components []pricedComponent
+	// priceMayVary is set when the price depends on a value the caller picks, so the amounts shown are indicative.
 	priceMayVary bool
 }
 
@@ -64,6 +68,8 @@ type tenantCatalogPricingResolver struct {
 	pricer      *pricing.CatalogPricer
 }
 
+// TenantCatalogPricingResolverBuilder collects the dependencies of the tenant catalog pricing resolver. Build checks
+// that each one is set.
 type TenantCatalogPricingResolverBuilder struct {
 	logger   *slog.Logger
 	provider *billing.Provider
@@ -188,6 +194,8 @@ func (r *tenantCatalogPricingResolver) prepare(ctx context.Context) *catalogPric
 	return &catalogPricingTarget{tenant: subject.Tenant, account: account, adapter: adapter}
 }
 
+// resolve prices one catalog item through the pricer's cache, asking the provider on a miss. Without a provider
+// adapter the item is UNAVAILABLE.
 func (r *tenantCatalogPricingResolver) resolve(ctx context.Context, target *catalogPricingTarget,
 	input catalogPricingInput) *publicv1.CatalogItemPricing {
 	baseCurrency := target.account.GetStatus().GetBaseCurrency()
@@ -262,6 +270,8 @@ func catalogPricingFromQuote(input catalogPricingInput, quote pricing.CatalogQuo
 	return priced
 }
 
+// unavailableCatalogPricing returns an UNAVAILABLE price carrying the priceMayVary flag and, when known, the
+// upper-cased currency. It omits the components, the as-of time and the effective period.
 func unavailableCatalogPricing(input catalogPricingInput, currency string) *publicv1.CatalogItemPricing {
 	result := publicv1.CatalogItemPricing_builder{
 		Status:       publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_UNAVAILABLE,
@@ -292,6 +302,9 @@ func (s *ClusterCatalogItemsServer) clusterCatalogPricingInput(item *privatev1.C
 	return catalogPricingInputFromInventory(inventory, serviceCluster, item.GetId())
 }
 
+// catalogPricingInputFromInventory turns the aggregated inventory rows of one item into its priced parts. It sets
+// priceMayVary when a metered dimension accepts any value or a disk or node-set group is editable, since the price
+// then depends on what the caller picks.
 func catalogPricingInputFromInventory(inventory catalogPricingInventory, service, itemID string) catalogPricingInput {
 	input := catalogPricingInput{itemID: itemID}
 	values := make(map[string]string)
@@ -373,6 +386,8 @@ func isRepeatedCatalogDimension(service, dimension string) bool {
 		(service == serviceCluster && (dimension == dimensionNodeCount || dimension == dimensionBaremetalInstanceType))
 }
 
+// appendCatalogPricingComponent adds one priced part to input unless an identical service, dimension and values
+// request is already present.
 func appendCatalogPricingComponent(input *catalogPricingInput, service, dimension, value string, values map[string]string) {
 	requestValues := maps.Clone(values)
 	if requestValues == nil {
@@ -391,6 +406,8 @@ func appendCatalogPricingComponent(input *catalogPricingInput, service, dimensio
 	})
 }
 
+// catalogPricingRequestKey identifies a request by its service, dimension and values in dimension order. The fields
+// are joined with a NUL byte so that different splits of the same text cannot produce the same key.
 func catalogPricingRequestKey(request pricing.ComponentRequest) string {
 	parts := []string{request.Service, request.Dimension}
 	for _, dimension := range slices.Sorted(maps.Keys(request.Values)) {
@@ -399,6 +416,8 @@ func catalogPricingRequestKey(request pricing.ComponentRequest) string {
 	return strings.Join(parts, "\x00")
 }
 
+// assignCatalogPricingComponentIDs qualifies each id that occurs more than once with the request's other values, so
+// every priced part has a unique id.
 func assignCatalogPricingComponentIDs(components []pricedComponent) {
 	counts := make(map[string]int, len(components))
 	for _, component := range components {

@@ -133,11 +133,12 @@ curl --fail -u "$ADMIN" -H "X-Tenant-Name: $TENANT" \
 
 Add `--cacert <ca-file>` if VMS uses a private certificate authority.
 
-Check from a worker of the tenant's CLaaS cluster that the mount address
-resolves to an address in the VIP pool:
+If the mount address is a DNS name, check from a worker of the tenant's CLaaS
+cluster that it resolves to an address in the VIP pool. Skip this for an IP
+address:
 
 ```shell
-oc debug node/<worker> -- chroot /host getent hosts <mount-address>
+oc debug node/<worker> -- chroot /host getent hosts <dns-name>
 ```
 
 Trash folder access cannot be checked with the tenant-admin account. Check

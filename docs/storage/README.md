@@ -73,8 +73,9 @@ deployment is a *profile* that combines one choice from each dimension; the
 2. The provider page for your platform (today: [NetApp](providers/netapp.md))
 3. The profile guide for your combination (today:
    [CSP-managed NetApp, shared](guides/csp-managed-netapp-shared.md))
-4. For VAST NFS tiers on CaaS tenant clusters (planned): the
-   [CSP prerequisites on VAST](guides/claas-vast-file-prerequisites.md)
+4. For VAST NFS tiers on CaaS tenant clusters: the
+   [CSP prerequisites on VAST](guides/claas-vast-file-prerequisites.md), then
+   the [end-to-end guide](guides/claas-vast-nfs.md)
 
 **Tenant user (consuming storage)**
 

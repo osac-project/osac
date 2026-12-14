@@ -41,9 +41,9 @@ Accounts and assignments use the standard `id`, `metadata`, `spec`, `status` env
 - `status.external_billing_account_id` is the optional, locally retained, provider-agnostic
   attribution token, not an M360 account ID, tenant ID or credential. Absence and a present
   empty value are distinct, and stored raw values are not trimmed or rewritten. Discovery adopts a
-  nonblank provider external ID into an absent or blank token. Assignment generates a token when
-  neither side has one, including when the assignment is `PENDING` and no provider account carries
-  it yet.
+  nonblank provider external ID into an absent or blank token. Assignment adopts a token only from
+  the provider's `externalId`; if neither side has one, the assignment stays `PENDING` and the admin
+  sets `externalId` on the provider account.
 - The private-only `status.provider_external_id` is the raw provider-reported external ID,
   separate from the assignment token. Discovery retains each account by its native identity even
   if multiple accounts report the same external ID. Administrators can inspect the reported
@@ -107,9 +107,11 @@ uppercase, and no currency is invented or defaulted. Rate-card-derived currency 
 by [OSAC-6890](https://redhat.atlassian.net/browse/OSAC-6890); account discovery alone does not
 implement that pricing boundary.
 
-Correlation resolution is read-only for every adapter. It retains, adopts or generates a local
-identifier, then completes one bounded exact-carrier walk. `CONNECTED` requires the selected
-account to be the sole provider-side carrier; zero carriers leaves the assignment `PENDING`. An
+Correlation resolution is read-only for every adapter. It retains a local identifier or adopts a
+token only from the provider's `externalId`, then completes one bounded exact-carrier walk. If
+neither side has a value, the assignment stays `PENDING` and the admin sets `externalId` on the
+provider account. `CONNECTED` requires the selected account to be the sole provider-side carrier;
+zero carriers leaves the assignment `PENDING`. When a local token is retained, an
 external administrator sets the provider `externalId` to the
 `status.external_billing_account_id` shown by `BillingAccounts.List`, then re-submits same-account
 Update (or private Signal) to validate the unique match without replacing or retiming the interval.
@@ -134,14 +136,18 @@ assignment-time validation, not continuous provider monitoring.
 
 Every billing unary RPC uses the ordinary ambient request transaction. Validation, provider, page,
 mapping or persistence failure rolls back all local changes; a failed outer commit returns
-`Internal`. Discovery's full inventory, unseen sweep and requested page are atomic, and its
-per-process freshness window advances only after that commit succeeds. Provider reads may occupy a
-database connection but hold no business row locks. Assignment finalization locks the tenant, the
-complete original selected/previous account set in SQL id order, then the current interval; it
-rereads material inputs before merging observations or adopting a token. Changed snapshots and SQL
-deadlocks abort without hidden provider retries. One post-I/O, post-lock database clock sample,
-clamped to all-history boundaries, is used for both the old interval's end and its replacement's
-start. No durable billing operation lease or separate eligibility transaction is used.
+`Internal`. The one exception is a linked tenant whose provider token does not fit
+`spec.external_billing_id`: discovery warns, skips that tenant's token sync and still commits the
+account inventory, so one provider value cannot stall the walk. The tenant keeps its previous token
+until a later sync succeeds. Discovery's full inventory, unseen sweep and requested page are
+atomic, and its per-process freshness window advances only after that commit succeeds. Provider
+reads may occupy a database connection but hold no business row locks. Assignment finalization
+locks the tenant, the complete original selected/previous account set in SQL id order, then the
+current interval; it rereads material inputs before merging observations or adopting a token.
+Changed snapshots and SQL deadlocks abort without hidden provider retries. One post-I/O, post-lock
+database clock sample, clamped to all-history boundaries, is used for both the old interval's end
+and its replacement's start. No durable billing operation lease or separate eligibility transaction
+is used.
 
 Tenant deletion closes its active assignment at the stored deletion boundary, releasing the account
 for another tenant. The billing history of a deleted tenant also reserves its name; see

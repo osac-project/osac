@@ -44,16 +44,15 @@ type TenantBillingAssignmentConnectionState int32
 const (
 	// Unset. Never reported by the server.
 	TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_UNSPECIFIED TenantBillingAssignmentConnectionState = 0
-	// Assignment-time provider account-match validation is incomplete and requires manual provider-side remediation.
-	// The gated publish and launch checks are not enforced yet; once enforced they will report
-	// BILLING_ACCOUNT_UNAVAILABLE until the state is remediated.
+	// The provider account match could not be validated at assignment time, and it needs a manual fix in the provider.
+	// The publish and launch checks are not enforced yet; once they are, they will report BILLING_ACCOUNT_UNAVAILABLE
+	// until the state is fixed.
 	TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING TenantBillingAssignmentConnectionState = 1
-	// The required assignment-time provider match was validated: the selected account was the unique provider-side
-	// carrier of the attribution token, which requires exactly one account to carry the correlation value where the
-	// provider exposes one.
+	// The provider match required at assignment time was validated: the selected account is the only provider account
+	// that carries the attribution token. Where the provider exposes that token, exactly one account must carry it.
 	TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED TenantBillingAssignmentConnectionState = 2
-	// Assignment-time validation could not be completed. Reserved for reporting; the current implementation never
-	// persists it.
+	// The assignment-time check could not be completed. Reserved for reporting; the current implementation never
+	// stores it.
 	TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_FAILED TenantBillingAssignmentConnectionState = 3
 )
 
@@ -92,6 +91,71 @@ func (TenantBillingAssignmentConnectionState) Type() protoreflect.EnumType {
 }
 
 func (x TenantBillingAssignmentConnectionState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+type TenantBillingState int32
+
+const (
+	// Unset. Also reported for a link row with no or an unrecognized connection state.
+	TenantBillingState_TENANT_BILLING_STATE_UNSPECIFIED TenantBillingState = 0
+	// Billing is configured, but the tenant has no current assignment.
+	TenantBillingState_TENANT_BILLING_STATE_NOT_ASSIGNED TenantBillingState = 1
+	// Billing is not configured, and the tenant has no current assignment.
+	TenantBillingState_TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED TenantBillingState = 2
+	// The provider account match could not be validated at assignment time, and it needs a manual fix in the provider.
+	TenantBillingState_TENANT_BILLING_STATE_PENDING TenantBillingState = 3
+	// The provider match required at assignment time was validated: the selected account is the only provider account
+	// that carries external_billing_account_id.
+	TenantBillingState_TENANT_BILLING_STATE_CONNECTED TenantBillingState = 4
+	// The assignment-time check could not be completed.
+	TenantBillingState_TENANT_BILLING_STATE_FAILED TenantBillingState = 5
+	// The tenant's current assignment is CONNECTED, but the linked billing account is not ACTIVE. The attribution
+	// token is empty in this state.
+	TenantBillingState_TENANT_BILLING_STATE_ACCOUNT_INACTIVE TenantBillingState = 6
+)
+
+// Enum value maps for TenantBillingState.
+var (
+	TenantBillingState_name = map[int32]string{
+		0: "TENANT_BILLING_STATE_UNSPECIFIED",
+		1: "TENANT_BILLING_STATE_NOT_ASSIGNED",
+		2: "TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED",
+		3: "TENANT_BILLING_STATE_PENDING",
+		4: "TENANT_BILLING_STATE_CONNECTED",
+		5: "TENANT_BILLING_STATE_FAILED",
+		6: "TENANT_BILLING_STATE_ACCOUNT_INACTIVE",
+	}
+	TenantBillingState_value = map[string]int32{
+		"TENANT_BILLING_STATE_UNSPECIFIED":            0,
+		"TENANT_BILLING_STATE_NOT_ASSIGNED":           1,
+		"TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED": 2,
+		"TENANT_BILLING_STATE_PENDING":                3,
+		"TENANT_BILLING_STATE_CONNECTED":              4,
+		"TENANT_BILLING_STATE_FAILED":                 5,
+		"TENANT_BILLING_STATE_ACCOUNT_INACTIVE":       6,
+	}
+)
+
+func (x TenantBillingState) Enum() *TenantBillingState {
+	p := new(TenantBillingState)
+	*p = x
+	return p
+}
+
+func (x TenantBillingState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TenantBillingState) Descriptor() protoreflect.EnumDescriptor {
+	return file_osac_private_v1_tenant_billing_assignment_type_proto_enumTypes[1].Descriptor()
+}
+
+func (TenantBillingState) Type() protoreflect.EnumType {
+	return &file_osac_private_v1_tenant_billing_assignment_type_proto_enumTypes[1]
+}
+
+func (x TenantBillingState) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
@@ -171,15 +235,16 @@ type TenantBillingAssignmentStatus struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Assignment-time provider account-match validation.
 	ConnectionState TenantBillingAssignmentConnectionState `protobuf:"varint,1,opt,name=connection_state,json=connectionState,proto3,enum=osac.private.v1.TenantBillingAssignmentConnectionState" json:"connection_state,omitempty"`
-	// Inclusive start of this interval, sampled by OSAC after provider evidence and authoritative database locks.
-	// Revalidating the same current assignment preserves this timestamp and the interval id.
+	// Start of this interval, inclusive. OSAC sets it after it has read the provider's evidence and taken the database
+	// locks. Rechecking the same current assignment keeps this timestamp and the interval id.
 	EffectiveFromTimestamp *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=effective_from_timestamp,json=effectiveFromTimestamp,proto3" json:"effective_from_timestamp,omitempty"`
 	// Time this assignment interval stopped being active. Unset while it is the current assignment. Tenant deletion
-	// closes the current interval and retains immutable history, releasing the account for another tenant.
-	// Intervals are [from, to); a closed zero-length interval is allowed. Absence means current, not unknown history.
+	// closes the current interval and keeps its history unchanged, which releases the account for another tenant.
+	// An interval includes its start and excludes its end, and an interval may close at its own start. An unset value
+	// means the interval is current, not that its end is unknown.
 	EffectiveToTimestamp *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=effective_to_timestamp,json=effectiveToTimestamp,proto3" json:"effective_to_timestamp,omitempty"`
-	// Optional detail, such as the PENDING remediation and its stable reason
-	// (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED), or the tenant-deletion tombstone. Empty on connected success.
+	// Optional detail, such as the reason for PENDING (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED) or a note that the
+	// tenant was deleted. Empty when connected.
 	Message       string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -281,15 +346,16 @@ type TenantBillingAssignmentStatus_builder struct {
 
 	// Assignment-time provider account-match validation.
 	ConnectionState TenantBillingAssignmentConnectionState
-	// Inclusive start of this interval, sampled by OSAC after provider evidence and authoritative database locks.
-	// Revalidating the same current assignment preserves this timestamp and the interval id.
+	// Start of this interval, inclusive. OSAC sets it after it has read the provider's evidence and taken the database
+	// locks. Rechecking the same current assignment keeps this timestamp and the interval id.
 	EffectiveFromTimestamp *timestamppb.Timestamp
 	// Time this assignment interval stopped being active. Unset while it is the current assignment. Tenant deletion
-	// closes the current interval and retains immutable history, releasing the account for another tenant.
-	// Intervals are [from, to); a closed zero-length interval is allowed. Absence means current, not unknown history.
+	// closes the current interval and keeps its history unchanged, which releases the account for another tenant.
+	// An interval includes its start and excludes its end, and an interval may close at its own start. An unset value
+	// means the interval is current, not that its end is unknown.
 	EffectiveToTimestamp *timestamppb.Timestamp
-	// Optional detail, such as the PENDING remediation and its stable reason
-	// (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED), or the tenant-deletion tombstone. Empty on connected success.
+	// Optional detail, such as the reason for PENDING (BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED) or a note that the
+	// tenant was deleted. Empty when connected.
 	Message string
 }
 
@@ -305,8 +371,8 @@ func (b0 TenantBillingAssignmentStatus_builder) Build() *TenantBillingAssignment
 }
 
 // A time-bounded association between an OSAC tenant and a billing account. Reassignment closes the current
-// interval and opens a new one, retaining history. At most one active assignment exists per tenant and per billing
-// account, enforced by a database partial unique index.
+// interval and opens a new one, keeping the history. At most one active assignment exists per tenant and per billing
+// account, enforced by a unique database index on the current assignments.
 type TenantBillingAssignment struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// OSAC id of this assignment interval. A later reassignment creates a new id; it does not reuse this one.
@@ -533,44 +599,63 @@ var file_osac_private_v1_tenant_billing_assignment_type_proto_rawDesc = string([
 	0x43, 0x54, 0x45, 0x44, 0x10, 0x02, 0x12, 0x35, 0x0a, 0x31, 0x54, 0x45, 0x4e, 0x41, 0x4e, 0x54,
 	0x5f, 0x42, 0x49, 0x4c, 0x4c, 0x49, 0x4e, 0x47, 0x5f, 0x41, 0x53, 0x53, 0x49, 0x47, 0x4e, 0x4d,
 	0x45, 0x4e, 0x54, 0x5f, 0x43, 0x4f, 0x4e, 0x4e, 0x45, 0x43, 0x54, 0x49, 0x4f, 0x4e, 0x5f, 0x53,
-	0x54, 0x41, 0x54, 0x45, 0x5f, 0x46, 0x41, 0x49, 0x4c, 0x45, 0x44, 0x10, 0x03, 0x42, 0xef, 0x01,
-	0x8a, 0xb5, 0x18, 0x12, 0x08, 0x01, 0x12, 0x0e, 0x6f, 0x73, 0x61, 0x63, 0x2e, 0x70, 0x75, 0x62,
-	0x6c, 0x69, 0x63, 0x2e, 0x76, 0x31, 0x0a, 0x13, 0x63, 0x6f, 0x6d, 0x2e, 0x6f, 0x73, 0x61, 0x63,
-	0x2e, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2e, 0x76, 0x31, 0x42, 0x20, 0x54, 0x65, 0x6e,
-	0x61, 0x6e, 0x74, 0x42, 0x69, 0x6c, 0x6c, 0x69, 0x6e, 0x67, 0x41, 0x73, 0x73, 0x69, 0x67, 0x6e,
-	0x6d, 0x65, 0x6e, 0x74, 0x54, 0x79, 0x70, 0x65, 0x50, 0x72, 0x6f, 0x74, 0x6f, 0x50, 0x01, 0x5a,
-	0x40, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x6f, 0x73, 0x61, 0x63,
-	0x2d, 0x70, 0x72, 0x6f, 0x6a, 0x65, 0x63, 0x74, 0x2f, 0x6f, 0x73, 0x61, 0x63, 0x2f, 0x70, 0x72,
-	0x6f, 0x74, 0x6f, 0x2f, 0x67, 0x65, 0x6e, 0x2f, 0x6f, 0x73, 0x61, 0x63, 0x2f, 0x70, 0x72, 0x69,
-	0x76, 0x61, 0x74, 0x65, 0x2f, 0x76, 0x31, 0x3b, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x76,
-	0x31, 0xa2, 0x02, 0x03, 0x4f, 0x50, 0x58, 0xaa, 0x02, 0x0f, 0x4f, 0x73, 0x61, 0x63, 0x2e, 0x50,
-	0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2e, 0x56, 0x31, 0xca, 0x02, 0x10, 0x4f, 0x73, 0x61, 0x63,
-	0x5c, 0x50, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x5f, 0x5c, 0x56, 0x31, 0xe2, 0x02, 0x1c, 0x4f,
-	0x73, 0x61, 0x63, 0x5c, 0x50, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x5f, 0x5c, 0x56, 0x31, 0x5c,
-	0x47, 0x50, 0x42, 0x4d, 0x65, 0x74, 0x61, 0x64, 0x61, 0x74, 0x61, 0xea, 0x02, 0x11, 0x4f, 0x73,
-	0x61, 0x63, 0x3a, 0x3a, 0x50, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x3a, 0x3a, 0x56, 0x31, 0x62,
-	0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
+	0x54, 0x41, 0x54, 0x45, 0x5f, 0x46, 0x41, 0x49, 0x4c, 0x45, 0x44, 0x10, 0x03, 0x2a, 0xa4, 0x02,
+	0x0a, 0x12, 0x54, 0x65, 0x6e, 0x61, 0x6e, 0x74, 0x42, 0x69, 0x6c, 0x6c, 0x69, 0x6e, 0x67, 0x53,
+	0x74, 0x61, 0x74, 0x65, 0x12, 0x24, 0x0a, 0x20, 0x54, 0x45, 0x4e, 0x41, 0x4e, 0x54, 0x5f, 0x42,
+	0x49, 0x4c, 0x4c, 0x49, 0x4e, 0x47, 0x5f, 0x53, 0x54, 0x41, 0x54, 0x45, 0x5f, 0x55, 0x4e, 0x53,
+	0x50, 0x45, 0x43, 0x49, 0x46, 0x49, 0x45, 0x44, 0x10, 0x00, 0x12, 0x25, 0x0a, 0x21, 0x54, 0x45,
+	0x4e, 0x41, 0x4e, 0x54, 0x5f, 0x42, 0x49, 0x4c, 0x4c, 0x49, 0x4e, 0x47, 0x5f, 0x53, 0x54, 0x41,
+	0x54, 0x45, 0x5f, 0x4e, 0x4f, 0x54, 0x5f, 0x41, 0x53, 0x53, 0x49, 0x47, 0x4e, 0x45, 0x44, 0x10,
+	0x01, 0x12, 0x2f, 0x0a, 0x2b, 0x54, 0x45, 0x4e, 0x41, 0x4e, 0x54, 0x5f, 0x42, 0x49, 0x4c, 0x4c,
+	0x49, 0x4e, 0x47, 0x5f, 0x53, 0x54, 0x41, 0x54, 0x45, 0x5f, 0x42, 0x49, 0x4c, 0x4c, 0x49, 0x4e,
+	0x47, 0x5f, 0x4e, 0x4f, 0x54, 0x5f, 0x43, 0x4f, 0x4e, 0x46, 0x49, 0x47, 0x55, 0x52, 0x45, 0x44,
+	0x10, 0x02, 0x12, 0x20, 0x0a, 0x1c, 0x54, 0x45, 0x4e, 0x41, 0x4e, 0x54, 0x5f, 0x42, 0x49, 0x4c,
+	0x4c, 0x49, 0x4e, 0x47, 0x5f, 0x53, 0x54, 0x41, 0x54, 0x45, 0x5f, 0x50, 0x45, 0x4e, 0x44, 0x49,
+	0x4e, 0x47, 0x10, 0x03, 0x12, 0x22, 0x0a, 0x1e, 0x54, 0x45, 0x4e, 0x41, 0x4e, 0x54, 0x5f, 0x42,
+	0x49, 0x4c, 0x4c, 0x49, 0x4e, 0x47, 0x5f, 0x53, 0x54, 0x41, 0x54, 0x45, 0x5f, 0x43, 0x4f, 0x4e,
+	0x4e, 0x45, 0x43, 0x54, 0x45, 0x44, 0x10, 0x04, 0x12, 0x1f, 0x0a, 0x1b, 0x54, 0x45, 0x4e, 0x41,
+	0x4e, 0x54, 0x5f, 0x42, 0x49, 0x4c, 0x4c, 0x49, 0x4e, 0x47, 0x5f, 0x53, 0x54, 0x41, 0x54, 0x45,
+	0x5f, 0x46, 0x41, 0x49, 0x4c, 0x45, 0x44, 0x10, 0x05, 0x12, 0x29, 0x0a, 0x25, 0x54, 0x45, 0x4e,
+	0x41, 0x4e, 0x54, 0x5f, 0x42, 0x49, 0x4c, 0x4c, 0x49, 0x4e, 0x47, 0x5f, 0x53, 0x54, 0x41, 0x54,
+	0x45, 0x5f, 0x41, 0x43, 0x43, 0x4f, 0x55, 0x4e, 0x54, 0x5f, 0x49, 0x4e, 0x41, 0x43, 0x54, 0x49,
+	0x56, 0x45, 0x10, 0x06, 0x42, 0xef, 0x01, 0x8a, 0xb5, 0x18, 0x12, 0x08, 0x01, 0x12, 0x0e, 0x6f,
+	0x73, 0x61, 0x63, 0x2e, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x2e, 0x76, 0x31, 0x0a, 0x13, 0x63,
+	0x6f, 0x6d, 0x2e, 0x6f, 0x73, 0x61, 0x63, 0x2e, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2e,
+	0x76, 0x31, 0x42, 0x20, 0x54, 0x65, 0x6e, 0x61, 0x6e, 0x74, 0x42, 0x69, 0x6c, 0x6c, 0x69, 0x6e,
+	0x67, 0x41, 0x73, 0x73, 0x69, 0x67, 0x6e, 0x6d, 0x65, 0x6e, 0x74, 0x54, 0x79, 0x70, 0x65, 0x50,
+	0x72, 0x6f, 0x74, 0x6f, 0x50, 0x01, 0x5a, 0x40, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63,
+	0x6f, 0x6d, 0x2f, 0x6f, 0x73, 0x61, 0x63, 0x2d, 0x70, 0x72, 0x6f, 0x6a, 0x65, 0x63, 0x74, 0x2f,
+	0x6f, 0x73, 0x61, 0x63, 0x2f, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x2f, 0x67, 0x65, 0x6e, 0x2f, 0x6f,
+	0x73, 0x61, 0x63, 0x2f, 0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2f, 0x76, 0x31, 0x3b, 0x70,
+	0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x76, 0x31, 0xa2, 0x02, 0x03, 0x4f, 0x50, 0x58, 0xaa, 0x02,
+	0x0f, 0x4f, 0x73, 0x61, 0x63, 0x2e, 0x50, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x2e, 0x56, 0x31,
+	0xca, 0x02, 0x10, 0x4f, 0x73, 0x61, 0x63, 0x5c, 0x50, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65, 0x5f,
+	0x5c, 0x56, 0x31, 0xe2, 0x02, 0x1c, 0x4f, 0x73, 0x61, 0x63, 0x5c, 0x50, 0x72, 0x69, 0x76, 0x61,
+	0x74, 0x65, 0x5f, 0x5c, 0x56, 0x31, 0x5c, 0x47, 0x50, 0x42, 0x4d, 0x65, 0x74, 0x61, 0x64, 0x61,
+	0x74, 0x61, 0xea, 0x02, 0x11, 0x4f, 0x73, 0x61, 0x63, 0x3a, 0x3a, 0x50, 0x72, 0x69, 0x76, 0x61,
+	0x74, 0x65, 0x3a, 0x3a, 0x56, 0x31, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
 })
 
-var file_osac_private_v1_tenant_billing_assignment_type_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_osac_private_v1_tenant_billing_assignment_type_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
 var file_osac_private_v1_tenant_billing_assignment_type_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_osac_private_v1_tenant_billing_assignment_type_proto_goTypes = []any{
 	(TenantBillingAssignmentConnectionState)(0), // 0: osac.private.v1.TenantBillingAssignmentConnectionState
-	(*TenantBillingAssignmentSpec)(nil),         // 1: osac.private.v1.TenantBillingAssignmentSpec
-	(*TenantBillingAssignmentStatus)(nil),       // 2: osac.private.v1.TenantBillingAssignmentStatus
-	(*TenantBillingAssignment)(nil),             // 3: osac.private.v1.TenantBillingAssignment
-	(*BillingAccountReference)(nil),             // 4: osac.private.v1.BillingAccountReference
-	(*timestamppb.Timestamp)(nil),               // 5: google.protobuf.Timestamp
-	(*Metadata)(nil),                            // 6: osac.private.v1.Metadata
+	(TenantBillingState)(0),                     // 1: osac.private.v1.TenantBillingState
+	(*TenantBillingAssignmentSpec)(nil),         // 2: osac.private.v1.TenantBillingAssignmentSpec
+	(*TenantBillingAssignmentStatus)(nil),       // 3: osac.private.v1.TenantBillingAssignmentStatus
+	(*TenantBillingAssignment)(nil),             // 4: osac.private.v1.TenantBillingAssignment
+	(*BillingAccountReference)(nil),             // 5: osac.private.v1.BillingAccountReference
+	(*timestamppb.Timestamp)(nil),               // 6: google.protobuf.Timestamp
+	(*Metadata)(nil),                            // 7: osac.private.v1.Metadata
 }
 var file_osac_private_v1_tenant_billing_assignment_type_proto_depIdxs = []int32{
-	4, // 0: osac.private.v1.TenantBillingAssignmentSpec.billing_account:type_name -> osac.private.v1.BillingAccountReference
+	5, // 0: osac.private.v1.TenantBillingAssignmentSpec.billing_account:type_name -> osac.private.v1.BillingAccountReference
 	0, // 1: osac.private.v1.TenantBillingAssignmentStatus.connection_state:type_name -> osac.private.v1.TenantBillingAssignmentConnectionState
-	5, // 2: osac.private.v1.TenantBillingAssignmentStatus.effective_from_timestamp:type_name -> google.protobuf.Timestamp
-	5, // 3: osac.private.v1.TenantBillingAssignmentStatus.effective_to_timestamp:type_name -> google.protobuf.Timestamp
-	6, // 4: osac.private.v1.TenantBillingAssignment.metadata:type_name -> osac.private.v1.Metadata
-	1, // 5: osac.private.v1.TenantBillingAssignment.spec:type_name -> osac.private.v1.TenantBillingAssignmentSpec
-	2, // 6: osac.private.v1.TenantBillingAssignment.status:type_name -> osac.private.v1.TenantBillingAssignmentStatus
+	6, // 2: osac.private.v1.TenantBillingAssignmentStatus.effective_from_timestamp:type_name -> google.protobuf.Timestamp
+	6, // 3: osac.private.v1.TenantBillingAssignmentStatus.effective_to_timestamp:type_name -> google.protobuf.Timestamp
+	7, // 4: osac.private.v1.TenantBillingAssignment.metadata:type_name -> osac.private.v1.Metadata
+	2, // 5: osac.private.v1.TenantBillingAssignment.spec:type_name -> osac.private.v1.TenantBillingAssignmentSpec
+	3, // 6: osac.private.v1.TenantBillingAssignment.status:type_name -> osac.private.v1.TenantBillingAssignmentStatus
 	7, // [7:7] is the sub-list for method output_type
 	7, // [7:7] is the sub-list for method input_type
 	7, // [7:7] is the sub-list for extension type_name
@@ -590,7 +675,7 @@ func file_osac_private_v1_tenant_billing_assignment_type_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_osac_private_v1_tenant_billing_assignment_type_proto_rawDesc), len(file_osac_private_v1_tenant_billing_assignment_type_proto_rawDesc)),
-			NumEnums:      1,
+			NumEnums:      2,
 			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,

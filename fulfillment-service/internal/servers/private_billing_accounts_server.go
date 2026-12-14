@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"buf.build/go/protovalidate"
 	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/grpc/codes"
@@ -85,7 +86,10 @@ type PrivateBillingAccountsServer struct {
 	logger   *slog.Logger
 	provider *billing.Provider
 	dao      *dao.GenericDAO[*privatev1.BillingAccount]
+	tenants  *dao.GenericDAO[*privatev1.Tenant]
 	filter   *dao.FilterTranslator
+	// attribution sets the tenant billing attribution shared with the assignment server.
+	attribution *TenantBillingAttribution
 	// discoverMu guards the discovery timestamps and in-flight flag, and serializes the decision to start a walk,
 	// so at most one walk runs at a time.
 	discoverMu sync.Mutex
@@ -144,9 +148,34 @@ func (b *PrivateBillingAccountsServerBuilder) Build() (result *PrivateBillingAcc
 	if err != nil {
 		return nil, fmt.Errorf("failed to create billing account filter translator: %w", err)
 	}
+	tenantsDAO, err := dao.NewGenericDAO[*privatev1.Tenant]().
+		SetLogger(b.logger).
+		SetTenancyLogic(billingAssignmentTenancy{inventory: true}).
+		Build()
+	if err != nil {
+		return nil, err
+	}
+	bindingsDAO, err := dao.NewGenericDAO[*privatev1.TenantBillingAssignment]().
+		SetLogger(b.logger).
+		SetTableName("tenant_billing_assignments").
+		SetTenancyLogic(billingAssignmentTenancy{inventory: true}).
+		Build()
+	if err != nil {
+		return nil, err
+	}
+	attribution, err := NewTenantBillingAttribution().
+		SetBindings(bindingsDAO).
+		SetAccounts(accountsDAO).
+		SetTenants(tenantsDAO).
+		Build()
+	if err != nil {
+		return nil, err
+	}
 	result = &PrivateBillingAccountsServer{
 		logger: b.logger, provider: b.provider, discoverDeadline: defaultDiscoverDeadline,
 		dao:                    accountsDAO,
+		tenants:                tenantsDAO,
+		attribution:            attribution,
 		filter:                 filter,
 		discoverFailureBackoff: defaultDiscoverFailureBackoff,
 	}
@@ -372,7 +401,8 @@ const billingDiscoveryInput = `with incoming as (
 const billingDiscoveryTrimSet = `U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000'`
 
 // storeAccounts requires the transaction-scoped provider guard. Provider I/O is finished. Lock the live system
-// tenant, then the eligible account IDs in the same SQL order used by assignment before changing any rows.
+// tenant, then the linked tenant identities (see lockLinkedBillingTenants), then the eligible account IDs in the
+// same SQL order used by assignment before changing any rows.
 func (s *PrivateBillingAccountsServer) storeAccounts(
 	ctx context.Context, accounts []billing.Account, observedAt time.Time) (err error) {
 	tx, err := database.TxFromContext(ctx)
@@ -412,6 +442,9 @@ func (s *PrivateBillingAccountsServer) storeAccounts(
 	if err != nil {
 		return err
 	}
+	if err := s.attribution.LockAttribution(ctx); err != nil {
+		return err
+	}
 	var deleting bool
 	if err := tx.QueryRow(ctx, `select deletion_timestamp <> 'epoch' from tenants where name = 'system' for share`).
 		Scan(&deleting); err != nil {
@@ -419,6 +452,13 @@ func (s *PrivateBillingAccountsServer) storeAccounts(
 	}
 	if deleting {
 		return errors.New("system tenant is being deleted")
+	}
+	// Lock order: attribution advisory, system tenant, linked tenant identities, then billing account rows.
+	// Tenant delete takes identity, then tenant row, then accounts, so this call must stay before the account
+	// locks. Same-transaction re-entry of pg_advisory_xact_lock is safe; for tenants, id and name are one key.
+	tenantIDs, err := s.lockLinkedBillingTenants(ctx, providerKey)
+	if err != nil {
+		return err
 	}
 	at := observedAt.UTC().Format("2006-01-02T15:04:05.000000000Z")
 	// Discovery records provider evidence separately from the immutable assignment token. A confirmed
@@ -482,27 +522,29 @@ func (s *PrivateBillingAccountsServer) storeAccounts(
 			return err
 		}
 	}
-	if len(input) == 0 {
-		return nil
+	if len(input) != 0 {
+		_, err = tx.Exec(ctx, billingDiscoveryInput+`
+			insert into billing_accounts (id, name, data)
+			select i.id, i.name, jsonb_build_object('spec', '{}'::jsonb, 'status', i.status ||
+				jsonb_strip_nulls(jsonb_build_object('external_billing_account_id', case
+					when btrim(coalesce(i.status->>'provider_external_id',''), `+billingDiscoveryTrimSet+`) <> ''
+					then i.status->>'provider_external_id'
+				end)))
+			from incoming i where not exists (select 1 from billing_accounts b
+				where b.data->'status'->>'provider_key' = $1
+					and b.data->'status'->>'provider_account_reference' = i.ref)
+			order by i.ref collate "C"`, providerKey, payload)
+		var conflict *pgconn.PgError
+		if errors.As(err, &conflict) && conflict.Code == pgerrcode.UniqueViolation &&
+			conflict.ConstraintName == "billing_accounts_unique_provider_account" {
+			// Never acquire a late winner lock: an unguarded writer is a protocol violation.
+			return status.Error(codes.Aborted, "billing account inventory changed; retry the request")
+		}
+		if err != nil {
+			return err
+		}
 	}
-	_, err = tx.Exec(ctx, billingDiscoveryInput+`
-		insert into billing_accounts (id, name, data)
-		select i.id, i.name, jsonb_build_object('spec', '{}'::jsonb, 'status', i.status ||
-			jsonb_strip_nulls(jsonb_build_object('external_billing_account_id', case
-				when btrim(coalesce(i.status->>'provider_external_id',''), `+billingDiscoveryTrimSet+`) <> ''
-				then i.status->>'provider_external_id'
-			end)))
-		from incoming i where not exists (select 1 from billing_accounts b
-			where b.data->'status'->>'provider_key' = $1
-				and b.data->'status'->>'provider_account_reference' = i.ref)
-		order by i.ref collate "C"`, providerKey, payload)
-	var conflict *pgconn.PgError
-	if errors.As(err, &conflict) && conflict.Code == pgerrcode.UniqueViolation &&
-		conflict.ConstraintName == "billing_accounts_unique_provider_account" {
-		// Never acquire a late winner lock: an unguarded writer is a protocol violation.
-		return status.Error(codes.Aborted, "billing account inventory changed; retry the request")
-	}
-	if err != nil {
+	if err = s.syncLinkedBillingTenants(ctx, tenantIDs); err != nil {
 		return err
 	}
 	if len(drifted) != 0 {
@@ -512,6 +554,104 @@ func (s *PrivateBillingAccountsServer) storeAccounts(
 					slog.String("billing_account_id", accountID))
 			}
 		})
+	}
+	return nil
+}
+
+func (s *PrivateBillingAccountsServer) lockLinkedBillingTenants(ctx context.Context, providerKey string) ([]string, error) {
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `select t.id from tenants t where exists (
+		select 1 from tenant_billing_assignments a
+		join billing_accounts b on b.id = a.data->'spec'->'billing_account'->>'id'
+		where a.tenant = t.id and a.data`+currentAssignmentPredicate+`
+			and b.data->'status'->>'provider_key' = $1
+	) order by t.id`, providerKey)
+	if err != nil {
+		return nil, err
+	}
+	var tenantIDs []string
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		tenantIDs = append(tenantIDs, id)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	for _, id := range tenantIDs {
+		if err = database.LockTenantIdentity(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	return tenantIDs, nil
+}
+
+func (s *PrivateBillingAccountsServer) syncLinkedBillingTenants(ctx context.Context, tenantIDs []string) error {
+	if len(tenantIDs) == 0 {
+		return nil
+	}
+	tx, err := database.TxFromContext(ctx)
+	if err != nil {
+		return err
+	}
+	type linkedTenant struct {
+		id                     string
+		connectionState        string
+		accountState           string
+		externalBillingAccount string
+	}
+	rows, err := tx.Query(ctx, `select a.tenant, a.data->'status'->>'connection_state',
+		b.data->'status'->>'state', coalesce(b.data->'status'->>'external_billing_account_id', '')
+		from tenant_billing_assignments a
+		join billing_accounts b on b.id = a.data->'spec'->'billing_account'->>'id'
+		where a.tenant = any($1::text[]) and a.data`+currentAssignmentPredicate+`
+		order by a.tenant`, tenantIDs)
+	if err != nil {
+		return err
+	}
+	var linked []linkedTenant
+	for rows.Next() {
+		var item linkedTenant
+		if err = rows.Scan(&item.id, &item.connectionState, &item.accountState, &item.externalBillingAccount); err != nil {
+			rows.Close()
+			return err
+		}
+		linked = append(linked, item)
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	// The provider is the source of truth and the walk must reach the end, so a tenant that cannot hold the
+	// provider's token is skipped with a warning instead of failing discovery for every other account. The stored
+	// tenant token is left unchanged.
+	for _, item := range linked {
+		var externalBillingAccountID string
+		if connectedToActiveAccount(item.connectionState, item.accountState) {
+			externalBillingAccountID = item.externalBillingAccount
+		}
+		stored, err := s.tenants.Get().SetId(item.id).Do(ctx)
+		if err != nil {
+			return err
+		}
+		if err = s.attribution.PersistExternalBillingID(ctx, stored.GetObject(), externalBillingAccountID); err != nil {
+			var validationErr *protovalidate.ValidationError
+			if errors.As(err, &validationErr) {
+				s.logger.WarnContext(ctx, "Skipping tenant external billing ID sync after validation failure",
+					slog.String("tenant_id", item.id))
+				continue
+			}
+			return err
+		}
 	}
 	return nil
 }

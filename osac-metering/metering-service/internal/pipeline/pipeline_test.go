@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-var base = time.Date(2026, 10, 5, 10, 0, 0, 0, time.UTC)
+var base = time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 
 // deploymentID is the dimension every meter sends; any fixed value works.
 const deploymentID = "us-east"
@@ -175,9 +175,9 @@ func TestRunningVMBillsElapsedIntervals(t *testing.T) {
 
 	beats := pipelinetest.SentHeartbeats(t, p.Tenant)
 	assertBeats(t, beats, wantLines(
-		"compute 2026-10-05T10:00:40Z..2026-10-05T10:01:00Z 20.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
-		"compute 2026-10-05T10:02:00Z..2026-10-05T10:03:00Z 60.000000",
+		"compute 2026-12-03T10:00:40Z..2026-12-03T10:01:00Z 20.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:02:00Z..2026-12-03T10:03:00Z 60.000000",
 	))
 	for _, beat := range beats {
 		checkEnvelope(t, beat, p.Tenant, "vm-7", schema.ResourceTypeComputeInstance,
@@ -218,11 +218,11 @@ func TestBillingContinuesPerInterval(t *testing.T) {
 	}
 	beats := pipelinetest.SentHeartbeats(t, p.Tenant)
 	assertBeats(t, beats, wantLines(
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
-		"compute 2026-10-05T10:02:00Z..2026-10-05T10:03:00Z 60.000000",
-		"compute 2026-10-05T10:03:00Z..2026-10-05T10:04:00Z 60.000000",
-		"compute 2026-10-05T10:04:00Z..2026-10-05T10:05:00Z 60.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:02:00Z..2026-12-03T10:03:00Z 60.000000",
+		"compute 2026-12-03T10:03:00Z..2026-12-03T10:04:00Z 60.000000",
+		"compute 2026-12-03T10:04:00Z..2026-12-03T10:05:00Z 60.000000",
 	))
 }
 
@@ -251,9 +251,9 @@ func TestStopEndsBillingWithTheFinalPartialInterval(t *testing.T) {
 	p.WaitOutboxEmpty(t)
 	beats := pipelinetest.SentHeartbeats(t, p.Tenant)
 	assertBeats(t, beats, wantLines(
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
-		"compute 2026-10-05T10:02:00Z..2026-10-05T10:02:30Z 30.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:02:00Z..2026-12-03T10:02:30Z 30.000000",
 	))
 
 	// Later rounds send nothing more: the meter's heartbeats stopped, and the partial
@@ -262,9 +262,9 @@ func TestStopEndsBillingWithTheFinalPartialInterval(t *testing.T) {
 	p.RoundAt(t, base.Add(5*time.Minute))
 	p.WaitOutboxEmpty(t)
 	assertBeats(t, pipelinetest.SentHeartbeats(t, p.Tenant), wantLines(
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
-		"compute 2026-10-05T10:02:00Z..2026-10-05T10:02:30Z 30.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:02:00Z..2026-12-03T10:02:30Z 30.000000",
 	))
 }
 
@@ -296,11 +296,11 @@ func TestResizeSplitsDimensions(t *testing.T) {
 
 	beats := pipelinetest.SentHeartbeats(t, p.Tenant)
 	assertBeats(t, beats, wantLines(
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
-		"compute 2026-10-05T10:02:00Z..2026-10-05T10:02:30Z 30.000000",
-		"compute 2026-10-05T10:02:30Z..2026-10-05T10:03:00Z 30.000000",
-		"compute 2026-10-05T10:03:00Z..2026-10-05T10:04:00Z 60.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:02:00Z..2026-12-03T10:02:30Z 30.000000",
+		"compute 2026-12-03T10:02:30Z..2026-12-03T10:03:00Z 30.000000",
+		"compute 2026-12-03T10:03:00Z..2026-12-03T10:04:00Z 60.000000",
 	))
 
 	// The dimensions split the usage: the small meter stops at the resize and the large
@@ -381,9 +381,9 @@ func TestDeleteEndsBilling(t *testing.T) {
 	p.WaitOutboxEmpty(t)
 	beats := pipelinetest.SentHeartbeats(t, p.Tenant)
 	assertBeats(t, beats, wantLines(
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
-		"compute 2026-10-05T10:02:00Z..2026-10-05T10:02:10Z 10.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:02:00Z..2026-12-03T10:02:10Z 10.000000",
 	))
 
 	// Rounds after the deletion send nothing more.
@@ -391,9 +391,9 @@ func TestDeleteEndsBilling(t *testing.T) {
 	p.RoundAt(t, base.Add(5*time.Minute))
 	p.WaitOutboxEmpty(t)
 	assertBeats(t, pipelinetest.SentHeartbeats(t, p.Tenant), wantLines(
-		"compute 2026-10-05T10:00:00Z..2026-10-05T10:01:00Z 60.000000",
-		"compute 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 60.000000",
-		"compute 2026-10-05T10:02:00Z..2026-10-05T10:02:10Z 10.000000",
+		"compute 2026-12-03T10:00:00Z..2026-12-03T10:01:00Z 60.000000",
+		"compute 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 60.000000",
+		"compute 2026-12-03T10:02:00Z..2026-12-03T10:02:10Z 10.000000",
 	))
 }
 
@@ -419,9 +419,9 @@ func TestVolumeBillsWithItsOwnDimensions(t *testing.T) {
 	beats := pipelinetest.SentHeartbeats(t, p.Tenant)
 	// 100 provisioned GiB over each minute: 6000 gibibyte seconds per interval.
 	assertBeats(t, beats, wantLines(
-		"capacity 2026-10-05T10:01:00Z..2026-10-05T10:02:00Z 6000.000000",
-		"capacity 2026-10-05T10:02:00Z..2026-10-05T10:03:00Z 6000.000000",
-		"capacity 2026-10-05T10:03:00Z..2026-10-05T10:04:00Z 6000.000000",
+		"capacity 2026-12-03T10:01:00Z..2026-12-03T10:02:00Z 6000.000000",
+		"capacity 2026-12-03T10:02:00Z..2026-12-03T10:03:00Z 6000.000000",
+		"capacity 2026-12-03T10:03:00Z..2026-12-03T10:04:00Z 6000.000000",
 	))
 	for _, beat := range beats {
 		checkEnvelope(t, beat, p.Tenant, "vol-1", schema.ResourceTypeVolume,
@@ -477,8 +477,8 @@ func TestClusterWorkersBillUnderTheRootGate(t *testing.T) {
 
 	beats := pipelinetest.SentHeartbeats(t, p.Tenant)
 	assertBeats(t, beats, wantLines(
-		"allocation 2026-10-05T10:00:00Z..2026-10-05T10:02:00Z 120.000000",
-		"control_plane 2026-10-05T10:00:00Z..2026-10-05T10:02:00Z 120.000000",
+		"allocation 2026-12-03T10:00:00Z..2026-12-03T10:02:00Z 120.000000",
+		"control_plane 2026-12-03T10:00:00Z..2026-12-03T10:02:00Z 120.000000",
 	))
 	for _, beat := range beats {
 		switch beat.Data.Meter {

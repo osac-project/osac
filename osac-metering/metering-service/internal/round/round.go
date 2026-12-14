@@ -24,6 +24,8 @@ import (
 	"github.com/IBM/sarama"
 	"github.com/go-logr/logr"
 
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+
 	"github.com/osac-project/osac-metering/internal/database"
 	"github.com/osac-project/osac-metering/internal/heartbeat"
 	"github.com/osac-project/osac-metering/internal/metrics"
@@ -238,11 +240,27 @@ func (r *Round) Once(ctx context.Context, tenant string, roundTime time.Time) er
 		return nil
 	}
 
-	billingID, _, err := database.LatestFactValue(
-		ctx, tx, tenant, database.BillingResourceType, tenant, database.BillingField,
+	billing, err := database.LatestFactValues(
+		ctx, tx, tenant, database.BillingResourceType, tenant,
+		database.BillingField, database.BillingStateField,
 	)
 	if err != nil {
 		return err
+	}
+	billingID := billing[database.BillingField]
+	if billingID != "" {
+		billingState := billing[database.BillingStateField]
+		connected := billingState == privatev1.TenantBillingState_TENANT_BILLING_STATE_CONNECTED.String()
+		billingOff := billingState == privatev1.TenantBillingState_TENANT_BILLING_STATE_BILLING_NOT_CONFIGURED.String()
+		if !connected && !billingOff {
+			// Heartbeats name the account while the tenant is connected to it, and keep
+			// a tenant-configured token while billing is off and no assignment exists.
+			// A tenant with no stored billing state yet is not attributed until its next
+			// event carries one.
+			r.logger.Info("billing account not attributed: billing state is not connected or billing off",
+				"tenant", tenant, "billing_state", billingState)
+			billingID = ""
+		}
 	}
 	if err := r.compare(ctx, tx, tenant, progress, roundTime, billingID); err != nil {
 		return err
@@ -589,7 +607,8 @@ func tenantResources(
 }
 
 // metered reports whether a history row is a resource the round bills. The tenant billing
-// id is stored as history so later rounds can read it, and it is not a metered resource.
+// id and state are stored as history so later rounds can read them, and they are not metered
+// resources.
 func metered(key database.LedgerKey) bool {
 	return key.ResourceType != database.BillingResourceType
 }

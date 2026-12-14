@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -275,7 +276,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 		Expect(st.Details()).ToNot(BeEmpty())
 		return st.Details()[0].(*errdetails.ErrorInfo).GetReason()
 	}
-	seedHistoryInterval := func(id, tenantID, accountID string, from time.Time, to *time.Time) {
+	seedHistoryIntervalWithState := func(id, tenantID, accountID string,
+		connectionState privatev1.TenantBillingAssignmentConnectionState, from time.Time, to *time.Time) {
 		Expect(tm.Run(ctx, func(tx database.Tx) error {
 			c := database.TxIntoContext(ctx, tx)
 			d, err := dao.NewGenericDAO[*privatev1.TenantBillingAssignment]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
@@ -287,7 +289,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 				return err
 			}
 			observed := privatev1.TenantBillingAssignmentStatus_builder{
-				ConnectionState:        privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED,
+				ConnectionState:        connectionState,
 				EffectiveFromTimestamp: timestamppb.New(from),
 			}.Build()
 			if to != nil {
@@ -303,12 +305,97 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			return err
 		})).To(Succeed())
 	}
+	seedHistoryInterval := func(id, tenantID, accountID string, from time.Time, to *time.Time) {
+		seedHistoryIntervalWithState(id, tenantID, accountID,
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED,
+			from, to)
+	}
+	setTenantExternalBillingID := func(tenantID, externalBillingAccountID string) {
+		server := build(billing.NewProvider("", nil, nil))
+		_, err := database.WithNewTx(adminCtx(), func(c context.Context) (struct{}, error) {
+			stored, err := server.tenants.Get().SetId(tenantID).Do(c)
+			if err != nil {
+				return struct{}{}, err
+			}
+			return struct{}{}, server.attribution.PersistExternalBillingID(c, stored.GetObject(), externalBillingAccountID)
+		})
+		Expect(err).NotTo(HaveOccurred())
+	}
+	readTenant := func(server *PrivateTenantBillingAssignmentsServer, tenantID string) *privatev1.Tenant {
+		stored, err := database.WithNewTx(adminCtx(), func(c context.Context) (*dao.GetResponse[*privatev1.Tenant], error) {
+			return server.tenants.Get().SetId(tenantID).Do(c)
+		})
+		Expect(err).NotTo(HaveOccurred())
+		return stored.GetObject()
+	}
+	readAccount := func(server *PrivateTenantBillingAssignmentsServer, accountID string) *privatev1.BillingAccount {
+		stored, err := database.WithNewTx(adminCtx(), func(c context.Context) (*dao.GetResponse[*privatev1.BillingAccount], error) {
+			return server.accounts.Get().SetId(accountID).Do(c)
+		})
+		Expect(err).NotTo(HaveOccurred())
+		return stored.GetObject()
+	}
 
 	It("requires a logger and a provider", func() {
 		_, err := NewPrivateTenantBillingAssignmentsServer().SetProvider(billing.NewProvider("", nil, nil)).Build()
 		Expect(err).To(MatchError("logger is mandatory"))
 		_, err = NewPrivateTenantBillingAssignmentsServer().SetLogger(logger).Build()
 		Expect(err).To(MatchError("provider is mandatory"))
+	})
+
+	It("sets the tenant external_billing_account_id for a connected active assignment and skips unchanged writes", func() {
+		var accounts []billingfake.AccountSpec
+		accountID := newAccount(&accounts, "external-token", "", "ACTIVE")
+		server := build(billingfake.New(billingfake.Scenario{Accounts: accounts}).Provider())
+		created, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, accountID, "tenant-token"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(created.GetObject().GetStatus().GetConnectionState()).To(Equal(
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED))
+		tenant := readTenant(server, testTenant)
+		Expect(tenant.GetSpec().GetExternalBillingId()).To(Equal("external-token"))
+		version := tenant.GetMetadata().GetVersion()
+
+		_, err = billingRPC(adminCtx(), server.Update, updateRequest(created.GetObject().GetId(), testTenant, accountID))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(readTenant(server, testTenant).GetMetadata().GetVersion()).To(Equal(version),
+			"revalidating the same external_billing_account_id must not write the tenant")
+
+		tenants, err := NewPrivateTenantsServer().SetLogger(logger).
+			SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		Expect(err).NotTo(HaveOccurred())
+		updatedTenant := proto.Clone(tenant).(*privatev1.Tenant)
+		updatedTenant.GetSpec().SetExternalBillingId("manual-replacement")
+		_, err = billingRPC(adminCtx(), tenants.Update, privatev1.TenantsUpdateRequest_builder{
+			Object: updatedTenant,
+		}.Build())
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(readTenant(server, testTenant).GetSpec().GetExternalBillingId()).To(Equal("external-token"))
+	})
+
+	It("rejects a provider external id that does not fit the tenant field", func() {
+		var accounts []billingfake.AccountSpec
+		accountID := newAccount(&accounts, strings.Repeat("a", 257), "", "ACTIVE")
+		server := build(billingfake.New(billingfake.Scenario{Accounts: accounts}).Provider())
+		_, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, accountID, "tenant-too-long"))
+		Expect(status.Code(err)).To(Equal(codes.InvalidArgument))
+		Expect(status.Convert(err).Message()).To(ContainSubstring("spec.external_billing_id"))
+		Expect(status.Convert(err).Message()).To(ContainSubstring("256"))
+		Expect(readTenant(server, testTenant).GetSpec().HasExternalBillingId()).To(BeFalse())
+		var count int
+		Expect(testPool.QueryRow(ctx, `select count(*) from tenant_billing_assignments where tenant = $1`, testTenant).Scan(&count)).To(Succeed())
+		Expect(count).To(BeZero())
+	})
+
+	It("clears a manual external_billing_account_id when a pending assignment is created", func() {
+		setTenantExternalBillingID(testTenant, "manual-token")
+		var accounts []billingfake.AccountSpec
+		accountID := newAccount(&accounts, "", "manual-token", "ACTIVE")
+		server := build(billingfake.New(billingfake.Scenario{Accounts: accounts}).Provider())
+		created, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, accountID, "tenant-pending"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(created.GetObject().GetStatus().GetConnectionState()).To(Equal(
+			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
+		Expect(readTenant(server, testTenant).GetSpec().GetExternalBillingId()).To(BeEmpty())
 	})
 
 	Describe("disabled mode", func() {
@@ -707,7 +794,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(count).To(Equal(1))
 		})
 
-		It("generates a local correlation id without writing the provider", func() {
+		It("leaves correlation absent and requests provider externalId without writing the provider", func() {
 			var accounts []billingfake.AccountSpec
 			account := newAccount(&accounts, "", "", "ACTIVE")
 			fake := billingfake.New(billingfake.Scenario{Accounts: accounts})
@@ -717,10 +804,12 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
-			Expect(resp.GetObject().GetStatus().GetMessage()).To(ContainSubstring("set externalId on the account in the provider"))
+			Expect(resp.GetObject().GetStatus().GetMessage()).To(Equal(
+				billing.ReasonProviderCorrelationWriteUnsupported + ": set externalId on the account in the provider"))
 			Expect(resp.GetObject().GetMetadata().GetTenant()).To(Equal(testTenant))
 			Expect(resp.GetObject().GetSpec().GetBillingAccount().GetId()).To(Equal(account))
 			Expect(resp.GetObject().GetId()).ToNot(BeEmpty())
+			Expect(readAccount(server, account).GetStatus().HasExternalBillingAccountId()).To(BeFalse())
 		})
 
 		It("rejects Create and Update for a tenant the platform has deleted", func() {
@@ -759,7 +848,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(st.Message()).To(ContainSubstring("is no longer the current interval"))
 		})
 
-		It("generates a correlation id and stays PENDING with the stable manual-remediation reason", func() {
+		It("stays PENDING without storing a token and asks for provider externalId", func() {
 			var accounts []billingfake.AccountSpec
 			account := newAccount(&accounts, "", "", "ACTIVE")
 			fake := billingfake.New(billingfake.Scenario{Accounts: accounts})
@@ -769,7 +858,9 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(resp.GetObject().GetStatus().GetConnectionState()).To(Equal(
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
-			Expect(resp.GetObject().GetStatus().GetMessage()).To(ContainSubstring(billing.ReasonProviderCorrelationWriteUnsupported))
+			Expect(resp.GetObject().GetStatus().GetMessage()).To(Equal(
+				billing.ReasonProviderCorrelationWriteUnsupported + ": set externalId on the account in the provider"))
+			Expect(readAccount(server, account).GetStatus().HasExternalBillingAccountId()).To(BeFalse())
 		})
 
 		It("adopts a provider-only value and connects when exactly one account carries it", func() {
@@ -876,7 +967,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 
 		It("persists no assignment when the provider read fails", func() {
 			var accounts []billingfake.AccountSpec
-			account := newAccount(&accounts, "", "", "ACTIVE")
+			account := newAccount(&accounts, "", "discovered-correlation", "ACTIVE")
 			fake := billingfake.New(billingfake.Scenario{
 				Accounts: accounts,
 				Failures: map[string]billingfake.Failure{"ListAccounts": {Reason: billing.ReasonUnavailable}},
@@ -893,7 +984,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 
 		It("fails as UNAVAILABLE/TIMEOUT and releases admission when the provider hangs", func() {
 			var accounts []billingfake.AccountSpec
-			account := newAccount(&accounts, "", "", "ACTIVE")
+			account := newAccount(&accounts, "", "discovered-correlation", "ACTIVE")
 			fake := billingfake.New(billingfake.Scenario{Accounts: accounts})
 			server := build(billing.NewProvider(billingfake.Key, &hangingCorrelationAdapter{Fake: fake}, nil))
 			server.assignProviderDeadline = 50 * time.Millisecond
@@ -1409,7 +1500,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 
 		It("re-runs resolution for a PENDING assignment resubmitted for the same tenant and account", func() {
 			var accounts []billingfake.AccountSpec
-			account := newAccount(&accounts, "", "", "ACTIVE")
+			account := newAccount(&accounts, "", "discovered-correlation", "ACTIVE")
 			fake := billingfake.New(billingfake.Scenario{Accounts: accounts})
 			server := build(fake.Provider())
 			created, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, account, "asg-1"))
@@ -1418,8 +1509,8 @@ var _ = Describe("Private tenant billing assignments server", func() {
 				privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_PENDING))
 			pendingID := created.GetObject().GetId()
 
-			// The admin sets the provider's externalId to the OSAC-stored value and resubmits Update. The fake
-			// is rebuilt with that value preset, standing in for the out-of-band provider change.
+			// The admin sets the provider's externalId to the locally discovered value and resubmits Update. The
+			// fake is rebuilt with that value preset, standing in for the out-of-band provider change.
 			accountRow, getErr := server.accounts.Get().SetId(account).Do(ctx)
 			Expect(getErr).ToNot(HaveOccurred())
 			fake2 := billingfake.New(billingfake.Scenario{Accounts: []billingfake.AccountSpec{
@@ -1567,7 +1658,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 		It("hazard: fails with BILLING_CORRELATION_ID_CONFLICT when the provider value was set to something else, "+
 			"leaving both sides unchanged", func() {
 			var accounts []billingfake.AccountSpec
-			account := newAccount(&accounts, "", "", "ACTIVE")
+			account := newAccount(&accounts, "", "discovered-correlation", "ACTIVE")
 			fake := billingfake.New(billingfake.Scenario{Accounts: accounts})
 			server := build(fake.Provider())
 			created, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, account, "asg-1"))
@@ -1998,7 +2089,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 		DescribeTable("releases the ordinary connection and admission after bounded provider cancellation", func(gate, cutoff string) {
 			childTimeout := cutoff == "provider"
 			var accounts []billingfake.AccountSpec
-			account := newAccount(&accounts, "", "", "ACTIVE")
+			account := newAccount(&accounts, "", "discovered-correlation", "ACTIVE")
 			config := testPool.Config()
 			config.MaxConns = 1
 			config.MinConns = 0
@@ -2247,14 +2338,15 @@ var _ = Describe("Private tenant billing assignments server", func() {
 	})
 
 	Describe("Signal", func() {
-		It("connects a PENDING current interval in place", func() {
+		It("connects a PENDING current interval in place using the retained local token", func() {
 			var accounts []billingfake.AccountSpec
-			account := newAccount(&accounts, "", "", "ACTIVE")
+			account := newAccount(&accounts, "", "discovered-correlation", "ACTIVE")
 			server := build(billingfake.New(billingfake.Scenario{Accounts: accounts}).Provider())
 			created, err := billingRPC(adminCtx(), server.Create, createRequest(testTenant, account, "asg-1"))
 			Expect(err).ToNot(HaveOccurred())
 			var correlation string
 			Expect(testPool.QueryRow(ctx, `select data->'status'->>'external_billing_account_id' from billing_accounts where id = $1`, account).Scan(&correlation)).To(Succeed())
+			Expect(correlation).To(Equal("discovered-correlation"))
 			accounts[0].ExternalID = correlation
 			server = build(billingfake.New(billingfake.Scenario{Accounts: accounts}).Provider())
 			_, err = billingRPC(adminCtx(), server.Signal, privatev1.TenantBillingAssignmentsSignalRequest_builder{Id: created.GetObject().GetId()}.Build())
@@ -2485,7 +2577,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 		}, Entry("finite", collections.NewSet(testTenant, otherTenant)),
 			Entry("complement", auth.AllTenants.Difference(collections.NewSet(otherTenant))))
 
-		DescribeTable("rejects reserved tenant targets before provider I/O or correlation generation", func(tenantID string) {
+		DescribeTable("rejects reserved tenant targets before provider I/O or billing correlation resolution", func(tenantID string) {
 			_, err := testPool.Exec(ctx, `insert into tenants (id, name, tenant, creator, data)
 				values ($1, $1, $1, 'system', '{}') on conflict do nothing`, tenantID)
 			Expect(err).ToNot(HaveOccurred())
@@ -2498,7 +2590,7 @@ var _ = Describe("Private tenant billing assignments server", func() {
 			var count int
 			Expect(testPool.QueryRow(ctx, `select count(*) from tenant_billing_assignments`).Scan(&count)).To(Succeed())
 			Expect(count).To(BeZero())
-			// Even a legacy reserved-tenant row must not be revalidated or create a correlation ID.
+			// A legacy reserved-tenant row must not be revalidated or acquire a correlation ID.
 			seedInterval("legacy-reserved", tenantID, account, false)
 			_, err = billingRPC(adminCtx(), server.Update, updateRequest("legacy-reserved", tenantID, account))
 			Expect(status.Code(err)).To(Equal(codes.InvalidArgument))

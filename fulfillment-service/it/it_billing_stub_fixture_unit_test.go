@@ -24,6 +24,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -64,10 +65,11 @@ func TestBillingStubSetupConflict(t *testing.T) {
 				Status: appsv1.DeploymentStatus{ObservedGeneration: 1, UpdatedReplicas: 1, Replicas: 1, AvailableReplicas: 1},
 			}
 			patch := &billingStubPatch{
+				target:  billingStubGRPC,
 				owner:   "fixture-run",
 				volumes: []corev1.Volume{{Name: "stub", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secretName}}}},
 				mounts:  []corev1.VolumeMount{{Name: "stub", MountPath: "/stub", ReadOnly: true}},
-				env:     []corev1.EnvVar{{Name: "OSAC_BILLING_PROVIDER", Value: "m360"}},
+				command: []string{"--billing-provider=m360"},
 			}
 			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
 				Name: secretName, Namespace: key.Namespace, UID: "secret", Annotations: map[string]string{billingStubOwner: patch.owner},
@@ -121,6 +123,48 @@ func TestBillingStubSetupConflict(t *testing.T) {
 // minSetupUpdateAttempts is the number of times RetryOnConflict calls the setup update with the default retry.
 const minSetupUpdateAttempts = 5
 
+// TestBillingStubFixtureTargetsEventPublisher patches the grpc-server and the event publisher, then restores both, so
+// each target is set up and cleaned up independently.
+func TestBillingStubFixtureTargetsEventPublisher(t *testing.T) {
+	g := NewWithT(t)
+	ctx := t.Context()
+	replicas := int32(1)
+	newDeployment := func(target billingStubTarget) *appsv1.Deployment {
+		return &appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{Name: target.name, Namespace: billingStubNamespace, UID: types.UID(target.name), Generation: 1},
+			Spec: appsv1.DeploymentSpec{Replicas: &replicas, Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: target.container, Image: "original"}}},
+			}},
+			Status: appsv1.DeploymentStatus{ObservedGeneration: 1, UpdatedReplicas: 1, Replicas: 1, AvailableReplicas: 1},
+		}
+	}
+	base := fake.NewClientBuilder().WithObjects(newDeployment(billingStubGRPC), newDeployment(billingStubPublisher)).Build()
+	grpc := billingStubPatch{target: billingStubGRPC, owner: "fixture-run", command: []string{"--billing-provider=m360"}}
+	publisher := billingStubPatch{target: billingStubPublisher, owner: "fixture-run", command: []string{"--billing-provider=m360"}}
+	for _, patch := range []*billingStubPatch{&grpc, &publisher} {
+		current := &appsv1.Deployment{}
+		g.Expect(base.Get(ctx, patch.target.key(), current)).To(Succeed())
+		g.Expect(patch.apply(current)).To(Succeed())
+		g.Expect(patch.updateDeployment(ctx, base, current)).To(Succeed())
+		g.Expect(rolloutBillingTarget(ctx, base, patch.target)).To(Succeed())
+	}
+	for _, target := range []billingStubTarget{billingStubGRPC, billingStubPublisher} {
+		latest := &appsv1.Deployment{}
+		g.Expect(base.Get(ctx, target.key(), latest)).To(Succeed())
+		g.Expect(latest.Spec.Template.Spec.Containers[0].Command).To(ConsistOf("--billing-provider=m360"))
+	}
+
+	g.Expect(publisher.cleanup(ctx, base, nil)).To(Succeed())
+	g.Expect(grpc.cleanup(ctx, base, nil)).To(Succeed())
+	for _, target := range []billingStubTarget{billingStubGRPC, billingStubPublisher} {
+		latest := &appsv1.Deployment{}
+		g.Expect(base.Get(ctx, target.key(), latest)).To(Succeed())
+		g.Expect(latest.Spec.Template.Annotations).NotTo(HaveKey(billingStubOwner))
+		g.Expect(latest.Spec.Template.Spec.Containers[0].Command).To(BeEmpty())
+		g.Expect(latest.Spec.Template.Spec.Containers[0].Image).To(Equal("original"))
+	}
+}
+
 // This is a plain Go test so selecting it does not start the deployed Ginkgo suite.
 func TestBillingStubFixtureCleanup(t *testing.T) {
 	const secretName = "billing-fixture-test-secret"
@@ -147,7 +191,7 @@ func TestBillingStubFixtureCleanup(t *testing.T) {
 		{
 			name: "retains the Secret if a writer changed a fixture entry",
 			alter: func(d *appsv1.Deployment) {
-				d.Spec.Template.Spec.Containers[0].Env[0].Value = "changed"
+				d.Spec.Template.Spec.Containers[0].Command[0] = "--billing-provider=changed"
 			},
 			fault: "changed concurrently",
 		},
@@ -178,10 +222,11 @@ func TestBillingStubFixtureCleanup(t *testing.T) {
 				Status: appsv1.DeploymentStatus{ObservedGeneration: 1, UpdatedReplicas: 1, Replicas: 1, AvailableReplicas: 1},
 			}
 			patch := billingStubPatch{
+				target:  billingStubGRPC,
 				owner:   "fixture-run",
 				volumes: []corev1.Volume{{Name: "stub", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secretName}}}},
 				mounts:  []corev1.VolumeMount{{Name: "stub", MountPath: "/stub", ReadOnly: true}},
-				env:     []corev1.EnvVar{{Name: "OSAC_BILLING_PROVIDER", Value: "m360"}},
+				command: []string{"--billing-provider=m360"},
 			}
 			if !tc.partialSetup && !tc.setupUpdateTimeout {
 				g.Expect(patch.apply(deployment)).To(Succeed())
@@ -217,8 +262,8 @@ func TestBillingStubFixtureCleanup(t *testing.T) {
 						latest := &appsv1.Deployment{}
 						g.Expect(c.Get(ctx, key, latest)).To(Succeed())
 						latest.Spec.Template.Spec.Containers[0].Image = "updated-concurrently"
-						latest.Spec.Template.Spec.Containers[0].Env = append(latest.Spec.Template.Spec.Containers[0].Env,
-							corev1.EnvVar{Name: "UNRELATED", Value: "preserve"})
+						latest.Spec.Template.Spec.Containers[0].Command = append(
+							latest.Spec.Template.Spec.Containers[0].Command, "--unrelated=preserve")
 						g.Expect(c.Update(ctx, latest)).To(Succeed())
 					}
 					return c.Update(ctx, obj, opts...)
@@ -277,11 +322,11 @@ func TestBillingStubFixtureCleanup(t *testing.T) {
 			if tc.updateConflict {
 				g.Expect(updates).To(Equal(2))
 				g.Expect(container.Image).To(Equal("updated-concurrently"))
-				g.Expect(container.Env).To(ConsistOf(corev1.EnvVar{Name: "UNRELATED", Value: "preserve"}))
+				g.Expect(container.Command).To(ConsistOf("--unrelated=preserve"))
 			} else {
 				g.Expect(updates).To(Equal(1))
 				g.Expect(container.Image).To(Equal("original"))
-				g.Expect(container.Env).To(BeEmpty())
+				g.Expect(container.Command).To(BeEmpty())
 			}
 		})
 	}

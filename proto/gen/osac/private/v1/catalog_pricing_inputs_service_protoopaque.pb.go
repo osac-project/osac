@@ -38,7 +38,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// One row of an item id/name/title/published tuple for a catalog item that uses or offers a pricing input value.
+// A catalog item that uses or offers a pricing input value, with its id, name, title and published state.
 type CatalogPricingInputCatalogItem struct {
 	state                protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Id        string                 `protobuf:"bytes,1,opt,name=id,proto3"`
@@ -138,7 +138,7 @@ func (b0 CatalogPricingInputCatalogItem_builder) Build() *CatalogPricingInputCat
 	return m0
 }
 
-// One distinct (service, dimension, value) tuple in the metered catalog inventory.
+// One distinct combination of service, dimension and value in the metered catalog inventory.
 type CatalogPricingInput struct {
 	state                      protoimpl.MessageState             `protogen:"opaque.v1"`
 	xxx_hidden_Service         string                             `protobuf:"bytes,1,opt,name=service,proto3"`
@@ -404,7 +404,7 @@ type CatalogPricingInputsListRequest_builder struct {
 	Offset *int32
 	// Maximum results: defaults to 100, capped at 1000. Zero returns only the total count.
 	Limit *int32
-	// CEL expression evaluated against each candidate (service, dimension, value) row. See docs/FILTER.md.
+	// CEL expression evaluated against each candidate (service, dimension, value) combination. See docs/FILTER.md.
 	Filter *string
 	// Sort order. Defined for parity with other list requests; not yet implemented, same as elsewhere in this API.
 	Order *string
@@ -434,8 +434,8 @@ func (b0 CatalogPricingInputsListRequest_builder) Build() *CatalogPricingInputsL
 }
 
 // The REST gateway omits zero-valued fields, including size, total, value, published=false and
-// accepts_any_value=false. The design openapi marks these fields required: this is known contract drift,
-// so clients must not rely on their presence in REST responses.
+// accepts_any_value=false, although the design's OpenAPI marks these fields as required. Clients must not rely on their
+// presence in REST responses.
 type CatalogPricingInputsListResponse struct {
 	state            protoimpl.MessageState  `protogen:"opaque.v1"`
 	xxx_hidden_Size  int32                   `protobuf:"varint,1,opt,name=size,proto3"`

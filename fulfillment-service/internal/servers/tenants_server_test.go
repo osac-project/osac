@@ -223,6 +223,51 @@ var _ = Describe("Public tenants server", func() {
 			Expect(updateResponse.GetObject().GetStatus().GetOnboarded()).To(BeTrue())
 		})
 
+		It("Preserves the private billing id when a public update replaces the spec", func() {
+			createResponse, err := privateServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Metadata: privatev1.Metadata_builder{Name: "billed-tenant"}.Build(),
+					Spec:     privatev1.TenantSpec_builder{ExternalBillingId: new("acct-1")}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			id := createResponse.GetObject().GetId()
+
+			name, err := billingAccountName("acct-1")
+			Expect(err).ToNot(HaveOccurred())
+			_, err = suiteTx.Exec(ctx, `insert into billing_accounts (id, name, data)
+				values ('acct-1', $1, jsonb_build_object('status', jsonb_build_object(
+					'provider_key', 'fake', 'provider_account_reference', 'acct-1',
+					'state', 'BILLING_ACCOUNT_STATE_ACTIVE',
+					'state_observation_timestamp', '2026-01-01T00:00:00Z')))`, name)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = suiteTx.Exec(ctx, `insert into tenant_billing_assignments
+				(id, name, tenant, annotations, data)
+				values ($1, $1, $2, jsonb_build_object('osac.openshift.io/tenant', $2::text),
+					jsonb_build_object(
+						'spec', jsonb_build_object('billing_account',
+							jsonb_build_object('id', 'acct-1', 'name', $3::text)),
+						'status', jsonb_build_object(
+							'connection_state', 'TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED',
+							'effective_from_timestamp', '2026-01-01T00:00:00Z')))`,
+				"asg-"+id, id, name)
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = publicServer.Update(ctx, publicv1.TenantsUpdateRequest_builder{
+				Object: publicv1.Tenant_builder{
+					Id:   id,
+					Spec: publicv1.TenantSpec_builder{Domains: []string{"public.example.com"}}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec"}},
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			got, err := privateServer.Get(ctx, privatev1.TenantsGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(got.GetObject().GetSpec().GetExternalBillingId()).To(Equal("acct-1"))
+			Expect(got.GetObject().GetSpec().GetDomains()).To(ConsistOf("public.example.com"))
+		})
+
 		It("Updates a tenant without status", func() {
 			createResponse, err := privateServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
 				Object: privatev1.Tenant_builder{

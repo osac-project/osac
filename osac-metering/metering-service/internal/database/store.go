@@ -20,11 +20,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// BillingResourceType and BillingField name the history row that records a tenant's
-// external billing identifier. The resource id is the tenant name.
+// BillingResourceType, BillingField and BillingStateField name the history rows that record a
+// tenant's external billing identifier and billing state. The resource id is the tenant name.
 const (
 	BillingResourceType = "Tenant"
 	BillingField        = "external_billing_id"
+	BillingStateField   = "billing_state"
 )
 
 // Querier is the part of a connection pool or transaction that queries run against. Loops that
@@ -518,6 +519,43 @@ func LatestFactValue(
 		)
 	}
 	return value, true, nil
+}
+
+// LatestFactValues returns the latest history value per field, as LatestFactValue
+// does, in a single statement so the requested fields come from one snapshot.
+func LatestFactValues(
+	ctx context.Context, q Querier, tenant, resourceType, resourceID string, fields ...string,
+) (map[string]string, error) {
+	rows, err := q.Query(
+		ctx,
+		`SELECT DISTINCT ON (field) field, value
+		 FROM history
+		 WHERE tenant = $1 AND resource_type = $2 AND resource_id = $3 AND field = ANY($4)
+		 ORDER BY field, topic_generation DESC, event_offset DESC, since DESC`,
+		tenant, resourceType, resourceID, fields,
+	)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"reading latest facts of %s %s: %w", resourceType, resourceID, err,
+		)
+	}
+	defer rows.Close()
+	values := make(map[string]string, len(fields))
+	for rows.Next() {
+		var field, value string
+		if err := rows.Scan(&field, &value); err != nil {
+			return nil, fmt.Errorf(
+				"reading latest facts of %s %s: %w", resourceType, resourceID, err,
+			)
+		}
+		values[field] = value
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf(
+			"reading latest facts of %s %s: %w", resourceType, resourceID, err,
+		)
+	}
+	return values, nil
 }
 
 // ResourceFacts returns one resource's facts ordered by field and time.

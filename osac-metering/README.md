@@ -24,7 +24,7 @@ Billing rules are data: versioned, immutable ConfigMaps
 (`osac-metering-rules-<NNNN>`) holding complete meter definitions and an
 `effective_at` time. The chart ships the default meters as revision 0001.
 
-Heartbeats are CloudEvents (`osac.resource.heartbeat.v1`) carrying a usage
+Heartbeats are CloudEvents (`osac.resource.heartbeat.v2`) carrying a usage
 interval and a quantity, positive or negative. The billing provider adds them
 up; it never replaces one, and it drops heartbeat IDs it has already seen.
 That is what makes a crash between a Kafka send and the outbox delete safe: the

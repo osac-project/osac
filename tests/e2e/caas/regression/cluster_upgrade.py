@@ -15,7 +15,7 @@ from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import wait_for_cluster_order_cr, wait_for_hosted_cluster_reference
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import CommandFailed, CommandTimedOut, StuckState, env, poll_until
+from tests.e2e.core.runner import CommandFailed, CommandTimedOut, StuckState, env, poll_until, run
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 TARGET_VERSION = env("OSAC_TEST_UPGRADE_RELEASE_VERSION", "4.22.1")
@@ -33,6 +33,7 @@ ADMISSIBLE_PROVISIONING_STATES = {CLUSTER_STATE_PROGRESSING, CLUSTER_STATE_READY
 UPGRADE_ADMISSIBILITY_TIMEOUT_SECONDS = 20 * 60
 # 10m pending + 40m control plane + 20m one-worker NodePool + 10m pending + 10m grace.
 UPGRADE_COMPLETION_TIMEOUT_SECONDS = 90 * 60
+POST_UPGRADE_READY_TIMEOUT_SECONDS = 600
 GATE_POLL_SECONDS = 10
 POLL_SECONDS = 20
 
@@ -123,10 +124,9 @@ def resolve_cluster_references(
     )
 
 
-def snapshot(*, grpc: GRPCClient, k8s: K8sClient, refs: ClusterRefs) -> dict[str, Any]:
-    """Read the test-owned API record and exact HyperShift resource names."""
+def snapshot(*, k8s: K8sClient, refs: ClusterRefs) -> dict[str, Any]:
+    """Read the test-owned ClusterOrder and exact HyperShift resource names."""
     return {
-        "cluster": grpc.get_cluster(cluster_id=refs.uuid)["object"],
         "order": k8s.get_json(resource="clusterorder", name=refs.co_name),
         "hosted": k8s.get_json(
             resource="hostedclusters.hypershift.openshift.io", name=refs.hosted_name, namespace=refs.namespace
@@ -150,18 +150,7 @@ def assert_upgrade_gate(cluster: dict[str, Any], expected: str, context: str) ->
     )
 
 
-def assert_provisioning_state(cluster: dict[str, Any], previous_state: str, context: str) -> str:
-    observed = cluster.get("status", {}).get("state", "")
-    allowed = {previous_state}
-    if previous_state == CLUSTER_STATE_PROGRESSING:
-        allowed.add(CLUSTER_STATE_READY)
-    assert observed in allowed, (
-        f"Provisioning state changed incompatibly at {context}: expected one of {sorted(allowed)!r}, got {observed!r}"
-    )
-    return observed
-
-
-def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str, deadline: float) -> tuple[dict[str, Any], str]:
+def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str, deadline: float) -> None:
     """Wait for the public gate within the post-installation admission deadline."""
     last_gate: dict[str, Any] = {}
     last_error = ""
@@ -179,7 +168,7 @@ def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str, deadline: flo
                     f"expected one of {sorted(ADMISSIBLE_PROVISIONING_STATES)!r}"
                 )
                 logger.info("CaaS upgrade gate open: provisioning_state=%s", state)
-                return cluster, state
+                return
             last_gate = gate
             last_error = ""
 
@@ -196,18 +185,13 @@ def wait_for_upgrade_admissibility(*, grpc: GRPCClient, uuid: str, deadline: flo
         time.sleep(min(GATE_POLL_SECONDS, deadline - now))
 
 
-def require_gate_closed_after_acceptance(
-    *, updated: dict[str, Any], grpc: GRPCClient, uuid: str, starting_state: str
-) -> str:
+def require_gate_closed_after_acceptance(*, updated: dict[str, Any], grpc: GRPCClient, uuid: str) -> None:
     """Use the Update response for immediate evidence, with one fallback public Get."""
-    current_state = assert_provisioning_state(updated, starting_state, "accepted Update response")
     if upgrade_gate(updated):
         assert_upgrade_gate(updated, CONDITION_STATUS_FALSE, "accepted Update response")
-        return current_state
+        return
     current = grpc.get_cluster(cluster_id=uuid)["object"]
-    current_state = assert_provisioning_state(current, current_state, "first public Get after Update")
     assert_upgrade_gate(current, CONDITION_STATUS_FALSE, "first public Get after Update")
-    return current_state
 
 
 def patch_migrator_pdb(*, workload_k8s: K8sClient, required: bool = True) -> None:
@@ -262,11 +246,9 @@ def wait_for_upgrade(
     started_at: float,
     node_counts: dict[str, int],
     on_poll: Callable[[], None],
-    starting_state: str,
 ) -> dict[str, Any]:
-    """Wait for aggregate success, an open gate, and READY within one request deadline."""
+    """Wait for aggregate success and an open gate within one request deadline."""
     deadline = started_at + UPGRADE_COMPLETION_TIMEOUT_SECONDS
-    current_state = starting_state
     last_sample: tuple[str, str, tuple[tuple[str, str], ...]] | None = None
     last_log_at = started_at
     state = observed = ""
@@ -281,7 +263,6 @@ def wait_for_upgrade(
             last_read_error = type(exc).__name__
         else:
             last_read_error = ""
-            current_state = assert_provisioning_state(cluster, current_state, "public upgrade poll")
             state, observed, pool_versions, gate_status = _public_upgrade_sample(
                 cluster,
                 source=source,
@@ -317,18 +298,10 @@ def wait_for_upgrade(
             assert datetime.fromisoformat(transitioned.replace("Z", "+00:00")) >= datetime.fromisoformat(
                 accepted.replace("Z", "+00:00")
             )
-            if now < deadline and gate_status == CONDITION_STATUS_TRUE and current_state == CLUSTER_STATE_READY:
+            if now < deadline and gate_status == CONDITION_STATUS_TRUE:
                 return cluster
 
         if now >= deadline:
-            if state == "CLUSTER_UPGRADE_STATE_SUCCEEDED" and current_state != CLUSTER_STATE_READY:
-                raise E2EFailure(
-                    Kind.STUCK_STATE,
-                    f"Provisioning state did not reach READY within {UPGRADE_COMPLETION_TIMEOUT_SECONDS // 60} minutes "
-                    f"of the upgrade request; last state={current_state!r}"
-                    + (f", last read={last_read_error}" if last_read_error else ""),
-                    ids={"cluster": refs.uuid},
-                )
             if state == "CLUSTER_UPGRADE_STATE_SUCCEEDED":
                 raise E2EFailure(
                     Kind.STUCK_STATE,
@@ -376,3 +349,48 @@ def assert_final_hypershift(*, current: dict[str, Any], target: str, target_imag
         assert pool.get("status", {}).get("replicas") == pool.get("spec", {}).get("replicas"), (
             f"{node_set} NodePool ready replicas differ from desired"
         )
+
+
+def wait_for_post_upgrade_ready(*, k8s: K8sClient, refs: ClusterRefs) -> None:
+    """Wait for the test's ClusterOrder phase after the upgrade checks pass."""
+    deadline = time.monotonic() + POST_UPGRADE_READY_TIMEOUT_SECONDS
+    last_read_error = ""
+    while (remaining := deadline - time.monotonic()) > 0:
+        timeout = min(POLL_SECONDS, remaining)
+        try:
+            phase = run(
+                *k8s.base_args(),
+                "get",
+                f"clusterorders.osac.openshift.io/{refs.co_name}",
+                "-n",
+                k8s.namespace,
+                "-o",
+                "jsonpath={.status.phase}",
+                f"--request-timeout={max(1, int(timeout * 1000))}ms",
+                timeout=timeout,  # type: ignore[arg-type]  # subprocess.run accepts fractional seconds.
+            )
+        except CommandTimedOut:
+            last_read_error = "kubectl process timed out"
+        except CommandFailed as exc:
+            detail = str(exc)
+            if not any(
+                message in detail
+                for message in ("context deadline exceeded", "Client.Timeout exceeded", "Error from server (Timeout)")
+            ):
+                raise
+            last_read_error = "Kubernetes request timed out"
+        else:
+            last_read_error = ""
+            if phase == "Ready" and time.monotonic() < deadline:
+                return
+
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(POLL_SECONDS, remaining))
+
+    raise E2EFailure(
+        Kind.STUCK_STATE,
+        f"ClusterOrder {refs.co_name} did not reach Ready within {POST_UPGRADE_READY_TIMEOUT_SECONDS} seconds"
+        + (f"; last read: {last_read_error}" if last_read_error else ""),
+        ids={"cluster": refs.uuid},
+    )

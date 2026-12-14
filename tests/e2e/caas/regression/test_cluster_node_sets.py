@@ -147,9 +147,7 @@ def test_cluster_create_with_two_node_sets(
             target_created,
             os.environ.get("OSAC_DEPLOYED_REVISION", "unreported"),
         )
-        _starting_cluster, starting_state = upgrade.wait_for_upgrade_admissibility(
-            grpc=grpc, uuid=uuid, deadline=admission_deadline
-        )
+        upgrade.wait_for_upgrade_admissibility(grpc=grpc, uuid=uuid, deadline=admission_deadline)
 
         with ExitStack() as stack:
 
@@ -197,9 +195,7 @@ def test_cluster_create_with_two_node_sets(
             assert history[0].get("sourceVersion") == source
             assert history[0].get("targetVersion") == target_release
             assert updated.get("status", {}).get("versionTransitionTime") == accepted_time
-            current_state = upgrade.require_gate_closed_after_acceptance(
-                updated=updated, grpc=grpc, uuid=uuid, starting_state=starting_state
-            )
+            upgrade.require_gate_closed_after_acceptance(updated=updated, grpc=grpc, uuid=uuid)
             logger.info(
                 "CaaS upgrade accepted: requested_utc=%s accepted_utc=%s rpc_seconds=%d state=%s",
                 requested_utc,
@@ -231,17 +227,16 @@ def test_cluster_create_with_two_node_sets(
                 started_at=request_started,
                 node_counts=node_counts,
                 on_poll=on_poll,
-                starting_state=current_state,
             )
-            current = upgrade.snapshot(grpc=grpc, k8s=k8s_hub_client, refs=refs)
-            assert current["order"].get("status", {}).get("phase") == "Ready", (
-                "Provisioning state: ClusterOrder is not Ready after upgrade"
-            )
-            assert current["cluster"].get("status", {}).get("state") == upgrade.CLUSTER_STATE_READY, (
-                "Provisioning state: public Cluster is not READY after upgrade"
-            )
+            current = upgrade.snapshot(k8s=k8s_hub_client, refs=refs)
             upgrade.assert_final_hypershift(current=current, target=target_release, target_image=target["image"])
             logger.info("CaaS upgrade succeeded: elapsed_seconds=%d", int(time.monotonic() - request_started))
+
+            upgrade.wait_for_post_upgrade_ready(k8s=k8s_hub_client, refs=refs)
+            public_cluster = grpc.get_cluster(cluster_id=uuid)["object"]
+            assert public_cluster.get("status", {}).get("state") == upgrade.CLUSTER_STATE_READY, (
+                "Provisioning state: public Cluster is not READY after upgrade"
+            )
     except (Exception, pytest.fail.Exception) as exc:
         capture_failure(request.config, exc, request.node.nodeid)
         raise

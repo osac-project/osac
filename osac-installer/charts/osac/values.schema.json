@@ -2382,6 +2382,10 @@
               "type": "object",
               "description": "Exact Machine label pairs identifying the pool dedicated to this installation.",
               "additionalProperties": { "type": "string" }
+            },
+            "tenantOrg": {
+              "type": "string",
+              "description": "Optional tenant org for Instance reads and reboots. Defaults to org in single-org environments."
             }
           },
           "additionalProperties": false

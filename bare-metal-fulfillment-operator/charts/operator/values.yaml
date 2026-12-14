@@ -85,6 +85,9 @@ nico:
     clientSecret: ""
   # Required labels identifying the Machines this installation may claim.
   machinePoolSelector: {}
+  # Optional. Tenant org for Instance reads and reboots. Defaults to org
+  # (the provider org) in single-org environments.
+  tenantOrg: ""
 
 metal3:
   enabled: false

@@ -78,6 +78,7 @@ type NICoManagementClient struct {
 type nicoManagementOptions struct {
 	URL         string                    `json:"url"`
 	Org         string                    `json:"org"`
+	TenantOrg   string                    `json:"tenantOrg"`
 	Credentials nicoManagementCredentials `json:"credentials"`
 }
 
@@ -114,7 +115,14 @@ func NewNICoManagementClient(_ context.Context, cfg *Config) (Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create nico client: %w", err)
 	}
-	return &NICoManagementClient{api: api, tenantOrg: opts.Org}, nil
+	// org is the provider org (machine and tray operations); tenantOrg is
+	// the tenant org (instance reads and reboots). They default to the same
+	// value when tenantOrg is unset, matching single-org environments.
+	tenantOrg := opts.TenantOrg
+	if tenantOrg == "" {
+		tenantOrg = opts.Org
+	}
+	return &NICoManagementClient{api: api, tenantOrg: tenantOrg}, nil
 }
 
 func (c *NICoManagementClient) Capabilities() ProviderCapabilities {

@@ -22,6 +22,9 @@ stringData:
       nico:
         url: {{ required "nico.url is required" .Values.nico.url | quote }}
         org: {{ required "nico.org is required" .Values.nico.org | quote }}
+        {{- if .Values.nico.tenantOrg }}
+        tenantOrg: {{ .Values.nico.tenantOrg | quote }}
+        {{- end }}
         credentials:
           tokenUrl: {{ .Values.nico.credentials.tokenUrl | quote }}
           clientId: {{ required "nico.credentials.clientId is required" .Values.nico.credentials.clientId | quote }}

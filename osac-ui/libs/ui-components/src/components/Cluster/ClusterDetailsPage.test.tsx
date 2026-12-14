@@ -496,6 +496,78 @@ describe('ClusterDetailsPage upgrade availability', () => {
     expect(requests[0].updateMask?.paths).toEqual(['spec.version']);
   });
 
+  it('clears cached details when a background read loses access', async () => {
+    let hasAccess = true;
+    const { user } = renderPage(readyCluster, [currentVersion, targetVersion], {
+      onClusterGet: () => {
+        if (!hasAccess) {
+          throw new ConnectError('Cluster access denied.', Code.PermissionDenied);
+        }
+        return { object: readyCluster };
+      },
+    });
+
+    await screen.findByRole('heading', { name: 'cluster-one', level: 1 });
+    hasAccess = false;
+    await user.click(screen.getByText('Refresh cluster'));
+    await screen.findByRole('heading', { name: 'Could not load cluster' });
+    expect(
+      screen.queryByRole('heading', { name: 'cluster-one', level: 1 }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Upgrade cluster' })).not.toBeInTheDocument();
+  });
+
+  it('preserves the rejection and blocks confirmation when its cluster refresh fails', async () => {
+    const blockedByServer = clone(ClusterSchema, readyCluster);
+    if (!blockedByServer.status) {
+      throw new Error('The cluster fixture needs status');
+    }
+    blockedByServer.status.conditions = [
+      upgradeGate(ConditionStatus.FALSE, 'Another upgrade is already active.'),
+    ];
+    let refreshFails = false;
+    let returnedCluster = readyCluster;
+    const requests: ClustersUpdateRequest[] = [];
+    const { user } = renderPage(readyCluster, [currentVersion, targetVersion], {
+      onClusterGet: () => {
+        if (refreshFails) {
+          throw new ConnectError('Cluster status is temporarily unavailable.', Code.Unavailable);
+        }
+        return { object: returnedCluster };
+      },
+      onClusterUpdate: (request) => {
+        requests.push(request);
+        refreshFails = true;
+        throw new ConnectError('Upgrade admission denied by Fulfillment.', Code.FailedPrecondition);
+      },
+    });
+
+    await user.click(await screen.findByRole('button', { name: 'Upgrade cluster' }));
+    const modal = screen.getByRole('dialog', { name: 'Upgrade cluster' });
+    const dialog = within(modal);
+    await user.click(dialog.getByLabelText(/^Target version/));
+    await user.click(dialog.getByRole('option', { name: '4.18.0' }));
+    const confirm = dialog.getByRole('button', { name: 'Upgrade cluster' });
+    await user.click(confirm);
+
+    await waitFor(() =>
+      expect(confirm).toHaveAccessibleDescription('Upgrade eligibility is unavailable.'),
+    );
+    expect(modal).toBeInTheDocument();
+    expect(dialog.getByText('Upgrade admission denied by Fulfillment.')).toBeInTheDocument();
+    expect(confirm).toBeDisabled();
+
+    refreshFails = false;
+    returnedCluster = blockedByServer;
+    await user.click(screen.getByText('Refresh cluster'));
+    await waitFor(() =>
+      expect(confirm).toHaveAccessibleDescription('Another upgrade is already active.'),
+    );
+    expect(requests).toHaveLength(1);
+    expect(dialog.getByText('Upgrade admission denied by Fulfillment.')).toBeInTheDocument();
+    expect(confirm).toBeDisabled();
+  });
+
   it('refreshes the real cluster detail after one accepted upgrade request', async () => {
     let returnedCluster = clone(ClusterSchema, readyCluster);
     let getCalls = 0;

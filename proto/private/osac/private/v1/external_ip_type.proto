@@ -132,6 +132,112 @@ message ExternalIPStatus {
   optional google.protobuf.Timestamp state_transition_time = 9 [
     (cleanapi.field).private = true
   ];
+
+  // Revisioned DNS publication attempt history, one snapshot per publication
+  // revision. Each entry records the destination and owning revision committed
+  // before the source Service is submitted. History survives release and
+  // archival. Written through the private lifecycle path only.
+  repeated ExternalIPDNSAttempt dns_attempts = 10 [
+    (cleanapi.field).private = true
+  ];
+}
+
+// Snapshot of one DNS publication attempt for an ExternalIP allocation.
+//
+// The entry is committed evidence: it preserves the destination and exact
+// ownership marker names used at commit time, even after the allocation moves
+// to another domain or the naming convention changes. Never rebuilt from the
+// current domain, publisher or naming configuration.
+message ExternalIPDNSAttempt {
+  option (cleanapi.message).private = true;
+
+  // Monotonically increasing DNS intent revision this attempt records.
+  uint64 dns_intent_revision = 1;
+
+  // Tenant that owned the allocation when the attempt was committed.
+  string tenant = 2;
+
+  // Allocated IPv4 address at commit time.
+  string address = 3;
+
+  // ID of the DNSPublicationDomain selected at commit time.
+  string domain = 4;
+
+  // ID of the DNSBackend used for publication.
+  string backend = 5;
+
+  // Authority identifier of the destination.
+  string authority = 6;
+
+  // Zone within the backend.
+  string zone = 7;
+
+  // Writer ID of the publisher that owns the records.
+  string writer = 8;
+
+  // Hub cluster the source Service is projected to.
+  string hub = 9;
+
+  // Full claimed FQDN.
+  string fqdn = 10;
+
+  // Expected legacy ownership TXT wire name.
+  string legacy_txt_name = 11;
+
+  // Expected typed ownership TXT wire name.
+  string typed_txt_name = 12;
+
+  // Namespace of the expected source Service, derived from the allocation ID.
+  string service_namespace = 13;
+
+  // Name of the expected source Service, derived from the allocation ID.
+  string service_name = 14;
+
+  // Observed Service UID, once hub feedback reports it. Absent means no
+  // observation yet.
+  optional string service_uid = 15;
+
+  // Time the claim and attempt were committed.
+  optional google.protobuf.Timestamp commit_time = 16;
+
+  // Time of the latest hub observation.
+  optional google.protobuf.Timestamp observe_time = 17;
+
+  // Time the recorded outcome was set.
+  optional google.protobuf.Timestamp outcome_time = 18;
+
+  // Outcome of the attempt.
+  ExternalIPDNSAttemptOutcome outcome = 19;
+
+  // Tenant-safe reason describing the outcome. Never contains raw provider
+  // errors or credentials.
+  string safe_reason = 20;
+
+  // ID of the allocation this attempt belongs to. Must match the parent
+  // ExternalIP.
+  string allocation_id = 21;
+
+  // View identifier of the destination, saved separately from the authority
+  // to avoid ambiguous concatenation.
+  string view = 22;
+}
+
+// Outcome of a DNS publication attempt.
+enum ExternalIPDNSAttemptOutcome {
+  option (cleanapi.enum).private = true;
+
+  // Outcome is unknown or has not been recorded. Cannot prove cleanup.
+  EXTERNAL_IPDNS_ATTEMPT_OUTCOME_UNSPECIFIED = 0;
+
+  // The claim and intent are committed and the source was submitted locally.
+  // Describes local submission only, not authoritative publication.
+  EXTERNAL_IPDNS_ATTEMPT_OUTCOME_REQUESTED = 1;
+
+  // The source was withdrawn for this revision.
+  EXTERNAL_IPDNS_ATTEMPT_OUTCOME_WITHDRAWN = 2;
+
+  // The attempt failed terminally. Check safe_reason for details.
+  EXTERNAL_IPDNS_ATTEMPT_OUTCOME_FAILED = 3;
 }
 
 // Lifecycle states for ExternalIP resources.

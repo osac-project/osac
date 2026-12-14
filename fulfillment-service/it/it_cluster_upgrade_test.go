@@ -34,7 +34,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Cluster upgrade", func() {
+var _ = Describe("Cluster upgrade", Label("area:caas"), func() {
 	const pollRequestTimeout = 5 * time.Second
 
 	var (

@@ -1,11 +1,11 @@
 ---
-# One leg of the unit and integration tests: a component's tests, chosen by `kind`. ci.yml builds a matrix from the legs
-# in .github/ci-tests.yml that the change touches and calls this workflow once per leg, so a component that is not needed
-# has no job at all (no skipped row on the pull request). unit-tests.yml and integration-tests.yml call it for every leg
+# One unit or integration test run, chosen by `kind`. ci.yml selects suites from .github/ci-tests.yml and expands their
+# repetitions and Fulfillment group numbers. A component that is not selected has no job on the pull request.
+# unit-tests.yml and integration-tests.yml call this workflow for every suite
 # of their group on a schedule, by hand and from the nightly build.
 # Flake detection repeats these same tests with a fixed commit and separate saved-log names.
 #
-# Only the steps of the chosen kind run; the others are steps of the same job, never separate jobs.
+# Each Fulfillment runner discovers its area assignment from its group number.
 name: Tests
 
 on:  # yamllint disable-line rule:truthy
@@ -33,6 +33,10 @@ on:  # yamllint disable-line rule:truthy
         required: false
         type: string
         default: ""
+      fulfillment_group:
+        description: Fulfillment area group number; zero for other test kinds
+        type: number
+        default: 0
       # Append this label to saved log names to separate repetitions and rerun attempts.
       artifact_suffix:
         description: Suffix for diagnostic artifacts when repeating tests
@@ -58,7 +62,7 @@ permissions:
 
 jobs:
   run:
-    name: ${{ inputs.dir || inputs.kind }}
+    name: "${{ inputs.dir || inputs.kind }}${{ inputs.fulfillment_group && format('-group-{0}', inputs.fulfillment_group) || '' }}"
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout }}
     env:
@@ -112,7 +116,7 @@ jobs:
           # The command comes from .github/ci-tests.yml. It is run as a plain command line, never through a shell, and
           # only a ginkgo run with simple arguments is accepted.
           if [[ ! "${COMMAND}" =~ ^ginkgo\ run(\ [-A-Za-z0-9_./=]+)*$ ]]; then
-            echo "::error::The command of a go-unit leg must be a ginkgo run with plain arguments: ${COMMAND}"
+            echo "::error::The Go unit-test command must be a ginkgo run with plain arguments: ${COMMAND}"
             exit 1
           fi
           read -r -a args <<<"${COMMAND}"
@@ -130,7 +134,7 @@ jobs:
         if: inputs.kind == 'metering-contract'
         with:
           working-directory: osac-metering/metering-service
-      # The rule-render check renders the chart, so the leg needs Helm.
+      # The rule-render check needs Helm to render the chart.
       - uses: azure/setup-helm@9bc31f4ebc9c6b171d7bfbaa5d006ae7abdb4310  # v5.0.1
         if: inputs.kind == 'metering-contract'
       - name: Check the metering contract and published schemas
@@ -305,6 +309,23 @@ jobs:
         if: inputs.kind == 'it-fulfillment-service'
         with:
           working-directory: fulfillment-service
+      - name: Select Fulfillment test group
+        id: fulfillment-group
+        if: inputs.kind == 'it-fulfillment-service'
+        timeout-minutes: 15
+        working-directory: fulfillment-service
+        env:
+          GROUP_NUMBER: ${{ inputs.fulfillment_group }}
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/fulfillment-discovery.json"
+          log="$RUNNER_TEMP/fulfillment-discovery.log"
+          if ! ginkgo run --dry-run --json-report="$report" it >"$log" 2>&1; then
+            cat "$log" >&2
+            exit 1
+          fi
+          group_count=$(yq '.[] | select(.kind == "it-fulfillment-service") | .fulfillment_group_count' ../.github/ci-tests.yml)
+          python3 ../.github/scripts/plan_fulfillment_it.py --report "$report" --groups "$group_count" --group "$GROUP_NUMBER"
       - name: Install Kind
         if: inputs.kind == 'it-fulfillment-service'
         uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376  # v1.15.2
@@ -320,6 +341,7 @@ jobs:
         uses: $/.github/actions/prepare-helm-infra
       - name: Install infrastructure on Kind
         if: inputs.kind == 'it-fulfillment-service'
+        timeout-minutes: 15
         env:
           CONTAINER_TOOL: docker
         run: make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
@@ -360,19 +382,42 @@ jobs:
             echo "OSAC_IT_BILLING_STUB_URL=https://${gateway}:18443"
           } >> "${GITHUB_ENV}"
 
-      - name: Run integration tests
+      - name: Prepare Fulfillment integration tests
         if: inputs.kind == 'it-fulfillment-service'
-        env:
+        timeout-minutes: 15
+        env: &fulfillment-env
           CONTAINER_TOOL: docker
-          MCP_TEST_ENABLED: "true"
+          MCP_TEST_ENABLED: ${{ contains(fromJSON(steps.fulfillment-group.outputs.areas || '[]'), 'area:ai-sdlc') && 'true' || 'false' }}
           FULFILLMENT_IT_REPORT_DIR: ${{ github.workspace }}/it-logs/ginkgo-reports
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
+          FULFILLMENT_GINKGO_ARGS: --label-filter=${{ join(fromJSON(steps.fulfillment-group.outputs.areas || '[]'), ',') }}
+          FULFILLMENT_GINKGO_TIMEOUT: 60m
         run: |
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           echo '127.0.0.1 fulfillment-internal-api.osac.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           echo '127.0.0.1 keycloak.keycloak.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           echo '127.0.0.1 mcp.osac.localhost' | sudo tee -a /etc/hosts >/dev/null
-          make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment
+          make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-prepare
+      - name: Run service-only tests
+        if: inputs.kind == 'it-fulfillment-service'
+        timeout-minutes: 65
+        env: *fulfillment-env
+        run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-service-only
+      - name: Run networking-operator tests
+        if: inputs.kind == 'it-fulfillment-service' && contains(fromJSON(steps.fulfillment-group.outputs.areas || '[]'), 'area:networking')
+        timeout-minutes: 10
+        env: *fulfillment-env
+        run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-networking FULFILLMENT_GINKGO_TIMEOUT=5m
+      - name: Run BMaaS-disabled tests
+        if: inputs.kind == 'it-fulfillment-service' && contains(fromJSON(steps.fulfillment-group.outputs.areas || '[]'), 'area:core')
+        timeout-minutes: 10
+        env: *fulfillment-env
+        run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-bmaas-disabled FULFILLMENT_GINKGO_TIMEOUT=5m
+      - name: Run compute-storage tests
+        if: inputs.kind == 'it-fulfillment-service' && contains(fromJSON(steps.fulfillment-group.outputs.areas || '[]'), 'area:storage')
+        timeout-minutes: 15
+        env: *fulfillment-env
+        run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=fulfillment-compute-storage FULFILLMENT_GINKGO_TIMEOUT=10m
       - name: Collect diagnostic logs
         if: inputs.kind == 'it-fulfillment-service' && failure()
         run: |
@@ -411,7 +456,8 @@ jobs:
       - if: inputs.kind == 'it-fulfillment-service' && always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
-          name: osac-logs-it-fulfillment-${{ github.run_id }}${{ inputs.artifact_suffix }}
+          name: osac-logs-it-fulfillment-${{ github.run_id }}-group-${{ inputs.fulfillment_group }}${{ inputs.artifact_suffix }}
+          overwrite: true
           path: it-logs
           retention-days: 30
       # --- integration test: osac-operator

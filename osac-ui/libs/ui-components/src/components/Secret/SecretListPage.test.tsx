@@ -32,10 +32,7 @@ const createTransport = (items = [pullSecret]) => {
       router.service(Secrets, {
         list: (req) => {
           listFilter = req.filter;
-          if (req.filter) {
-            return { items: [], total: 0 };
-          }
-          return { items, total: items.length };
+          return { items: req.filter ? [] : items, total: items.length };
         },
         get: ({ id }) => ({ object: items.find((item) => item.id === id) }),
       });
@@ -71,7 +68,7 @@ describe('SecretListPage', () => {
     renderWithProviders(<SecretListPage />, { transport, session: { role: 'tenant-admin' } });
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'All types' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Type' })).toBeInTheDocument();
     });
   });
 
@@ -114,10 +111,18 @@ describe('SecretListPage', () => {
 
     await waitFor(() => {
       expect(screen.getByRole('textbox', { name: 'Search secrets' })).toHaveValue('no-such-secret');
-      expect(screen.getByRole('button', { name: /Project:\s*my-project/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Project/ })).toBeInTheDocument();
     });
 
-    const clearFiltersButtons = await screen.findAllByRole('button', { name: 'Clear all filters' });
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'No secrets match your filters', level: 2 }),
+      ).toBeInTheDocument();
+    });
+
+    const clearFiltersButtons = await screen.findAllByRole('button', {
+      name: 'Clear all filters',
+    });
     await user.click(clearFiltersButtons[0]);
 
     await waitFor(() => {
@@ -127,7 +132,7 @@ describe('SecretListPage', () => {
       expect(getListFilter()).toBeUndefined();
     });
 
-    expect(screen.getByRole('button', { name: /Project:\s*All projects/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Project' })).toBeInTheDocument();
   });
 
   it('limits administrators to shared and system tenants and hides the project filter', async () => {
@@ -138,6 +143,6 @@ describe('SecretListPage', () => {
       expect(getListFilter()).toBe('this.metadata.tenant in ["shared", "system"]');
     });
 
-    expect(screen.queryByRole('button', { name: /Project:/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Project' })).not.toBeInTheDocument();
   });
 });

@@ -25,6 +25,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -63,7 +64,7 @@ func keycloakIssuer(ctx context.Context) string {
 	return metadata.Issuer
 }
 
-var _ = Describe("MCP server", func() {
+var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 	var (
 		ctx                            context.Context
 		catalogItemsClient             privatev1.ComputeInstanceCatalogItemsClient

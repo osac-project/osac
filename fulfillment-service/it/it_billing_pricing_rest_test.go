@@ -33,7 +33,7 @@ import (
 
 // These specs drive the deployed gateway's private pricing REST routes end to end - route resolution, method mapping,
 // the interceptor chain and handler - and pin that the REST result matches the private gRPC path.
-var _ = Describe("Billing pricing REST routes", Label("billing"), Serial, func() {
+var _ = Describe("Billing pricing REST routes", Label("billing", "area:metering"), Serial, func() {
 	It("lists the catalog pricing inputs over private REST identically to private gRPC", func(ctx context.Context) {
 		// Seed one published item offering any instance type, so the spec asserts a real aggregated row through the
 		// deployed routes instead of passing on an empty catalog.

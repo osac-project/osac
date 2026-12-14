@@ -126,7 +126,7 @@ var _ = Describe("Create diskimage request", func() {
 		cliContext = terminal.ConsoleIntoContext(cliContext, console)
 	})
 
-	createSpec := func(sourceRef string, extraArgs ...string) *publicv1.DiskImageSpec {
+	runCreate := func(sourceRef string, extraArgs ...string) error {
 		GinkgoHelper()
 		cmd := Cmd()
 		cmd.SetContext(cliContext)
@@ -135,8 +135,12 @@ var _ = Describe("Create diskimage request", func() {
 			"--source-ref", sourceRef,
 			"--architecture", "amd64",
 		}, extraArgs...))
-		Expect(cmd.Execute()).To(Succeed())
+		return cmd.Execute()
+	}
 
+	createSpec := func(sourceRef string, extraArgs ...string) *publicv1.DiskImageSpec {
+		GinkgoHelper()
+		Expect(runCreate(sourceRef, extraArgs...)).To(Succeed())
 		var request *publicv1.DiskImagesCreateRequest
 		Eventually(createRequests).Should(Receive(&request))
 		return request.GetObject().GetSpec()
@@ -174,11 +178,23 @@ var _ = Describe("Create diskimage request", func() {
 		Expect(spec.HasSha256Digest()).To(BeFalse())
 	})
 
-	It("preserves an explicitly empty digest for API validation", func() {
-		spec := createSpec("https://images.example.com/fedora.qcow2", "--source-type", "http-url", "--sha256-digest=")
-		Expect(spec.HasSha256Digest()).To(BeTrue())
-		Expect(spec.GetSha256Digest()).To(BeEmpty())
-	})
+	DescribeTable("rejects missing or blank digests before sending a request",
+		func(extraArgs []string, message string) {
+			err := runCreate("https://images.example.com/fedora.qcow2", extraArgs...)
+			Expect(err).To(MatchError(message))
+			Expect(createRequests).To(BeEmpty())
+		},
+		Entry("HTTP digest omitted", []string{"--source-type", "http-url"},
+			"--sha256-digest is required for http-url images"),
+		Entry("HTTP digest empty", []string{"--source-type", "http-url", "--sha256-digest="},
+			"--sha256-digest must not be empty"),
+		Entry("HTTP digest whitespace", []string{"--source-type", "http-url", "--sha256-digest= \t"},
+			"--sha256-digest must not be empty"),
+		Entry("registry digest empty", []string{"--sha256-digest="},
+			"--sha256-digest must not be empty"),
+		Entry("registry digest whitespace", []string{"--sha256-digest= \t"},
+			"--sha256-digest must not be empty"),
+	)
 })
 
 var _ = Describe("Enum parsing", func() {

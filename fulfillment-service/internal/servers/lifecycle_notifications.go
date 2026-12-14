@@ -34,19 +34,19 @@ func lifecycleTypeName(label string) string {
 	return lifecycleTypePrefix + label
 }
 
-// enqueueLifecycleOutbox builds the shared lifecycle payload and writes one outbox row.
-// Recipient is metadata.creator; skipped when creator is empty.
+// enqueueLifecycleOutbox writes one outbox row.
 func enqueueLifecycleOutbox(
 	ctx context.Context,
 	kind string,
 	meta *privatev1.Metadata,
+	creator string,
 	id string,
 	state string,
 	severity string,
 	label string,
 	resource *NotificationResource,
 ) error {
-	if meta.GetCreator() == "" {
+	if creator == "" {
 		return nil
 	}
 	name := meta.GetName()
@@ -58,7 +58,7 @@ func enqueueLifecycleOutbox(
 		Severity:           severity,
 		Title:              fmt.Sprintf("%s %s is %s", kind, name, label),
 		Description:        fmt.Sprintf("%s %s transitioned to %s.", kind, name, label),
-		Recipient:          meta.GetCreator(),
+		Recipient:          creator,
 		MatchSubscriptions: true,
 		Details: map[string]string{
 			"lifecycle": label,
@@ -70,7 +70,7 @@ func enqueueLifecycleOutbox(
 }
 
 // enqueueComputeInstanceLifecycleNotification writes an outbox row when status.state
-// moves to STARTING, RUNNING, or FAILED. Recipient is metadata.creator.
+// moves to STARTING, RUNNING, or FAILED.
 func enqueueComputeInstanceLifecycleNotification(
 	ctx context.Context, current, candidate *privatev1.ComputeInstance,
 ) error {
@@ -90,6 +90,7 @@ func enqueueComputeInstanceLifecycleNotification(
 		ctx,
 		"Compute instance",
 		candidate.GetMetadata(),
+		current.GetMetadata().GetCreator(),
 		candidate.GetId(),
 		newState.String(),
 		severity,
@@ -114,7 +115,7 @@ func computeInstanceLifecycleEvent(
 }
 
 // enqueueClusterLifecycleNotification writes an outbox row when status.state
-// moves to PROGRESSING, READY, or FAILED. Recipient is metadata.creator.
+// moves to PROGRESSING, READY, or FAILED.
 func enqueueClusterLifecycleNotification(
 	ctx context.Context, current, candidate *privatev1.Cluster,
 ) error {
@@ -134,6 +135,7 @@ func enqueueClusterLifecycleNotification(
 		ctx,
 		"Cluster",
 		candidate.GetMetadata(),
+		current.GetMetadata().GetCreator(),
 		candidate.GetId(),
 		newState.String(),
 		severity,
@@ -158,7 +160,7 @@ func clusterLifecycleEvent(
 }
 
 // enqueueBareMetalInstanceLifecycleNotification writes an outbox row when status.state
-// moves to PROVISIONING, RUNNING, or FAILED. Recipient is metadata.creator.
+// moves to PROVISIONING, RUNNING, or FAILED.
 func enqueueBareMetalInstanceLifecycleNotification(
 	ctx context.Context, current, candidate *privatev1.BareMetalInstance,
 ) error {
@@ -178,6 +180,7 @@ func enqueueBareMetalInstanceLifecycleNotification(
 		ctx,
 		"Bare metal instance",
 		candidate.GetMetadata(),
+		current.GetMetadata().GetCreator(),
 		candidate.GetId(),
 		newState.String(),
 		severity,

@@ -148,7 +148,7 @@ func (b *NotificationOutboxPublisherBuilder) Build() (*NotificationOutboxPublish
 		SetLogger(b.logger).
 		SetName("notification-outbox-publisher").
 		SetInterval(b.interval).
-		SetWorkFunc(result.Once).
+		SetWorkFunc(result.Drain).
 		Build()
 	if err != nil {
 		return nil, err
@@ -169,35 +169,34 @@ type notificationOutboxRow struct {
 	createdAt time.Time
 }
 
-// Once publishes up to batchSize pending notification outbox rows.
-func (p *NotificationOutboxPublisher) Once(ctx context.Context) (err error) {
+// Drain publishes up to batchSize outbox rows. Publish failures leave the row
+// for retry and continue so other tenants in the batch still commit.
+func (p *NotificationOutboxPublisher) Drain(ctx context.Context) (err error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin notification outbox drain: %w", err)
 	}
+	committed := false
 	defer func() {
 		panicValue := recover()
 		if panicValue != nil {
-			rollbackErr := tx.Rollback(ctx)
-			if rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-				p.logger.ErrorContext(ctx, "Failed to rollback notification outbox drain after panic",
-					slog.Any("error", rollbackErr),
-				)
+			if !committed {
+				rollbackErr := tx.Rollback(ctx)
+				if rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
+					p.logger.ErrorContext(ctx, "Failed to rollback notification outbox drain after panic",
+						slog.Any("error", rollbackErr),
+					)
+				}
 			}
 			panic(panicValue)
 		}
-		if err == nil {
-			err = tx.Commit(ctx)
-			if err != nil {
-				err = fmt.Errorf("commit notification outbox drain: %w", err)
+		if !committed {
+			rollbackErr := tx.Rollback(ctx)
+			if rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
+				p.logger.ErrorContext(ctx, "Failed to rollback notification outbox drain",
+					slog.Any("error", rollbackErr),
+				)
 			}
-			return
-		}
-		rollbackErr := tx.Rollback(ctx)
-		if rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-			p.logger.ErrorContext(ctx, "Failed to rollback notification outbox drain",
-				slog.Any("error", rollbackErr),
-			)
 		}
 	}()
 
@@ -220,6 +219,7 @@ func (p *NotificationOutboxPublisher) Once(ctx context.Context) (err error) {
 		return fmt.Errorf("scan notification outbox: %w", err)
 	}
 
+	var publishErr error
 	for _, row := range batch {
 		if err = ctx.Err(); err != nil {
 			return fmt.Errorf("notification outbox drain aborted: %w", err)
@@ -236,13 +236,26 @@ func (p *NotificationOutboxPublisher) Once(ctx context.Context) (err error) {
 			continue
 		}
 		if pubErr := p.publisher.Publish(ctx, event); pubErr != nil {
-			return fmt.Errorf("publish notification outbox %s: %w", row.id, pubErr)
+			p.logger.ErrorContext(ctx, "Failed to publish notification outbox row; leaving for retry",
+				slog.String("id", row.id.String()),
+				slog.String("tenant", row.tenant),
+				slog.Any("error", pubErr),
+			)
+			if publishErr == nil {
+				publishErr = fmt.Errorf("publish notification outbox %s: %w", row.id, pubErr)
+			}
+			continue
 		}
 		if err = p.deleteOutboxRow(ctx, tx, row.id); err != nil {
 			return err
 		}
 	}
-	return nil
+
+	if err = tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit notification outbox drain: %w", err)
+	}
+	committed = true
+	return publishErr
 }
 
 func (p *NotificationOutboxPublisher) deleteOutboxRow(ctx context.Context, tx pgx.Tx, id uuid.UUID) error {

@@ -146,7 +146,7 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 	It("deletes the row after a successful publish", func() {
 		id := insertLifecycleRow()
 
-		Expect(publisher.Once(drainCtx)).To(Succeed())
+		Expect(publisher.Drain(drainCtx)).To(Succeed())
 		Expect(countOutbox()).To(BeZero())
 		Expect(sender.messages).To(HaveLen(1))
 		Expect(string(mustEncode(sender.messages[0].Key))).To(Equal(id.String()))
@@ -156,7 +156,7 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 		id := insertLifecycleRow()
 		sender.err = errors.New("broker unavailable")
 
-		err := publisher.Once(drainCtx)
+		err := publisher.Drain(drainCtx)
 		Expect(err).To(HaveOccurred())
 		Expect(countOutbox()).To(Equal(1))
 		Expect(sender.messages).To(HaveLen(1))
@@ -169,7 +169,7 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 
 		sender.err = nil
 		sender.messages = nil
-		Expect(publisher.Once(drainCtx)).To(Succeed())
+		Expect(publisher.Drain(drainCtx)).To(Succeed())
 		Expect(countOutbox()).To(BeZero())
 		Expect(sender.messages).To(HaveLen(1))
 	})
@@ -182,10 +182,63 @@ var _ = Describe("NotificationOutboxPublisher drain", func() {
 		Expect(err).ToNot(HaveOccurred())
 		validID := insertLifecycleRow()
 
-		Expect(publisher.Once(drainCtx)).To(Succeed())
+		Expect(publisher.Drain(drainCtx)).To(Succeed())
 		Expect(countOutbox()).To(BeZero())
 		Expect(sender.messages).To(HaveLen(1))
 		Expect(string(mustEncode(sender.messages[0].Key))).To(Equal(validID.String()))
+	})
+
+	It("keeps a failed publish for retry without rolling back later successes in the same drain", func() {
+		tenantA := "notif-outbox-a-" + uuid.NewString()[:8]
+		tenantB := "notif-outbox-b-" + uuid.NewString()[:8]
+		for _, name := range []string{tenantA, tenantB} {
+			_, err := pool.Exec(drainCtx, `
+				insert into tenants (id, name, tenant, creator, data)
+				values ($1, $1, $1, 'system', '{}')
+			`, name)
+			Expect(err).ToNot(HaveOccurred())
+		}
+
+		insertForTenant := func(name string) uuid.UUID {
+			data, err := json.Marshal(notificationOutboxPayload{
+				TypeName:           lifecycleTypeName(lifecycleLabelReady),
+				Severity:           notificationSeverityInfo,
+				Title:              "Compute instance vm-1 is ready",
+				Recipient:          "alice",
+				MatchSubscriptions: true,
+			})
+			Expect(err).ToNot(HaveOccurred())
+			var id uuid.UUID
+			err = pool.QueryRow(drainCtx, `
+				insert into notification_outbox (tenant, data)
+				values ($1, $2)
+				returning id
+			`, name, data).Scan(&id)
+			Expect(err).ToNot(HaveOccurred())
+			return id
+		}
+		idA := insertForTenant(tenantA)
+		idB := insertForTenant(tenantB)
+
+		sender.err = errors.New("topic rejected")
+		sender.errForTopic = DefaultNotificationTopicPrefix + tenantA
+
+		err := publisher.Drain(drainCtx)
+		Expect(err).To(HaveOccurred())
+
+		var remainingA, remainingB int
+		Expect(pool.QueryRow(drainCtx,
+			`select count(*) from notification_outbox where tenant = $1`, tenantA,
+		).Scan(&remainingA)).To(Succeed())
+		Expect(pool.QueryRow(drainCtx,
+			`select count(*) from notification_outbox where tenant = $1`, tenantB,
+		).Scan(&remainingB)).To(Succeed())
+		Expect(remainingA).To(Equal(1))
+		Expect(remainingB).To(BeZero())
+
+		Expect(sender.messages).To(HaveLen(2))
+		Expect(string(mustEncode(sender.messages[0].Key))).To(Equal(idA.String()))
+		Expect(string(mustEncode(sender.messages[1].Key))).To(Equal(idB.String()))
 	})
 })
 

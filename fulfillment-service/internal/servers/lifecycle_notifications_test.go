@@ -14,9 +14,16 @@ language governing permissions and limitations under the License.
 package servers
 
 import (
+	"context"
+	"encoding/json"
+	"log/slog"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/database"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -92,4 +99,155 @@ var _ = Describe("lifecycle notification mapping", func() {
 			privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_DELETING,
 			"", "", false),
 	)
+})
+
+var _ = Describe("lifecycle notification recipients", func() {
+	var (
+		ctx    context.Context
+		pool   *pgxpool.Pool
+		tm     database.TxManager
+		tenant string
+	)
+
+	BeforeEach(func() {
+		var err error
+		ctx = context.Background()
+
+		db, err := server.NewInstance().Build()
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(db.Close)
+
+		pool, err = db.Pool(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		DeferCleanup(pool.Close)
+
+		tm, err = database.NewTxManager().
+			SetLogger(slog.Default()).
+			SetPool(pool).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		tenant = "lifecycle-creator-" + uuid.NewString()[:8]
+		_, err = pool.Exec(ctx, `
+			insert into tenants (id, name, tenant, creator, data)
+			values ($1, $1, $1, 'system', '{}')
+		`, tenant)
+		Expect(err).ToNot(HaveOccurred())
+	})
+
+	withTx := func(fn func(context.Context)) {
+		tx, err := tm.Begin(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		defer func() {
+			Expect(tx.End(ctx)).To(Succeed())
+		}()
+		fn(database.TxIntoContext(ctx, tx))
+	}
+
+	readRecipient := func() string {
+		var data []byte
+		err := pool.QueryRow(ctx, `
+			select data from notification_outbox where tenant = $1
+		`, tenant).Scan(&data)
+		Expect(err).ToNot(HaveOccurred())
+		var payload notificationOutboxPayload
+		Expect(json.Unmarshal(data, &payload)).To(Succeed())
+		return payload.Recipient
+	}
+
+	countOutbox := func() int {
+		var count int
+		Expect(pool.QueryRow(ctx,
+			`select count(*) from notification_outbox where tenant = $1`, tenant,
+		).Scan(&count)).To(Succeed())
+		return count
+	}
+
+	It("uses the stored creator when the candidate omits creator", func() {
+		current := privatev1.Cluster_builder{
+			Id: "cluster-1",
+			Metadata: privatev1.Metadata_builder{
+				Tenant:  tenant,
+				Name:    "prod",
+				Creator: "alice",
+			}.Build(),
+			Status: privatev1.ClusterStatus_builder{
+				State: privatev1.ClusterState_CLUSTER_STATE_PROGRESSING,
+			}.Build(),
+		}.Build()
+		candidate := privatev1.Cluster_builder{
+			Id: "cluster-1",
+			Metadata: privatev1.Metadata_builder{
+				Tenant: tenant,
+				Name:   "prod",
+			}.Build(),
+			Status: privatev1.ClusterStatus_builder{
+				State: privatev1.ClusterState_CLUSTER_STATE_READY,
+			}.Build(),
+		}.Build()
+
+		withTx(func(txCtx context.Context) {
+			Expect(enqueueClusterLifecycleNotification(txCtx, current, candidate)).To(Succeed())
+		})
+		Expect(readRecipient()).To(Equal("alice"))
+	})
+
+	It("uses the stored creator when the candidate carries a different creator", func() {
+		current := privatev1.ComputeInstance_builder{
+			Id: "ci-1",
+			Metadata: privatev1.Metadata_builder{
+				Tenant:  tenant,
+				Name:    "vm-1",
+				Creator: "alice",
+			}.Build(),
+			Status: privatev1.ComputeInstanceStatus_builder{
+				State: privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STARTING,
+			}.Build(),
+		}.Build()
+		candidate := privatev1.ComputeInstance_builder{
+			Id: "ci-1",
+			Metadata: privatev1.Metadata_builder{
+				Tenant:  tenant,
+				Name:    "vm-1",
+				Creator: "bob",
+			}.Build(),
+			Status: privatev1.ComputeInstanceStatus_builder{
+				State: privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING,
+			}.Build(),
+		}.Build()
+
+		withTx(func(txCtx context.Context) {
+			Expect(enqueueComputeInstanceLifecycleNotification(txCtx, current, candidate)).To(Succeed())
+		})
+		Expect(readRecipient()).To(Equal("alice"))
+	})
+
+	It("skips enqueue when the stored creator is empty", func() {
+		current := privatev1.BareMetalInstance_builder{
+			Id: "bmi-1",
+			Metadata: privatev1.Metadata_builder{
+				Tenant: tenant,
+				Name:   "node-1",
+			}.Build(),
+			Status: privatev1.BareMetalInstanceStatus_builder{
+				State: privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_PROVISIONING,
+			}.Build(),
+		}.Build()
+		candidate := privatev1.BareMetalInstance_builder{
+			Id: "bmi-1",
+			Metadata: privatev1.Metadata_builder{
+				Tenant:  tenant,
+				Name:    "node-1",
+				Creator: "bob",
+			}.Build(),
+			Status: privatev1.BareMetalInstanceStatus_builder{
+				State: privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_RUNNING,
+			}.Build(),
+		}.Build()
+
+		withTx(func(txCtx context.Context) {
+			Expect(enqueueBareMetalInstanceLifecycleNotification(txCtx, current, candidate)).To(Succeed())
+		})
+		Expect(countOutbox()).To(BeZero())
+	})
 })

@@ -171,13 +171,22 @@ def test_installed_plugin_creates_the_nfs_tiers(tmp_path):
 
     assert classes == ["osac-acme-bronze", "osac-acme-nfsgold", "osac-acme-nfssilver"]
     assert outcome == {"msg": "", "failures": []}
+    assert lookups
     assert all(call["kubeconfig"].endswith("guest.kubeconfig") for call in lookups)
 
 
-@pytest.mark.parametrize("tiers", [[NETAPP], [VAST_BLOCK]])
-def test_no_lookup_without_a_vast_nfs_tier(tmp_path, tiers):
-    _, _, lookups = run_ensure(tmp_path, tiers)
+@pytest.mark.parametrize(
+    ("tiers", "expected_classes", "expected_reasons"),
+    [
+        ([NETAPP], ["osac-acme-bronze"], []),
+        ([VAST_BLOCK], [], ["vast_block_unsupported_on_caas"]),
+    ],
+)
+def test_no_lookup_without_a_vast_nfs_tier(tmp_path, tiers, expected_classes, expected_reasons):
+    outcome, classes, lookups = run_ensure(tmp_path, tiers)
 
+    assert classes == expected_classes
+    assert [failure["reason"] for failure in outcome["failures"]] == expected_reasons
     assert lookups == []
 
 

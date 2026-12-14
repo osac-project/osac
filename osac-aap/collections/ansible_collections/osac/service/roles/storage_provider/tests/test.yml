@@ -2321,6 +2321,12 @@
   gather_facts: false
 
   tasks:
+    # Only vast_storage sets _vast_expected_sc_names, before its first Kubernetes
+    # call, so it proves the dispatch reached the VAST role.
+    - name: Clear the StorageClass names the VAST role computes
+      ansible.builtin.set_fact:
+        _vast_expected_sc_names: []
+
     - name: Run a VAST StorageClass dispatch with an overridden native CSI matrix
       block:
         - name: Include storage_provider with a matrix override and the removed CaaS install flag
@@ -2350,14 +2356,15 @@
               msg: "{{ ansible_failed_result.msg | default('') }}"
               task: "{{ ansible_failed_task.name | default('') }}"
 
-    - name: Verify the dispatch neither checked the matrix nor reached a CSI operator install
+    - name: Verify the dispatch reached the VAST role and used neither the matrix nor a CSI operator install
       ansible.builtin.assert:
         that:
+          - _vast_expected_sc_names == ['vast-nfs-tenant-acme-legacy-nfs']
           - "'configured in defaults' not in (_matrix_probe_failure.msg | default(''))"
           - "'CSI operator' not in (_matrix_probe_failure.task | default(''))"
           - "'CSI driver' not in (_matrix_probe_failure.task | default(''))"
         fail_msg: >-
-          A VAST StorageClass dispatch must not validate or use the native CSI install
-          matrix. Failed task: {{ _matrix_probe_failure.task | default('none') }};
+          A VAST StorageClass dispatch must reach vast_storage and must not validate or
+          use the native CSI install matrix. Failed task: {{ _matrix_probe_failure.task | default('none') }};
           message: {{ _matrix_probe_failure.msg | default('none') }}
         success_msg: "The VAST StorageClass dispatch ignored the native CSI matrix"

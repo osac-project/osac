@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 import yaml
-from jinja2 import Environment, StrictUndefined
+from jinja2 import Environment, StrictUndefined, UndefinedError
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -80,7 +80,7 @@ def test_play_level_target_rejects_an_unmapped_kind(path):
     template = _play(path)["vars"][TARGET_VAR]
     env = Environment(undefined=StrictUndefined)
 
-    with pytest.raises(Exception):
+    with pytest.raises(UndefinedError, match="'Bogus'"):
         env.from_string(template).render(osac_job_vars={"resource": {"kind": "Bogus"}})
 
 

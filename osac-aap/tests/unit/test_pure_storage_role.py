@@ -387,3 +387,68 @@ def test_pure_export_policy_suffix():
     # This was a bug fix - ensure it stays correct
     assert defaults["pure_storage_export_policy_suffix"] == "export-policy"
     assert defaults["pure_storage_export_policy_suffix"] != "nfs-export"
+
+
+def test_controller_identity_is_scoped_to_its_own_secret():
+    """Each controller gets its own ServiceAccount and a resourceNames Role."""
+    setup_tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "setup.yaml")
+    variables = {
+        "tenant_name": "tenant-a",
+        "pure_storage_controller_service_account": "pure-vendor-sa",
+        "pure_storage_backends_namespace": "osac-csi-backends",
+        "_pure_backend_id": "be-pure",
+    }
+    names_task = _find_task(
+        setup_tasks, "Compute tenant hash for per-tenant controller resources"
+    )
+    for fact in ("_pure_tenant_hash", "_pure_controller_service_account",
+                 "_pure_controller_secret_role"):
+        variables[fact] = _render(
+            names_task["ansible.builtin.set_fact"][fact], variables
+        )
+
+    service_account = _find_task(setup_tasks, "Create a ServiceAccount for the tenant controller")
+    role = _find_task(setup_tasks, "Create a Secret-scoped Role for the tenant controller")
+    binding = _find_task(setup_tasks, "Bind the Secret-scoped Role to the tenant controller")
+    deployment = _find_task(setup_tasks, "Create Portworx controller Deployment for tenant")
+
+    expected_account = _render(
+        service_account["kubernetes.core.k8s"]["definition"]["metadata"]["name"], variables
+    )
+    assert expected_account == "pure-vendor-sa-80a707af7dc77ee1"
+
+    role_name = _render(role["kubernetes.core.k8s"]["definition"]["metadata"]["name"], variables)
+    rule = role["kubernetes.core.k8s"]["definition"]["rules"][0]
+    # resourceNames must name only this tenant's Secret.
+    assert _render(rule["resourceNames"], variables) == [
+        "px-pure-secret-80a707af7dc77ee1"
+    ]
+    assert rule["verbs"] == ["get", "list", "watch"]
+
+    subject = binding["kubernetes.core.k8s"]["definition"]["subjects"][0]
+    assert _render(subject["name"], variables) == expected_account
+    assert _render(binding["kubernetes.core.k8s"]["definition"]["roleRef"]["name"], variables) == role_name
+
+    assert _render(
+        deployment["kubernetes.core.k8s"]["definition"]["spec"]["template"]["spec"][
+            "serviceAccountName"
+        ],
+        variables,
+    ) == expected_account
+
+
+def test_teardown_removes_the_scoped_identity():
+    """Backend teardown deletes the ServiceAccount and Secret-scoped RBAC."""
+    teardown_tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "teardown_backend.yaml")
+    delete = _find_task(teardown_tasks, "Remove the tenant's controller resources")
+    variables = {
+        "tenant_name": "tenant-a",
+        "pure_storage_controller_service_account": "pure-vendor-sa",
+        "_pure_tenant_hash": "80a707af7dc77ee1",
+    }
+    loop = _render(delete["loop"], variables)
+
+    names = {(item["kind"], item["name"]) for item in loop}
+    assert ("ServiceAccount", "pure-vendor-sa-80a707af7dc77ee1") in names
+    assert ("Role", "pure-vendor-secrets-80a707af7dc77ee1") in names
+    assert ("RoleBinding", "pure-vendor-secrets-80a707af7dc77ee1") in names

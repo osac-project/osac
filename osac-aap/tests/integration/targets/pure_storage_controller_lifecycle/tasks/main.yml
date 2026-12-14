@@ -83,17 +83,6 @@
           metadata:
             name: osac-csi-backends
 
-    - name: Create ServiceAccount for controller
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: ServiceAccount
-          metadata:
-            name: pure-vendor-sa
-            namespace: osac-csi-backends
-
-
 # ── Test: Controller Deployment created ──
 - name: "Pure Storage Controller Lifecycle - Verify controller creation"
   hosts: localhost
@@ -264,6 +253,21 @@
           metadata:
             name: "px-pure-secret-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
             namespace: osac-csi-backends
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: "pure-vendor-secrets-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+            namespace: osac-csi-backends
+        - apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: "pure-vendor-secrets-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+            namespace: osac-csi-backends
+        - apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: "pure-vendor-sa-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+            namespace: osac-csi-backends
         - apiVersion: v1
           kind: Secret
           metadata:
@@ -301,6 +305,8 @@
       ansible.builtin.set_fact:
         _rollback_controller_name: "pure-csi-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
         _rollback_secret_name: "px-pure-secret-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
+        _rollback_role_name: "pure-vendor-secrets-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
+        _rollback_service_account: "pure-vendor-sa-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
 
     - name: Corrupt Realm pool to trigger failure after controller creation
       kubernetes.core.k8s:
@@ -375,6 +381,30 @@
         namespace: osac-csi-backends
       register: _rollback_secret
 
+    - name: Check if the controller Role was cleaned up
+      kubernetes.core.k8s_info:
+        api_version: rbac.authorization.k8s.io/v1
+        kind: Role
+        name: "{{ _rollback_role_name }}"
+        namespace: osac-csi-backends
+      register: _rollback_role
+
+    - name: Check if the controller RoleBinding was cleaned up
+      kubernetes.core.k8s_info:
+        api_version: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        name: "{{ _rollback_role_name }}"
+        namespace: osac-csi-backends
+      register: _rollback_role_binding
+
+    - name: Check if the controller ServiceAccount was cleaned up
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: ServiceAccount
+        name: "{{ _rollback_service_account }}"
+        namespace: osac-csi-backends
+      register: _rollback_service_account_state
+
     - name: Check if hub Secret was cleaned up
       kubernetes.core.k8s_info:
         api_version: v1
@@ -389,12 +419,18 @@
           - _rollback_deployment.resources | length == 0
           - _rollback_service.resources | length == 0
           - _rollback_secret.resources | length == 0
+          - _rollback_role.resources | length == 0
+          - _rollback_role_binding.resources | length == 0
+          - _rollback_service_account_state.resources | length == 0
           - _rollback_hub_secret.resources | length == 0
         fail_msg: >-
           Rescue block failed to clean up resources:
           Deployment={{ _rollback_deployment.resources | length }},
           Service={{ _rollback_service.resources | length }},
           Secret={{ _rollback_secret.resources | length }},
+          Role={{ _rollback_role.resources | length }},
+          RoleBinding={{ _rollback_role_binding.resources | length }},
+          ServiceAccount={{ _rollback_service_account_state.resources | length }},
           Hub Secret={{ _rollback_hub_secret.resources | length }}
         success_msg: "Rescue block successfully cleaned up all controller resources"
 
@@ -411,6 +447,10 @@
         _test_secret_name: "px-pure-secret-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
         _rollback_controller_name: "pure-csi-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
         _rollback_secret_name: "px-pure-secret-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
+        _test_role_name: "pure-vendor-secrets-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+        _test_service_account: "pure-vendor-sa-{{ (('ps-controller-test') | hash('sha256'))[:16] | lower }}"
+        _rollback_role_name: "pure-vendor-secrets-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
+        _rollback_service_account: "pure-vendor-sa-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
 
     - name: Delete controller Deployments
       kubernetes.core.k8s:
@@ -446,6 +486,24 @@
       loop:
         - "{{ _test_secret_name }}"
         - "{{ _rollback_secret_name }}"
+      failed_when: false
+
+    - name: Delete controller RBAC
+      kubernetes.core.k8s:
+        state: absent
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        name: "{{ item.name }}"
+        namespace: osac-csi-backends
+      loop:
+        - {kind: RoleBinding, api_version: rbac.authorization.k8s.io/v1, name: "{{ _test_role_name }}"}
+        - {kind: Role, api_version: rbac.authorization.k8s.io/v1, name: "{{ _test_role_name }}"}
+        - {kind: ServiceAccount, api_version: v1, name: "{{ _test_service_account }}"}
+        - {kind: RoleBinding, api_version: rbac.authorization.k8s.io/v1, name: "{{ _rollback_role_name }}"}
+        - {kind: Role, api_version: rbac.authorization.k8s.io/v1, name: "{{ _rollback_role_name }}"}
+        - {kind: ServiceAccount, api_version: v1, name: "{{ _rollback_service_account }}"}
+      loop_control:
+        label: "{{ item.kind }} {{ item.name }}"
       failed_when: false
 
     - name: Delete hub Secrets

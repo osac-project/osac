@@ -59,6 +59,11 @@
       '{{ _pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id'] | default('unknown') }}',
       not '{{ _pure_backend_id }}'.
 
+# setup.yaml derives the same tenant hash for the controller and its identity.
+- name: Derive the tenant controller resource names
+  ansible.builtin.set_fact:
+    _pure_tenant_hash: "{{ (tenant_name | hash('sha256'))[:16] | lower }}"
+
 # Serialize with setup for this tenant+backend: without this, teardown can
 # release the Realm while a concurrent setup is still publishing its allocation.
 - name: Acquire the tenant/backend operation lock
@@ -77,20 +82,25 @@
       when: _pure_secret_existed | bool
       kubernetes.core.k8s:
         state: absent
-        api_version: "{{ _api_version }}"
-        kind: "{{ _kind }}"
-        name: >-
-          {{ ('px-pure-secret-' if _kind == 'Secret' else 'pure-csi-')
-             ~ ((tenant_name | hash('sha256'))[:16] | lower) }}
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        name: "{{ item.name }}"
         namespace: "{{ pure_storage_backends_namespace }}"
       loop:
-        - {kind: Deployment, api_version: apps/v1}
-        - {kind: Service, api_version: v1}
-        - {kind: Secret, api_version: v1}
-        - {kind: NetworkPolicy, api_version: networking.k8s.io/v1}
-      vars:
-        _kind: "{{ item.kind }}"
-        _api_version: "{{ item.api_version }}"
+        - {kind: Deployment, api_version: apps/v1,
+           name: "pure-csi-{{ _pure_tenant_hash }}"}
+        - {kind: Service, api_version: v1,
+           name: "pure-csi-{{ _pure_tenant_hash }}"}
+        - {kind: NetworkPolicy, api_version: networking.k8s.io/v1,
+           name: "pure-csi-{{ _pure_tenant_hash }}"}
+        - {kind: Secret, api_version: v1,
+           name: "px-pure-secret-{{ _pure_tenant_hash }}"}
+        - {kind: RoleBinding, api_version: rbac.authorization.k8s.io/v1,
+           name: "pure-vendor-secrets-{{ _pure_tenant_hash }}"}
+        - {kind: Role, api_version: rbac.authorization.k8s.io/v1,
+           name: "pure-vendor-secrets-{{ _pure_tenant_hash }}"}
+        - {kind: ServiceAccount, api_version: v1,
+           name: "{{ pure_storage_controller_service_account }}-{{ _pure_tenant_hash }}"}
       loop_control:
         label: "{{ item.kind }}"
       register: _pure_teardown_controller_delete
@@ -189,4 +199,5 @@
         _pure_teardown_realm_name: ""
         _pure_realm_lease_name: ""
         _pure_secret_existed: false
+        _pure_tenant_hash: ""
       no_log: true

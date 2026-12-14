@@ -351,13 +351,13 @@ PURECSIEOF
   # Per-tenant Pure controller fixture: setup.yaml now creates a Deployment and
   # Service in osac-csi-backends and waits for the controller to become ready.
   kubectl create namespace osac-csi-backends || true
-  kubectl -n osac-csi-backends create serviceaccount pure-vendor-sa || true
 
   # The driver's controller-runtime cache watches PersistentVolumes and other
   # cluster-scoped resources at startup. The csi-backends chart normally owns
   # this RBAC, but this fixture installs no chart, so mirror its ClusterRole
-  # (osac-csi-driver/charts/csi-backends/templates/pure-controller.yaml) and the
-  # namespace-scoped Secret role here. Without it the controller never starts.
+  # (osac-csi-driver/charts/csi-backends/templates/pure-controller.yaml) and
+  # bind it to the namespace ServiceAccount group. setup.yaml creates the
+  # per-tenant ServiceAccount and its resourceNames-scoped Secret Role.
   kubectl apply -f - <<'EOF'
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -397,36 +397,12 @@ kind: ClusterRoleBinding
 metadata:
   name: osac-tests-pure-vendor
 subjects:
-  - kind: ServiceAccount
-    name: pure-vendor-sa
-    namespace: osac-csi-backends
+  - kind: Group
+    name: system:serviceaccounts:osac-csi-backends
+    apiGroup: rbac.authorization.k8s.io
 roleRef:
   kind: ClusterRole
   name: osac-tests-pure-vendor
-  apiGroup: rbac.authorization.k8s.io
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
-metadata:
-  name: osac-tests-pure-vendor-secrets
-  namespace: osac-csi-backends
-rules:
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["get", "list", "watch"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
-metadata:
-  name: osac-tests-pure-vendor-secrets
-  namespace: osac-csi-backends
-subjects:
-  - kind: ServiceAccount
-    name: pure-vendor-sa
-    namespace: osac-csi-backends
-roleRef:
-  kind: Role
-  name: osac-tests-pure-vendor-secrets
   apiGroup: rbac.authorization.k8s.io
 EOF
 

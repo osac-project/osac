@@ -450,6 +450,10 @@
       ansible.builtin.set_fact:
         _pure_tenant_hash: "{{ (tenant_name | hash('sha256'))[:16] | lower }}"
         _pure_controller_name: "pure-csi-{{ (tenant_name | hash('sha256'))[:16] | lower }}"
+        _pure_controller_service_account: >-
+          {{ pure_storage_controller_service_account }}-{{ (tenant_name | hash('sha256'))[:16] | lower }}
+        _pure_controller_secret_role: >-
+          pure-vendor-secrets-{{ (tenant_name | hash('sha256'))[:16] | lower }}
 
     # OpenShift assigns runAsUser/fsGroup from the namespace range of its SCC
     # and rejects pods that pin a UID outside it, so the numeric values are
@@ -479,6 +483,78 @@
                    'fsGroup': 65534} }}
 
     # ── Create per-tenant Portworx controller ──
+    # Each controller gets its own identity. The Role is limited by
+    # resourceNames to that tenant's px-pure-secret, so a compromised
+    # controller cannot read another tenant's Realm credentials. The
+    # namespace group binding for cluster-scoped resources lives in the
+    # csi-backends chart.
+    - name: Create a ServiceAccount for the tenant controller
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: "{{ _pure_controller_service_account }}"
+            namespace: "{{ pure_storage_backends_namespace }}"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+              osac.openshift.io/storage-provider: pure
+              osac.openshift.io/tenant: "{{ tenant_name }}"
+              osac.openshift.io/storage-backend-id: "{{ _pure_backend_id }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+
+    - name: Create a Secret-scoped Role for the tenant controller
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: Role
+          metadata:
+            name: "{{ _pure_controller_secret_role }}"
+            namespace: "{{ pure_storage_backends_namespace }}"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+              osac.openshift.io/storage-provider: pure
+              osac.openshift.io/tenant: "{{ tenant_name }}"
+              osac.openshift.io/storage-backend-id: "{{ _pure_backend_id }}"
+          rules:
+            - apiGroups: [""]
+              resources: ["secrets"]
+              resourceNames: ["px-pure-secret-{{ _pure_tenant_hash }}"]
+              verbs: ["get", "list", "watch"]
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+
+    - name: Bind the Secret-scoped Role to the tenant controller
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: "{{ _pure_controller_secret_role }}"
+            namespace: "{{ pure_storage_backends_namespace }}"
+            labels:
+              app.kubernetes.io/managed-by: osac-aap
+              osac.openshift.io/storage-provider: pure
+              osac.openshift.io/tenant: "{{ tenant_name }}"
+              osac.openshift.io/storage-backend-id: "{{ _pure_backend_id }}"
+          subjects:
+            - kind: ServiceAccount
+              name: "{{ _pure_controller_service_account }}"
+              namespace: "{{ pure_storage_backends_namespace }}"
+          roleRef:
+            kind: Role
+            name: "{{ _pure_controller_secret_role }}"
+            apiGroup: rbac.authorization.k8s.io
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+
     - name: Create px-pure-secret for tenant controller
       kubernetes.core.k8s:
         state: present
@@ -540,7 +616,7 @@
                   # The hash is not reversible and never exposes the token.
                   osac.openshift.io/credential-hash: "{{ (_pure_api_token | hash('sha256'))[:16] }}"
               spec:
-                serviceAccountName: "{{ pure_storage_controller_service_account }}"
+                serviceAccountName: "{{ _pure_controller_service_account }}"
                 securityContext: "{{ _pure_controller_pod_security_context }}"
                 containers:
                   - name: pure-csi-controller
@@ -797,6 +873,31 @@
           kubeconfig: "{{ none }}"
       ignore_errors: true  # noqa: ignore-errors
 
+    - name: Rollback - delete per-tenant controller RBAC
+      when:
+        - not (_pure_secret_preexisting | default(false) | bool)
+        - _pure_tenant_hash is defined
+        - _pure_tenant_hash | length > 0
+      kubernetes.core.k8s:
+        state: absent
+        api_version: "{{ item.api_version }}"
+        kind: "{{ item.kind }}"
+        name: "{{ item.name }}"
+        namespace: "{{ pure_storage_backends_namespace }}"
+      loop:
+        - {kind: RoleBinding, api_version: rbac.authorization.k8s.io/v1,
+           name: "pure-vendor-secrets-{{ _pure_tenant_hash }}"}
+        - {kind: Role, api_version: rbac.authorization.k8s.io/v1,
+           name: "pure-vendor-secrets-{{ _pure_tenant_hash }}"}
+        - {kind: ServiceAccount, api_version: v1,
+           name: "{{ pure_storage_controller_service_account }}-{{ _pure_tenant_hash }}"}
+      loop_control:
+        label: "{{ item.kind }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      ignore_errors: true  # noqa: ignore-errors
+
     - name: Rollback - delete px-pure-secret
       when:
         - not (_pure_secret_preexisting | default(false) | bool)
@@ -923,6 +1024,8 @@
         _pure_hub_secret_created_this_run: false
         _pure_tenant_hash: ""
         _pure_controller_name: ""
+        _pure_controller_service_account: ""
+        _pure_controller_secret_role: ""
         _pure_csi_controller_endpoint: ""
       no_log: true
 

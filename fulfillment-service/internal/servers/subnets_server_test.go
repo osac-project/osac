@@ -16,9 +16,12 @@ package servers
 import (
 	"fmt"
 
+	"buf.build/go/protovalidate"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	grpccodes "google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
@@ -202,6 +205,50 @@ var _ = Describe("Subnets server", func() {
 			object := response.GetObject()
 			Expect(object).ToNot(BeNil())
 			Expect(object.GetId()).ToNot(BeEmpty())
+		})
+
+		It("rejects an undefined address assignment at validation", func() {
+			validator, err := protovalidate.New()
+			Expect(err).ToNot(HaveOccurred())
+			object := publicv1.Subnet_builder{
+				Spec: publicv1.SubnetSpec_builder{
+					Ipv4Cidr:              new("10.0.4.0/24"),
+					Ipv4AddressAssignment: publicv1.SubnetIPv4AddressAssignment(99),
+				}.Build(),
+			}.Build()
+			Expect(validator.Validate(object)).ToNot(Succeed())
+		})
+
+		It("rejects static addressing until it is supported", func() {
+			response, err := server.Create(ctx, publicv1.SubnetsCreateRequest_builder{
+				Object: publicv1.Subnet_builder{
+					Metadata: publicv1.Metadata_builder{Name: "static-subnet"}.Build(),
+					Spec: publicv1.SubnetSpec_builder{
+						VirtualNetwork:        publicv1.VirtualNetworkLocalReference_builder{Id: virtualNetworkID}.Build(),
+						Ipv4Cidr:              new("10.0.2.0/24"),
+						Ipv4AddressAssignment: publicv1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC,
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(response).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(err.Error()).To(ContainSubstring("static addressing is not supported yet"))
+		})
+
+		It("rejects host routes until they are supported", func() {
+			response, err := server.Create(ctx, publicv1.SubnetsCreateRequest_builder{
+				Object: publicv1.Subnet_builder{
+					Metadata: publicv1.Metadata_builder{Name: "routed-subnet"}.Build(),
+					Spec: publicv1.SubnetSpec_builder{
+						VirtualNetwork: publicv1.VirtualNetworkLocalReference_builder{Id: virtualNetworkID}.Build(),
+						Ipv4Cidr:       new("10.0.3.0/24"),
+						Ipv4HostRoutes: []string{"10.0.0.0/16"},
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(response).To(BeNil())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(err.Error()).To(ContainSubstring("host routes are not supported yet"))
 		})
 
 		It("List objects", func() {

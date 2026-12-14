@@ -1062,6 +1062,18 @@ func sameImmutableSSHKeyReference(
 	return candidate.GetName() != "" && existing.GetName() == candidate.GetName()
 }
 
+// rejectUnsupportedAttachmentAddresses rejects a static address on a network attachment, naming the attachment.
+// Static addressing arrives with the later story; both the create and update paths reject it here.
+func rejectUnsupportedAttachmentAddresses(attachments []*privatev1.ComputeNetworkAttachment) error {
+	for i, attachment := range attachments {
+		if attachment != nil && attachment.GetIpv4Address() != "" {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"spec.network_attachments[%d].ipv4_address: setting a static address is not supported yet", i)
+		}
+	}
+	return nil
+}
+
 // validateComputeNetworkAttachmentsImmutability rejects changes to the complete
 // network attachment spec after creation.
 func validateComputeNetworkAttachmentsImmutability(
@@ -1094,7 +1106,14 @@ func validateComputeNetworkAttachmentsImmutability(
 		)
 	}
 
+	if err := rejectUnsupportedAttachmentAddresses(newAttachments); err != nil {
+		return err
+	}
 	for i := range existingAttachments {
+		if existingAttachments[i].GetIpv4Address() != "" {
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
+				"cannot change network_attachments[%d].ipv4_address: ipv4_address is immutable", i)
+		}
 		existingSubnet := existingAttachments[i].GetSubnet()
 		newSubnet := newAttachments[i].GetSubnet()
 		if refKey(existingSubnet) != refKey(newSubnet) {
@@ -1256,6 +1275,9 @@ func (s *PrivateComputeInstancesServer) resolveNetworkAttachments(ctx context.Co
 	attachments := spec.GetNetworkAttachments()
 	if len(attachments) > 1 {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "at most one network attachment is supported")
+	}
+	if err := rejectUnsupportedAttachmentAddresses(attachments); err != nil {
+		return err
 	}
 	attachment := &privatev1.ComputeNetworkAttachment{}
 	if len(attachments) == 1 && attachments[0] != nil {

@@ -72,6 +72,26 @@ message VirtualNetworkSpec {
   // Reserved field numbers for removed fields (do not reuse).
   reserved 2, 3, 4;
   reserved "ipv6_cidr", "region", "network_class";
+
+  // Which VM interfaces the Subnets of this network serve. Immutable after creation. Unspecified is stored as
+  // primary. A secondary-role network serves VM interfaces without a default route, NAT or external IP, and is
+  // available only when the deployment offers secondary interfaces.
+  VirtualNetworkInterfaceRole interface_role = 5 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (buf.validate.field).enum = {defined_only: true}
+  ];
+}
+
+// The VM interfaces that the Subnets of a VirtualNetwork serve.
+enum VirtualNetworkInterfaceRole {
+  // Not specified; stored as primary.
+  VIRTUAL_NETWORK_INTERFACE_ROLE_UNSPECIFIED = 0;
+
+  // The interface that carries the VM's default route.
+  VIRTUAL_NETWORK_INTERFACE_ROLE_PRIMARY = 1;
+
+  // An additional interface without a default route.
+  VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY = 2;
 }
 
 // Represents the current operational state of a VirtualNetwork.

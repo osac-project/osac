@@ -41,18 +41,32 @@ const (
 // Cmd creates the command that estimates a selected configuration.
 func Cmd() *cobra.Command {
 	runner := &runnerContext{format: formatTable}
-	command := &cobra.Command{
-		Use:     "priceestimate [FLAG...]",
-		Aliases: []string{string(proto.MessageName((*publicv1.PriceEstimate)(nil)))},
-		Short:   shortHelp,
-		Long:    longHelp,
-		Example: example,
-		Args:    cobra.NoArgs,
-		RunE:    runner.run,
+	result := &cobra.Command{
+		Use:                   "priceestimate [FLAG...]",
+		Aliases:               []string{string(proto.MessageName((*publicv1.PriceEstimate)(nil)))},
+		Short:                 shortHelp,
+		Long:                  longHelp,
+		Example:               example,
+		DisableFlagsInUseLine: true,
+		Args:                  cobra.NoArgs,
+		RunE:                  runner.run,
 	}
-	command.Flags().StringVarP(&runner.filename, "filename", "f", "", filenameFlagHelp)
-	command.Flags().StringVarP(&runner.format, "output", "o", formatTable, outputFlagHelp)
-	return command
+	flags := result.Flags()
+	flags.StringVarP(
+		&runner.filename,
+		"filename",
+		"f",
+		"",
+		filenameFlagHelp,
+	)
+	flags.StringVarP(
+		&runner.format,
+		"output",
+		"o",
+		formatTable,
+		outputFlagHelp,
+	)
+	return result
 }
 
 type runnerContext struct {

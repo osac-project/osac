@@ -702,6 +702,26 @@ var _ = Describe("validateTenant", func() {
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("tenant"))
 	})
+
+	It("records FAILED with the exact tenant message when update runs without a tenant", func() {
+		t := &task{
+			r: &function{logger: logger},
+			volume: privatev1.Volume_builder{
+				Id: "vol-without-tenant",
+				Metadata: privatev1.Metadata_builder{
+					Finalizers: []string{finalizers.Controller},
+					Tenant:     "",
+				}.Build(),
+			}.Build(),
+		}
+
+		Expect(t.update(context.Background())).To(Succeed())
+		Expect(t.volume.GetStatus().GetState()).To(
+			Equal(privatev1.VolumeState_VOLUME_STATE_FAILED))
+		// The guard's message is recorded byte-identically: the "terminal error: "
+		// prefix must not leak into the tenant-visible status message.
+		Expect(t.volume.GetStatus().GetMessage()).To(Equal("volume must have a tenant assigned"))
+	})
 })
 
 var _ = Describe("addFinalizer", func() {

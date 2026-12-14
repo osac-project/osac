@@ -308,9 +308,9 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 	}
 
 	if reconcileErr != nil {
-		// Return the write error too, so the reconciler loop can retry a conflict.
 		if updateErr != nil {
-			return errors.Join(reconcileErr, updateErr)
+			// The status save did not land; retry so the recorded state is persisted.
+			return errors.Join(controllers.TerminalCause(reconcileErr), updateErr)
 		}
 		return reconcileErr
 	}

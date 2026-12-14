@@ -622,6 +622,9 @@ func (c *Reconciler[O]) conflictLogLevel(id string) slog.Level {
 // retried. Errors that carry their own retry interval keep it. Any other error is retried after defaultRetryDelay
 // with the per-object exponential backoff.
 func (c *Reconciler[O]) requeue(ctx context.Context, object O, err error) {
+	if err == nil {
+		return
+	}
 	if ctx.Err() != nil {
 		return
 	}

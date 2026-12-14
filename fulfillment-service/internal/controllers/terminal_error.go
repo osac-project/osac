@@ -31,7 +31,10 @@ func IsTerminal(err error) bool {
 
 // TerminalCause returns the error a TerminalError wraps, or err itself when it
 // is not terminal. Reconcilers that record err.Error() into a status field use
-// this to keep the recorded text free of TerminalError's prefix.
+// this to keep the recorded text free of TerminalError's prefix. It returns the
+// cause of the first terminal error found: for fmt.Errorf("ctx: %w",
+// TerminalError(x)) it returns x, dropping the "ctx:" prefix, and inside an
+// errors.Join it returns that member's cause, dropping its siblings.
 func TerminalCause(err error) error {
 	var terminal *terminalError
 	if errors.As(err, &terminal) {
@@ -57,6 +60,6 @@ func (te *terminalError) Error() string {
 }
 
 func (te *terminalError) Is(target error) bool {
-	tp := &terminalError{}
-	return errors.As(target, &tp)
+	_, ok := target.(*terminalError)
+	return ok
 }

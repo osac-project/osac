@@ -174,7 +174,9 @@ func (t *task) update(ctx context.Context) error {
 	t.setDefaults()
 
 	if err := t.validateTenant(); err != nil {
-		t.setFailed(err)
+		// Record the cause so the status message keeps its exact text, free of
+		// TerminalError's prefix.
+		t.setFailed(controllers.TerminalCause(err))
 		return nil
 	}
 

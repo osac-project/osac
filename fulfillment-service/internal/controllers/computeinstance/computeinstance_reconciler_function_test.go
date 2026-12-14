@@ -4801,4 +4801,37 @@ var _ = Describe("terminal error classification", func() {
 		Expect(err).To(MatchError(ContainSubstring("user_data_source.secret must have an id")))
 		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
+
+	It("retries a status save that failed after a terminal reconcile failure", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		computeInstancesClient := NewMockComputeInstancesClient(ctrl)
+		computeInstancesClient.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, _ *privatev1.ComputeInstancesUpdateRequest, _ ...grpc.CallOption) (*privatev1.ComputeInstancesUpdateResponse, error) {
+				return nil, status.Error(codes.Aborted, "object has been modified")
+			})
+		f := &function{
+			logger:                 logger,
+			hubCache:               controllers.NewMockHubCache(ctrl),
+			computeInstancesClient: computeInstancesClient,
+			maskCalculator:         masks.NewCalculator().Build(),
+		}
+		computeInstance := privatev1.ComputeInstance_builder{
+			Id: "ci-status-save-conflict",
+			Metadata: privatev1.Metadata_builder{
+				Finalizers: []string{finalizers.Controller},
+				Tenant:     "",
+			}.Build(),
+		}.Build()
+
+		err := f.run(context.Background(), computeInstance)
+
+		// The FAILED status did not persist, so the returned error must stay
+		// retryable even though the reconcile failure itself is terminal.
+		Expect(err).To(HaveOccurred())
+		Expect(controllers.IsTerminal(err)).To(BeFalse())
+		Expect(computeInstance.GetStatus().GetState()).To(
+			Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_FAILED))
+	})
 })

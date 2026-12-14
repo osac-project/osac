@@ -300,6 +300,25 @@ func TestReconcilerDoesNotRequeueTerminalErrors(t *testing.T) {
 	}
 }
 
+func TestReconcilerDoesNotRequeueNilErrors(t *testing.T) {
+	RegisterTestingT(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	object := privatev1.VirtualNetwork_builder{Id: "vn-1"}.Build()
+	reconciler := &Reconciler[*privatev1.VirtualNetwork]{objectChannel: make(chan *privatev1.VirtualNetwork)}
+	defer reconciler.stopRetries()
+
+	reconciler.requeue(ctx, object, nil)
+
+	// The window must exceed the default retry delay, so a missing nil check would show.
+	select {
+	case <-reconciler.objectChannel:
+		t.Fatal("unexpectedly requeued a nil error")
+	case <-time.After(1500 * time.Millisecond):
+	}
+}
+
 func TestReconcilerCancelsPendingRetryAfterSuccess(t *testing.T) {
 	RegisterTestingT(t)
 

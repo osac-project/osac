@@ -44,6 +44,15 @@ var _ = Describe("TerminalError", func() {
 		Expect(controllers.IsTerminal(errors.Join(controllers.TerminalError(cause), errors.New("other")))).To(BeTrue())
 	})
 
+	It("matches only a terminal target, not one wrapped inside the target", func() {
+		// controller-runtime's TerminalError.Is only accepts a direct
+		// *TerminalError target; a terminal error wrapped in the target must not
+		// match, or errors.Is would report equality for unrelated terminal errors.
+		source := controllers.TerminalError(errors.New("bad state"))
+		Expect(errors.Is(source, controllers.TerminalError(nil))).To(BeTrue())
+		Expect(errors.Is(source, fmt.Errorf("ctx: %w", controllers.TerminalError(errors.New("other"))))).To(BeFalse())
+	})
+
 	It("does not mark ordinary errors", func() {
 		Expect(controllers.IsTerminal(errors.New("boom"))).To(BeFalse())
 		Expect(controllers.IsTerminal(controllers.RequeueAfter(errors.New("boom"), time.Second))).To(BeFalse())

@@ -10,7 +10,7 @@ compliance with the License. You may obtain a copy of the License at
 package schema
 
 // SchemaVersion is the current version of the metering event schema.
-const SchemaVersion = "v1"
+const SchemaVersion = "v2"
 
 const (
 	UsageSemanticsInterval   = "interval"

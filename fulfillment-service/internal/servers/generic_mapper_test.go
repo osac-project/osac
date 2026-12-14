@@ -688,6 +688,14 @@ var _ = Describe("Generic mapper", func() {
 				shouldRedact: true,
 			},
 			{
+				name:        "tenant reserved project descendant",
+				ownerTenant: "acme",
+				reference: privatev1.SecretReference_builder{
+					Id: "reserved-descendant-secret-id", Name: "nested-secret", Project: "system.workloads",
+				}.Build(),
+				shouldRedact: true,
+			},
+			{
 				name:        "shared project with the same name",
 				ownerTenant: "acme",
 				reference: privatev1.SecretReference_builder{

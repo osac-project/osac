@@ -299,12 +299,10 @@ var _ = Describe("Events server visibility", Ordered, func() {
 		return mock
 	}
 
-	makeTenancyWithSystemProjectsHidden := func(tenant string) *auth.MockTenancyLogic {
-		visibility, err := auth.NewVisibility().SetTotal(true).SetSystemProjectsHidden(true).Build()
-		Expect(err).ToNot(HaveOccurred())
+	makePlatformTenancy := func() *auth.MockTenancyLogic {
 		mock := auth.NewMockTenancyLogic(ctrl)
-		mock.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(tenant, nil).AnyTimes()
-		mock.EXPECT().DetermineVisibility(gomock.Any()).Return(visibility, nil).AnyTimes()
+		mock.EXPECT().DetermineDefaultTenant(gomock.Any()).Return(auth.SystemTenant, nil).AnyTimes()
+		mock.EXPECT().DetermineVisibility(gomock.Any()).Return(auth.TotalVisibility(), nil).AnyTimes()
 		return mock
 	}
 
@@ -499,11 +497,12 @@ var _ = Describe("Events server visibility", Ordered, func() {
 	})
 
 	It("suppresses reserved-project events while delivering same-partition visible controls in order", func() {
-		server, client := startServer(makeTenancyWithSystemProjectsHidden("tenant-a"))
+		server, client := startServer(makeTenancyWithProject("tenant-a", "apps"))
 		collector, cancel := startWatch(server, client)
 		defer cancel()
 
 		reservedProjectID := uuid.New()
+		reservedDescendantID := uuid.New()
 		protectedID := uuid.New()
 		systemTenantID := uuid.New()
 		firstControlID := uuid.New()
@@ -523,6 +522,13 @@ var _ = Describe("Events server visibility", Ordered, func() {
 			Cluster: privatev1.Cluster_builder{
 				Id:       uuid.New(),
 				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a", Project: "system"}.Build(),
+			}.Build(),
+		}.Build())
+		sendEvent(privatev1.Event_builder{
+			Id: reservedDescendantID, Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a", Project: "system.workloads"}.Build(),
 			}.Build(),
 		}.Build())
 		// The production publisher routes this payload to the system topic, which
@@ -556,6 +562,48 @@ var _ = Describe("Events server visibility", Ordered, func() {
 		Consistently(collector.Events, time.Second).Should(HaveLen(2))
 	})
 
+	It("uses total Visibility for system-tenant events and still redacts protected Secret references", func() {
+		server, client := startServer(makePlatformTenancy())
+		server.mapper.secretReferenceBatchLookup = func(
+			_ context.Context,
+			requests []secretReferenceLookupRequest,
+		) (map[secretReferenceLookupRequest]secretReferenceLookupResult, error) {
+			results := make(map[secretReferenceLookupRequest]secretReferenceLookupResult, len(requests))
+			for _, request := range requests {
+				results[request] = secretReferenceLookupResult{resolved: &references.ResolvedRef{
+					ID: request.id, Name: request.name, Tenant: request.tenant, Project: request.project,
+				}}
+			}
+			return results, nil
+		}
+		collector, cancel := startWatch(server, client)
+		defer cancel()
+
+		eventID := uuid.New()
+		sendEventToTopic(privatev1.Event_builder{
+			Id: eventID, Type: privatev1.EventType_EVENT_TYPE_OBJECT_CREATED,
+			Cluster: privatev1.Cluster_builder{
+				Id:       uuid.New(),
+				Metadata: privatev1.Metadata_builder{Tenant: auth.SystemTenant}.Build(),
+				Spec: privatev1.ClusterSpec_builder{
+					SshKey: privatev1.SecretReference_builder{
+						Id: "reserved-secret-id", Name: "reserved-secret",
+						Tenant: "tenant-a", Project: "system",
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build(), auth.SystemTenant)
+
+		Eventually(collector.Events, 5*time.Second).Should(HaveLen(1))
+		platformEvent := collector.Events()[0]
+		Expect(platformEvent.GetId()).To(Equal(eventID))
+		Expect(platformEvent.GetCluster().GetMetadata().GetTenant()).To(Equal(auth.SystemTenant))
+		Expect(platformEvent.GetCluster().GetSpec().GetSshKey().GetId()).To(BeEmpty())
+		Expect(platformEvent.GetCluster().GetSpec().GetSshKey().GetName()).To(BeEmpty())
+		Expect(platformEvent.GetCluster().GetSpec().GetSshKey().GetTenant()).To(BeEmpty())
+		Expect(platformEvent.GetCluster().GetSpec().GetSshKey().GetProject()).To(BeEmpty())
+	})
+
 	It("redacts Secret references into the reserved project and built-in system tenant", func() {
 		server, client := startServer(makeTenancyWithProject("tenant-a", "apps"))
 		server.mapper.secretReferenceBatchLookup = func(
@@ -570,6 +618,10 @@ var _ = Describe("Events server visibility", Ordered, func() {
 				if request.id == "reserved-secret-id" {
 					resolved.Tenant = "tenant-a"
 					resolved.Project = "system"
+				}
+				if request.id == "reserved-descendant-secret-id" {
+					resolved.Tenant = "tenant-a"
+					resolved.Project = "system.workloads"
 				}
 				if request.id == "system-secret-id" {
 					resolved.Tenant = auth.SystemTenant
@@ -587,6 +639,9 @@ var _ = Describe("Events server visibility", Ordered, func() {
 				Id: "reserved-secret-id", Name: "reserved-secret", Project: "system",
 			}.Build(),
 			privatev1.SecretReference_builder{
+				Id: "reserved-descendant-secret-id", Name: "nested-secret", Project: "system.workloads",
+			}.Build(),
+			privatev1.SecretReference_builder{
 				Id: "system-secret-id", Name: "system-secret", Project: "internal", Tenant: auth.SystemTenant,
 			}.Build(),
 		} {
@@ -602,7 +657,7 @@ var _ = Describe("Events server visibility", Ordered, func() {
 
 		Eventually(func() bool { return collector.Err() != nil || len(collector.Events()) > 0 }, 5*time.Second).Should(BeTrue())
 		Expect(collector.Err()).ToNot(HaveOccurred())
-		Eventually(collector.Events, 5*time.Second).Should(HaveLen(2))
+		Eventually(collector.Events, 5*time.Second).Should(HaveLen(3))
 		for _, event := range collector.Events() {
 			Expect(event.GetCluster().GetSpec().GetSshKey()).ToNot(BeNil())
 			Expect(event.GetCluster().GetSpec().GetSshKey().GetId()).To(BeEmpty())

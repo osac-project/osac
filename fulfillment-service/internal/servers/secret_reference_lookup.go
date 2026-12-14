@@ -114,8 +114,7 @@ func newSecretReferenceLookup(
 			return nil, errSecretReferenceMetadataNotFound
 		}
 
-		protected := resolved.Tenant == auth.SystemTenant ||
-			auth.IsInReservedSystemProjectScope(resolved.Tenant, resolved.Project)
+		protected := isProtectedSecretScope(resolved.Tenant, resolved.Project)
 		if !protected && !visibility.IsProjectVisible(resolved.Tenant, resolved.Project) {
 			return nil, errSecretReferenceOutsideVisibility
 		}
@@ -217,8 +216,7 @@ func newSecretReferenceBatchLookup(tenancy auth.TenancyLogic) (secretReferenceBa
 				result.err = errSecretReferenceMetadataNotFound
 			case 1:
 				result.resolved = matches[0]
-				protected := result.resolved.Tenant == auth.SystemTenant ||
-					auth.IsInReservedSystemProjectScope(result.resolved.Tenant, result.resolved.Project)
+				protected := isProtectedSecretScope(result.resolved.Tenant, result.resolved.Project)
 				if !protected && !visibility.IsProjectVisible(result.resolved.Tenant, result.resolved.Project) {
 					result.resolved = nil
 					result.err = errSecretReferenceOutsideVisibility

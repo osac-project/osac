@@ -30,7 +30,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Events Watch protected Secret visibility", Label("secrets"), func() {
+var _ = Describe("Events Watch protected Secret visibility", Label("secrets", "area:core"), func() {
 	It("suppresses protected events and delivers visible controls in order", func(ctx context.Context) {
 		tenantName := "watch-" + uuid.New()[24:]
 		username := "watch-" + uuid.New()[24:]
@@ -243,6 +243,8 @@ var _ = Describe("Events Watch protected Secret visibility", Label("secrets"), f
 		}{
 			{id: controlProjectID, kind: "project", eventType: publicv1.EventType_EVENT_TYPE_OBJECT_CREATED},
 			{id: visibleSecretID, kind: "secret", eventType: publicv1.EventType_EVENT_TYPE_OBJECT_CREATED},
+			{id: visibleSecretID, kind: "secret", eventType: publicv1.EventType_EVENT_TYPE_OBJECT_UPDATED},
+			// Deletion first emits an update carrying the deletion timestamp, then the final delete event.
 			{id: visibleSecretID, kind: "secret", eventType: publicv1.EventType_EVENT_TYPE_OBJECT_UPDATED},
 			{id: visibleSecretID, kind: "secret", eventType: publicv1.EventType_EVENT_TYPE_OBJECT_DELETED},
 		}

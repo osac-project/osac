@@ -1026,15 +1026,17 @@ var _ = Describe("Generic server", func() {
 
 var _ = Describe("Generic server protected Secret references", func() {
 	var (
-		server        *GenericServer[*privatev1.ClusterTemplate]
-		publicServer  *ClusterTemplatesServer
-		protectedRef  *privatev1.SecretReference
-		ordinaryRef   *privatev1.SecretReference
-		protectedID   = "protected-secret-reference-id"
-		ordinaryID    = "ordinary-secret-reference-id"
-		systemID      = "system-tenant-secret-reference-id"
-		protectedName = "protected-secret-reference-name"
-		systemName    = "system-tenant-secret-reference-name"
+		server         *GenericServer[*privatev1.ClusterTemplate]
+		publicServer   *ClusterTemplatesServer
+		protectedRef   *privatev1.SecretReference
+		ordinaryRef    *privatev1.SecretReference
+		protectedID    = "protected-secret-reference-id"
+		ordinaryID     = "ordinary-secret-reference-id"
+		systemID       = "system-tenant-secret-reference-id"
+		descendantID   = "reserved-descendant-secret-reference-id"
+		protectedName  = "protected-secret-reference-name"
+		systemName     = "system-tenant-secret-reference-name"
+		descendantName = "reserved-descendant-secret-reference-name"
 	)
 
 	BeforeEach(func() {
@@ -1073,6 +1075,13 @@ var _ = Describe("Generic server protected Secret references", func() {
 			}.Build(),
 		}.Build()).Do(ctx)
 		Expect(err).ToNot(HaveOccurred())
+		_, err = projectsDAO.Create().SetObject(privatev1.Project_builder{
+			Id: "test-tenant-system-workloads-project",
+			Metadata: privatev1.Metadata_builder{
+				Name: "system.workloads", Tenant: testTenant,
+			}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
 
 		secretsDAO, err := dao.NewGenericDAO[*privatev1.Secret]().
 			SetLogger(logger).
@@ -1084,6 +1093,13 @@ var _ = Describe("Generic server protected Secret references", func() {
 				Id: protectedID,
 				Metadata: privatev1.Metadata_builder{
 					Name: protectedName, Tenant: testTenant, Project: "system",
+				}.Build(),
+				Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			}.Build(),
+			privatev1.Secret_builder{
+				Id: descendantID,
+				Metadata: privatev1.Metadata_builder{
+					Name: descendantName, Tenant: testTenant, Project: "system.workloads",
 				}.Build(),
 				Type: privatev1.SecretType_SECRET_TYPE_OPAQUE,
 			}.Build(),
@@ -1114,7 +1130,9 @@ var _ = Describe("Generic server protected Secret references", func() {
 		}.Build()
 	})
 
-	It("returns zero items and total when filtering by a protected Secret ID", func() {
+	It("redacts protected Secret references and filters their IDs even with total caller visibility", func() {
+		// The suite tenancy grants TotalVisibility, so protected Secret redaction is
+		// independent of whether the caller may otherwise see the target resource.
 		_, err := server.dao.Create().SetObject(privatev1.ClusterTemplate_builder{
 			Id: "protected-secret-reference-filter",
 			Metadata: privatev1.Metadata_builder{
@@ -1143,6 +1161,33 @@ var _ = Describe("Generic server protected Secret references", func() {
 		Expect(protectedResponse.GetItems()).To(BeEmpty())
 		Expect(protectedResponse.GetSize()).To(Equal(int32(0)))
 		Expect(protectedResponse.GetTotal()).To(Equal(int32(0)))
+
+		descendantFilter := "this.spec_defaults.ssh_key.id == '" + descendantID + "'"
+		descendantResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+			Filter: &descendantFilter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(descendantResponse.GetItems()).To(BeEmpty())
+		Expect(descendantResponse.GetSize()).To(BeZero())
+		Expect(descendantResponse.GetTotal()).To(BeZero())
+
+		parenthesizedProtectedFilter := "(this.spec_defaults.ssh_key.id) == ('" + protectedID + "')"
+		parenthesizedProtectedResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+			Filter: &parenthesizedProtectedFilter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(parenthesizedProtectedResponse.GetItems()).To(BeEmpty())
+		Expect(parenthesizedProtectedResponse.GetSize()).To(BeZero())
+		Expect(parenthesizedProtectedResponse.GetTotal()).To(BeZero())
+
+		spacedParenthesizedProtectedFilter := "( ( this.spec_defaults.ssh_key.id ) ) == ( '" + protectedID + "' )"
+		spacedParenthesizedProtectedResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+			Filter: &spacedParenthesizedProtectedFilter,
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(spacedParenthesizedProtectedResponse.GetItems()).To(BeEmpty())
+		Expect(spacedParenthesizedProtectedResponse.GetSize()).To(BeZero())
+		Expect(spacedParenthesizedProtectedResponse.GetTotal()).To(BeZero())
 
 		protectedConjunction := "this.spec_defaults.ssh_key.id == '" + protectedID +
 			"' && this.metadata.name == 'protected-secret-reference-filter'"
@@ -1266,6 +1311,8 @@ var _ = Describe("Generic server protected Secret references", func() {
 		}{
 			{name: "ID", ref: privatev1.SecretReference_builder{Id: protectedID}.Build()},
 			{name: "name", ref: privatev1.SecretReference_builder{Name: protectedName, Project: "system"}.Build()},
+			{name: "descendant-ID", ref: privatev1.SecretReference_builder{Id: descendantID, Project: "system.workloads"}.Build()},
+			{name: "descendant-name", ref: privatev1.SecretReference_builder{Name: descendantName, Project: "system.workloads"}.Build()},
 			{name: "missing ID", ref: privatev1.SecretReference_builder{Id: "missing-secret-attachment-id"}.Build()},
 		} {
 			By(testCase.name)
@@ -1273,7 +1320,11 @@ var _ = Describe("Generic server protected Secret references", func() {
 			switch testCase.name {
 			case "ID", "missing ID":
 				reference = publicv1.SecretReference_builder{Id: testCase.ref.GetId()}.Build()
-			case "name":
+			case "descendant-ID":
+				reference = publicv1.SecretReference_builder{
+					Id: testCase.ref.GetId(), Project: testCase.ref.GetProject(),
+				}.Build()
+			case "name", "descendant-name":
 				reference = publicv1.SecretReference_builder{Name: testCase.ref.GetName(), Project: testCase.ref.GetProject()}.Build()
 			}
 			response, err := publicServer.Create(ctx, publicv1.ClusterTemplatesCreateRequest_builder{
@@ -1292,6 +1343,9 @@ var _ = Describe("Generic server protected Secret references", func() {
 			Expect(status.Convert(err).Message()).ToNot(ContainSubstring(protectedName))
 			if referenceID := testCase.ref.GetId(); referenceID != "" {
 				Expect(status.Convert(err).Message()).ToNot(ContainSubstring(referenceID))
+			}
+			if referenceName := testCase.ref.GetName(); referenceName != "" {
+				Expect(status.Convert(err).Message()).ToNot(ContainSubstring(referenceName))
 			}
 		}
 

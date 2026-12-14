@@ -503,7 +503,7 @@ func (s *eventsServerSubscription) processMessage(message *sarama.ConsumerMessag
 		return nil
 	}
 	metadata := s.server.extractMetadata(s.ctx, private)
-	if metadata == nil || metadata.GetTenant() == auth.SystemTenant {
+	if metadata == nil {
 		return nil
 	}
 	if private.HasProject() && s.visibility.HidesSystemProjects() &&

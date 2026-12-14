@@ -515,7 +515,7 @@ func filterSystemTenantReferences(
 		scopeProject = ownerProject(message)
 	}
 	if message.Descriptor().Name() == "SecretLocalReference" &&
-		(scopeTenant == auth.SystemTenant || auth.IsInReservedSystemProjectScope(scopeTenant, scopeProject)) {
+		isProtectedSecretScope(scopeTenant, scopeProject) {
 		clearFullResourceReference(message)
 		return nil
 	}
@@ -620,7 +620,7 @@ func secretReferenceIsProtected(
 	}
 
 	project := reference.Get(fields.ByName("project")).String()
-	if tenant == auth.SystemTenant || auth.IsInReservedSystemProjectScope(tenant, project) {
+	if isProtectedSecretScope(tenant, project) {
 		return true, nil
 	}
 
@@ -657,8 +657,7 @@ func secretReferenceIsProtected(
 	if resolvedTenant == "" {
 		return false, errors.New("failed to resolve Secret reference metadata for public projection")
 	}
-	return resolvedTenant == auth.SystemTenant ||
-		auth.IsInReservedSystemProjectScope(resolvedTenant, resolvedProject), nil
+	return isProtectedSecretScope(resolvedTenant, resolvedProject), nil
 }
 
 type secretReferenceProjectionError struct {

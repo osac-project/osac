@@ -20,12 +20,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
-	"github.com/google/cel-go/cel"
 	"github.com/google/cel-go/common/ast"
 	"github.com/google/cel-go/common/operators"
-	celtypes "github.com/google/cel-go/common/types"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -37,6 +38,12 @@ import (
 )
 
 const publicSecretReferenceNotFoundMessage = "Secret was not found or is not visible in the selected project."
+
+// isProtectedSecretScope identifies Secret references that public responses redact,
+// regardless of whether the caller can see the referenced tenant resource.
+func isProtectedSecretScope(tenant, project string) bool {
+	return tenant == auth.SystemTenant || auth.IsInReservedSystemProjectScope(tenant, project)
+}
 
 func (s *GenericServer[O]) redactProtectedSecretReferenceIDFilters(ctx context.Context, filter string) (string, error) {
 	if filter == "" || s.filterDesc == nil {
@@ -83,8 +90,7 @@ func (s *GenericServer[O]) redactProtectedSecretReferenceIDFilters(ctx context.C
 		if result.resolved == nil {
 			return "", errors.New("failed to resolve Secret reference metadata for public filter")
 		}
-		if result.resolved.Tenant == auth.SystemTenant ||
-			auth.IsInReservedSystemProjectScope(result.resolved.Tenant, result.resolved.Project) {
+		if isProtectedSecretScope(result.resolved.Tenant, result.resolved.Project) {
 			protectedIDs[request.id] = struct{}{}
 		}
 	}
@@ -92,30 +98,27 @@ func (s *GenericServer[O]) redactProtectedSecretReferenceIDFilters(ctx context.C
 		return filter, nil
 	}
 
-	// Public projections redact protected reference IDs to empty strings. Rewrite each
-	// equality against one of those IDs to false before the DAO evaluates the filter,
-	// preserving other OR branches without allowing a hidden ID to affect results or totals.
-	rewritten := ast.Copy(parsed.NativeRep())
-	redactProtectedSecretReferenceIDEqualities(rewritten.Expr(), s.filterDesc, protectedIDs)
-	// Unparsing prefers the original source form of CEL macros. Redact those source
-	// expressions too, or the expanded-tree change would be lost during serialization.
-	for id, macroCall := range rewritten.SourceInfo().MacroCalls() {
-		redactProtectedSecretReferenceIDEqualities(macroCall, s.filterDesc, protectedIDs)
-		rewritten.SourceInfo().SetMacroCall(id, macroCall)
-	}
-	redactedFilter, err := cel.ExprToString(rewritten.Expr(), rewritten.SourceInfo())
-	if err != nil {
-		return "", fmt.Errorf("failed to redact protected Secret ID filter: %w", err)
-	}
-	return redactedFilter, nil
+	// Public projections redact protected reference IDs to empty strings. Replace
+	// each matching source expression with false before the DAO evaluates the filter,
+	// preserving other OR branches without exposing hidden IDs in results or totals.
+	return redactProtectedSecretReferenceIDEqualities(
+		filter, parsed.NativeRep().Expr(), parsed.NativeRep().SourceInfo(), s.filterDesc, protectedIDs,
+	)
 }
 
 func redactProtectedSecretReferenceIDEqualities(
+	filter string,
 	root ast.Expr,
+	sourceInfo *ast.SourceInfo,
 	descriptor protoreflect.MessageDescriptor,
 	protectedIDs map[string]struct{},
-) {
-	factory := ast.NewExprFactory()
+) (string, error) {
+	type sourceEdit struct {
+		start int
+		stop  int
+	}
+	var edits []sourceEdit
+	missingRange := false
 	ast.PreOrderVisit(root, ast.NewExprVisitor(func(expression ast.Expr) {
 		if expression.Kind() != ast.CallKind {
 			return
@@ -129,11 +132,203 @@ func redactProtectedSecretReferenceIDEqualities(
 			id, ok := secretReferenceIDStringLiteral(pair[0], pair[1], descriptor)
 			_, protected := protectedIDs[id]
 			if ok && (id == "" || protected) {
-				expression.SetKindCase(factory.NewLiteral(expression.ID(), celtypes.False))
+				if start, stop, found := secretReferenceIDEqualitySourceRange(
+					filter, expression, pair[0], pair[1], sourceInfo,
+				); found {
+					edits = append(edits, sourceEdit{start: start, stop: stop})
+				} else {
+					missingRange = true
+				}
 				return
 			}
 		}
 	}))
+	if missingRange {
+		return "", errors.New("failed to locate protected Secret ID filter expression")
+	}
+	if len(edits) == 0 {
+		return "", errors.New("failed to locate protected Secret ID filter expression")
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start > edits[j].start })
+	previousStart := len(filter) + 1
+	for _, edit := range edits {
+		if edit.start < 0 || edit.stop > len(filter) || edit.start >= edit.stop || edit.stop > previousStart {
+			return "", errors.New("invalid source range for protected Secret ID filter expression")
+		}
+		filter = filter[:edit.start] + "false" + filter[edit.stop:]
+		previousStart = edit.start
+	}
+	return filter, nil
+}
+
+func secretReferenceIDEqualitySourceRange(
+	filter string,
+	equality ast.Expr,
+	leftArg ast.Expr,
+	rightArg ast.Expr,
+	sourceInfo *ast.SourceInfo,
+) (start, stop int, ok bool) {
+	leftStart, leftStop, ok := secretReferenceExpressionSourceRange(filter, leftArg, sourceInfo)
+	if !ok {
+		return 0, 0, false
+	}
+	rightStart, rightStop, ok := secretReferenceExpressionSourceRange(filter, rightArg, sourceInfo)
+	if !ok {
+		return 0, 0, false
+	}
+	operatorRange, ok := sourceInfo.GetOffsetRange(equality.ID())
+	operatorStart, operatorStop := int(operatorRange.Start), int(operatorRange.Stop)
+	if !ok || operatorStart < 0 || operatorStop < operatorStart || operatorStop > len(filter) {
+		return 0, 0, false
+	}
+	if rightStart < leftStart {
+		leftStart, rightStart = rightStart, leftStart
+		leftStop, rightStop = rightStop, leftStop
+	}
+	if leftStop > int(operatorRange.Start) || rightStart < int(operatorRange.Stop) {
+		return 0, 0, false
+	}
+	start, stop = leftStart, rightStop
+
+	// Select expressions and literals exclude grouping parentheses from their source
+	// ranges. Consume parentheses that wrap either operand so replacing the comparison
+	// cannot leave an unmatched delimiter. Parentheses around the whole comparison
+	// remain outside the replacement and keep their original grouping.
+	leftOpenCount := trailingParenthesesBefore(filter, leftStart, '(')
+	leftCloseCount := parenthesesOnly(filter[leftStop:int(operatorRange.Start)], ')')
+	leftPairs := min(leftOpenCount, leftCloseCount)
+	if leftPairs > 0 {
+		start = trailingOpeningParenthesisStart(filter, leftStart, leftPairs)
+	}
+
+	rightOpenCount := parenthesesOnly(filter[int(operatorRange.Stop):rightStart], '(')
+	rightCloseCount := leadingParenthesesAfter(filter, rightStop, ')')
+	rightPairs := min(rightOpenCount, rightCloseCount)
+	if rightPairs > 0 {
+		stop = afterLeadingParentheses(filter, rightStop, rightPairs)
+	}
+	return start, stop, start >= 0 && start < stop && stop <= len(filter)
+}
+
+func secretReferenceExpressionSourceRange(
+	filter string,
+	expression ast.Expr,
+	sourceInfo *ast.SourceInfo,
+) (start, stop int, ok bool) {
+	switch expression.Kind() {
+	case ast.IdentKind, ast.LiteralKind:
+		range_, found := sourceInfo.GetOffsetRange(expression.ID())
+		if !found {
+			return 0, 0, false
+		}
+		start, stop = int(range_.Start), int(range_.Stop)
+		return start, stop, start >= 0 && start < stop && stop <= len(filter)
+	case ast.SelectKind:
+		selectExpr := expression.AsSelect()
+		if selectExpr.IsTestOnly() {
+			return 0, 0, false
+		}
+		start, _, ok = secretReferenceExpressionSourceRange(filter, selectExpr.Operand(), sourceInfo)
+		if !ok {
+			return 0, 0, false
+		}
+		range_, found := sourceInfo.GetOffsetRange(expression.ID())
+		if !found {
+			return 0, 0, false
+		}
+		// The parser records the dot as the SelectExpr's source range; the field
+		// name follows it in the original source.
+		selectOffset := int(range_.Stop)
+		if selectOffset < 0 || selectOffset > len(filter) {
+			return 0, 0, false
+		}
+		stop = selectOffset + len(selectExpr.FieldName())
+		return start, stop, stop <= len(filter)
+	default:
+		return 0, 0, false
+	}
+}
+
+func parenthesesOnly(source string, parenthesis byte) int {
+	count := 0
+	for _, character := range source {
+		if character == rune(parenthesis) {
+			count++
+			continue
+		}
+		if !unicode.IsSpace(character) {
+			return 0
+		}
+	}
+	return count
+}
+
+func trailingParenthesesBefore(source string, offset int, parenthesis byte) int {
+	count := 0
+	for end := offset; end > 0; {
+		character, size := utf8.DecodeLastRuneInString(source[:end])
+		end -= size
+		if unicode.IsSpace(character) {
+			continue
+		}
+		if character != rune(parenthesis) {
+			break
+		}
+		count++
+	}
+	return count
+}
+
+func trailingOpeningParenthesisStart(source string, offset, count int) int {
+	for end := offset; end > 0; {
+		character, size := utf8.DecodeLastRuneInString(source[:end])
+		end -= size
+		if unicode.IsSpace(character) {
+			continue
+		}
+		if character == '(' {
+			count--
+			if count == 0 {
+				return end
+			}
+			continue
+		}
+		break
+	}
+	return offset
+}
+
+func leadingParenthesesAfter(source string, offset int, parenthesis byte) int {
+	count := 0
+	for offset < len(source) {
+		character, size := utf8.DecodeRuneInString(source[offset:])
+		if unicode.IsSpace(character) {
+			offset += size
+			continue
+		}
+		if character != rune(parenthesis) {
+			break
+		}
+		count++
+		offset += size
+	}
+	return count
+}
+
+func afterLeadingParentheses(source string, offset, count int) int {
+	for offset < len(source) && count > 0 {
+		character, size := utf8.DecodeRuneInString(source[offset:])
+		if unicode.IsSpace(character) {
+			offset += size
+			continue
+		}
+		if character != ')' {
+			break
+		}
+		count--
+		offset += size
+	}
+	return offset
 }
 
 func hasEmptySecretReferenceIDEqualities(root ast.Expr, descriptor protoreflect.MessageDescriptor) bool {

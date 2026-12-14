@@ -424,7 +424,7 @@ func TestWithdrawalFirst(t *testing.T) {
 	// Withdraw the replacement and require final authoritative absence
 	// without any direct DNS repair.
 	f.stage(t)
-	f.checkpoint(t, "final cleanup", absentExpect, publisher.ExpectEndpoints())
+	f.checkpoint(t, "final cleanup", expectFor(t, replacement.Name, true), publisher.ExpectEndpoints())
 	f.verifyControl(t)
 
 	// Inspect the accepted UPDATE operations from publication through

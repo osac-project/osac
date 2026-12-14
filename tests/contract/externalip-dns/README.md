@@ -69,14 +69,16 @@ shared cluster or lab, and no credentials are logged.
 
 ## Reuse
 
-The `bind` and `txtexpect` packages have no external-dns imports and are
-usable independently — including by CaaS (OSAC-7938) tests that need a
-real authority or independent TXT-name derivation. The existing BIND
-provisioning was reviewed first (OSAC-2281 / OSAC-7921): the Ansible
-driver provisions through AAP and the Python double is a protocol fake,
-so neither can serve as the real authoritative DNS this contract
-requires — that is the necessary duplication explained here. The suite
-and publisher packages are fixture-specific and not intended for reuse.
+The `bind`, `txtexpect` and `poll` packages have no external-dns imports
+(`poll` also has no Kubernetes imports) and are usable independently —
+including by CaaS (OSAC-7938) tests that need a real authority,
+independent TXT-name derivation, or a serial deadline-bounded polling
+rule. The existing BIND provisioning was reviewed first (OSAC-2281 /
+OSAC-7921): the Ansible driver provisions through AAP and the Python
+double is a protocol fake, so neither can serve as the real
+authoritative DNS this contract requires — that is the necessary
+duplication explained here. The suite and publisher packages are
+fixture-specific and not intended for reuse.
 
 ## Remaining qualification
 

@@ -1,3 +1,9 @@
+// Package publisher wires the pinned external-dns Service source, TXT
+// registry, RFC 2136 provider and controller against the fixture server.
+// It stages allocation Services into an in-memory cluster, drives
+// reconciliation only through Controller.RunOnce, and records both the
+// source reads the controller consumed and every signed exchange. The
+// package is fixture-specific and not intended for independent reuse.
 package publisher
 
 import (

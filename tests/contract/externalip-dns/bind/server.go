@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -140,6 +141,20 @@ func resolveNamed() (string, error) {
 		return bin, nil
 	}
 	return exec.LookPath("named")
+}
+
+// Version runs the configured named binary's version command and returns
+// its output. It reports the resolution or execution failure otherwise.
+func Version() string {
+	bin, err := resolveNamed()
+	if err != nil {
+		return "named unavailable: " + err.Error()
+	}
+	out, err := exec.Command(bin, "-v").Output()
+	if err != nil {
+		return "named unavailable: " + err.Error()
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func secureRandInt(n int) int {

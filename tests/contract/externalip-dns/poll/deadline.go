@@ -74,11 +74,12 @@ type Diagnostics struct {
 // completes before the deadline is accepted even if the caller canceled
 // meanwhile; cancellation while the loop waits returns the context error.
 func Await(ctx context.Context, rule Rule, pass Pass) (Diagnostics, error) {
+	defaults := DefaultRule()
 	if rule.Deadline <= 0 {
-		rule.Deadline = 30 * time.Second
+		rule.Deadline = defaults.Deadline
 	}
 	if rule.Interval <= 0 {
-		rule.Interval = time.Second
+		rule.Interval = defaults.Interval
 	}
 	clock := rule.Clock
 	if clock == nil {

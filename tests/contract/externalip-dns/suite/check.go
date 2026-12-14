@@ -39,8 +39,11 @@ type Expectation struct {
 	Owner      string
 	Service    string
 	Prefix     string
-	Markers    []string
-	Absent     bool
+	// Markers lists the expected ownership marker FQDNs; index 0 is the
+	// legacy marker and index 1 the typed marker, matching
+	// txtexpect.MarkerNames' return order.
+	Markers []string
+	Absent  bool
 }
 
 // ForeignRecord is one baseline control record that must survive every

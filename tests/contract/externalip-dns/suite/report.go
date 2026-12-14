@@ -3,13 +3,13 @@ package suite
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"golang.org/x/mod/modfile"
 
+	"github.com/osac-project/osac/tests/contract/externalip-dns/bind"
 	"github.com/osac-project/osac/tests/contract/externalip-dns/poll"
 )
 
@@ -84,21 +84,10 @@ func (r *Report) String() string {
 	return b.String()
 }
 
-// bindVersion reports the named binary's version, honoring BIND9_BIN the
-// same way the server package resolves the binary.
+// bindVersion reports the named binary's version through the server
+// package's binary resolution, the same one Start uses.
 func bindVersion() string {
-	bin := os.Getenv("BIND9_BIN")
-	if bin == "" {
-		bin, _ = exec.LookPath("named")
-	}
-	if bin == "" {
-		return "named unavailable"
-	}
-	out, err := exec.Command(bin, "-v").Output()
-	if err != nil {
-		return "named unavailable: " + err.Error()
-	}
-	return strings.TrimSpace(string(out))
+	return bind.Version()
 }
 
 // resolvedSource reports the external-dns revision the module pins,

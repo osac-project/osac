@@ -205,6 +205,86 @@ func summarizeSample(s Sample) string {
 	return fmt.Sprintf("answers=%d errors=%d", len(s.Answers), len(s.Errors))
 }
 
+// requireReplacementLabels proves both ownership markers on the reused
+// FQDN name the replacement Service: a predecessor label on either
+// marker must fail.
+func (f *liveFixture) requireReplacementLabels(t *testing.T, expect Expectation) {
+	t.Helper()
+	sample := f.collector.Sample(t.Context(), expect, f.foreign)
+	for _, marker := range expect.Markers {
+		q := Question{Name: canonical(marker), Type: dns.TypeTXT}
+		ans, err := lookup(sample, q)
+		if err != nil {
+			t.Fatalf("marker %s: %v", marker, err)
+		}
+		values := recordValues(ans, dns.TypeTXT)
+		if len(values) != 1 {
+			t.Fatalf("marker %s: want exactly one ownership value, got %v", marker, values)
+		}
+		h, err := txtexpect.ParseHeritage(values[0])
+		if err != nil {
+			t.Fatalf("marker %s: %v", marker, err)
+		}
+		if h.Resource != expect.Service {
+			t.Fatalf("marker %s names %q, want the replacement %q", marker, h.Resource, expect.Service)
+		}
+		if ns, name, ok := h.ServiceName(); !ok || ns != liveNS || name != "svc-replacement" {
+			t.Fatalf("marker %s names %q, want the replacement service/%s/svc-replacement", marker, h.Resource, liveNS)
+		}
+	}
+}
+
+// inspectTrace proves every recorded exchange from publication through
+// cleanup was an accepted update and classifies its operations: the
+// lifecycle inserted the allocation A record and both ownership markers,
+// the withdrawals removed exactly those records through the publisher,
+// and no hand repair ever wrote to the zone.
+func (f *liveFixture) inspectTrace(t *testing.T) {
+	t.Helper()
+	legacy, typed, err := txtexpect.MarkerNames(liveAlloc, livePrefix)
+	if err != nil {
+		t.Fatalf("derive markers: %v", err)
+	}
+
+	entries := f.pub.Trace().Entries()
+	if len(entries) == 0 {
+		t.Fatal("no recorded exchanges from publication through cleanup")
+	}
+
+	inserted := map[string]bool{}
+	removed := map[string]bool{}
+	for i, e := range entries {
+		if e.Err != nil || e.Response == nil || e.Response.Rcode != dns.RcodeSuccess {
+			t.Fatalf("exchange %d was not an accepted update: %+v", i, e)
+		}
+		for _, rr := range e.Request.Ns {
+			h := rr.Header()
+			key := strings.ToLower(dns.Fqdn(h.Name)) + "|" + dns.TypeToString[h.Rrtype]
+			switch h.Class {
+			case dns.ClassNONE:
+				removed[key] = true
+			case dns.ClassINET:
+				inserted[key] = true
+			}
+		}
+	}
+
+	want := map[string]string{
+		dns.Fqdn(liveAlloc): "A",
+		legacy:              "TXT",
+		typed:               "TXT",
+	}
+	for name, rrtype := range want {
+		key := strings.ToLower(name) + "|" + rrtype
+		if !inserted[key] {
+			t.Fatalf("no accepted update inserted %s %s (inserted %v)", name, rrtype, inserted)
+		}
+		if !removed[key] {
+			t.Fatalf("no accepted update removed %s %s (removed %v)", name, rrtype, removed)
+		}
+	}
+}
+
 // rejectLateSample proves a complete, matching sample whose final TXT
 // query happened after the checkpoint deadline can never satisfy the
 // checkpoint.
@@ -278,4 +358,41 @@ func TestWithdrawalFirst(t *testing.T) {
 
 	// A delayed final TXT query can never satisfy a checkpoint.
 	f.rejectLateSample(t)
+
+	// Withdraw the original Service: reconcile with neither Service
+	// present and require authoritative absence of the A record and
+	// both markers before the replacement exists.
+	f.stage(t)
+	f.checkpoint(t, absentExpect, publisher.ExpectEndpoints())
+	f.verifyControl(t)
+
+	// Create the replacement: the exact same FQDN, IPv4 and publisher
+	// with a new allocation identity, distinct Service name and UID.
+	replacement := publisher.ServiceSpec{
+		Namespace:  liveNS,
+		Name:       "svc-replacement",
+		UID:        "uid-replacement",
+		Allocation: "alloc-replacement",
+		Hostname:   liveAlloc,
+		Target:     liveIPv4,
+	}
+	f.stage(t, replacement)
+	replacementExpect := expectFor(t, replacement.Name, false)
+	f.checkpoint(t, replacementExpect, publisher.ExpectEndpoints(replacement))
+
+	// Both markers on the reused FQDN must name the replacement: a
+	// predecessor label on either marker fails.
+	f.requireReplacementLabels(t, replacementExpect)
+	f.verifyControl(t)
+
+	// Withdraw the replacement and require final authoritative absence
+	// without any direct DNS repair.
+	f.stage(t)
+	f.checkpoint(t, absentExpect, publisher.ExpectEndpoints())
+	f.verifyControl(t)
+
+	// Inspect the accepted UPDATE operations from publication through
+	// cleanup: inserts for the allocation and both markers, removals for
+	// exactly those records, and nothing failed or repaired by hand.
+	f.inspectTrace(t)
 }

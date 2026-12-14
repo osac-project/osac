@@ -475,3 +475,68 @@ def test_teardown_removes_the_scoped_identity():
     assert k8s["state"] == "absent"
     assert k8s["kind"] == "ClusterRoleBinding"
     assert _render(k8s["name"], variables) == "pure-vendor-crb-80a707af7dc77ee1"
+
+
+def test_rollback_keeps_the_claim_when_cleanup_is_unconfirmed():
+    """The rescue block releases the Realm claim only after confirming that the
+    controller Pods stopped and the hub Secret is gone."""
+    setup_tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "setup.yaml")
+
+    release = _find_task(
+        setup_tasks, "Rollback - release the Realm claim Lease this run created"
+    )
+    assert release["when"] == [
+        "not (_pure_secret_preexisting | default(true) | bool)",
+        "_pure_realm_claim_created | default(false) | bool",
+        "_pure_claimed_realm_lease_name | default('') | length > 0",
+        "not (_pure_rollback_deployment_delete.failed | default(false))",
+        "_pure_rollback_controller_pods_stopped | default(false) | bool",
+        "_pure_rollback_hub_secret_absent | default(false) | bool",
+    ]
+
+    # A timed-out Secret write may still have created the Secret, so deletion
+    # must not depend on the flag that only a completed write sets.
+    delete = _find_task(
+        setup_tasks, "Rollback - delete hub Secret if it was created this run"
+    )
+    assert delete["when"] == ["not (_pure_secret_preexisting | default(true) | bool)"]
+
+    confirm = _find_task(setup_tasks, "Rollback - confirm the hub Secret is gone")
+    assert confirm["kubernetes.core.k8s_info"]["kind"] == "Secret"
+    assert confirm["register"] == "_pure_rollback_hub_secret_state"
+
+
+def test_rollback_pod_check_fails_closed_when_the_lookup_errors():
+    """An unconfirmed Pod lookup keeps the Realm claim instead of releasing it."""
+    setup_tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "setup.yaml")
+    record = _find_task(
+        setup_tasks,
+        "Rollback - record whether the controller Pods were confirmed stopped",
+    )
+    expression = record["ansible.builtin.set_fact"][
+        "_pure_rollback_controller_pods_stopped"
+    ]
+
+    def rendered(context: dict) -> str:
+        return str(_render(expression, context)).strip()
+
+    # an API error is masked by failed_when and leaves no resource list
+    assert rendered({
+        "_pure_controller_name": "pure-csi-x",
+        "_pure_rollback_controller_pods": {"failed": False, "msg": "lookup failed"},
+    }) == "False"
+    # Pods are still terminating
+    assert rendered({
+        "_pure_controller_name": "pure-csi-x",
+        "_pure_rollback_controller_pods": {"resources": [{"metadata": {"name": "pod"}}]},
+    }) == "False"
+    # no controller was created, so no Pod can be holding the credentials
+    assert rendered({
+        "_pure_controller_name": "",
+        "_pure_rollback_controller_pods": {},
+    }) == "True"
+    # confirmed stopped
+    assert rendered({
+        "_pure_controller_name": "pure-csi-x",
+        "_pure_rollback_controller_pods": {"resources": []},
+    }) == "True"

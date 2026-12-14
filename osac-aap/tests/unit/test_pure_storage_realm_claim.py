@@ -214,7 +214,6 @@ def test_setup_resets_claim_state_before_the_block_can_fail():
     assert facts["_pure_selected_realm_name"] == ""
     assert facts["_pure_claimed_realm_lease_name"] == ""
     assert facts["_pure_secret_preexisting"] is True
-    assert facts["_pure_hub_secret_created_this_run"] is False
 
 
 def test_reonboarding_reclaims_the_realm_it_already_records():
@@ -242,7 +241,8 @@ def test_rollback_releases_only_a_claim_this_run_created():
         "_pure_realm_claim_created | default(false) | bool",
         "_pure_claimed_realm_lease_name | default('') | length > 0",
         "not (_pure_rollback_deployment_delete.failed | default(false))",
-        "_pure_rollback_controller_pods.resources | default([]) | length == 0",
+        "_pure_rollback_controller_pods_stopped | default(false) | bool",
+        "_pure_rollback_hub_secret_absent | default(false) | bool",
     ]
     k8s = rollback["kubernetes.core.k8s"]
     assert k8s["state"] == "absent"
@@ -263,28 +263,43 @@ def test_rollback_keeps_the_claim_until_the_controller_stops():
     assert delete["register"] == "_pure_rollback_deployment_delete"
 
 
-def test_rollback_deletes_only_a_secret_this_dispatch_created():
-    """A failed read must not let a stale create result delete the Secret.
+def test_rollback_deletes_the_secret_then_confirms_it_is_gone():
+    """A timed-out Secret write may still have created the Secret.
 
-    The create task registers _pure_hub_secret_created, a host-scoped name a
-    previous dispatch for another backend can leave behind. Rollback keys off
-    the per-dispatch flag instead, and the pre-existing default is true so a
-    dispatch whose allocation read failed never deletes anything.
+    Rollback therefore deletes whenever this run owns the allocation instead
+    of keying off a flag that only a completed write sets, and it re-reads the
+    Secret so the Realm claim is kept until the Secret is confirmed absent.
+    The pre-existing default is true so a dispatch whose allocation read failed
+    never deletes anything.
     """
-    rollback = _find_task(
-        _setup_tasks(), "Rollback - delete hub Secret if it was created this run"
-    )
-    assert rollback["when"] == [
-        "not (_pure_secret_preexisting | default(true) | bool)",
-        "_pure_hub_secret_created_this_run | default(false) | bool",
-    ]
+    tasks = _setup_tasks()
+    rollback = _find_task(tasks, "Rollback - delete hub Secret if it was created this run")
+    assert rollback["when"] == ["not (_pure_secret_preexisting | default(true) | bool)"]
+    assert rollback["register"] == "_pure_rollback_hub_secret_delete"
 
-    mark = _find_task(_setup_tasks(), "Record that this dispatch created the hub Secret")
-    assert mark["when"] == [
-        "_pure_hub_secret_created is not failed",
-        "not (_pure_secret_preexisting | bool)",
-    ]
-    assert mark["ansible.builtin.set_fact"]["_pure_hub_secret_created_this_run"] is True
+    confirm = _find_task(tasks, "Rollback - confirm the hub Secret is gone")
+    assert confirm["when"] == ["not (_pure_secret_preexisting | default(true) | bool)"]
+    assert confirm["kubernetes.core.k8s_info"]["kind"] == "Secret"
+    assert confirm["register"] == "_pure_rollback_hub_secret_state"
+
+    absent = _find_task(tasks, "Rollback - record whether the hub Secret was confirmed absent")
+    expression = absent["ansible.builtin.set_fact"]["_pure_rollback_hub_secret_absent"]
+    assert _render(expression, {
+        "_pure_rollback_hub_secret_delete": {"changed": False},
+        "_pure_rollback_hub_secret_state": {"resources": []},
+    })
+    assert not _render(expression, {
+        "_pure_rollback_hub_secret_delete": {"failed": True},
+        "_pure_rollback_hub_secret_state": {"resources": []},
+    })
+    assert not _render(expression, {
+        "_pure_rollback_hub_secret_delete": {"changed": False},
+        "_pure_rollback_hub_secret_state": {"msg": "API error"},
+    })
+    assert not _render(expression, {
+        "_pure_rollback_hub_secret_delete": {"changed": False},
+        "_pure_rollback_hub_secret_state": {"resources": [{"metadata": {}}]},
+    })
 
 
 def test_teardown_releases_the_realm_claim():

@@ -61,7 +61,6 @@
     _pure_realm_claim_created: false
     _pure_realm_claim_conflicts: []
     _pure_secret_preexisting: true
-    _pure_hub_secret_created_this_run: false
 
 - name: Provision Pure Storage Realm for tenant
   block:
@@ -841,14 +840,6 @@
         kubernetes.core.k8s:
           kubeconfig: "{{ none }}"
       no_log: true
-      register: _pure_hub_secret_created
-
-    - name: Record that this dispatch created the hub Secret
-      when:
-        - _pure_hub_secret_created is not failed
-        - not (_pure_secret_preexisting | bool)
-      ansible.builtin.set_fact:
-        _pure_hub_secret_created_this_run: true
 
   rescue:
     # ── Rollback: delete per-tenant controller resources ──
@@ -981,11 +972,25 @@
           kubeconfig: "{{ none }}"
       failed_when: false
 
+    # A skipped wait means no controller was created, so no Pod can exist. A
+    # wait that ran but returned no resource list proves nothing: an API error
+    # is masked by failed_when above, and the Lease must not be released until
+    # the Pods are confirmed gone.
+    - name: Rollback - record whether the controller Pods were confirmed stopped
+      when:
+        - not (_pure_secret_preexisting | default(false) | bool)
+      ansible.builtin.set_fact:
+        _pure_rollback_controller_pods_stopped: >-
+          {{ (_pure_controller_name | default('') | length == 0)
+             or (_pure_rollback_controller_pods.resources is defined
+                 and _pure_rollback_controller_pods.resources | length == 0) }}
+
     # ── Rollback: delete hub Secret if newly created (not pre-existing) ──
+    # Delete whenever this run owns the allocation, even when the creation flag
+    # was never set: a timed-out write can still have created the Secret.
     - name: Rollback - delete hub Secret if it was created this run
       when:
         - not (_pure_secret_preexisting | default(true) | bool)
-        - _pure_hub_secret_created_this_run | default(false) | bool
       kubernetes.core.k8s:
         state: absent
         api_version: v1
@@ -995,8 +1000,33 @@
       module_defaults:
         kubernetes.core.k8s:
           kubeconfig: "{{ none }}"
+      register: _pure_rollback_hub_secret_delete
       ignore_errors: true  # noqa: ignore-errors
       no_log: true
+
+    - name: Rollback - confirm the hub Secret is gone
+      when:
+        - not (_pure_secret_preexisting | default(true) | bool)
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s_info:
+          kubeconfig: "{{ none }}"
+      register: _pure_rollback_hub_secret_state
+      failed_when: false
+      no_log: true
+
+    - name: Rollback - record whether the hub Secret was confirmed absent
+      when:
+        - not (_pure_secret_preexisting | default(true) | bool)
+      ansible.builtin.set_fact:
+        _pure_rollback_hub_secret_absent: >-
+          {{ not (_pure_rollback_hub_secret_delete.failed | default(false))
+             and _pure_rollback_hub_secret_state.resources is defined
+             and _pure_rollback_hub_secret_state.resources | length == 0 }}
 
     # Release the claim after the hub Secret is gone, so the Realm never looks
     # free while a Secret still records it. A pre-existing allocation keeps its
@@ -1007,7 +1037,8 @@
         - _pure_realm_claim_created | default(false) | bool
         - _pure_claimed_realm_lease_name | default('') | length > 0
         - not (_pure_rollback_deployment_delete.failed | default(false))
-        - _pure_rollback_controller_pods.resources | default([]) | length == 0
+        - _pure_rollback_controller_pods_stopped | default(false) | bool
+        - _pure_rollback_hub_secret_absent | default(false) | bool
       kubernetes.core.k8s:
         state: absent
         api_version: coordination.k8s.io/v1
@@ -1025,13 +1056,15 @@
         - _pure_realm_claim_created | default(false) | bool
         - >-
           (_pure_rollback_deployment_delete.failed | default(false)) or
-          ((_pure_rollback_controller_pods.resources | default([]) | length) > 0)
+          not (_pure_rollback_controller_pods_stopped | default(false) | bool) or
+          not (_pure_rollback_hub_secret_absent | default(false) | bool)
       ansible.builtin.debug:
         msg: >-
           The Realm claim '{{ _pure_claimed_realm_lease_name | default('unknown') }}'
           was kept because the tenant controller could not be confirmed stopped.
-          Remove the Deployment and wait for its Pods before deleting the claim
-          Lease by hand; until then the Realm is not returned to the pool.
+          Confirm the controller Pods and the hub Secret are gone before
+          deleting the claim Lease by hand; until then the Realm is not
+          returned to the pool.
 
     - name: Report Pure Storage setup failure
       ansible.builtin.fail:
@@ -1056,18 +1089,20 @@
         _pure_existing_secret: {}
         _pure_claimed_secrets: {}
         _pure_all_realm_secrets: {}
-        _pure_hub_secret_created: {}
         _pure_existing_pool_entry: {}
         _pure_existing_pool_secret: {}
         _pure_realm_login: {}
         _pure_rollback_deployment_delete: {}
         _pure_rollback_controller_pods: {}
+        _pure_rollback_controller_pods_stopped: false
+        _pure_rollback_hub_secret_delete: {}
+        _pure_rollback_hub_secret_state: {}
+        _pure_rollback_hub_secret_absent: false
         _pure_claim_attempt: {}
         _pure_realm_lease_name: ""
         _pure_claimed_realm_lease_name: ""
         _pure_realm_claim_conflicts: []
         _pure_realm_claim_created: false
-        _pure_hub_secret_created_this_run: false
         _pure_tenant_hash: ""
         _pure_controller_name: ""
         _pure_controller_service_account: ""

@@ -93,7 +93,8 @@ def main() -> None:
         if p["state"] == "absent":
             if member and not module.check_mode:
                 client.patch_servers(name, "DELETE", [server])
-                tenant = client.wait_config(name)
+                # Without its last server the tenant may go back to NOT_STARTED.
+                tenant = client.wait_config(name, empty_ok=True)
             module.exit_json(changed=member, tenant=dict(tenant, servers=tenant_servers(tenant)), other_tenants=[])
 
         others = [t.get("name") for t in client.list_tenants()

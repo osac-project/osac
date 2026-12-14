@@ -15,6 +15,10 @@ What it knows about ONES (see the ONES GFX SDK, github.com/AvizNetworks/ones-gfx
 - Success envelope: {"status": "success", "message", "data"}; data may be a
   JSON-encoded string. Errors: {"status": "error", "message",
   "error": {"code", "detail"}} or {"error": "<CODE>", "message"}.
+- Aviz Service Gateway (FM direct routes of the Aviz Gateway API for OSAC):
+  the tenant's internet access (NAT pool and
+  elastic IPs) under /fabrics/{f}/tenants/{t}/gateway/internet-access, and
+  external address pools with reservations under /fabrics/{f}/external-ip-pools.
 - Async writes (Prefer: respond-async) return data.operationId; poll
   GET /api/fm/operations/{id} until SUCCESS or FAILED. Then poll the tenant
   until config_status is terminal: "1" PASS is the only success; "0" FAIL,
@@ -27,6 +31,7 @@ only the HTTP status, the ONES error code, and the ONES message (truncated).
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from typing import Any
@@ -36,6 +41,7 @@ from ansible.module_utils.six.moves.urllib.error import HTTPError, URLError
 from ansible.module_utils.urls import open_url
 
 CONFIG_PASS = "1"
+CONFIG_NOT_STARTED = "2"
 CONFIG_IN_PROGRESS = ("2", "3")
 CONFIG_TERMINAL_BAD = {"0": "FAIL", "4": "BROWN_FIELD", "5": "SKIPPED"}
 
@@ -63,11 +69,17 @@ class OnesError(Exception):
         self.status = int(status or 0)
         self.code = str(code or "")
         self.message = str(message or "")[:300]
+        # The untruncated text, for classifying the error; never shown whole.
+        self.detail = str(message or "")[:4000]
         self.retryable = (self.status in RETRYABLE_STATUSES) if retryable is None else bool(retryable)
         super().__init__(self.describe())
 
     def describe(self) -> str:
-        parts = [f"HTTP {self.status}" if self.status else "no HTTP response"]
+        parts = []
+        if self.status:
+            parts.append(f"HTTP {self.status}")
+        elif self.code == "UNREACHABLE":
+            parts.append("no HTTP response")
         if self.code:
             parts.append(self.code)
         if self.message:
@@ -291,8 +303,13 @@ class OnesClient:
         body = {"operation": operation, "servers": [{"serverName": s, "shared": False} for s in servers]}
         self._run_async("PATCH", self._fabric_path("tenants", tenant), body)
 
-    def wait_config(self, name: str) -> dict:
-        """Poll the tenant until config_status is terminal; PASS returns it."""
+    def wait_config(self, name: str, empty_ok: bool = False) -> dict:
+        """Poll the tenant until config_status is terminal; PASS returns it.
+
+        ONES pushes a tenant to the switches only once it holds servers: a
+        tenant without servers stays at "2" NOT_STARTED (seen on ONES 4.4).
+        With empty_ok, such a tenant is returned as it is.
+        """
         deadline = self._deadline()
         while True:
             tenant = self.get_tenant(name)
@@ -300,6 +317,8 @@ class OnesClient:
                 raise OnesError(404, "TENANT_NOT_FOUND", f"ONES tenant {name} disappeared while it was configured")
             status = str(tenant.get("config_status", ""))
             if status == CONFIG_PASS:
+                return tenant
+            if empty_ok and status == CONFIG_NOT_STARTED and not tenant_servers(tenant):
                 return tenant
             if status in CONFIG_TERMINAL_BAD:
                 raise OnesError(0, "CONFIG_" + CONFIG_TERMINAL_BAD[status],
@@ -312,14 +331,222 @@ class OnesClient:
             self._sleep(self.poll_interval)
 
     def tenant_compute_ip(self, tenant: str, server: str) -> dict | None:
-        """The IPAM allocation of a server in a tenant, or None when there is none yet."""
+        """The IPAM allocation of a server in a tenant, or None when there is none yet.
+
+        ONES answers 404 in two cases: IPAM_NOT_CONFIGURED (the tenant has no
+        IPAM pool, for example IPAM is off on the fabric) can never yield an
+        address, so it is final; SERVER_NOT_ALLOCATED_TO_TENANT means none yet.
+        """
         try:
             _, data = self.request("GET", self._fabric_path("tenants", tenant, "computes", server, "ip-address"), direct=True)
         except OnesError as exc:
+            if exc.status == 404 and exc.code == "IPAM_NOT_CONFIGURED":
+                raise OnesError(404, exc.code,
+                                f"ONES tenant {tenant} has no IPAM pool; enable IPAM on fabric {self.fabric}",
+                                retryable=False)
             if exc.status == 404:
                 return None
             raise
         return data if isinstance(data, dict) else None
+
+    # ------------------------------------------------------------- gateways
+    def get_gateway(self, name: str) -> dict | None:
+        """An Aviz Service Gateway of the fabric, or None when ONES has none by that name.
+
+        The gateway routes are not proxied by the ONES UI gateway; they go to
+        FM directly.
+        """
+        try:
+            _, data = self.request("GET", self._fabric_path("gateways", name), direct=True)
+        except OnesError as exc:
+            if exc.status == 404:
+                return None
+            raise
+        return data if isinstance(data, dict) and data else None
+
+    def set_internet_access(self, gateway: str, tenant: str, body: dict) -> Any:
+        """PUT .../gateways/{g}/tenants/{t}/internet-access: the legacy NAT route.
+
+        Takes {enabled, pool, sessionLimit, announcePool} only, no ExternalIPs.
+        Used only when FM has no tenant-level route (FM builds before
+        fmd-596bfe09).
+        """
+        _, data = self.request("PUT", self._fabric_path("gateways", gateway, "tenants", tenant, "internet-access"),
+                               body, direct=True)
+        return data
+
+    # ----------------------------------------- tenant internet access (FM)
+    # The tenant-level routes pass the gateway's InternetAccessSpec through
+    # unchanged (snake_case): {enabled, pool, session_limit, announce_pool,
+    # elastic_ips: [{external, local, inbound_only, ...}]}. A PUT merges: a
+    # field left out keeps its value. Writes answer {outcome, revision,
+    # converged, detail}; only converged true is done.
+    def _internet_path(self, tenant: str, *more: str) -> str:
+        return self._fabric_path("tenants", tenant, "gateway", "internet-access", *more)
+
+    def get_tenant_internet(self, tenant: str) -> dict | None:
+        """The tenant's InternetAccessSpec, or None when it has no internet access."""
+        try:
+            _, data = self.request("GET", self._internet_path(tenant), direct=True)
+        except OnesError as exc:
+            if exc.status == 404 and not route_missing(exc):
+                return None
+            raise
+        return data if isinstance(data, dict) else None
+
+    def put_tenant_internet(self, tenant: str, body: dict) -> dict:
+        _, data = self.request("PUT", self._internet_path(tenant), body, direct=True)
+        return require_converged(data, f"internet access of tenant {tenant}")
+
+    def delete_tenant_internet(self, tenant: str) -> bool:
+        """Remove the tenant's internet access; False when there was none."""
+        try:
+            _, data = self.request("DELETE", self._internet_path(tenant), direct=True)
+        except OnesError as exc:
+            if exc.status == 404 and not route_missing(exc):
+                return False
+            raise
+        if isinstance(data, dict) and str(data.get("outcome") or "").upper() == "ALREADY_ABSENT":
+            return False
+        require_converged(data, f"internet access of tenant {tenant}")
+        return True
+
+    def add_elastic_ip(self, tenant: str, spec: dict) -> dict:
+        _, data = self.request("POST", self._internet_path(tenant, "elastic-ips"), spec, direct=True)
+        return require_converged(data, f"elastic IP {spec.get('external')} of tenant {tenant}")
+
+    def remove_elastic_ip(self, tenant: str, external: str) -> bool:
+        """Detach one elastic IP; False when it was not there."""
+        try:
+            _, data = self.request("DELETE", self._internet_path(tenant, "elastic-ips", external), direct=True)
+        except OnesError as exc:
+            if exc.status == 404 and not route_missing(exc):
+                return False
+            raise
+        require_converged(data, f"elastic IP {external} of tenant {tenant}")
+        return True
+
+    # ------------------------------------------- external address pools (FM)
+    def get_pool(self, name: str) -> dict | None:
+        try:
+            _, data = self.request("GET", self._fabric_path("external-ip-pools", name), direct=True)
+        except OnesError as exc:
+            if exc.status == 404 and not route_missing(exc):
+                return None
+            raise
+        return data if isinstance(data, dict) else None
+
+    def create_pool(self, name: str, cidrs: list[str]) -> Any:
+        _, data = self.request("POST", self._fabric_path("external-ip-pools"), {"name": name, "cidrs": cidrs},
+                               direct=True)
+        return data
+
+    def delete_pool(self, name: str) -> bool:
+        """Delete a pool; False when it was already gone. 409 (addresses reserved) is raised."""
+        try:
+            self.request("DELETE", self._fabric_path("external-ip-pools", name), direct=True)
+        except OnesError as exc:
+            if exc.status == 404 and not route_missing(exc):
+                return False
+            raise
+        return True
+
+    def reserve_address(self, pool: str, reservation_id: str) -> str:
+        """Reserve one address of the pool under an ID; the same ID returns the same address."""
+        _, data = self.request("POST", self._fabric_path("external-ip-pools", pool, "reservations"),
+                               {"id": reservation_id}, direct=True)
+        address = data.get("address") if isinstance(data, dict) else None
+        if not isinstance(address, str) or not address:
+            raise OnesError(0, "NO_ADDRESS", f"ONES returned no address for reservation {reservation_id}",
+                            retryable=True)
+        return address
+
+    def release_address(self, pool: str, reservation_id: str) -> bool:
+        """Release a reservation; False when there was none (or the pool is gone)."""
+        try:
+            self.request("DELETE", self._fabric_path("external-ip-pools", pool, "reservations", reservation_id),
+                         direct=True)
+        except OnesError as exc:
+            if exc.status == 404 and not route_missing(exc):
+                return False
+            raise
+        return True
+
+
+def owned_tenant(client: "OnesClient", name: str, owner_marker: str) -> dict | None:
+    """The tenant, None when it does not exist; FOREIGN_TENANT (final) when it is not ours."""
+    tenant = client.get_tenant(name)
+    if tenant is not None and owner_marker and owner_marker not in str(tenant.get("description") or ""):
+        raise OnesError(0, "FOREIGN_TENANT",
+                        f"ONES tenant {name} does not belong to this resource; refusing to change it.",
+                        retryable=False)
+    return tenant
+
+
+def foreign_tenant(exc: OnesError) -> bool:
+    """owned_tenant refused the tenant: on a delete that means our state is absent."""
+    return exc.code == "FOREIGN_TENANT"
+
+
+def gateway_last_address(exc: OnesError) -> bool:
+    """The gateway refuses to drop the last elastic IP of a tenant with no NAT pool (422 via FM 502)."""
+    return exc.status in (422, 502) and "last way to the internet" in exc.detail
+
+
+def route_missing(exc: OnesError) -> bool:
+    """True when FM has no such route at all (an older FM build), not a missing object.
+
+    Spring answers an unknown route with {"status": 404, "error": "Not Found",
+    "path": ...}: the client reads code "Not Found" and no message. FM's own
+    404s carry an error code and a message.
+    """
+    return exc.status == 404 and exc.code == "Not Found" and not exc.message
+
+
+def require_converged(data: Any, what: str) -> dict:
+    """A gateway write is done only with converged true (HTTP 2xx alone is not)."""
+    data = data if isinstance(data, dict) else {}
+    if data.get("converged") is False:
+        raise OnesError(0, "NOT_CONVERGED", f"the gateway has not applied the {what} yet "
+                        f"(revision {data.get('revision')})", retryable=True)
+    return data
+
+
+def request_in_flight(exc: OnesError) -> bool:
+    """FM refuses a second write to one gateway while one runs: 409, retry later."""
+    return exc.status == 409 and "in flight" in exc.detail
+
+
+def gateway_not_attached(exc: OnesError) -> bool:
+    """FM has not put the tenant on the gateway yet (today: until its first server).
+
+    FM answers 409 GATEWAY_CONFLICT "Tenant 't' is not attached on gateway
+    ...", or the gateway's 404 "no tenant named" passes through.
+    """
+    return (exc.status == 409 and "not attached on gateway" in exc.detail) or gateway_unknown_tenant(exc)
+
+
+def gateway_unknown_tenant(exc: OnesError) -> bool:
+    """True when the gateway answered that it has no such tenant (nothing to disable).
+
+    ONES reports it as 404 GATEWAY_NOT_FOUND with the gateway's detail
+    "no tenant named '<tenant>'"; a missing gateway has the same code, so the
+    detail decides.
+    """
+    return exc.status == 404 and "no tenant named" in exc.detail
+
+
+def gateway_pool_conflict(exc: OnesError) -> str:
+    """The tenant already holding a NAT address the gateway refused, or "".
+
+    The gateway refuses an address another tenant uses (HTTP 422 "invalid
+    intent", "<addr> already claimed by tenant '<other>'"), which ONES passes
+    on as 502 GATEWAY_UPSTREAM_REJECTED (ONES 4.4).
+    """
+    if exc.status != 502 or "already claimed by tenant" not in exc.detail:
+        return ""
+    match = re.search(r"already claimed by tenant '([^']+)'", exc.detail)
+    return match.group(1) if match else "another tenant"
 
 
 def tenant_servers(tenant: dict) -> list[str]:

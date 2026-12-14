@@ -3,8 +3,11 @@
 # L2 segment (VLAN/VNI) and allocates its subnet itself, so this task creates
 # nothing: it checks the tenant exists, is ours and is configured, and logs
 # the subnet ONES allocated next to the Subnet CIDR OSAC asked for.
+# With network_type evpn the result is network_segment {type: evpn, l2_vni},
+# the VNI of the tenant VLAN (vlanVniId), which OSAC hands to cudn_evpn.
 # Known limit: ONES IPAM, not OSAC IPAM, assigns host addresses; the address
-# OSAC sees is the DHCP lease that query_dhcp_lease reads from ONES.
+# OSAC sees is the DHCP lease that query_dhcp_lease reads from ONES. ONES
+# API v4.0 cannot take the Subnet CIDR, so its subnet may differ (ONES R3).
 - name: Create the Subnet on ONES
   module_defaults:
     group/aviz.ones.ones: "{{ ones_connection }}"
@@ -53,6 +56,15 @@
           OSAC Subnet {{ ones_in.subnet_id }} ({{ osac_job_vars.resource.spec.ipv4Cidr | default('no CIDR') }})
           uses ONES tenant {{ ones_names.tenant }}: VLAN {{ _ones_tenant.tenant.vlanId | default('?') }},
           ONES subnet {{ _ones_tenant.tenant.vlanSubnetCPU | default('?') }}
+
+    - name: Return the network segment to OSAC
+      when: (osac_job_vars.network_type | default('')) == 'evpn'
+      ansible.builtin.include_tasks: _publish.yaml
+      vars:
+        ones_result:
+          network_segment:
+            type: evpn
+            l2_vni: "{{ (_ones_tenant.tenant | osac.templates.ones_tenant_vnis).l2_vni }}"
   rescue:
     - name: Report the error
       ansible.builtin.include_tasks: _rescue.yaml

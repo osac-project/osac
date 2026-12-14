@@ -4,7 +4,9 @@
 # task waits until the tenant's config_status is PASS. The description holds
 # the owner marker osac-vn:<VN ID>: a tenant with the name but without the
 # marker belongs to someone else and is refused (final). Get-or-create by
-# name, so a rerun writes nothing. backend_id is the ONES tenant ID.
+# name, so a rerun writes nothing. backend_id is the ONES tenant ID. With
+# network_type evpn the result also carries l3_vni, the tenant VRF VNI
+# (nsVniId), which ONES keeps for the tenant's life.
 - name: Create the VirtualNetwork on ONES
   module_defaults:
     group/aviz.ones.ones: "{{ ones_connection }}"
@@ -50,8 +52,10 @@
     - name: Return the result to OSAC
       ansible.builtin.include_tasks: _publish.yaml
       vars:
-        ones_result:
-          backend_id: "{{ _ones_tenant.tenant.id }}"
+        ones_result: >-
+          {{ {'backend_id': _ones_tenant.tenant.id | string}
+             | combine({'l3_vni': (_ones_tenant.tenant | osac.templates.ones_tenant_vnis).l3_vni}
+                       if (osac_job_vars.network_type | default('')) == 'evpn' else {}) }}
   rescue:
     - name: Report the error
       ansible.builtin.include_tasks: _rescue.yaml

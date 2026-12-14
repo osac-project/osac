@@ -7,5 +7,5 @@
     ones_fail:
       message: >-
         The ONES fabric manager does not support {{ osac_job_vars.task | default('this task') }}
-        (ONES provides physical tenant networks only). OSAC does not retry.
+        (ONES offers no API for it). OSAC does not retry.
       retryable: false

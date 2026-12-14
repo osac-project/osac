@@ -22,6 +22,14 @@ ones_bm_provisioning_tenant: "{{ lookup('ansible.builtin.env', 'ONES_BM_PROVISIO
 # maxGpusAllowed of a new tenant; -1 is unlimited.
 ones_tenant_max_gpus: "{{ lookup('ansible.builtin.env', 'ONES_TENANT_MAX_GPUS', default='-1') | int(-1) }}"
 
+# Aviz Service Gateway that does source NAT for NATGateway tasks, and the
+# settings of its internet-access intent. ONES_NAT_ANNOUNCE_POOL is on unless
+# exactly "false".
+ones_gateway: "{{ lookup('ansible.builtin.env', 'ONES_GATEWAY', default='') | trim }}"
+ones_nat_session_limit: "{{ lookup('ansible.builtin.env', 'ONES_NAT_SESSION_LIMIT', default='4096') | int(0) }}"
+ones_nat_announce_pool: >-
+  {{ (lookup('ansible.builtin.env', 'ONES_NAT_ANNOUNCE_POOL') | default('true', true) | lower | trim) != 'false' }}
+
 # Module defaults of every aviz.ones module call in this role.
 ones_connection:
   url: "{{ ones_url }}"

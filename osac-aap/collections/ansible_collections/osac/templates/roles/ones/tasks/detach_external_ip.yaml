@@ -1,4 +1,40 @@
 ---
-# Not supported by the ONES fabric manager; see _unsupported.yaml.
-- name: Refuse detach_external_ip on ONES
-  ansible.builtin.include_tasks: _unsupported.yaml
+# ExternalIPAttachment -> an inbound-only elastic IP of the destination
+# VirtualNetwork's ONES tenant at the Aviz Gateway:
+# external_ip.address -> destination.address, all protocols and ports, client
+# source kept. The host's own connections leave through the VirtualNetwork's
+# NATGateway, never as the ExternalIP. Only tenant_virtual_network
+# destinations are served (final otherwise). The tenant must carry our owner
+# marker. A missing elastic IP or tenant is a success; one mapped to another
+# host is left alone.
+- name: Detach the ExternalIP on ONES
+  module_defaults:
+    group/aviz.ones.ones: "{{ ones_connection }}"
+  block:
+    - name: Check the settings
+      ansible.builtin.include_tasks: _settings.yaml
+      vars:
+        ones_require: [connection, fabric]
+
+    - name: Check the task input
+      ansible.builtin.include_tasks: _input.yaml
+
+    - name: Read the attachment
+      ansible.builtin.include_tasks: _external_plan.yaml
+
+    - name: Build the tenant name of the destination
+      ansible.builtin.include_tasks: _names.yaml
+      vars:
+        ones_names_ids:
+          virtual_network_id: "{{ ones_ext.virtual_network_id }}"
+
+    - name: Detach the elastic IP
+      aviz.ones.ones_elastic_ip:
+        tenant: "{{ ones_names.tenant }}"
+        external: "{{ ones_ext.external }}"
+        local: "{{ ones_ext.local }}"
+        state: absent
+        owner_marker: "{{ ones_names.owner_marker }}"
+  rescue:
+    - name: Report the error
+      ansible.builtin.include_tasks: _rescue.yaml

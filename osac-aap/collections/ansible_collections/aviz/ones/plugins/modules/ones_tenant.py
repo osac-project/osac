@@ -14,7 +14,8 @@ description:
     leaves.
   - Get-or-create by name. With I(owner_marker), a tenant whose description
     does not contain the marker is refused (it belongs to someone else).
-  - Creation waits for the operation and for C(config_status) PASS.
+  - Creation waits for the operation and for C(config_status) PASS. A tenant
+    without servers stays NOT_STARTED in ONES and is accepted as it is.
   - Deletion of a tenant that still holds servers fails with ONES code
     C(GPUS_ALLOCATED); remove the servers first.
 extends_documentation_fragment:
@@ -130,7 +131,7 @@ def main() -> None:
                 module.fail_json(msg=f"ONES tenant {name} was created by someone else meanwhile.",
                                  ones_status=0, ones_code="FOREIGN_TENANT", retryable=False, tenant=None)
         if p["wait"] and not module.check_mode:
-            tenant = client.wait_config(name)
+            tenant = client.wait_config(name, empty_ok=True)
         tenant = dict(tenant, servers=tenant_servers(tenant))
         module.exit_json(changed=changed, tenant=tenant)
     except OnesError as exc:

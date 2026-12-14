@@ -25,3 +25,6 @@ data:
   # ONES_BM_PROVISIONING_TENANT: "" # tenant that holds idle hosts, optional
   # ONES_WAIT_TIMEOUT: "1200"
   # ONES_TENANT_MAX_GPUS: "-1"
+  # ONES_GATEWAY: "gateway-00"     # Aviz Service Gateway for NATGateway (source NAT)
+  # ONES_NAT_SESSION_LIMIT: "4096"
+  # ONES_NAT_ANNOUNCE_POOL: "true"

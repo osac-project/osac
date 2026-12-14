@@ -1,4 +1,26 @@
 ---
-# Not supported by the ONES fabric manager; see _unsupported.yaml.
-- name: Refuse delete_external_ip on ONES
-  ansible.builtin.include_tasks: _unsupported.yaml
+# Release the reservation of the ExternalIP API ID. A missing reservation or
+# pool is a success.
+- name: Delete the ExternalIP on ONES
+  module_defaults:
+    group/aviz.ones.ones: "{{ ones_connection }}"
+  block:
+    - name: Check the settings
+      ansible.builtin.include_tasks: _settings.yaml
+      vars:
+        ones_require: [connection, fabric]
+
+    - name: Check the task input
+      ansible.builtin.include_tasks: _input.yaml
+
+    - name: Read the pool
+      ansible.builtin.include_tasks: _external_plan.yaml
+
+    - name: Release the address
+      aviz.ones.ones_external_ip_reservation:
+        pool: "{{ ones_ext.pool_name }}"
+        id: "{{ ones_ext.reservation_id }}"
+        state: absent
+  rescue:
+    - name: Report the error
+      ansible.builtin.include_tasks: _rescue.yaml

@@ -265,6 +265,60 @@ var _ = DescribeTable("Agent tenant metadata during cleanup",
 )
 
 var _ = Describe("Agent cleanup before BMI deletion", func() {
+	It("advances an unrelated failed worker while an Agent conflict is pending", func(ctx SpecContext) {
+		r, base, co := workerReadHarness()
+		fc := &capacityRetryClient{workerReadClient: base}
+		r.fulfillment = fc
+		blocked := &co.Status.Workers[0]
+		blocked.Phase = workerPhaseFailed
+		blocked.Agent = &v1alpha1.WorkerAgentReference{Name: "recorded-agent", UID: "recorded-agent-uid"}
+		blocked.AttemptCount = 3
+		blocked.RetryCount = 2
+		retryTime := metav1.NewTime(time.Unix(1_700_000_000, 0).UTC())
+		blocked.NextRetryTime = &retryTime
+		const mac = "02:00:00:00:00:01"
+		bmi := ownedBMIFixture(co, blocked.BareMetalInstance.Name, blocked.BareMetalInstance.ID)
+		bmi.SetStatus(privatev1.BareMetalInstanceStatus_builder{
+			Hardware: privatev1.BareMetalHardware_builder{
+				Nics: []*privatev1.BareMetalNICStatus{privatev1.BareMetalNICStatus_builder{Mac: mac}.Build()},
+			}.Build(),
+		}.Build())
+		fc.bmis = []*privatev1.BareMetalInstance{bmi}
+		co.Status.Workers = append(co.Status.Workers,
+			newWorkerStatus("standard", "standard", "unrelated", "unrelated-id", workerPhaseFailed))
+		Expect(r.Status().Update(ctx, co)).To(Succeed())
+		blockedBefore := co.Status.Workers[0].DeepCopy()
+
+		conflicting := &unstructured.Unstructured{}
+		conflicting.SetGroupVersionKind(agentGVK)
+		conflicting.SetNamespace(co.Namespace)
+		conflicting.SetName("different-agent")
+		conflicting.SetUID("different-agent-uid")
+		Expect(unstructured.SetNestedSlice(conflicting.Object, []interface{}{
+			map[string]interface{}{"macAddress": mac},
+		}, "status", "inventory", "interfaces")).To(Succeed())
+		Expect(r.Create(ctx, conflicting)).To(Succeed())
+
+		Expect(r.handleFailedWorkers(ctx, co)).To(Succeed(), "an Agent conflict must not stop the failed-worker sweep")
+		Expect(co.Status.Workers[0]).To(Equal(*blockedBefore))
+		second := co.Status.Workers[1]
+		Expect(second.BareMetalInstance.ID).To(BeEmpty(), "the unrelated worker must reach its retry checkpoint in the same pass")
+		Expect(second.NextRetryTime).NotTo(BeNil())
+		Expect(second.AttemptCount).To(Equal(int32(1)))
+		Expect(second.RetryCount).To(Equal(int32(1)))
+		Expect(fc.deletes).To(BeEmpty())
+		current := &unstructured.Unstructured{}
+		current.SetGroupVersionKind(agentGVK)
+		Expect(r.Get(ctx, client.ObjectKeyFromObject(conflicting), current)).To(Succeed())
+		Expect(current).To(Equal(conflicting))
+
+		Expect(r.Status().Update(ctx, co)).To(Succeed())
+		Expect(r.Delete(ctx, conflicting)).To(Succeed())
+		Expect(r.handleFailedWorkers(ctx, co)).To(Succeed())
+		Expect(fc.deletes).To(ConsistOf(bmi.GetId()))
+		Expect(co.Status.Workers[0]).To(Equal(*blockedBefore), "the worker must wait for the BMI to disappear after Delete")
+	})
+
 	for _, state := range []string{"bound", "unbinding-but-bound", "detached", "ambiguous", "malformed", "malformed-lookup", "malformed-lookup-entry", "foreign"} {
 		It(state, func() {
 			r, base, co := workerReadHarness()

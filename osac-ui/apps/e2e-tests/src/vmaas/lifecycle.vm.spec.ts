@@ -27,9 +27,9 @@ const stoppedButtons = { start: true, stop: false, restart: false };
 test(`stops, starts and restarts VM ${vmTestName}, disabling Restart while stopped`, async ({
   page,
 }) => {
-  // Four waits of up to three minutes and a five-minute restart poll,
-  // plus login and actions.
-  test.setTimeout(1_200_000);
+  // Five UI status waits and four CLI state polls may each take three minutes.
+  // Allow eight minutes for restart confirmation and five for login and actions.
+  test.setTimeout(2_400_000);
   const tenantName = tenantNameOrSkip();
   if (!tenantName) {
     logProgress('vm-lifecycle', 'Skipped: tenant_name is not configured.');
@@ -121,7 +121,8 @@ test(`stops, starts and restarts VM ${vmTestName}, disabling Restart while stopp
         },
         {
           message: `Wait for VM '${vmTestName}' status.last_restarted_at to advance`,
-          timeout: 300_000,
+          // AAP can wait five minutes for the VMI, plus job and feedback time.
+          timeout: 480_000,
           intervals: [2_000, 5_000],
         },
       )

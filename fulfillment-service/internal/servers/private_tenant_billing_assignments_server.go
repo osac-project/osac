@@ -759,8 +759,10 @@ func (s *PrivateTenantBillingAssignmentsServer) assign(
 		state = tbaStateConnected
 	case 0:
 		state = tbaStatePending
-		message = billing.ReasonProviderCorrelationWriteUnsupported +
-			": set externalId on the account in the provider to the external_billing_account_id shown by BillingAccounts.List"
+		message = billing.ReasonProviderCorrelationWriteUnsupported + ": set externalId on the account in the provider"
+		if resolution.Value != "" {
+			message += " to the external_billing_account_id shown by BillingAccounts.List"
+		}
 	default:
 		return nil, &billing.CorrelationResolutionError{
 			Reason: billing.ReasonAccountAmbiguous,

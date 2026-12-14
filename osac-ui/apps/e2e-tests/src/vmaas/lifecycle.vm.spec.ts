@@ -24,9 +24,9 @@ import { tenantNameOrSkip, vmTestName } from '../shared/test_data';
 const runningButtons = { start: false, stop: true, restart: true };
 const stoppedButtons = { start: true, stop: false, restart: false };
 
-test.describe.configure({ mode: 'serial' });
-
-test(`stops, starts and restarts VM ${vmTestName} from its details page`, async ({ page }) => {
+test(`stops, starts and restarts VM ${vmTestName}, disabling Restart while stopped`, async ({
+  page,
+}) => {
   // Five waits of up to three minutes each (initial Running, Stopped, Running,
   // the restart poll, Running after the restart), plus login and actions.
   test.setTimeout(1_080_000);
@@ -131,41 +131,5 @@ test(`stops, starts and restarts VM ${vmTestName} from its details page`, async 
     await waitForVmToBeRunning(page, vmTestName);
     await expectVmPowerButtons(page, runningButtons);
     await expectComputeInstanceState(tenantName, vmTestName, 'RUNNING');
-  });
-});
-
-test(`prevents restarting stopped VM ${vmTestName}`, async ({ page }) => {
-  test.setTimeout(720_000);
-  const tenantName = tenantNameOrSkip();
-  if (!tenantName) {
-    return;
-  }
-
-  const credentialsFile = tenantCredentialsFilePath(tenantName);
-  try {
-    await access(credentialsFile);
-  } catch {
-    test.skip(true, 'Tenant credentials were not found; run the full flow first.');
-    return;
-  }
-
-  const credentials = await readTenantCredentials(credentialsFile);
-  await openAndLogin(page, '/', credentials.username, credentials.password, 'tenant_admin');
-  await openVmsPage(page);
-  await openVmDetailsPage(page, vmTestName);
-
-  await testStep('vm-lifecycle', 'Stop the VM and verify its state in the UI and CLI', async () => {
-    const status = await waitForVmDetailsStatus(page, vmTestName, ['Running', 'Stopped']);
-    if (status === 'Running') {
-      await runVmPowerActionWithToast(page, vmTestName, 'stop');
-    }
-    await waitForVmDetailsStatus(page, vmTestName, 'Stopped');
-    await expectComputeInstanceState(tenantName, vmTestName, 'STOPPED');
-  });
-
-  await testStep('vm-lifecycle', 'Verify Restart is disabled while the VM is stopped', async () => {
-    await expectVmPowerButtons(page, stoppedButtons);
-    await expect(page.getByRole('button', { name: 'Restart', exact: true })).toBeDisabled();
-    await waitForVmDetailsStatus(page, vmTestName, 'Stopped');
   });
 });

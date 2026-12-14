@@ -930,7 +930,9 @@ var _ = Describe("mutateBMI", func() {
 		Expect(params).ToNot(HaveKey("imageURL"))
 	})
 
-	It("should let system imageURL override user-provided template_parameters value", func() {
+	It("should let selected HTTP image parameters override user-provided values", func() {
+		const sourceRef = "https://example.com/image.qcow2"
+		const digest = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		diskImagesClient := NewMockDiskImagesClient(ctrl)
@@ -940,12 +942,16 @@ var _ = Describe("mutateBMI", func() {
 				Object: privatev1.DiskImage_builder{
 					Id: "disk-image-1",
 					Spec: privatev1.DiskImageSpec_builder{
-						SourceRef: "quay.io/org/rhel9:latest",
+						SourceType:   privatev1.SourceType_SOURCE_TYPE_HTTP_URL,
+						SourceRef:    sourceRef,
+						Sha256Digest: new(digest),
 					}.Build(),
 				}.Build(),
 			}.Build(), nil)
 
 		userImageParam, err := anypb.New(wrapperspb.String("user-provided-image"))
+		Expect(err).ToNot(HaveOccurred())
+		userSourceTypeParam, err := anypb.New(wrapperspb.String("registry"))
 		Expect(err).ToNot(HaveOccurred())
 
 		t := &task{
@@ -957,11 +963,16 @@ var _ = Describe("mutateBMI", func() {
 			bareMetalInstance: privatev1.BareMetalInstance_builder{
 				Id: "bmi-test",
 				Spec: privatev1.BareMetalInstanceSpec_builder{
-					CatalogItem:        privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
-					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
-					TemplateParameters: map[string]*anypb.Any{"imageURL": userImageParam},
-					DiskImage:          privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
+					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
+					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
+					TemplateParameters: map[string]*anypb.Any{
+						"imageURL":        userImageParam,
+						"imageChecksum":   userImageParam,
+						"checksumType":    userImageParam,
+						"imageSourceType": userSourceTypeParam,
+					},
+					DiskImage: privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
 				}.Build(),
 			}.Build(),
 			sshPublicKey: "ssh-ed25519 AAAA... test@example.com",
@@ -973,11 +984,13 @@ var _ = Describe("mutateBMI", func() {
 
 		var params map[string]any
 		Expect(json.Unmarshal([]byte(obj.Spec.TemplateParameters), &params)).To(Succeed())
-		Expect(params["imageURL"]).To(Equal("quay.io/org/rhel9:latest"),
-			"system imageURL must override user-provided template_parameters value")
+		Expect(params["imageURL"]).To(Equal(sourceRef))
+		Expect(params["imageChecksum"]).To(Equal("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"))
+		Expect(params["checksumType"]).To(Equal("sha256"))
+		Expect(params["imageSourceType"]).To(Equal("http-url"))
 	})
 
-	It("should never include imageSourceType in templateParameters when disk_image is set", func() {
+	It("should preserve user-provided imageSourceType for non-HTTP disk images", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		diskImagesClient := NewMockDiskImagesClient(ctrl)
@@ -1020,7 +1033,7 @@ var _ = Describe("mutateBMI", func() {
 		var params map[string]any
 		Expect(json.Unmarshal([]byte(obj.Spec.TemplateParameters), &params)).To(Succeed())
 		Expect(params["imageSourceType"]).To(Equal("user-provided-type"),
-			"the reconciler never touches imageSourceType; only user-provided template_parameters can set it")
+			"non-HTTP disk images preserve user-provided imageSourceType")
 	})
 
 	It("should include imageURL alongside sshPublicKey in templateParameters", func() {
@@ -1203,7 +1216,7 @@ var _ = Describe("mutateBMI", func() {
 		Expect(obj.Spec.NetworkAttachments[0].Primary).To(BeTrue())
 	})
 
-	It("should not include imageSourceType when disk_image is set and no user override is provided", func() {
+	It("should not add imageSourceType for non-HTTP disk images", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		diskImagesClient := NewMockDiskImagesClient(ctrl)

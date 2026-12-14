@@ -181,6 +181,14 @@ func (e *ErrReference) Error() string {
 type ErrInUse struct {
 	// Reason is a human-friendly description of what is still using the object.
 	Reason string
+
+	// Table is the database table that still references the object, when known. It is used by the API layer to
+	// name the blocking kind. It is never rendered to callers directly, as it exposes schema detail.
+	Table string
+
+	// Constraint is the foreign key constraint that rejected the deletion, when known. It is used for logging and
+	// diagnostics only, and it is never rendered to callers.
+	Constraint string
 }
 
 // Error returns the error message.

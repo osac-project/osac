@@ -425,3 +425,31 @@ func countRecords[O dao.Object](ctx context.Context, objectDao *dao.GenericDAO[O
 	}
 	return count, response.GetItems()[0].GetId(), nil
 }
+
+// countRecordsByName counts the records that match the filter (all records when it is empty) and returns the name of
+// the first one when it is set, falling back to its identifier. It is used where administrators delete the object by
+// name, so the reported blocker is actionable.
+func countRecordsByName[O lifecycleResource](ctx context.Context, objectDao *dao.GenericDAO[O], filter string) (int,
+	string, error) {
+	request := objectDao.List().SetLimit(1)
+	if filter != "" {
+		request.SetFilter(filter)
+	}
+	response, err := request.Do(ctx)
+	if err != nil {
+		return 0, "", err
+	}
+	if len(response.GetItems()) == 0 {
+		return 0, "", nil
+	}
+	count := int(response.GetTotal())
+	if count < 1 {
+		count = len(response.GetItems())
+	}
+	first := response.GetItems()[0]
+	name := first.GetMetadata().GetName()
+	if name != "" {
+		return count, name, nil
+	}
+	return count, first.GetId(), nil
+}

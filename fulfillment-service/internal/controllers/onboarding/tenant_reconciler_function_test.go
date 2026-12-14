@@ -1235,6 +1235,20 @@ var _ = Describe("run", func() {
 				}
 				fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing, existingNS).Build()
 
+				mockHubs.EXPECT().
+					List(gomock.Any(), gomock.Any()).
+					Return(&privatev1.HubsListResponse{
+						Size:  1,
+						Total: 1,
+						Items: []*privatev1.Hub{
+							privatev1.Hub_builder{Id: hub1ID}.Build(),
+						},
+					}, nil)
+
+				mockHubCache.EXPECT().
+					Get(gomock.Any(), hub1ID).
+					Return(&controllers.HubEntry{Namespace: namespace1, Client: fakeClient}, nil)
+
 				projectsMock := NewMockProjectsClient(ctrl)
 				projectsMock.EXPECT().
 					List(gomock.Any(), gomock.Any()).
@@ -1269,6 +1283,7 @@ var _ = Describe("run", func() {
 				gotCR := &osacv1alpha1.Tenant{}
 				Expect(fakeClient.Get(ctx, clnt.ObjectKey{Namespace: namespace1, Name: tenantID}, gotCR)).To(Succeed())
 				Expect(gotCR.DeletionTimestamp).To(BeNil())
+				Expect(gotCR.GetAnnotations()).To(HaveKeyWithValue(tenantDeletingAnnotation, "true"))
 
 				gotNS := &corev1.Namespace{}
 				Expect(fakeClient.Get(ctx, clnt.ObjectKey{Name: tenantID}, gotNS)).To(Succeed())
@@ -1336,12 +1351,12 @@ var _ = Describe("run", func() {
 							privatev1.Hub_builder{Id: hub1ID}.Build(),
 						},
 					}, nil).
-					Times(2)
+					Times(3)
 
 				mockHubCache.EXPECT().
 					Get(gomock.Any(), hub1ID).
 					Return(&controllers.HubEntry{Namespace: namespace1, Client: fakeClient}, nil).
-					Times(2)
+					Times(3)
 
 				mockTenants.EXPECT().
 					Update(gomock.Any(), gomock.Any(), gomock.Any()).
@@ -1362,13 +1377,14 @@ var _ = Describe("run", func() {
 
 				f := newFunction(mockHubCache, mockHubs, mockTenants, projectsMock)
 
-				// Step 1: Project still exists -> hub Tenant CR and Namespace are untouched.
+				// Step 1: Project still exists -> hub Tenant CR is marked as deleting, but not removed.
 				err := f.run(ctx, tenant)
 				Expect(err).To(MatchError(ContainSubstring("tenant still has 1 project(s) pending deletion")))
 				Expect(hasFinalizer(tenant)).To(BeTrue())
 				gotCR := &osacv1alpha1.Tenant{}
 				Expect(fakeClient.Get(ctx, clnt.ObjectKey{Namespace: namespace1, Name: tenantID}, gotCR)).To(Succeed())
 				Expect(gotCR.DeletionTimestamp).To(BeNil())
+				Expect(gotCR.GetAnnotations()).To(HaveKeyWithValue(tenantDeletingAnnotation, "true"))
 
 				// Step 2: Project archived -> hub Tenant CR has DeletionTimestamp set (held by storage finalizer), requeues at 1s.
 				err = f.run(ctx, tenant)

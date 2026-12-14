@@ -164,7 +164,7 @@ func (r *function) Run(ctx context.Context, project *privatev1.Project) error {
 			if project.HasMetadata() &&
 				project.GetMetadata().HasDeletionTimestamp() &&
 				status.Code(err) == codes.FailedPrecondition {
-				if strings.Contains(err.Error(), "still referenced by other objects") {
+				if strings.Contains(err.Error(), "still referenced by") {
 					// Keep the controller finalizer and persist the failure status so
 					// deletion can retry after the blocking reference is removed.
 					project.GetMetadata().SetFinalizers(oldProject.GetMetadata().GetFinalizers())

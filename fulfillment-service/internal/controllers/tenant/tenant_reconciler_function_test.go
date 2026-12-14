@@ -1868,6 +1868,11 @@ var _ = Describe("Project deletion during tenant deletion", func() {
 				Name:   "team-a",
 				Tenant: "test-org",
 			}.Build(),
+			Status: privatev1.ProjectStatus_builder{
+				State: privatev1.ProjectState_PROJECT_STATE_DELETE_FAILED,
+				Message: new("object cannot be deleted because it is still referenced by " +
+					"ComputeInstanceCatalogItem resources; delete them first"),
+			}.Build(),
 		}.Build()
 
 		gomock.InOrder(
@@ -1898,6 +1903,69 @@ var _ = Describe("Project deletion during tenant deletion", func() {
 		err := t.delete(ctx)
 		Expect(err).To(MatchError(ContainSubstring("tenant projects are still pending deletion")))
 		Expect(tenant.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
+		Expect(t.deletionStatusChanged).To(BeTrue())
+		Expect(tenant.GetStatus().GetMessage()).To(ContainSubstring("2 project(s) pending deletion"))
+		Expect(tenant.GetStatus().GetMessage()).To(ContainSubstring("project 'test-org/team-a'"))
+		Expect(tenant.GetStatus().GetMessage()).To(ContainSubstring("ComputeInstanceCatalogItem"))
+	})
+
+	It("persists the blocking project on the tenant status when deletion is accepted", func() {
+		tenant := privatev1.Tenant_builder{
+			Id: "org-root-persist",
+			Metadata: privatev1.Metadata_builder{
+				Name:              "test-org",
+				Finalizers:        []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+				DeletionTimestamp: timestamppb.Now(),
+			}.Build(),
+			Status: privatev1.TenantStatus_builder{
+				State:         privatev1.TenantState_TENANT_STATE_SYNCED,
+				IdpTenantName: "test-org",
+			}.Build(),
+		}.Build()
+		rootProject := privatev1.Project_builder{
+			Id:       "root-proj-id",
+			Metadata: privatev1.Metadata_builder{Name: "", Tenant: "test-org"}.Build(),
+		}.Build()
+		teamProject := privatev1.Project_builder{
+			Id:       "team-proj-id",
+			Metadata: privatev1.Metadata_builder{Name: "team-a", Tenant: "test-org"}.Build(),
+			Status: privatev1.ProjectStatus_builder{
+				State: privatev1.ProjectState_PROJECT_STATE_DELETE_FAILED,
+				Message: new("object cannot be deleted because it is still referenced by " +
+					"ComputeInstanceCatalogItem resources; delete them first"),
+			}.Build(),
+		}.Build()
+
+		mockProjectsClient.EXPECT().
+			List(gomock.Any(), gomock.Any()).
+			Return(privatev1.ProjectsListResponse_builder{
+				Items: []*privatev1.Project{rootProject, teamProject},
+				Size:  2,
+				Total: 2,
+			}.Build(), nil)
+		mockProjectsClient.EXPECT().
+			Delete(gomock.Any(), gomock.Any()).
+			Return(privatev1.ProjectsDeleteResponse_builder{}.Build(), nil).
+			Times(2)
+
+		var updates []*privatev1.TenantsUpdateRequest
+		reconciler.maskCalculator = masks.NewCalculator().Build()
+		reconciler.tenantsClient = finalizerClient{update: func(req *privatev1.TenantsUpdateRequest) (
+			*privatev1.TenantsUpdateResponse, error) {
+			updates = append(updates, proto.Clone(req).(*privatev1.TenantsUpdateRequest))
+			return privatev1.TenantsUpdateResponse_builder{Object: req.GetObject()}.Build(), nil
+		}}
+
+		err := reconciler.Run(ctx, tenant)
+		Expect(err).To(MatchError(ContainSubstring("tenant projects are still pending deletion")))
+
+		Expect(updates).To(HaveLen(1))
+		Expect(updates[0].GetLock()).To(BeTrue())
+		Expect(updates[0].GetUpdateMask().GetPaths()).To(ContainElement("status.message"))
+		Expect(updates[0].GetObject().GetStatus().GetMessage()).
+			To(ContainSubstring("project 'test-org/team-a'"))
+		Expect(updates[0].GetObject().GetStatus().GetMessage()).
+			To(ContainSubstring("ComputeInstanceCatalogItem"))
 	})
 
 	It("should signal a project that already has a deletion timestamp", func() {

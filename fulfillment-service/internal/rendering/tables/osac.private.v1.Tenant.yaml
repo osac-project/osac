@@ -25,3 +25,9 @@ columns:
 - header: STATE
   value: this.status.state
   type: osac.private.v1.TenantState
+
+# Replace C0/C1 controls only in table cells, retaining full remediation and tombstone text.
+- header: MESSAGE
+  value: >-
+    this.status.message != '' ? this.status.message.split('').map(c,
+      c < ' ' || (c >= '\u007f' && c <= '\u009f') ? ' ' : c).join('') : '-'

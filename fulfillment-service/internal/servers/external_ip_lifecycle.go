@@ -128,7 +128,7 @@ func translateLifecycleError(err error) error {
 		return grpcstatus.Errorf(grpccodes.Aborted, "concurrent modification detected, please retry")
 	}
 	if inUseErr, ok := errors.AsType[*dao.ErrInUse](err); ok {
-		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "%s", inUseErr.Error())
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "%s", inUseErrorMessage(inUseErr))
 	}
 	return err
 }

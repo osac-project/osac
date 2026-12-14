@@ -98,7 +98,7 @@ func ConvertDAOErrorToGRPC(err error, operation string, objectID string) error {
 	// InUse errors (deletion blocked by references)
 	var inUseErr *dao.ErrInUse
 	if errors.As(err, &inUseErr) {
-		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "%s", inUseErr.Error())
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "%s", inUseErrorMessage(inUseErr))
 	}
 
 	// Metering source contract violations. Only buggy writers or direct SQL can produce

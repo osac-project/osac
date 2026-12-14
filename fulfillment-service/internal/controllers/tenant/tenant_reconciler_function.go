@@ -219,8 +219,10 @@ func (r *function) Run(ctx context.Context, tenant *privatev1.Tenant) error {
 		// Persist both barriers before doing any external work.
 	} else if tenant.HasMetadata() && tenant.GetMetadata().HasDeletionTimestamp() {
 		if err := task.delete(ctx); err != nil {
-			// While the default networking resources are deleted, persist the Deleting condition.
-			if !errors.Is(err, defaultnetworking.ErrResourcesDeleting) {
+			// While the default networking resources are deleted, persist the Deleting condition. Also persist
+			// when the attempt recorded why deletion is blocked, so the reason is visible to administrators
+			// instead of only DELETING=Yes while the state still reads SYNCED.
+			if !errors.Is(err, defaultnetworking.ErrResourcesDeleting) && !task.deletionStatusChanged {
 				return err
 			}
 			reconcileErr = err
@@ -248,6 +250,7 @@ type task struct {
 	tenant                 *privatev1.Tenant
 	defaultNetworkDefaults *privatev1.NetworkDefaults
 	defaultNetworkErr      error
+	deletionStatusChanged  bool
 }
 
 const defaultRetryTimeout = 60 * time.Second
@@ -1128,7 +1131,7 @@ func (t *task) deleteTenantProjects(ctx context.Context) (bool, error) {
 		offset += listResp.GetSize()
 	}
 
-	return controllers.CascadeDeleteItems(ctx, controllers.CascadeDeleteItemsOptions[*privatev1.Project]{
+	pending, err := controllers.CascadeDeleteItems(ctx, controllers.CascadeDeleteItemsOptions[*privatev1.Project]{
 		Items: projects,
 		Delete: func(ctx context.Context, id string) error {
 			_, err := t.r.projectsClient.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{Id: id}.Build())
@@ -1139,6 +1142,47 @@ func (t *task) deleteTenantProjects(ctx context.Context) (bool, error) {
 			return err
 		},
 	})
+	if pending {
+		t.setProjectsPendingMessage(projects)
+	}
+	return pending, err
+}
+
+// setProjectsPendingMessage records why tenant deletion is waiting on projects, naming the first project that reports a
+// blocking reason. Project archival failures already name the blocking kind, so copying that reason to the tenant makes
+// the cause visible through 'get tenants' instead of only through the controller log.
+func (t *task) setProjectsPendingMessage(projects []*privatev1.Project) {
+	message := fmt.Sprintf("%d project(s) pending deletion", len(projects))
+	for _, project := range projects {
+		reason := strings.TrimSpace(project.GetStatus().GetMessage())
+		if reason == "" {
+			continue
+		}
+		message = fmt.Sprintf("%d project(s) pending deletion; first blocker: project '%s': %s",
+			len(projects), projectDisplayName(project), reason)
+		break
+	}
+	if !t.tenant.HasStatus() {
+		t.tenant.SetStatus(&privatev1.TenantStatus{})
+	}
+	if t.tenant.GetStatus().GetMessage() == message {
+		return
+	}
+	t.tenant.GetStatus().SetMessage(message)
+	t.deletionStatusChanged = true
+}
+
+// projectDisplayName returns the tenant qualified name of the project, falling back to its identifier for the root
+// project, which has an empty name.
+func projectDisplayName(project *privatev1.Project) string {
+	name := project.GetMetadata().GetName()
+	if name == "" {
+		name = project.GetId()
+	}
+	if tenant := project.GetMetadata().GetTenant(); tenant != "" {
+		return tenant + "/" + name
+	}
+	return name
 }
 
 var tenantConditionTypes = []privatev1.TenantConditionType{

@@ -16,6 +16,7 @@ package servers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -294,6 +295,102 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(status.Message()).To(Equal(
 			"tenant 'my-tenant' cannot be deleted because it still has projects",
 		))
+	})
+
+	It("Cannot delete a tenant that still has a RoleBinding, and names it", func() {
+		createResponse, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{Name: "rb-tenant"}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = suiteTx.Exec(ctx, `
+			insert into role_bindings (id, name, tenant, project, data)
+			values ($1, $2, $3, ''::ltree, '{}')
+		`, "rb-blocker-id", "rb-blocker-tenant-admin", "rb-tenant")
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+			Id: createResponse.GetObject().GetId(),
+		}.Build())
+		status, ok := grpcstatus.FromError(err)
+		Expect(ok).To(BeTrue())
+		Expect(status.Code()).To(Equal(grpccodes.FailedPrecondition))
+		Expect(status.Message()).To(ContainSubstring("RoleBinding"))
+		Expect(status.Message()).To(ContainSubstring("rb-blocker-tenant-admin"))
+	})
+
+	DescribeTable("Cannot delete a tenant that still has a tenant-owned catalog item, and names it",
+		func(table, id, name, kind string) {
+			createResponse, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+				Object: privatev1.Tenant_builder{
+					Metadata: privatev1.Metadata_builder{Name: "catalog-tenant"}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = suiteTx.Exec(ctx, fmt.Sprintf(`
+				insert into %s (id, name, tenant, project, data)
+				values ($1, $2, $3, ''::ltree, '{}')
+			`, table), id, name, "catalog-tenant")
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+				Id: createResponse.GetObject().GetId(),
+			}.Build())
+			status, ok := grpcstatus.FromError(err)
+			Expect(ok).To(BeTrue())
+			Expect(status.Code()).To(Equal(grpccodes.FailedPrecondition))
+			Expect(status.Message()).To(ContainSubstring(kind))
+			Expect(status.Message()).To(ContainSubstring(name))
+		},
+		Entry("compute", "compute_instance_catalog_items", "cic-blocker-id", "vm-delete",
+			"ComputeInstanceCatalogItem"),
+		Entry("bare metal", "bare_metal_instance_catalog_items", "bmic-blocker-id", "bmaas-fedora",
+			"BareMetalInstanceCatalogItem"),
+		Entry("cluster", "cluster_catalog_items", "ccic-blocker-id", "cluster-small",
+			"ClusterCatalogItem"),
+	)
+
+	It("Does not count blockers that belong to another tenant", func() {
+		created, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
+			Object: privatev1.Tenant_builder{
+				Metadata: privatev1.Metadata_builder{Name: "scope-tenant"}.Build(),
+			}.Build(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		// Remove the default project, so only the tenant row itself is left:
+		listProjectsResponse, err := projectsServer.List(
+			ctx,
+			privatev1.ProjectsListRequest_builder{
+				Filter: new("this.metadata.tenant == 'scope-tenant' && this.metadata.name == ''"),
+			}.Build(),
+		)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(listProjectsResponse.GetItems()).To(HaveLen(1))
+		_, err = projectsServer.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{
+			Id: listProjectsResponse.GetItems()[0].GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
+
+		// Blockers that belong to a different tenant must not be counted:
+		_, err = suiteTx.Exec(ctx, `
+			insert into role_bindings (id, name, tenant, project, data)
+			values ($1, $2, $3, ''::ltree, '{}')
+		`, "foreign-rb-id", "foreign-rb-name", testTenant)
+		Expect(err).ToNot(HaveOccurred())
+		_, err = suiteTx.Exec(ctx, `
+			insert into compute_instance_catalog_items (id, name, tenant, project, data)
+			values ($1, $2, $3, ''::ltree, '{}')
+		`, "foreign-cic-id", "foreign-cic-name", testTenant)
+		Expect(err).ToNot(HaveOccurred())
+
+		_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
+			Id: created.GetObject().GetId(),
+		}.Build())
+		Expect(err).ToNot(HaveOccurred())
 	})
 
 	It("Can delete a tenant that still has projects, and finalizers", func() {

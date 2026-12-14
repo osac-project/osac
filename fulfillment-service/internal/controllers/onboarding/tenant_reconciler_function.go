@@ -44,6 +44,11 @@ import (
 
 const tenantDeletionRetryInterval = time.Second
 
+// tenantDeletingAnnotation records on the hub Tenant CR that the fulfillment Tenant has been asked to delete. It is
+// set as soon as deletion is accepted so operators see the intent while projects are still being archived; the CR
+// itself is only removed after every project is gone, so the annotation never triggers workload or storage teardown.
+const tenantDeletingAnnotation = "osac.openshift.io/tenant-deleting"
+
 type FunctionBuilder struct {
 	logger     *slog.Logger
 	connection *grpc.ClientConn
@@ -272,6 +277,7 @@ func (t *task) delete(ctx context.Context) error {
 		)
 	}
 	if listResp.GetTotal() > 0 {
+		t.markTenantsDeleting(ctx)
 		return controllers.RequeueAfter(
 			fmt.Errorf("tenant still has %d project(s) pending deletion", listResp.GetTotal()),
 			tenantDeletionRetryInterval,
@@ -337,6 +343,49 @@ func (t *task) delete(ctx context.Context) error {
 
 	t.removeFinalizer()
 	return nil
+}
+
+// markTenantsDeleting records the deletion intent on the hub Tenant CRs. It is best effort: a failure to annotate
+// must not delay project archival or the removal of the CR and namespace that follows it.
+func (t *task) markTenantsDeleting(ctx context.Context) {
+	hubs, err := t.listAllHubs(ctx)
+	if err != nil {
+		t.r.logger.WarnContext(ctx, "Failed to list hubs to record tenant deletion", slog.Any("error", err))
+		return
+	}
+	for _, hub := range hubs {
+		hubEntry, err := t.r.hubCache.Get(ctx, hub.GetId())
+		if err != nil {
+			if !errors.Is(err, controllers.ErrHubNotFound) {
+				t.r.logger.WarnContext(ctx, "Failed to get hub to record tenant deletion",
+					slog.String("hub_id", hub.GetId()), slog.Any("error", err))
+			}
+			continue
+		}
+		existing, err := t.getKubeObject(ctx, hubEntry)
+		if err != nil {
+			t.r.logger.WarnContext(ctx, "Failed to get tenant to record its deletion",
+				slog.String("hub_id", hub.GetId()), slog.Any("error", err))
+			continue
+		}
+		if existing == nil || existing.GetDeletionTimestamp() != nil {
+			continue
+		}
+		if existing.GetAnnotations()[tenantDeletingAnnotation] == "true" {
+			continue
+		}
+		patch := clnt.MergeFrom(existing.DeepCopy())
+		annotations := existing.GetAnnotations()
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations[tenantDeletingAnnotation] = "true"
+		existing.SetAnnotations(annotations)
+		if err := hubEntry.Client.Patch(ctx, existing, patch); err != nil {
+			t.r.logger.WarnContext(ctx, "Failed to record tenant deletion on hub",
+				slog.String("hub_id", hub.GetId()), slog.Any("error", err))
+		}
+	}
 }
 
 func (t *task) deleteNamespaceOnHub(ctx context.Context, hubId string, hubEntry *controllers.HubEntry) error {

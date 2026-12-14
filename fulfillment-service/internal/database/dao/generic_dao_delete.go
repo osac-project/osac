@@ -233,9 +233,21 @@ func (r *DeleteRequest[O]) translateError(ctx context.Context, tenant string, er
 					"tenant '%s' cannot be deleted because it still has projects",
 					tenant,
 				),
+				Table:      pgErr.TableName,
+				Constraint: pgErr.ConstraintName,
 			}
 		default:
-			return err
+			r.dao.logger.WarnContext(
+				ctx,
+				"Object cannot be deleted because it is still referenced by other objects",
+				slog.String("table", pgErr.TableName),
+				slog.String("constraint", pgErr.ConstraintName),
+			)
+			return &ErrInUse{
+				Reason:     "object cannot be deleted because it is still referenced by other objects",
+				Table:      pgErr.TableName,
+				Constraint: pgErr.ConstraintName,
+			}
 		}
 	case pgerrcode.DeadlockDetected:
 		return &ErrDeadlock{}

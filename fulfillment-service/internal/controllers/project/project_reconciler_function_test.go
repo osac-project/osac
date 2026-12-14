@@ -1641,6 +1641,58 @@ var _ = Describe("Deletion Cleanup", func() {
 		Expect(project.GetStatus().GetMessage()).To(ContainSubstring("still referenced by other objects"))
 	})
 
+	It("records a failed deletion when a named catalog item reference blocks archiving", func() {
+		project := privatev1.Project_builder{
+			Id: "project-1",
+			Metadata: privatev1.Metadata_builder{
+				Name:              "test-project",
+				Tenant:            "acme",
+				Finalizers:        []string{finalizers.Controller},
+				DeletionTimestamp: timestamppb.Now(),
+			}.Build(),
+		}.Build()
+
+		mockClient.EXPECT().
+			List(gomock.Any(), gomock.Any()).
+			Return(&privatev1.ProjectsListResponse{Size: 0}, nil)
+		mockProjectMembershipsClient.EXPECT().
+			List(gomock.Any(), gomock.Any()).
+			Return(&privatev1.ProjectMembershipsListResponse{}, nil)
+		mockIdpClient.EXPECT().
+			GetGroupIDByPath(gomock.Any(), "acme", "/test-project").
+			Return("project-group-id", nil)
+		mockIdpClient.EXPECT().
+			DeleteGroup(gomock.Any(), "acme", "project-group-id").
+			Return(nil)
+
+		const namedReason = "object cannot be deleted because it is still referenced by " +
+			"ComputeInstanceCatalogItem resources; delete them first"
+		updateCount := 0
+		mockClient.EXPECT().
+			Update(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, req *privatev1.ProjectsUpdateRequest,
+				_ ...grpc.CallOption) (*privatev1.ProjectsUpdateResponse, error) {
+				updateCount++
+				if updateCount == 1 {
+					return nil, status.Error(codes.FailedPrecondition, namedReason)
+				}
+				updated := req.GetObject()
+				Expect(updated.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.Controller))
+				Expect(updated.GetStatus().GetState()).To(Equal(privatev1.ProjectState_PROJECT_STATE_DELETE_FAILED))
+				Expect(updated.GetStatus().GetMessage()).To(ContainSubstring("ComputeInstanceCatalogItem"))
+				return privatev1.ProjectsUpdateResponse_builder{}.Build(), nil
+			}).Times(2)
+
+		functionObj.maskCalculator = masks.NewCalculator().Build()
+		err := functionObj.Run(ctx, project)
+		Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+		var retryable interface{ RequeueAfter() time.Duration }
+		Expect(errors.As(err, &retryable)).To(BeTrue())
+		Expect(retryable.RequeueAfter()).To(Equal(defaultNetworkingDeleteRetryDelay))
+		Expect(project.GetStatus().GetState()).To(Equal(privatev1.ProjectState_PROJECT_STATE_DELETE_FAILED))
+		Expect(project.GetStatus().GetMessage()).To(ContainSubstring("ComputeInstanceCatalogItem"))
+	})
+
 	It("should persist pending status and requeue while default networking is deleting", func() {
 		project := privatev1.Project_builder{
 			Id: "project-1",

@@ -575,9 +575,11 @@ func (s *PrivateTenantsServer) validateBreakGlassCredentialsSecret(ctx context.C
 // - Valid DNS labels (CEL: valid_dns_labels, validates each segment)
 // - No duplicates (unique: true)
 
-// rejectDeleteWhileResourcesExist locks the Tenant record and rejects its delete while any workload, or any networking
-// resource without the default label, exists in the tenant. The default networking resources are deleted by the tenant
-// reconciler after the delete is accepted.
+// rejectDeleteWhileResourcesExist locks the Tenant record and rejects its delete while any workload, any networking
+// resource without the default label, any RoleBinding, or any tenant-owned catalog item exists in the tenant. The
+// default networking resources are deleted by the tenant reconciler after the delete is accepted, but the resources
+// checked here have no cascading cleanup: if one is left behind it blocks project archival and the delete would hang
+// with an opaque error, so it is named up front instead.
 func (s *PrivateTenantsServer) rejectDeleteWhileResourcesExist(ctx context.Context, tenant string) error {
 	locked, err := lockRecord(ctx, s.guards.tenants, tenant)
 	if err != nil {
@@ -600,6 +602,18 @@ func (s *PrivateTenantsServer) rejectDeleteWhileResourcesExist(ctx context.Conte
 			return countRecords(ctx, s.guards.bareMetalInstances, inTenant)
 		}},
 		{"Cluster", func() (int, string, error) { return countRecords(ctx, s.guards.clusters, inTenant) }},
+		{"RoleBinding", func() (int, string, error) {
+			return countRecordsByName(ctx, s.guards.roleBindings, inTenant)
+		}},
+		{"ComputeInstanceCatalogItem", func() (int, string, error) {
+			return countRecordsByName(ctx, s.guards.computeCatalogItems, inTenant)
+		}},
+		{"BareMetalInstanceCatalogItem", func() (int, string, error) {
+			return countRecordsByName(ctx, s.guards.bareMetalCatalogItems, inTenant)
+		}},
+		{"ClusterCatalogItem", func() (int, string, error) {
+			return countRecordsByName(ctx, s.guards.clusterCatalogItems, inTenant)
+		}},
 		{"ExternalIPAttachment", func() (int, string, error) {
 			return countRecords(ctx, s.guards.externalIPAttachments, nonDefault)
 		}},
@@ -615,7 +629,7 @@ func (s *PrivateTenantsServer) rejectDeleteWhileResourcesExist(ctx context.Conte
 		}},
 	}
 	for _, check := range checks {
-		count, firstID, err := check.count()
+		count, firstBlocker, err := check.count()
 		if err != nil {
 			s.logger.ErrorContext(ctx, "Failed to check tenant resources", slog.Any("error", err))
 			return grpcstatus.Errorf(grpccodes.Internal, "failed to check the resources of tenant '%s'", tenant)
@@ -623,7 +637,7 @@ func (s *PrivateTenantsServer) rejectDeleteWhileResourcesExist(ctx context.Conte
 		if count > 0 {
 			return grpcstatus.Errorf(grpccodes.FailedPrecondition,
 				"cannot delete tenant '%s': %d %s resource(s) still exist (including '%s')",
-				tenant, count, check.kind, firstID)
+				tenant, count, check.kind, firstBlocker)
 		}
 	}
 	return nil

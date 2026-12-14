@@ -237,7 +237,9 @@ func (r *request[O]) translateArchiveError(ctx context.Context, tenant string, e
 		switch pgErr.ConstraintName {
 		case "projects_tenant_fk":
 			return &ErrInUse{
-				Reason: fmt.Sprintf("tenant '%s' cannot be deleted because it still has projects", tenant),
+				Reason:     fmt.Sprintf("tenant '%s' cannot be deleted because it still has projects", tenant),
+				Table:      pgErr.TableName,
+				Constraint: pgErr.ConstraintName,
 			}
 		default:
 			r.dao.logger.WarnContext(
@@ -247,7 +249,9 @@ func (r *request[O]) translateArchiveError(ctx context.Context, tenant string, e
 				slog.String("constraint", pgErr.ConstraintName),
 			)
 			return &ErrInUse{
-				Reason: "object cannot be deleted because it is still referenced by other objects",
+				Reason:     "object cannot be deleted because it is still referenced by other objects",
+				Table:      pgErr.TableName,
+				Constraint: pgErr.ConstraintName,
 			}
 		}
 	case pgerrcode.DeadlockDetected:

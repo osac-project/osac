@@ -175,6 +175,11 @@ func (f *Feed) Allocation(resource string) (string, bool) {
 	return spec.Allocation, ok
 }
 
+// AddEventHandler passes through to the pinned source's handler hook.
+func (f *Feed) AddEventHandler(ctx context.Context, handler func()) {
+	f.src.AddEventHandler(ctx, handler)
+}
+
 // Stage replaces the staged Services and returns only once the pinned
 // source reflects exactly the endpoints derived from the specs. The
 // context bounds the cache-preparation wait, separately from any

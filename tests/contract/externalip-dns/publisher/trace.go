@@ -102,7 +102,11 @@ func (t *Trace) SendMessage(m *dns.Msg) error {
 	defer cancel()
 
 	signed := m.Copy()
-	signed.SetTsig(dns.Fqdn(t.key.Name), dns.HmacSHA256, clockSkew, time.Now().Unix())
+	if signed.IsTsig() == nil {
+		// The pinned provider delegates signing to its actions for
+		// updates; callers that pre-sign keep their signature.
+		signed.SetTsig(dns.Fqdn(t.key.Name), dns.HmacSHA256, clockSkew, time.Now().Unix())
+	}
 	c := &dns.Client{Net: "tcp", Timeout: time.Until(deadline)}
 	c.TsigProvider = tsig.HMAC{dns.Fqdn(t.key.Name): t.key.SecretB64}
 	resp, _, err := c.ExchangeContext(ctx, signed, t.addr)
@@ -136,9 +140,12 @@ func (t *Trace) IncomeTransfer(m *dns.Msg, a string) (chan *dns.Envelope, error)
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 
 	// The fixture always generates hmac-sha256 keys, matching the
-	// pinned provider's default TSIG algorithm.
+	// pinned provider's default TSIG algorithm. The provider pre-signs
+	// the AXFR request itself, so only sign when absent.
 	signed := m.Copy()
-	signed.SetTsig(dns.Fqdn(t.key.Name), dns.HmacSHA256, clockSkew, time.Now().Unix())
+	if signed.IsTsig() == nil {
+		signed.SetTsig(dns.Fqdn(t.key.Name), dns.HmacSHA256, clockSkew, time.Now().Unix())
+	}
 	tr := new(dns.Transfer)
 	tr.TsigProvider = tsig.HMAC{dns.Fqdn(t.key.Name): t.key.SecretB64}
 	c := &dns.Client{Net: "tcp", Timeout: time.Until(deadline)}

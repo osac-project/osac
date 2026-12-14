@@ -85,8 +85,7 @@ nico:
     clientSecret: ""
   # Required labels identifying the Machines this installation may claim.
   machinePoolSelector: {}
-  # Optional. Provider org for machine, tray, and infrastructure-provider
-  # calls. Defaults to org (the tenant org) in single-org environments.
+  # Provider org for machine, tray, and infrastructure-provider calls.
   providerOrg: ""
 
 metal3:

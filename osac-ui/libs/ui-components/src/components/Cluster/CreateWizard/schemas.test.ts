@@ -45,6 +45,7 @@ const emptyValues: ClusterWizardValues = {
     pullSecretSecret: provisioningFieldValue(''),
     versionName: provisioningFieldValue(''),
     nodeSetRows: provisioningFieldValue([]),
+    addOnOperators: provisioningFieldValue([]),
     network: {
       podCidr: provisioningFieldValue(''),
       serviceCidr: provisioningFieldValue(''),

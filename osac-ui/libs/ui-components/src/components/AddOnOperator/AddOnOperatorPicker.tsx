@@ -11,6 +11,7 @@ interface AddOnOperatorPickerProps {
   disabledReasons: Record<string, string | undefined>;
   version?: string;
   readOnly?: boolean;
+  onChangeVersion?: () => void;
   onToggle: (id: string) => void;
 }
 
@@ -21,6 +22,7 @@ const AddOnOperatorPicker = ({
   disabledReasons,
   version,
   readOnly = false,
+  onChangeVersion,
   onToggle,
 }: AddOnOperatorPickerProps) => (
   <Gallery hasGutter minWidths={{ default: '280px' }}>
@@ -33,6 +35,7 @@ const AddOnOperatorPicker = ({
           disabledReason={disabledReasons[operator.id]}
           version={version}
           readOnly={readOnly}
+          onChangeVersion={onChangeVersion}
           onToggle={onToggle}
         />
       </GalleryItem>

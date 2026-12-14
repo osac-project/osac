@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActionList,
   ActionListGroup,
@@ -47,10 +47,17 @@ export const OSACWizardFooter = ({
   const { submitForm, validateForm, isSubmitting, dirty } = useFormikContext();
   const { setShowErrors } = useFieldValidation();
   const [validationAlert, setValidationAlert] = useState(false);
+  const errorSummaryRef = useRef<HTMLDivElement>(null);
 
   const stepIndex = activeStep?.index ?? 1;
   const isFirst = stepIndex <= 1;
   const isLast = stepIndex >= steps.length;
+
+  useEffect(() => {
+    if (error && isLast) {
+      errorSummaryRef.current?.focus();
+    }
+  }, [error, isLast]);
 
   useEffect(() => {
     setValidationAlert(false);
@@ -117,16 +124,18 @@ export const OSACWizardFooter = ({
         )}
         {!!error && isLast && (
           <StackItem>
-            <Alert
-              variant="danger"
-              isInline
-              title={
-                errorTitle ??
-                (isEdit ? t('Failed to edit resource') : t('Failed to create resource'))
-              }
-            >
-              {getErrorMessage(error)}
-            </Alert>
+            <div ref={errorSummaryRef} tabIndex={-1}>
+              <Alert
+                variant="danger"
+                isInline
+                title={
+                  errorTitle ??
+                  (isEdit ? t('Failed to edit resource') : t('Failed to create resource'))
+                }
+              >
+                {getErrorMessage(error)}
+              </Alert>
+            </div>
           </StackItem>
         )}
         <StackItem>

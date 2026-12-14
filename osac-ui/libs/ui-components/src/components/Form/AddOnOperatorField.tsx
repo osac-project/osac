@@ -11,6 +11,7 @@ import {
   SearchInput,
   Stack,
   StackItem,
+  Title,
 } from '@patternfly/react-core';
 import { useField } from 'formik';
 
@@ -25,6 +26,7 @@ import {
   type OperatorReferenceValue,
   operatorDisabledReason,
   operatorDisplayName,
+  operatorReference,
   requiredDependencyIds,
   resolveOperatorReference,
   toggleOperatorSelection,
@@ -35,11 +37,27 @@ interface AddOnOperatorFieldProps {
   name: string;
   labelInfo?: ReactNode;
   version?: string;
+  readOnly?: boolean;
+  description?: string;
+  serverError?: string;
+  onSelectionChange?: () => void;
+  onChangeVersion?: () => void;
+  orderMode?: boolean;
 }
 
 const PAGE_SIZE = 10;
 
-const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProps) => {
+const AddOnOperatorField = ({
+  name,
+  labelInfo,
+  version,
+  readOnly = false,
+  description,
+  serverError,
+  onSelectionChange,
+  onChangeVersion,
+  orderMode = false,
+}: AddOnOperatorFieldProps) => {
   const { t } = useTranslation();
   const [field, , helpers] = useField<OperatorReferenceValue[]>(name);
   const [search, setSearch] = useState('');
@@ -53,18 +71,18 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
         ),
       )
     : undefined;
-  const pageQuery = useListResource(AddOnOperators, {
-    filter,
-    limit: PAGE_SIZE,
-    offset: (page - 1) * PAGE_SIZE,
-  });
+  const pageQuery = useListResource(
+    AddOnOperators,
+    { filter, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE },
+    { enabled: !readOnly },
+  );
   const selected = field.value ?? [];
   const selectedIds = selected.map((reference) => reference.id);
   const pageItems = pageQuery.data?.items ?? [];
   const metadataQuery = useOperatorSelectionMetadata(
-    pageItems,
+    readOnly ? [] : pageItems,
     selectedIds,
-    !pageQuery.isFetching && !pageQuery.error,
+    readOnly ? selectedIds.length > 0 : !pageQuery.isFetching && !pageQuery.error,
   );
   const operators = metadataQuery.data ?? pageItems;
   const metadataPending = metadataQuery.isPending;
@@ -77,9 +95,18 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
         : operatorDisabledReason(operators, selectedIds, operator.id, version, t),
     ]),
   );
-  const error = pageQuery.error || metadataQuery.error;
-  const loading = pageQuery.isFetching;
+  const error = (readOnly ? undefined : pageQuery.error) || metadataQuery.error;
+  const loading = !readOnly && pageQuery.isFetching;
   const total = pageQuery.data?.total ?? 0;
+  const includedIds = new Set([...selectedIds, ...requiredIds]);
+  const displayReferences = readOnly
+    ? [
+        ...selected,
+        ...operators
+          .filter((operator) => requiredIds.has(operator.id) && !selectedIds.includes(operator.id))
+          .map(operatorReference),
+      ]
+    : selected;
 
   const toggle = (id: string) => {
     const next = toggleOperatorSelection(operators, selected, id);
@@ -98,6 +125,7 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
         : '',
     );
     void helpers.setValue(next);
+    onSelectionChange?.();
   };
 
   const removeReference = (reference: OperatorReferenceValue) => {
@@ -111,29 +139,36 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
     }
     setAnnouncement('');
     void helpers.setValue(selected.filter((candidate) => candidate !== reference));
+    onSelectionChange?.();
   };
 
   return (
     <FormGroup
       label={t('Add-on operators')}
-      fieldId="catalog-add-on-operators"
+      fieldId={readOnly ? 'order-add-on-operators' : 'catalog-add-on-operators'}
       labelInfo={labelInfo}
     >
       <Stack hasGutter>
         <StackItem>
+          {orderMode && (readOnly || displayReferences.length > 0) ? (
+            <Title headingLevel="h3" size="md">
+              {t('Included operators')}
+            </Title>
+          ) : null}
           <Content component="p">
-            {t(
-              'Choose the operators included with this catalog item. Dependencies are added automatically.',
-            )}
+            {description ??
+              t(
+                'Choose the operators included with this catalog item. Dependencies are added automatically.',
+              )}
           </Content>
         </StackItem>
         <StackItem>
           <Content component="p">
-            {selected.length} {t('selected')}
+            {displayReferences.length} {t('selected')}
           </Content>
-          {selected.length ? (
-            <LabelGroup aria-label={t('Selected operators')} numLabels={selected.length}>
-              {selected.map((reference, index) => {
+          {displayReferences.length ? (
+            <LabelGroup aria-label={t('Selected operators')} numLabels={displayReferences.length}>
+              {displayReferences.map((reference, index) => {
                 const operator = resolveOperatorReference(operators, reference);
                 const displayName = operator
                   ? operatorDisplayName(operator)
@@ -147,7 +182,7 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
                     key={`${reference.id}:${reference.tenant}:${reference.project}:${reference.name}:${index}`}
                     color={required ? 'grey' : 'blue'}
                     title={required ? t('Required by another selected operator') : undefined}
-                    onClose={required ? undefined : () => removeReference(reference)}
+                    onClose={readOnly || required ? undefined : () => removeReference(reference)}
                     closeBtnAriaLabel={t('Remove {{name}}', { name: displayName })}
                   >
                     {displayName}
@@ -162,22 +197,34 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
             {announcement}
           </span>
         </StackItem>
-        <StackItem>
-          <SearchInput
-            id="catalog-add-on-operators"
-            aria-label={t('Search add-on operators')}
-            placeholder={t('Search add-on operators')}
-            value={search}
-            onChange={(_event, value) => {
-              setSearch(value);
-              setPage(1);
-            }}
-            onClear={() => {
-              setSearch('');
-              setPage(1);
-            }}
-          />
-        </StackItem>
+        {serverError ? (
+          <StackItem>
+            <Alert variant="danger" isInline title={serverError} />
+          </StackItem>
+        ) : null}
+        {!readOnly ? (
+          <StackItem>
+            {orderMode ? (
+              <Title headingLevel="h3" size="md">
+                {t('Available operators')}
+              </Title>
+            ) : null}
+            <SearchInput
+              id="catalog-add-on-operators"
+              aria-label={t('Search add-on operators')}
+              placeholder={t('Search add-on operators')}
+              value={search}
+              onChange={(_event, value) => {
+                setSearch(value);
+                setPage(1);
+              }}
+              onClear={() => {
+                setSearch('');
+                setPage(1);
+              }}
+            />
+          </StackItem>
+        ) : null}
         {error ? (
           <StackItem>
             <Alert variant="danger" isInline title={t('Could not load add-on operators')}>
@@ -186,7 +233,9 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
                 variant="link"
                 isInline
                 onClick={() => {
-                  void pageQuery.refetch();
+                  if (!readOnly) {
+                    void pageQuery.refetch();
+                  }
                   void metadataQuery.refetch();
                 }}
               >
@@ -196,6 +245,27 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
           </StackItem>
         ) : loading ? (
           <StackItem role="status">{t('Loading add-on operators…')}</StackItem>
+        ) : readOnly ? (
+          <StackItem>
+            {selected.length ? (
+              <>
+                {metadataPending ? (
+                  <span role="status">{t('Loading operator details…')}</span>
+                ) : null}
+                <AddOnOperatorPicker
+                  operators={operators.filter((operator) => includedIds.has(operator.id))}
+                  selectedIds={[...includedIds]}
+                  requiredDependencyIds={requiredIds}
+                  disabledReasons={{}}
+                  version={version}
+                  readOnly
+                  onToggle={toggle}
+                />
+              </>
+            ) : (
+              t('No operators included')
+            )}
+          </StackItem>
         ) : total === 0 ? (
           <StackItem>
             {search ? t('No operators match your search') : t('No add-on operators available')}
@@ -209,11 +279,12 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
               requiredDependencyIds={requiredIds}
               disabledReasons={disabledReasons}
               version={version}
+              onChangeVersion={onChangeVersion}
               onToggle={toggle}
             />
           </StackItem>
         )}
-        {!error && !loading && total > PAGE_SIZE ? (
+        {!readOnly && !error && !loading && total > PAGE_SIZE ? (
           <StackItem>
             <Flex alignItems={{ default: 'alignItemsCenter' }} gap={{ default: 'gapSm' }}>
               <FlexItem>

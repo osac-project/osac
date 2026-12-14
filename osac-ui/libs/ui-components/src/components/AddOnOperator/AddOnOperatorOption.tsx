@@ -1,4 +1,5 @@
 import {
+  Button,
   Card,
   CardBody,
   CardTitle,
@@ -23,6 +24,7 @@ interface AddOnOperatorOptionProps {
   disabledReason?: string;
   version?: string;
   readOnly?: boolean;
+  onChangeVersion?: () => void;
   onToggle: (id: string) => void;
 }
 
@@ -33,11 +35,13 @@ const AddOnOperatorOption = ({
   disabledReason,
   version,
   readOnly = false,
+  onChangeVersion,
   onToggle,
 }: AddOnOperatorOptionProps) => {
   const { t } = useTranslation();
   const name = operatorDisplayName(operator);
   const reasonId = `operator-${operator.id}-reason`;
+  const inclusionId = `operator-${operator.id}-inclusion`;
   const versionWarning = operatorVersionWarning(operator, version, t);
   const compatibility =
     operator.minOcpVersion && operator.maxOcpVersion
@@ -56,18 +60,21 @@ const AddOnOperatorOption = ({
       <CardTitle>
         <Stack>
           <StackItem>
-            {readOnly ? (
-              name
-            ) : (
-              <Checkbox
-                id={`operator-${operator.id}`}
-                label={name}
-                isChecked={selected}
-                isDisabled={Boolean(disabledReason)}
-                aria-describedby={disabledReason || versionWarning ? reasonId : undefined}
-                onChange={() => onToggle(operator.id)}
-              />
-            )}
+            <Checkbox
+              id={`operator-${operator.id}`}
+              label={name}
+              isChecked={selected}
+              isDisabled={readOnly || Boolean(disabledReason)}
+              aria-describedby={
+                [
+                  disabledReason || versionWarning ? reasonId : undefined,
+                  readOnly && selected ? inclusionId : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
+              onChange={() => onToggle(operator.id)}
+            />
           </StackItem>
           {compatibility ? (
             <StackItem>
@@ -122,14 +129,21 @@ const AddOnOperatorOption = ({
               >
                 {versionWarning}
               </Label>
+              {onChangeVersion ? (
+                <Button variant="link" isInline onClick={onChangeVersion}>
+                  {t('Change cluster version')}
+                </Button>
+              ) : null}
             </StackItem>
           ) : null}
           {readOnly && selected ? (
             <StackItem>
-              <Label>{t('Included')}</Label>
+              <Label id={inclusionId}>
+                {required ? t('Required dependency') : t('Locked by catalog item')}
+              </Label>
             </StackItem>
           ) : null}
-          {required && !disabledReason ? (
+          {required && !disabledReason && !readOnly ? (
             <StackItem>{t('Required by another selected operator')}</StackItem>
           ) : null}
           {disabledReason && disabledReason !== versionWarning ? (

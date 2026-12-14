@@ -1,9 +1,15 @@
 import { create } from '@bufbuild/protobuf';
+import { BinaryWriter, WireType } from '@bufbuild/protobuf/wire';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ClusterCatalogItemSchema } from '@osac/types';
+import {
+  AddOnOperatorReferenceListFieldPolicySchema,
+  AddOnOperatorSchema,
+  ClusterCatalogItemFieldsSchema,
+  ClusterCatalogItemSchema,
+} from '@osac/types';
 
 import ClusterCreateWizard from './ClusterCreateWizard';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
@@ -70,9 +76,53 @@ const clusterCatalogItem = create(ClusterCatalogItemSchema, {
   },
 });
 
+const CORE = create(AddOnOperatorSchema, {
+  id: 'core',
+  title: 'Core',
+  metadata: { name: 'core', tenant: 'shared', project: 'platform' },
+});
+const METRICS = create(AddOnOperatorSchema, {
+  id: 'metrics',
+  title: 'Metrics',
+  metadata: { name: 'metrics', tenant: 'shared', project: 'platform' },
+  dependencies: [{ id: 'core', name: 'core' }],
+});
+const ALT = create(AddOnOperatorSchema, {
+  id: 'alt',
+  title: 'Alternative',
+  metadata: { name: 'alt', tenant: 'shared', project: 'platform' },
+});
+const defaultReference = { id: CORE.id, name: 'core', tenant: 'shared', project: 'platform' };
+const lockedCatalogItem = create(ClusterCatalogItemSchema, {
+  ...clusterCatalogItem,
+  fields: create(ClusterCatalogItemFieldsSchema, {
+    ...clusterCatalogItem.fields,
+    addOnOperators: create(AddOnOperatorReferenceListFieldPolicySchema, {
+      behavior: {
+        case: 'locked',
+        value: {
+          items: [{ id: METRICS.id, name: 'metrics', tenant: 'shared', project: 'platform' }],
+        },
+      },
+    }),
+  }),
+});
+const editableCatalogItem = create(ClusterCatalogItemSchema, {
+  ...clusterCatalogItem,
+  fields: create(ClusterCatalogItemFieldsSchema, {
+    ...clusterCatalogItem.fields,
+    addOnOperators: create(AddOnOperatorReferenceListFieldPolicySchema, {
+      behavior: { case: 'editable', value: { defaultValue: { items: [defaultReference] } } },
+    }),
+  }),
+});
+
 const renderWizard = (onClosed = vi.fn()) =>
   renderWithProviders(<ClusterCreateWizard onClosed={onClosed} />, {
-    apiFixtures: { clusterCatalogItems: [clusterCatalogItem] },
+    apiFixtures: {
+      clusterCatalogItems: [clusterCatalogItem],
+      addOnOperators: [CORE, METRICS, ALT],
+    },
     session: { role: 'tenant-user' },
   });
 
@@ -98,14 +148,21 @@ const selectCatalogItemAndFillName = async (
 };
 
 const advanceThroughRemainingSteps = async (user: ReturnType<typeof renderWizard>['user']) => {
-  // Configuration and Networking: every governed field is locked with a
+  // Configuration, Networking, and Add-on operators: every governed field is locked with a
   // catalog default, so Next can be clicked without further input.
-  for (let step = 0; step < 3; step += 1) {
+  for (let step = 0; step < 4; step += 1) {
     await user.click(await screen.findByRole('button', { name: 'Next' }));
   }
   await waitFor(() => {
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
   });
+};
+
+const advanceToOperators = async (user: ReturnType<typeof renderWizard>['user']) => {
+  for (let step = 0; step < 3; step += 1) {
+    await user.click(await screen.findByRole('button', { name: 'Next' }));
+  }
+  await screen.findByRole('heading', { name: 'Add-on operators' });
 };
 
 describe('ClusterCreateWizard', () => {
@@ -200,5 +257,220 @@ describe('ClusterCreateWizard', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
     expect(screen.getByText('Fix the highlighted errors before continuing.')).toBeInTheDocument();
+  });
+
+  it('shows locked catalog operators and dependencies and omits their override', async () => {
+    const onClusterCreate = vi.fn((req: { object?: { spec?: unknown } }) => ({
+      object: { id: 'locked-cluster', spec: req.object?.spec },
+    }));
+    const { user } = renderWithProviders(<ClusterCreateWizard onClosed={vi.fn()} />, {
+      apiFixtures: {
+        clusterCatalogItems: [lockedCatalogItem],
+        addOnOperators: [CORE, METRICS],
+      },
+      transportOverrides: { onClusterCreate: onClusterCreate as never },
+      session: { role: 'tenant-user' },
+    });
+
+    await selectCatalogItemAndFillName(user, 'locked-cluster');
+    expect(await screen.findByText('Metrics, Core')).toBeInTheDocument();
+    await advanceToOperators(user);
+    expect(screen.getByText('These operators are locked by the catalog item.')).toBeInTheDocument();
+    expect(await screen.findByRole('checkbox', { name: 'Metrics' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Metrics' })).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'Core' })).toBeDisabled();
+    expect(screen.getByText('Required dependency')).toBeInTheDocument();
+    expect(
+      screen.queryByRole('textbox', { name: 'Search add-on operators' }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Metrics, Core')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
+    expect(onClusterCreate.mock.calls[0][0].object?.spec).toMatchObject({
+      catalogItem: { id: lockedCatalogItem.id },
+      addOnOperators: [],
+    });
+  });
+
+  it('replaces editable defaults with the complete final choice on Review and Create', async () => {
+    const onClusterCreate = vi.fn((req: { object?: { spec?: unknown } }) => ({
+      object: { id: 'editable-cluster', spec: req.object?.spec },
+    }));
+    const { user } = renderWithProviders(<ClusterCreateWizard onClosed={vi.fn()} />, {
+      apiFixtures: {
+        clusterCatalogItems: [editableCatalogItem],
+        addOnOperators: [CORE, ALT],
+      },
+      transportOverrides: { onClusterCreate: onClusterCreate as never },
+      session: { role: 'tenant-user' },
+    });
+
+    await selectCatalogItemAndFillName(user, 'editable-cluster');
+    expect(await screen.findByText('Core')).toBeInTheDocument();
+    await advanceToOperators(user);
+    await user.click(await screen.findByRole('checkbox', { name: 'Alternative' }));
+    await user.click(screen.getByRole('button', { name: 'Remove Core' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Alternative')).toBeInTheDocument();
+    expect(screen.queryByText('Core')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
+    expect(
+      (onClusterCreate.mock.calls[0][0].object?.spec as { addOnOperators: { id: string }[] })
+        .addOnOperators,
+    ).toMatchObject([{ id: 'alt', name: 'alt', tenant: 'shared', project: 'platform' }]);
+  });
+
+  it('starts an unset policy empty and announces auto-included dependencies', async () => {
+    const onClusterCreate = vi.fn((req: { object?: { spec?: unknown } }) => ({
+      object: { id: 'cluster-with-operators', spec: req.object?.spec },
+    }));
+    const { user } = renderWithProviders(<ClusterCreateWizard onClosed={vi.fn()} />, {
+      apiFixtures: { clusterCatalogItems: [clusterCatalogItem], addOnOperators: [CORE, METRICS] },
+      transportOverrides: { onClusterCreate: onClusterCreate as never },
+      session: { role: 'tenant-user' },
+    });
+
+    await selectCatalogItemAndFillName(user, 'cluster-with-operators');
+    expect(screen.getByText('Select at launch')).toBeInTheDocument();
+    await advanceToOperators(user);
+    expect(screen.getByText('0 selected')).toBeInTheDocument();
+    await user.click(await screen.findByRole('checkbox', { name: 'Metrics' }));
+    expect(screen.getByText('Added required operators: Core')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Core' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Metrics, Core')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
+    expect(
+      (
+        onClusterCreate.mock.calls[0][0].object?.spec as { addOnOperators: { id: string }[] }
+      ).addOnOperators.map((ref) => ref.id),
+    ).toEqual(['metrics', 'core']);
+  });
+
+  it('keeps a keyboard-selected operator across server search and pages', async () => {
+    const operators = Array.from({ length: 11 }, (_, index) =>
+      create(AddOnOperatorSchema, {
+        id: `operator-${index}`,
+        title: `Operator ${index}`,
+        metadata: { name: `operator-${index}` },
+      }),
+    );
+    const onClusterCreate = vi.fn((req: { object?: { spec?: unknown } }) => ({
+      object: { id: 'paged-cluster', spec: req.object?.spec },
+    }));
+    const { user } = renderWithProviders(<ClusterCreateWizard onClosed={vi.fn()} />, {
+      apiFixtures: { clusterCatalogItems: [clusterCatalogItem], addOnOperators: operators },
+      transportOverrides: { onClusterCreate: onClusterCreate as never },
+      session: { role: 'tenant-user' },
+    });
+
+    await selectCatalogItemAndFillName(user, 'paged-cluster');
+    await advanceToOperators(user);
+    expect(await screen.findByRole('checkbox', { name: 'Operator 0' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Operator 10' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next page' }));
+    const last = await screen.findByRole('checkbox', { name: 'Operator 10' });
+    last.focus();
+    await user.keyboard('[Space]');
+    expect(last).toBeChecked();
+    await user.type(screen.getByRole('textbox', { name: 'Search add-on operators' }), 'Operator 0');
+    expect(await screen.findByRole('checkbox', { name: 'Operator 0' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove Operator 10' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('Operator 10')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onClusterCreate).toHaveBeenCalledOnce());
+    expect(
+      (
+        onClusterCreate.mock.calls[0][0].object?.spec as { addOnOperators: { id: string }[] }
+      ).addOnOperators.map((ref) => ref.id),
+    ).toEqual(['operator-10']);
+  });
+
+  it('retains editable defaults through a failed operator read and retry', async () => {
+    let attempts = 0;
+    const { user } = renderWithProviders(<ClusterCreateWizard onClosed={vi.fn()} />, {
+      apiFixtures: { clusterCatalogItems: [editableCatalogItem], addOnOperators: [CORE] },
+      transportOverrides: {
+        onAddOnOperatorList: () => {
+          attempts += 1;
+          if (attempts === 1) {
+            throw new ConnectError('operator list unavailable', Code.Unavailable);
+          }
+          return { items: [CORE], size: 1, total: 1 };
+        },
+      },
+      session: { role: 'tenant-user' },
+    });
+
+    await selectCatalogItemAndFillName(user, 'retry-order');
+    await advanceToOperators(user);
+    expect(await screen.findByText('Could not load add-on operators')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Remove core/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('checkbox', { name: 'Core' })).toBeChecked();
+  });
+
+  it('blocks removal of every editable default until the explicit-empty API is available', async () => {
+    const onClusterCreate = vi.fn();
+    const { user } = renderWithProviders(<ClusterCreateWizard onClosed={vi.fn()} />, {
+      apiFixtures: {
+        clusterCatalogItems: [editableCatalogItem],
+        addOnOperators: [CORE],
+      },
+      transportOverrides: { onClusterCreate: onClusterCreate as never },
+      session: { role: 'tenant-user' },
+    });
+
+    await selectCatalogItemAndFillName(user, 'empty-choice');
+    await advanceToOperators(user);
+    await user.click(await screen.findByRole('button', { name: 'Remove Core' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText('No operators selected')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(
+      await screen.findByText(/This empty operator selection cannot be applied yet/),
+    ).toBeInTheDocument();
+    expect(document.activeElement).toHaveTextContent(
+      'This empty operator selection cannot be applied yet',
+    );
+    expect(onClusterCreate).not.toHaveBeenCalled();
+  });
+
+  it('shows an operator field violation beside the retained draft after Create fails', async () => {
+    const violation = new BinaryWriter()
+      .tag(1, WireType.LengthDelimited)
+      .string('object.spec.add_on_operators[0]')
+      .tag(2, WireType.LengthDelimited)
+      .string('Operator is unavailable')
+      .finish();
+    const details = new BinaryWriter().tag(1, WireType.LengthDelimited).bytes(violation).finish();
+    const error = new ConnectError('Invalid operator selection', Code.InvalidArgument);
+    error.details.push({ type: 'google.rpc.BadRequest', value: details });
+    const { user } = renderWithProviders(<ClusterCreateWizard onClosed={vi.fn()} />, {
+      apiFixtures: { clusterCatalogItems: [clusterCatalogItem], addOnOperators: [ALT] },
+      transportOverrides: {
+        onClusterCreate: () => {
+          throw error;
+        },
+      },
+      session: { role: 'tenant-user' },
+    });
+
+    await selectCatalogItemAndFillName(user, 'invalid-operator');
+    await advanceToOperators(user);
+    await user.click(await screen.findByRole('checkbox', { name: 'Alternative' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByText('Invalid operator selection')).toBeInTheDocument();
+    expect(document.activeElement).toHaveTextContent('Invalid operator selection');
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    expect(await screen.findByText('Operator is unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Alternative' })).toBeChecked();
   });
 });

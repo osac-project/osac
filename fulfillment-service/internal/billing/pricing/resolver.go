@@ -74,6 +74,9 @@ func (r *Resolver) Resolve(ctx context.Context, req Request) (Result, error) {
 	return result, nil
 }
 
+// resolveCurrency returns the single current rate-card currency all services share, so one request is priced in one
+// currency. It returns "" when any service's currency read fails, does not list exactly one current currency, or
+// disagrees with another service; the affected services record that in currencyOutcome.
 func (r *Resolver) resolveCurrency(ctx context.Context, components []ComponentRequest,
 	resolutions map[string]*resolution) string {
 	seenServices := make(map[string]struct{}, len(components))
@@ -205,7 +208,8 @@ type resolution struct {
 	svc   billing.ServiceRef
 	attrs []billing.PriceableAttribute
 	// serviceOutcome is the classified outcome of the service lookup and the attribute listing.
-	serviceOutcome  readOutcome
+	serviceOutcome readOutcome
+	// currencyOutcome is the classified outcome of the currency read; all services must share one currency.
 	currencyOutcome readOutcome
 	// cardRead marks that the rate-card read has run; cardOutcome is its classified outcome and card its data.
 	cardRead    bool

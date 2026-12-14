@@ -1,0 +1,3 @@
+.PHONY: test-unit
+test-unit:
+	GOWORK=off go test -count=1 ./...

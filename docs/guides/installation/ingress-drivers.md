@@ -1,7 +1,7 @@
 # Ingress drivers
 
 The `osac` chart serves its APIs through one of two ingress drivers,
-selected with the `ingress.driver` value:
+selected with the `service.ingress.driver` value:
 
 | Driver | Default | Mechanism | Platforms |
 |---|---|---|---|
@@ -75,7 +75,10 @@ attempt the wrong issuer.
   else runs. The infra chart installs the cluster-scoped GatewayClass
   when `gatewayapi.enabled` is set (as in the install above); on
   OpenShift that creation is what triggers the operator to install
-  istiod and the gateway data plane, all from platform payload images.
+  istiod and the gateway data plane. Those images are platform-managed
+  but not release payload: they are runtime pulls from
+  registry.redhat.io, and a disconnected install must mirror them —
+  see the disconnected mirroring guide.
 * **GNU Make 4.4 or newer** on the installing machine. The installer
   passes its values lists to a pre-install check through Make's
   exported environment; older makes do not export variables to
@@ -153,8 +156,10 @@ An automatic in-cluster reconciliation of the bridge (a controller with
 a least-privilege Role) is planned; see OSAC-8179. The blocker for that
 is already resolved: OpenShift's RestrictedEndpointsAdmission authorizes
 the restricted-address writes as `create` on `endpointslices/restricted`
-in `discovery.k8s.io`, so a namespace-scoped Role is enough — no
-cluster-admin controller needed.
+in `discovery.k8s.io`. Ordinary identities need that permission — the
+installer bridge runs with the installing admin's credentials today,
+and 8179's in-cluster controller would use a namespace-scoped Role
+granting exactly that verb.
 
 ### The pre-install values gate
 
@@ -213,13 +218,15 @@ under OSAC-8548.
 
 * OpenShift only — no Kind support.
 * The bridge publishes IPv4 endpoints only, so a dual-stack gateway
-  Service is not bridged. The static `gatewayAddress` path (which
-  handles both families) is chart-direct, not a make target: the
-  values gate refuses a static address on the make path so the two
-  slice mechanisms cannot mix. For dual-stack clusters run
-  `helm upgrade --install` against the chart directly with
-  `service.ingress.gatewayapi.gatewayAddress` set, or wait for the
-  in-cluster bridge (OSAC-8179) to grow dual-stack support.
+  Service is not fully bridged. The static `gatewayAddress` path is
+  chart-direct, not a make target — the values gate refuses a static
+  address on the make path so the two slice mechanisms cannot mix —
+  and it bridges a single address family: the value takes one address,
+  and the chart-managed slices derive one address type from it. A
+  dual-stack Service therefore stays single-family until the
+  in-cluster bridge (OSAC-8179) grows dual-stack support; pick the
+  family your callers use and set that address via
+  `helm upgrade --install` against the chart directly.
 * The bridge is maintained by the installer, not reconciled in-cluster;
   a gateway Pod replacement between installs is not followed until the
   next install run (OSAC-8179 tracks the fix).

@@ -96,9 +96,11 @@ separation does not isolate everything:
 
 - **Fixed NodePorts and hostPorts** — Envoy NodePorts (30080, 30443) and debug
   fulfillment hostPorts (30001–30004) bind to the node regardless of namespace
-  and will conflict if two releases run on the same cluster. These are the
-  envoy ingress driver's ports; with `INGRESS_DRIVER=gatewayapi` they
-  do not exist — but the `gatewayapi` bullets below apply to OpenShift
+  and will conflict if two releases run on the same cluster. The
+  NodePorts are the envoy ingress driver's and do not exist with
+  `INGRESS_DRIVER=gatewayapi`; the debug hostPorts render whenever
+  `debug: true` is set, under either driver — but the `gatewayapi`
+  bullets below apply to OpenShift
   checkouts only: the installer skips every gateway step on Kind (the
   CIO GatewayClass controller does not exist there), so concurrent
   Kind checkouts stay on the envoy driver and the NodePort conflict

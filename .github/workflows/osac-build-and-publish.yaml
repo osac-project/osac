@@ -3506,13 +3506,13 @@ jobs:
           ["osac-ui"]="osac-ui/charts/ui"
         )
         declare -A REGISTRY_IMAGES=(
-          ["osac-operator"]="registry.stage.redhat.io/cloud-extensions/osac-operator-rhel10"
-          ["fulfillment-service"]="registry.stage.redhat.io/cloud-extensions/fulfillment-service-rhel10"
-          ["osac-aap"]="registry.stage.redhat.io/cloud-extensions/osac-aap-rhel10"
+          ["osac-operator"]="registry.stage.redhat.io/cloud-extensions/rhce-operator-rhel10"
+          ["fulfillment-service"]="registry.stage.redhat.io/cloud-extensions/rhce-fulfillment-service-rhel10"
+          ["osac-aap"]="registry.stage.redhat.io/cloud-extensions/rhce-aap-rhel10"
           ["bare-metal-fulfillment-operator"]="registry.stage.redhat.io/cloud-extensions/rhce-bare-metal-fulfillment-operator-rhel10"
-          ["osac-metering"]="registry.stage.redhat.io/cloud-extensions/metering-service-rhel10"
-          ["osac-csi-driver"]="registry.stage.redhat.io/cloud-extensions/osac-csi-driver-rhel10"
-          ["osac-ui"]="registry.stage.redhat.io/cloud-extensions/osac-ui-rhel10"
+          ["osac-metering"]="registry.stage.redhat.io/cloud-extensions/rhce-metering-service-rhel10"
+          ["osac-csi-driver"]="registry.stage.redhat.io/cloud-extensions/rhce-csi-driver-rhel10"
+          ["osac-ui"]="registry.stage.redhat.io/cloud-extensions/rhce-ui-rhel10"
         )
 
         # Second field per component that references the exact same image as
@@ -3526,7 +3526,7 @@ jobs:
         # cosmetic gap -- a disconnected/stage install must never reach out
         # to a community registry.
         declare -A SECOND_REGISTRY_IMAGES=(
-          ["osac-metering"]="registry.stage.redhat.io/cloud-extensions/metering-m360-adapter-rhel10"
+          ["osac-metering"]="registry.stage.redhat.io/cloud-extensions/rhce-metering-m360-adapter-rhel10"
         )
 
         for COMPONENT in $(printf '%s\n' "${!CHART_CONTEXTS[@]}" | sort); do

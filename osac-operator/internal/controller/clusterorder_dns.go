@@ -222,6 +222,7 @@ func (r *ClusterOrderReconciler) reserveMarkerDNS(ctx context.Context, order *v1
 	}
 	// Reserve the generation before adding its hold. If deletion wins this
 	// race, no launch was authorized and cleanup still revokes it.
+	base := order.DeepCopy()
 	*slot = &v1alpha1.ClusterEndpointDNSStatus{
 		OrderUID: string(order.UID), Kind: endpoint, HostedClusterName: hc.Name, BaseDomain: hc.Spec.DNS.BaseDomain,
 		AttachmentName: attachment.Name, AttachmentNS: attachment.Namespace, AttachmentUID: string(attachment.UID),
@@ -231,7 +232,18 @@ func (r *ClusterOrderReconciler) reserveMarkerDNS(ctx context.Context, order *v1
 	for _, operation := range []string{dnsInitialize, dnsReplace, dnsPublish, dnsRevoke} {
 		r.Engine.MarkForRerun(order, markerDNSTask(endpoint, operation), v1alpha1.NetworkJobManagerNone)
 	}
-	return endpointReasonProgressing, "Waiting for generation-aware endpoint DNS", r.Status().Update(ctx, order)
+	return endpointReasonProgressing, "Waiting for generation-aware endpoint DNS", r.patchMarkerDNSCheckpoint(ctx, base, order)
+}
+
+// patchMarkerDNSCheckpoint persists only changes made since base was captured.
+// Keep the in-memory observations for the readiness check later in reconcile.
+func (r *ClusterOrderReconciler) patchMarkerDNSCheckpoint(ctx context.Context, base, order *v1alpha1.ClusterOrder) error {
+	updated := order.DeepCopy()
+	if err := r.Status().Patch(ctx, updated, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+		return err
+	}
+	order.ResourceVersion = updated.ResourceVersion
+	return nil
 }
 
 func (r *ClusterOrderReconciler) runMarkerDNSJob(ctx context.Context, order *v1alpha1.ClusterOrder, state *v1alpha1.ClusterEndpointDNSStatus, operation string, cancel bool) (networktask.Outcome, error) {
@@ -328,22 +340,30 @@ func (r *ClusterOrderReconciler) cleanupMarkerDNSEndpoint(ctx context.Context, o
 				}
 			}
 		}
+		base := order.DeepCopy()
 		state.Phase = dnsReleased
-		return false, r.Status().Update(ctx, order)
+		return false, r.patchMarkerDNSCheckpoint(ctx, base, order)
 	}
 	if r.Engine == nil {
 		return false, fmt.Errorf("cannot revoke endpoint DNS without the AAP task engine")
 	}
-	if state.Phase != dnsDeleting {
+	enteringDeletion := state.Phase != dnsDeleting
+	if enteringDeletion {
+		base := order.DeepCopy()
 		state.Phase = dnsDeleting
-		if state.Kind == autoCreatedEndpointAPI {
-			order.Status.APIURL = ""
-			order.Status.APIDNSRecordsPublishedTime = nil
-		} else {
-			order.Status.ConsoleURL = ""
+		if err := r.patchMarkerDNSCheckpoint(ctx, base, order); err != nil {
+			return false, err
 		}
-		setClusterEndpointCondition(order, metav1.ConditionFalse, endpointReasonProgressing, "Removing endpoint DNS")
-		return false, r.Status().Update(ctx, order)
+	}
+	if state.Kind == autoCreatedEndpointAPI {
+		order.Status.APIURL = ""
+		order.Status.APIDNSRecordsPublishedTime = nil
+	} else {
+		order.Status.ConsoleURL = ""
+	}
+	setClusterEndpointCondition(order, metav1.ConditionFalse, endpointReasonProgressing, "Removing endpoint DNS")
+	if enteringDeletion {
+		return false, nil
 	}
 	for _, operation := range []string{dnsInitialize, dnsReplace, dnsPublish} {
 		job := networktask.FindJob(order.Status.Jobs, markerDNSTask(state.Kind, operation), v1alpha1.NetworkJobManagerNone)

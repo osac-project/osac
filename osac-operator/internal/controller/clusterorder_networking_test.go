@@ -207,6 +207,25 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		r.MarkerAwareEndpointDNS = true
 	})
 
+	It("reserves DNS without persisting provisional cluster readiness", func() {
+		order.Status.Phase = v1alpha1.ClusterOrderPhaseProgressing
+		Expect(k8sClient.Status().Update(ctx, order)).To(Succeed())
+
+		// Provisioning can tentatively set Ready before the endpoint gate
+		// runs. Observe the API state after reservation, without that gate.
+		order.Status.Phase = v1alpha1.ClusterOrderPhaseReady
+		order.SetStatusCondition(v1alpha1.ConditionProgressing, metav1.ConditionFalse, "", v1alpha1.ReasonAsExpected)
+		Expect(step()).To(BeFalse())
+		Expect(order.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseReady))
+
+		persisted := &v1alpha1.ClusterOrder{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(order), persisted)).To(Succeed())
+		Expect(persisted.Status.APIDNS).NotTo(BeNil())
+		Expect(persisted.Status.APIDNS.Phase).To(Equal(dnsReserved))
+		Expect(persisted.Status.Phase).To(Equal(v1alpha1.ClusterOrderPhaseProgressing))
+		Expect(apimeta.FindStatusCondition(persisted.Status.Conditions, v1alpha1.ConditionProgressing)).To(BeNil())
+	})
+
 	It("persists activation across restart and cancels publication without waiting to revoke", func() {
 		Expect(step()).To(BeFalse())
 		Expect(order.Status.APIDNS.Generation).To(Equal(int64(1)))

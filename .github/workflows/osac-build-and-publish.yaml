@@ -833,6 +833,88 @@ jobs:
         cosign sign --yes "${{ matrix.image }}@${digest}"
 
   # -------------------------------------------------------------------
+  # Conformance suite image — one image per OSAC build version. Built from
+  # the same temp-branch commit as the component images and pushed under
+  # the same provisional sha-<short> tag; promote-conformance-image promotes
+  # it to the resolved version only after every test box passes.
+  # -------------------------------------------------------------------
+  conformance-image:
+    name: Build conformance image
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      image-ref: ${{ steps.image.outputs.image-ref }}
+      digest: ${{ steps.digest.outputs.digest }}
+
+    steps:
+    - name: Checkout temporary branch
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+      with:
+        ref: ${{ needs.prepare.outputs.temp-branch }}
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Log in to GHCR
+      uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0  # v4.4.0
+      with:
+        registry: ${{ env.REGISTRY }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Install skopeo
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq skopeo
+
+    - name: Install cosign
+      uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+
+    - name: Build and push image
+      id: image
+      env:
+        OSAC_RELEASE: ${{ needs.prepare.outputs.version }}
+      run: |
+        set -euo pipefail
+        TAG="sha-${GITHUB_SHA:0:7}"
+        IMG_REF="ghcr.io/osac-project/osac-conformance:${TAG}"
+        podman build --build-arg "OSAC_RELEASE=${OSAC_RELEASE}" \
+          -f tests/conformance/Containerfile -t "${IMG_REF}" .
+        podman push "${IMG_REF}"
+        echo "image-ref=${IMG_REF}" >> "$GITHUB_OUTPUT"
+
+    - name: Resolve digest and sign image
+      id: digest
+      run: |
+        set -euo pipefail
+        digest=$(skopeo inspect "docker://${{ steps.image.outputs.image-ref }}" | jq -r '.Digest')
+        test -n "${digest}"
+        echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+        cosign sign --yes "ghcr.io/osac-project/osac-conformance@${digest}"
+
+    - name: Report image digest
+      run: |
+        set -euo pipefail
+        {
+          echo "### Conformance image"
+          echo ""
+          echo "- Reference: \`${{ steps.image.outputs.image-ref }}\`"
+          echo "- Digest: \`${{ steps.digest.outputs.digest }}\`"
+        } >> "$GITHUB_STEP_SUMMARY"
+        printf '%s@%s\n' "ghcr.io/osac-project/osac-conformance" "${{ steps.digest.outputs.digest }}" > conformance-image.txt
+
+    - name: Upload conformance image reference
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: conformance-image-sha
+        path: conformance-image.txt
+        retention-days: 1
+
+  # -------------------------------------------------------------------
   # Code quality — unit tests, integration tests, and CodeQL SAST
   # as three independent parallel boxes. These test source code directly
   # (github.sha), not the temp branch's stamped charts/images, so they
@@ -1206,6 +1288,95 @@ jobs:
         retention-days: 1
 
   # -------------------------------------------------------------------
+  # Promote the conformance image — retag the provisional sha-<short> image
+  # to the resolved OSAC version after every test box passes, sign the final
+  # digest, and report it for images.txt.
+  # -------------------------------------------------------------------
+  promote-conformance-image:
+    name: Promote conformance image
+    needs: [prepare, build, conformance-image, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test]
+    if: |
+      always() &&
+      needs.prepare.result == 'success' &&
+      needs.build.result == 'success' &&
+      needs.conformance-image.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.unit-tests.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.integration-tests.result) &&
+      needs.security-tests.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.e2e-vmaas-test.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.e2e-caas-test.result) &&
+      contains(fromJSON('["success", "skipped"]'), needs.e2e-bmaas-test.result)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      image-ref: ${{ steps.promote.outputs.image-ref }}
+      digest: ${{ steps.digest.outputs.digest }}
+
+    steps:
+    - name: Checkout temporary branch
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
+      with:
+        ref: ${{ needs.prepare.outputs.temp-branch }}
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Install skopeo
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq skopeo
+
+    - name: Install cosign
+      uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6  # v4.1.2
+
+    - name: Log in to GHCR (skopeo)
+      uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0  # v4.4.0
+      with:
+        registry: ${{ env.REGISTRY }}
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Promote image to final version
+      id: promote
+      env:
+        VERSION: ${{ needs.prepare.outputs.version }}
+      run: |
+        set -euo pipefail
+        source osac-installer/scripts/nightly-charts.sh
+        retag_component_image ghcr.io/osac-project/osac-conformance "${GITHUB_SHA:0:7}" "${VERSION}"
+        echo "image-ref=ghcr.io/osac-project/osac-conformance:${VERSION}" >> "$GITHUB_OUTPUT"
+
+    - name: Resolve digest and sign image
+      id: digest
+      run: |
+        set -euo pipefail
+        digest=$(skopeo inspect "docker://${{ steps.promote.outputs.image-ref }}" | jq -r '.Digest')
+        test -n "${digest}"
+        echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+        cosign sign --yes "ghcr.io/osac-project/osac-conformance@${digest}"
+
+    - name: Report image digest
+      run: |
+        set -euo pipefail
+        {
+          echo "### Conformance image"
+          echo ""
+          echo "- Reference: \`${{ steps.promote.outputs.image-ref }}\`"
+          echo "- Digest: \`${{ steps.digest.outputs.digest }}\`"
+        } >> "$GITHUB_STEP_SUMMARY"
+        printf '%s@%s\n' "ghcr.io/osac-project/osac-conformance" "${{ steps.digest.outputs.digest }}" > conformance-image.txt
+
+    - name: Upload conformance image reference
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: conformance-image-${{ needs.prepare.outputs.version }}
+        path: conformance-image.txt
+        retention-days: 14
+
+  # -------------------------------------------------------------------
   # Publish umbrella — once every component's own promote-and-publish row
   # has finished, re-stamp the umbrella chart's own values.yaml (and the
   # dev CI overlay) to everyone's final version in one place, point the
@@ -1215,8 +1386,8 @@ jobs:
   # -------------------------------------------------------------------
   publish-umbrella:
     name: Publish umbrella chart
-    needs: [prepare, promote-and-publish]
-    if: always() && needs.prepare.result == 'success' && needs.promote-and-publish.result == 'success'
+    needs: [prepare, promote-and-publish, promote-conformance-image]
+    if: always() && needs.prepare.result == 'success' && needs.promote-and-publish.result == 'success' && needs.promote-conformance-image.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -1477,12 +1648,16 @@ jobs:
       env:
         VERSION: ${{ needs.prepare.outputs.version }}
         BASE_VERSION: ${{ needs.prepare.outputs.base-version }}
+        CONFORMANCE_DIGEST: ${{ needs.promote-conformance-image.outputs.digest }}
       run: |
         set -euo pipefail
         echo "" >> images.txt
         echo "# Chart source & version" >> images.txt
         uv run --no-project --with pyyaml==6.0.3 python .github/scripts/umbrella_release.py \
           --print-image-header >> images.txt
+        echo "" >> images.txt
+        echo "# Conformance suite image: osac-conformance:${VERSION}" >> images.txt
+        printf 'ghcr.io/osac-project/osac-conformance@%s\n' "${CONFORMANCE_DIGEST}" >> images.txt
 
         echo "--- images.txt ---"
         cat images.txt
@@ -1985,7 +2160,7 @@ jobs:
   # -------------------------------------------------------------------
   suite-status:
     name: Suite status
-    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag]
+    needs: [prepare, build, conformance-image, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, promote-conformance-image, publish-umbrella, tag]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -2013,6 +2188,7 @@ jobs:
         STAGES: |-
           Prepare|${{ needs.prepare.result }}|false
           Build|${{ needs.build.result }}|false
+          Conformance|${{ needs.conformance-image.result }}|false
           Unit|${{ needs.unit-tests.result }}|${{ inputs.skip_unit }}
           Integration|${{ needs.integration-tests.result }}|${{ inputs.skip_integration }}
           CodeQL|${{ needs.security-tests.result }}|false
@@ -2020,6 +2196,7 @@ jobs:
           E2E caas|${{ needs.e2e-caas-test.result }}|${{ inputs.skip_e2e }}
           E2E bmaas|${{ needs.e2e-bmaas-test.result }}|${{ inputs.skip_e2e }}
           Publish|${{ needs.promote-and-publish.result }}|false
+          Conformance publish|${{ needs.promote-conformance-image.result }}|false
           Umbrella|${{ needs.publish-umbrella.result }}|false
           Tag|${{ needs.tag.result }}|false
       run: |
@@ -2262,7 +2439,7 @@ jobs:
   # -------------------------------------------------------------------
   notify-failure:
     name: Notify failure
-    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag, suite-status, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, create-umbrella-release, notify-release]
+    needs: [prepare, build, conformance-image, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, promote-conformance-image, publish-umbrella, tag, suite-status, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, create-umbrella-release, notify-release]
     runs-on: osac-ci
     timeout-minutes: 10
     # A job killed by its timeout ends as cancelled, which failure() does not
@@ -4140,7 +4317,7 @@ jobs:
     # this job deletes, and without a direct needs: entry they'd run as
     # concurrent dependency-graph siblings (both only directly need
     # trigger-konflux-staging-release) instead of rollback finishing first.
-    needs: [prepare, build, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, publish-umbrella, tag, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, notify-release, notify-failure, wait-for-konflux-build, trigger-konflux-staging-release, rollback-tags-on-failure, stamp-and-release-charts, wait-for-konflux-chart-build, trigger-konflux-chart-staging-release, notify-konflux]
+    needs: [prepare, build, conformance-image, unit-tests, integration-tests, security-tests, e2e-vmaas-test, e2e-caas-test, e2e-bmaas-test, promote-and-publish, promote-conformance-image, publish-umbrella, tag, suite-status, create-component-releases, publish-fulfillment-service-binaries, publish-fulfillment-service-proto, create-umbrella-release, notify-release, notify-failure, wait-for-konflux-build, trigger-konflux-staging-release, rollback-tags-on-failure, stamp-and-release-charts, wait-for-konflux-chart-build, trigger-konflux-chart-staging-release, notify-konflux]
     runs-on: ubuntu-latest
     # notify-failure (and now notify-release, create-component-releases,
     # publish-fulfillment-service-binaries/-proto, rollback-tags-on-failure)

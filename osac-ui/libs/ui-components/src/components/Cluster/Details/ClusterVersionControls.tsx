@@ -21,6 +21,7 @@ import { getActiveClusterUpgrade } from '../ListPage/clusterDisplay';
 
 interface ClusterVersionControlsProps {
   cluster: Cluster;
+  upgradeAdmissionStale?: boolean;
 }
 
 type UpgradeActionState =
@@ -40,7 +41,10 @@ const countCurrentWorkerNodes = (cluster: Cluster): number => {
   return count;
 };
 
-const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
+const ClusterVersionControls = ({
+  cluster,
+  upgradeAdmissionStale,
+}: ClusterVersionControlsProps) => {
   const { t } = useTranslation();
   const reasonId = useId();
   const [openClusterId, setOpenClusterId] = useState<string>();
@@ -59,6 +63,7 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
   );
   const canLoadOptions =
     !hideUpgradeControls &&
+    !upgradeAdmissionStale &&
     admission?.status === ConditionStatus.TRUE &&
     Boolean(configuredVersionId);
   const configuredVersionQuery = useGetResource(
@@ -75,7 +80,7 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
   let action: UpgradeActionState;
   if (hideUpgradeControls) {
     action = { kind: 'hidden' };
-  } else if (admission?.status === ConditionStatus.FALSE) {
+  } else if (!upgradeAdmissionStale && admission?.status === ConditionStatus.FALSE) {
     action = {
       kind: 'blocked',
       reason:

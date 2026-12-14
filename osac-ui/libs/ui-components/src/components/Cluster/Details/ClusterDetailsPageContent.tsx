@@ -10,9 +10,10 @@ import { ResourceDetailHeader } from '../../Resource/ResourceDetailHeader';
 
 interface ClusterDetailViewProps {
   cluster: Cluster;
+  upgradeAdmissionStale?: boolean;
 }
 
-const ClusterDetailsPageContent = ({ cluster }: ClusterDetailViewProps) => {
+const ClusterDetailsPageContent = ({ cluster, upgradeAdmissionStale }: ClusterDetailViewProps) => {
   const { t } = useTranslation();
 
   return (
@@ -43,7 +44,11 @@ const ClusterDetailsPageContent = ({ cluster }: ClusterDetailViewProps) => {
           </StackItem>
         </Stack>
       </PageSection>
-      <ClusterDetailsSections key={cluster.id} cluster={cluster} />
+      <ClusterDetailsSections
+        key={cluster.id}
+        cluster={cluster}
+        upgradeAdmissionStale={upgradeAdmissionStale}
+      />
     </>
   );
 };

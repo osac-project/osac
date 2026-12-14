@@ -72,6 +72,20 @@ bcm:
   hostClass: "bcm"
   bmhNamespace: ""
 
+nico:
+  enabled: false
+  url: ""
+  org: ""
+  # Optional NICo site UUID. Set it to restrict this installation to one site.
+  siteId: ""
+  hostClass: "nico"
+  credentials:
+    tokenUrl: ""
+    clientId: ""
+    clientSecret: ""
+  # Required labels identifying the Machines this installation may claim.
+  machinePoolSelector: {}
+
 metal3:
   enabled: false
   namespace: ""

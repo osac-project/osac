@@ -25,25 +25,33 @@ import (
 // NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
 
 // ImageSourceType defines valid image source types
-// +kubebuilder:validation:Enum=registry
+// +kubebuilder:validation:Enum=registry;http-url
 type ImageSourceType string
 
 const (
-	// ImageSourceTypeRegistry indicates the image is from an OCI registry
+	// ImageSourceTypeRegistry indicates the image is from an OCI registry.
 	ImageSourceTypeRegistry ImageSourceType = "registry"
+	// ImageSourceTypeHTTPURL indicates a standalone disk image at an HTTP(S) URL.
+	ImageSourceTypeHTTPURL ImageSourceType = "http-url"
 )
 
-// ImageSpec defines the VM image configuration
+// ImageSpec defines the VM image configuration.
+// +kubebuilder:validation:XValidation:rule="self.sourceType != 'http-url' || has(self.sha256Digest)",message="sha256Digest is required for HTTP images"
 type ImageSpec struct {
-	// SourceType specifies the type of image source (currently only "registry" supported)
+	// SourceType specifies the type of image source.
 	// +kubebuilder:validation:Required
 	SourceType ImageSourceType `json:"sourceType"`
 
-	// SourceRef is the OCI image reference for the VM
+	// SourceRef is the OCI image reference or HTTP(S) URL for the VM.
 	// Example: "quay.io/fedora/fedora-coreos:stable"
 	// +kubebuilder:validation:Required
 	// +kubebuilder:validation:MinLength=1
 	SourceRef string `json:"sourceRef"`
+
+	// SHA256Digest is the expected digest of the downloaded image.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9a-fA-F]{64}$`
+	SHA256Digest string `json:"sha256Digest,omitempty"`
 }
 
 // DiskSpec defines disk configuration

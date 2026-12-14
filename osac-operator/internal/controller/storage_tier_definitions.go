@@ -425,6 +425,9 @@ func (r *StorageReconciler) resolveTenantTierContext(
 		osacTiers, cspTiers, conns, skippedTiers, err := snap.clone()
 		ctx = provisioning.WithStorageTierDefinitions(ctx, osacTiers)
 		ctx = provisioning.WithStorageBackendConnections(ctx, conns)
+		// The snapshot is only populated when both clients are set, so its
+		// resolution is complete under the same rule as the direct fetch.
+		ctx = withTierResolutionComplete(ctx, err == nil && !skippedTiers)
 		return ctx, osacTiers, cspTiers, skippedTiers, err
 	}
 	return resolveAndPartitionTierContext(ctx, r.TiersClient, r.BackendsClient, r.SecretsClient, "tenant", tenantName)

@@ -66,7 +66,7 @@ export const BareMetalReviewStep = () => {
           <DescriptionListGroup>
             <DescriptionListTerm>{t('Instance type')}</DescriptionListTerm>
             <DescriptionListDescription>
-              {values.spec.instanceType.value || '—'}
+              {values.spec.instanceType.value.name || '—'}
             </DescriptionListDescription>
           </DescriptionListGroup>
           <DescriptionListGroup>

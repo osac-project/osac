@@ -46,6 +46,48 @@ networkClass: openstack
 - `hostClass` — host management class to use
 - `networkClass` — network class to use
 
+**NICo example:**
+
+```yaml
+name: nico-inventory
+type: nico
+hostClass: nico
+options:
+  nico:
+    url: https://nico-rest-api.nico.svc.cluster.local
+    org: osac
+    # Optional NICo site UUID for this installation.
+    siteId: 60189e9c-7d12-438c-b9ca-6998d9c364b1
+    credentials:
+      tokenUrl: https://keycloak.example.com/realms/nico/protocol/openid-connect/token
+      clientId: osac-nico
+      clientSecret: <client-secret>
+    # Required. Labels naming the machine pool dedicated to OSAC.
+    machinePoolSelector:
+      pool: osac
+```
+
+Set the private BareMetalInstanceType selector
+`spec.host_label_selector.match_labels.instanceTypeId` to the NICo Instance Type UUID.
+Each NICo Instance Type belongs to one site. With `siteId` empty, requests for
+different types can use different sites the tenant has access to. Set `siteId`
+to restrict discovery to one site for all types. BMF selects Ready, unassigned
+Machines with every installation pool label and reads the Machine again before
+writing its claim.
+An existing owner can retry and release after a pool label changes. Dedicate
+the pool to this BMF installation because NICo labels do not lock out other
+consumers.
+
+With `pool: osac`, a claimed Machine uses two of NICo's ten label pairs. The
+second is `osac.openshift.io/bmi-uid`. Each distinct profile
+label, additional pool label and optional logical-port MAC map takes one slot.
+The Instance Type UUID and default manager use no slots. If a claim's labels
+exceed NICo's limit, the assignment fails with an explicit error.
+
+This adapter covers inventory. Running the full operator with NICo also requires
+a management backend. For inventory the NICo identity needs the tenant-admin
+role and effective `targetedInstanceCreation` for the site.
+
 ### Logical port MAC mappings
 
 IP discovery asks the inventory client for an administrator-supplied mapping
@@ -59,6 +101,7 @@ Inventory backends provide these sources:
 | Metal3 | BareMetalHost annotation `osac.openshift.io/interface-macs` | JSON string |
 | BCM | Device `extra_values["osac_interface_macs"]` | JSON object or JSON string |
 | OpenStack | Ironic node `extra["osac_interface_macs"]` | JSON object |
+| NICo | Machine label `osac.openshift.io/interface-macs` | JSON string |
 
 For example, an object mapping is `{"data-0":"52:54:00:16:04:83"}`. For
 string-valued BCM metadata, the equivalent device field is:

@@ -310,7 +310,7 @@ var _ = Describe("Public roles server", func() {
 			response, err := rolesServer.Create(ctx, publicv1.RolesCreateRequest_builder{
 				Object: publicv1.Role_builder{
 					Metadata: publicv1.Metadata_builder{
-						Name: "cluster-viewer",
+						Name: "test-cluster-viewer",
 					}.Build(),
 					Spec: publicv1.RoleSpec_builder{
 						Permissions: []*publicv1.PermissionRule{
@@ -383,7 +383,7 @@ var _ = Describe("Public roles server", func() {
 			createResponse, err := rolesServer.Create(ctx, publicv1.RolesCreateRequest_builder{
 				Object: publicv1.Role_builder{
 					Metadata: publicv1.Metadata_builder{
-						Name: "cluster-viewer",
+						Name: "test-cluster-viewer",
 					}.Build(),
 				}.Build(),
 			}.Build())

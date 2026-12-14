@@ -566,7 +566,7 @@ var _ = Describe("Private roles server", func() {
 			response, err := rolesServer.Create(ctx, privatev1.RolesCreateRequest_builder{
 				Object: privatev1.Role_builder{
 					Metadata: privatev1.Metadata_builder{
-						Name: "cluster-viewer",
+						Name: "test-cluster-viewer",
 					}.Build(),
 					Spec: privatev1.RoleSpec_builder{
 						Permissions: []*privatev1.PermissionRule{
@@ -695,7 +695,7 @@ var _ = Describe("Private roles server", func() {
 			createResponse, err := rolesServer.Create(ctx, privatev1.RolesCreateRequest_builder{
 				Object: privatev1.Role_builder{
 					Metadata: privatev1.Metadata_builder{
-						Name: "cluster-viewer",
+						Name: "test-cluster-viewer",
 					}.Build(),
 					Spec: privatev1.RoleSpec_builder{
 						Permissions: []*privatev1.PermissionRule{
@@ -736,7 +736,7 @@ var _ = Describe("Private roles server", func() {
 			createResponse, err := rolesServer.Create(ctx, privatev1.RolesCreateRequest_builder{
 				Object: privatev1.Role_builder{
 					Metadata: privatev1.Metadata_builder{
-						Name: "cluster-viewer",
+						Name: "test-cluster-viewer",
 					}.Build(),
 					Spec: privatev1.RoleSpec_builder{
 						Permissions: []*privatev1.PermissionRule{
@@ -784,7 +784,7 @@ var _ = Describe("Private roles server", func() {
 			createResponse, err := rolesServer.Create(ctx, privatev1.RolesCreateRequest_builder{
 				Object: privatev1.Role_builder{
 					Metadata: privatev1.Metadata_builder{
-						Name: "cluster-viewer",
+						Name: "test-cluster-viewer",
 					}.Build(),
 					Spec: privatev1.RoleSpec_builder{
 						Title: "Original title",

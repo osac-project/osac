@@ -158,6 +158,12 @@ def uplink(
     return value
 
 
+def bgp_global_lines(raw_config: str) -> list[str]:
+    """Return the raw `router bgp` lines before the first address family."""
+    section = raw_config.split("router bgp ", 1)[1].split("address-family", 1)[0]
+    return [line.strip() for line in section.splitlines()[1:] if line.strip()]
+
+
 def base_values(nodes: list[dict[str, Any]]) -> dict[str, Any]:
     """Build a minimal valid EVPN values document."""
     return {
@@ -561,6 +567,13 @@ def test_single_node() -> None:
     assert "WAIT_FOR_BFD=false" in data["settings.env"]
     assert "e+09" not in str(infra), "large ASNs must not render as float notation"
     assert data["peers.txt"].splitlines() == ["worker-0 169.254.133.3"]
+    raw = named(frr, "FRRConfiguration", "osac-evpn-raw-worker-0")
+    assert "neighbor 169.254.133.3 disable-connected-check" in bgp_global_lines(
+        raw["spec"]["raw"]["rawConfig"]
+    ), (
+        "a numbered peer must resolve through the uplink's kernel prefix route; "
+        "without this bgpd waits for a connected route zebra may never create"
+    )
 
 
 def test_multiple_nodes() -> None:
@@ -598,6 +611,10 @@ def test_multiple_nodes() -> None:
     assert "maximum-paths 16" not in raw_config
     assert "neighbor 169.254.134.1 activate" in raw_config
     assert "neighbor 169.254.135.1 activate" in raw_config
+    assert bgp_global_lines(raw_config) == [
+        "neighbor 169.254.134.1 disable-connected-check",
+        "neighbor 169.254.135.1 disable-connected-check",
+    ]
     assert len(data["peers.txt"].splitlines()) == 3
 
 
@@ -640,36 +657,9 @@ def test_active_active_bgp() -> None:
     }
     assert interfaces["ens6"]["ipv4"]["prefix-route-metric"] == 100
     assert interfaces["ens7"]["ipv4"]["prefix-route-metric"] == 100
-    assert nncp["spec"]["desiredState"]["routes"]["config"] == [
-        {
-            "destination": "169.254.133.1/32",
-            "metric": 100,
-            "next-hop-interface": "ens6",
-            "table-id": 254,
-            "state": "absent",
-        },
-        {
-            "destination": "169.254.133.0/31",
-            "metric": 100,
-            "next-hop-interface": "ens6",
-            "table-id": 254,
-            "state": "absent",
-        },
-        {
-            "destination": "169.254.134.1/32",
-            "metric": 100,
-            "next-hop-interface": "ens7",
-            "table-id": 254,
-            "state": "absent",
-        },
-        {
-            "destination": "169.254.134.2/30",
-            "metric": 100,
-            "next-hop-interface": "ens7",
-            "table-id": 254,
-            "state": "absent",
-        },
-    ]
+    # The connected route to each peer has metric 100. A matching "absent"
+    # route would make NMState delete it, and FRR then has no path to the peer.
+    assert "routes" not in nncp["spec"]["desiredState"]
 
     raw = named(
         parse_documents(config_data(infra)["frr.yaml"]),
@@ -689,7 +679,7 @@ def test_active_active_bgp() -> None:
 
 
 def test_non_active_active_resets_connected_route_metric() -> None:
-    """Remove old metric routes and restore NMState's default metric."""
+    """Restore NMState's default metric and keep the connected routes."""
     values = base_values(
         [
             node(
@@ -717,36 +707,9 @@ def test_non_active_active_resets_connected_route_metric() -> None:
     }
     assert interfaces["ens6"]["ipv4"]["prefix-route-metric"] == -1
     assert interfaces["ens7"]["ipv4"]["prefix-route-metric"] == -1
-    assert nncp["spec"]["desiredState"]["routes"]["config"] == [
-        {
-            "destination": "169.254.133.1/32",
-            "metric": 100,
-            "next-hop-interface": "ens6",
-            "table-id": 254,
-            "state": "absent",
-        },
-        {
-            "destination": "169.254.133.0/31",
-            "metric": 100,
-            "next-hop-interface": "ens6",
-            "table-id": 254,
-            "state": "absent",
-        },
-        {
-            "destination": "169.254.134.1/32",
-            "metric": 100,
-            "next-hop-interface": "ens7",
-            "table-id": 254,
-            "state": "absent",
-        },
-        {
-            "destination": "169.254.134.2/30",
-            "metric": 100,
-            "next-hop-interface": "ens7",
-            "table-id": 254,
-            "state": "absent",
-        },
-    ]
+    # The connected route to each peer has metric 100. A matching "absent"
+    # route would make NMState delete it, and FRR then has no path to the peer.
+    assert "routes" not in nncp["spec"]["desiredState"]
 
 
 def test_active_active_numbered_uplink_requires_address() -> None:
@@ -1060,6 +1023,10 @@ def test_uplink_without_address() -> None:
     assert all(interface["name"] != "ens6" for interface in interfaces)
     underlay = named(parse_documents(data["frr.yaml"]), "FRRConfiguration", "osac-evpn-worker-0")
     assert "sourceaddress" not in underlay["spec"]["bgp"]["routers"][0]["neighbors"][0]
+    raw = named(parse_documents(data["frr.yaml"]), "FRRConfiguration", "osac-evpn-raw-worker-0")
+    assert "neighbor 169.254.133.1 disable-connected-check" in bgp_global_lines(
+        raw["spec"]["raw"]["rawConfig"]
+    ), "a pre-configured uplink address is still a numbered peer"
 
 
 def test_unnumbered_uplink() -> None:
@@ -1087,6 +1054,7 @@ def test_unnumbered_uplink() -> None:
     raw = named(parse_documents(data["frr.yaml"]), "FRRConfiguration", "osac-evpn-raw-worker-0")
     raw_config = raw["spec"]["raw"]["rawConfig"]
     assert "neighbor ens6 activate" in raw_config
+    assert "disable-connected-check" not in raw_config
     assert "ipv6 prefix-list" not in raw_config
     assert "route-map" not in raw_config
 

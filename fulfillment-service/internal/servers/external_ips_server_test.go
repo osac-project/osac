@@ -266,10 +266,14 @@ var _ = Describe("Public external IPs server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = publicServer.Delete(ctx, publicv1.ExternalIPsDeleteRequest_builder{
+			deleteResponse, err := publicServer.Delete(ctx, publicv1.ExternalIPsDeleteRequest_builder{
 				Id: createResp.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResp.GetObject().GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		DescribeTable("rejects caller-supplied output status on Create", func(settings *NetworkingSettings) {

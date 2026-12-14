@@ -176,7 +176,8 @@ func finalizerPlatformCases() []finalizerCase {
 						EastWestCapabilities: privatev1.NetworkClassEastWestCapabilities_builder{
 							SupportsEastWestEthernet: true,
 						}.Build(),
-						AddressPlan: fixtureAddressPlan(),
+						AddressPlan:             fixtureAddressPlan(),
+						ExternalIpProtocolPorts: fixtureExternalIPProtocolPorts(),
 					}.Build(),
 					Status: privatev1.NetworkClassStatus_builder{
 						State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
@@ -238,6 +239,28 @@ func finalizerPlatformCases() []finalizerCase {
 							ClientId:         "client-id",
 							Issuer:           "https://example.com",
 						}.Build(),
+					}.Build(),
+				}.Build()
+			},
+		),
+		newFinalizerCase(privatev1.Documents_ServiceDesc,
+			func() *privatev1.Document {
+				return privatev1.Document_builder{
+					Metadata: privatev1.Metadata_builder{Name: finalizerName("document")}.Build(),
+					Spec: privatev1.DocumentSpec_builder{
+						Owner: privatev1.DocumentOwner_builder{
+							Project: privatev1.DocumentProjectOwner_builder{
+								Id:   "project",
+								Name: "project",
+							}.Build(),
+						}.Build(),
+						Fallback: new("en-US"),
+						Variants: map[string]*privatev1.DocumentVariant{
+							"en-US": privatev1.DocumentVariant_builder{
+								Title:   "Guide",
+								Content: []byte("# Guide"),
+							}.Build(),
+						},
 					}.Build(),
 				}.Build()
 			},
@@ -338,6 +361,40 @@ func finalizerTenantCases() []finalizerCase {
 			},
 			func(b *GenericServerBuilder[*privatev1.Notification]) {
 				b.AddAllowedTenants(auth.SharedTenant)
+			},
+		),
+		newFinalizerCase(privatev1.NotificationSubscriptions_ServiceDesc,
+			func() *privatev1.NotificationSubscription {
+				return privatev1.NotificationSubscription_builder{
+					Metadata: privatev1.Metadata_builder{Name: finalizerName("whsub")}.Build(),
+					Spec: privatev1.NotificationSubscriptionSpec_builder{
+						Channel: privatev1.NotificationSubscriptionChannel_builder{
+							Type:   privatev1.NotificationSubscriptionChannelType_NOTIFICATION_SUBSCRIPTION_CHANNEL_TYPE_WEBHOOK,
+							Target: "https://8.8.8.8/osac-hooks/finalizer-cas",
+						}.Build(),
+						Filter: `true`,
+					}.Build(),
+				}.Build()
+			},
+		),
+		newFinalizerCase(privatev1.NotificationSubscriptionDeliveries_ServiceDesc,
+			func() *privatev1.NotificationSubscriptionDelivery {
+				return privatev1.NotificationSubscriptionDelivery_builder{
+					Metadata: privatev1.Metadata_builder{Name: finalizerName("whdeliv")}.Build(),
+					Spec: privatev1.NotificationSubscriptionDeliverySpec_builder{
+						Subscription: privatev1.NotificationSubscriptionLocalReference_builder{
+							Id:   uuid.NewString(),
+							Name: finalizerName("whsub"),
+						}.Build(),
+						Event: privatev1.NotificationSubscriptionDeliveryEvent_builder{
+							Id:     fmt.Sprintf("evt-%s", uuid.NewString()[:8]),
+							Source: "osac-notifications",
+						}.Build(),
+					}.Build(),
+					Status: privatev1.NotificationSubscriptionDeliveryStatus_builder{
+						State: privatev1.NotificationSubscriptionDeliveryState_NOTIFICATION_SUBSCRIPTION_DELIVERY_STATE_PENDING,
+					}.Build(),
+				}.Build()
 			},
 		),
 		newFinalizerCase(privatev1.Secrets_ServiceDesc,
@@ -489,8 +546,10 @@ func finalizerTenantCases() []finalizerCase {
 				return privatev1.BareMetalInstance_builder{
 					Metadata: privatev1.Metadata_builder{Name: finalizerName("bmi")}.Build(),
 					Spec: privatev1.BareMetalInstanceSpec_builder{
-						Template:  privatev1.BareMetalInstanceTemplateReference_builder{Id: templateID}.Build(),
-						DiskImage: privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						Template:         privatev1.BareMetalInstanceTemplateReference_builder{Id: templateID}.Build(),
+						DiskImage:        privatev1.DiskImageReference_builder{Id: "default-bmi-disk-image"}.Build(),
+						SecureBoot:       privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_PREFERRED,
+						SecureBootPolicy: privatev1.BareMetalInstanceSecureBootIntention_BARE_METAL_INSTANCE_SECURE_BOOT_INTENTION_DISABLED.Enum(),
 					}.Build(),
 				}.Build()
 			},

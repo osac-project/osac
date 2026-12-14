@@ -44,7 +44,7 @@ suites and the other required checks of the commit (`CI`, `jira-reference`; the 
 component are jobs of the `CI` run). On the first failure it writes the required `E2E` check at once, `Failed: bmaas`
 for a suite or `Cancelled: stopped, CI / <job> failed` when another workflow caused it, and cancels every run of the
 commit that has not ended. GitHub then removes the entry. The jobs that were cancelled shut their clusters down after
-that, which can take a few minutes, without holding the queue. Only the first failure is shown: the legs that were still
+that, which can take a few minutes, without holding the queue. Only the first failure is shown: the tests that were still
 running are cancelled, so a second failure shows on the next attempt. Workflows that provide no required check (CodeQL,
 dependency review) do not stop an entry. When every suite passed, `result` writes `E2E` as passed.
 
@@ -110,7 +110,7 @@ policy has that key nobody may, and the workflow refuses. The refusals, what it 
   token, so GitHub attributes it to GitHub Actions, as the ruleset requires), after the runs of this workflow (`ci.yml`)
   for the commit are stopped: no CI run is needed, so with the review the pull request can be queued at once. The Jira
   check is not skipped. (Without `ci_check` the form runs `ci.yml` again, and its `plan` job finds the fast track and runs
-  no leg.)
+  no tests.)
 - The merge queue entry of the pull request is not tested either (`e2e-queue.yml`, and the `plan` job of `ci.yml`).
 - The emergency override (`CI_GATING_ENABLED == 'false'`, which runs every check) wins over a fast track: the plan runs
   everything while it is on.
@@ -149,13 +149,25 @@ change also runs `pre-commit` and `dependency-review`. `ci-tests.yml` and `filte
 
 The CaaS Kind integration test is separate from full-install `E2E`.
 
-## A leg that repeats on a pull request
+## A test suite that repeats on a pull request
 
-A leg in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is
-only the fulfillment-service integration test: five jobs over the same commit, so a test that fails once in a while is
-caught before the change merges. Every repetition must pass: one failure fails `CI` like any other leg, and the run
-shows the five as separate rows. The merge queue, the scheduled and manual runs of `integration-tests.yml` and the
-flake-detection campaigns keep one execution per leg.
+A suite in `ci-tests.yml` that sets `pr_repetitions` runs that many times, in parallel, on a pull request. Today that is
+only the fulfillment-service integration test: five executions over the same commit, so a test that fails once in a while is
+caught before the change merges. Every repetition must pass: one failure fails `CI` like any other suite. The `plan` jobs in
+`ci.yml` and `integration-tests.yml` expand the configured `fulfillment_group_count` into group numbers, without running Go.
+Each Fulfillment runner receives only its group number and discovers its area assignment after Go setup. Discovery is
+quiet on success and prints diagnostics on failure. Two groups mean ten Fulfillment runners per PR, two in the merge queue
+and two per integration flake repetition. Other test kinds have no Fulfillment dependency. `.github/scripts/plan_fulfillment_it.py` multiplies discovered area counts by the integer
+weights in `.github/scripts/fulfillment_it_weights.json`; new areas default to weight 1. The planning summary shows raw
+counts and weighted scores. Recalibrate the weights when test fixtures or per-test costs change. Flake reports keep
+test runs and matrix entries separate, checking every expected group and repetition. The merge queue, the scheduled
+and manual runs of `integration-tests.yml` and the flake-detection campaigns keep one execution per suite.
+
+Fulfillment CI limits infrastructure installation and test preparation to 15 minutes each. Service-only tests have a
+60-minute Ginkgo deadline and a 65-minute step limit; networking and BMaaS-disabled phases have 5-minute Ginkgo deadlines
+and 10-minute step limits. Compute-storage has a 10-minute Ginkgo deadline and a 15-minute step limit. Each runner keeps
+the 120-minute job limit. CI sets `FULFILLMENT_GINKGO_TIMEOUT` for the Make invocation; an unset value preserves each
+phase's local default. Ginkgo deadlines include compilation and suite setup/cleanup; step limits also include deployment.
 
 A rule that a change must also add or change tests is not enforced: `CI` checks that the tests which exist pass.
 

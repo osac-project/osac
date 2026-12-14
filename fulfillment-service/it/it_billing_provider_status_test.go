@@ -42,7 +42,7 @@ import (
 
 // The dev deployment configures no billing provider, so these specs exercise disabled mode end to end. They need no
 // provider, hence no provider call can happen.
-var _ = Describe("Billing provider status", Label("billing"), func() {
+var _ = Describe("Billing provider status", Label("billing", "area:metering"), func() {
 	It("is shown by the CLI as NOT_CONFIGURED", func(ctx context.Context) {
 		homeDir, err := tool.NewCLIHomeDir()
 		Expect(err).ToNot(HaveOccurred())
@@ -82,7 +82,7 @@ var _ = Describe("Billing provider status", Label("billing"), func() {
 //	OSAC_IT_BILLING_STUB_URL     URL of that listener as seen from the cluster, such as https://172.18.0.1:18443
 //
 // They restart the shared grpc-server, so they must not overlap other specs.
-var _ = Describe("Billing provider status with a stub M360", Label("billing", "billing-configured"), Serial, func() {
+var _ = Describe("Billing provider status with a stub M360", Label("billing", "billing-configured", "area:metering"), Serial, func() {
 	var (
 		stub           *billingstub.Stub
 		stubURL        string

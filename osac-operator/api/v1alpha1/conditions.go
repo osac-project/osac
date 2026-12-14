@@ -26,6 +26,8 @@ const (
 	ConditionControlPlaneCreated = "ControlPlaneCreated"
 	// ConditionControlPlaneAvailable indicates the hosted control plane is available.
 	ConditionControlPlaneAvailable = "ControlPlaneAvailable"
+	// ConditionWorkersReady indicates every requested node set has joined and is healthy.
+	ConditionWorkersReady = "WorkersReady"
 	// ConditionClusterAvailable indicates the cluster has reached a fully available state.
 	ConditionClusterAvailable = "ClusterAvailable"
 	// ConditionProgressing indicates the resource is actively being provisioned.
@@ -109,6 +111,8 @@ const (
 	ReasonPreparingInfrastructure = "PreparingInfrastructure"
 	// ReasonControlPlaneStarting indicates the hosted control plane is starting up.
 	ReasonControlPlaneStarting = "ControlPlaneStarting"
+	// ReasonControlPlaneUnavailable indicates the hosted control plane is unavailable.
+	ReasonControlPlaneUnavailable = "ControlPlaneUnavailable"
 	// ReasonWorkersJoining indicates worker nodes are joining the cluster.
 	ReasonWorkersJoining = "WorkersJoining"
 	// ReasonSSHKeyResolutionPending indicates the cluster's registered SSH-key

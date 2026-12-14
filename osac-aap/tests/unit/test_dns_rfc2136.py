@@ -33,6 +33,11 @@ PLAYBOOK = """\
       ansible.builtin.include_role:
         name: "{{ test_role }}"
         tasks_from: "{{ test_operation }}"
+    - name: Check the verified execution result
+      when: test_verified is defined
+      ansible.builtin.assert:
+        that:
+          - _dns_rfc2136_result.operation_verified is sameas test_verified
 """
 
 
@@ -97,6 +102,82 @@ def shape(rrset):
         rrset.name.to_text(), rrset.rdtype, rrset.deleting, rrset.ttl,
         {item.to_text() for item in rrset},
     )
+
+
+def test_verified_execution_distinguishes_idempotent_success_from_check_mode(tmp_path, server):
+    invoke(tmp_path, server, "initialize", check=True, test_verified=False)
+    assert not server.state.requests
+    invoke(tmp_path, server, "initialize", test_verified=True)
+    invoke(tmp_path, server, "initialize", test_verified=True)
+    assert len(server.state.applied_updates) == 1
+
+
+@pytest.mark.parametrize(("role", "operation"), [
+    ("dns.api.dns", "create"),
+    ("dns.api.dns", "delete"),
+    ("dns.rfc2136.dns", "main"),
+    ("dns.rfc2136.dns", "create"),
+    ("dns.rfc2136.dns", "delete"),
+    ("nico.steps.external_access", "create"),
+    ("nico.steps.external_access", "delete"),
+    ("ci.steps.external_access", "create"),
+    ("ci.steps.external_access", "delete"),
+    ("osac.service.external_access", "caas_dns_publish"),
+    ("osac.service.external_access", "caas_dns_delete"),
+    ("osac.service.cluster_endpoints", "publish_public_dns_api"),
+    ("osac.service.cluster_endpoints", "publish_public_dns_ingress"),
+    ("osac.service.cluster_endpoints", "remove_public_dns_api"),
+    ("osac.service.cluster_endpoints", "remove_public_dns_ingress"),
+])
+def test_legacy_entry_points_reject_bind_before_any_backend_io(tmp_path, server, role, operation):
+    output = invoke(
+        tmp_path, server, operation, success=False, verbose=True,
+        test_role=role, dns_class="dns.rfc2136.dns",
+        dns_zone=ZONE, dns_record_name=API_OWNERS[0], dns_record_value=ADDRESS,
+        hosted_cluster_name=CLUSTER, hosted_cluster_base_domain=ZONE,
+        external_access_base_domain=ZONE, external_access_supported_base_domains=[],
+    )
+    assert "RFC 2136 requires" in output
+    assert API_OWNERS[0] not in output
+    assert not server.state.requests
+
+
+@pytest.mark.parametrize("operation", ["create", "delete"])
+def test_legacy_dns_dispatch_preserves_noop(tmp_path, server, operation):
+    output = invoke(
+        tmp_path, server, operation, test_role="dns.api.dns", dns_class="dns.noop.dns",
+        dns_zone=ZONE, dns_record_name=API_OWNERS[0], dns_record_value=ADDRESS,
+    )
+    assert "noop backend" in output
+    assert not server.state.requests
+
+
+@pytest.mark.parametrize(("operation", "state"), [("create", "present"), ("delete", "absent")])
+def test_legacy_dns_dispatch_preserves_route53(tmp_path, server, operation, state):
+    modules = tmp_path / "collections/ansible_collections/amazon/aws/plugins/modules"
+    modules.mkdir(parents=True)
+    (modules / "route53.py").write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "from ansible.module_utils.basic import AnsibleModule\n"
+        "module = AnsibleModule(argument_spec={name: {'type': 'raw'} for name in "
+        "'state zone record type ttl value wait overwrite access_key secret_key'.split()})\n"
+        "Path(os.environ['OSAC_TEST_ROUTE53_CAPTURE']).write_text(module.params['state'])\n"
+        "module.exit_json(changed=True)\n"
+    )
+    capture = tmp_path / "route53-state"
+    invoke(
+        tmp_path, server, operation, test_role="dns.api.dns", dns_class="dns.route53.dns",
+        dns_zone=ZONE, dns_record_name=API_OWNERS[0], dns_record_value=ADDRESS,
+        dns_record_type="A", dns_record_ttl=1800, dns_record_overwrite=True,
+        settings={
+            "ANSIBLE_COLLECTIONS_PATH": os.pathsep.join((str(tmp_path / "collections"), str(ROOT / "collections"))),
+            "ANSIBLE_COLLECTIONS_SCAN_SYS_PATH": "false",
+            "OSAC_TEST_ROUTE53_CAPTURE": str(capture),
+        },
+    )
+    assert capture.read_text() == state
+    assert not server.state.requests
 
 
 def test_initialize_requires_owner_absence_and_exact_readback(tmp_path, server):

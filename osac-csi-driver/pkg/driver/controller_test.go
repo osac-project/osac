@@ -1131,3 +1131,178 @@ func TestControllerGetCapabilities(t *testing.T) {
 		t.Error("missing PUBLISH_UNPUBLISH_VOLUME capability")
 	}
 }
+
+// --- Protocol routing for publish and unpublish ---
+//
+// VAST NFS needs no controller attach: the install maps "vast/nfs" to the
+// "none" endpoint while block keeps the bare "vast" key.
+
+func vastVolume(id, protocol string) *fulfillment.VolumeInfo {
+	vol := availableVolume(id, "pvc-"+id)
+	vol.Backend = "vast"
+	vol.Protocol = protocol
+	return vol
+}
+
+func failOnGetVolume(t *testing.T) func(context.Context, string) (*fulfillment.VolumeInfo, error) {
+	return func(_ context.Context, id string) (*fulfillment.VolumeInfo, error) {
+		t.Errorf("GetVolume must not be called, got id %q", id)
+		return nil, status.Error(codes.Internal, "unexpected GetVolume")
+	}
+}
+
+func publishVast(t *testing.T, cs *ControllerServer, protocol string) (*csi.ControllerPublishVolumeResponse, error) {
+	t.Helper()
+	vctx := map[string]string{"osac.backend": "vast", "osac.volume-id": "vendor-vol-1", "osac.protocol": protocol}
+	return cs.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
+		VolumeId:         "vol-1",
+		NodeId:           "node-1",
+		VolumeCapability: singleCap(),
+		VolumeContext:    vctx,
+	})
+}
+
+func TestControllerPublishVolume_VastNFSIsNoop(t *testing.T) {
+	vendor := &fakeVendorController{}
+	socket := startFakeVendorController(t, vendor)
+	cs := newTestControllerWithVendor(&mockVolumeClient{getVolumeFn: failOnGetVolume(t)},
+		map[string]string{"vast": socket, "vast/nfs": "none"})
+
+	resp, err := publishVast(t, cs, "nfs")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(resp.GetPublishContext()) != 0 {
+		t.Errorf("expected an empty publish context, got %v", resp.GetPublishContext())
+	}
+	if vendor.lastPublish() != nil {
+		t.Error("vendor must not receive a publish request for NFS")
+	}
+}
+
+func TestControllerPublishVolume_VastBlockForwards(t *testing.T) {
+	vendor := &fakeVendorController{}
+	socket := startFakeVendorController(t, vendor)
+	cs := newTestControllerWithVendor(&mockVolumeClient{getVolumeFn: failOnGetVolume(t)},
+		map[string]string{"vast": socket, "vast/nfs": "none"})
+
+	if _, err := publishVast(t, cs, "block"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if last := vendor.lastPublish(); last == nil || last.GetVolumeId() != "vendor-vol-1" {
+		t.Fatalf("expected the vendor to receive vendor-vol-1, got %v", last)
+	}
+}
+
+// A vendor controller key with a mixed-case protocol routes like its lowercase
+// form, as vendor socket keys do.
+func TestControllerPublishVolume_MixedCaseProtocolKey(t *testing.T) {
+	vendor := &fakeVendorController{}
+	socket := startFakeVendorController(t, vendor)
+	cs := newTestControllerWithVendor(&mockVolumeClient{getVolumeFn: failOnGetVolume(t)},
+		map[string]string{"vast": socket, "vast/NFS": "none"})
+
+	if _, err := publishVast(t, cs, "nfs"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if vendor.lastPublish() != nil {
+		t.Error("vendor must not receive a publish request for NFS")
+	}
+}
+
+// When publish resolves the target from the fulfillment record (no volume
+// context), the protocol comes from the record too; an empty recorded protocol
+// uses the bare backend key.
+func TestControllerPublishVolume_ProtocolFromVolumeRecord(t *testing.T) {
+	for _, tc := range []struct {
+		recorded      string
+		wantForwarded bool
+	}{
+		{"nfs", false},
+		{"", true},
+	} {
+		t.Run("recorded protocol "+tc.recorded, func(t *testing.T) {
+			vendor := &fakeVendorController{}
+			socket := startFakeVendorController(t, vendor)
+			var calls int
+			vc := &mockVolumeClient{getVolumeFn: func(_ context.Context, id string) (*fulfillment.VolumeInfo, error) {
+				calls++
+				return vastVolume(id, tc.recorded), nil
+			}}
+			cs := newTestControllerWithVendor(vc, map[string]string{"vast": socket, "vast/nfs": "none"})
+
+			if _, err := cs.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
+				VolumeId:         "vol-1",
+				NodeId:           "node-1",
+				VolumeCapability: singleCap(),
+			}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if calls != 1 {
+				t.Errorf("GetVolume called %d times, want 1", calls)
+			}
+			if forwarded := vendor.lastPublish() != nil; forwarded != tc.wantForwarded {
+				t.Errorf("forwarded to vendor = %v, want %v", forwarded, tc.wantForwarded)
+			}
+		})
+	}
+}
+
+// Without a "vast/nfs" key, NFS falls back to the bare "vast" endpoint, so the
+// install must set "vast/nfs=none" explicitly.
+func TestControllerPublishVolume_VastNFSWithoutNoneKeyUsesBareKey(t *testing.T) {
+	vendor := &fakeVendorController{}
+	socket := startFakeVendorController(t, vendor)
+	cs := newTestControllerWithVendor(&mockVolumeClient{getVolumeFn: failOnGetVolume(t)},
+		map[string]string{"vast": socket})
+
+	if _, err := publishVast(t, cs, "nfs"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if vendor.lastPublish() == nil {
+		t.Error("expected NFS to reach the bare vast endpoint")
+	}
+}
+
+func TestControllerUnpublishVolume_RoutesByRecordedProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		recorded      string
+		wantForwarded bool
+	}{
+		{"nfs", false},
+		{"block", true},
+		{"", true},
+	} {
+		t.Run("recorded protocol "+tc.recorded, func(t *testing.T) {
+			vendor := &fakeVendorController{}
+			socket := startFakeVendorController(t, vendor)
+			vc := &mockVolumeClient{getVolumeFn: func(_ context.Context, id string) (*fulfillment.VolumeInfo, error) {
+				return vastVolume(id, tc.recorded), nil
+			}}
+			cs := newTestControllerWithVendor(vc, map[string]string{"vast": socket, "vast/nfs": "none"})
+
+			if _, err := cs.ControllerUnpublishVolume(context.Background(), &csi.ControllerUnpublishVolumeRequest{
+				VolumeId: "vol-1",
+				NodeId:   "node-1",
+			}); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if forwarded := vendor.lastUnpublish() != nil; forwarded != tc.wantForwarded {
+				t.Errorf("forwarded to vendor = %v, want %v", forwarded, tc.wantForwarded)
+			}
+		})
+	}
+}
+
+func TestControllerPublishVolume_RoutingErrors(t *testing.T) {
+	cs := newTestControllerWithVendor(&mockVolumeClient{getVolumeFn: failOnGetVolume(t)},
+		map[string]string{"vast": "none"})
+
+	_, err := cs.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
+		VolumeId:         "vol-1",
+		NodeId:           "node-1",
+		VolumeCapability: singleCap(),
+		VolumeContext:    map[string]string{"osac.backend": "netapp", "osac.volume-id": "v", "osac.protocol": "nfs"},
+	})
+	assertCode(t, err, codes.NotFound)
+}

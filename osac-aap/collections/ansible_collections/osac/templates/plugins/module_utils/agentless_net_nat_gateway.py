@@ -143,47 +143,20 @@ def _owned_rules(table: str, chain: str, uid: str, *, namespace: str | None = No
 
 
 def _ensure_shared_chain(table: str, parent_chain: str, chain: str, *, namespace: str | None = None) -> bool:
-    prefix = _iptables_prefix(table, namespace)
-    changed = False
-    chain_state = _run([*prefix, "-S", chain], check=False)
-    if chain_state.returncode != 0:
-        _run([*prefix, "-N", chain])
-        changed = True
-    rules = _chain_rules(table, parent_chain, namespace=namespace)
-    hook_rule = ["-j", chain]
-    hook_count = rules.count(hook_rule)
-    if hook_count > 1:
-        raise NATGatewayProviderError(f"duplicate {chain} hooks exist in {parent_chain}")
-    if parent_chain == "FORWARD":
-        external_hook = ["-j", agentless_net_external_ip.EXTERNAL_FORWARD_CHAIN]
-        if external_hook in rules:
-            insertion = rules.index(external_hook) + 2
-        else:
-            insertion = 1
-    else:
-        insertion = 1
-    if hook_count == 0:
-        _run([*prefix, "-I", parent_chain, str(insertion), *hook_rule])
-        changed = True
-    elif rules.index(hook_rule) != insertion - 1:
-        _run([*prefix, "-D", parent_chain, *hook_rule])
-        rules = _chain_rules(table, parent_chain, namespace=namespace)
-        if parent_chain == "FORWARD":
-            external_hook = ["-j", agentless_net_external_ip.EXTERNAL_FORWARD_CHAIN]
-            insertion = rules.index(external_hook) + 2 if external_hook in rules else 1
-        else:
-            insertion = 1
-        _run([*prefix, "-I", parent_chain, str(insertion), *hook_rule])
-        changed = True
-
-    chain_rules = _chain_rules(table, chain, namespace=namespace)
-    returns = [index for index, rule in enumerate(chain_rules) if rule == ["-j", "RETURN"]]
-    if not returns:
-        _run([*prefix, "-A", chain, "-j", "RETURN"])
-        changed = True
-    elif returns != [len(chain_rules) - 1]:
-        raise NATGatewayProviderError(f"{chain} must end with one RETURN")
-    return changed
+    anchors = (
+        [agentless_net_external_ip.EXTERNAL_FORWARD_CHAIN]
+        if parent_chain == "FORWARD"
+        else None
+    )
+    return network.ensure_shared_chain(
+        _run,
+        table,
+        parent_chain,
+        chain,
+        namespace=namespace,
+        anchor_chains=anchors,
+        error_type=NATGatewayProviderError,
+    )
 
 
 def _forward_rules(gateway: dict[str, Any]) -> tuple[list[str], list[str]]:
@@ -374,19 +347,7 @@ def _verify_bypass_chain() -> None:
 
 
 def _cleanup_chain_if_empty(table: str, parent_chain: str, chain: str) -> bool:
-    rules = _chain_rules(table, chain)
-    if not rules:
-        return False
-    if rules != [["-j", "RETURN"]]:
-        return False
-    prefix = _iptables_prefix(table)
-    hook = ["-j", chain]
-    parent_rules = _chain_rules(table, parent_chain)
-    if hook in parent_rules:
-        _delete_rule(table, parent_chain, hook)
-    _run([*prefix, "-F", chain])
-    _run([*prefix, "-X", chain])
-    return True
+    return network.cleanup_chain_if_empty(_run, table, parent_chain, chain)
 
 
 def _existing_namespace_nat_rules(gateway: dict[str, Any]) -> list[tuple[list[str], str]]:

@@ -311,7 +311,11 @@ func (r *Reconciler) matchAndBindAgents(
 					"agent", association.agent.GetName(), "worker", w.Name)
 				continue
 			}
-			return bound, err
+			if errors.Is(err, errWorkerObservationChanged) {
+				return bound, err
+			}
+			recordError(w.Name, err)
+			continue
 		}
 		w.Phase = workerPhaseBinding
 		observeCorrelationDuration(tenantOf(co), *w)

@@ -1,4 +1,9 @@
 ---
+- name: Reject RFC 2136 for NICo external access
+  ansible.builtin.fail:
+    msg: RFC 2136 requires a generation-aware ClusterOrder DNS job.
+  when: dns_class | default('dns.route53.dns') == 'dns.rfc2136.dns'
+
 # =============================================================================
 # NICo: remove allocated IP from registry
 # =============================================================================

@@ -296,7 +296,7 @@ func (s *PrivateSecurityGroupsServer) Delete(ctx context.Context,
 		return
 	}
 	if deleteAlreadyAccepted(securityGroup.GetMetadata()) {
-		return &privatev1.SecurityGroupsDeleteResponse{}, nil
+		return &privatev1.SecurityGroupsDeleteResponse{Object: securityGroup}, nil
 	}
 	if isAutomatic(securityGroup.GetMetadata()) && !auth.IsControllerServiceAccount(ctx) {
 		err = grpcstatus.Errorf(grpccodes.FailedPrecondition,
@@ -321,7 +321,11 @@ func (s *PrivateSecurityGroupsServer) Delete(ctx context.Context,
 	if err = markDeleting(ctx, s.generic.dao, securityGroup); err != nil {
 		return
 	}
-	err = s.generic.Delete(ctx, request, &response)
+	object, err := s.generic.deleteObject(ctx, request)
+	if err != nil {
+		return
+	}
+	response = &privatev1.SecurityGroupsDeleteResponse{Object: object}
 	return
 }
 
@@ -334,7 +338,7 @@ func (s *PrivateSecurityGroupsServer) Signal(ctx context.Context,
 // securityGroupICMPMessage is the error of an icmp rule on a deployment whose network managers cannot apply it. The
 // docs and the provider guide quote it.
 const securityGroupICMPMessage = "%s rule at index %d: protocol icmp is not supported by this " +
-	"deployment's network managers; use protocol all, which includes ICMP"
+	"deployment's network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic"
 
 // firstICMPRule returns the direction and index of the first icmp rule, or an index of -1 when there is none.
 func firstICMPRule(spec *privatev1.SecurityGroupSpec) (string, int) {

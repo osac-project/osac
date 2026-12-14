@@ -146,9 +146,7 @@ describe('RoleBindingsPage', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(
-        screen.getByRole('button', { name: 'Filter role bindings by role' }),
-      ).toHaveTextContent('All roles');
+      expect(screen.getByRole('button', { name: 'Roles' })).toBeInTheDocument();
     });
   });
 

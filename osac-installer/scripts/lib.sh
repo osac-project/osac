@@ -488,6 +488,7 @@ _LIB_OPEN_SCHEMA_MAPS=(
     apiTokenPeppers
     aap.instanceGroups.networkFulfillment.config
     aap.instanceGroups.networkFulfillment.secret
+    bmf.nico.machinePoolSelector
     bmf.serviceMonitor.labels
     metering.prometheusRule.labels
     metering.serviceMonitor.labels

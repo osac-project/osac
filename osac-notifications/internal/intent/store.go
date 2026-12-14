@@ -82,24 +82,34 @@ func (r Record) ToAccepted() (*cevent.Accepted, error) {
 			return nil, fmt.Errorf("unmarshal data: %w", err)
 		}
 	}
+	matchSubs := true
+	if raw, ok := event.Extensions()["osacmatchsubscriptions"]; ok {
+		switch v := raw.(type) {
+		case bool:
+			matchSubs = v
+		case string:
+			matchSubs = v == "true" || v == "1"
+		}
+	}
 	return &cevent.Accepted{
-		Event:    event,
-		Tenant:   r.Tenant,
-		Source:   r.Source,
-		ID:       r.ID,
-		Kind:     r.Kind,
-		Type:     r.Type,
-		Severity: r.Severity,
-		Topic:    r.Topic,
-		Data:     data,
-		Payload:  append(json.RawMessage(nil), r.Payload...),
+		Event:     event,
+		Tenant:    r.Tenant,
+		Source:    r.Source,
+		ID:        r.ID,
+		Kind:      r.Kind,
+		Type:      r.Type,
+		Severity:  r.Severity,
+		Topic:     r.Topic,
+		MatchSubs: matchSubs,
+		Data:      data,
+		Payload:   append(json.RawMessage(nil), r.Payload...),
 	}, nil
 }
 
-// Intents is the outbox API used by ingest and drain.
+// Intents is the outbox API used by ingest, drain, and webhook delivery.
 type Intents interface {
 	AcceptIntent(ctx context.Context, accepted *cevent.Accepted) (Result, error)
-	Get(ctx context.Context, tenant, source, id string) (Record, error)
+	Get(ctx context.Context, tenant, source, id string) (Record, bool, error)
 	MarkStatus(ctx context.Context, tenant, source, id, status string) error
 	RecordAttempt(ctx context.Context, tenant, source, id string) (int, error)
 	ListPending(ctx context.Context, limit int) ([]Record, error)
@@ -157,10 +167,10 @@ func (s *Store) AcceptIntent(ctx context.Context, accepted *cevent.Accepted) (Re
 	}
 }
 
-// Get loads a stored intent.
-func (s *Store) Get(ctx context.Context, tenant, source, id string) (Record, error) {
+// Get returns one intent by CloudEvent identity.
+func (s *Store) Get(ctx context.Context, tenant, source, id string) (Record, bool, error) {
 	if s == nil || s.db == nil {
-		return Record{}, fmt.Errorf("intent store is not configured")
+		return Record{}, false, fmt.Errorf("intent store is not configured")
 	}
 	var rec Record
 	err := s.db.QueryRow(ctx, `
@@ -173,11 +183,11 @@ func (s *Store) Get(ctx context.Context, tenant, source, id string) (Record, err
 	)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return Record{}, fmt.Errorf("notification_intent %s/%s/%s: %w", tenant, source, id, ErrNotFound)
+			return Record{}, false, nil
 		}
-		return Record{}, fmt.Errorf("load notification_intent: %w", err)
+		return Record{}, false, fmt.Errorf("get notification_intent: %w", err)
 	}
-	return rec, nil
+	return rec, true, nil
 }
 
 // MarkStatus updates a pending intent to completed or failed.

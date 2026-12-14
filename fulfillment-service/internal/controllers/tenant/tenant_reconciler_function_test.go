@@ -1714,6 +1714,7 @@ var _ = Describe("Deletion", func() {
 				State:            privatev1.TenantState_TENANT_STATE_SYNCED,
 				IdpTenantName:    "test-org",
 				BreakGlassUserId: "user-123",
+				Message:          new("2 project(s) pending deletion"),
 			}.Build(),
 		}.Build()
 
@@ -1739,6 +1740,7 @@ var _ = Describe("Deletion", func() {
 		retryable, ok := err.(interface{ RequeueAfter() time.Duration })
 		Expect(ok).To(BeTrue(), "pending project deletion must trigger a tenant retry")
 		Expect(retryable.RequeueAfter()).To(Equal(defaultRetryTimeout))
+		Expect(tenant.GetStatus().GetMessage()).To(Equal("2 project(s) pending deletion"))
 		Expect(tenant.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
 	})
 
@@ -3028,12 +3030,19 @@ var _ = Describe("Vault namespace cleanup during deletion", func() {
 		Expect(tenant.GetMetadata().GetFinalizers()).ToNot(ContainElement(finalizers.TenantLifecycle))
 	})
 
-	It("blocks deletion when vault namespace deletion fails", func() {
+	DescribeTable("retains the finalizer and persists only project message cleanup when Vault deletion fails", func(message string, shouldClear bool) {
+		var updateMask []string
 		reconciler := &function{
 			logger:         logger,
 			projectsClient: mockProjectsClient,
 			idpManager:     idpManager,
 			vaultLifecycle: mockVaultClient,
+			maskCalculator: masks.NewCalculator().Build(),
+			tenantsClient: finalizerClient{update: func(req *privatev1.TenantsUpdateRequest) (*privatev1.TenantsUpdateResponse, error) {
+				updateMask = req.GetUpdateMask().GetPaths()
+				Expect(req.GetObject().GetStatus().HasMessage()).To(BeFalse())
+				return &privatev1.TenantsUpdateResponse{}, nil
+			}},
 		}
 
 		tenant := privatev1.Tenant_builder{
@@ -3046,6 +3055,7 @@ var _ = Describe("Vault namespace cleanup during deletion", func() {
 			Status: privatev1.TenantStatus_builder{
 				State:         privatev1.TenantState_TENANT_STATE_SYNCED,
 				IdpTenantName: "vault-fail-org",
+				Message:       &message,
 			}.Build(),
 		}.Build()
 
@@ -3058,12 +3068,20 @@ var _ = Describe("Vault namespace cleanup during deletion", func() {
 			DeleteTenantNamespace(gomock.Any(), "vault-fail-org").
 			Return(fmt.Errorf("vault unavailable"))
 
-		t := &task{r: reconciler, tenant: tenant}
-		err := t.delete(ctx)
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("failed to delete vault namespace"))
+		err := reconciler.Run(ctx, tenant)
+		Expect(err).To(MatchError(ContainSubstring("failed to delete vault namespace")))
 		Expect(tenant.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
-	})
+		if shouldClear {
+			Expect(updateMask).To(ConsistOf("status.message"))
+		} else {
+			Expect(updateMask).To(BeEmpty())
+			Expect(tenant.GetStatus().GetMessage()).To(Equal(message))
+		}
+	},
+		Entry("pending project count", "1 project(s) pending deletion", true),
+		Entry("named blocker", "2 project(s) pending deletion; first blocker: project 'vault-fail-org/team': blocked", true),
+		Entry("unrelated status", "Failed to sync tenant to hub 'test-hub'", false),
+	)
 
 	It("performs idempotent vault deletion even when namespace was never provisioned", func() {
 		reconciler := &function{

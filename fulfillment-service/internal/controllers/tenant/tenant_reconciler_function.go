@@ -812,6 +812,7 @@ func (t *task) delete(ctx context.Context) error {
 			defaultRetryTimeout,
 		)
 	}
+	t.clearProjectsPendingMessage()
 
 	if err := t.deleteVaultNamespace(ctx); err != nil {
 		return err
@@ -1148,18 +1149,36 @@ func (t *task) deleteTenantProjects(ctx context.Context) (bool, error) {
 	return pending, err
 }
 
+const (
+	projectsPendingText = " project(s) pending deletion"
+	firstBlockerText    = "; first blocker: project '"
+)
+
+func (t *task) clearProjectsPendingMessage() {
+	status := t.tenant.GetStatus()
+	summary, _, _ := strings.Cut(status.GetMessage(), firstBlockerText)
+	count, ok := strings.CutSuffix(summary, projectsPendingText)
+	if !ok {
+		return
+	}
+	if _, err := strconv.ParseUint(count, 10, 64); err != nil {
+		return
+	}
+	status.ClearMessage()
+	t.deletionStatusChanged = true
+}
+
 // setProjectsPendingMessage records why tenant deletion is waiting on projects, naming the first project that reports a
 // blocking reason. Project archival failures already name the blocking kind, so copying that reason to the tenant makes
 // the cause visible through 'get tenants' instead of only through the controller log.
 func (t *task) setProjectsPendingMessage(projects []*privatev1.Project) {
-	message := fmt.Sprintf("%d project(s) pending deletion", len(projects))
+	message := strconv.Itoa(len(projects)) + projectsPendingText
 	for _, project := range projects {
 		reason := strings.TrimSpace(project.GetStatus().GetMessage())
 		if reason == "" {
 			continue
 		}
-		message = fmt.Sprintf("%d project(s) pending deletion; first blocker: project '%s': %s",
-			len(projects), projectDisplayName(project), reason)
+		message += firstBlockerText + projectDisplayName(project) + "': " + reason
 		break
 	}
 	if !t.tenant.HasStatus() {

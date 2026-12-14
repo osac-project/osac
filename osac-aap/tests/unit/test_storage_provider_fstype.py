@@ -1,6 +1,7 @@
 """Emit actual Ansible StorageClasses across discovered providers and dispatch routes."""
 
 import copy
+import hashlib
 import importlib.util
 import json
 import ssl
@@ -18,6 +19,7 @@ from .storage_runner import OSAC_AAP
 
 FSTYPE = "csi.storage.k8s.io/fstype"
 OPAQUE = " Opaque:FS/9 "
+NETAPP_CREATORS = [case for case in BLOCK_CREATORS if case.role == "netapp_storage"]
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.id)
@@ -281,8 +283,7 @@ def test_local_baseline_rejects_immutable_parameter_drift(tmp_path, field, file_
     assert not created_classes(calls)
 
 
-@pytest.mark.parametrize("case", [case for case in BLOCK_CREATORS if case.role == "netapp_storage"],
-                         ids=lambda case: case.id)
+@pytest.mark.parametrize("case", NETAPP_CREATORS, ids=lambda case: case.id)
 @pytest.mark.parametrize("existing_fstype", [None, "ext4"])
 def test_native_trident_leaves_existing_class_and_creates_missing_sibling(tmp_path, case, existing_fstype):
     result, calls = run_provider(tmp_path / "seed", case, protocols=("block",), names=("existing",))
@@ -297,24 +298,53 @@ def test_native_trident_leaves_existing_class_and_creates_missing_sibling(tmp_pa
         existing["parameters"][FSTYPE] = existing_fstype
 
     target = tmp_path / "ensure"
+    target_kubeconfig = "/fixture/netapp-workload"
+    overrides = {
+        "storage_provider_target_kubeconfig": target_kubeconfig,
+        "storage_provider_target_kubeconfig_insecure": True,
+    }
+    if existing_fstype is None:
+        overrides["storage_provider_block_fstype"] = OPAQUE
+    env_fstype = OPAQUE if existing_fstype else "xfs"
     result, calls = run_provider(
         target, case, protocols=("block", "block"), names=("existing", "new"), existing=[existing],
-        environment={"OSAC_STORAGE_BLOCK_FSTYPE": "xfs"},
+        environment={"OSAC_STORAGE_BLOCK_FSTYPE": env_fstype}, overrides=overrides,
     )
     assert_success(result)
     (created,) = created_classes(calls)
     assert created["metadata"]["name"] != existing["metadata"]["name"]
     assert created["parameters"]["backendType"] == "ontap-san"
-    assert created["parameters"][FSTYPE] == "xfs"
+    assert created["parameters"][FSTYPE] == OPAQUE
     if case.mode == "shared":
         assert created["parameters"]["selector"] == "tier=new"
         assert created["parameters"]["storagePools"] == "fixture:.*"
     else:
         assert created["parameters"]["selector"].endswith(";tier=new")
         assert "storagePools" not in created["parameters"]
-    assert not [call for call in calls if call["kind"] == "StorageClass" and call["state"] == "absent"]
+    class_calls = [call for call in calls if (call.get("definition") or {}).get("kind") == "StorageClass"
+                   or call["kind"] == "StorageClass"]
+    assert all(call["kubeconfig"] == target_kubeconfig and call["validate_certs"] is False for call in class_calls)
+    assert not [call for call in class_calls if call["state"] == "absent"]
     retained = json.loads((target / "objects.json").read_text())
     assert [entry for entry in retained if entry["metadata"]["name"] == existing["metadata"]["name"]] == [existing]
+
+
+@pytest.mark.parametrize("case", NETAPP_CREATORS, ids=lambda case: case.id)
+def test_native_trident_rechecks_existing_class_after_creating_sibling(tmp_path, case):
+    result, calls = run_provider(tmp_path / "seed", case, names=("existing",))
+    assert_success(result)
+    (existing,) = created_classes(calls)
+    existing_name = existing["metadata"]["name"]
+    sibling_name = existing_name.rsplit("-", 1)[0] + "-" + hashlib.sha256(b"new").hexdigest()[:16]
+
+    result, calls = run_provider(
+        tmp_path / "ensure", case, protocols=("block", "block"), names=("existing", "new"), existing=[existing],
+        environment={"OSAC_STORAGE_DELETE_ON_CREATE": json.dumps({sibling_name: existing_name})},
+    )
+    assert [entry["metadata"]["name"] for entry in created_classes(calls)] == [sibling_name]
+    assert result.returncode != 0
+    assert f"NetApp StorageClasses missing at completion: {existing_name}" in result.stdout
+    assert not [call for call in calls if call["kind"] == "StorageClass" and call["state"] == "absent"]
 
 
 @pytest.fixture
@@ -357,6 +387,21 @@ def vms_server(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_vast_native_block_refuses_credentials_only_before_provider_operations(tmp_path, vms_server):
+    endpoint, requests = vms_server
+    case = next(case for case in BLOCK_CREATORS if case.role == "vast_storage")
+    result, calls = run_provider(
+        tmp_path / "ensure", case, protocols=("block",), overrides={
+            "storage_provider_backend_connections": {"fixture": {"endpoint": endpoint}},
+            "storage_provider_block_fstype": [],
+        },
+    )
+    assert result.returncode != 0
+    assert "StorageClass provisioning is not supported without admin credentials" in result.stdout
+    assert not calls
+    assert not requests
 
 
 @pytest.mark.parametrize("case", BLOCK_CREATORS, ids=lambda case: case.id)

@@ -95,7 +95,6 @@ SUBNET_KEYS = {
     "phase",
 }
 SAFE_INTERFACE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,15}$")
-SAFE_HOST_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
 SUBNET_PHASES = {"provisioning", "ready", "deleting"}
 ATTACHMENT_PHASES = {"provisioning", "ready", "deleting"}
 ATTACHMENT_CONTEXT_KEYS = {"external_ip", "destination"}
@@ -109,17 +108,6 @@ ATTACHMENT_PROVIDER_KEYS = {
     "host_interface",
     "external_interface",
     "next_hop",
-}
-MANAGEMENT_ATTACHMENT_PROVIDER_KEYS = {
-    "host_name",
-    "host_interface",
-    "external_interface",
-    "tenant_interfaces",
-}
-MANAGEMENT_ATTACHMENT_PROVIDER_REQUIRED_KEYS = {
-    "host_name",
-    "host_interface",
-    "external_interface",
 }
 ATTACHMENT_KEYS = {
     "uid",
@@ -505,43 +493,11 @@ def _tenant_attachment_provider(provider: Any) -> dict[str, str]:
     return dict(provider)
 
 
-def _management_tenant_interface(value: Any) -> str:
-    """Reject option-like tenant uplink names before they reach iptables argv."""
-    if (
-        not isinstance(value, str)
-        or agentless_net_external_ip.SAFE_MANAGEMENT_INTERFACE_NAME.fullmatch(value)
-        is None
-    ):
-        raise StateError(
-            "ExternalIPAttachment management provider tenant interface is invalid"
-        )
-    return value
-
-
 def _management_attachment_provider(provider: Any) -> dict[str, Any]:
-    if not isinstance(provider, dict):
-        raise StateError("ExternalIPAttachment management provider state has an invalid shape")
-    if (
-        set(provider) - MANAGEMENT_ATTACHMENT_PROVIDER_KEYS
-        or not MANAGEMENT_ATTACHMENT_PROVIDER_REQUIRED_KEYS.issubset(provider)
-    ):
-        raise StateError("ExternalIPAttachment management provider state has an invalid shape")
-    for key in ("host_name", "host_interface", "external_interface"):
-        if not isinstance(provider[key], str) or not provider[key] or provider[key] != provider[key].strip():
-            raise StateError(f"ExternalIPAttachment management provider {key} is required")
-    if not SAFE_HOST_NAME.fullmatch(provider["host_name"]):
-        raise StateError("ExternalIPAttachment management provider host_name is invalid")
-    for key in ("host_interface", "external_interface"):
-        if not SAFE_INTERFACE_NAME.fullmatch(provider[key]):
-            raise StateError(f"ExternalIPAttachment management provider {key} is invalid")
-    normalized = {key: provider[key] for key in MANAGEMENT_ATTACHMENT_PROVIDER_REQUIRED_KEYS}
-    raw_tenant_interfaces = provider.get("tenant_interfaces", [])
-    if not isinstance(raw_tenant_interfaces, list):
-        raise StateError("ExternalIPAttachment management provider tenant interfaces are invalid")
-    normalized["tenant_interfaces"] = sorted(
-        {_management_tenant_interface(value) for value in raw_tenant_interfaces}
-    )
-    return normalized
+    try:
+        return agentless_net_external_ip.normalize_management_provider(provider)
+    except agentless_net_external_ip.ExternalIPProviderError as error:
+        raise StateError(str(error)) from error
 
 
 def _external_ip_attachment_entry(
@@ -3903,7 +3859,7 @@ class StateStore:
             not isinstance(host_name, str)
             or not host_name
             or host_name != host_name.strip()
-            or SAFE_HOST_NAME.fullmatch(host_name) is None
+            or agentless_net_external_ip.SAFE_HOST_NAME.fullmatch(host_name) is None
         ):
             raise StateError("ExternalIPAttachment net-node host name is invalid")
         if not isinstance(external_interface, str) or SAFE_INTERFACE_NAME.fullmatch(external_interface) is None:

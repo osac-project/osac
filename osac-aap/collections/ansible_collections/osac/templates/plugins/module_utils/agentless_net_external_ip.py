@@ -506,7 +506,66 @@ MANAGEMENT_PROVIDER_REQUIRED_KEYS = {
 }
 MANAGEMENT_PROVIDER_KEYS = MANAGEMENT_PROVIDER_REQUIRED_KEYS | {"tenant_interfaces"}
 MANAGEMENT_ROUTING_DOMAIN_KEYS = {"type"}
-SAFE_HOST_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,253}$")
+# The net-node alias must be a DNS-safe name: option-like or padded values
+# never reach iptables argv or state payloads.
+SAFE_HOST_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+
+
+def normalize_management_provider(provider: Any) -> dict[str, Any]:
+    """Validate and normalize a saved management provider path.
+
+    The state layer calls this before writing the provider snapshot and
+    again on every load; the host helpers call it when building a record.
+    """
+    if not isinstance(provider, dict):
+        raise ExternalIPProviderError(
+            "ExternalIPAttachment management provider state has an invalid shape"
+        )
+    if (
+        set(provider) - MANAGEMENT_PROVIDER_KEYS
+        or not MANAGEMENT_PROVIDER_REQUIRED_KEYS.issubset(provider)
+    ):
+        raise ExternalIPProviderError(
+            "ExternalIPAttachment management provider state has an invalid shape"
+        )
+    for key in ("host_name", "host_interface", "external_interface"):
+        if (
+            not isinstance(provider[key], str)
+            or not provider[key]
+            or provider[key] != provider[key].strip()
+        ):
+            raise ExternalIPProviderError(
+                f"ExternalIPAttachment management provider {key} is required"
+            )
+    if SAFE_HOST_NAME.fullmatch(provider["host_name"]) is None:
+        raise ExternalIPProviderError(
+            "ExternalIPAttachment management provider host_name is invalid"
+        )
+    normalized = {"host_name": provider["host_name"]}
+    for key in ("host_interface", "external_interface"):
+        interface = provider[key]
+        if SAFE_MANAGEMENT_INTERFACE_NAME.fullmatch(interface) is None:
+            raise ExternalIPProviderError(
+                f"ExternalIPAttachment management provider {key} is invalid"
+            )
+        if interface.startswith(network.AGENTLESS_NET_HOST_INTERFACE_PREFIX):
+            raise ExternalIPProviderError(
+                f"ExternalIPAttachment management provider {key} "
+                "is a tenant VirtualNetwork uplink"
+            )
+        normalized[key] = interface
+    raw_tenant_interfaces = provider.get("tenant_interfaces", [])
+    if not isinstance(raw_tenant_interfaces, list):
+        raise ExternalIPProviderError(
+            "ExternalIPAttachment management provider tenant interfaces are invalid"
+        )
+    normalized["tenant_interfaces"] = sorted(
+        {
+            _management_interface(value, "management tenant interface")
+            for value in raw_tenant_interfaces
+        }
+    )
+    return normalized
 
 
 def _management_record(attachment: dict[str, Any]) -> _ManagementRecord:
@@ -531,38 +590,15 @@ def _management_record(attachment: dict[str, Any]) -> _ManagementRecord:
     ):
         raise ExternalIPProviderError("management attachment routing domain is invalid")
     provider = attachment.get("provider")
-    if (
-        not isinstance(provider, dict)
-        or set(provider) - MANAGEMENT_PROVIDER_KEYS
-        or not MANAGEMENT_PROVIDER_REQUIRED_KEYS.issubset(provider)
-    ):
-        raise ExternalIPProviderError("management attachment provider state is invalid")
-    host_name = provider.get("host_name")
-    if not isinstance(host_name, str) or SAFE_HOST_NAME.fullmatch(host_name) is None:
-        raise ExternalIPProviderError("management attachment host name is invalid")
-    raw_tenant_interfaces = provider.get("tenant_interfaces", [])
-    if not isinstance(raw_tenant_interfaces, list):
-        raise ExternalIPProviderError(
-            "management attachment tenant interfaces are invalid"
-        )
-    tenant_interfaces = sorted(
-        {
-            _management_interface(value, "management tenant interface")
-            for value in raw_tenant_interfaces
-        }
-    )
+    normalized_provider = normalize_management_provider(provider)
     return {
         "uid": attachment["uid"],
         "owner": owner,
         "external_ip": external_ip,
         "vip": vip,
-        "host_interface": _management_provider_interface(
-            provider.get("host_interface"), "host interface"
-        ),
-        "external_interface": _management_provider_interface(
-            provider.get("external_interface"), "external interface"
-        ),
-        "tenant_interfaces": tenant_interfaces,
+        "host_interface": normalized_provider["host_interface"],
+        "external_interface": normalized_provider["external_interface"],
+        "tenant_interfaces": normalized_provider["tenant_interfaces"],
     }
 
 

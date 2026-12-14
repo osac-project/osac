@@ -436,7 +436,7 @@ def test_management_attach_rejects_an_option_like_interface_before_any_command(
     )
 
     with pytest.raises(
-        external_ip.ExternalIPProviderError, match="host interface is invalid"
+        external_ip.ExternalIPProviderError, match="host_interface is invalid"
     ):
         external_ip.reconcile_management_external_ip_attachment(attachment)
 
@@ -444,8 +444,8 @@ def test_management_attach_rejects_an_option_like_interface_before_any_command(
 @pytest.mark.parametrize(
     ("key", "message"),
     [
-        ("host_interface", "host interface is invalid"),
-        ("external_interface", "external interface is invalid"),
+        ("host_interface", "host_interface is invalid"),
+        ("external_interface", "external_interface is invalid"),
     ],
 )
 def test_management_record_rejects_an_option_like_provider_interface(key, message):
@@ -765,7 +765,7 @@ def test_resolve_management_egress_rejects_a_tenant_uplink_egress(monkeypatch):
         external_ip.resolve_management_egress(MANAGEMENT_VIP)
 
 
-def test_management_record_rejects_a_tenant_uplink_egress(key=None):
+def test_management_record_rejects_a_tenant_uplink_egress():
     attachment = management_attachment()
     attachment["provider"]["host_interface"] = "osacvn12345678h"
 

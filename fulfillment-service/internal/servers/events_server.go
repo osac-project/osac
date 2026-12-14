@@ -487,7 +487,9 @@ func (s *eventsServerSubscription) processMessage(message *sarama.ConsumerMessag
 	}
 
 	// Signal events and objects without a public representation are private-only.
-	if private.GetType() == privatev1.EventType_EVENT_TYPE_OBJECT_SIGNALED || private.HasHub() {
+	if private.GetType() == privatev1.EventType_EVENT_TYPE_OBJECT_SIGNALED ||
+		private.HasHub() ||
+		private.HasWorkloadCluster() {
 		return nil
 	}
 	metadata := s.server.extractMetadata(s.ctx, private)

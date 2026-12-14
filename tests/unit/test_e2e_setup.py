@@ -13,6 +13,7 @@ import pytest
 from tests.e2e.caas.setup import wait_for_cluster_template
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.networking.setup import (
+    NETWORK_CLASS_READY,
     POOL_READY_STATES,
     ensure_bmi_catalog_item,
     ensure_external_ip_pool,
@@ -584,8 +585,9 @@ def _network_class(
 ) -> dict[str, Any]:
     status: dict[str, Any] = {"state": state}
     if network_type is not None:
-        status["network_type"] = network_type
-    return {"id": "nc", "fabric_manager": fabric, "k8s_manager": k8s, "status": status}
+        status["networkType"] = network_type
+    # grpcurl output: proto JSON with lowerCamelCase keys.
+    return {"id": "nc", "fabricManager": fabric, "k8sManager": k8s, "status": status}
 
 
 def _nc_grpc(items: list[dict[str, Any]]) -> Mock:
@@ -640,13 +642,45 @@ def test_network_class_wait_none_ready_fails_naming_states() -> None:
 @pytest.mark.parametrize(
     ("item", "field"),
     [
-        (_network_class(fabric="other"), "fabric_manager"),
-        (_network_class(k8s="other"), "k8s_manager"),
-        (_network_class(network_type="vlan"), "network_type"),
+        (_network_class(fabric="other"), "fabricManager"),
+        (_network_class(k8s="other"), "k8sManager"),
+        (_network_class(network_type="vlan"), "networkType"),
     ],
 )
 def test_network_class_wait_rejects_wrong_managers(item: dict[str, Any], field: str) -> None:
     with pytest.raises(AssertionError, match=field):
+        wait_for_ready_network_class(_nc_grpc([item]), retries=2, delay=0)
+
+
+def test_network_class_wait_accepts_the_grpcurl_listing() -> None:
+    # The shape a VMaaS Netris lab returned: top-level manager names, camelCase keys.
+    item = {
+        "id": "nc",
+        "fabricManager": "netris",
+        "k8sManager": "cudn_evpn",
+        "status": {
+            "state": "NETWORK_CLASS_STATE_READY",
+            "hub": "hub",
+            "networkManagers": {
+                "fabric": {"name": "netris", "ansibleRole": "osac.templates.netris"},
+                "kubernetes": {"name": "cudn_evpn", "ansibleRole": "osac.templates.cudn_evpn"},
+            },
+            "networkType": "evpn",
+        },
+    }
+
+    assert wait_for_ready_network_class(_nc_grpc([item]), retries=2, delay=0) == item
+
+
+def test_network_class_wait_rejects_snake_case_only_listing() -> None:
+    item = {
+        "id": "nc",
+        "fabric_manager": "netris",
+        "k8s_manager": "cudn_evpn",
+        "status": {"state": NETWORK_CLASS_READY},
+    }
+
+    with pytest.raises(AssertionError, match="fabricManager"):
         wait_for_ready_network_class(_nc_grpc([item]), retries=2, delay=0)
 
 

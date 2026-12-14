@@ -216,14 +216,16 @@ def wait_for_ready_network_class(
     assert len(items) == 1, f"expected exactly one NetworkClass, observed statuses: {observed}"
     item = items[0]
     status: dict[str, Any] = item.get("status", {})
-    assert item.get("fabric_manager") == fabric_manager, (
-        f"NetworkClass fabric_manager is {item.get('fabric_manager')!r}, expected {fabric_manager!r}; "
+    # grpcurl prints proto JSON, whose keys are lowerCamelCase (fabric_manager -> fabricManager).
+    assert item.get("fabricManager") == fabric_manager, (
+        f"NetworkClass fabricManager is {item.get('fabricManager')!r}, expected {fabric_manager!r}; "
         f"observed: {observed}"
     )
-    assert item.get("k8s_manager") == k8s_manager, (
-        f"NetworkClass k8s_manager is {item.get('k8s_manager')!r}, expected {k8s_manager!r}; observed: {observed}"
+    assert item.get("k8sManager") == k8s_manager, (
+        f"NetworkClass k8sManager is {item.get('k8sManager')!r}, expected {k8s_manager!r}; observed: {observed}"
     )
-    assert status.get("network_type", network_type) == network_type, (
-        f"NetworkClass status.network_type is {status.get('network_type')!r}, expected {network_type!r}"
+    # proto3 JSON omits an empty networkType; only a present value is checked.
+    assert status.get("networkType", network_type) == network_type, (
+        f"NetworkClass status.networkType is {status.get('networkType')!r}, expected {network_type!r}"
     )
     return item

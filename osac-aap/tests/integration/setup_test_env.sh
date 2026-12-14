@@ -50,9 +50,18 @@ cleanup_started_mocks() {
     fi
   done
 }
-# set -e is active; an ERR trap stops the mocks this script started when setup
-# fails before the test runner can take over. A successful exit keeps them.
-trap cleanup_started_mocks ERR
+# set -e is active, so a failing command exits the script. An explicit `exit 1`
+# (for example a mock that never becomes ready) does not run an ERR trap, so
+# the handler is attached to EXIT instead and only stops the mocks this script
+# started when setup fails. A successful exit keeps them for the test runner.
+cleanup_on_setup_failure() {
+  local status=$?
+  if [ "${status}" -ne 0 ]; then
+    cleanup_started_mocks
+  fi
+  exit "${status}"
+}
+trap cleanup_on_setup_failure EXIT
 
 apply_release_manifest() {
   local manifest="$1"

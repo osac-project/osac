@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -738,6 +739,64 @@ var _ = Describe("Private external IPs server", func() {
 			Expect(bAttempts[0].GetView()).To(Equal("view-gamma"))
 			Expect(bAttempts[0].GetView()).ToNot(Equal("view-alpha"))
 			Expect(bAttempts[0].GetFqdn()).To(Equal("Payments.K4M7S.Access.Example.Com."))
+		})
+	})
+
+	Describe("DNS attempt archive", func() {
+		var externalIPsServer *PrivateExternalIPsServer
+
+		BeforeEach(func() {
+			var err error
+			externalIPsServer, err = NewPrivateExternalIPsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("retains DNS attempt evidence in the ExternalIP archive", func() {
+			seeded := seedDNSHistory(externalIPsServer)
+			objectID := seeded.GetId()
+
+			deleteResponse, err := externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{
+				Id: objectID,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(deleteResponse.GetObject().GetId()).To(Equal(objectID))
+
+			_, err = externalIPDao.Get().SetId(objectID).Do(ctx)
+			Expect(err).To(HaveOccurred())
+
+			var archivedCount int
+			Expect(suiteTx.QueryRow(ctx,
+				`select count(*) from archived_external_ips where id = $1`, objectID).
+				Scan(&archivedCount)).To(Succeed())
+			Expect(archivedCount).To(Equal(1))
+
+			var liveCount int
+			Expect(suiteTx.QueryRow(ctx,
+				`select count(*) from external_ips where id = $1`, objectID).
+				Scan(&liveCount)).To(Succeed())
+			Expect(liveCount).To(BeZero())
+
+			var dataText string
+			Expect(suiteTx.QueryRow(ctx,
+				`select data::text from archived_external_ips where id = $1`, objectID).
+				Scan(&dataText)).To(Succeed())
+			archived := privatev1.ExternalIP_builder{}.Build()
+			Expect(protojson.UnmarshalOptions{DiscardUnknown: true}.
+				Unmarshal([]byte(dataText), archived)).To(Succeed())
+
+			attempts := archived.GetStatus().GetDnsAttempts()
+			Expect(attempts).To(HaveLen(2))
+			Expect(proto.Equal(attempts[0], buildWithdrawnAttempt(objectID))).To(BeTrue())
+			Expect(proto.Equal(attempts[1], buildRequestedAttempt(objectID))).To(BeTrue())
+			Expect(attempts[0].HasServiceUid()).To(BeFalse())
+			Expect(attempts[0].GetLegacyTxtName()).
+				To(Equal("external-dns-payments.k4m7s.access.example.com"))
+			Expect(attempts[0].GetTypedTxtName()).
+				To(Equal("external-dns-a-payments.k4m7s.access.example.com"))
 		})
 	})
 

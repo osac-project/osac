@@ -178,7 +178,7 @@ func (r *ListRequest[O]) do(ctx context.Context) (response *ListResponse[O], err
 			// page.* with NULL, so page.id (column 1, after counts.total) marks this synthetic row.
 			// Keep total and skip object decoding.
 			if rows.RawValues()[1] == nil {
-				err = rows.Scan(&total, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+				err = rows.Scan(&total, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 				if err != nil {
 					return err
 				}

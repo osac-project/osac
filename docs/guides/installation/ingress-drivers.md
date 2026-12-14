@@ -52,10 +52,16 @@ make install-osac PLATFORM=openshift PROFILE=<profile> NS=<namespace> INGRESS_DR
 ### Prerequisites
 
 * **OpenShift with the CIO-managed Gateway API.** The `gatewayapi`
-  driver is OpenShift-only; the Gateway controller it needs does not
-  exist on Kind. The infra chart installs the cluster-scoped
-  GatewayClass for it when `gatewayapi.enabled` is set (as in the
-  install above).
+  driver is OpenShift-only. Its GatewayClass is served by the OpenShift
+  Cluster Ingress Operator (`openshift.io/gateway-controller/v1`), a
+  platform operator that ships with the cluster; Kind has no such
+  controller, and creating the GatewayClass there would leave it
+  unaccepted forever — the installer's `wait-cio-gatewayclass` hook
+  times out after 900 s and the install fails closed, before anything
+  else runs. The infra chart installs the cluster-scoped GatewayClass
+  when `gatewayapi.enabled` is set (as in the install above); on
+  OpenShift that creation is what triggers the operator to install
+  istiod and the gateway data plane, all from platform payload images.
 * **GNU Make 4.4 or newer** on the installing machine. The installer
   passes its values lists to a pre-install check through Make's
   exported environment; older makes do not export variables to
@@ -67,18 +73,50 @@ make install-osac PLATFORM=openshift PROFILE=<profile> NS=<namespace> INGRESS_DR
 
 ### What the chart renders
 
-* A `Gateway` with four HTTPS listeners on port 443: the external and
-  internal hostnames, in both their Route and Service-name spellings.
-  TLS terminates at the gateway with the frontend certificate.
+* A `Gateway` with six HTTPS listeners on port 443: the external and
+  internal hostnames, and the Service names in both spellings —
+  `fulfillment-api`, `fulfillment-internal-api`,
+  `fulfillment-api.<ns>.svc.cluster.local` and the internal equivalent.
+  TLS terminates at the gateway with the frontend certificate, which
+  carries all of those SANs.
 * Two `HTTPRoutes` (external and internal), routing by hostname to the
-  API services. gRPC calls use an exact-match Connect route with no
-  timeout; REST routes allow 300-second request timeouts.
+  API services. See the route precedence and timeout rules below.
 * Three `BackendTLSPolicies` telling the gateway to trust the backends'
   own CA, backed by a trust-manager `Bundle` sourced from the
   ClusterIssuer CA Secret.
 * The `fulfillment-api` and `fulfillment-internal-api` Services become
   **selectorless**: nothing the chart owns selects their pods. The
   bridge below wires them to the gateway's endpoints instead.
+
+### Route precedence and timeouts
+
+Gateway API route matching is implementation-defined where rules
+overlap, so the HTTPRoutes pin the order by specificity:
+
+* **Exact matches win.** `ConsoleProxy/Connect` and `Events/Watch`
+  (public and private) are Exact paths with **no request timeout** —
+  long-lived streams and console sessions must not inherit a bound.
+* The gRPC unary catch-all (public services, reflection, health) is
+  bounded at **300 seconds**, matching the Envoy listener it replaces.
+* The internal route's catch-all is a PathPrefix `/` (it serves the
+  private API); the external route's catch-all only matches
+  `osac.public.*` and reflection — the private surface has no route
+  on the external hostname.
+* The console WebSocket (`/api/fulfillment/v1/console_sessions/connect`)
+  is an Exact path on **HTTP/1.1 only** — a WebSocket upgrade does not
+  exist on HTTP/2, and an h2 request to that path is answered with
+  `426 Upgrade Required`. Browsers and every `wss://` client use 1.1
+  automatically; manual curl probes need `--http1.1`.
+
+### CORS
+
+The gateway has no CORS filter: application-side CORS is the only
+enforcement. The REST gateway and console proxy take their allowed
+origins from the API's own external hostname plus the
+`httpCorsAllowedOrigins` value; every other origin gets no
+`Access-Control-*` headers and the browser blocks the read. This is
+narrower than the Envoy driver, whose edge filter echoed any origin —
+with credentials. Verified live in both directions on OSAC-7867.
 
 ### The installer bridge
 
@@ -98,7 +136,11 @@ the install re-runs it once after Helm succeeds so a release change
 cannot leave the bridge slices missing.
 
 An automatic in-cluster reconciliation of the bridge (a controller with
-a least-privilege Role) is planned; see OSAC-8179.
+a least-privilege Role) is planned; see OSAC-8179. The blocker for that
+is already resolved: OpenShift's RestrictedEndpointsAdmission authorizes
+the restricted-address writes as `create` on `endpointslices/restricted`
+in `discovery.k8s.io`, so a namespace-scoped Role is enough — no
+cluster-admin controller needed.
 
 ### The pre-install values gate
 
@@ -138,9 +180,20 @@ both directions, the full external battery (JWKS, invalid-token
 rejection, UI login against Keycloak), the vmaas E2E suite through the
 gateway, and a TLS/ALPN round (h2 and http/1.1 negotiation, TLS 1.2
 accepted with AEAD ciphers like the Envoy listener, wrong SNI rejected,
-wrong CA and hostname-mismatch verification failures). See OSAC-7867
-for the evidence. Automated CI coverage runs the ingress-facing sanity
-selection with the driver installed; see OSAC-8548.
+wrong CA and hostname-mismatch verification failures). A December 2025
+run of the full OSAC-7867 checklist on a fresh install added: all six
+listener hostnames serving with validated TLS through both the bridge
+and the gateway LoadBalancer; the public/private isolation pair (the
+private API path routed on the internal hostname, 404 on the external);
+the CORS allowlist in both directions; reflection requiring
+authentication (no anonymous metadata surface); a Watch stream held
+past t+350 s against the 300 s unary bound (the Exact-match precedence
+above); the console signatures (403 before upgrade without auth,
+101 + WebSocket close 3000 for a non-ticket JWT, gRPC
+`Unauthenticated` with the JWE-parse error); a spoofed Host header
+answered 404; and TLS 1.1 refused. Automated CI coverage — the
+ingress-facing sanity selection with the driver installed — is planned
+under OSAC-8548.
 
 ### Limitations
 

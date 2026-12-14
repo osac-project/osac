@@ -96,7 +96,23 @@ separation does not isolate everything:
 
 - **Fixed NodePorts and hostPorts** — Envoy NodePorts (30080, 30443) and debug
   fulfillment hostPorts (30001–30004) bind to the node regardless of namespace
-  and will conflict if two releases run on the same cluster.
+  and will conflict if two releases run on the same cluster. These are the
+  envoy ingress driver's ports; with `INGRESS_DRIVER=gatewayapi` they do not
+  exist, but the driver brings its own shared-namespace consideration:
+
+- **The CIO gateway namespace is shared platform state.** In gatewayapi
+  mode the release's Gateway, listeners and data-plane pods live in
+  `openshift-ingress` (the platform's ingress namespace) alongside the
+  default router and istiod. The Gateway, Gateway-managed Service and
+  certificate names carry the release namespace
+  (`osac-gateway-<namespace>`), so two releases in different namespaces
+  keep distinct gateway identities — but the CIO's NetworkPolicies and
+  the istiod deployment in that namespace are managed by the platform
+  operator, not by either release. Concurrent gatewayapi releases on
+  one cluster need distinct `GATEWAY_NAME` overrides and distinct
+  LoadBalancer addresses; the installer bridge writes
+  `EndpointSlice`s into each release's own namespace only, so the
+  bridges stay independent.
 - **Keycloak** remains in the fixed `keycloak` namespace and **Kafka** remains
   in `osac-kafka`; changing only the OSAC release namespace (`NS`) does not
   give each checkout its own Keycloak or Kafka instance.

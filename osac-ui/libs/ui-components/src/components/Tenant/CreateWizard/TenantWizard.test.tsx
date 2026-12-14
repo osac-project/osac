@@ -1657,6 +1657,44 @@ describe('TenantWizard billing on edit', () => {
     expect(JSON.stringify(mockNavigate.mock.calls.at(-1)?.[1])).toContain('lost response');
   });
 
+  it('does not restore the manual billing ID when the API accepted a pending assignment', async () => {
+    const onUpdate = makeUpdateMock(tenant);
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount] }),
+        onTenantBillingAssignmentsList: () => ({ items: [] }),
+        onTenantUpdate: onUpdate,
+        onTenantBillingAssignmentCreate: () =>
+          assignmentResponse(
+            TenantBillingAssignmentConnectionState.PENDING,
+            'BILLING_PROVIDER_CORRELATION_WRITE_UNSUPPORTED: private external id',
+          ),
+      },
+      'billing',
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await chooseAccount(user, 'Current account');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    // The clear and the accepted assignment are the whole write: a 200 response never
+    // triggers restoration.
+    expect(onUpdate).toHaveBeenCalledOnce();
+    expect(onUpdate.mock.calls[0][0].object?.spec?.externalBillingId).toBeUndefined();
+    expect(screen.queryByText('Billing account not linked')).not.toBeInTheDocument();
+    const [path, navigation] = mockNavigate.mock.calls.at(-1) ?? [];
+    expect(path).toBe('/admin/tenants/tenant-1');
+    expect(navigation?.state).toMatchObject({
+      billingCreationWarning: {
+        state: 'pending',
+        operation: 'updated',
+      },
+    });
+  });
+
   it('does not create an assignment when the billing ID clear fails', async () => {
     const onAssignmentCreate = vi.fn();
     const { user } = renderWizard(

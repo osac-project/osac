@@ -53,6 +53,13 @@ import { currentTenantAssignment } from '../tenantBilling';
 
 export type TenantWizardStartStep = 'general' | 'billing';
 
+// Whether the API accepted the assignment write. Only a write that failed leaves the
+// manual billing ID to restore; a successful one may still carry a remediation warning.
+interface AssignmentLinkOutcome {
+  writeSucceeded: boolean;
+  warning?: TenantBillingCreationWarningData;
+}
+
 interface TenantWizardProps {
   tenant?: Tenant;
   startStep?: TenantWizardStartStep;
@@ -235,7 +242,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
   const createAssignmentForTenant = async (
     tenantId: string,
     accountId: string,
-  ): Promise<TenantBillingCreationWarningData | undefined> => {
+  ): Promise<AssignmentLinkOutcome> => {
     try {
       const outcome = await createAssignmentAfterRevalidation(
         billingAccounts.refetch,
@@ -247,13 +254,21 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
       );
       if (!outcome.ok) {
         return {
-          state: 'failed',
-          message: 'error' in outcome ? getErrorMessage(outcome.error) : outcome.message,
+          writeSucceeded: false,
+          warning: {
+            state: 'failed',
+            message: 'error' in outcome ? getErrorMessage(outcome.error) : outcome.message,
+          },
         };
       }
-      return assignmentWarning(outcome.response.object);
+      // The API accepted the write, so the assignment owns billing from here on even when
+      // the provider still reports it as pending or failed.
+      return { writeSucceeded: true, warning: assignmentWarning(outcome.response.object) };
     } catch (error) {
-      return { state: 'failed', message: getErrorMessage(error) };
+      return {
+        writeSucceeded: false,
+        warning: { state: 'failed', message: getErrorMessage(error) },
+      };
     }
   };
 
@@ -400,8 +415,13 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
 
         let warning: TenantBillingCreationWarningData | undefined;
         if (linksBilling && !currentAssignment) {
-          warning = await createAssignmentForTenant(tenant.id, values.billingAccountId);
-          if (warning) {
+          const link = await createAssignmentForTenant(tenant.id, values.billingAccountId);
+          warning = link.warning;
+          if (link.writeSucceeded) {
+            // The API accepted the assignment, so billing no longer comes from the manual
+            // ID and a pending connection is not a reason to put it back.
+            unrestoredBillingIdRef.current = undefined;
+          } else {
             // The obligation survives retries until the ID is back or an assignment exists.
             const restoreId = unrestoredBillingIdRef.current;
             if (restoreId !== undefined) {
@@ -411,9 +431,6 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
                 return;
               }
             }
-          } else {
-            // The new assignment owns billing, so a stored ID must not come back.
-            unrestoredBillingIdRef.current = undefined;
           }
         } else if (
           linksBilling &&
@@ -452,15 +469,18 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
         if (linksBilling) {
           const billingAvailable =
             !billingStatus.isError && providerStatus?.state === BillingProviderState.AVAILABLE;
-          const warning: TenantBillingCreationWarningData | undefined = billingAvailable
+          const link: AssignmentLinkOutcome = billingAvailable
             ? await createAssignmentForTenant(tenantId, values.billingAccountId)
             : {
-                state: 'failed',
-                message: t('The billing provider is unavailable. Try again later.'),
+                writeSucceeded: false,
+                warning: {
+                  state: 'failed',
+                  message: t('The billing provider is unavailable. Try again later.'),
+                },
               };
-          if (warning) {
+          if (link.warning) {
             navigate(tenantDetailsPath(tenantId), {
-              state: { billingCreationWarning: { ...warning, operation: 'registered' } },
+              state: { billingCreationWarning: { ...link.warning, operation: 'registered' } },
             });
             return;
           }

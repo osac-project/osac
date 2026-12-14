@@ -1,7 +1,14 @@
 import { useId, useState } from 'react';
 import { Button, Content, Flex, FlexItem, Label } from '@patternfly/react-core';
 
-import { type Cluster, ClusterState, ClusterUpgradeState, ClusterVersions } from '@osac/types';
+import {
+  type Cluster,
+  ClusterConditionType,
+  ClusterState,
+  ClusterUpgradeState,
+  ClusterVersions,
+  ConditionStatus,
+} from '@osac/types';
 
 import {
   type ClusterUpgradeChoiceResult,
@@ -10,11 +17,7 @@ import {
 import UpgradeClusterDialog from './UpgradeClusterDialog';
 import { useGetResource, useListAllResources } from '../../../api/use-resource';
 import { useTranslation } from '../../../hooks/useTranslation';
-import { ResourceStatusLabel } from '../../Resource/ResourceStatusLabel';
-import {
-  getActiveClusterUpgradeTarget,
-  getClusterUpgradeHistory,
-} from '../ListPage/clusterDisplay';
+import { getActiveClusterUpgrade } from '../ListPage/clusterDisplay';
 
 interface ClusterVersionControlsProps {
   cluster: Cluster;
@@ -24,7 +27,6 @@ type UpgradeActionState =
   | { kind: 'hidden' }
   | { kind: 'loading' }
   | { kind: 'available' }
-  | { kind: 'in-progress' }
   | { kind: 'blocked'; reason: string };
 
 const countCurrentWorkerNodes = (cluster: Cluster): number => {
@@ -48,22 +50,24 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
     cluster.status?.state === ClusterState.FAILED ||
     cluster.status?.state === ClusterState.DELETING ||
     cluster.status?.state === ClusterState.DELETE_FAILED;
-  const clusterUpgradeHistory = getClusterUpgradeHistory(cluster);
-  const latestClusterUpgrade = clusterUpgradeHistory[0];
   const observedVersion = cluster.status?.observedVersion;
-  const activeTarget = getActiveClusterUpgradeTarget(cluster);
-  const upgradePending = latestClusterUpgrade?.state === ClusterUpgradeState.PENDING;
-  const upgradeProgressing = latestClusterUpgrade?.state === ClusterUpgradeState.PROGRESSING;
-  const upgradeTimedOut = latestClusterUpgrade?.state === ClusterUpgradeState.TIMED_OUT;
-  const upgradeInProgress = upgradePending || upgradeProgressing;
-  const timedOut = upgradeTimedOut;
+  const activeUpgrade = getActiveClusterUpgrade(cluster);
+  const targetVersion = activeUpgrade?.targetVersion;
+  const upgradeTimedOut = activeUpgrade?.state === ClusterUpgradeState.TIMED_OUT;
+  const admission = cluster.status?.conditions.find(
+    (condition) => condition.type === ClusterConditionType.UPGRADE_ADMISSIBLE,
+  );
+  const canLoadOptions =
+    !hideUpgradeControls &&
+    admission?.status === ConditionStatus.TRUE &&
+    Boolean(configuredVersionId);
   const configuredVersionQuery = useGetResource(
     ClusterVersions,
     { id: configuredVersionId ?? '' },
-    { enabled: Boolean(configuredVersionId) && !hideUpgradeControls },
+    { enabled: canLoadOptions },
   );
   const catalogQuery = useListAllResources(ClusterVersions, undefined, {
-    enabled: Boolean(configuredVersionId) && !hideUpgradeControls,
+    enabled: canLoadOptions,
   });
   const configuredVersion = configuredVersionQuery.data?.object;
 
@@ -71,14 +75,15 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
   let action: UpgradeActionState;
   if (hideUpgradeControls) {
     action = { kind: 'hidden' };
-  } else if (upgradeInProgress) {
-    action = { kind: 'in-progress' };
-  } else if (timedOut) {
+  } else if (admission?.status === ConditionStatus.FALSE) {
     action = {
       kind: 'blocked',
-      reason: latestClusterUpgrade?.message || t('No definitive result within the timeout.'),
+      reason:
+        admission.message ||
+        admission.reason ||
+        t('The cluster cannot accept an upgrade right now.'),
     };
-  } else if (!configuredVersionId) {
+  } else if (!canLoadOptions) {
     action = { kind: 'blocked', reason: t('Upgrade eligibility is unavailable.') };
   } else if (
     configuredVersionQuery.isLoading ||
@@ -89,21 +94,22 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
   } else if (configuredVersionQuery.isError || catalogQuery.isError) {
     action = { kind: 'blocked', reason: t('Could not load upgrade options.') };
   } else {
-    const candidates = catalogQuery.data?.items ?? [];
-    choices = resolveClusterUpgradeChoices(configuredVersion, candidates, t);
+    choices = resolveClusterUpgradeChoices(configuredVersion, catalogQuery.data?.items ?? [], t);
     action = choices.blockedReason
       ? { kind: 'blocked', reason: choices.blockedReason }
       : { kind: 'available' };
   }
 
   let upgradeLabel;
-  if (upgradePending) {
+  if (activeUpgrade?.state === ClusterUpgradeState.PENDING) {
     upgradeLabel = <Label color="blue">{t('Upgrade pending')}</Label>;
-  } else if (upgradeProgressing) {
-    upgradeLabel = <Label color="blue">{t('Upgrade in progress')}</Label>;
   } else if (upgradeTimedOut) {
-    upgradeLabel = <ResourceStatusLabel status="unspecified" text={t('Upgrade timed out')} />;
-  } else if (action.kind === 'in-progress') {
+    upgradeLabel = (
+      <Label status="warning" isCompact>
+        {t('Upgrade timed out')}
+      </Label>
+    );
+  } else if (activeUpgrade) {
     upgradeLabel = <Label color="blue">{t('Upgrade in progress')}</Label>;
   } else if (action.kind === 'available') {
     upgradeLabel = <Label color="orange">{t('Upgrade available')}</Label>;
@@ -111,18 +117,10 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
     upgradeLabel = <Label color="grey">{t('No upgrade available')}</Label>;
   }
 
-  let explanation: string | undefined;
-  if (timedOut) {
-    explanation = t('HyperShift may still complete the upgrade.');
-  } else if (upgradeInProgress) {
-    explanation = latestClusterUpgrade?.message || undefined;
-  } else if (action.kind === 'blocked') {
-    explanation = action.reason;
-  } else if (action.kind === 'loading') {
-    explanation = t('Checking upgrade options');
-  } else if (action.kind === 'in-progress') {
-    explanation = latestClusterUpgrade?.message || undefined;
-  }
+  const blockedReason = action.kind === 'blocked' ? action.reason : undefined;
+  const progressMessage = upgradeTimedOut
+    ? t('HyperShift may still complete the upgrade.')
+    : activeUpgrade?.message;
 
   return (
     <>
@@ -133,32 +131,43 @@ const ClusterVersionControls = ({ cluster }: ClusterVersionControlsProps) => {
       >
         <FlexItem>
           {observedVersion || '—'}
-          {upgradeInProgress && observedVersion && activeTarget ? ` → ${activeTarget}` : null}
+          {targetVersion && targetVersion !== observedVersion ? ` → ${targetVersion}` : null}
         </FlexItem>
         {upgradeLabel && <FlexItem>{upgradeLabel}</FlexItem>}
-        {action.kind === 'available' && (
+        {(action.kind === 'available' || action.kind === 'blocked') && (
           <FlexItem>
             <Button
               variant="link"
               isInline
+              isAriaDisabled={action.kind === 'blocked'}
               onClick={() => setOpenClusterId(cluster.id)}
-              aria-describedby={explanation ? reasonId : undefined}
+              aria-describedby={blockedReason ? reasonId : undefined}
             >
               {t('Upgrade cluster')}
             </Button>
           </FlexItem>
         )}
       </Flex>
-      {explanation && (
+      {progressMessage && progressMessage !== blockedReason && (
+        <Content component="p">{progressMessage}</Content>
+      )}
+      {action.kind === 'loading' && (
+        <Content component="p">{t('Checking upgrade options')}</Content>
+      )}
+      {blockedReason && (
         <Content component="p" id={reasonId}>
-          {explanation}
+          {blockedReason}
         </Content>
       )}
       {dialogOpen && (
         <UpgradeClusterDialog
           clusterId={cluster.id}
-          currentVersion={cluster.status?.observedVersion}
-          eligibleVersions={choices.blockedReason ? [] : choices.eligibleTargets}
+          currentVersion={observedVersion}
+          eligibleVersions={choices.eligibleTargets}
+          blockedReason={
+            blockedReason ??
+            (action.kind === 'available' ? undefined : t('Upgrade eligibility is unavailable.'))
+          }
           workerNodeCount={countCurrentWorkerNodes(cluster)}
           onClose={() => setOpenClusterId(undefined)}
         />

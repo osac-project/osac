@@ -38,6 +38,7 @@ type liveFixture struct {
 	pub       *publisher.Publisher
 	collector *Collector
 	foreign   []ForeignRecord
+	report    *Report
 }
 
 func startFixture(t *testing.T) *liveFixture {
@@ -67,6 +68,7 @@ func startFixture(t *testing.T) *liveFixture {
 		server:    server,
 		pub:       pub,
 		collector: &Collector{Server: server},
+		report:    NewReport(livePrefix),
 	}
 	f.foreign = seedForeignControls(t, ctx, server)
 	return f
@@ -139,8 +141,9 @@ func (f *liveFixture) stage(t *testing.T, services ...publisher.ServiceSpec) {
 // reconciliation and then queries the authority directly for every
 // record under the same deadline, and only a complete matching sample
 // before expiry passes. The first pass's source read is validated
-// against the expected feed.
-func (f *liveFixture) checkpoint(t *testing.T, expect Expectation, wantRead []publisher.ExpectedEndpoint) poll.Diagnostics {
+// against the expected feed. The stage names the lifecycle step in the
+// contract report.
+func (f *liveFixture) checkpoint(t *testing.T, stage string, expect Expectation, wantRead []publisher.ExpectedEndpoint) poll.Diagnostics {
 	t.Helper()
 	// One budget binds the polling rule, the reconciliation and every
 	// direct query of this released state.
@@ -173,7 +176,26 @@ func (f *liveFixture) checkpoint(t *testing.T, expect Expectation, wantRead []pu
 	if err := publisher.ValidateFirstRead(firstRead, wantRead); err != nil {
 		t.Fatalf("first-pass source identity (service=%s absent=%v): %v", expect.Service, expect.Absent, err)
 	}
+	f.report.AddCheckpoint(fmt.Sprintf("%s: service=%s", stage, expect.Service), expect.Absent, diag)
 	return diag
+}
+
+// emitReport completes the contract report after the lifecycle, logs it,
+// and proves no credential material leaked into the recorded evidence.
+func (f *liveFixture) emitReport(t *testing.T) {
+	t.Helper()
+	f.report.WithdrawalFirst = "passed"
+	text := f.report.String()
+	t.Logf("contract report:\n%s", text)
+	secret := f.server.Key().SecretB64
+	if strings.Contains(text, secret) {
+		t.Fatal("credential material leaked into the report")
+	}
+	for i, e := range f.pub.Trace().Entries() {
+		if strings.Contains(fmt.Sprint(e), secret) {
+			t.Fatalf("credential material leaked into trace entry %d", i)
+		}
+	}
 }
 
 // verifyControl samples the foreign baseline directly after a
@@ -344,7 +366,7 @@ func TestWithdrawalFirst(t *testing.T) {
 
 	// Release an unannotated protected Service and require absence.
 	f.stage(t, original)
-	f.checkpoint(t, absentExpect, publisher.ExpectEndpoints(original))
+	f.checkpoint(t, "protected absence", absentExpect, publisher.ExpectEndpoints(original))
 
 	// Add the exact FQDN and IPv4. Require the original publication.
 	annotated := original
@@ -352,7 +374,7 @@ func TestWithdrawalFirst(t *testing.T) {
 	annotated.Target = liveIPv4
 	f.stage(t, annotated)
 	presentExpect := expectFor(t, original.Name, false)
-	f.checkpoint(t, presentExpect, publisher.ExpectEndpoints(annotated))
+	f.checkpoint(t, "original publication", presentExpect, publisher.ExpectEndpoints(annotated))
 	// The foreign control survived every checkpoint so far.
 	f.verifyControl(t)
 
@@ -363,7 +385,7 @@ func TestWithdrawalFirst(t *testing.T) {
 	// present and require authoritative absence of the A record and
 	// both markers before the replacement exists.
 	f.stage(t)
-	f.checkpoint(t, absentExpect, publisher.ExpectEndpoints())
+	f.checkpoint(t, "withdrawal", absentExpect, publisher.ExpectEndpoints())
 	f.verifyControl(t)
 
 	// Create the replacement: the exact same FQDN, IPv4 and publisher
@@ -378,7 +400,7 @@ func TestWithdrawalFirst(t *testing.T) {
 	}
 	f.stage(t, replacement)
 	replacementExpect := expectFor(t, replacement.Name, false)
-	f.checkpoint(t, replacementExpect, publisher.ExpectEndpoints(replacement))
+	f.checkpoint(t, "replacement", replacementExpect, publisher.ExpectEndpoints(replacement))
 
 	// Both markers on the reused FQDN must name the replacement: a
 	// predecessor label on either marker fails.
@@ -388,11 +410,14 @@ func TestWithdrawalFirst(t *testing.T) {
 	// Withdraw the replacement and require final authoritative absence
 	// without any direct DNS repair.
 	f.stage(t)
-	f.checkpoint(t, absentExpect, publisher.ExpectEndpoints())
+	f.checkpoint(t, "final cleanup", absentExpect, publisher.ExpectEndpoints())
 	f.verifyControl(t)
 
 	// Inspect the accepted UPDATE operations from publication through
 	// cleanup: inserts for the allocation and both markers, removals for
 	// exactly those records, and nothing failed or repaired by hand.
 	f.inspectTrace(t)
+
+	// Report the full contract evidence and prove no credentials leaked.
+	f.emitReport(t)
 }

@@ -8,9 +8,17 @@ import (
 	"github.com/osac-project/osac/tests/contract/externalip-dns/bind"
 )
 
-// Collector samples the fixture authority for one checkpoint's questions.
+// Querier is the authority access the collector needs: one question per
+// call, preserving AA, truncation, response codes and errors. bind.Server
+// implements it; negative tests implement it over deliberately faulty
+// responders.
+type Querier interface {
+	Query(ctx context.Context, name string, qtype uint16) (*bind.Answer, error)
+}
+
+// Collector samples an authority for one checkpoint's questions.
 type Collector struct {
-	Server *bind.Server
+	Server Querier
 }
 
 // Questions derives every question a checkpoint requires: the allocation

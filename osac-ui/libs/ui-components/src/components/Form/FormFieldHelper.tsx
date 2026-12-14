@@ -23,7 +23,7 @@ export const getFormFieldHelperDescribedBy = (
 export const FormFieldHelper = ({ error, description, fieldId }: Props) => {
   if (error) {
     return (
-      <HelperText>
+      <HelperText className="pf-v6-u-mt-sm">
         <HelperTextItem variant="error" id={`${fieldId}-helper-error`}>
           {error}
         </HelperTextItem>
@@ -33,7 +33,7 @@ export const FormFieldHelper = ({ error, description, fieldId }: Props) => {
 
   if (description) {
     return (
-      <HelperText>
+      <HelperText className="pf-v6-u-mt-sm">
         <HelperTextItem id={`${fieldId}-helper-description`}>{description}</HelperTextItem>
       </HelperText>
     );

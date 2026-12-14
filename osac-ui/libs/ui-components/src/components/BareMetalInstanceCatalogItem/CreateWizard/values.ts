@@ -1,9 +1,17 @@
 import {
+  type Architecture,
   type BareMetalInstanceCatalogItem,
+  type BareMetalInstanceType,
   type BareMetalInstanceTypeReference,
+  type DiskImage,
   type DiskImageReference,
   type GuestOSFamily,
 } from '@osac/types';
+
+export interface BareMetalCatalogItemEditResources {
+  instanceType?: BareMetalInstanceType;
+  diskImage?: DiskImage;
+}
 
 import {
   type CatalogGeneralValues,
@@ -28,6 +36,10 @@ export interface BareMetalCatalogItemValues extends CatalogGeneralValues {
   diskImage: ProvisioningFieldValue<ResourceSelectValue>;
   userData: ProvisioningFieldValue<string>;
   userDataSecret: ProvisioningFieldValue<string>;
+  // Used for validation only, not sent on create/update.
+  instanceTypeArchitecture: string;
+  // Used for validation only, not sent on create/update.
+  diskImageArchitectures: Architecture[];
 }
 
 export const emptyBareMetalCatalogItemValues = (): BareMetalCatalogItemValues => ({
@@ -37,10 +49,13 @@ export const emptyBareMetalCatalogItemValues = (): BareMetalCatalogItemValues =>
   diskImage: provisioningFieldValue(emptyResourceSelectValue()),
   userData: provisioningFieldValue(''),
   userDataSecret: provisioningFieldValue(''),
+  instanceTypeArchitecture: '',
+  diskImageArchitectures: [],
 });
 
 export const getBareMetalCatalogItemInitialValues = (
   item?: BareMetalInstanceCatalogItem,
+  editResources?: BareMetalCatalogItemEditResources,
 ): BareMetalCatalogItemValues => {
   if (!item) {
     return emptyBareMetalCatalogItemValues();
@@ -68,5 +83,7 @@ export const getBareMetalCatalogItemInitialValues = (
       diskImage.locked,
     ),
     ...catalogUserDataValuesFromPolicy(fields?.userDataSource),
+    instanceTypeArchitecture: editResources?.instanceType?.spec?.hardware?.cpu?.architecture ?? '',
+    diskImageArchitectures: editResources?.diskImage?.spec?.architecture ?? [],
   };
 };

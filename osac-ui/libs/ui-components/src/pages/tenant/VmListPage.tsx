@@ -1,22 +1,23 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
+  ToolbarToggleGroup,
 } from '@patternfly/react-core';
+import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-filter-fill-icon';
 
-import { ComputeInstance, ComputeInstances } from '@osac/types';
-import { cel } from '@osac/ui-components/api/cel';
+import { ComputeInstance, ComputeInstances, DiskImages, InstanceTypes } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
+import { diskImageListRequestFilter } from '@osac/ui-components/api/v1/disk-image';
 import DiskImageFilter from '@osac/ui-components/components/DiskImage/DiskImageFilter';
 import ListPage from '@osac/ui-components/components/Page/ListPage';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
@@ -33,7 +34,12 @@ import VmInstanceCard from '@osac/ui-components/components/vm/ListPage/VmInstanc
 import VmInstanceTypeFilter from '@osac/ui-components/components/vm/ListPage/VmInstanceTypeFilter';
 import VmPowerStateFilter from '@osac/ui-components/components/vm/ListPage/VmPowerStateFilter';
 import { VmTable } from '@osac/ui-components/components/vm/ListPage/VmTable';
-import { SEARCH_PARAM, usePageFilter } from '@osac/ui-components/hooks/use-page-filter';
+import {
+  SEARCH_PARAM,
+  isNonEmptyArrayPageFilterValue,
+  useArrayPageFilter,
+  usePageFilter,
+} from '@osac/ui-components/hooks/use-page-filter';
 import { useProjectFilterQuery } from '@osac/ui-components/hooks/use-project-filter-query';
 import { PROJECT_FILTER_PARAM, useSession } from '@osac/ui-components/hooks/use-session';
 import { useViewType } from '@osac/ui-components/hooks/use-view-type';
@@ -41,7 +47,7 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
 const POWER_STATE_FILTER_PARAM = 'powerState';
 const INSTANCE_TYPE_FILTER_PARAM = 'instanceType';
-const DISK_IMAGE_FILTER_PARAM = 'diskImage';
+export const DISK_IMAGE_FILTER_PARAM = 'diskImage';
 
 const VM_LIST_VIEW_KEY = 'vm-list';
 
@@ -53,33 +59,45 @@ export const VmListPage = () => {
   const { projects, setProjects } = useSession();
   const [search, setSearch] = usePageFilter(SEARCH_PARAM);
   const [searchResetKey, setSearchResetKey] = useState(0);
-  const [powerStateFilterParam, setPowerStateFilterParam] = usePageFilter(POWER_STATE_FILTER_PARAM);
-  const [instanceTypeFilterParam, setInstanceTypeFilterParam] = usePageFilter(
-    INSTANCE_TYPE_FILTER_PARAM,
+  const [powerStateFilter, togglePowerStateFilter, clearPowerStateFilter] = useArrayPageFilter(
+    POWER_STATE_FILTER_PARAM,
+    isVmPowerStateFilter,
   );
-  const powerStateFilter = isVmPowerStateFilter(powerStateFilterParam)
-    ? powerStateFilterParam
-    : undefined;
-  const [diskImageFilterParam, setDiskImageFilterParam] = usePageFilter(DISK_IMAGE_FILTER_PARAM);
-  const diskImageFilter = diskImageFilterParam.trim() || undefined;
-  const instanceTypeFilter = instanceTypeFilterParam.trim() || undefined;
+  const [diskImageFilters, toggleDiskImageFilter, clearDiskImageFilters] = useArrayPageFilter(
+    DISK_IMAGE_FILTER_PARAM,
+    isNonEmptyArrayPageFilterValue,
+  );
+  const [instanceTypeFilter, toggleInstanceTypeFilter, clearInstanceTypeFilter] =
+    useArrayPageFilter(INSTANCE_TYPE_FILTER_PARAM, isNonEmptyArrayPageFilterValue);
+
+  const {
+    data: instanceTypes,
+    isLoading: instanceTypesLoading,
+    error: instanceTypesError,
+  } = useListResource(InstanceTypes);
+
+  const {
+    data: diskImageData,
+    isLoading: diskImagesLoading,
+    error: diskImagesError,
+  } = useListResource(DiskImages, {
+    filter: diskImageListRequestFilter({}),
+  });
+  const diskImages = useMemo(() => diskImageData?.items ?? [], [diskImageData?.items]);
+
   const [viewType] = useViewType(VM_LIST_VIEW_KEY);
 
   const projectFilter = useProjectFilterQuery<ComputeInstance>();
 
-  const userFilters = useMemo(
-    () =>
-      buildVmListFilter({
-        search,
-        powerState: powerStateFilter,
-        instanceType: instanceTypeFilter,
-        diskImage: diskImageFilter,
-      }),
-    [diskImageFilter, instanceTypeFilter, powerStateFilter, search],
-  );
   const listFilter = useMemo(
-    () => cel<ComputeInstance>((builder) => builder.and(projectFilter, userFilters)),
-    [projectFilter, userFilters],
+    () =>
+      buildVmListFilter(projectFilter, {
+        search,
+        powerStates: powerStateFilter,
+        instanceTypes: instanceTypeFilter,
+        diskImages: diskImageFilters,
+      }),
+    [diskImageFilters, instanceTypeFilter, powerStateFilter, search, projectFilter],
   );
 
   const {
@@ -95,7 +113,11 @@ export const VmListPage = () => {
   const isLoading = dataLoading || isPlaceholderData;
 
   const isFiltered = Boolean(
-    search || projects.length || powerStateFilter || instanceTypeFilter || diskImageFilter,
+    search ||
+    projects.length ||
+    powerStateFilter.length ||
+    instanceTypeFilter.length ||
+    diskImageFilters.length,
   );
   const showEmptyState = !isLoading && !error && vms.length === 0;
 
@@ -125,10 +147,7 @@ export const VmListPage = () => {
   ) : (
     <EmptyState titleText={t('No virtual machines match your filters')} headingLevel="h2">
       <EmptyStateBody>
-        {t('Try a different project, power state, instance type, disk image, or search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
+        {t('Try a different project, power state, instance type, disk image, or search term.')}
       </EmptyStateBody>
     </EmptyState>
   );
@@ -146,49 +165,51 @@ export const VmListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            isFiltered={isFiltered}
-            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
-          >
-            <Toolbar>
-              <ToolbarContent>
+          <ListPageToolbar clearAllFilters={clearAllFilters}>
+            <ToolbarContent>
+              <ToolbarToggleGroup toggleIcon={<RhUiFilterFillIcon />} breakpoint="2xl">
+                <ProjectFilter />
+                <VmPowerStateFilter
+                  selected={powerStateFilter}
+                  onToggle={togglePowerStateFilter}
+                  onClear={clearPowerStateFilter}
+                />
+                <VmInstanceTypeFilter
+                  selected={instanceTypeFilter}
+                  instanceTypes={instanceTypes?.items}
+                  isLoading={instanceTypesLoading}
+                  loadError={instanceTypesError}
+                  onToggle={toggleInstanceTypeFilter}
+                  onClear={clearInstanceTypeFilter}
+                />
+                <DiskImageFilter
+                  selected={diskImageFilters}
+                  diskImages={diskImages}
+                  isLoading={diskImagesLoading}
+                  loadError={diskImagesError}
+                  onToggleDiskImage={toggleDiskImageFilter}
+                  onClearDiskImages={clearDiskImageFilters}
+                />
+              </ToolbarToggleGroup>
+              <ToolbarFilter
+                categoryName={t('Search')}
+                labels={search ? [search] : undefined}
+                deleteLabel={() => setSearch('')}
+              >
+                <DebounceSearchInput
+                  placeholder={t('Search by name')}
+                  value={search}
+                  onChange={setSearch}
+                  resetKey={searchResetKey}
+                  aria-label={t('Filter virtual machines by name')}
+                />
+              </ToolbarFilter>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
                 <ToolbarItem>
-                  <ProjectFilter />
+                  <ViewSwitcher pageKey={VM_LIST_VIEW_KEY} />
                 </ToolbarItem>
-                <ToolbarItem>
-                  <VmPowerStateFilter
-                    selected={powerStateFilter}
-                    onChange={(value) => setPowerStateFilterParam(value ?? '')}
-                  />
-                </ToolbarItem>
-                <ToolbarItem>
-                  <VmInstanceTypeFilter
-                    selected={instanceTypeFilter}
-                    onChange={(value) => setInstanceTypeFilterParam(value ?? '')}
-                  />
-                </ToolbarItem>
-                <ToolbarItem>
-                  <DiskImageFilter
-                    selected={diskImageFilterParam.trim()}
-                    onChange={(value) => setDiskImageFilterParam(value ?? '')}
-                  />
-                </ToolbarItem>
-                <ToolbarItem>
-                  <DebounceSearchInput
-                    placeholder={t('Search by name')}
-                    value={search}
-                    onChange={setSearch}
-                    resetKey={searchResetKey}
-                    aria-label={t('Filter virtual machines by name')}
-                  />
-                </ToolbarItem>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={VM_LIST_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
+              </ToolbarGroup>
+            </ToolbarContent>
           </ListPageToolbar>
         </StackItem>
         <StackItem>

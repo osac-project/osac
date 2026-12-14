@@ -9,6 +9,7 @@ import type {
 import {
   AddOnOperator,
   AddOnOperators,
+  type AddOnOperatorsGetRequest,
   type AddOnOperatorsListRequest,
   AddOnOperatorsListResponseSchema,
   BareMetalInstanceCatalogItem,
@@ -151,6 +152,7 @@ import {
   Projects,
   type BareMetalInstanceType as PublicBareMetalInstanceType,
   BareMetalInstanceTypes as PublicBareMetalInstanceTypes,
+  type BareMetalInstanceTypesGetRequest as PublicBareMetalInstanceTypesGetRequest,
   ExternalIPPools as PublicExternalIPPools,
   StorageTiers as PublicStorageTiers,
   StorageTiersGetResponseSchema as PublicStorageTiersGetResponseSchema,
@@ -173,6 +175,7 @@ import type {
   BareMetalInstanceTypesListRequest,
   BareMetalInstanceTypesUpdateRequest,
   BareMetalInstanceTypesUpdateResponse,
+  BillingAccountsListRequest,
   ExternalIPPool,
   ExternalIPPoolsCreateRequest,
   ExternalIPPoolsCreateResponse,
@@ -212,8 +215,11 @@ import type {
   StorageTiersListRequest,
   StorageTiersUpdateRequest,
   StorageTiersUpdateResponse,
+  TenantBillingAssignmentsListRequest,
+  TenantBillingAssignmentsUpdateRequest,
   TenantsCreateRequest,
   TenantsCreateResponse,
+  TenantsListRequest,
   TenantsUpdateRequest,
   TenantsUpdateResponse,
 } from '@osac/types/private';
@@ -222,6 +228,11 @@ import {
   BareMetalInstanceTypesDeleteResponseSchema,
   BareMetalInstanceTypesListResponseSchema,
   BareMetalInstanceTypesUpdateResponseSchema,
+  BillingAccounts,
+  BillingAccountsListResponseSchema,
+  BillingProviderState,
+  BillingProviderStatuses,
+  BillingProviderStatusesGetResponseSchema,
   ExternalIPPoolState,
   ExternalIPPools,
   ExternalIPPoolsListResponseSchema,
@@ -242,6 +253,10 @@ import {
   StorageTiersDeleteResponseSchema,
   StorageTiersGetResponseSchema,
   StorageTiersListResponseSchema,
+  TenantBillingAssignments,
+  TenantBillingAssignmentsListResponseSchema,
+  TenantBillingAssignmentsUpdateResponseSchema,
+  TenantsListResponseSchema,
 } from '@osac/types/private';
 
 import { catalogItemMatchesListFilter } from './catalog-item-list-filter';
@@ -549,6 +564,24 @@ const matchesStorageTierActiveFilter = (
 };
 
 export type MockTransportOverrides = {
+  onBillingProviderStatusGet?: () =>
+    | MessageInitShape<typeof BillingProviderStatusesGetResponseSchema>
+    | Promise<MessageInitShape<typeof BillingProviderStatusesGetResponseSchema>>;
+  onBillingAccountsList?: (
+    req: BillingAccountsListRequest,
+  ) =>
+    | MessageInitShape<typeof BillingAccountsListResponseSchema>
+    | Promise<MessageInitShape<typeof BillingAccountsListResponseSchema>>;
+  onTenantBillingAssignmentsList?: (
+    req: TenantBillingAssignmentsListRequest,
+  ) =>
+    | MessageInitShape<typeof TenantBillingAssignmentsListResponseSchema>
+    | Promise<MessageInitShape<typeof TenantBillingAssignmentsListResponseSchema>>;
+  onTenantBillingAssignmentUpdate?: (
+    req: TenantBillingAssignmentsUpdateRequest,
+  ) =>
+    | MessageInitShape<typeof TenantBillingAssignmentsUpdateResponseSchema>
+    | Promise<MessageInitShape<typeof TenantBillingAssignmentsUpdateResponseSchema>>;
   onAddOnOperatorList?: (
     req: AddOnOperatorsListRequest,
   ) =>
@@ -569,6 +602,9 @@ export type MockTransportOverrides = {
   ) =>
     | MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>
     | Promise<MessageInitShape<typeof PrivateAddOnOperatorsUpdateResponseSchema>>;
+  onAddOnOperatorGet?: (
+    req: AddOnOperatorsGetRequest,
+  ) => { object?: AddOnOperator } | Promise<{ object?: AddOnOperator }>;
   onComputeInstanceCatalogItemGet?: () =>
     | { object?: ComputeInstanceCatalogItem | undefined }
     | Promise<{ object?: ComputeInstanceCatalogItem | undefined }>;
@@ -621,7 +657,11 @@ export type MockTransportOverrides = {
     | MessageInitShape<typeof BareMetalInstanceCatalogItemsDeleteResponseSchema>
     | Promise<MessageInitShape<typeof BareMetalInstanceCatalogItemsDeleteResponseSchema>>;
   onClusterCreate?: (req: ClustersCreateRequest) => ClustersCreateResponse;
-  onClusterGet?: (req: ClustersGetRequest) => MessageInitShape<typeof ClustersGetResponseSchema>;
+  onClusterGet?: (
+    req: ClustersGetRequest,
+  ) =>
+    | MessageInitShape<typeof ClustersGetResponseSchema>
+    | Promise<MessageInitShape<typeof ClustersGetResponseSchema>>;
   onClusterUpdate?: (
     req: ClustersUpdateRequest,
   ) => MessageInitShape<typeof ClustersUpdateResponseSchema>;
@@ -646,7 +686,11 @@ export type MockTransportOverrides = {
   ) => IdentityProvidersUpdateResponse;
   onTenantCreate?: (req: TenantsCreateRequest) => TenantsCreateResponse;
   onTenantUpdate?: (req: TenantsUpdateRequest) => TenantsUpdateResponse;
-  onTenantList?: () => never;
+  onTenantList?: (
+    req: TenantsListRequest,
+  ) =>
+    | MessageInitShape<typeof TenantsListResponseSchema>
+    | Promise<MessageInitShape<typeof TenantsListResponseSchema>>;
   onStorageBackendList?: (
     req: StorageBackendsListRequest,
   ) => MessageInitShape<typeof StorageBackendsListResponseSchema>;
@@ -714,6 +758,9 @@ export type MockTransportOverrides = {
     size: number;
     total: number;
   };
+  onPublicBaremetalInstanceTypeGet?: (
+    req: PublicBareMetalInstanceTypesGetRequest,
+  ) => { object?: PublicBareMetalInstanceType } | Promise<{ object?: PublicBareMetalInstanceType }>;
   onBaremetalInstanceTypeList?: (
     req: BareMetalInstanceTypesListRequest,
   ) => MessageInitShape<typeof BareMetalInstanceTypesListResponseSchema>;
@@ -847,6 +894,23 @@ export const createMockConnectTransport = (
         get: () => ({ enabledServices }),
       });
 
+      router.service(BillingProviderStatuses, {
+        get: () =>
+          overrides.onBillingProviderStatusGet?.() ?? {
+            object: { state: BillingProviderState.NOT_CONFIGURED },
+          },
+      });
+
+      router.service(BillingAccounts, {
+        list: (req) => overrides.onBillingAccountsList?.(req) ?? { items: [], size: 0, total: 0 },
+      });
+
+      router.service(TenantBillingAssignments, {
+        list: (req) =>
+          overrides.onTenantBillingAssignmentsList?.(req) ?? { items: [], size: 0, total: 0 },
+        update: (req) => overrides.onTenantBillingAssignmentUpdate?.(req) ?? { object: req.object },
+      });
+
       router.service(SelfSubjectAccessReviews, {
         create: (req) =>
           overrides.onSelfSubjectAccessReview?.(req) ?? { object: { status: { allowed: true } } },
@@ -873,7 +937,10 @@ export const createMockConnectTransport = (
           );
           return { items, size: items.length, total: matching.length };
         },
-        get: (req) => ({ object: addOnOperators.find((operator) => operator.id === req.id) }),
+        get: (req) =>
+          overrides.onAddOnOperatorGet?.(req) ?? {
+            object: addOnOperators.find((operator) => operator.id === req.id),
+          },
       });
 
       router.service(PrivateAddOnOperators, {
@@ -1539,9 +1606,14 @@ export const createMockConnectTransport = (
             total: publicBaremetalInstanceTypes.length,
           };
         },
-        get: (req) => ({
-          object: publicBaremetalInstanceTypes.find((item) => item.id === req.id),
-        }),
+        get: (req) => {
+          if (overrides.onPublicBaremetalInstanceTypeGet) {
+            return overrides.onPublicBaremetalInstanceTypeGet(req);
+          }
+          return {
+            object: publicBaremetalInstanceTypes.find((item) => item.id === req.id),
+          };
+        },
       });
 
       router.service(PrivateBareMetalInstanceTypes, {
@@ -1582,9 +1654,9 @@ export const createMockConnectTransport = (
       });
 
       router.service(PrivateTenants, {
-        list: () => {
+        list: (req) => {
           if (overrides.onTenantList) {
-            return overrides.onTenantList();
+            return overrides.onTenantList(req);
           }
           return {
             items: tenants,

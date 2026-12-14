@@ -22,6 +22,20 @@ export const isIdentityProviderPhaseFilterValue = (
 ): value is IdentityProviderPhaseFilterValue =>
   PHASE_FILTER_VALUES.includes(value as IdentityProviderPhaseFilterValue);
 
+export const identityProviderPhaseFilterLabel = (
+  filter: IdentityProviderPhaseFilterValue,
+  t: TFunction,
+): string => {
+  switch (filter) {
+    case 'ready':
+      return t('Ready');
+    case 'error':
+      return t('Error');
+    case 'unknown':
+      return t('Unknown');
+  }
+};
+
 export const IDENTITY_PROVIDER_PHASE_FILTER_TO_ENUM: Record<
   IdentityProviderPhaseFilterValue,
   IdentityProviderPhase
@@ -39,15 +53,6 @@ export const resolveIdpType = (t: TFunction, configCase: string | undefined): st
       return configCase ?? '-';
   }
 };
-
-export const getIdentityProviderPhaseLabels = (
-  t: TFunction,
-): Record<IdentityProviderPhase, string> => ({
-  [IdentityProviderPhase.UNSPECIFIED]: t('Unspecified'),
-  [IdentityProviderPhase.READY]: t('Ready'),
-  [IdentityProviderPhase.ERROR]: t('Error'),
-  [IdentityProviderPhase.UNKNOWN]: t('Unknown'),
-});
 
 export const buildIdentityProviderListFilter = (
   phaseFilters: IdentityProviderPhase[],

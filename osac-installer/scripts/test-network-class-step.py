@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import http.server
 import importlib.util
+import io
 import json
 import pathlib
 import threading
@@ -26,6 +28,7 @@ INPUT = {
         "egress_rules": [{"protocol": "PROTOCOL_ALL", "ipv4_cidr": "0.0.0.0/0"}],
     },
     "east_west_capabilities": {"supports_east_west_ethernet": False},
+    "external_ip_protocol_ports": [],
     "address_plan": {"overlay": 0.5, "fabric": 0.25, "lb_vip": 0.25},
     "address_plan_explicit": False,
     "services": {"vmaas": True, "bmaas": True, "caas": True},
@@ -131,8 +134,10 @@ class NetworkClassStepTest(unittest.TestCase):
         self.input = copy.deepcopy(INPUT)
         self.sleeps: list[float] = []
 
-    def run_step(self, attempts: int = 5) -> str:
-        return step.run(self.api.client, self.input, attempts=attempts, delay=1, sleep=self.sleeps.append)
+    def run_step(self, attempts: int = 5, sleep=None) -> str:
+        return step.run(
+            self.api.client, self.input, attempts=attempts, delay=1, sleep=sleep or self.sleeps.append
+        )
 
     def assert_fails(self, message: str):
         with self.assertRaises(step.StepError) as ctx:
@@ -148,7 +153,37 @@ class NetworkClassStepTest(unittest.TestCase):
         self.assertEqual(body["title"], step.TITLE)
         self.assertEqual(body["spec"]["defaults"], INPUT["defaults"])
         self.assertEqual(body["spec"]["east_west_capabilities"], {"supports_east_west_ethernet": False})
+        self.assertEqual(
+            body["spec"]["external_ip_protocol_ports"],
+            [],
+        )
         self.assertEqual(body["spec"]["address_plan"], {"overlay": 0.5, "fabric": 0.25, "lb_vip": 0.25})
+
+    def test_create_sends_every_pair_in_order(self):
+        self.input["external_ip_protocol_ports"] = [
+            {"protocol": "TCP", "port": 22},
+            {"protocol": "UDP", "port": 53},
+            {"protocol": "TCP", "port": 443},
+        ]
+        self.run_step()
+        body = self.api.requests[-1][2]
+        self.assertEqual(
+            body["spec"]["external_ip_protocol_ports"],
+            [
+                {"protocol": "EXTERNAL_IP_SERVICE_PROTOCOL_TCP", "port": 22},
+                {"protocol": "EXTERNAL_IP_SERVICE_PROTOCOL_UDP", "port": 53},
+                {"protocol": "EXTERNAL_IP_SERVICE_PROTOCOL_TCP", "port": 443},
+            ],
+        )
+
+    def test_unchanged_pairs_compare_through_the_enum_names(self):
+        self.input["external_ip_protocol_ports"] = [{"protocol": "TCP", "port": 22}]
+        nc = stored_class()
+        nc["spec"]["external_ip_protocol_ports"] = [
+            {"protocol": "EXTERNAL_IP_SERVICE_PROTOCOL_TCP", "port": 22}
+        ]
+        self.api.network_classes = [nc]
+        self.assertEqual(self.run_step(), "unchanged")
 
     def test_create_sends_plan_as_floats_and_omits_empty_k8s_manager(self):
         self.input.update(
@@ -214,6 +249,43 @@ class NetworkClassStepTest(unittest.TestCase):
         ]
         self.api.network_classes = [nc]
         self.assert_fails("NetworkClass spec.defaults cannot change after installation; see Replacing the NetworkClass")
+
+    def test_changed_pairs_fail(self):
+        nc = stored_class()
+        nc["spec"]["external_ip_protocol_ports"] = [
+            {"protocol": "EXTERNAL_IP_SERVICE_PROTOCOL_TCP", "port": 22},
+            {"protocol": "EXTERNAL_IP_SERVICE_PROTOCOL_UDP", "port": 53},
+        ]
+        self.api.network_classes = [nc]
+        self.assert_fails(
+            "NetworkClass spec.external_ip_protocol_ports cannot change after installation; "
+            "see Replacing the NetworkClass"
+        )
+
+    def test_waits_for_a_deleting_network_class_to_disappear(self):
+        # Replacing the NetworkClass: until the previous record is gone, the
+        # one-NetworkClass gate blocks the replacement.
+        deleting = stored_class()
+        deleting["metadata"] = {"deletion_timestamp": "2026-12-09T00:00:00Z"}
+        self.api.network_classes = [deleting]
+
+        def finish_deletion(_):
+            self.sleeps.append(1)
+            self.api.network_classes = []
+
+        self.assertEqual(self.run_step(sleep=finish_deletion), "created")
+        self.assertEqual(self.sleeps, [1])
+        self.assertEqual(self.api.methods()[-1], "POST")
+
+    def test_deleting_network_class_fails_once_the_wait_is_exhausted(self):
+        deleting = stored_class()
+        deleting["metadata"] = {"deletion_timestamp": "2026-12-09T00:00:00Z"}
+        self.api.network_classes = [deleting]
+        self.assert_fails(
+            "NetworkClass is still deleting; wait for the deletion to finish and roll out again"
+        )
+        self.assertEqual(self.sleeps, [1, 1, 1, 1])
+        self.assertNotIn("POST", self.api.methods())
 
     def test_plan_change_fails_without_virtual_networks(self):
         # The NetworkClass spec, address plan included, is immutable after creation.
@@ -326,6 +398,23 @@ class ValidationTest(unittest.TestCase):
     def test_excluded_range_is_not_canonical(self):
         self.input["excluded_ipv4_cidrs"] = ["192.0.2.0/24", "10.200.10.1/24"]
         self.assert_invalid(f"{step.EXCLUDED_PATH}[1] must be a canonical IPv4 CIDR (host bits must be zero)")
+
+    def test_pairs_reject_duplicates_and_bad_protocols(self):
+        self.input["external_ip_protocol_ports"] = [
+            {"protocol": "TCP", "port": 22},
+            {"protocol": "TCP", "port": 22},
+        ]
+        self.assert_invalid(
+            f"{step.PAIRS_PATH} must not repeat a protocol and port pair: TCP/22 appears at [0] and [1]"
+        )
+        self.input["external_ip_protocol_ports"] = [{"protocol": "SCTP", "port": 22}]
+        self.assert_invalid(f"{step.PAIRS_PATH}[0].protocol must be TCP or UDP")
+
+    def test_pairs_reject_out_of_range_ports(self):
+        for port in (0, 65536, "22", 22.5, True):
+            with self.subTest(port=port):
+                self.input["external_ip_protocol_ports"] = [{"protocol": "TCP", "port": port}]
+                self.assert_invalid(f"{step.PAIRS_PATH}[0].port must be an integer from 1 to 65535")
 
     def test_validation_errors_do_not_log_cidr_values(self):
         """Validation errors must not echo the customer's CIDR values."""

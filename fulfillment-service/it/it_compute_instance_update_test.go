@@ -93,7 +93,7 @@ func setComputeInstanceTestFinalizer(ctx context.Context, client privatev1.Compu
 	}, timeout, 100*time.Millisecond).Should(BeTrue())
 }
 
-var _ = Describe("Compute instance updates", Label("compute-updates"), func() {
+var _ = Describe("Compute instance updates", Label("compute-updates", "area:vmaas"), func() {
 	It("keeps provisioning failure feedback readable only to its tenant and output-only", func(ctx context.Context) {
 		template := createCatalogItemComputeInstanceProvisioningTemplateFixture(ctx, nil)
 		tenant, _ := createCatalogItemTenantAdminFixture(ctx)

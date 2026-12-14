@@ -3346,7 +3346,7 @@ jobs:
           ["osac-operator"]="registry.stage.redhat.io/cloud-extensions/osac-operator-rhel10"
           ["fulfillment-service"]="registry.stage.redhat.io/cloud-extensions/fulfillment-service-rhel10"
           ["osac-aap"]="registry.stage.redhat.io/cloud-extensions/osac-aap-rhel10"
-          ["bare-metal-fulfillment-operator"]="registry.stage.redhat.io/cloud-extensions/bare-metal-fulfillment-operator-rhel10"
+          ["bare-metal-fulfillment-operator"]="registry.stage.redhat.io/cloud-extensions/rhce-bare-metal-fulfillment-operator-rhel10"
           ["osac-metering"]="registry.stage.redhat.io/cloud-extensions/metering-service-rhel10"
           ["osac-csi-driver"]="registry.stage.redhat.io/cloud-extensions/osac-csi-driver-rhel10"
           ["osac-ui"]="registry.stage.redhat.io/cloud-extensions/osac-ui-rhel10"

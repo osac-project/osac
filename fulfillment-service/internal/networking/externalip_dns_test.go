@@ -25,7 +25,7 @@ func TestExternalIPDNSName(t *testing.T) {
 	valid48 := strings.Repeat("a", 47) + "9"
 	valid49 := strings.Repeat("a", 48) + "9"
 	valid63 := strings.Repeat("a", 62) + "9"
-	valid64 := strings.Repeat("a", 63) + "9"
+	invalid64 := strings.Repeat("a", 63) + "9"
 	invalid63UnderscorePastLimit := strings.Repeat("a", 50) + "_" + strings.Repeat("a", 12)
 	valid49ReservedPrefix := "a-" + strings.Repeat("b", 46) + "9"
 	autoEIP := "auto-eip-0193a4b2-7c1e-7f30-8d56-2f96a8b132ce"
@@ -111,7 +111,7 @@ func TestExternalIPDNSName(t *testing.T) {
 		},
 		{
 			description: "64-character name reports an invalid label, not too long",
-			name:        valid64,
+			name:        invalid64,
 			token:       token,
 			suffix:      suffix,
 			wantReason:  ExternalIPDNSInvalidLabel,

@@ -93,6 +93,27 @@ var _ = DescribeTable("ComputeInstance disk image source validation",
 		new("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")),
 )
 
+var _ = DescribeTable("ComputeInstance boot volume minimum",
+	func(minimum *int32, sizeGiB int32, message string) {
+		image := privatev1.DiskImage_builder{
+			Spec: privatev1.DiskImageSpec_builder{MinimumBootVolumeSizeGib: minimum}.Build(),
+		}.Build()
+
+		err := validateBootVolumeSize(image, sizeGiB)
+		if message == "" {
+			Expect(err).NotTo(HaveOccurred())
+			return
+		}
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+		Expect(grpcstatus.Convert(err).Message()).To(Equal(message))
+	},
+	Entry("allows an image without a minimum", (*int32)(nil), int32(20), ""),
+	Entry("reports both sizes when below the minimum", new(int32(30)), int32(20),
+		"This disk image requires at least 30 GiB. The boot volume is set to 20 GiB."),
+	Entry("allows the minimum size", new(int32(30)), int32(30), ""),
+	Entry("allows a size above the minimum", new(int32(30)), int32(40), ""),
+)
+
 var _ = Describe("Private compute instances server", func() {
 	BeforeEach(func() {
 		seedReadyDefaultNetworking(testTenant, 0)

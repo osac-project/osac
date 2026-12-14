@@ -367,6 +367,9 @@ func (s *PrivateComputeInstancesServer) prepareCreate(ctx context.Context, candi
 		return
 	}
 	warnings = append(warnings, diskImageWarnings...)
+	if err = validateBootVolumeSize(diskImage, spec.GetBootDisk().GetSizeGib()); err != nil {
+		return
+	}
 	if err = s.validateAndResolveUserDataSecret(ctx, referenceScope{
 		tenant: candidate.GetMetadata().GetTenant(), project: candidate.GetMetadata().GetProject(),
 	}, spec, userDataSecretTypeForImage(diskImage)); err != nil {
@@ -874,6 +877,16 @@ func (s *PrivateComputeInstancesServer) validateDiskImage(
 	spec.SetDiskImage(canonicalDiskImageReference(diskImage))
 
 	return diskImage, warnings, nil
+}
+
+func validateBootVolumeSize(image *privatev1.DiskImage, sizeGiB int32) error {
+	spec := image.GetSpec()
+	if spec.HasMinimumBootVolumeSizeGib() && sizeGiB < spec.GetMinimumBootVolumeSizeGib() {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"This disk image requires at least %d GiB. The boot volume is set to %d GiB.",
+			spec.GetMinimumBootVolumeSizeGib(), sizeGiB)
+	}
+	return nil
 }
 
 // lookupDiskImageForUpdate resolves the instance's disk image without lifecycle

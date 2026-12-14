@@ -17,9 +17,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 
+	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -34,6 +36,167 @@ import (
 )
 
 var _ = Describe("Compute Instance Catalog Items", Label("catalog-items", "area:vmaas"), func() {
+	Context("Boot volume minimum", func() {
+		const undersizedBootVolume = "This disk image requires at least 30 GiB. The boot volume is set to 20 GiB."
+		var project string
+		var network resourceNetworkFixture
+
+		BeforeEach(func(ctx context.Context) {
+			project = createCatalogItemProjectFixture(ctx, usersGroup)
+			network = createNetworkFixture(ctx, usersGroup, project)
+		})
+
+		createAndList := func(ctx context.Context, spec *publicv1.ComputeInstanceSpec) ([]*publicv1.ComputeInstance, error) {
+			GinkgoHelper()
+			conn := tool.ExternalView().AdminConn()
+			client := publicv1.NewComputeInstancesClient(conn)
+			name := resourceFixtureName()
+			spec.SetNetworkAttachments([]*publicv1.ComputeNetworkAttachment{network.computeInstanceAttachment()})
+			created, createErr := client.Create(ctx, publicv1.ComputeInstancesCreateRequest_builder{
+				Object: publicv1.ComputeInstance_builder{
+					Metadata: publicv1.Metadata_builder{Name: name, Tenant: usersGroup, Project: project}.Build(),
+					Spec:     spec,
+				}.Build(),
+			}.Build())
+			if createErr == nil {
+				id := created.GetObject().GetId()
+				Expect(id).NotTo(BeEmpty())
+				deferComputeInstanceDeletion(id, conn)
+			}
+			listed, err := client.List(ctx, publicv1.ComputeInstancesListRequest_builder{
+				Filter: new(fmt.Sprintf("this.metadata.name == %q && this.metadata.project == %q", name, project)),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			return listed.GetItems(), createErr
+		}
+
+		expectAccepted := func(ctx context.Context, spec *publicv1.ComputeInstanceSpec, imageID string, sizeGiB int32) {
+			GinkgoHelper()
+			items, err := createAndList(ctx, spec)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(items).To(HaveLen(1))
+			Expect(items[0].GetSpec().GetDiskImage().GetId()).To(Equal(imageID))
+			Expect(items[0].GetSpec().GetBootDisk().GetSizeGib()).To(Equal(sizeGiB))
+			client := publicv1.NewComputeInstancesClient(tool.ExternalView().AdminConn())
+			stored, err := client.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: items[0].GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetObject().GetSpec().GetDiskImage().GetId()).To(Equal(imageID))
+			Expect(stored.GetObject().GetSpec().GetBootDisk().GetSizeGib()).To(Equal(sizeGiB))
+		}
+
+		expectRejected := func(ctx context.Context, spec *publicv1.ComputeInstanceSpec, message string) {
+			GinkgoHelper()
+			items, err := createAndList(ctx, spec)
+			expectCatalogItemStatusCode(err, codes.InvalidArgument)
+			Expect(status.Convert(err).Message()).To(Equal(message))
+			Expect(items).To(BeEmpty())
+		}
+
+		It("enforces the minimum for normal direct template launches", func(ctx context.Context) {
+			image := registerBootVolumeImageFixture(ctx, new(int32(30)))
+			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 40, nil)
+			launch := func(sizeGiB int32) *publicv1.ComputeInstanceSpec {
+				return publicv1.ComputeInstanceSpec_builder{
+					Template: publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+					BootDisk: publicv1.ComputeInstanceDisk_builder{SizeGib: &sizeGiB}.Build(),
+				}.Build()
+			}
+			expectRejected(ctx, launch(20), undersizedBootVolume)
+			expectAccepted(ctx, launch(30), image.GetId(), 30)
+			expectAccepted(ctx, launch(40), image.GetId(), 40)
+		})
+
+		It("launches from legacy and newly registered images that omit the minimum", func(ctx context.Context) {
+			legacy := createDiskImageFixture(ctx, "shared", resourceFixtureName())
+			id, err := uuid.Parse(legacy.GetId())
+			Expect(err).NotTo(HaveOccurred())
+			query := fmt.Sprintf(`select data::text from disk_images where id='%s'`, id)
+			legacyJSON, err := tool.runCommand(ctx, kubectlCmd, "exec", "-n", "osac-infra", "deployment/postgres", "-c", "server", "--",
+				"psql", "-U", "postgres", "-d", "osac_service", "-Atqc", query)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bytes.TrimSpace(legacyJSON)).NotTo(BeEmpty())
+			Expect(string(legacyJSON)).NotTo(ContainSubstring(`"minimum_boot_volume_size_gib"`))
+			newImage := registerBootVolumeImageFixture(ctx, nil)
+			template := createComputeInstanceBootDiskTemplateFixture(ctx, legacy.GetId(), 20, nil)
+
+			images := publicv1.NewDiskImagesClient(tool.ExternalView().AdminConn())
+			for _, imageID := range []string{legacy.GetId(), newImage.GetId()} {
+				request := publicv1.DiskImagesGetRequest_builder{Id: imageID}.Build()
+				before, err := images.Get(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(before.GetObject().GetSpec().HasMinimumBootVolumeSizeGib()).To(BeFalse())
+				expectAccepted(ctx, publicv1.ComputeInstanceSpec_builder{
+					Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+					DiskImage: publicv1.DiskImageReference_builder{Id: imageID, Shared: true}.Build(),
+				}.Build(), imageID, 20)
+				after, err := images.Get(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(after.GetObject().GetSpec().HasMinimumBootVolumeSizeGib()).To(BeFalse())
+				Expect(after.GetObject().GetMetadata().GetVersion()).To(Equal(before.GetObject().GetMetadata().GetVersion()))
+			}
+		})
+
+		It("checks the effective catalog defaults and permitted overrides", func(ctx context.Context) {
+			image := registerBootVolumeImageFixture(ctx, new(int32(30)))
+			alternate := registerBootVolumeImageFixture(ctx, new(int32(50)))
+			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 20, nil)
+			imageRef := publicv1.DiskImageReference_builder{Id: image.GetId(), Shared: true}.Build()
+			alternateRef := publicv1.DiskImageReference_builder{Id: alternate.GetId(), Shared: true}.Build()
+			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup, Project: project}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Published: true,
+				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
+						Editable: publicv1.EditableDiskImageReferenceField_builder{DefaultValue: imageRef}.Build(),
+					}.Build(),
+					BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{
+						SizeGib: publicv1.Int32FieldPolicy_builder{
+							Editable: publicv1.EditableInt32Field_builder{DefaultValue: new(int32(40))}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			launch := func(imageRef *publicv1.DiskImageReference, sizeGiB *int32) *publicv1.ComputeInstanceSpec {
+				spec := publicv1.ComputeInstanceSpec_builder{
+					CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
+					DiskImage:   imageRef,
+				}.Build()
+				if sizeGiB != nil {
+					spec.SetBootDisk(publicv1.ComputeInstanceDisk_builder{SizeGib: sizeGiB}.Build())
+				}
+				return spec
+			}
+			expectAccepted(ctx, launch(nil, nil), image.GetId(), 40)
+			expectRejected(ctx, launch(nil, new(int32(20))), undersizedBootVolume)
+			expectRejected(ctx, launch(alternateRef, nil),
+				"This disk image requires at least 50 GiB. The boot volume is set to 40 GiB.")
+			expectAccepted(ctx, launch(alternateRef, new(int32(50))), alternate.GetId(), 50)
+		})
+
+		It("rejects an undersized template default after the catalog item saves", func(ctx context.Context) {
+			image := registerBootVolumeImageFixture(ctx, new(int32(30)))
+			template := createComputeInstanceBootDiskTemplateFixture(ctx, image.GetId(), 20, nil)
+			item := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ComputeInstanceCatalogItem_builder{
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup, Project: project}.Build(),
+				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: template}.Build(),
+				Published: true,
+				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: publicv1.DiskImageReferenceFieldPolicy_builder{
+						Locked: publicv1.DiskImageReference_builder{Id: image.GetId(), Shared: true}.Build(),
+					}.Build(),
+					BootDisk: publicv1.ComputeInstanceBootDiskFieldPolicies_builder{
+						SizeGib: publicv1.Int32FieldPolicy_builder{Editable: publicv1.EditableInt32Field_builder{}.Build()}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(item.GetId()).NotTo(BeEmpty())
+			expectRejected(ctx, publicv1.ComputeInstanceSpec_builder{
+				CatalogItem: publicv1.ComputeInstanceCatalogItemReference_builder{Id: item.GetId()}.Build(),
+			}.Build(), undersizedBootVolume)
+		})
+	})
+
 	Context("Provisioning and field governance", func() {
 		It("materializes typed policies before Template defaults and persists explicit scalar presence", func(ctx context.Context) {
 			By("creating a tenant catalog item that fixes some VM settings and lets users choose others")

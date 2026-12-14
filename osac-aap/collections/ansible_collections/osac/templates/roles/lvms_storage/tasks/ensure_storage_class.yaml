@@ -198,16 +198,23 @@
     validate_certs: "{{ false if (storage_provider_target_kubeconfig_insecure | default(false) | bool) else omit }}"
     api_version: storage.k8s.io/v1
     kind: StorageClass
-    label_selectors:
-      - "osac.openshift.io/tenant={{ tenant_name }}"
-      - "app.kubernetes.io/managed-by=osac-aap"
+    name: "{{ item }}"
+  loop: "{{ _lvms_expected_sc_names }}"
   register: _lvms_sc_check
+
+- name: Warn about existing StorageClass label drift
+  ansible.builtin.include_role:
+    name: osac.service.storage_provider
+    tasks_from: warn_existing_storage_class_labels
+  vars:
+    _storage_provider_sc_entries: "{{ _lvms_expected_sc_entries }}"
+    _storage_provider_sc_results: "{{ _lvms_sc_check.results | default([]) }}"
 
 - name: Determine missing StorageClasses
   ansible.builtin.set_fact:
     _lvms_missing_sc_names: >-
       {{ _lvms_expected_sc_names | difference(
-           _lvms_sc_check.resources | map(attribute='metadata.name') | list
+           _lvms_sc_check.results | default([]) | selectattr('resources') | map(attribute='item') | list
          ) }}
 
 - name: Resolve filesystem type for missing block StorageClasses

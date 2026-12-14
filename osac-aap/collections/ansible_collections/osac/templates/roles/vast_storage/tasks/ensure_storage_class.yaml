@@ -88,25 +88,32 @@
       {% endfor -%}
       {{ names }}
 
-# Short-circuit -- check if ALL tiers' StorageClasses already exist (single API call)
+# Discover expected names even when their ownership labels have drifted.
 - name: Check existing tenant StorageClasses
   kubernetes.core.k8s_info:
     api_version: storage.k8s.io/v1
     kind: StorageClass
-    label_selectors:
-      - "osac.openshift.io/tenant={{ tenant_name }}"
-      - "app.kubernetes.io/managed-by=osac-aap"
+    name: "{{ item }}"
+  loop: "{{ _vast_expected_sc_names }}"
   register: _vast_sc_checks
+
+- name: Warn about existing StorageClass label drift
+  ansible.builtin.include_role:
+    name: osac.service.storage_provider
+    tasks_from: warn_existing_storage_class_labels
+  vars:
+    _storage_provider_sc_entries: "{{ _vast_expected_sc_entries }}"
+    _storage_provider_sc_results: "{{ _vast_sc_checks.results | default([]) }}"
 
 - name: Determine missing block tiers and whether all StorageClasses exist
   ansible.builtin.set_fact:
     _vast_all_sc_exist: >-
       {{ (_vast_expected_sc_names | difference(
-            _vast_sc_checks.resources | map(attribute='metadata.name') | list
+            _vast_sc_checks.results | default([]) | selectattr('resources') | map(attribute='item') | list
           ) | length) == 0 }}
     _vast_missing_block_tiers: >-
       {% set tiers = [] -%}
-      {% set existing_names = _vast_sc_checks.resources | map(attribute='metadata.name') | list -%}
+      {% set existing_names = _vast_sc_checks.results | default([]) | selectattr('resources') | map(attribute='item') | list -%}
       {% for tier in _provider_tiers -%}
       {% if tier.protocol == 'block' and 'vast-block-' ~ tenant_name ~ '-' ~ tier.name not in existing_names -%}
       {% set _ = tiers.append(tier) -%}
@@ -298,7 +305,15 @@
 
     - name: Filter NFS tiers
       ansible.builtin.set_fact:
-        _vast_nfs_tiers: "{{ _provider_tiers | selectattr('protocol', 'equalto', 'nfs') | list }}"
+        _vast_nfs_tiers: >-
+          {% set tiers = [] -%}
+          {% set existing_names = _vast_sc_checks.results | default([]) | selectattr('resources') | map(attribute='item') | list -%}
+          {% for tier in _provider_tiers -%}
+          {% if tier.protocol == 'nfs' and 'vast-nfs-' ~ tenant_name ~ '-' ~ tier.name not in existing_names -%}
+          {% set _ = tiers.append(tier) -%}
+          {% endif -%}
+          {% endfor -%}
+          {{ tiers }}
 
     - name: Filter block tiers
       ansible.builtin.set_fact:
@@ -415,16 +430,16 @@
           kubernetes.core.k8s_info:
             api_version: storage.k8s.io/v1
             kind: StorageClass
-            label_selectors:
-              - "osac.openshift.io/tenant={{ tenant_name }}"
-              - "app.kubernetes.io/managed-by=osac-aap"
+            name: "{{ item }}"
+          loop: "{{ _vast_expected_sc_names | select('match', '^vast-block-') | list }}"
           register: _vast_completed_sc_check
 
         - name: Reject missing requested block StorageClasses
           vars:
             _vast_missing_completed_block_names: >-
               {{ _vast_expected_sc_names | select('match', '^vast-block-')
-                 | difference(_vast_completed_sc_check.resources | map(attribute='metadata.name') | list) }}
+                 | difference(_vast_completed_sc_check.results | default([])
+                    | selectattr('resources') | map(attribute='item') | list) }}
           ansible.builtin.assert:
             that:
               - _vast_missing_completed_block_names | length == 0

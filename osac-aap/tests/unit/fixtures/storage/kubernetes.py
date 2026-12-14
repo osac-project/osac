@@ -28,6 +28,15 @@ name = definition.get("metadata", {}).get("name", params["name"])
 resources = [entry for entry in objects if entry.get("kind") == kind]
 if name:
     resources = [entry for entry in resources if entry["metadata"]["name"] == name]
+for selector in params["label_selectors"] or []:
+    key, separator, value = selector.partition("=")
+    resources = [entry for entry in resources
+                 if ((entry["metadata"].get("labels") or {}).get(key) == value if separator
+                     else key in (entry["metadata"].get("labels") or {}))]
+if kind == "StorageClass" and params["state"] is None and name in json.loads(
+    os.environ.get("OSAC_STORAGE_FAIL_READS", "[]")
+):
+    module.fail_json(msg="StorageClass read denied by fixture")
 if kind == "CustomResourceDefinition" and name == "tridentbackendconfigs.trident.netapp.io":
     resources = [{"metadata": {"name": name}}]
 elif kind == "Secret" and params["state"] is None and not resources:

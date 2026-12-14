@@ -14,7 +14,7 @@ from .storage_provider_cases import (
     BLOCK_CREATORS, CASES, CONTRACTS, CREATORS, LOCAL, assert_success,
     created_classes, discover_cases, run_provider,
 )
-from .storage_runner import OSAC_AAP
+from .storage_runner import OSAC_AAP, run_tasks
 
 FSTYPE = "csi.storage.k8s.io/fstype"
 OPAQUE = " Opaque:FS/9 "
@@ -106,6 +106,148 @@ def test_partial_creates_only_new_filesystem_selection(tmp_path, snapshot):
     assert not [call for call in calls if call.get("state") == "absent"]
 
 
+@pytest.mark.parametrize("labels", ["absent", "null", "wrong", "correct"])
+def test_existing_class_label_drift_is_read_only(tmp_path, snapshot, labels):
+    case, original_objects, original = snapshot
+    objects = copy.deepcopy(original_objects)
+    existing = next(entry for entry in objects if entry["kind"] == "StorageClass")
+    expected_labels = {
+        "app.kubernetes.io/managed-by": "osac-aap",
+        "osac.openshift.io/tenant": "fstype-test",
+        "osac.openshift.io/storage-tier": "existing",
+    }
+    assert expected_labels.items() <= existing["metadata"]["labels"].items()
+    if labels == "absent":
+        existing["metadata"].pop("labels")
+    elif labels == "null":
+        existing["metadata"]["labels"] = None
+    elif labels == "wrong":
+        existing["metadata"]["labels"] = {key: "other" for key in expected_labels}
+        existing["metadata"]["labels"]["osac.openshift.io/tenant"] = None
+    existing["metadata"].update({"uid": "fixture-uid", "resourceVersion": "7",
+                                 "annotations": {"fixture/private": "do-not-log-object-fields"}})
+    existing["parameters"].pop(FSTYPE)
+    unrelated = copy.deepcopy(existing)
+    unrelated["metadata"]["name"] = "unrequested-class"
+    objects.append(unrelated)
+    result, calls = run_provider(
+        tmp_path, case, protocols=("block", "block"), names=("existing", "new"), existing=objects,
+        environment={"OSAC_STORAGE_BLOCK_FSTYPE": "xfs"},
+        overrides={"storage_provider_target_kubeconfig": "/fixture/label-target",
+                   "storage_provider_target_kubeconfig_insecure": True},
+    )
+    assert_success(result)
+    (created,) = created_classes(calls)
+    assert created["metadata"]["name"] != original["metadata"]["name"]
+    assert created["parameters"][FSTYPE] == "xfs"
+    class_calls = [call for call in calls if (call.get("definition") or {}).get("kind") == "StorageClass"
+                   or call["kind"] == "StorageClass"]
+    assert [call for call in class_calls if call["module"] != "k8s_info"] == [
+        call for call in class_calls if call.get("definition") == created
+    ]
+    reads = [call for call in class_calls if call["module"] == "k8s_info"]
+    assert {call["name"] for call in reads} == {existing["metadata"]["name"], created["metadata"]["name"]}
+    assert all(not call["label_selectors"] for call in reads)
+    assert all(call["kubeconfig"] == "/fixture/label-target" and call["validate_certs"] is False
+               for call in class_calls)
+    retained = json.loads((tmp_path / "objects.json").read_text())
+    assert [entry for entry in retained if entry.get("kind") == "StorageClass"
+            and entry["metadata"]["name"] == existing["metadata"]["name"]] == [existing]
+    assert unrelated in retained
+    warnings = [line for line in result.stdout.splitlines() if "WARNING: StorageClass" in line]
+    assert len(warnings) == (0 if labels == "correct" else 1)
+    if warnings:
+        assert existing["metadata"]["name"] in warnings[0]
+        assert all(f"{key}={value}" in warnings[0] for key, value in expected_labels.items())
+        assert "left unchanged" in warnings[0] and "restored manually" in warnings[0]
+        assert created["metadata"]["name"] not in warnings[0]
+    assert "do-not-log-object-fields" not in result.stdout
+
+
+@pytest.mark.parametrize("entries, results", [
+    ([], []),
+    ([], [{"item": "unrequested", "resources": [{"metadata": {"labels": None}}]}]),
+    ([{"name": "expected", "tier": "gold"}], []),
+    ([{"name": "expected", "tier": "gold"}], [{"item": "expected"}]),
+    ([{"name": "expected", "tier": "gold"}], [{"item": "expected", "resources": []}]),
+])
+def test_label_warning_ignores_empty_entries_and_missing_objects(tmp_path, entries, results):
+    result, calls = run_tasks(tmp_path, [{
+        "name": "Check label warnings with no matching class",
+        "ansible.builtin.include_role": {
+            "name": "osac.service.storage_provider", "tasks_from": "warn_existing_storage_class_labels",
+        },
+    }], {"_storage_provider_sc_entries": entries, "_storage_provider_sc_results": results})
+    assert_success(result)
+    assert not calls
+    assert "WARNING: StorageClass" not in result.stdout
+
+
+def test_all_existing_unlabeled_vast_skips_invalid_fstype(tmp_path):
+    case = next(case for case in BLOCK_CREATORS if case.role == "vast_storage")
+    seed = tmp_path / "seed"
+    result, _ = run_provider(seed, case, protocols=("block",), names=("existing",))
+    assert_success(result)
+    objects = json.loads((seed / "objects.json").read_text())
+    existing = next(entry for entry in objects if entry["kind"] == "StorageClass")
+    existing["metadata"].pop("labels")
+    existing["parameters"].pop(FSTYPE)
+    target = tmp_path / "ensure"
+    result, calls = run_provider(
+        target, case, protocols=("block",), names=("existing",), existing=objects,
+        overrides={"storage_provider_block_fstype": []}, expected=[existing["metadata"]["name"]],
+    )
+    assert_success(result)
+    assert len(calls) == 1 and calls[0]["module"] == "k8s_info"
+    assert calls[0]["name"] == existing["metadata"]["name"]
+    assert "WARNING: StorageClass" in result.stdout
+    assert json.loads((target / "objects.json").read_text()) == objects
+
+
+def test_named_storage_class_lookup_failure_is_not_missing(tmp_path, snapshot):
+    case, objects, existing = snapshot
+    result, calls = run_provider(
+        tmp_path, case, protocols=("block",), names=("existing",), existing=objects,
+        environment={"OSAC_STORAGE_FAIL_READS": json.dumps([existing["metadata"]["name"]])},
+    )
+    assert result.returncode != 0
+    assert "StorageClass read denied by fixture" in result.stdout
+    assert all(call["module"] == "k8s_info" for call in calls)
+    assert not created_classes(calls)
+
+
+@pytest.mark.parametrize("new_protocol", ["block", "nfs"])
+def test_vast_existing_nfs_is_unchanged_with_missing_sibling(tmp_path, new_protocol):
+    case = next(case for case in BLOCK_CREATORS if case.role == "vast_storage")
+    result, calls = run_provider(tmp_path / "seed", case, protocols=("nfs",), names=("existing",))
+    assert_success(result)
+    (existing,) = created_classes(calls)
+    assert FSTYPE not in existing["parameters"]
+    existing["metadata"].pop("labels")
+    target = tmp_path / "ensure"
+    result, calls = run_provider(
+        target, case, protocols=("nfs", new_protocol), names=("existing", "new"), existing=[existing],
+        overrides={"storage_provider_block_fstype": "xfs" if new_protocol == "block" else []},
+    )
+    assert_success(result)
+    (created,) = created_classes(calls)
+    assert created["metadata"]["name"] == f"vast-{new_protocol}-fstype-test-new"
+    assert created["parameters"].get(FSTYPE) == ("xfs" if new_protocol == "block" else None)
+    class_calls = [call for call in calls if call["kind"] == "StorageClass"
+                   or (call.get("definition") or {}).get("kind") == "StorageClass"]
+    assert [call["name"] for call in class_calls[:2]] == [existing["metadata"]["name"], created["metadata"]["name"]]
+    assert all(call["module"] == "k8s_info" or call.get("definition") == created for call in class_calls)
+    assert not [call for call in calls if call.get("state") == "absent"]
+    assert "WARNING: StorageClass " + existing["metadata"]["name"] in result.stdout
+    retained = json.loads((target / "objects.json").read_text())
+    assert [entry for entry in retained if entry.get("kind") == "StorageClass"
+            and entry["metadata"]["name"] == existing["metadata"]["name"]] == [existing]
+    reads = [call["name"] for call in class_calls if call["module"] == "k8s_info"]
+    assert reads == [existing["metadata"]["name"], created["metadata"]["name"]] + (
+        [created["metadata"]["name"]] if new_protocol == "block" else []
+    )
+
+
 def test_vast_detects_existing_block_deleted_during_creation(tmp_path):
     case = next(case for case in BLOCK_CREATORS if case.role == "vast_storage")
     result, calls = run_provider(tmp_path / "seed", case, protocols=("block",), names=("gold",))
@@ -126,7 +268,9 @@ def test_vast_detects_existing_block_deleted_during_creation(tmp_path):
     assert result.returncode != 0
     assert "VAST block StorageClasses missing at completion" in result.stdout
     assert gold_name in result.stdout
-    assert len([call for call in calls if call["module"] == "k8s_info" and call["kind"] == "StorageClass"]) == 2
+    assert [call["name"] for call in calls if call["module"] == "k8s_info" and call["kind"] == "StorageClass"] == [
+        gold_name, silver_name, gold_name, silver_name,
+    ]
     assert not [call for call in calls if call.get("state") == "absent"]
 
 
@@ -195,7 +339,9 @@ def test_nfs_and_existing_block_ignore_invalid_setting(tmp_path, case):
         assert classes[0]["parameters"]["root_export"].endswith("/new")
         assert classes[0]["parameters"]["view_policy"] == "osac-fstype-test-nfs"
         assert classes[0]["volumeBindingMode"] == "Immediate"
-        assert len([call for call in calls if call["module"] == "k8s_info" and call["kind"] == "StorageClass"]) == 1
+        assert [call["name"] for call in calls if call["module"] == "k8s_info" and call["kind"] == "StorageClass"] == [
+            existing["metadata"]["name"], classes[0]["metadata"]["name"],
+        ]
 
 
 @pytest.mark.parametrize("case", [case for case in CREATORS if "nfs" in case.protocols], ids=lambda case: case.id)

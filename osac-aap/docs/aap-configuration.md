@@ -16,6 +16,12 @@ the filesystem settings on existing classes or migrate data. NFS, classes that
 use the OSAC CSI driver (including optional local CSI classes), and teardown do
 not consume it.
 
+VAST, LVMS and NetApp discover expected classes by exact name and leave existing
+classes unchanged, including their parameters and labels. Missing or incorrect
+`app.kubernetes.io/managed-by`, `osac.openshift.io/tenant` or
+`osac.openshift.io/storage-tier` labels produce a warning with the expected
+values. Restore those labels manually using the values in the warning.
+
 For deployment configuration, see the
 [installer Helm example](../../osac-installer/docs/aap-configuration.md#block-storageclass-filesystem-type).
 

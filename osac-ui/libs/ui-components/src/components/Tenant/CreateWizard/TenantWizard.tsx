@@ -132,6 +132,9 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
   // the ID itself. A retry after a failed restore must compare against this value.
   const persistedBillingIdRef = useRef<string | undefined>(undefined);
   const persistedBillingId = persistedBillingIdRef.current ?? originalValues.externalBillingId;
+  // The ID a save removed and has not put back. It outlives a failed restore so a retried
+  // link cannot leave the tenant with neither the assignment nor the stored ID.
+  const unrestoredBillingIdRef = useRef<string | undefined>(undefined);
   const createBillingAssignment = useCreateResource(TenantBillingAssignments, {
     invalidate: [BillingAccounts],
   });
@@ -310,11 +313,13 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
       );
     }
     if (currentTenantAssignment(tenantId, assignments.data?.items)) {
+      unrestoredBillingIdRef.current = undefined;
       return undefined;
     }
     try {
       await updateTenant({ object: { id: tenantId, spec: { externalBillingId: manualId } } });
       persistedBillingIdRef.current = manualId;
+      unrestoredBillingIdRef.current = undefined;
       return undefined;
     } catch (error) {
       // Only this message is accurate: the footer would say the tenant was not saved.
@@ -338,7 +343,15 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
         const billingChanged = isBillingStepModified(values, originalValues);
         const linksBilling =
           billingStepMode === 'available' && values.billingChoice === 'link' && billingChanged;
-        const clearsManualBillingId = linksBilling && persistedBillingId !== '';
+        const clearsManualBillingId =
+          linksBilling && !currentAssignment && persistedBillingId !== '';
+        // The ID this save has to put back: the one it clears now, or the one an earlier
+        // failed restore still owes. Nothing is owed while an assignment owns billing.
+        const billingIdToRestore = clearsManualBillingId
+          ? persistedBillingId
+          : currentAssignment
+            ? undefined
+            : unrestoredBillingIdRef.current;
         const includeExternalBillingId =
           billingStepMode === 'legacy' ||
           (!currentAssignment &&
@@ -353,6 +366,9 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
           await updateTenant({ object: { id: tenant.id, ...payload } });
           if (payload.spec !== undefined && 'externalBillingId' in payload.spec) {
             persistedBillingIdRef.current = savedBillingId;
+            // Writing the ID back settles the obligation; clearing it starts one that
+            // only restoration or a new assignment can end.
+            unrestoredBillingIdRef.current = savedBillingId === '' ? billingIdToRestore : undefined;
           }
         }
 
@@ -385,12 +401,19 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
         let warning: TenantBillingCreationWarningData | undefined;
         if (linksBilling && !currentAssignment) {
           warning = await createAssignmentForTenant(tenant.id, values.billingAccountId);
-          if (warning && clearsManualBillingId) {
-            const restoreError = await restoreManualBillingId(tenant.id, persistedBillingId);
-            if (restoreError) {
-              setBillingLinkError(restoreError);
-              return;
+          if (warning) {
+            // The obligation survives retries until the ID is back or an assignment exists.
+            const restoreId = unrestoredBillingIdRef.current;
+            if (restoreId !== undefined) {
+              const restoreError = await restoreManualBillingId(tenant.id, restoreId);
+              if (restoreError) {
+                setBillingLinkError(restoreError);
+                return;
+              }
             }
+          } else {
+            // The new assignment owns billing, so a stored ID must not come back.
+            unrestoredBillingIdRef.current = undefined;
           }
         } else if (
           linksBilling &&

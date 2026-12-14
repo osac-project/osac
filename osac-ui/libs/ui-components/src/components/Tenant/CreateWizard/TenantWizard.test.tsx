@@ -1712,6 +1712,46 @@ describe('TenantWizard billing on edit', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 
+  it('retries the restoration when the owner saves the same link after a failed restore', async () => {
+    const onUpdate = vi.fn((request: TenantsUpdateRequest): TenantsUpdateResponse => {
+      if (request.object?.spec?.externalBillingId) {
+        throw new ConnectError('restore refused', Code.PermissionDenied);
+      }
+      return { object: tenant } as unknown as TenantsUpdateResponse;
+    });
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount] }),
+        onTenantBillingAssignmentsList: () => ({ items: [] }),
+        onTenantUpdate: onUpdate,
+        onTenantBillingAssignmentCreate: () => {
+          throw new ConnectError('provider refused', Code.Unavailable);
+        },
+      },
+      'billing',
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await chooseAccount(user, 'Current account');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Billing account not linked')).toBeInTheDocument();
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+
+    // The stored ID is already empty, so the retried link still owes the restoration.
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(3));
+    const restore = onUpdate.mock.calls[2][0];
+    expect(restore.object?.spec?.externalBillingId).toBe('A00078421');
+    expect(restore.updateMask?.paths).toEqual(['spec.external_billing_id']);
+    // The blocking alert stays instead of navigating with only the assignment warning.
+    expect(screen.getByText(/could not be restored/)).toHaveTextContent('A00078421');
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
   it('writes the stored manual billing ID again when the owner saves it after a failed restore', async () => {
     let restoreAttempts = 0;
     const onUpdate = vi.fn((request: TenantsUpdateRequest): TenantsUpdateResponse => {

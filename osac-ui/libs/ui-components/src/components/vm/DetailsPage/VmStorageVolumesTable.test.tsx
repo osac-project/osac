@@ -11,15 +11,18 @@ const makeVolumeEntry = (diskKey: string, volumeId: string): ComputeInstanceVolu
 
 const makeVolume = ({
   id,
+  name,
   sizeGib = 10n,
   storageTier = 'fast',
 }: {
   id: string;
+  name?: string;
   sizeGib?: bigint;
   storageTier?: string;
 }): Volume =>
   ({
     id,
+    ...(name ? { metadata: { name } } : undefined),
     spec: { sizeGib, storageTier },
   }) as Volume;
 
@@ -39,9 +42,9 @@ describe('VmStorageVolumesTable', () => {
       {
         apiFixtures: {
           volumes: [
-            makeVolume({ id: 'vol-boot', sizeGib: 40n, storageTier: 'fast' }),
-            makeVolume({ id: 'vol-data', sizeGib: 100n, storageTier: 'slow' }),
-            makeVolume({ id: 'vol-scratch', sizeGib: 20n, storageTier: 'bulk' }),
+            makeVolume({ id: 'vol-boot', name: 'boot-volume', sizeGib: 40n, storageTier: 'fast' }),
+            makeVolume({ id: 'vol-data', name: 'data-volume', sizeGib: 100n, storageTier: 'slow' }),
+            makeVolume({ id: 'vol-scratch', name: 'scratch', sizeGib: 20n, storageTier: 'bulk' }),
           ],
         },
       },
@@ -49,17 +52,27 @@ describe('VmStorageVolumesTable', () => {
 
     const table = screen.getByRole('grid', { name: 'Virtual machine volumes' });
     expect(within(table).getAllByRole('row')).toHaveLength(4);
-    expect(screen.getByRole('columnheader', { name: 'Volume ID' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Volume name' })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: /^Boot disk$/ })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'Disk 1' })).toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'scratch' })).toBeInTheDocument();
-    expect(await screen.findByRole('cell', { name: 'vol-boot' })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: 'vol-data' })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: 'vol-scratch' })).toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: 'boot-volume' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: 'data-volume' })).toBeInTheDocument();
+    expect(screen.queryByRole('cell', { name: 'vol-boot' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('cell', { name: 'vol-data' })).not.toBeInTheDocument();
     expect(await screen.findByText('40 GiB')).toBeInTheDocument();
     expect(screen.getByText('100 GiB')).toBeInTheDocument();
     expect(screen.getByText('fast')).toBeInTheDocument();
     expect(screen.getByText('slow')).toBeInTheDocument();
+  });
+
+  it('falls back to the Volume ID when the Volume has no name', async () => {
+    renderWithProviders(<VmStorageVolumesTable volumes={[makeVolumeEntry('boot', 'vol-unnamed')]} />, {
+      apiFixtures: { volumes: [makeVolume({ id: 'vol-unnamed', sizeGib: 40n })] },
+    });
+
+    expect(await screen.findByRole('cell', { name: 'vol-unnamed' })).toBeInTheDocument();
+    expect(await screen.findByText('40 GiB')).toBeInTheDocument();
   });
 
   it('loads all Volumes with one filtered list and no per-row get', async () => {

@@ -77,7 +77,7 @@ export const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) =
   const columnLabels = useMemo(
     () => ({
       name: t('Name'),
-      volumeId: t('Volume ID'),
+      volumeName: t('Volume name'),
       size: t('Size'),
       storageTier: t('Storage tier'),
     }),
@@ -104,7 +104,7 @@ export const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) =
             <Thead>
               <Tr>
                 <Th width={15}>{columnLabels.name}</Th>
-                <Th width={45}>{columnLabels.volumeId}</Th>
+                <Th width={45}>{columnLabels.volumeName}</Th>
                 <Th>{columnLabels.size}</Th>
                 <Th>{columnLabels.storageTier}</Th>
               </Tr>
@@ -120,8 +120,8 @@ export const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) =
                 return (
                   <Tr key={entry.diskKey}>
                     <Td dataLabel={columnLabels.name}>{formatDiskName(entry.diskKey, t)}</Td>
-                    <Td dataLabel={columnLabels.volumeId} modifier="breakWord">
-                      <span>{displayValue(entry.volumeId)}</span>
+                    <Td dataLabel={columnLabels.volumeName} modifier="breakWord">
+                      <span>{displayValue(volume?.metadata?.name || entry.volumeId)}</span>
                     </Td>
                     <Td dataLabel={columnLabels.size}>{formatSizeGib(volume?.spec?.sizeGib)}</Td>
                     <Td dataLabel={columnLabels.storageTier}>

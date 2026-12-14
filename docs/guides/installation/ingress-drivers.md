@@ -78,7 +78,8 @@ attempt the wrong issuer.
   istiod and the gateway data plane. Those images are platform-managed
   but not release payload: they are runtime pulls from
   registry.redhat.io, and a disconnected install must mirror them —
-  see the disconnected mirroring guide.
+  see the
+  [disconnected mirroring guide](disconnected/mirroring-core-components.md).
 * **GNU Make 4.4 or newer** on the installing machine. The installer
   passes its values lists to a pre-install check through Make's
   exported environment; older makes do not export variables to
@@ -146,11 +147,13 @@ Services at the ready gateway Pod IPs.
 
 The bridge runs outside the cluster because OpenShift's
 `RestrictedEndpointsAdmission` rejects EndpointSlice addresses inside
-the pod or service network for ordinary identities; the installer's
-admin credentials are the only ones allowed to publish them. The bridge
-removes Envoy-era leftovers at their source when switching drivers, and
-the install re-runs it once after Helm succeeds so a release change
-cannot leave the bridge slices missing.
+the pod or service network for identities that lack the
+`endpointslices/restricted` permission (see OSAC-8179 below). The
+installer happens to use the installing admin's credentials, which
+carry that permission; a least-privilege identity works as well. The
+bridge removes Envoy-era leftovers at their source when switching
+drivers, and the install re-runs it once after Helm succeeds so a
+release change cannot leave the bridge slices missing.
 
 An automatic in-cluster reconciliation of the bridge (a controller with
 a least-privilege Role) is planned; see OSAC-8179. The blocker for that
@@ -224,9 +227,19 @@ under OSAC-8548.
   and it bridges a single address family: the value takes one address,
   and the chart-managed slices derive one address type from it. A
   dual-stack Service therefore stays single-family until the
-  in-cluster bridge (OSAC-8179) grows dual-stack support; pick the
-  family your callers use and set that address via
-  `helm upgrade --install` against the chart directly.
+  in-cluster bridge (OSAC-8179) grows dual-stack support.
+
+  The bootstrap sequence for the static path, which needs a gateway
+  Pod IP that does not exist before the first install: install once
+  the default way (the installer bridge wires the Services), read the
+  address with `oc -n <gateway-namespace> get pod -l
+  gateway.networking.k8s.io/gateway-name=<gateway-name> -o
+  jsonpath='{.items[0].status.podIP}'`, then run `helm
+  upgrade --install` against the chart directly with
+  `service.ingress.gatewayapi.gatewayAddress` set to it. A gateway
+  Pod replacement is not followed until the next re-apply — the same
+  limitation as the installer bridge, which OSAC-8179 tracks — so
+  re-read the address and re-apply after a replacement.
 * The bridge is maintained by the installer, not reconciled in-cluster;
   a gateway Pod replacement between installs is not followed until the
   next install run (OSAC-8179 tracks the fix).

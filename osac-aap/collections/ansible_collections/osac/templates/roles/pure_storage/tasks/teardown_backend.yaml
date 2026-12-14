@@ -59,6 +59,11 @@
       '{{ _pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id'] | default('unknown') }}',
       not '{{ _pure_backend_id }}'.
 
+# Serialize with setup for this tenant+backend: without this, teardown can
+# release the Realm while a concurrent setup is still publishing its allocation.
+- name: Acquire the tenant/backend operation lock
+  ansible.builtin.include_tasks: _acquire_operation_lock.yaml
+
 - name: Release Realm allocation
   block:
     - name: Set flag for whether Secret existed
@@ -72,24 +77,44 @@
       when: _pure_secret_existed | bool
       kubernetes.core.k8s:
         state: absent
-        api_version: "{{ 'apps/v1' if _kind == 'Deployment' else 'v1' }}"
+        api_version: "{{ _api_version }}"
         kind: "{{ _kind }}"
         name: >-
           {{ ('px-pure-secret-' if _kind == 'Secret' else 'pure-csi-')
              ~ ((tenant_name | hash('sha256'))[:16] | lower) }}
         namespace: "{{ pure_storage_backends_namespace }}"
       loop:
-        - Deployment
-        - Service
-        - Secret
+        - {kind: Deployment, api_version: apps/v1}
+        - {kind: Service, api_version: v1}
+        - {kind: Secret, api_version: v1}
+        - {kind: NetworkPolicy, api_version: networking.k8s.io/v1}
       vars:
-        _kind: "{{ item }}"
+        _kind: "{{ item.kind }}"
+        _api_version: "{{ item.api_version }}"
       loop_control:
-        label: "{{ item }}"
+        label: "{{ item.kind }}"
+      register: _pure_teardown_controller_delete
+      # Keep going so the summary below names every resource that failed, then
+      # fail before the hub Secret and claim are released.
+      ignore_errors: true  # noqa: ignore-errors
       module_defaults:
         kubernetes.core.k8s:
           kubeconfig: "{{ none }}"
-      ignore_errors: true  # noqa: ignore-errors
+
+    - name: Fail when a controller resource could not be deleted
+      vars:
+        _pure_teardown_delete_failures: >-
+          {{ _pure_teardown_controller_delete.results | default([])
+             | selectattr('failed', 'defined') | selectattr('failed')
+             | map(attribute='item.kind') | list }}
+      ansible.builtin.fail:
+        msg: >-
+          Failed to delete controller resources for tenant '{{ tenant_name }}':
+          {{ _pure_teardown_delete_failures | join(', ') }}. The hub Secret and
+          Realm claim are kept so teardown can be retried; a partial delete
+          followed by releasing the Realm would let another tenant reuse the
+          credentials this controller still holds.
+      when: _pure_teardown_delete_failures | length > 0
 
     - name: Wait for the tenant's controller Pods to stop
       when: _pure_secret_existed | bool
@@ -103,7 +128,6 @@
       until: _pure_teardown_controller_pods.resources | length == 0
       retries: 30
       delay: 2
-      failed_when: false
 
     # TODO(OSAC-8112): Revoke or rotate the Realm API token before releasing
     # the Realm. Deleting Kubernetes Secrets does not invalidate retained
@@ -156,6 +180,9 @@
           Note: Filesystems created by CSI driver are NOT deleted (managed by PVC lifecycle).
 
   always:
+    - name: Release the tenant/backend operation lock
+      ansible.builtin.include_tasks: _release_operation_lock.yaml
+
     - name: Clear all credential facts from play scope
       ansible.builtin.set_fact:
         _pure_teardown_config: {}

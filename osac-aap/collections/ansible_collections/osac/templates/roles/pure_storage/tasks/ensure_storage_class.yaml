@@ -33,26 +33,37 @@
   ansible.builtin.include_tasks: _resolve_backend_id.yaml
 
 - name: Build expected StorageClass entries per tier
+  # The trailing hash keeps the name unambiguous when tenant and tier names
+  # contain hyphens: tenant "a-b" with tier "c" and tenant "a" with tier "b-c"
+  # must not both produce "pure-nfs-a-b-c". StorageClass names are cluster
+  # scoped, so a shared tenant cluster can hold both pairs.
   ansible.builtin.set_fact:
     _pure_expected_sc_entries: >-
       {% set entries = [] -%}
       {% for tier in _provider_tiers -%}
-      {% set _ = entries.append({'name': 'pure-' ~ tier.protocol ~ '-' ~ tenant_name ~ '-' ~ tier.name, 'tier': tier.name}) -%}
+      {% set _suffix = ((tenant_name ~ '/' ~ tier.name) | hash('sha256'))[:8] -%}
+      {% set _ = entries.append({'name': 'pure-' ~ tier.protocol ~ '-' ~ tenant_name ~ '-' ~ tier.name ~ '-' ~ _suffix, 'tier': tier.name}) -%}
       {% endfor -%}
       {{ entries }}
     _pure_expected_sc_names: >-
       {% set names = [] -%}
       {% for tier in _provider_tiers -%}
-      {% set _ = names.append('pure-' ~ tier.protocol ~ '-' ~ tenant_name ~ '-' ~ tier.name) -%}
+      {% set _suffix = ((tenant_name ~ '/' ~ tier.name) | hash('sha256'))[:8] -%}
+      {% set _ = names.append('pure-' ~ tier.protocol ~ '-' ~ tenant_name ~ '-' ~ tier.name ~ '-' ~ _suffix) -%}
       {% endfor -%}
       {{ names }}
 
 # One Secret per backend: a tenant with two Pure backends must keep each
 # backend's credentials separate, because a StorageClass resolves its Secret
 # by name from its own parameters.
-- name: Set the backend-scoped CSI Secret name
+- name: Set the tenant- and backend-scoped CSI Secret name
+  # Two tenants can share a target cluster namespace (POC installs place the
+  # Tenant objects in the operator namespace), so the name must identify the
+  # tenant as well as the backend. Teardown derives the same hash.
   ansible.builtin.set_fact:
-    _pure_csi_secret_name: "pure-csi-secret-{{ _pure_backend_id }}"
+    _pure_csi_secret_name: >-
+      pure-csi-secret-{{ ((tenant_name ~ '/' ~ _pure_backend_id)
+      | hash('sha256'))[:16] | lower }}
 
 - name: Check existing tenant StorageClasses
   kubernetes.core.k8s_info:
@@ -70,6 +81,51 @@
     _pure_all_sc_exist: >-
       {{ (_pure_sc_checks.resources | map(attribute='metadata.name') | list | sort) == (_pure_expected_sc_names | sort) }}
 
+# StorageClass parameters are immutable. Classes created before the empty
+# secret-name parameters were removed still carry those keys, so an in-place
+# update would be rejected. Delete them and recreate them below.
+- name: Record the StorageClass parameters this role no longer sets
+  ansible.builtin.set_fact:
+    _pure_removed_sc_parameter_keys:
+      - csi.storage.k8s.io/provisioner-secret-name
+      - csi.storage.k8s.io/provisioner-secret-namespace
+      - csi.storage.k8s.io/controller-publish-secret-name
+      - csi.storage.k8s.io/controller-publish-secret-namespace
+      - csi.storage.k8s.io/node-stage-secret-name
+      - csi.storage.k8s.io/node-stage-secret-namespace
+      - csi.storage.k8s.io/node-publish-secret-name
+      - csi.storage.k8s.io/node-publish-secret-namespace
+
+- name: Find StorageClasses that still carry the removed empty parameters
+  when: _pure_all_sc_exist | bool
+  ansible.builtin.set_fact:
+    _pure_legacy_sc_names: >-
+      {% set legacy = [] -%}
+      {% for sc in _pure_sc_checks.resources -%}
+      {% if sc.parameters | default({}) | dict2items
+             | selectattr('key', 'in', _pure_removed_sc_parameter_keys)
+             | list | length > 0 -%}
+      {% set _ = legacy.append(sc.metadata.name) -%}
+      {% endif -%}
+      {% endfor -%}
+      {{ legacy }}
+
+- name: Delete StorageClasses that still carry the removed empty parameters
+  when: _pure_legacy_sc_names | default([]) | length > 0
+  kubernetes.core.k8s:
+    state: absent
+    api_version: storage.k8s.io/v1
+    kind: StorageClass
+    name: "{{ item }}"
+  loop: "{{ _pure_legacy_sc_names | default([]) }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: Note that legacy StorageClasses must be recreated
+  when: _pure_legacy_sc_names | default([]) | length > 0
+  ansible.builtin.set_fact:
+    _pure_sc_needs_recreate: true
+
 # Verify Pure CSI driver is installed before creating StorageClasses.
 # Unlike VAST (which installs its own operator), Pure CSI is operator-managed
 # and must be installed separately. Creating StorageClasses without the driver
@@ -86,8 +142,11 @@
     msg: >-
       OSAC CSI driver (csi.osac.openshift.io) is not installed on
       the target cluster. StorageClasses cannot be created without the driver.
-      Install the Pure CSI driver before onboarding Pure Storage tenants; see
-      osac-aap/tests/manual/pure/pure-csi-driver-installation.md.
+      Install the OSAC CSI driver before onboarding Pure Storage tenants: run
+      the storage_provider ensure_csi_driver action (csi_driver_install_enabled)
+      or install the osac-csi-driver chart; see osac-csi-driver/README.md.
+      The standalone manifests in tests/manual/pure/pure-csi-driver-installation.md
+      register only pxd.portworx.com and do not serve these StorageClasses.
       This check runs on every invocation to catch driver removal on clusters
       with existing StorageClasses.
   when: _pure_csi_driver_check.resources | length == 0
@@ -116,6 +175,18 @@
           Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
           not found in {{ pure_storage_config_namespace }}. Run setup first.
       when: _pure_hub_secret.resources | length == 0
+
+    - name: Fail when the hub Secret belongs to a different backend
+      ansible.builtin.fail:
+        msg: >-
+          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
+          records a Realm for Pure backend
+          '{{ _pure_hub_secret.resources[0].metadata.labels['osac.openshift.io/storage-backend-id'] | default('unknown') }}',
+          but this dispatch is scoped to '{{ _pure_backend_id }}'. Refusing to
+          publish another backend's Realm credentials to the target cluster.
+      when: >-
+        (_pure_hub_secret.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
+         | default('')) != _pure_backend_id
 
     - name: Extract Realm credentials and metadata from hub Secret
       ansible.builtin.set_fact:
@@ -177,46 +248,43 @@
     # which creates Volume CRs on the hub. PureVendorProvisioner then provisions
     # via the per-tenant Portworx controller.
     - name: Create StorageClass per tier
-      when: not (_pure_all_sc_exist | bool)
+      when: >-
+        not (_pure_all_sc_exist | bool) or
+        (_pure_sc_needs_recreate | default(false) | bool)
       kubernetes.core.k8s:
         state: present
         definition:
           apiVersion: storage.k8s.io/v1
           kind: StorageClass
           metadata:
-            name: "pure-{{ item.protocol }}-{{ tenant_name }}-{{ item.name }}"
+            name: "{{ item.name }}"
             labels:
               app.kubernetes.io/managed-by: osac-aap
               osac.openshift.io/tenant: "{{ tenant_name }}"
               osac.openshift.io/storage-provider: pure
               osac.openshift.io/storage-backend-id: "{{ _pure_backend_id }}"
-              osac.openshift.io/storage-tier: "{{ item.name }}"
+              osac.openshift.io/storage-tier: "{{ item.tier }}"
           provisioner: csi.osac.openshift.io
+          # OSAC CSI routes by tier and tenant. Omit the unused secret-name
+          # parameters entirely: external-provisioner treats an empty string as
+          # a specified (invalid) Secret and fails the request before
+          # CreateVolume.
           parameters:
-            # OSAC CSI routing parameters
-            tier: "{{ item.name }}"
+            tier: "{{ item.tier }}"
             tenant: "{{ tenant_name }}"
-            csi.storage.k8s.io/provisioner-secret-name: ""
-            csi.storage.k8s.io/provisioner-secret-namespace: ""
-            csi.storage.k8s.io/controller-publish-secret-name: ""
-            csi.storage.k8s.io/controller-publish-secret-namespace: ""
-            csi.storage.k8s.io/node-stage-secret-name: ""
-            csi.storage.k8s.io/node-stage-secret-namespace: ""
-            csi.storage.k8s.io/node-publish-secret-name: ""
-            csi.storage.k8s.io/node-publish-secret-namespace: ""
           mountOptions:
             - "{{ pure_storage_nfs_version }}"
             - tcp
           reclaimPolicy: Delete
           allowVolumeExpansion: true
           volumeBindingMode: Immediate
-      loop: "{{ _provider_tiers }}"
+      loop: "{{ _pure_expected_sc_entries }}"
       loop_control:
-        label: "pure-{{ item.protocol }}-{{ tenant_name }}-{{ item.name }}"
+        label: "{{ item.name }}"
 
-    - name: Set StorageClass names output
+    - name: Set StorageClass entries output
       ansible.builtin.set_fact:
-        storage_provider_storage_class_names: "{{ _pure_expected_sc_names }}"
+        storage_provider_storage_class_names: "{{ _pure_expected_sc_entries }}"
 
   rescue:
     - name: Report Pure Storage ensure_storage_class failure

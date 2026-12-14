@@ -277,3 +277,75 @@ def test_delete_other_resources_by_name(mock_fb_url):
 
     resp = requests.get(f"{mock_fb_url}/api/2.26/nfs-export-policies?names={policy_name}")
     assert resp.status_code == 400
+
+
+def test_realm_token_resolution_uses_policy_scope(mock_fb_url):
+    """Custom admin and policy names still resolve the Realm from policy scope."""
+    requests.get(f"{mock_fb_url}/_reset")
+
+    realm_a = "custom-realm-a"
+    realm_b = "custom-realm-b"
+    for realm in (realm_a, realm_b):
+        resp = requests.post(
+            f"{mock_fb_url}/api/2.26/realms?names={realm}",
+            json={"name": realm}
+        )
+        assert resp.status_code == 200, f"Failed to create {realm}: {resp.text}"
+
+    tokens = {}
+    for realm, admin_name, policy_name in (
+        (realm_a, "tenant-a-operator", "realm-a-custom-policy"),
+        (realm_b, "tenant-b-operator", "realm-b-custom-policy"),
+    ):
+        resp = requests.post(
+            f"{mock_fb_url}/api/2.26/management-access-policies?names={policy_name}",
+            json={
+                "name": policy_name,
+                "aggregation_strategy": "least-common-permission",
+                "rules": [{
+                    "role": {"name": "admin"},
+                    "scope": {"name": realm, "resource_type": "realms"},
+                }],
+            }
+        )
+        assert resp.status_code == 200, f"Failed to create policy: {resp.text}"
+
+        resp = requests.post(
+            f"{mock_fb_url}/api/2.26/admins?names={admin_name}",
+            json={
+                "name": admin_name,
+                "admin_type": "service-account",
+                "management_access_policies": [{"name": policy_name}],
+            }
+        )
+        assert resp.status_code == 200, f"Failed to create admin: {resp.text}"
+
+        resp = requests.post(
+            f"{mock_fb_url}/api/2.26/admins/api-tokens?admin_names={admin_name}"
+        )
+        assert resp.status_code == 200, f"Failed to issue token: {resp.text}"
+        tokens[realm] = resp.json()["items"][0]["api_token"]["token"]
+
+    assert tokens[realm_a] != tokens[realm_b]
+    assert realm_a in tokens[realm_a]
+    assert realm_b in tokens[realm_b]
+
+    # Bind one filesystem to each Realm so a token can be checked against it.
+    for realm, fs_name in ((realm_a, "fs-in-a"), (realm_b, "fs-in-b")):
+        resp = requests.post(
+            f"{mock_fb_url}/api/2.26/file-systems?names={fs_name}",
+            json={"name": fs_name, "realm": {"name": realm}}
+        )
+        assert resp.status_code == 200, f"Failed to create {fs_name}: {resp.text}"
+
+    allowed = requests.get(
+        f"{mock_fb_url}/api/2.26/file-systems?names=fs-in-a",
+        headers={"x-auth-token": tokens[realm_a]},
+    )
+    assert allowed.status_code == 200, allowed.text
+
+    denied = requests.get(
+        f"{mock_fb_url}/api/2.26/file-systems?names=fs-in-a",
+        headers={"x-auth-token": tokens[realm_b]},
+    )
+    assert denied.status_code == 403, denied.text

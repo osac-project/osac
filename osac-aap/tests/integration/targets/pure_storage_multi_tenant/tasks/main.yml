@@ -80,6 +80,7 @@
             labels:
               osac.openshift.io/tenant: tenant-a
               osac.openshift.io/pure-realm: realm-a
+              osac.openshift.io/storage-backend-id: be-pure
               app.kubernetes.io/managed-by: osac-aap
           stringData:
             realm_name: realm-a
@@ -103,6 +104,7 @@
             labels:
               osac.openshift.io/tenant: tenant-b
               osac.openshift.io/pure-realm: realm-b
+              osac.openshift.io/storage-backend-id: be-pure
               app.kubernetes.io/managed-by: osac-aap
           stringData:
             realm_name: realm-b
@@ -122,10 +124,10 @@
         name: "{{ item.name }}"
         namespace: "{{ item.namespace | default(omit) }}"
       loop:
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-a-default}
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default}
-        - {api: v1, kind: Secret, name: pure-csi-secret-be-pure-a, namespace: tenant-a-ns}
-        - {api: v1, kind: Secret, name: pure-csi-secret-be-pure-b, namespace: tenant-b-ns}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-a-default-e009ee5a}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default-9726aba8}
+        - {api: v1, kind: Secret, name: pure-csi-secret-4b466c8d35ad9d40, namespace: tenant-a-ns}
+        - {api: v1, kind: Secret, name: pure-csi-secret-325324ebdba26cd3, namespace: tenant-b-ns}
         - {api: v1, kind: Namespace, name: tenant-a-ns}
         - {api: v1, kind: Namespace, name: tenant-b-ns}
       failed_when: false
@@ -165,7 +167,7 @@
       kubernetes.core.k8s_info:
         api_version: storage.k8s.io/v1
         kind: StorageClass
-        name: pure-nfs-tenant-a-default
+        name: pure-nfs-tenant-a-default-e009ee5a
       register: _sc_a
 
     - name: Assert tenant-a StorageClass routes through the OSAC CSI datapath
@@ -186,7 +188,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-csi-secret-be-pure
+        name: pure-csi-secret-4b466c8d35ad9d40
         namespace: tenant-a-ns
       register: _csi_a
 
@@ -244,7 +246,7 @@
       kubernetes.core.k8s_info:
         api_version: storage.k8s.io/v1
         kind: StorageClass
-        name: pure-nfs-tenant-b-default
+        name: pure-nfs-tenant-b-default-9726aba8
       register: _sc_b
 
     - name: Assert tenant-b StorageClass routes through the OSAC CSI datapath
@@ -265,7 +267,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-csi-secret-be-pure
+        name: pure-csi-secret-325324ebdba26cd3
         namespace: tenant-b-ns
       register: _csi_b
 
@@ -306,15 +308,15 @@
       ansible.builtin.assert:
         that:
           - _all_scs.resources | length == 2
-          - _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-a-default') | list | length == 1
-          - _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-b-default') | list | length == 1
+          - _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-a-default-e009ee5a') | list | length == 1
+          - _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-b-default-9726aba8') | list | length == 1
         fail_msg: "StorageClass isolation check failed"
         success_msg: "Both tenants have separate StorageClasses"
 
     - name: Extract tenant-a and tenant-b StorageClasses
       ansible.builtin.set_fact:
-        _sc_a: "{{ _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-a-default') | list | first }}"
-        _sc_b: "{{ _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-b-default') | list | first }}"
+        _sc_a: "{{ _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-a-default-e009ee5a') | list | first }}"
+        _sc_b: "{{ _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-b-default-9726aba8') | list | first }}"
 
     - name: Verify each tenant's StorageClass keeps its own routing identity
       vars:
@@ -335,12 +337,14 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-csi-secret-be-pure
-        namespace: "{{ item }}"
+        name: "{{ item.name }}"
+        namespace: "{{ item.namespace }}"
       register: _isolation_secrets
       loop:
-        - tenant-a-ns
-        - tenant-b-ns
+        - {name: pure-csi-secret-4b466c8d35ad9d40, namespace: tenant-a-ns}
+        - {name: pure-csi-secret-325324ebdba26cd3, namespace: tenant-b-ns}
+      loop_control:
+        label: "{{ item.namespace }}"
 
     - name: Assert each tenant's CSI Secret carries its own Realm and token
       vars:
@@ -377,8 +381,8 @@
         name: "{{ item.name }}"
         namespace: "{{ item.namespace | default(omit) }}"
       loop:
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-a-default}
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-a-default-e009ee5a}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default-9726aba8}
         - {api: v1, kind: Namespace, name: tenant-a-ns}
         - {api: v1, kind: Namespace, name: tenant-b-ns}
         - {api: v1, kind: Secret, name: pure-tenant-config-tenant-a, namespace: osac-system}

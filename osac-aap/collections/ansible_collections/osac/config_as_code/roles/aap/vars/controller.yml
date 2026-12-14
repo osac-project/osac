@@ -709,7 +709,9 @@ controller_templates: # noqa: var-naming[no-role-prefix]
       - "{{ aap_prefix }}-storage-operations-ig"
     allow_simultaneous: false
     ask_variables_on_launch: true
-    credentials: "{{ [aap_flashblade_admin_credential_name] if aap_flashblade_admin_enabled | bool else omit }}"
+    # An empty list detaches the credential on opt-out; omit would leave an
+    # existing association in place and keep launching with the array-admin token.
+    credentials: "{{ [aap_flashblade_admin_credential_name] if aap_flashblade_admin_enabled | bool else [] }}"
     verbosity: 0
 controller_job_template_surveys: # noqa: var-naming[no-role-prefix]
   - name: "{{ aap_prefix }}-create-hosted-cluster-post-install"

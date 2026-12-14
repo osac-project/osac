@@ -203,7 +203,7 @@ def test_pure_storageclass_parameters():
         "pure_storage_nfs_version": "nfsvers=4.1",
         "tenant_name": "test-tenant",
         "_pure_backend_id": "be-test",
-        "item": {"name": "default", "protocol": "nfs"},
+        "item": {"name": "default", "tier": "default", "protocol": "nfs"},
     }
 
     # Render OSAC CSI provisioner
@@ -220,14 +220,20 @@ def test_pure_storageclass_parameters():
     )
 
     assert params["tier"] == "default"
-    assert params["csi.storage.k8s.io/provisioner-secret-name"] == ""
-    assert params["csi.storage.k8s.io/provisioner-secret-namespace"] == ""
-    assert params["csi.storage.k8s.io/controller-publish-secret-name"] == ""
-    assert params["csi.storage.k8s.io/controller-publish-secret-namespace"] == ""
-    assert params["csi.storage.k8s.io/node-stage-secret-name"] == ""
-    assert params["csi.storage.k8s.io/node-stage-secret-namespace"] == ""
-    assert params["csi.storage.k8s.io/node-publish-secret-name"] == ""
-    assert params["csi.storage.k8s.io/node-publish-secret-namespace"] == ""
+    assert params["tenant"] == "test-tenant"
+    # external-provisioner treats an empty secret-name string as a specified,
+    # invalid Secret, so the role must omit these keys entirely.
+    for removed_key in (
+        "csi.storage.k8s.io/provisioner-secret-name",
+        "csi.storage.k8s.io/provisioner-secret-namespace",
+        "csi.storage.k8s.io/controller-publish-secret-name",
+        "csi.storage.k8s.io/controller-publish-secret-namespace",
+        "csi.storage.k8s.io/node-stage-secret-name",
+        "csi.storage.k8s.io/node-stage-secret-namespace",
+        "csi.storage.k8s.io/node-publish-secret-name",
+        "csi.storage.k8s.io/node-publish-secret-namespace",
+    ):
+        assert removed_key not in params
 
     # Render mount options
     mount_opts = _render(
@@ -281,31 +287,37 @@ def test_pure_csi_secret_format():
 
 
 def test_pure_storageclass_naming_convention():
-    """Verify StorageClass naming follows pure-<protocol>-<tenant>-<tier> pattern."""
+    """Verify StorageClass names stay unambiguous for hyphenated tenant/tier pairs."""
     ensure_sc_path = PURE_ROLE_DIR / "tasks" / "ensure_storage_class.yaml"
     tasks = _load_yaml(ensure_sc_path)
 
-    # Find the StorageClass creation task
-    sc_task = _find_task(tasks, "Create StorageClass per tier")
+    entries_task = _find_task(tasks, "Build expected StorageClass entries per tier")
 
-    # Test with different tiers
     test_cases = [
-        {"tenant": "tenant-a", "tier": "default", "protocol": "nfs", "expected": "pure-nfs-tenant-a-default"},
-        {"tenant": "tenant-b", "tier": "fast", "protocol": "nfs", "expected": "pure-nfs-tenant-b-fast"},
+        {"tenant": "tenant-a", "tier": "default", "protocol": "nfs", "expected": "pure-nfs-tenant-a-default-e009ee5a"},
+        {"tenant": "tenant-b", "tier": "fast", "protocol": "nfs", "expected": "pure-nfs-tenant-b-fast-1333857a"},
     ]
 
     for case in test_cases:
-        variables = {
-            "tenant_name": case["tenant"],
-            "item": {"name": case["tier"], "protocol": case["protocol"]},
-        }
-
-        sc_name = _render(
-            sc_task["kubernetes.core.k8s"]["definition"]["metadata"]["name"],
-            variables
+        entries = _render(
+            entries_task["ansible.builtin.set_fact"]["_pure_expected_sc_entries"],
+            {
+                "tenant_name": case["tenant"],
+                "_provider_tiers": [{"name": case["tier"], "protocol": case["protocol"]}],
+            },
         )
+        assert entries == [{"name": case["expected"], "tier": case["tier"]}]
 
-        assert sc_name == case["expected"]
+    # Two different (tenant, tier) pairs that concatenate to the same string
+    # must still produce different StorageClass names.
+    names = []
+    for tenant, tier in (("a-b", "c"), ("a", "b-c")):
+        entries = _render(
+            entries_task["ansible.builtin.set_fact"]["_pure_expected_sc_entries"],
+            {"tenant_name": tenant, "_provider_tiers": [{"name": tier, "protocol": "nfs"}]},
+        )
+        names.append(entries[0]["name"])
+    assert names[0] != names[1]
 
 
 def test_pure_expected_storageclass_names():
@@ -332,8 +344,16 @@ def test_pure_expected_storageclass_names():
     )
 
     assert expected_names == [
-        "pure-nfs-test-tenant-default",
-        "pure-nfs-test-tenant-fast",
+        "pure-nfs-test-tenant-default-1d7f3ce4",
+        "pure-nfs-test-tenant-fast-c6d3f690",
+    ]
+    entries = _render(
+        sc_names_task["ansible.builtin.set_fact"]["_pure_expected_sc_entries"],
+        variables
+    )
+    assert entries == [
+        {"name": "pure-nfs-test-tenant-default-1d7f3ce4", "tier": "default"},
+        {"name": "pure-nfs-test-tenant-fast-c6d3f690", "tier": "fast"},
     ]
 
 
@@ -343,11 +363,12 @@ def test_pure_csi_secret_name_format():
     tasks = _load_yaml(ensure_sc_path)
 
     # Find the task that sets CSI Secret name
-    secret_name_task = _find_task(tasks, "Set the backend-scoped CSI Secret name")
+    secret_name_task = _find_task(tasks, "Set the tenant- and backend-scoped CSI Secret name")
 
     # Test variables
     variables = {
-        "_pure_backend_id": "be-pure-test",
+        "tenant_name": "tenant-a",
+        "_pure_backend_id": "be-pure",
     }
 
     # Render the secret name
@@ -356,7 +377,7 @@ def test_pure_csi_secret_name_format():
         variables
     )
 
-    assert secret_name == "pure-csi-secret-be-pure-test"
+    assert secret_name == "pure-csi-secret-4b466c8d35ad9d40"
 
 
 def test_pure_export_policy_suffix():

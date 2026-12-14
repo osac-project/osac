@@ -8,11 +8,13 @@
 #   does the next request land in the newly loaded Realm?
 #
 # EXPERIMENT
-#   Tenant A and tenant B are onboarded with the real AAP roles:
-#   osac.service.storage_provider setup (Realm checkout) followed by
-#   ensure_storage_class (tenant CSI Secret + StorageClasses). The pool hands
-#   out one Realm per tenant, so each tenant's StorageClass is scoped to the
-#   Realm its hub Secret records.
+#   Tenant A and tenant B get their hub Secrets from the real AAP role
+#   (osac.service.storage_provider setup, including the Realm checkout). The
+#   pool hands out one Realm per tenant. StorageClasses are created directly
+#   with the standalone driver's provisioner (pxd.portworx.com) because this
+#   experiment exercises the shared standalone controller, whose Secret watcher
+#   is the subject under test; the production ensure_storage_class role targets
+#   the OSAC meta-driver (csi.osac.openshift.io) and per-tenant controllers.
 #
 #   1. Point the controller at tenant A's Realm, create PVC-A, confirm its
 #      filesystem is in that Realm.
@@ -28,9 +30,9 @@
 #   3. Switch back to tenant A's Realm, create PVC-C, confirm it lands there
 #      while PVC-B's filesystem is untouched.
 #
-#   The filesystem name embeds the PVC UID, and each Realm is queried with its
-#   own Realm-scoped token, so the placement checks are independent of the
-#   driver's own reporting.
+#   The CSI volume name the standalone driver receives is pvc-<PVC UID>, and
+#   each Realm is queried with its own Realm-scoped token, so the placement
+#   checks are independent of the driver's own reporting.
 #
 # PREREQUISITES
 #   1. Standalone Pure CSI driver installed on the target cluster
@@ -256,7 +258,7 @@
           kubernetes.core.k8s_info:
             api_version: v1
             kind: Secret
-            name: "pure-tenant-config-{{ item.name }}-{{ pure_switch_backend_id }}"
+            name: "pure-tenant-config-{{ item.name }}"
             namespace: "{{ pure_switch_config_namespace }}"
           loop:
             - name: "{{ pure_switch_tenant_a }}"
@@ -272,7 +274,7 @@
               - item.resources | length == 1
             fail_msg: >-
               setup did not record a Realm for tenant {{ item.item.name }}
-              (hub Secret pure-tenant-config-{{ item.item.name }}-{{ pure_switch_backend_id }} missing).
+              (hub Secret pure-tenant-config-{{ item.item.name }} missing).
           loop: "{{ _pure_switch_hub_secrets.results }}"
           loop_control:
             label: "{{ item.item.name }}"
@@ -321,19 +323,36 @@
             _pure_switch_realm_b_secret: "{{ _pure_switch_realm_secrets.results[1].resources[0] }}"
           no_log: true
 
-        - name: Create each tenant's StorageClasses through the dispatcher
-          ansible.builtin.include_tasks: _pure_switch_dispatch_storage_provider.yml
-          vars:
-            pure_switch_action: ensure_storage_class
-            pure_switch_tenant_ctx: "{{ switch_tenant }}"
+        - name: Create a standalone-driver StorageClass per tenant
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: storage.k8s.io/v1
+              kind: StorageClass
+              metadata:
+                name: "pure-nfs-{{ item.name }}-default"
+                labels:
+                  osac.openshift.io/test: pure-realm-switch
+                  osac.openshift.io/tenant: "{{ item.name }}"
+                  osac.openshift.io/storage-provider: pure
+                  osac.openshift.io/storage-backend-id: "{{ pure_switch_backend_id }}"
+                  app.kubernetes.io/managed-by: osac-aap
+              provisioner: "{{ pure_switch_csi_provisioner }}"
+              parameters:
+                csi.storage.k8s.io/provisioner-secret-name: pure-csi-credentials
+                csi.storage.k8s.io/provisioner-secret-namespace: "{{ pure_switch_watched_secret_namespace }}"
+                csi.storage.k8s.io/node-publish-secret-name: pure-csi-credentials
+                csi.storage.k8s.io/node-publish-secret-namespace: "{{ pure_switch_watched_secret_namespace }}"
+              reclaimPolicy: Delete
+              allowVolumeExpansion: true
+              volumeBindingMode: Immediate
           loop:
-            - {name: "{{ pure_switch_tenant_a }}", uid: pure-switch-a-uid, namespace: "{{ pure_switch_ns_a }}"}
-            - {name: "{{ pure_switch_tenant_b }}", uid: pure-switch-b-uid, namespace: "{{ pure_switch_ns_b }}"}
+            - {name: "{{ pure_switch_tenant_a }}"}
+            - {name: "{{ pure_switch_tenant_b }}"}
           loop_control:
-            loop_var: switch_tenant
-            label: "{{ switch_tenant.name }}"
+            label: "{{ item.name }}"
 
-        - name: Confirm the dispatcher created both tenant StorageClasses
+        - name: Confirm both tenant StorageClasses exist
           kubernetes.core.k8s_info:
             api_version: storage.k8s.io/v1
             kind: StorageClass
@@ -348,8 +367,7 @@
             that:
               - item.resources | length == 1
             fail_msg: >-
-              StorageClass pure-nfs-{{ item.item }}-default was not created by
-              ensure_storage_class.
+              StorageClass pure-nfs-{{ item.item }}-default was not created.
           loop: "{{ _pure_switch_sc_check.results }}"
           loop_control:
             label: "pure-nfs-{{ item.item }}-default"

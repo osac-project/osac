@@ -89,6 +89,27 @@
         - pure-realm-claim-ps-roll-broken
       failed_when: false
 
+    - name: Find tenant/backend operation locks left by an earlier run
+      kubernetes.core.k8s_info:
+        api_version: coordination.k8s.io/v1
+        kind: Lease
+        namespace: osac-system
+        label_selectors:
+          - "osac.openshift.io/pure-storage-operation=true"
+      register: _ps_stale_operation_locks
+
+    - name: Delete stale tenant/backend operation locks
+      kubernetes.core.k8s:
+        state: absent
+        api_version: coordination.k8s.io/v1
+        kind: Lease
+        name: "{{ item.metadata.name }}"
+        namespace: osac-system
+      loop: "{{ _ps_stale_operation_locks.resources | default([]) }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+      failed_when: false
+
     - name: Create the Realm credential Secret (backend A)
       kubernetes.core.k8s:
         state: present
@@ -420,6 +441,8 @@
   vars: &pure_setup_vars
     pure_storage_config_namespace: osac-system
     tenant_namespace: osac-system
+    # The mock FlashBlade serves a self-signed certificate.
+    pure_storage_validate_certs: false
     storage_provider_action: setup
     storage_provider_provisioning_target: vmaas
     storage_provider_tiers:
@@ -1207,7 +1230,7 @@
       kubernetes.core.k8s_info:
         api_version: storage.k8s.io/v1
         kind: StorageClass
-        name: pure-nfs-ps-custom-default
+        name: pure-nfs-ps-custom-default-5ce41e8a
       register: _ps_custom_sc
       when: not (pure_test_skip_mock_calls | default(false) | bool)
 
@@ -1326,7 +1349,7 @@
         kind: StorageClass
         name: "{{ item }}"
       loop:
-        - pure-nfs-ps-custom-default
+        - pure-nfs-ps-custom-default-5ce41e8a
       failed_when: false
 
     - name: Delete CSI Secrets created by custom names test
@@ -1337,7 +1360,7 @@
         name: "{{ item }}"
         namespace: osac-system
       loop:
-        - pure-csi-secret-be-pure
+        - pure-csi-secret-58937ab7917d0a0d
       failed_when: false
 
     - name: Reset the mock FlashBlade for the next target

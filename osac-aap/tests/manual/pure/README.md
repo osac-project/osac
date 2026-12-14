@@ -65,7 +65,19 @@ and the watched copy must agree.
      does not serve the role-driven StorageClasses; use it only for direct
      `pxd.portworx.com` PVC tests.
 
-4. **FlashBlade Access Tokens:**
+4. **Fulfillment control plane:**
+   - The role-driven sample StorageClass sends `tier=default`. A fresh
+     fulfillment database has no such tier, so the resolver rejects the PVC
+     with `storage tier "default" not found`.
+   - Register an active Pure NFS StorageTier (for example `default`), associate
+     it with the Pure StorageBackend, and run the operator with Pure enabled.
+     Installing the OSAC CSI driver alone does not establish these
+     prerequisites. See
+     [`docs/storage/concepts/storagetier.md`](../../../../docs/storage/concepts/storagetier.md)
+     and
+     [`docs/storage/guides/tenant-onboarding.md`](../../../../docs/storage/guides/tenant-onboarding.md).
+
+5. **FlashBlade Access Tokens:**
    - **Storage Admin Token** - for Realm provisioning (array-wide admin with realm creation permissions)
    - **Realm Admin Token** - for tenant operations (realm-scoped token with NFS export/filesystem permissions)
 
@@ -158,22 +170,24 @@ ansible-playbook tests/manual/pure/test_pure_ensure_sc.yml
 - Hub Secret exists
 
 **Output:**
-- StorageClasses: `pure-nfs-test-pure-tenant-default`, `pure-nfs-test-pure-tenant-fast`
-- CSI Secret: `pure-csi-secret-be-pure-test`
+- StorageClasses: `pure-nfs-test-pure-tenant-default-e57bff1f`, `pure-nfs-test-pure-tenant-fast-e4063361`
+- CSI Secret: `pure-csi-secret-64387a00a509b29f`
 
 ---
 
 #### `test_pure_realm_switch.yml`
 Proves that rewriting the controller's watched Secret retargets subsequent
 provisioning. Two tenants are onboarded through the real AAP dispatcher
-(`storage_provider_action: setup` then `ensure_storage_class`), so the pool
-hands each one a Realm and the StorageClasses come from the production role
-rather than being hand-written. The play provisions under tenant A's Realm,
+(`storage_provider_action: setup`, so the pool hands each one a Realm), and
+the play then creates StorageClasses directly with the standalone driver's
+provisioner (`pxd.portworx.com`), because this experiment exercises the shared
+standalone controller rather than the production per-tenant controller model.
+The play provisions under tenant A's Realm,
 switches the watched `pure.json` to tenant B's Realm and provisions again,
 then switches back and provisions a third volume, checking through each
 Realm's own token that every filesystem landed where the loaded config
-pointed. The PVC UID embedded in each filesystem name makes the placement
-check independent of the driver's own reporting.
+pointed. The CSI volume name `pvc-<PVC UID>` embedded in each filesystem name makes
+the placement check independent of the driver's own reporting.
 
 Between the first two steps the play also runs a cross-tenant check: while
 the controller is still loaded with tenant A's Realm, it creates a PVC in
@@ -302,7 +316,7 @@ metadata:
   namespace: osac-system
 spec:
   accessModes: [ReadWriteOnce]
-  storageClassName: pure-nfs-test-pure-tenant-default
+  storageClassName: pure-nfs-test-pure-tenant-default-e57bff1f
   resources:
     requests:
       storage: 1Gi
@@ -371,7 +385,7 @@ kubectl get secret pure-tenant-config-test-pure-tenant -n osac-system -o yaml
 kubectl get storageclass -l osac.openshift.io/tenant=test-pure-tenant
 
 # CSI Secret (after ensure_sc)
-kubectl get secret pure-csi-secret-be-pure-test -n osac-system
+kubectl get secret pure-csi-secret-64387a00a509b29f -n osac-system
 ```
 
 ### Verify PVC Provisioning

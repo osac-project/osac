@@ -56,6 +56,7 @@
             labels:
               osac.openshift.io/tenant: ps-esc
               osac.openshift.io/pure-realm: ps-realm-esc
+              osac.openshift.io/storage-backend-id: be-pure
               app.kubernetes.io/managed-by: osac-aap
           stringData:
             realm_name: ps-realm-esc
@@ -75,9 +76,9 @@
         name: "{{ item.name }}"
         namespace: "{{ item.namespace | default(omit) }}"
       loop:
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-default}
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-fast}
-        - {api: v1, kind: Secret, name: pure-csi-secret-be-pure, namespace: osac-system}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-default-d9960924}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-fast-59d9a747}
+        - {api: v1, kind: Secret, name: pure-csi-secret-d0e1d1342a67a43f, namespace: osac-system}
       failed_when: false
 
 # ── Test: Create StorageClasses with multiple tiers ──
@@ -119,7 +120,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-csi-secret-be-pure
+        name: pure-csi-secret-d0e1d1342a67a43f
         namespace: osac-system
       register: _csi_secret
 
@@ -168,14 +169,14 @@
       kubernetes.core.k8s_info:
         api_version: storage.k8s.io/v1
         kind: StorageClass
-        name: pure-nfs-ps-esc-default
+        name: pure-nfs-ps-esc-default-d9960924
       register: _sc_default
 
     - name: Read the fast StorageClass
       kubernetes.core.k8s_info:
         api_version: storage.k8s.io/v1
         kind: StorageClass
-        name: pure-nfs-ps-esc-fast
+        name: pure-nfs-ps-esc-fast-59d9a747
       register: _sc_fast
 
     - name: Assert both StorageClasses were created
@@ -200,10 +201,10 @@
         that:
           - _params.tier == 'default'
           - _params.tenant == 'ps-esc'
-          - _params['csi.storage.k8s.io/provisioner-secret-name'] == ''
-          - _params['csi.storage.k8s.io/provisioner-secret-namespace'] == ''
-          - _params['csi.storage.k8s.io/node-publish-secret-name'] == ''
-          - _params['csi.storage.k8s.io/node-publish-secret-namespace'] == ''
+          - "'csi.storage.k8s.io/provisioner-secret-name' not in _params"
+          - "'csi.storage.k8s.io/provisioner-secret-namespace' not in _params"
+          - "'csi.storage.k8s.io/node-publish-secret-name' not in _params"
+          - "'csi.storage.k8s.io/node-publish-secret-namespace' not in _params"
         fail_msg: "StorageClass parameters incorrect: {{ _params }}"
         success_msg: "StorageClass routes through the OSAC CSI datapath by tier"
 
@@ -310,8 +311,8 @@
         name: "{{ item.name }}"
         namespace: "{{ item.namespace | default(omit) }}"
       loop:
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-default}
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-fast}
-        - {api: v1, kind: Secret, name: pure-csi-secret-be-pure, namespace: osac-system}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-default-d9960924}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-fast-59d9a747}
+        - {api: v1, kind: Secret, name: pure-csi-secret-d0e1d1342a67a43f, namespace: osac-system}
         - {api: v1, kind: Secret, name: pure-tenant-config-ps-esc, namespace: osac-system}
       failed_when: false

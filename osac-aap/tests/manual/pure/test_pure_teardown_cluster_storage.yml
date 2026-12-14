@@ -30,7 +30,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "pure-csi-secret-{{ test_backend_id }}"
+        name: "pure-csi-secret-{{ ((test_tenant ~ '/' ~ test_backend_id) | hash('sha256'))[:16] | lower }}"
         namespace: "{{ test_namespace }}"
       register: _secret_before
 
@@ -39,11 +39,11 @@
         that:
           - _secret_before.resources | length == 1
         fail_msg: >-
-          CSI Secret pure-csi-secret-{{ test_backend_id }} not found in
+          CSI Secret pure-csi-secret-{{ ((test_tenant ~ '/' ~ test_backend_id) | hash('sha256'))[:16] | lower }} not found in
           {{ test_namespace }}; the deletion check below would pass without
           teardown deleting anything.
         success_msg: >-
-          CSI Secret pure-csi-secret-{{ test_backend_id }} exists before
+          CSI Secret pure-csi-secret-{{ ((test_tenant ~ '/' ~ test_backend_id) | hash('sha256'))[:16] | lower }} exists before
           teardown.
 
     - name: Run teardown_cluster_storage through dispatcher
@@ -86,7 +86,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "pure-csi-secret-{{ test_backend_id }}"
+        name: "pure-csi-secret-{{ ((test_tenant ~ '/' ~ test_backend_id) | hash('sha256'))[:16] | lower }}"
         namespace: "{{ test_namespace }}"
       register: _secret_after
 

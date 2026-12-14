@@ -60,11 +60,15 @@
       ignore_errors: true  # noqa: ignore-errors
 
     - name: Delete CSI Secret in tenant namespace
+      # Same tenant+backend identity ensure_storage_class uses, so two tenants
+      # sharing a namespace never collide or delete each other's Secret.
       kubernetes.core.k8s:
         state: absent
         api_version: v1
         kind: Secret
-        name: "pure-csi-secret-{{ _pure_backend_id }}"
+        name: >-
+          pure-csi-secret-{{ ((tenant_name ~ '/' ~ _pure_backend_id)
+          | hash('sha256'))[:16] | lower }}
         namespace: "{{ tenant_namespace }}"
       register: _pure_cleanup_secret_delete
       ignore_errors: true  # noqa: ignore-errors
@@ -80,7 +84,8 @@
              | map(attribute='item.metadata.name') | list }}
         _pure_cleanup_failures: >-
           {{ _pure_cleanup_failed_scs
-             + (['pure-csi-secret-' ~ _pure_backend_id]
+             + (['pure-csi-secret-' ~ ((tenant_name ~ '/' ~ _pure_backend_id)
+                | hash('sha256'))[:16] | lower]
                 if (_pure_cleanup_secret_delete.failed | default(false)) else []) }}
       ansible.builtin.fail:
         msg: >-

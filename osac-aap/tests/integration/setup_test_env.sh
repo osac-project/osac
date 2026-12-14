@@ -8,20 +8,46 @@ export KUBECONFIG="${SCRIPT_DIR}/kubeconfig-osac-test"
 # shellcheck source-path=SCRIPTDIR
 source "${SCRIPT_DIR}/release_manifest_urls.sh"
 
-# PID files can be stale after an interrupted run. Drop them before starting
-# mocks so a failed startup never signals an unrelated recycled PID.
-rm -f "${SCRIPT_DIR}/.mock_vms_pid" "${SCRIPT_DIR}/.mock_vms_pid_b" \
-      "${SCRIPT_DIR}/.mock_flashblade_pid"
+# shellcheck source-path=SCRIPTDIR
+source "${SCRIPT_DIR}/mock_process_helpers.sh"
 
-cleanup_started_mocks() {
-  local pid_file pid
-  for pid_file in "${SCRIPT_DIR}/.mock_vms_pid" \
-                  "${SCRIPT_DIR}/.mock_vms_pid_b" \
-                  "${SCRIPT_DIR}/.mock_flashblade_pid"; do
+# PID files can outlive an interrupted run. Stop the mock each one still names
+# before starting a replacement; do not discard a record for a process that is
+# still running, or the next port check will meet the old process.
+stop_stale_mocks() {
+  local pair pid_file expected pid rc
+  for pair in ".mock_vms_pid:mock_vms_server.py" \
+              ".mock_vms_pid_b:mock_vms_server.py" \
+              ".mock_flashblade_pid:mock_flashblade_server.py"; do
+    pid_file="${SCRIPT_DIR}/${pair%%:*}"
+    expected="${pair#*:}"
     [ -f "${pid_file}" ] || continue
     pid=$(cat "${pid_file}")
-    kill "${pid}" 2>/dev/null || true
+    echo "Stopping leftover mock from an earlier run (PID: ${pid})..."
+    rc=0
+    stop_mock_process "${pid}" "${expected}" "leftover mock" || rc=$?
+    if [ "${rc}" -eq 1 ]; then
+      echo "ERROR: leftover mock (PID ${pid}) is still running; refusing to start another" >&2
+      exit 1
+    fi
     rm -f "${pid_file}"
+  done
+}
+
+stop_stale_mocks
+
+cleanup_started_mocks() {
+  local pair pid_file expected pid
+  for pair in ".mock_vms_pid:mock_vms_server.py" \
+              ".mock_vms_pid_b:mock_vms_server.py" \
+              ".mock_flashblade_pid:mock_flashblade_server.py"; do
+    pid_file="${SCRIPT_DIR}/${pair%%:*}"
+    expected="${pair#*:}"
+    [ -f "${pid_file}" ] || continue
+    pid=$(cat "${pid_file}")
+    if stop_mock_process "${pid}" "${expected}" "mock started by this run"; then
+      rm -f "${pid_file}"
+    fi
   done
 }
 # set -e is active; an ERR trap stops the mocks this script started when setup

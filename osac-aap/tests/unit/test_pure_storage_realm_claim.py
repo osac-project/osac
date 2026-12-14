@@ -241,11 +241,26 @@ def test_rollback_releases_only_a_claim_this_run_created():
         "not (_pure_secret_preexisting | default(true) | bool)",
         "_pure_realm_claim_created | default(false) | bool",
         "_pure_claimed_realm_lease_name | default('') | length > 0",
+        "not (_pure_rollback_deployment_delete.failed | default(false))",
+        "_pure_rollback_controller_pods.resources | default([]) | length == 0",
     ]
     k8s = rollback["kubernetes.core.k8s"]
     assert k8s["state"] == "absent"
     assert k8s["kind"] == "Lease"
     assert k8s["name"] == "{{ _pure_claimed_realm_lease_name }}"
+
+
+def test_rollback_keeps_the_claim_until_the_controller_stops():
+    """A failed controller must not free the Realm it still authenticates to."""
+    wait = _find_task(
+        _setup_tasks(), "Rollback - wait for the tenant's controller Pods to stop"
+    )
+    assert wait["until"] == "_pure_rollback_controller_pods.resources | length == 0"
+    assert wait["failed_when"] is False
+    delete = _find_task(
+        _setup_tasks(), "Rollback - delete Portworx controller Deployment"
+    )
+    assert delete["register"] == "_pure_rollback_deployment_delete"
 
 
 def test_rollback_deletes_only_a_secret_this_dispatch_created():

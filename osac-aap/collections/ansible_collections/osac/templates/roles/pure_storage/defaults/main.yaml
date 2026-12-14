@@ -8,6 +8,13 @@ pure_storage_csi_provisioner: "pxd.portworx.com"
 # Hub Secret prefix for per-tenant Pure config
 pure_storage_tenant_config_secret_prefix: "pure-tenant-config-"
 
+# Tenant+backend operation lock. Setup and backend teardown take this Lease
+# for their whole run so a teardown cannot release a Realm while setup is
+# still publishing the allocation. A lock older than the stale threshold is
+# treated as abandoned by a crashed run and taken over.
+pure_storage_operation_lease_prefix: "pure-storage-operation-"
+pure_storage_operation_lock_stale_seconds: 1800
+
 # FlashBlade Realm claim Lease prefix. One Lease per Realm serializes
 # allocation: the first setup to server-side-apply spec.holderIdentity owns
 # that field, and a concurrent setup for another tenant gets a conflict and

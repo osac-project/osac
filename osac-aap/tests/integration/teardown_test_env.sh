@@ -4,20 +4,24 @@ set -e
 echo "=== Tearing down test environment ==="
 CLEANUP_FAILED=0
 
+# shellcheck source-path=SCRIPTDIR
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/mock_process_helpers.sh"
+
 # A pid file can outlive the process and its PID can be reused. Only signal a
-# PID whose command line still names the mock this file belongs to.
+# PID whose command line still names the mock this file belongs to, and keep
+# the pid file when the process did not stop.
 stop_mock() {
-  local pid_file="$1" expected_script="$2" label="$3" pid
+  local pid_file="$1" expected_script="$2" label="$3" pid rc=0
   [ -f "${pid_file}" ] || return 0
   pid=$(cat "${pid_file}")
   echo "Stopping ${label} (PID: ${pid})..."
-  if [ -r "/proc/${pid}/cmdline" ] && \
-     tr '\0' ' ' < "/proc/${pid}/cmdline" | grep -Fq "${expected_script}"; then
-    kill "${pid}" 2>/dev/null || true
+  stop_mock_process "${pid}" "${expected_script}" "${label}" || rc=$?
+  if [ "${rc}" -eq 1 ]; then
+    CLEANUP_FAILED=1
   else
-    echo "WARNING: PID ${pid} is not ${label}; not signalling it" >&2
+    rm -f "${pid_file}"
   fi
-  rm -f "${pid_file}"
+  return 0
 }
 
 # Stop mock VMS server if running

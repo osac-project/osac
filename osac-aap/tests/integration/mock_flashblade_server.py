@@ -89,9 +89,21 @@ def _get_filesystem_realm(fs_name):
 
 
 def _realm_from_management_policy(admin):
-    """Resolve a service account's Realm from its management access policy."""
-    for policy in admin.get("management_access_policies") or []:
-        policy_name = policy.get("name", "")
+    """Resolve a service account's Realm from its management access policy.
+
+    The policy's rule scope is authoritative: the role may use a custom policy
+    name, so the Realm cannot be inferred from a name suffix. The suffix
+    fallback only serves older fixtures that reference a policy they never
+    created.
+    """
+    for policy_ref in admin.get("management_access_policies") or []:
+        policy_name = policy_ref.get("name", "")
+        policy = _STORE.get("management-access-policies", {}).get(policy_name)
+        if policy:
+            for rule in policy.get("rules") or []:
+                scope = rule.get("scope") or {}
+                if scope.get("resource_type") == "realms" and scope.get("name"):
+                    return scope["name"]
         if policy_name.endswith("-mgmt-access"):
             return policy_name[: -len("-mgmt-access")]
     return ""

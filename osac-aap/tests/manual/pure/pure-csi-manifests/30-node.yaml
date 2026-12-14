@@ -141,7 +141,11 @@ spec:
     spec:
       serviceAccountName: pure-csi-node-sa
       # Host namespaces and root execution are covered by the scoped exception
-      # documented at the top of this file.
+      # documented at the top of this file. fsGroup lets the unprivileged
+      # liveness sidecar read the socket the root-owned plugin creates in the
+      # shared emptyDir.
+      securityContext:
+        fsGroup: 65534
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
       hostPID: true
@@ -236,7 +240,25 @@ spec:
             - name: liveness
               containerPort: 9808
               protocol: TCP
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: liveness
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: liveness
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
           securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities:

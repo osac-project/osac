@@ -31,7 +31,7 @@ const VmCatalogLaunchPage = () => {
       parentTo="/catalog/vms"
       parentLabel={t('Catalog')}
       refetch={() => void query.refetch()}
-      resourceLabel={t('VM catalog item')}
+      resourceLabel={t('Virtual machine catalog item')}
     >
       <>
         <PageSection hasBodyWrapper={false}>

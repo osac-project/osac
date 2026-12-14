@@ -41,7 +41,9 @@ describe('CatalogItemCreatePage', () => {
   it('renders the compute catalog item wizard for the vm kind', () => {
     renderCreatePage(['/catalog/vm/create']);
 
-    expect(screen.getByRole('heading', { name: 'Create VM Catalog Item' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Create virtual machine catalog item' }),
+    ).toBeInTheDocument();
   });
 
   it('shows a not-found page for an unrecognized catalog item kind', () => {

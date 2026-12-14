@@ -41,11 +41,11 @@ export const catalogKindForServiceTier = (tier: ServiceTier): CatalogItemKind | 
 export const catalogCreateLabelForKind = (kind: CatalogItemKind, t: TFunction): string => {
   switch (kind) {
     case 'bm':
-      return t('Create bare metal catalog item');
+      return t('Bare metal');
     case 'cluster':
-      return t('Create cluster catalog item');
+      return t('Cluster');
     case 'vm':
-      return t('Create VM catalog item');
+      return t('Virtual machine');
   }
 };
 

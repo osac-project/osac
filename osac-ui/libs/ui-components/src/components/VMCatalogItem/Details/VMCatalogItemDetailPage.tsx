@@ -29,7 +29,7 @@ export const VMCatalogItemDetailPage = () => {
       parentTo="/catalog/vms"
       parentLabel={t('Catalog')}
       refetch={() => void refetch()}
-      resourceLabel={t('VM catalog item')}
+      resourceLabel={t('Virtual machine catalog item')}
       cardCount={4}
     >
       {item ? (

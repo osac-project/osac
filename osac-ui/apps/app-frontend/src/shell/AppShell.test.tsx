@@ -323,7 +323,7 @@ describe('AppShell', () => {
 
     await waitFor(() => {
       expect(
-        screen.queryByRole('heading', { name: 'Create VM Catalog Item' }),
+        screen.queryByRole('heading', { name: 'Create virtual machine catalog item' }),
       ).not.toBeInTheDocument();
     });
   });
@@ -350,13 +350,13 @@ describe('AppShell', () => {
       renderAppShell('/catalog/vms/item-1/launch', role);
 
       expect(
-        await screen.findByRole('heading', { name: 'VM catalog item not found' }),
+        await screen.findByRole('heading', { name: 'Virtual machine catalog item not found' }),
       ).toBeInTheDocument();
     },
   );
 
   it.each([
-    { path: '/catalog/vms/item-1', title: 'VM catalog item not found' },
+    { path: '/catalog/vms/item-1', title: 'Virtual machine catalog item not found' },
     { path: '/catalog/clusters/item-1', title: 'Cluster catalog item not found' },
     { path: '/catalog/bare-metal/item-1', title: 'Bare metal catalog item not found' },
   ])('routes $path to its resource-specific catalog detail page', async ({ path, title }) => {

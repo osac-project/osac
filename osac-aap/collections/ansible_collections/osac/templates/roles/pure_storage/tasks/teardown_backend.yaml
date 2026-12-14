@@ -25,45 +25,6 @@
 - name: Resolve the backend_id this dispatch is scoped to
   ansible.builtin.include_tasks: _resolve_backend_id.yaml
 
-- name: Read tenant config Secret from hub cluster
-  kubernetes.core.k8s_info:
-    api_version: v1
-    kind: Secret
-    name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
-    namespace: "{{ pure_storage_config_namespace }}"
-  module_defaults:
-    kubernetes.core.k8s_info:
-      kubeconfig: "{{ none }}"
-  register: _pure_teardown_config
-  no_log: true
-  failed_when: false
-
-- name: Extract Realm name from hub Secret (if available)
-  when:
-    - _pure_teardown_config.resources | length > 0
-    - _pure_teardown_config.resources[0].data.realm_name is defined
-  ansible.builtin.set_fact:
-    _pure_teardown_realm_name: "{{ _pure_teardown_config.resources[0].data.realm_name | b64decode }}"
-  no_log: true
-
-- name: Fail when the hub Secret belongs to a different backend
-  when:
-    - _pure_teardown_config.resources | length > 0
-    - >-
-      (_pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
-       | default('')) != _pure_backend_id
-  ansible.builtin.fail:
-    msg: >-
-      Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
-      belongs to Pure backend
-      '{{ _pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id'] | default('unknown') }}',
-      not '{{ _pure_backend_id }}'.
-
-# setup.yaml derives the same tenant hash for the controller and its identity.
-- name: Derive the tenant controller resource names
-  ansible.builtin.set_fact:
-    _pure_tenant_hash: "{{ (tenant_name | hash('sha256'))[:16] | lower }}"
-
 # Serialize with setup for this tenant+backend: without this, teardown can
 # release the Realm while a concurrent setup is still publishing its allocation.
 - name: Acquire the tenant/backend operation lock
@@ -71,6 +32,45 @@
 
 - name: Release Realm allocation
   block:
+    - name: Read tenant config Secret from hub cluster
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s_info:
+          kubeconfig: "{{ none }}"
+      register: _pure_teardown_config
+      no_log: true
+      failed_when: false
+
+    - name: Extract Realm name from hub Secret (if available)
+      when:
+        - _pure_teardown_config.resources | length > 0
+        - _pure_teardown_config.resources[0].data.realm_name is defined
+      ansible.builtin.set_fact:
+        _pure_teardown_realm_name: "{{ _pure_teardown_config.resources[0].data.realm_name | b64decode }}"
+      no_log: true
+
+    - name: Fail when the hub Secret belongs to a different backend
+      when:
+        - _pure_teardown_config.resources | length > 0
+        - >-
+          (_pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
+           | default('')) != _pure_backend_id
+      ansible.builtin.fail:
+        msg: >-
+          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
+          belongs to Pure backend
+          '{{ _pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id'] | default('unknown') }}',
+          not '{{ _pure_backend_id }}'.
+
+    # setup.yaml derives the same tenant hash for the controller and its identity.
+    - name: Derive the tenant controller resource names
+      ansible.builtin.set_fact:
+        _pure_tenant_hash: "{{ (tenant_name | hash('sha256'))[:16] | lower }}"
+
     - name: Set flag for whether Secret existed
       ansible.builtin.set_fact:
         _pure_secret_existed: "{{ _pure_teardown_config.resources | length > 0 }}"
@@ -155,6 +155,9 @@
       until: _pure_teardown_controller_pods.resources | length == 0
       retries: 30
       delay: 2
+      module_defaults:
+        kubernetes.core.k8s_info:
+          kubeconfig: "{{ none }}"
 
     # TODO(OSAC-8112): Revoke or rotate the Realm API token before releasing
     # the Realm. Deleting Kubernetes Secrets does not invalidate retained

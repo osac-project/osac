@@ -143,8 +143,9 @@
       OSAC CSI driver (csi.osac.openshift.io) is not installed on
       the target cluster. StorageClasses cannot be created without the driver.
       Install the OSAC CSI driver before onboarding Pure Storage tenants: run
-      the storage_provider ensure_csi_driver action (csi_driver_install_enabled)
-      or install the osac-csi-driver chart; see osac-csi-driver/README.md.
+      the tenant-storage workflow that invokes osac.service.csi_driver_install
+      with csi_driver_install_enabled, or install the osac-csi-driver chart
+      directly; see osac-csi-driver/README.md.
       The standalone manifests in tests/manual/pure/pure-csi-driver-installation.md
       register only pxd.portworx.com and do not serve these StorageClasses.
       This check runs on every invocation to catch driver removal on clusters

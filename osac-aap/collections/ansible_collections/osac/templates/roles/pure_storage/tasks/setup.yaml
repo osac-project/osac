@@ -208,7 +208,8 @@
             _pure_backend_endpoint: >-
               {{ _provider_backend_connections[_pure_backend_id].endpoint
                  | regex_replace('^https?://', '')
-                 | regex_replace('/+$', '') }}
+                 | regex_replace('/+$', '')
+                 | regex_replace(':443$', '') }}
 
         # Find all Realms already claimed by other tenants
         - name: List all hub Secrets with Realm claims
@@ -975,6 +976,9 @@
       until: _pure_rollback_controller_pods.resources | length == 0
       retries: 30
       delay: 2
+      module_defaults:
+        kubernetes.core.k8s_info:
+          kubeconfig: "{{ none }}"
       failed_when: false
 
     # ── Rollback: delete hub Secret if newly created (not pre-existing) ──

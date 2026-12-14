@@ -33,6 +33,10 @@
     kind: Lease
     name: "{{ _pure_operation_lease_name }}"
     namespace: "{{ pure_storage_config_namespace }}"
+    delete_options:
+      preconditions:
+        uid: "{{ _pure_operation_lock_release_check.resources[0].metadata.uid }}"
+        resourceVersion: "{{ _pure_operation_lock_release_check.resources[0].metadata.resourceVersion }}"
   module_defaults:
     kubernetes.core.k8s:
       kubeconfig: "{{ none }}"

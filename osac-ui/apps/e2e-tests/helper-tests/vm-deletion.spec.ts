@@ -1,4 +1,7 @@
 import { expect, test } from '@playwright/test';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { deleteVmIfPresent, waitForVmToBeDeleted } from '../../../libs/test-utils/src/vms.page';
@@ -283,7 +286,7 @@ test('accepts the unfiltered empty state', async ({ page }) => {
   await waitForVmToBeDeleted(page, 'test-vm', 2_000);
 });
 
-test.describe('independent API deletion check', () => {
+test.describe('independent CLI checks', () => {
   let originalCliConfig: string | undefined;
   test.beforeAll(() => {
     originalCliConfig = process.env.OSAC_CLI_CONFIG;
@@ -302,6 +305,7 @@ test.describe('independent API deletion check', () => {
   test.afterEach(() => {
     delete process.env.OSAC_CLI_TEST_OUTPUT;
     delete process.env.OSAC_CLI_TEST_FAIL;
+    delete process.env.OSAC_CLI_TEST_COUNT_FILE;
   });
 
   test('accepts a successful empty result', async () => {
@@ -339,6 +343,38 @@ test.describe('independent API deletion check', () => {
     await expect(expectComputeInstanceDeleted('test-tenant', 'test-vm', 1_500)).rejects.toThrow(
       'unexpected compute instance list',
     );
+  });
+
+  test('retries a failed CLI read and a different state until the expected state is reported', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'osac-cli-state-'));
+    const countFile = path.join(dir, 'count');
+    process.env.OSAC_CLI_TEST_COUNT_FILE = countFile;
+    try {
+      const { expectComputeInstanceState } =
+        await import('../../../libs/osac-cli/src/compute_instance');
+      await expectComputeInstanceState('test-tenant', 'test-vm', 'RUNNING', 10_000);
+      expect(await readFile(countFile, 'utf8')).toBe('3');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('does not accept persistent CLI failures or an incorrect state', async () => {
+    const { expectComputeInstanceState } =
+      await import('../../../libs/osac-cli/src/compute_instance');
+    process.env.OSAC_CLI_TEST_FAIL = '1';
+    await expect(
+      expectComputeInstanceState('test-tenant', 'test-vm', 'RUNNING', 1_500),
+    ).rejects.toThrow();
+    delete process.env.OSAC_CLI_TEST_FAIL;
+    process.env.OSAC_CLI_TEST_OUTPUT = '{"status":{"state":"COMPUTE_INSTANCE_STATE_STOPPED"}}';
+    await expect(
+      expectComputeInstanceState('test-tenant', 'test-vm', 'RUNNING', 1_500),
+    ).rejects.toThrow();
+    process.env.OSAC_CLI_TEST_OUTPUT = 'not-json';
+    await expect(
+      expectComputeInstanceState('test-tenant', 'test-vm', 'RUNNING', 1_500),
+    ).rejects.toThrow();
   });
 });
 

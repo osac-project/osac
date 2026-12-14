@@ -329,7 +329,7 @@ export const expectGpuResizeOptions = async (
   const selectorListResponse = page.waitForResponse(
     (response) =>
       response.request().method() === 'POST' &&
-      new URL(response.url()).pathname.endsWith('/osac.private.v1.InstanceTypes/List'),
+      new URL(response.url()).pathname.endsWith('/osac.public.v1.InstanceTypes/List'),
   );
   await instanceTypeEditButton(page).click({ timeout: 15_000 });
   const dialog = page.getByRole('dialog', { name: 'Edit instance type' });

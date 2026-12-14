@@ -429,6 +429,43 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		Expect(order.Status.APIDNS.Phase).To(Equal(dnsDeleting))
 	})
 
+	DescribeTable("checks initialization recovered by label before revoking",
+		func(rejected bool) {
+			order.Finalizers = []string{osacFinalizer}
+			Expect(k8sClient.Update(ctx, order)).To(Succeed())
+			Expect(step()).To(BeFalse())
+			Expect(step()).To(BeFalse())
+			Expect(step()).To(BeFalse())
+			if rejected {
+				finish(initTask, "pre_write_rejected", true, nil)
+			}
+			// Lose the launch response, but leave the job discoverable by label.
+			order.Status.Jobs[0].JobID = ""
+			Expect(k8sClient.Status().Update(ctx, order)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, order)).To(Succeed())
+			restart()
+
+			req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(order)}
+			for range 2 {
+				_, err := r.Reconcile(ctx, req)
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(k8sClient.Get(ctx, req.NamespacedName, order)).To(Succeed())
+			Expect(held()).To(BeTrue(), "the checkpoint must be persisted before releasing the hold")
+			if rejected {
+				Expect(order.Status.APIDNS.Phase).To(Equal(dnsRejected))
+				Expect(h.aap.tasks("")).To(Equal([]string{initTask + "/none"}))
+				cleanup()
+				Expect(held()).To(BeFalse())
+			} else {
+				Expect(order.Status.APIDNS.Phase).To(Equal(dnsDeleting))
+				Expect(h.aap.tasks("")).To(Equal([]string{initTask + "/none", revokeTask + "/none"}))
+			}
+		},
+		Entry("uses an already failed job's rejection", true),
+		Entry("does not wait for a running job", false),
+	)
+
 	It("fails closed when the automatic attachment is not provably owned", func() {
 		attachment.Annotations[ownerReferenceAnnotation] = "another-cluster"
 		Expect(k8sClient.Update(ctx, attachment)).To(Succeed())

@@ -548,7 +548,7 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 				req.SetInputAddress(address)
 			}
 			entry.JobID = found
-			return e.write(ctx, obj, entry, time.Second)
+			return e.recordRecoveredJob(ctx, obj, req, entry)
 		}
 		if t.emptySince.IsZero() {
 			t.emptySince = now
@@ -642,6 +642,22 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 	default:
 		return Outcome{Entry: entry, RequeueAfter: e.cfg.PollInterval}, nil
 	}
+}
+
+func (e *Engine) recordRecoveredJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Request, entry v1alpha1.NetworkJobStatus) (Outcome, error) {
+	// A deleting caller may launch cleanup immediately after this poll.
+	// Consume an already failed job's rejection before cleanup can replace
+	// its attempt identity. Do not wait for a running or unreadable job.
+	if req.AcceptPreWriteRejection != nil && e.blocked(obj, req) {
+		job, err := e.aap.GetJob(ctx, entry.JobID)
+		if err == nil && job.Status == aapFailed {
+			observePreWriteRejection(req, job)
+			entry.State = v1alpha1.NetworkJobStateCancelled
+			entry.LastFailure = nil
+			return e.write(ctx, obj, entry, 0)
+		}
+	}
+	return e.write(ctx, obj, entry, time.Second)
 }
 
 func observePreWriteRejection(req Request, job *aap.Job) {

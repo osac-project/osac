@@ -68,9 +68,6 @@ describe('VmNetworkingSection', () => {
       'href',
       '/networking/security-groups/sg-default',
     );
-    expect(screen.getByRole('grid', { name: 'Networking' })).toHaveClass(
-      'osac-vm-networking-table',
-    );
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(container.querySelector('.pf-v6-c-card')).toBeNull();

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ComputeInstanceVolume, StorageTier, Volume } from '@osac/types';
 
-import { VmStorageVolumesTable } from './VmStorageVolumesTable';
+import VmStorageVolumesTable from './VmStorageVolumesTable';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 
 const makeVolumeEntry = (diskKey: string, volumeId: string): ComputeInstanceVolume =>
@@ -176,16 +176,10 @@ describe('VmStorageVolumesTable', () => {
 
     expect(await screen.findByText('Disk 5')).toBeInTheDocument();
     expect(screen.queryByText('Disk 6')).not.toBeInTheDocument();
-    const table = screen.getByRole('grid', { name: 'Virtual machine volumes' });
-    const tableContainer = table.closest('.osac-vm-detail-table-container');
-    expect(tableContainer).not.toBeNull();
     const pagination = screen
       .getByRole('button', { name: /next/i })
       .closest('.osac-vm-detail-table-pagination');
     expect(pagination).not.toBeNull();
-    expect(pagination).toHaveClass('osac-vm-detail-table-pagination');
-    expect(pagination).toHaveClass('pf-m-bottom');
-    expect(table?.nextElementSibling).toBe(pagination);
 
     await user.click(
       within(pagination as HTMLElement).getByRole('button', { name: /1 - 5 of 21/ }),

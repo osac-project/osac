@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next';
 
 import { type ComputeInstanceVolume, StorageTiers, type Volume, Volumes } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
-import { useListResource } from '@osac/ui-components/api/use-resource';
+import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { displayValue, formatSizeGib } from '@osac/ui-components/utils/detailFormatters';
 
@@ -28,10 +28,10 @@ const formatDiskName = (diskKey: string, t: TFunction): string => {
     return t('Boot disk');
   }
   const match = /^disk-(\d+)$/.exec(diskKey);
-  return match ? t('Disk {{index}}', { index: match[1] }) : diskKey;
+  return match ? t('Disk {{number}}', { number: match[1] }) : diskKey;
 };
 
-export const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) => {
+const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) => {
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(DEFAULT_PAGE_SIZE);
@@ -47,7 +47,7 @@ export const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) =
     isLoading: isVolumesLoading,
     isPlaceholderData,
     error: volumesError,
-  } = useListResource(Volumes, { filter }, { enabled: ids.length > 0 });
+  } = useListAllResources(Volumes, filter, { enabled: ids.length > 0 });
 
   const { data: storageTierList } = useListResource(
     StorageTiers,

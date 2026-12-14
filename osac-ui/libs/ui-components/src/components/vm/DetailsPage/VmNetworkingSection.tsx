@@ -31,7 +31,7 @@ const VmNetworkingSection = ({ vm }: VmNetworkingSectionProps) => {
             aria-label={t('Networking')}
             variant="compact"
             borders={false}
-            className="osac-vm-detail-table osac-vm-networking-table"
+            className="osac-vm-detail-table"
           >
             <Thead>
               <Tr>

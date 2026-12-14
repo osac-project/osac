@@ -68,8 +68,7 @@ type nicoPowerAPI interface {
 }
 
 // NICoManagementClient implements management.Client for NICo.
-// Machine and tray power run in the provider org; Instance reboots
-// run in the configured tenant org.
+// Machine/tray calls use the provider org; Instance calls use the tenant org.
 type NICoManagementClient struct {
 	api       nicoPowerAPI
 	tenantOrg string
@@ -103,9 +102,7 @@ func NewNICoManagementClient(_ context.Context, cfg *Config) (Client, error) {
 	if err := json.Unmarshal(encoded, &opts); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal nico options: %w", err)
 	}
-	// org is the tenant org (instance reads and reboots); providerOrg is the
-	// provider org (machine, tray, and infrastructure-provider calls). They
-	// default to the same value in single-org environments.
+	// providerOrg defaults to org in single-org environments.
 	providerOrg := opts.ProviderOrg
 	if providerOrg == "" {
 		providerOrg = opts.Org

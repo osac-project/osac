@@ -128,6 +128,10 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
   // billing?" is frozen too; the billing lists keep reloading underneath.
   const originalValuesRef = useRef<TenantValues | undefined>(undefined);
   const originalValues = originalValuesRef.current ?? initialValues;
+  // What the API now stores, which differs from the mount baseline once this wizard writes
+  // the ID itself. A retry after a failed restore must compare against this value.
+  const persistedBillingIdRef = useRef<string | undefined>(undefined);
+  const persistedBillingId = persistedBillingIdRef.current ?? originalValues.externalBillingId;
   const createBillingAssignment = useCreateResource(TenantBillingAssignments, {
     invalidate: [BillingAccounts],
   });
@@ -310,6 +314,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     }
     try {
       await updateTenant({ object: { id: tenantId, spec: { externalBillingId: manualId } } });
+      persistedBillingIdRef.current = manualId;
       return undefined;
     } catch (error) {
       // Only this message is accurate: the footer would say the tenant was not saved.
@@ -333,18 +338,22 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
         const billingChanged = isBillingStepModified(values, originalValues);
         const linksBilling =
           billingStepMode === 'available' && values.billingChoice === 'link' && billingChanged;
-        const clearsManualBillingId = linksBilling && originalValues.externalBillingId !== '';
+        const clearsManualBillingId = linksBilling && persistedBillingId !== '';
         const includeExternalBillingId =
           billingStepMode === 'legacy' ||
           (!currentAssignment &&
             (billingStepMode !== 'available' || values.billingChoice === 'later'));
+        const savedBillingId = linksBilling ? '' : values.externalBillingId;
         const payload = buildTenantUpdatePayload(
           linksBilling ? { ...values, externalBillingId: '' } : values,
-          originalValues,
+          { ...originalValues, externalBillingId: persistedBillingId },
           includeExternalBillingId || linksBilling,
         );
         if (Object.keys(payload.spec ?? {}).length > 0) {
           await updateTenant({ object: { id: tenant.id, ...payload } });
+          if (payload.spec !== undefined && 'externalBillingId' in payload.spec) {
+            persistedBillingIdRef.current = savedBillingId;
+          }
         }
 
         if (confirmedAssignment) {
@@ -377,10 +386,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
         if (linksBilling && !currentAssignment) {
           warning = await createAssignmentForTenant(tenant.id, values.billingAccountId);
           if (warning && clearsManualBillingId) {
-            const restoreError = await restoreManualBillingId(
-              tenant.id,
-              originalValues.externalBillingId,
-            );
+            const restoreError = await restoreManualBillingId(tenant.id, persistedBillingId);
             if (restoreError) {
               setBillingLinkError(restoreError);
               return;

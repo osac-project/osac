@@ -1711,4 +1711,50 @@ describe('TenantWizard billing on edit', () => {
     expect(screen.getByText(/could not be restored/)).toHaveTextContent('A00078421');
     expect(mockNavigate).not.toHaveBeenCalled();
   });
+
+  it('writes the stored manual billing ID again when the owner saves it after a failed restore', async () => {
+    let restoreAttempts = 0;
+    const onUpdate = vi.fn((request: TenantsUpdateRequest): TenantsUpdateResponse => {
+      if (request.object?.spec?.externalBillingId) {
+        restoreAttempts += 1;
+        if (restoreAttempts === 1) {
+          throw new ConnectError('restore refused', Code.PermissionDenied);
+        }
+      }
+      return { object: tenant } as unknown as TenantsUpdateResponse;
+    });
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount] }),
+        onTenantBillingAssignmentsList: () => ({ items: [] }),
+        onTenantUpdate: onUpdate,
+        onTenantBillingAssignmentCreate: () => {
+          throw new ConnectError('provider refused', Code.Unavailable);
+        },
+      },
+      'billing',
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await chooseAccount(user, 'Current account');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    // The first save cleared the stored ID; the failed link could not restore it.
+    expect(await screen.findByText('Billing account not linked')).toBeInTheDocument();
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+
+    // Keeping the original ID and choosing to set up billing later must write it back.
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await user.click(await screen.findByRole('radio', { name: /Set up billing later/ }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/admin/tenants'));
+    expect(onUpdate).toHaveBeenCalledTimes(3);
+    const retry = onUpdate.mock.calls[2][0];
+    expect(retry.object?.spec?.externalBillingId).toBe('A00078421');
+    expect(retry.updateMask?.paths).toEqual(['spec.external_billing_id']);
+  });
 });

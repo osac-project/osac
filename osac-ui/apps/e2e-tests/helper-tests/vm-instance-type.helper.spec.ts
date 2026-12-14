@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { type Page, expect, test } from '@playwright/test';
 
 import { selectOption } from '../../../libs/test-utils/src/general/form_controls';
 import {
@@ -44,30 +44,70 @@ test('selects the exact resize target in the modal menu', async ({ page }) => {
   expect(await page.evaluate(() => localStorage.getItem('selected'))).toBe('target');
 });
 
+const gpu = { count: 1, resourceName: 'nvidia.com/A100' };
+const compatibleTypes = [
+  { name: 'gpu-small', vcpus: 2, memoryGib: 4, gpu },
+  { name: 'gpu-medium', vcpus: 4, memoryGib: 8, gpu },
+];
+
+const setupGpuResizeDialog = async (
+  page: Page,
+  escapeClosesDialog: boolean,
+  smallSizing = '2 vCPUs · 4 GiB · 1 GPU (nvidia.com/A100)',
+): Promise<void> => {
+  await page.setContent(`
+    <dl><div><dt>Instance type</dt><dd><button id="edit-button"></button></dd></div></dl>
+    <div id="edit" role="dialog" aria-label="Edit instance type" hidden>
+      <p>GPU configuration cannot change during resize</p>
+      <input role="combobox">
+      <button id="cancel">Cancel</button>
+      <button id="save">Save</button>
+    </div>
+    <div id="options" role="listbox" hidden>
+      <div role="option"><span>gpu-small</span><span>${smallSizing}</span></div>
+      <div role="option"><span>gpu-medium</span><span>4 vCPUs · 8 GiB · 1 GPU (nvidia.com/A100)</span></div>
+    </div>
+  `);
+  await page.evaluate((closeDialog) => {
+    const dialog = document.querySelector<HTMLElement>('#edit');
+    const menu = document.querySelector<HTMLElement>('#options');
+    if (!dialog || !menu) {
+      throw new Error('GPU resize fixture is missing its dialog or menu.');
+    }
+    document.querySelector('#edit-button')?.addEventListener('click', () => {
+      dialog.hidden = false;
+    });
+    document.querySelector('[role="combobox"]')?.addEventListener('click', () => {
+      menu.hidden = false;
+    });
+    document.querySelector('[role="combobox"]')?.addEventListener('keydown', (event) => {
+      if ((event as KeyboardEvent).key === 'Escape') {
+        menu.hidden = true;
+        if (closeDialog) {
+          dialog.remove();
+        }
+      }
+    });
+    document.querySelector('#cancel')?.addEventListener('click', () => dialog.remove());
+    document.querySelector('#save')?.addEventListener('click', () => {
+      document.body.dataset.saved = 'true';
+    });
+  }, escapeClosesDialog);
+};
+
 for (const escapeClosesDialog of [false, true]) {
   test(`checks GPU options without saving (Escape closes dialog: ${escapeClosesDialog})`, async ({
     page,
   }) => {
-    await page.setContent(`<dl><div><dt>Instance type</dt><dd><button aria-label="" onclick="document.getElementById('edit').hidden = false"></button></dd></div></dl>
-    <div id="edit" role="dialog" aria-label="Edit instance type" hidden>
-      <p>GPU configuration cannot change during resize</p>
-      <input role="combobox" onclick="document.getElementById('options').hidden = false" onkeydown="if(event.key === 'Escape' && ${escapeClosesDialog}) document.getElementById('edit').remove()">
-      <button onclick="document.getElementById('edit').remove()">Cancel</button>
-      <button onclick="window.saved = true">Save</button>
-    </div>
-    <div id="options" role="listbox" hidden>
-      <div role="option"><span>gpu-small</span><span>2 vCPUs · 4 GiB · 1 GPU (nvidia.com/A100)</span></div>
-      <div role="option"><span>gpu-medium</span><span>4 vCPUs · 8 GiB · 1 GPU (nvidia.com/A100)</span></div>
-    </div>`);
-    const gpu = { count: 1, resourceName: 'nvidia.com/A100' };
-    await expectGpuResizeOptions(
-      page,
-      [
-        { name: 'gpu-small', vcpus: 2, memoryGib: 4, gpu },
-        { name: 'gpu-medium', vcpus: 4, memoryGib: 8, gpu },
-      ],
-      ['gpu-incompatible'],
-    );
-    expect(await page.evaluate(() => 'saved' in window)).toBe(false);
+    await setupGpuResizeDialog(page, escapeClosesDialog);
+    await expectGpuResizeOptions(page, compatibleTypes, ['gpu-incompatible']);
+    await expect(page.locator('body')).not.toHaveAttribute('data-saved');
   });
 }
+
+test('rejects GPU option sizing that only contains the expected numbers', async ({ page }) => {
+  await setupGpuResizeDialog(page, false, '12 vCPUs · 64 GiB · 11 GPU (nvidia.com/A100)');
+  await expect(
+    expectGpuResizeOptions(page, compatibleTypes, ['gpu-incompatible']),
+  ).rejects.toThrow();
+});

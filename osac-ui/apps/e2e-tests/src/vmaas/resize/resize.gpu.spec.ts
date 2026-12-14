@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
+import { cleanupGpuResizeResources } from './resize.gpu.cleanup';
 import { expectOsacCommandSucceeded, runOsacCommand } from '../../../../../libs/osac-cli/src/cli';
 import { expectComputeInstanceDeleted } from '../../../../../libs/osac-cli/src/compute_instance';
 import { openAndLogin } from '../../../../../libs/test-utils/src/general/open_and_login';
@@ -61,6 +62,7 @@ test('OSAC-7772 (TC-FR1-01, TC-FR1-04): GPU resize dropdown compatibility', asyn
   const createdTypes: string[] = [];
   let vmCreated = false;
   let quotaId: string | undefined;
+  let testError: unknown;
   try {
     await openAndLogin(
       admin,
@@ -149,40 +151,57 @@ test('OSAC-7772 (TC-FR1-01, TC-FR1-04): GPU resize dropdown compatibility', asyn
       'gpu-resize',
       'Compatible options and incompatible exclusion verified; dialog closed.',
     );
-  } finally {
-    try {
-      if (vmCreated) {
-        const deleted = await runOsacCommand([
-          '--tenant',
-          tenant,
-          'delete',
-          'computeinstance',
-          vmName,
-        ]);
-        expectOsacCommandSucceeded(deleted, 'Delete GPU resize test VM');
-        await expectComputeInstanceDeleted(tenant, vmName);
+  } catch (error) {
+    testError = error;
+  }
+
+  const cleanupErrors = await cleanupGpuResizeResources({
+    vmCreated,
+    currentType: types[0].name,
+    createdTypes,
+    deleteVm: async () => {
+      const deleted = await runOsacCommand([
+        '--tenant',
+        tenant,
+        'delete',
+        'computeinstance',
+        vmName,
+      ]);
+      expectOsacCommandSucceeded(deleted, 'Delete GPU resize test VM');
+      await expectComputeInstanceDeleted(tenant, vmName);
+    },
+    deleteType: async (name) => {
+      const existing = await runOsacCommand(['get', 'instancetype', name, '--output', 'json']);
+      expectOsacCommandSucceeded(existing, `Find GPU instance type '${name}'`);
+      const items: unknown = JSON.parse(existing.stdout);
+      if (!Array.isArray(items) || items.length > 0) {
+        const deleted = await runOsacCommand(['delete', 'instancetype', name]);
+        expectOsacCommandSucceeded(deleted, `Delete GPU instance type '${name}'`);
       }
-      for (const name of createdTypes.reverse()) {
-        const existing = await runOsacCommand(['get', 'instancetype', name, '--output', 'json']);
-        expectOsacCommandSucceeded(existing, `Find GPU instance type '${name}'`);
-        const items: unknown = JSON.parse(existing.stdout);
-        if (!Array.isArray(items) || items.length > 0) {
-          const deleted = await runOsacCommand(['delete', 'instancetype', name]);
-          expectOsacCommandSucceeded(deleted, `Delete GPU instance type '${name}'`);
-        }
+    },
+    deleteQuota: async () => {
+      if (!quotaId) {
+        return;
       }
-      if (quotaId) {
-        const response = await admin.request.post(
-          new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Delete', admin.url()).href,
-          {
-            data: { id: quotaId },
-            headers: { 'Connect-Protocol-Version': '1' },
-          },
-        );
-        expect(response.ok(), `Delete GPU quota (HTTP ${response.status()})`).toBeTruthy();
-      }
-    } finally {
-      await admin.close();
-    }
+      const response = await admin.request.post(
+        new URL('/api/fulfillment/osac.private.v1.QuotaLimits/Delete', admin.url()).href,
+        { data: { id: quotaId }, headers: { 'Connect-Protocol-Version': '1' } },
+      );
+      expect(response.ok(), `Delete GPU quota (HTTP ${response.status()})`).toBeTruthy();
+    },
+    close: () => admin.close(),
+    reportRetainedType: (name) =>
+      logProgress('gpu-resize', `Leaving instance type ${name} until VM deletion is confirmed.`),
+  });
+  if (cleanupErrors.length > 0) {
+    throw new AggregateError(
+      testError === undefined ? cleanupErrors : [testError, ...cleanupErrors],
+      'GPU resize test or cleanup failed.',
+    );
+  }
+  if (testError !== undefined) {
+    throw testError instanceof Error
+      ? testError
+      : new Error('GPU resize test failed.', { cause: testError });
   }
 });

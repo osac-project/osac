@@ -604,6 +604,43 @@ def _management_preflight(record: _ManagementRecord) -> None:
         )
 
 
+def resolve_management_egress(vip: str) -> str:
+    """Resolve the single net-node interface that carries traffic to the VIP.
+
+    A plain route lookup reports only the selected path, so the fibmatch form
+    is used: it exposes equal-cost paths across different interfaces, which
+    would make the management path ambiguous.
+    """
+    vip = _ipv4(vip, "management destination address")
+    entries = network.parse_json_object_list(
+        _run(["ip", "-j", "-4", "route", "get", "fibmatch", vip]).stdout,
+        description="management route lookup",
+    )
+    if len(entries) != 1:
+        raise ExternalIPProviderError("management route lookup is ambiguous")
+    route = entries[0]
+    multipath = route.get("multipath")
+    if isinstance(multipath, list):
+        devices = {
+            hop.get("dev") for hop in multipath if isinstance(hop, dict)
+        }
+        if len(devices) != 1 or None in devices:
+            raise ExternalIPProviderError("management route is ambiguous")
+        device = next(iter(devices))
+    else:
+        device = route.get("dev")
+    if not isinstance(device, str) or not device:
+        raise ExternalIPProviderError("management route has no egress interface")
+    if device == "lo" or route.get("type") == "local":
+        raise ExternalIPProviderError("management VIP is local to the net-node")
+    return _management_interface(device, "management egress interface")
+
+
+def preflight_management_external_ip_attachment(attachment: dict[str, Any]) -> None:
+    """Run the read-only host checks a management attach must pass first."""
+    _management_preflight(_management_record(attachment))
+
+
 def _management_route_is_owned(line: list[str], prefix: str) -> bool:
     if len(line) < 3 or line[:3] != ["ip", "route", prefix]:
         return False

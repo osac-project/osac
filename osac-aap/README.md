@@ -64,7 +64,7 @@ in SQLite by Fulfillment API ID. An ExternalIP create task returns the typed
 `ExternalIP.status.address`. Release removes the reservation. ExternalIP
 attachments receive the controller-supplied ExternalIP and destination
 snapshots without querying or patching Kubernetes. The role supports tenant
-VirtualNetwork destinations and rejects provider-management destinations. It
+VirtualNetwork destinations and provider-management destinations. It
 stores attachment state by API ID, installs whole-address DNAT and scoped host
 forwarding, then announces the ExternalIP `/32` through local FRR. Detach
 withdraws the route before removing forwarding, DNAT, and matching conntrack
@@ -72,10 +72,22 @@ entries. The provider reservation remains held until release succeeds and
 Fulfillment removes the ExternalIP record. Provider BGP peers are configured
 outside these jobs.
 
+A provider-management destination resolves its host path before any write: the
+net-node must route the management VIP through exactly one egress interface
+(checked with an IPv4 fibmatch route lookup that rejects local, missing, and
+multi-interface ambiguous paths), and the resolved path plus the tenant
+VirtualNetwork host uplinks that existed at attach time are saved with the
+attachment. Missing or ambiguous management routing is rejected before state
+or address claims change. Attach reports success only after the DNAT,
+forwarding, and installed `/32` route are verified; detach uses the saved path
+even when deployment settings changed and keeps the address claim until
+cleanup succeeds. Only the saved per-VirtualNetwork uplinks receive hairpin
+translations; VirtualNetworks created after the attach do not receive hairpin
+rules until the attachment is recreated.
+
 The physical apply and DHCP lease query paths support BMaaS. AgentlessNet's
 SecurityGroup tasks are documented physical-policy no-ops; they do not establish
-SecurityGroup policy conformance. Its ExternalIP attachment path supports
-tenant-network destinations only.
+SecurityGroup policy conformance.
 For NATGateway tasks, AAP reads the controller-supplied ExternalIP and
 VirtualNetwork snapshot and keeps the ExternalIP reservation until cleanup.
 It translates the complete immutable VirtualNetwork CIDR, excluding the saved

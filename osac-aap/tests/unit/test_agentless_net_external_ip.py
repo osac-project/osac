@@ -635,6 +635,118 @@ def test_management_preflight_rejects_a_local_management_vip(monkeypatch):
         external_ip._management_preflight(record)
 
 
+def test_resolve_management_egress_accepts_a_single_unicast_route(monkeypatch):
+    def run(command, check=True):
+        assert command == ["ip", "-j", "-4", "route", "get", "fibmatch", MANAGEMENT_VIP]
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(
+                [{"dst": "default", "dev": "eth1", "gateway": "192.0.2.1"}]
+            ),
+        )
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    assert external_ip.resolve_management_egress(MANAGEMENT_VIP) == "eth1"
+
+
+def test_resolve_management_egress_rejects_a_local_destination(monkeypatch):
+    def run(command, check=True):
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps([{"local": MANAGEMENT_VIP, "dev": "lo"}]),
+        )
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError, match="local to the net-node"
+    ):
+        external_ip.resolve_management_egress(MANAGEMENT_VIP)
+
+
+def test_resolve_management_egress_rejects_multipath_across_interfaces(monkeypatch):
+    def run(command, check=True):
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(
+                [
+                    {
+                        "multipath": [
+                            {"dev": "eth1", "gateway": "192.0.2.1"},
+                            {"dev": "eth2", "gateway": "192.0.2.2"},
+                        ]
+                    }
+                ]
+            ),
+        )
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    with pytest.raises(external_ip.ExternalIPProviderError, match="ambiguous"):
+        external_ip.resolve_management_egress(MANAGEMENT_VIP)
+
+
+def test_resolve_management_egress_accepts_multipath_on_one_interface(monkeypatch):
+    def run(command, check=True):
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(
+                [
+                    {
+                        "multipath": [
+                            {"dev": "eth1", "gateway": "192.0.2.1"},
+                            {"dev": "eth1", "gateway": "192.0.2.2"},
+                        ]
+                    }
+                ]
+            ),
+        )
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    assert external_ip.resolve_management_egress(MANAGEMENT_VIP) == "eth1"
+
+
+def test_resolve_management_egress_rejects_a_missing_egress_interface(monkeypatch):
+    def run(command, check=True):
+        return SimpleNamespace(returncode=0, stdout=json.dumps([{"dst": "default"}]))
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError, match="no egress interface"
+    ):
+        external_ip.resolve_management_egress(MANAGEMENT_VIP)
+
+
+def test_resolve_management_egress_rejects_an_ambiguous_lookup(monkeypatch):
+    def run(command, check=True):
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps([{"dev": "eth1"}, {"dev": "eth2"}]),
+        )
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    with pytest.raises(external_ip.ExternalIPProviderError, match="ambiguous"):
+        external_ip.resolve_management_egress(MANAGEMENT_VIP)
+
+
+def test_resolve_management_egress_reports_an_unreachable_destination(monkeypatch):
+    def run(command, check=True):
+        if check:
+            raise external_ip.ExternalIPProviderError("ip failed (exit status 2)")
+        return SimpleNamespace(returncode=2, stdout="")
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError, match="ip failed"
+    ):
+        external_ip.resolve_management_egress(MANAGEMENT_VIP)
+
+
 def test_management_record_rejects_a_tenant_interface_wildcard():
     attachment = management_attachment()
     attachment["provider"]["tenant_interfaces"] = ["osacvn+"]

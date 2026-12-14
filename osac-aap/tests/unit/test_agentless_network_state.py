@@ -202,6 +202,7 @@ def management_provider(**overrides):
         "host_name": "net-node-1.example.test",
         "host_interface": "eth1",
         "external_interface": "eth0",
+        "tenant_interfaces": [],
     }
     provider.update(overrides)
     return provider
@@ -233,6 +234,52 @@ def prepare_management_attachment_state(tmp_path, monkeypatch):
             ),
         )
     return store
+
+
+def _stub_management_lifecycle(monkeypatch, events):
+    """Patch the host helpers the management lifecycle drives."""
+    if events is None:
+        events = []
+
+    def record(action):
+        def stub(*args, **kwargs):
+            events.append((action, *args))
+            return False
+
+        return stub
+
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "resolve_management_egress",
+        lambda _vip: "eth1",
+    )
+    monkeypatch.setattr(
+        agentless_net_state,
+        "_verify_management_tenant_links",
+        lambda _links: [],
+    )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "preflight_management_external_ip_attachment",
+        record("preflight"),
+    )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "reconcile_management_external_ip_attachment",
+        record("reconcile"),
+    )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "delete_management_external_ip_attachment",
+        record("delete"),
+    )
+    return events
+
+
+def prepare_management_lifecycle(tmp_path, monkeypatch, *, events=None):
+    """Seed prepared management state and stub the host lifecycle helpers."""
+    store = prepare_management_attachment_state(tmp_path, monkeypatch)
+    return store, _stub_management_lifecycle(monkeypatch, events)
 
 
 def prepare_network_attachment_state(tmp_path, monkeypatch, *, ready=True):
@@ -799,6 +846,167 @@ def test_host_forwarding_drop_insertion_has_valid_iptables_argument_order(monkey
         ["-I", "FORWARD", "1", "-i", interface_pattern, "-j", "DROP"],
         ["-I", "FORWARD", "1", "-o", interface_pattern, "-j", "DROP"],
     ]
+
+
+def _stateful_forward_runner(rules, commands, links=None):
+    """Fake iptables that honors insertion positions and link listings."""
+
+    def run(command, check=True):
+        commands.append(command)
+        if command == ["ip", "-j", "link", "show"]:
+            return subprocess.CompletedProcess(
+                command, 0, stdout=json.dumps(links or []), stderr=""
+            )
+        if "-S" in command:
+            return subprocess.CompletedProcess(
+                command,
+                0,
+                stdout="-P FORWARD ACCEPT\n"
+                + "".join(f"{rule}\n" for rule in rules),
+                stderr="",
+            )
+        if command[4] == "-C":
+            expected = f"-A FORWARD {' '.join(command[6:])}"
+            return subprocess.CompletedProcess(
+                command, 0 if expected in rules else 1, stdout="", stderr=""
+            )
+        if command[4] == "-D":
+            rules.remove(f"-A FORWARD {' '.join(command[6:])}")
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+        if command[4] == "-I":
+            rules.insert(int(command[6]) - 1, f"-A FORWARD {' '.join(command[7:])}")
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    return run
+
+
+def test_first_virtual_network_places_drops_below_the_management_hook(monkeypatch):
+    interface_pattern = f"{agentless_net_state.AGENTLESS_NET_HOST_INTERFACE_PREFIX}+"
+    rules = ["-A FORWARD -j OSAC-MGMT-EXTERNAL"]
+    commands = []
+
+    monkeypatch.setattr(
+        agentless_net_state, "_run", _stateful_forward_runner(rules, commands)
+    )
+
+    assert agentless_net_state._ensure_host_forwarding_isolation() is True
+    assert rules == [
+        "-A FORWARD -j OSAC-MGMT-EXTERNAL",
+        f"-A FORWARD -o {interface_pattern} -j DROP",
+        f"-A FORWARD -i {interface_pattern} -j DROP",
+    ]
+    insertions = [command[6] for command in commands if command[4] == "-I"]
+    assert insertions == ["2", "2"]
+    assert agentless_net_state._ensure_host_forwarding_isolation() is False
+
+
+def test_recreated_virtual_network_keeps_drops_below_the_management_hook(monkeypatch):
+    interface_prefix = agentless_net_state.AGENTLESS_NET_HOST_INTERFACE_PREFIX
+    interface_pattern = f"{interface_prefix}+"
+    rules = [
+        "-A FORWARD -j OSAC-MGMT-EXTERNAL",
+        f"-A FORWARD -i {interface_pattern} -j DROP",
+        f"-A FORWARD -o {interface_pattern} -j DROP",
+    ]
+    links = [{"ifname": f"{interface_prefix}12345678h"}]
+    commands = []
+
+    monkeypatch.setattr(
+        agentless_net_state,
+        "_run",
+        _stateful_forward_runner(rules, commands, links),
+    )
+
+    links.clear()
+    assert agentless_net_state._remove_host_forwarding_isolation() is True
+    assert rules == ["-A FORWARD -j OSAC-MGMT-EXTERNAL"]
+
+    assert agentless_net_state._ensure_host_forwarding_isolation() is True
+    assert rules == [
+        "-A FORWARD -j OSAC-MGMT-EXTERNAL",
+        f"-A FORWARD -o {interface_pattern} -j DROP",
+        f"-A FORWARD -i {interface_pattern} -j DROP",
+    ]
+
+
+def test_ensure_restores_the_required_hook_order(monkeypatch):
+    interface_pattern = f"{agentless_net_state.AGENTLESS_NET_HOST_INTERFACE_PREFIX}+"
+    rules = [
+        "-A FORWARD -j OSAC-SNAT-FORWARD",
+        "-A FORWARD -j OSAC-MGMT-EXTERNAL",
+        f"-A FORWARD -i {interface_pattern} -j DROP",
+        "-A FORWARD -j OSAC-EXTERNAL",
+    ]
+    commands = []
+    monkeypatch.setattr(
+        agentless_net_state, "_run", _stateful_forward_runner(rules, commands)
+    )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "verify_external_forwarding_chain",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_nat_gateway,
+        "verify_snat_forwarding_hook",
+        lambda: None,
+    )
+
+    assert agentless_net_state._ensure_host_forwarding_isolation() is True
+    assert rules == [
+        "-A FORWARD -j OSAC-EXTERNAL",
+        "-A FORWARD -j OSAC-SNAT-FORWARD",
+        "-A FORWARD -j OSAC-MGMT-EXTERNAL",
+        f"-A FORWARD -o {interface_pattern} -j DROP",
+        f"-A FORWARD -i {interface_pattern} -j DROP",
+    ]
+
+
+def test_verify_rejects_a_hook_below_the_isolation_drops(monkeypatch):
+    interface_pattern = f"{agentless_net_state.AGENTLESS_NET_HOST_INTERFACE_PREFIX}+"
+    rules = [
+        f"-A FORWARD -i {interface_pattern} -j DROP",
+        "-A FORWARD -j OSAC-MGMT-EXTERNAL",
+        f"-A FORWARD -o {interface_pattern} -j DROP",
+    ]
+    commands = []
+    monkeypatch.setattr(
+        agentless_net_state, "_run", _stateful_forward_runner(rules, commands)
+    )
+
+    with pytest.raises(
+        StateError, match="forwarding chain hook is below host isolation rules"
+    ):
+        agentless_net_state._verify_host_forwarding_isolation()
+
+
+def test_verify_rejects_disordered_forwarding_hooks(monkeypatch):
+    interface_pattern = f"{agentless_net_state.AGENTLESS_NET_HOST_INTERFACE_PREFIX}+"
+    rules = [
+        "-A FORWARD -j OSAC-EXTERNAL",
+        "-A FORWARD -j OSAC-MGMT-EXTERNAL",
+        "-A FORWARD -j OSAC-SNAT-FORWARD",
+        f"-A FORWARD -i {interface_pattern} -j DROP",
+        f"-A FORWARD -o {interface_pattern} -j DROP",
+    ]
+    commands = []
+    monkeypatch.setattr(
+        agentless_net_state, "_run", _stateful_forward_runner(rules, commands)
+    )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "verify_external_forwarding_chain",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_nat_gateway,
+        "verify_snat_forwarding_hook",
+        lambda: None,
+    )
+
+    with pytest.raises(StateError, match="forwarding chain hooks are out of order"):
+        agentless_net_state._verify_host_forwarding_isolation()
 
 
 def test_shared_host_forwarding_rules_remain_until_last_agentless_veth_is_deleted(monkeypatch):
@@ -4125,6 +4333,477 @@ def test_management_attachment_cleanup_retains_path_and_claim(tmp_path, monkeypa
     assert reopened.release_external_ip(
         UID_THREE, EXTERNAL_IP_FULFILLMENT_ID, TENANT_ONE, POOL_UID
     )[1] is True
+
+
+def test_management_attach_lifecycle_reserves_reconciles_and_marks_ready(
+    tmp_path, monkeypatch
+):
+    store, events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+
+    ready, changed = store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+    )
+    assert changed is True
+    assert ready["phase"] == "ready"
+    assert ready["provider"] == {
+        "host_name": "net-node-1.example.test",
+        "host_interface": "eth1",
+        "external_interface": "eth0",
+        "tenant_interfaces": [],
+    }
+    kinds = [event[0] for event in events]
+    assert kinds == ["preflight", "reconcile"]
+    preflight_attachment = events[0][1]
+    assert preflight_attachment["provider"]["host_interface"] == "eth1"
+    assert store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )["phase"] == "ready"
+
+
+def test_management_attach_prepares_the_state_layout_itself(tmp_path, monkeypatch):
+    events = []
+    store = store_for(tmp_path)
+    register_external_ip_pool(store)
+    reserve_external_address(store, UID_THREE, EXTERNAL_IP_FULFILLMENT_ID)
+    _stub_management_lifecycle(monkeypatch, events)
+    assert attachment_column_notnull(store)["virtual_network_uid"] == 1
+    context = external_ip_attachment_context(store, management=True)
+
+    ready, changed = store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+    )
+    assert changed is True
+    with sqlite3.connect(store.path) as connection:
+        layout = store._attachments_layout(connection)
+    assert layout == agentless_net_state.ATTACHMENTS_MANAGEMENT_CAPABLE_LAYOUT
+    assert attachment_column_notnull(store)["virtual_network_uid"] == 0
+    assert ready["phase"] == "ready"
+
+
+def test_management_attach_retry_reuses_the_saved_path(tmp_path, monkeypatch):
+    store, events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+    )
+    events.clear()
+
+    ready, changed = store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+    )
+    assert changed is False
+    assert ready["phase"] == "ready"
+    assert ready["provider"]["host_interface"] == "eth1"
+    assert [event[0] for event in events] == ["preflight", "reconcile"]
+    preflight_attachment = events[0][1]
+    assert preflight_attachment["provider"] == ready["provider"]
+
+
+def test_management_attach_retry_rejects_a_changed_egress_route(tmp_path, monkeypatch):
+    store, events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+    )
+    events.clear()
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "resolve_management_egress",
+        lambda _vip: "eth2",
+    )
+
+    with pytest.raises(
+        agentless_net_state.RetryableStateError, match="saved egress interface"
+    ):
+        store.ensure_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context,
+            "eth0",
+            "net-node-1.example.test",
+        )
+    assert events == []
+    assert store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )["phase"] == "ready"
+
+
+def test_management_attach_retry_rejects_a_changed_net_node(tmp_path, monkeypatch):
+    store, _events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+    )
+
+    with pytest.raises(StateError, match="net-node does not match"):
+        store.ensure_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context,
+            "eth0",
+            "net-node-2.example.test",
+        )
+    with pytest.raises(StateError, match="identity does not match"):
+        store.ensure_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context,
+            "eth9",
+            "net-node-1.example.test",
+        )
+
+
+def test_management_attach_preflight_failure_writes_no_state(tmp_path, monkeypatch):
+    store, events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "preflight_management_external_ip_attachment",
+        lambda _attachment: (_ for _ in ()).throw(
+            agentless_net_state.RetryableStateError("host links are not ready")
+        ),
+    )
+
+    with pytest.raises(
+        agentless_net_state.RetryableStateError, match="host links are not ready"
+    ):
+        store.ensure_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context,
+            "eth0",
+            "net-node-1.example.test",
+        )
+    assert store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) is None
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("SELECT count(*) FROM attachments").fetchone() == (0,)
+    assert [event[0] for event in events] == []
+
+
+def test_management_attach_reconcile_failure_keeps_the_claim_and_converges(
+    tmp_path, monkeypatch
+):
+    store, events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+
+    def failing_reconcile(_attachment):
+        events.append(("reconcile",))
+        raise agentless_net_state.RetryableStateError("route did not converge")
+
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "reconcile_management_external_ip_attachment",
+        failing_reconcile,
+    )
+    with pytest.raises(
+        agentless_net_state.RetryableStateError, match="route did not converge"
+    ):
+        store.ensure_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context,
+            "eth0",
+            "net-node-1.example.test",
+        )
+    saved = store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )
+    assert saved["phase"] == "provisioning"
+    with pytest.raises(StateError, match="still has an ExternalIPAttachment"):
+        store.release_external_ip(
+            UID_THREE, EXTERNAL_IP_FULFILLMENT_ID, TENANT_ONE, POOL_UID
+        )
+
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "reconcile_management_external_ip_attachment",
+        lambda _attachment: False,
+    )
+    ready, changed = store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+    )
+    assert changed is True
+    assert ready["phase"] == "ready"
+    assert ready["provider"] == saved["provider"]
+
+
+def test_management_attach_rejects_tenant_contexts(tmp_path, monkeypatch):
+    store, _events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store)
+
+    with pytest.raises(StateError, match="tenant state actions"):
+        store.ensure_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context,
+            "eth0",
+            "net-node-1.example.test",
+        )
+    with pytest.raises(StateError, match="tenant state actions"):
+        store.delete_management_external_ip_attachment(
+            ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, context
+        )
+
+
+def test_management_attach_check_mode_writes_no_state(tmp_path, monkeypatch):
+    store, events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    original_database = store.path.read_bytes()
+
+    predicted, changed = store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+        check_mode=True,
+    )
+    assert changed is True
+    assert predicted["phase"] == "provisioning"
+    assert predicted["provider"]["host_interface"] == "eth1"
+    assert store.path.read_bytes() == original_database
+    assert store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) is None
+    assert [event[0] for event in events] == ["preflight"]
+
+
+def test_management_attach_cannot_resurrect_a_deleted_attachment(
+    tmp_path, monkeypatch
+):
+    store, _events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+    )
+    assert (
+        store.delete_management_external_ip_attachment(
+            ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, context
+        )
+        is True
+    )
+
+    with pytest.raises(StateError, match="was deleted"):
+        store.ensure_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context,
+            "eth0",
+            "net-node-1.example.test",
+        )
+
+
+def test_management_detach_uses_the_saved_path_without_resolving(tmp_path, monkeypatch):
+    store, events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+    )
+    events.clear()
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "resolve_management_egress",
+        lambda _vip: pytest.fail("detach must not resolve the management route"),
+    )
+
+    assert (
+        store.delete_management_external_ip_attachment(
+            ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, context
+        )
+        is True
+    )
+    assert [event[0] for event in events] == ["delete"]
+    deleted_attachment = events[0][1]
+    assert deleted_attachment["provider"]["host_interface"] == "eth1"
+    assert store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) is None
+    with sqlite3.connect(store.path) as connection:
+        tombstone = connection.execute(
+            "SELECT tenant_id FROM deleted_resources WHERE kind = ? AND uid = ?",
+            ("ExternalIPAttachment", ATTACHMENT_UID),
+        ).fetchone()
+    assert tombstone == (TENANT_ONE,)
+
+
+def test_management_detach_cleanup_failure_retains_the_claim_and_converges(
+    tmp_path, monkeypatch
+):
+    store, events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+    )
+    events.clear()
+
+    def failing_delete(_attachment):
+        events.append(("delete",))
+        raise agentless_net_state.RetryableStateError("route remains after withdrawal")
+
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "delete_management_external_ip_attachment",
+        failing_delete,
+    )
+    with pytest.raises(
+        agentless_net_state.RetryableStateError,
+        match="route remains after withdrawal",
+    ):
+        store.delete_management_external_ip_attachment(
+            ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, context
+        )
+    saved = store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )
+    assert saved["phase"] == "deleting"
+    with pytest.raises(StateError, match="still has an ExternalIPAttachment"):
+        store.release_external_ip(
+            UID_THREE, EXTERNAL_IP_FULFILLMENT_ID, TENANT_ONE, POOL_UID
+        )
+
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "delete_management_external_ip_attachment",
+        lambda _attachment: False,
+    )
+    assert (
+        store.delete_management_external_ip_attachment(
+            ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, context
+        )
+        is True
+    )
+    assert store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) is None
+    assert (
+        store.release_external_ip(
+            UID_THREE, EXTERNAL_IP_FULFILLMENT_ID, TENANT_ONE, POOL_UID
+        )[1]
+        is True
+    )
+
+
+def test_management_detach_without_saved_state_only_tombstones(tmp_path, monkeypatch):
+    store, events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "delete_management_external_ip_attachment",
+        lambda _attachment: pytest.fail("no row means no host cleanup"),
+    )
+
+    assert (
+        store.delete_management_external_ip_attachment(
+            ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, context
+        )
+        is False
+    )
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("SELECT count(*) FROM attachments").fetchone() == (0,)
+        tombstone = connection.execute(
+            "SELECT tenant_id FROM deleted_resources WHERE kind = ? AND uid = ?",
+            ("ExternalIPAttachment", ATTACHMENT_UID),
+        ).fetchone()
+    assert tombstone == (TENANT_ONE,)
+    with pytest.raises(StateError, match="was deleted"):
+        store.ensure_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context,
+            "eth0",
+            "net-node-1.example.test",
+        )
+
+
+def test_management_attach_saves_verified_tenant_uplinks(tmp_path, monkeypatch):
+    store, events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    virtual_network = ensure_virtual_network(store, UID_ONE, "10.0.0.0/16")
+    seen = {}
+
+    def verify(links):
+        seen["links"] = links
+        return [link[1] for link in links]
+
+    monkeypatch.setattr(
+        agentless_net_state, "_verify_management_tenant_links", verify
+    )
+    context = external_ip_attachment_context(store, management=True)
+
+    ready, _changed = store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+    )
+    host_interface = virtual_network["uplink"]["host_interface"]
+    assert seen["links"] == [(UID_ONE, host_interface)]
+    assert ready["provider"]["tenant_interfaces"] == [host_interface]
+    preflight_attachment = events[0][1]
+    assert preflight_attachment["provider"]["tenant_interfaces"] == [host_interface]
 
 
 def test_management_attachment_does_not_pin_tenant_resources(tmp_path, monkeypatch):

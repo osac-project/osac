@@ -27,10 +27,8 @@ const account = (id: string, displayName?: string, state = BillingAccountState.A
   create(BillingAccountSchema, { id, status: { displayName, state } });
 
 describe('BILLING_ACCOUNT_LIST_FILTER', () => {
-  it('asks the server for named accounts and active accounts', () => {
-    expect(BILLING_ACCOUNT_LIST_FILTER).toBe(
-      '(this.status.display_name != "" || this.status.state == 1)',
-    );
+  it('asks the server only for named accounts', () => {
+    expect(BILLING_ACCOUNT_LIST_FILTER).toBe('this.status.display_name != ""');
   });
 });
 

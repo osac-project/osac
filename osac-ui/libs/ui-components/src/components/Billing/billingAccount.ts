@@ -9,10 +9,7 @@ import {
 import { cel } from '../../api/cel';
 
 export const BILLING_ACCOUNT_LIST_FILTER = cel<BillingAccount>((filter) =>
-  filter.or(
-    filter.field('status.displayName').notEquals(''),
-    filter.field('status.state').equals(BillingAccountState.ACTIVE),
-  ),
+  filter.field('status.displayName').notEquals(''),
 );
 
 export const billingAccountDisplayName = (account: BillingAccount, t: TFunction): string =>

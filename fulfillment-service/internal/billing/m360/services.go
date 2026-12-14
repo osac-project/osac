@@ -146,6 +146,7 @@ func (a *adapter) ListServiceRateCardCurrencies(ctx context.Context, svc billing
 	return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
 }
 
+// validCurrencyCode reports whether value is exactly three ASCII uppercase letters.
 func validCurrencyCode(value string) bool {
 	if len(value) != 3 {
 		return false

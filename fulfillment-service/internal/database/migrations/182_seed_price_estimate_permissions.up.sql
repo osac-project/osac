@@ -7,8 +7,7 @@
 --   http://www.apache.org/licenses/LICENSE-2.0
 --
 
--- Grant tenants the price estimate action. authz.rego was removed in favor of DB-backed Role permissions
--- (OSAC-6936), so the grant that used to live in client_permission_methods moves here.
+-- Grant the price estimate action to the shared and system tenants.
 with additions (id, tenant, service, methods) as (
   values
     (

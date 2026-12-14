@@ -69,7 +69,7 @@ func (b *PriceEstimatesServerBuilder) SetTenancyLogic(value auth.TenancyLogic) *
 	return b
 }
 
-// SetMetricsRegisterer sets the registerer used by the underlying DAOs.
+// SetMetricsRegisterer sets the registerer forwarded to the private delegate.
 func (b *PriceEstimatesServerBuilder) SetMetricsRegisterer(value prometheus.Registerer) *PriceEstimatesServerBuilder {
 	b.metricsRegisterer = value
 	return b

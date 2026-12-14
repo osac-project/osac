@@ -110,7 +110,7 @@ func (s *PriceEstimatesServer) Create(ctx context.Context,
 	if request == nil {
 		return nil, status.Error(codes.InvalidArgument, "request is required")
 	}
-	tenantID, err := authorizedEstimateTenant(ctx, request.GetTenantId())
+	tenantID, err := s.authorizedTenant(ctx, request.GetTenantId())
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +130,8 @@ func (s *PriceEstimatesServer) Create(ctx context.Context,
 	return publicv1.PriceEstimatesCreateResponse_builder{Object: object}.Build(), nil
 }
 
-func authorizedEstimateTenant(ctx context.Context, requested string) (string, error) {
+// authorizedTenant: universal callers must name tenant_id, finite callers may only repeat their own, others are denied.
+func (s *PriceEstimatesServer) authorizedTenant(ctx context.Context, requested string) (string, error) {
 	subject := auth.SubjectFromContext(ctx)
 	if !subject.Tenants.Finite() {
 		if requested == "" {

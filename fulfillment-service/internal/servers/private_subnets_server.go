@@ -230,6 +230,14 @@ func (s *PrivateSubnetsServer) validateSubnet(ctx context.Context, subnet *priva
 	if spec == nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "subnet spec is mandatory")
 	}
+	if spec.GetIpv4AddressAssignment() == privatev1.SubnetIPv4AddressAssignment_SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"spec.ipv4_address_assignment: static addressing is not supported yet")
+	}
+	if len(spec.GetIpv4HostRoutes()) > 0 {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"spec.ipv4_host_routes: host routes are not supported yet")
+	}
 	if spec.GetIpv4Cidr() == "" {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.ipv4_cidr' is required and must be a canonical IPv4 CIDR")

@@ -240,6 +240,10 @@ func (s *PrivateVirtualNetworksServer) Signal(ctx context.Context,
 // lock, so a concurrent pool create can't overlap it), the prefix limit, and the excluded and pool ranges.
 func (s *PrivateVirtualNetworksServer) validateVirtualNetwork(ctx context.Context,
 	vn *privatev1.VirtualNetwork) error {
+	if vn.GetSpec().GetInterfaceRole() == privatev1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
+			"spec.interface_role: VirtualNetworks with interface role secondary are not supported yet")
+	}
 	cidr := vn.GetSpec().GetIpv4Cidr()
 	if cidr == "" {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,

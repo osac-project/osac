@@ -94,6 +94,34 @@ message SubnetSpec {
   // Reserved field numbers for removed fields (do not reuse).
   reserved 3;
   reserved "ipv6_cidr";
+
+  // How VM interfaces on this Subnet get their IPv4 address. Immutable after creation. Unspecified is stored as
+  // DHCP. Static addressing is only for Subnets of a VirtualNetwork with interface role secondary.
+  SubnetIPv4AddressAssignment ipv4_address_assignment = 4 [
+    (google.api.field_behavior) = IMMUTABLE,
+    (buf.validate.field).enum = {defined_only: true}
+  ];
+
+  // Destination CIDRs that a guest reaches through the Subnet's gateway. Immutable after creation. Only with
+  // static addressing.
+  repeated string ipv4_host_routes = 5 [(google.api.field_behavior) = IMMUTABLE];
+}
+
+// How VM interfaces on a Subnet get their IPv4 address.
+//
+// Buf derives the expected value prefix SUBNET_I_PV4_ from the enum name; the values keep the readable IPV4 spelling.
+enum SubnetIPv4AddressAssignment {
+  // Not specified; stored as DHCP.
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  SUBNET_IPV4_ADDRESS_ASSIGNMENT_UNSPECIFIED = 0;
+
+  // The address is served by DHCP.
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  SUBNET_IPV4_ADDRESS_ASSIGNMENT_DHCP = 1;
+
+  // The tenant sets the address of each interface in its network attachment.
+  // buf:lint:ignore ENUM_VALUE_PREFIX
+  SUBNET_IPV4_ADDRESS_ASSIGNMENT_STATIC = 2;
 }
 
 // Represents the current operational state of a Subnet.

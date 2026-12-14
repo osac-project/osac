@@ -27,6 +27,9 @@ message ComputeNetworkAttachment {
 
   // References to SecurityGroups for this NIC; each must be READY and belong to the same VirtualNetwork as subnet.
   repeated SecurityGroupLocalReference security_groups = 2;
+
+  // IPv4 address of this interface, set by the tenant. Only for a Subnet with static addressing.
+  optional string ipv4_address = 3;
 }
 
 // Reference to a StorageTier resource.

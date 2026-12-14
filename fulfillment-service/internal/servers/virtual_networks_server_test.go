@@ -15,6 +15,8 @@ package servers
 
 import (
 	"fmt"
+
+	"buf.build/go/protovalidate"
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -263,6 +265,33 @@ var _ = Describe("Virtual networks server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := getResponse.GetObject()
 			Expect(object.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+		})
+
+		It("rejects an undefined interface role at validation", func() {
+			validator, err := protovalidate.New()
+			Expect(err).ToNot(HaveOccurred())
+			object := publicv1.VirtualNetwork_builder{
+				Spec: publicv1.VirtualNetworkSpec_builder{
+					Ipv4Cidr:      new("10.9.0.0/16"),
+					InterfaceRole: publicv1.VirtualNetworkInterfaceRole(99),
+				}.Build(),
+			}.Build()
+			Expect(validator.Validate(object)).ToNot(Succeed())
+		})
+
+		It("rejects interface role secondary until it is supported", func() {
+			_, err := publicServer.Create(ctx, publicv1.VirtualNetworksCreateRequest_builder{
+				Object: publicv1.VirtualNetwork_builder{
+					Metadata: publicv1.Metadata_builder{Name: "primary-vn"}.Build(),
+					Spec: publicv1.VirtualNetworkSpec_builder{
+						Ipv4Cidr:      new("10.5.0.0/16"),
+						InterfaceRole: publicv1.VirtualNetworkInterfaceRole_VIRTUAL_NETWORK_INTERFACE_ROLE_SECONDARY,
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(err.Error()).To(ContainSubstring(
+				"VirtualNetworks with interface role secondary are not supported yet"))
 		})
 
 		It("Public Create without network_class when no singleton exists returns InvalidArgument", func() {

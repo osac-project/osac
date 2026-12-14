@@ -46,8 +46,8 @@ message ComputeInstance {
 message ComputeInstanceSpec {
   option (buf.validate.message).cel = {
     id: "compute_instance_single_attachment"
-    message: "at most one network attachment is supported"
-    expression: "this.network_attachments.size() <= 1"
+    message: "at most eight network attachments are supported"
+    expression: "this.network_attachments.size() <= 8"
   };
 
   // Reference to the compute instance template. Either `template` or `catalog_item` is required on create.
@@ -148,8 +148,8 @@ message ComputeInstanceSpec {
   reserved "subnet", "security_groups";
 
   // Optional. Clients may omit this field or send an empty list to request
-  // the tenant's default Subnet and SecurityGroup. At most one network
-  // attachment is accepted. The complete attachment, including Subnet and
+  // the tenant's default Subnet and SecurityGroup. The server currently accepts
+  // at most one network attachment. The complete attachment, including Subnet and
   // SecurityGroup references, is immutable after creation.
   repeated ComputeNetworkAttachment network_attachments = 14 [(google.api.field_behavior) = IMMUTABLE];
 

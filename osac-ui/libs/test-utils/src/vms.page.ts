@@ -326,9 +326,29 @@ export const expectGpuResizeOptions = async (
   compatible: readonly (VmResizeTarget & { gpu: { count: number; resourceName: string } })[],
   incompatibleNames: readonly string[],
 ): Promise<void> => {
+  const selectorListResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname.endsWith('/osac.private.v1.InstanceTypes/List'),
+  );
   await instanceTypeEditButton(page).click({ timeout: 15_000 });
   const dialog = page.getByRole('dialog', { name: 'Edit instance type' });
   await expect(dialog).toContainText('GPU configuration cannot change during resize');
+  const listResponse = await selectorListResponse;
+  expect(
+    listResponse.ok(),
+    `Instance type selector list request failed (HTTP ${listResponse.status()}).`,
+  ).toBeTruthy();
+  const listBody = (await listResponse.json()) as {
+    items?: { metadata?: { name?: string } }[];
+  };
+  const fetchedNames = (listBody.items ?? []).map((item) => item.metadata?.name);
+  for (const name of [...compatible.map(({ name }) => name), ...incompatibleNames]) {
+    expect(
+      fetchedNames,
+      `Instance type '${name}' was not returned by the selector list request; its absence from the menu would not prove GPU filtering.`,
+    ).toContain(name);
+  }
   await dialog.getByRole('combobox').click();
   for (const type of compatible) {
     const option = page

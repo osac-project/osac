@@ -633,7 +633,7 @@ var _ = Describe("Public volumes API", Label("area:storage"), func() {
 			"creation_timestamp": true, "deletion_timestamp": true,
 			"creator": true, "tenant": true, "name": true,
 			"labels": true, "annotations": true, "version": true,
-			"project": true,
+			"project": true, "description": true,
 		}
 		approvedSpecFields := map[string]bool{
 			"storage_tier": true, "size_gib": true, "access_mode": true,

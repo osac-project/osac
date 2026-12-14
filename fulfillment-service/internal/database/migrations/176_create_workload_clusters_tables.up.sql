@@ -24,6 +24,7 @@ create table workload_clusters (
   project ltree not null default ''::ltree,
   labels jsonb not null default '{}'::jsonb,
   annotations jsonb not null default '{}'::jsonb,
+  description text,
   data jsonb not null,
   version integer not null default 0
 );
@@ -39,6 +40,7 @@ create table archived_workload_clusters (
   project ltree not null default ''::ltree,
   labels jsonb not null default '{}'::jsonb,
   annotations jsonb not null default '{}'::jsonb,
+  description text,
   data jsonb not null,
   version integer not null default 0
 );

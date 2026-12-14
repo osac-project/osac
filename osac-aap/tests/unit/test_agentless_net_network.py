@@ -639,3 +639,98 @@ def test_network_worker_uses_configured_service_account():
     ))
 
     assert pod["spec"]["serviceAccountName"] == "customer-aap-sa"
+
+
+class ChainReadError(agentless_net_network.NetworkCommandError):
+    """A caller-specific error type must not be replaced by the generic one."""
+
+
+@pytest.mark.parametrize(
+    "error_type", [agentless_net_network.NetworkCommandError, ChainReadError]
+)
+def test_ensure_shared_chain_stops_when_the_parent_read_fails(error_type):
+    commands = []
+
+    def run(command, check=True):
+        commands.append(command)
+        if command[-2:] == ["-S", "mgmt"]:
+            return completed(command, returncode=1)
+        if command[-2:] == ["-S", "FORWARD"]:
+            return completed(command, returncode=1)
+        return completed(command)
+
+    with pytest.raises(error_type, match="could not read") as failure:
+        agentless_net_network.ensure_shared_chain(
+            run, "filter", "FORWARD", "mgmt", error_type=error_type
+        )
+    assert type(failure.value) is error_type
+    assert not any("-I" in command for command in commands)
+
+
+def test_ensure_shared_chain_repositions_without_a_second_parent_read():
+    commands = []
+    parent_reads = 0
+
+    def run(command, check=True):
+        nonlocal parent_reads
+        commands.append(command)
+        if command[-2:] == ["-S", "mgmt"]:
+            return completed(command)
+        if command[-2:] == ["-S", "FORWARD"]:
+            parent_reads += 1
+            return completed(
+                command,
+                stdout=(
+                    "-A FORWARD -j mgmt\n"
+                    "-A FORWARD -j ANCHOR\n"
+                ),
+            )
+        return completed(command)
+
+    changed = agentless_net_network.ensure_shared_chain(
+        run,
+        "filter",
+        "FORWARD",
+        "mgmt",
+        anchor_chains=["ANCHOR"],
+    )
+
+    assert changed is True
+    assert parent_reads == 1
+    assert [
+        "iptables", "-w", "-t", "filter", "-D", "FORWARD", "-j", "mgmt"
+    ] in commands
+    assert [
+        "iptables", "-w", "-t", "filter", "-I", "FORWARD", "2", "-j", "mgmt"
+    ] in commands
+
+
+def test_ensure_shared_chain_places_management_after_snat_then_external():
+    commands = []
+
+    def run(command, check=True):
+        commands.append(command)
+        if command[-2:] == ["-S", "mgmt"]:
+            return completed(command)
+        if command[-2:] == ["-S", "FORWARD"]:
+            return completed(
+                command,
+                stdout=(
+                    "-A FORWARD -j OSAC-EXTERNAL\n"
+                    "-A FORWARD -j OSAC-SNAT-FORWARD\n"
+                ),
+            )
+        return completed(command)
+
+    changed = agentless_net_network.ensure_shared_chain(
+        run,
+        "filter",
+        "FORWARD",
+        "mgmt",
+        anchor_chains=["OSAC-SNAT-FORWARD", "OSAC-EXTERNAL"],
+    )
+
+    assert changed is True
+    assert [
+        "iptables", "-w", "-t", "filter", "-I", "FORWARD", "3", "-j", "mgmt"
+    ] in commands

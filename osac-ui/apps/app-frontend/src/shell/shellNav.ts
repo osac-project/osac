@@ -55,6 +55,7 @@ const getAdminNav = (t: TFunction): NavRow[] => [
     children: [
       { kind: 'link', id: 'tenant', label: t('Tenants'), path: '/admin/tenants' },
       { kind: 'link', id: 'quotas', label: t('Quotas'), path: '/admin/quotas' },
+      { kind: 'link', id: 'billing', label: t('Billing'), path: '/admin/billing' },
     ],
   },
   {

@@ -26,6 +26,7 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
+	"github.com/osac-project/osac/fulfillment-service/internal/billing/pricing"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
 	"github.com/osac-project/osac/fulfillment-service/internal/servers"
@@ -45,6 +46,7 @@ type ResourceServerDeps struct {
 	ControllerOAuthIssuer   string
 	MetricsRegisterer       prometheus.Registerer
 	BillingProvider         *billing.Provider
+	CatalogOptions          pricing.CatalogOptions
 	HubScheme               *runtime.Scheme
 	SecretStore             vault.SecretStore
 	TierResolver            servers.TierResolverFunc
@@ -131,13 +133,19 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 	var privateModelsServer *servers.PrivateModelsServer
 	var privatePlacementClustersServer *servers.PrivatePlacementClustersServer
 
-	catalogPricing, err := servers.NewCatalogPricing().
-		SetLogger(deps.Logger).
-		SetProvider(deps.BillingProvider).
-		SetMetricsRegisterer(deps.MetricsRegisterer).
-		Build()
-	if err != nil {
-		return nil, fmt.Errorf("failed to create catalog pricing: %w", err)
+	// The catalog pricing component serves only the catalog servers, so it is built only when one of them is enabled.
+	var catalogPricing *servers.CatalogPricing
+	if deps.Services.CaaS || deps.Services.VMaaS {
+		var err error
+		catalogPricing, err = servers.NewCatalogPricing().
+			SetLogger(deps.Logger).
+			SetProvider(deps.BillingProvider).
+			SetCatalogOptions(deps.CatalogOptions).
+			SetMetricsRegisterer(deps.MetricsRegisterer).
+			Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create catalog pricing: %w", err)
+		}
 	}
 
 	// CaaS: public cluster templates and catalog items

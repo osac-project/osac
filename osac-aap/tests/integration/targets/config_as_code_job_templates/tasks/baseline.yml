@@ -11,6 +11,8 @@
 #   - the networking templates run outside every workflow;
 #   - the role's own launch-policy guard accepts the shipped templates and
 #     rejects a networking template that drops ask_labels_on_launch.
+#   - the project is force-synced only outside Controller (the install/upgrade
+#     bootstrap job), and the old 10-minute sync schedule is removed.
 # Renders vars/controller.yml with a test prefix; no AAP controller is involved.
 - name: Config-as-code networking job templates
   hosts: localhost
@@ -263,3 +265,27 @@
         fail_msg: >-
           validate_launch_policy.yml accepted {{ aap_prefix }}-create-subnet with ask_labels_on_launch=false;
           it must reject networking templates without launch labels
+
+    - name: Verify the bootstrap job forces a project sync
+      vars:
+        aap_bootstrap: true
+      ansible.builtin.assert:
+        that:
+          - (controller_projects | selectattr('name', 'equalto', aap_prefix) | first).update_project | bool
+          - not (controller_projects | selectattr('name', 'equalto', aap_prefix) | first).scm_update_on_launch
+        fail_msg: >-
+          The bootstrap job (aap_bootstrap=true) must force a project sync and must not sync on launch.
+
+    - name: Verify other config-as-code runs do not force a project sync
+      ansible.builtin.assert:
+        that:
+          - not ((controller_projects | selectattr('name', 'equalto', aap_prefix) | first).update_project | bool)
+        fail_msg: >-
+          A config-as-code run without aap_bootstrap (the hourly job) must not force a project sync.
+
+    - name: Verify no schedule syncs the project
+      ansible.builtin.assert:
+        that:
+          - controller_schedules | selectattr('unified_job_template', 'equalto', aap_prefix) | list == []
+        fail_msg: >-
+          No schedule may sync the {{ aap_prefix }} project: it syncs only on install and upgrade.

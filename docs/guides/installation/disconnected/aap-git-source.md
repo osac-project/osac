@@ -149,7 +149,7 @@ Reference `git://` source:
 ```bash
 (
   : "${AAP_COMMIT:?Set AAP_COMMIT to the full chart-derived commit before this probe}"
-  scratch=$(mktemp -d)
+  scratch=$(mktemp -d) || exit 1
   trap 'rm -rf "$scratch"' EXIT
   git -C "$scratch" init -q
   git -C "$scratch" fetch git://<bastion-internal-ip>:9418/osac.git "$AAP_COMMIT"
@@ -162,7 +162,7 @@ Production HTTPS source (unauthenticated read-only endpoint):
 (
   : "${AAP_COMMIT:?Set AAP_COMMIT to the full chart-derived commit before this probe}"
   : "${AAP_PROJECT_GIT_URI:?Set the full projectGitUri returned in the handoff}"
-  scratch=$(mktemp -d)
+  scratch=$(mktemp -d) || exit 1
   trap 'rm -rf "$scratch"' EXIT
   git -C "$scratch" init -q
   git -C "$scratch" fetch "$AAP_PROJECT_GIT_URI" "$AAP_COMMIT"
@@ -207,7 +207,7 @@ cluster context with the control-plane EE CA trust:
 (
   : "${AAP_COMMIT:?Set AAP_COMMIT to the full chart-derived commit before this probe}"
   : "${AAP_PROJECT_GIT_URI:?Set the full projectGitUri returned in the handoff}"
-  scratch=$(mktemp -d)
+  scratch=$(mktemp -d) || exit 1
   trap 'rm -rf "$scratch"' EXIT
   git -C "$scratch" init -q
   git -C "$scratch" fetch "$AAP_PROJECT_GIT_URI" "$AAP_COMMIT"

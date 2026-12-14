@@ -183,6 +183,28 @@ func (s *secretsServer) Delete(_ context.Context, request *privatev1.SecretsDele
 	return nil, status.Error(codes.NotFound, "secret not found")
 }
 
+// stubSecretsClient returns canned Secrets regardless of the request filter,
+// simulating daemon-side state that contradicts the query.
+type stubSecretsClient struct {
+	privatev1.SecretsClient
+	items []*privatev1.Secret
+}
+
+func (s *stubSecretsClient) List(context.Context, *privatev1.SecretsListRequest, ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+	return privatev1.SecretsListResponse_builder{
+		Items: s.items, Total: int32(len(s.items)), Size: int32(len(s.items)),
+	}.Build(), nil
+}
+
+func (s *stubSecretsClient) Get(_ context.Context, request *privatev1.SecretsGetRequest, _ ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
+	for _, item := range s.items {
+		if item.GetId() == request.GetId() {
+			return privatev1.SecretsGetResponse_builder{Object: item}.Build(), nil
+		}
+	}
+	return nil, status.Error(codes.NotFound, "secret not found")
+}
+
 var _ = Describe("Service-account reconciler", func() {
 	const (
 		accountID         = "66ab2c29-e08c-43b3-8519-172b55630ada"
@@ -195,6 +217,7 @@ var _ = Describe("Service-account reconciler", func() {
 		idpClient *idp.MockClientInterface
 		api       *updateServer
 		secretAPI *secretsServer
+		fn        *function
 		run       func(context.Context, *privatev1.ServiceAccount) error
 	)
 	BeforeEach(func() {
@@ -211,7 +234,7 @@ var _ = Describe("Service-account reconciler", func() {
 		connection, err := grpc.NewClient(server.Address(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(connection.Close)
-		fn, err := NewFunction().SetLogger(slog.New(slog.NewTextHandler(GinkgoWriter, nil))).
+		fn, err = NewFunction().SetLogger(slog.New(slog.NewTextHandler(GinkgoWriter, nil))).
 			SetConnection(connection).SetIdpClient(idpClient).Build()
 		Expect(err).ToNot(HaveOccurred())
 		run = fn.Run
@@ -552,6 +575,263 @@ var _ = Describe("Service-account reconciler", func() {
 		Expect(request.GetObject().GetStatus().GetState()).To(Equal(privatev1.ServiceAccountState_SERVICE_ACCOUNT_STATE_FAILED))
 		Expect(request.GetObject().GetStatus().GetMessage()).To(Equal(serviceAccountOrphanClientError))
 		Expect(account.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.Controller))
+	})
+
+	It("marks an unparseable account identity as terminal during provisioning", func() {
+		account.GetMetadata().ClearDeletionTimestamp()
+		account.SetId("not-a-uuid")
+
+		err := run(context.Background(), account)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("invalid service-account identity"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a missing tenant as terminal during provisioning", func() {
+		account.GetMetadata().ClearDeletionTimestamp()
+		account.GetMetadata().SetTenant("")
+
+		err := run(context.Background(), account)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("service-account tenant is missing"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks inconsistent provisioning status as terminal", func() {
+		account.GetMetadata().ClearDeletionTimestamp()
+
+		err := run(context.Background(), account)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("inconsistent service-account provisioning status"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks an invalid stored client UUID as terminal when finishing provisioning", func() {
+		account.GetMetadata().ClearDeletionTimestamp()
+		account.GetStatus().SetKeycloakClientUuid("not-a-uuid")
+		seedClientSecret()
+
+		err := run(context.Background(), account)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("invalid service-account client UUID"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a missing credential Secret reference as terminal when finishing provisioning", func() {
+		account.GetMetadata().ClearDeletionTimestamp()
+		account.GetStatus().SetKeycloakClientUuid(clientUUID)
+		account.GetStatus().SetClientSecret(nil)
+
+		err := fn.finishExistingProvisioning(context.Background(), account)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("service-account credential Secret reference is missing"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks an invalid secret-rotation state as terminal", func() {
+		account.GetMetadata().ClearDeletionTimestamp()
+		seedClientSecret()
+		account.GetStatus().SetSecretRotationState(privatev1.ServiceAccountSecretRotationState(99))
+
+		err := run(context.Background(), account)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("invalid service-account secret-rotation state"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks incomplete provisioning credentials as terminal", func() {
+		account.GetMetadata().ClearDeletionTimestamp()
+		credentials := map[string][]byte{
+			serviceaccounts.RegistrationClientUUIDKey: []byte(clientUUID),
+		}
+
+		err := fn.publishProvisionedCredentials(context.Background(), account, "tenant-a", clientID, credentials)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("service-account provisioning credential is incomplete"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks an unparseable client UUID in the provisioning credential as terminal", func() {
+		account.GetMetadata().ClearDeletionTimestamp()
+		credentials := map[string][]byte{
+			serviceaccounts.RegistrationAccessTokenKey: []byte(registrationToken),
+			serviceaccounts.RegistrationClientUUIDKey:  []byte("not-a-uuid"),
+			serviceaccounts.PendingClientSecretKey:     []byte("client-secret"),
+		}
+
+		err := fn.publishProvisionedCredentials(context.Background(), account, "tenant-a", clientID, credentials)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("invalid service-account client UUID"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a pending client UUID that does not match the stored one as terminal", func() {
+		account.GetMetadata().ClearDeletionTimestamp()
+		credentials := map[string][]byte{
+			serviceaccounts.RegistrationAccessTokenKey: []byte(registrationToken),
+			serviceaccounts.RegistrationClientUUIDKey:  []byte("22222222-3333-4444-5555-666666666666"),
+			serviceaccounts.PendingClientSecretKey:     []byte("client-secret"),
+		}
+
+		err := fn.publishProvisionedCredentials(context.Background(), account, "tenant-a", clientID, credentials)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("service-account client UUID does not match its pending credential"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a staged rotation generation without a credential as terminal", func() {
+		account.GetMetadata().ClearDeletionTimestamp()
+		generation := "c8dded6a-2881-4d25-9f1a-d964fc62272c"
+		account.GetStatus().SetSecretRotationState(
+			privatev1.ServiceAccountSecretRotationState_SERVICE_ACCOUNT_SECRET_ROTATION_STATE_COMPLETED)
+		account.GetStatus().SetSecretRotationGeneration(generation)
+		seedClientSecret()
+		secret := seedSecret("robot", auth.SystemTenant, "registration-secret-id", map[string][]byte{
+			serviceaccounts.RegistrationServiceAccountIDKey: []byte(accountID),
+			serviceaccounts.RegistrationAccessTokenKey:      []byte(registrationToken),
+			serviceaccounts.RegistrationClientUUIDKey:       []byte(clientUUID),
+			serviceaccounts.PendingRotationGenerationKey:    []byte(generation),
+		})
+		account.GetStatus().SetRegistrationSecret(&privatev1.SecretLocalReference{
+			Id: secret.GetId(), Name: secret.GetMetadata().GetName(),
+		})
+
+		err := run(context.Background(), account)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("staged service-account rotation generation has no credential"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks exhausted registration credential Secret name suffixes as terminal", func() {
+		account.GetMetadata().ClearDeletionTimestamp()
+		foreign := privatev1.Secret_builder{
+			Id:       "foreign-registration-secret",
+			Metadata: privatev1.Metadata_builder{Name: "foreign", Tenant: auth.SystemTenant}.Build(),
+			Type:     privatev1.SecretType_SECRET_TYPE_OPAQUE,
+			Data: map[string][]byte{
+				serviceaccounts.RegistrationServiceAccountIDKey: []byte("another-account"),
+			},
+		}.Build()
+		fn.secretsClient = &stubSecretsClient{items: []*privatev1.Secret{foreign}}
+
+		err := fn.storeRegistrationCredentials(context.Background(), account, map[string][]byte{
+			serviceaccounts.RegistrationAccessTokenKey: []byte(registrationToken),
+		})
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("exhausted registration credential Secret name suffixes"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks an unparseable account identity as terminal during deletion", func() {
+		account.SetId("not-a-uuid")
+
+		err := run(context.Background(), account)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("invalid service-account identity"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a missing tenant as terminal during deletion", func() {
+		account.GetMetadata().SetTenant("")
+
+		err := run(context.Background(), account)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("service-account tenant is missing"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks an invalid stored client UUID as terminal during deletion", func() {
+		account.GetStatus().SetKeycloakClientUuid("not-a-uuid")
+
+		err := run(context.Background(), account)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("invalid service-account client UUID"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a Keycloak client UUID that does not match its live identity as terminal during deletion", func() {
+		idpClient.EXPECT().FindServiceAccountClient(gomock.Any(), clientID, "tenant-a").
+			Return("22222222-3333-4444-5555-666666666666", true, nil)
+
+		err := run(context.Background(), account)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("keycloak service-account client UUID does not match its identity"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a credential Secret reference without an ID as terminal", func() {
+		err := fn.deleteClientSecret(context.Background(), "tenant-a", accountID,
+			&privatev1.SecretLocalReference{Name: serviceaccounts.ClientSecretName(accountID)}, nil)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("service-account credential Secret reference is missing its ID"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a credential Secret reference with an unexpected name as terminal", func() {
+		err := fn.deleteClientSecret(context.Background(), "tenant-a", accountID,
+			&privatev1.SecretLocalReference{Id: "client-secret-id", Name: "unexpected-name"}, nil)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("service-account credential Secret reference has an unexpected name"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a credential Secret owned by another account as terminal when deleting by reference", func() {
+		secret := seedSecret(serviceaccounts.ClientSecretName(accountID), "tenant-a", "client-secret-id", map[string][]byte{
+			clientIDDataKey: []byte(clientID),
+		})
+		secret.SetType(privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL)
+
+		err := fn.deleteClientSecret(context.Background(), "tenant-a", accountID,
+			&privatev1.SecretLocalReference{Id: "client-secret-id", Name: serviceaccounts.ClientSecretName(accountID)}, nil)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("has a different owner"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a credential Secret from another tenant as terminal when deleting by name", func() {
+		foreign := privatev1.Secret_builder{
+			Id:       "foreign-client-secret",
+			Metadata: privatev1.Metadata_builder{Name: serviceaccounts.ClientSecretName(accountID), Tenant: "tenant-b"}.Build(),
+			Type:     privatev1.SecretType_SECRET_TYPE_SERVICE_ACCOUNT_CREDENTIAL,
+		}.Build()
+		fn.secretsClient = &stubSecretsClient{items: []*privatev1.Secret{foreign}}
+
+		err := fn.deleteClientSecret(context.Background(), "tenant-a", accountID, nil, nil)
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("has a different owner"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks credential Secret data that does not match the account as terminal", func() {
+		seedSecret(serviceaccounts.ClientSecretName(accountID), "tenant-a", "client-secret-id", map[string][]byte{
+			clientIDDataKey:     []byte(clientID),
+			clientSecretDataKey: []byte("a-different-secret"),
+		})
+
+		err := fn.deleteClientSecret(context.Background(), "tenant-a", accountID, nil, []byte("expected-secret"))
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("has different data"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 
 })

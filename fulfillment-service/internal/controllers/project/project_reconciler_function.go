@@ -422,7 +422,7 @@ func (t *task) createProjectMembershipForCreator(ctx context.Context, creatorID 
 				slog.String("!creator", creatorID),
 				slog.String("membership_name", membershipName),
 			)
-			return fmt.Errorf("ProjectMembership already exists for creator but not as a manager: %w", err)
+			return controllers.TerminalError(fmt.Errorf("ProjectMembership already exists for creator but not as a manager: %w", err))
 		}
 		return fmt.Errorf("failed to create ProjectMembership: %w", err)
 	}

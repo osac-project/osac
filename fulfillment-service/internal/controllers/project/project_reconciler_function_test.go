@@ -29,6 +29,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/defaultnetworking"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
@@ -856,6 +857,7 @@ var _ = Describe("ProjectMembership Creation for Creator", func() {
 		err := task.createProjectMembershipForCreator(ctx, "alice")
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("ProjectMembership already exists for creator but not as a manager"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 
 	It("should return error for other failures", func() {

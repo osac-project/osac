@@ -466,7 +466,7 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 			return fmt.Errorf("find existing break-glass User: %w", listErr)
 		}
 		if len(response.GetItems()) != 1 {
-			return errors.New("expected one live break-glass User")
+			return controllers.TerminalError(errors.New("expected one live break-glass User"))
 		}
 		user, err = response.GetItems()[0], nil
 	}
@@ -475,7 +475,7 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 	}
 	if user.GetId() == "" || user.GetMetadata().GetTenant() != tenant || user.GetSpec().GetUsername() != username ||
 		!user.GetSpec().GetEnabled() || user.GetStatus().GetKeycloakUserId() != keycloakID {
-		return errors.New("break-glass User does not match the expected tenant and Keycloak identity")
+		return controllers.TerminalError(errors.New("break-glass User does not match the expected tenant and Keycloak identity"))
 	}
 
 	_, err = t.r.roleBindingsClient.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
@@ -587,7 +587,7 @@ func (t *task) validateBreakGlassSecret(ctx context.Context) (string, error) {
 func (t *task) createBreakGlassSecret(ctx context.Context, password string) error {
 	tenantName := t.tenant.GetMetadata().GetName()
 	if password == "" {
-		return errors.New("cannot create break-glass credentials secret without a password")
+		return controllers.TerminalError(errors.New("cannot create break-glass credentials secret without a password"))
 	}
 	response, err := t.r.secretsClient.Create(ctx, privatev1.SecretsCreateRequest_builder{
 		Object: privatev1.Secret_builder{

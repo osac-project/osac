@@ -256,6 +256,7 @@ var _ = Describe("Tenant Validation", func() {
 		err := task.validateTenant()
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("cannot belong to 'shared' tenant"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 })
 

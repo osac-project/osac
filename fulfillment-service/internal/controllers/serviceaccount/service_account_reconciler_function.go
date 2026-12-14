@@ -114,11 +114,11 @@ func (r *function) Run(ctx context.Context, account *privatev1.ServiceAccount) e
 func (r *function) provision(ctx context.Context, account *privatev1.ServiceAccount) error {
 	accountID := account.GetId()
 	if _, err := uuid.Parse(accountID); err != nil {
-		return errors.New("invalid service-account identity")
+		return controllers.TerminalError(errors.New("invalid service-account identity"))
 	}
 	tenant := account.GetMetadata().GetTenant()
 	if tenant == "" {
-		return errors.New("service-account tenant is missing")
+		return controllers.TerminalError(errors.New("service-account tenant is missing"))
 	}
 	clientID := serviceaccounts.ClientID(tenant, accountID)
 	if err := r.ensurePendingState(ctx, account, clientID, tenant); err != nil {
@@ -129,7 +129,7 @@ func (r *function) provision(ctx context.Context, account *privatev1.ServiceAcco
 		return r.reconcileProvisioned(ctx, account)
 	}
 	if status.GetKeycloakClientUuid() != "" || status.GetClientSecret() != nil {
-		return errors.New("inconsistent service-account provisioning status")
+		return controllers.TerminalError(errors.New("inconsistent service-account provisioning status"))
 	}
 	credentials, err := r.fetchOrCreateRegistrationCredentials(ctx, clientID, account)
 	if err != nil {
@@ -167,10 +167,10 @@ func (r *function) ensurePendingState(ctx context.Context, account *privatev1.Se
 func (r *function) finishExistingProvisioning(ctx context.Context, account *privatev1.ServiceAccount) error {
 	status := account.GetStatus()
 	if _, err := uuid.Parse(status.GetKeycloakClientUuid()); err != nil {
-		return errors.New("invalid service-account client UUID")
+		return controllers.TerminalError(errors.New("invalid service-account client UUID"))
 	}
 	if status.GetClientSecret() == nil {
-		return errors.New("service-account credential Secret reference is missing")
+		return controllers.TerminalError(errors.New("service-account credential Secret reference is missing"))
 	}
 	if status.GetState() != privatev1.ServiceAccountState_SERVICE_ACCOUNT_STATE_READY {
 		if err := r.updateState(ctx, account, privatev1.ServiceAccountState_SERVICE_ACCOUNT_STATE_READY, ""); err != nil {
@@ -192,7 +192,7 @@ func (r *function) reconcileProvisioned(ctx context.Context, account *privatev1.
 		}
 	case privatev1.ServiceAccountSecretRotationState_SERVICE_ACCOUNT_SECRET_ROTATION_STATE_UNSPECIFIED:
 	default:
-		return errors.New("invalid service-account secret-rotation state")
+		return controllers.TerminalError(errors.New("invalid service-account secret-rotation state"))
 	}
 	return r.finishExistingProvisioning(ctx, account)
 }
@@ -226,16 +226,16 @@ func (r *function) publishProvisionedCredentials(ctx context.Context, account *p
 	clientUUID := string(credentials[serviceaccounts.RegistrationClientUUIDKey])
 	clientSecret := string(credentials[serviceaccounts.PendingClientSecretKey])
 	if registrationToken == "" || clientUUID == "" {
-		return errors.New("service-account provisioning credential is incomplete")
+		return controllers.TerminalError(errors.New("service-account provisioning credential is incomplete"))
 	}
 	if _, err := uuid.Parse(clientUUID); err != nil {
-		return errors.New("invalid service-account client UUID")
+		return controllers.TerminalError(errors.New("invalid service-account client UUID"))
 	}
 	if clientSecret == "" {
 		return r.recoverIncompleteClient(ctx, clientID, clientUUID, registrationToken, account)
 	}
 	if statusUUID := account.GetStatus().GetKeycloakClientUuid(); statusUUID != "" && statusUUID != clientUUID {
-		return errors.New("service-account client UUID does not match its pending credential")
+		return controllers.TerminalError(errors.New("service-account client UUID does not match its pending credential"))
 	}
 
 	secretRef, err := r.createClientSecret(ctx, tenant, account.GetId(), clientID, clientSecret)
@@ -623,7 +623,7 @@ func (r *function) removePendingRotationSecret(ctx context.Context, account *pri
 		return nil
 	}
 	if len(credentials[serviceaccounts.PendingRotationSecretKey]) == 0 {
-		return errors.New("staged service-account rotation generation has no credential")
+		return controllers.TerminalError(errors.New("staged service-account rotation generation has no credential"))
 	}
 	delete(credentials, serviceaccounts.PendingRotationSecretKey)
 	delete(credentials, serviceaccounts.PendingRotationGenerationKey)
@@ -802,7 +802,7 @@ func (r *function) storeRegistrationCredentials(ctx context.Context, account *pr
 			name = preferredName
 		}
 		if name == "" {
-			return errors.New("could not allocate a registration credential Secret name")
+			return controllers.TerminalError(errors.New("could not allocate a registration credential Secret name"))
 		}
 		secret, err := r.registrationSecretByName(ctx, name)
 		if grpcstatus.Code(err) == grpccodes.NotFound {
@@ -846,7 +846,7 @@ func (r *function) storeRegistrationCredentials(ctx context.Context, account *pr
 			Id: secret.GetId(), Name: name,
 		})
 	}
-	return errors.New("exhausted registration credential Secret name suffixes")
+	return controllers.TerminalError(errors.New("exhausted registration credential Secret name suffixes"))
 }
 
 func (r *function) deleteRegistrationCredentials(ctx context.Context, account *privatev1.ServiceAccount) error {
@@ -945,17 +945,17 @@ func (r *function) delete(ctx context.Context, account *privatev1.ServiceAccount
 	metadata := account.GetMetadata()
 	accountID := account.GetId()
 	if _, err := uuid.Parse(accountID); err != nil {
-		return errors.New("invalid service-account identity")
+		return controllers.TerminalError(errors.New("invalid service-account identity"))
 	}
 	tenant := metadata.GetTenant()
 	if tenant == "" {
-		return errors.New("service-account tenant is missing")
+		return controllers.TerminalError(errors.New("service-account tenant is missing"))
 	}
 	clientID := serviceaccounts.ClientID(tenant, accountID)
 	clientUUID := account.GetStatus().GetKeycloakClientUuid()
 	if clientUUID != "" {
 		if _, err := uuid.Parse(clientUUID); err != nil {
-			return errors.New("invalid service-account client UUID")
+			return controllers.TerminalError(errors.New("invalid service-account client UUID"))
 		}
 	}
 
@@ -971,7 +971,7 @@ func (r *function) delete(ctx context.Context, account *privatev1.ServiceAccount
 		}
 		if found {
 			if clientUUID != "" && foundUUID != clientUUID {
-				return errors.New("keycloak service-account client UUID does not match its identity")
+				return controllers.TerminalError(errors.New("keycloak service-account client UUID does not match its identity"))
 			}
 			if updateErr := r.updateState(ctx, account, privatev1.ServiceAccountState_SERVICE_ACCOUNT_STATE_FAILED, serviceAccountOrphanClientError); updateErr != nil {
 				return controllers.RequeueAfter(updateErr, serviceAccountRetryDelay)
@@ -1063,10 +1063,10 @@ func (r *function) deleteClientSecret(ctx context.Context, tenant, accountID str
 	name := serviceaccounts.ClientSecretName(accountID)
 	if ref != nil {
 		if ref.GetId() == "" {
-			return errors.New("service-account credential Secret reference is missing its ID")
+			return controllers.TerminalError(errors.New("service-account credential Secret reference is missing its ID"))
 		}
 		if ref.GetName() != "" && ref.GetName() != name {
-			return errors.New("service-account credential Secret reference has an unexpected name")
+			return controllers.TerminalError(errors.New("service-account credential Secret reference has an unexpected name"))
 		}
 		response, err := r.secretsClient.Get(ctx, privatev1.SecretsGetRequest_builder{Id: ref.GetId()}.Build())
 		if grpcstatus.Code(err) == grpccodes.NotFound {
@@ -1079,7 +1079,7 @@ func (r *function) deleteClientSecret(ctx context.Context, tenant, accountID str
 		clientID := serviceaccounts.ClientID(tenant, accountID)
 		if !isServiceAccountCredentialSecret(secret, name, tenant, accountID) ||
 			string(secret.GetData()[clientIDDataKey]) != clientID {
-			return fmt.Errorf("service-account credential Secret %q has a different owner", name)
+			return controllers.TerminalError(fmt.Errorf("service-account credential Secret %q has a different owner", name))
 		}
 		_, err = r.secretsClient.Delete(ctx, privatev1.SecretsDeleteRequest_builder{Id: ref.GetId()}.Build())
 		if grpcstatus.Code(err) == grpccodes.NotFound {
@@ -1101,7 +1101,7 @@ func (r *function) deleteClientSecret(ctx context.Context, tenant, accountID str
 	}
 	secret := items[0]
 	if secret.GetMetadata().GetTenant() != tenant {
-		return fmt.Errorf("service-account credential Secret %q has a different owner", name)
+		return controllers.TerminalError(fmt.Errorf("service-account credential Secret %q has a different owner", name))
 	}
 	if len(expectedSecret) == 0 {
 		return nil
@@ -1116,7 +1116,7 @@ func (r *function) deleteClientSecret(ctx context.Context, tenant, accountID str
 	clientID := serviceaccounts.ClientID(tenant, accountID)
 	if string(fetched.GetObject().GetData()[clientIDDataKey]) != clientID ||
 		!bytes.Equal(fetched.GetObject().GetData()[clientSecretDataKey], expectedSecret) {
-		return fmt.Errorf("service-account credential Secret %q has different data", name)
+		return controllers.TerminalError(fmt.Errorf("service-account credential Secret %q has different data", name))
 	}
 	_, err = r.secretsClient.Delete(ctx, privatev1.SecretsDeleteRequest_builder{Id: secret.GetId()}.Build())
 	if grpcstatus.Code(err) == grpccodes.NotFound {

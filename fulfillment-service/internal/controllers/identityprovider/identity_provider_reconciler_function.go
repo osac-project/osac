@@ -317,7 +317,7 @@ func (t *task) validateTenant() error {
 	}
 	tenant := t.identityProvider.GetMetadata().GetTenant()
 	if tenant == auth.SharedTenant {
-		return fmt.Errorf("Identity provider cannot belong to '%s' tenant - must be scoped to a specific tenant", tenant) //nolint:staticcheck // ST1005: Identity provider is an API resource name
+		return controllers.TerminalError(fmt.Errorf("Identity provider cannot belong to '%s' tenant - must be scoped to a specific tenant", tenant)) //nolint:staticcheck // ST1005: Identity provider is an API resource name
 	}
 	return nil
 }

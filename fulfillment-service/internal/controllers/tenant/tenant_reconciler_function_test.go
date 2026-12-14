@@ -3199,6 +3199,21 @@ func (c testBreakGlassBindingsClient) List(context.Context, *privatev1.RoleBindi
 	return privatev1.RoleBindingsListResponse_builder{Items: []*privatev1.RoleBinding{c.existing}}.Build(), nil
 }
 
+// fixedUsersClient simulates daemon-side state: Create always reports
+// AlreadyExists and List returns a fixed set of live Users.
+type fixedUsersClient struct {
+	privatev1.UsersClient
+	items []*privatev1.User
+}
+
+func (c fixedUsersClient) List(context.Context, *privatev1.UsersListRequest, ...grpc.CallOption) (*privatev1.UsersListResponse, error) {
+	return privatev1.UsersListResponse_builder{Items: c.items}.Build(), nil
+}
+
+func (c fixedUsersClient) Create(context.Context, *privatev1.UsersCreateRequest, ...grpc.CallOption) (*privatev1.UsersCreateResponse, error) {
+	return nil, grpcstatus.Error(grpccodes.AlreadyExists, "User already exists")
+}
+
 var _ = Describe("Break-glass RoleBinding provisioning", func() {
 	It("uses stable, distinct binding names for maximum-length tenants", func(ctx context.Context) {
 		prefix := strings.Repeat("a", 62)
@@ -3253,4 +3268,97 @@ var _ = Describe("Break-glass RoleBinding provisioning", func() {
 		Expect(grpcstatus.Code(t.ensureBreakGlassBinding(ctx, "keycloak-id"))).To(Equal(grpccodes.AlreadyExists))
 		Expect(t.ensureBreakGlassBinding(ctx, "different-keycloak-id")).To(MatchError(ContainSubstring("does not match")))
 	})
+
+	It("marks a missing live break-glass User as terminal", func(ctx context.Context) {
+		t := task{
+			tenant: privatev1.Tenant_builder{Metadata: privatev1.Metadata_builder{Name: "acme"}.Build()}.Build(),
+			r:      &function{usersClient: fixedUsersClient{}},
+		}
+
+		err := t.ensureBreakGlassBinding(ctx, "keycloak-id")
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("expected one live break-glass User"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a break-glass User identity mismatch as terminal", func(ctx context.Context) {
+		user := privatev1.User_builder{
+			Id:       "user-id",
+			Metadata: privatev1.Metadata_builder{Name: "osac-break-glass", Tenant: "acme"}.Build(),
+			Spec:     privatev1.UserSpec_builder{Username: "acme-osac-break-glass", Enabled: true}.Build(),
+			Status:   privatev1.UserStatus_builder{KeycloakUserId: "keycloak-id"}.Build(),
+		}.Build()
+		t := task{
+			tenant: privatev1.Tenant_builder{Metadata: privatev1.Metadata_builder{Name: "acme"}.Build()}.Build(),
+			r:      &function{usersClient: fixedUsersClient{items: []*privatev1.User{user}}},
+		}
+
+		err := t.ensureBreakGlassBinding(ctx, "different-keycloak-id")
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("break-glass User does not match the expected tenant and Keycloak identity"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("marks a break-glass secret creation without a password as terminal", func(ctx context.Context) {
+		t := task{
+			tenant: privatev1.Tenant_builder{Metadata: privatev1.Metadata_builder{Name: "acme"}.Build()}.Build(),
+		}
+
+		err := t.createBreakGlassSecret(ctx, "")
+
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("cannot create break-glass credentials secret without a password"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+})
+
+var _ = Describe("Lifecycle error rollback", func() {
+	It("rolls back to the pre-reconcile object without keeping partial status when the lifecycle error carries no retry interval",
+		func(ctx context.Context) {
+			ctrl := gomock.NewController(GinkgoT())
+			DeferCleanup(ctrl.Finish)
+			mockClient := idp.NewMockClientInterface(ctrl)
+			idpManager, err := idp.NewTenantManager().SetLogger(logger).SetClient(mockClient).Build()
+			Expect(err).ToNot(HaveOccurred())
+			mockClient.EXPECT().GetTenant(gomock.Any(), "test-org").Return(nil, errors.New("IDP unreachable"))
+
+			tenant := privatev1.Tenant_builder{
+				Id: "tenant-id",
+				Metadata: privatev1.Metadata_builder{
+					Name:       "test-org",
+					Tenant:     "test-org",
+					Finalizers: []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+				}.Build(),
+				Status: privatev1.TenantStatus_builder{
+					State:         privatev1.TenantState_TENANT_STATE_SYNCED,
+					IdpTenantName: "test-org",
+				}.Build(),
+			}.Build()
+			t := &task{
+				r:      &function{logger: logger, idpManager: idpManager},
+				tenant: tenant,
+			}
+
+			reconcileErr := t.update(ctx)
+
+			// The lifecycle failure carries no retry interval and is not terminal, so the
+			// default retry recomputes the tenant from scratch instead of resuming.
+			Expect(reconcileErr).To(HaveOccurred())
+			Expect(reconcileErr.Error()).To(ContainSubstring("failed to get tenant from IdP for update"))
+			Expect(controllers.IsRequeueable(reconcileErr)).To(BeFalse())
+			Expect(controllers.IsTerminal(reconcileErr)).To(BeFalse())
+			// The pre-reconcile object replaces the partially mutated one...
+			Expect(t.tenant).ToNot(BeIdenticalTo(tenant))
+			// ... and the partial status is not kept: restoreRetryState is reserved for
+			// requeueable errors. Only the post-rollback storage observation is added.
+			conditions := t.tenant.GetStatus().GetConditions()
+			Expect(conditions).To(HaveLen(1))
+			Expect(conditions[0].GetType()).To(Equal(privatev1.TenantConditionType_TENANT_CONDITION_TYPE_STORAGE_READY))
+			Expect(t.tenant.GetStatus().GetState()).To(Equal(privatev1.TenantState_TENANT_STATE_SYNCED))
+			// The discarded attempt did mutate the original object, proving the rollback
+			// was a real reset rather than a no-op.
+			Expect(tenant.GetStatus().GetConditions()).To(HaveLen(2))
+		})
 })

@@ -1,0 +1,198 @@
+package publisher
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/bodgit/tsig"
+	"github.com/miekg/dns"
+
+	"github.com/osac-project/osac/tests/contract/externalip-dns/bind"
+)
+
+// clockSkew mirrors the pinned provider's TSIG fudge window.
+const clockSkew = 300
+
+// TraceEntry is one recorded RFC 2136 exchange: the immutable request,
+// the server's response and the transport error, if any. An unanswered
+// update is preserved as a non-nil Err with a nil Response rather than
+// being treated as accepted.
+type TraceEntry struct {
+	Request  *dns.Msg
+	Response *dns.Msg
+	Err      error
+}
+
+// Trace implements the pinned provider's actions interface with real
+// signed exchanges against the fixture server. Every exchange is bounded
+// by the active serial pass deadline and recorded as evidence. The
+// pinned provider only logs some transfer errors and continues; the
+// trace surfaces them so a pass can act on them.
+type Trace struct {
+	addr string
+	key  bind.TSIGKey
+
+	mu       sync.Mutex
+	deadline time.Time
+	entries  []TraceEntry
+	xferErrs []error
+
+	workers sync.WaitGroup
+}
+
+// NewTrace builds the recording transport for the fixture server.
+func NewTrace(addr string, key bind.TSIGKey) *Trace {
+	return &Trace{addr: addr, key: key}
+}
+
+// BeginPass binds all subsequent exchanges to the given deadline. It
+// must be called before every reconciliation pass.
+func (t *Trace) BeginPass(deadline time.Time) {
+	t.mu.Lock()
+	t.deadline = deadline
+	t.mu.Unlock()
+}
+
+func (t *Trace) currentDeadline() time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.deadline.IsZero() {
+		panic("Trace.BeginPass must be called before the first exchange of a pass")
+	}
+	return t.deadline
+}
+
+// Entries returns the recorded exchanges in order.
+func (t *Trace) Entries() []TraceEntry {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]TraceEntry(nil), t.entries...)
+}
+
+// TransferErrors returns every error observed on transfer streams, in
+// order, including abandoned forwarding after a pass deadline.
+func (t *Trace) TransferErrors() []error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]error(nil), t.xferErrs...)
+}
+
+func (t *Trace) recordTransferError(err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.xferErrs = append(t.xferErrs, err)
+}
+
+// JoinTransfers blocks until every transfer worker has returned.
+func (t *Trace) JoinTransfers() {
+	t.workers.Wait()
+}
+
+// SendMessage signs and sends one RFC 2136 message over TCP and records
+// the exchange. The caller's message is not modified. Unlike the pinned
+// provider, an unanswered update is an error: an accepted write can
+// never be inferred from a missing reply.
+func (t *Trace) SendMessage(m *dns.Msg) error {
+	request := m.Copy()
+	deadline := t.currentDeadline()
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
+
+	signed := m.Copy()
+	signed.SetTsig(dns.Fqdn(t.key.Name), dns.HmacSHA256, clockSkew, time.Now().Unix())
+	c := &dns.Client{Net: "tcp", Timeout: time.Until(deadline)}
+	c.TsigProvider = tsig.HMAC{dns.Fqdn(t.key.Name): t.key.SecretB64}
+	resp, _, err := c.ExchangeContext(ctx, signed, t.addr)
+
+	entry := TraceEntry{Request: request, Err: err}
+	if resp != nil {
+		entry.Response = resp.Copy()
+	}
+	if err == nil && resp != nil && resp.Rcode != dns.RcodeSuccess {
+		entry.Err = fmt.Errorf("signed update: %s", dns.RcodeToString[resp.Rcode])
+	}
+	if err != nil && entry.Response == nil {
+		entry.Err = fmt.Errorf("no reply: %w", err)
+	}
+	t.mu.Lock()
+	t.entries = append(t.entries, entry)
+	t.mu.Unlock()
+	return entry.Err
+}
+
+// IncomeTransfer performs a TSIG-signed AXFR and forwards the envelope
+// stream. Errors on the stream are recorded even though the provider
+// only logs them, and forwarding never outlives the pass deadline: the
+// connection is closed at the deadline, which bounds the transfer's
+// reads and releases any blocked consumer.
+func (t *Trace) IncomeTransfer(m *dns.Msg, a string) (chan *dns.Envelope, error) {
+	if a != "" && a != t.addr {
+		return nil, fmt.Errorf("transfer address %q does not match the traced server %q", a, t.addr)
+	}
+	deadline := t.currentDeadline()
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+
+	// The fixture always generates hmac-sha256 keys, matching the
+	// pinned provider's default TSIG algorithm.
+	signed := m.Copy()
+	signed.SetTsig(dns.Fqdn(t.key.Name), dns.HmacSHA256, clockSkew, time.Now().Unix())
+	tr := new(dns.Transfer)
+	tr.TsigProvider = tsig.HMAC{dns.Fqdn(t.key.Name): t.key.SecretB64}
+	c := &dns.Client{Net: "tcp", Timeout: time.Until(deadline)}
+	conn, err := c.DialContext(ctx, t.addr)
+	if err != nil {
+		cancel()
+		err = fmt.Errorf("transfer dial: %w", err)
+		t.recordTransferError(err)
+		return nil, err
+	}
+	// The transfer layer resets per-read deadlines itself, so the
+	// absolute bound is enforced by closing the connection at the
+	// deadline.
+	go func() {
+		<-ctx.Done()
+		_ = conn.Close()
+	}()
+	tr.Conn = conn
+
+	env, err := tr.In(signed, t.addr)
+	if err != nil {
+		cancel()
+		_ = conn.Close()
+		err = fmt.Errorf("transfer: %w", err)
+		t.recordTransferError(err)
+		return nil, err
+	}
+	out := make(chan *dns.Envelope)
+	t.workers.Add(1)
+	go func() {
+		defer t.workers.Done()
+		defer cancel()
+		t.forwardTransfer(env, out)
+	}()
+	return out, nil
+}
+
+// forwardTransfer relays the envelope stream to the consumer, recording
+// stream errors, and gives up forwarding once the pass deadline passes:
+// the source is then drained so no upstream worker is left writing.
+func (t *Trace) forwardTransfer(env <-chan *dns.Envelope, out chan<- *dns.Envelope) {
+	defer close(out)
+	deadline := t.currentDeadline()
+	for e := range env {
+		if e.Error != nil {
+			t.recordTransferError(e.Error)
+		}
+		select {
+		case out <- e:
+		case <-time.After(time.Until(deadline)):
+			for range env {
+			}
+			t.recordTransferError(errors.New("transfer forwarding abandoned: pass deadline exceeded"))
+			return
+		}
+	}
+}

@@ -1,5 +1,4 @@
 import {
-  Alert,
   Content,
   DescriptionList,
   DescriptionListDescription,
@@ -24,8 +23,6 @@ interface TenantReviewStepProps {
   providerName?: string;
   currentAssignment?: TenantBillingAssignment;
   billingChoiceUnavailable?: boolean;
-  /** Set when the save must stay on this step because the billing ID was lost. */
-  billingLinkError?: string;
 }
 
 const TenantReviewStep = ({
@@ -35,7 +32,6 @@ const TenantReviewStep = ({
   providerName,
   currentAssignment,
   billingChoiceUnavailable = false,
-  billingLinkError,
 }: TenantReviewStepProps) => {
   const { t } = useTranslation();
   const { values } = useFormikContext<TenantValues>();
@@ -109,13 +105,6 @@ const TenantReviewStep = ({
 
     return (
       <Stack hasGutter>
-        {billingLinkError && (
-          <StackItem>
-            <Alert variant="danger" isInline title={t('Billing account not linked')}>
-              {billingLinkError}
-            </Alert>
-          </StackItem>
-        )}
         <StackItem>
           <Content component="p">{t('Review your changes before saving.')}</Content>
         </StackItem>

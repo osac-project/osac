@@ -151,7 +151,12 @@ const renderDetails = (
   {
     status = BillingProviderState.AVAILABLE,
     overrides = {},
-  }: { status?: BillingProviderState; overrides?: MockTransportOverrides } = {},
+    locationState,
+  }: {
+    status?: BillingProviderState;
+    overrides?: MockTransportOverrides;
+    locationState?: unknown;
+  } = {},
 ) => {
   const calls = { accounts: 0, assignments: 0 };
   const updates: TenantBillingAssignmentsUpdateRequest[] = [];
@@ -185,7 +190,7 @@ const renderDetails = (
       <Route path="/admin/tenants/:id" element={<TenantDetailsPage />} />
       <Route path="/admin/tenants/:id/edit" element={<h1>Edit tenant route</h1>} />
     </Routes>,
-    { transport, routerEntries: [tenantDetailsPath(tenantId)] },
+    { transport, routerEntries: [{ pathname: tenantDetailsPath(tenantId), state: locationState }] },
   );
   return { ...view, calls, updates, rpcSpy };
 };
@@ -474,5 +479,30 @@ describe('TenantDetailsPage billing', () => {
     expect(screen.queryByRole('button', { name: 'Link billing account' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Complete billing setup' })).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain(EXTERNAL_ID);
+  });
+
+  it('renders the wizard restore failure that arrives in the router state', async () => {
+    renderDetails('tenant-none', {
+      locationState: {
+        billingCreationWarning: {
+          state: 'failed',
+          operation: 'updated',
+          message: 'restore refused',
+          unrestoredExternalBillingId: UNLINKED_ID,
+        },
+      },
+    });
+
+    const overview = await screen.findByRole('region', { name: 'Overview' });
+    expect(
+      within(overview).getByText(
+        'Tenant saved, but the stored external billing ID was not restored',
+      ),
+    ).toBeInTheDocument();
+    expect(within(overview).getByText(/restore refused/)).toBeInTheDocument();
+    expect(within(overview).getByRole('link', { name: 'Billing page' })).toHaveAttribute(
+      'href',
+      '/admin/billing',
+    );
   });
 });

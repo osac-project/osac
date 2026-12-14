@@ -187,7 +187,7 @@ func (s *PrivatePriceEstimatesServer) Create(ctx context.Context,
 		return nil, billingFailure(codes.FailedPrecondition, "configuration has no billable components", pricing.ReasonCoverageGap)
 	}
 
-	account, ineligible, err := connectedTenantBillingAccount(ctx, s.attribution, tenantID)
+	account, ineligible, err := s.connectedBillingAccount(ctx, tenantID)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to resolve tenant billing account")
 	}
@@ -225,6 +225,28 @@ func (s *PrivatePriceEstimatesServer) Create(ctx context.Context,
 		Status: privatev1.PriceEstimateStatus_PRICE_ESTIMATE_STATUS_CURRENT,
 	}.Build()
 	return privatev1.PriceEstimatesCreateResponse_builder{Object: estimate}.Build(), nil
+}
+
+// connectedBillingAccount returns the tenant's connected billing account when it is active in the billing provider.
+// The caller must already be authorized for tenantID. ineligible is non-nil when the tenant has no connected account
+// or the account is not active; it is a FAILED_PRECONDITION carrying billingAccountUnavailableReason, and no lookup
+// error is reported through it. err is set only when the account lookup itself fails.
+func (s *PrivatePriceEstimatesServer) connectedBillingAccount(ctx context.Context, tenantID string) (
+	account *privatev1.BillingAccount, ineligible, err error,
+) {
+	unavailable := failedPreconditionWithReason(billingAccountUnavailableReason,
+		"tenant has no connected billing account")
+	if !auth.SubjectFromContext(ctx).Tenants.Contains(tenantID) {
+		return nil, unavailable, nil
+	}
+	_, account, err = s.attribution.ConnectedActiveAccount(ctx, tenantID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if account == nil || assignmentAccountState(account) != billing.AccountActive {
+		return nil, unavailable, nil
+	}
+	return account, nil, nil
 }
 
 func (s *PrivatePriceEstimatesServer) ensureProjectVisible(ctx context.Context, tenantID, project string) error {

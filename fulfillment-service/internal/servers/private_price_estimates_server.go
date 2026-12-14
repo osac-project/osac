@@ -52,8 +52,7 @@ type PrivatePriceEstimatesServer struct {
 	tenancyLogic        auth.TenancyLogic
 	computeCatalogItems *dao.GenericDAO[*privatev1.ComputeInstanceCatalogItem]
 	clusterCatalogItems *dao.GenericDAO[*privatev1.ClusterCatalogItem]
-	assignments         *dao.GenericDAO[*privatev1.TenantBillingAssignment]
-	accounts            *dao.GenericDAO[*privatev1.BillingAccount]
+	attribution         *TenantBillingAttribution
 }
 
 var _ privatev1.PriceEstimatesServer = (*PrivatePriceEstimatesServer)(nil)
@@ -120,9 +119,23 @@ func (b *PrivatePriceEstimatesServerBuilder) Build() (*PrivatePriceEstimatesServ
 	if err != nil {
 		return nil, err
 	}
+	tenants, err := dao.NewGenericDAO[*privatev1.Tenant]().
+		SetLogger(b.logger).
+		SetTenancyLogic(billingAssignmentTenancy{inventory: true}).Build()
+	if err != nil {
+		return nil, err
+	}
+	attribution, err := NewTenantBillingAttribution().
+		SetBindings(assignments).
+		SetAccounts(accounts).
+		SetTenants(tenants).
+		Build()
+	if err != nil {
+		return nil, err
+	}
 	return &PrivatePriceEstimatesServer{
 		provider: b.provider, tenancyLogic: b.tenancyLogic, computeCatalogItems: computeItems,
-		clusterCatalogItems: clusterItems, assignments: assignments, accounts: accounts,
+		clusterCatalogItems: clusterItems, attribution: attribution,
 	}, nil
 }
 
@@ -174,7 +187,7 @@ func (s *PrivatePriceEstimatesServer) Create(ctx context.Context,
 		return nil, billingFailure(codes.FailedPrecondition, "configuration has no billable components", pricing.ReasonCoverageGap)
 	}
 
-	account, ineligible, err := connectedTenantBillingAccount(ctx, s.assignments, s.accounts, tenantID)
+	account, ineligible, err := connectedTenantBillingAccount(ctx, s.attribution, tenantID)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to resolve tenant billing account")
 	}

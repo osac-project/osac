@@ -24,7 +24,6 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
-	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -85,15 +84,15 @@ func NewBillingAvailabilityInterceptor(provider *billing.Provider,
 	}
 }
 
-func connectedTenantBillingAccount(ctx context.Context, assignments *dao.GenericDAO[*privatev1.TenantBillingAssignment],
-	accounts *dao.GenericDAO[*privatev1.BillingAccount], tenantID string,
+func connectedTenantBillingAccount(ctx context.Context, attribution *TenantBillingAttribution,
+	tenantID string,
 ) (account *privatev1.BillingAccount, ineligible, err error) {
 	unavailable := failedPreconditionWithReason(billingAccountUnavailableReason,
 		"tenant has no connected billing account")
 	if !auth.SubjectFromContext(ctx).Tenants.Contains(tenantID) {
 		return nil, unavailable, nil
 	}
-	_, account, err = connectedActiveAssignmentAccount(ctx, assignments, accounts, tenantID)
+	_, account, err = attribution.ConnectedActiveAccount(ctx, tenantID)
 	if err != nil {
 		return nil, nil, err
 	}

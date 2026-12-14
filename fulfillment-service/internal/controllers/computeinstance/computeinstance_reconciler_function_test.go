@@ -838,6 +838,9 @@ var _ = Describe("registered SSH key resolution", func() {
 		err := reconciler.run(context.Background(), computeInstance)
 		Expect(err).To(MatchError(ContainSubstring("Secret is gone")))
 		Expect(controllers.IsConflict(err)).To(BeFalse())
+		// OSAC-9038: a permanent resolution failure is final — the error comes back
+		// terminal so the FAILED instance does not loop on the default retry.
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 		Expect(computeInstance.GetStatus().GetState()).To(
 			Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_FAILED))
 		var provisioned *privatev1.ComputeInstanceCondition
@@ -850,6 +853,9 @@ var _ = Describe("registered SSH key resolution", func() {
 		Expect(provisioned).NotTo(BeNil())
 		Expect(provisioned.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
 		Expect(provisioned.GetReason()).To(Equal("SecretNotFound"))
+		// The recorded message is the raw resolution failure, byte-identical to the
+		// pre-terminal text: the "terminal error: " prefix must not leak into status.
+		Expect(provisioned.GetMessage()).To(Equal(status.Error(codes.NotFound, "Secret is gone").Error()))
 	})
 
 	It("requeues retryable SSH-key resolution failures without persisting status", func() {
@@ -4667,6 +4673,50 @@ var _ = Describe("validateTenant", func() {
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("tenant"))
 		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+
+	It("records FAILED with the un-prefixed tenant message and returns the error terminal", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		computeInstancesClient := NewMockComputeInstancesClient(ctrl)
+		computeInstancesClient.EXPECT().
+			Update(gomock.Any(), gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, request *privatev1.ComputeInstancesUpdateRequest, _ ...grpc.CallOption) (*privatev1.ComputeInstancesUpdateResponse, error) {
+				return privatev1.ComputeInstancesUpdateResponse_builder{Object: request.GetObject()}.Build(), nil
+			})
+		f := &function{
+			logger:                 logger,
+			hubCache:               controllers.NewMockHubCache(ctrl),
+			computeInstancesClient: computeInstancesClient,
+			maskCalculator:         masks.NewCalculator().Build(),
+		}
+		computeInstance := privatev1.ComputeInstance_builder{
+			Id: "ci-without-tenant",
+			Metadata: privatev1.Metadata_builder{
+				Finalizers: []string{finalizers.Controller},
+				Tenant:     "",
+			}.Build(),
+		}.Build()
+
+		err := f.run(context.Background(), computeInstance)
+		// The returned error carries exactly one terminal wrap.
+		Expect(err).To(MatchError("terminal error: ComputeInstance must have a tenant assigned"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+
+		Expect(computeInstance.GetStatus().GetState()).To(
+			Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_FAILED))
+		var provisioned *privatev1.ComputeInstanceCondition
+		for _, condition := range computeInstance.GetStatus().GetConditions() {
+			if condition.GetType() == privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED {
+				provisioned = condition
+				break
+			}
+		}
+		Expect(provisioned).NotTo(BeNil())
+		Expect(provisioned.GetReason()).To(Equal("ReconciliationFailed"))
+		// The guard's message is recorded byte-identically: the "terminal error: "
+		// prefix must not leak into the recorded status.
+		Expect(provisioned.GetMessage()).To(Equal("ComputeInstance must have a tenant assigned"))
 	})
 })
 

@@ -264,6 +264,10 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 		if errors.As(reconcileErr, &secretErr) {
 			if secretErr.Permanent() {
 				t.setReconciliationFailedWithReason(secretErr.Err, secretErr.Reason)
+				// A permanent resolution failure can never converge. The failure is
+				// recorded above from secretErr.Err, so wrapping the returned error
+				// terminal does not change the recorded message.
+				reconcileErr = controllers.TerminalError(controllers.TerminalCause(reconcileErr))
 			} else {
 				// Resolution failures are retried without changing API status or creating
 				// a Kubernetes object. Restore the input so defaults and hub selection do
@@ -275,11 +279,12 @@ func (r *function) run(ctx context.Context, computeInstance *privatev1.ComputeIn
 			}
 		} else if !errors.Is(reconcileErr, errTransientK8sError) &&
 			!errors.Is(reconcileErr, errDiskRegistrationRetry) && !controllers.IsRequeueable(reconcileErr) {
-			t.setReconciliationFailed(reconcileErr)
-			// Mark the returned error terminal only after it is recorded above, so the
-			// recorded status message keeps its exact text: a FAILED instance is final,
-			// while the marker and requeueable errors excluded here stay retried.
-			reconcileErr = controllers.TerminalError(reconcileErr)
+			// Record the cause so the status message keeps its exact text, then wrap it
+			// terminal exactly once: a FAILED instance is final, while the marker and
+			// requeueable errors excluded here stay retried.
+			cause := controllers.TerminalCause(reconcileErr)
+			t.setReconciliationFailed(cause)
+			reconcileErr = controllers.TerminalError(cause)
 		}
 	}
 	// Calculate which fields the reconciler actually modified and use a field mask

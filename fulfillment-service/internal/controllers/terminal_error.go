@@ -29,6 +29,17 @@ func IsTerminal(err error) bool {
 	return errors.Is(err, TerminalError(nil))
 }
 
+// TerminalCause returns the error a TerminalError wraps, or err itself when it
+// is not terminal. Reconcilers that record err.Error() into a status field use
+// this to keep the recorded text free of TerminalError's prefix.
+func TerminalCause(err error) error {
+	var terminal *terminalError
+	if errors.As(err, &terminal) {
+		return terminal.err
+	}
+	return err
+}
+
 type terminalError struct {
 	err error
 }

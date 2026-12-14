@@ -48,4 +48,18 @@ var _ = Describe("TerminalError", func() {
 		Expect(controllers.IsTerminal(errors.New("boom"))).To(BeFalse())
 		Expect(controllers.IsTerminal(controllers.RequeueAfter(errors.New("boom"), time.Second))).To(BeFalse())
 	})
+
+	It("returns the cause of a terminal error", func() {
+		cause := errors.New("bad state")
+		Expect(controllers.TerminalCause(controllers.TerminalError(cause))).To(BeIdenticalTo(cause))
+	})
+
+	It("returns a plain error unchanged", func() {
+		plain := errors.New("boom")
+		Expect(controllers.TerminalCause(plain)).To(BeIdenticalTo(plain))
+	})
+
+	It("returns nil for nil", func() {
+		Expect(controllers.TerminalCause(nil)).To(BeNil())
+	})
 })

@@ -191,8 +191,12 @@ The gateway Service, Gateway and certificate names default to
 the release namespace so two releases in different namespaces do not
 collide. Override with `GATEWAY_NAME`, `GATEWAY_NAMESPACE` and
 `GATEWAY_CLASS_NAME` on the make command line. Gateway Service names
-are Kubernetes label values and cap at 63 characters; the install fails
-early with a clear message if a name exceeds that.
+are Kubernetes label values and cap at 63 characters; the install
+fails early with a clear message if the full Service name —
+`GATEWAY_NAME`-`GATEWAY_CLASS_NAME` — exceeds that. With the
+defaults the checked name is
+`osac-gateway-<namespace>-openshift-default`, so the namespace can
+be at most 32 characters.
 
 ### Verification status
 

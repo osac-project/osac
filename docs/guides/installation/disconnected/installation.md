@@ -178,6 +178,8 @@ Follow the [VMaaS workflow](../customer-install-guide.md#61-installing-osac-for-
 
 **Execution order:** select the prepared Core + VMaaS values → install once through Section 4 → pass the platform checks in Section 7 steps 1–9 → prepare the selected mirror-backed DiskImage and resolved CDI consumer contract in Sections 6.1.1–6.1.2 → complete the one VMaaS acceptance procedure in Section 7.1 → record the selected-service result in Section 7 step 10 → record mandatory metering functional acceptance in step 11 using Section 7.2's approved contract. If that contract uses this service test as its stimulus, arrange its baseline before the test rather than requiring a metering pass first. Do not require all of Section 7 to be complete before the first test VM, and do not treat ready Pods alone as VM acceptance.
 
+**Quota caveat:** if `global.quota.enabled: true`, create the tenant's quota objects before onboarding; otherwise tenant default networking is denied with `network.virtual_networks: limit 0`.
+
 ### 6.1.1 Selected mirror-backed DiskImages
 
 For this workflow, H6 is the approved prerequisite evidence that every applicable node reaches and trusts the exact mirror authority. H7 is the approved selected DiskImage source inventory, preserving full upstream references, exact mirror runtime URLs, and original-to-mirror lineage. A repository-only policy-check input does not replace H7.

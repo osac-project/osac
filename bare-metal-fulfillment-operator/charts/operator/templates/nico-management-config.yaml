@@ -22,8 +22,8 @@ stringData:
       nico:
         url: {{ required "nico.url is required" .Values.nico.url | quote }}
         org: {{ required "nico.org is required" .Values.nico.org | quote }}
-        {{- if .Values.nico.tenantOrg }}
-        tenantOrg: {{ .Values.nico.tenantOrg | quote }}
+        {{- if .Values.nico.providerOrg }}
+        providerOrg: {{ .Values.nico.providerOrg | quote }}
         {{- end }}
         credentials:
           tokenUrl: {{ .Values.nico.credentials.tokenUrl | quote }}

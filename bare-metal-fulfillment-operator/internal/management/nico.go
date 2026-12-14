@@ -78,7 +78,7 @@ type NICoManagementClient struct {
 type nicoManagementOptions struct {
 	URL         string                    `json:"url"`
 	Org         string                    `json:"org"`
-	TenantOrg   string                    `json:"tenantOrg"`
+	ProviderOrg string                    `json:"providerOrg"`
 	Credentials nicoManagementCredentials `json:"credentials"`
 }
 
@@ -103,9 +103,16 @@ func NewNICoManagementClient(_ context.Context, cfg *Config) (Client, error) {
 	if err := json.Unmarshal(encoded, &opts); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal nico options: %w", err)
 	}
+	// org is the tenant org (instance reads and reboots); providerOrg is the
+	// provider org (machine, tray, and infrastructure-provider calls). They
+	// default to the same value in single-org environments.
+	providerOrg := opts.ProviderOrg
+	if providerOrg == "" {
+		providerOrg = opts.Org
+	}
 	api, err := nico.New(nico.Config{
 		URL:              opts.URL,
-		Org:              opts.Org,
+		Org:              providerOrg,
 		TokenURL:         opts.Credentials.TokenURL,
 		ClientID:         opts.Credentials.ClientID,
 		ClientSecret:     opts.Credentials.ClientSecret,
@@ -115,14 +122,7 @@ func NewNICoManagementClient(_ context.Context, cfg *Config) (Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create nico client: %w", err)
 	}
-	// org is the provider org (machine and tray operations); tenantOrg is
-	// the tenant org (instance reads and reboots). They default to the same
-	// value when tenantOrg is unset, matching single-org environments.
-	tenantOrg := opts.TenantOrg
-	if tenantOrg == "" {
-		tenantOrg = opts.Org
-	}
-	return &NICoManagementClient{api: api, tenantOrg: tenantOrg}, nil
+	return &NICoManagementClient{api: api, tenantOrg: opts.Org}, nil
 }
 
 func (c *NICoManagementClient) Capabilities() ProviderCapabilities {

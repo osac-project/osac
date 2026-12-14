@@ -237,3 +237,29 @@ func TestStageWaitsForVisibility(t *testing.T) {
 		}
 	}
 }
+
+// TestStageBoundedBySetupContext proves staging waits are bounded by the
+// caller's setup context, separately from any checkpoint deadline.
+func TestStageBoundedBySetupContext(t *testing.T) {
+	f := mustFeed(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := f.Stage(ctx, spec("svc-a", "uid-a", "alloc-a", feedHostname, feedIPv4)); err == nil {
+		t.Fatal("staging with an expired setup context must fail, not block")
+	}
+}
+
+// TestNewRejectsInvalidServerAddress proves the constructor validates the
+// fixture server address before building the pipeline.
+func TestNewRejectsInvalidServerAddress(t *testing.T) {
+	if _, err := New(context.Background(), Options{
+		Zone:       pinZone,
+		ServerAddr: "no-port-here",
+		Key:        testKey(),
+		OwnerID:    pinOwner,
+		Prefix:     pinPrefix,
+		Namespace:  feedNS,
+	}); err == nil {
+		t.Fatal("an address without a port must fail construction")
+	}
+}

@@ -125,6 +125,16 @@ func TestParseHeritage(t *testing.T) {
 	if err != nil || h.Owner != "fixture-publisher" {
 		t.Errorf("noisy value: got (%v, %v)", h, err)
 	}
+
+	// A resource that is not service/<ns>/<name> does not parse as one.
+	bad := "heritage=external-dns,external-dns/owner=x,external-dns/resource=not-a-service"
+	h, err = ParseHeritage(bad)
+	if err != nil {
+		t.Fatalf("malformed resource: %v", err)
+	}
+	if _, _, ok := h.ServiceName(); ok {
+		t.Fatal("a non-service resource must not parse as a service")
+	}
 }
 
 func TestFitsWireLimits(t *testing.T) {

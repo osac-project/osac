@@ -2,6 +2,8 @@ package bind
 
 import (
 	"context"
+	"net"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +103,71 @@ func TestNegativeAnswer(t *testing.T) {
 				t.Errorf("%s: error %q does not mention %q", tc.desc, err.Error(), tc.want)
 			}
 		}
+	}
+}
+
+// TestStartRejectsMissingBinary pins the binary-resolution contract: an
+// explicitly configured BIND9_BIN must exist, and a named missing from
+// PATH must fail, before any process is spawned.
+func TestStartRejectsMissingBinary(t *testing.T) {
+	t.Setenv("BIND9_BIN", "/nonexistent/named")
+	if _, err := Start(context.Background(), testZone); err == nil {
+		t.Fatal("a missing BIND9_BIN must fail fast")
+	}
+
+	t.Setenv("BIND9_BIN", "")
+	t.Setenv("PATH", "/nonexistent")
+	if _, err := Start(context.Background(), testZone); err == nil {
+		t.Fatal("a named missing from PATH must fail fast")
+	}
+}
+
+// TestQueryRetriesTruncatedUDPOverTCP proves the query contract: a
+// truncated UDP answer is retried over TCP within the same deadline.
+func TestQueryRetriesTruncatedUDPOverTCP(t *testing.T) {
+	answer, err := dns.NewRR("web." + testZone + ". 60 IN A 192.0.2.10")
+	if err != nil {
+		t.Fatalf("parse RR: %v", err)
+	}
+	handler := dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+		m := new(dns.Msg)
+		m.SetReply(r)
+		m.Authoritative = true
+		m.Answer = []dns.RR{answer}
+		if _, udp := w.RemoteAddr().(*net.UDPAddr); udp {
+			m.Truncated = true
+			m.Answer = nil
+		}
+		_ = w.WriteMsg(m)
+	})
+
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen udp: %v", err)
+	}
+	port := pc.LocalAddr().(*net.UDPAddr).Port
+	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatalf("listen tcp: %v", err)
+	}
+	udpServer := &dns.Server{PacketConn: pc, Handler: handler}
+	tcpServer := &dns.Server{Listener: l, Handler: handler}
+	go func() { _ = udpServer.ActivateAndServe() }()
+	go func() { _ = tcpServer.ActivateAndServe() }()
+	t.Cleanup(func() {
+		_ = udpServer.Shutdown()
+		_ = tcpServer.Shutdown()
+	})
+
+	s := &Server{addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), zone: testZone}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ans, err := s.Query(ctx, "web."+testZone, dns.TypeA)
+	if err != nil {
+		t.Fatalf("Query: %v", err)
+	}
+	if ans.Truncated || !ans.Authoritative || len(ans.Answer) != 1 {
+		t.Fatalf("truncated UDP was not retried over TCP: %+v", ans)
 	}
 }
 

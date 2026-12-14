@@ -1,6 +1,7 @@
 package suite
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -249,6 +250,44 @@ func TestCheckMarkerDecoding(t *testing.T) {
 	expect := expectPresent()
 	expect.Markers = []string{legacyName + ".", strayMarker}
 	expectOneFailure(t, s, expect, baseline(), "decode")
+}
+
+// failingQuerier simulates an unreachable authority: every question
+// fails at the transport layer.
+type failingQuerier struct{}
+
+func (failingQuerier) Query(ctx context.Context, name string, qtype uint16) (*bind.Answer, error) {
+	return nil, fmt.Errorf("i/o timeout")
+}
+
+// TestSampleRecordsTransportErrors proves transport failures land in the
+// sample's Errors, never in Answers, and that Check treats them as
+// failures rather than evidence of absence.
+func TestSampleRecordsTransportErrors(t *testing.T) {
+	collector := &Collector{Server: failingQuerier{}}
+	expect := Expectation{
+		Allocation: allocName + ".",
+		Absent:     true,
+		Markers:    []string{legacyName + "."},
+	}
+	sample := collector.Sample(context.Background(), expect, baseline())
+
+	questions := Questions(expect, baseline())
+	if len(sample.Errors) != len(questions) {
+		t.Fatalf("want every question errored (%d), got %d errors", len(questions), len(sample.Errors))
+	}
+	if len(sample.Answers) != 0 {
+		t.Fatalf("transport failures produced answers: %v", sample.Answers)
+	}
+	failures := Check(sample, expect, baseline())
+	if len(failures) == 0 {
+		t.Fatal("transport errors must never satisfy a checkpoint")
+	}
+	for _, failure := range failures {
+		if !strings.Contains(failure, "i/o timeout") {
+			t.Fatalf("failure %q does not carry the transport error", failure)
+		}
+	}
 }
 
 func cloneAnswers(in map[Question]*bind.Answer) map[Question]*bind.Answer {

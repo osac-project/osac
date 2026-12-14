@@ -780,7 +780,7 @@ def assert_cluster_order_deleting_event(*, k8s: K8sClient, name: str) -> None:
     )
 
 
-def wait_for_cluster_ready(*, k8s: K8sClient, name: str) -> None:
+def wait_for_cluster_ready(*, k8s: K8sClient, name: str, retries: int = 480) -> None:
     # Must stay safely above osac-aap's own wait_for_clusteroperators_retries
     # budget (60 min) plus earlier steps in the same AAP job (create hosted
     # cluster, retrieve kubeconfig, etc.), or this times out first with a
@@ -795,7 +795,7 @@ def wait_for_cluster_ready(*, k8s: K8sClient, name: str) -> None:
         poll_until(
             fn=_check,
             until=lambda v: v == "Ready",
-            retries=480,
+            retries=retries,
             delay=15,
             description=f"{name} ClusterOrder Ready",
             retry_on_error=True,

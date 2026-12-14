@@ -35,6 +35,7 @@ from tests.e2e.core.helpers import (
     unique_name,
     wait_for_cluster_deletion_without_cleanup,
     wait_for_cluster_grpc_removal,
+    wait_for_cluster_ready,
     wait_for_hosted_cluster_kubeconfig,
 )
 from tests.e2e.core.k8s_client import K8sClient
@@ -232,7 +233,8 @@ def test_cluster_create_with_two_node_sets(
             upgrade.assert_final_hypershift(current=current, target=target_release, target_image=target["image"])
             logger.info("CaaS upgrade succeeded: elapsed_seconds=%d", int(time.monotonic() - request_started))
 
-            upgrade.wait_for_post_upgrade_ready(k8s=k8s_hub_client, refs=refs)
+            # 40 * 15s gives the ClusterOrder a separate 10-minute grace after upgrade success.
+            wait_for_cluster_ready(k8s=k8s_hub_client, name=refs.co_name, retries=40)
             public_cluster = grpc.get_cluster(cluster_id=uuid)["object"]
             assert public_cluster.get("status", {}).get("state") == upgrade.CLUSTER_STATE_READY, (
                 "Provisioning state: public Cluster is not READY after upgrade"

@@ -15,7 +15,7 @@ from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import wait_for_cluster_order_cr, wait_for_hosted_cluster_reference
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import CommandFailed, CommandTimedOut, StuckState, env, poll_until, run
+from tests.e2e.core.runner import CommandFailed, CommandTimedOut, StuckState, env, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 
 TARGET_VERSION = env("OSAC_TEST_UPGRADE_RELEASE_VERSION", "4.22.1")
@@ -33,7 +33,6 @@ ADMISSIBLE_PROVISIONING_STATES = {CLUSTER_STATE_PROGRESSING, CLUSTER_STATE_READY
 UPGRADE_ADMISSIBILITY_TIMEOUT_SECONDS = 20 * 60
 # 10m pending + 40m control plane + 20m one-worker NodePool + 10m pending + 10m grace.
 UPGRADE_COMPLETION_TIMEOUT_SECONDS = 90 * 60
-POST_UPGRADE_READY_TIMEOUT_SECONDS = 600
 GATE_POLL_SECONDS = 10
 POLL_SECONDS = 20
 
@@ -349,48 +348,3 @@ def assert_final_hypershift(*, current: dict[str, Any], target: str, target_imag
         assert pool.get("status", {}).get("replicas") == pool.get("spec", {}).get("replicas"), (
             f"{node_set} NodePool ready replicas differ from desired"
         )
-
-
-def wait_for_post_upgrade_ready(*, k8s: K8sClient, refs: ClusterRefs) -> None:
-    """Wait for the test's ClusterOrder phase after the upgrade checks pass."""
-    deadline = time.monotonic() + POST_UPGRADE_READY_TIMEOUT_SECONDS
-    last_read_error = ""
-    while (remaining := deadline - time.monotonic()) > 0:
-        timeout = min(POLL_SECONDS, remaining)
-        try:
-            phase = run(
-                *k8s.base_args(),
-                "get",
-                f"clusterorders.osac.openshift.io/{refs.co_name}",
-                "-n",
-                k8s.namespace,
-                "-o",
-                "jsonpath={.status.phase}",
-                f"--request-timeout={max(1, int(timeout * 1000))}ms",
-                timeout=timeout,  # type: ignore[arg-type]  # subprocess.run accepts fractional seconds.
-            )
-        except CommandTimedOut:
-            last_read_error = "kubectl process timed out"
-        except CommandFailed as exc:
-            detail = str(exc)
-            if not any(
-                message in detail
-                for message in ("context deadline exceeded", "Client.Timeout exceeded", "Error from server (Timeout)")
-            ):
-                raise
-            last_read_error = "Kubernetes request timed out"
-        else:
-            last_read_error = ""
-            if phase == "Ready" and time.monotonic() < deadline:
-                return
-
-        remaining = deadline - time.monotonic()
-        if remaining > 0:
-            time.sleep(min(POLL_SECONDS, remaining))
-
-    raise E2EFailure(
-        Kind.STUCK_STATE,
-        f"ClusterOrder {refs.co_name} did not reach Ready within {POST_UPGRADE_READY_TIMEOUT_SECONDS} seconds"
-        + (f"; last read: {last_read_error}" if last_read_error else ""),
-        ids={"cluster": refs.uuid},
-    )

@@ -263,7 +263,26 @@ func TestReconcilerRequeuesRequestedErrorsOncePerObject(t *testing.T) {
 
 }
 
-func TestReconcilerDoesNotRequeueErrorsWithoutARequestedDelay(t *testing.T) {
+func TestReconcilerRetriesErrorsWithoutARequestedDelay(t *testing.T) {
+	RegisterTestingT(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	object := privatev1.VirtualNetwork_builder{Id: "vn-1"}.Build()
+	reconciler := &Reconciler[*privatev1.VirtualNetwork]{objectChannel: make(chan *privatev1.VirtualNetwork)}
+	defer reconciler.stopRetries()
+
+	reconciler.requeue(ctx, object, errors.New("transient"))
+
+	select {
+	case got := <-reconciler.objectChannel:
+		Expect(got).To(BeIdenticalTo(object))
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for the reconciler to requeue the object")
+	}
+}
+
+func TestReconcilerDoesNotRequeueTerminalErrors(t *testing.T) {
 	RegisterTestingT(t)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -271,12 +290,13 @@ func TestReconcilerDoesNotRequeueErrorsWithoutARequestedDelay(t *testing.T) {
 	object := privatev1.VirtualNetwork_builder{Id: "vn-1"}.Build()
 	reconciler := &Reconciler[*privatev1.VirtualNetwork]{objectChannel: make(chan *privatev1.VirtualNetwork)}
 
-	reconciler.requeue(ctx, object, errors.New("permanent reconciliation error"))
+	reconciler.requeue(ctx, object, TerminalError(errors.New("bad state")))
 
+	// The window must exceed the default retry delay, so a missing terminal check would show.
 	select {
 	case <-reconciler.objectChannel:
-		t.Fatal("unexpectedly requeued a non-retryable error")
-	case <-time.After(30 * time.Millisecond):
+		t.Fatal("unexpectedly requeued a terminal error")
+	case <-time.After(1500 * time.Millisecond):
 	}
 }
 

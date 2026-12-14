@@ -361,21 +361,28 @@ var _ = Describe("Reconciler", func() {
 
 	It("starts the backoff over after a success", func() {
 		objects, _ := recordCalls(func(call int32, _ *privatev1.Tenant) error {
-			if call == 2 {
+			// Calls 1 and 2 fail back to back, so without a reset the failure at call 4 would
+			// retry after 4s. Call 3 succeeds, which resets the backoff, so call 4's retry must
+			// use the 1s base interval instead.
+			if call <= 2 || call == 4 {
 				return status.Error(codes.Internal, "boom")
 			}
 			return nil
 		})
 		start()
 		pushTenantEvent("t1")
-		var first, second, third received
+		var first, second, third, fourth, fifth received
 		Eventually(objects, 5*time.Second).Should(Receive(&first))
-		pushTenantEvent("t1")
+		// Call 2 is the automatic retry of call 1, not a second event.
 		Eventually(objects, 5*time.Second).Should(Receive(&second))
-
-		// The first retry after the failure uses the base interval, not a doubled one.
+		pushTenantEvent("t1")
 		Eventually(objects, 5*time.Second).Should(Receive(&third))
-		gap := third.at.Sub(second.at)
+		pushTenantEvent("t1")
+		Eventually(objects, 5*time.Second).Should(Receive(&fourth))
+
+		// The reset drops the attempt counter, so call 5 arrives at the base interval, not a doubled one.
+		Eventually(objects, 5*time.Second).Should(Receive(&fifth))
+		gap := fifth.at.Sub(fourth.at)
 		Expect(gap).To(BeNumerically(">=", 900*time.Millisecond))
 		Expect(gap).To(BeNumerically("<", 2*time.Second))
 	})

@@ -363,6 +363,126 @@ var _ = Describe("Private external IPs server", func() {
 		})
 	})
 
+	Describe("DNS attempt round trip", func() {
+		var externalIPsServer *PrivateExternalIPsServer
+
+		BeforeEach(func() {
+			var err error
+			externalIPsServer, err = NewPrivateExternalIPsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		buildWithdrawnAttempt := func(allocationID string) *privatev1.ExternalIPDNSAttempt {
+			return privatev1.ExternalIPDNSAttempt_builder{
+				DnsIntentRevision: 1,
+				Tenant:            testTenant,
+				Address:           "192.0.2.10",
+				Domain:            "domain-alpha",
+				Backend:           "backend-alpha",
+				Authority:         "authority-alpha",
+				View:              "view-alpha",
+				Zone:              "zone-alpha",
+				Writer:            "writer-alpha",
+				Hub:               "hub-alpha",
+				Fqdn:              "payments.k4m7s.access.example.com",
+				LegacyTxtName:     "external-dns-payments.k4m7s.access.example.com",
+				TypedTxtName:      "external-dns-a-payments.k4m7s.access.example.com",
+				ServiceNamespace:  "osac-dns-alpha",
+				ServiceName:       "svc-payments",
+				CommitTime:        timestamppb.New(time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)),
+				OutcomeTime:       timestamppb.New(time.Date(2026, 3, 1, 10, 30, 0, 0, time.UTC)),
+				Outcome:           privatev1.ExternalIPDNSAttemptOutcome_EXTERNAL_IPDNS_ATTEMPT_OUTCOME_WITHDRAWN,
+				SafeReason:        "withdrawn before the first observation",
+				AllocationId:      allocationID,
+			}.Build()
+		}
+
+		buildRequestedAttempt := func(allocationID string) *privatev1.ExternalIPDNSAttempt {
+			observedUID := "eip-svc-uid-second"
+			return privatev1.ExternalIPDNSAttempt_builder{
+				DnsIntentRevision: 2,
+				Tenant:            testTenant,
+				Address:           "192.0.2.10",
+				Domain:            "domain-beta",
+				Backend:           "backend-beta",
+				Authority:         "authority-beta",
+				View:              "view-beta",
+				Zone:              "zone-beta",
+				Writer:            "writer-beta",
+				Hub:               "hub-beta",
+				Fqdn:              "invoices.r2w6n.access.example.net",
+				LegacyTxtName:     "external-dns-invoices.r2w6n.access.example.net",
+				TypedTxtName:      "external-dns-a-invoices.r2w6n.access.example.net",
+				ServiceNamespace:  "osac-dns-beta",
+				ServiceName:       "svc-invoices",
+				ServiceUid:        &observedUID,
+				CommitTime:        timestamppb.New(time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)),
+				ObserveTime:       timestamppb.New(time.Date(2026, 3, 2, 9, 5, 0, 0, time.UTC)),
+				OutcomeTime:       timestamppb.New(time.Date(2026, 3, 2, 9, 5, 0, 0, time.UTC)),
+				Outcome:           privatev1.ExternalIPDNSAttemptOutcome_EXTERNAL_IPDNS_ATTEMPT_OUTCOME_REQUESTED,
+				SafeReason:        "submitted for publication",
+				AllocationId:      allocationID,
+			}.Build()
+		}
+
+		It("round-trips two independent revisions with distinct destinations", func() {
+			object := createExternalIPInState(externalIPsServer,
+				privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED)
+			objectID := object.GetId()
+
+			object.GetStatus().SetAddress("192.0.2.10")
+			object.GetStatus().SetDnsAttempts([]*privatev1.ExternalIPDNSAttempt{
+				buildWithdrawnAttempt(objectID),
+			})
+			_, err := externalIPDao.Update().SetObject(object).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			firstReload, err := externalIPDao.Get().SetId(objectID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			firstStored := firstReload.GetObject()
+			firstAttempts := firstStored.GetStatus().GetDnsAttempts()
+			Expect(firstAttempts).To(HaveLen(1))
+			Expect(proto.Equal(firstAttempts[0], buildWithdrawnAttempt(objectID))).To(BeTrue())
+			Expect(firstAttempts[0].HasServiceUid()).To(BeFalse())
+			Expect(firstAttempts[0].GetAllocationId()).To(Equal(objectID))
+
+			firstStored.GetStatus().SetDnsAttempts([]*privatev1.ExternalIPDNSAttempt{
+				buildWithdrawnAttempt(objectID),
+				buildRequestedAttempt(objectID),
+			})
+			secondUpdate, err := externalIPDao.Update().SetObject(firstStored).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(secondUpdate.GetObject().GetMetadata().GetVersion()).
+				To(BeNumerically(">", firstStored.GetMetadata().GetVersion()))
+
+			secondReload, err := externalIPDao.Get().SetId(objectID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			secondAttempts := secondReload.GetObject().GetStatus().GetDnsAttempts()
+			Expect(secondAttempts).To(HaveLen(2))
+			Expect(proto.Equal(secondAttempts[0], buildWithdrawnAttempt(objectID))).To(BeTrue())
+			Expect(proto.Equal(secondAttempts[1], buildRequestedAttempt(objectID))).To(BeTrue())
+			Expect(secondAttempts[1].HasServiceUid()).To(BeTrue())
+			Expect(secondAttempts[1].GetServiceUid()).To(Equal("eip-svc-uid-second"))
+			for _, attempt := range secondAttempts {
+				Expect(attempt.GetAllocationId()).To(Equal(objectID))
+			}
+
+			getResponse, err := externalIPsServer.Get(ctx, privatev1.ExternalIPsGetRequest_builder{
+				Id: objectID,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			servedAttempts := getResponse.GetObject().GetStatus().GetDnsAttempts()
+			Expect(servedAttempts).To(HaveLen(2))
+			Expect(proto.Equal(servedAttempts[0], buildWithdrawnAttempt(objectID))).To(BeTrue())
+			Expect(proto.Equal(servedAttempts[1], buildRequestedAttempt(objectID))).To(BeTrue())
+			Expect(getResponse.GetObject().GetStatus().GetAddress()).To(Equal("192.0.2.10"))
+		})
+	})
+
 	Describe("Pool validation on Create", func() {
 		var externalIPsServer *PrivateExternalIPsServer
 

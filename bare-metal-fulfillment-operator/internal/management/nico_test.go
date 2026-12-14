@@ -41,7 +41,6 @@ type rebootCall struct {
 type fakeNICoPowerAPI struct {
 	machines      map[string]*nico.Machine
 	instances     map[string]*nico.Instance
-	provider      *nico.InfrastructureProvider
 	trayPower     map[string]string
 	trayErr       error
 	powerCalls    []powerCall
@@ -77,10 +76,6 @@ func (f *fakeNICoPowerAPI) GetMachine(_ context.Context, machineID string, _ boo
 		return nil, &nico.APIError{StatusCode: 404, Message: "machine not found"}
 	}
 	return machine, nil
-}
-
-func (f *fakeNICoPowerAPI) CurrentInfrastructureProvider(_ context.Context) (*nico.InfrastructureProvider, error) {
-	return f.provider, nil
 }
 
 func (f *fakeNICoPowerAPI) MachinePowerControl(_ context.Context, org, machineID, action string) error {
@@ -119,7 +114,6 @@ func (f *fakeNICoPowerAPI) TriggerInstanceReboot(_ context.Context, org, instanc
 
 const (
 	testProviderOrg  = "infra"
-	testProviderID   = "provider-1"
 	testMachineID    = "m1"
 	testControllerID = "ctrl-1"
 	testInstanceID   = "inst-1"
@@ -135,7 +129,7 @@ func claimedMachine(claimUID, controllerID string) *nico.Machine {
 	}
 	if controllerID != "" {
 		m.ControllerMachineID = ptr(controllerID)
-		m.InfrastructureProviderID = ptr(testProviderID)
+		m.InfrastructureProviderID = ptr("provider-id")
 	}
 	return m
 }
@@ -150,7 +144,7 @@ func testAdapter(fake *fakeNICoPowerAPI, tenantOrg string) *NICoManagementClient
 	if tenantOrg == "" {
 		tenantOrg = "osac"
 	}
-	return &NICoManagementClient{api: fake, tenantOrg: tenantOrg}
+	return &NICoManagementClient{api: fake, providerOrg: testProviderOrg, tenantOrg: tenantOrg}
 }
 
 func ownerCtx(uid string) context.Context {
@@ -162,7 +156,6 @@ var _ = Describe("NICo Management Adapter", func() {
 
 	BeforeEach(func() {
 		fake = newFakeNICoPowerAPI(claimedMachine(testOwnerUID, testControllerID))
-		fake.provider = &nico.InfrastructureProvider{ID: testProviderID, Org: testProviderOrg}
 	})
 
 	Describe("GetPowerState", func() {
@@ -198,11 +191,6 @@ var _ = Describe("NICo Management Adapter", func() {
 			Expect(err).To(MatchError(ErrPowerUnconfirmed))
 		})
 
-		It("rejects a machine from a different provider", func() {
-			fake.machines[testMachineID].InfrastructureProviderID = ptr("other-provider")
-			_, err := testAdapter(fake, "").GetPowerState(context.Background(), testMachineID)
-			Expect(err).To(MatchError(ContainSubstring("other-provider")))
-		})
 	})
 
 	Describe("SetPowerState", func() {
@@ -319,7 +307,7 @@ var _ = Describe("NICo Management Adapter", func() {
 				Name: "nico-management", Type: "nico",
 				Options: map[string]any{
 					"nico": map[string]any{
-						"url": "http://nico.example.com", "org": "osac",
+						"url": "http://nico.example.com", "org": "osac", "providerOrg": "infra",
 						"credentials": map[string]any{
 							"tokenUrl": "http://idp.example.com/token",
 							"clientId": "osac-nico", "clientSecret": "secret",
@@ -338,7 +326,7 @@ var _ = Describe("NICo Management Adapter", func() {
 			Expect(err).To(MatchError(ContainSubstring("nico options not found")))
 		})
 
-		It("defaults providerOrg to org when unset", func() {
+		It("requires providerOrg", func() {
 			cfg := &Config{
 				Name: "nico-management", Type: "nico",
 				Options: map[string]any{
@@ -351,9 +339,8 @@ var _ = Describe("NICo Management Adapter", func() {
 					},
 				},
 			}
-			client, err := NewNICoManagementClient(context.Background(), cfg)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(client.(*NICoManagementClient).tenantOrg).To(Equal("tenant-1"))
+			_, err := NewNICoManagementClient(context.Background(), cfg)
+			Expect(err).To(MatchError(ContainSubstring("providerOrg is required")))
 		})
 
 		It("uses org as the tenant org and providerOrg as the provider", func() {
@@ -372,6 +359,7 @@ var _ = Describe("NICo Management Adapter", func() {
 			client, err := NewNICoManagementClient(context.Background(), cfg)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(client.(*NICoManagementClient).tenantOrg).To(Equal("tenant-1"))
+			Expect(client.(*NICoManagementClient).providerOrg).To(Equal("infra"))
 		})
 	})
 
@@ -417,7 +405,7 @@ var _ = Describe("NICo Management Adapter", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(fake.trayCallOrgs).To(HaveLen(1))
 			Expect(fake.trayCallOrgs[0]).To(Equal(testProviderOrg),
-				"tray reads must use the provider org resolved from the infrastructure provider")
+				"tray reads must use the provider org from the config")
 		})
 	})
 })

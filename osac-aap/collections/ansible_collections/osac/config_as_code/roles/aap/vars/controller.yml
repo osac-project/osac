@@ -15,7 +15,9 @@ controller_projects: # noqa: var-naming[no-role-prefix]
     scm_clean: true
     scm_update_on_launch: false
     scm_credential: ""
-    update_project: true
+    # Only the install/upgrade bootstrap job (-e aap_bootstrap=true) syncs
+    # the project; the hourly config-as-code run does not.
+    update_project: "{{ aap_bootstrap | default(false) | bool }}"
     wait: true
 
 # The dispatcher registers credential types and credentials before job templates.
@@ -884,13 +886,7 @@ controller_inventory_sources: # noqa: var-naming[no-role-prefix]
     update_cache_timeout: 0
 
 controller_schedules: # noqa: var-naming[no-role-prefix]
-  # Sync project every 10min to get the latest updates from the git repository
-  - name: "{{ aap_prefix }}-sync"
-    description: "Periodic sync job for {{ aap_project_name }} project"
-    organization: "{{ aap_organization_name }}"
-    unified_job_template: "{{ aap_prefix }}"
-    rrule: "DTSTART:20250331T144500Z RRULE:FREQ=MINUTELY;INTERVAL=10"
-  # Run config-as-code template every hour to apply new changes, if any
+  # Run config-as-code every hour to restore Controller objects that drifted
   - name: "{{ aap_prefix }}-config-as-code"
     description: "Periodic run of config-as-code"
     organization: "{{ aap_organization_name }}"

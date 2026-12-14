@@ -30,6 +30,70 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+// mockUsersClient records User updates without requiring a live gRPC connection.
+type mockUsersClient struct {
+	privatev1.UsersClient
+	calls     *[]string
+	updateErr error
+}
+
+func (m *mockUsersClient) Update(
+	_ context.Context,
+	_ *privatev1.UsersUpdateRequest,
+	_ ...grpc.CallOption,
+) (*privatev1.UsersUpdateResponse, error) {
+	if m.calls != nil {
+		*m.calls = append(*m.calls, "user-update")
+	}
+	if m.updateErr != nil {
+		return nil, m.updateErr
+	}
+	return &privatev1.UsersUpdateResponse{}, nil
+}
+
+// mockTenantsClient records Tenant lookup and signal calls without requiring a
+// live gRPC connection.
+type mockTenantsClient struct {
+	privatev1.TenantsClient
+	calls     *[]string
+	listResp  *privatev1.TenantsListResponse
+	listErr   error
+	signalReq *privatev1.TenantsSignalRequest
+	signalErr error
+}
+
+func (m *mockTenantsClient) List(
+	_ context.Context,
+	_ *privatev1.TenantsListRequest,
+	_ ...grpc.CallOption,
+) (*privatev1.TenantsListResponse, error) {
+	if m.calls != nil {
+		*m.calls = append(*m.calls, "tenant-list")
+	}
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
+	if m.listResp != nil {
+		return m.listResp, nil
+	}
+	return &privatev1.TenantsListResponse{}, nil
+}
+
+func (m *mockTenantsClient) Signal(
+	_ context.Context,
+	req *privatev1.TenantsSignalRequest,
+	_ ...grpc.CallOption,
+) (*privatev1.TenantsSignalResponse, error) {
+	if m.calls != nil {
+		*m.calls = append(*m.calls, "tenant-signal")
+	}
+	m.signalReq = req
+	if m.signalErr != nil {
+		return nil, m.signalErr
+	}
+	return &privatev1.TenantsSignalResponse{}, nil
+}
+
 var _ = Describe("User Reconciler", func() {
 	var (
 		ctx        context.Context
@@ -369,6 +433,160 @@ var _ = Describe("User Reconciler", func() {
 				Expect(user.HasMetadata()).To(BeTrue())
 				Expect(user.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.Controller))
 			})
+		})
+	})
+
+	Describe("Tenant signaling", func() {
+		It("should signal the parent tenant after the user archival update commits", func() {
+			calls := []string{}
+			usersClient := &mockUsersClient{calls: &calls}
+			tenantsClient := &mockTenantsClient{
+				calls: &calls,
+				listResp: &privatev1.TenantsListResponse{
+					Items: []*privatev1.Tenant{
+						privatev1.Tenant_builder{
+							Id: "tenant-id-1",
+							Metadata: privatev1.Metadata_builder{
+								DeletionTimestamp: timestamppb.Now(),
+							}.Build(),
+						}.Build(),
+					},
+					Size: 1,
+				},
+			}
+			function.usersClient = usersClient
+			function.tenantsClient = tenantsClient
+
+			user := privatev1.User_builder{
+				Id: "user-123",
+				Metadata: privatev1.Metadata_builder{
+					Tenant:            "test-tenant",
+					DeletionTimestamp: timestamppb.Now(),
+					Finalizers:        []string{finalizers.Controller},
+				}.Build(),
+				Status: privatev1.UserStatus_builder{
+					KeycloakUserId: "keycloak-user-id-456",
+				}.Build(),
+			}.Build()
+
+			mockClient.EXPECT().
+				DeleteUser(ctx, "test-tenant", "keycloak-user-id-456").
+				Return(nil)
+
+			err := function.Run(ctx, user)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(user.GetMetadata().GetFinalizers()).To(BeEmpty())
+			Expect(calls).To(Equal([]string{"user-update", "tenant-list", "tenant-signal"}))
+			Expect(tenantsClient.signalReq.GetId()).To(Equal("tenant-id-1"))
+		})
+
+		It("should not fail user archival when tenant signaling fails", func() {
+			calls := []string{}
+			usersClient := &mockUsersClient{calls: &calls}
+			tenantsClient := &mockTenantsClient{
+				calls:     &calls,
+				signalErr: errors.New("signal failed"),
+				listResp: &privatev1.TenantsListResponse{
+					Items: []*privatev1.Tenant{
+						privatev1.Tenant_builder{
+							Id: "tenant-id-1",
+							Metadata: privatev1.Metadata_builder{
+								DeletionTimestamp: timestamppb.Now(),
+							}.Build(),
+						}.Build(),
+					},
+					Size: 1,
+				},
+			}
+			function.usersClient = usersClient
+			function.tenantsClient = tenantsClient
+
+			user := privatev1.User_builder{
+				Id: "user-123",
+				Metadata: privatev1.Metadata_builder{
+					Tenant:            "test-tenant",
+					DeletionTimestamp: timestamppb.Now(),
+					Finalizers:        []string{finalizers.Controller},
+				}.Build(),
+				Status: privatev1.UserStatus_builder{
+					KeycloakUserId: "keycloak-user-id-456",
+				}.Build(),
+			}.Build()
+
+			mockClient.EXPECT().
+				DeleteUser(ctx, "test-tenant", "keycloak-user-id-456").
+				Return(nil)
+
+			err := function.Run(ctx, user)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(user.GetMetadata().GetFinalizers()).To(BeEmpty())
+			Expect(calls).To(Equal([]string{"user-update", "tenant-list", "tenant-signal"}))
+		})
+
+		It("should not signal the tenant when the user update fails", func() {
+			calls := []string{}
+			usersClient := &mockUsersClient{
+				calls:     &calls,
+				updateErr: errors.New("update failed"),
+			}
+			tenantsClient := &mockTenantsClient{calls: &calls}
+			function.usersClient = usersClient
+			function.tenantsClient = tenantsClient
+
+			user := privatev1.User_builder{
+				Id: "user-123",
+				Metadata: privatev1.Metadata_builder{
+					Tenant:            "test-tenant",
+					DeletionTimestamp: timestamppb.Now(),
+					Finalizers:        []string{finalizers.Controller},
+				}.Build(),
+				Status: privatev1.UserStatus_builder{
+					KeycloakUserId: "keycloak-user-id-456",
+				}.Build(),
+			}.Build()
+
+			mockClient.EXPECT().
+				DeleteUser(ctx, "test-tenant", "keycloak-user-id-456").
+				Return(nil)
+
+			err := function.Run(ctx, user)
+
+			Expect(err).To(HaveOccurred())
+			Expect(calls).To(Equal([]string{"user-update"}))
+			Expect(tenantsClient.signalReq).To(BeNil())
+		})
+
+		It("should not signal while another finalizer keeps the user from archiving", func() {
+			calls := []string{}
+			usersClient := &mockUsersClient{calls: &calls}
+			tenantsClient := &mockTenantsClient{calls: &calls}
+			function.usersClient = usersClient
+			function.tenantsClient = tenantsClient
+
+			user := privatev1.User_builder{
+				Id: "user-123",
+				Metadata: privatev1.Metadata_builder{
+					Tenant:            "test-tenant",
+					DeletionTimestamp: timestamppb.Now(),
+					Finalizers:        []string{finalizers.Controller, "other-finalizer"},
+				}.Build(),
+				Status: privatev1.UserStatus_builder{
+					KeycloakUserId: "keycloak-user-id-456",
+				}.Build(),
+			}.Build()
+
+			mockClient.EXPECT().
+				DeleteUser(ctx, "test-tenant", "keycloak-user-id-456").
+				Return(nil)
+
+			err := function.Run(ctx, user)
+
+			Expect(err).ToNot(HaveOccurred())
+			Expect(user.GetMetadata().GetFinalizers()).To(Equal([]string{"other-finalizer"}))
+			Expect(calls).To(Equal([]string{"user-update"}))
+			Expect(tenantsClient.signalReq).To(BeNil())
 		})
 	})
 

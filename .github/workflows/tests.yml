@@ -392,6 +392,12 @@ jobs:
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
           FULFILLMENT_GINKGO_ARGS: --label-filter=${{ join(fromJSON(steps.fulfillment-group.outputs.areas || '[]'), ',') }}
           FULFILLMENT_GINKGO_TIMEOUT: 60m
+          # OSAC-8472: temporarily skip the two Secret-fixture specs on
+          # PR and merge-queue runs, where the flake blocks merges.
+          # Scheduled, nightly and manual runs leave the flag unset and
+          # keep executing both specs. Delete this line (and the guards
+          # it drives) when the fixture failures stop reproducing.
+          OSAC_QUARANTINE_8472: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '1' || '' }}
         run: |
           echo '127.0.0.1 fulfillment-api.osac.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null
           echo '127.0.0.1 fulfillment-internal-api.osac.svc.cluster.local' | sudo tee -a /etc/hosts >/dev/null

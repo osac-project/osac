@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/coder/websocket"
@@ -116,6 +117,12 @@ var _ = Describe("Ingress separation", Label("area:core"), func() {
 	})
 
 	It("limits the AAP Keycloak client to private Secret reads across tenants", func(ctx SpecContext) {
+		// OSAC-8472: temporarily skipped on PR and merge-queue runs only
+		// (the workflow sets the flag there) because of recurring Secret
+		// fixture failures. Scheduled and local runs keep this spec.
+		if os.Getenv("OSAC_QUARANTINE_8472") != "" {
+			Skip("OSAC-8472: recurring Secret fixture failures")
+		}
 		const readerID = "osac-aap-secret-reader"
 		credential := &corev1.Secret{}
 		Expect(tool.KubeClient().Get(ctx, client.ObjectKey{

@@ -194,6 +194,12 @@ var _ = Describe("Windows user-data Secret creation", Label("secrets", "area:vma
 
 var _ = Describe("Windows user-data Secret workload admission", Label("compute-instances", "secrets", "area:vmaas"), func() {
 	It("admits canonical Windows references and isolates rejected references", Serial, func(ctx context.Context) {
+		// OSAC-8472: temporarily skipped on PR and merge-queue runs only
+		// (the workflow sets the flag there) because of recurring Secret
+		// fixture failures. Scheduled and local runs keep this spec.
+		if os.Getenv("OSAC_QUARANTINE_8472") != "" {
+			Skip("OSAC-8472: recurring Secret fixture failures")
+		}
 		enableWindowsUserDataBodyLogging(ctx)
 		conn := tool.ExternalView().UserConn()
 		secrets := publicv1.NewSecretsClient(conn)

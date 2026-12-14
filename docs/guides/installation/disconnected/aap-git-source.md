@@ -141,7 +141,10 @@ git -C /srv/git/osac.git rev-parse --is-shallow-repository   # must print false
 ```
 
 From the cluster execution context, verify the exact commit is fetchable in a
-scratch Git repository:
+scratch Git repository. Run only the block that matches the returned
+`projectGitUri`.
+
+Reference `git://` source:
 
 ```bash
 : "${AAP_COMMIT:?Set AAP_COMMIT to the full chart-derived commit before this probe}"
@@ -149,7 +152,15 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 git -C "$scratch" init -q
 git -C "$scratch" fetch git://<bastion-internal-ip>:9418/osac.git "$AAP_COMMIT"
-# For an unauthenticated production HTTPS source, substitute the returned projectGitUri:
+```
+
+Production HTTPS source (unauthenticated read-only endpoint):
+
+```bash
+: "${AAP_COMMIT:?Set AAP_COMMIT to the full chart-derived commit before this probe}"
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+git -C "$scratch" init -q
 git -C "$scratch" fetch "https://<approved-git-host>/osac.git" "$AAP_COMMIT"
 ```
 
@@ -184,7 +195,7 @@ The OSAC persona inserts the returned URL into `aap.configAsCode.projectGitUri` 
 
 The delivery gate is a manual evidence gate. It validates only; it never configures the Git service/firewall or changes the source ref. Any temporary cluster probe requires explicit approval and UID-scoped cleanup.
 
-Accept the handoff only after chart/provenance, complete-tree, and cluster-workload fetch/advertised-ref verification agree on the exact commit. For a production HTTPS source, the pre-handoff evidence is the Git administrator's protected fetch of `AAP_COMMIT` from the approved consumer context, using the control-plane EE CA trust. An unauthenticated `git ls-remote` is not a private-repository check. If the source is private and the credential cannot be attached before bootstrap, 0.6.0 cannot install it; stop rather than relying on a post-install credential. A bastion-only check or raw log line is insufficient. Keep endpoints, credentials, and raw logs private; retain the fixed failure class, duration, and run correlation for diagnosis.
+Accept the handoff only after chart/provenance, complete-tree, and cluster-workload fetch/advertised-ref verification agree on the exact commit. For a production HTTPS source, the pre-handoff evidence is the successful production HTTPS fetch from the repository readiness check, run from the approved cluster context with the control-plane EE CA trust. Record the exact `projectGitUri` and `AAP_COMMIT`. An unauthenticated `git ls-remote` is not a private-repository check. If the source is private and the credential cannot be attached before bootstrap, 0.6.0 cannot install it; stop rather than relying on a post-install credential. A bastion-only check or raw log line is insufficient. Keep endpoints, credentials, and raw logs private; retain the fixed failure class, duration, and run correlation for diagnosis.
 
 Worked flow: the persona supplies the chart-derived commit/ref; the Git administrator stages the full repository and returns the approved URL plus auth/network confirmation. The persona validates delivery, updates the two values and checkpoints, then starts `operators.md`; that guide rechecks source readiness at entry/final acceptance. Actual AAP project synchronization and synchronized revision remain post-install acceptance, not this preflight result.
 

@@ -445,6 +445,37 @@ var _ = Describe("Resolver", func() {
 		Expect(result.EffectiveTo).To(Equal(&to))
 	})
 
+	It("omits the effective period when components are priced from rate cards with different periods", func() {
+		from := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+		laterFrom := time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC)
+		scenario := baseScenario()
+		scenario.Services[0].Rates["USD"] = billingfake.RateCardSpec{
+			EffectiveFrom: &from,
+			Rows:          []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.25"}},
+		}
+		scenario.Services = append(scenario.Services, billingfake.ServiceSpec{
+			ID: "svc-2", Name: "cluster", Attributes: []billing.PriceableAttribute{{ID: "dim-2", Name: "node_count"}},
+			Rates: map[string]billingfake.RateCardSpec{"USD": {
+				EffectiveFrom: &laterFrom,
+				Rows:          []billing.RateRow{{DimensionID: "dim-2", PriceMethod: "QUANTITY", UnitRate: "0.5"}},
+			}},
+		})
+		result, err := pricing.NewResolver(billingfake.New(scenario)).Resolve(ctx, pricing.Request{
+			Account: billing.NewAccountRef("acct-1"), Currency: "USD",
+			Components: []pricing.ComponentRequest{
+				baseComponent(),
+				{Service: "cluster", Dimension: "node_count", Values: map[string]string{"node_count": "3"}},
+			},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.Aggregate).To(Equal(pricing.AggregateCurrent))
+		Expect(result.Components).To(HaveLen(2))
+		Expect(result.Components[0].EffectiveFrom).To(Equal(&from))
+		Expect(result.Components[1].EffectiveFrom).To(Equal(&laterFrom))
+		Expect(result.EffectiveFrom).To(BeNil())
+		Expect(result.EffectiveTo).To(BeNil())
+	})
+
 	It("reports an unresolved currency when a service has no current rate cards", func() {
 		scenario := baseScenario()
 		scenario.Services[0].Rates = map[string]billingfake.RateCardSpec{}

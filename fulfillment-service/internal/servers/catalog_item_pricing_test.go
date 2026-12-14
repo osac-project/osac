@@ -409,6 +409,29 @@ var _ = Describe("Catalog pricing resolver", func() {
 		Expect(pricing.GetEffectiveFrom()).To(BeNil())
 	})
 
+	It("marks priced items UNAVAILABLE without a partial price when the provider adapter could not be built", func() {
+		catalogItemID := seedSharedComputeCatalogPricingItem(ctx)
+		tenantID := uuid.NewString()
+		accountID := seedCatalogPricingAccount(ctx, "provider-acct-no-adapter", "USD",
+			privatev1.BillingAccountState_BILLING_ACCOUNT_STATE_ACTIVE)
+		seedCatalogPricingAssignment(ctx, tenantID, accountID)
+		unbuilt := billing.NewProvider(billingfake.Key, nil, &billing.Error{Reason: billing.ReasonUnavailable, Op: "load config"})
+		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
+			SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(unbuilt, nil)).Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		got, err := server.Get(catalogPricingCallerContext(tenantID),
+			publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: catalogItemID}.Build())
+		Expect(err).ToNot(HaveOccurred())
+		pricing := got.GetObject().GetPricing()
+		Expect(pricing).ToNot(BeNil())
+		Expect(pricing.GetStatus()).To(Equal(publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_UNAVAILABLE))
+		Expect(pricing.GetCurrencyCode()).To(Equal("USD"))
+		Expect(pricing.GetComponents()).To(BeEmpty())
+		Expect(pricing.GetAsOf()).To(BeNil())
+		Expect(pricing.GetEffectiveFrom()).To(BeNil())
+	})
+
 	It("omits pricing without an assignment or when the assigned account is inactive", func() {
 		catalogItemID := seedSharedComputeCatalogPricingItem(ctx)
 		inactiveTenant, unassignedTenant := uuid.NewString(), uuid.NewString()

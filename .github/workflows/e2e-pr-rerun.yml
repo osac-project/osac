@@ -21,6 +21,7 @@ on:  # zizmor: ignore[dangerous-triggers] -- no pull request code is checked out
       - "E2E BMaaS NetBox PR suite"
       - "E2E BMaaS NetBox Full PR suite"
       - "E2E BMaaS Netris PR suite"
+      - "E2E BMaaS Agentless PR suite"  # Refresh the result when GitHub reruns the deployment.
       - "E2E VMaaS Netris PR suite"
     types: [in_progress]
 

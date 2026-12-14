@@ -1,7 +1,8 @@
 {{- $trust := .Values.global.fulfillmentTrust -}}
 {{- $orderUID := $trust.clusterOrderUID | default "" -}}
 {{- $tenant := $trust.tenant | default "" -}}
-{{- if and $trust.enabled (or $orderUID $tenant) }}
+{{- /* Fulfillment trust applies only when controller and node share a cluster. */}}
+{{- if and (include "csi-driver.trustEnabled" .) (or $orderUID $tenant) }}
 {{- $namespace := $trust.tenantNamespace -}}
 {{- if ne $namespace (include "csi-driver.namespace" .) }}
 {{- fail "global.fulfillmentTrust.tenantNamespace must equal the CSI driver namespace when fulfillment trust is enabled" }}

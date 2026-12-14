@@ -82,7 +82,6 @@ The configuration is one YAML file:
 
 ```yaml
 # conformance.yaml
-osacRelease: "REPLACE_WITH_INSTALLED_VERSION"   # must equal the suite image tag
 profiles: [netris]
 target:
   namespace: osac                      # defaults to osac when omitted
@@ -97,7 +96,6 @@ file.
 
 | Key | Meaning |
 |---|---|
-| `osacRelease` | The OSAC release under test. It must equal the suite image tag. |
 | `profiles` | The profiles the run selects. The catalog expands each profile into selectors. Defaults to `generic` when omitted. |
 | `target` | The target installation. Required. |
 | `target.namespace` | The namespace that holds the OSAC installation. Defaults to `osac`. |
@@ -105,9 +103,14 @@ file.
 | `target.apiURL` | An absolute URL for the target installation's internal fulfillment API. |
 | `target.tokenFile` | A file holding a service-account token for the fulfillment API. Create a fresh, time-limited token for the run and delete the file afterwards. |
 
-Unknown keys are ignored. This release defines no per-domain configuration
-section and no `timeouts`, `target.caFile`, or `target.aap` keys. Put the
-files the tests read under `config/` and name them by their container paths.
+The configuration does not name the release. The suite reads the installed
+release from the `osac-release-info` ConfigMap and requires the suite image
+release to agree with it; the verified value is what the report records.
+
+Unknown keys are ignored, including an `osacRelease` key from older
+configurations. This release defines no per-domain configuration section and
+no `timeouts`, `target.caFile`, or `target.aap` keys. Put the files the tests
+read under `config/` and name them by their container paths.
 
 ## 5. Run the suite
 
@@ -152,9 +155,50 @@ test -n "$digest" || { echo "cannot resolve the digest for $IMAGE" >&2; exit 1; 
 echo "$digest"
 ```
 
-The commands below use `$digest`. The suite records its own digest as
-`suiteImageDigest` in the report. A local developer build is a diagnostic, not
-support evidence: it has no published digest.
+Resolve the release identity from the same image you pulled. The image label
+is authoritative; use the tag only when the label is empty:
+
+```sh
+release=$(podman image inspect --format '{{index .Config.Labels "org.osac.conformance.release"}}' "$IMAGE")
+if [ -z "$release" ]; then release="${IMAGE##*:}"; fi
+test -n "$release" || { echo "cannot determine the suite image release for $IMAGE" >&2; exit 1; }
+echo "$release"
+```
+
+With Docker, replace `podman image inspect` with `docker image inspect`. The
+suite refuses an explicit `OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE` that disagrees
+with this label or tag.
+
+The commands below use `$digest` and `$release`. The suite records its own
+digest as `suiteImageDigest` in the report. A local developer build is a
+diagnostic, not support evidence: it has no published digest.
+
+### Release agreement
+
+Before any test runs, the suite compares two releases: the version in the
+`osac-release-info` ConfigMap in `target.namespace` and the suite image release
+you resolved above. If the two disagree, `list` and `run` print both values and
+exit `2`; `list` writes no plan and `run` writes no report.
+
+There is no declarative release in the configuration. A checked run records
+the installed release it verified. A run with `--skip-release-check` records
+the installed release when the ConfigMap can be read, otherwise the suite image
+release, which may be empty.
+
+The umbrella chart publishes `osac-release-info` with the chart name and
+version. An installation made before the chart shipped that ConfigMap has no
+such object; the check says the installed chart predates it, and you must
+upgrade the installation or use the development escape hatch below.
+
+The check needs only `get` on that one ConfigMap. The reader Role above grants
+it with `resourceNames`; no Secret access and no namespace-wide ConfigMap
+listing is required.
+
+`--skip-release-check` runs `list` and `run` without the agreement check. Use
+it only to test a development image against a different OSAC release. The
+suite prints a warning, and the report's `result` is `unverified` and the
+command exits `1` even when every test passed, so a skipped run is never
+mistaken for a conformance result.
 
 ### Prepare the run directory
 
@@ -247,9 +291,9 @@ kubectl verifies the hub with the system trust store. The block never sets
 `insecure-skip-tls-verify`; if your hub uses a private CA, stage a kubeconfig
 that embeds it.
 
-Grant the service account read access to the OSAC namespace. It needs
-`get`/`list` on `configmaps`, `pods`, `events`, and `deployments`, and `get`
-on `pods/log`. For example:
+Grant the service account read access to the OSAC namespace. It needs `get`
+on the named ConfigMaps the suite reads, `get`/`list` on `pods`, `events`, and
+`deployments`, and `get` on `pods/log`. For example:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -259,7 +303,11 @@ metadata:
   namespace: osac
 rules:
 - apiGroups: [""]
-  resources: ["configmaps", "pods", "events"]
+  resources: ["configmaps"]
+  resourceNames: ["osac-release-info", "network-fulfillment-ig", "ca-bundle", "osac-fulfillment-ca"]
+  verbs: ["get"]
+- apiGroups: [""]
+  resources: ["pods", "events"]
   verbs: ["get", "list"]
 - apiGroups: ["apps"]
   resources: ["deployments"]
@@ -288,6 +336,7 @@ With rootless Podman:
 ```sh
 podman run --rm --userns=keep-id:uid=1001,gid=1001 \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
+  -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE="$release" \
   -v "$PWD/config:/config:ro,Z" \
   -v "$PWD/results/2026-11-29-full:/results:Z" \
   "$IMAGE@$digest" run
@@ -303,6 +352,7 @@ With rootful Podman:
 podman run --rm --user "$(id -u):$(id -g)" \
   -e HOME=/tmp \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
+  -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE="$release" \
   -v "$PWD/config:/config:ro,Z" \
   -v "$PWD/results/2026-11-29-full:/results:Z" \
   "$IMAGE@$digest" run
@@ -314,6 +364,7 @@ With Docker:
 docker run --rm --user "$(id -u):$(id -g)" \
   -e HOME=/tmp \
   -e OSAC_CONFORMANCE_SUITE_IMAGE_DIGEST="$digest" \
+  -e OSAC_CONFORMANCE_SUITE_IMAGE_RELEASE="$release" \
   -v "$PWD/config:/config:ro" \
   -v "$PWD/results/2026-11-29-full:/results" \
   "$IMAGE@$digest" run
@@ -363,15 +414,16 @@ report has exactly these top-level keys:
 
 | Key | What it tells you |
 |---|---|
-| `osacRelease` | The release the report covers. It must match the release you are proving. |
+| `osacRelease` | The OSAC release the run covers. A checked run records the verified installed release read from the target namespace. A skipped run records the installed release when it can be read, otherwise the suite image release, which may be empty; see `releaseCheckSkipped`. |
 | `suiteImageDigest` | The digest of the suite image that ran. |
+| `releaseCheckSkipped` | `true` when the run used `--skip-release-check`, so its result is `unverified`. |
 | `selectors` | The expanded selectors, in order, starting with `generic`. Each entry has `id`, `type`, and `markers`. |
 | `profiles[]` | Each profile in the plan: `id`, `selectors`, `required`, and `result` (`pass`, `fail`, or `skip`). |
 | `tests[]` | Each test: `id`, `name`, `profiles`, `classification` (`blocking` or `non_blocking`), `result`, `durationSeconds`, and `message`. |
 | `checks[]` | The named checks described below. |
 | `leftovers[]` | Always empty in this release. See [Leftovers](#8-leftovers). |
 | `complete` | `true` when the plan held every test the selected profiles' selectors select. `false` for a focused run. |
-| `result` | `conformant` or `in progress`. |
+| `result` | `conformant`, `in progress`, or `unverified` (the release check was skipped). |
 
 ### The named checks
 
@@ -385,7 +437,9 @@ remedy, and a short message that says what it found.
 | `complete-plan` | `complete` is `true`. | Run without `--plan`, or rerun the full plan `list` prints. |
 
 The report is `conformant` only when every check passes. Otherwise it is
-`in progress`, including when a focused plan leaves the result unproven.
+`in progress`, including when a focused plan leaves the result unproven. A run
+made with `--skip-release-check` is `unverified` and exits `1`, whatever the
+tests report.
 
 A test with no `conformance_non_blocking` marker is blocking. A non-blocking
 test that fails is reported in `tests[]` but fails no check. A plan whose only
@@ -455,7 +509,7 @@ report:
 - `tests[]` shows `pass` for every test the decision relies on. A
   `conformant` result alone is not enough: a plan with no blocking test can be
   `conformant` even when a non-blocking test failed;
-- `osacRelease` is the release to run;
+- `osacRelease` is the installed release the report covers;
 - `suiteImageDigest` is the digest published for that release;
 - the component version and execution-environment image digest recorded with
   the report match what the installation runs.

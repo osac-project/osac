@@ -2248,7 +2248,10 @@ var _ = Describe("Compute instances server", func() {
 				Id: id,
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			Expect(deleteResponse).ToNot(BeNil())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(id))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Verify the object is deleted:
 			getResponse, err := server.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{

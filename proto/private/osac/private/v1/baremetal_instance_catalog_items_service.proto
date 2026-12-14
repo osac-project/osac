@@ -80,7 +80,7 @@ message BareMetalInstanceCatalogItemsDeleteRequest {
   string id = 1;
 }
 
-message BareMetalInstanceCatalogItemsDeleteResponse {}
+message BareMetalInstanceCatalogItemsDeleteResponse { BareMetalInstanceCatalogItem object = 1; }
 
 message BareMetalInstanceCatalogItemsSignalRequest {
   option (cleanapi.message).private = true;
@@ -138,8 +138,10 @@ service BareMetalInstanceCatalogItems {
   rpc Delete(BareMetalInstanceCatalogItemsDeleteRequest) returns (BareMetalInstanceCatalogItemsDeleteResponse) {
     option (google.api.http) = {
       delete: "/api/private/v1/bare_metal_instance_catalog_items/{id}"
+      response_body: "object"
       additional_bindings {
         delete: "/api/private/v1/baremetal_instance_catalog_items/{id}"
+        response_body: "object"
       }
     };
   }

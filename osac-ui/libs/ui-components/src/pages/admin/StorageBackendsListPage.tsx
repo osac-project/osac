@@ -1,15 +1,14 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  Button,
   EmptyState,
   EmptyStateBody,
   Gallery,
   GalleryItem,
   Stack,
   StackItem,
-  Toolbar,
   ToolbarContent,
+  ToolbarFilter,
   ToolbarGroup,
   ToolbarItem,
 } from '@patternfly/react-core';
@@ -73,12 +72,7 @@ export const StorageBackendsListPage = () => {
     </EmptyState>
   ) : (
     <EmptyState titleText={t('No storage backends match your filters')} headingLevel="h2">
-      <EmptyStateBody>
-        {t('Try a different search term.')}{' '}
-        <Button variant="link" isInline onClick={clearAllFilters}>
-          {t('Clear all filters')}
-        </Button>
-      </EmptyStateBody>
+      <EmptyStateBody>{t('Try a different search term.')}</EmptyStateBody>
     </EmptyState>
   );
 
@@ -95,30 +89,29 @@ export const StorageBackendsListPage = () => {
     >
       <Stack hasGutter>
         <StackItem>
-          <ListPageToolbar
-            isFiltered={isFiltered}
-            onClearAllFilters={showEmptyState ? undefined : clearAllFilters}
-          >
-            <Toolbar>
-              <ToolbarContent>
-                <ToolbarGroup>
-                  <ToolbarItem>
-                    <DebounceSearchInput
-                      placeholder={t('Search storage backends')}
-                      value={search}
-                      onChange={(v) => setSearch(v)}
-                      resetKey={searchResetKey}
-                      aria-label={t('Search storage backends')}
-                    />
-                  </ToolbarItem>
-                </ToolbarGroup>
-                <ToolbarGroup align={{ default: 'alignEnd' }}>
-                  <ToolbarItem>
-                    <ViewSwitcher pageKey={STORAGE_BACKENDS_VIEW_KEY} />
-                  </ToolbarItem>
-                </ToolbarGroup>
-              </ToolbarContent>
-            </Toolbar>
+          <ListPageToolbar clearAllFilters={clearAllFilters}>
+            <ToolbarContent>
+              <ToolbarGroup>
+                <ToolbarFilter
+                  categoryName={t('Search')}
+                  labels={search ? [search] : undefined}
+                  deleteLabel={() => setSearch('')}
+                >
+                  <DebounceSearchInput
+                    placeholder={t('Search storage backends')}
+                    value={search}
+                    onChange={(v) => setSearch(v)}
+                    resetKey={searchResetKey}
+                    aria-label={t('Search storage backends')}
+                  />
+                </ToolbarFilter>
+              </ToolbarGroup>
+              <ToolbarGroup align={{ default: 'alignEnd' }}>
+                <ToolbarItem>
+                  <ViewSwitcher pageKey={STORAGE_BACKENDS_VIEW_KEY} />
+                </ToolbarItem>
+              </ToolbarGroup>
+            </ToolbarContent>
           </ListPageToolbar>
         </StackItem>
         <StackItem>

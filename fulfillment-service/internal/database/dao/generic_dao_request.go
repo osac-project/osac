@@ -101,6 +101,7 @@ type archiveArgs struct {
 	tenant          string
 	project         string
 	name            string
+	description     *string
 	labelsData      []byte
 	annotationsData []byte
 	version         int32
@@ -116,6 +117,7 @@ type storedObject struct {
 	creator         string
 	tenant          string
 	project         string
+	description     *string
 	labelsData      []byte
 	annotationsData []byte
 	version         int32
@@ -146,6 +148,7 @@ func (r *request[O]) objectFromRow(row storedObject) (O, error) {
 		name:        row.name,
 		labels:      labels,
 		annotations: annotations,
+		description: row.description,
 		version:     row.version,
 	}))
 	object.SetId(row.id)
@@ -164,6 +167,7 @@ func (r *request[O]) archive(ctx context.Context, args archiveArgs) error {
 			creator,
 			tenant,
 			project,
+			description,
 			labels,
 			annotations,
 			version,
@@ -179,7 +183,8 @@ func (r *request[O]) archive(ctx context.Context, args archiveArgs) error {
 			$8,
 			$9,
 			$10,
-			$11
+			$11,
+			$12
 		)
 		`,
 		r.dao.table,
@@ -195,6 +200,7 @@ func (r *request[O]) archive(ctx context.Context, args archiveArgs) error {
 		args.creator,
 		args.tenant,
 		args.project,
+		args.description,
 		args.labelsData,
 		args.annotationsData,
 		args.version,
@@ -291,7 +297,8 @@ func (r *request[O]) addVisibilityFilter(ctx context.Context) (result bool, err 
 
 	// If the visibility is unrestricted, it means that the user has permission to see all tenants and projects,
 	// so we don't need to apply any filtering:
-	if r.visibility.IsTotal() {
+	if r.visibility.GrantsAllProjects() {
+		r.addSystemProjectExclusion()
 		result = true
 		return
 	}
@@ -384,8 +391,37 @@ func (r *request[O]) addVisibilityFilter(ctx context.Context) (result bool, err 
 	result = filters > 0
 	if !result {
 		r.sql.filter.Reset()
+	} else {
+		r.addSystemProjectExclusion()
 	}
 	return
+}
+
+// metadataDescription preserves optional description presence. A nil metadata
+// message or an unset field maps to nil, while an explicitly empty string maps
+// to a non-nil pointer to the empty string.
+func metadataDescription(metadata metadataIface) *string {
+	if metadata == nil || !metadata.HasDescription() {
+		return nil
+	}
+	description := metadata.GetDescription()
+	return &description
+}
+
+func (r *request[O]) addSystemProjectExclusion() {
+	if !r.visibility.HidesSystemProjects() {
+		return
+	}
+	if r.sql.filter.Len() > 0 {
+		r.sql.filter.WriteString(" and ")
+	}
+	index := len(r.sql.params) + 1
+	r.sql.params = append(r.sql.params, auth.SharedTenant, auth.SystemTenant, auth.SystemProjectName)
+	fmt.Fprintf(&r.sql.filter, "not (tenant not in ($%d, $%d) and (project <@ $%d::ltree", index, index+1, index+2)
+	if r.dao.table == "projects" {
+		fmt.Fprintf(&r.sql.filter, " or (project = ''::ltree and name = $%d::ltree)", index+2)
+	}
+	r.sql.filter.WriteString("))")
 }
 
 type makeMetadataArgs struct {
@@ -396,6 +432,7 @@ type makeMetadataArgs struct {
 	tenant      string
 	project     string
 	name        string
+	description *string
 	labels      map[string]string
 	annotations map[string]string
 	version     int32
@@ -414,6 +451,9 @@ func (r *request[O]) makeMetadata(args makeMetadataArgs) metadataIface {
 	result.SetCreator(args.creator)
 	result.SetTenant(args.tenant)
 	result.SetProject(args.project)
+	if args.description != nil {
+		result.SetDescription(*args.description)
+	}
 	result.SetLabels(args.labels)
 	result.SetAnnotations(args.annotations)
 	result.SetVersion(args.version)

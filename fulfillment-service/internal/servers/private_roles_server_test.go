@@ -449,10 +449,14 @@ var _ = Describe("Private roles server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = rolesServer.Delete(ctx, privatev1.RolesDeleteRequest_builder{
+			deleteResponse, err := rolesServer.Delete(ctx, privatev1.RolesDeleteRequest_builder{
 				Id: createResponse.GetObject().GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(createResponse.GetObject().GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Signals a role", func() {
@@ -562,7 +566,7 @@ var _ = Describe("Private roles server", func() {
 			response, err := rolesServer.Create(ctx, privatev1.RolesCreateRequest_builder{
 				Object: privatev1.Role_builder{
 					Metadata: privatev1.Metadata_builder{
-						Name: "cluster-viewer",
+						Name: "test-cluster-viewer",
 					}.Build(),
 					Spec: privatev1.RoleSpec_builder{
 						Permissions: []*privatev1.PermissionRule{
@@ -691,7 +695,7 @@ var _ = Describe("Private roles server", func() {
 			createResponse, err := rolesServer.Create(ctx, privatev1.RolesCreateRequest_builder{
 				Object: privatev1.Role_builder{
 					Metadata: privatev1.Metadata_builder{
-						Name: "cluster-viewer",
+						Name: "test-cluster-viewer",
 					}.Build(),
 					Spec: privatev1.RoleSpec_builder{
 						Permissions: []*privatev1.PermissionRule{
@@ -732,7 +736,7 @@ var _ = Describe("Private roles server", func() {
 			createResponse, err := rolesServer.Create(ctx, privatev1.RolesCreateRequest_builder{
 				Object: privatev1.Role_builder{
 					Metadata: privatev1.Metadata_builder{
-						Name: "cluster-viewer",
+						Name: "test-cluster-viewer",
 					}.Build(),
 					Spec: privatev1.RoleSpec_builder{
 						Permissions: []*privatev1.PermissionRule{
@@ -780,7 +784,7 @@ var _ = Describe("Private roles server", func() {
 			createResponse, err := rolesServer.Create(ctx, privatev1.RolesCreateRequest_builder{
 				Object: privatev1.Role_builder{
 					Metadata: privatev1.Metadata_builder{
-						Name: "cluster-viewer",
+						Name: "test-cluster-viewer",
 					}.Build(),
 					Spec: privatev1.RoleSpec_builder{
 						Title: "Original title",

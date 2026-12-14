@@ -219,7 +219,7 @@ func (c *Client) UpdateTenant(ctx context.Context, tenant *Tenant) (*Tenant, err
 // DeleteTenant deletes a tenant (Keycloak organization in the configured realm) by name.
 func (c *Client) DeleteTenant(ctx context.Context, tenantName string) error {
 	// Delete the break-glass account first (Keycloak-specific: it belongs to realm, not organization)
-	breakGlassUsername := fmt.Sprintf("%s-osac-break-glass", tenantName)
+	breakGlassUsername := BreakGlassUsername(tenantName)
 	if err := c.deleteBreakGlassAccount(ctx, tenantName, breakGlassUsername); err != nil {
 		return fmt.Errorf("failed to delete break-glass account: %w", err)
 	}
@@ -387,6 +387,7 @@ func (c *Client) DeleteUserFromOrganization(ctx context.Context, tenantName, use
 	return nil
 }
 
+// DeleteUserFromRealm deletes a realm user if it still exists.
 func (c *Client) DeleteUserFromRealm(ctx context.Context, userID string) error {
 	response, err := c.httpClient.DoRequest(ctx, http.MethodDelete, fmt.Sprintf("/admin/realms/%s/users/%s", c.realmName, url.PathEscape(userID)), nil)
 	if err != nil {

@@ -319,10 +319,14 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := createResponse.GetObject()
 
-			_, err = server.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResponse, err := server.Get(ctx, privatev1.BareMetalInstanceCatalogItemsGetRequest_builder{
 				Id: object.GetId(),
@@ -366,10 +370,14 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 			).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.BareMetalInstanceCatalogItemsDeleteRequest_builder{
 				Id: catalogItem.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(catalogItem.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("Creates object with typed fields", func() {

@@ -116,6 +116,10 @@ func (r *Reconciler) handleFailedWorkers(
 				log.Error(err, "replacement Agent association is pending", "worker", w.Name)
 				continue
 			}
+			if errors.Is(err, errConflictingAgentPending) {
+				log.Error(err, "conflicting Agent association is pending", "worker", w.Name, "bmiID", w.BareMetalInstance.ID)
+				continue
+			}
 			if errors.Is(err, errWorkerRecoveryPending) {
 				log.Error(err, "worker cleanup recovery is pending", "worker", w.Name)
 				continue

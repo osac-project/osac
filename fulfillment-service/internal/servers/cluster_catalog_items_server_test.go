@@ -459,10 +459,14 @@ var _ = Describe("Cluster catalog items server", func() {
 			)
 			Expect(err).ToNot(HaveOccurred())
 
-			_, err = server.Delete(ctx, publicv1.ClusterCatalogItemsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, publicv1.ClusterCatalogItemsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResponse, err := server.Get(ctx, publicv1.ClusterCatalogItemsGetRequest_builder{
 				Id: object.GetId(),

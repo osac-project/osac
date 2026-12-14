@@ -18,11 +18,12 @@ from tests.conformance.cleaner import Cleaner
 from tests.conformance.config import Config, load_config
 from tests.conformance.diagnostics import DiagnosticsCollector
 from tests.conformance.errors import CommandLineError, ConfigError
-from tests.conformance.image import suite_image_digest
+from tests.conformance.image import ImageReleaseConflict, suite_image_digest, suite_image_release
 from tests.conformance.interrupt import Interrupted, InterruptGate
 from tests.conformance.model import Classification, Plan, ProfileResult, Result, RunContext, TestIdentity, TestOutcome
 from tests.conformance.output import OutputSink, new_run_id, write_plan
 from tests.conformance.redact import Redactor
+from tests.conformance.release import SKIP_RELEASE_CHECK_FLAG, installed_release, verify_releases
 from tests.conformance.report import write_junit, write_report
 from tests.conformance.selection import assign_profiles, compute_plan, plan_from_names
 from tests.conformance.testtree import PytestTestTree, TestTree
@@ -41,6 +42,7 @@ class Runtime:
     redactor: Redactor
     output: OutputSink
     suite_image_digest: str = ""
+    suite_image_release: str = ""
 
 
 class _Parser(argparse.ArgumentParser):
@@ -56,6 +58,13 @@ def _parser() -> argparse.ArgumentParser:
     parent.add_argument("--tree", default="tests")
     # Omit the flag to discover the Podman or Docker unix socket.
     parent.add_argument("--runtime-socket", default=None)
+    parent.add_argument(
+        SKIP_RELEASE_CHECK_FLAG,
+        action="store_true",
+        help=(
+            "run even when the installed OSAC release and the suite image release disagree (development images only)"
+        ),
+    )
 
     parser = _Parser(prog="osac-conformance", add_help=True)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -155,8 +164,12 @@ def _build_runtime(args: argparse.Namespace) -> Runtime:
     config = load_config(Path(args.config).resolve())
     expand_profiles(config.profiles, catalog)
     results = Path(args.results)
-    _check_results(results)
     redactor = redactor_for_config(config)
+    socket_path = Path(args.runtime_socket) if args.runtime_socket is not None else None
+    try:
+        image_release = suite_image_release(socket_path)
+    except ImageReleaseConflict as exc:
+        raise ConfigError([str(exc)]) from None
     return Runtime(
         config=config,
         catalog=catalog,
@@ -165,7 +178,8 @@ def _build_runtime(args: argparse.Namespace) -> Runtime:
         results=results,
         redactor=redactor,
         output=OutputSink(results, redactor),
-        suite_image_digest=suite_image_digest(Path(args.runtime_socket) if args.runtime_socket is not None else None),
+        suite_image_digest=suite_image_digest(socket_path),
+        suite_image_release=image_release,
     )
 
 
@@ -226,24 +240,26 @@ def _blocking_failed(plan: Plan, outcomes: Sequence[TestOutcome]) -> bool:
     return False
 
 
-def _run_list(runtime: Runtime) -> int:
+def _selected_plan(runtime: Runtime, plan_path: Path | None = None) -> Plan:
     selected_profiles, selectors = expand_profiles(runtime.config.profiles, runtime.catalog)
     raw = runtime.tree.collect()
     tests: tuple[TestIdentity, ...] = assign_profiles(raw, runtime.catalog, selected_profiles)
-    plan = compute_plan(tests, selectors, selected_profiles)
+    if plan_path is None:
+        return compute_plan(tests, selectors, selected_profiles)
+    return plan_from_names(tests, _plan_names(plan_path), selectors, selected_profiles)
+
+
+def _run_list(runtime: Runtime) -> int:
+    plan = _selected_plan(runtime)
     path = write_plan(plan, runtime.results, runtime.redactor)
     runtime.output.echo(path.read_text().rstrip())
     return 0
 
 
-def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
-    selected_profiles, selectors = expand_profiles(runtime.config.profiles, runtime.catalog)
-    raw = runtime.tree.collect()
-    tests = assign_profiles(raw, runtime.catalog, selected_profiles)
-    if plan_path is None:
-        plan = compute_plan(tests, selectors, selected_profiles)
-    else:
-        plan = plan_from_names(tests, _plan_names(plan_path), selectors, selected_profiles)
+def _run_plan(
+    runtime: Runtime, *, plan_path: Path | None, keep: bool, osac_release: str, release_check_skipped: bool = False
+) -> int:
+    plan = _selected_plan(runtime, plan_path)
     if not plan.tests:
         raise ConfigError(["the execution plan holds no tests"])
 
@@ -290,8 +306,9 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
                 outcomes,
                 profiles,
                 leftovers,
-                osac_release=runtime.config.osac_release,
+                osac_release=osac_release,
                 suite_image_digest=runtime.suite_image_digest,
+                release_check_skipped=release_check_skipped,
             )
             write_report(report, runtime.results, runtime.redactor)
             write_junit(report, runtime.results, runtime.redactor)
@@ -306,6 +323,18 @@ def _run_plan(runtime: Runtime, *, plan_path: Path | None, keep: bool) -> int:
     return exit_code(report, focused=not plan.complete)
 
 
+def _installed_release_or_image(runtime: Runtime) -> str:
+    """Best-effort installed release for a skipped run.
+
+    A skipped run must not require the release metadata, so fall back to the
+    suite image release when the target cannot be read.
+    """
+    try:
+        return installed_release(runtime.config.target_kubeconfig, runtime.config.target_namespace)
+    except ConfigError:
+        return runtime.suite_image_release
+
+
 def main(argv: Sequence[str] | None = None, *, runtime: Runtime | None = None) -> int:
     parser = _parser()
     try:
@@ -317,9 +346,25 @@ def main(argv: Sequence[str] | None = None, *, runtime: Runtime | None = None) -
     active: Runtime | None = None
     try:
         active = runtime or _build_runtime(args)
+        if args.skip_release_check:
+            print(
+                "osac-conformance: warning: release check skipped; the installed OSAC release "
+                f"and the suite image release {active.suite_image_release!r} were not compared.",
+                file=sys.stderr,
+            )
+            osac_release = _installed_release_or_image(active)
+        else:
+            osac_release = verify_releases(active.config, active.suite_image_release)
+        _check_results(active.results)
         if args.command == "list":
             return _run_list(active)
-        return _run_plan(active, plan_path=Path(args.plan) if args.plan else None, keep=args.keep)
+        return _run_plan(
+            active,
+            plan_path=Path(args.plan) if args.plan else None,
+            keep=args.keep,
+            osac_release=osac_release,
+            release_check_skipped=args.skip_release_check,
+        )
     except ConfigError as exc:
         redactor = active.redactor if active is not None else redactor_for_config_path(Path(args.config))
         for check in exc.checks:

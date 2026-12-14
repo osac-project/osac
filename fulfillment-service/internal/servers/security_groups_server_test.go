@@ -487,10 +487,14 @@ var _ = Describe("SecurityGroups server", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// Delete the object:
-			_, err = server.Delete(ctx, publicv1.SecurityGroupsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, publicv1.SecurityGroupsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Get and verify:
 			getResponse, err := server.Get(ctx, publicv1.SecurityGroupsGetRequest_builder{
@@ -647,6 +651,38 @@ var _ = Describe("SecurityGroups server", func() {
 			Expect(getResponse.GetObject().GetMetadata().GetLabels()).To(HaveKeyWithValue("osac.openshift.io/default", "true"))
 		})
 
+		It("keeps a deleting SecurityGroup unchanged on a repeated delete", func() {
+			created, err := privateServer.Create(ctx, privatev1.SecurityGroupsCreateRequest_builder{
+				Object: privatev1.SecurityGroup_builder{
+					Metadata: privatev1.Metadata_builder{
+						Tenant: testTenant, Name: "group-repeat-delete", Finalizers: []string{"test/hold"},
+					}.Build(),
+					Spec: privatev1.SecurityGroupSpec_builder{
+						VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: virtualNetworkID}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			id := created.GetObject().GetId()
+
+			first, err := privateServer.Delete(ctx, privatev1.SecurityGroupsDeleteRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(first.GetObject().GetId()).To(Equal(id))
+			Expect(first.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+			before, err := privateServer.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+
+			second, err := privateServer.Delete(ctx, privatev1.SecurityGroupsDeleteRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(second.GetObject().GetId()).To(Equal(id))
+			Expect(second.GetObject().GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
+			Expect(proto.Equal(first.GetObject(), second.GetObject())).To(BeTrue())
+
+			after, err := privateServer.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(proto.Equal(before.GetObject(), after.GetObject())).To(BeTrue())
+		})
+
 		It("rejects deletion while a referencing compute instance is being deleted", func() {
 			created, err := privateServer.Create(ctx, privatev1.SecurityGroupsCreateRequest_builder{
 				Object: privatev1.SecurityGroup_builder{
@@ -687,9 +723,9 @@ var _ = Describe("SecurityGroups server", func() {
 	})
 	Describe("ICMP rule gate", func() {
 		const ingressMessage = "ingress rule at index 1: protocol icmp is not supported by this deployment's " +
-			"network managers; use protocol all, which includes ICMP"
+			"network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic"
 		const egressMessage = "egress rule at index 0: protocol icmp is not supported by this deployment's " +
-			"network managers; use protocol all, which includes ICMP"
+			"network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic"
 
 		var (
 			server  *SecurityGroupsServer
@@ -776,7 +812,6 @@ var _ = Describe("SecurityGroups server", func() {
 			_, err = groups.Update().SetObject(object).Do(ctx)
 			ExpectWithOffset(1, err).ToNot(HaveOccurred())
 		}
-
 		BeforeEach(func() {
 			var err error
 			server, err = NewSecurityGroupsServer().
@@ -950,8 +985,12 @@ var _ = Describe("SecurityGroups server", func() {
 				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.state"}},
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
-			_, err = server.Delete(ctx, publicv1.SecurityGroupsDeleteRequest_builder{Id: id}.Build())
+			deleteResponse, err := server.Delete(ctx, publicv1.SecurityGroupsDeleteRequest_builder{Id: id}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(id))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 		})
 
 		It("round-trips false and clears the field through NetworkClasses.Update", func() {
@@ -964,7 +1003,8 @@ var _ = Describe("SecurityGroups server", func() {
 				FabricManager: "netris",
 				Metadata:      privatev1.Metadata_builder{Name: "round-trip", Tenant: testTenant}.Build(),
 				Spec: privatev1.NetworkClassSpec_builder{
-					AddressPlan: fixtureAddressPlan(),
+					AddressPlan:             fixtureAddressPlan(),
+					ExternalIpProtocolPorts: fixtureExternalIPProtocolPorts(),
 					Defaults: privatev1.NetworkDefaults_builder{
 						VirtualNetworkIpv4Cidr: "10.0.0.0/16", SubnetIpv4Cidr: "10.0.0.0/24",
 					}.Build(),

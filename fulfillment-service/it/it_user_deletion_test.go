@@ -32,7 +32,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-var _ = Describe("User deletion with a cached Keycloak ID", Label("user-deletion"), func() {
+var _ = Describe("User deletion with a cached Keycloak ID", Label("user-deletion", "area:core"), func() {
 	DescribeTable("removes the persisted User without deleting other identities",
 		func(ctx context.Context, alreadyAbsent bool) {
 			tenants := privatev1.NewTenantsClient(tool.InternalView().AdminConn())

@@ -17,7 +17,7 @@ const LIFECYCLE_FILTER_TO_STATE: Record<AdminInstanceTypeLifecycleFilter, Instan
 export const isAdminInstanceTypeLifecycleFilter = (
   value: string,
 ): value is AdminInstanceTypeLifecycleFilter =>
-  (ADMIN_INSTANCE_TYPE_LIFECYCLE_FILTERS as readonly string[]).includes(value);
+  ADMIN_INSTANCE_TYPE_LIFECYCLE_FILTERS.includes(value as AdminInstanceTypeLifecycleFilter);
 
 export const adminInstanceTypeLifecycleFilterLabel = (
   filter: AdminInstanceTypeLifecycleFilter,

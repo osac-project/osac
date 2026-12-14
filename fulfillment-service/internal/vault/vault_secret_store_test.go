@@ -14,12 +14,14 @@ language governing permissions and limitations under the License.
 package vault
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 
@@ -28,6 +30,8 @@ import (
 	. "github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
+
+	"github.com/osac-project/osac/fulfillment-service/internal/trust"
 
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -105,6 +109,55 @@ var _ = Describe("VaultSecretStore", func() {
 				Build()
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("parent namespace"))
+		})
+	})
+
+	Describe("TLS server name", func() {
+		newTLSTestStore := func(server *httptest.Server, serverName string) *VaultSecretStore {
+			caPool, err := trust.NewCertPool().
+				SetLogger(logger).
+				AddCertificate(server.Certificate()).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+
+			builder := NewVaultSecretStore().
+				SetLogger(logger).
+				SetAddress(server.URL).
+				SetTokenSource(newMockTokenSource("test-token")).
+				SetParentNamespace("osac").
+				SetCaPool(caPool)
+			if serverName != "" {
+				builder.SetTLSServerName(serverName)
+			}
+			store, err := builder.Build()
+			Expect(err).ToNot(HaveOccurred())
+			return store
+		}
+
+		newTLSServer := func() *httptest.Server {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"data":{"created_time":"2026-01-01T00:00:00Z","version":1}}`))
+			}))
+			DeferCleanup(server.Close)
+			return server
+		}
+
+		It("uses the configured server name for certificate verification", func() {
+			server := newTLSServer()
+			store := newTLSTestStore(server, "wrong.invalid")
+
+			err := store.Store(ctx, "tenant-a", "system", "secret", map[string][]byte{"key": []byte("value")})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("wrong.invalid"))
+		})
+
+		It("uses the endpoint host when no server name is configured", func() {
+			server := newTLSServer()
+			store := newTLSTestStore(server, "")
+
+			err := store.Store(ctx, "tenant-a", "system", "secret", map[string][]byte{"key": []byte("value")})
+			Expect(err).ToNot(HaveOccurred())
 		})
 	})
 
@@ -465,20 +518,27 @@ var _ = Describe("VaultSecretStore", func() {
 				mockTokenSource.EXPECT().VaultToken(gomock.Any(), "tenant-a").Return("token2", nil),
 			)
 
+			var logs bytes.Buffer
 			store, _ := newTestStore(func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
 				w.WriteHeader(http.StatusForbidden)
-				w.Write([]byte(`{"errors":["permission denied"]}`))
+				_, err := w.Write([]byte(`{"errors":["vault-write-body-marker"]}`))
+				Expect(err).To(Succeed())
 			}, func(b *VaultSecretStoreBuilder) {
-				b.SetTokenSource(mockTokenSource)
+				b.SetTokenSource(mockTokenSource).
+					SetLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 			})
 
-			err := store.Store(ctx, "tenant-a", "", "s", map[string][]byte{"k": []byte("v")})
+			err := store.Store(ctx, "tenant-a", "private-project", "private-secret", map[string][]byte{"k": []byte("v")})
 			Expect(err).To(HaveOccurred())
 			grpcErr := ToGrpcError(err)
 			st, ok := grpcstatus.FromError(grpcErr)
 			Expect(ok).To(BeTrue())
 			Expect(st.Code()).To(Equal(grpccodes.PermissionDenied))
 			Expect(st.Message()).To(Equal("vault access denied"))
+			Expect(logs.String()).To(ContainSubstring("msg=\"Failed to store secret in vault\" tenant=tenant-a error_code=PermissionDenied\n"))
+			Expect(logs.String()).NotTo(ContainSubstring("vault-write-body-marker"))
+			Expect(logs.String()).NotTo(ContainSubstring("private-project/private-secret"))
 		})
 
 		It("maps 404 to NotFound", func() {

@@ -249,10 +249,14 @@ var _ = Describe("Private cluster versions server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			object := response.GetObject()
 
-			_, err = server.Delete(ctx, privatev1.ClusterVersionsDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.ClusterVersionsDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			getResponse, err := server.Get(ctx, privatev1.ClusterVersionsGetRequest_builder{
 				Id: object.GetId(),

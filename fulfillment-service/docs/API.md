@@ -299,6 +299,12 @@ to the existing name.
 | Update attempt on a public networking service without update support | `Unimplemented` | The public service has no `Update` method |
 | Singleton or single-default invariant (for example a second non-deleted `NetworkClass`) | `FailedPrecondition` | `only one NetworkClass per deployment is allowed (existing NetworkClass id '...')` |
 | Request would take a scope over a quota limit, when quota enforcement is enabled | `FailedPrecondition` | `quota exceeded: project team, storage.volumes: limit 1, usage 1, adding 1`, with an `ErrorInfo` whose reason is `QUOTA_EXCEEDED` and a `QuotaFailure` detail |
+| SecurityGroup create or rule update with an `ICMP` rule when the NetworkClass lacks `security_group_icmp` | `InvalidArgument` | `<ingress\|egress> rule at index <n>: protocol icmp is not supported by this deployment's network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic` |
+
+An ICMP rule rejection names the first offending rule and tells the client how to proceed. The
+server never removes or widens the rule: the request is rejected and nothing is stored.
+Replacing it with protocol `all` succeeds, but `all` also allows TCP and UDP. Protocol `all`
+itself is never gated.
 
 Not every unique-index violation is `AlreadyExists`. Ordinary per-object name uniqueness stays
 `AlreadyExists`. Unique partial indexes that enforce a singleton or "single default" invariant
@@ -684,14 +690,21 @@ retry encountered a version conflict.
 
 ### Delete
 
-The request contains only the `id`. The response is empty.
+The request contains only the `id`. The response contains the deleted object, as it was when the
+deletion was requested. The `metadata.deletion_timestamp` of the returned object is always set:
+it means deletion was requested, not that it completed. When the object has finalizers the
+deletion completes asynchronously — the object still exists with its deletion timestamp set and
+the pending finalizers visible in `metadata.finalizers` (private API only) — and a subsequent
+`Get` returns `NotFound` once the finalizers have finished and the object is actually removed.
 
 ```protobuf
 message ThingsDeleteRequest {
   string id = 1;
 }
 
-message ThingsDeleteResponse {}
+message ThingsDeleteResponse {
+  Thing object = 1;
+}
 ```
 
 `Delete` sets `metadata.deletion_timestamp`. If the object has no finalizers, it is archived before
@@ -753,10 +766,10 @@ the filter capability with a CEL expression like `this.spec.virtual_network.name
 | `Get`    | `GET`     | `/api/.../things/{id}`             | --              | `object`      |
 | `Create` | `POST`    | `/api/.../things`                  | `object`        | `object`      |
 | `Update` | `PATCH`   | `/api/.../things/{object.id}`      | `object`        | `object`      |
-| `Delete` | `DELETE`  | `/api/.../things/{id}`             | --              | --            |
+| `Delete` | `DELETE`  | `/api/.../things/{id}`             | --              | `object`      |
 
-For `Get`, `Create`, and `Update`, the `response_body` option is set to `"object"` so the REST
-gateway unwraps the response and returns the object directly. For `List`, the full response
+For `Get`, `Create`, `Update`, and `Delete`, the `response_body` option is set to `"object"` so the
+REST gateway unwraps the response and returns the object directly. For `List`, the full response
 (including `size`, `total`, and `items`) is returned as-is.
 
 ## Enums

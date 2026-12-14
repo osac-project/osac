@@ -58,10 +58,15 @@ a recording double; no provider, CSI, or VM execution. The operator-side
 boundary is in the [osac-operator guide](osac-operator.md); deployed disk
 identity E2E is [OSAC-6614](https://redhat.atlassian.net/browse/OSAC-6614).
 
+The capture-only AAP recorder is written in Go. Run its protocol and race tests
+from `fulfillment-service/` with
+`go test -race ./it/testdata/computestorageaap`. The deployed suite builds it
+for the scheduled node and stages it in an unprivileged test Pod.
+
 ### ComputeInstance retry-status projection
 
-The combined `compute-storage` suite extends the existing AAP HTTP recorder
-to report a retryable failure, hold the next job running, and then complete it.
+The combined `compute-storage` suite uses the Go AAP HTTP recorder to report a
+retryable failure, hold the next job running, and then complete it.
 Public Get assertions cover `RetryScheduled`, `RetryRunning`, failure retention
 with the original timestamp, and explicit removal after success. The fixture
 then writes VM status to exercise `ProvisioningStorage` and
@@ -355,9 +360,11 @@ The same make targets also emit Ginkgo JUnit reports, gated on the
 `JUNIT_REPORT_DIR` variable (empty by default, in both the installer and the
 CaaS integration Makefiles): one `<phase>.xml` file per phase, with the same
 stale-report clearing as the JSON reports. CI sets the variable and merges the
-phase files into the single `junit.xml` at the root of the run's
-`osac-logs-it-<suite>-<run_id>` log bundle, which the ci-observe monitoring
-reads; the phases of one suite share Ginkgo's suite description, so each
-merged `<testsuite>` name carries the phase file's stem.
+phase files into the single `junit.xml` at the root of each
+`osac-logs-it-<suite>-<run_id>` log bundle. Fulfillment bundles append
+`-group-<number>`; repeated runs also append their repetition suffix. The
+ci-observe readers must collect all Fulfillment group bundles. The phases of
+one suite share Ginkgo's suite description, so each merged `<testsuite>` name
+carries the phase file's stem.
 
 BMaaS validation and public network-status coverage is tracked by [OSAC-7619](https://redhat.atlassian.net/browse/OSAC-7619).

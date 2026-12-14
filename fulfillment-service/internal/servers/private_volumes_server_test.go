@@ -1350,10 +1350,14 @@ var _ = Describe("Private volumes server", func() {
 		It("Delete removes the object", func() {
 			created := createVolume()
 
-			_, err := server.Delete(ctx, privatev1.VolumesDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, privatev1.VolumesDeleteRequest_builder{
 				Id: created.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(created.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			_, err = server.Get(ctx, privatev1.VolumesGetRequest_builder{
 				Id: created.GetId(),
@@ -1522,10 +1526,14 @@ var _ = Describe("Private volumes server", func() {
 			It("Create after delete of same name succeeds", func() {
 				created := createVolumeWithName("reusable-name")
 
-				_, err := server.Delete(ctx, privatev1.VolumesDeleteRequest_builder{
+				deleteResponse, err := server.Delete(ctx, privatev1.VolumesDeleteRequest_builder{
 					Id: created.GetId(),
 				}.Build())
 				Expect(err).ToNot(HaveOccurred())
+				deleted := deleteResponse.GetObject()
+				Expect(deleted).ToNot(BeNil())
+				Expect(deleted.GetId()).To(Equal(created.GetId()))
+				Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 				second := createVolumeWithName("reusable-name")
 				Expect(second.GetId()).ToNot(Equal(created.GetId()))

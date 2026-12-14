@@ -20,6 +20,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -31,7 +32,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Public volumes API", func() {
+var _ = Describe("Public volumes API", Label("area:storage"), func() {
 	var (
 		ctx context.Context
 
@@ -195,11 +196,11 @@ var _ = Describe("Public volumes API", func() {
 	// the test user's tenant.
 	createVolumeOwnerInstances := func(ctx context.Context, count int) []*publicv1.ComputeInstance {
 		GinkgoHelper()
-		network := createCatalogItemNetworkFixture(ctx, usersGroup, "")
-		instanceTypeID := createCatalogItemComputeInstanceTypeFixture(ctx)
-		diskImage := createCatalogItemDiskImageFixture(ctx, "shared", catalogItemFixtureName())
+		network := createNetworkFixture(ctx, usersGroup, "")
+		instanceTypeID := createComputeInstanceTypeFixture(ctx)
+		diskImage := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 		storageTierID := createCatalogItemStorageTierFixture(ctx)
-		templateID := createCatalogItemComputeInstanceTemplateFixture(ctx, privatev1.ComputeInstanceTemplateSpecDefaults_builder{
+		templateID := createComputeInstanceTemplateFixture(ctx, privatev1.ComputeInstanceTemplateSpecDefaults_builder{
 			InstanceType: privatev1.InstanceTypeReference_builder{Id: instanceTypeID}.Build(),
 			DiskImage:    privatev1.DiskImageReference_builder{Id: diskImage.GetId()}.Build(),
 			BootDisk: privatev1.ComputeInstanceDisk_builder{
@@ -632,7 +633,7 @@ var _ = Describe("Public volumes API", func() {
 			"creation_timestamp": true, "deletion_timestamp": true,
 			"creator": true, "tenant": true, "name": true,
 			"labels": true, "annotations": true, "version": true,
-			"project": true,
+			"project": true, "description": true,
 		}
 		approvedSpecFields := map[string]bool{
 			"storage_tier": true, "size_gib": true, "access_mode": true,

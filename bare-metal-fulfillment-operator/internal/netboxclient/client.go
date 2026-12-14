@@ -20,7 +20,6 @@ package netboxclient
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -103,11 +102,7 @@ func New(config Config) (*Client, error) {
 		return nil, err
 	}
 
-	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, errors.New("unsupported default HTTP transport for NetBox")
-	}
-	transport := defaultTransport.Clone()
+	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = tlsConfig
 
 	httpClient := &http.Client{
@@ -119,6 +114,21 @@ func New(config Config) (*Client, error) {
 	}
 
 	return &Client{api: newAPIClient(endpoint, token, httpClient)}, nil
+}
+
+// NewClientForTest creates a Client with an injected HTTP client and API token.
+func NewClientForTest(httpClient *http.Client, endpoint, token string) *Client {
+	testClient := *httpClient
+	transport := testClient.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	testClient.Transport = &requestExtensionTransport{base: transport}
+	testClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+
+	return &Client{api: newAPIClient(strings.TrimRight(endpoint, "/"), token, &testClient)}
 }
 
 // newAPIClient builds the generated SDK client shared by production and tests.

@@ -130,8 +130,12 @@ func startAttempt(ctx context.Context, binary, zone string) (*Server, error) {
 
 func resolveNamed() (string, error) {
 	if bin := os.Getenv("BIND9_BIN"); bin != "" {
-		if _, err := os.Stat(bin); err != nil {
+		info, err := os.Stat(bin)
+		if err != nil {
 			return "", fmt.Errorf("BIND9_BIN %q: %w", bin, err)
+		}
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+			return "", fmt.Errorf("BIND9_BIN %q is not an executable file", bin)
 		}
 		return bin, nil
 	}

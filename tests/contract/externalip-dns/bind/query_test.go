@@ -107,12 +107,17 @@ func TestNegativeAnswer(t *testing.T) {
 }
 
 // TestStartRejectsMissingBinary pins the binary-resolution contract: an
-// explicitly configured BIND9_BIN must exist, and a named missing from
-// PATH must fail, before any process is spawned.
+// explicitly configured BIND9_BIN must be an executable file, and a named
+// missing from PATH must fail, before any process is spawned.
 func TestStartRejectsMissingBinary(t *testing.T) {
 	t.Setenv("BIND9_BIN", "/nonexistent/named")
 	if _, err := Start(context.Background(), testZone); err == nil {
 		t.Fatal("a missing BIND9_BIN must fail fast")
+	}
+
+	t.Setenv("BIND9_BIN", t.TempDir())
+	if _, err := Start(context.Background(), testZone); err == nil {
+		t.Fatal("a directory as BIND9_BIN must fail fast")
 	}
 
 	t.Setenv("BIND9_BIN", "")

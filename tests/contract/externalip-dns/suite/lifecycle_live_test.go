@@ -296,13 +296,27 @@ func (f *liveFixture) inspectTrace(t *testing.T) {
 		legacy:              "TXT",
 		typed:               "TXT",
 	}
+	wantKeys := make(map[string]bool, len(want))
 	for name, rrtype := range want {
 		key := strings.ToLower(name) + "|" + rrtype
+		wantKeys[key] = true
 		if !inserted[key] {
 			t.Fatalf("no accepted update inserted %s %s (inserted %v)", name, rrtype, inserted)
 		}
 		if !removed[key] {
 			t.Fatalf("no accepted update removed %s %s (removed %v)", name, rrtype, removed)
+		}
+	}
+	// Extra ownership data fails the case: the publisher's accepted
+	// writes may touch nothing but the allocation and its markers.
+	for key := range inserted {
+		if !wantKeys[key] {
+			t.Fatalf("an accepted update inserted the unexpected record %s (all writes: %v)", key, inserted)
+		}
+	}
+	for key := range removed {
+		if !wantKeys[key] {
+			t.Fatalf("an accepted update removed the unexpected record %s (all removals: %v)", key, removed)
 		}
 	}
 }

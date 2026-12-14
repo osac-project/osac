@@ -399,18 +399,19 @@ def test_resize_journey_nets_canceled_old_type_tails(monkeypatch: pytest.MonkeyP
     """A round that ran before the resize was folded bills the old type past the
     transition, and a negative correction cancels the tail: the raw old-type
     intervals look noncontiguous and overlapping, the net does not."""
-    new_type = "e2e-metering-resize-deadbeef"
+    old_type = "resize-small"
+    new_type = "resize-medium"
     old_events = [
-        _heartbeat("old-1", START, START + timedelta(minutes=1), "60.000000", instance_type="m-small"),
+        _heartbeat("old-1", START, START + timedelta(minutes=1), "60.000000", instance_type=old_type),
         _heartbeat(
-            "old-2", START + timedelta(minutes=1), START + timedelta(minutes=2), "60.000000", instance_type="m-small"
+            "old-2", START + timedelta(minutes=1), START + timedelta(minutes=2), "60.000000", instance_type=old_type
         ),
         _heartbeat(
             "old-cancel",
             START + timedelta(seconds=75),
             START + timedelta(minutes=2),
             "-45.000000",
-            instance_type="m-small",
+            instance_type=old_type,
         ),
     ]
     new_events = [
@@ -428,8 +429,6 @@ def test_resize_journey_nets_canceled_old_type_tails(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(
         billing, "_observe_phase_leaves_running", lambda *_args, **_kwargs: START + timedelta(seconds=61)
     )
-    monkeypatch.setattr(billing, "delete_instance_type_if_present", lambda **_kwargs: None)
-    monkeypatch.setattr(billing, "uuid4", lambda: SimpleNamespace(hex="deadbeefcafe"))
     monkeypatch.setattr(billing.time, "sleep", lambda *_args: None)
     moments = iter([START + timedelta(seconds=60), START + timedelta(seconds=90)])
     monkeypatch.setattr(billing, "datetime", SimpleNamespace(now=lambda *_args, **_kwargs: next(moments)))
@@ -441,20 +440,19 @@ def test_resize_journey_nets_canceled_old_type_tails(monkeypatch: pytest.MonkeyP
 
     billing.test_metering_resize_splits_dimensions(
         cli=SimpleNamespace(
-            default_instance_type="m-small",
-            create_compute_instance=lambda **_kwargs: "vm-7",
-            delete_compute_instance=lambda **_kwargs: None,
+            create_compute_instance=lambda **_kwargs: "vm-7", delete_compute_instance=lambda **_kwargs: None
         ),
         grpc=SimpleNamespace(
             update_compute_instance_instance_type=lambda **_kwargs: {"warnings": []},
             update_restart=lambda **_kwargs: None,
         ),
-        private_grpc=SimpleNamespace(create_instance_type=lambda **_kwargs: None),
         k8s_hub_client=k8s_hub_client,
         vm_template="vm-template",
         metering_network_attachment={},
         metering=collector,
         metering_project="billing",
+        small_resize_instance_type=old_type,
+        medium_instance_type=new_type,
     )
 
 

@@ -56,7 +56,7 @@ const setupGpuResizeDialog = async (
   smallSizing = '2 vCPUs · 4 GiB · 1 GPU (nvidia.com/A100)',
 ): Promise<void> => {
   await page.setContent(`
-    <dl><div><dt>Instance type</dt><dd><button id="edit-button"></button></dd></div></dl>
+    <dl><div><dt>Instance type</dt><dd><button id="edit-button" aria-label="Edit instance type"></button></dd></div></dl>
     <div id="edit" role="dialog" aria-label="Edit instance type" hidden>
       <p>GPU configuration cannot change during resize</p>
       <input role="combobox">
@@ -110,4 +110,13 @@ test('rejects GPU option sizing that only contains the expected numbers', async 
   await expect(
     expectGpuResizeOptions(page, compatibleTypes, ['gpu-incompatible']),
   ).rejects.toThrow();
+});
+
+test('accepts plural GPU sizing', async ({ page }) => {
+  await setupGpuResizeDialog(page, false, '2 vCPUs · 4 GiB · 2 GPUs (nvidia.com/A100)');
+  await expectGpuResizeOptions(
+    page,
+    [{ ...compatibleTypes[0], gpu: { ...gpu, count: 2 } }, compatibleTypes[1]],
+    [],
+  );
 });

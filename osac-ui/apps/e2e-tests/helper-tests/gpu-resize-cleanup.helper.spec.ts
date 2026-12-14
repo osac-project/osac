@@ -81,6 +81,35 @@ test('preserves resources referenced by a VM whose deletion was not confirmed', 
   expect(errors).toEqual([failure]);
 });
 
+test('closes the admin context when reporting a retained type fails', async () => {
+  const calls: string[] = [];
+  const vmFailure = new Error('VM deletion failed');
+  const reportFailure = new Error('report failed');
+  const errors = await cleanupGpuResizeResources({
+    vmCreationAttempted: true,
+    currentType: 'small',
+    createdTypes: ['small', 'medium'],
+    deleteVm: () => Promise.reject(vmFailure),
+    deleteType: (name) => {
+      calls.push(name);
+      return Promise.resolve();
+    },
+    deleteQuota: () => {
+      calls.push('quota');
+      return Promise.resolve();
+    },
+    close: () => {
+      calls.push('close');
+      return Promise.resolve();
+    },
+    reportRetainedType: () => {
+      throw reportFailure;
+    },
+  });
+  expect(calls).toEqual(['medium', 'close']);
+  expect(errors).toEqual([vmFailure, reportFailure]);
+});
+
 test('retains dependent resources when an attempted VM creation cannot be confirmed', async () => {
   const calls: string[] = [];
   const errors = await cleanupGpuResizeResources({

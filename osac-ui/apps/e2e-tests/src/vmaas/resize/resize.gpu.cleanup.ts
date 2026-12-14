@@ -37,7 +37,11 @@ export const cleanupGpuResizeResources = async (options: {
   }
   for (const name of [...options.createdTypes].reverse()) {
     if (!vmDeleted && name === options.currentType) {
-      options.reportRetainedType(name);
+      try {
+        options.reportRetainedType(name);
+      } catch (error) {
+        errors.push(error);
+      }
       continue;
     }
     try {

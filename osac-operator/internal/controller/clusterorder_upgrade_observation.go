@@ -66,10 +66,7 @@ func controlPlaneUpgradeObservation(order *v1alpha1.ClusterOrder,
 	completedControlPlane := controlPlaneVersionAtState(&hc.Status.ControlPlaneVersion, configv1.CompletedUpdate)
 	completedGuest := versionAtState(hc.Status.Version, configv1.CompletedUpdate)
 	if completedControlPlane != "" && completedControlPlane == completedGuest &&
-		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.HostedClusterAvailable), metav1.ConditionTrue) &&
-		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.HostedClusterDegraded), metav1.ConditionFalse) &&
-		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.ClusterVersionSucceeding), metav1.ConditionTrue) &&
-		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.ClusterVersionProgressing), metav1.ConditionFalse) {
+		hostedClusterControlPlaneHealthy(hc) {
 		observation.State = v1alpha1.UpgradeObservationSucceeded
 		observation.Version = completedControlPlane
 		return observation
@@ -150,6 +147,18 @@ func nodePoolReadyAtVersion(pool *hypershiftv1beta1.NodePool) bool {
 	return currentNodePoolConditionStatus(pool, hypershiftv1beta1.NodePoolUpdatingVersionConditionType, corev1.ConditionFalse) &&
 		currentNodePoolConditionStatus(pool, hypershiftv1beta1.NodePoolAllMachinesReadyConditionType, corev1.ConditionTrue) &&
 		currentNodePoolConditionStatus(pool, hypershiftv1beta1.NodePoolReadyConditionType, corev1.ConditionTrue)
+}
+
+// hostedClusterControlPlaneHealthy requires the current HostedCluster health
+// signals shared by upgrade completion and Fulfillment readiness.
+func hostedClusterControlPlaneHealthy(hc *hypershiftv1beta1.HostedCluster) bool {
+	if hc == nil {
+		return false
+	}
+	return currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.HostedClusterAvailable), metav1.ConditionTrue) &&
+		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.HostedClusterDegraded), metav1.ConditionFalse) &&
+		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.ClusterVersionSucceeding), metav1.ConditionTrue) &&
+		currentHostedClusterConditionStatus(hc, string(hypershiftv1beta1.ClusterVersionProgressing), metav1.ConditionFalse)
 }
 
 // currentHostedClusterCondition returns a HostedCluster

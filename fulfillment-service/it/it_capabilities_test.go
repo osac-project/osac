@@ -17,13 +17,14 @@ import (
 	"context"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Capabilities", func() {
+var _ = Describe("Capabilities", Label("area:core"), func() {
 	It("advertises enabled services over public and private gRPC", func(ctx context.Context) {
 		expectedPublic := []publicv1.ServiceTier{
 			publicv1.ServiceTier_SERVICE_TIER_CAAS,

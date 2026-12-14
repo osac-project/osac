@@ -544,7 +544,7 @@ var _ = Describe("SelfSubjectAccessReviews Server", func() {
 						},
 					},
 				}
-				testCtx := auth.ContextWithToken(context.Background(), token)
+				testCtx := auth.ContextWithToken(ctx, token)
 
 				request := privatev1.SelfSubjectAccessReviewsCreateRequest_builder{
 					Object: privatev1.SelfSubjectAccessReview_builder{

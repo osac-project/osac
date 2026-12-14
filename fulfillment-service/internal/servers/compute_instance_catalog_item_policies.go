@@ -60,10 +60,19 @@ func validateAndCanonicalizeComputeInstanceCatalogItemPolicies(
 		return nil, err
 	}
 	var validateInline func([]byte) error
-	if fields.GetDiskImage().HasLocked() && diskImage.GetSpec().GetGuestOsFamily() == privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS {
-		validateInline = isPureXMLNoDTD
+	// Only a locked image with a declared OS fixes the Secret type at catalog authoring.
+	// Otherwise instance admission checks the caller's final image and source together.
+	expectedSecretTypes := []privatev1.SecretType{
+		privatev1.SecretType_SECRET_TYPE_USER_DATA,
+		privatev1.SecretType_SECRET_TYPE_WINDOWS_USER_DATA,
 	}
-	if err := validateCatalogItemUserDataSourcePolicy(ctx, scope, fields.GetUserDataSource(), secretsDao, validateInline); err != nil {
+	if fields.GetDiskImage().HasLocked() && diskImage.GetSpec().GetGuestOsFamily() != privatev1.GuestOSFamily_GUEST_OS_FAMILY_UNSPECIFIED {
+		expectedSecretTypes = []privatev1.SecretType{userDataSecretTypeForImage(diskImage)}
+		if diskImage.GetSpec().GetGuestOsFamily() == privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS {
+			validateInline = isPureXMLNoDTD
+		}
+	}
+	if err := validateCatalogItemUserDataSourcePolicy(ctx, scope, fields.GetUserDataSource(), secretsDao, validateInline, expectedSecretTypes...); err != nil {
 		return nil, err
 	}
 

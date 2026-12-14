@@ -110,8 +110,8 @@ def bmi_instance_type(private_grpc: GRPCClient) -> str:
     Labs often export OSAC_BMI_INSTANCE_TYPE=default even when no types are cataloged.
 
     A resolved type also gets its dimension's quota default: a BMI of the type
-    counts against bare_metal.instances.<name>, and quota is enforced in the
-    request path, so the tenant's first BMI of the type is refused without it.
+    counts against bare_metal.instances.<name>, and when quota enforcement is
+    enabled the tenant's first BMI of the type is refused without it.
     """
     requested = os.environ.get("OSAC_BMI_INSTANCE_TYPE", "").strip() or os.environ.get("OSAC_BM_HOST_TYPE", "").strip()
     if not requested:

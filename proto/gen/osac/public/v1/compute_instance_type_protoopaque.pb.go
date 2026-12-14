@@ -854,7 +854,9 @@ type ComputeInstanceSpec_builder struct {
 	// The reference is resolved to its canonical ID, name, and project during creation and cannot be changed afterwards.
 	SshKey *SecretReference
 	// Inline user data or a Secret containing a non-empty `userdata` entry.
-	// Inline content may be changed or migrated to a Secret. A Secret reference is immutable once set.
+	// The Secret must have type SECRET_TYPE_WINDOWS_USER_DATA for Windows disk images,
+	// or SECRET_TYPE_USER_DATA for Linux or unspecified OS families.
+	// Inline content may be changed or replaced with a Secret. A Secret reference is immutable once set.
 	UserDataSource *UserDataSource
 }
 

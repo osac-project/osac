@@ -31,6 +31,7 @@
         key_name: "{{ dns_rfc2136_key_name }}"
         key_algorithm: "{{ dns_rfc2136_key_algorithm }}"
         key_secret: "{{ dns_rfc2136_key_secret }}"
+      register: _dns_rfc2136_result
       no_log: true
   rescue:
     - name: Report the RFC 2136 failure without request data

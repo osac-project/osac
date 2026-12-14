@@ -105,7 +105,7 @@ var _ = Describe("Shared typed-policy helper", func() {
 		if validate {
 			validator = isPureXMLNoDTD
 		}
-		err := validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{}, policy, nil, validator)
+		err := validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{}, policy, nil, validator, privatev1.SecretType_SECRET_TYPE_USER_DATA)
 		if invalid {
 			Expect(err).To(MatchError(ContainSubstring("fields.user_data_source.inline")))
 		} else {
@@ -125,7 +125,7 @@ var _ = Describe("Shared typed-policy helper", func() {
 			nil,
 			privatev1.UserDataSourceFieldPolicy_builder{Editable: privatev1.EditableUserDataSourceField_builder{}.Build()}.Build(),
 		} {
-			Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{}, policy, nil, isPureXMLNoDTD)).To(Succeed())
+			Expect(validateCatalogItemUserDataSourcePolicy(ctx, referenceScope{}, policy, nil, isPureXMLNoDTD, privatev1.SecretType_SECRET_TYPE_USER_DATA)).To(Succeed())
 		}
 	})
 

@@ -18,4 +18,8 @@ const (
 	feedbackStatusStatePath               = "status.state"
 	feedbackStatusMessagePath             = "status.message"
 	feedbackStatusStateTransitionTimePath = "status.state_transition_time"
+
+	// The volume list is carried on the CI-status path; the disk-registration
+	// intent list is fulfillment-internal and stays out of the mask.
+	feedbackStatusVolumesPath = "status.volumes"
 )

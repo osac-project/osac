@@ -33,6 +33,12 @@ type Subject struct {
 	Tenants          collections.Set[string]
 }
 
+// RoleKey identifies a canonical Role and the tenant that owns it.
+type RoleKey struct {
+	ID     string
+	Tenant string
+}
+
 // BindingGrant records the binding and Role that supplied a tenant's methods.
 type BindingGrant struct {
 	BindingID  string

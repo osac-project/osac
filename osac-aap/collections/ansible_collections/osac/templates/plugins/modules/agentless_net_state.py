@@ -87,6 +87,9 @@ options:
   virtual_network_cidr:
     description: VirtualNetwork IPv4 supernet.
     type: str
+  transit_pool_cidr:
+    description: Provider-owned IPv4 pool the VirtualNetwork transit /31 is allocated from.
+    type: str
   virtual_network_uid:
     description: API ID of the parent VirtualNetwork.
     type: str
@@ -141,6 +144,7 @@ EXAMPLES = r"""
     uid: 01234567-89ab-cdef-0123-456789abcdef
     tenant_id: tenant-a
     virtual_network_cidr: 10.20.0.0/16
+    transit_pool_cidr: 100.64.0.0/16
 - name: Register an ExternalIPPool
   osac.templates.agentless_net_state:
     action: ensure_external_ip_pool
@@ -233,6 +237,7 @@ def main() -> None:
             "pool_tenant_id": {"type": "str"},
             "pool_cidr": {"type": "str"},
             "virtual_network_cidr": {"type": "str"},
+            "transit_pool_cidr": {"type": "str"},
             "virtual_network_uid": {"type": "str"},
             "subnet_uid": {"type": "str"},
             "subnet_cidr": {"type": "str"},
@@ -256,7 +261,7 @@ def main() -> None:
             (
                 "action",
                 "ensure_virtual_network",
-                ["virtual_network_cidr"],
+                ["virtual_network_cidr", "transit_pool_cidr"],
             ),
             (
                 "action",
@@ -430,6 +435,7 @@ def main() -> None:
                 params["uid"],
                 params["virtual_network_cidr"],
                 params["tenant_id"],
+                params["transit_pool_cidr"],
             )
             module.exit_json(
                 changed=state_changed or network_changed,

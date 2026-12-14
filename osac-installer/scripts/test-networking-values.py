@@ -103,6 +103,18 @@ def container_env(doc: dict, container: str | None = None) -> dict[str, str]:
     return {e["name"]: e.get("value") for e in c.get("env", [])}
 
 
+def fulfillment_args(docs: list[dict]) -> list[str]:
+    args: list[str] = []
+    for doc in docs:
+        if doc["kind"] == "Deployment" and doc["metadata"]["name"].startswith(
+            "fulfillment-"
+        ):
+            for container in doc["spec"]["template"]["spec"]["containers"]:
+                args.extend(container.get("args") or [])
+                args.extend(container.get("command") or [])
+    return args
+
+
 def step_input(docs: list[dict]) -> dict:
     return json.loads(container_env(find(docs, "Job", "create-network-class"))["NETWORK_CLASS_STEP_INPUT"])
 
@@ -141,6 +153,7 @@ class RemovedKeysTest(RenderFailureCase):
             },
             "defaults.enableNatGateway": networking(networkClass={"defaults": {"enableNatGateway": True}}),
             "k8sManager k8s_only": networking(k8sManager="k8s_only"),
+            "global.networking.profile": networking(profile="kubernetesOnly"),
         }
         for name, override in cases.items():
             with self.subTest(name):
@@ -172,6 +185,73 @@ class ManagerRulesTest(RenderFailureCase):
             networking(provisioningEnabled=False),
             {"aap": {"instanceGroups": {"networkFulfillment": {"enabled": False}}}},
         )
+
+
+class ManagerPairAndPortPairsTest(RenderFailureCase):
+    def test_defaults_use_a_fabric_manager_and_carry_no_pairs(self):
+        inp = step_input(render())
+        self.assertEqual(inp["fabric_manager"], "netris")
+        self.assertEqual(inp["k8s_manager"], "cudn_evpn")
+        self.assertEqual(inp["external_ip_protocol_ports"], [])
+
+    def test_a_fabric_manager_is_required(self):
+        self.assert_fails(
+            "/global/networking/fabricManager",
+            networking(fabricManager=""),
+            services(True, False, False),
+        )
+
+    def test_k8s_only_is_not_an_allowed_manager(self):
+        # The standalone manager is unavailable until OSAC-7848 resolves it.
+        self.assert_fails(
+            "/global/networking/k8sManager",
+            networking(k8sManager="k8s_only"),
+            services(True, False, False),
+        )
+
+    def test_the_kubernetes_only_section_is_rejected(self):
+        # A fresh k8s_only install cannot complete: Fulfillment still requires
+        # fabric_manager and the operator resolves the Fabric Manager first.
+        self.assert_fails(
+            "global.networking.kubernetesOnly is not available yet",
+            networking(kubernetesOnly={"externalIPProtocolPorts": [{"protocol": "TCP", "port": 22}]}),
+            services(True, False, False),
+        )
+
+    def test_kubernetes_only_pairs_must_not_be_empty(self):
+        self.assert_fails(
+            "/global/networking/kubernetesOnly/externalIPProtocolPorts",
+            networking(kubernetesOnly={"externalIPProtocolPorts": []}),
+        )
+
+    def test_kubernetes_only_pairs_must_be_unique(self):
+        self.assert_fails(
+            "/global/networking/kubernetesOnly/externalIPProtocolPorts",
+            networking(
+                kubernetesOnly={
+                    "externalIPProtocolPorts": [
+                        {"protocol": "TCP", "port": 22},
+                        {"protocol": "TCP", "port": 22},
+                    ]
+                }
+            ),
+        )
+
+    def test_kubernetes_only_pairs_reject_unsupported_protocols(self):
+        self.assert_fails(
+            "/global/networking/kubernetesOnly/externalIPProtocolPorts/0/protocol",
+            networking(kubernetesOnly={"externalIPProtocolPorts": [{"protocol": "SCTP", "port": 22}]}),
+        )
+
+    def test_kubernetes_only_pairs_reject_ports_outside_the_range(self):
+        for port in (0, 65536):
+            with self.subTest(port=port):
+                self.assert_fails(
+                    "/global/networking/kubernetesOnly/externalIPProtocolPorts/0/port",
+                    networking(
+                        kubernetesOnly={"externalIPProtocolPorts": [{"protocol": "TCP", "port": port}]}
+                    ),
+                )
 
 
 class AddressPlanTest(RenderFailureCase):
@@ -360,6 +440,7 @@ class DefaultsTest(RenderFailureCase):
             {
                 "fabric_manager": "netris",
                 "k8s_manager": "cudn_evpn",
+                "external_ip_protocol_ports": [],
                 "defaults": {
                     "virtual_network_ipv4_cidr": "10.200.0.0/16",
                     "subnet_ipv4_cidr": "10.200.0.0/20",
@@ -465,7 +546,11 @@ class ManifestsTest(unittest.TestCase):
     def test_agentless_registration_is_contract_format_and_unique(self):
         docs = render(
             services(False, True, False),
-            networking(fabricManager="agentless_net", k8sManager=""),
+            networking(
+                fabricManager="agentless_net",
+                k8sManager="",
+                agentlessNet={"transitPoolCidr": "100.64.0.0/16"},
+            ),
             {"operator": {"networkManagers": {"enabled": False}}},
         )
         registration = find(
@@ -816,16 +901,6 @@ class SubchartPlumbingTest(unittest.TestCase):
                     envs.update({e["name"]: e.get("value") for e in c.get("env", [])})
         return envs
 
-    @staticmethod
-    def fulfillment_args(docs) -> list[str]:
-        args = []
-        for doc in docs:
-            if doc["kind"] == "Deployment" and doc["metadata"]["name"].startswith("fulfillment-"):
-                for c in doc["spec"]["template"]["spec"]["containers"]:
-                    args.extend(c.get("args") or [])
-                    args.extend(c.get("command") or [])
-        return args
-
     def test_provisioning_enabled(self):
         for enabled in (True, False):
             with self.subTest(enabled=enabled):
@@ -834,9 +909,113 @@ class SubchartPlumbingTest(unittest.TestCase):
                 )
                 value = str(enabled).lower()
                 self.assertEqual(self.deployment_env(docs, "osac-operator").get("OSAC_PROVISIONING_ENABLED"), value)
-                args = self.fulfillment_args(docs)
+                args = fulfillment_args(docs)
                 self.assertIn(f"--networking-provisioning-enabled={value}", args)
                 self.assertIn("--networking-excluded-ipv4-cidrs=192.0.2.0/24,198.51.100.0/24", args)
+
+
+AGENTLESS_POOL = "100.64.0.0/16"
+
+
+class AgentlessTransitPoolTest(RenderFailureCase):
+    def agentless(self, **overrides) -> dict:
+        values = {"fabricManager": "agentless_net", "k8sManager": "cudn_evpn"}
+        values.update(overrides)
+        return networking(**values)
+
+    def test_pool_reaches_the_provider_fulfillment_and_network_class_step(self):
+        docs = render(self.agentless(agentlessNet={"transitPoolCidr": AGENTLESS_POOL}))
+        config = find(docs, "ConfigMap", "network-fulfillment-ig")
+        self.assertEqual(config["data"]["AGENTLESS_NET_TRANSIT_POOL"], AGENTLESS_POOL)
+        self.assertIn(
+            f"--networking-excluded-ipv4-cidrs={AGENTLESS_POOL}",
+            fulfillment_args(docs),
+        )
+        self.assertEqual(
+            step_input(docs)["excluded_ipv4_cidrs"],
+            step_input(render())["excluded_ipv4_cidrs"],
+        )
+
+    def test_pool_is_absent_for_another_fabric_manager(self):
+        docs = render(networking(fabricManager="netris"))
+        config = find(docs, "ConfigMap", "network-fulfillment-ig")
+        self.assertNotIn("AGENTLESS_NET_TRANSIT_POOL", config.get("data") or {})
+        self.assertFalse(
+            any(AGENTLESS_POOL in arg for arg in fulfillment_args(docs))
+        )
+
+    def test_pool_is_optional_when_provisioning_is_disabled(self):
+        docs = render(self.agentless(provisioningEnabled=False))
+        config = find(docs, "ConfigMap", "network-fulfillment-ig")
+        self.assertNotIn("AGENTLESS_NET_TRANSIT_POOL", config.get("data") or {})
+
+    def test_pool_is_required_with_agentless_provisioning(self):
+        self.assert_fails(
+            "agentlessNet.transitPoolCidr is required",
+            self.agentless(),
+        )
+
+    def test_pool_is_rejected_for_another_fabric_manager(self):
+        self.assert_fails(
+            "applies only when global.networking.fabricManager is agentless_net",
+            networking(
+                fabricManager="netris",
+                agentlessNet={"transitPoolCidr": AGENTLESS_POOL},
+            ),
+        )
+
+    def test_pool_must_be_canonical(self):
+        self.assert_fails(
+            "must be a canonical IPv4 CIDR",
+            self.agentless(agentlessNet={"transitPoolCidr": "100.64.0.1/16"}),
+        )
+
+    def test_pool_must_cover_the_vlan_range(self):
+        self.assert_fails(
+            "must be /19 or shorter",
+            self.agentless(agentlessNet={"transitPoolCidr": "100.64.0.0/20"}),
+        )
+
+    def test_pool_must_not_overlap_the_tenant_address_plan(self):
+        self.assert_fails(
+            "overlaps the tenant address plan",
+            self.agentless(agentlessNet={"transitPoolCidr": "10.200.0.0/19"}),
+        )
+
+    def test_pool_must_not_overlap_excluded_ranges(self):
+        self.assert_fails(
+            "overlaps an entry of global.networking.excludedIpv4Cidrs",
+            self.agentless(
+                excludedIpv4Cidrs=["100.64.128.0/17"],
+                agentlessNet={"transitPoolCidr": AGENTLESS_POOL},
+            ),
+        )
+
+    def test_pool_cannot_be_set_on_the_network_instance_group(self):
+        for key, message in (
+            (
+                "config",
+                "AGENTLESS_NET_TRANSIT_POOL must not be set through "
+                "aap.instanceGroups.networkFulfillment.config",
+            ),
+            (
+                "secret",
+                "AGENTLESS_NET_TRANSIT_POOL must not be set through "
+                "aap.instanceGroups.networkFulfillment.secret",
+            ),
+        ):
+            with self.subTest(key=key):
+                self.assert_fails(
+                    message,
+                    self.agentless(agentlessNet={"transitPoolCidr": AGENTLESS_POOL}),
+                    {
+                        "aap": {
+                            "instanceGroups": {
+                                "networkFulfillment": {key: {"AGENTLESS_NET_TRANSIT_POOL": AGENTLESS_POOL}}
+                            }
+                        }
+                    },
+                )
 
 
 LAB_OVERRIDES = {

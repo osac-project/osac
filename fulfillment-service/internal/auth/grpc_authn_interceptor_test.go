@@ -27,6 +27,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	grpcstatus "google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	. "github.com/osac-project/osac/fulfillment-service/internal/testing"
 )
 
@@ -324,7 +325,7 @@ var _ = Describe("Authentication interceptor behaviour", func() {
 		interceptor, err := NewGrpcAuthnInterceptor().
 			SetLogger(logger).
 			SetJwtValidator(jwtValidator).
-			AddAnonymousMethodRegex(`^/(osac\.public\.v1\.(Capabilities/|JsonWebKeySet/)|grpc\.health\.).*$`).
+			AddAnonymousMethodRegex(catalog.AnonymousMethodRegex()).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
 		handled := false

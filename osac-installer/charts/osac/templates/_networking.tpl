@@ -77,6 +77,13 @@ address as an integer, the prefix length, and whether the host bits are zero.
 {{- $networking := .Values.global.networking -}}
 {{- $services := include "osac.networking.enabledServices" . | fromJson -}}
 {{- $nc := $networking.networkClass | default dict -}}
+{{- /* A Kubernetes-only installation has no Fabric Manager, and the rest of the
+stack cannot resolve it yet: Fulfillment still requires fabric_manager and the
+operator resolves the Fabric Manager first. Reject the section until OSAC-7848
+and OSAC-7849 make the profile deployable. */}}
+{{- if $networking.kubernetesOnly -}}
+  {{- fail "global.networking.kubernetesOnly is not available yet: a Kubernetes-only installation needs standalone manager resolution (OSAC-7848) and standalone provisioning (OSAC-7849). Set global.networking.fabricManager and global.networking.k8sManager: cudn_evpn" -}}
+{{- end -}}
 {{- if not $networking.fabricManager -}}
   {{- fail "global.networking.fabricManager is required: set it to the name in the Fabric Manager registration" -}}
 {{- end -}}
@@ -141,6 +148,45 @@ address as an integer, the prefix length, and whether the host bits are zero.
 {{- if gt (int $subnet.prefix) $limit -}}
   {{- fail (printf "%s.subnetIPv4CIDR prefix /%d is longer than the address plan's prefix limit /%d" $defaultsPath (int $subnet.prefix) $limit) -}}
 {{- end -}}
+{{- $agentlessPath := "global.networking.agentlessNet.transitPoolCidr" -}}
+{{- $agentless := $networking.agentlessNet | default dict -}}
+{{- if eq ($networking.fabricManager | default "") "agentless_net" -}}
+  {{- if and $networking.provisioningEnabled (not $agentless.transitPoolCidr) -}}
+    {{- fail (printf "%s is required when global.networking.fabricManager is agentless_net and provisioningEnabled is true" $agentlessPath) -}}
+  {{- end -}}
+  {{- with $agentless.transitPoolCidr -}}
+    {{- $pool := include "osac.networking.parseCidr" . | fromJson -}}
+    {{- if not $pool.canonical -}}
+      {{- fail (printf "%s must be a canonical IPv4 CIDR (host bits must be zero)" $agentlessPath) -}}
+    {{- end -}}
+    {{- if gt (int $pool.prefix) 19 -}}
+      {{- fail (printf "%s must be /19 or shorter: it needs two addresses for each of the 4094 AgentlessNet VLANs" $agentlessPath) -}}
+    {{- end -}}
+    {{- $poolStart := int64 $pool.address -}}
+    {{- $poolEnd := sub (add $poolStart (int64 $pool.size)) 1 -}}
+    {{- $vnStart := int64 $vn.address -}}
+    {{- $vnEnd := sub (add $vnStart (int64 $vn.size)) 1 -}}
+    {{- if and (le $poolStart $vnEnd) (le $vnStart $poolEnd) -}}
+      {{- fail (printf "%s overlaps the tenant address plan in %s.virtualNetworkIPv4CIDR" $agentlessPath $defaultsPath) -}}
+    {{- end -}}
+    {{- range $excluded := ($networking.excludedIpv4Cidrs | default list) -}}
+      {{- $other := include "osac.networking.parseCidr" $excluded | fromJson -}}
+      {{- $otherStart := int64 $other.address -}}
+      {{- $otherEnd := sub (add $otherStart (int64 $other.size)) 1 -}}
+      {{- if and (le $poolStart $otherEnd) (le $otherStart $poolEnd) -}}
+        {{- fail (printf "%s overlaps an entry of global.networking.excludedIpv4Cidrs" $agentlessPath) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- else if $agentless.transitPoolCidr -}}
+  {{- fail (printf "%s applies only when global.networking.fabricManager is agentless_net" $agentlessPath) -}}
+{{- end -}}
+{{- $networkInstanceGroup := (((.Values.aap | default dict).instanceGroups | default dict).networkFulfillment | default dict) -}}
+{{- range $map := list "config" "secret" -}}
+  {{- if hasKey ((index $networkInstanceGroup $map) | default dict) "AGENTLESS_NET_TRANSIT_POOL" -}}
+    {{- fail (printf "AGENTLESS_NET_TRANSIT_POOL must not be set through aap.instanceGroups.networkFulfillment.%s; use global.networking.agentlessNet.transitPoolCidr" $map) -}}
+  {{- end -}}
+{{- end -}}
 {{- range $direction := list "ingressRules" "egressRules" -}}
   {{- range $i, $rule := (index $defaults $direction | default list) -}}
     {{- if and (hasKey $rule "portFrom") (hasKey $rule "portTo") (gt (int $rule.portFrom) (int $rule.portTo)) -}}
@@ -180,6 +226,7 @@ address as an integer, the prefix length, and whether the host bits are zero.
 {{- $input := dict
   "fabric_manager" $networking.fabricManager
   "k8s_manager" ($networking.k8sManager | default "")
+  "external_ip_protocol_ports" ((($networking.kubernetesOnly | default dict).externalIPProtocolPorts) | default list)
   "defaults" (dict
     "virtual_network_ipv4_cidr" $nc.defaults.virtualNetworkIPv4CIDR
     "subnet_ipv4_cidr" $nc.defaults.subnetIPv4CIDR

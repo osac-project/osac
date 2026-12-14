@@ -113,6 +113,11 @@
 /osac-aap/collections/ansible_collections/osac/test_overrides/roles/cluster_hooks/ @osac-project/wg-caas
 # CaaS E2E helper
 /tests/e2e/core/caas_versions.py @osac-project/wg-caas
+# The module checksums change mechanically with the module's dependencies (go mod tidy and dependabot bumps) and carry
+# no CaaS semantics, so they are not the CaaS group's to review. They go back to the default rule (a member of any
+# working group, other than the author, approves); named explicitly below because the last matching rule wins.
+/tests/integration/caas/go.mod @osac-project/maintainers
+/tests/integration/caas/go.sum @osac-project/maintainers
 
 # VMaaS (VM-as-a-Service) working group
 ## E2E Tests

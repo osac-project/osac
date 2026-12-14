@@ -30,16 +30,18 @@ import (
 
 // UserProvisionerBuilder builds a UserProvisioner.
 type UserProvisionerBuilder struct {
-	logger      *slog.Logger
-	usersServer privatev1.UsersServer
+	logger               *slog.Logger
+	usersServer          privatev1.UsersServer
+	roleBindingsServer   privatev1.RoleBindingsServer
+	bootstrapAdminIssuer string
 }
 
-// UserProvisioner implements auth.UserProvisioner using the PrivateUsersServer.
-// The server handles event generation, so user creation automatically triggers events
-// for the user controller to reconcile and populate keycloak_user_id in status.
+// UserProvisioner creates Users and the one-time binding for bootstrap platform admins.
 type UserProvisioner struct {
-	logger      *slog.Logger
-	usersServer privatev1.UsersServer
+	logger               *slog.Logger
+	usersServer          privatev1.UsersServer
+	roleBindingsServer   privatev1.RoleBindingsServer
+	bootstrapAdminIssuer string
 }
 
 // NewUserProvisioner creates a new builder.
@@ -59,6 +61,13 @@ func (b *UserProvisionerBuilder) SetUsersServer(value privatev1.UsersServer) *Us
 	return b
 }
 
+// SetBootstrapAdmin configures the verified issuer and the server used to create bootstrap bindings.
+func (b *UserProvisionerBuilder) SetBootstrapAdmin(issuer string, roleBindingsServer privatev1.RoleBindingsServer) *UserProvisionerBuilder {
+	b.bootstrapAdminIssuer = issuer
+	b.roleBindingsServer = roleBindingsServer
+	return b
+}
+
 // Build creates the provisioner.
 func (b *UserProvisionerBuilder) Build() (result *UserProvisioner, err error) {
 	if b.logger == nil {
@@ -67,17 +76,22 @@ func (b *UserProvisionerBuilder) Build() (result *UserProvisioner, err error) {
 	if b.usersServer == nil {
 		return nil, fmt.Errorf("users server is mandatory")
 	}
+	if b.bootstrapAdminIssuer != "" && b.roleBindingsServer == nil {
+		return nil, fmt.Errorf("role bindings server is mandatory for platform admin bootstrap")
+	}
 	result = &UserProvisioner{
-		logger:      b.logger,
-		usersServer: b.usersServer,
+		logger:               b.logger,
+		usersServer:          b.usersServer,
+		roleBindingsServer:   b.roleBindingsServer,
+		bootstrapAdminIssuer: b.bootstrapAdminIssuer,
 	}
 	return result, nil
 }
 
 // Provision creates a user record if it doesn't exist.
-// The server handles event generation, so creating a user will trigger an event
-// that the user controller watches. The controller will reconcile the user and
-// populate the keycloak_user_id in the status.
+// Creation emits an event for the User controller, which looks up the Keycloak
+// user ID when it's missing. For bootstrap admins, provisioning sets the ID from
+// the verified access token.
 func (p *UserProvisioner) Provision(ctx context.Context, username, tenant string, claims jwt.MapClaims) error {
 	// Check if user exists
 	filter := fmt.Sprintf("this.spec.username==%q", username)
@@ -123,24 +137,55 @@ func (p *UserProvisioner) Provision(ctx context.Context, username, tenant string
 			Enabled:  true,
 		}.Build(),
 	}.Build()
+	var bootstrapAdminID string
+	if tenant == auth.SystemTenant {
+		bootstrapAdminID = auth.BootstrapAdminKeycloakID(ctx, p.bootstrapAdminIssuer, username)
+	}
+	if bootstrapAdminID != "" {
+		user.SetStatus(privatev1.UserStatus_builder{KeycloakUserId: bootstrapAdminID}.Build())
+	}
 
 	tx, err := database.TxFromContext(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get transaction: %w", err)
 	}
+	var userAlreadyExists bool
 	err = tx.Savepoint(ctx, func(spCtx context.Context) error {
-		_, err := p.usersServer.Create(spCtx, &privatev1.UsersCreateRequest{
+		created, err := p.usersServer.Create(spCtx, &privatev1.UsersCreateRequest{
 			Object: user,
 		})
-		return err
-	})
-	if err != nil {
-		if status.Code(err) == codes.AlreadyExists {
-			return nil
+		if err != nil {
+			userAlreadyExists = status.Code(err) == codes.AlreadyExists
+			return fmt.Errorf("failed to create user: %w", err)
 		}
-		return fmt.Errorf("failed to create user: %w", err)
+		if bootstrapAdminID != "" {
+			return p.createBootstrapAdminBinding(spCtx, created.GetObject().GetId())
+		}
+		return nil
+	})
+	if userAlreadyExists {
+		return nil
 	}
+	return err
+}
 
+func (p *UserProvisioner) createBootstrapAdminBinding(ctx context.Context, userID string) error {
+	_, err := p.roleBindingsServer.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+		Object: privatev1.RoleBinding_builder{
+			Metadata: privatev1.Metadata_builder{
+				Name: "bootstrap-admin-" + userID, Tenant: auth.SystemTenant,
+			}.Build(),
+			Spec: privatev1.RoleBindingSpec_builder{
+				Role: privatev1.RoleReference_builder{
+					Id: auth.CloudProviderAdminRoleID, Name: auth.CloudProviderAdminRole, Tenant: auth.SharedTenant,
+				}.Build(),
+				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: userID}.Build()},
+			}.Build(),
+		}.Build(),
+	}.Build())
+	if err != nil {
+		return fmt.Errorf("failed to create bootstrap cloud provider admin RoleBinding: %w", err)
+	}
 	return nil
 }
 

@@ -58,9 +58,13 @@ command-line flags:
 | BMaaS | `--enable-bmaas` |
 | MaaS | `--enable-maas` |
 
-The chart passes all four enable flags to each container command with the
-configured boolean values, so a disabled tier is passed explicitly as
-`--enable-<service>=false`. If the binary is started without any enable
+Quota is a separate feature flag, not a service tier: `global.quota.enabled`
+becomes `--enable-quota` and defaults to `false`. It controls enforcement only;
+the quota APIs stay registered.
+
+The chart passes the four service-tier enable flags, plus `--enable-quota`, to
+each container command with the configured boolean values, so a disabled tier
+is passed explicitly as `--enable-<service>=false`. If the binary is started without any enable
 flags, the fulfillment-service enables all four services for backward
 compatibility; explicitly provided flags are preserved as given, and an
 all-false combination is rejected at startup.
@@ -204,9 +208,9 @@ least one compute controller.
      --values values.yaml
    ```
 
-The rendered fulfillment-service containers contain only the enable flags for
-the selected tiers. The operator receives false for the BMaaS controller, and
-the BMF operator deployment is omitted. Shared infrastructure controllers and
+The rendered fulfillment-service containers contain the four tier enable flags
+plus `--enable-quota`. The operator receives false for the BMaaS controller,
+and the BMF operator deployment is omitted. Shared infrastructure controllers and
 the BMF CRD dependency remain available.
 
 ## Enable a service after installation
@@ -336,7 +340,7 @@ For example:
 curl --cacert <ca-bundle.pem> \
   --header "authorization: Bearer $OSAC_TOKEN" \
   --write-out "\n%{http_code}\n" \
-  https://<public-api-host>/api/fulfillment/v1/baremetal_instances
+  https://<public-api-host>/api/fulfillment/v1/bare_metal_instances
 ```
 
 An enabled service should return its normal API response. A disabled service

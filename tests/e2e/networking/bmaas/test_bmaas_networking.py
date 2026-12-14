@@ -42,7 +42,7 @@ from tests.e2e.networking.teardown import (
 from tests.e2e.networking.vmaas import stack
 from tests.e2e.networking.vmaas.stack import resolve_external_ip_pool
 
-pytestmark = pytest.mark.regression
+pytestmark = [pytest.mark.regression, pytest.mark.conformance_networking, pytest.mark.conformance_bmaas]
 
 _NETRIS_BMI_RUNNING_RETRIES = 240
 _DEFAULT_LABEL = "osac.openshift.io/default"

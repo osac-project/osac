@@ -243,6 +243,93 @@ var _ = Describe("run SSH-key failure handling", func() {
 	})
 })
 
+var _ = Describe("run user-data failure handling", func() {
+	newRunner := func(ctrl *gomock.Controller, secretsErr error) (*function, *privatev1.BareMetalInstance, *MockBareMetalInstancesClient) {
+		secrets := NewMockSecretsClient(ctrl)
+		secrets.EXPECT().Get(gomock.Any(), gomock.Any()).Return(nil, secretsErr).AnyTimes()
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(gomock.Any(), "hub-1").Return(&controllers.HubEntry{
+			Namespace: "hub-ns",
+			Client:    fake.NewClientBuilder().WithScheme(newFakeScheme()).Build(),
+		}, nil).AnyTimes()
+		instances := NewMockBareMetalInstancesClient(ctrl)
+		f := &function{
+			logger:                       logger,
+			hubCache:                     hubCache,
+			secretsClient:                secrets,
+			bareMetalInstancesClient:     instances,
+			bareMetalInstanceTypesClient: defaultFakeBareMetalInstanceTypesClient(),
+			maskCalculator:               masks.NewCalculator().Build(),
+		}
+		bmi := privatev1.BareMetalInstance_builder{
+			Id: "bmi-user-data-test",
+			Metadata: privatev1.Metadata_builder{
+				Tenant:     "tenant-a",
+				Finalizers: []string{finalizers.Controller},
+			}.Build(),
+			Status: privatev1.BareMetalInstanceStatus_builder{Hub: "hub-1"}.Build(),
+			Spec: privatev1.BareMetalInstanceSpec_builder{
+				Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+				InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Shared: true}.Build(),
+				UserDataSource: privatev1.UserDataSource_builder{
+					Secret: privatev1.SecretLocalReference_builder{Id: "secret-id"}.Build(),
+				}.Build(),
+			}.Build(),
+		}.Build()
+		return f, bmi, instances
+	}
+
+	It("persists only the failure status for a permanent user-data resolution failure", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		f, bmi, instances := newRunner(ctrl, status.Error(codes.NotFound, "secret not found"))
+
+		var updated *privatev1.BareMetalInstancesUpdateRequest
+		instances.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(_ context.Context, request *privatev1.BareMetalInstancesUpdateRequest, _ ...grpc.CallOption) (
+				*privatev1.BareMetalInstancesUpdateResponse, error) {
+				updated = request
+				return privatev1.BareMetalInstancesUpdateResponse_builder{}.Build(), nil
+			})
+
+		Expect(f.run(context.Background(), bmi)).To(Succeed())
+
+		Expect(updated).ToNot(BeNil())
+		object := updated.GetObject()
+		Expect(object.GetStatus().GetState()).To(
+			Equal(privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_FAILED))
+		provisioned := findProtoCondition(object,
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED)
+		Expect(provisioned).ToNot(BeNil())
+		Expect(provisioned.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		Expect(provisioned.GetReason()).To(Equal(controllers.UserDataResolutionReasonSecretNotFound))
+		Expect(provisioned.GetMessage()).To(Equal(messageFailureUserData))
+		ready := findProtoCondition(object,
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_READY)
+		Expect(ready).ToNot(BeNil())
+		Expect(ready.GetStatus()).To(Equal(privatev1.ConditionStatus_CONDITION_STATUS_FALSE))
+		// The failed reconcile's partial changes are discarded: only the failure
+		// status is set, and the reset input keeps its finalizer and hub.
+		Expect(object.GetStatus().GetConditions()).To(HaveLen(2))
+		Expect(hasFinalizer(object)).To(BeTrue())
+		Expect(object.GetStatus().GetHub()).To(Equal("hub-1"))
+	})
+
+	It("returns transient user-data resolution failures without persisting status", func() {
+		ctrl := gomock.NewController(GinkgoT())
+		DeferCleanup(ctrl.Finish)
+		f, bmi, instances := newRunner(ctrl, status.Error(codes.Unavailable, "api unavailable"))
+		instances.EXPECT().Update(gomock.Any(), gomock.Any()).Times(0)
+
+		err := f.run(context.Background(), bmi)
+		Expect(err).To(HaveOccurred())
+		var resolutionErr *controllers.UserDataResolutionError
+		Expect(errors.As(err, &resolutionErr)).To(BeTrue())
+		Expect(resolutionErr.Permanent()).To(BeFalse())
+		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+	})
+})
+
 func newBareMetalInstanceCR(id, namespace, name string, deletionTimestamp *metav1.Time) *bmfov1alpha1.BareMetalInstance {
 	obj := &bmfov1alpha1.BareMetalInstance{
 		ObjectMeta: metav1.ObjectMeta{
@@ -843,7 +930,9 @@ var _ = Describe("mutateBMI", func() {
 		Expect(params).ToNot(HaveKey("imageURL"))
 	})
 
-	It("should let system imageURL override user-provided template_parameters value", func() {
+	It("should let selected HTTP image parameters override user-provided values", func() {
+		const sourceRef = "https://example.com/image.qcow2"
+		const digest = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		diskImagesClient := NewMockDiskImagesClient(ctrl)
@@ -853,12 +942,16 @@ var _ = Describe("mutateBMI", func() {
 				Object: privatev1.DiskImage_builder{
 					Id: "disk-image-1",
 					Spec: privatev1.DiskImageSpec_builder{
-						SourceRef: "quay.io/org/rhel9:latest",
+						SourceType:   privatev1.SourceType_SOURCE_TYPE_HTTP_URL,
+						SourceRef:    sourceRef,
+						Sha256Digest: new(digest),
 					}.Build(),
 				}.Build(),
 			}.Build(), nil)
 
 		userImageParam, err := anypb.New(wrapperspb.String("user-provided-image"))
+		Expect(err).ToNot(HaveOccurred())
+		userSourceTypeParam, err := anypb.New(wrapperspb.String("registry"))
 		Expect(err).ToNot(HaveOccurred())
 
 		t := &task{
@@ -870,11 +963,16 @@ var _ = Describe("mutateBMI", func() {
 			bareMetalInstance: privatev1.BareMetalInstance_builder{
 				Id: "bmi-test",
 				Spec: privatev1.BareMetalInstanceSpec_builder{
-					CatalogItem:        privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
-					Template:           privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
-					InstanceType:       privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
-					TemplateParameters: map[string]*anypb.Any{"imageURL": userImageParam},
-					DiskImage:          privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
+					CatalogItem:  privatev1.BareMetalInstanceCatalogItemReference_builder{Id: "catalog-1"}.Build(),
+					Template:     privatev1.BareMetalInstanceTemplateReference_builder{Id: "osac.templates.default"}.Build(),
+					InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "default-type", Tenant: "shared"}.Build(),
+					TemplateParameters: map[string]*anypb.Any{
+						"imageURL":        userImageParam,
+						"imageChecksum":   userImageParam,
+						"checksumType":    userImageParam,
+						"imageSourceType": userSourceTypeParam,
+					},
+					DiskImage: privatev1.DiskImageReference_builder{Id: "disk-image-1"}.Build(),
 				}.Build(),
 			}.Build(),
 			sshPublicKey: "ssh-ed25519 AAAA... test@example.com",
@@ -886,11 +984,13 @@ var _ = Describe("mutateBMI", func() {
 
 		var params map[string]any
 		Expect(json.Unmarshal([]byte(obj.Spec.TemplateParameters), &params)).To(Succeed())
-		Expect(params["imageURL"]).To(Equal("quay.io/org/rhel9:latest"),
-			"system imageURL must override user-provided template_parameters value")
+		Expect(params["imageURL"]).To(Equal(sourceRef))
+		Expect(params["imageChecksum"]).To(Equal("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"))
+		Expect(params["checksumType"]).To(Equal("sha256"))
+		Expect(params["imageSourceType"]).To(Equal("http-url"))
 	})
 
-	It("should never include imageSourceType in templateParameters when disk_image is set", func() {
+	It("should preserve user-provided imageSourceType for non-HTTP disk images", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		diskImagesClient := NewMockDiskImagesClient(ctrl)
@@ -933,7 +1033,7 @@ var _ = Describe("mutateBMI", func() {
 		var params map[string]any
 		Expect(json.Unmarshal([]byte(obj.Spec.TemplateParameters), &params)).To(Succeed())
 		Expect(params["imageSourceType"]).To(Equal("user-provided-type"),
-			"the reconciler never touches imageSourceType; only user-provided template_parameters can set it")
+			"non-HTTP disk images preserve user-provided imageSourceType")
 	})
 
 	It("should include imageURL alongside sshPublicKey in templateParameters", func() {
@@ -1116,7 +1216,7 @@ var _ = Describe("mutateBMI", func() {
 		Expect(obj.Spec.NetworkAttachments[0].Primary).To(BeTrue())
 	})
 
-	It("should not include imageSourceType when disk_image is set and no user override is provided", func() {
+	It("should not add imageSourceType for non-HTTP disk images", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 		diskImagesClient := NewMockDiskImagesClient(ctrl)
@@ -1825,7 +1925,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		stringData, found, err := unstructured.NestedMap(secret.Object, "stringData")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(found).To(BeTrue())
-		Expect(stringData[userDataSecretKey]).To(Equal("#cloud-config\npackages:\n  - vim"))
+		Expect(stringData[controllers.UserDataSecretKey]).To(Equal("#cloud-config\npackages:\n  - vim"))
 
 		Expect(secret.GetLabels()[labels.BareMetalInstanceUuid]).To(Equal(bmiID))
 
@@ -1843,7 +1943,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 			func(_ context.Context, request *privatev1.SecretsGetRequest, _ ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
 				Expect(request.GetId()).To(Equal("source-secret-id"))
 				return privatev1.SecretsGetResponse_builder{Object: privatev1.Secret_builder{
-					Data: map[string][]byte{userDataSecretKey: []byte("referenced-data")},
+					Data: map[string][]byte{controllers.UserDataSecretKey: []byte("referenced-data")},
 				}.Build()}.Build(), nil
 			},
 		)
@@ -1858,7 +1958,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(t.ensureUserDataSecret(ctx, owner)).To(Succeed())
 		secret := &corev1.Secret{}
 		Expect(fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix}, secret)).To(Succeed())
-		Expect(secret.StringData[userDataSecretKey]).To(Equal("referenced-data"))
+		Expect(secret.StringData[controllers.UserDataSecretKey]).To(Equal("referenced-data"))
 	})
 
 	It("should propagate referenced OSAC Secret fetch errors", func() {
@@ -1868,14 +1968,16 @@ var _ = Describe("ensureUserDataSecret", func() {
 		t := &task{r: &function{logger: logger, secretsClient: secretsClient},
 			bareMetalInstance: privatev1.BareMetalInstance_builder{Spec: privatev1.BareMetalInstanceSpec_builder{
 				UserDataSource: privatev1.UserDataSource_builder{Secret: privatev1.SecretLocalReference_builder{Id: "source-secret-id"}.Build()}.Build(),
-			}.Build()}.Build(), userDataSecretName: bmiID + userDataSecretSuffix}
+			}.Build()}.Build(),
+			hubNamespace: hubNamespace, hubClient: fake.NewClientBuilder().WithScheme(newFakeScheme()).Build(),
+			userDataSecretName: bmiID + userDataSecretSuffix}
 		Expect(t.ensureUserDataSecret(ctx, owner)).To(MatchError(ContainSubstring("fetch failed")))
 	})
 
 	It("should preserve user data when Secret already exists", func() {
 		existingSecret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix},
-			StringData: map[string]string{userDataSecretKey: "old-data"},
+			StringData: map[string]string{controllers.UserDataSecretKey: "old-data"},
 		}
 
 		scheme := newFakeScheme()
@@ -1901,7 +2003,7 @@ var _ = Describe("ensureUserDataSecret", func() {
 		Expect(err).ToNot(HaveOccurred())
 		secret := &corev1.Secret{}
 		Expect(fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: bmiID + userDataSecretSuffix}, secret)).To(Succeed())
-		Expect(secret.StringData[userDataSecretKey]).To(Equal("old-data"))
+		Expect(secret.StringData[controllers.UserDataSecretKey]).To(Equal("old-data"))
 	})
 
 	It("should propagate error when Secret creation fails", func() {
@@ -2940,10 +3042,11 @@ var _ = Describe("syncStatus", func() {
 			Status: bmfov1alpha1.BareMetalInstanceStatus{
 				NetworkAttachmentStatuses: []bmfov1alpha1.BareMetalNetworkAttachmentStatus{
 					{
-						Interface: "data-0",
-						SubnetRef: "subnet-abc",
-						IPAddress: "10.0.1.5",
-						Primary:   true,
+						Interface:  "data-0",
+						SubnetRef:  "subnet-abc",
+						IPAddress:  "10.0.1.5",
+						MACAddress: "AA:BB:CC:DD:EE:FF",
+						Primary:    true,
 					},
 				},
 			},
@@ -2954,7 +3057,91 @@ var _ = Describe("syncStatus", func() {
 		Expect(statuses[0].GetInterface()).To(Equal("data-0"))
 		Expect(statuses[0].GetSubnetRef()).To(Equal("subnet-abc"))
 		Expect(statuses[0].GetIpAddress()).To(Equal("10.0.1.5"))
+		Expect(statuses[0].GetMacAddress()).To(Equal("aa:bb:cc:dd:ee:ff"))
 		Expect(statuses[0].GetPrimary()).To(BeTrue())
+	})
+
+	It("should project networking stage completion times from K8s CR conditions", func() {
+		t := newTask(0)
+		handoff := metav1.NewTime(time.Date(2026, 11, 17, 12, 0, 0, 0, time.UTC))
+		discovered := metav1.NewTime(handoff.Add(2 * time.Minute))
+		object := &bmfov1alpha1.BareMetalInstance{
+			Status: bmfov1alpha1.BareMetalInstanceStatus{
+				Conditions: []metav1.Condition{
+					{
+						Type:               string(bmfov1alpha1.HostConditionNetworkHandoffComplete),
+						Status:             metav1.ConditionTrue,
+						LastTransitionTime: handoff,
+					},
+					{
+						Type:               string(bmfov1alpha1.HostConditionIPDiscoveryComplete),
+						Status:             metav1.ConditionTrue,
+						LastTransitionTime: discovered,
+					},
+				},
+			},
+		}
+		t.syncStatus(object)
+		status := t.bareMetalInstance.GetStatus()
+		Expect(status.GetNetworkHandoffCompleteAt()).NotTo(BeNil())
+		Expect(status.GetNetworkHandoffCompleteAt().AsTime()).To(Equal(handoff.Time))
+		Expect(status.GetIpDiscoveryCompleteAt()).NotTo(BeNil())
+		Expect(status.GetIpDiscoveryCompleteAt().AsTime()).To(Equal(discovered.Time))
+	})
+
+	It("should keep the reported transition time on a mirrored condition", func() {
+		t := newTask(0)
+		transition := metav1.NewTime(time.Date(2026, 11, 17, 11, 30, 0, 0, time.UTC))
+		object := &bmfov1alpha1.BareMetalInstance{
+			Status: bmfov1alpha1.BareMetalInstanceStatus{
+				Conditions: []metav1.Condition{{
+					Type:               string(bmfov1alpha1.HostConditionProvisionTemplateComplete),
+					Status:             metav1.ConditionTrue,
+					LastTransitionTime: transition,
+				}},
+			},
+		}
+		t.syncStatus(object)
+		condition := conditionOf(t,
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED)
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.GetLastTransitionTime()).NotTo(BeNil())
+		Expect(condition.GetLastTransitionTime().AsTime()).To(Equal(transition.Time))
+	})
+
+	It("should take a newer source transition time while the mirrored status is unchanged", func() {
+		stale := timestamppb.New(time.Date(2026, 11, 17, 9, 0, 0, 0, time.UTC))
+		reprovisioned := metav1.NewTime(time.Date(2026, 11, 17, 11, 30, 0, 0, time.UTC))
+		t := &task{
+			r: &function{logger: logger},
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Id: "bmi-sync-test",
+				Status: privatev1.BareMetalInstanceStatus_builder{
+					Conditions: []*privatev1.BareMetalInstanceCondition{
+						privatev1.BareMetalInstanceCondition_builder{
+							Type:               privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED,
+							Status:             privatev1.ConditionStatus_CONDITION_STATUS_TRUE,
+							LastTransitionTime: stale,
+						}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		}
+		object := &bmfov1alpha1.BareMetalInstance{
+			Status: bmfov1alpha1.BareMetalInstanceStatus{
+				Conditions: []metav1.Condition{{
+					Type:               string(bmfov1alpha1.HostConditionProvisionTemplateComplete),
+					Status:             metav1.ConditionTrue,
+					LastTransitionTime: reprovisioned,
+				}},
+			},
+		}
+		t.syncStatus(object)
+		condition := conditionOf(t,
+			privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED)
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.GetLastTransitionTime()).NotTo(BeNil())
+		Expect(condition.GetLastTransitionTime().AsTime()).To(Equal(reprovisioned.Time))
 	})
 
 	It("should sync multiple network attachment statuses preserving order", func() {
@@ -3554,4 +3741,13 @@ type fakeBareMetalInstanceTypesClient struct {
 
 func (c *fakeBareMetalInstanceTypesClient) Get(ctx context.Context, req *privatev1.BareMetalInstanceTypesGetRequest, opts ...grpc.CallOption) (*privatev1.BareMetalInstanceTypesGetResponse, error) {
 	return c.getResponse, c.getError
+}
+
+func conditionOf(t *task, conditionType privatev1.BareMetalInstanceConditionType) *privatev1.BareMetalInstanceCondition {
+	for _, condition := range t.bareMetalInstance.GetStatus().GetConditions() {
+		if condition.GetType() == conditionType {
+			return condition
+		}
+	}
+	return nil
 }

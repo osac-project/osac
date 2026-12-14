@@ -5,6 +5,8 @@ global:
   osacDeploymentId: "ci/osac"
   fulfillmentTrust:
     enabled: false
+  quota:
+    enabled: true
   services:
     caas:
       enabled: false

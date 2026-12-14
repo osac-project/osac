@@ -115,6 +115,7 @@ func (c *createRunner) run(cmd *cobra.Command, args []string) (err error) {
 	// Build metadata:
 	metadataBuilder := publicv1.Metadata_builder{
 		Name:    c.name,
+		Tenant:  config.TenantFromContext(ctx),
 		Project: config.ProjectFromContext(ctx),
 	}
 

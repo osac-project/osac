@@ -270,6 +270,31 @@ func (r *BareMetalInstanceReconciler) handleUpdate(ctx context.Context, bareMeta
 		return ctrl.Result{}, nil
 	}
 
+	if bareMetalInstance.Spec.SecureBoot != v1alpha1.SecureBootUnspecified &&
+		bareMetalInstance.Status.SecureBootRequested == nil {
+		decision, rejection := resolveSecureBoot(
+			bareMetalInstance.Spec.SecureBoot,
+			r.ManagementClient.Capabilities().SecureBoot,
+		)
+		if rejection != nil {
+			log.Error(nil, "Rejecting Secure Boot request before backend reconciliation",
+				"secureBoot", bareMetalInstance.Spec.SecureBoot,
+				"reason", rejection.Reason)
+			bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
+			bareMetalInstance.SetStatusCondition(
+				v1alpha1.HostConditionAllocated,
+				metav1.ConditionFalse,
+				rejection.Reason,
+				rejection.Message,
+			)
+			return ctrl.Result{}, nil
+		}
+
+		bareMetalInstance.Status.SecureBootRequested = decision
+		log.Info("Resolved Secure Boot provider request", "secureBootRequested", *decision)
+		return ctrl.Result{}, nil
+	}
+
 	if bareMetalInstance.Spec.TemplateID != "" && bareMetalInstance.Spec.TemplateID != shared.OsacNoopTemplate && r.ProvisioningProvider == nil {
 		log.Error(nil, "Provisioning provider not configured", "templateID", bareMetalInstance.Spec.TemplateID)
 		bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
@@ -296,6 +321,30 @@ func (r *BareMetalInstanceReconciler) handleUpdate(ctx context.Context, bareMeta
 	}
 
 	return r.reconcileManagement(ctx, bareMetalInstance)
+}
+
+// terminateAllocation records a terminal allocation failure on the
+// BareMetalInstance status and reports whether err was terminal. Terminal
+// errors cannot succeed on retry, so callers stop reconciling without
+// requeue.
+func terminateAllocation(bareMetalInstance *v1alpha1.BareMetalInstance, err error) bool {
+	reason := ""
+	switch {
+	case errors.Is(err, inventory.ErrInvalidSelector):
+		reason = v1alpha1.HostConditionReasonInvalidSelector
+	case errors.Is(err, inventory.ErrInvalidInventoryLabels):
+		reason = v1alpha1.HostConditionReasonInvalidInventoryLabels
+	default:
+		return false
+	}
+	bareMetalInstance.Status.Phase = v1alpha1.BareMetalInstancePhaseFailed
+	bareMetalInstance.SetStatusCondition(
+		v1alpha1.HostConditionAllocated,
+		metav1.ConditionFalse,
+		reason,
+		err.Error(),
+	)
+	return true
 }
 
 func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, bareMetalInstance *v1alpha1.BareMetalInstance) (ctrl.Result, error) {
@@ -343,6 +392,9 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 
 		inventoryHost, err := r.InventoryClient.FindFreeHost(ctx, matchExpressions)
 		if err != nil {
+			if terminateAllocation(bareMetalInstance, err) {
+				return ctrl.Result{}, nil
+			}
 			log.Error(err, "Failed to find a free host", "matchExpressions", matchExpressions)
 			return ctrl.Result{}, err
 		}
@@ -383,27 +435,21 @@ func (r *BareMetalInstanceReconciler) reconcileInventory(ctx context.Context, ba
 	}
 	defer inventory.Unlock(hostID)
 
-	// Build combined labels from spec fields
-	// Persistent labels override non-persistent labels with the same key
-	combinedLabels := make(map[string]string)
-
-	// First, copy inventory labels
-	if bareMetalInstance.Spec.InventoryLabels != nil {
-		maps.Copy(combinedLabels, bareMetalInstance.Spec.InventoryLabels)
-	}
-
-	// Then copy persistent labels (will override any duplicates)
-	if bareMetalInstance.Spec.InventoryPersistentLabels != nil {
-		maps.Copy(combinedLabels, bareMetalInstance.Spec.InventoryPersistentLabels)
-	}
+	claimLabels := make(map[string]string)
+	maps.Copy(claimLabels, bareMetalInstance.Spec.InventoryLabels)
+	// Persistent labels override non-persistent labels with the same key.
+	maps.Copy(claimLabels, bareMetalInstance.Spec.InventoryPersistentLabels)
 
 	inventoryHost, err := r.InventoryClient.AssignHost(
 		ctx,
 		bareMetalInstance.Spec.ExternalHostID,
 		string(bareMetalInstance.UID),
-		combinedLabels,
+		claimLabels,
 	)
 	if err != nil {
+		if terminateAllocation(bareMetalInstance, err) {
+			return ctrl.Result{}, nil
+		}
 		log.Error(err, "Failed to assign host", "InventoryHostID", bareMetalInstance.Spec.ExternalHostID)
 		return ctrl.Result{}, err
 	}
@@ -620,7 +666,12 @@ func (r *BareMetalInstanceReconciler) reconcileNICMetadata(ctx context.Context, 
 	}
 	nics, err := r.InventoryClient.GetHostNICs(ctx, bmi.Spec.ExternalHostID)
 	if err != nil {
-		return err
+		// Preserve the backend error identity so callers can classify it
+		// (transient, permanent, auth, etc.); add context only.
+		return fmt.Errorf("failed to get host NICs: %w", err)
+	}
+	if err := inventory.ValidateHostNICs(nics); err != nil {
+		return fmt.Errorf("failed to validate host NICs for %s: %w", bmi.Spec.ExternalHostID, err)
 	}
 	hw := &v1alpha1.BareMetalHardware{}
 	for _, n := range nics {
@@ -865,6 +916,13 @@ func (r *BareMetalInstanceReconciler) reconcileProvisioning(ctx context.Context,
 	}
 	bareMetalInstance.Status.DesiredConfigVersion = desiredVersion
 	previousJobs := slices.Clone(bareMetalInstance.Status.ProvisioningJobs)
+	secureBootRequested := false
+	if bareMetalInstance.Status.SecureBootRequested != nil {
+		secureBootRequested = *bareMetalInstance.Status.SecureBootRequested
+	}
+	ctx = provisioning.WithAAPExtraVars(ctx, map[string]any{
+		"secure_boot_requested": secureBootRequested,
+	})
 
 	result, err := provisioning.RunProvisioningLifecycle(ctx, r.ProvisioningProvider, bareMetalInstance,
 		&provisioning.State{Jobs: &bareMetalInstance.Status.ProvisioningJobs, DesiredConfigVersion: desiredVersion},

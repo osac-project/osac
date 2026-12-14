@@ -11,6 +11,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/osac-project/osac/osac-operator/pkg/aap"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 	"golang.org/x/crypto/ssh"
@@ -62,7 +63,7 @@ func EnsureClusterCatalog(
 		r, err := bmTemplates.Create(
 			ctx,
 			privatev1.BareMetalInstanceTemplatesCreateRequest_builder{Object: privatev1.BareMetalInstanceTemplate_builder{
-				Id:          "osac.templates.bm_host_provisioning",
+				Id:          aap.BareMetalHostProvisioningTemplateID,
 				Metadata:    catalogMetadata("caas-it-bm-host", "shared"),
 				Title:       "Bare Metal Host Image Provisioning",
 				Description: "Production bm_host_provisioning template",
@@ -75,7 +76,7 @@ func EnsureClusterCatalog(
 		return err
 	}
 
-	if bmTemplate.GetId() != "osac.templates.bm_host_provisioning" {
+	if bmTemplate.GetId() != aap.BareMetalHostProvisioningTemplateID {
 		return fmt.Errorf("caas-it-bm-host selects a different template")
 	}
 

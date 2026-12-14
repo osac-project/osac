@@ -14,10 +14,64 @@ language governing permissions and limitations under the License.
 package auth
 
 import (
+	"context"
+
 	"github.com/golang-jwt/jwt/v5"
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	"github.com/onsi/ginkgo/v2/dsl/table"
 	. "github.com/onsi/gomega"
 )
+
+var _ = Describe("Bootstrap cloud provider admin identity", func() {
+	const broker = "https://keycloak.example.test/realms/osac"
+	const otherBroker = "https://another-keycloak.example.test/realms/osac"
+
+	table.DescribeTable("selects the bootstrap issuer from trusted OIDC issuers",
+		func(trusted []string, configured, expected string) {
+			issuer, err := ResolveBootstrapAdminIssuer(trusted, configured)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(issuer).To(Equal(expected))
+		},
+		table.Entry("no trusted issuers", nil, "", ""),
+		table.Entry("one trusted issuer", []string{broker}, "", broker),
+		table.Entry("several issuers without a selection", []string{broker, otherBroker}, "", ""),
+		table.Entry("explicit selection among several issuers", []string{broker, otherBroker}, otherBroker, otherBroker),
+	)
+
+	It("rejects a bootstrap issuer outside the trusted list", func() {
+		issuer, err := ResolveBootstrapAdminIssuer([]string{broker}, otherBroker)
+		Expect(err).To(MatchError("issuer must be one of the trusted token issuers"))
+		Expect(issuer).To(BeEmpty())
+	})
+
+	table.DescribeTable("requires a human admin token from the configured broker",
+		func(overrides jwt.MapClaims, username, wantID string) {
+			claims := jwt.MapClaims{
+				"preferred_username": "alice", "groups": []any{"admins"},
+				"iss": broker, "aud": []any{Audience}, "sub": "keycloak-alice",
+			}
+			for name, value := range overrides {
+				claims[name] = value
+			}
+			ctx := ContextWithToken(context.Background(), &jwt.Token{Claims: claims})
+			Expect(BootstrapAdminKeycloakID(ctx, broker, username)).To(Equal(wantID))
+		},
+		table.Entry("accepts the verified bootstrap group", nil, "alice", "keycloak-alice"),
+		table.Entry("rejects an ordinary tenant group", jwt.MapClaims{"groups": []any{"tenant-admins"}}, "alice", ""),
+		table.Entry("rejects a realm role alone", jwt.MapClaims{
+			"groups": nil, "realm_access": map[string]any{"roles": []any{CloudProviderAdminRole}},
+		}, "alice", ""),
+		table.Entry("rejects a different issuer", jwt.MapClaims{"iss": "https://somewhere.example/realms/osac"}, "alice", ""),
+		table.Entry("rejects a different audience", jwt.MapClaims{"aud": "keycloak"}, "alice", ""),
+		table.Entry("requires a subject", jwt.MapClaims{"sub": ""}, "alice", ""),
+		table.Entry("requires a matching username", nil, "bob", ""),
+		table.Entry("rejects a platform service account", jwt.MapClaims{
+			"preferred_username": "service-account-osac-admin", "azp": "osac-admin",
+		}, "service-account-osac-admin", ""),
+		table.Entry("rejects a managed client", jwt.MapClaims{"osac_tenant": "system"}, "alice", ""),
+		table.Entry("rejects a Kubernetes service account", jwt.MapClaims{"kubernetes.io": map[string]any{}}, "alice", ""),
+	)
+})
 
 var _ = Describe("Auth context extraction", func() {
 	It("maps tenant-scoped OAuth client credentials to a tenant subject", func() {

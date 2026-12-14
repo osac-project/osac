@@ -26,7 +26,7 @@ import (
 
 // Use the harness's authenticated regular tenant user for all four method paths. Valid requests ensure these
 // assertions prove authorization denial, not request validation or the dev deployment's disabled billing guard.
-var _ = Describe("Billing pricing authorization", Label("billing"), func() {
+var _ = Describe("Billing pricing authorization", Label("billing", "area:metering"), func() {
 	DescribeTable("denies regular users access to admin-only pricing Lists",
 		func(ctx context.Context, list func(context.Context) error) {
 			err := list(ctx)

@@ -23,7 +23,7 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
-var _ = Describe("MCP normalized outcomes", func() {
+var _ = Describe("MCP normalized outcomes", Label("area:ai-sdlc"), func() {
 	var ctx context.Context
 
 	BeforeEach(func() {

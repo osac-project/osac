@@ -199,8 +199,7 @@ func (s *PrivateTenantBillingAssignmentsServer) List(ctx context.Context,
 	}.Build(), nil
 }
 
-// Get returns one assignment interval. Only is_admin callers reach this method (authz.rego's explicit billing
-// allow-list; there is no tenant self-service path).
+// Get returns one assignment interval through the private billing API.
 func (s *PrivateTenantBillingAssignmentsServer) Get(ctx context.Context,
 	request *privatev1.TenantBillingAssignmentsGetRequest) (
 	response *privatev1.TenantBillingAssignmentsGetResponse, err error) {

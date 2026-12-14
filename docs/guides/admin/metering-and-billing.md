@@ -190,16 +190,50 @@ Two paths connect them:
 
 ### External billing account id
 
-A tenant can carry its account id from your billing system. Set it on the tenant
-as `spec.external_billing_id` through the Fulfillment API, OSAC's management
-API. The field takes at most 256 characters. The Fulfillment API shows it to
-cloud provider admins; tenant users do not see it.
+The event publisher stamps each event with the tenant's private
+`spec.external_billing_id` and billing state, and metering copies the token to
+the heartbeat's `external_billing_account_id` while the state is `CONNECTED`
+and the token is non-empty. `CONNECTED` means the tenant's current assignment
+was validated against an `ACTIVE` billing account. Metering also copies the
+token when billing is off, the state is `BILLING_NOT_CONFIGURED`, and the
+tenant carries an explicit `spec.external_billing_id`; that case needs no
+assignment. The field is omitted otherwise: when the tenant has no current
+assignment and billing is on (`NOT_ASSIGNED`), when its assignment is
+`PENDING` or `FAILED`, when the account is not active (inactive or unknown), when the token is empty,
+and when the tenant has no billing state. A manual `spec.external_billing_id`
+without an assignment is omitted when billing is on, because the state is then
+`NOT_ASSIGNED`.
 
-Metering copies the current value onto each new usage event as
-`external_billing_account_id`. Any reader granted the heartbeat topics can read
-the copied value. The field is absent when the tenant has no id. Treat the value
-as a routing label, a value the billing system uses to route the charge. Events
-already published keep the value they carried.
+A current assignment decides the state even when billing is turned off
+afterwards. If a tenant was linked while billing was configured, its
+`CONNECTED` assignment keeps sending the token until the assignment is
+replaced or closed.
+
+Roll out every fulfillment event-publisher pod before metering. An event from a
+pod that predates this change carries no billing state. Metering then clears the
+stored state and drops the token until the tenant's next event carries one.
+
+A manual `spec.external_billing_id` must be unique. The API rejects a value that
+another tenant or a billing account already uses, and an assignment is refused
+when its account's token is already set on another tenant.
+
+The value is the assignment's provider-agnostic attribution token, not the
+tenant id or a provider-native account id.
+
+The token is limited to 256 characters. An assignment create or update with a
+longer token fails with gRPC `INVALID_ARGUMENT`, and the error names the tenant
+external billing ID field and its limit. Discovery uses the same limit when it
+copies a linked account's provider token into the tenant. A tenant whose stored
+token fails this check is skipped with a warning and keeps its previous token,
+so one bad token does not stop discovery for other accounts or count as a
+provider outage. The billing provider stays the source of truth: the walk
+completes and stores every account it can, and only the affected tenant's token
+stays behind until the assignment or the provider value is fixed.
+
+Any reader granted the heartbeat topics can read the copied value. Treat it as
+a routing label the billing system uses to route the charge. Reassignment
+affects only heartbeats produced afterward; already published events keep the
+value they carried.
 
 ## Worked example
 
@@ -232,19 +266,19 @@ stores its seen ids durably and re-lists or watches for new topics.
 
 The fulfillment service prices the catalog from one billing provider. Set
 `global.billing.provider` and `global.billing.tuning` in the installer
-values; the chart turns each value into an environment variable on the
+values; the chart turns each value into a command-line flag of the
 fulfillment gRPC server:
 
-| Value | Environment variable | Default and bounds |
+| Value | Flag | Default and bounds |
 |---|---|---|
-| `provider.key` | `OSAC_BILLING_PROVIDER` | Required; `m360` is the only key |
-| `provider.baseUrl` | `OSAC_BILLING_BASE_URL` | Required; HTTPS for any host, HTTP only for a loopback host |
-| `provider.credentialSecret` | `OSAC_BILLING_CREDENTIAL_FILE` | Required; chart mounts the Secret key and passes its path |
-| `provider.caSecret` | `OSAC_BILLING_CA_FILE` | Optional; rendered only when set |
-| `tuning.retryCount` | `OSAC_BILLING_RETRY_COUNT` | 3; 0 or more retries after the first attempt |
-| `tuning.pricingBreaker.failureThreshold` | `OSAC_BILLING_PRICING_BREAKER_FAILURE_THRESHOLD` | 5; 1 or more |
-| `tuning.pricingBreaker.failureWindowSeconds` | `OSAC_BILLING_PRICING_BREAKER_FAILURE_WINDOW_SECONDS` | 30; 1 to 9223372036 |
-| `tuning.pricingBreaker.openSeconds` | `OSAC_BILLING_PRICING_BREAKER_OPEN_SECONDS` | 30; 1 to 9223372036 |
+| `provider.key` | `--billing-provider` | Required; `m360` is the only key |
+| `provider.baseUrl` | `--billing-base-url` | Required; HTTPS for any host, HTTP only for a loopback host |
+| `provider.credentialSecret` | `--billing-credential-file` | Required; chart mounts the Secret key and passes its path |
+| `provider.caSecret` | `--billing-ca-file` | Optional; rendered only when set |
+| `tuning.retryCount` | `--billing-retry-count` | 3; 0 or more retries after the first attempt |
+| `tuning.pricingBreaker.failureThreshold` | `--billing-pricing-breaker-failure-threshold` | 5; 1 or more |
+| `tuning.pricingBreaker.failureWindowSeconds` | `--billing-pricing-breaker-failure-window-seconds` | 30; 1 to 9223372036 |
+| `tuning.pricingBreaker.openSeconds` | `--billing-pricing-breaker-open-seconds` | 30; 1 to 9223372036 |
 
 The schema enforces the required fields and bounds before rendering, so a
 missing `key`, `baseUrl`, or `credentialSecret`, a key other than `m360`, a
@@ -256,12 +290,17 @@ These variables render only when `global.billing.provider` is set. Leave the
 provider unset and the chart renders no billing configuration at all; the
 catalog-pricing cache settings below are separate and always render.
 
+Only `provider.key` also reaches the event publisher, set there as the
+`--billing-provider` flag and read for presence alone to choose the state a
+tenant without an assignment reports. The base URL, credential and tuning
+flags stay on the gRPC server.
+
 The credential never lives in values: name an existing Secret key in
 `credentialSecret`, and the chart mounts it into the gRPC server and passes
 only the file path. `caSecret` names an existing Secret holding PEM roots the
 service trusts on top of the system roots.
 
-If no `OSAC_BILLING_PROVIDER` is set, the provider state is `NOT_CONFIGURED`.
+If no `--billing-provider` is set, the provider state is `NOT_CONFIGURED`.
 A provider that is named but cannot be used, from incomplete settings to an
 empty or unreadable credential file or a CA bundle with no certificate, stays
 configured and reports `UNAVAILABLE`, as does one whose health check fails.

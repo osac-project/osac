@@ -154,7 +154,7 @@ func (s *PrivateDiskImagesServer) Create(ctx context.Context,
 	}
 
 	if spec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_HTTP_URL {
-		if err := validateDiskImageSourceURL(spec.GetSourceRef()); err != nil {
+		if err := validateDiskImageHTTPURL(spec.GetSourceRef()); err != nil {
 			return nil, err
 		}
 	}
@@ -164,7 +164,7 @@ func (s *PrivateDiskImagesServer) Create(ctx context.Context,
 	return response, err
 }
 
-func validateDiskImageSourceURL(ref string) error {
+func validateDiskImageHTTPURL(ref string) error {
 	if strings.ContainsRune(ref, ' ') {
 		return grpcstatus.Error(grpccodes.InvalidArgument, "field 'spec.source_ref' must not contain unescaped spaces")
 	}

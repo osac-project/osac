@@ -27,7 +27,7 @@ import (
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
-var _ = Describe("Notifications tenant isolation", Label("notifications"), func() {
+var _ = Describe("Notifications tenant isolation", Label("notifications", "area:metering"), func() {
 	It("keeps tenant-scoped inbox and announcements invisible across tenants", func(ctx context.Context) {
 		tenantsClient := privatev1.NewTenantsClient(tool.InternalView().AdminConn())
 		privateClient := privatev1.NewNotificationsClient(tool.InternalView().AdminConn())

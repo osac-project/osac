@@ -289,3 +289,97 @@ var _ = Describe("Networking feedback state (provisional)", func() {
 		Expect(state).To(Equal(networkFeedbackDeleting))
 	})
 })
+
+var _ = Describe("NetworkClass externalIPProtocolPorts", func() {
+	var namespace string
+
+	newClass := func() *v1alpha1.NetworkClass {
+		return &v1alpha1.NetworkClass{
+			ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: namespace},
+			Spec: v1alpha1.NetworkClassSpec{
+				FabricManager: "acme_fabric",
+				Defaults: v1alpha1.NetworkClassDefaults{
+					VirtualNetworkIPv4CIDR: "10.0.0.0/16",
+					SubnetIPv4CIDR:         "10.0.1.0/24",
+				},
+				AddressPlan: v1alpha1.SubnetAddressPlan{Overlay: 8, Fabric: 4, LBVIP: 4},
+				ExternalIPProtocolPorts: []v1alpha1.NetworkClassExternalIPProtocolPort{
+					{Protocol: "TCP", Port: 22},
+				},
+			},
+		}
+	}
+
+	BeforeEach(func() {
+		namespace = crdTestName("ncports")
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: namespace},
+		})).To(Succeed())
+	})
+
+	It("stores the protocol and port pairs", func() {
+		nc := newClass()
+		Expect(k8sClient.Create(ctx, nc)).To(Succeed())
+		stored := &v1alpha1.NetworkClass{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(nc), stored)).To(Succeed())
+		Expect(stored.Spec.ExternalIPProtocolPorts).To(Equal(nc.Spec.ExternalIPProtocolPorts))
+	})
+
+	It("rejects changing the protocol and port pairs", func() {
+		nc := newClass()
+		Expect(k8sClient.Create(ctx, nc)).To(Succeed())
+		stored := &v1alpha1.NetworkClass{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(nc), stored)).To(Succeed())
+		stored.Spec.ExternalIPProtocolPorts = append(stored.Spec.ExternalIPProtocolPorts,
+			v1alpha1.NetworkClassExternalIPProtocolPort{Protocol: "UDP", Port: 53})
+		err := k8sClient.Update(ctx, stored)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("externalIPProtocolPorts is immutable"))
+	})
+
+	It("rejects removing the protocol and port pairs", func() {
+		// The field-level transition rule alone is skipped when a field is
+		// added or removed, so clearing the list must still be rejected: otherwise
+		// a second update could install a different list.
+		nc := newClass()
+		Expect(k8sClient.Create(ctx, nc)).To(Succeed())
+		stored := &v1alpha1.NetworkClass{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(nc), stored)).To(Succeed())
+		stored.Spec.ExternalIPProtocolPorts = nil
+		err := k8sClient.Update(ctx, stored)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("externalIPProtocolPorts is immutable"))
+	})
+
+	It("rejects repeated protocol and port pairs", func() {
+		nc := newClass()
+		nc.Spec.ExternalIPProtocolPorts = append(nc.Spec.ExternalIPProtocolPorts,
+			v1alpha1.NetworkClassExternalIPProtocolPort{Protocol: "TCP", Port: 22})
+		err := k8sClient.Create(ctx, nc)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("must not repeat a protocol and port pair"))
+	})
+
+	It("allows one port on both protocols", func() {
+		nc := newClass()
+		nc.Spec.ExternalIPProtocolPorts = append(nc.Spec.ExternalIPProtocolPorts,
+			v1alpha1.NetworkClassExternalIPProtocolPort{Protocol: "UDP", Port: 22})
+		Expect(k8sClient.Create(ctx, nc)).To(Succeed())
+	})
+
+	It("rejects an unsupported protocol", func() {
+		nc := newClass()
+		nc.Spec.ExternalIPProtocolPorts[0].Protocol = "SCTP"
+		err := k8sClient.Create(ctx, nc)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("protocol"))
+	})
+
+	It("rejects a port outside the valid range", func() {
+		nc := newClass()
+		nc.Spec.ExternalIPProtocolPorts[0].Port = 65536
+		err := k8sClient.Create(ctx, nc)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("port"))
+	})
+})

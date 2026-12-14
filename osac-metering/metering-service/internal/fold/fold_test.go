@@ -415,9 +415,9 @@ func TestFoldSkipsEventsWithoutAPayload(t *testing.T) {
 		t.Fatalf("healthy event was not folded:\n%s", history)
 	}
 	for _, line := range dumpHistory(t, store, tenant) {
-		// The envelope billing id is recorded for the tenant even when a payload
-		// cannot be read. It is not a fact of the payload-less event's resource.
-		if strings.Contains(line, " "+database.BillingField+" ") {
+		// The envelope billing id and state are recorded for the tenant even when a
+		// payload cannot be read. They are not facts of the payload-less event's resource.
+		if tenantLine(line) {
 			continue
 		}
 		if !strings.Contains(line, "vm-mine") {
@@ -585,7 +585,7 @@ func TestFoldIsDeterministic(t *testing.T) {
 			// compared by the billing test, not here.
 			var got []string
 			for _, line := range dumpHistory(t, store, tenant) {
-				if strings.Contains(line, " "+database.BillingField+" ") {
+				if tenantLine(line) {
 					continue
 				}
 				got = append(got, line)
@@ -641,6 +641,7 @@ func TestFoldRecordsCreationValueWithoutTransitionTime(t *testing.T) {
 		"Cluster c-9 metadata.project " + creation.Format(time.RFC3339Nano) + " web",
 		"Cluster c-9 spec.version " + creation.Format(time.RFC3339Nano) + " 4.18",
 		"Cluster c-9 status.state " + creation.Format(time.RFC3339Nano) + " PROGRESSING",
+		fmt.Sprintf("Tenant %s billing_state %s ", tenant, creation.Format(time.RFC3339Nano)),
 		fmt.Sprintf("Tenant %s external_billing_id %s ", tenant, creation.Format(time.RFC3339Nano)),
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
@@ -771,6 +772,7 @@ func TestFoldWritesTheDesignExampleHistory(t *testing.T) {
 		"ExternalIP ip-1 status.attached " + base.Add(2*time.Minute).Format(time.RFC3339Nano) + " true",
 		"ExternalIP ip-1 status.state " +
 			base.Add(2*time.Minute).Format(time.RFC3339Nano) + " ALLOCATED",
+		fmt.Sprintf("Tenant %s billing_state %s ", tenant, base.Format(time.RFC3339Nano)),
 		fmt.Sprintf("Tenant %s external_billing_id %s ", tenant, base.Format(time.RFC3339Nano)),
 	}
 	if stringsJoin(got) != stringsJoin(want) {
@@ -786,11 +788,22 @@ func billingEnvelope(id string, timestamp time.Time, billingID string) *privatev
 	return event
 }
 
+// tenantLine reports whether a history row is one of the tenant's billing rows.
+func tenantLine(line string) bool {
+	return strings.Contains(line, " "+database.BillingField+" ") ||
+		strings.Contains(line, " "+database.BillingStateField+" ")
+}
+
 func billingLines(t *testing.T, store *database.Store, tenant string) []string {
+	t.Helper()
+	return tenantLines(t, store, tenant, database.BillingField)
+}
+
+func tenantLines(t *testing.T, store *database.Store, tenant, field string) []string {
 	t.Helper()
 	var lines []string
 	for _, line := range dumpHistory(t, store, tenant) {
-		if strings.Contains(line, " "+database.BillingField+" ") {
+		if strings.Contains(line, " "+field+" ") {
 			lines = append(lines, line)
 		}
 	}
@@ -802,6 +815,47 @@ func billingLine(tenant string, since time.Time, value string) string {
 		"Tenant %s external_billing_id %s %s",
 		tenant, since.UTC().Format(time.RFC3339Nano), value,
 	)
+}
+
+func stateLine(tenant string, since time.Time, value string) string {
+	return fmt.Sprintf(
+		"Tenant %s billing_state %s %s",
+		tenant, since.UTC().Format(time.RFC3339Nano), value,
+	)
+}
+
+// TestFoldRecordsBillingStateWhenItChanges checks the tenant billing state history. Like the
+// billing id, the state is recorded when its value changes, not on every envelope.
+func TestFoldRecordsBillingStateWhenItChanges(t *testing.T) {
+	tenant := "billing-state"
+	store := testenv.Database(t)
+	events := []*privatev1.Event{
+		stateEnvelope("s0", base, "", privatev1.TenantBillingState_TENANT_BILLING_STATE_UNSPECIFIED),
+		stateEnvelope("s1", base.Add(time.Minute), "acct-1", privatev1.TenantBillingState_TENANT_BILLING_STATE_PENDING),
+		stateEnvelope("s2", base.Add(2*time.Minute), "acct-1", privatev1.TenantBillingState_TENANT_BILLING_STATE_PENDING),
+		stateEnvelope("s3", base.Add(3*time.Minute), "acct-1", privatev1.TenantBillingState_TENANT_BILLING_STATE_CONNECTED),
+		stateEnvelope("s4", base.Add(4*time.Minute), "acct-1", privatev1.TenantBillingState_TENANT_BILLING_STATE_CONNECTED),
+		stateEnvelope("s5", base.Add(5*time.Minute), "acct-1", privatev1.TenantBillingState_TENANT_BILLING_STATE_NOT_ASSIGNED),
+	}
+	total := produce(t, tenant, events)
+	foldAll(t, store, tenant, total, false)
+	want := []string{
+		stateLine(tenant, base, ""),
+		stateLine(tenant, base.Add(time.Minute), "TENANT_BILLING_STATE_PENDING"),
+		stateLine(tenant, base.Add(3*time.Minute), "TENANT_BILLING_STATE_CONNECTED"),
+		stateLine(tenant, base.Add(5*time.Minute), "TENANT_BILLING_STATE_NOT_ASSIGNED"),
+	}
+	if got := tenantLines(t, store, tenant, database.BillingStateField); stringsJoin(got) != stringsJoin(want) {
+		t.Fatalf("billing state history mismatch:\ngot:\n%s\nwant:\n%s", stringsJoin(got), stringsJoin(want))
+	}
+}
+
+func stateEnvelope(
+	id string, timestamp time.Time, billingID string, state privatev1.TenantBillingState,
+) *privatev1.Event {
+	event := billingEnvelope(id, timestamp, billingID)
+	event.SetBillingState(state)
+	return event
 }
 
 // TestFoldRecordsExternalBillingIDWhenItChanges checks the tenant billing history.

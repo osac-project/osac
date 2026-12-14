@@ -1,6 +1,6 @@
 import { ClusterState } from '@osac/types';
 import {
-  ClusterStatusFilter,
+  ClusterStatusFilterValues,
   clusterStatusFilterLabel,
 } from '@osac/ui-components/components/Cluster/ListPage/clusterDisplay';
 
@@ -15,7 +15,7 @@ export const ClusterStatusLabel = ({ state }: ClusterStatusLabelProps) => {
   const { t } = useTranslation();
 
   let status: StatusKind = 'unspecified';
-  let statusFilter: ClusterStatusFilter | undefined = undefined;
+  let statusFilter: ClusterStatusFilterValues | undefined = undefined;
 
   switch (state) {
     case ClusterState.PROGRESSING:

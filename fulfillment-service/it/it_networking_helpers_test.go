@@ -132,6 +132,12 @@ func sharedNetworkClass(ctx context.Context,
 					EastWestCapabilities: privatev1.NetworkClassEastWestCapabilities_builder{
 						SupportsEastWestEthernet: true,
 					}.Build(),
+					ExternalIpProtocolPorts: []*privatev1.ExternalIPProtocolPort{
+						privatev1.ExternalIPProtocolPort_builder{
+							Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
+							Port:     22,
+						}.Build(),
+					},
 					AddressPlan: privatev1.AddressPlan_builder{
 						Overlay: 0.75,
 						Fabric:  0.125,

@@ -723,9 +723,9 @@ var _ = Describe("SecurityGroups server", func() {
 	})
 	Describe("ICMP rule gate", func() {
 		const ingressMessage = "ingress rule at index 1: protocol icmp is not supported by this deployment's " +
-			"network managers; use protocol all, which includes ICMP"
+			"network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic"
 		const egressMessage = "egress rule at index 0: protocol icmp is not supported by this deployment's " +
-			"network managers; use protocol all, which includes ICMP"
+			"network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic"
 
 		var (
 			server  *SecurityGroupsServer
@@ -812,7 +812,6 @@ var _ = Describe("SecurityGroups server", func() {
 			_, err = groups.Update().SetObject(object).Do(ctx)
 			ExpectWithOffset(1, err).ToNot(HaveOccurred())
 		}
-
 		BeforeEach(func() {
 			var err error
 			server, err = NewSecurityGroupsServer().
@@ -1004,7 +1003,8 @@ var _ = Describe("SecurityGroups server", func() {
 				FabricManager: "netris",
 				Metadata:      privatev1.Metadata_builder{Name: "round-trip", Tenant: testTenant}.Build(),
 				Spec: privatev1.NetworkClassSpec_builder{
-					AddressPlan: fixtureAddressPlan(),
+					AddressPlan:             fixtureAddressPlan(),
+					ExternalIpProtocolPorts: fixtureExternalIPProtocolPorts(),
 					Defaults: privatev1.NetworkDefaults_builder{
 						VirtualNetworkIpv4Cidr: "10.0.0.0/16", SubnetIpv4Cidr: "10.0.0.0/24",
 					}.Build(),

@@ -54,7 +54,7 @@ func createPublicDiskImageFixture(ctx context.Context, client publicv1.DiskImage
 	return image
 }
 
-var _ = Describe("DiskImage API", Label("disk-images"), func() {
+var _ = Describe("DiskImage API", Label("disk-images", "area:vmaas"), func() {
 	DescribeTable("public CRUD", func(ctx context.Context, persona string) {
 		client := publicv1.NewDiskImagesClient(tool.ExternalView().UserConn())
 		tenant := usersGroup

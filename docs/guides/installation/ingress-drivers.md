@@ -45,14 +45,28 @@ The install command is unchanged otherwise — `make install-osac` with
 `INGRESS_DRIVER=gatewayapi`:
 
 ```bash
-make install-infra PLATFORM=openshift PROFILE=<profile> NS=<namespace> INFRA_HELM_ARGS=--set gatewayapi.enabled=true
-make install-osac PLATFORM=openshift PROFILE=<profile> NS=<namespace> INGRESS_DRIVER=gatewayapi
+make install-infra PLATFORM=openshift PROFILE=<profile> NS=<namespace> \
+  INFRA_HELM_ARGS='--set gatewayapi.enabled=true'
+make install-osac PLATFORM=openshift PROFILE=<profile> NS=<namespace> \
+  INGRESS_DRIVER=gatewayapi
 ```
+
+The value must be quoted: as a make command-line argument it is a
+single word, and an unquoted `--set gatewayapi.enabled=true` splits
+into two shell words that never reach Helm.
+
+With an external Keycloak (see the
+[external services guide](external-services-support-guide.md)) also
+set the issuer for the UI and the API services — the recipe above
+points them at the bundled Keycloak's route, and UI login would
+attempt the wrong issuer.
 
 ### Prerequisites
 
-* **OpenShift with the CIO-managed Gateway API.** The `gatewayapi`
-  driver is OpenShift-only. Its GatewayClass is served by the OpenShift
+* **OpenShift 4.22 or later with the CIO-managed Gateway API.** The
+  `gatewayapi` driver is OpenShift-only and renders
+  `BackendTLSPolicy/v1`, which the cluster bundle provides from 4.22.
+  Its GatewayClass is served by the OpenShift
   Cluster Ingress Operator (`openshift.io/gateway-controller/v1`), a
   platform operator that ships with the cluster; Kind has no such
   controller, and creating the GatewayClass there would leave it
@@ -198,9 +212,14 @@ under OSAC-8548.
 ### Limitations
 
 * OpenShift only — no Kind support.
-* The bridge publishes IPv4 endpoints only. A dual-stack gateway
-  Service is not bridged; use the static `gatewayAddress` path (which
-  handles both families) for dual-stack clusters.
+* The bridge publishes IPv4 endpoints only, so a dual-stack gateway
+  Service is not bridged. The static `gatewayAddress` path (which
+  handles both families) is chart-direct, not a make target: the
+  values gate refuses a static address on the make path so the two
+  slice mechanisms cannot mix. For dual-stack clusters run
+  `helm upgrade --install` against the chart directly with
+  `service.ingress.gatewayapi.gatewayAddress` set, or wait for the
+  in-cluster bridge (OSAC-8179) to grow dual-stack support.
 * The bridge is maintained by the installer, not reconciled in-cluster;
   a gateway Pod replacement between installs is not followed until the
   next install run (OSAC-8179 tracks the fix).

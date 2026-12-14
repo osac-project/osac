@@ -91,8 +91,10 @@ Secrets.
 
 The chart's APIs are served by one of two ingress drivers — the bundled
 Envoy proxy (default) or, on OpenShift, the cluster's own CIO-managed
-Gateway API. The choice is a values toggle and changes nothing else in
-the phased flow; see the
+Gateway API. Selecting `gatewayapi` for the Phase 2 release also
+requires `INFRA_HELM_ARGS='--set gatewayapi.enabled=true'` in the
+Phase 1b step (the cluster-scoped GatewayClass is an infra-chart
+prerequisite); nothing else in the phased flow changes. See the
 [ingress drivers guide](ingress-drivers.md) for the driver comparison,
 prerequisites, and the installer bridge the `gatewayapi` driver uses.
 

@@ -60,7 +60,9 @@ message ComputeInstanceCatalogItem {
   // Policies that govern compute instance fields during resource creation.
   ComputeInstanceCatalogItemFields fields = 10;
 
-  // Pricing for the item's default configuration, when available.
+  // Price of the item's default configuration. Absent when billing is not configured, when the
+  // caller has no CONNECTED assignment to an active billing account, or when the item has no
+  // priced part.
   CatalogItemPricing pricing = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 

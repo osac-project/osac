@@ -86,7 +86,7 @@ func (x CatalogPricingStatus) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// One provider rate used to price a metered catalog value.
+// One priced part of a catalog item's default configuration.
 type CatalogPriceComponent struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Id          string                 `protobuf:"bytes,1,opt,name=id,proto3"`
@@ -181,15 +181,16 @@ func (x *CatalogPriceComponent) SetDescription(v string) {
 type CatalogPriceComponent_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// Stable catalog-derived identifier for this priced component.
+	// Stable identifier of this price component.
 	Id string
-	// Metered attribute priced by this component.
+	// The part of the configuration this component prices, such as a machine size, a disk size or
+	// a node count.
 	Attribute string
-	// Provider rate as a decimal string. OSAC does not round it.
+	// Exact decimal price for this part, as a string. It applies to the time unit given in unit.
 	Amount string
-	// Unit advertised by the provider.
+	// Time unit the amount applies to, such as second.
 	Unit string
-	// Short label for the priced catalog value.
+	// Short label describing this part of the price.
 	Description string
 }
 
@@ -377,18 +378,25 @@ func (x *CatalogItemPricing) ClearEffectiveTo() {
 type CatalogItemPricing_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
+	// Whether the amounts are current, stale or unavailable. CURRENT amounts are confirmed with the
+	// provider. STALE amounts are the last known amounts, returned while the provider cannot be
+	// reached. UNAVAILABLE means no amounts are returned.
 	Status CatalogPricingStatus
-	// ISO-4217 currency used to resolve the components, when known.
+	// ISO 4217 currency code of the amounts, when known.
 	CurrencyCode *string
-	// One entry for each priced metered part of the default configuration.
+	// One entry for each priced part of the default configuration.
 	Components []*CatalogPriceComponent
-	// True when an editable billable value can change the price.
+	// True when the price depends on a value the caller chooses, such as an extra disk or the
+	// number of nodes. The amounts shown are then indicative.
 	PriceMayVary bool
-	// Time at which fulfillment resolved a CURRENT price.
+	// When the price was last confirmed with the provider. Present only when status is
+	// CATALOG_PRICING_STATUS_CURRENT.
 	AsOf *timestamppb.Timestamp
-	// Start of the provider rate's effective period, when supplied.
+	// Start of the period in which the amounts take effect. Present only when all components share
+	// the same effective period.
 	EffectiveFrom *timestamppb.Timestamp
-	// End of the provider rate's effective period, when supplied.
+	// End of the period in which the amounts take effect. Present only when all components share
+	// the same effective period.
 	EffectiveTo *timestamppb.Timestamp
 }
 

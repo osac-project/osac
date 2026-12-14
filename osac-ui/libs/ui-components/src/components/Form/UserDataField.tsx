@@ -26,11 +26,14 @@ import { useTranslation } from '../../hooks/useTranslation';
 interface UserDataFieldProps {
   name: string;
   projectName: string;
+  tenantId?: string;
   isDisabled?: boolean;
+  isSecretDisabled?: boolean;
   isRequired?: boolean;
   labelInfo?: ReactNode;
   label?: string;
   inlinePlaceholder?: string;
+  secretType?: SecretType.USER_DATA | SecretType.WINDOWS_USER_DATA;
 }
 
 interface UserDataSourceOption {
@@ -42,11 +45,14 @@ interface UserDataSourceOption {
 const UserDataField = ({
   name,
   projectName,
+  tenantId,
   isDisabled = false,
+  isSecretDisabled = false,
   isRequired = false,
   labelInfo,
   label,
   inlinePlaceholder,
+  secretType = SecretType.USER_DATA,
 }: UserDataFieldProps) => {
   const { t } = useTranslation();
   const sourceName = `${name}.source`;
@@ -65,7 +71,10 @@ const UserDataField = ({
     {
       value: 'secret',
       title: t('Select secret'),
-      description: t('Use a USER_DATA secret from this project'),
+      description:
+        secretType === SecretType.WINDOWS_USER_DATA
+          ? t('Use a WINDOWS_USER_DATA secret from this project')
+          : t('Use a USER_DATA secret from this project'),
     },
   ];
 
@@ -143,16 +152,19 @@ const UserDataField = ({
       </FormGroup>
       {currentSource === 'secret' ? (
         <SecretSelectionField
+          // Discard previous-filter options while the new scope or type loads.
+          key={`${tenantId ?? ''}:${projectName}:${secretType}`}
           label={t('User data secret')}
           filter={cel<Secret>((filter) =>
             filter.and(
+              tenantId === undefined ? undefined : filter.field('metadata.tenant').equals(tenantId),
               filter.field('metadata.project').equals(projectName),
-              filter.field('type').equals(SecretType.USER_DATA),
+              filter.field('type').equals(secretType),
             ),
           )}
           name={secretRefName}
           placeholder={t('Select a user data secret')}
-          isDisabled={isDisabled}
+          isDisabled={isDisabled || isSecretDisabled}
           asFormGroup={false}
         />
       ) : (

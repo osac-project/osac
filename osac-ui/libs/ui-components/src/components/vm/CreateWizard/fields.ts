@@ -1,4 +1,4 @@
-import type { ComputeInstanceCatalogItem, GuestOSFamily } from '@osac/types';
+import { type ComputeInstanceCatalogItem, GuestOSFamily, SecretType } from '@osac/types';
 
 import { type ResourceSelectValue, emptyResourceSelectValue } from '../../Form/resourceSelectValue';
 import {
@@ -78,6 +78,11 @@ export const createEmptyComputeInstanceValues = (): ComputeInstanceWizardValues 
 export const VM_SSH_KEY_FORM_PATH = 'spec.sshKey';
 export const VM_DISK_IMAGE_FORM_PATH = 'spec.diskImage';
 export const VM_USER_DATA_FORM_PATH = 'spec.userData';
+
+export const getVmUserDataSecretType = (guestOsFamily: GuestOSFamily | undefined) =>
+  guestOsFamily === GuestOSFamily.GUEST_OS_FAMILY_WINDOWS
+    ? SecretType.WINDOWS_USER_DATA
+    : SecretType.USER_DATA;
 
 export const getComputeInstanceNetworkAttachment = (
   catalogItem?: ComputeInstanceCatalogItem,

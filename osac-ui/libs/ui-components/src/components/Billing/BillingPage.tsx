@@ -19,7 +19,6 @@ import {
 } from '@osac/types/private';
 
 import BillingAccountsSection from './AccountsList/BillingAccountsSection';
-import BillingSummaryCards from './AccountsList/BillingSummaryCards';
 import { BILLING_ASSIGNMENT_CURRENT_LIST_FILTER } from './Assignments/billingAssignment';
 import BillingAssignmentErrorAlert from './Assignments/BillingAssignmentErrorAlert';
 import BillingLinkedTenantsSection from './Assignments/BillingLinkedTenantsSection';
@@ -27,6 +26,7 @@ import { useBillingAssignmentActions } from './Assignments/useBillingAssignmentA
 import { BILLING_ACCOUNT_LIST_FILTER } from './billingAccount';
 import { billingProviderDisplayName } from './billingProvider';
 import BillingProviderUnavailableAlert from './BillingProviderUnavailableAlert';
+import BillingSummaryCards from './BillingSummaryCards';
 import { useGetResource, useListResource } from '../../api/use-resource';
 import ListPage from '../../components/Page/ListPage';
 import ListPageBody from '../../components/Page/ListPageBody';

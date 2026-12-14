@@ -1,7 +1,6 @@
 """Emit actual Ansible StorageClasses across discovered providers and dispatch routes."""
 
 import copy
-import hashlib
 import importlib.util
 import json
 import ssl
@@ -330,21 +329,28 @@ def test_native_trident_leaves_existing_class_and_creates_missing_sibling(tmp_pa
 
 
 @pytest.mark.parametrize("case", NETAPP_CREATORS, ids=lambda case: case.id)
-def test_native_trident_rechecks_existing_class_after_creating_sibling(tmp_path, case):
-    result, calls = run_provider(tmp_path / "seed", case, names=("existing",))
+def test_native_trident_preserves_existing_immutable_mismatches(tmp_path, case):
+    seed = tmp_path / "seed"
+    result, _ = run_provider(seed, case, names=("existing",))
     assert_success(result)
-    (existing,) = created_classes(calls)
-    existing_name = existing["metadata"]["name"]
-    sibling_name = existing_name.rsplit("-", 1)[0] + "-" + hashlib.sha256(b"new").hexdigest()[:16]
+    objects = json.loads((seed / "objects.json").read_text())
+    existing = next(entry for entry in objects if entry["kind"] == "StorageClass")
+    existing["metadata"].update({"uid": "fixture-uid", "resourceVersion": "7"})
+    existing["parameters"].update({"selector": "tier=legacy", FSTYPE: "xfs"})
+    if case.mode == "shared":
+        existing["parameters"]["storagePools"] = "legacy:.*"
 
+    target = tmp_path / "ensure"
     result, calls = run_provider(
-        tmp_path / "ensure", case, protocols=("block", "block"), names=("existing", "new"), existing=[existing],
-        environment={"OSAC_STORAGE_DELETE_ON_CREATE": json.dumps({sibling_name: existing_name})},
+        target, case, names=("existing",), existing=objects, expected=[existing["metadata"]["name"]],
     )
-    assert [entry["metadata"]["name"] for entry in created_classes(calls)] == [sibling_name]
-    assert result.returncode != 0
-    assert f"NetApp StorageClasses missing at completion: {existing_name}" in result.stdout
-    assert not [call for call in calls if call["kind"] == "StorageClass" and call["state"] == "absent"]
+    assert_success(result)
+    class_calls = [call for call in calls if (call.get("definition") or {}).get("kind") == "StorageClass"
+                   or call["kind"] == "StorageClass"]
+    assert class_calls
+    assert all(call["module"] == "k8s_info" for call in class_calls)
+    retained = json.loads((target / "objects.json").read_text())
+    assert [entry for entry in retained if entry["kind"] == "StorageClass"] == [existing]
 
 
 @pytest.fixture

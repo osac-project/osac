@@ -401,7 +401,8 @@ func (r *MaaSWorkloadClusterReconciler) ensureInformer(
 		&unstructured.Unstructured{}, 0, cache.Indexers{},
 	)
 	if err := informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, _ *cache.Reflector, err error) {
-		ctrl.Log.Error(err, "MaaS Hub ManagedCluster watch failed")
+		ctrl.Log.Error(errors.New("remote ManagedCluster watch request failed"), "MaaS Hub ManagedCluster watch failed",
+			"hub", hub.Name, "reason", apierrors.ReasonForError(err))
 		health.unavailable(ctx, 0)
 	}); err != nil {
 		cancel()
@@ -729,7 +730,8 @@ func (r *MaaSWorkloadClusterReconciler) runManagedClusterQueue(
 		}
 		cancel()
 		if err != nil && lifetime.Err() == nil && !errors.Is(err, errInactiveMaaSHub) {
-			ctrl.Log.Error(err, "failed to reconcile MaaS ManagedCluster", "spoke", key.spoke)
+			ctrl.Log.Error(errors.New("MaaS ManagedCluster reconciliation failed"), "failed to reconcile MaaS ManagedCluster",
+				"spoke", key.spoke, "reason", apierrors.ReasonForError(err))
 			queue.AddRateLimited(key)
 		} else {
 			queue.Forget(key)

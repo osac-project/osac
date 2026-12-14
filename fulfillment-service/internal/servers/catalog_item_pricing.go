@@ -89,11 +89,10 @@ type catalogPricingResolver interface {
 }
 
 type tenantCatalogPricingResolver struct {
-	logger            *slog.Logger
-	provider          *billing.Provider
-	tenantAssignments *dao.GenericDAO[*privatev1.TenantBillingAssignment]
-	billingAccounts   *dao.GenericDAO[*privatev1.BillingAccount]
-	pricer            *pricing.CatalogPricer
+	logger      *slog.Logger
+	provider    *billing.Provider
+	attribution *TenantBillingAttribution
+	pricer      *pricing.CatalogPricer
 }
 
 func newTenantCatalogPricingResolver(logger *slog.Logger, provider *billing.Provider,
@@ -114,8 +113,23 @@ func newTenantCatalogPricingResolver(logger *slog.Logger, provider *billing.Prov
 	if err != nil {
 		return nil, err
 	}
+	tenants, err := dao.NewGenericDAO[*privatev1.Tenant]().
+		SetLogger(logger).
+		SetTenancyLogic(billingAssignmentTenancy{inventory: true}).
+		Build()
+	if err != nil {
+		return nil, err
+	}
+	attribution, err := NewTenantBillingAttribution().
+		SetBindings(tenantAssignments).
+		SetAccounts(billingAccounts).
+		SetTenants(tenants).
+		Build()
+	if err != nil {
+		return nil, err
+	}
 	return &tenantCatalogPricingResolver{
-		logger: logger, provider: provider, tenantAssignments: tenantAssignments, billingAccounts: billingAccounts,
+		logger: logger, provider: provider, attribution: attribution,
 		pricer: pricer,
 	}, nil
 }
@@ -130,7 +144,7 @@ func (r *tenantCatalogPricingResolver) prepare(ctx context.Context) *catalogPric
 	if subject.Tenant == "" || !subject.Tenants.Contains(subject.Tenant) {
 		return nil
 	}
-	_, account, err := connectedActiveAssignmentAccount(ctx, r.tenantAssignments, r.billingAccounts, subject.Tenant)
+	_, account, err := r.attribution.ConnectedActiveAccount(ctx, subject.Tenant)
 	if err != nil {
 		if ctx.Err() == nil {
 			r.logger.ErrorContext(ctx, "Failed to resolve tenant billing account for catalog pricing", slog.Any("error", err))

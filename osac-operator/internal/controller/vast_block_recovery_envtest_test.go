@@ -62,7 +62,7 @@ func (w vastBlockStatusFaultWriter) Update(ctx context.Context, obj client.Objec
 }
 
 var _ = Describe("VAST block controller recovery", func() {
-	DescribeTable("keeps checkpointed requests read-only after an uncertain result", func(failure string) {
+	DescribeTable("reconciles checkpointed block requests", func(failure string) {
 		ctx := context.Background()
 		fixture := startVASTBlockFixture(GinkgoT())
 		vol := &v1alpha1.Volume{
@@ -105,7 +105,7 @@ var _ = Describe("VAST block controller recovery", func() {
 		tiers := &preparationTestTiers{items: []*privatev1.StorageTier{tier}}
 		current := &v1alpha1.Volume{}
 		first := &fakeCSIClient{
-			createResp: &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "pvc-1"}},
+			createResp: &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "pvc-1@fixture"}},
 			onCreate: func() {
 				Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
 				Expect(current.Status.VASTBlockCreate).NotTo(BeNil())
@@ -113,6 +113,14 @@ var _ = Describe("VAST block controller recovery", func() {
 				Expect(current.Status.VASTBlockCreate.Name).To(Equal("pvc-1"))
 				Expect(current.Status.VASTBlockCreate.ProviderName).To(Equal("pvc-1"))
 				Expect(current.Status.VASTBlockCreate.BackendID).To(Equal("be-001"))
+				Expect(current.Status.VASTBlockCreate.SecretUID).To(Equal(string(primary.UID)))
+				Expect(current.Status.VASTBlockCreate.EndpointKey).To(Equal(vastEndpointKey(fixture.host)))
+				Expect(current.Status.VASTBlockCreate.Tenant).To(Equal("acme"))
+				Expect(current.Status.VASTBlockCreate.TenantID).To(Equal(int64(42)))
+				Expect(current.Status.VASTBlockCreate.Subsystem).To(Equal("view-acme-abc123-gold"))
+				Expect(current.Status.VASTBlockCreate.SizeBytes).To(Equal(int64(bytesPerGiB)))
+				Expect(current.Status.VASTBlockCreate.ViewNQN).To(Equal("nqn.2026-01.test:array1.view70"))
+				Expect(current.Status.VASTBlockCreate.TLSKey).To(MatchRegexp("^[a-f0-9]{64}$"))
 				Expect(current.Status.VendorVolumeID).To(BeEmpty())
 				Expect(current.Status.VendorContext).To(BeEmpty())
 			},
@@ -201,6 +209,28 @@ var _ = Describe("VAST block controller recovery", func() {
 		}
 		Expect(first.createReq).NotTo(BeNil())
 
+		if failure == "success" {
+			Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+			Expect(current.Status.VendorVolumeID).To(Equal("pvc-1@fixture"))
+			Expect(current.Status.Phase).To(Equal(v1alpha1.VolumePhaseReady))
+			Expect(current.Status.VASTBlockCreate.BackendID).To(Equal("be-001"))
+			Expect(k8sClient.Delete(ctx, current)).To(Succeed())
+			reconciler := newReconciler(k8sClient, first)
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(first.deleteReq.GetVolumeId()).To(Equal("pvc-1@fixture"))
+			Expect(first.deleteReq.GetSecrets()["endpoint"]).To(Equal(fixture.host))
+			Expect(fixture.volumeGets.Load()).To(BeZero())
+			Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+			Expect(current.Status.Phase).To(Equal(v1alpha1.VolumePhaseDeleted))
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, key, current))).To(BeTrue())
+			return
+		}
+
 		second := backendBlockSecret("be-002", "other.example.test")
 		second.Namespace = vol.Namespace
 		second.UID = ""
@@ -246,5 +276,6 @@ var _ = Describe("VAST block controller recovery", func() {
 		Entry("when an older CRD prunes the checkpoint before CSI", "pruned"),
 		Entry("when deletion starts before the original CSI call finishes", "in-flight"),
 		Entry("when an older checkpoint identifies only the backend", "legacy"),
+		Entry("when CSI returns a durable handle and the volume is deleted normally", "success"),
 	)
 })

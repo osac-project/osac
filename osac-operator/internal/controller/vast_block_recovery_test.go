@@ -353,3 +353,40 @@ func TestVASTBlockRejectsLegacyDeleteWithoutBinding(t *testing.T) {
 		t.Fatalf("legacy volume reached CSI without an original backend binding")
 	}
 }
+
+func TestVASTBlockCredentialReplacement(t *testing.T) {
+	for _, tc := range []struct {
+		name, tenant, backend, tenantID string
+		allowed                         bool
+	}{
+		{"rotated credentials on original scope", "acme", "be-001", "42", true},
+		{"other tenant's Secret", "other", "be-001", "42", false},
+		{"other backend on original endpoint", "acme", "be-002", "42", false},
+		{"replacement VMS tenant with same name", "acme", "be-001", "43", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			secret := backendBlockSecret(tc.backend, "vms.example.test")
+			secret.UID = "replacement-fixture"
+			secret.Labels[osacTenantKey] = tc.tenant
+			secret.Data[secretKeyVASTTenantID] = []byte(tc.tenantID)
+			secret.Data[secretKeyManagerPassword] = []byte("rotated-fixture-value")
+			p := &VastVendorProvisioner{
+				reader: fake.NewClientBuilder().WithObjects(secret).Build(), configNamespace: secret.Namespace,
+			}
+			identity := &v1alpha1.VASTBlockCreateIdentity{
+				Tenant: "acme", TenantID: 42, BackendID: "be-001", SecretUID: "original-fixture",
+				EndpointKey: vastEndpointKey("vms.example.test"),
+			}
+			creds, err := p.boundBlockCreds(t.Context(), identity.Tenant, identity)
+			if !tc.allowed {
+				if err == nil {
+					t.Fatal("replacement Secret changed the bound target")
+				}
+				return
+			}
+			if err != nil || creds.password != string(secret.Data[secretKeyManagerPassword]) {
+				t.Fatal("recovery did not accept rotated credentials for the original target")
+			}
+		})
+	}
+}

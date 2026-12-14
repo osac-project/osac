@@ -198,6 +198,30 @@ func blockCreateReq() VendorCreateVolumeRequest {
 	}
 }
 
+func TestCreateVolumeBlockWithOnlyScopedHubSecret(t *testing.T) {
+	// The hub publishes the backend Secret without a tenant-wide alias.
+	secret := fullSecret()
+	secret.Name = "vast-tenant-config-acme-be-001"
+	secret.Labels = map[string]string{
+		osacTenantKey: "acme", osacStorageProviderLabel: "vast", osacStorageBackendIDLabel: "be-001",
+	}
+	cli := &fakeCSIClient{createResp: &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "vendor-vol-1"}}}
+	provisioner, err := NewVastVendorProvisioner(fake.NewClientBuilder().WithObjects(secret).Build(), secret.Namespace, perProtocolEndpoints())
+	if err != nil {
+		t.Fatal(err)
+	}
+	provisioner.dial = func(context.Context, string) (vendorCSIClient, func() error, error) {
+		return cli, func() error { return nil }, nil
+	}
+	response, err := provisioner.CreateVolume(t.Context(), blockCreateReq())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response.VendorVolumeID != "vendor-vol-1" || cli.createReq.GetSecrets()["endpoint"] != "vms.example.com" {
+		t.Fatal("create did not use the backend Secret and return the CSI handle")
+	}
+}
+
 func TestCreateVolumeBlockSuccess(t *testing.T) {
 	csiResp := &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "vendor-vol-1"}}
 	p, cli := newProvisioner(t, &fakeCSIClient{createResp: csiResp}, fullSecret())

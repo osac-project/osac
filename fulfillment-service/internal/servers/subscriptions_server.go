@@ -237,6 +237,11 @@ func (s *SubscriptionsServer) validateSubscriptionModels(ctx context.Context, ob
 func (s *SubscriptionsServer) enrichSubscription(ctx context.Context, object *publicv1.Subscription) error {
 	for _, ref := range object.GetSpec().GetModelRefs() {
 		ref.ModelId, ref.DisplayName, ref.Description = "", "", ""
+		if ref.GetNamespace() == "" {
+			// OSAC-7903: return the effective namespace so this reference matches
+			// its ModelRegistration.
+			ref.Namespace = s.namespace
+		}
 		if ref.GetNamespace() != "" && ref.GetNamespace() != s.namespace {
 			continue
 		}

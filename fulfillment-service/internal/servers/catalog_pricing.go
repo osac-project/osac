@@ -41,6 +41,7 @@ type CatalogPricingBuilder struct {
 	logger            *slog.Logger
 	provider          *billing.Provider
 	pricer            *pricing.CatalogPricer
+	options           pricing.CatalogOptions
 	resolver          catalogPricingResolver
 	metricsRegisterer prometheus.Registerer
 }
@@ -68,6 +69,13 @@ func (b *CatalogPricingBuilder) SetCatalogPricer(value *pricing.CatalogPricer) *
 	return b
 }
 
+// SetCatalogOptions sets the options of the default pricer, which Build uses when no pricer is set. A zero field
+// takes its default.
+func (b *CatalogPricingBuilder) SetCatalogOptions(value pricing.CatalogOptions) *CatalogPricingBuilder {
+	b.options = value
+	return b
+}
+
 // SetResolver replaces the resolver that prices catalog items. Nil keeps the tenant resolver when billing is on.
 func (b *CatalogPricingBuilder) SetResolver(value catalogPricingResolver) *CatalogPricingBuilder {
 	b.resolver = value
@@ -89,7 +97,7 @@ func (b *CatalogPricingBuilder) Build() (result *CatalogPricing, err error) {
 	}
 	pricer := b.pricer
 	if pricer == nil {
-		pricer, err = pricing.NewCatalogPricer(pricing.CatalogOptions{})
+		pricer, err = pricing.NewCatalogPricer(b.options)
 		if err != nil {
 			return
 		}

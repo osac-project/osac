@@ -1,89 +1,136 @@
-import { toJsonString } from '@bufbuild/protobuf';
-import { Code, ConnectError } from '@connectrpc/connect';
-// eslint-disable-next-line no-restricted-imports -- Dependency lookup needs a single cached query spanning multiple API reads.
-import { useQuery } from '@tanstack/react-query';
+import { useEffect, useEffectEvent, useState } from 'react';
 
-import { type AddOnOperator, AddOnOperatorSchema, AddOnOperators } from '@osac/types';
+import { type AddOnOperator, AddOnOperators } from '@osac/types';
 
-import { useApiFetch } from '../../api/api-context';
+import {
+  type OperatorReferenceValue,
+  resolveOperatorDependency,
+  resolveOperatorReference,
+} from './operatorSelection';
 import { cel } from '../../api/cel';
+import { useListResource } from '../../api/use-resource';
 
-/** Resolves only the visible choices, selected references, and their dependencies. */
+const LOOKUP_PAGE_SIZE = 50;
+type LookupField = 'id' | 'metadata.name';
+
+const missingReferences = (
+  operators: AddOnOperator[],
+  visible: AddOnOperator[],
+  selected: OperatorReferenceValue[],
+  checked: ReadonlySet<string>,
+) => {
+  const missing = new Map<string, { field: LookupField; value: string }>();
+  const visited = new Set<string>();
+  const add = (field: LookupField, value: string) => {
+    const key = `${field}:${value}`;
+    if (!checked.has(key)) {
+      missing.set(key, { field, value });
+    }
+  };
+  const visit = (operator: AddOnOperator) => {
+    if (visited.has(operator.id)) {
+      return;
+    }
+    visited.add(operator.id);
+    for (const dependency of operator.dependencies) {
+      const resolved = resolveOperatorDependency(operators, operator, dependency);
+      if (dependency.id) {
+        if (!resolved) {
+          add('id', dependency.id);
+        }
+      } else if (dependency.name) {
+        add('metadata.name', dependency.name);
+      }
+      if (resolved) {
+        visit(resolved);
+      }
+    }
+  };
+  visible.forEach(visit);
+  for (const reference of selected) {
+    const resolved = resolveOperatorReference(operators, reference);
+    if (reference.id) {
+      if (!resolved) {
+        add('id', reference.id);
+      }
+    } else if (reference.name) {
+      add('metadata.name', reference.name);
+    }
+    if (resolved) {
+      visit(resolved);
+    }
+  }
+  return [...missing]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .slice(0, LOOKUP_PAGE_SIZE)
+    .map(([key, reference]) => ({ key, ...reference }));
+};
+
+interface LookupCache {
+  operators: AddOnOperator[];
+  checked: Set<string>;
+  partial?: { filter: string; items: AddOnOperator[] };
+}
+
 export const useOperatorSelectionMetadata = (
-  page: AddOnOperator[],
-  selectedIds: string[],
+  visible: AddOnOperator[],
+  selected: OperatorReferenceValue[],
   enabled: boolean,
 ) => {
-  const client = useApiFetch(AddOnOperators);
-  const seedIds = [...new Set([...page.map((operator) => operator.id), ...selectedIds])].sort();
-  const pageSnapshot = page.map((operator) => toJsonString(AddOnOperatorSchema, operator));
+  const [cache, setCache] = useState<LookupCache>(() => ({ operators: [], checked: new Set() }));
+  const operators = [
+    ...new Map(
+      [...cache.operators, ...visible].map((operator) => [operator.id, operator]),
+    ).values(),
+  ];
+  const references = enabled ? missingReferences(operators, visible, selected, cache.checked) : [];
+  const ids = references.filter(({ field }) => field === 'id').map(({ value }) => value);
+  const names = references
+    .filter(({ field }) => field === 'metadata.name')
+    .map(({ value }) => value);
+  // Local names can occur in several scopes. Selection resolves the references against their scope.
+  const filter = references.length
+    ? cel<AddOnOperator>((builder) =>
+        builder.or(
+          ids.length ? builder.field('id').isIn(ids) : undefined,
+          names.length ? builder.field('metadata.name').isIn(names) : undefined,
+        ),
+      )
+    : undefined;
+  const partial = filter && cache.partial?.filter === filter ? cache.partial : undefined;
+  const { data, error, isPlaceholderData, refetch } = useListResource(
+    AddOnOperators,
+    { filter, limit: LOOKUP_PAGE_SIZE, offset: partial?.items.length ?? 0 },
+    { enabled: Boolean(filter) },
+  );
 
-  return useQuery({
-    queryKey: [AddOnOperators.typeName, 'selection-metadata', seedIds, pageSnapshot],
-    queryFn: async ({ signal }) => {
-      const operators = new Map(page.map((operator) => [operator.id, operator]));
-      const missing = new Set<string>();
-      const getById = async (id: string) => {
-        if (!id || operators.has(id) || missing.has(id)) {
-          return operators.get(id);
-        }
-        try {
-          const response = await client.get({ id }, { signal });
-          if (response.object) {
-            operators.set(response.object.id, response.object);
-            return response.object;
-          }
-        } catch (error) {
-          if (ConnectError.from(error).code !== Code.NotFound) {
-            throw error;
-          }
-        }
-        missing.add(id);
-        return undefined;
-      };
-      const getByLocalName = async (owner: AddOnOperator, name: string) => {
-        const filter = cel<AddOnOperator>((builder) =>
-          builder.and(
-            builder.field('metadata.name').equals(name),
-            builder.field('metadata.tenant').equals(owner.metadata?.tenant ?? ''),
-            builder.field('metadata.project').equals(owner.metadata?.project ?? ''),
-          ),
-        );
-        const response = await client.list({ filter, limit: 100 }, { signal });
-        const matches = response.items.filter(
-          (operator) =>
-            operator.metadata?.name === name &&
-            operator.metadata?.tenant === owner.metadata?.tenant &&
-            operator.metadata?.project === owner.metadata?.project,
-        );
-        return response.total === response.items.length && matches.length === 1
-          ? matches[0]
-          : undefined;
-      };
-
-      await Promise.all(selectedIds.map(getById));
-      const queue = [...operators.values()];
-      const queuedIds = new Set(queue.map((operator) => operator.id));
-      for (let index = 0; index < queue.length; index += 1) {
-        const owner = queue[index];
-        const dependencies = await Promise.all(
-          owner.dependencies.map(async (reference) => {
-            if (reference.id) {
-              return getById(reference.id);
-            }
-            return reference.name ? getByLocalName(owner, reference.name) : undefined;
-          }),
-        );
-        dependencies.forEach((dependency) => {
-          if (dependency && !queuedIds.has(dependency.id)) {
-            operators.set(dependency.id, dependency);
-            queuedIds.add(dependency.id);
-            queue.push(dependency);
-          }
-        });
-      }
-      return [...operators.values()];
-    },
-    enabled,
+  const finishLookup = useEffectEvent((items: AddOnOperator[]) => {
+    setCache((previous) => ({
+      operators: [
+        ...new Map(
+          [...previous.operators, ...items].map((operator) => [operator.id, operator]),
+        ).values(),
+      ],
+      checked: new Set([...previous.checked, ...references.map(({ key }) => key)]),
+    }));
   });
+
+  useEffect(() => {
+    if (!filter || !data || isPlaceholderData || error) {
+      return;
+    }
+    const items = [...(partial?.items ?? []), ...data.items];
+    if (items.length < data.total && data.items.length > 0) {
+      setCache((previous) => ({ ...previous, partial: { filter, items } }));
+      return;
+    }
+    finishLookup(items);
+  }, [data, error, filter, isPlaceholderData, partial]);
+
+  return {
+    operators,
+    error: filter ? error : undefined,
+    isLoading: Boolean(filter) && !error,
+    refetch,
+  };
 };

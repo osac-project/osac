@@ -53,7 +53,8 @@
     _pure_realm_fb_host: >-
       {{ pure_realm_fb_url
          | regex_replace('^https?://', '')
-         | regex_replace('/+$', '') }}
+         | regex_replace('/+$', '')
+         | regex_replace(':443$', '') }}
 
 - name: "Reset the per-Realm facts"
   ansible.builtin.set_fact:
@@ -114,7 +115,8 @@
       (_pure_realm_existing_secret.resources[0].data.mgmt_endpoint
        | default('') | b64decode
        | regex_replace('^https?://', '')
-       | regex_replace('/+$', '')) != _pure_realm_fb_host
+       | regex_replace('/+$', '')
+       | regex_replace(':443$', '')) != _pure_realm_fb_host
 
 # The request always carries without_default_access_list=true: a Realm that
 # keeps the array's default resource accesses would not be isolated, which is
@@ -154,10 +156,19 @@
 # DNS access that no retry can identify, so the grant is looked up and revoked
 # before it is created again. The revoke fails closed: the Realm keeps its
 # access until the stale grant is really gone.
+# Filter server-side instead of reading one unfiltered page: on an array
+# with many resource access entries the Realm's grant can fall outside the
+# first page, and the stale grant would then never be revoked.
+- name: "Build the management DNS resource-access filter"
+  ansible.builtin.set_fact:
+    _pure_realm_dns_grant_filter: >-
+      resource.resource_type='dns' and scope.name='{{ realm.name }}'
+      and scope.resource_type='realms'
+
 - name: "List the Realm's resource-access grants"
   ansible.builtin.uri:
     url: >-
-      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses?limit=200
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses?filter={{ _pure_realm_dns_grant_filter | urlencode }}
     method: GET
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -197,7 +208,7 @@
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
     validate_certs: "{{ pure_realm_validate_certs | bool }}"
-    status_code: [200]
+    status_code: [200, 404]
     return_content: true
   register: _pure_realm_dns_stale_revoke
   no_log: true
@@ -214,7 +225,7 @@
       Remove it by hand before re-running.
   when:
     - _pure_realm_dns_stale_id | length > 0
-    - _pure_realm_dns_stale_revoke.status | default(0) != 200
+    - (_pure_realm_dns_stale_revoke.status | default(0)) not in [200, 404]
 
 - name: "Make the global DNS accessible to the Realm"
   ansible.builtin.uri:
@@ -237,14 +248,64 @@
   no_log: true
   failed_when: false
 
+# A timed-out batch POST may still have committed the grant even though no ID
+# came back, so look it up and revoke it before failing instead of leaving it
+# for a later run.
+- name: "Look up the management DNS grant after a failed grant request"
+  when: _pure_realm_dns_access.status | default(0) != 200
+  ansible.builtin.uri:
+    url: >-
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses?filter={{ _pure_realm_dns_grant_filter | urlencode }}
+    method: GET
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200]
+    return_content: true
+  register: _pure_realm_dns_failed_lookup
+  no_log: true
+  failed_when: false
+
+- name: "Record the grant a failed request may still have created"
+  when: _pure_realm_dns_access.status | default(0) != 200
+  ansible.builtin.set_fact:
+    _pure_realm_dns_failed_id: >-
+      {{ ((_pure_realm_dns_failed_lookup.json['items'] | default([]))
+          | selectattr('scope', 'defined')
+          | selectattr('scope.name', 'defined')
+          | selectattr('scope.name', 'equalto', realm.name)
+          | selectattr('resource', 'defined')
+          | selectattr('resource.name', 'defined')
+          | selectattr('resource.name', 'equalto', 'management')
+          | map(attribute='id') | first | default('', true)) | string }}
+  no_log: true
+
+- name: "Revoke a management DNS grant the failed request still created"
+  when:
+    - _pure_realm_dns_access.status | default(0) != 200
+    - _pure_realm_dns_failed_id | default('') | length > 0
+  ansible.builtin.uri:
+    url: >-
+      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses?ids={{ _pure_realm_dns_failed_id }}
+    method: DELETE
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200, 404]
+    return_content: true
+  register: _pure_realm_dns_failed_revoke
+  no_log: true
+  failed_when: false
+
 - name: "Fail when the Realm could not reach the global DNS"
   ansible.builtin.fail:
     msg: >-
       Granting Realm '{{ realm.name }}' access to the management DNS failed
       with HTTP {{ _pure_realm_dns_access.status | default('no response') }}:
       {{ _pure_realm_dns_access.content | default(_pure_realm_dns_access.msg) | default('') }}.
-      Re-run once any concurrent provisioning for this Realm has finished so
-      the leftover grant can be revoked first.
+      A grant committed by this failed request was looked up and revoked if it
+      was present; if the cleanup above reported an error, re-run this job so
+      the stale-grant check removes it, or delete it by hand.
   when: _pure_realm_dns_access.status | default(0) != 200
 
 - name: "Save the DNS resource-access ID for the revocation below"
@@ -259,6 +320,19 @@
 # in this block so the revocation in `always` also runs when a step fails.
 - name: "Provision the Realm data plane under the bootstrap DNS grant"
   block:
+    # The REST schema wants integers. Numeric strings are accepted and
+    # normalized, but invalid text must fail here instead of becoming 0.
+    - name: "Validate the data-plane subnet VLAN and MTU are integers"
+      ansible.builtin.assert:
+        that:
+          - (realm.subnet_vlan | string) is match('^[0-9]+$')
+          - (pure_realm_subnet_mtu | string) is match('^[0-9]+$')
+        fail_msg: >-
+          subnet_vlan and pure_realm_subnet_mtu must be integers; got
+          '{{ realm.subnet_vlan | default('') }}' and
+          '{{ pure_realm_subnet_mtu | default('') }}'.
+        quiet: true
+
     - name: "Create the Realm's data-plane subnet"
       ansible.builtin.uri:
         url: >-
@@ -269,9 +343,9 @@
         body_format: json
         body:
           prefix: "{{ realm.subnet_prefix }}"
-          vlan: "{{ realm.subnet_vlan }}"
+          vlan: "{{ realm.subnet_vlan | int }}"
           gateway: "{{ realm.subnet_gateway }}"
-          mtu: "{{ pure_realm_subnet_mtu }}"
+          mtu: "{{ pure_realm_subnet_mtu | int }}"
           link_aggregation_group:
             name: "{{ pure_realm_subnet_lag }}"
         validate_certs: "{{ pure_realm_validate_certs | bool }}"
@@ -570,38 +644,79 @@
         headers:
           x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
         validate_certs: "{{ pure_realm_validate_certs | bool }}"
-        status_code: [200]
+        # 404 means the grant is already gone. Any other status is
+        # unconfirmed: a timeout can still have removed it.
+        status_code: [200, 404]
         return_content: true
       register: _pure_realm_dns_revoke
       no_log: true
       failed_when: false
       when: _pure_realm_dns_access_id | length > 0
 
-    - name: "Fail when the global DNS access could not be revoked"
+    - name: "Check whether the global DNS grant still exists after an unconfirmed revoke"
+      when:
+        - _pure_realm_dns_access_id | length > 0
+        - (_pure_realm_dns_revoke.status | default(0)) not in [200, 404]
+      ansible.builtin.uri:
+        url: >-
+          https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses?filter={{ _pure_realm_dns_grant_filter | urlencode }}
+        method: GET
+        headers:
+          x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+        validate_certs: "{{ pure_realm_validate_certs | bool }}"
+        status_code: [200]
+        return_content: true
+      register: _pure_realm_dns_revoke_check
+      no_log: true
+      failed_when: false
+
+    - name: "Classify the global DNS grant revocation"
+      when: _pure_realm_dns_access_id | length > 0
+      ansible.builtin.set_fact:
+        _pure_realm_dns_revoke_state: >-
+          {{ 'gone'
+             if ((_pure_realm_dns_revoke.status | default(0)) in [200, 404])
+                or (((_pure_realm_dns_revoke_check.status | default(0)) == 200)
+                    and (((_pure_realm_dns_revoke_check.json['items'] | default([]))
+                          | map(attribute='id') | map('string')
+                          | select('equalto', _pure_realm_dns_access_id | string)
+                          | list | length) == 0))
+             else ('remains'
+                   if ((_pure_realm_dns_revoke_check.status | default(0)) == 200)
+                   else 'unconfirmed') }}
+
+    - name: "Fail when a completed provisioning left the global DNS grant in place"
       ansible.builtin.fail:
         msg: >-
-          Revoking Realm '{{ realm.name }}' access to the management DNS failed
-          with HTTP {{ _pure_realm_dns_revoke.status | default('no response') }}:
-          {{ _pure_realm_dns_revoke.content | default(_pure_realm_dns_revoke.msg) | default('') }}
-          The Realm is provisioned but not isolated -- remove resource-access
-          {{ _pure_realm_dns_access_id }} by hand.
+          Revoking Realm '{{ realm.name }}' access to the management DNS
+          {{ ('failed; resource-access ' ~ _pure_realm_dns_access_id ~ ' is still present')
+             if _pure_realm_dns_revoke_state == 'remains'
+             else ('could not be confirmed; check whether resource-access '
+                   ~ _pure_realm_dns_access_id ~ ' was removed') }}.
+          The Realm is provisioned but not isolated -- remove the grant by
+          hand if it is still present.
       when:
         - _pure_realm_dataplane_done | default(false) | bool
         - _pure_realm_dns_access_id | length > 0
-        - _pure_realm_dns_revoke.status | default(0) != 200
+        - _pure_realm_dns_revoke_state | default('gone') != 'gone'
 
     - name: "Report a bootstrap DNS grant left behind by a failed run"
       ansible.builtin.debug:
         msg: >-
           Provisioning Realm '{{ realm.name }}' failed and its access to the
-          management DNS could not be revoked. Resource-access
-          {{ _pure_realm_dns_access_id }} is still in place; the next run of
-          this job template revokes it before granting again, or remove it by
-          hand. The provisioning failure below is the error to act on.
+          management DNS
+          {{ ('could not be revoked; resource-access '
+              ~ _pure_realm_dns_access_id ~ ' is still present')
+             if _pure_realm_dns_revoke_state == 'remains'
+             else ('could not be confirmed removed; resource-access '
+                   ~ _pure_realm_dns_access_id) }}.
+          The next run of this job template revokes a leftover grant before
+          granting again, or remove it by hand. The provisioning failure below
+          is the error to act on.
       when:
         - not (_pure_realm_dataplane_done | default(false) | bool)
         - _pure_realm_dns_access_id | length > 0
-        - _pure_realm_dns_revoke.status | default(0) != 200
+        - _pure_realm_dns_revoke_state | default('gone') != 'gone'
 
 - name: "Create the Realm's NFS export policy"
   ansible.builtin.uri:

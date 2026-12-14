@@ -3,6 +3,7 @@ module github.com/osac-project/osac/tests/contract/externalip-dns
 go 1.26.0
 
 require (
+	github.com/bodgit/tsig v1.2.2
 	github.com/miekg/dns v1.1.59
 	sigs.k8s.io/external-dns v0.7.2-0.20261021105314-dcf21fb23007
 )
@@ -14,7 +15,6 @@ require (
 	github.com/alexbrainman/sspi v0.0.0-20180613141037-e580b900e9f5 // indirect
 	github.com/aws/aws-sdk-go v1.53.3 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
-	github.com/bodgit/tsig v1.2.2 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cloudfoundry-community/go-cfclient v0.0.0-20190201205600-f136f9222381 // indirect
 	github.com/datawire/ambassador v1.12.4 // indirect

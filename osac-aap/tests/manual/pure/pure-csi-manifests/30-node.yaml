@@ -3,17 +3,27 @@
 # --mode=standalone, the node-driver-registrar sidecar and the RBAC the node
 # plugin needs for StorageNodeInitiator/PureVolume.
 #
-# Scoped security-policy exception for the node plugin container only:
+# Scoped security-policy exception, authorized for this standalone
+# manual-test DaemonSet Pod only; no other workload in osac-csi may rely
+# on it. The exception has two distinct scopes:
+#   Pod-level (applies to every container in the Pod, including the
+#   csi-liveness-probe and csi-node-driver-registrar sidecars):
+#   * hostPID - required for the node plugin's nsenter to reach the host
+#     mount namespace (pid 1).
+#   * hostNetwork - the plugin talks to the array management API and to
+#     NFS endpoints on the node network; no pod network is attached to the
+#     host.
+#   Container-level (`pure-csi-node` only):
 #   * privileged + runAsUser 0 - the plugin performs host mount/umount
-#     operations and enters the host mount namespace through nsenter -t 1, so
-#     it must run as root with CAP_SYS_ADMIN. The image ships `USER nobody`
-#     (uid 65534); the root override is explicit here rather than implicit.
-#   * hostPID - required for nsenter to reach the host mount namespace (pid 1).
-#   * hostNetwork - the plugin talks to the array management API and to NFS
-#     endpoints on the node network; the host attached no pod network.
-# This applies to the `pure-csi-node` container only. The registrar sidecar
-# runs without privileges (see its securityContext), and no other workload in
-# osac-csi may rely on this exception.
+#     operations and enters the host mount namespace through nsenter -t 1,
+#     so it must run as root with CAP_SYS_ADMIN. The image ships
+#     `USER nobody` (uid 65534); the root override is explicit here rather
+#     than implicit.
+# The sidecars are not privileged: csi-liveness-probe runs non-root
+# (runAsNonRoot, uid 65534); csi-node-driver-registrar sets
+# allowPrivilegeEscalation: false and drops all capabilities. hostPID and
+# hostNetwork still apply to them because those are Pod-scoped, not
+# container-scoped.
 #
 # Health: a csi-liveness-probe sidecar answers /healthz by issuing a bounded
 # CSI Probe RPC to the node plugin, so the node container's probes fail when

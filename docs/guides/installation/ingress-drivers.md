@@ -230,16 +230,32 @@ under OSAC-8548.
   in-cluster bridge (OSAC-8179) grows dual-stack support.
 
   The bootstrap sequence for the static path, which needs a gateway
-  Pod IP that does not exist before the first install: install once
-  the default way (the installer bridge wires the Services), read the
-  address with `oc -n <gateway-namespace> get pod -l
-  gateway.networking.k8s.io/gateway-name=<gateway-name> -o
-  jsonpath='{.items[0].status.podIP}'`, then run `helm
-  upgrade --install` against the chart directly with
-  `service.ingress.gatewayapi.gatewayAddress` set to it. A gateway
-  Pod replacement is not followed until the next re-apply — the same
-  limitation as the installer bridge, which OSAC-8179 tracks — so
-  re-read the address and re-apply after a replacement.
+  Pod IP that does not exist before the first install:
+
+  1. Install once the default way; the installer bridge wires the
+     Services.
+  2. Read the address: `oc -n <gateway-namespace> get pod -l
+     gateway.networking.k8s.io/gateway-name=<gateway-name> -o
+     jsonpath='{.items[0].status.podIP}'`.
+  3. Delete the bridge's two EndpointSlices — `oc -n <namespace>
+     delete endpointslice fulfillment-api-gateway
+     fulfillment-internal-api-gateway`. They were applied with
+     kubectl and carry no Helm ownership metadata, so a chart-direct
+     upgrade that renders the same names would fail Helm's ownership
+     check. The Services have no endpoints between the delete and the
+     upgrade — the same unrouted window a driver switch passes
+     through (OSAC-8553).
+  4. Run `helm upgrade --install` against the chart with the release's
+     existing values (the same `-f` files as the original install, or
+     `--reuse-values`) plus
+     `--set service.ingress.gatewayapi.gatewayAddress=<address>`. The
+     chart now renders the same-named slices as Helm-owned objects.
+
+  A gateway Pod replacement is not followed until the next `helm
+  upgrade` with the re-read address — the same limitation as the
+  installer bridge, which OSAC-8179 tracks. Once the chart owns the
+  slices, replacements need only the upgrade; the step-3 delete never
+  repeats.
 * The bridge is maintained by the installer, not reconciled in-cluster;
   a gateway Pod replacement between installs is not followed until the
   next install run (OSAC-8179 tracks the fix).

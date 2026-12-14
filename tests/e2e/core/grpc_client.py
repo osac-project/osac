@@ -169,13 +169,22 @@ class GRPCClient:
         return self.call(service=f"{PRIVATE_API}.Hubs/Get", data={"id": hub_id})
 
     def find_hub_by_name(self, *, name: str) -> dict[str, Any] | None:
-        response = self.call(
-            service=f"{PRIVATE_API}.Hubs/List", data={"filter": f"this.metadata.name == {json.dumps(name)}", "limit": 1}
+        response = _retry_transport(
+            lambda: self.call(
+                service=f"{PRIVATE_API}.Hubs/List",
+                data={"filter": f"this.metadata.name == {json.dumps(name)}", "limit": 1},
+            ),
+            f"list Hub '{name}'",
         )
         return next(iter(response.get("items", [])), None)
 
     def find_workloadcluster(self, *, filter_expr: str) -> dict[str, Any] | None:
-        response = self.call(service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": filter_expr, "limit": 1})
+        response = _retry_transport(
+            lambda: self.call(
+                service=f"{PRIVATE_API}.WorkloadClusters/List", data={"filter": filter_expr, "limit": 1}
+            ),
+            "list WorkloadClusters",
+        )
         return next(iter(response.get("items", [])), None)
 
     def update_restart(self, *, uuid: str, template: str, timestamp: str) -> dict[str, Any]:

@@ -594,7 +594,7 @@ def test_compute_instance_resize_via_cli(
     original_version = original.get("status", {}).get("desiredConfigVersion", "")
 
     target_instance_type = instance_type_names[target_type]
-    compute_instance_spec_editor({"instance_type": {"id": target_instance_type}})
+    compute_instance_spec_editor({"instance_type": {"id": target_instance_type, "tenant": "shared"}})
     cli.edit_compute_instance(uuid=ci_uuid)
 
     response = grpc.get_compute_instance(ci_id=ci_uuid)
@@ -651,7 +651,7 @@ def test_compute_instance_resize_to_deprecated_type_warns_via_cli(
         },
     )
 
-    compute_instance_spec_editor({"instance_type": {"id": target}})
+    compute_instance_spec_editor({"instance_type": {"id": target, "tenant": "shared"}})
     result = cli.edit_compute_instance(uuid=ci_uuid)
 
     warnings = [line for line in result.stderr.splitlines() if line.startswith("Warning: ")]
@@ -695,7 +695,7 @@ def test_compute_instance_resize_to_obsolete_type_is_rejected_via_cli(
     ci_uuid, ci_name = running_compute_instance_factory("active")
     target = medium_instance_type
     private_grpc.update_instance_type(name=target, state="INSTANCE_TYPE_STATE_OBSOLETE")
-    compute_instance_spec_editor({"instance_type": {"id": target}})
+    compute_instance_spec_editor({"instance_type": {"id": target, "tenant": "shared"}})
     _assert_cli_resize_rejected_without_changes(
         cli,
         grpc,
@@ -724,7 +724,7 @@ def test_compute_instance_resize_to_current_type_is_noop(
 
     assert response.get("warnings", []) == []
     assert _instance_type_name(response) == _instance_type_name(original_api)
-    compute_instance_spec_editor({"instance_type": {"id": active_instance_type}})
+    compute_instance_spec_editor({"instance_type": {"id": active_instance_type, "tenant": "shared"}})
     cli.edit_compute_instance(uuid=ci_uuid)
     current_cr = k8s_hub_client.get_json(resource="computeinstance", name=ci_name)
     assert _configuration_snapshot(current_cr) == original_snapshot
@@ -751,7 +751,7 @@ def test_compute_instance_resize_rejects_different_gpu_spec_via_cli(
     )
 
     try:
-        compute_instance_spec_editor({"instance_type": {"id": gpu_type}})
+        compute_instance_spec_editor({"instance_type": {"id": gpu_type, "tenant": "shared"}})
         _assert_cli_resize_rejected_without_changes(
             cli,
             grpc,
@@ -906,7 +906,7 @@ def test_compute_instance_resize_from_catalog_item(
                     "metadata": {"name": unique_name("e2e-resize-from-catalog")},
                     "spec": {
                         "catalog_item": {"id": catalog_item_id},
-                        "instance_type": {"name": active_instance_type},
+                        "instance_type": {"name": active_instance_type, "tenant": "shared"},
                         "boot_disk": {"size_gib": 20, "storage_tier": {"name": default_storage_tier}},
                         "network_attachments": [
                             {"subnet": {"id": default_subnet}, "security_groups": [{"id": default_security_group}]}

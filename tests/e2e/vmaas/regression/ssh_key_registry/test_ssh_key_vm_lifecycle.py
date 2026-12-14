@@ -465,7 +465,7 @@ def test_shared_ssh_key_reference_is_rejected(
         }
         spec = {
             "catalog_item": {"id": catalog_id},
-            "instance_type": {"name": cli.default_instance_type},
+            "instance_type": {"name": cli.default_instance_type, "tenant": "shared"},
             "disk_image": {"name": cli.default_disk_image},
             "boot_disk": {"size_gib": 20, "storage_tier": {"name": cli.default_storage_tier}},
             "network_attachments": [attachment],
@@ -743,7 +743,7 @@ def test_windows_image_rejects_ssh_key(
                         "metadata": {"name": rejected_name},
                         "spec": {
                             "catalog_item": {"id": catalog_id},
-                            "instance_type": {"name": cli.default_instance_type},
+                            "instance_type": {"name": cli.default_instance_type, "tenant": "shared"},
                             "boot_disk": {"size_gib": 20, "storage_tier": {"name": cli.default_storage_tier}},
                             "network_attachments": [attachment],
                             "run_strategy": "Always",
@@ -1213,7 +1213,7 @@ def test_catalog_ssh_key_policy_observation(
             requested_id = str(uuid4())
             spec = {
                 "catalog_item": {"id": catalog_id},
-                "instance_type": {"name": cli.default_instance_type},
+                "instance_type": {"name": cli.default_instance_type, "tenant": "shared"},
                 "disk_image": {"name": image_name},
                 "boot_disk": {"size_gib": 20, "storage_tier": {"name": cli.default_storage_tier}},
                 "run_strategy": "Always",

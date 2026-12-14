@@ -42,7 +42,12 @@ def _create_cluster_or_skip(grpc: GRPCClient, *, catalog_item: str, name: str, v
                     "spec": {
                         "catalog_item": {"name": catalog_item, "tenant": "shared"},
                         "version": {"name": version, "tenant": "shared"},
-                        "node_sets": {"workers": {"size": 1, "bare_metal": {"instance_type": {"name": hardware_type}}}},
+                        "node_sets": {
+                            "workers": {
+                                "size": 1,
+                                "bare_metal": {"instance_type": {"name": hardware_type, "tenant": "shared"}},
+                            }
+                        },
                     },
                 }
             },
@@ -307,7 +312,10 @@ class TestClusterBareMetalReferences:
                                 "template": {"name": cluster_template, "tenant": "shared"},
                                 "version": {"name": cluster_version, "tenant": "shared"},
                                 "node_sets": {
-                                    "workers": {"size": 1, "bare_metal": {"instance_type": {"name": type_name}}}
+                                    "workers": {
+                                        "size": 1,
+                                        "bare_metal": {"instance_type": {"name": type_name, "tenant": "shared"}},
+                                    }
                                 },
                             },
                         }

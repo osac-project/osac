@@ -130,6 +130,7 @@ def test_bmi_and_compute_instance_reach_each_other_on_shared_subnet(
             instance_type=bmi_instance_type or None,
             ssh_key=net_ssh_key_secret,
             disk_image=bmi_disk_image,
+            disk_image_tenant="shared",
             network_attachments=[
                 f"subnet={subnet_id},interface={bmi_network_interface},primary,security-groups={security_group_id}"
             ],

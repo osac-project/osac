@@ -124,7 +124,9 @@ def test_baremetal_instance_lifecycle(
     image = next(item for item in disk_images.get("items", []) if item["metadata"]["name"] == bmi_disk_image)
     assert set(image["spec"]["architecture"]) == {"ARCHITECTURE_AMD64", "ARCHITECTURE_ARM64"}
 
-    bmi_id, _ = jwt_cli_user.create_baremetal_instance(name=name, catalog_item=catalog_item, disk_image=bmi_disk_image)
+    bmi_id, _ = jwt_cli_user.create_baremetal_instance(
+        name=name, catalog_item=catalog_item, disk_image=bmi_disk_image, disk_image_tenant="shared"
+    )
     host: HostRef | None = None
 
     try:
@@ -274,7 +276,11 @@ def test_baremetal_instance_restart(
             disk_image_id=deprecated_disk_image_id, lifecycle="DISK_IMAGE_LIFECYCLE_DEPRECATED", api=PRIVATE_API
         )
         bmi_id, warnings = jwt_cli_user.create_baremetal_instance(
-            name=name, catalog_item=catalog_item, disk_image=deprecated_disk_image_name, ssh_key=ssh_key_secret
+            name=name,
+            catalog_item=catalog_item,
+            disk_image=deprecated_disk_image_name,
+            disk_image_tenant="shared",
+            ssh_key=ssh_key_secret,
         )
         assert any("deprecated" in warning.lower() for warning in warnings), (
             f"Expected a deprecated DiskImage warning, got: {warnings}"

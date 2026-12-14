@@ -148,12 +148,16 @@ def test_architecture_mismatch_has_no_side_effects(
         if request_path == "cli":
             with pytest.raises(subprocess.CalledProcessError) as rejected:
                 jwt_cli_user.create_baremetal_instance(
-                    name=name, catalog_item=catalog_item, disk_image=image_name, ssh_key=ssh_key_secret
+                    name=name,
+                    catalog_item=catalog_item,
+                    disk_image=image_name,
+                    disk_image_tenant="shared",
+                    ssh_key=ssh_key_secret,
                 )
             output = (rejected.value.stdout or "") + (rejected.value.stderr or "")
         else:
             spec: dict[str, Any] = {
-                "disk_image": {"id": image_id},
+                "disk_image": {"id": image_id, "tenant": "shared"},
                 "instance_type": {"name": bmi_instance_type, "tenant": "shared"},
                 "ssh_key": {"name": ssh_key_secret},
                 "run_strategy": "BARE_METAL_INSTANCE_RUN_STRATEGY_ALWAYS",

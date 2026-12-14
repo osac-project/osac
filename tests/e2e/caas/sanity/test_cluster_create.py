@@ -330,10 +330,10 @@ def _assert_worker_bmi_resources(
         spec = bmi["spec"]
         assert spec.get("catalogItem", spec.get("catalog_item")) is None
         assert spec["template"]["id"] == "osac.templates.bm_host_provisioning"
-        assert spec["template"]["shared"] is True
+        assert spec["template"]["tenant"] == "shared"
         instance_type = spec.get("instanceType", spec.get("instance_type", {}))
         assert instance_type["name"] in instance_types
-        assert instance_type["shared"] is True
+        assert instance_type["tenant"] == "shared"
         ssh_key_ref = spec.get("sshKey", spec.get("ssh_key", {}))
         if ssh_key_id:
             assert ssh_key_ref.get("id") == ssh_key_id, "child BMI must reference the registered Secret"
@@ -815,9 +815,12 @@ def test_cluster_create(
                     "metadata": {"name": refused_name},
                     "spec": {
                         "template": {"name": cluster_template, "tenant": "shared"},
-                        "version": {"name": version["name"]},
+                        "version": {"name": version["name"], "tenant": "shared"},
                         "node_sets": {
-                            "workers": {"size": 1, "bare_metal": {"instance_type": {"name": "ci-worker-bm"}}}
+                            "workers": {
+                                "size": 1,
+                                "bare_metal": {"instance_type": {"name": "ci-worker-bm", "tenant": "shared"}},
+                            }
                         },
                         "pull_secret_secret": {"name": pull_secret_name},
                         "ssh_key": {"name": ssh_key_secret},

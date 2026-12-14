@@ -101,7 +101,7 @@ def test_resize_rejects_missing_instance_type_via_cli(
     """TC-FR3-03: invalid target is rejected without changing the VM."""
     ci_id, cr_name = running_compute_instance_factory("active")
     before = _configuration_snapshot(k8s_hub_client.get_json(resource="computeinstance", name=cr_name))
-    compute_instance_spec_editor({"instance_type": {"id": unique_name("resize-missing")}})
+    compute_instance_spec_editor({"instance_type": {"id": unique_name("resize-missing"), "tenant": "shared"}})
     with pytest.raises(subprocess.CalledProcessError) as error:
         cli.edit_compute_instance(uuid=ci_id)
     message = (error.value.stderr or "").lower()
@@ -142,7 +142,7 @@ def test_resize_to_current_obsolete_type_is_noop_via_cli(
     )
     private_grpc.update_instance_type(name=active_instance_type, state="INSTANCE_TYPE_STATE_OBSOLETE")
     before = _configuration_snapshot(k8s_hub_client.get_json(resource="computeinstance", name=cr_name))
-    compute_instance_spec_editor({"instance_type": {"id": active_instance_type}})
+    compute_instance_spec_editor({"instance_type": {"id": active_instance_type, "tenant": "shared"}})
     cli.edit_compute_instance(uuid=ci_id)
     assert _instance_type_name(grpc.get_compute_instance(ci_id=ci_id)) == active_instance_type
     current = k8s_hub_client.get_json(resource="computeinstance", name=cr_name)
@@ -168,7 +168,7 @@ def test_mixed_direction_resize_and_restart_via_cli(
     previous_vmi = k8s_virt_client.get_vmi_creation_timestamp(vmi_namespace=vm_namespace, compute_instance_name=cr_name)
     previous_restart = k8s_hub_client.get_compute_instance_last_restarted_at(name=cr_name)
 
-    compute_instance_spec_editor({"instance_type": {"id": mixed_instance_types[1]}})
+    compute_instance_spec_editor({"instance_type": {"id": mixed_instance_types[1], "tenant": "shared"}})
     cli.edit_compute_instance(uuid=ci_id)
     assert _instance_type_name(grpc.get_compute_instance(ci_id=ci_id)) == mixed_instance_types[1]
     _wait_for_resize_staged(

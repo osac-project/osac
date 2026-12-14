@@ -146,11 +146,16 @@ class GRPCClient:
             },
         )
 
-    def update_compute_instance_instance_type(self, *, ci_id: str, instance_type: str) -> dict[str, Any]:
+    def update_compute_instance_instance_type(
+        self, *, ci_id: str, instance_type: str, instance_type_tenant: str = "shared"
+    ) -> dict[str, Any]:
         return self.call(
             service=f"{PUBLIC_API}.ComputeInstances/Update",
             data={
-                "object": {"id": ci_id, "spec": {"instance_type": {"id": instance_type}}},
+                "object": {
+                    "id": ci_id,
+                    "spec": {"instance_type": {"id": instance_type, "tenant": instance_type_tenant}},
+                },
                 "updateMask": {"paths": ["spec.instance_type"]},
             },
         )

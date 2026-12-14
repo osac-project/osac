@@ -416,6 +416,32 @@ var _ = Describe("Private external IPs server", func() {
 		})
 	})
 
+	seedDNSHistory := func(server *PrivateExternalIPsServer) *privatev1.ExternalIP {
+		object := createExternalIPInState(server,
+			privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED)
+		objectID := object.GetId()
+		object.GetStatus().SetAddress("192.0.2.10")
+		object.GetStatus().SetDnsAttempts([]*privatev1.ExternalIPDNSAttempt{
+			buildWithdrawnAttempt(objectID),
+			buildRequestedAttempt(objectID),
+		})
+		_, err := externalIPDao.Update().SetObject(object).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		response, err := externalIPDao.Get().SetId(objectID).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		return response.GetObject()
+	}
+
+	expectStoredHistory := func(objectID string) {
+		response, err := externalIPDao.Get().SetId(objectID).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+		attempts := response.GetObject().GetStatus().GetDnsAttempts()
+		Expect(attempts).To(HaveLen(2))
+		Expect(proto.Equal(attempts[0], buildWithdrawnAttempt(objectID))).To(BeTrue())
+		Expect(proto.Equal(attempts[1], buildRequestedAttempt(objectID))).To(BeTrue())
+		Expect(response.GetObject().GetStatus().GetAddress()).To(Equal("192.0.2.10"))
+	}
+
 	Describe("DNS attempt round trip", func() {
 		var externalIPsServer *PrivateExternalIPsServer
 
@@ -496,32 +522,6 @@ var _ = Describe("Private external IPs server", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		seedDNSHistory := func() *privatev1.ExternalIP {
-			object := createExternalIPInState(externalIPsServer,
-				privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED)
-			objectID := object.GetId()
-			object.GetStatus().SetAddress("192.0.2.10")
-			object.GetStatus().SetDnsAttempts([]*privatev1.ExternalIPDNSAttempt{
-				buildWithdrawnAttempt(objectID),
-				buildRequestedAttempt(objectID),
-			})
-			_, err := externalIPDao.Update().SetObject(object).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			response, err := externalIPDao.Get().SetId(objectID).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			return response.GetObject()
-		}
-
-		expectStoredHistory := func(objectID string) {
-			response, err := externalIPDao.Get().SetId(objectID).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			attempts := response.GetObject().GetStatus().GetDnsAttempts()
-			Expect(attempts).To(HaveLen(2))
-			Expect(proto.Equal(attempts[0], buildWithdrawnAttempt(objectID))).To(BeTrue())
-			Expect(proto.Equal(attempts[1], buildRequestedAttempt(objectID))).To(BeTrue())
-			Expect(response.GetObject().GetStatus().GetAddress()).To(Equal("192.0.2.10"))
-		}
-
 		It("reads an allocation stored without DNS history", func() {
 			object := createExternalIPInState(externalIPsServer,
 				privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED)
@@ -543,7 +543,7 @@ var _ = Describe("Private external IPs server", func() {
 		})
 
 		It("preserves DNS history through allowed and stale lifecycle updates", func() {
-			seeded := seedDNSHistory()
+			seeded := seedDNSHistory(externalIPsServer)
 			objectID := seeded.GetId()
 
 			seeded.GetStatus().SetMessage("provisioned")
@@ -568,7 +568,7 @@ var _ = Describe("Private external IPs server", func() {
 		})
 
 		It("rejects lifecycle writes that target DNS history", func() {
-			seeded := seedDNSHistory()
+			seeded := seedDNSHistory(externalIPsServer)
 			objectID := seeded.GetId()
 
 			seeded.GetStatus().SetDnsAttempts([]*privatev1.ExternalIPDNSAttempt{
@@ -593,7 +593,7 @@ var _ = Describe("Private external IPs server", func() {
 		})
 
 		It("ignores history changes smuggled through an allowed path", func() {
-			seeded := seedDNSHistory()
+			seeded := seedDNSHistory(externalIPsServer)
 			objectID := seeded.GetId()
 
 			seeded.GetStatus().SetDnsAttempts(nil)
@@ -630,6 +630,114 @@ var _ = Describe("Private external IPs server", func() {
 
 			_, err = externalIPDao.Get().SetId("eip-create-history").Do(ctx)
 			Expect(err).To(HaveOccurred())
+		})
+	})
+
+	Describe("DNS history claim reuse", func() {
+		var externalIPsServer *PrivateExternalIPsServer
+
+		BeforeEach(func() {
+			var err error
+			externalIPsServer, err = NewPrivateExternalIPsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("preserves history when a cross-view claim reuses a freed key", func() {
+			allocationA := seedDNSHistory(externalIPsServer)
+
+			poolID := createReadyExternalIPPool(ctx, "test-pool-reuse-b", 100, 0)
+			createResp, err := externalIPsServer.Create(ctx, privatev1.ExternalIPsCreateRequest_builder{
+				Object: privatev1.ExternalIP_builder{
+					Metadata: privatev1.Metadata_builder{Name: "test-eip-reuse-b", Tenant: testTenant}.Build(),
+					Spec: privatev1.ExternalIPSpec_builder{
+						Pool: privatev1.ExternalIPPoolReference_builder{Id: poolID}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			allocationB := createResp.GetObject()
+			allocationB.SetStatus(privatev1.ExternalIPStatus_builder{
+				State:               privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED,
+				StateTransitionTime: timestamppb.Now(),
+			}.Build())
+			daoResp, err := externalIPDao.Update().SetObject(allocationB).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			allocationB = daoResp.GetObject()
+			bID := allocationB.GetId()
+
+			_, err = suiteTx.Exec(ctx,
+				`insert into external_ip_dns_claims (id, claim_key, allocation_id, tenant)
+					values ('claim-a', 'payments.k4m7s.access.example.com', $1, $2)`,
+				allocationA.GetId(), testTenant)
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = suiteTx.Exec(ctx, `savepoint b_claim`)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = suiteTx.Exec(ctx,
+				`insert into external_ip_dns_claims (id, claim_key, allocation_id, tenant)
+					values ('claim-b', 'Payments.K4M7S.Access.Example.Com.', $1, $2)`,
+				bID, testTenant)
+			Expect(err).To(HaveOccurred())
+			_, err = suiteTx.Exec(ctx, `rollback to savepoint b_claim`)
+			Expect(err).ToNot(HaveOccurred())
+
+			_, err = suiteTx.Exec(ctx, `delete from external_ip_dns_claims where id = 'claim-a'`)
+			Expect(err).ToNot(HaveOccurred())
+			_, err = suiteTx.Exec(ctx,
+				`insert into external_ip_dns_claims (id, claim_key, allocation_id, tenant)
+					values ('claim-b', 'Payments.K4M7S.Access.Example.Com.', $1, $2)`,
+				bID, testTenant)
+			Expect(err).ToNot(HaveOccurred())
+
+			var liveRows int
+			Expect(suiteTx.QueryRow(ctx,
+				`select count(*) from external_ip_dns_claims where allocation_id = $1`, bID).
+				Scan(&liveRows)).To(Succeed())
+			Expect(liveRows).To(Equal(1))
+
+			bCandidate, err := externalIPDao.Get().SetId(bID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			bObject := bCandidate.GetObject()
+			bObject.GetStatus().SetDnsAttempts([]*privatev1.ExternalIPDNSAttempt{
+				privatev1.ExternalIPDNSAttempt_builder{
+					DnsIntentRevision: 3,
+					Tenant:            testTenant,
+					Address:           "192.0.2.20",
+					Domain:            "domain-gamma",
+					Backend:           "backend-gamma",
+					Authority:         "authority-gamma",
+					View:              "view-gamma",
+					Zone:              "zone-gamma",
+					Writer:            "writer-gamma",
+					Hub:               "hub-gamma",
+					Fqdn:              "Payments.K4M7S.Access.Example.Com.",
+					LegacyTxtName:     "external-dns-payments.k4m7s.access.example.com",
+					TypedTxtName:      "external-dns-a-payments.k4m7s.access.example.com",
+					ServiceNamespace:  "osac-dns-gamma",
+					ServiceName:       "svc-payments-gamma",
+					CommitTime:        timestamppb.New(time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)),
+					OutcomeTime:       timestamppb.New(time.Date(2026, 5, 1, 9, 10, 0, 0, time.UTC)),
+					Outcome:           privatev1.ExternalIPDNSAttemptOutcome_EXTERNAL_IPDNS_ATTEMPT_OUTCOME_REQUESTED,
+					SafeReason:        "submitted for publication in another view",
+					AllocationId:      bID,
+				}.Build(),
+			})
+			_, err = externalIPDao.Update().SetObject(bObject).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
+			expectStoredHistory(allocationA.GetId())
+
+			bReload, err := externalIPDao.Get().SetId(bID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			bAttempts := bReload.GetObject().GetStatus().GetDnsAttempts()
+			Expect(bAttempts).To(HaveLen(1))
+			Expect(bAttempts[0].GetView()).To(Equal("view-gamma"))
+			Expect(bAttempts[0].GetView()).ToNot(Equal("view-alpha"))
+			Expect(bAttempts[0].GetFqdn()).To(Equal("Payments.K4M7S.Access.Example.Com."))
 		})
 	})
 

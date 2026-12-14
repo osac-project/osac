@@ -39,7 +39,26 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type PriceEstimatesClient interface {
-	// Returns a fresh prospective estimate for one selected VMaaS or CaaS configuration.
+	// Returns a fresh prospective estimate for one selected VMaaS or CaaS configuration, priced with the rates the
+	// billing provider returns for this request. Failures carry the status code and ErrorInfo reason listed here:
+	//   - FAILED_PRECONDITION/BILLING_NOT_CONFIGURED: billing is disabled.
+	//   - FAILED_PRECONDITION/BILLING_COVERAGE_UNAVAILABLE: the billing provider is configured but cannot be used, or a
+	//     required rate cannot be read.
+	//   - FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE: the tenant has no connected billing account, or its account
+	//     is not active.
+	//   - FAILED_PRECONDITION/BILLING_COVERAGE_GAP: a required component has no rate, or the configuration has no
+	//     billable components.
+	//   - FAILED_PRECONDITION/BILLING_RATE_AMBIGUOUS: more than one rate matches a required component.
+	//   - FAILED_PRECONDITION/BILLING_CURRENCY_MISMATCH: a rate is in a currency other than the account's billing
+	//     currency.
+	//   - FAILED_PRECONDITION/BILLING_CURRENCY_UNRESOLVED: the currency for the rates cannot be determined.
+	//   - FAILED_PRECONDITION/BILLING_RATE_SHAPE_UNSUPPORTED: a matching rate uses a pricing method this estimate cannot
+	//     price.
+	//   - INVALID_ARGUMENT/UNSUPPORTED_SERVICE: the selection is a bare-metal instance or another unsupported service.
+	//   - INVALID_ARGUMENT: the selection is malformed, omits a required value, or its values do not match the catalog
+	//     item.
+	//   - NOT_FOUND: the catalog item does not exist or is not visible to the caller.
+	//   - PERMISSION_DENIED: the tenant or the project is not authorized.
 	Create(ctx context.Context, in *PriceEstimatesCreateRequest, opts ...grpc.CallOption) (*PriceEstimatesCreateResponse, error)
 }
 
@@ -65,7 +84,26 @@ func (c *priceEstimatesClient) Create(ctx context.Context, in *PriceEstimatesCre
 // All implementations must embed UnimplementedPriceEstimatesServer
 // for forward compatibility.
 type PriceEstimatesServer interface {
-	// Returns a fresh prospective estimate for one selected VMaaS or CaaS configuration.
+	// Returns a fresh prospective estimate for one selected VMaaS or CaaS configuration, priced with the rates the
+	// billing provider returns for this request. Failures carry the status code and ErrorInfo reason listed here:
+	//   - FAILED_PRECONDITION/BILLING_NOT_CONFIGURED: billing is disabled.
+	//   - FAILED_PRECONDITION/BILLING_COVERAGE_UNAVAILABLE: the billing provider is configured but cannot be used, or a
+	//     required rate cannot be read.
+	//   - FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE: the tenant has no connected billing account, or its account
+	//     is not active.
+	//   - FAILED_PRECONDITION/BILLING_COVERAGE_GAP: a required component has no rate, or the configuration has no
+	//     billable components.
+	//   - FAILED_PRECONDITION/BILLING_RATE_AMBIGUOUS: more than one rate matches a required component.
+	//   - FAILED_PRECONDITION/BILLING_CURRENCY_MISMATCH: a rate is in a currency other than the account's billing
+	//     currency.
+	//   - FAILED_PRECONDITION/BILLING_CURRENCY_UNRESOLVED: the currency for the rates cannot be determined.
+	//   - FAILED_PRECONDITION/BILLING_RATE_SHAPE_UNSUPPORTED: a matching rate uses a pricing method this estimate cannot
+	//     price.
+	//   - INVALID_ARGUMENT/UNSUPPORTED_SERVICE: the selection is a bare-metal instance or another unsupported service.
+	//   - INVALID_ARGUMENT: the selection is malformed, omits a required value, or its values do not match the catalog
+	//     item.
+	//   - NOT_FOUND: the catalog item does not exist or is not visible to the caller.
+	//   - PERMISSION_DENIED: the tenant or the project is not authorized.
 	Create(context.Context, *PriceEstimatesCreateRequest) (*PriceEstimatesCreateResponse, error)
 	mustEmbedUnimplementedPriceEstimatesServer()
 }

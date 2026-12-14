@@ -784,6 +784,7 @@
         name: "vast-csi-test-tcs-clusterorder-be-tcs-clusterorder"
         namespace: "openshift-osac-storage"
       register: _co_vendor_secret
+      no_log: true
 
     - name: Read every Secret labelled with the tenant, in all namespaces
       kubernetes.core.k8s_info:

@@ -259,6 +259,7 @@
         kind: Secret
         namespace: osac-csi-sc-test
       register: _secrets_unregistered
+      no_log: true
 
     - name: Assert nothing was created
       ansible.builtin.assert:
@@ -389,6 +390,7 @@
         kind: Secret
         namespace: osac-csi-sc-test
       register: _secrets_registered
+      no_log: true
 
     - name: Assert each tier's StorageClass has the expected shape
       ansible.builtin.assert:

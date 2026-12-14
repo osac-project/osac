@@ -1,7 +1,14 @@
 ---
 # One case of the vmaas pure play in test.yml.
-# Input: _pure_case with action, tenant and message (text the role's own failure
-# must contain; empty when the failure depends on the cluster).
+# Input: _pure_case with action.
+#
+# _pure_backend_id is set only by osac.templates.pure_storage, before its first
+# Kubernetes call, so it shows that the role ran whether the action then fails
+# (no cluster) or succeeds.
+- name: "Clear the pure_storage marker: {{ _pure_case.action }}"
+  ansible.builtin.set_fact:
+    _pure_backend_id: ''
+
 - name: "Run pure on vmaas: {{ _pure_case.action }}"
   block:
     - name: "Include storage_provider for pure on vmaas: {{ _pure_case.action }}"
@@ -15,16 +22,17 @@
             backend_id: be-pure-test
         storage_provider_action: "{{ _pure_case.action }}"
         storage_provider_backend_connections: {}
-        tenant_name: "{{ _pure_case.tenant }}"
+        tenant_name: tenant-acme
         tenant_namespace: osac-tenants
 
   rescue:
+    - name: "Show why the action failed: {{ _pure_case.action }}"
+      ansible.builtin.debug:
+        msg: "{{ ansible_failed_result.msg | default('unknown error') }}"
+
+  always:
     - name: "Verify pure reached its role on vmaas: {{ _pure_case.action }}"
       ansible.builtin.assert:
-        that:
-          - "'on the vmaas target' not in (ansible_failed_result.msg | default(''))"
-          - "_pure_case.message in (ansible_failed_result.msg | default(''))"
-        fail_msg: >-
-          pure {{ _pure_case.action }} did not reach osac.templates.pure_storage on
-          vmaas: {{ ansible_failed_result.msg | default('unknown error') }}
+        that: _pure_backend_id == 'be-pure-test'
+        fail_msg: "pure {{ _pure_case.action }} did not reach osac.templates.pure_storage on vmaas"
         success_msg: "pure {{ _pure_case.action }} reached pure_storage on vmaas"

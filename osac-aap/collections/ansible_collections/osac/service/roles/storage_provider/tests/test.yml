@@ -2294,8 +2294,7 @@
 # ──────────────────────────────────────────────────────────────
 # Expected: pure has its own VMaaS role (osac.templates.pure_storage), so on the
 # vmaas target its cluster storage actions reach that role instead of being
-# refused. The role then fails on its own: teardown on the invalid tenant name,
-# ensure_storage_class on the first Kubernetes call, which needs a cluster.
+# refused. What the role does next depends on whether a cluster is reachable.
 # ──────────────────────────────────────────────────────────────
 - name: Test storage_provider -- vmaas accepts pure for cluster storage
   hosts: localhost
@@ -2305,8 +2304,8 @@
     - name: Check each pure cluster action on vmaas
       ansible.builtin.include_tasks: _assert_vmaas_reaches_pure.yml
       loop:
-        - {action: ensure_storage_class, tenant: tenant-acme, message: ''}
-        - {action: teardown_cluster_storage, tenant: INVALID_TENANT, message: not a valid DNS label}
+        - {action: ensure_storage_class}
+        - {action: teardown_cluster_storage}
       loop_control:
         loop_var: _pure_case
         label: "pure {{ _pure_case.action }}"

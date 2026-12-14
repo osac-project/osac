@@ -18,19 +18,13 @@ import {
   hasPendingRemediation,
   isCurrentAssignment,
 } from '../../Billing/Assignments/billingAssignment';
+import type { TenantBillingCreationWarningData } from '../DetailsPage/TenantBillingCreationWarning';
 import { TENANTS_LIST_PATH, tenantDetailsPath } from '../routes';
 import { currentTenantAssignment } from '../tenantBilling';
 import { buildTenantCreatePayload, buildTenantUpdatePayload } from './payload';
 import { isBillingAccountSelectable } from './steps/BillingAccountField';
 import type { TenantBillingStepMode } from './steps/TenantBillingStep';
 import { type TenantValues, isBillingStepModified } from './values';
-
-/** The billing warning the tenant details page renders after a save. */
-export interface TenantBillingCreationWarningData {
-  state: 'pending' | 'failed';
-  message: string;
-  operation?: 'registered' | 'updated' | 'reassigned';
-}
 
 // Whether the API accepted the assignment write. Only a write that failed leaves the
 // manual billing ID to restore; a successful one may still carry a remediation warning.
@@ -81,9 +75,11 @@ export interface TenantBillingFlowDeps {
 }
 
 /** Where the wizard goes afterwards, and the warning the details page must render. */
-export type TenantBillingSubmitOutcome =
-  | { kind: 'navigate'; to: string; warning?: TenantBillingCreationWarningData }
-  | { kind: 'link-error'; message: string };
+export type TenantBillingSubmitOutcome = {
+  kind: 'navigate';
+  to: string;
+  warning?: TenantBillingCreationWarningData;
+};
 
 /** The warning the tenant details page shows for an assignment the API accepted. */
 const assignmentWarning = (
@@ -191,7 +187,7 @@ const updateAssignmentForTenant = async (
   }
 };
 
-type RestoreOutcome = { ok: true; restoredBillingId?: string } | { ok: false; message: string };
+type RestoreOutcome = { ok: true; restoredBillingId?: string } | { ok: false; error: unknown };
 
 // An assignment and a manual ID must never coexist; the wizard is the only place that
 // enforces it today. A failed link puts the stored ID back only when the refreshed list
@@ -203,13 +199,7 @@ const restoreManualBillingId = async (
 ): Promise<RestoreOutcome> => {
   const assignments = await deps.refetchAssignments();
   if (assignments.isError) {
-    return {
-      ok: false,
-      message: deps.t(
-        'The billing account could not be linked or verified. The stored external billing ID {{billingId}} was not restored; set it again before this tenant is billed.',
-        { billingId: manualId },
-      ),
-    };
+    return { ok: false, error: assignments.error };
   }
   if (currentTenantAssignment(tenantId, assignments.data?.items)) {
     return { ok: true };
@@ -220,13 +210,7 @@ const restoreManualBillingId = async (
   } catch (error) {
     // Only this message is accurate: the footer would say the tenant was not saved.
     deps.resetUpdateError();
-    return {
-      ok: false,
-      message: deps.t(
-        'The billing account could not be linked and the stored external billing ID {{billingId}} could not be restored: {{message}}',
-        { billingId: manualId, message: getErrorMessage(error) },
-      ),
-    };
+    return { ok: false, error };
   }
 };
 
@@ -439,9 +423,20 @@ const submitEdit = async (
       state.unrestoredBillingId = undefined;
     } else if (state.unrestoredBillingId !== undefined) {
       // The obligation survives retries until the ID is back or an assignment exists.
-      const restore = await restoreManualBillingId(deps, tenantId, state.unrestoredBillingId);
+      const unrestoredBillingId = state.unrestoredBillingId;
+      const restore = await restoreManualBillingId(deps, tenantId, unrestoredBillingId);
       if (!restore.ok) {
-        return { kind: 'link-error', message: restore.message };
+        // The tenant is saved but its routing label is gone, so the same banner as the
+        // other billing failures must say the ID was not put back.
+        return navigateWithWarning(
+          tenantDetailsPath(tenantId),
+          {
+            state: 'failed',
+            message: getErrorMessage(restore.error),
+            unrestoredExternalBillingId: unrestoredBillingId,
+          },
+          'updated',
+        );
       }
       state.persistedBillingId = restore.restoredBillingId ?? state.persistedBillingId;
       state.unrestoredBillingId = undefined;

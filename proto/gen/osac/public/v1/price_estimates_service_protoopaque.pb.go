@@ -106,7 +106,10 @@ func (x *PriceEstimatesCreateRequest) ClearConfiguration() {
 type PriceEstimatesCreateRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// Target tenant for a Cloud Provider Admin preview. Tenant callers omit this field and use their own tenant.
+	// Tenant whose connected billing account and rates price the estimate. Tenant callers on the public API may omit
+	// it to use their own tenant; naming any other tenant fails with PERMISSION_DENIED. On the public API, Cloud
+	// Provider Admins must set it, and an empty value fails with INVALID_ARGUMENT. On the private API every caller must
+	// set it, and an empty value fails with INVALID_ARGUMENT.
 	TenantId string
 	// Selected configuration to estimate.
 	Configuration *PriceEstimateConfiguration
@@ -178,6 +181,7 @@ func (x *PriceEstimatesCreateResponse) ClearObject() {
 type PriceEstimatesCreateResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
+	// The prospective recurring estimate for the selected configuration.
 	Object *PriceEstimate
 }
 

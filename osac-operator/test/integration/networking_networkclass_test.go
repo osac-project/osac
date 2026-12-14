@@ -148,6 +148,9 @@ func expectNetworkClassFailed(name, message string) {
 
 // expectNetworkClassReady waits for Ready=True Succeeded and checks the
 // resolved managers and network type (empty k8sName: no Kubernetes Manager).
+// The Kubernetes Manager entry also records the manager's VM services; the
+// registrations these specs use set neither vm_gateway nor vm_dhcp, so both
+// take the contract default, kubernetes.
 func expectNetworkClassReady(
 	name, fabricName, fabricRole, k8sName, k8sRole, networkType string,
 ) *unstructured.Unstructured {
@@ -158,7 +161,9 @@ func expectNetworkClassReady(
 	if k8sName == "" {
 		Expect(managers).NotTo(HaveKey("kubernetes"), "no Kubernetes Manager was selected: %v", managers)
 	} else {
-		Expect(managers).To(HaveKeyWithValue("kubernetes", map[string]any{"name": k8sName, "ansibleRole": k8sRole}),
+		Expect(managers).To(HaveKeyWithValue("kubernetes", map[string]any{
+			"name": k8sName, "ansibleRole": k8sRole, "vmGateway": "kubernetes", "vmDhcp": "kubernetes",
+		}),
 			"status.networkManagers: %v", managers)
 	}
 	got, _, _ := unstructured.NestedString(nc.Object, "status", "networkType")

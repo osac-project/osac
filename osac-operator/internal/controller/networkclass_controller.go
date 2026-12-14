@@ -96,7 +96,12 @@ func (r *NetworkClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			return ctrl.Result{}, err
 		}
 		eastWest := nc.Spec.EastWestCapabilities != nil && nc.Spec.EastWestCapabilities.SupportsEastWestEthernet
-		resolution, err := discovery.Resolve(ctx, nc.Spec.FabricManager, nc.Spec.K8sManager, eastWest)
+		resolution, err := discovery.Resolve(ctx, networkmanager.Selection{
+			FabricManager:       nc.Spec.FabricManager,
+			K8sManager:          nc.Spec.K8sManager,
+			SecondaryK8sManager: nc.Spec.SecondaryK8sManager,
+			EastWestEthernet:    eastWest,
+		})
 		if err == nil {
 			err = checkDefaultRules(nc, resolution)
 		}
@@ -110,14 +115,7 @@ func (r *NetworkClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 				Reason: v1alpha1.ReasonFailed, Message: err.Error(), ObservedGeneration: nc.Generation,
 			})
 		} else {
-			managers := &v1alpha1.NetworkManagers{Fabric: &v1alpha1.NetworkManagerRef{
-				Name: resolution.Fabric.Name, AnsibleRole: resolution.Fabric.AnsibleRole,
-			}}
-			if resolution.Kubernetes != nil {
-				managers.Kubernetes = &v1alpha1.NetworkManagerRef{
-					Name: resolution.Kubernetes.Name, AnsibleRole: resolution.Kubernetes.AnsibleRole,
-				}
-			}
+			managers := networkClassManagers(resolution)
 			nc.Status.NetworkManagers = managers
 			nc.Status.NetworkType = v1alpha1.NetworkType(resolution.NetworkType)
 			nc.Status.SecurityGroupICMP = ptr.To(resolution.SecurityGroupICMP())
@@ -132,6 +130,27 @@ func (r *NetworkClassReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		return ctrl.Result{}, nil
 	}
 	return ctrl.Result{}, r.Client.Status().Update(ctx, nc)
+}
+
+// networkClassManagers records the resolved managers, with the VM services of each Kubernetes Manager.
+func networkClassManagers(resolution *networkmanager.Resolution) *v1alpha1.NetworkManagers {
+	managers := &v1alpha1.NetworkManagers{Fabric: &v1alpha1.NetworkManagerRef{
+		Name: resolution.Fabric.Name, AnsibleRole: resolution.Fabric.AnsibleRole,
+	}}
+	managers.Kubernetes = kubernetesManagerRef(resolution.Kubernetes)
+	managers.SecondaryKubernetes = kubernetesManagerRef(resolution.SecondaryKubernetes)
+	return managers
+}
+
+func kubernetesManagerRef(manager *networkmanager.Manager) *v1alpha1.NetworkManagerRef {
+	if manager == nil {
+		return nil
+	}
+	return &v1alpha1.NetworkManagerRef{
+		Name: manager.Name, AnsibleRole: manager.AnsibleRole,
+		VMGateway: v1alpha1.VMServiceProvider(manager.VMGateway),
+		VMDHCP:    v1alpha1.VMServiceProvider(manager.VMDHCP),
+	}
 }
 
 // checkDefaultRules fails a NetworkClass whose default SecurityGroup rules the managers cannot apply.
@@ -311,12 +330,13 @@ func syncNetworkClass(_ context.Context, obj *v1alpha1.NetworkClass, remote *pri
 		status.ClearNetworkManagers()
 	} else {
 		remoteManagers := privatev1.NetworkManagers_builder{
-			Fabric: privatev1.NetworkManager_builder{Name: managers.Fabric.Name, AnsibleRole: managers.Fabric.AnsibleRole}.Build(),
+			Fabric: remoteManager(managers.Fabric),
 		}.Build()
 		if managers.Kubernetes != nil {
-			remoteManagers.SetKubernetes(privatev1.NetworkManager_builder{
-				Name: managers.Kubernetes.Name, AnsibleRole: managers.Kubernetes.AnsibleRole,
-			}.Build())
+			remoteManagers.SetKubernetes(remoteManager(managers.Kubernetes))
+		}
+		if managers.SecondaryKubernetes != nil {
+			remoteManagers.SetSecondaryKubernetes(remoteManager(managers.SecondaryKubernetes))
 		}
 		status.SetNetworkManagers(remoteManagers)
 	}
@@ -327,4 +347,9 @@ func syncNetworkClass(_ context.Context, obj *v1alpha1.NetworkClass, remote *pri
 		status.SetSecurityGroupIcmp(*obj.Status.SecurityGroupICMP)
 	}
 	return nil
+}
+
+// remoteManager maps a resolved manager to the private API message, which carries the name and role only.
+func remoteManager(ref *v1alpha1.NetworkManagerRef) *privatev1.NetworkManager {
+	return privatev1.NetworkManager_builder{Name: ref.Name, AnsibleRole: ref.AnsibleRole}.Build()
 }

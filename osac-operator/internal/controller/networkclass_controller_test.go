@@ -54,7 +54,7 @@ var _ = Describe("NetworkClass resolution", func() {
 		cm.Data["capabilities"] = "security_group_icmp"
 		return cm
 	}
-	newClassWithDefaults := func(k8sManager string, mutate func(*v1alpha1.NetworkClassDefaults)) *v1alpha1.NetworkClass {
+	newClassWithSpec := func(k8sManager string, mutate func(*v1alpha1.NetworkClassSpec)) *v1alpha1.NetworkClass {
 		nc := &v1alpha1.NetworkClass{
 			ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: namespace,
 				Labels: map[string]string{osacNetworkClassIDLabel: "nc-1"}},
@@ -65,13 +65,23 @@ var _ = Describe("NetworkClass resolution", func() {
 			},
 		}
 		if mutate != nil {
-			mutate(&nc.Spec.Defaults)
+			mutate(&nc.Spec)
 		}
 		Expect(k8sClient.Create(ctx, nc)).To(Succeed())
 		return nc
 	}
 	newClass := func(k8sManager string) *v1alpha1.NetworkClass {
-		return newClassWithDefaults(k8sManager, nil)
+		return newClassWithSpec(k8sManager, nil)
+	}
+	newClassWithSecondary := func(k8sManager, secondaryManager string) *v1alpha1.NetworkClass {
+		return newClassWithSpec(k8sManager, func(spec *v1alpha1.NetworkClassSpec) {
+			spec.SecondaryK8sManager = secondaryManager
+		})
+	}
+	secondaryRegistration := func() *corev1.ConfigMap {
+		return registration("secondary", networkmanager.LabelK8sManager, map[string]string{
+			"name": "openperouter_evpn", "ansible_role": "osac.templates.openperouter_evpn",
+			"network_type": "evpn", "interface_roles": "secondary", "vm_gateway": "fabric", "vm_dhcp": "fabric"})
 	}
 	resolve := func(nc *v1alpha1.NetworkClass) *v1alpha1.NetworkClass {
 		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(nc)})
@@ -96,8 +106,11 @@ var _ = Describe("NetworkClass resolution", func() {
 		Expect(ready.Status).To(Equal(metav1.ConditionTrue))
 		Expect(ready.Reason).To(Equal(v1alpha1.ReasonSucceeded))
 		Expect(nc.Status.NetworkManagers.Fabric).To(Equal(&v1alpha1.NetworkManagerRef{Name: "acme_fabric", AnsibleRole: "acme.network.fabric"}))
-		Expect(nc.Status.NetworkManagers.Kubernetes).To(Equal(&v1alpha1.NetworkManagerRef{Name: "cudn_evpn", AnsibleRole: "osac.templates.cudn_evpn"}))
+		Expect(nc.Status.NetworkManagers.Kubernetes).To(Equal(&v1alpha1.NetworkManagerRef{
+			Name: "cudn_evpn", AnsibleRole: "osac.templates.cudn_evpn",
+			VMGateway: v1alpha1.VMServiceKubernetes, VMDHCP: v1alpha1.VMServiceKubernetes}))
 		Expect(nc.Status.NetworkType).To(Equal(v1alpha1.NetworkTypeEVPN))
+		Expect(nc.Status.NetworkManagers.SecondaryKubernetes).To(BeNil())
 	})
 
 	It("leaves the network type empty without a Kubernetes Manager", func() {
@@ -152,11 +165,12 @@ var _ = Describe("NetworkClass resolution", func() {
 	})
 
 	It("fails a NetworkClass whose default rules use icmp without the capability", func() {
-		icmpDefaults := func(d *v1alpha1.NetworkClassDefaults) {
-			d.IngressRules = []v1alpha1.SecurityRule{{Protocol: v1alpha1.SecurityGroupProtocolICMP, SourceCIDR: "10.0.0.0/8"}}
-		}
 		Expect(k8sClient.Create(ctx, fabricRegistration())).To(Succeed())
-		nc := resolve(newClassWithDefaults("", icmpDefaults))
+		nc := resolve(newClassWithSpec("", func(spec *v1alpha1.NetworkClassSpec) {
+			spec.Defaults.IngressRules = []v1alpha1.SecurityRule{
+				{Protocol: v1alpha1.SecurityGroupProtocolICMP, SourceCIDR: "10.0.0.0/8"},
+			}
+		}))
 		ready := meta.FindStatusCondition(nc.Status.Conditions, v1alpha1.NetworkConditionReady)
 		Expect(ready.Status).To(Equal(metav1.ConditionFalse))
 		Expect(ready.Reason).To(Equal(v1alpha1.ReasonFailed))
@@ -206,6 +220,105 @@ var _ = Describe("NetworkClass resolution", func() {
 		nc := resolve(newClass(""))
 		Expect(meta.FindStatusCondition(nc.Status.Conditions, v1alpha1.NetworkConditionReady).Message).
 			To(Equal("ConfigMap " + namespace + "/fabric must set immutable: true"))
+	})
+
+	It("records the secondary Kubernetes Manager and its VM services", func() {
+		Expect(k8sClient.Create(ctx, fabricRegistration())).To(Succeed())
+		Expect(k8sClient.Create(ctx, k8sRegistration())).To(Succeed())
+		Expect(k8sClient.Create(ctx, secondaryRegistration())).To(Succeed())
+		nc := resolve(newClassWithSecondary("cudn_evpn", "openperouter_evpn"))
+		Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
+		Expect(nc.Status.NetworkManagers.SecondaryKubernetes).To(Equal(&v1alpha1.NetworkManagerRef{
+			Name: "openperouter_evpn", AnsibleRole: "osac.templates.openperouter_evpn",
+			VMGateway: v1alpha1.VMServiceFabric, VMDHCP: v1alpha1.VMServiceFabric}))
+	})
+
+	It("records security_group_icmp false when the secondary manager does not declare it", func() {
+		Expect(k8sClient.Create(ctx, withICMP(fabricRegistration()))).To(Succeed())
+		Expect(k8sClient.Create(ctx, withICMP(k8sRegistration()))).To(Succeed())
+		Expect(k8sClient.Create(ctx, secondaryRegistration())).To(Succeed())
+		nc := resolve(newClassWithSecondary("cudn_evpn", "openperouter_evpn"))
+		Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
+		Expect(nc.Status.SecurityGroupICMP).To(Equal(ptr.To(false)))
+	})
+
+	It("records security_group_icmp true when every manager including the secondary declares it", func() {
+		Expect(k8sClient.Create(ctx, withICMP(fabricRegistration()))).To(Succeed())
+		Expect(k8sClient.Create(ctx, withICMP(k8sRegistration()))).To(Succeed())
+		Expect(k8sClient.Create(ctx, withICMP(secondaryRegistration()))).To(Succeed())
+		nc := resolve(newClassWithSecondary("cudn_evpn", "openperouter_evpn"))
+		Expect(nc.Status.SecurityGroupICMP).To(Equal(ptr.To(true)))
+	})
+
+	It("fails with the reason for each secondary manager condition", func() {
+		Expect(k8sClient.Create(ctx, fabricRegistration())).To(Succeed())
+		Expect(k8sClient.Create(ctx, k8sRegistration())).To(Succeed())
+		Expect(k8sClient.Create(ctx, secondaryRegistration())).To(Succeed())
+
+		notPrimary := k8sRegistration()
+		notPrimary.Data["interface_roles"] = "secondary"
+		Expect(k8sClient.Delete(ctx, k8sRegistration())).To(Succeed())
+		Expect(k8sClient.Create(ctx, notPrimary)).To(Succeed())
+		nc := resolve(newClassWithSecondary("cudn_evpn", "openperouter_evpn"))
+		Expect(meta.FindStatusCondition(nc.Status.Conditions, v1alpha1.NetworkConditionReady).Message).
+			To(Equal(`Kubernetes Manager "cudn_evpn" does not list interface role primary`))
+		Expect(nc.Status.NetworkManagers).To(BeNil())
+
+		Expect(k8sClient.Delete(ctx, notPrimary)).To(Succeed())
+		Expect(k8sClient.Create(ctx, k8sRegistration())).To(Succeed())
+		notSecondary := secondaryRegistration()
+		notSecondary.Data["interface_roles"] = "primary"
+		Expect(k8sClient.Delete(ctx, secondaryRegistration())).To(Succeed())
+		Expect(k8sClient.Create(ctx, notSecondary)).To(Succeed())
+		nc = resolve(nc)
+		Expect(meta.FindStatusCondition(nc.Status.Conditions, v1alpha1.NetworkConditionReady).Message).
+			To(Equal(`Kubernetes Manager "openperouter_evpn" does not list interface role secondary`))
+	})
+
+	It("fails when the secondary manager is selected without k8s_manager", func() {
+		Expect(k8sClient.Create(ctx, fabricRegistration())).To(Succeed())
+		Expect(k8sClient.Create(ctx, secondaryRegistration())).To(Succeed())
+		nc := resolve(newClassWithSecondary("", "openperouter_evpn"))
+		Expect(meta.FindStatusCondition(nc.Status.Conditions, v1alpha1.NetworkConditionReady).Message).
+			To(Equal(`secondary_k8s_manager "openperouter_evpn" needs k8s_manager`))
+	})
+
+	It("resolves when a primary manager needs fabric DHCP, without checking the Fabric Manager", func() {
+		Expect(k8sClient.Create(ctx, fabricRegistration())).To(Succeed())
+		needsFabricDHCP := k8sRegistration()
+		needsFabricDHCP.Data["vm_dhcp"] = "fabric"
+		Expect(k8sClient.Create(ctx, needsFabricDHCP)).To(Succeed())
+		nc := resolve(newClass("cudn_evpn"))
+		Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
+		Expect(nc.Status.NetworkManagers.Kubernetes.VMDHCP).To(Equal(v1alpha1.VMServiceFabric))
+	})
+
+	It("resolves again once the secondary registration exists and stays Ready after it is deleted", func() {
+		Expect(k8sClient.Create(ctx, fabricRegistration())).To(Succeed())
+		Expect(k8sClient.Create(ctx, k8sRegistration())).To(Succeed())
+		nc := resolve(newClassWithSecondary("cudn_evpn", "openperouter_evpn"))
+		Expect(meta.FindStatusCondition(nc.Status.Conditions, v1alpha1.NetworkConditionReady).Message).
+			To(Equal(`kubernetes manager "openperouter_evpn" matches no ConfigMap labelled osac.openshift.io/network-k8s-manager`))
+		Expect(reconciler.notReadyNetworkClasses(ctx, nil)).To(HaveLen(1))
+
+		Expect(k8sClient.Create(ctx, secondaryRegistration())).To(Succeed())
+		nc = resolve(nc)
+		Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
+
+		Expect(k8sClient.Delete(ctx, secondaryRegistration())).To(Succeed())
+		nc = resolve(nc)
+		Expect(meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady)).To(BeTrue())
+		Expect(nc.Status.NetworkManagers.SecondaryKubernetes).NotTo(BeNil())
+	})
+
+	It("rejects changing secondary_k8s_manager", func() {
+		nc := newClassWithSecondary("cudn_evpn", "")
+		stored := &v1alpha1.NetworkClass{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(nc), stored)).To(Succeed())
+		stored.Spec.SecondaryK8sManager = "openperouter_evpn"
+		err := k8sClient.Update(ctx, stored)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("secondaryK8sManager is immutable"))
 	})
 })
 
@@ -268,6 +381,23 @@ var _ = Describe("NetworkClass feedback", func() {
 		nc.Status.SecurityGroupICMP = nil
 		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
 		Expect(remote.GetStatus().HasSecurityGroupIcmp()).To(BeFalse())
+	})
+
+	It("maps the secondary manager to the record", func() {
+		nc := &v1alpha1.NetworkClass{}
+		meta.SetStatusCondition(&nc.Status.Conditions, metav1.Condition{Type: "Ready", Status: metav1.ConditionTrue, Reason: "Succeeded"})
+		nc.Status.NetworkManagers = &v1alpha1.NetworkManagers{
+			Fabric: &v1alpha1.NetworkManagerRef{Name: "f", AnsibleRole: "a.b.f"},
+			Kubernetes: &v1alpha1.NetworkManagerRef{Name: "k", AnsibleRole: "osac.b.k",
+				VMGateway: v1alpha1.VMServiceKubernetes, VMDHCP: v1alpha1.VMServiceKubernetes},
+			SecondaryKubernetes: &v1alpha1.NetworkManagerRef{Name: "s", AnsibleRole: "osac.b.s",
+				VMGateway: v1alpha1.VMServiceFabric, VMDHCP: v1alpha1.VMServiceFabric},
+		}
+		remote := privatev1.NetworkClass_builder{Status: &privatev1.NetworkClassStatus{}}.Build()
+		Expect(syncNetworkClass(ctx, nc, remote)).To(Succeed())
+		secondary := remote.GetStatus().GetNetworkManagers().GetSecondaryKubernetes()
+		Expect(secondary.GetName()).To(Equal("s"))
+		Expect(secondary.GetAnsibleRole()).To(Equal("osac.b.s"))
 	})
 })
 

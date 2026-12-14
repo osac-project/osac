@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -48,6 +49,12 @@ const (
 	DataKeyNetworkTypes = "network_types"
 	// DataKeyNetworkType is the network type of a Kubernetes Manager.
 	DataKeyNetworkType = "network_type"
+	// DataKeyInterfaceRoles is the comma-separated interface role list (Kubernetes only).
+	DataKeyInterfaceRoles = "interface_roles"
+	// DataKeyVMGateway says which manager serves the gateway for a Kubernetes Manager's VMs (Kubernetes only).
+	DataKeyVMGateway = "vm_gateway"
+	// DataKeyVMDHCP says which manager serves DHCP for a Kubernetes Manager's VMs (Kubernetes only).
+	DataKeyVMDHCP = "vm_dhcp"
 
 	// CapabilityEastWestEthernet means the Fabric Manager implements the FabricDomain tasks.
 	CapabilityEastWestEthernet = "eastWestEthernet"
@@ -55,6 +62,16 @@ const (
 	CapabilitySecurityGroupICMP = "security_group_icmp"
 	// NetworkTypeEVPN is the only network type of this release.
 	NetworkTypeEVPN = "evpn"
+
+	// InterfaceRolePrimary is the interface role that carries the VM's default route.
+	InterfaceRolePrimary = "primary"
+	// InterfaceRoleSecondary is an interface role without a default route.
+	InterfaceRoleSecondary = "secondary"
+
+	// VMServiceKubernetes means the Kubernetes Manager serves the VM service.
+	VMServiceKubernetes = "kubernetes"
+	// VMServiceFabric means the Fabric Manager serves the VM service.
+	VMServiceFabric = "fabric"
 )
 
 // ManagerType is the manager type; its value is osac_job_vars.manager.type.
@@ -83,7 +100,9 @@ var (
 		FabricManager:     {CapabilityEastWestEthernet: true, CapabilitySecurityGroupICMP: true},
 		KubernetesManager: {CapabilitySecurityGroupICMP: true},
 	}
-	validNetworkTypes = map[string]bool{NetworkTypeEVPN: true}
+	validNetworkTypes   = map[string]bool{NetworkTypeEVPN: true}
+	validInterfaceRoles = map[string]bool{InterfaceRolePrimary: true, InterfaceRoleSecondary: true}
+	validVMService      = map[string]bool{VMServiceKubernetes: true, VMServiceFabric: true}
 
 	allowedKeys = map[ManagerType]map[string]bool{
 		FabricManager: {
@@ -92,7 +111,8 @@ var (
 		},
 		KubernetesManager: {
 			DataKeyName: true, DataKeyAnsibleRole: true, DataKeyDescription: true,
-			DataKeyCapabilities: true, DataKeyNetworkType: true,
+			DataKeyCapabilities: true, DataKeyNetworkType: true, DataKeyInterfaceRoles: true,
+			DataKeyVMGateway: true, DataKeyVMDHCP: true,
 		},
 	}
 )
@@ -105,8 +125,18 @@ type Manager struct {
 	Capabilities []string
 	NetworkTypes []string
 	NetworkType  string
+	// InterfaceRoles are the interface roles a Kubernetes Manager serves; primary alone unless declared.
+	InterfaceRoles []string
+	// VMGateway and VMDHCP say which manager serves each VM service of a Kubernetes Manager.
+	VMGateway    string
+	VMDHCP       string
 	Type         ManagerType
 	ConfigMapRef types.NamespacedName
+}
+
+// HasInterfaceRole reports whether the Kubernetes Manager serves the interface role.
+func (m *Manager) HasInterfaceRole(role string) bool {
+	return slices.Contains(m.InterfaceRoles, role)
 }
 
 // HasCapability reports whether the manager declares the capability.
@@ -179,8 +209,32 @@ func ParseConfigMap(cm *corev1.ConfigMap, managerType ManagerType) (*Manager, er
 		if !strings.HasPrefix(role, "osac.") {
 			return nil, fmt.Errorf("Kubernetes Manager %q: ansible_role %q must be in an osac.* collection", name, role) //nolint:staticcheck // user-facing NetworkClass message
 		}
+		if m.InterfaceRoles, err = parseList(ref, DataKeyInterfaceRoles, cm.Data[DataKeyInterfaceRoles],
+			validInterfaceRoles, "interface role"); err != nil {
+			return nil, err
+		}
+		if len(m.InterfaceRoles) == 0 {
+			m.InterfaceRoles = []string{InterfaceRolePrimary}
+		}
+		if m.VMGateway, err = parseVMService(ref, DataKeyVMGateway, cm.Data[DataKeyVMGateway]); err != nil {
+			return nil, err
+		}
+		if m.VMDHCP, err = parseVMService(ref, DataKeyVMDHCP, cm.Data[DataKeyVMDHCP]); err != nil {
+			return nil, err
+		}
 	}
 	return m, nil
+}
+
+// parseVMService parses a Kubernetes Manager's VM service key. An empty value is absent and defaults to kubernetes.
+func parseVMService(ref, key, raw string) (string, error) {
+	if raw == "" {
+		return VMServiceKubernetes, nil
+	}
+	if !validVMService[raw] {
+		return "", fmt.Errorf("%s: %s %q must be kubernetes or fabric", ref, key, raw)
+	}
+	return raw, nil
 }
 
 // parseList parses a comma-separated list without spaces. An empty value is absent.
@@ -254,9 +308,10 @@ func (d *Discovery) Find(ctx context.Context, name string, managerType ManagerTy
 
 // Resolution is the result of resolving a NetworkClass.
 type Resolution struct {
-	Fabric      *Manager
-	Kubernetes  *Manager // nil without a Kubernetes Manager
-	NetworkType string   // empty without a Kubernetes Manager
+	Fabric              *Manager
+	Kubernetes          *Manager // nil without a Kubernetes Manager
+	SecondaryKubernetes *Manager // nil without a secondary Kubernetes Manager
+	NetworkType         string   // empty without a Kubernetes Manager
 }
 
 // SecurityGroupICMP reports whether every resolved manager declares security_group_icmp.
@@ -264,32 +319,75 @@ func (r *Resolution) SecurityGroupICMP() bool {
 	if !r.Fabric.HasCapability(CapabilitySecurityGroupICMP) {
 		return false
 	}
-	return r.Kubernetes == nil || r.Kubernetes.HasCapability(CapabilitySecurityGroupICMP)
+	for _, manager := range []*Manager{r.Kubernetes, r.SecondaryKubernetes} {
+		if manager != nil && !manager.HasCapability(CapabilitySecurityGroupICMP) {
+			return false
+		}
+	}
+	return true
+}
+
+// Selection is the manager selection of a NetworkClass.
+type Selection struct {
+	// FabricManager is the registration name of the Fabric Manager.
+	FabricManager string
+	// K8sManager is the registration name of the Kubernetes Manager of primary-role VirtualNetworks; may be empty.
+	K8sManager string
+	// SecondaryK8sManager is the registration name of the Kubernetes Manager of secondary-role VirtualNetworks; may
+	// be empty.
+	SecondaryK8sManager string
+	// EastWestEthernet is the NetworkClass supports_east_west_ethernet setting.
+	EastWestEthernet bool
 }
 
 // Resolve resolves the managers a NetworkClass selects (contract §4.2).
-// k8sName may be empty. eastWestEthernet is the NetworkClass
-// supports_east_west_ethernet setting.
-func (d *Discovery) Resolve(ctx context.Context, fabricName, k8sName string, eastWestEthernet bool) (*Resolution, error) {
-	fabric, err := d.Find(ctx, fabricName, FabricManager)
+func (d *Discovery) Resolve(ctx context.Context, sel Selection) (*Resolution, error) {
+	if sel.SecondaryK8sManager != "" && sel.K8sManager == "" {
+		return nil, fmt.Errorf("secondary_k8s_manager %q needs k8s_manager", sel.SecondaryK8sManager) //nolint:staticcheck // user-facing NetworkClass message
+	}
+	if sel.SecondaryK8sManager != "" && sel.FabricManager == "" {
+		return nil, fmt.Errorf("secondary_k8s_manager %q needs a fabric_manager", sel.SecondaryK8sManager) //nolint:staticcheck // user-facing NetworkClass message
+	}
+	fabric, err := d.Find(ctx, sel.FabricManager, FabricManager)
 	if err != nil {
 		return nil, err
 	}
 	res := &Resolution{Fabric: fabric}
-	if k8sName != "" {
-		k8s, err := d.Find(ctx, k8sName, KubernetesManager)
+	if sel.K8sManager != "" {
+		k8s, err := d.resolveKubernetes(ctx, fabric, sel.K8sManager, InterfaceRolePrimary)
 		if err != nil {
 			return nil, err
-		}
-		if !fabric.HasNetworkType(k8s.NetworkType) {
-			return nil, fmt.Errorf("Kubernetes Manager %q network type %q is not in the network_types of Fabric Manager %q", //nolint:staticcheck // user-facing NetworkClass message
-				k8s.Name, k8s.NetworkType, fabric.Name)
 		}
 		res.Kubernetes = k8s
 		res.NetworkType = k8s.NetworkType
 	}
-	if eastWestEthernet && !fabric.HasCapability(CapabilityEastWestEthernet) {
+	if sel.EastWestEthernet && !fabric.HasCapability(CapabilityEastWestEthernet) {
 		return nil, fmt.Errorf("east-west Ethernet is enabled but Fabric Manager %q does not declare eastWestEthernet", fabric.Name)
 	}
+	if sel.SecondaryK8sManager != "" {
+		// The primary rule above does not cover the secondary manager: a Fabric Manager that serves no VM DHCP
+		// still supports secondary interfaces on static Subnets, so only a primary manager fails here.
+		secondary, err := d.resolveKubernetes(ctx, fabric, sel.SecondaryK8sManager, InterfaceRoleSecondary)
+		if err != nil {
+			return nil, err
+		}
+		res.SecondaryKubernetes = secondary
+	}
 	return res, nil
+}
+
+// resolveKubernetes finds a Kubernetes Manager and checks the rules it shares with the primary role.
+func (d *Discovery) resolveKubernetes(ctx context.Context, fabric *Manager, name, role string) (*Manager, error) {
+	k8s, err := d.Find(ctx, name, KubernetesManager)
+	if err != nil {
+		return nil, err
+	}
+	if !fabric.HasNetworkType(k8s.NetworkType) {
+		return nil, fmt.Errorf("Kubernetes Manager %q network type %q is not in the network_types of Fabric Manager %q", //nolint:staticcheck // user-facing NetworkClass message
+			k8s.Name, k8s.NetworkType, fabric.Name)
+	}
+	if !k8s.HasInterfaceRole(role) {
+		return nil, fmt.Errorf("Kubernetes Manager %q does not list interface role %s", k8s.Name, role) //nolint:staticcheck // user-facing NetworkClass message
+	}
+	return k8s, nil
 }

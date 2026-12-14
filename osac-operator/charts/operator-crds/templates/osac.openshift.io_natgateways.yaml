@@ -241,13 +241,27 @@ spec:
                         description: Name is the registration name of the manager.
                         minLength: 1
                         type: string
+                      vmDhcp:
+                        description: VMDHCP is the manager that serves DHCP for the
+                          manager's VM interfaces.
+                        enum:
+                        - kubernetes
+                        - fabric
+                        type: string
+                      vmGateway:
+                        description: VMGateway is the manager that serves the gateway
+                          of the manager's VM interfaces.
+                        enum:
+                        - kubernetes
+                        - fabric
+                        type: string
                     required:
                     - ansibleRole
                     - name
                     type: object
                   kubernetes:
-                    description: Kubernetes is the OSAC Kubernetes Manager; absent
-                      when none is selected.
+                    description: Kubernetes is the OSAC Kubernetes Manager of primary-role
+                      VirtualNetworks; absent when none is selected.
                     properties:
                       ansibleRole:
                         description: AnsibleRole is the fully qualified Ansible role
@@ -257,6 +271,52 @@ spec:
                       name:
                         description: Name is the registration name of the manager.
                         minLength: 1
+                        type: string
+                      vmDhcp:
+                        description: VMDHCP is the manager that serves DHCP for the
+                          manager's VM interfaces.
+                        enum:
+                        - kubernetes
+                        - fabric
+                        type: string
+                      vmGateway:
+                        description: VMGateway is the manager that serves the gateway
+                          of the manager's VM interfaces.
+                        enum:
+                        - kubernetes
+                        - fabric
+                        type: string
+                    required:
+                    - ansibleRole
+                    - name
+                    type: object
+                  secondaryKubernetes:
+                    description: |-
+                      SecondaryKubernetes is the OSAC Kubernetes Manager of secondary-role VirtualNetworks; absent when none is
+                      selected.
+                    properties:
+                      ansibleRole:
+                        description: AnsibleRole is the fully qualified Ansible role
+                          of the manager.
+                        minLength: 1
+                        type: string
+                      name:
+                        description: Name is the registration name of the manager.
+                        minLength: 1
+                        type: string
+                      vmDhcp:
+                        description: VMDHCP is the manager that serves DHCP for the
+                          manager's VM interfaces.
+                        enum:
+                        - kubernetes
+                        - fabric
+                        type: string
+                      vmGateway:
+                        description: VMGateway is the manager that serves the gateway
+                          of the manager's VM interfaces.
+                        enum:
+                        - kubernetes
+                        - fabric
                         type: string
                     required:
                     - ansibleRole

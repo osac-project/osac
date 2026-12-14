@@ -41,8 +41,8 @@ func registration(cmName string, label string, data map[string]string) *corev1.C
 	}
 }
 
-func fabric(data map[string]string) *corev1.ConfigMap {
-	base := map[string]string{"name": "acme_fabric", "ansible_role": "acme.network.fabric", "network_types": "evpn"}
+// registrationWith overlays data on base; a "<delete>" value removes the key.
+func registrationWith(base, data map[string]string) map[string]string {
 	for k, v := range data {
 		base[k] = v
 	}
@@ -51,29 +51,45 @@ func fabric(data map[string]string) *corev1.ConfigMap {
 			delete(base, k)
 		}
 	}
-	return registration("network-manager-acme-fabric", networkmanager.LabelFabricManager, base)
+	return base
+}
+
+func fabric(data map[string]string) *corev1.ConfigMap {
+	return registration("network-manager-acme-fabric", networkmanager.LabelFabricManager, registrationWith(
+		map[string]string{"name": "acme_fabric", "ansible_role": "acme.network.fabric", "network_types": "evpn"}, data))
 }
 
 func k8s(data map[string]string) *corev1.ConfigMap {
-	base := map[string]string{"name": "cudn_evpn", "ansible_role": "osac.service.cudn_evpn", "network_type": "evpn"}
-	for k, v := range data {
-		base[k] = v
-	}
-	for k, v := range base {
-		if v == "<delete>" {
-			delete(base, k)
-		}
-	}
-	return registration("network-manager-cudn-evpn", networkmanager.LabelK8sManager, base)
+	return registration("network-manager-cudn-evpn", networkmanager.LabelK8sManager, registrationWith(
+		map[string]string{"name": "cudn_evpn", "ansible_role": "osac.service.cudn_evpn", "network_type": "evpn"}, data))
 }
 
-func resolve(eastWest bool, k8sName string, objs ...client.Object) (*networkmanager.Resolution, error) {
+func secondary(data map[string]string) *corev1.ConfigMap {
+	return registration("network-manager-openperouter-evpn", networkmanager.LabelK8sManager, registrationWith(map[string]string{
+		"name": "openperouter_evpn", "ansible_role": "osac.templates.openperouter_evpn",
+		"network_type": "evpn", "interface_roles": "secondary", "vm_gateway": "fabric", "vm_dhcp": "fabric",
+	}, data))
+}
+
+func resolveSelection(sel networkmanager.Selection, objs ...client.Object) (*networkmanager.Resolution, error) {
 	scheme := runtime.NewScheme()
 	Expect(corev1.AddToScheme(scheme)).To(Succeed())
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).Build()
 	d, err := networkmanager.NewDiscovery(c, ns)
 	Expect(err).NotTo(HaveOccurred())
-	return d.Resolve(context.Background(), "acme_fabric", k8sName, eastWest)
+	return d.Resolve(context.Background(), sel)
+}
+
+func resolve(eastWest bool, k8sName string, objs ...client.Object) (*networkmanager.Resolution, error) {
+	return resolveSelection(networkmanager.Selection{
+		FabricManager: "acme_fabric", K8sManager: k8sName, EastWestEthernet: eastWest,
+	}, objs...)
+}
+
+func resolveSecondary(secondaryName string, objs ...client.Object) (*networkmanager.Resolution, error) {
+	return resolveSelection(networkmanager.Selection{
+		FabricManager: "acme_fabric", K8sManager: "cudn_evpn", SecondaryK8sManager: secondaryName,
+	}, objs...)
 }
 
 var _ = Describe("Resolve (TC-REG-01)", func() {
@@ -219,4 +235,167 @@ var _ = Describe("Resolve (TC-REG-01)", func() {
 			`east-west Ethernet is enabled but Fabric Manager "acme_fabric" does not declare eastWestEthernet`,
 			fabric(nil)),
 	)
+})
+
+var _ = Describe("Kubernetes Manager registration properties", func() {
+	It("defaults interface_roles, vm_gateway and vm_dhcp", func() {
+		cm, err := networkmanager.ParseConfigMap(k8s(nil), networkmanager.KubernetesManager)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cm.InterfaceRoles).To(Equal([]string{networkmanager.InterfaceRolePrimary}))
+		Expect(cm.VMGateway).To(Equal(networkmanager.VMServiceKubernetes))
+		Expect(cm.VMDHCP).To(Equal(networkmanager.VMServiceKubernetes))
+	})
+
+	It("accepts a key with an empty value as absent", func() {
+		cm, err := networkmanager.ParseConfigMap(k8s(map[string]string{
+			"interface_roles": "", "vm_gateway": "", "vm_dhcp": "",
+		}), networkmanager.KubernetesManager)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cm.InterfaceRoles).To(Equal([]string{networkmanager.InterfaceRolePrimary}))
+		Expect(cm.VMGateway).To(Equal(networkmanager.VMServiceKubernetes))
+		Expect(cm.VMDHCP).To(Equal(networkmanager.VMServiceKubernetes))
+	})
+
+	It("parses both interface roles and the fabric VM services", func() {
+		cm, err := networkmanager.ParseConfigMap(secondary(map[string]string{
+			"interface_roles": "primary,secondary",
+		}), networkmanager.KubernetesManager)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cm.InterfaceRoles).To(Equal([]string{"primary", "secondary"}))
+		Expect(cm.VMGateway).To(Equal(networkmanager.VMServiceFabric))
+		Expect(cm.VMDHCP).To(Equal(networkmanager.VMServiceFabric))
+		Expect(cm.HasInterfaceRole("primary")).To(BeTrue())
+		Expect(cm.HasInterfaceRole("secondary")).To(BeTrue())
+	})
+
+	It("reports the interface roles a registration does not declare", func() {
+		cm, err := networkmanager.ParseConfigMap(k8s(nil), networkmanager.KubernetesManager)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cm.HasInterfaceRole("secondary")).To(BeFalse())
+	})
+
+	DescribeTable("rejects a malformed property",
+		func(data map[string]string, message string) {
+			_, err := networkmanager.ParseConfigMap(k8s(data), networkmanager.KubernetesManager)
+			Expect(err).To(MatchError(message))
+		},
+		Entry("unknown interface role", map[string]string{"interface_roles": "extra"},
+			`ConfigMap osac-operator/network-manager-cudn-evpn: unknown interface role "extra"`),
+		Entry("repeated interface role", map[string]string{"interface_roles": "primary,primary"},
+			`ConfigMap osac-operator/network-manager-cudn-evpn: interface_roles has an empty or repeated value "primary"`),
+		Entry("empty interface role", map[string]string{"interface_roles": "primary,"},
+			`ConfigMap osac-operator/network-manager-cudn-evpn: interface_roles has an empty or repeated value ""`),
+		Entry("unknown vm_gateway", map[string]string{"vm_gateway": "ovn"},
+			`ConfigMap osac-operator/network-manager-cudn-evpn: vm_gateway "ovn" must be kubernetes or fabric`),
+		Entry("unknown vm_dhcp", map[string]string{"vm_dhcp": "ovn"},
+			`ConfigMap osac-operator/network-manager-cudn-evpn: vm_dhcp "ovn" must be kubernetes or fabric`),
+	)
+
+	It("rejects the new keys on a Fabric Manager registration", func() {
+		_, err := networkmanager.ParseConfigMap(fabric(map[string]string{"vm_gateway": "fabric"}),
+			networkmanager.FabricManager)
+		Expect(err).To(MatchError(
+			`ConfigMap osac-operator/network-manager-acme-fabric: unknown data key "vm_gateway" for a fabric manager registration`))
+	})
+
+	It("rejects vm_dhcp as a capability on a Fabric Manager", func() {
+		_, err := networkmanager.ParseConfigMap(fabric(map[string]string{"capabilities": "vm_dhcp"}),
+			networkmanager.FabricManager)
+		Expect(err).To(MatchError(
+			`ConfigMap osac-operator/network-manager-acme-fabric: unknown capability "vm_dhcp"`))
+	})
+
+	It("rejects vm_dhcp as a capability on a Kubernetes Manager", func() {
+		_, err := networkmanager.ParseConfigMap(k8s(map[string]string{"capabilities": "vm_dhcp"}),
+			networkmanager.KubernetesManager)
+		Expect(err).To(MatchError(
+			`ConfigMap osac-operator/network-manager-cudn-evpn: unknown capability "vm_dhcp"`))
+	})
+})
+
+var _ = Describe("Resolve with a secondary Kubernetes Manager", func() {
+	It("records the secondary manager and its VM services", func() {
+		res, err := resolveSecondary("openperouter_evpn", fabric(nil), k8s(nil), secondary(nil))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Kubernetes.Name).To(Equal("cudn_evpn"))
+		Expect(res.Kubernetes.VMGateway).To(Equal(networkmanager.VMServiceKubernetes))
+		Expect(res.SecondaryKubernetes.Name).To(Equal("openperouter_evpn"))
+		Expect(res.SecondaryKubernetes.AnsibleRole).To(Equal("osac.templates.openperouter_evpn"))
+		Expect(res.SecondaryKubernetes.VMGateway).To(Equal(networkmanager.VMServiceFabric))
+		Expect(res.SecondaryKubernetes.VMDHCP).To(Equal(networkmanager.VMServiceFabric))
+		Expect(res.NetworkType).To(Equal("evpn"))
+	})
+
+	It("leaves the secondary manager unset without secondary_k8s_manager", func() {
+		res, err := resolveSecondary("", fabric(nil), k8s(nil), secondary(nil))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.SecondaryKubernetes).To(BeNil())
+	})
+
+	It("selects one registration for both roles", func() {
+		both := secondary(map[string]string{"name": "cudn_evpn", "ansible_role": "osac.templates.cudn_evpn",
+			"interface_roles": "primary,secondary", "vm_gateway": "kubernetes", "vm_dhcp": "kubernetes"})
+		res, err := resolveSecondary("cudn_evpn", fabric(nil), both)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Kubernetes.Name).To(Equal("cudn_evpn"))
+		Expect(res.SecondaryKubernetes.Name).To(Equal("cudn_evpn"))
+	})
+
+	DescribeTable("SecurityGroupICMP requires every selected manager",
+		func(secondaryCapabilities string, want bool) {
+			res, err := resolveSecondary("openperouter_evpn",
+				fabric(map[string]string{"capabilities": "security_group_icmp"}),
+				k8s(map[string]string{"capabilities": "security_group_icmp"}),
+				secondary(map[string]string{"capabilities": secondaryCapabilities}))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.SecurityGroupICMP()).To(Equal(want))
+		},
+		Entry("the secondary manager declares it", "security_group_icmp", true),
+		Entry("the secondary manager does not declare it", "", false),
+	)
+
+	DescribeTable("fails with the reason",
+		func(sel networkmanager.Selection, message string, objs ...client.Object) {
+			_, err := resolveSelection(sel, objs...)
+			Expect(err).To(MatchError(message))
+		},
+		Entry("secondary_k8s_manager without k8s_manager",
+			networkmanager.Selection{FabricManager: "acme_fabric", SecondaryK8sManager: "openperouter_evpn"},
+			`secondary_k8s_manager "openperouter_evpn" needs k8s_manager`,
+			fabric(nil), secondary(nil)),
+		Entry("secondary_k8s_manager without fabric_manager",
+			networkmanager.Selection{K8sManager: "cudn_evpn", SecondaryK8sManager: "openperouter_evpn"},
+			`secondary_k8s_manager "openperouter_evpn" needs a fabric_manager`,
+			k8s(nil), secondary(nil)),
+		Entry("k8s_manager without the primary interface role",
+			networkmanager.Selection{FabricManager: "acme_fabric", K8sManager: "cudn_evpn",
+				SecondaryK8sManager: "openperouter_evpn"},
+			`Kubernetes Manager "cudn_evpn" does not list interface role primary`,
+			fabric(nil), k8s(map[string]string{"interface_roles": "secondary"}), secondary(nil)),
+		Entry("secondary_k8s_manager without the secondary interface role",
+			networkmanager.Selection{FabricManager: "acme_fabric", K8sManager: "cudn_evpn",
+				SecondaryK8sManager: "openperouter_evpn"},
+			`Kubernetes Manager "openperouter_evpn" does not list interface role secondary`,
+			fabric(nil), k8s(nil), secondary(map[string]string{"interface_roles": "primary"})),
+		Entry("secondary manager outside osac.*",
+			networkmanager.Selection{FabricManager: "acme_fabric", K8sManager: "cudn_evpn",
+				SecondaryK8sManager: "openperouter_evpn"},
+			`Kubernetes Manager "openperouter_evpn": ansible_role "acme.network.openperouter" must be in an osac.* collection`,
+			fabric(nil), k8s(nil), secondary(map[string]string{"ansible_role": "acme.network.openperouter"})),
+		Entry("secondary manager without network_type",
+			networkmanager.Selection{FabricManager: "acme_fabric", K8sManager: "cudn_evpn",
+				SecondaryK8sManager: "openperouter_evpn"},
+			`Kubernetes Manager "openperouter_evpn" has no network_type`,
+			fabric(nil), k8s(nil), secondary(map[string]string{"network_type": "<delete>"})),
+		Entry("bad interface_roles on the primary manager",
+			networkmanager.Selection{FabricManager: "acme_fabric", K8sManager: "cudn_evpn"},
+			`ConfigMap osac-operator/network-manager-cudn-evpn: unknown interface role "extra"`,
+			fabric(nil), k8s(map[string]string{"interface_roles": "extra"})),
+	)
+
+	It("does not check the Fabric Manager's DHCP support for a manager that needs fabric DHCP", func() {
+		res, err := resolveSecondary("openperouter_evpn", fabric(nil), k8s(nil), secondary(nil))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.SecondaryKubernetes.VMDHCP).To(Equal(networkmanager.VMServiceFabric))
+	})
 })

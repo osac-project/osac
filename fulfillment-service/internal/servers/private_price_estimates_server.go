@@ -139,6 +139,7 @@ func (b *PrivatePriceEstimatesServerBuilder) Build() (*PrivatePriceEstimatesServ
 	}, nil
 }
 
+// priceEstimateComponent is one priced line of an estimate: the pricing request and the response description.
 type priceEstimateComponent struct {
 	request     pricing.ComponentRequest
 	description string
@@ -249,6 +250,8 @@ func (s *PrivatePriceEstimatesServer) connectedBillingAccount(ctx context.Contex
 	return account, nil, nil
 }
 
+// ensureProjectVisible allows an empty project; otherwise the project must be visible to tenantID, and a failed
+// visibility lookup is reported as INTERNAL.
 func (s *PrivatePriceEstimatesServer) ensureProjectVisible(ctx context.Context, tenantID, project string) error {
 	if project == "" {
 		return nil
@@ -263,6 +266,8 @@ func (s *PrivatePriceEstimatesServer) ensureProjectVisible(ctx context.Context, 
 	return nil
 }
 
+// computeCatalogItem resolves the reference by id or name in the tenant and project scope, and reports a hidden
+// item as NOT_FOUND.
 func (s *PrivatePriceEstimatesServer) computeCatalogItem(ctx context.Context, tenantID, project string,
 	reference *privatev1.ComputeInstanceCatalogItemReference) (*privatev1.ComputeInstanceCatalogItem, error) {
 	if reference == nil || (reference.GetId() == "" && reference.GetName() == "") {
@@ -281,6 +286,8 @@ func (s *PrivatePriceEstimatesServer) computeCatalogItem(ctx context.Context, te
 	return item, nil
 }
 
+// clusterCatalogItem resolves the reference by id or name in the tenant and project scope, and reports a hidden
+// item as NOT_FOUND.
 func (s *PrivatePriceEstimatesServer) clusterCatalogItem(ctx context.Context, tenantID, project string,
 	reference *privatev1.ClusterCatalogItemReference) (*privatev1.ClusterCatalogItem, error) {
 	if reference == nil || (reference.GetId() == "" && reference.GetName() == "") {
@@ -299,12 +306,16 @@ func (s *PrivatePriceEstimatesServer) clusterCatalogItem(ctx context.Context, te
 	return item, nil
 }
 
+// visibleCatalogItem reports whether item is published, not soft-deleted, and owned by tenantID or by the
+// shared tenant.
 func visibleCatalogItem(item catalogItem, tenantID string) bool {
 	metadata := item.GetMetadata()
 	return metadata != nil && !metadata.HasDeletionTimestamp() && item.GetPublished() &&
 		(metadata.GetTenant() == tenantID || metadata.GetTenant() == auth.SharedTenant)
 }
 
+// visibleCatalogItemError maps INVALID_ARGUMENT errors whose message contains "must belong" or "has been deleted"
+// to NOT_FOUND, so a hidden item is indistinguishable from a missing one.
 func visibleCatalogItemError(err error) error {
 	if status.Code(err) == codes.InvalidArgument {
 		message := status.Convert(err).Message()
@@ -315,6 +326,8 @@ func visibleCatalogItemError(err error) error {
 	return err
 }
 
+// computeInstanceComponents yields the instance-type component, then a size component per additional disk and a
+// storage-tier component for each disk that names a tier.
 func (s *PrivatePriceEstimatesServer) computeInstanceComponents(ctx context.Context, tenantID, project string,
 	selection *privatev1.ComputeInstancePriceEstimate) ([]priceEstimateComponent, error) {
 	if selection == nil {
@@ -367,6 +380,7 @@ func (s *PrivatePriceEstimatesServer) computeInstanceComponents(ctx context.Cont
 	return components, nil
 }
 
+// clusterComponents yields a node-count and a worker-type component for each node set, in name order.
 func (s *PrivatePriceEstimatesServer) clusterComponents(ctx context.Context, tenantID, project string,
 	selection *privatev1.ClusterPriceEstimate) ([]priceEstimateComponent, error) {
 	if selection == nil {
@@ -426,6 +440,7 @@ func (s *PrivatePriceEstimatesServer) clusterComponents(ctx context.Context, ten
 	return components, nil
 }
 
+// newEstimateComponent builds the component for one dimension; values are the attributes its rate is matched on.
 func newEstimateComponent(service, dimension, description string, values map[string]string) priceEstimateComponent {
 	return priceEstimateComponent{
 		request:     pricing.ComponentRequest{Service: service, Dimension: dimension, Values: values},
@@ -433,6 +448,8 @@ func newEstimateComponent(service, dimension, description string, values map[str
 	}
 }
 
+// priceEstimateResolutionError maps a non-current result to FAILED_PRECONDITION: the first unavailable or ambiguous
+// component keeps a currency or rate-shape reason (else coverage unavailable), and gaps alone give coverage gap.
 func priceEstimateResolutionError(result pricing.Result) error {
 	for _, component := range result.Components {
 		if component.State != pricing.StateUnavailable && component.State != pricing.StateAmbiguous {

@@ -40,12 +40,13 @@ message PriceEstimateConfiguration {
     // A selected CaaS catalog item and its explicit node-set values.
     ClusterPriceEstimate cluster = 3;
 
-    // BMaaS is not priced in this increment.
+    // Bare-metal instance selection. Estimates are not available for it: a request that sets this field fails with
+    // INVALID_ARGUMENT and reason UNSUPPORTED_SERVICE.
     google.protobuf.Empty bare_metal_instance = 4;
   }
 }
 
-// VMaaS selection. Non-billable configuration fields are intentionally omitted.
+// A VMaaS catalog item and the billable values the caller chose for it.
 message ComputeInstancePriceEstimate {
   // Visible VMaaS catalog item used for the estimate.
   ComputeInstanceCatalogItemReference catalog_item = 1 [(buf.validate.field).required = true];
@@ -57,7 +58,7 @@ message ComputeInstancePriceEstimate {
   repeated ComputeInstanceDisk additional_disks = 3;
 }
 
-// CaaS selection.
+// A CaaS catalog item and the node sets the caller chose for it.
 message ClusterPriceEstimate {
   // Visible CaaS catalog item used for the estimate.
   ClusterCatalogItemReference catalog_item = 1 [(buf.validate.field).required = true];
@@ -77,7 +78,7 @@ message PriceEstimateComponent {
   // Provider-supplied rate amount, preserved as a decimal string.
   string rate_amount = 3 [(buf.validate.field).string.min_len = 1];
 
-  // OSAC treats provider rates as per-second rates; this value is always second.
+  // Time unit that rate_amount applies to. Always `second`.
   string rate_unit = 4 [(buf.validate.field).string.const = "second"];
 
   // OSAC-derived hourly equivalent: rate_amount multiplied by 3600.
@@ -90,7 +91,7 @@ message PriceEstimateComponent {
 enum PriceEstimateStatus {
   PRICE_ESTIMATE_STATUS_UNSPECIFIED = 0;
   PRICE_ESTIMATE_STATUS_CURRENT = 1;
-  PRICE_ESTIMATE_STATUS_STALE = 2;
+  reserved 2;
 }
 
 // A prospective recurring estimate. It is not a provider quote or charge.
@@ -107,6 +108,7 @@ message PriceEstimate {
   // Sum of component monthly amounts, using OSAC's fixed 730-hour month.
   string monthly_amount = 4 [(buf.validate.field).string.min_len = 1];
 
-  // CURRENT is the only status returned by a successful estimate.
+  // Freshness of the estimate. CURRENT means the rates were read from the billing provider for this request. A request
+  // that cannot be priced fails with an error instead of returning an estimate.
   PriceEstimateStatus status = 5 [(buf.validate.field).enum.defined_only = true];
 }

@@ -53,7 +53,8 @@ Release-source cross-check only: the `osac/v0.6.0` source resolves to the releas
 
 The unauthenticated `git://` reference above is for the disconnected reference
 installation. For production, use the site's internal GitLab or Gitea over
-HTTPS with a read-only project access token or deploy key. Do not expose an
+HTTPS with a read-only project access token. Use a read-only deploy key only
+when the source is SSH; deploy keys do not authenticate HTTPS. Do not expose an
 unauthenticated Git listener in production.
 
 TLS trust for the Git clone is consumed by the AAP **control-plane execution
@@ -79,16 +80,35 @@ If GitLab uses a private CA:
    the control-plane execution environment. This is an AAP administrator
    action; the 0.6.0 chart does not expose a control-plane EE or SCM CA value.
 
-3. Verify from the controller task pod before accepting project sync, where
-   `$OSAC_NAMESPACE` is the release namespace from the prerequisites:
+Before handoff, do not use an unauthenticated `git ls-remote` for a private
+repository. The Git administrator supplies a protected authenticated fetch
+result for `AAP_COMMIT` from the approved consumer context. If the read-only
+credential is configured only inside AAP, record the handoff as conditional and
+complete the check with the post-install project update below.
 
-   ```bash
-   oc -n "$OSAC_NAMESPACE" exec deploy/osac-aap-controller-task -- \
-     git ls-remote "https://gitlab.example.com/osac.git"
-   ```
+At post-install acceptance, after the AAP instance exists, verify the source
+and TLS trust with an authenticated Controller project update, not an
+unauthenticated `git ls-remote`:
 
-   `x509: certificate signed by unknown authority` means the control-plane EE
-   does not trust the GitLab CA. Do not disable verification to pass the check.
+- Trigger a project update for the configured AAP project from the Controller
+  UI or API.
+- Require the update to complete successfully and its revision to equal
+  `AAP_COMMIT`.
+- Inspect the project-update output for `x509: certificate signed by unknown
+  authority` or authentication errors. The update runs in the control-plane
+  EE, so a successful revision proves both the source credential and the CA
+  trust.
+
+For a CA-only precheck, the AAP administrator can run this inside the actual
+control-plane EE container selected from the installed AAP instance:
+
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://gitlab.example.com
+```
+
+Select the control-plane EE container/image explicitly; do not assume the
+first container in the task Pod is the EE. Do not disable verification or
+place the token in the URL or shared logs.
 
 SCM credentials are also out-of-band: the 0.6.0 `aap.configAsCode` schema
 exposes only `projectGitUri`/`projectGitBranch`, not a token, SSH key or CA
@@ -117,6 +137,10 @@ git -C "$scratch" init -q
 git -C "$scratch" fetch git://<bastion-internal-ip>:9418/osac.git "$AAP_COMMIT"
 ```
 
+For a production HTTPS source, use the authenticated AAP project-update check
+above instead of this scratch-repo `git://` fetch. An unauthenticated
+`git ls-remote` cannot authenticate a private repository.
+
 A shallow bare clone rejects the fetch with `shallow roots are not allowed to
 be updated` even when the commit object is present locally. Publish a complete
 repository, not a shallow mirror. For `git daemon`, set
@@ -143,7 +167,7 @@ The OSAC persona inserts the returned URL into `aap.configAsCode.projectGitUri` 
 
 The delivery gate is a manual evidence gate. It validates only; it never configures the Git service/firewall or changes the source ref. Any temporary cluster probe requires explicit approval and UID-scoped cleanup.
 
-Accept the handoff only after chart/provenance, complete-tree, and cluster-workload fetch/advertised-ref verification agree on the exact commit. A bastion-only check or raw log line is insufficient. Keep endpoints, credentials, and raw logs private; retain the fixed failure class, duration, and run correlation for diagnosis.
+Accept the handoff only after chart/provenance, complete-tree, and cluster-workload fetch/advertised-ref verification agree on the exact commit. For a production HTTPS source, the pre-handoff evidence is the Git administrator's protected authenticated fetch of `AAP_COMMIT` from the approved consumer context. If the read-only credential exists only in AAP, mark the handoff conditional and accept the source only after the post-install project update revision equals `AAP_COMMIT`. An unauthenticated `git ls-remote` is not a private-repository check. A bastion-only check or raw log line is insufficient. Keep endpoints, credentials, and raw logs private; retain the fixed failure class, duration, and run correlation for diagnosis.
 
 Worked flow: the persona supplies the chart-derived commit/ref; the Git administrator stages the full repository and returns the approved URL plus auth/network confirmation. The persona validates delivery, updates the two values and checkpoints, then starts `operators.md`; that guide rechecks source readiness at entry/final acceptance. Actual AAP project synchronization and synchronized revision remain post-install acceptance, not this preflight result.
 

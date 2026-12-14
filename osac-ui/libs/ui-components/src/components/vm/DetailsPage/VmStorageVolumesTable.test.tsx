@@ -67,9 +67,12 @@ describe('VmStorageVolumesTable', () => {
   });
 
   it('falls back to the Volume ID when the Volume has no name', async () => {
-    renderWithProviders(<VmStorageVolumesTable volumes={[makeVolumeEntry('boot', 'vol-unnamed')]} />, {
-      apiFixtures: { volumes: [makeVolume({ id: 'vol-unnamed', sizeGib: 40n })] },
-    });
+    renderWithProviders(
+      <VmStorageVolumesTable volumes={[makeVolumeEntry('boot', 'vol-unnamed')]} />,
+      {
+        apiFixtures: { volumes: [makeVolume({ id: 'vol-unnamed', sizeGib: 40n })] },
+      },
+    );
 
     expect(await screen.findByRole('cell', { name: 'vol-unnamed' })).toBeInTheDocument();
     expect(await screen.findByText('40 GiB')).toBeInTheDocument();

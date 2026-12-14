@@ -482,7 +482,8 @@ Common failures:
 | A tier has no StorageClass, and `ClusterStorageReady=False` with message `tier "<tier>" has no StorageClass` | The storage job failed for that tier's backend | CSP: read the `osac-create-tenant-cluster-storage` job output in AAP |
 | Storage job fails at "Fail if the CSIDriver object is absent" | The CSI driver is not on the hosted cluster | CSP: check `CSIDriverReady` |
 | Claim Pending, `ProvisioningFailed` with `InvalidArgument` naming the tenant | The StorageClass names a tenant other than the cluster's | Tenant: use the StorageClass OSAC created |
-| Claim Pending, `ProvisioningFailed` with `NotFound: volume provisioning failed` | The tier does not exist or cannot be provisioned. The claim event does not say which | CSP: check the Volume on the hub |
+| Claim Pending, `ProvisioningFailed` with `NotFound: storage tier "<tier>" not found` | The StorageClass names a tier that does not exist in OSAC | Tenant: use a StorageClass that OSAC created. CSP if that one fails too: check that the tier still exists |
+| Claim Pending, `ProvisioningFailed` with `volume provisioning failed` | OSAC refused the volume, for example over quota, or the backend could not create it. The claim event does not say which | CSP: check the Volume on the hub. If there is none, read the log of that cluster's OSAC CSI controller |
 | Pod stuck, `FailedMount` with `connection refused` on a `csi.vast.vastdata.com-nfs` socket | The VAST NFS node plugin is not running on that worker | Tenant: `oc -n osac-csi get daemonset`. CSP if it stays down |
 | Pod stuck, `FailedMount` with `Unavailable`, "storage endpoint is not reachable" | The worker cannot reach or resolve the mount address | CSP: fix routing or DNS. See [driver troubleshooting](../../../osac-csi-driver/README.md#troubleshooting) |
 

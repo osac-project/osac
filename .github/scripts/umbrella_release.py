@@ -76,7 +76,8 @@ def pin_image_digests(references: list[str], resolve: Callable[[str], str] = res
         if DIGEST_REF.search(reference):
             pinned.add(reference)
             continue
-        image_repository(reference)
+        # Validation-only call; the parsed repository is not used below.
+        _ = image_repository(reference)
         digest = resolve(reference)
         if not DIGEST.fullmatch(digest):
             raise ValueError(f"resolver returned an invalid digest for {reference}: {digest!r}")
@@ -313,8 +314,8 @@ if __name__ == "__main__":
     )
     arguments = parser.parse_args()
     images = Path(os.environ.get("IMAGES", "images.txt"))
-    version = os.environ["VERSION"]
     if arguments.print_image_header:
+        version = os.environ["VERSION"]
         print(
             format_image_header(
                 source=os.environ["BASE_VERSION"],
@@ -334,13 +335,16 @@ if __name__ == "__main__":
         images.write_text("\n".join(pinned) + "\n")
         print(f"Pinned {len(pinned)} images in {images}")
     elif arguments.validate_images:
+        version = os.environ["VERSION"]
         read_image_inventory(images, version)
         print(f"Validated {images} for chart version {version}")
     elif arguments.slack_summary:
+        version = os.environ["VERSION"]
         package = Path(os.environ["PACKAGE"])
         component_versions = json.loads(os.environ["COMPONENT_VERSIONS"])
         print(slack_chart_summary(package, version, component_versions))
     else:
+        version = os.environ["VERSION"]
         package = Path(os.environ["PACKAGE"])
         component_versions = json.loads(os.environ["COMPONENT_VERSIONS"])
         publish(package, images, version, component_versions, os.environ["REPO"])

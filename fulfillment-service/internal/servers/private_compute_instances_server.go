@@ -448,6 +448,29 @@ func (s *PrivateComputeInstancesServer) resolveCreationSource(ctx context.Contex
 		"template", grpccodes.InvalidArgument)
 }
 
+// validateRestartRequest rejects new pending restart signals while the stored desired run strategy is HALTED.
+// Observed power state is ignored because it can lag behind desired intent.
+func validateRestartRequest(current, candidate *privatev1.ComputeInstance) error {
+	if current.GetSpec().GetRunStrategy() != privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED {
+		return nil
+	}
+
+	currentRestart := current.GetSpec().GetRestartRequestedAt()
+	restart := candidate.GetSpec().GetRestartRequestedAt()
+	if restart == nil || (currentRestart != nil && restart.GetSeconds() == currentRestart.GetSeconds() &&
+		restart.GetNanos() == currentRestart.GetNanos()) {
+		return nil
+	}
+
+	// Private updates may change the acknowledgment and restart signal together.
+	lastRestart := candidate.GetStatus().GetLastRestartedAt()
+	if lastRestart != nil && !restart.AsTime().After(lastRestart.AsTime()) {
+		return nil
+	}
+	return grpcstatus.Error(grpccodes.FailedPrecondition,
+		"cannot restart a compute instance with HALTED run strategy; start it before requesting a restart")
+}
+
 func (s *PrivateComputeInstancesServer) Update(ctx context.Context,
 	request *privatev1.ComputeInstancesUpdateRequest) (response *privatev1.ComputeInstancesUpdateResponse, err error) {
 	computeInstance := request.GetObject()
@@ -467,6 +490,9 @@ func (s *PrivateComputeInstancesServer) Update(ctx context.Context,
 		// and reference canonicalization. A nil mask still replaces the object.
 		if mask := request.GetUpdateMask(); mask != nil && len(mask.GetPaths()) == 0 {
 			return nil
+		}
+		if err := validateRestartRequest(current, candidate); err != nil {
+			return err
 		}
 		if updateIncludesField(request.GetUpdateMask(), "spec.instance_type") {
 			warnings, resizeNoOp, err = s.validateInstanceTypeResize(ctx, current, candidate)

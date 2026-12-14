@@ -732,6 +732,14 @@ func handleRestartComputeInstance(
 			Lock:       true,
 		}.Build())
 		if err != nil {
+			if status.Code(err) == codes.FailedPrecondition {
+				envelope := newToolError("conflict", "FailedPrecondition",
+					"The restart conflicts with the current compute instance state.", false)
+				envelope.Details = []string{
+					"If the desired run strategy is HALTED, start the instance before requesting a restart.",
+				}
+				return nil, RestartComputeInstanceOutput{}, envelope
+			}
 			return nil, RestartComputeInstanceOutput{}, safeComputeInstanceUpdateError(err)
 		}
 		updated := response.GetObject()

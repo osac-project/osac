@@ -1304,6 +1304,26 @@ var _ = Describe("handleSetComputeInstancePower", func() {
 		Expect(envelope.GRPCCode).To(Equal("Aborted"))
 	})
 
+	It("Preserves the existing precondition error for power updates", func() {
+		instances := instancesWithCurrent(7)
+		instances.updateFunc = func(
+			_ context.Context, _ *publicv1.ComputeInstancesUpdateRequest, _ ...grpc.CallOption,
+		) (*publicv1.ComputeInstancesUpdateResponse, error) {
+			return nil, status.Error(codes.FailedPrecondition, "private backend detail")
+		}
+
+		_, _, err := handleSetComputeInstancePower(createPrerequisiteClients(instances))(
+			context.Background(), requestWithToken(testRawBearerValue), SetComputeInstancePowerInput{
+				ID: "instance-1", Version: 7, Action: "start",
+			},
+		)
+		envelope := decodeToolError(err)
+		Expect(envelope.Category).To(Equal("conflict"))
+		Expect(envelope.GRPCCode).To(Equal("FailedPrecondition"))
+		Expect(envelope.Details).To(ConsistOf("Choose an available instance type with the same GPU configuration."))
+		Expect(err.Error()).ToNot(ContainSubstring("private backend detail"))
+	})
+
 	It("Rejects invalid input before the public API", func() {
 		instances := &mockComputeInstancesClient{}
 		handler := handleSetComputeInstancePower(createPrerequisiteClients(instances))
@@ -1455,6 +1475,31 @@ var _ = Describe("handleRestartComputeInstance", func() {
 		Expect(output).To(BeZero())
 		Expect(envelope.Category).To(Equal("conflict"))
 		Expect(envelope.GRPCCode).To(Equal("Aborted"))
+	})
+
+	It("Maps restart preconditions without resize advice or backend details", func() {
+		instances := instancesWithCurrent(7)
+		instances.updateFunc = func(
+			_ context.Context, _ *publicv1.ComputeInstancesUpdateRequest, _ ...grpc.CallOption,
+		) (*publicv1.ComputeInstancesUpdateResponse, error) {
+			return nil, status.Error(codes.FailedPrecondition, "private backend detail")
+		}
+
+		_, output, err := handleRestartComputeInstance(instances)(
+			context.Background(), requestWithToken(testRawBearerValue), RestartComputeInstanceInput{
+				ID: "instance-1", Version: 7,
+			},
+		)
+		envelope := decodeToolError(err)
+		Expect(output).To(BeZero())
+		Expect(envelope.Category).To(Equal("conflict"))
+		Expect(envelope.GRPCCode).To(Equal("FailedPrecondition"))
+		Expect(envelope.Retryable).To(BeFalse())
+		Expect(envelope.Details).To(ConsistOf(
+			"If the desired run strategy is HALTED, start the instance before requesting a restart.",
+		))
+		Expect(err.Error()).ToNot(ContainSubstring("GPU"))
+		Expect(err.Error()).ToNot(ContainSubstring("private backend detail"))
 	})
 
 	It("Rejects invalid input before the public API", func() {

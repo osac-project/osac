@@ -743,7 +743,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 	})
 
 	It("prices VMaaS and CaaS catalog List/Get through the configured provider", func(ctx context.Context) {
-		instanceTypeID := createCatalogItemComputeInstanceTypeFixture(ctx)
+		instanceTypeID := createComputeInstanceTypeFixture(ctx)
 		instanceType, err := privatev1.NewInstanceTypesClient(tool.InternalView().AdminConn()).Get(ctx,
 			privatev1.InstanceTypesGetRequest_builder{Id: instanceTypeID}.Build())
 		Expect(err).ToNot(HaveOccurred())
@@ -798,10 +798,10 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(assignment.GetObject().GetStatus().GetConnectionState()).To(Equal(
 			privatev1.TenantBillingAssignmentConnectionState_TENANT_BILLING_ASSIGNMENT_CONNECTION_STATE_CONNECTED))
 
-		computeTemplate := createCatalogItemComputeInstanceTemplateFixture(ctx, nil, nil)
+		computeTemplate := createComputeInstanceTemplateFixture(ctx, nil, nil)
 		computeItem := createComputeInstanceCatalogItemFixture(ctx, tool.ExternalView().AdminConn(),
 			publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: auth.SharedTenant}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: auth.SharedTenant}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: computeTemplate}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{
@@ -817,7 +817,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		}.Build(), nil)
 		clusterItem := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(),
 			publicv1.ClusterCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName(), Tenant: auth.SharedTenant}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: auth.SharedTenant}.Build(),
 				Template:  publicv1.ClusterTemplateReference_builder{Id: clusterTemplate}.Build(),
 				Published: true,
 				Fields: publicv1.ClusterCatalogItemFields_builder{
@@ -939,7 +939,7 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		_, hiddenAdminConn := createCatalogItemTenantAdminFixture(ctx)
 		hiddenItem := createComputeInstanceCatalogItemFixture(ctx, hiddenAdminConn,
 			publicv1.ComputeInstanceCatalogItem_builder{
-				Metadata:  publicv1.Metadata_builder{Name: catalogItemFixtureName()}.Build(),
+				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName()}.Build(),
 				Template:  publicv1.ComputeInstanceTemplateReference_builder{Id: computeTemplate}.Build(),
 				Published: true,
 				Fields: publicv1.ComputeInstanceCatalogItemFields_builder{

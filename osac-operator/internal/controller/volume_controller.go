@@ -126,6 +126,8 @@ type VendorCreateVolumeRequest struct {
 	// endpoint-only VAST NFS path. It is kept in memory and is never persisted in
 	// Volume status or forwarded to AAP or the guest cluster.
 	VASTNFSConfig *VASTNFSConfig
+
+	checkpointVASTBlock func(v1alpha1.VASTBlockCreateIdentity) error
 }
 
 // VendorNFSParams are the backend settings an NFS volume is created under. They
@@ -177,7 +179,8 @@ type VendorDeleteVolumeRequest struct {
 	Tenant        string
 	VendorContext map[string]string
 	// VASTNFSConfig is freshly resolved from the tier's current backend during deletion.
-	VASTNFSConfig *VASTNFSConfig
+	VASTNFSConfig   *VASTNFSConfig
+	VASTBlockCreate *v1alpha1.VASTBlockCreateIdentity
 }
 
 // VolumeReconciler reconciles Volume CRs created by the fulfillment-service
@@ -257,7 +260,7 @@ func (r *VolumeReconciler) Reconcile(ctx context.Context, req mcreconcile.Reques
 	var res ctrl.Result
 	var err error
 	if !deleting {
-		res, err = r.handleUpdate(ctx, vol)
+		res, err = r.handleUpdate(ctx, vol, oldstatus)
 	} else {
 		res, err = r.handleDelete(ctx, vol)
 	}
@@ -300,8 +303,17 @@ func (r *VolumeReconciler) updateStatusWithConflictRetry(ctx context.Context, vo
 		if current.UID != vol.UID || !current.DeletionTimestamp.IsZero() || !equality.Semantic.DeepEqual(current.Status, *observedStatus) {
 			return fmt.Errorf("volume %s changed during provisioning; reconcile again before updating status", vol.Name)
 		}
+		if desiredStatus.VASTBlockCreate != nil && (current.Annotations[osacTenantKey] != vol.Annotations[osacTenantKey] ||
+			current.Annotations[osacManagementStateAnnotation] == ManagementStateUnmanaged ||
+			current.Generation != vol.Generation || !controllerutil.ContainsFinalizer(current, osacVolumeFinalizer)) {
+			return fmt.Errorf("volume %s changed during VAST block provisioning", vol.Name)
+		}
 		current.Status = *desiredStatus
-		return r.Status().Update(ctx, current)
+		if err := r.Status().Update(ctx, current); err != nil {
+			return err
+		}
+		current.Status.DeepCopyInto(&vol.Status)
+		return nil
 	})
 }
 
@@ -317,13 +329,16 @@ func (r *VolumeReconciler) volumeReader() client.Reader {
 // handleUpdate runs on every non-deleted reconcile. It ensures the finalizer
 // is present, sets the initial phase to Progressing, and delegates to
 // handleProvisioning if the volume has not yet reached Ready.
-func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volume) (ctrl.Result, error) {
+func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volume, observedStatus *v1alpha1.VolumeStatus) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 
 	if controllerutil.AddFinalizer(vol, osacVolumeFinalizer) {
 		if err := r.Update(ctx, vol); err != nil {
 			return ctrl.Result{}, err
 		}
+	}
+	if unresolvedVASTBlockCreate(vol) {
+		return r.reconcileVASTBlockLookup(ctx, vol), nil
 	}
 
 	// Provider and protocol are stamped by the fulfillment-service in a separate
@@ -358,7 +373,7 @@ func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volum
 		return ctrl.Result{}, nil
 	}
 
-	return r.handleProvisioning(ctx, vol)
+	return r.handleProvisioning(ctx, vol, observedStatus)
 }
 
 // handleProvisioning calls the vendor provisioner to create the volume on the
@@ -368,7 +383,7 @@ func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volum
 // failure it transitions to Failed and returns nil (no retry) so the error is
 // visible in the condition; the feedback controller will sync this state to
 // the fulfillment-service.
-func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1.Volume) (ctrl.Result, error) {
+func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1.Volume, observedStatus *v1alpha1.VolumeStatus) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 
 	// No vendor provisioner configured (OSAC_VENDOR_CONTROLLERS unset). Leave the
@@ -457,7 +472,7 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		vastNFSConfig = &config
 	}
 
-	resp, err := provisioner.CreateVolume(ctx, VendorCreateVolumeRequest{
+	request := VendorCreateVolumeRequest{
 		Name:          vol.Name,
 		UID:           string(vol.UID),
 		Provider:      provider,
@@ -469,7 +484,17 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		Topology:      copyVolumeTopology(vol.Spec.Topology),
 		VendorContext: maps.Clone(vol.Status.VendorContext),
 		VASTNFSConfig: vastNFSConfig,
-	})
+	}
+	var resp VendorCreateVolumeResponse
+	if provider == storageProviderVAST && request.Protocol == v1alpha1.VolumeProtocolBlock {
+		response, res, blockErr := r.createVASTBlock(ctx, vol, observedStatus, provisioner, request)
+		if response == nil {
+			return res, blockErr
+		}
+		resp = *response
+	} else {
+		resp, err = provisioner.CreateVolume(ctx, request)
+	}
 	if err != nil {
 		if vastNFSConfig != nil && errors.Is(err, ErrVendorControllerUnreachable) {
 			// This attempt sent nothing, but a VAST NFS create only runs after its
@@ -573,7 +598,7 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 	log := ctrllog.FromContext(ctx)
 	log.Info("deleting volume")
 
-	if vol.Status.Phase == v1alpha1.VolumePhaseDeleted {
+	if vol.Status.Phase == v1alpha1.VolumePhaseDeleted && !unresolvedVASTBlockCreate(vol) {
 		if controllerutil.RemoveFinalizer(vol, osacVolumeFinalizer) {
 			if err := r.Update(ctx, vol); err != nil {
 				return ctrl.Result{}, err
@@ -592,6 +617,9 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 
 	if !controllerutil.ContainsFinalizer(vol, osacVolumeFinalizer) {
 		return ctrl.Result{}, nil
+	}
+	if unresolvedVASTBlockCreate(vol) {
+		return r.reconcileVASTBlockLookup(ctx, vol), nil
 	}
 
 	if isVASTNFSVolume(vol) && vol.Status.VendorVolumeID == "" && vastNFSCreateMayHaveReachedVendor(vol) {
@@ -651,14 +679,15 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 			apimeta.RemoveStatusCondition(&vol.Status.Conditions, string(v1alpha1.VolumeConditionVASTNFSPreparationReady))
 		}
 		err = provisioner.DeleteVolume(ctx, VendorDeleteVolumeRequest{
-			Name:           vol.Name,
-			UID:            string(vol.UID),
-			VendorVolumeID: vol.Status.VendorVolumeID,
-			Provider:       provider,
-			Protocol:       vol.Status.Protocol,
-			Tenant:         vol.GetAnnotations()[osacTenantKey],
-			VendorContext:  vol.Status.VendorContext,
-			VASTNFSConfig:  vastNFSConfig,
+			Name:            vol.Name,
+			UID:             string(vol.UID),
+			VendorVolumeID:  vol.Status.VendorVolumeID,
+			Provider:        provider,
+			Protocol:        vol.Status.Protocol,
+			Tenant:          vol.GetAnnotations()[osacTenantKey],
+			VendorContext:   vol.Status.VendorContext,
+			VASTNFSConfig:   vastNFSConfig,
+			VASTBlockCreate: vol.Status.VASTBlockCreate,
 		})
 		if err != nil {
 			if vastNFSConfig != nil {
@@ -848,6 +877,9 @@ func (r *VolumeReconciler) mapLogicalVolumeToVolume(_ context.Context, obj clien
 func deleteFailureCondition(err error) (reason, message string) {
 	if errors.Is(err, ErrVendorNFSDeletionFallbackConfig) {
 		return vastNFSReasonDeletionConfigInvalid, vastNFSDeletionFallbackConfigMessage
+	}
+	if errors.Is(err, errVASTRecoveryUnbound) {
+		return "VASTBlockOwnershipUnknown", "The original VAST block backend is unverified. Confirm volume ownership before cleanup."
 	}
 	return "VendorDeleteFailed", "Vendor volume deletion failed; see operator logs"
 }

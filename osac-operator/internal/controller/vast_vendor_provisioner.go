@@ -20,6 +20,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,7 +55,10 @@ const (
 	secretKeyVipPoolName     = "vip_pool_name"
 	secretKeyVipPoolFQDN     = "vip_pool_fqdn"
 	secretKeyTenantUIDHash   = "tenant_uid_hash"
+	secretKeyVASTTenantID    = "vast_tenant_id"
 )
+
+const vendorContextBackendIDKey = "osac.backend-id"
 
 // vastNFSDeletionFallbackConfigMessage is the fixed text reported when the
 // VAST driver's local deletion fallback has an invalid deletionViewPolicy
@@ -102,8 +107,8 @@ type vendorDialer func(ctx context.Context, endpoint string) (vendorCSIClient, f
 // VastVendorProvisioner is the production VendorProvisioner. It provisions
 // volumes by calling a vendor CSI controller (deployed per backend, e.g. the
 // VAST CSI controller) directly over gRPC, passing per-tenant credentials in
-// the CSI secrets field. Block volumes and the legacy NFS path read credentials
-// from the hub Secret "vast-tenant-config-<tenant>". Endpoint-only OSAC-managed
+// the CSI secrets field. Block volumes select the backend's labeled hub
+// Secret. Legacy NFS still uses "vast-tenant-config-<tenant>". OSAC-managed
 // NFS receives validated preparation resolved by VolumeReconciler and keeps it
 // in memory through the vendor request.
 //
@@ -125,14 +130,15 @@ type VastVendorProvisioner struct {
 	// cluster-wide secret read via its manager ClusterRole, so no extra RBAC is
 	// required.
 	reader client.Reader
-	// configNamespace is where the hub "vast-tenant-config-<tenant>" Secrets
-	// live (OSAC_STORAGE_CONFIG_NAMESPACE).
+	// configNamespace contains the backend Secrets and legacy NFS aliases
+	// (OSAC_STORAGE_CONFIG_NAMESPACE).
 	configNamespace string
 	// endpoints maps a routing key to a vendor CSI controller gRPC endpoint.
 	// Keys are "<provider>/<protocol>" (e.g. "vast/nfs"); a bare "<provider>"
 	// key is accepted for block volumes.
-	endpoints map[string]string
-	dial      vendorDialer
+	endpoints     map[string]string
+	dial          vendorDialer
+	blockRecovery *vastBlockVMS
 }
 
 // nfsVendorContextKeys lists the vendor volume_context keys the guest node
@@ -177,6 +183,9 @@ type tenantCreds struct {
 	vipPoolName  string
 	vipPoolFQDN  string
 	uidHash      string
+	backendID    string
+	secretUID    string
+	tenantID     int64
 }
 
 // CreateVolume provisions a block or NFS volume on the vendor array. It reads
@@ -204,7 +213,7 @@ func (p *VastVendorProvisioner) createBlockVolume(ctx context.Context, req Vendo
 	if err != nil {
 		return VendorCreateVolumeResponse{}, err
 	}
-	creds, err := p.readTenantCreds(ctx, req.Tenant, req.Protocol)
+	creds, err := p.readBlockCreds(ctx, req.Tenant, req.VendorContext[vendorContextBackendIDKey], "")
 	if err != nil {
 		return VendorCreateVolumeResponse{}, err
 	}
@@ -234,6 +243,25 @@ func (p *VastVendorProvisioner) createBlockVolume(ctx context.Context, req Vendo
 		Secrets: creds.csiSecrets(req.Tenant),
 	}
 	creds.applyVipPool(csiReq.Parameters)
+	if req.checkpointVASTBlock != nil {
+		identity := v1alpha1.VASTBlockCreateIdentity{
+			BackendID: creds.backendID, SecretUID: creds.secretUID, EndpointKey: vastEndpointKey(creds.vastEndpoint),
+			Tenant: csiReq.Parameters["tenant_name"], TenantID: creds.tenantID,
+			Subsystem: csiReq.Parameters["subsystem"], Name: csiReq.Name,
+			// OSAC sends no volume_group or PVC metadata. The pinned
+			// EmptyBlockVolumeBuilder uses the request name as-is in VMS.
+			ProviderName: csiReq.Name,
+			SizeBytes:    csiReq.CapacityRange.RequiredBytes,
+		}
+		if p.blockRecovery.configured(identity.BackendID) {
+			if err := p.blockRecovery.prepare(ctx, &identity, creds); err != nil {
+				return VendorCreateVolumeResponse{}, fmt.Errorf("%w: %s", errVASTBlockPrepare, err)
+			}
+		}
+		if err := req.checkpointVASTBlock(identity); err != nil {
+			return VendorCreateVolumeResponse{}, err
+		}
+	}
 
 	resp, err := cli.CreateVolume(ctx, csiReq)
 	if err != nil {
@@ -244,13 +272,16 @@ func (p *VastVendorProvisioner) createBlockVolume(ctx context.Context, req Vendo
 		return VendorCreateVolumeResponse{}, fmt.Errorf("vendor CreateVolume for %q returned no volume id", req.Name)
 	}
 
+	vendorContext := maps.Clone(csiReq.Parameters)
+	if creds.backendID != "" {
+		vendorContext[vendorContextBackendIDKey] = creds.backendID
+	}
 	return VendorCreateVolumeResponse{
 		VendorVolumeID: vol.GetVolumeId(),
 		Protocol:       string(v1alpha1.VolumeProtocolBlock),
-		// ControllerPublishVolume needs the same subsystem/tenant_name/vip_pool_* parameters
-		// CreateVolume used -- csiReq.Parameters already has exactly those, so reuse it rather than
-		// re-deriving a second copy that could drift out of sync.
-		VendorContext: csiReq.Parameters,
+		// Preserve the original attach parameters without sending the OSAC
+		// backend label as a vendor CSI create parameter.
+		VendorContext: vendorContext,
 	}, nil
 }
 
@@ -408,6 +439,17 @@ func (p *VastVendorProvisioner) DeleteVolume(ctx context.Context, req VendorDele
 			return err
 		}
 		csiSecrets = vastNFSCSISecrets(req.VASTNFSConfig)
+	} else if protocol == v1alpha1.VolumeProtocolBlock {
+		creds, err := p.boundBlockCreds(ctx, req.Tenant, req.VASTBlockCreate)
+		if err != nil {
+			return err
+		}
+		if req.VASTBlockCreate.TLSKey != "" {
+			if err := p.blockRecovery.verifyTarget(ctx, req.VASTBlockCreate, creds); err != nil {
+				return err
+			}
+		}
+		csiSecrets = creds.csiSecrets(req.Tenant)
 	} else {
 		creds, err := p.readTenantCreds(ctx, req.Tenant, protocol)
 		if err != nil {
@@ -429,6 +471,9 @@ func (p *VastVendorProvisioner) DeleteVolume(ctx context.Context, req VendorDele
 	if err != nil {
 		if grpcstatus.Code(err) == codes.NotFound {
 			return nil
+		}
+		if protocol == v1alpha1.VolumeProtocolBlock {
+			return fmt.Errorf("VAST block CSI delete failed with code %s", grpcstatus.Code(err))
 		}
 		if protocol == v1alpha1.VolumeProtocolNFS && isVastNFSDeletionFallbackConfigFailure(err) {
 			// Keep the driver detail in operator logs, but report the local
@@ -514,7 +559,12 @@ func (p *VastVendorProvisioner) readTenantCreds(ctx context.Context, tenant stri
 	if err := p.reader.Get(ctx, client.ObjectKey{Namespace: p.configNamespace, Name: name}, secret); err != nil {
 		return tenantCreds{}, fmt.Errorf("read hub secret %s/%s: %w", p.configNamespace, name, err)
 	}
+	return readVASTSecret(secret, protocol)
+}
 
+func readVASTSecret(secret *corev1.Secret, protocol v1alpha1.VolumeProtocol) (tenantCreds, error) {
+	name := client.ObjectKeyFromObject(secret)
+	tenantID, _ := strconv.ParseInt(string(secret.Data[secretKeyVASTTenantID]), 10, 64)
 	creds := tenantCreds{
 		username:     string(secret.Data[secretKeyManagerUsername]),
 		password:     string(secret.Data[secretKeyManagerPassword]),
@@ -522,22 +572,86 @@ func (p *VastVendorProvisioner) readTenantCreds(ctx context.Context, tenant stri
 		vipPoolName:  string(secret.Data[secretKeyVipPoolName]),
 		vipPoolFQDN:  string(secret.Data[secretKeyVipPoolFQDN]),
 		uidHash:      string(secret.Data[secretKeyTenantUIDHash]),
+		backendID:    secret.Labels[osacStorageBackendIDLabel],
+		secretUID:    string(secret.UID),
+		tenantID:     tenantID,
 	}
 	if creds.username == "" || creds.password == "" {
-		return tenantCreds{}, fmt.Errorf("hub secret %s/%s missing manager credentials", p.configNamespace, name)
+		return tenantCreds{}, fmt.Errorf("hub secret %s missing manager credentials", name)
 	}
 	if creds.vastEndpoint == "" {
-		return tenantCreds{}, fmt.Errorf("hub secret %s/%s missing %s", p.configNamespace, name, secretKeyVastEndpoint)
+		return tenantCreds{}, fmt.Errorf("hub secret %s missing %s", name, secretKeyVastEndpoint)
 	}
 	if protocol == v1alpha1.VolumeProtocolNFS {
 		return creds, nil
 	}
 	if creds.vipPoolName == "" && creds.vipPoolFQDN == "" {
-		return tenantCreds{}, fmt.Errorf("hub secret %s/%s missing a VIP pool (%s or %s)",
-			p.configNamespace, name, secretKeyVipPoolName, secretKeyVipPoolFQDN)
+		return tenantCreds{}, fmt.Errorf("hub secret %s missing a VIP pool (%s or %s)", name, secretKeyVipPoolName, secretKeyVipPoolFQDN)
 	}
 	if creds.uidHash == "" {
-		return tenantCreds{}, fmt.Errorf("hub secret %s/%s missing %s", p.configNamespace, name, secretKeyTenantUIDHash)
+		return tenantCreds{}, fmt.Errorf("hub secret %s missing %s", name, secretKeyTenantUIDHash)
+	}
+	return creds, nil
+}
+
+// Block accepts the legacy and new backend Secret prefixes by labels. The
+// tenant-wide alias is never evidence of a backend, including transitional
+// aliases that still carry tenant/provider labels.
+func (p *VastVendorProvisioner) readBlockCreds(ctx context.Context, tenant, backendID, secretUID string) (tenantCreds, error) {
+	if tenant == "" {
+		return tenantCreds{}, errors.New("volume has no tenant annotation; cannot select VAST block credentials")
+	}
+	selector := client.MatchingLabels{osacTenantKey: tenant, osacStorageProviderLabel: storageProviderVAST}
+	if backendID != "" {
+		selector[osacStorageBackendIDLabel] = backendID
+	}
+	secrets := &corev1.SecretList{}
+	if err := p.reader.List(ctx, secrets, client.InNamespace(p.configNamespace), selector, client.Limit(100)); err != nil {
+		return tenantCreds{}, errors.New("could not list VAST block backend Secrets")
+	}
+	if secrets.Continue != "" || len(secrets.Items) > 100 {
+		return tenantCreds{}, errors.New("VAST block backend Secret selection exceeded its lookup limit")
+	}
+	var match *corev1.Secret
+	for i := range secrets.Items {
+		secret := &secrets.Items[i]
+		if secret.Name == "vast-tenant-config-"+tenant || secret.Labels[osacPrefix+"/storage-config-alias"] == "true" ||
+			(secretUID != "" && (string(secret.UID) != secretUID || secret.Labels[osacStorageBackendIDLabel] != "")) {
+			continue
+		}
+		if match != nil {
+			return tenantCreds{}, errors.New("multiple VAST block backend Secrets match the volume")
+		}
+		match = secret
+	}
+	if match == nil {
+		return tenantCreds{}, errors.New("no VAST block backend Secret matches the volume")
+	}
+	creds, err := readVASTSecret(match, v1alpha1.VolumeProtocolBlock)
+	if err != nil {
+		return tenantCreds{}, err
+	}
+	if creds.backendID == "" && creds.secretUID == "" {
+		return tenantCreds{}, errors.New("VAST block backend Secret has no backend label or UID")
+	}
+	creds.vastEndpoint, err = vastVMSAuthority(creds.vastEndpoint)
+	return creds, err
+}
+
+func (p *VastVendorProvisioner) boundBlockCreds(ctx context.Context, tenant string, identity *v1alpha1.VASTBlockCreateIdentity) (tenantCreds, error) {
+	if identity == nil || identity.Tenant != tenant || (identity.BackendID == "" && identity.SecretUID == "") {
+		return tenantCreds{}, errVASTRecoveryUnbound
+	}
+	secretUID := ""
+	if identity.BackendID == "" {
+		secretUID = identity.SecretUID
+	}
+	creds, err := p.readBlockCreds(ctx, tenant, identity.BackendID, secretUID)
+	if err != nil {
+		return tenantCreds{}, err
+	}
+	if vastEndpointKey(creds.vastEndpoint) != identity.EndpointKey || creds.tenantID != identity.TenantID {
+		return tenantCreds{}, errors.New("VAST block backend Secret no longer points to the original endpoint and tenant")
 	}
 	return creds, nil
 }

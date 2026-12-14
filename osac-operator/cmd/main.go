@@ -93,7 +93,9 @@ const (
 	// envVendorControllers maps provider identifiers to vendor CSI controller
 	// gRPC endpoints, comma-separated (e.g.
 	// "vast=vast-csi-controller.osac-csi-backends.svc:50051").
-	envVendorControllers = "OSAC_VENDOR_CONTROLLERS"
+	envVendorControllers       = "OSAC_VENDOR_CONTROLLERS"
+	envVASTBlockRecoveryRoutes = "OSAC_VAST_BLOCK_RECOVERY_ROUTES"
+	envVASTBlockRecoveryCAFile = "OSAC_VAST_BLOCK_RECOVERY_CA_FILE"
 	// defaultStorageConfigNamespace mirrors the osac-aap/storage controller
 	// default used when OSAC_STORAGE_CONFIG_NAMESPACE is unset
 	defaultStorageConfigNamespace = "osac-system"
@@ -1034,7 +1036,9 @@ func newVendorProvisionerRegistry(
 	}
 	registry["vast"] = provisioner
 
-	return registry, nil
+	return registry, provisioner.ConfigureBlockRecovery(
+		os.Getenv(envVASTBlockRecoveryRoutes), os.Getenv(envVASTBlockRecoveryCAFile),
+	)
 }
 
 func vastVendorControllerEndpoints(endpoints map[string]string) map[string]string {

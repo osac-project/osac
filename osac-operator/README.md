@@ -156,6 +156,44 @@ Any route from the chart, including this default, replaces an
 `OSAC_VENDOR_CONTROLLERS` value in the config Secret. Before enabling
 `csiInstall`, move the routes from the Secret to `vendorControllers`.
 
+### Read-only VAST block recovery
+
+The operator writes the selected VAST block backend, CSI request name and
+exact VMS volume name to Volume status before sending CSI `CreateVolume`.
+Block lookup uses labeled
+backend Secrets in `OSAC_STORAGE_CONFIG_NAMESPACE`. A tenant-wide alias is
+excluded. A recorded backend or a single tier association selects the
+backend. Without either, lookup requires a unique eligible Secret. A tier
+with multiple associations is ambiguous. An older checkpoint with only the
+backend ID keeps the create and deletion guard. Cleanup of an older block
+Volume requires evidence of its original backend binding.
+
+To enable direct VMS lookup for a backend, set
+`OSAC_VAST_BLOCK_RECOVERY_ROUTES` in the operator's existing configuration
+Secret to comma-separated `backend-id=host[:port]` entries. Use the VMS
+**management** endpoint in the backend Secret. The CSI Service route and
+storage data VIP are separate, and neither grants the operator pod access to
+VMS. The operator needs DNS and HTTPS egress to the approved management host.
+This setting does not provision a route or alter network policy.
+
+The operator checks the server name and TLS chain using system roots. For a
+private CA, set `OSAC_VAST_BLOCK_RECOVERY_CA_FILE` to a mounted PEM file.
+The existing operator CA mount at `/etc/ca-bundle/bundle.pem` is suitable
+when it contains the VMS CA. There is no verification opt-out. Only routes
+listed here receive direct VMS requests. For those routes, the operator verifies
+the tenant's block view before CSI create and records its VMS identity, an
+endpoint digest and the TLS public-key fingerprint. Recovery sends credentials
+only to the approved origin with the recorded TLS key. It checks the recorded
+view again before looking up the volume.
+
+After an uncertain create, the operator uses GET requests against the
+original VMS target. `VASTBlockPresenceVerified` means that VMS reports a
+single record matching the original name, view and requested size in the
+bound tenant. The Volume keeps its finalizer and its CSI handle stays unset
+while the original create outcome is uncertain. An empty or incomplete
+lookup also retains the finalizer. Volumes created without a verified VMS
+target require manual investigation if their create outcome is uncertain.
+
 ### Namespaces
 
 - `OSAC_CLUSTER_ORDER_NAMESPACE` — namespace for ClusterOrder resources

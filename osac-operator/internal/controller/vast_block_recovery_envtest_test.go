@@ -1,0 +1,250 @@
+/*
+Copyright 2026 Red Hat Inc.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"errors"
+
+	csi "github.com/container-storage-interface/spec/lib/go/csi"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
+	mcreconcile "sigs.k8s.io/multicluster-runtime/pkg/reconcile"
+
+	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+)
+
+type vastBlockStatusFault struct {
+	client.Client
+	dropPin bool
+}
+
+func (c vastBlockStatusFault) Status() client.SubResourceWriter {
+	return vastBlockStatusFaultWriter{SubResourceWriter: c.Client.Status(), dropPin: c.dropPin}
+}
+
+type vastBlockStatusFaultWriter struct {
+	client.SubResourceWriter
+	dropPin bool
+}
+
+func (w vastBlockStatusFaultWriter) Update(ctx context.Context, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+	vol := obj.(*v1alpha1.Volume)
+	if vol.Status.Phase == v1alpha1.VolumePhaseReady {
+		return errors.New("simulated lost final status write")
+	}
+	if w.dropPin {
+		vol.Status.VASTBlockCreate = nil
+	}
+	return w.SubResourceWriter.Update(ctx, obj, opts...)
+}
+
+var _ = Describe("VAST block controller recovery", func() {
+	DescribeTable("keeps checkpointed requests read-only after an uncertain result", func(failure string) {
+		ctx := context.Background()
+		fixture := startVASTBlockFixture(GinkgoT())
+		vol := &v1alpha1.Volume{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "pvc-1", Namespace: "default", Annotations: map[string]string{osacTenantKey: "acme"},
+			},
+			Spec: v1alpha1.VolumeSpec{
+				StorageTier: "gold", SizeGiB: 1, AccessMode: v1alpha1.VolumeAccessModeReadWriteOnce,
+			},
+		}
+		Expect(k8sClient.Create(ctx, vol)).To(Succeed())
+		key := client.ObjectKeyFromObject(vol)
+		DeferCleanup(func() {
+			current := &v1alpha1.Volume{}
+			if err := k8sClient.Get(ctx, key, current); apierrors.IsNotFound(err) {
+				return
+			} else {
+				Expect(err).NotTo(HaveOccurred())
+			}
+			current.Finalizers = nil
+			Expect(client.IgnoreNotFound(k8sClient.Update(ctx, current))).To(Succeed())
+			Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, current))).To(Succeed())
+		})
+		vol.Status.Provider, vol.Status.Protocol = storageProviderVAST, v1alpha1.VolumeProtocolBlock
+		Expect(k8sClient.Status().Update(ctx, vol)).To(Succeed())
+		primary := backendBlockSecret("be-001", fixture.host)
+		primary.Namespace = vol.Namespace
+		primary.UID = ""
+		Expect(k8sClient.Create(ctx, primary)).To(Succeed())
+		DeferCleanup(func() error { return client.IgnoreNotFound(k8sClient.Delete(ctx, primary)) })
+
+		request := mcreconcile.Request{Request: reconcile.Request{NamespacedName: key}}
+		tier := privatev1.StorageTier_builder{
+			Metadata: privatev1.Metadata_builder{Name: "gold"}.Build(),
+			Spec: privatev1.StorageTierSpec_builder{
+				Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_BLOCK,
+				Backends: []*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: "be-001"}.Build()},
+			}.Build(),
+		}.Build()
+		tiers := &preparationTestTiers{items: []*privatev1.StorageTier{tier}}
+		current := &v1alpha1.Volume{}
+		first := &fakeCSIClient{
+			createResp: &csi.CreateVolumeResponse{Volume: &csi.Volume{VolumeId: "pvc-1"}},
+			onCreate: func() {
+				Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+				Expect(current.Status.VASTBlockCreate).NotTo(BeNil())
+				Expect(current.Status.VASTBlockCreate.ViewID).To(Equal(int64(70)))
+				Expect(current.Status.VASTBlockCreate.Name).To(Equal("pvc-1"))
+				Expect(current.Status.VASTBlockCreate.ProviderName).To(Equal("pvc-1"))
+				Expect(current.Status.VASTBlockCreate.BackendID).To(Equal("be-001"))
+				Expect(current.Status.VendorVolumeID).To(BeEmpty())
+				Expect(current.Status.VendorContext).To(BeEmpty())
+			},
+		}
+		writer := k8sClient
+		switch failure {
+		case "provider":
+			first.createErr = grpcstatus.Error(codes.Unavailable, "fixture RPC result unavailable")
+		case "status", "pruned":
+			writer = vastBlockStatusFault{Client: k8sClient, dropPin: failure == "pruned"}
+		}
+		newReconciler := func(c client.Client, vendor *fakeCSIClient) *VolumeReconciler {
+			provisioner, err := NewVastVendorProvisioner(k8sClient, vol.Namespace, perProtocolEndpoints())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(provisioner.ConfigureBlockRecovery("be-001="+fixture.host, fixture.caFile)).To(Succeed())
+			provisioner.dial = func(context.Context, string) (vendorCSIClient, func() error, error) {
+				return vendor, func() error { return nil }, nil
+			}
+			return &VolumeReconciler{
+				Client: c, mgr: testMcManager, TiersClient: tiers,
+				VendorProvisioners: VendorProvisionerRegistry{storageProviderVAST: provisioner},
+			}
+		}
+
+		if failure == "in-flight" {
+			fixture.setVolumes("[]")
+			restartedCSI := &fakeCSIClient{}
+			restarted := newReconciler(k8sClient, restartedCSI)
+			checkpoint := first.onCreate
+			first.onCreate = func() {
+				checkpoint()
+				Expect(k8sClient.Delete(ctx, current)).To(Succeed())
+				_, err := restarted.Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				result, err := restarted.Reconcile(ctx, request)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.RequeueAfter).To(Equal(vastBlockLookupInterval))
+				Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+				Expect(current.Finalizers).To(ContainElement(osacVolumeFinalizer))
+				Expect(current.Status.VendorVolumeID).To(BeEmpty())
+				Expect(apimeta.FindStatusCondition(current.Status.Conditions,
+					string(v1alpha1.VolumeConditionVendorProvisioned)).Reason).To(Equal("VASTBlockNotObserved"))
+				Expect(restartedCSI.createReq).To(BeNil())
+				Expect(restartedCSI.deleteReq).To(BeNil())
+			}
+			_, err := newReconciler(writer, first).Reconcile(ctx, request)
+			Expect(err).To(MatchError(ContainSubstring("changed during provisioning")))
+			Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+			Expect(current.Status.VendorVolumeID).To(BeEmpty())
+			return
+		}
+
+		if failure == "legacy" {
+			vol.Status.VASTCreateBackendID = "be-001"
+			Expect(k8sClient.Status().Update(ctx, vol)).To(Succeed())
+			reconciler := newReconciler(k8sClient, first)
+			_, err := reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, current)).To(Succeed())
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = reconciler.Reconcile(ctx, request)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+			Expect(current.Finalizers).To(ContainElement(osacVolumeFinalizer))
+			Expect(current.Status.VASTCreateBackendID).To(Equal("be-001"))
+			Expect(apimeta.FindStatusCondition(current.Status.Conditions,
+				string(v1alpha1.VolumeConditionVendorProvisioned)).Reason).To(Equal("VASTBlockLookupBlocked"))
+			Expect(first.createReq).To(BeNil())
+			Expect(first.deleteReq).To(BeNil())
+			Expect(fixture.authCalls.Load()).To(BeZero())
+			return
+		}
+
+		_, err := newReconciler(writer, first).Reconcile(ctx, request)
+		if failure == "pruned" {
+			Expect(err).To(MatchError(ContainSubstring("did not retain")))
+			Expect(first.createReq).To(BeNil())
+			return
+		}
+		if failure == "status" {
+			Expect(err).To(MatchError(ContainSubstring("lost final status write")))
+		} else {
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(first.createReq).NotTo(BeNil())
+
+		second := backendBlockSecret("be-002", "other.example.test")
+		second.Namespace = vol.Namespace
+		second.UID = ""
+		Expect(k8sClient.Create(ctx, second)).To(Succeed())
+		DeferCleanup(func() error { return client.IgnoreNotFound(k8sClient.Delete(ctx, second)) })
+		tier.GetSpec().SetBackends([]*privatev1.BackendAssociation{privatev1.BackendAssociation_builder{BackendId: "be-002"}.Build()})
+
+		restartedCSI := &fakeCSIClient{}
+		restarted := newReconciler(k8sClient, restartedCSI)
+		res, err := restarted.Reconcile(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(vastBlockLookupInterval))
+		Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+		Expect(current.Status.VendorVolumeID).To(BeEmpty())
+		Expect(current.Status.Phase).To(Equal(v1alpha1.VolumePhaseProgressing))
+		Expect(apimeta.FindStatusCondition(current.Status.Conditions, string(v1alpha1.VolumeConditionVendorProvisioned)).Reason).To(Equal("VASTBlockPresenceVerified"))
+		Expect(k8sClient.Delete(ctx, current)).To(Succeed())
+		_, err = restarted.Reconcile(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+
+		fixture.setVolumes("[]")
+		res, err = restarted.Reconcile(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.RequeueAfter).To(Equal(vastBlockLookupInterval))
+		Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+		Expect(current.Status.Phase).To(Equal(v1alpha1.VolumePhaseDeleting))
+		Expect(current.Finalizers).To(ContainElement(osacVolumeFinalizer))
+		Expect(apimeta.FindStatusCondition(current.Status.Conditions, string(v1alpha1.VolumeConditionVendorProvisioned)).Reason).To(Equal("VASTBlockNotObserved"))
+
+		fixture.setVolumes("[" + vmsFixtureVolume + "]")
+		_, err = restarted.Reconcile(ctx, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(k8sClient.Get(ctx, key, current)).To(Succeed())
+		Expect(current.Finalizers).To(ContainElement(osacVolumeFinalizer))
+		Expect(apimeta.FindStatusCondition(current.Status.Conditions, string(v1alpha1.VolumeConditionVendorProvisioned)).Reason).To(Equal("VASTBlockPresenceVerified"))
+		Expect(restartedCSI.createReq).To(BeNil())
+		Expect(restartedCSI.deleteReq).To(BeNil())
+		Expect(fixture.volumeGets.Load()).To(Equal(int32(3)))
+		Expect(tiers.listCalls).To(HaveLen(1))
+	},
+		Entry("after a successful CSI response loses its status write", "status"),
+		Entry("after an uncertain CSI RPC response", "provider"),
+		Entry("when an older CRD prunes the checkpoint before CSI", "pruned"),
+		Entry("when deletion starts before the original CSI call finishes", "in-flight"),
+		Entry("when an older checkpoint identifies only the backend", "legacy"),
+	)
+})

@@ -7,6 +7,7 @@ import re
 import subprocess
 
 from tests.e2e.core.grpc_client import GRPCClient, _retry_transport
+from tests.e2e.core.sanitize import register_endpoint, sanitize_text
 
 
 def _is_already_exists(error: subprocess.CalledProcessError) -> bool:
@@ -15,12 +16,12 @@ def _is_already_exists(error: subprocess.CalledProcessError) -> bool:
 
 def _redacted_output(error: subprocess.CalledProcessError, secret: str) -> str:
     output = (error.stderr or "") + (error.stdout or "")
-    if not secret:
-        return output
-    # grpcurl echoes the JSON request, which escapes the secret: redact that form first.
-    for form in (json.dumps(secret)[1:-1], secret):
-        output = output.replace(form, "***")
-    return output
+    if secret:
+        # grpcurl echoes the JSON request, which escapes the secret: redact that form first.
+        for form in (json.dumps(secret)[1:-1], secret):
+            output = output.replace(form, "***")
+    # The shared sanitizer also drops the backend endpoint and any other credential.
+    return sanitize_text(output)
 
 
 def _find_backend_id(private_grpc: GRPCClient, name: str) -> str | None:
@@ -50,6 +51,7 @@ def ensure_storage_backend_and_tiers(
     __tracebackhide__ = True  # the frame's locals hold the password
     if bool(username) != bool(password):
         raise ValueError(f"Storage backend '{backend_name}' needs both username and password, or neither")
+    register_endpoint(endpoint)
     # The session's first private-API call when storage is set: retry the route converging after install.
     backend_id = _retry_transport(
         lambda: _find_backend_id(private_grpc, backend_name), f"list storage backends for '{backend_name}'"

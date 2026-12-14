@@ -8,9 +8,7 @@ from pathlib import Path
 import pytest
 
 from tests.e2e.caas.acm_registration import assert_auto_import_disabled
-from tests.e2e.caas.setup import wait_for_cluster_template
 from tests.e2e.core import failure_snapshot
-from tests.e2e.core.grpc_client import GRPCClient
 from tests.e2e.core.helpers import registered_ssh_key_secret
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.osac_cli import OsacCLI
@@ -25,12 +23,6 @@ def caas_failure_snapshot_sources(k8s_hub_client: K8sClient, namespace: str) -> 
     yield
     failure_snapshot.SOURCES.unregister("caas")
     failure_snapshot.SOURCES.unregister("caas-guest")
-
-
-@pytest.fixture(scope="session", autouse=True)
-def _cluster_template_published(private_grpc: GRPCClient, cluster_template: str) -> None:
-    """Wait for AAP to publish the ClusterTemplate the CaaS suites order from."""
-    wait_for_cluster_template(private_grpc, name=cluster_template)
 
 
 # Default to the tenant-admin JWT so Clusters and their workers are tenant-owned.
@@ -60,8 +52,8 @@ def disabled_acm_auto_import(k8s_hub_client: K8sClient) -> None:
 
 @pytest.fixture(scope="session")
 def cluster_template() -> str:
-    """CaaS cluster template name, overridable via OSAC_CLUSTER_TEMPLATE; an empty value means the default."""
-    return os.environ.get("OSAC_CLUSTER_TEMPLATE", "").strip() or "ocp-ci-small"
+    """CaaS cluster template name, overridable via OSAC_CLUSTER_TEMPLATE."""
+    return env("OSAC_CLUSTER_TEMPLATE", "ocp-ci-small")
 
 
 @pytest.fixture(scope="session")

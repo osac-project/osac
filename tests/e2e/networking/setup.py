@@ -74,29 +74,6 @@ CATALOG_ITEM_TEXT: dict[bool, tuple[str, str]] = {
 }
 
 
-def wait_for_bmi_template(private_grpc: GRPCClient, *, template: str, retries: int = 40, delay: float = 15) -> None:
-    """Wait until AAP has published the BareMetalInstance template ``template``."""
-
-    def listed() -> bool:
-        items: list[dict[str, Any]] = private_grpc.call(service=f"{PRIVATE_API}.BareMetalInstanceTemplates/List").get(
-            "items", []
-        )
-        return any(item.get("metadata", {}).get("name") == template for item in items)
-
-    poll_until(
-        fn=listed,
-        until=bool,
-        retries=retries,
-        delay=delay,
-        description=(
-            f"BareMetalInstance template '{template}' to be published by AAP "
-            "(check the osac-publish-templates AAP job output)"
-        ),
-        resource_kind=WaitResourceKind.BARE_METAL_INSTANCE,
-        resource_id=template,
-    )
-
-
 def ensure_bmi_catalog_item(private_grpc: GRPCClient, *, name: str, template: str, auto_external_ip: bool) -> None:
     """Create the shared BareMetalInstance catalog item ``name``, tolerating one that already exists."""
     fields: dict[str, Any] = {
@@ -209,6 +186,7 @@ def wait_for_ready_network_class(
         description=f"exactly one NetworkClass in state {NETWORK_CLASS_READY} (states found are shown on timeout)",
         resource_kind=WaitResourceKind.NETWORK_CLASS,
         resource_id=f"{fabric_manager}/{k8s_manager}",
+        retry_on_error=True,
     )
 
     items = snapshot

@@ -291,6 +291,11 @@ func (f *Feed) waitVisible(ctx context.Context, want []ExpectedEndpoint, minEven
 			} else {
 				last = got
 				if ValidateFirstRead(got, want) == nil {
+					// A read that completed after cancellation must
+					// not count as visible, whatever it returned.
+					if err := ctx.Err(); err != nil {
+						return fmt.Errorf("staged state not visible to the source: %w (last read: %v, last error: %v)", err, last, lastErr)
+					}
 					return nil
 				}
 			}

@@ -269,6 +269,30 @@ func TestStageBoundedBySetupContext(t *testing.T) {
 	}
 }
 
+// cancellingSource cancels its context during Endpoints and returns a
+// matching read anyway.
+type cancellingSource struct {
+	cancel context.CancelFunc
+}
+
+func (s *cancellingSource) Endpoints(ctx context.Context) ([]*endpoint.Endpoint, error) {
+	s.cancel()
+	return nil, nil
+}
+
+func (s *cancellingSource) AddEventHandler(ctx context.Context, handler func()) {}
+
+// TestWaitVisibleRejectsCancelledRead proves a matching read that
+// completed after cancellation never counts as staged visibility.
+func TestWaitVisibleRejectsCancelledRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := &Feed{src: &cancellingSource{cancel: cancel}}
+	if err := f.waitVisible(ctx, nil, 0); err == nil {
+		t.Fatal("a matching read completed after cancellation must be rejected")
+	}
+}
+
 // TestNewRejectsInvalidServerAddress proves the constructor validates the
 // fixture server address before building the pipeline.
 func TestNewRejectsInvalidServerAddress(t *testing.T) {

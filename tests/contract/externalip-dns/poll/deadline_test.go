@@ -121,33 +121,31 @@ func TestAwaitNeverMergesPasses(t *testing.T) {
 // drainClock advances the fake clock until done closes or the real-time
 // cap elapses. It reports whether done closed. Fake time advances only
 // while the worker has a timer pending, so time cannot expire while the
-// worker is between timers.
+// worker is between timers; the cap is checked idempotently so no
+// consumed signal can lose it.
 func drainClock(t *testing.T, clock *fakeClock, done chan struct{}, cap time.Duration) bool {
 	t.Helper()
-	deadline := time.After(cap)
-	wait := func() bool {
-		for clock.pendingTimers() == 0 {
-			select {
-			case <-done:
-				return true
-			case <-deadline:
-				return false
-			default:
-				time.Sleep(time.Millisecond)
-			}
-		}
-		return false
-	}
+	expiry := time.Now().Add(cap)
+	overCap := func() bool { return !time.Now().Before(expiry) }
 	for {
 		select {
 		case <-done:
 			return true
-		case <-deadline:
-			return false
 		default:
 		}
-		if stopped := wait(); stopped {
-			return true
+		for clock.pendingTimers() == 0 {
+			select {
+			case <-done:
+				return true
+			default:
+			}
+			if overCap() {
+				return false
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if overCap() {
+			return false
 		}
 		clock.Advance(100 * time.Millisecond)
 		time.Sleep(time.Millisecond)

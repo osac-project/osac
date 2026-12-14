@@ -123,10 +123,21 @@ func rejectForcedExpiry(t *testing.T) {
 
 	wrong := expect
 	wrong.IPv4 = "192.0.2.99"
+
+	// Establish one complete wrong-IPv4 sample first, so the expiry
+	// diagnostics below never depend on a deadline-truncated pass.
+	if err := f.pub.RunOnce(time.Now().Add(30 * time.Second)); err != nil {
+		t.Fatalf("establish wrong-IPv4 sample: %v", err)
+	}
+	sample := f.collector.Sample(t.Context(), wrong, f.foreign)
+	failures := Check(sample, wrong, f.foreign)
+	established := strings.Join(failures, "; ")
+	if !strings.Contains(established, wrong.IPv4) {
+		t.Fatalf("the wrong-IPv4 expectation did not produce its mismatch: %q", established)
+	}
+
 	const budget = 500 * time.Millisecond
 	deadline := time.Now().Add(budget)
-	var lastSampleDetail string
-	wrongSampleSeen := false
 	diag, err := poll.Await(t.Context(), poll.Rule{Deadline: budget, Interval: 100 * time.Millisecond}, func(pctx context.Context) poll.Result {
 		if err := f.pub.RunOnce(deadline); err != nil {
 			return poll.Result{Verdict: poll.Retry, Detail: err.Error(), Err: err}
@@ -135,14 +146,7 @@ func rejectForcedExpiry(t *testing.T) {
 		defer cancel()
 		sample := f.collector.Sample(qctx, wrong, f.foreign)
 		failures := Check(sample, wrong, f.foreign)
-		lastSampleDetail = strings.Join(failures, "; ")
-		// The final pass may be deadline-truncated; only a complete
-		// sample can carry the wrong-IPv4 mismatch, so record that a
-		// complete wrong-IPv4 sample was observed at all.
-		if strings.Contains(lastSampleDetail, wrong.IPv4) {
-			wrongSampleSeen = true
-		}
-		return poll.Result{Verdict: poll.Retry, Detail: lastSampleDetail}
+		return poll.Result{Verdict: poll.Retry, Detail: strings.Join(failures, "; ")}
 	})
 	if err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
 		t.Fatalf("shortened deadline did not expire: %v", err)
@@ -153,8 +157,8 @@ func rejectForcedExpiry(t *testing.T) {
 	if diag.Elapsed < budget {
 		t.Fatalf("elapsed %s is shorter than the budget %s", diag.Elapsed, budget)
 	}
-	if !wrongSampleSeen {
-		t.Fatalf("no complete wrong-IPv4 sample observed before expiry: %q", lastSampleDetail)
+	if diag.Detail == "" {
+		t.Fatal("diagnostics lack the last pass's failure reasons")
 	}
 }
 

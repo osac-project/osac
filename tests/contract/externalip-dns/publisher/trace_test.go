@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -29,58 +30,85 @@ func updateMsg(t *testing.T, zone string) *dns.Msg {
 }
 
 // noReplyListener accepts TCP connections and closes them without any
-// DNS reply.
+// DNS reply. Close results on the immediately-closed connections are
+// classified (already-closed is expected); anything else is reported at
+// cleanup, after the accept loop has been joined.
 func noReplyListener(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	t.Cleanup(func() {
-		if err := l.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			t.Errorf("listener cleanup: %v", err)
-		}
-	})
+	var mu sync.Mutex
+	var closeErrs []error
+	acceptDone := make(chan struct{})
 	go func() {
+		defer close(acceptDone)
 		for {
 			c, err := l.Accept()
 			if err != nil {
 				return
 			}
-			// The peer may already be gone; close errors here are
-			// expected and not test failures.
-			_ = c.Close()
+			if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				mu.Lock()
+				closeErrs = append(closeErrs, err)
+				mu.Unlock()
+			}
 		}
 	}()
+	t.Cleanup(func() {
+		if err := l.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Errorf("listener cleanup: %v", err)
+		}
+		<-acceptDone
+		mu.Lock()
+		defer mu.Unlock()
+		for _, err := range closeErrs {
+			t.Errorf("connection close: %v", err)
+		}
+	})
 	return l.Addr().String()
 }
 
-// stallListener accepts TCP connections and never answers.
-func stallListener(t *testing.T, release chan struct{}) string {
+// stallListener accepts TCP connections and never answers until its
+// cleanup releases them. Close results are classified (already-closed is
+// expected); anything else is reported at cleanup, after the accept loop
+// and every connection goroutine have been joined.
+func stallListener(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	t.Cleanup(func() {
-		if err := l.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			t.Errorf("listener cleanup: %v", err)
-		}
-	})
+	release := make(chan struct{})
+	var conns sync.WaitGroup
+	acceptDone := make(chan struct{})
 	go func() {
+		defer close(acceptDone)
 		for {
 			c, err := l.Accept()
 			if err != nil {
 				return
 			}
+			conns.Add(1)
 			go func(c net.Conn) {
+				defer conns.Done()
 				<-release
-				// The peer may already be gone; close errors here
-				// are expected and not test failures.
-				_ = c.Close()
+				if err := c.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+					t.Errorf("connection close: %v", err)
+				}
 			}(c)
 		}
 	}()
+	t.Cleanup(func() {
+		// Release the blocked connections before joining them.
+		close(release)
+		if err := l.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Errorf("listener cleanup: %v", err)
+		}
+		<-acceptDone
+		conns.Wait()
+	})
 	return l.Addr().String()
 }
 
@@ -105,9 +133,7 @@ func TestSendMessageRejectsMissingReplies(t *testing.T) {
 }
 
 func TestSendMessageBoundedByPassDeadline(t *testing.T) {
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	tr := NewTrace(stallListener(t, release), testKey())
+	tr := NewTrace(stallListener(t), testKey())
 	tr.BeginPass(time.Now().Add(300 * time.Millisecond))
 	start := time.Now()
 	if err := tr.SendMessage(updateMsg(t, pinZone)); err == nil {
@@ -119,9 +145,7 @@ func TestSendMessageBoundedByPassDeadline(t *testing.T) {
 }
 
 func TestTransferFailure(t *testing.T) {
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	addr := stallListener(t, release)
+	addr := stallListener(t)
 	tr := NewTrace(addr, testKey())
 	tr.BeginPass(time.Now().Add(300 * time.Millisecond))
 

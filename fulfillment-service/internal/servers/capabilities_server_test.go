@@ -15,9 +15,11 @@ package servers
 
 import (
 	"context"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/services"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -177,5 +179,121 @@ var _ = Describe("Capabilities server", func() {
 				"https://your-issuer.com",
 			))
 		})
+	})
+})
+
+var _ = Describe("Capabilities networking", func() {
+	var publicServer *CapabilitiesServer
+	var privateServer *PrivateCapabilitiesServer
+
+	buildServers := func(provisioningEnabled bool, ttl time.Duration) {
+		var err error
+		publicServer, err = NewCapabilitiesServer().
+			SetLogger(logger).
+			SetNetworkingProvisioningEnabled(provisioningEnabled).
+			SetNetworkingCacheTTL(ttl).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+		privateServer, err = NewPrivateCapabilitiesServer().
+			SetLogger(logger).
+			SetNetworkingProvisioningEnabled(provisioningEnabled).
+			SetNetworkingCacheTTL(ttl).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+	}
+
+	secondaryInterfaces := func(callCtx context.Context) (bool, bool) {
+		publicResponse, err := publicServer.Get(callCtx, &publicv1.CapabilitiesGetRequest{})
+		ExpectWithOffset(1, err).ToNot(HaveOccurred())
+		privateResponse, err := privateServer.Get(callCtx, &privatev1.CapabilitiesGetRequest{})
+		ExpectWithOffset(1, err).ToNot(HaveOccurred())
+		return publicResponse.GetNetworking().GetSecondaryInterfaces(),
+			privateResponse.GetNetworking().GetSecondaryInterfaces()
+	}
+
+	markNetworkClassReady := func(networkClass *privatev1.NetworkClass) {
+		updated := proto.Clone(networkClass).(*privatev1.NetworkClass)
+		updated.GetStatus().SetState(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
+		_, err := fixtureDAO[*privatev1.NetworkClass]().Update().SetObject(updated).Do(ctx)
+		ExpectWithOffset(1, err).ToNot(HaveOccurred())
+	}
+
+	It("reports false on both APIs without a NetworkClass", func() {
+		buildServers(true, 0)
+		public, private := secondaryInterfaces(ctx)
+		Expect(public).To(BeFalse())
+		Expect(private).To(BeFalse())
+	})
+
+	DescribeTable("reports the state of the NetworkClass",
+		func(state privatev1.NetworkClassState, secondary string, provisioningEnabled, want bool) {
+			seedNetworkClassWithSecondary(state, secondary)
+			buildServers(provisioningEnabled, 0)
+			public, private := secondaryInterfaces(ctx)
+			Expect(public).To(Equal(want))
+			Expect(private).To(Equal(want))
+		},
+		Entry("PENDING with a secondary manager", privatev1.NetworkClassState_NETWORK_CLASS_STATE_PENDING,
+			"openperouter_evpn", true, false),
+		Entry("FAILED with a secondary manager", privatev1.NetworkClassState_NETWORK_CLASS_STATE_FAILED,
+			"openperouter_evpn", true, false),
+		Entry("READY without a secondary manager", privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
+			"", true, false),
+		Entry("READY with a secondary manager", privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
+			"openperouter_evpn", true, true),
+		Entry("READY with a secondary manager but provider networking disabled",
+			privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY, "openperouter_evpn", false, false),
+	)
+
+	It("follows the NetworkClass at runtime without a restart", func() {
+		networkClass := seedNetworkClassWithSecondary(
+			privatev1.NetworkClassState_NETWORK_CLASS_STATE_PENDING, "openperouter_evpn")
+		buildServers(true, 0)
+		public, private := secondaryInterfaces(ctx)
+		Expect(public).To(BeFalse())
+		Expect(private).To(BeFalse())
+
+		markNetworkClassReady(networkClass)
+
+		public, private = secondaryInterfaces(ctx)
+		Expect(public).To(BeTrue())
+		Expect(private).To(BeTrue())
+	})
+
+	It("serves the value from memory for its time to live", func() {
+		networkClass := seedNetworkClassWithSecondary(
+			privatev1.NetworkClassState_NETWORK_CLASS_STATE_PENDING, "openperouter_evpn")
+		publicCache, err := NewCapabilitiesServer().
+			SetLogger(logger).
+			SetNetworkingProvisioningEnabled(true).
+			SetNetworkingCacheTTL(200 * time.Millisecond).
+			Build()
+		Expect(err).ToNot(HaveOccurred())
+
+		secondary := func() bool {
+			response, err := publicCache.Get(ctx, &publicv1.CapabilitiesGetRequest{})
+			Expect(err).ToNot(HaveOccurred())
+			return response.GetNetworking().GetSecondaryInterfaces()
+		}
+		Expect(secondary()).To(BeFalse())
+
+		updated := proto.Clone(networkClass).(*privatev1.NetworkClass)
+		updated.GetStatus().SetState(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
+		_, err = fixtureDAO[*privatev1.NetworkClass]().Update().SetObject(updated).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		Expect(secondary()).To(BeFalse(), "the cached value is served before it expires")
+		Eventually(secondary, time.Second, 20*time.Millisecond).Should(BeTrue(),
+			"the value follows the NetworkClass once the cache expires")
+	})
+
+	It("reports false and does not fail when the lookup fails", func() {
+		seedNetworkClassWithSecondary(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY, "openperouter_evpn")
+		buildServers(true, 0)
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		public, private := secondaryInterfaces(cancelled)
+		Expect(public).To(BeFalse())
+		Expect(private).To(BeFalse())
 	})
 })

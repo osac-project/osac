@@ -18,6 +18,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/services"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -29,6 +30,7 @@ type PrivateCapabilitiesServerBuilder struct {
 	authnTrustedTokenIssuers []string
 	serviceFlags             *services.Flags
 	provisioningEnabled      bool
+	networkingCacheTTL       *time.Duration
 }
 
 var _ privatev1.CapabilitiesServer = (*PrivateCapabilitiesServer)(nil)
@@ -41,6 +43,7 @@ type PrivateCapabilitiesServer struct {
 	authnTrustedTokenIssuers []string
 	serviceFlags             *services.Flags
 	provisioningEnabled      bool
+	networking               *networkingCapability
 }
 
 // NewPrivateCapabilitiesServer creates a builder that can then be used to configure and create a new private
@@ -68,6 +71,12 @@ func (b *PrivateCapabilitiesServerBuilder) SetNetworkingProvisioningEnabled(valu
 	return b
 }
 
+// SetNetworkingCacheTTL overrides how long the networking capability is served from memory. Zero disables the cache.
+func (b *PrivateCapabilitiesServerBuilder) SetNetworkingCacheTTL(value time.Duration) *PrivateCapabilitiesServerBuilder {
+	b.networkingCacheTTL = &value
+	return b
+}
+
 // AddAuthnTrustedTokenIssuers adds a list of token issuers whose tokens are accepted by the server for
 // authentication.
 func (b *PrivateCapabilitiesServerBuilder) AddAuthnTrustedTokenIssuers(
@@ -87,11 +96,17 @@ func (b *PrivateCapabilitiesServerBuilder) Build() (result *PrivateCapabilitiesS
 	slices.Sort(authnTrustedTokenIssuers)
 	authnTrustedTokenIssuers = slices.Compact(authnTrustedTokenIssuers)
 
+	networking, err := newNetworkingCapability(b.logger, b.networkingCacheTTL, b.provisioningEnabled)
+	if err != nil {
+		return
+	}
+
 	result = &PrivateCapabilitiesServer{
 		logger:                   b.logger,
 		authnTrustedTokenIssuers: authnTrustedTokenIssuers,
 		serviceFlags:             b.serviceFlags,
 		provisioningEnabled:      b.provisioningEnabled,
+		networking:               networking,
 	}
 	return
 }
@@ -105,6 +120,9 @@ func (s *PrivateCapabilitiesServer) Get(ctx context.Context,
 		},
 		EnabledServices:               enabledPrivateServiceTiers(s.serviceFlags),
 		NetworkingProvisioningEnabled: s.provisioningEnabled,
+		Networking: privatev1.NetworkingCapabilities_builder{
+			SecondaryInterfaces: s.networking.secondaryInterfaces(ctx),
+		}.Build(),
 	}.Build()
 	return response, nil
 }

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"time"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/services"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -28,6 +29,8 @@ type CapabilitiesServerBuilder struct {
 	logger                   *slog.Logger
 	authnTrustedTokenIssuers []string
 	serviceFlags             *services.Flags
+	provisioningEnabled      bool
+	networkingCacheTTL       *time.Duration
 }
 
 // Make sure that we implement the interface:
@@ -40,6 +43,7 @@ type CapabilitiesServer struct {
 	logger                   *slog.Logger
 	authnTrustedTokenIssuers []string
 	serviceFlags             *services.Flags
+	networking               *networkingCapability
 }
 
 // NewCapabilitiesServer creates a builder that can the be used to configure and create a new capabilities server.
@@ -56,6 +60,20 @@ func (b *CapabilitiesServerBuilder) SetLogger(value *slog.Logger) *CapabilitiesS
 // SetServiceFlags sets the services advertised by the server.
 func (b *CapabilitiesServerBuilder) SetServiceFlags(value *services.Flags) *CapabilitiesServerBuilder {
 	b.serviceFlags = value
+	return b
+}
+
+// SetNetworkingProvisioningEnabled sets the value of global.networking.provisioningEnabled, which the networking
+// capabilities reflect.
+func (b *CapabilitiesServerBuilder) SetNetworkingProvisioningEnabled(value bool) *CapabilitiesServerBuilder {
+	b.provisioningEnabled = value
+	return b
+}
+
+// SetNetworkingCacheTTL overrides how long the networking capability is served from memory. Zero disables the cache,
+// so every call reads the NetworkClass; the tests use that to observe a change immediately.
+func (b *CapabilitiesServerBuilder) SetNetworkingCacheTTL(value time.Duration) *CapabilitiesServerBuilder {
+	b.networkingCacheTTL = &value
 	return b
 }
 
@@ -78,11 +96,17 @@ func (b *CapabilitiesServerBuilder) Build() (result *CapabilitiesServer, err err
 	slices.Sort(authnTrustedTokenIssuers)
 	authnTrustedTokenIssuers = slices.Compact(authnTrustedTokenIssuers)
 
+	networking, err := newNetworkingCapability(b.logger, b.networkingCacheTTL, b.provisioningEnabled)
+	if err != nil {
+		return
+	}
+
 	// Create and populate the object:
 	result = &CapabilitiesServer{
 		logger:                   b.logger,
 		authnTrustedTokenIssuers: authnTrustedTokenIssuers,
 		serviceFlags:             b.serviceFlags,
+		networking:               networking,
 	}
 	return
 }
@@ -95,6 +119,9 @@ func (s *CapabilitiesServer) Get(ctx context.Context,
 			TrustedTokenIssuers: s.authnTrustedTokenIssuers,
 		},
 		EnabledServices: enabledPublicServiceTiers(s.serviceFlags),
+		Networking: publicv1.NetworkingCapabilities_builder{
+			SecondaryInterfaces: s.networking.secondaryInterfaces(ctx),
+		}.Build(),
 	}.Build()
 	return response, nil
 }

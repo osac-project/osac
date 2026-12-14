@@ -847,6 +847,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	capabilitiesServer, err := servers.NewCapabilitiesServer().
 		SetLogger(c.logger).
 		SetServiceFlags(c.args.services).
+		SetNetworkingProvisioningEnabled(networkingSettings.ProvisioningEnabled).
 		AddAutnTrustedTokenIssuers(c.args.trustedTokenIssuers...).
 		Build()
 	if err != nil {

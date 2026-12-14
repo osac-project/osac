@@ -27,11 +27,13 @@ import (
 type fakeNotificationSender struct {
 	messages []*sarama.ProducerMessage
 	err      error
+	// errForTopic, when set, fails only messages for that topic.
+	errForTopic string
 }
 
 func (f *fakeNotificationSender) SendMessage(msg *sarama.ProducerMessage) (int32, int64, error) {
 	f.messages = append(f.messages, msg)
-	if f.err != nil {
+	if f.err != nil && (f.errForTopic == "" || msg.Topic == f.errForTopic) {
 		return 0, 0, f.err
 	}
 	return 0, 1, nil

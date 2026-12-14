@@ -5,7 +5,8 @@
 # - setup.yaml creates Deployment, Service, px-pure-secret per tenant
 # - Controller Deployment reaches Ready status
 # - Hub Secret includes csi_controller_endpoint key
-# - Rescue block cleanup removes Deployment/Service/Secret on failure
+# - Rescue block cleanup removes the controller Deployment, Service,
+#   NetworkPolicy, px-pure-secret, per-tenant RBAC and Realm claim on failure
 #
 # Requires: kind cluster with osac-system namespace, osac-csi-backends namespace,
 # and the mock FlashBlade server on 127.0.0.1:18444 (started by setup_test_env.sh).
@@ -303,6 +304,13 @@
     storage_provider_backend_connections:
       be-pure:
         endpoint: "127.0.0.1:18444"
+    # Fail the run after setup has created every controller resource. A valid
+    # Realm pool makes setup succeed, so instead point the controller at an
+    # image that never becomes Ready: the failure then comes from the readiness
+    # wait, which runs after the ServiceAccount, ClusterRoleBinding, Role,
+    # RoleBinding, px-pure-secret, Deployment, NetworkPolicy and Service exist.
+    # The absence checks below therefore prove the rescue block deleted them.
+    pure_storage_controller_image: "docker.io/portworx/px-pure-csi-driver:rollback-test-never-ready"
 
   tasks:
     - name: Compute expected controller resources for rollback tenant
@@ -313,54 +321,29 @@
         _rollback_service_account: "pure-vendor-sa-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
         _rollback_cluster_role_binding: "pure-vendor-crb-{{ (('ps-rollback-test') | hash('sha256'))[:16] | lower }}"
 
-    - name: Corrupt Realm pool to trigger failure after controller creation
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: ConfigMap
-          metadata:
-            name: pure-realm-pool
-            namespace: osac-system
-          data:
-            # Missing required 'secret_name' field will cause validation failure
-            # after the controller is created but before hub Secret is written
-            PURE_REALM_POOL: '[{"realm_name":"ps-controller-test-realm"}]'
-
     - name: Run setup and expect failure
       block:
-        - name: Dispatch setup with corrupted pool
+        - name: Dispatch setup with a controller image that never becomes ready
           ansible.builtin.include_role:
             name: osac.service.storage_provider
           vars:
             tenant_name: ps-rollback-test
             tenant_uid: test-uid-rollback
 
-        - name: Fail test if setup succeeded with corrupted pool
+        - name: Fail test if setup succeeded with an unready controller
           ansible.builtin.fail:
-            msg: "Setup succeeded despite corrupted Realm pool"
+            msg: "Setup succeeded despite a controller image that never becomes ready"
 
       rescue:
-        - name: Assert failure came from pool validation
+        # The role re-raises with the failing task name, so this assertion
+        # proves the failure happened at the readiness wait rather than
+        # earlier, during setup validation.
+        - name: Assert failure came from the controller readiness wait
           ansible.builtin.assert:
             that:
-              - ansible_failed_result.msg is search('required fields')
+              - ansible_failed_result.msg is search('Wait for Portworx controller to be ready')
             fail_msg: "Unexpected failure: {{ ansible_failed_result.msg | default('') }}"
-            success_msg: "Setup failed on pool validation as expected"
-
-      always:
-        - name: Restore valid Realm pool
-          kubernetes.core.k8s:
-            state: present
-            definition:
-              apiVersion: v1
-              kind: ConfigMap
-              metadata:
-                name: pure-realm-pool
-                namespace: osac-system
-              data:
-                PURE_REALM_POOL: |
-                  [{"realm_name":"ps-controller-test-realm","secret_name":"pure-realm-ps-controller-test-realm"}]
+            success_msg: "Setup failed at the controller readiness wait after creating its resources"
 
     - name: Check if Deployment was cleaned up by rescue block
       kubernetes.core.k8s_info:

@@ -19,11 +19,11 @@
 #   1. Point the controller at tenant A's Realm, create PVC-A, confirm its
 #      filesystem is in that Realm.
 #   1b. Still pointed at tenant A's Realm, create PVC-M in tenant B's
-#      namespace with tenant B's StorageClass. That class names tenant B's
-#      own CSI Secret and tenant B's Realm NFS endpoint. The driver rejects
-#      the request because that endpoint is not in the pure.json it has
-#      loaded, so tenant B gets ProvisioningFailed and no volume is created
-#      in either Realm.
+#      namespace with tenant B's StorageClass. That class pins tenant B's
+#      Realm NFS endpoint, server and export policy. The driver rejects the
+#      request because that endpoint is not in the pure.json it has loaded,
+#      so tenant B gets ProvisioningFailed and no volume is created in
+#      either Realm.
 #   2. Rewrite the watched Secret to tenant B's Realm, wait for the
 #      hot-reload, create PVC-B, confirm its filesystem is in tenant B's
 #      Realm while PVC-A's is still in tenant A's.
@@ -294,6 +294,26 @@
               Both tenants were allocated Realm {{ pure_switch_realm_a }};
               the pool must hand out two different Realms for this test.
 
+        - name: Record each tenant's NFS endpoint, server and export policy
+          ansible.builtin.set_fact:
+            _pure_switch_tenants: >-
+              {{
+                [
+                  {
+                    'name': pure_switch_tenant_a,
+                    'endpoint': _pure_switch_hub_secrets.results[0].resources[0].data.nfs_endpoint | b64decode,
+                    'server': _pure_switch_hub_secrets.results[0].resources[0].data.nfs_server | b64decode,
+                    'policy': _pure_switch_hub_secrets.results[0].resources[0].data.nfs_policy | b64decode
+                  },
+                  {
+                    'name': pure_switch_tenant_b,
+                    'endpoint': _pure_switch_hub_secrets.results[1].resources[0].data.nfs_endpoint | b64decode,
+                    'server': _pure_switch_hub_secrets.results[1].resources[0].data.nfs_server | b64decode,
+                    'policy': _pure_switch_hub_secrets.results[1].resources[0].data.nfs_policy | b64decode
+                  }
+                ]
+              }}
+
         - name: Read the two Realm credential Secrets
           kubernetes.core.k8s_info:
             api_version: v1
@@ -339,16 +359,28 @@
                   app.kubernetes.io/managed-by: osac-aap
               provisioner: "{{ pure_switch_csi_provisioner }}"
               parameters:
+                backend: pure_file
+                # The driver selects the FlashBlade whose NFSEndPoint equals
+                # this value, and the file backend requires the Realm-qualified
+                # server and export policy. Pinning each tenant's own values is
+                # what makes tenant B's class unresolvable while the controller
+                # is loaded with tenant A's Realm.
+                pure_nfs_endpoint: "{{ item.endpoint }}"
+                pure_nfs_server: "{{ item.server }}"
+                pure_nfs_policy: "{{ item.policy }}"
+                # external-provisioner reads the provisioner Secret before it
+                # calls CreateVolume, and the controller ServiceAccount can
+                # only read Secrets in the backends namespace.
                 csi.storage.k8s.io/provisioner-secret-name: pure-csi-credentials
-                csi.storage.k8s.io/provisioner-secret-namespace: "{{ pure_switch_watched_secret_namespace }}"
+                csi.storage.k8s.io/provisioner-secret-namespace: "{{ pure_switch_backends_namespace }}"
+                # Node publish runs as the node DaemonSet, whose Secret copy
+                # lives in the watched Secrets namespace.
                 csi.storage.k8s.io/node-publish-secret-name: pure-csi-credentials
                 csi.storage.k8s.io/node-publish-secret-namespace: "{{ pure_switch_watched_secret_namespace }}"
               reclaimPolicy: Delete
               allowVolumeExpansion: true
               volumeBindingMode: Immediate
-          loop:
-            - {name: "{{ pure_switch_tenant_a }}"}
-            - {name: "{{ pure_switch_tenant_b }}"}
+          loop: "{{ _pure_switch_tenants }}"
           loop_control:
             label: "{{ item.name }}"
 
@@ -375,6 +407,23 @@
         # ────────────────────────────────────────────────────────────────
         # Step 1: tenant A's Realm
         # ────────────────────────────────────────────────────────────────
+        # The old ensure_storage_class call created the tenant namespaces as a
+        # side effect. This experiment creates its StorageClasses directly, so
+        # the namespaces must be created here before any PVC uses them.
+        - name: Create the tenant namespaces
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: Namespace
+              metadata:
+                name: "{{ item.name }}"
+                labels:
+                  osac.openshift.io/tenant: "{{ item.name }}"
+          loop: "{{ _pure_switch_tenants }}"
+          loop_control:
+            label: "{{ item.name }}"
+
         - name: Load tenant A's Realm credentials into the controller
           ansible.builtin.include_tasks: _pure_switch_set_driver_realm.yml
           vars:
@@ -474,13 +523,17 @@
               - _pure_switch_mismatch_pvc.resources | length == 1
               - (_pure_switch_mismatch_pvc.resources[0].status.phase | default('')) != 'Bound'
               - _pure_switch_mismatch_messages | length > 0
+              # The driver reports this exact text when pure_nfs_endpoint
+              # names an endpoint that is not in the loaded pure.json.
               - _pure_switch_mismatch_messages
-                | select('search', pure_switch_realm_b) | list | length > 0
+                | select('search', 'does not match any endpoints defined in the px-pure-secret')
+                | list | length > 0
             fail_msg: >-
               Expected CreateVolume for PVC-M in {{ pure_switch_ns_b }} to be
-              rejected because its StorageClass names
-              {{ pure_switch_realm_b }}'s NFS endpoint while the controller is
-              loaded with {{ pure_switch_realm_a }}. Observed phase
+              rejected because its StorageClass pins
+              {{ _pure_switch_tenants[1].endpoint }} (tenant B's Realm NFS
+              endpoint) while the controller is loaded with
+              {{ pure_switch_realm_a }}. Observed phase
               '{{ _pure_switch_mismatch_pvc.resources[0].status.phase | default('unknown') }}'
               and messages {{ _pure_switch_mismatch_messages }}.
 

@@ -61,8 +61,8 @@ type CatalogQuote struct {
 	AsOf     time.Time
 }
 
-// CatalogStatus is the freshness of a CatalogQuote. Its values are also the state label of the catalog pricing
-// metrics.
+// CatalogStatus is how a CatalogQuote's price may be shown. CatalogCurrent is a price read from the provider within
+// the fresh window, CatalogStale a retained price served during a provider outage, and CatalogUnavailable no price.
 type CatalogStatus string
 
 const (
@@ -150,6 +150,7 @@ func (p *CatalogPricer) Price(ctx context.Context, key CatalogKey,
 	return value.(CatalogQuote)
 }
 
+// fresh returns the retained price as CURRENT when it was read within FreshTTL of now.
 func (p *CatalogPricer) fresh(key CatalogKey) (CatalogQuote, bool) {
 	now := p.options.Now()
 	entry, ok := p.cache.retained(key, now)

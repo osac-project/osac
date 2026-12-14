@@ -76,6 +76,8 @@ func (r *Resolver) Resolve(ctx context.Context, req Request) (Result, error) {
 	return result, nil
 }
 
+// resolveCurrency returns the one rate-card currency that every service of the components shares. It returns the
+// empty string when the services disagree, or when a service's currency list cannot be read or holds other than one.
 func (r *Resolver) resolveCurrency(ctx context.Context, components []ComponentRequest,
 	resolutions map[string]*resolution) string {
 	seenServices := make(map[string]struct{}, len(components))
@@ -193,6 +195,8 @@ func (r *Resolver) resolveComponent(ctx context.Context, req Request, c Componen
 	return result
 }
 
+// commonEffectivePeriod returns the effective period that all components share, or nils when they differ or there are
+// none.
 func commonEffectivePeriod(components []ComponentResult) (*time.Time, *time.Time) {
 	if len(components) == 0 {
 		return nil, nil

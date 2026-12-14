@@ -35,6 +35,8 @@ type catalogPricingMetrics struct {
 	duration *prometheus.HistogramVec
 }
 
+// newCatalogPricingMetrics builds the outcome counter and latency histogram for provider. With a registerer it
+// registers them or reuses the ones already registered, so catalog servers sharing a registerer share one series set.
 func newCatalogPricingMetrics(registerer prometheus.Registerer, provider string) (*catalogPricingMetrics, error) {
 	total := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: catalogPricingTotalMetricName,

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.e2e.core import failure_report, failure_snapshot, telemetry
-from tests.e2e.core.caas_versions import ensure_caas_disk_image_version
+from tests.e2e.core.caas_versions import ensure_caas_cluster_version
 from tests.e2e.core.grpc_client import PRIVATE_API, QUOTA_DEFAULT_VALUE, GRPCClient, _retry_transport
 from tests.e2e.core.helpers import (
     assert_no_default_external_access,
@@ -393,9 +393,9 @@ def provider_networking_disabled(networking_provisioning_enabled: bool) -> None:
 
 
 @pytest.fixture(scope="session")
-def caas_disk_image_version(private_grpc: GRPCClient) -> str:
-    """Explicit backed version for positive bare-metal CaaS scenarios."""
-    return ensure_caas_disk_image_version(private_grpc)
+def caas_cluster_version(private_grpc: GRPCClient) -> dict[str, str]:
+    """Cluster version with a worker disk image for CaaS tests."""
+    return ensure_caas_cluster_version(private_grpc)
 
 
 @pytest.fixture(scope="session", autouse=True)

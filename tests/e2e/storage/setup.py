@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 
@@ -14,7 +15,12 @@ def _is_already_exists(error: subprocess.CalledProcessError) -> bool:
 
 def _redacted_output(error: subprocess.CalledProcessError, secret: str) -> str:
     output = (error.stderr or "") + (error.stdout or "")
-    return output.replace(secret, "***") if secret else output
+    if not secret:
+        return output
+    # grpcurl echoes the JSON request, which escapes the secret: redact that form first.
+    for form in (json.dumps(secret)[1:-1], secret):
+        output = output.replace(form, "***")
+    return output
 
 
 def _find_backend_id(private_grpc: GRPCClient, name: str) -> str | None:

@@ -422,6 +422,24 @@ def test_password_not_in_errors() -> None:
     assert exc_info.value.__suppress_context__
 
 
+@pytest.mark.parametrize("password", ['pa"ss\\w0rd', "pässwörd"])
+def test_json_escaped_password_not_in_errors(password: str) -> None:
+    grpc = _storage_grpc([])
+    request = json.dumps({"object": {"spec": {"credentials": {"username": "admin", "password": password}}}})
+    escaped = json.dumps(password)[1:-1]
+    assert escaped != password
+    grpc.create_storage_backend.side_effect = subprocess.CalledProcessError(
+        1, ["grpcurl"], output="", stderr=f"Code: Internal\nrequest: {request}"
+    )
+
+    with pytest.raises(RuntimeError) as exc_info:
+        ensure_storage_backend_and_tiers(grpc, **{**BACKEND, "password": password}, nfs_tier=None, block_tier=None)
+
+    assert escaped not in str(exc_info.value)
+    assert password not in str(exc_info.value)
+    assert "Code: Internal" in str(exc_info.value)
+
+
 def test_create_storage_backend_body_uses_proto_fields() -> None:
     grpc = GRPCClient(address="h:1", token="t")
     sent: dict[str, Any] = {}

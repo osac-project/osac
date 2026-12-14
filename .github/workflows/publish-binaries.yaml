@@ -29,12 +29,26 @@ on:
         required: true
         type: string
       tag:
-        description: The already-pushed, component-scoped git tag (e.g. "fulfillment-service/v0.0.109").
-        required: true
+        description: >-
+          The already-pushed, component-scoped git tag (e.g.
+          "fulfillment-service/v0.0.109"). Required unless assets-artifact is
+          set.
+        required: false
+        default: ''
         type: string
       ref:
         description: Commit or branch to check out and release from.
         required: true
+        type: string
+      assets-artifact:
+        description: >-
+          Name of a workflow artifact. When set, nothing is released: the
+          binaries are built and signed the same way, and the files a release
+          would attach are uploaded to this artifact for a later job to
+          publish (the rolling nightly pre-release, OSAC-8623). Leave empty
+          for a real release.
+        required: false
+        default: ''
         type: string
 
 jobs:
@@ -67,6 +81,7 @@ jobs:
         # silently moved to a pre-v3 cosign would break that config.
         cosign-release: 'v3.0.6'
     - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de  # v7
+      if: inputs.assets-artifact == ''
       with:
         workdir: fulfillment-service
         # Pin to v2.18.0: v2.18.1 regressed (goreleaser/goreleaser#6850) by
@@ -84,7 +99,66 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         GORELEASER_CURRENT_TAG: ${{ inputs.version }}
+    - name: Write placeholder release notes
+      if: inputs.assets-artifact != ''
+      # Passing release notes also skips goreleaser's changelog generation,
+      # which has no previous tag to compare against here.
+      run: echo "Not published by goreleaser." > "${RUNNER_TEMP}/release-notes.md"
+    - name: Build and sign binaries without releasing
+      if: inputs.assets-artifact != ''
+      uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de  # v7
+      with:
+        workdir: fulfillment-service
+        version: v2.18.0
+        # Same build, archive and signing steps as a release (see above for
+        # the pin and --skip=validate), but --skip=publish stops goreleaser
+        # before it creates a GitHub release, a git tag or uploads anything.
+        args: >-
+          release --clean --skip=publish,validate
+          --release-notes=${{ runner.temp }}/release-notes.md
+      env:
+        # goreleaser still insists on a token being present; with
+        # --skip=publish it is never used.
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        GORELEASER_CURRENT_TAG: ${{ inputs.version }}
+    - name: Collect the files a release would attach
+      if: inputs.assets-artifact != ''
+      working-directory: fulfillment-service
+      run: |
+        set -euo pipefail
+        # An artifact's `name` is the name it gets on the release page; its
+        # `path` is where goreleaser wrote it. Only the renamed binaries
+        # (format "binary"), the checksums and the signature bundles are
+        # uploaded by a real release, not the intermediate build outputs.
+        mkdir -p "${RUNNER_TEMP}/release-assets"
+        jq -r '.[]
+          | select(.type == "Checksum" or .type == "Signature"
+              or (.type == "Binary" and .extra.Format == "binary"))
+          | [.path, .name] | @tsv' dist/artifacts.json |
+        while IFS=$'\t' read -r path name; do
+          if [[ "${name}" == */* ]]; then
+            echo "::error::Unexpected release file name: ${name}"
+            exit 1
+          fi
+          cp -- "${path}" "${RUNNER_TEMP}/release-assets/${name}"
+        done
+        ls -l "${RUNNER_TEMP}/release-assets"
+        for binary in osac fulfillment-service; do
+          for suffix in "" ".sigstore.json"; do
+            file="${RUNNER_TEMP}/release-assets/${binary}_Linux_x86_64${suffix}"
+            [[ -s "${file}" ]] || { echo "::error::Missing ${file##*/}"; exit 1; }
+          done
+        done
+    - name: Upload release files
+      if: inputs.assets-artifact != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: ${{ inputs.assets-artifact }}
+        path: ${{ runner.temp }}/release-assets/*
+        if-no-files-found: error
+        retention-days: 1
     - name: Point release at the scoped trigger tag
+      if: inputs.assets-artifact == ''
       # GORELEASER_CURRENT_TAG must be a bare, semver-parseable value (see
       # above), so the release -- and an accompanying lightweight git tag --
       # that goreleaser's own `gh release create` produces is necessarily

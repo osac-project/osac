@@ -637,7 +637,8 @@ type ExternalIPStatus_builder struct {
 	// Revisioned DNS publication attempt history, one snapshot per publication
 	// revision. Each entry records the destination and owning revision committed
 	// before the source Service is submitted. History survives release and
-	// archival. Written through the private lifecycle path only.
+	// archival. Maintained through the fulfillment service's internal
+	// persistence path; never writable through the lifecycle update mask.
 	DnsAttempts []*ExternalIPDNSAttempt
 }
 

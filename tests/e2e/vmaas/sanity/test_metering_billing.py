@@ -7,13 +7,11 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import uuid4
 
 import pytest
 
 from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import (
-    delete_instance_type_if_present,
     unique_name,
     wait_for_cr,
     wait_for_deletion,
@@ -48,6 +46,10 @@ from tests.e2e.core.metering import (
 from tests.e2e.core.osac_cli import OsacCLI
 from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
+from tests.e2e.vmaas.sanity.test_compute_instance_instance_type import medium_instance_type as medium_instance_type
+from tests.e2e.vmaas.sanity.test_compute_instance_instance_type import (
+    small_resize_instance_type as small_resize_instance_type,
+)
 
 pytestmark = pytest.mark.sanity
 
@@ -62,9 +64,6 @@ BILLING_END_TIMEOUT: int = 900
 # pods, each truncating to whole seconds: comparisons between the two allow
 # one second, like the stop test's net-usage tolerance.
 CR_STAMP_TOLERANCE = timedelta(seconds=1)
-
-RESIZE_IT_VCPUS: int = 4
-RESIZE_IT_MEMORY_GIB: int = 8
 
 
 @pytest.fixture
@@ -389,12 +388,13 @@ def test_metering_stop_ends_billing(
 def test_metering_resize_splits_dimensions(
     cli: OsacCLI,
     grpc: GRPCClient,
-    private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     vm_template: str,
     metering_network_attachment: dict[str, object],
     metering: MeteringCollector,
     metering_project: str,
+    small_resize_instance_type: str,
+    medium_instance_type: str,
 ) -> None:
     """A resize splits usage across the two instance_type dimensions.
 
@@ -402,16 +402,17 @@ def test_metering_resize_splits_dimensions(
     never overlap, and the gap between them is exactly the restart: the VM
     bills nothing while STOPPING, STOPPED, or STARTING.
     """
-    old_type = cli.default_instance_type
-    new_type = f"e2e-metering-resize-{uuid4().hex[:8]}"
-    private_grpc.create_instance_type(
-        name=new_type, vcpus=RESIZE_IT_VCPUS, memory_gib=RESIZE_IT_MEMORY_GIB, description="E2E metering resize target"
-    )
+    old_type = small_resize_instance_type
+    new_type = medium_instance_type
     uuid: str | None = None
     ci_name: str | None = None
     try:
         uuid = _create_vm(
-            cli, vm_template=vm_template, network_attachment=metering_network_attachment, project=metering_project
+            cli,
+            vm_template=vm_template,
+            network_attachment=metering_network_attachment,
+            instance_type=old_type,
+            project=metering_project,
         )
         ci_name = _wait_for_running_vm(k8s_hub_client, uuid=uuid)
         metering.heartbeat_with_dimensions(
@@ -539,7 +540,6 @@ def test_metering_resize_splits_dimensions(
         if uuid is not None:
             with contextlib.suppress(Exception):
                 _delete_vm(cli, grpc, k8s_hub_client, uuid=uuid, ci_name=ci_name)
-        delete_instance_type_if_present(grpc=private_grpc, name=new_type)
 
 
 def _observe_phase_leaves_running(k8s: K8sClient, *, name: str) -> datetime | None:

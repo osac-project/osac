@@ -259,6 +259,9 @@ func (s *PrivateNetworkClassesServer) validateNetworkClass(nc *privatev1.Network
 	if nc.HasK8SManager() && nc.GetK8SManager() == "" {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'k8s_manager' must not be empty when set")
 	}
+	if nc.HasSecondaryK8SManager() && nc.GetSecondaryK8SManager() == "" {
+		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'secondary_k8s_manager' must not be empty when set")
+	}
 	defaults := nc.GetSpec().GetDefaults()
 	if defaults == nil {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument, "field 'spec.defaults' is required")

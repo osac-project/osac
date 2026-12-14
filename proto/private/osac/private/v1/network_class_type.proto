@@ -59,6 +59,11 @@ message NetworkClass {
 
   // Desired configuration for this network class.
   NetworkClassSpec spec = 12;
+
+  // Name of the OSAC Kubernetes Manager for VirtualNetworks with interface role secondary (for example
+  // "openperouter_evpn"). Needs k8s_manager and fabric_manager. Unset when the deployment offers no secondary
+  // interfaces.
+  optional string secondary_k8s_manager = 13;
 }
 
 // Desired configuration for a NetworkClass.
@@ -197,6 +202,11 @@ message NetworkClassStatus {
   // protocol icmp. Written by the operator with network_managers. Unset while the managers are not resolved, for
   // example with provider networking disabled.
   optional bool security_group_icmp = 8;
+
+  // Whether the resolved Fabric Manager declares the vm_dhcp capability, so it serves DHCP for VM interfaces on
+  // Subnets of secondary-role VirtualNetworks. Written by the operator with network_managers; unset while the
+  // managers are not resolved.
+  optional bool vm_dhcp = 10;
 }
 
 // The managers of a NetworkClass as the operator resolved them from their registrations.
@@ -204,8 +214,11 @@ message NetworkManagers {
   // The Fabric Manager.
   NetworkManager fabric = 1;
 
-  // The Kubernetes Manager, when the NetworkClass names one.
+  // The Kubernetes Manager for primary-role VirtualNetworks, when the NetworkClass names one.
   optional NetworkManager kubernetes = 2;
+
+  // The Kubernetes Manager for secondary-role VirtualNetworks, when the NetworkClass names one.
+  optional NetworkManager secondary_kubernetes = 3;
 }
 
 // A registered network manager.

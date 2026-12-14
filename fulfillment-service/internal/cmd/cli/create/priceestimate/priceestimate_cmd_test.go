@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
 	. "github.com/onsi/ginkgo/v2/dsl/table"
@@ -25,6 +26,8 @@ import (
 	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
+
+const validRequest = "tenant_id: tenant-a\nconfiguration:\n  project: demo\n"
 
 func currentEstimate() *publicv1.PriceEstimate {
 	return publicv1.PriceEstimate_builder{
@@ -78,4 +81,40 @@ var _ = Describe("estimate command", func() {
 		Expect(command.Flags().Lookup("filename")).NotTo(BeNil())
 		Expect(command.Flags().Lookup("output")).NotTo(BeNil())
 	})
+
+	It("reads a valid request from stdin", func() {
+		command := Cmd()
+		command.SetIn(strings.NewReader(validRequest))
+		request, err := readRequest(command, "-")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(request.GetTenantId()).To(Equal("tenant-a"))
+		Expect(request.HasConfiguration()).To(BeTrue())
+		Expect(request.GetConfiguration().GetProject()).To(Equal("demo"))
+	})
+
+	It("reads a valid request from a file", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "estimate.yaml")
+		Expect(os.WriteFile(path, []byte(validRequest), 0o600)).To(Succeed())
+		request, err := readRequest(Cmd(), path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(request.GetConfiguration().GetProject()).To(Equal("demo"))
+	})
+
+	It("rejects a missing request file", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "missing.yaml")
+		_, err := readRequest(Cmd(), path)
+		Expect(err).To(MatchError(ContainSubstring("failed to open")))
+	})
+
+	DescribeTable("rejects invalid requests from stdin", func(input, message string) {
+		command := Cmd()
+		command.SetIn(strings.NewReader(input))
+		_, err := readRequest(command, "-")
+		Expect(err).To(MatchError(ContainSubstring(message)))
+	},
+		Entry("malformed YAML", "configuration: [", "failed to parse"),
+		Entry("unknown field", "configuration:\n  project: demo\nunknown: value\n", "failed to decode"),
+		Entry("wrong field type", "tenant_id: 42\nconfiguration:\n  project: demo\n", "failed to decode"),
+		Entry("missing configuration", "tenant_id: tenant-a\n", "configuration is required"),
+	)
 })

@@ -46,6 +46,9 @@ func BareMetalInstanceTypeDataSourceSchema(ctx context.Context) schema.Schema {
 						Description:         "Time of deletion of the object.",
 						MarkdownDescription: "Time of deletion of the object.",
 					},
+					"description": schema.StringAttribute{
+						Computed: true,
+					},
 					"labels": schema.MapAttribute{
 						ElementType:         types.StringType,
 						Computed:            true,
@@ -69,8 +72,8 @@ func BareMetalInstanceTypeDataSourceSchema(ctx context.Context) schema.Schema {
 					},
 					"version": schema.Int64Attribute{
 						Computed:            true,
-						Description:         "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, the Update proceeds without an optimistic version check.",
-						MarkdownDescription: "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, the Update proceeds without an optimistic version check.",
+						Description:         "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, only changes to `finalizers` are version-checked.",
+						MarkdownDescription: "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, only changes to `finalizers` are version-checked.",
 					},
 				},
 				CustomType: MetadataType{
@@ -248,6 +251,11 @@ func BareMetalInstanceTypeDataSourceSchema(ctx context.Context) schema.Schema {
 								Description:         "Network port specifications.",
 								MarkdownDescription: "Network port specifications.",
 							},
+							"uefi_secure_boot_supported": schema.BoolAttribute{
+								Computed:            true,
+								Description:         "UEFI Secure Boot support declaration. Absence means unsupported.",
+								MarkdownDescription: "UEFI Secure Boot support declaration. Absence means unsupported.",
+							},
 						},
 						CustomType: HardwareType{
 							ObjectType: types.ObjectType{
@@ -387,6 +395,24 @@ func (t MetadataType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 			fmt.Sprintf(`deletion_timestamp expected to be basetypes.StringValue, was: %T`, deletionTimestampAttribute))
 	}
 
+	descriptionAttribute, ok := attributes["description"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`description is missing from object`)
+
+		return nil, diags
+	}
+
+	descriptionVal, ok := descriptionAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`description expected to be basetypes.StringValue, was: %T`, descriptionAttribute))
+	}
+
 	labelsAttribute, ok := attributes["labels"]
 
 	if !ok {
@@ -486,6 +512,7 @@ func (t MetadataType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 		CreationTimestamp: creationTimestampVal,
 		Creator:           creatorVal,
 		DeletionTimestamp: deletionTimestampVal,
+		Description:       descriptionVal,
 		Labels:            labelsVal,
 		Name:              nameVal,
 		Project:           projectVal,
@@ -630,6 +657,24 @@ func NewMetadataValue(attributeTypes map[string]attr.Type, attributes map[string
 			fmt.Sprintf(`deletion_timestamp expected to be basetypes.StringValue, was: %T`, deletionTimestampAttribute))
 	}
 
+	descriptionAttribute, ok := attributes["description"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`description is missing from object`)
+
+		return NewMetadataValueUnknown(), diags
+	}
+
+	descriptionVal, ok := descriptionAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`description expected to be basetypes.StringValue, was: %T`, descriptionAttribute))
+	}
+
 	labelsAttribute, ok := attributes["labels"]
 
 	if !ok {
@@ -729,6 +774,7 @@ func NewMetadataValue(attributeTypes map[string]attr.Type, attributes map[string
 		CreationTimestamp: creationTimestampVal,
 		Creator:           creatorVal,
 		DeletionTimestamp: deletionTimestampVal,
+		Description:       descriptionVal,
 		Labels:            labelsVal,
 		Name:              nameVal,
 		Project:           projectVal,
@@ -810,6 +856,7 @@ type MetadataValue struct {
 	CreationTimestamp basetypes.StringValue `tfsdk:"creation_timestamp"`
 	Creator           basetypes.StringValue `tfsdk:"creator"`
 	DeletionTimestamp basetypes.StringValue `tfsdk:"deletion_timestamp"`
+	Description       basetypes.StringValue `tfsdk:"description"`
 	Labels            basetypes.MapValue    `tfsdk:"labels"`
 	Name              basetypes.StringValue `tfsdk:"name"`
 	Project           basetypes.StringValue `tfsdk:"project"`
@@ -819,7 +866,7 @@ type MetadataValue struct {
 }
 
 func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 9)
+	attrTypes := make(map[string]tftypes.Type, 10)
 
 	var val tftypes.Value
 	var err error
@@ -830,6 +877,7 @@ func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 	attrTypes["creation_timestamp"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["creator"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["deletion_timestamp"] = basetypes.StringType{}.TerraformType(ctx)
+	attrTypes["description"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["labels"] = basetypes.MapType{
 		ElemType: types.StringType,
 	}.TerraformType(ctx)
@@ -842,7 +890,7 @@ func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 9)
+		vals := make(map[string]tftypes.Value, 10)
 
 		val, err = v.Annotations.ToTerraformValue(ctx)
 
@@ -875,6 +923,14 @@ func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 		}
 
 		vals["deletion_timestamp"] = val
+
+		val, err = v.Description.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["description"] = val
 
 		val, err = v.Labels.ToTerraformValue(ctx)
 
@@ -965,6 +1021,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"creation_timestamp": basetypes.StringType{},
 			"creator":            basetypes.StringType{},
 			"deletion_timestamp": basetypes.StringType{},
+			"description":        basetypes.StringType{},
 			"labels": basetypes.MapType{
 				ElemType: types.StringType,
 			},
@@ -995,6 +1052,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"creation_timestamp": basetypes.StringType{},
 			"creator":            basetypes.StringType{},
 			"deletion_timestamp": basetypes.StringType{},
+			"description":        basetypes.StringType{},
 			"labels": basetypes.MapType{
 				ElemType: types.StringType,
 			},
@@ -1012,6 +1070,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 		"creation_timestamp": basetypes.StringType{},
 		"creator":            basetypes.StringType{},
 		"deletion_timestamp": basetypes.StringType{},
+		"description":        basetypes.StringType{},
 		"labels": basetypes.MapType{
 			ElemType: types.StringType,
 		},
@@ -1036,6 +1095,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"creation_timestamp": v.CreationTimestamp,
 			"creator":            v.Creator,
 			"deletion_timestamp": v.DeletionTimestamp,
+			"description":        v.Description,
 			"labels":             labelsVal,
 			"name":               v.Name,
 			"project":            v.Project,
@@ -1074,6 +1134,10 @@ func (v MetadataValue) Equal(o attr.Value) bool {
 	}
 
 	if !v.DeletionTimestamp.Equal(other.DeletionTimestamp) {
+		return false
+	}
+
+	if !v.Description.Equal(other.Description) {
 		return false
 	}
 
@@ -1116,6 +1180,7 @@ func (v MetadataValue) AttributeTypes(ctx context.Context) map[string]attr.Type 
 		"creation_timestamp": basetypes.StringType{},
 		"creator":            basetypes.StringType{},
 		"deletion_timestamp": basetypes.StringType{},
+		"description":        basetypes.StringType{},
 		"labels": basetypes.MapType{
 			ElemType: types.StringType,
 		},
@@ -1665,18 +1730,37 @@ func (t HardwareType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 			fmt.Sprintf(`network_ports expected to be basetypes.ListValue, was: %T`, networkPortsAttribute))
 	}
 
+	uefiSecureBootSupportedAttribute, ok := attributes["uefi_secure_boot_supported"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`uefi_secure_boot_supported is missing from object`)
+
+		return nil, diags
+	}
+
+	uefiSecureBootSupportedVal, ok := uefiSecureBootSupportedAttribute.(basetypes.BoolValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`uefi_secure_boot_supported expected to be basetypes.BoolValue, was: %T`, uefiSecureBootSupportedAttribute))
+	}
+
 	if diags.HasError() {
 		return nil, diags
 	}
 
 	return HardwareValue{
-		Accelerators: acceleratorsVal,
-		Capabilities: capabilitiesVal,
-		Cpu:          cpuVal,
-		Disks:        disksVal,
-		Memory:       memoryVal,
-		NetworkPorts: networkPortsVal,
-		state:        attr.ValueStateKnown,
+		Accelerators:            acceleratorsVal,
+		Capabilities:            capabilitiesVal,
+		Cpu:                     cpuVal,
+		Disks:                   disksVal,
+		Memory:                  memoryVal,
+		NetworkPorts:            networkPortsVal,
+		UefiSecureBootSupported: uefiSecureBootSupportedVal,
+		state:                   attr.ValueStateKnown,
 	}, diags
 }
 
@@ -1851,18 +1935,37 @@ func NewHardwareValue(attributeTypes map[string]attr.Type, attributes map[string
 			fmt.Sprintf(`network_ports expected to be basetypes.ListValue, was: %T`, networkPortsAttribute))
 	}
 
+	uefiSecureBootSupportedAttribute, ok := attributes["uefi_secure_boot_supported"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`uefi_secure_boot_supported is missing from object`)
+
+		return NewHardwareValueUnknown(), diags
+	}
+
+	uefiSecureBootSupportedVal, ok := uefiSecureBootSupportedAttribute.(basetypes.BoolValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`uefi_secure_boot_supported expected to be basetypes.BoolValue, was: %T`, uefiSecureBootSupportedAttribute))
+	}
+
 	if diags.HasError() {
 		return NewHardwareValueUnknown(), diags
 	}
 
 	return HardwareValue{
-		Accelerators: acceleratorsVal,
-		Capabilities: capabilitiesVal,
-		Cpu:          cpuVal,
-		Disks:        disksVal,
-		Memory:       memoryVal,
-		NetworkPorts: networkPortsVal,
-		state:        attr.ValueStateKnown,
+		Accelerators:            acceleratorsVal,
+		Capabilities:            capabilitiesVal,
+		Cpu:                     cpuVal,
+		Disks:                   disksVal,
+		Memory:                  memoryVal,
+		NetworkPorts:            networkPortsVal,
+		UefiSecureBootSupported: uefiSecureBootSupportedVal,
+		state:                   attr.ValueStateKnown,
 	}, diags
 }
 
@@ -1934,17 +2037,18 @@ func (t HardwareType) ValueType(ctx context.Context) attr.Value {
 var _ basetypes.ObjectValuable = HardwareValue{}
 
 type HardwareValue struct {
-	Accelerators basetypes.ListValue   `tfsdk:"accelerators"`
-	Capabilities basetypes.MapValue    `tfsdk:"capabilities"`
-	Cpu          basetypes.ObjectValue `tfsdk:"cpu"`
-	Disks        basetypes.ListValue   `tfsdk:"disks"`
-	Memory       basetypes.ObjectValue `tfsdk:"memory"`
-	NetworkPorts basetypes.ListValue   `tfsdk:"network_ports"`
-	state        attr.ValueState
+	Accelerators            basetypes.ListValue   `tfsdk:"accelerators"`
+	Capabilities            basetypes.MapValue    `tfsdk:"capabilities"`
+	Cpu                     basetypes.ObjectValue `tfsdk:"cpu"`
+	Disks                   basetypes.ListValue   `tfsdk:"disks"`
+	Memory                  basetypes.ObjectValue `tfsdk:"memory"`
+	NetworkPorts            basetypes.ListValue   `tfsdk:"network_ports"`
+	UefiSecureBootSupported basetypes.BoolValue   `tfsdk:"uefi_secure_boot_supported"`
+	state                   attr.ValueState
 }
 
 func (v HardwareValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 6)
+	attrTypes := make(map[string]tftypes.Type, 7)
 
 	var val tftypes.Value
 	var err error
@@ -1967,12 +2071,13 @@ func (v HardwareValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 	attrTypes["network_ports"] = basetypes.ListType{
 		ElemType: NetworkPortsValue{}.Type(ctx),
 	}.TerraformType(ctx)
+	attrTypes["uefi_secure_boot_supported"] = basetypes.BoolType{}.TerraformType(ctx)
 
 	objectType := tftypes.Object{AttributeTypes: attrTypes}
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 6)
+		vals := make(map[string]tftypes.Value, 7)
 
 		val, err = v.Accelerators.ToTerraformValue(ctx)
 
@@ -2021,6 +2126,14 @@ func (v HardwareValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 		}
 
 		vals["network_ports"] = val
+
+		val, err = v.UefiSecureBootSupported.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["uefi_secure_boot_supported"] = val
 
 		if err := tftypes.ValidateValue(objectType, vals); err != nil {
 			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
@@ -2212,6 +2325,7 @@ func (v HardwareValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"network_ports": basetypes.ListType{
 				ElemType: NetworkPortsValue{}.Type(ctx),
 			},
+			"uefi_secure_boot_supported": basetypes.BoolType{},
 		}), diags
 	}
 
@@ -2234,6 +2348,7 @@ func (v HardwareValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 		"network_ports": basetypes.ListType{
 			ElemType: NetworkPortsValue{}.Type(ctx),
 		},
+		"uefi_secure_boot_supported": basetypes.BoolType{},
 	}
 
 	if v.IsNull() {
@@ -2247,12 +2362,13 @@ func (v HardwareValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 	objVal, diags := types.ObjectValue(
 		attributeTypes,
 		map[string]attr.Value{
-			"accelerators":  accelerators,
-			"capabilities":  capabilitiesVal,
-			"cpu":           cpu,
-			"disks":         disks,
-			"memory":        memory,
-			"network_ports": networkPorts,
+			"accelerators":               accelerators,
+			"capabilities":               capabilitiesVal,
+			"cpu":                        cpu,
+			"disks":                      disks,
+			"memory":                     memory,
+			"network_ports":              networkPorts,
+			"uefi_secure_boot_supported": v.UefiSecureBootSupported,
 		})
 
 	return objVal, diags
@@ -2297,6 +2413,10 @@ func (v HardwareValue) Equal(o attr.Value) bool {
 		return false
 	}
 
+	if !v.UefiSecureBootSupported.Equal(other.UefiSecureBootSupported) {
+		return false
+	}
+
 	return true
 }
 
@@ -2328,6 +2448,7 @@ func (v HardwareValue) AttributeTypes(ctx context.Context) map[string]attr.Type 
 		"network_ports": basetypes.ListType{
 			ElemType: NetworkPortsValue{}.Type(ctx),
 		},
+		"uefi_secure_boot_supported": basetypes.BoolType{},
 	}
 }
 

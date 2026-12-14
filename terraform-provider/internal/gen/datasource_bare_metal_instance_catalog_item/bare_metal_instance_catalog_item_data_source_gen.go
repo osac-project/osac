@@ -51,6 +51,9 @@ func BareMetalInstanceCatalogItemDataSourceSchema(ctx context.Context) schema.Sc
 						Description:         "Time of deletion of the object.",
 						MarkdownDescription: "Time of deletion of the object.",
 					},
+					"description": schema.StringAttribute{
+						Computed: true,
+					},
 					"labels": schema.MapAttribute{
 						ElementType:         types.StringType,
 						Computed:            true,
@@ -74,8 +77,8 @@ func BareMetalInstanceCatalogItemDataSourceSchema(ctx context.Context) schema.Sc
 					},
 					"version": schema.Int64Attribute{
 						Computed:            true,
-						Description:         "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, the Update proceeds without an optimistic version check.",
-						MarkdownDescription: "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, the Update proceeds without an optimistic version check.",
+						Description:         "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, only changes to `finalizers` are version-checked.",
+						MarkdownDescription: "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, only changes to `finalizers` are version-checked.",
 					},
 				},
 				CustomType: MetadataType{
@@ -105,6 +108,11 @@ func BareMetalInstanceCatalogItemDataSourceSchema(ctx context.Context) schema.Sc
 					},
 					"shared": schema.BoolAttribute{
 						Computed: true,
+					},
+					"tenant": schema.StringAttribute{
+						Computed:            true,
+						Description:         "Tenant where the referenced object lives. If omitted, the owner tenant is used;\nthe legacy shared selector can select the shared tenant.",
+						MarkdownDescription: "Tenant where the referenced object lives. If omitted, the owner tenant is used;\nthe legacy shared selector can select the shared tenant.",
 					},
 				},
 				CustomType: TemplateType{
@@ -231,6 +239,24 @@ func (t MetadataType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 			fmt.Sprintf(`deletion_timestamp expected to be basetypes.StringValue, was: %T`, deletionTimestampAttribute))
 	}
 
+	descriptionAttribute, ok := attributes["description"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`description is missing from object`)
+
+		return nil, diags
+	}
+
+	descriptionVal, ok := descriptionAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`description expected to be basetypes.StringValue, was: %T`, descriptionAttribute))
+	}
+
 	labelsAttribute, ok := attributes["labels"]
 
 	if !ok {
@@ -330,6 +356,7 @@ func (t MetadataType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 		CreationTimestamp: creationTimestampVal,
 		Creator:           creatorVal,
 		DeletionTimestamp: deletionTimestampVal,
+		Description:       descriptionVal,
 		Labels:            labelsVal,
 		Name:              nameVal,
 		Project:           projectVal,
@@ -474,6 +501,24 @@ func NewMetadataValue(attributeTypes map[string]attr.Type, attributes map[string
 			fmt.Sprintf(`deletion_timestamp expected to be basetypes.StringValue, was: %T`, deletionTimestampAttribute))
 	}
 
+	descriptionAttribute, ok := attributes["description"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`description is missing from object`)
+
+		return NewMetadataValueUnknown(), diags
+	}
+
+	descriptionVal, ok := descriptionAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`description expected to be basetypes.StringValue, was: %T`, descriptionAttribute))
+	}
+
 	labelsAttribute, ok := attributes["labels"]
 
 	if !ok {
@@ -573,6 +618,7 @@ func NewMetadataValue(attributeTypes map[string]attr.Type, attributes map[string
 		CreationTimestamp: creationTimestampVal,
 		Creator:           creatorVal,
 		DeletionTimestamp: deletionTimestampVal,
+		Description:       descriptionVal,
 		Labels:            labelsVal,
 		Name:              nameVal,
 		Project:           projectVal,
@@ -654,6 +700,7 @@ type MetadataValue struct {
 	CreationTimestamp basetypes.StringValue `tfsdk:"creation_timestamp"`
 	Creator           basetypes.StringValue `tfsdk:"creator"`
 	DeletionTimestamp basetypes.StringValue `tfsdk:"deletion_timestamp"`
+	Description       basetypes.StringValue `tfsdk:"description"`
 	Labels            basetypes.MapValue    `tfsdk:"labels"`
 	Name              basetypes.StringValue `tfsdk:"name"`
 	Project           basetypes.StringValue `tfsdk:"project"`
@@ -663,7 +710,7 @@ type MetadataValue struct {
 }
 
 func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 9)
+	attrTypes := make(map[string]tftypes.Type, 10)
 
 	var val tftypes.Value
 	var err error
@@ -674,6 +721,7 @@ func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 	attrTypes["creation_timestamp"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["creator"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["deletion_timestamp"] = basetypes.StringType{}.TerraformType(ctx)
+	attrTypes["description"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["labels"] = basetypes.MapType{
 		ElemType: types.StringType,
 	}.TerraformType(ctx)
@@ -686,7 +734,7 @@ func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 9)
+		vals := make(map[string]tftypes.Value, 10)
 
 		val, err = v.Annotations.ToTerraformValue(ctx)
 
@@ -719,6 +767,14 @@ func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 		}
 
 		vals["deletion_timestamp"] = val
+
+		val, err = v.Description.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["description"] = val
 
 		val, err = v.Labels.ToTerraformValue(ctx)
 
@@ -809,6 +865,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"creation_timestamp": basetypes.StringType{},
 			"creator":            basetypes.StringType{},
 			"deletion_timestamp": basetypes.StringType{},
+			"description":        basetypes.StringType{},
 			"labels": basetypes.MapType{
 				ElemType: types.StringType,
 			},
@@ -839,6 +896,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"creation_timestamp": basetypes.StringType{},
 			"creator":            basetypes.StringType{},
 			"deletion_timestamp": basetypes.StringType{},
+			"description":        basetypes.StringType{},
 			"labels": basetypes.MapType{
 				ElemType: types.StringType,
 			},
@@ -856,6 +914,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 		"creation_timestamp": basetypes.StringType{},
 		"creator":            basetypes.StringType{},
 		"deletion_timestamp": basetypes.StringType{},
+		"description":        basetypes.StringType{},
 		"labels": basetypes.MapType{
 			ElemType: types.StringType,
 		},
@@ -880,6 +939,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"creation_timestamp": v.CreationTimestamp,
 			"creator":            v.Creator,
 			"deletion_timestamp": v.DeletionTimestamp,
+			"description":        v.Description,
 			"labels":             labelsVal,
 			"name":               v.Name,
 			"project":            v.Project,
@@ -918,6 +978,10 @@ func (v MetadataValue) Equal(o attr.Value) bool {
 	}
 
 	if !v.DeletionTimestamp.Equal(other.DeletionTimestamp) {
+		return false
+	}
+
+	if !v.Description.Equal(other.Description) {
 		return false
 	}
 
@@ -960,6 +1024,7 @@ func (v MetadataValue) AttributeTypes(ctx context.Context) map[string]attr.Type 
 		"creation_timestamp": basetypes.StringType{},
 		"creator":            basetypes.StringType{},
 		"deletion_timestamp": basetypes.StringType{},
+		"description":        basetypes.StringType{},
 		"labels": basetypes.MapType{
 			ElemType: types.StringType,
 		},
@@ -1067,6 +1132,24 @@ func (t TemplateType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 			fmt.Sprintf(`shared expected to be basetypes.BoolValue, was: %T`, sharedAttribute))
 	}
 
+	tenantAttribute, ok := attributes["tenant"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tenant is missing from object`)
+
+		return nil, diags
+	}
+
+	tenantVal, ok := tenantAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tenant expected to be basetypes.StringValue, was: %T`, tenantAttribute))
+	}
+
 	if diags.HasError() {
 		return nil, diags
 	}
@@ -1076,6 +1159,7 @@ func (t TemplateType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 		Name:    nameVal,
 		Project: projectVal,
 		Shared:  sharedVal,
+		Tenant:  tenantVal,
 		state:   attr.ValueStateKnown,
 	}, diags
 }
@@ -1215,6 +1299,24 @@ func NewTemplateValue(attributeTypes map[string]attr.Type, attributes map[string
 			fmt.Sprintf(`shared expected to be basetypes.BoolValue, was: %T`, sharedAttribute))
 	}
 
+	tenantAttribute, ok := attributes["tenant"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tenant is missing from object`)
+
+		return NewTemplateValueUnknown(), diags
+	}
+
+	tenantVal, ok := tenantAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tenant expected to be basetypes.StringValue, was: %T`, tenantAttribute))
+	}
+
 	if diags.HasError() {
 		return NewTemplateValueUnknown(), diags
 	}
@@ -1224,6 +1326,7 @@ func NewTemplateValue(attributeTypes map[string]attr.Type, attributes map[string
 		Name:    nameVal,
 		Project: projectVal,
 		Shared:  sharedVal,
+		Tenant:  tenantVal,
 		state:   attr.ValueStateKnown,
 	}, diags
 }
@@ -1300,11 +1403,12 @@ type TemplateValue struct {
 	Name    basetypes.StringValue `tfsdk:"name"`
 	Project basetypes.StringValue `tfsdk:"project"`
 	Shared  basetypes.BoolValue   `tfsdk:"shared"`
+	Tenant  basetypes.StringValue `tfsdk:"tenant"`
 	state   attr.ValueState
 }
 
 func (v TemplateValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 4)
+	attrTypes := make(map[string]tftypes.Type, 5)
 
 	var val tftypes.Value
 	var err error
@@ -1313,12 +1417,13 @@ func (v TemplateValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 	attrTypes["name"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["project"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["shared"] = basetypes.BoolType{}.TerraformType(ctx)
+	attrTypes["tenant"] = basetypes.StringType{}.TerraformType(ctx)
 
 	objectType := tftypes.Object{AttributeTypes: attrTypes}
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 4)
+		vals := make(map[string]tftypes.Value, 5)
 
 		val, err = v.Id.ToTerraformValue(ctx)
 
@@ -1351,6 +1456,14 @@ func (v TemplateValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 		}
 
 		vals["shared"] = val
+
+		val, err = v.Tenant.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["tenant"] = val
 
 		if err := tftypes.ValidateValue(objectType, vals); err != nil {
 			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
@@ -1386,6 +1499,7 @@ func (v TemplateValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 		"name":    basetypes.StringType{},
 		"project": basetypes.StringType{},
 		"shared":  basetypes.BoolType{},
+		"tenant":  basetypes.StringType{},
 	}
 
 	if v.IsNull() {
@@ -1403,6 +1517,7 @@ func (v TemplateValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"name":    v.Name,
 			"project": v.Project,
 			"shared":  v.Shared,
+			"tenant":  v.Tenant,
 		})
 
 	return objVal, diags
@@ -1439,6 +1554,10 @@ func (v TemplateValue) Equal(o attr.Value) bool {
 		return false
 	}
 
+	if !v.Tenant.Equal(other.Tenant) {
+		return false
+	}
+
 	return true
 }
 
@@ -1456,5 +1575,6 @@ func (v TemplateValue) AttributeTypes(ctx context.Context) map[string]attr.Type 
 		"name":    basetypes.StringType{},
 		"project": basetypes.StringType{},
 		"shared":  basetypes.BoolType{},
+		"tenant":  basetypes.StringType{},
 	}
 }

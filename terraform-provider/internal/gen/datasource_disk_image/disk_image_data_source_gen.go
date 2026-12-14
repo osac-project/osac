@@ -46,6 +46,9 @@ func DiskImageDataSourceSchema(ctx context.Context) schema.Schema {
 						Description:         "Time of deletion of the object.",
 						MarkdownDescription: "Time of deletion of the object.",
 					},
+					"description": schema.StringAttribute{
+						Computed: true,
+					},
 					"labels": schema.MapAttribute{
 						ElementType:         types.StringType,
 						Computed:            true,
@@ -69,8 +72,8 @@ func DiskImageDataSourceSchema(ctx context.Context) schema.Schema {
 					},
 					"version": schema.Int64Attribute{
 						Computed:            true,
-						Description:         "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, the Update proceeds without an optimistic version check.",
-						MarkdownDescription: "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, the Update proceeds without an optimistic version check.",
+						Description:         "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, only changes to `finalizers` are version-checked.",
+						MarkdownDescription: "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, only changes to `finalizers` are version-checked.",
 					},
 				},
 				CustomType: MetadataType{
@@ -122,15 +125,25 @@ func DiskImageDataSourceSchema(ctx context.Context) schema.Schema {
 						Description:         "Lifecycle states for DiskImage resources.\n\n - DISK_IMAGE_LIFECYCLE_UNSPECIFIED: Lifecycle is unknown or has not been determined yet.\n - DISK_IMAGE_LIFECYCLE_AVAILABLE: The disk image is fully available for use in new compute instances.\n - DISK_IMAGE_LIFECYCLE_DEPRECATED: The disk image is available with warnings; migration to a replacement is recommended.\n - DISK_IMAGE_LIFECYCLE_OBSOLETE: The disk image is not available for new compute instances; visible for lookups only.",
 						MarkdownDescription: "Lifecycle states for DiskImage resources.\n\n - DISK_IMAGE_LIFECYCLE_UNSPECIFIED: Lifecycle is unknown or has not been determined yet.\n - DISK_IMAGE_LIFECYCLE_AVAILABLE: The disk image is fully available for use in new compute instances.\n - DISK_IMAGE_LIFECYCLE_DEPRECATED: The disk image is available with warnings; migration to a replacement is recommended.\n - DISK_IMAGE_LIFECYCLE_OBSOLETE: The disk image is not available for new compute instances; visible for lookups only.",
 					},
+					"sha256_digest": schema.StringAttribute{
+						Computed:            true,
+						Description:         "SHA-256 digest of the image contents as 64 hexadecimal characters. Required for HTTP URL\nsources. Immutable after creation.",
+						MarkdownDescription: "SHA-256 digest of the image contents as 64 hexadecimal characters. Required for HTTP URL\nsources. Immutable after creation.",
+					},
 					"source_ref": schema.StringAttribute{
 						Computed:            true,
-						Description:         "Reference to the disk image source (e.g., OCI artifact URL). Immutable after creation.",
-						MarkdownDescription: "Reference to the disk image source (e.g., OCI artifact URL). Immutable after creation.",
+						Description:         "OCI artifact reference or HTTP(S) URL, according to the source type. Immutable after creation.",
+						MarkdownDescription: "OCI artifact reference or HTTP(S) URL, according to the source type. Immutable after creation.",
 					},
 					"source_type": schema.StringAttribute{
 						Computed:            true,
-						Description:         "Source types for disk image references.\n\n - SOURCE_TYPE_UNSPECIFIED: Source type is unknown or has not been determined yet.\n - SOURCE_TYPE_REGISTRY: OCI container registry artifact.",
-						MarkdownDescription: "Source types for disk image references.\n\n - SOURCE_TYPE_UNSPECIFIED: Source type is unknown or has not been determined yet.\n - SOURCE_TYPE_REGISTRY: OCI container registry artifact.",
+						Description:         "Source types for disk image references.\n\n - SOURCE_TYPE_UNSPECIFIED: Source type is unknown or has not been determined yet.\n - SOURCE_TYPE_REGISTRY: OCI container registry artifact.\n - SOURCE_TYPE_HTTP_URL: Disk image served over HTTP or HTTPS.",
+						MarkdownDescription: "Source types for disk image references.\n\n - SOURCE_TYPE_UNSPECIFIED: Source type is unknown or has not been determined yet.\n - SOURCE_TYPE_REGISTRY: OCI container registry artifact.\n - SOURCE_TYPE_HTTP_URL: Disk image served over HTTP or HTTPS.",
+					},
+					"uefi_secure_boot_compatible": schema.BoolAttribute{
+						Computed:            true,
+						Description:         "Whether the disk image is compatible with UEFI Secure Boot. Absence means incompatible.",
+						MarkdownDescription: "Whether the disk image is compatible with UEFI Secure Boot. Absence means incompatible.",
 					},
 				},
 				CustomType: SpecType{
@@ -139,8 +152,8 @@ func DiskImageDataSourceSchema(ctx context.Context) schema.Schema {
 					},
 				},
 				Computed:            true,
-				Description:         "Defines the desired configuration for a DiskImage.\n\nThe spec contains admin-specified parameters that define the disk image. The `source_type`, `source_ref`,\nand `guest_os_family` fields are immutable after creation. The `architecture`, `lifecycle`, and `deprecation`\nfields may be updated.",
-				MarkdownDescription: "Defines the desired configuration for a DiskImage.\n\nThe spec contains admin-specified parameters that define the disk image. The `source_type`, `source_ref`,\nand `guest_os_family` fields are immutable after creation. The `architecture`, `lifecycle`, and `deprecation`\nfields may be updated.",
+				Description:         "Defines the desired configuration for a DiskImage.\n\nThe spec contains admin-specified parameters that define the disk image. The `source_type`, `source_ref`,\n`guest_os_family`, and `sha256_digest` fields are immutable after creation. The `architecture`,\n`lifecycle`, `deprecation`, and `uefi_secure_boot_compatible` fields may be updated.",
+				MarkdownDescription: "Defines the desired configuration for a DiskImage.\n\nThe spec contains admin-specified parameters that define the disk image. The `source_type`, `source_ref`,\n`guest_os_family`, and `sha256_digest` fields are immutable after creation. The `architecture`,\n`lifecycle`, `deprecation`, and `uefi_secure_boot_compatible` fields may be updated.",
 			},
 			"status": schema.SingleNestedAttribute{
 				Attributes: map[string]schema.Attribute{},
@@ -261,6 +274,24 @@ func (t MetadataType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 			fmt.Sprintf(`deletion_timestamp expected to be basetypes.StringValue, was: %T`, deletionTimestampAttribute))
 	}
 
+	descriptionAttribute, ok := attributes["description"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`description is missing from object`)
+
+		return nil, diags
+	}
+
+	descriptionVal, ok := descriptionAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`description expected to be basetypes.StringValue, was: %T`, descriptionAttribute))
+	}
+
 	labelsAttribute, ok := attributes["labels"]
 
 	if !ok {
@@ -360,6 +391,7 @@ func (t MetadataType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 		CreationTimestamp: creationTimestampVal,
 		Creator:           creatorVal,
 		DeletionTimestamp: deletionTimestampVal,
+		Description:       descriptionVal,
 		Labels:            labelsVal,
 		Name:              nameVal,
 		Project:           projectVal,
@@ -504,6 +536,24 @@ func NewMetadataValue(attributeTypes map[string]attr.Type, attributes map[string
 			fmt.Sprintf(`deletion_timestamp expected to be basetypes.StringValue, was: %T`, deletionTimestampAttribute))
 	}
 
+	descriptionAttribute, ok := attributes["description"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`description is missing from object`)
+
+		return NewMetadataValueUnknown(), diags
+	}
+
+	descriptionVal, ok := descriptionAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`description expected to be basetypes.StringValue, was: %T`, descriptionAttribute))
+	}
+
 	labelsAttribute, ok := attributes["labels"]
 
 	if !ok {
@@ -603,6 +653,7 @@ func NewMetadataValue(attributeTypes map[string]attr.Type, attributes map[string
 		CreationTimestamp: creationTimestampVal,
 		Creator:           creatorVal,
 		DeletionTimestamp: deletionTimestampVal,
+		Description:       descriptionVal,
 		Labels:            labelsVal,
 		Name:              nameVal,
 		Project:           projectVal,
@@ -684,6 +735,7 @@ type MetadataValue struct {
 	CreationTimestamp basetypes.StringValue `tfsdk:"creation_timestamp"`
 	Creator           basetypes.StringValue `tfsdk:"creator"`
 	DeletionTimestamp basetypes.StringValue `tfsdk:"deletion_timestamp"`
+	Description       basetypes.StringValue `tfsdk:"description"`
 	Labels            basetypes.MapValue    `tfsdk:"labels"`
 	Name              basetypes.StringValue `tfsdk:"name"`
 	Project           basetypes.StringValue `tfsdk:"project"`
@@ -693,7 +745,7 @@ type MetadataValue struct {
 }
 
 func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 9)
+	attrTypes := make(map[string]tftypes.Type, 10)
 
 	var val tftypes.Value
 	var err error
@@ -704,6 +756,7 @@ func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 	attrTypes["creation_timestamp"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["creator"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["deletion_timestamp"] = basetypes.StringType{}.TerraformType(ctx)
+	attrTypes["description"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["labels"] = basetypes.MapType{
 		ElemType: types.StringType,
 	}.TerraformType(ctx)
@@ -716,7 +769,7 @@ func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 9)
+		vals := make(map[string]tftypes.Value, 10)
 
 		val, err = v.Annotations.ToTerraformValue(ctx)
 
@@ -749,6 +802,14 @@ func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 		}
 
 		vals["deletion_timestamp"] = val
+
+		val, err = v.Description.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["description"] = val
 
 		val, err = v.Labels.ToTerraformValue(ctx)
 
@@ -839,6 +900,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"creation_timestamp": basetypes.StringType{},
 			"creator":            basetypes.StringType{},
 			"deletion_timestamp": basetypes.StringType{},
+			"description":        basetypes.StringType{},
 			"labels": basetypes.MapType{
 				ElemType: types.StringType,
 			},
@@ -869,6 +931,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"creation_timestamp": basetypes.StringType{},
 			"creator":            basetypes.StringType{},
 			"deletion_timestamp": basetypes.StringType{},
+			"description":        basetypes.StringType{},
 			"labels": basetypes.MapType{
 				ElemType: types.StringType,
 			},
@@ -886,6 +949,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 		"creation_timestamp": basetypes.StringType{},
 		"creator":            basetypes.StringType{},
 		"deletion_timestamp": basetypes.StringType{},
+		"description":        basetypes.StringType{},
 		"labels": basetypes.MapType{
 			ElemType: types.StringType,
 		},
@@ -910,6 +974,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"creation_timestamp": v.CreationTimestamp,
 			"creator":            v.Creator,
 			"deletion_timestamp": v.DeletionTimestamp,
+			"description":        v.Description,
 			"labels":             labelsVal,
 			"name":               v.Name,
 			"project":            v.Project,
@@ -948,6 +1013,10 @@ func (v MetadataValue) Equal(o attr.Value) bool {
 	}
 
 	if !v.DeletionTimestamp.Equal(other.DeletionTimestamp) {
+		return false
+	}
+
+	if !v.Description.Equal(other.Description) {
 		return false
 	}
 
@@ -990,6 +1059,7 @@ func (v MetadataValue) AttributeTypes(ctx context.Context) map[string]attr.Type 
 		"creation_timestamp": basetypes.StringType{},
 		"creator":            basetypes.StringType{},
 		"deletion_timestamp": basetypes.StringType{},
+		"description":        basetypes.StringType{},
 		"labels": basetypes.MapType{
 			ElemType: types.StringType,
 		},
@@ -1097,6 +1167,24 @@ func (t SpecType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue)
 			fmt.Sprintf(`lifecycle expected to be basetypes.StringValue, was: %T`, lifecycleAttribute))
 	}
 
+	sha256DigestAttribute, ok := attributes["sha256_digest"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`sha256_digest is missing from object`)
+
+		return nil, diags
+	}
+
+	sha256DigestVal, ok := sha256DigestAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`sha256_digest expected to be basetypes.StringValue, was: %T`, sha256DigestAttribute))
+	}
+
 	sourceRefAttribute, ok := attributes["source_ref"]
 
 	if !ok {
@@ -1133,18 +1221,38 @@ func (t SpecType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue)
 			fmt.Sprintf(`source_type expected to be basetypes.StringValue, was: %T`, sourceTypeAttribute))
 	}
 
+	uefiSecureBootCompatibleAttribute, ok := attributes["uefi_secure_boot_compatible"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`uefi_secure_boot_compatible is missing from object`)
+
+		return nil, diags
+	}
+
+	uefiSecureBootCompatibleVal, ok := uefiSecureBootCompatibleAttribute.(basetypes.BoolValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`uefi_secure_boot_compatible expected to be basetypes.BoolValue, was: %T`, uefiSecureBootCompatibleAttribute))
+	}
+
 	if diags.HasError() {
 		return nil, diags
 	}
 
 	return SpecValue{
-		Architecture:  architectureVal,
-		Deprecation:   deprecationVal,
-		GuestOsFamily: guestOsFamilyVal,
-		Lifecycle:     lifecycleVal,
-		SourceRef:     sourceRefVal,
-		SourceType:    sourceTypeVal,
-		state:         attr.ValueStateKnown,
+		Architecture:             architectureVal,
+		Deprecation:              deprecationVal,
+		GuestOsFamily:            guestOsFamilyVal,
+		Lifecycle:                lifecycleVal,
+		Sha256Digest:             sha256DigestVal,
+		SourceRef:                sourceRefVal,
+		SourceType:               sourceTypeVal,
+		UefiSecureBootCompatible: uefiSecureBootCompatibleVal,
+		state:                    attr.ValueStateKnown,
 	}, diags
 }
 
@@ -1283,6 +1391,24 @@ func NewSpecValue(attributeTypes map[string]attr.Type, attributes map[string]att
 			fmt.Sprintf(`lifecycle expected to be basetypes.StringValue, was: %T`, lifecycleAttribute))
 	}
 
+	sha256DigestAttribute, ok := attributes["sha256_digest"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`sha256_digest is missing from object`)
+
+		return NewSpecValueUnknown(), diags
+	}
+
+	sha256DigestVal, ok := sha256DigestAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`sha256_digest expected to be basetypes.StringValue, was: %T`, sha256DigestAttribute))
+	}
+
 	sourceRefAttribute, ok := attributes["source_ref"]
 
 	if !ok {
@@ -1319,18 +1445,38 @@ func NewSpecValue(attributeTypes map[string]attr.Type, attributes map[string]att
 			fmt.Sprintf(`source_type expected to be basetypes.StringValue, was: %T`, sourceTypeAttribute))
 	}
 
+	uefiSecureBootCompatibleAttribute, ok := attributes["uefi_secure_boot_compatible"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`uefi_secure_boot_compatible is missing from object`)
+
+		return NewSpecValueUnknown(), diags
+	}
+
+	uefiSecureBootCompatibleVal, ok := uefiSecureBootCompatibleAttribute.(basetypes.BoolValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`uefi_secure_boot_compatible expected to be basetypes.BoolValue, was: %T`, uefiSecureBootCompatibleAttribute))
+	}
+
 	if diags.HasError() {
 		return NewSpecValueUnknown(), diags
 	}
 
 	return SpecValue{
-		Architecture:  architectureVal,
-		Deprecation:   deprecationVal,
-		GuestOsFamily: guestOsFamilyVal,
-		Lifecycle:     lifecycleVal,
-		SourceRef:     sourceRefVal,
-		SourceType:    sourceTypeVal,
-		state:         attr.ValueStateKnown,
+		Architecture:             architectureVal,
+		Deprecation:              deprecationVal,
+		GuestOsFamily:            guestOsFamilyVal,
+		Lifecycle:                lifecycleVal,
+		Sha256Digest:             sha256DigestVal,
+		SourceRef:                sourceRefVal,
+		SourceType:               sourceTypeVal,
+		UefiSecureBootCompatible: uefiSecureBootCompatibleVal,
+		state:                    attr.ValueStateKnown,
 	}, diags
 }
 
@@ -1402,17 +1548,19 @@ func (t SpecType) ValueType(ctx context.Context) attr.Value {
 var _ basetypes.ObjectValuable = SpecValue{}
 
 type SpecValue struct {
-	Architecture  basetypes.ListValue   `tfsdk:"architecture"`
-	Deprecation   basetypes.ObjectValue `tfsdk:"deprecation"`
-	GuestOsFamily basetypes.StringValue `tfsdk:"guest_os_family"`
-	Lifecycle     basetypes.StringValue `tfsdk:"lifecycle"`
-	SourceRef     basetypes.StringValue `tfsdk:"source_ref"`
-	SourceType    basetypes.StringValue `tfsdk:"source_type"`
-	state         attr.ValueState
+	Architecture             basetypes.ListValue   `tfsdk:"architecture"`
+	Deprecation              basetypes.ObjectValue `tfsdk:"deprecation"`
+	GuestOsFamily            basetypes.StringValue `tfsdk:"guest_os_family"`
+	Lifecycle                basetypes.StringValue `tfsdk:"lifecycle"`
+	Sha256Digest             basetypes.StringValue `tfsdk:"sha256_digest"`
+	SourceRef                basetypes.StringValue `tfsdk:"source_ref"`
+	SourceType               basetypes.StringValue `tfsdk:"source_type"`
+	UefiSecureBootCompatible basetypes.BoolValue   `tfsdk:"uefi_secure_boot_compatible"`
+	state                    attr.ValueState
 }
 
 func (v SpecValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 6)
+	attrTypes := make(map[string]tftypes.Type, 8)
 
 	var val tftypes.Value
 	var err error
@@ -1425,14 +1573,16 @@ func (v SpecValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) 
 	}.TerraformType(ctx)
 	attrTypes["guest_os_family"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["lifecycle"] = basetypes.StringType{}.TerraformType(ctx)
+	attrTypes["sha256_digest"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["source_ref"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["source_type"] = basetypes.StringType{}.TerraformType(ctx)
+	attrTypes["uefi_secure_boot_compatible"] = basetypes.BoolType{}.TerraformType(ctx)
 
 	objectType := tftypes.Object{AttributeTypes: attrTypes}
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 6)
+		vals := make(map[string]tftypes.Value, 8)
 
 		val, err = v.Architecture.ToTerraformValue(ctx)
 
@@ -1466,6 +1616,14 @@ func (v SpecValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) 
 
 		vals["lifecycle"] = val
 
+		val, err = v.Sha256Digest.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["sha256_digest"] = val
+
 		val, err = v.SourceRef.ToTerraformValue(ctx)
 
 		if err != nil {
@@ -1481,6 +1639,14 @@ func (v SpecValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) 
 		}
 
 		vals["source_type"] = val
+
+		val, err = v.UefiSecureBootCompatible.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["uefi_secure_boot_compatible"] = val
 
 		if err := tftypes.ValidateValue(objectType, vals); err != nil {
 			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
@@ -1552,10 +1718,12 @@ func (v SpecValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue, di
 			"deprecation": basetypes.ObjectType{
 				AttrTypes: DeprecationValue{}.AttributeTypes(ctx),
 			},
-			"guest_os_family": basetypes.StringType{},
-			"lifecycle":       basetypes.StringType{},
-			"source_ref":      basetypes.StringType{},
-			"source_type":     basetypes.StringType{},
+			"guest_os_family":             basetypes.StringType{},
+			"lifecycle":                   basetypes.StringType{},
+			"sha256_digest":               basetypes.StringType{},
+			"source_ref":                  basetypes.StringType{},
+			"source_type":                 basetypes.StringType{},
+			"uefi_secure_boot_compatible": basetypes.BoolType{},
 		}), diags
 	}
 
@@ -1566,10 +1734,12 @@ func (v SpecValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue, di
 		"deprecation": basetypes.ObjectType{
 			AttrTypes: DeprecationValue{}.AttributeTypes(ctx),
 		},
-		"guest_os_family": basetypes.StringType{},
-		"lifecycle":       basetypes.StringType{},
-		"source_ref":      basetypes.StringType{},
-		"source_type":     basetypes.StringType{},
+		"guest_os_family":             basetypes.StringType{},
+		"lifecycle":                   basetypes.StringType{},
+		"sha256_digest":               basetypes.StringType{},
+		"source_ref":                  basetypes.StringType{},
+		"source_type":                 basetypes.StringType{},
+		"uefi_secure_boot_compatible": basetypes.BoolType{},
 	}
 
 	if v.IsNull() {
@@ -1583,12 +1753,14 @@ func (v SpecValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue, di
 	objVal, diags := types.ObjectValue(
 		attributeTypes,
 		map[string]attr.Value{
-			"architecture":    architectureVal,
-			"deprecation":     deprecation,
-			"guest_os_family": v.GuestOsFamily,
-			"lifecycle":       v.Lifecycle,
-			"source_ref":      v.SourceRef,
-			"source_type":     v.SourceType,
+			"architecture":                architectureVal,
+			"deprecation":                 deprecation,
+			"guest_os_family":             v.GuestOsFamily,
+			"lifecycle":                   v.Lifecycle,
+			"sha256_digest":               v.Sha256Digest,
+			"source_ref":                  v.SourceRef,
+			"source_type":                 v.SourceType,
+			"uefi_secure_boot_compatible": v.UefiSecureBootCompatible,
 		})
 
 	return objVal, diags
@@ -1625,11 +1797,19 @@ func (v SpecValue) Equal(o attr.Value) bool {
 		return false
 	}
 
+	if !v.Sha256Digest.Equal(other.Sha256Digest) {
+		return false
+	}
+
 	if !v.SourceRef.Equal(other.SourceRef) {
 		return false
 	}
 
 	if !v.SourceType.Equal(other.SourceType) {
+		return false
+	}
+
+	if !v.UefiSecureBootCompatible.Equal(other.UefiSecureBootCompatible) {
 		return false
 	}
 
@@ -1652,10 +1832,12 @@ func (v SpecValue) AttributeTypes(ctx context.Context) map[string]attr.Type {
 		"deprecation": basetypes.ObjectType{
 			AttrTypes: DeprecationValue{}.AttributeTypes(ctx),
 		},
-		"guest_os_family": basetypes.StringType{},
-		"lifecycle":       basetypes.StringType{},
-		"source_ref":      basetypes.StringType{},
-		"source_type":     basetypes.StringType{},
+		"guest_os_family":             basetypes.StringType{},
+		"lifecycle":                   basetypes.StringType{},
+		"sha256_digest":               basetypes.StringType{},
+		"source_ref":                  basetypes.StringType{},
+		"source_type":                 basetypes.StringType{},
+		"uefi_secure_boot_compatible": basetypes.BoolType{},
 	}
 }
 

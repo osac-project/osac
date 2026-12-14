@@ -46,6 +46,9 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 						Description:         "Time of deletion of the object.",
 						MarkdownDescription: "Time of deletion of the object.",
 					},
+					"description": schema.StringAttribute{
+						Computed: true,
+					},
 					"labels": schema.MapAttribute{
 						ElementType:         types.StringType,
 						Computed:            true,
@@ -69,8 +72,8 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 					},
 					"version": schema.Int64Attribute{
 						Computed:            true,
-						Description:         "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, the Update proceeds without an optimistic version check.",
-						MarkdownDescription: "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, the Update proceeds without an optimistic version check.",
+						Description:         "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, only changes to `finalizers` are version-checked.",
+						MarkdownDescription: "Version is a numeric field that is automatically incremented with every change to the object. Set `lock` to true\non an Update request to require this version to match the stored version; a stale version is rejected with\nAborted. If `lock` is omitted or false, only changes to `finalizers` are version-checked.",
 					},
 				},
 				CustomType: MetadataType{
@@ -86,8 +89,8 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 				Attributes: map[string]schema.Attribute{
 					"auto_external_ip_attachment": schema.BoolAttribute{
 						Computed:            true,
-						Description:         "When true, the system auto-selects an ExternalIPPool and creates an ExternalIP\nwith an ExternalIPAttachment for this instance atomically during creation.\nImmutable after creation.",
-						MarkdownDescription: "When true, the system auto-selects an ExternalIPPool and creates an ExternalIP\nwith an ExternalIPAttachment for this instance atomically during creation.\nImmutable after creation.",
+						Description:         "When true, the system auto-selects an ExternalIPPool and creates an ExternalIP\nwith an ExternalIPAttachment for this instance atomically during creation.\nImmutable after creation.\n\nQuota: one external IP address, when the field is true.",
+						MarkdownDescription: "When true, the system auto-selects an ExternalIPPool and creates an ExternalIP\nwith an ExternalIPAttachment for this instance atomically during creation.\nImmutable after creation.\n\nQuota: one external IP address, when the field is true.",
 					},
 					"catalog_item": schema.SingleNestedAttribute{
 						Attributes: map[string]schema.Attribute{
@@ -102,6 +105,11 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 							},
 							"shared": schema.BoolAttribute{
 								Computed: true,
+							},
+							"tenant": schema.StringAttribute{
+								Computed:            true,
+								Description:         "Tenant where the referenced object lives. If omitted, the owner tenant is used;\nthe legacy shared selector can select the shared tenant.",
+								MarkdownDescription: "Tenant where the referenced object lives. If omitted, the owner tenant is used;\nthe legacy shared selector can select the shared tenant.",
 							},
 						},
 						CustomType: CatalogItemType{
@@ -127,6 +135,11 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 							"shared": schema.BoolAttribute{
 								Computed: true,
 							},
+							"tenant": schema.StringAttribute{
+								Computed:            true,
+								Description:         "Tenant where the referenced object lives. If omitted, the owner tenant is used;\nthe legacy shared selector can select the shared tenant.",
+								MarkdownDescription: "Tenant where the referenced object lives. If omitted, the owner tenant is used;\nthe legacy shared selector can select the shared tenant.",
+							},
 						},
 						CustomType: DiskImageType{
 							ObjectType: types.ObjectType{
@@ -151,6 +164,11 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 							"shared": schema.BoolAttribute{
 								Computed: true,
 							},
+							"tenant": schema.StringAttribute{
+								Computed:            true,
+								Description:         "Tenant where the referenced object lives. If omitted, the owner tenant is used;\nthe legacy shared selector can select the shared tenant.",
+								MarkdownDescription: "Tenant where the referenced object lives. If omitted, the owner tenant is used;\nthe legacy shared selector can select the shared tenant.",
+							},
 						},
 						CustomType: InstanceTypeType{
 							ObjectType: types.ObjectType{
@@ -158,8 +176,8 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 							},
 						},
 						Computed:            true,
-						Description:         "Reference to a BareMetalInstanceType resource.\n\nBareMetalInstanceType is platform-scoped and always lives in the shared tenant, so callers\nmust set shared = true and must not set project; the server rejects any other combination.",
-						MarkdownDescription: "Reference to a BareMetalInstanceType resource.\n\nBareMetalInstanceType is platform-scoped and always lives in the shared tenant, so callers\nmust set shared = true and must not set project; the server rejects any other combination.",
+						Description:         "Reference to a BareMetalInstanceType resource.\n\nBareMetalInstanceType is platform-scoped and always lives in the shared tenant, so callers\nmust select the shared tenant and must not set project; the server rejects any other combination.",
+						MarkdownDescription: "Reference to a BareMetalInstanceType resource.\n\nBareMetalInstanceType is platform-scoped and always lives in the shared tenant, so callers\nmust select the shared tenant and must not set project; the server rejects any other combination.",
 					},
 					"network_attachments": schema.ListNestedAttribute{
 						NestedObject: schema.NestedAttributeObject{
@@ -233,6 +251,11 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 						Description:         "Run strategy for the bare metal instance.\n\n - BARE_METAL_INSTANCE_RUN_STRATEGY_ALWAYS: The instance is kept powered on.\n - BARE_METAL_INSTANCE_RUN_STRATEGY_HALTED: The instance is powered off.",
 						MarkdownDescription: "Run strategy for the bare metal instance.\n\n - BARE_METAL_INSTANCE_RUN_STRATEGY_ALWAYS: The instance is kept powered on.\n - BARE_METAL_INSTANCE_RUN_STRATEGY_HALTED: The instance is powered off.",
 					},
+					"secure_boot": schema.StringAttribute{
+						Computed:            true,
+						Description:         "Requested and declaration-resolved UEFI Secure Boot behavior.",
+						MarkdownDescription: "Requested and declaration-resolved UEFI Secure Boot behavior.",
+					},
 					"ssh_key": schema.SingleNestedAttribute{
 						Attributes: map[string]schema.Attribute{
 							"id": schema.StringAttribute{
@@ -247,6 +270,11 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 							"shared": schema.BoolAttribute{
 								Computed: true,
 							},
+							"tenant": schema.StringAttribute{
+								Computed:            true,
+								Description:         "Tenant where the referenced object lives. If omitted, the owner tenant is used;\nthe legacy shared selector can select the shared tenant.",
+								MarkdownDescription: "Tenant where the referenced object lives. If omitted, the owner tenant is used;\nthe legacy shared selector can select the shared tenant.",
+							},
 						},
 						CustomType: SshKeyType{
 							ObjectType: types.ObjectType{
@@ -256,11 +284,6 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 						Computed:            true,
 						Description:         "Reference to a Secret resource.",
 						MarkdownDescription: "Reference to a Secret resource.",
-					},
-					"ssh_public_key": schema.StringAttribute{
-						Computed:            true,
-						Description:         "SSH public key injected into the OS at provisioning time. Immutable after creation.\nMust be a valid SSH public key in OpenSSH format (ssh-rsa, ssh-ed25519, etc.).\nInvalid keys are rejected at create time with a 400 error.\n\nDeprecated: use `ssh_key` with a registered SSH public-key Secret instead.\nMutually exclusive with `ssh_key`.",
-						MarkdownDescription: "SSH public key injected into the OS at provisioning time. Immutable after creation.\nMust be a valid SSH public key in OpenSSH format (ssh-rsa, ssh-ed25519, etc.).\nInvalid keys are rejected at create time with a 400 error.\n\nDeprecated: use `ssh_key` with a registered SSH public-key Secret instead.\nMutually exclusive with `ssh_key`.",
 					},
 					"template": schema.SingleNestedAttribute{
 						Attributes: map[string]schema.Attribute{
@@ -275,6 +298,11 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 							},
 							"shared": schema.BoolAttribute{
 								Computed: true,
+							},
+							"tenant": schema.StringAttribute{
+								Computed:            true,
+								Description:         "Tenant where the referenced object lives. If omitted, the owner tenant is used;\nthe legacy shared selector can select the shared tenant.",
+								MarkdownDescription: "Tenant where the referenced object lives. If omitted, the owner tenant is used;\nthe legacy shared selector can select the shared tenant.",
 							},
 						},
 						CustomType: TemplateType{
@@ -353,10 +381,14 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 					"cluster": schema.SingleNestedAttribute{
 						Attributes: map[string]schema.Attribute{
 							"id": schema.StringAttribute{
-								Computed: true,
+								Computed:            true,
+								Description:         "Unique identifier of the cluster.",
+								MarkdownDescription: "Unique identifier of the cluster.",
 							},
 							"name": schema.StringAttribute{
-								Computed: true,
+								Computed:            true,
+								Description:         "Name of the cluster.",
+								MarkdownDescription: "Name of the cluster.",
 							},
 						},
 						CustomType: ClusterType{
@@ -365,8 +397,8 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 							},
 						},
 						Computed:            true,
-						Description:         "Local reference to a Cluster resource.",
-						MarkdownDescription: "Local reference to a Cluster resource.",
+						Description:         "Reference to a cluster in the same tenant and project. Supply its ID, name or both.",
+						MarkdownDescription: "Reference to a cluster in the same tenant and project. Supply its ID, name or both.",
 					},
 					"conditions": schema.ListNestedAttribute{
 						NestedObject: schema.NestedAttributeObject{
@@ -387,8 +419,8 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 								},
 								"type": schema.StringAttribute{
 									Computed:            true,
-									Description:         "Types of conditions used to describe the status of a bare metal instance.\n\n - BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED: Infrastructure has been allocated to this instance by the baremetal fulfillment component.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED: OS image and user configuration have been applied by the provisioning provider.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_READY: The machine is available and assigned to the tenant.\nDoes not indicate OS readiness — the tenant is responsible for OS-level checks.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_IN_PROGRESS: A power cycle (restart) is currently in progress.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_FAILED: A restart request has failed.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_REQUIRED: Configuration changes require a restart to take effect.",
-									MarkdownDescription: "Types of conditions used to describe the status of a bare metal instance.\n\n - BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED: Infrastructure has been allocated to this instance by the baremetal fulfillment component.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED: OS image and user configuration have been applied by the provisioning provider.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_READY: The machine is available and assigned to the tenant.\nDoes not indicate OS readiness — the tenant is responsible for OS-level checks.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_IN_PROGRESS: A power cycle (restart) is currently in progress.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_FAILED: A restart request has failed.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_REQUIRED: Configuration changes require a restart to take effect.",
+									Description:         "Types of conditions used to describe the status of a bare metal instance.\n\n - BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED: Infrastructure has been allocated to this instance by the baremetal fulfillment component.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED: OS image and user configuration have been applied by the provisioning provider.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_READY: The machine is available and assigned to the tenant.\nDoes not indicate OS readiness — the tenant is responsible for OS-level checks.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_IN_PROGRESS: A power cycle (restart) is currently in progress.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_FAILED: A restart request has failed.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_REQUIRED: Configuration changes require a restart to take effect.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY: Tenant networking for this instance is ready.",
+									MarkdownDescription: "Types of conditions used to describe the status of a bare metal instance.\n\n - BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED: Infrastructure has been allocated to this instance by the baremetal fulfillment component.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED: OS image and user configuration have been applied by the provisioning provider.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_READY: The machine is available and assigned to the tenant.\nDoes not indicate OS readiness — the tenant is responsible for OS-level checks.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_IN_PROGRESS: A power cycle (restart) is currently in progress.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_FAILED: A restart request has failed.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_RESTART_REQUIRED: Configuration changes require a restart to take effect.\n - BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY: Tenant networking for this instance is ready.",
 								},
 							},
 							CustomType: ConditionsType{
@@ -473,6 +505,11 @@ func BareMetalInstanceDataSourceSchema(ctx context.Context) schema.Schema {
 						Computed:            true,
 						Description:         "Echo of `spec.restart_trigger` after the controller has executed the requested restart.\nThe controller sets this to match `spec.restart_trigger` once the power cycle is complete.",
 						MarkdownDescription: "Echo of `spec.restart_trigger` after the controller has executed the requested restart.\nThe controller sets this to match `spec.restart_trigger` once the power cycle is complete.",
+					},
+					"secure_boot_requested": schema.BoolAttribute{
+						Computed:            true,
+						Description:         "Whether the provisioning provider requested UEFI Secure Boot. This reports\nthe provider decision, not observed firmware state.",
+						MarkdownDescription: "Whether the provisioning provider requested UEFI Secure Boot. This reports\nthe provider decision, not observed firmware state.",
 					},
 					"state": schema.StringAttribute{
 						Computed:            true,
@@ -602,6 +639,24 @@ func (t MetadataType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 			fmt.Sprintf(`deletion_timestamp expected to be basetypes.StringValue, was: %T`, deletionTimestampAttribute))
 	}
 
+	descriptionAttribute, ok := attributes["description"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`description is missing from object`)
+
+		return nil, diags
+	}
+
+	descriptionVal, ok := descriptionAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`description expected to be basetypes.StringValue, was: %T`, descriptionAttribute))
+	}
+
 	labelsAttribute, ok := attributes["labels"]
 
 	if !ok {
@@ -701,6 +756,7 @@ func (t MetadataType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 		CreationTimestamp: creationTimestampVal,
 		Creator:           creatorVal,
 		DeletionTimestamp: deletionTimestampVal,
+		Description:       descriptionVal,
 		Labels:            labelsVal,
 		Name:              nameVal,
 		Project:           projectVal,
@@ -845,6 +901,24 @@ func NewMetadataValue(attributeTypes map[string]attr.Type, attributes map[string
 			fmt.Sprintf(`deletion_timestamp expected to be basetypes.StringValue, was: %T`, deletionTimestampAttribute))
 	}
 
+	descriptionAttribute, ok := attributes["description"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`description is missing from object`)
+
+		return NewMetadataValueUnknown(), diags
+	}
+
+	descriptionVal, ok := descriptionAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`description expected to be basetypes.StringValue, was: %T`, descriptionAttribute))
+	}
+
 	labelsAttribute, ok := attributes["labels"]
 
 	if !ok {
@@ -944,6 +1018,7 @@ func NewMetadataValue(attributeTypes map[string]attr.Type, attributes map[string
 		CreationTimestamp: creationTimestampVal,
 		Creator:           creatorVal,
 		DeletionTimestamp: deletionTimestampVal,
+		Description:       descriptionVal,
 		Labels:            labelsVal,
 		Name:              nameVal,
 		Project:           projectVal,
@@ -1025,6 +1100,7 @@ type MetadataValue struct {
 	CreationTimestamp basetypes.StringValue `tfsdk:"creation_timestamp"`
 	Creator           basetypes.StringValue `tfsdk:"creator"`
 	DeletionTimestamp basetypes.StringValue `tfsdk:"deletion_timestamp"`
+	Description       basetypes.StringValue `tfsdk:"description"`
 	Labels            basetypes.MapValue    `tfsdk:"labels"`
 	Name              basetypes.StringValue `tfsdk:"name"`
 	Project           basetypes.StringValue `tfsdk:"project"`
@@ -1034,7 +1110,7 @@ type MetadataValue struct {
 }
 
 func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 9)
+	attrTypes := make(map[string]tftypes.Type, 10)
 
 	var val tftypes.Value
 	var err error
@@ -1045,6 +1121,7 @@ func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 	attrTypes["creation_timestamp"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["creator"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["deletion_timestamp"] = basetypes.StringType{}.TerraformType(ctx)
+	attrTypes["description"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["labels"] = basetypes.MapType{
 		ElemType: types.StringType,
 	}.TerraformType(ctx)
@@ -1057,7 +1134,7 @@ func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 9)
+		vals := make(map[string]tftypes.Value, 10)
 
 		val, err = v.Annotations.ToTerraformValue(ctx)
 
@@ -1090,6 +1167,14 @@ func (v MetadataValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 		}
 
 		vals["deletion_timestamp"] = val
+
+		val, err = v.Description.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["description"] = val
 
 		val, err = v.Labels.ToTerraformValue(ctx)
 
@@ -1180,6 +1265,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"creation_timestamp": basetypes.StringType{},
 			"creator":            basetypes.StringType{},
 			"deletion_timestamp": basetypes.StringType{},
+			"description":        basetypes.StringType{},
 			"labels": basetypes.MapType{
 				ElemType: types.StringType,
 			},
@@ -1210,6 +1296,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"creation_timestamp": basetypes.StringType{},
 			"creator":            basetypes.StringType{},
 			"deletion_timestamp": basetypes.StringType{},
+			"description":        basetypes.StringType{},
 			"labels": basetypes.MapType{
 				ElemType: types.StringType,
 			},
@@ -1227,6 +1314,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 		"creation_timestamp": basetypes.StringType{},
 		"creator":            basetypes.StringType{},
 		"deletion_timestamp": basetypes.StringType{},
+		"description":        basetypes.StringType{},
 		"labels": basetypes.MapType{
 			ElemType: types.StringType,
 		},
@@ -1251,6 +1339,7 @@ func (v MetadataValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"creation_timestamp": v.CreationTimestamp,
 			"creator":            v.Creator,
 			"deletion_timestamp": v.DeletionTimestamp,
+			"description":        v.Description,
 			"labels":             labelsVal,
 			"name":               v.Name,
 			"project":            v.Project,
@@ -1289,6 +1378,10 @@ func (v MetadataValue) Equal(o attr.Value) bool {
 	}
 
 	if !v.DeletionTimestamp.Equal(other.DeletionTimestamp) {
+		return false
+	}
+
+	if !v.Description.Equal(other.Description) {
 		return false
 	}
 
@@ -1331,6 +1424,7 @@ func (v MetadataValue) AttributeTypes(ctx context.Context) map[string]attr.Type 
 		"creation_timestamp": basetypes.StringType{},
 		"creator":            basetypes.StringType{},
 		"deletion_timestamp": basetypes.StringType{},
+		"description":        basetypes.StringType{},
 		"labels": basetypes.MapType{
 			ElemType: types.StringType,
 		},
@@ -1492,6 +1586,24 @@ func (t SpecType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue)
 			fmt.Sprintf(`run_strategy expected to be basetypes.StringValue, was: %T`, runStrategyAttribute))
 	}
 
+	secureBootAttribute, ok := attributes["secure_boot"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`secure_boot is missing from object`)
+
+		return nil, diags
+	}
+
+	secureBootVal, ok := secureBootAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`secure_boot expected to be basetypes.StringValue, was: %T`, secureBootAttribute))
+	}
+
 	sshKeyAttribute, ok := attributes["ssh_key"]
 
 	if !ok {
@@ -1508,24 +1620,6 @@ func (t SpecType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue)
 		diags.AddError(
 			"Attribute Wrong Type",
 			fmt.Sprintf(`ssh_key expected to be basetypes.ObjectValue, was: %T`, sshKeyAttribute))
-	}
-
-	sshPublicKeyAttribute, ok := attributes["ssh_public_key"]
-
-	if !ok {
-		diags.AddError(
-			"Attribute Missing",
-			`ssh_public_key is missing from object`)
-
-		return nil, diags
-	}
-
-	sshPublicKeyVal, ok := sshPublicKeyAttribute.(basetypes.StringValue)
-
-	if !ok {
-		diags.AddError(
-			"Attribute Wrong Type",
-			fmt.Sprintf(`ssh_public_key expected to be basetypes.StringValue, was: %T`, sshPublicKeyAttribute))
 	}
 
 	templateAttribute, ok := attributes["template"]
@@ -1594,8 +1688,8 @@ func (t SpecType) ValueFromObject(ctx context.Context, in basetypes.ObjectValue)
 		NetworkAttachments:       networkAttachmentsVal,
 		RestartTrigger:           restartTriggerVal,
 		RunStrategy:              runStrategyVal,
+		SecureBoot:               secureBootVal,
 		SshKey:                   sshKeyVal,
-		SshPublicKey:             sshPublicKeyVal,
 		Template:                 templateVal,
 		TemplateParameters:       templateParametersVal,
 		UserDataSource:           userDataSourceVal,
@@ -1792,6 +1886,24 @@ func NewSpecValue(attributeTypes map[string]attr.Type, attributes map[string]att
 			fmt.Sprintf(`run_strategy expected to be basetypes.StringValue, was: %T`, runStrategyAttribute))
 	}
 
+	secureBootAttribute, ok := attributes["secure_boot"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`secure_boot is missing from object`)
+
+		return NewSpecValueUnknown(), diags
+	}
+
+	secureBootVal, ok := secureBootAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`secure_boot expected to be basetypes.StringValue, was: %T`, secureBootAttribute))
+	}
+
 	sshKeyAttribute, ok := attributes["ssh_key"]
 
 	if !ok {
@@ -1808,24 +1920,6 @@ func NewSpecValue(attributeTypes map[string]attr.Type, attributes map[string]att
 		diags.AddError(
 			"Attribute Wrong Type",
 			fmt.Sprintf(`ssh_key expected to be basetypes.ObjectValue, was: %T`, sshKeyAttribute))
-	}
-
-	sshPublicKeyAttribute, ok := attributes["ssh_public_key"]
-
-	if !ok {
-		diags.AddError(
-			"Attribute Missing",
-			`ssh_public_key is missing from object`)
-
-		return NewSpecValueUnknown(), diags
-	}
-
-	sshPublicKeyVal, ok := sshPublicKeyAttribute.(basetypes.StringValue)
-
-	if !ok {
-		diags.AddError(
-			"Attribute Wrong Type",
-			fmt.Sprintf(`ssh_public_key expected to be basetypes.StringValue, was: %T`, sshPublicKeyAttribute))
 	}
 
 	templateAttribute, ok := attributes["template"]
@@ -1894,8 +1988,8 @@ func NewSpecValue(attributeTypes map[string]attr.Type, attributes map[string]att
 		NetworkAttachments:       networkAttachmentsVal,
 		RestartTrigger:           restartTriggerVal,
 		RunStrategy:              runStrategyVal,
+		SecureBoot:               secureBootVal,
 		SshKey:                   sshKeyVal,
-		SshPublicKey:             sshPublicKeyVal,
 		Template:                 templateVal,
 		TemplateParameters:       templateParametersVal,
 		UserDataSource:           userDataSourceVal,
@@ -1978,8 +2072,8 @@ type SpecValue struct {
 	NetworkAttachments       basetypes.ListValue   `tfsdk:"network_attachments"`
 	RestartTrigger           basetypes.StringValue `tfsdk:"restart_trigger"`
 	RunStrategy              basetypes.StringValue `tfsdk:"run_strategy"`
+	SecureBoot               basetypes.StringValue `tfsdk:"secure_boot"`
 	SshKey                   basetypes.ObjectValue `tfsdk:"ssh_key"`
-	SshPublicKey             basetypes.StringValue `tfsdk:"ssh_public_key"`
 	Template                 basetypes.ObjectValue `tfsdk:"template"`
 	TemplateParameters       basetypes.MapValue    `tfsdk:"template_parameters"`
 	UserDataSource           basetypes.ObjectValue `tfsdk:"user_data_source"`
@@ -2007,10 +2101,10 @@ func (v SpecValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) 
 	}.TerraformType(ctx)
 	attrTypes["restart_trigger"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["run_strategy"] = basetypes.StringType{}.TerraformType(ctx)
+	attrTypes["secure_boot"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["ssh_key"] = basetypes.ObjectType{
 		AttrTypes: SshKeyValue{}.AttributeTypes(ctx),
 	}.TerraformType(ctx)
-	attrTypes["ssh_public_key"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["template"] = basetypes.ObjectType{
 		AttrTypes: TemplateValue{}.AttributeTypes(ctx),
 	}.TerraformType(ctx)
@@ -2083,6 +2177,14 @@ func (v SpecValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) 
 
 		vals["run_strategy"] = val
 
+		val, err = v.SecureBoot.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["secure_boot"] = val
+
 		val, err = v.SshKey.ToTerraformValue(ctx)
 
 		if err != nil {
@@ -2090,14 +2192,6 @@ func (v SpecValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) 
 		}
 
 		vals["ssh_key"] = val
-
-		val, err = v.SshPublicKey.ToTerraformValue(ctx)
-
-		if err != nil {
-			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
-		}
-
-		vals["ssh_public_key"] = val
 
 		val, err = v.Template.ToTerraformValue(ctx)
 
@@ -2352,10 +2446,10 @@ func (v SpecValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue, di
 		},
 		"restart_trigger": basetypes.StringType{},
 		"run_strategy":    basetypes.StringType{},
+		"secure_boot":     basetypes.StringType{},
 		"ssh_key": basetypes.ObjectType{
 			AttrTypes: SshKeyValue{}.AttributeTypes(ctx),
 		},
-		"ssh_public_key": basetypes.StringType{},
 		"template": basetypes.ObjectType{
 			AttrTypes: TemplateValue{}.AttributeTypes(ctx),
 		},
@@ -2385,8 +2479,8 @@ func (v SpecValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue, di
 			"network_attachments":         networkAttachments,
 			"restart_trigger":             v.RestartTrigger,
 			"run_strategy":                v.RunStrategy,
+			"secure_boot":                 v.SecureBoot,
 			"ssh_key":                     sshKey,
-			"ssh_public_key":              v.SshPublicKey,
 			"template":                    template,
 			"template_parameters":         templateParameters,
 			"user_data_source":            userDataSource,
@@ -2438,11 +2532,11 @@ func (v SpecValue) Equal(o attr.Value) bool {
 		return false
 	}
 
-	if !v.SshKey.Equal(other.SshKey) {
+	if !v.SecureBoot.Equal(other.SecureBoot) {
 		return false
 	}
 
-	if !v.SshPublicKey.Equal(other.SshPublicKey) {
+	if !v.SshKey.Equal(other.SshKey) {
 		return false
 	}
 
@@ -2486,10 +2580,10 @@ func (v SpecValue) AttributeTypes(ctx context.Context) map[string]attr.Type {
 		},
 		"restart_trigger": basetypes.StringType{},
 		"run_strategy":    basetypes.StringType{},
+		"secure_boot":     basetypes.StringType{},
 		"ssh_key": basetypes.ObjectType{
 			AttrTypes: SshKeyValue{}.AttributeTypes(ctx),
 		},
-		"ssh_public_key": basetypes.StringType{},
 		"template": basetypes.ObjectType{
 			AttrTypes: TemplateValue{}.AttributeTypes(ctx),
 		},
@@ -2599,6 +2693,24 @@ func (t CatalogItemType) ValueFromObject(ctx context.Context, in basetypes.Objec
 			fmt.Sprintf(`shared expected to be basetypes.BoolValue, was: %T`, sharedAttribute))
 	}
 
+	tenantAttribute, ok := attributes["tenant"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tenant is missing from object`)
+
+		return nil, diags
+	}
+
+	tenantVal, ok := tenantAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tenant expected to be basetypes.StringValue, was: %T`, tenantAttribute))
+	}
+
 	if diags.HasError() {
 		return nil, diags
 	}
@@ -2608,6 +2720,7 @@ func (t CatalogItemType) ValueFromObject(ctx context.Context, in basetypes.Objec
 		Name:    nameVal,
 		Project: projectVal,
 		Shared:  sharedVal,
+		Tenant:  tenantVal,
 		state:   attr.ValueStateKnown,
 	}, diags
 }
@@ -2747,6 +2860,24 @@ func NewCatalogItemValue(attributeTypes map[string]attr.Type, attributes map[str
 			fmt.Sprintf(`shared expected to be basetypes.BoolValue, was: %T`, sharedAttribute))
 	}
 
+	tenantAttribute, ok := attributes["tenant"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tenant is missing from object`)
+
+		return NewCatalogItemValueUnknown(), diags
+	}
+
+	tenantVal, ok := tenantAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tenant expected to be basetypes.StringValue, was: %T`, tenantAttribute))
+	}
+
 	if diags.HasError() {
 		return NewCatalogItemValueUnknown(), diags
 	}
@@ -2756,6 +2887,7 @@ func NewCatalogItemValue(attributeTypes map[string]attr.Type, attributes map[str
 		Name:    nameVal,
 		Project: projectVal,
 		Shared:  sharedVal,
+		Tenant:  tenantVal,
 		state:   attr.ValueStateKnown,
 	}, diags
 }
@@ -2832,11 +2964,12 @@ type CatalogItemValue struct {
 	Name    basetypes.StringValue `tfsdk:"name"`
 	Project basetypes.StringValue `tfsdk:"project"`
 	Shared  basetypes.BoolValue   `tfsdk:"shared"`
+	Tenant  basetypes.StringValue `tfsdk:"tenant"`
 	state   attr.ValueState
 }
 
 func (v CatalogItemValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 4)
+	attrTypes := make(map[string]tftypes.Type, 5)
 
 	var val tftypes.Value
 	var err error
@@ -2845,12 +2978,13 @@ func (v CatalogItemValue) ToTerraformValue(ctx context.Context) (tftypes.Value, 
 	attrTypes["name"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["project"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["shared"] = basetypes.BoolType{}.TerraformType(ctx)
+	attrTypes["tenant"] = basetypes.StringType{}.TerraformType(ctx)
 
 	objectType := tftypes.Object{AttributeTypes: attrTypes}
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 4)
+		vals := make(map[string]tftypes.Value, 5)
 
 		val, err = v.Id.ToTerraformValue(ctx)
 
@@ -2883,6 +3017,14 @@ func (v CatalogItemValue) ToTerraformValue(ctx context.Context) (tftypes.Value, 
 		}
 
 		vals["shared"] = val
+
+		val, err = v.Tenant.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["tenant"] = val
 
 		if err := tftypes.ValidateValue(objectType, vals); err != nil {
 			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
@@ -2918,6 +3060,7 @@ func (v CatalogItemValue) ToObjectValue(ctx context.Context) (basetypes.ObjectVa
 		"name":    basetypes.StringType{},
 		"project": basetypes.StringType{},
 		"shared":  basetypes.BoolType{},
+		"tenant":  basetypes.StringType{},
 	}
 
 	if v.IsNull() {
@@ -2935,6 +3078,7 @@ func (v CatalogItemValue) ToObjectValue(ctx context.Context) (basetypes.ObjectVa
 			"name":    v.Name,
 			"project": v.Project,
 			"shared":  v.Shared,
+			"tenant":  v.Tenant,
 		})
 
 	return objVal, diags
@@ -2971,6 +3115,10 @@ func (v CatalogItemValue) Equal(o attr.Value) bool {
 		return false
 	}
 
+	if !v.Tenant.Equal(other.Tenant) {
+		return false
+	}
+
 	return true
 }
 
@@ -2988,6 +3136,7 @@ func (v CatalogItemValue) AttributeTypes(ctx context.Context) map[string]attr.Ty
 		"name":    basetypes.StringType{},
 		"project": basetypes.StringType{},
 		"shared":  basetypes.BoolType{},
+		"tenant":  basetypes.StringType{},
 	}
 }
 
@@ -3088,6 +3237,24 @@ func (t DiskImageType) ValueFromObject(ctx context.Context, in basetypes.ObjectV
 			fmt.Sprintf(`shared expected to be basetypes.BoolValue, was: %T`, sharedAttribute))
 	}
 
+	tenantAttribute, ok := attributes["tenant"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tenant is missing from object`)
+
+		return nil, diags
+	}
+
+	tenantVal, ok := tenantAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tenant expected to be basetypes.StringValue, was: %T`, tenantAttribute))
+	}
+
 	if diags.HasError() {
 		return nil, diags
 	}
@@ -3097,6 +3264,7 @@ func (t DiskImageType) ValueFromObject(ctx context.Context, in basetypes.ObjectV
 		Name:    nameVal,
 		Project: projectVal,
 		Shared:  sharedVal,
+		Tenant:  tenantVal,
 		state:   attr.ValueStateKnown,
 	}, diags
 }
@@ -3236,6 +3404,24 @@ func NewDiskImageValue(attributeTypes map[string]attr.Type, attributes map[strin
 			fmt.Sprintf(`shared expected to be basetypes.BoolValue, was: %T`, sharedAttribute))
 	}
 
+	tenantAttribute, ok := attributes["tenant"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tenant is missing from object`)
+
+		return NewDiskImageValueUnknown(), diags
+	}
+
+	tenantVal, ok := tenantAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tenant expected to be basetypes.StringValue, was: %T`, tenantAttribute))
+	}
+
 	if diags.HasError() {
 		return NewDiskImageValueUnknown(), diags
 	}
@@ -3245,6 +3431,7 @@ func NewDiskImageValue(attributeTypes map[string]attr.Type, attributes map[strin
 		Name:    nameVal,
 		Project: projectVal,
 		Shared:  sharedVal,
+		Tenant:  tenantVal,
 		state:   attr.ValueStateKnown,
 	}, diags
 }
@@ -3321,11 +3508,12 @@ type DiskImageValue struct {
 	Name    basetypes.StringValue `tfsdk:"name"`
 	Project basetypes.StringValue `tfsdk:"project"`
 	Shared  basetypes.BoolValue   `tfsdk:"shared"`
+	Tenant  basetypes.StringValue `tfsdk:"tenant"`
 	state   attr.ValueState
 }
 
 func (v DiskImageValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 4)
+	attrTypes := make(map[string]tftypes.Type, 5)
 
 	var val tftypes.Value
 	var err error
@@ -3334,12 +3522,13 @@ func (v DiskImageValue) ToTerraformValue(ctx context.Context) (tftypes.Value, er
 	attrTypes["name"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["project"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["shared"] = basetypes.BoolType{}.TerraformType(ctx)
+	attrTypes["tenant"] = basetypes.StringType{}.TerraformType(ctx)
 
 	objectType := tftypes.Object{AttributeTypes: attrTypes}
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 4)
+		vals := make(map[string]tftypes.Value, 5)
 
 		val, err = v.Id.ToTerraformValue(ctx)
 
@@ -3372,6 +3561,14 @@ func (v DiskImageValue) ToTerraformValue(ctx context.Context) (tftypes.Value, er
 		}
 
 		vals["shared"] = val
+
+		val, err = v.Tenant.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["tenant"] = val
 
 		if err := tftypes.ValidateValue(objectType, vals); err != nil {
 			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
@@ -3407,6 +3604,7 @@ func (v DiskImageValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValu
 		"name":    basetypes.StringType{},
 		"project": basetypes.StringType{},
 		"shared":  basetypes.BoolType{},
+		"tenant":  basetypes.StringType{},
 	}
 
 	if v.IsNull() {
@@ -3424,6 +3622,7 @@ func (v DiskImageValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValu
 			"name":    v.Name,
 			"project": v.Project,
 			"shared":  v.Shared,
+			"tenant":  v.Tenant,
 		})
 
 	return objVal, diags
@@ -3460,6 +3659,10 @@ func (v DiskImageValue) Equal(o attr.Value) bool {
 		return false
 	}
 
+	if !v.Tenant.Equal(other.Tenant) {
+		return false
+	}
+
 	return true
 }
 
@@ -3477,6 +3680,7 @@ func (v DiskImageValue) AttributeTypes(ctx context.Context) map[string]attr.Type
 		"name":    basetypes.StringType{},
 		"project": basetypes.StringType{},
 		"shared":  basetypes.BoolType{},
+		"tenant":  basetypes.StringType{},
 	}
 }
 
@@ -3577,6 +3781,24 @@ func (t InstanceTypeType) ValueFromObject(ctx context.Context, in basetypes.Obje
 			fmt.Sprintf(`shared expected to be basetypes.BoolValue, was: %T`, sharedAttribute))
 	}
 
+	tenantAttribute, ok := attributes["tenant"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tenant is missing from object`)
+
+		return nil, diags
+	}
+
+	tenantVal, ok := tenantAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tenant expected to be basetypes.StringValue, was: %T`, tenantAttribute))
+	}
+
 	if diags.HasError() {
 		return nil, diags
 	}
@@ -3586,6 +3808,7 @@ func (t InstanceTypeType) ValueFromObject(ctx context.Context, in basetypes.Obje
 		Name:    nameVal,
 		Project: projectVal,
 		Shared:  sharedVal,
+		Tenant:  tenantVal,
 		state:   attr.ValueStateKnown,
 	}, diags
 }
@@ -3725,6 +3948,24 @@ func NewInstanceTypeValue(attributeTypes map[string]attr.Type, attributes map[st
 			fmt.Sprintf(`shared expected to be basetypes.BoolValue, was: %T`, sharedAttribute))
 	}
 
+	tenantAttribute, ok := attributes["tenant"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tenant is missing from object`)
+
+		return NewInstanceTypeValueUnknown(), diags
+	}
+
+	tenantVal, ok := tenantAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tenant expected to be basetypes.StringValue, was: %T`, tenantAttribute))
+	}
+
 	if diags.HasError() {
 		return NewInstanceTypeValueUnknown(), diags
 	}
@@ -3734,6 +3975,7 @@ func NewInstanceTypeValue(attributeTypes map[string]attr.Type, attributes map[st
 		Name:    nameVal,
 		Project: projectVal,
 		Shared:  sharedVal,
+		Tenant:  tenantVal,
 		state:   attr.ValueStateKnown,
 	}, diags
 }
@@ -3810,11 +4052,12 @@ type InstanceTypeValue struct {
 	Name    basetypes.StringValue `tfsdk:"name"`
 	Project basetypes.StringValue `tfsdk:"project"`
 	Shared  basetypes.BoolValue   `tfsdk:"shared"`
+	Tenant  basetypes.StringValue `tfsdk:"tenant"`
 	state   attr.ValueState
 }
 
 func (v InstanceTypeValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 4)
+	attrTypes := make(map[string]tftypes.Type, 5)
 
 	var val tftypes.Value
 	var err error
@@ -3823,12 +4066,13 @@ func (v InstanceTypeValue) ToTerraformValue(ctx context.Context) (tftypes.Value,
 	attrTypes["name"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["project"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["shared"] = basetypes.BoolType{}.TerraformType(ctx)
+	attrTypes["tenant"] = basetypes.StringType{}.TerraformType(ctx)
 
 	objectType := tftypes.Object{AttributeTypes: attrTypes}
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 4)
+		vals := make(map[string]tftypes.Value, 5)
 
 		val, err = v.Id.ToTerraformValue(ctx)
 
@@ -3861,6 +4105,14 @@ func (v InstanceTypeValue) ToTerraformValue(ctx context.Context) (tftypes.Value,
 		}
 
 		vals["shared"] = val
+
+		val, err = v.Tenant.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["tenant"] = val
 
 		if err := tftypes.ValidateValue(objectType, vals); err != nil {
 			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
@@ -3896,6 +4148,7 @@ func (v InstanceTypeValue) ToObjectValue(ctx context.Context) (basetypes.ObjectV
 		"name":    basetypes.StringType{},
 		"project": basetypes.StringType{},
 		"shared":  basetypes.BoolType{},
+		"tenant":  basetypes.StringType{},
 	}
 
 	if v.IsNull() {
@@ -3913,6 +4166,7 @@ func (v InstanceTypeValue) ToObjectValue(ctx context.Context) (basetypes.ObjectV
 			"name":    v.Name,
 			"project": v.Project,
 			"shared":  v.Shared,
+			"tenant":  v.Tenant,
 		})
 
 	return objVal, diags
@@ -3949,6 +4203,10 @@ func (v InstanceTypeValue) Equal(o attr.Value) bool {
 		return false
 	}
 
+	if !v.Tenant.Equal(other.Tenant) {
+		return false
+	}
+
 	return true
 }
 
@@ -3966,6 +4224,7 @@ func (v InstanceTypeValue) AttributeTypes(ctx context.Context) map[string]attr.T
 		"name":    basetypes.StringType{},
 		"project": basetypes.StringType{},
 		"shared":  basetypes.BoolType{},
+		"tenant":  basetypes.StringType{},
 	}
 }
 
@@ -5375,6 +5634,24 @@ func (t SshKeyType) ValueFromObject(ctx context.Context, in basetypes.ObjectValu
 			fmt.Sprintf(`shared expected to be basetypes.BoolValue, was: %T`, sharedAttribute))
 	}
 
+	tenantAttribute, ok := attributes["tenant"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tenant is missing from object`)
+
+		return nil, diags
+	}
+
+	tenantVal, ok := tenantAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tenant expected to be basetypes.StringValue, was: %T`, tenantAttribute))
+	}
+
 	if diags.HasError() {
 		return nil, diags
 	}
@@ -5384,6 +5661,7 @@ func (t SshKeyType) ValueFromObject(ctx context.Context, in basetypes.ObjectValu
 		Name:    nameVal,
 		Project: projectVal,
 		Shared:  sharedVal,
+		Tenant:  tenantVal,
 		state:   attr.ValueStateKnown,
 	}, diags
 }
@@ -5523,6 +5801,24 @@ func NewSshKeyValue(attributeTypes map[string]attr.Type, attributes map[string]a
 			fmt.Sprintf(`shared expected to be basetypes.BoolValue, was: %T`, sharedAttribute))
 	}
 
+	tenantAttribute, ok := attributes["tenant"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tenant is missing from object`)
+
+		return NewSshKeyValueUnknown(), diags
+	}
+
+	tenantVal, ok := tenantAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tenant expected to be basetypes.StringValue, was: %T`, tenantAttribute))
+	}
+
 	if diags.HasError() {
 		return NewSshKeyValueUnknown(), diags
 	}
@@ -5532,6 +5828,7 @@ func NewSshKeyValue(attributeTypes map[string]attr.Type, attributes map[string]a
 		Name:    nameVal,
 		Project: projectVal,
 		Shared:  sharedVal,
+		Tenant:  tenantVal,
 		state:   attr.ValueStateKnown,
 	}, diags
 }
@@ -5608,11 +5905,12 @@ type SshKeyValue struct {
 	Name    basetypes.StringValue `tfsdk:"name"`
 	Project basetypes.StringValue `tfsdk:"project"`
 	Shared  basetypes.BoolValue   `tfsdk:"shared"`
+	Tenant  basetypes.StringValue `tfsdk:"tenant"`
 	state   attr.ValueState
 }
 
 func (v SshKeyValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 4)
+	attrTypes := make(map[string]tftypes.Type, 5)
 
 	var val tftypes.Value
 	var err error
@@ -5621,12 +5919,13 @@ func (v SshKeyValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error
 	attrTypes["name"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["project"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["shared"] = basetypes.BoolType{}.TerraformType(ctx)
+	attrTypes["tenant"] = basetypes.StringType{}.TerraformType(ctx)
 
 	objectType := tftypes.Object{AttributeTypes: attrTypes}
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 4)
+		vals := make(map[string]tftypes.Value, 5)
 
 		val, err = v.Id.ToTerraformValue(ctx)
 
@@ -5659,6 +5958,14 @@ func (v SshKeyValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error
 		}
 
 		vals["shared"] = val
+
+		val, err = v.Tenant.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["tenant"] = val
 
 		if err := tftypes.ValidateValue(objectType, vals); err != nil {
 			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
@@ -5694,6 +6001,7 @@ func (v SshKeyValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue, 
 		"name":    basetypes.StringType{},
 		"project": basetypes.StringType{},
 		"shared":  basetypes.BoolType{},
+		"tenant":  basetypes.StringType{},
 	}
 
 	if v.IsNull() {
@@ -5711,6 +6019,7 @@ func (v SshKeyValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue, 
 			"name":    v.Name,
 			"project": v.Project,
 			"shared":  v.Shared,
+			"tenant":  v.Tenant,
 		})
 
 	return objVal, diags
@@ -5747,6 +6056,10 @@ func (v SshKeyValue) Equal(o attr.Value) bool {
 		return false
 	}
 
+	if !v.Tenant.Equal(other.Tenant) {
+		return false
+	}
+
 	return true
 }
 
@@ -5764,6 +6077,7 @@ func (v SshKeyValue) AttributeTypes(ctx context.Context) map[string]attr.Type {
 		"name":    basetypes.StringType{},
 		"project": basetypes.StringType{},
 		"shared":  basetypes.BoolType{},
+		"tenant":  basetypes.StringType{},
 	}
 }
 
@@ -5864,6 +6178,24 @@ func (t TemplateType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 			fmt.Sprintf(`shared expected to be basetypes.BoolValue, was: %T`, sharedAttribute))
 	}
 
+	tenantAttribute, ok := attributes["tenant"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tenant is missing from object`)
+
+		return nil, diags
+	}
+
+	tenantVal, ok := tenantAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tenant expected to be basetypes.StringValue, was: %T`, tenantAttribute))
+	}
+
 	if diags.HasError() {
 		return nil, diags
 	}
@@ -5873,6 +6205,7 @@ func (t TemplateType) ValueFromObject(ctx context.Context, in basetypes.ObjectVa
 		Name:    nameVal,
 		Project: projectVal,
 		Shared:  sharedVal,
+		Tenant:  tenantVal,
 		state:   attr.ValueStateKnown,
 	}, diags
 }
@@ -6012,6 +6345,24 @@ func NewTemplateValue(attributeTypes map[string]attr.Type, attributes map[string
 			fmt.Sprintf(`shared expected to be basetypes.BoolValue, was: %T`, sharedAttribute))
 	}
 
+	tenantAttribute, ok := attributes["tenant"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`tenant is missing from object`)
+
+		return NewTemplateValueUnknown(), diags
+	}
+
+	tenantVal, ok := tenantAttribute.(basetypes.StringValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`tenant expected to be basetypes.StringValue, was: %T`, tenantAttribute))
+	}
+
 	if diags.HasError() {
 		return NewTemplateValueUnknown(), diags
 	}
@@ -6021,6 +6372,7 @@ func NewTemplateValue(attributeTypes map[string]attr.Type, attributes map[string
 		Name:    nameVal,
 		Project: projectVal,
 		Shared:  sharedVal,
+		Tenant:  tenantVal,
 		state:   attr.ValueStateKnown,
 	}, diags
 }
@@ -6097,11 +6449,12 @@ type TemplateValue struct {
 	Name    basetypes.StringValue `tfsdk:"name"`
 	Project basetypes.StringValue `tfsdk:"project"`
 	Shared  basetypes.BoolValue   `tfsdk:"shared"`
+	Tenant  basetypes.StringValue `tfsdk:"tenant"`
 	state   attr.ValueState
 }
 
 func (v TemplateValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 4)
+	attrTypes := make(map[string]tftypes.Type, 5)
 
 	var val tftypes.Value
 	var err error
@@ -6110,12 +6463,13 @@ func (v TemplateValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 	attrTypes["name"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["project"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["shared"] = basetypes.BoolType{}.TerraformType(ctx)
+	attrTypes["tenant"] = basetypes.StringType{}.TerraformType(ctx)
 
 	objectType := tftypes.Object{AttributeTypes: attrTypes}
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 4)
+		vals := make(map[string]tftypes.Value, 5)
 
 		val, err = v.Id.ToTerraformValue(ctx)
 
@@ -6148,6 +6502,14 @@ func (v TemplateValue) ToTerraformValue(ctx context.Context) (tftypes.Value, err
 		}
 
 		vals["shared"] = val
+
+		val, err = v.Tenant.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["tenant"] = val
 
 		if err := tftypes.ValidateValue(objectType, vals); err != nil {
 			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
@@ -6183,6 +6545,7 @@ func (v TemplateValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 		"name":    basetypes.StringType{},
 		"project": basetypes.StringType{},
 		"shared":  basetypes.BoolType{},
+		"tenant":  basetypes.StringType{},
 	}
 
 	if v.IsNull() {
@@ -6200,6 +6563,7 @@ func (v TemplateValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue
 			"name":    v.Name,
 			"project": v.Project,
 			"shared":  v.Shared,
+			"tenant":  v.Tenant,
 		})
 
 	return objVal, diags
@@ -6236,6 +6600,10 @@ func (v TemplateValue) Equal(o attr.Value) bool {
 		return false
 	}
 
+	if !v.Tenant.Equal(other.Tenant) {
+		return false
+	}
+
 	return true
 }
 
@@ -6253,6 +6621,7 @@ func (v TemplateValue) AttributeTypes(ctx context.Context) map[string]attr.Type 
 		"name":    basetypes.StringType{},
 		"project": basetypes.StringType{},
 		"shared":  basetypes.BoolType{},
+		"tenant":  basetypes.StringType{},
 	}
 }
 
@@ -7498,6 +7867,24 @@ func (t StatusType) ValueFromObject(ctx context.Context, in basetypes.ObjectValu
 			fmt.Sprintf(`restart_trigger expected to be basetypes.StringValue, was: %T`, restartTriggerAttribute))
 	}
 
+	secureBootRequestedAttribute, ok := attributes["secure_boot_requested"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`secure_boot_requested is missing from object`)
+
+		return nil, diags
+	}
+
+	secureBootRequestedVal, ok := secureBootRequestedAttribute.(basetypes.BoolValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`secure_boot_requested expected to be basetypes.BoolValue, was: %T`, secureBootRequestedAttribute))
+	}
+
 	stateAttribute, ok := attributes["state"]
 
 	if !ok {
@@ -7545,6 +7932,7 @@ func (t StatusType) ValueFromObject(ctx context.Context, in basetypes.ObjectValu
 		NetworkAttachmentStatuses: networkAttachmentStatusesVal,
 		NodeSet:                   nodeSetVal,
 		RestartTrigger:            restartTriggerVal,
+		SecureBootRequested:       secureBootRequestedVal,
 		State:                     stateVal,
 		StateTransitionTime:       stateTransitionTimeVal,
 		state:                     attr.ValueStateKnown,
@@ -7722,6 +8110,24 @@ func NewStatusValue(attributeTypes map[string]attr.Type, attributes map[string]a
 			fmt.Sprintf(`restart_trigger expected to be basetypes.StringValue, was: %T`, restartTriggerAttribute))
 	}
 
+	secureBootRequestedAttribute, ok := attributes["secure_boot_requested"]
+
+	if !ok {
+		diags.AddError(
+			"Attribute Missing",
+			`secure_boot_requested is missing from object`)
+
+		return NewStatusValueUnknown(), diags
+	}
+
+	secureBootRequestedVal, ok := secureBootRequestedAttribute.(basetypes.BoolValue)
+
+	if !ok {
+		diags.AddError(
+			"Attribute Wrong Type",
+			fmt.Sprintf(`secure_boot_requested expected to be basetypes.BoolValue, was: %T`, secureBootRequestedAttribute))
+	}
+
 	stateAttribute, ok := attributes["state"]
 
 	if !ok {
@@ -7769,6 +8175,7 @@ func NewStatusValue(attributeTypes map[string]attr.Type, attributes map[string]a
 		NetworkAttachmentStatuses: networkAttachmentStatusesVal,
 		NodeSet:                   nodeSetVal,
 		RestartTrigger:            restartTriggerVal,
+		SecureBootRequested:       secureBootRequestedVal,
 		State:                     stateVal,
 		StateTransitionTime:       stateTransitionTimeVal,
 		state:                     attr.ValueStateKnown,
@@ -7849,13 +8256,14 @@ type StatusValue struct {
 	NetworkAttachmentStatuses basetypes.ListValue   `tfsdk:"network_attachment_statuses"`
 	NodeSet                   basetypes.StringValue `tfsdk:"node_set"`
 	RestartTrigger            basetypes.StringValue `tfsdk:"restart_trigger"`
+	SecureBootRequested       basetypes.BoolValue   `tfsdk:"secure_boot_requested"`
 	State                     basetypes.StringValue `tfsdk:"state"`
 	StateTransitionTime       basetypes.StringValue `tfsdk:"state_transition_time"`
 	state                     attr.ValueState
 }
 
 func (v StatusValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error) {
-	attrTypes := make(map[string]tftypes.Type, 8)
+	attrTypes := make(map[string]tftypes.Type, 9)
 
 	var val tftypes.Value
 	var err error
@@ -7874,6 +8282,7 @@ func (v StatusValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error
 	}.TerraformType(ctx)
 	attrTypes["node_set"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["restart_trigger"] = basetypes.StringType{}.TerraformType(ctx)
+	attrTypes["secure_boot_requested"] = basetypes.BoolType{}.TerraformType(ctx)
 	attrTypes["state"] = basetypes.StringType{}.TerraformType(ctx)
 	attrTypes["state_transition_time"] = basetypes.StringType{}.TerraformType(ctx)
 
@@ -7881,7 +8290,7 @@ func (v StatusValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error
 
 	switch v.state {
 	case attr.ValueStateKnown:
-		vals := make(map[string]tftypes.Value, 8)
+		vals := make(map[string]tftypes.Value, 9)
 
 		val, err = v.Cluster.ToTerraformValue(ctx)
 
@@ -7930,6 +8339,14 @@ func (v StatusValue) ToTerraformValue(ctx context.Context) (tftypes.Value, error
 		}
 
 		vals["restart_trigger"] = val
+
+		val, err = v.SecureBootRequested.ToTerraformValue(ctx)
+
+		if err != nil {
+			return tftypes.NewValue(objectType, tftypes.UnknownValue), err
+		}
+
+		vals["secure_boot_requested"] = val
 
 		val, err = v.State.ToTerraformValue(ctx)
 
@@ -8091,6 +8508,7 @@ func (v StatusValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue, 
 		},
 		"node_set":              basetypes.StringType{},
 		"restart_trigger":       basetypes.StringType{},
+		"secure_boot_requested": basetypes.BoolType{},
 		"state":                 basetypes.StringType{},
 		"state_transition_time": basetypes.StringType{},
 	}
@@ -8112,6 +8530,7 @@ func (v StatusValue) ToObjectValue(ctx context.Context) (basetypes.ObjectValue, 
 			"network_attachment_statuses": networkAttachmentStatuses,
 			"node_set":                    v.NodeSet,
 			"restart_trigger":             v.RestartTrigger,
+			"secure_boot_requested":       v.SecureBootRequested,
 			"state":                       v.State,
 			"state_transition_time":       v.StateTransitionTime,
 		})
@@ -8158,6 +8577,10 @@ func (v StatusValue) Equal(o attr.Value) bool {
 		return false
 	}
 
+	if !v.SecureBootRequested.Equal(other.SecureBootRequested) {
+		return false
+	}
+
 	if !v.State.Equal(other.State) {
 		return false
 	}
@@ -8193,6 +8616,7 @@ func (v StatusValue) AttributeTypes(ctx context.Context) map[string]attr.Type {
 		},
 		"node_set":              basetypes.StringType{},
 		"restart_trigger":       basetypes.StringType{},
+		"secure_boot_requested": basetypes.BoolType{},
 		"state":                 basetypes.StringType{},
 		"state_transition_time": basetypes.StringType{},
 	}

@@ -14,13 +14,13 @@
 package provider
 
 // REST paths of the public API in the gateway, one constant per API type, shared by the resources and data sources.
-// Note that the naming isn't fully consistent between services: most bare metal services spell 'baremetal' as one
-// word, but the instance types use 'bare_metal'. See OSAC-7379.
+// The bare metal paths use the canonical 'bare_metal' spelling introduced by
+// OSAC-7379; the legacy 'baremetal' spellings remain as temporary aliases.
 const (
-	bareMetalInstancesPath         = "/api/fulfillment/v1/baremetal_instances"
+	bareMetalInstancesPath         = "/api/fulfillment/v1/bare_metal_instances"
 	bareMetalInstanceTypesPath     = "/api/fulfillment/v1/bare_metal_instance_types"
-	bareMetalInstanceTemplatesPath = "/api/fulfillment/v1/baremetal_instance_templates"
-	bareMetalInstanceCatalogsPath  = "/api/fulfillment/v1/baremetal_instance_catalog_items"
+	bareMetalInstanceTemplatesPath = "/api/fulfillment/v1/bare_metal_instance_templates"
+	bareMetalInstanceCatalogsPath  = "/api/fulfillment/v1/bare_metal_instance_catalog_items"
 	diskImagesPath                 = "/api/fulfillment/v1/disk_images"
 	secretsPath                    = "/api/fulfillment/v1/secrets"
 	securityGroupsPath             = "/api/fulfillment/v1/security_groups"

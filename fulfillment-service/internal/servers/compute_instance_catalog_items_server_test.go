@@ -38,6 +38,7 @@ var _ = Describe("Compute instance catalog items server", func() {
 				SetLogger(logger).
 				SetAttributionLogic(attribution).
 				SetTenancyLogic(tenancy).
+				SetCatalogPricing(testCatalogPricing(nil, nil)).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 			Expect(server).ToNot(BeNil())
@@ -72,6 +73,7 @@ var _ = Describe("Compute instance catalog items server", func() {
 				SetLogger(logger).
 				SetAttributionLogic(attribution).
 				SetTenancyLogic(tenancy).
+				SetCatalogPricing(testCatalogPricing(nil, nil)).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
 			Expect(seedComputeCatalogItemTemplate(ctx, testTenant, "", "my-ci-template-id")).To(Succeed())
@@ -550,7 +552,7 @@ var _ = Describe("Catalog publication and references", func() {
 		}.Build()).Do(ctx)
 		Expect(err).ToNot(HaveOccurred())
 		dependency := dependencyResponse.GetObject()
-		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).Build()
+		server, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(nil, nil)).Build()
 		Expect(err).ToNot(HaveOccurred())
 		request := publicv1.ComputeInstanceCatalogItemsCreateRequest_builder{Object: publicv1.ComputeInstanceCatalogItem_builder{
 			Metadata: publicv1.Metadata_builder{Name: "offering"}.Build(), Title: "Offering", Published: true,

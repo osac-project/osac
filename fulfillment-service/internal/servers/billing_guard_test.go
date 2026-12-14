@@ -71,7 +71,7 @@ var _ = Describe("Billing account eligibility for tenant-scoped reads", func() {
 				SetTenancyLogic(tenancy).SetMetricsRegisterer(prometheus.NewRegistry()).Build()
 			Expect(err).ToNot(HaveOccurred())
 			catalog, err := NewComputeInstanceCatalogItemsServer().SetLogger(logger).SetAttributionLogic(attribution).
-				SetTenancyLogic(tenancy).SetProvider(fake.Provider()).Build()
+				SetTenancyLogic(tenancy).SetCatalogPricing(testCatalogPricing(fake.Provider(), nil)).Build()
 			Expect(err).ToNot(HaveOccurred())
 
 			rows, rowsErr := rateCards.List(callCtx, privatev1.ProviderRateCardItemsListRequest_builder{
@@ -158,10 +158,10 @@ var _ = Describe("Billing account eligibility for tenant-scoped reads", func() {
 		var logs bytes.Buffer
 		catalogPricer, err := pricing.NewCatalogPricer(pricing.CatalogOptions{})
 		Expect(err).ToNot(HaveOccurred())
-		resolver, err := newTenantCatalogPricingResolver(slog.New(slog.NewTextHandler(&logs, nil)), fake.Provider(),
-			catalogPricer)
+		catalogPricing, err := NewCatalogPricing().SetLogger(slog.New(slog.NewTextHandler(&logs, nil))).
+			SetProvider(fake.Provider()).SetCatalogPricer(catalogPricer).Build()
 		Expect(err).ToNot(HaveOccurred())
-		Expect(resolver.prepare(noTransaction)).To(BeNil())
+		Expect(catalogPricing.resolver.prepare(noTransaction)).To(BeNil())
 		Expect(logs.String()).To(ContainSubstring("Failed to resolve tenant billing account for catalog pricing"))
 		Expect(fake.Calls()).To(BeEmpty())
 	})

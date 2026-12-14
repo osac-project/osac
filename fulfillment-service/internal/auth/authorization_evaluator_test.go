@@ -1106,13 +1106,18 @@ var _ = Describe("Role authorization evaluator", func() {
 			privateEstimateCreate = "/osac.private.v1.PriceEstimates/Create"
 		)
 		DescribeTable("allows the public estimate to tenant callers and admins only",
-			func(method string, roles []any, groups []any, allowed bool) {
-				evaluator, err := NewEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
+			func(ctx context.Context, method string, roles []any, groups []any, allowed bool) {
+				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
 				Expect(err).ToNot(HaveOccurred())
-				decision, err := evaluator.Evaluate(context.Background(), &AuthContext{
-					Username: "estimate-test", Groups: groups, AuthMethod: "jwt",
-					Organization: []any{"acme-corp"}, RealmAccess: map[string]any{"roles": roles}, Tenant: "acme-corp",
-				}, method)
+				authContext := &AuthContext{
+					Username:     "estimate-test",
+					Groups:       groups,
+					AuthMethod:   "jwt",
+					Organization: []any{"acme-corp"},
+					RealmAccess:  map[string]any{"roles": roles},
+					Tenant:       "acme-corp",
+				}
+				decision, err := evaluator.Evaluate(ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
 			},

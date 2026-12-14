@@ -60,6 +60,6 @@ var _ = Describe("TerminalError", func() {
 	})
 
 	It("returns nil for nil", func() {
-		Expect(controllers.TerminalCause(nil)).To(BeNil())
+		Expect(controllers.TerminalCause(nil)).To(Succeed())
 	})
 })

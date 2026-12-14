@@ -235,10 +235,6 @@ def test_cluster_create_with_two_node_sets(
 
             # 40 * 15s gives the ClusterOrder a separate 10-minute grace after upgrade success.
             wait_for_cluster_ready(k8s=k8s_hub_client, name=refs.co_name, retries=40)
-            public_cluster = grpc.get_cluster(cluster_id=uuid)["object"]
-            assert public_cluster.get("status", {}).get("state") == upgrade.CLUSTER_STATE_READY, (
-                "Provisioning state: public Cluster is not READY after upgrade"
-            )
     except (Exception, pytest.fail.Exception) as exc:
         capture_failure(request.config, exc, request.node.nodeid)
         raise

@@ -363,7 +363,7 @@ func (t *task) setConditionDefaults(value privatev1.BareMetalInstanceConditionTy
 
 func (t *task) validateTenant() error {
 	if !t.bareMetalInstance.HasMetadata() || t.bareMetalInstance.GetMetadata().GetTenant() == "" {
-		return errors.New("BareMetalInstance must have a tenant assigned")
+		return controllers.TerminalError(errors.New("BareMetalInstance must have a tenant assigned"))
 	}
 	return nil
 }

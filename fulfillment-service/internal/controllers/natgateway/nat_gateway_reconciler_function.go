@@ -238,7 +238,7 @@ func (t *task) setDefaults() {
 
 func (t *task) validateTenant() error {
 	if !t.natGateway.HasMetadata() || t.natGateway.GetMetadata().GetTenant() == "" {
-		return errors.New("NAT gateway must have a tenant assigned")
+		return controllers.TerminalError(errors.New("NAT gateway must have a tenant assigned"))
 	}
 	return nil
 }

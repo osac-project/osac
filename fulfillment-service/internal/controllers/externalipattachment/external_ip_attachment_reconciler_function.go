@@ -239,7 +239,7 @@ func (t *task) setDefaults() {
 
 func (t *task) validateTenant() error {
 	if !t.externalIPAttachment.HasMetadata() || t.externalIPAttachment.GetMetadata().GetTenant() == "" {
-		return errors.New("external IP attachment must have a tenant assigned")
+		return controllers.TerminalError(errors.New("external IP attachment must have a tenant assigned"))
 	}
 	return nil
 }

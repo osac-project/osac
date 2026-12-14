@@ -249,7 +249,7 @@ func (t *task) setDefaults() {
 
 func (t *task) validateTenant() error {
 	if !t.externalIPPool.HasMetadata() || t.externalIPPool.GetMetadata().GetTenant() == "" {
-		return errInvalidTenantCount
+		return controllers.TerminalError(errInvalidTenantCount)
 	}
 	return nil
 }
@@ -260,7 +260,7 @@ func (t *task) validateIPFamily() error {
 	case privatev1.IPFamily_IP_FAMILY_IPV4:
 		return nil
 	default:
-		return fmt.Errorf("%w: %v", errUnsupportedIPFamily, ipFamily)
+		return controllers.TerminalError(fmt.Errorf("%w: %v", errUnsupportedIPFamily, ipFamily))
 	}
 }
 

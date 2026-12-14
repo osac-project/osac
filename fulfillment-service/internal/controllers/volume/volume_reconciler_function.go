@@ -282,7 +282,7 @@ func (t *task) setDefaults() {
 
 func (t *task) validateTenant() error {
 	if !t.volume.HasMetadata() || t.volume.GetMetadata().GetTenant() == "" {
-		return errors.New("volume must have a tenant assigned")
+		return controllers.TerminalError(errors.New("volume must have a tenant assigned"))
 	}
 	return nil
 }

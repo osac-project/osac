@@ -386,6 +386,7 @@ var _ = Describe("validateTenant", func() {
 
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("tenant"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 })
 

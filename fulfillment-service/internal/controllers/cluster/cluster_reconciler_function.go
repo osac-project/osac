@@ -403,7 +403,7 @@ func (t *task) setConditionDefaults(value privatev1.ClusterConditionType) {
 
 func (t *task) validateTenant() error {
 	if !t.cluster.HasMetadata() || t.cluster.GetMetadata().GetTenant() == "" {
-		return errors.New("Cluster must have a tenant assigned") //nolint:staticcheck // ST1005: Cluster is an API resource name
+		return controllers.TerminalError(errors.New("Cluster must have a tenant assigned")) //nolint:staticcheck // ST1005: Cluster is an API resource name
 	}
 	return nil
 }

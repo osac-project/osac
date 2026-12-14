@@ -3738,3 +3738,20 @@ func conditionOf(t *task, conditionType privatev1.BareMetalInstanceConditionType
 	}
 	return nil
 }
+
+var _ = Describe("validateTenant", func() {
+	It("should fail when tenant is empty", func() {
+		t := &task{
+			bareMetalInstance: privatev1.BareMetalInstance_builder{
+				Metadata: privatev1.Metadata_builder{
+					Tenant: "",
+				}.Build(),
+			}.Build(),
+		}
+
+		err := t.validateTenant()
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("tenant"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+})

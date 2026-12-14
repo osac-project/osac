@@ -256,7 +256,7 @@ func (t *task) setDefaults() {
 
 func (t *task) validateTenant() error {
 	if !t.subnet.HasMetadata() || t.subnet.GetMetadata().GetTenant() == "" {
-		return errors.New("subnet must have a tenant assigned")
+		return controllers.TerminalError(errors.New("subnet must have a tenant assigned"))
 	}
 	return nil
 }

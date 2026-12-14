@@ -136,6 +136,7 @@ var _ = Describe("Tenant Validation", func() {
 		err := task.validateTenant()
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("tenant"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 
 	It("should fail with missing metadata", func() {

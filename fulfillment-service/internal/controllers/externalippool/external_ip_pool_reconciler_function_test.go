@@ -103,6 +103,7 @@ var _ = Describe("validateIPFamily", func() {
 
 		err := t.validateIPFamily()
 		Expect(err).To(MatchError(errUnsupportedIPFamily))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 
 	It("should fail for unspecified IP family", func() {
@@ -117,6 +118,7 @@ var _ = Describe("validateIPFamily", func() {
 		err := t.validateIPFamily()
 		Expect(err).To(HaveOccurred())
 		Expect(errors.Is(err, errUnsupportedIPFamily)).To(BeTrue())
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 })
 
@@ -371,6 +373,7 @@ var _ = Describe("validateTenant", func() {
 		err := t.validateTenant()
 		Expect(err).To(HaveOccurred())
 		Expect(errors.Is(err, errInvalidTenantCount)).To(BeTrue())
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 
 	It("should fail when metadata is missing", func() {
@@ -383,6 +386,7 @@ var _ = Describe("validateTenant", func() {
 		err := t.validateTenant()
 		Expect(err).To(HaveOccurred())
 		Expect(errors.Is(err, errInvalidTenantCount)).To(BeTrue())
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 })
 

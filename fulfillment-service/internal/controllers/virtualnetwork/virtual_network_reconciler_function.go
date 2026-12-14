@@ -305,7 +305,7 @@ func (t *task) setDefaults() {
 
 func (t *task) validateTenant() error {
 	if !t.virtualNetwork.HasMetadata() || t.virtualNetwork.GetMetadata().GetTenant() == "" {
-		return errors.New("virtual network must have a tenant assigned")
+		return controllers.TerminalError(errors.New("virtual network must have a tenant assigned"))
 	}
 	return nil
 }

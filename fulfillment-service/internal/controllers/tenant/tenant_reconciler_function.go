@@ -679,7 +679,7 @@ func (t *task) setDefaults() {
 // validateTenant verifies that the tenant has a tenant assigned.
 func (t *task) validateTenant() error {
 	if !t.tenant.HasMetadata() || t.tenant.GetMetadata().GetTenant() == "" {
-		return errors.New("Tenant must have a metadata.tenant assigned") //nolint:staticcheck // ST1005: Tenant is an API resource name
+		return controllers.TerminalError(errors.New("Tenant must have a metadata.tenant assigned")) //nolint:staticcheck // ST1005: Tenant is an API resource name
 	}
 	return nil
 }

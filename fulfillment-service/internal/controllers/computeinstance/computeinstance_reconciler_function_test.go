@@ -4628,3 +4628,20 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		Expect(list.Items[0].Namespace).To(Equal(hubNamespace))
 	})
 })
+
+var _ = Describe("validateTenant", func() {
+	It("should fail when tenant is empty", func() {
+		task := &task{
+			computeInstance: privatev1.ComputeInstance_builder{
+				Metadata: privatev1.Metadata_builder{
+					Tenant: "",
+				}.Build(),
+			}.Build(),
+		}
+
+		err := task.validateTenant()
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("tenant"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
+	})
+})

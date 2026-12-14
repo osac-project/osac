@@ -252,7 +252,7 @@ func (t *task) setDefaults() {
 
 func (t *task) validateTenant() error {
 	if !t.securityGroup.HasMetadata() || t.securityGroup.GetMetadata().GetTenant() == "" {
-		return errors.New("security group must have a tenant assigned")
+		return controllers.TerminalError(errors.New("security group must have a tenant assigned"))
 	}
 	return nil
 }

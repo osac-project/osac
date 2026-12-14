@@ -623,7 +623,7 @@ func (t *task) setConditionDefaults(value privatev1.ComputeInstanceConditionType
 
 func (t *task) validateTenant() error {
 	if !t.computeInstance.HasMetadata() || t.computeInstance.GetMetadata().GetTenant() == "" {
-		return errors.New("ComputeInstance must have a tenant assigned")
+		return controllers.TerminalError(errors.New("ComputeInstance must have a tenant assigned"))
 	}
 	return nil
 }

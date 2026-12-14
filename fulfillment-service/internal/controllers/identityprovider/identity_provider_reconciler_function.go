@@ -26,6 +26,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	"github.com/osac-project/osac/fulfillment-service/internal/masks"
@@ -312,7 +313,7 @@ func (t *task) buildConfigFromIdp(idp *privatev1.IdentityProvider, clientSecret 
 // Identity providers must belong to a tenant, not "shared".
 func (t *task) validateTenant() error {
 	if !t.identityProvider.HasMetadata() || t.identityProvider.GetMetadata().GetTenant() == "" {
-		return errors.New("Identity provider must have a tenant assigned") //nolint:staticcheck // ST1005: Identity provider is an API resource name
+		return controllers.TerminalError(errors.New("Identity provider must have a tenant assigned")) //nolint:staticcheck // ST1005: Identity provider is an API resource name
 	}
 	tenant := t.identityProvider.GetMetadata().GetTenant()
 	if tenant == auth.SharedTenant {

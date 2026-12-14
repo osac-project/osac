@@ -27,6 +27,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/apiclient"
+	"github.com/osac-project/osac/fulfillment-service/internal/controllers"
 	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	"github.com/osac-project/osac/fulfillment-service/internal/idp"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -226,6 +227,7 @@ var _ = Describe("Tenant Validation", func() {
 		err := task.validateTenant()
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring("must have a tenant assigned"))
+		Expect(controllers.IsTerminal(err)).To(BeTrue())
 	})
 
 	It("should fail when metadata is missing", func() {

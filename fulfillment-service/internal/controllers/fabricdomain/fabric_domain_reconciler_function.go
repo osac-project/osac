@@ -111,7 +111,7 @@ func (b *FunctionBuilder) Build() (controllers.ReconcilerFunction[*privatev1.Fab
 
 func (r *function) run(ctx context.Context, domain *privatev1.FabricDomain) error {
 	if domain.GetMetadata().GetTenant() == "" {
-		return errors.New("fabric domain must have a tenant assigned")
+		return controllers.TerminalError(errors.New("fabric domain must have a tenant assigned"))
 	}
 	before := proto.Clone(domain).(*privatev1.FabricDomain)
 	t := task{r: r, fabricDomain: domain}

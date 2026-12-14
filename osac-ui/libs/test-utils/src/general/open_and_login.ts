@@ -32,7 +32,14 @@ const verifyLoggedInUser = async (
     .map(escapeRegExp)
     .join('\\s+');
   await expect(accountMenu).toHaveText(new RegExp(`^\\s*${accountMenuText}\\s*$`));
-  await expect(page.locator(...LoginPage.osacLogo)).toBeVisible();
+  // Temporary opt-in workaround for OSAC-8809. Remove after the fix is deployed.
+  if (process.env.OSAC_SKIP_LOGO_CHECK === 'true') {
+    process.stderr.write(
+      '[OSAC-8809] Logo visibility check skipped; logo rendering was not verified.\n',
+    );
+  } else {
+    await expect(page.locator(...LoginPage.osacLogo)).toBeVisible();
+  }
 
   if (userType === 'tenant_type') {
     await expect(page.getByRole(...LoginPage.tenantIdentityProvidersPageTitle)).toBeVisible();

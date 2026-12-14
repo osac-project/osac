@@ -338,12 +338,12 @@ var _ = Describe("NICo Management Adapter", func() {
 			Expect(err).To(MatchError(ContainSubstring("nico options not found")))
 		})
 
-		It("defaults tenantOrg to org when unset", func() {
+		It("defaults providerOrg to org when unset", func() {
 			cfg := &Config{
 				Name: "nico-management", Type: "nico",
 				Options: map[string]any{
 					"nico": map[string]any{
-						"url": "http://nico.example.com", "org": "ncx",
+						"url": "http://nico.example.com", "org": "tenant-1",
 						"credentials": map[string]any{
 							"tokenUrl": "http://idp.example.com/token",
 							"clientId": "osac-nico", "clientSecret": "secret",
@@ -353,15 +353,15 @@ var _ = Describe("NICo Management Adapter", func() {
 			}
 			client, err := NewNICoManagementClient(context.Background(), cfg)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(client.(*NICoManagementClient).tenantOrg).To(Equal("ncx"))
+			Expect(client.(*NICoManagementClient).tenantOrg).To(Equal("tenant-1"))
 		})
 
-		It("uses tenantOrg when set", func() {
+		It("uses org as the tenant org and providerOrg as the provider", func() {
 			cfg := &Config{
 				Name: "nico-management", Type: "nico",
 				Options: map[string]any{
 					"nico": map[string]any{
-						"url": "http://nico.example.com", "org": "ncx", "tenantOrg": "test-org",
+						"url": "http://nico.example.com", "org": "tenant-1", "providerOrg": "infra",
 						"credentials": map[string]any{
 							"tokenUrl": "http://idp.example.com/token",
 							"clientId": "osac-nico", "clientSecret": "secret",
@@ -371,7 +371,7 @@ var _ = Describe("NICo Management Adapter", func() {
 			}
 			client, err := NewNICoManagementClient(context.Background(), cfg)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(client.(*NICoManagementClient).tenantOrg).To(Equal("test-org"))
+			Expect(client.(*NICoManagementClient).tenantOrg).To(Equal("tenant-1"))
 		})
 	})
 

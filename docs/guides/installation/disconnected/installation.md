@@ -326,7 +326,7 @@ Perform platform checks 1–9 in order, using the prepared namespace `$NS`, sele
 
 6. Require the release's Certificates to be `Ready` and database initialization to have succeeded; if it failed, inspect the retained `osac-db-init` Pod/container logs rather than creating its generated certificate Secret yourself.
 
-7. Verify `osac-aap` and successful `osac-aap-bootstrap`/`osac-aap-create-token` execution in `$NS`. In Controller, confirm the intended project source, successful synchronization and expected Git revision, playbook paths and EE.
+7. Verify `osac-aap` and successful `osac-aap-bootstrap`/`osac-aap-create-token` execution in `$NS`. In Controller, confirm the intended project source, successful synchronization and expected Git revision, playbook paths and EE. If the source is HTTPS, also confirm the project-update control-plane EE trusts the Git CA; a private-CA failure is not repaired by adding the CA only to the job EE.
 
 8. Confirm that the required VMaaS templates are present. Inspect the retained publishing failure if required templates are missing.
 

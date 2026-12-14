@@ -618,7 +618,7 @@ For the mandatory metering provider observations, run [Mandatory metering provid
 
 ### AAP Git source handoff
 
-Complete [aap-git-source.md](aap-git-source.md) before this guide. Insert the returned Git URL into the values below, retaining the full chart-derived commit. Consume the protected Git handoff at entry and recheck endpoint/ref readiness at final acceptance; server publication and repair remain with the Git administrator. Actual AAP project synchronization remains post-install acceptance.
+Complete [aap-git-source.md](aap-git-source.md) before this guide. Insert the returned Git URL into the values below, retaining the full chart-derived commit. Consume the protected Git handoff at entry and recheck endpoint/ref readiness at final acceptance; server publication and repair remain with the Git administrator. Actual AAP project synchronization remains post-install acceptance. For a production HTTPS Git source, confirm the AAP control-plane execution environment trusts the Git server CA before accepting project synchronization; the OSAC `ca-bundle` and `aap.configAsCode.eeImage` do not cover the project-update clone.
 
 ### AAP instance boundary and production TLS
 

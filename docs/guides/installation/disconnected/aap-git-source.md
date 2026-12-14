@@ -46,8 +46,54 @@ Release-source cross-check only: the `osac/v0.6.0` source resolves to the releas
 
 `git://` has **no transport authentication or encryption**. Explicit site approval, independent trusted provenance and restricted ingress are mandatory; a colocated checksum is not authentication. If site policy rejects this reference, stop; never embed credentials in a URL.
 
-> **0.6.0 chart constraint:** for Git, the closed `aap.configAsCode` schema (`additionalProperties=false`) exposes only `projectGitUri`/`projectGitBranch`, not SCM credential, SSH key, token or CA-trust fields; this guide supports unauthenticated delivery only.
-> Authenticated alternatives require out-of-band Controller credential/trust configuration, outside this guide and the supported Helm contract.
+> **0.6.0 chart constraint:** for Git, the closed `aap.configAsCode` schema (`additionalProperties=false`) exposes only `projectGitUri`/`projectGitBranch`, not SCM credential, SSH key, token or CA-trust fields. The URI and branch are chart values; production credentials and private-CA trust are configured out-of-band.
+> Authenticated alternatives require out-of-band Controller credential/trust configuration, outside the supported Helm contract.
+
+### Production HTTPS source and private CA trust
+
+The unauthenticated `git://` reference above is for the disconnected reference
+installation. For production, use the site's internal GitLab or Gitea over
+HTTPS with a read-only project access token or deploy key. Do not expose an
+unauthenticated Git listener in production.
+
+TLS trust for the Git clone is consumed by the AAP **control-plane execution
+environment** that runs the project update. It is not read from the OSAC
+`ca-bundle`, and adding the CA only to `aap.configAsCode.eeImage` (the job
+execution environment) does not cover the project update.
+
+If GitLab uses a private CA:
+
+1. Build a control-plane EE from the AAP-supported EE and add the internal CA,
+   using the exact EE image shipped with the installed AAP release:
+
+   ```dockerfile
+   FROM registry.redhat.io/ansible-automation-platform-26/ee-supported-rhel9:<exact-aap-ee-tag>
+   COPY internal-ca.crt /etc/pki/ca-trust/source/anchors/internal-ca.crt
+   RUN update-ca-trust
+   ```
+
+   Use the exact control-plane EE image and tag from the installed AAP release;
+   the `26` stream above is only the release family.
+
+2. Push it to the approved internal registry and configure AAP to use it as
+   the control-plane execution environment. This is an AAP administrator
+   action; the 0.6.0 chart does not expose a control-plane EE or SCM CA value.
+
+3. Verify from the controller task pod before accepting project sync, where
+   `$OSAC_NAMESPACE` is the release namespace from the prerequisites:
+
+   ```bash
+   oc -n "$OSAC_NAMESPACE" exec deploy/osac-aap-controller-task -- \
+     git ls-remote "https://gitlab.example.com/osac.git"
+   ```
+
+   `x509: certificate signed by unknown authority` means the control-plane EE
+   does not trust the GitLab CA. Do not disable verification to pass the check.
+
+SCM credentials are also out-of-band: the 0.6.0 `aap.configAsCode` schema
+exposes only `projectGitUri`/`projectGitBranch`, not a token, SSH key or CA
+field. Do not embed credentials in the URL. For SSH, trust the GitLab host key
+in the control-plane EE's `known_hosts` and use a read-only deploy key.
 
 **Repository readiness check:** the chart pins `projectGitBranch` to the full
 40-character commit, and the AAP bootstrap configures the project refspec from
@@ -87,7 +133,7 @@ Serializing publishers across administration hosts using the Git service owner's
 | --- | --- |
 | `projectGitUri` | Exact approved internal Git URL, reachable from the disconnected cluster execution context |
 | `projectGitBranch` | Full `AAP_COMMIT`, **not** the advertised branch name or its 12-character suffix |
-| Authentication / trust | Explicit `none` plus approval for the supported unauthenticated reference; no credential bytes |
+| Authentication / trust | Reference `git://`: explicit `none` plus site approval. Production HTTPS/SSH: a read-only credential configured in AAP out-of-band, with the control-plane EE trusting the Git server CA (or SSH host key). No credential bytes in the URL or handoff file. |
 | Network / publication confirmation | Approved egress path, repository identity, immutable ref → full commit, complete-tree/provenance verification and owner confirmation |
 | Private handoff | `aap-git-handoff.txt`, bound to the same run, chart identity, source commit, endpoint and validation time; retain protected runtime evidence, export only allowlisted outcomes |
 
@@ -107,4 +153,12 @@ Failure flow: a timeout returns to DNS/firewall/actual-egress ownership; a SHA m
 
 For the next OSAC release, repeat chart-derived selection and publish a **new** release-specific immutable ref under the same serialization/preconditions. Preserve old refs and active readers, then revalidate the endpoint and approve a new values checkpoint. Never repoint an old release ref or compatibility alias to make an upgrade pass.
 
-Existing approved Gitea, GitLab or other internal Git servers with unauthenticated read access may satisfy the same full-repository/commit/reachability contract. The bastion path, service identity/unit and TCP 9418 apply only to the anonymous reference, not those alternative services. A server migration requires a new endpoint/trust review and delivery check even when the commit is unchanged.
+For production, an approved Gitea or GitLab server over HTTPS with a
+read-only project credential is the supported shape; see [Production HTTPS
+source and private CA trust](#production-https-source-and-private-ca-trust)
+for the control-plane EE trust and credential requirements. The unauthenticated
+`git://` reference is for the disconnected reference installation, not
+production. The bastion path, service identity/unit and TCP 9418 apply only to
+that anonymous reference, not those alternative services. A server migration
+requires a new endpoint/trust review and delivery check even when the commit is
+unchanged.

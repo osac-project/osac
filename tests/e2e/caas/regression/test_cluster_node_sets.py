@@ -5,11 +5,8 @@ import logging
 import os
 import subprocess
 import sys
-import tempfile
 import time
-from contextlib import ExitStack
 from datetime import UTC, datetime
-from functools import partial
 
 import pytest
 
@@ -36,7 +33,6 @@ from tests.e2e.core.helpers import (
     wait_for_cluster_deletion_without_cleanup,
     wait_for_cluster_grpc_removal,
     wait_for_cluster_ready,
-    wait_for_hosted_cluster_kubeconfig,
 )
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.metering import MeteringCollector
@@ -45,6 +41,69 @@ from tests.e2e.core.osac_cli import OsacCLI
 logger = logging.getLogger(__name__)
 
 pytestmark = pytest.mark.regression
+
+
+def cleanup_upgrade_resources(
+    *,
+    cli: OsacCLI,
+    grpc: GRPCClient,
+    k8s_hub_client: K8sClient,
+    metering: MeteringCollector,
+    private_grpc: GRPCClient,
+    request: pytest.FixtureRequest,
+    uuid: str,
+    cluster: _ClusterResources | None,
+    created_target_id: str | None,
+    publication_states: dict[str, bool],
+    cluster_deleted: bool,
+    test_failed: bool,
+) -> bool:
+    cleanup_error: BaseException | None = None
+
+    def mark_cluster_deleted() -> None:
+        nonlocal cluster_deleted
+        cluster_deleted = True
+
+    try:
+        if uuid:
+            try:
+                with contextlib.suppress(subprocess.SubprocessError):
+                    cli.delete_cluster(uuid=uuid)
+                # OSAC-8724: quota counts a deleting cluster until it is
+                # archived, so wait for removal before the next test samples
+                # the tenant baseline. A cleanup timeout must not mask the
+                # original failure.
+                if cluster is not None:
+                    _assert_cluster_deleted(
+                        grpc=grpc,
+                        k8s=k8s_hub_client,
+                        metering=metering,
+                        uuid=uuid,
+                        cluster=cluster,
+                        on_removed=mark_cluster_deleted,
+                    )
+                else:
+                    co_name = k8s_hub_client.get_cluster_order_name(uuid=uuid, checked=False)
+                    if co_name:
+                        wait_for_cluster_deletion_without_cleanup(k8s=k8s_hub_client, name=co_name)
+                    wait_for_cluster_grpc_removal(grpc=grpc, uuid=uuid)
+                    cluster_deleted = True
+            except (Exception, pytest.fail.Exception) as exc:
+                cleanup_error = exc
+        if created_target_id and cluster_deleted:
+            try:
+                private_grpc.delete_cluster_version(version_id=created_target_id)
+            except (Exception, pytest.fail.Exception) as exc:
+                cleanup_error = exc
+    finally:
+        _restore_operator_publication(private_grpc, publication_states)
+        if cleanup_error is not None:
+            if test_failed:
+                logger.error("Cleanup failed after test failure: %s", classify(cleanup_error).summary)
+            else:
+                capture_failure(request.config, cleanup_error, request.node.nodeid)
+                raise cleanup_error
+    return cluster_deleted
 
 
 @pytest.mark.metering
@@ -72,10 +131,6 @@ def test_cluster_create_with_two_node_sets(
     cluster: _ClusterResources | None = None
     created_target_id: str | None = None
     cluster_deleted = False
-
-    def mark_cluster_deleted() -> None:
-        nonlocal cluster_deleted
-        cluster_deleted = True
 
     try:
         for instance_type in instance_types.values():
@@ -150,68 +205,28 @@ def test_cluster_create_with_two_node_sets(
         )
         upgrade.wait_for_upgrade_admissibility(grpc=grpc, uuid=uuid, deadline=admission_deadline)
 
-        with ExitStack() as stack:
-
-            def no_intervention() -> None:
-                pass
-
-            on_poll = no_intervention
-            if any(count == 1 for count in node_counts.values()):
-                kubeconfig = wait_for_hosted_cluster_kubeconfig(
-                    k8s=k8s_hub_client, hosted_cluster_namespace=refs.namespace, hosted_cluster_name=refs.hosted_name
-                )
-                kubeconfig_file = stack.enter_context(
-                    tempfile.NamedTemporaryFile(prefix="osac-upgrade-guest-", suffix=".kubeconfig")
-                )
-                kubeconfig_file.write(kubeconfig)
-                kubeconfig_file.flush()
-                guest_k8s = K8sClient(
-                    namespace=upgrade.MIGRATOR_NAMESPACE, kubeconfig=kubeconfig_file.name, as_system_admin=False
-                )
-                upgrade.patch_migrator_pdb(workload_k8s=guest_k8s)
-                on_poll = partial(upgrade.patch_migrator_pdb, workload_k8s=guest_k8s, required=False)
-                logger.info(
-                    "CaaS single-worker intervention: guest %s/migrator PDB minAvailable=0, maxUnavailable unset; "
-                    "reapply during progress polling",
-                    upgrade.MIGRATOR_NAMESPACE,
-                )
-
+        with upgrade.single_worker_intervention(k8s=k8s_hub_client, refs=refs, node_counts=node_counts) as on_poll:
             requested_utc = datetime.now(UTC).isoformat()
             request_started = time.monotonic()
-            response = jwt_grpc_tenant1.call(
-                service="osac.public.v1.Clusters/Update",
-                data={
-                    "object": {"id": uuid, "spec": {"version": {"name": target["name"]}}},
-                    "updateMask": {"paths": ["spec.version"]},
-                },
+            response = upgrade.submit_upgrade_request(
+                jwt_grpc=jwt_grpc_tenant1, cluster_id=uuid, target_name=target["name"]
             )
             accepted_at = time.monotonic()
             updated = response["object"]
             target_release = upgrade.release_version(upgrade.TARGET_VERSION)
-            assert updated.get("spec", {}).get("version", {}).get("name") == target["name"]
-            history = updated.get("status", {}).get("upgradeHistory", [])
-            assert len(history) == 1, "Accepted Update did not return one aggregate history entry"
-            accepted_time = history[0].get("acceptedTime", "")
-            assert accepted_time, "Accepted Update has no history acceptedTime"
-            assert history[0].get("sourceVersion") == source
-            assert history[0].get("targetVersion") == target_release
-            assert updated.get("status", {}).get("versionTransitionTime") == accepted_time
+            history_entry, accepted_time = upgrade.assert_upgrade_history(
+                updated, source=source, target=target_release, target_name=target["name"]
+            )
             upgrade.require_gate_closed_after_acceptance(updated=updated, grpc=grpc, uuid=uuid)
             logger.info(
                 "CaaS upgrade accepted: requested_utc=%s accepted_utc=%s rpc_seconds=%d state=%s",
                 requested_utc,
                 accepted_time,
                 int(accepted_at - request_started),
-                history[0].get("state", ""),
+                history_entry.get("state", ""),
             )
             with pytest.raises(subprocess.CalledProcessError) as duplicate_error:
-                jwt_grpc_tenant1.call(
-                    service="osac.public.v1.Clusters/Update",
-                    data={
-                        "object": {"id": uuid, "spec": {"version": {"name": target["name"]}}},
-                        "updateMask": {"paths": ["spec.version"]},
-                    },
-                )
+                upgrade.submit_upgrade_request(jwt_grpc=jwt_grpc_tenant1, cluster_id=uuid, target_name=target["name"])
             assert_grpc_rejected(duplicate_error, "FailedPrecondition")
             duplicate_output = (duplicate_error.value.stdout or "") + (duplicate_error.value.stderr or "")
             assert "An upgrade attempt is already active." in duplicate_output, (
@@ -226,7 +241,6 @@ def test_cluster_create_with_two_node_sets(
                 target_name=target["name"],
                 accepted=accepted_time,
                 started_at=request_started,
-                node_counts=node_counts,
                 on_poll=on_poll,
             )
             current = upgrade.snapshot(k8s=k8s_hub_client, refs=refs)
@@ -240,43 +254,17 @@ def test_cluster_create_with_two_node_sets(
         raise
     finally:
         test_failed = sys.exc_info()[0] is not None
-        cleanup_error: BaseException | None = None
-        try:
-            if uuid:
-                try:
-                    with contextlib.suppress(subprocess.SubprocessError):
-                        cli.delete_cluster(uuid=uuid)
-                    # OSAC-8724: quota counts a deleting cluster until it is
-                    # archived, so wait for removal before the next test samples
-                    # the tenant baseline. A cleanup timeout must not mask the
-                    # original failure.
-                    if cluster is not None:
-                        _assert_cluster_deleted(
-                            grpc=grpc,
-                            k8s=k8s_hub_client,
-                            metering=metering,
-                            uuid=uuid,
-                            cluster=cluster,
-                            on_removed=mark_cluster_deleted,
-                        )
-                    else:
-                        co_name = k8s_hub_client.get_cluster_order_name(uuid=uuid, checked=False)
-                        if co_name:
-                            wait_for_cluster_deletion_without_cleanup(k8s=k8s_hub_client, name=co_name)
-                        wait_for_cluster_grpc_removal(grpc=grpc, uuid=uuid)
-                        cluster_deleted = True
-                except (Exception, pytest.fail.Exception) as exc:
-                    cleanup_error = exc
-            if created_target_id and cluster_deleted:
-                try:
-                    private_grpc.delete_cluster_version(version_id=created_target_id)
-                except (Exception, pytest.fail.Exception) as exc:
-                    cleanup_error = exc
-        finally:
-            _restore_operator_publication(private_grpc, publication_states)
-            if cleanup_error is not None:
-                if test_failed:
-                    logger.error("Cleanup failed after test failure: %s", classify(cleanup_error).summary)
-                else:
-                    capture_failure(request.config, cleanup_error, request.node.nodeid)
-                    raise cleanup_error
+        cluster_deleted = cleanup_upgrade_resources(
+            cli=cli,
+            grpc=grpc,
+            k8s_hub_client=k8s_hub_client,
+            metering=metering,
+            private_grpc=private_grpc,
+            request=request,
+            uuid=uuid,
+            cluster=cluster,
+            created_target_id=created_target_id,
+            publication_states=publication_states,
+            cluster_deleted=cluster_deleted,
+            test_failed=test_failed,
+        )

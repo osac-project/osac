@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import re
 import subprocess
+import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 from tests.e2e.core.failures import E2EFailure, Kind
 from tests.e2e.core.grpc_client import GRPCClient
-from tests.e2e.core.helpers import wait_for_cluster_order_cr, wait_for_hosted_cluster_reference
+from tests.e2e.core.helpers import (
+    condition,
+    wait_for_cluster_order_cr,
+    wait_for_hosted_cluster_kubeconfig,
+    wait_for_hosted_cluster_reference,
+)
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.runner import CommandFailed, CommandTimedOut, StuckState, env, poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
@@ -71,8 +79,15 @@ def catalog_target(
     return {**created, "image": target_image}, True
 
 
-def condition(resource: dict[str, Any], kind: str) -> dict[str, Any]:
-    return next((item for item in resource.get("status", {}).get("conditions", []) if item.get("type") == kind), {})
+def submit_upgrade_request(*, jwt_grpc: GRPCClient, cluster_id: str, target_name: str) -> dict[str, Any]:
+    """Submit the one-field public Cluster Update used by the upgrade journey."""
+    return jwt_grpc.call(
+        service="osac.public.v1.Clusters/Update",
+        data={
+            "object": {"id": cluster_id, "spec": {"version": {"name": target_name}}},
+            "updateMask": {"paths": ["spec.version"]},
+        },
+    )
 
 
 def resolve_cluster_references(
@@ -208,10 +223,35 @@ def patch_migrator_pdb(*, workload_k8s: K8sClient, required: bool = True) -> Non
         logger.warning("Guest migrator PDB reapply returned exit %d", rc)
 
 
-def _public_upgrade_sample(
-    cluster: dict[str, Any], *, source: str, target: str, target_name: str, node_sets: set[str], accepted: str
-) -> tuple[str, str, dict[str, str], str]:
-    """Validate the public attempt identity while extracting sampled progress."""
+@contextlib.contextmanager
+def single_worker_intervention(
+    *, k8s: K8sClient, refs: ClusterRefs, node_counts: dict[str, int]
+) -> Iterator[Callable[[], None]]:
+    """Prepare the single-worker drain workaround and yield its progress callback."""
+    if not any(count == 1 for count in node_counts.values()):
+        yield lambda: None
+        return
+
+    kubeconfig = wait_for_hosted_cluster_kubeconfig(
+        k8s=k8s, hosted_cluster_namespace=refs.namespace, hosted_cluster_name=refs.hosted_name
+    )
+    with tempfile.NamedTemporaryFile(prefix="osac-upgrade-guest-", suffix=".kubeconfig") as kubeconfig_file:
+        kubeconfig_file.write(kubeconfig)
+        kubeconfig_file.flush()
+        guest_k8s = K8sClient(namespace=MIGRATOR_NAMESPACE, kubeconfig=kubeconfig_file.name, as_system_admin=False)
+        patch_migrator_pdb(workload_k8s=guest_k8s)
+        logger.info(
+            "CaaS single-worker intervention: guest %s/migrator PDB minAvailable=0, maxUnavailable unset; "
+            "reapply during progress polling",
+            MIGRATOR_NAMESPACE,
+        )
+        yield partial(patch_migrator_pdb, workload_k8s=guest_k8s, required=False)
+
+
+def assert_upgrade_history(
+    cluster: dict[str, Any], *, source: str, target: str, target_name: str, accepted: str | None = None
+) -> tuple[dict[str, Any], str]:
+    """Validate the public upgrade target and one stable aggregate history entry."""
     assert cluster.get("spec", {}).get("version", {}).get("name") == target_name, "Upgrade target changed"
     status = cluster.get("status", {})
     history = status.get("upgradeHistory", [])
@@ -219,8 +259,21 @@ def _public_upgrade_sample(
     entry = history[0]
     assert entry.get("sourceVersion") == source, "Aggregate history source version changed"
     assert entry.get("targetVersion") == target, "Aggregate history target version changed"
-    assert entry.get("acceptedTime") == accepted, "Aggregate history accepted time changed"
-    assert status.get("versionTransitionTime") == accepted, "Version transition time differs from acceptance"
+    accepted_time = entry.get("acceptedTime", "")
+    if accepted is None:
+        assert accepted_time, "Accepted Update has no history acceptedTime"
+    else:
+        assert accepted_time == accepted, "Aggregate history accepted time changed"
+    assert status.get("versionTransitionTime") == accepted_time, "Version transition time differs from acceptance"
+    return entry, accepted_time
+
+
+def _public_upgrade_sample(
+    cluster: dict[str, Any], *, source: str, target: str, target_name: str, node_sets: set[str], accepted: str
+) -> tuple[str, str, dict[str, str], str]:
+    """Validate the public attempt identity while extracting sampled progress."""
+    entry, _ = assert_upgrade_history(cluster, source=source, target=target, target_name=target_name, accepted=accepted)
+    status = cluster.get("status", {})
     state = entry.get("state", "")
     observed = status.get("observedVersion", "")
     node_statuses = status.get("nodeSets", {})
@@ -243,9 +296,8 @@ def wait_for_upgrade(
     target_name: str,
     accepted: str,
     started_at: float,
-    node_counts: dict[str, int],
     on_poll: Callable[[], None],
-) -> dict[str, Any]:
+) -> None:
     """Wait for aggregate success and an open gate within one request deadline."""
     deadline = started_at + UPGRADE_COMPLETION_TIMEOUT_SECONDS
     last_sample: tuple[str, str, tuple[tuple[str, str], ...]] | None = None
@@ -267,7 +319,7 @@ def wait_for_upgrade(
                 source=source,
                 target=target,
                 target_name=target_name,
-                node_sets=set(node_counts),
+                node_sets=set(refs.pool_names),
                 accepted=accepted,
             )
         now = time.monotonic()
@@ -298,7 +350,7 @@ def wait_for_upgrade(
                 accepted.replace("Z", "+00:00")
             )
             if now < deadline and gate_status == CONDITION_STATUS_TRUE:
-                return cluster
+                return
 
         if now >= deadline:
             if state == "CLUSTER_UPGRADE_STATE_SUCCEEDED":

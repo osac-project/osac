@@ -116,8 +116,8 @@ const renderWizard = (
     queryClient,
   });
 
-const renderCreateWizard = (overrides?: MockTransportOverrides) =>
-  renderWithProviders(<TenantWizard />, { transportOverrides: overrides });
+const renderCreateWizard = (overrides?: MockTransportOverrides, queryClient?: QueryClient) =>
+  renderWithProviders(<TenantWizard />, { transportOverrides: overrides, queryClient });
 
 const goToCreateBillingStep = async (user: UserEvent) => {
   await user.type(screen.getByRole('textbox', { name: 'Tenant name' }), 'new-tenant');
@@ -911,6 +911,55 @@ describe('TenantWizard billing registration', () => {
     expect(onBillingAccountsList).not.toHaveBeenCalled();
     expect(onTenantBillingAssignmentsList).not.toHaveBeenCalled();
   });
+
+  it('reports the selected account instead of dropping it when billing becomes unavailable', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, refetchOnWindowFocus: false, refetchInterval: false },
+      },
+    });
+    const onTenantCreate = vi.fn(
+      (_request: TenantsCreateRequest): TenantsCreateResponse => tenantCreateResponse(),
+    );
+    const onTenantBillingAssignmentCreate = vi.fn();
+    const { user } = renderCreateWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [activeAccount('account-1', 'Sample account')] }),
+        onTenantBillingAssignmentsList: () => ({ items: [] }),
+        onTenantCreate,
+        onTenantBillingAssignmentCreate,
+      },
+      queryClient,
+    );
+
+    await goToCreateBillingStep(user);
+    await chooseAccount(user, 'Sample account');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    // The provider goes away while the owner reviews the registration.
+    queryClient.setQueryData([BillingProviderStatuses.typeName, 'get', {}], {
+      object: { state: BillingProviderState.UNAVAILABLE, providerKey: 'm360' },
+    });
+    expect(await screen.findByText('Set up billing later')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Register tenant' }));
+
+    await waitFor(() => expect(onTenantCreate).toHaveBeenCalledOnce());
+    expect(onTenantCreate.mock.calls[0][0].object?.spec?.externalBillingId).toBeUndefined();
+    expect(onTenantBillingAssignmentCreate).not.toHaveBeenCalled();
+    const [path, navigation] = mockNavigate.mock.calls.at(-1) ?? [];
+    expect(path).toBe('/admin/tenants/tenant-new');
+    expect(navigation).toMatchObject({
+      state: {
+        billingCreationWarning: {
+          state: 'failed',
+          operation: 'registered',
+          message: 'The billing provider is unavailable. Try again later.',
+        },
+      },
+    });
+  });
 });
 
 describe('TenantWizard billing on edit', () => {
@@ -1025,6 +1074,111 @@ describe('TenantWizard billing on edit', () => {
     expect(onAssignmentCreate).not.toHaveBeenCalled();
     expect(onAssignmentUpdate).not.toHaveBeenCalled();
     expect(onUpdate.mock.calls[0][0].updateMask?.paths).toEqual(['spec.domains']);
+  });
+
+  it('keeps the stored manual billing ID on a domain-only save of an assigned tenant', async () => {
+    const onUpdate = makeUpdateMock(tenant);
+    const onAssignmentCreate = vi.fn();
+    const onAssignmentUpdate = vi.fn();
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount, replacementAccount] }),
+        onTenantBillingAssignmentsList: () => ({ items: [currentTenantAssignment] }),
+        onTenantUpdate: onUpdate,
+        onTenantBillingAssignmentCreate: onAssignmentCreate,
+        onTenantBillingAssignmentUpdate: onAssignmentUpdate,
+      },
+      'general',
+      tenant,
+    );
+
+    const domain = await screen.findByRole('textbox', { name: 'Primary email domain' });
+    await user.clear(domain);
+    await user.type(domain, 'acme-corp.example.com');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(screen.queryByText('Removed (the billing account supplies it)')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledOnce());
+    expect(onUpdate.mock.calls[0][0].updateMask?.paths).toEqual(['spec.domains']);
+    expect(onAssignmentCreate).not.toHaveBeenCalled();
+    expect(onAssignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('does not ask for a reassignment when the assignment moved in the background', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, refetchOnWindowFocus: false, refetchInterval: false },
+      },
+    });
+    const movedAssignment = {
+      ...currentTenantAssignment,
+      spec: { billingAccount: { id: 'account-2' } },
+    } as TenantBillingAssignment;
+    let listCalls = 0;
+    const onTenantBillingAssignmentsList = vi.fn(() => {
+      listCalls += 1;
+      return { items: [listCalls === 1 ? currentTenantAssignment : movedAssignment] };
+    });
+    const onUpdate = makeUpdateMock(tenantWithoutManualBillingId);
+    const onAssignmentUpdate = vi.fn();
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount, replacementAccount] }),
+        onTenantBillingAssignmentsList,
+        onTenantUpdate: onUpdate,
+        onTenantBillingAssignmentUpdate: onAssignmentUpdate,
+      },
+      'general',
+      tenantWithoutManualBillingId,
+      queryClient,
+    );
+
+    const domain = await screen.findByRole('textbox', { name: 'Primary email domain' });
+    await user.clear(domain);
+    await user.type(domain, 'acme-corp.example.com');
+
+    // The app polls every 10 s; the lists move on while the draft stays.
+    void queryClient.refetchQueries({ queryKey: [TenantBillingAssignments.typeName] });
+    await waitFor(() => expect(onTenantBillingAssignmentsList).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(
+        queryClient.getQueriesData({ queryKey: [TenantBillingAssignments.typeName] })[0]?.[1],
+      ).toMatchObject({ items: [{ spec: { billingAccount: { id: 'account-2' } } }] }),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledOnce());
+    expect(onUpdate.mock.calls[0][0].updateMask?.paths).toEqual(['spec.domains']);
+    expect(onAssignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('tells the user the stored manual billing ID is removed when the account changes', async () => {
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount, replacementAccount] }),
+        onTenantBillingAssignmentsList: () => ({ items: [currentTenantAssignment] }),
+      },
+      'billing',
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await user.click(screen.getByRole('button', { name: 'Billing account' }));
+    await user.click(await screen.findByRole('option', { name: /^Replacement account/ }));
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(screen.getByText('A00078421')).toBeInTheDocument();
+    expect(screen.getByText('Removed (the billing account supplies it)')).toBeInTheDocument();
+    expect(screen.getByText('Replacement account')).toBeInTheDocument();
   });
 
   it('shows confirmation before any write, cancels cleanly, then updates only after confirmation', async () => {
@@ -1369,7 +1523,7 @@ describe('TenantWizard billing on edit', () => {
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() => expect(onUpdate).toHaveBeenCalledOnce());
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2));
     const [path, navigation] = mockNavigate.mock.calls.at(-1) ?? [];
     expect(path).toBe('/admin/tenants/tenant-1');
     expect(JSON.stringify(navigation)).toContain(rawError);
@@ -1441,5 +1595,120 @@ describe('TenantWizard billing on edit', () => {
     expect(await screen.findByRole('textbox', { name: 'Primary email domain' })).toHaveValue(
       'draft.example.com',
     );
+  });
+
+  it('restores the stored manual billing ID when the link fails', async () => {
+    const onUpdate = makeUpdateMock(tenant);
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount] }),
+        onTenantBillingAssignmentsList: () => ({ items: [] }),
+        onTenantUpdate: onUpdate,
+        onTenantBillingAssignmentCreate: () => {
+          throw new ConnectError('provider refused', Code.Unavailable);
+        },
+      },
+      'billing',
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await chooseAccount(user, 'Current account');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(onUpdate).toHaveBeenCalledTimes(2));
+    expect(onUpdate.mock.calls[0][0].object?.spec?.externalBillingId).toBeUndefined();
+    expect(onUpdate.mock.calls[0][0].updateMask?.paths).toEqual(['spec.external_billing_id']);
+    expect(onUpdate.mock.calls[1][0].object?.spec?.externalBillingId).toBe('A00078421');
+    expect(onUpdate.mock.calls[1][0].updateMask?.paths).toEqual(['spec.external_billing_id']);
+    const [path, navigation] = mockNavigate.mock.calls.at(-1) ?? [];
+    expect(path).toBe('/admin/tenants/tenant-1');
+    expect(JSON.stringify(navigation)).toContain('provider refused');
+  });
+
+  it('does not restore the manual billing ID when the failed link left an assignment', async () => {
+    let assignmentExists = false;
+    const onUpdate = makeUpdateMock(tenant);
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount] }),
+        onTenantBillingAssignmentsList: () => ({
+          items: assignmentExists ? [currentTenantAssignment] : [],
+        }),
+        onTenantUpdate: onUpdate,
+        onTenantBillingAssignmentCreate: () => {
+          // The provider committed the assignment before the response was lost.
+          assignmentExists = true;
+          throw new ConnectError('lost response', Code.Unavailable);
+        },
+      },
+      'billing',
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await chooseAccount(user, 'Current account');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalled());
+    expect(onUpdate).toHaveBeenCalledOnce();
+    expect(JSON.stringify(mockNavigate.mock.calls.at(-1)?.[1])).toContain('lost response');
+  });
+
+  it('does not create an assignment when the billing ID clear fails', async () => {
+    const onAssignmentCreate = vi.fn();
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount] }),
+        onTenantBillingAssignmentsList: () => ({ items: [] }),
+        onTenantUpdate: () => {
+          throw new ConnectError('clear refused', Code.PermissionDenied);
+        },
+        onTenantBillingAssignmentCreate: onAssignmentCreate,
+      },
+      'billing',
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await chooseAccount(user, 'Current account');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('clear refused')).toBeInTheDocument();
+    expect(onAssignmentCreate).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the wizard with a blocking alert when the manual billing ID cannot be restored', async () => {
+    const onUpdate = vi.fn((request: TenantsUpdateRequest): TenantsUpdateResponse => {
+      if (request.object?.spec?.externalBillingId) {
+        throw new ConnectError('restore refused', Code.PermissionDenied);
+      }
+      return { object: tenant } as unknown as TenantsUpdateResponse;
+    });
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount] }),
+        onTenantBillingAssignmentsList: () => ({ items: [] }),
+        onTenantUpdate: onUpdate,
+        onTenantBillingAssignmentCreate: () => {
+          throw new ConnectError('provider refused', Code.Unavailable);
+        },
+      },
+      'billing',
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await chooseAccount(user, 'Current account');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Billing account not linked')).toBeInTheDocument();
+    expect(screen.getByText(/could not be restored/)).toHaveTextContent('A00078421');
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 });

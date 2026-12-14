@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { Bullseye, PageSection, Spinner, WizardStep } from '@patternfly/react-core';
@@ -32,7 +32,7 @@ import {
   getTenantSchema,
   tenantStepHasErrors,
 } from './validation';
-import { type TenantValues, getTenantValues } from './values';
+import { type TenantValues, getTenantValues, isBillingStepModified } from './values';
 import { cel } from '../../../api/cel';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { getErrorMessage } from '../../../utils/error';
@@ -76,6 +76,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     settle: () => void;
   }>();
   const [isConfirmingReassignment, setIsConfirmingReassignment] = useState(false);
+  const [billingLinkError, setBillingLinkError] = useState<string>();
   // Latches once the initial billing data has settled, so later reloads keep the
   // wizard and its Formik draft mounted with complete initial values.
   const [billingHydrated, setBillingHydrated] = useState(false);
@@ -123,6 +124,10 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     providerStatus?.providerKey,
     currentAccount,
   );
+  // Formik keeps the values it mounted with, so the baseline for "did the user change
+  // billing?" is frozen too; the billing lists keep reloading underneath.
+  const originalValuesRef = useRef<TenantValues | undefined>(undefined);
+  const originalValues = originalValuesRef.current ?? initialValues;
   const createBillingAssignment = useCreateResource(TenantBillingAssignments, {
     invalidate: [BillingAccounts],
   });
@@ -286,20 +291,56 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     }
   };
 
+  // An assignment and a manual ID must never coexist; the wizard is the only place that
+  // enforces it today. A failed link puts the stored ID back only when the refreshed list
+  // still shows no current assignment.
+  const restoreManualBillingId = async (
+    tenantId: string,
+    manualId: string,
+  ): Promise<string | undefined> => {
+    const assignments = await billingAssignments.refetch();
+    if (assignments.isError) {
+      return t(
+        'The billing account could not be linked or verified. The stored external billing ID {{billingId}} was not restored; set it again before this tenant is billed.',
+        { billingId: manualId },
+      );
+    }
+    if (currentTenantAssignment(tenantId, assignments.data?.items)) {
+      return undefined;
+    }
+    try {
+      await updateTenant({ object: { id: tenantId, spec: { externalBillingId: manualId } } });
+      return undefined;
+    } catch (error) {
+      // Only this message is accurate: the footer would say the tenant was not saved.
+      resetUpdateError();
+      return t(
+        'The billing account could not be linked and the stored external billing ID {{billingId}} could not be restored: {{message}}',
+        { billingId: manualId, message: getErrorMessage(error) },
+      );
+    }
+  };
+
   const performSubmit = async (
     values: TenantValues,
     confirmedAssignment?: TenantBillingAssignment,
   ) => {
     try {
+      setBillingLinkError(undefined);
       if (tenant) {
-        const linksBilling = billingStepMode === 'available' && values.billingChoice === 'link';
+        // Only a change the user made may clear the stored ID or move the assignment;
+        // the default radio choice alone must not.
+        const billingChanged = isBillingStepModified(values, originalValues);
+        const linksBilling =
+          billingStepMode === 'available' && values.billingChoice === 'link' && billingChanged;
+        const clearsManualBillingId = linksBilling && originalValues.externalBillingId !== '';
         const includeExternalBillingId =
           billingStepMode === 'legacy' ||
           (!currentAssignment &&
             (billingStepMode !== 'available' || values.billingChoice === 'later'));
         const payload = buildTenantUpdatePayload(
           linksBilling ? { ...values, externalBillingId: '' } : values,
-          initialValues,
+          originalValues,
           includeExternalBillingId || linksBilling,
         );
         if (Object.keys(payload.spec ?? {}).length > 0) {
@@ -335,6 +376,16 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
         let warning: TenantBillingCreationWarningData | undefined;
         if (linksBilling && !currentAssignment) {
           warning = await createAssignmentForTenant(tenant.id, values.billingAccountId);
+          if (warning && clearsManualBillingId) {
+            const restoreError = await restoreManualBillingId(
+              tenant.id,
+              originalValues.externalBillingId,
+            );
+            if (restoreError) {
+              setBillingLinkError(restoreError);
+              return;
+            }
+          }
         } else if (
           linksBilling &&
           currentAssignment &&
@@ -361,14 +412,23 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
         return;
       }
 
-      const linksBilling = billingStepMode === 'available' && values.billingChoice === 'link';
+      // The account the owner picked, not the live provider state, decides whether this
+      // registration links billing: a provider flip must not drop the selection.
+      const linksBilling = values.billingChoice === 'link' && values.billingAccountId !== '';
       const created = await createTenant({
         object: buildTenantCreatePayload(values, linksBilling),
       });
       if (created.object?.id) {
         const tenantId = created.object.id;
         if (linksBilling) {
-          const warning = await createAssignmentForTenant(tenantId, values.billingAccountId);
+          const billingAvailable =
+            !billingStatus.isError && providerStatus?.state === BillingProviderState.AVAILABLE;
+          const warning: TenantBillingCreationWarningData | undefined = billingAvailable
+            ? await createAssignmentForTenant(tenantId, values.billingAccountId)
+            : {
+                state: 'failed',
+                message: t('The billing provider is unavailable. Try again later.'),
+              };
           if (warning) {
             navigate(tenantDetailsPath(tenantId), {
               state: { billingCreationWarning: { ...warning, operation: 'registered' } },
@@ -391,6 +451,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
       currentAssignment &&
       billingStepMode === 'available' &&
       values.billingChoice === 'link' &&
+      isBillingStepModified(values, originalValues) &&
       values.billingAccountId !== currentAssignment.spec?.billingAccount?.id
     ) {
       // Keep the Formik submission open until the dialog settles, so navigating after a
@@ -420,8 +481,9 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
   useEffect(() => {
     if (!editBillingDataLoading) {
       setBillingHydrated(true);
+      originalValuesRef.current ??= initialValues;
     }
-  }, [editBillingDataLoading]);
+  }, [editBillingDataLoading, initialValues]);
 
   if (editBillingDataLoading && !billingHydrated) {
     return (
@@ -436,7 +498,7 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
   return (
     <>
       <ResourceWizardShell<TenantValues, string>
-        initialValues={initialValues}
+        initialValues={originalValues}
         validationSchema={getTenantSchema(t, billingMode)}
         onSubmit={onSubmit}
         parentTo={TENANTS_LIST_PATH}
@@ -478,11 +540,12 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
           {currentStep === 'review' && (
             <TenantReviewStep
               tenant={tenant}
-              initialValues={initialValues}
+              initialValues={originalValues}
               billingMode={billingMode}
               providerName={providerName}
               currentAssignment={currentAssignment}
               billingChoiceUnavailable={billingStepMode === 'assignment-error'}
+              billingLinkError={billingLinkError}
             />
           )}
         </WizardStep>

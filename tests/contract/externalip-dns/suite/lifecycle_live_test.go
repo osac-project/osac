@@ -49,7 +49,11 @@ func startFixture(t *testing.T) *liveFixture {
 	if err != nil {
 		t.Fatalf("start fixture server: %v", err)
 	}
-	t.Cleanup(func() { _ = server.Stop() })
+	t.Cleanup(func() {
+		if err := server.Stop(); err != nil {
+			t.Errorf("fixture server cleanup: %v", err)
+		}
+	})
 
 	pub, err := publisher.New(ctx, publisher.Options{
 		Zone:       liveZone,

@@ -122,15 +122,25 @@ func startAttempt(ctx context.Context, binary, zone string) (*Server, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, attemptBudget)
 	defer cancel()
 	if err := s.awaitAuthoritative(waitCtx); err != nil {
-		_ = s.shutdownProcess()
-		_ = s.removeFiles()
-		return nil, fmt.Errorf("attempt on %s: %w", s.addr, err)
+		// Preserve why named failed before the cleanup deletes its log.
+		shutdownErr := s.shutdownProcess()
+		logTail := s.readLogTail()
+		cleanupErr := s.removeFiles()
+		return nil, errors.Join(
+			fmt.Errorf("attempt on %s: %w; named log tail: %s", s.addr, err, logTail),
+			shutdownErr,
+			cleanupErr,
+		)
 	}
 	return s, nil
 }
 
 func resolveNamed() (string, error) {
 	if bin := os.Getenv("BIND9_BIN"); bin != "" {
+		if !strings.ContainsRune(bin, os.PathSeparator) {
+			// A bare command name, as the Makefile's check accepts.
+			return exec.LookPath(bin)
+		}
 		info, err := os.Stat(bin)
 		if err != nil {
 			return "", fmt.Errorf("BIND9_BIN %q: %w", bin, err)
@@ -141,6 +151,20 @@ func resolveNamed() (string, error) {
 		return bin, nil
 	}
 	return exec.LookPath("named")
+}
+
+// readLogTail returns the last bytes of the server's log for failure
+// diagnostics, or the read error as a placeholder when unavailable.
+func (s *Server) readLogTail() string {
+	const maxTail = 2048
+	data, err := os.ReadFile(s.dir + "/named.log")
+	if err != nil {
+		return "unavailable: " + err.Error()
+	}
+	if len(data) > maxTail {
+		data = data[len(data)-maxTail:]
+	}
+	return string(data)
 }
 
 // Version runs the configured named binary's version command and returns

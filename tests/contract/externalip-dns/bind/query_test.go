@@ -49,6 +49,11 @@ func TestNegativeAnswer(t *testing.T) {
 			a:    newAnswer(absentMsg(true, dns.RcodeNameError, nil, []dns.RR{soa}), name, dns.TypeA),
 		},
 		{
+			desc: "nxdomain with alias",
+			a:    newAnswer(absentMsg(true, dns.RcodeNameError, []dns.RR{cnameRR}, nil), name, dns.TypeA),
+			want: "alias present",
+		},
+		{
 			desc: "authoritative nodata",
 			a:    newAnswer(absentMsg(true, dns.RcodeSuccess, nil, []dns.RR{soa}), name, dns.TypeA),
 		},

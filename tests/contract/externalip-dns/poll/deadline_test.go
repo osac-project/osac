@@ -52,6 +52,13 @@ func (c *fakeClock) Advance(d time.Duration) {
 	c.timers = pending
 }
 
+// pendingTimers reports how many timers are registered and unfired.
+func (c *fakeClock) pendingTimers() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.timers)
+}
+
 func TestAwaitImmediateSuccess(t *testing.T) {
 	clock := newFakeClock()
 	calls := 0
@@ -112,10 +119,25 @@ func TestAwaitNeverMergesPasses(t *testing.T) {
 }
 
 // drainClock advances the fake clock until done closes or the real-time
-// cap elapses. It reports whether done closed.
+// cap elapses. It reports whether done closed. Fake time advances only
+// while the worker has a timer pending, so time cannot expire while the
+// worker is between timers.
 func drainClock(t *testing.T, clock *fakeClock, done chan struct{}, cap time.Duration) bool {
 	t.Helper()
 	deadline := time.After(cap)
+	wait := func() bool {
+		for clock.pendingTimers() == 0 {
+			select {
+			case <-done:
+				return true
+			case <-deadline:
+				return false
+			default:
+				time.Sleep(time.Millisecond)
+			}
+		}
+		return false
+	}
 	for {
 		select {
 		case <-done:
@@ -123,9 +145,12 @@ func drainClock(t *testing.T, clock *fakeClock, done chan struct{}, cap time.Dur
 		case <-deadline:
 			return false
 		default:
-			clock.Advance(100 * time.Millisecond)
-			time.Sleep(time.Millisecond)
 		}
+		if stopped := wait(); stopped {
+			return true
+		}
+		clock.Advance(100 * time.Millisecond)
+		time.Sleep(time.Millisecond)
 	}
 }
 

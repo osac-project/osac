@@ -214,6 +214,9 @@ func (f *Feed) StageForeign(ctx context.Context, services ...ServiceSpec) error 
 }
 
 func (f *Feed) apply(ctx context.Context, svcLabels map[string]string, svcType corev1.ServiceType, services []ServiceSpec, want []ExpectedEndpoint) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	base := f.eventCount()
 	existing, err := f.client.CoreV1().Services(f.namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -242,6 +245,9 @@ func (f *Feed) apply(ctx context.Context, svcLabels map[string]string, svcType c
 }
 
 func (f *Feed) update(ctx context.Context, svcLabels map[string]string, svcType corev1.ServiceType, services []ServiceSpec, want []ExpectedEndpoint) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	base := f.eventCount()
 	expectedEvents := 0
 	for _, spec := range services {
@@ -268,13 +274,16 @@ func (f *Feed) recordSpecs(services []ServiceSpec) {
 // waitVisible blocks until the informer has processed the expected
 // number of staging events and the raw source returns exactly the
 // expected endpoints. A nil expectation means the source must yield
-// nothing.
+// nothing. A cancelled context never accepts staged visibility.
 func (f *Feed) waitVisible(ctx context.Context, want []ExpectedEndpoint, minEvents int) error {
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	var last []*endpoint.Endpoint
 	var lastErr error
 	for {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("staged state not visible to the source: %w (last read: %v, last error: %v)", err, last, lastErr)
+		}
 		if f.eventCount() >= minEvents {
 			got, err := f.src.Endpoints(ctx)
 			if err != nil {

@@ -70,8 +70,10 @@ func (s *Server) exchange(ctx context.Context, m *dns.Msg, net string) (*dns.Msg
 }
 
 // Absent proves the requested record set does not exist at the server:
-// authoritative NXDOMAIN, or authoritative NOERROR with the requested
-// RRset absent, no alias and no referral. Anything else is an error.
+// authoritative NXDOMAIN with no alias, or authoritative NOERROR with
+// the requested RRset absent, no alias and no referral. Anything else
+// is an error: a name that aliases elsewhere exists, whatever the
+// response code says about its target.
 func (a *Answer) Absent() error {
 	label := fmt.Sprintf("absence %s %s", a.Name, dns.TypeToString[a.Type])
 	if a.Truncated {
@@ -80,15 +82,17 @@ func (a *Answer) Absent() error {
 	if !a.Authoritative {
 		return fmt.Errorf("%s: not authoritative", label)
 	}
+	for _, rr := range a.Answer {
+		if rr.Header().Rrtype == dns.TypeCNAME {
+			return fmt.Errorf("%s: alias present", label)
+		}
+	}
 	switch a.Rcode {
 	case dns.RcodeNameError:
 		return nil
 	case dns.RcodeSuccess:
 		for _, rr := range a.Answer {
 			h := rr.Header()
-			if h.Rrtype == dns.TypeCNAME {
-				return fmt.Errorf("%s: alias present", label)
-			}
 			if strings.EqualFold(h.Name, a.Name) && h.Rrtype == a.Type {
 				return fmt.Errorf("%s: record present", label)
 			}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -125,6 +126,7 @@ func rejectForcedExpiry(t *testing.T) {
 	const budget = 500 * time.Millisecond
 	deadline := time.Now().Add(budget)
 	var lastSampleDetail string
+	wrongSampleSeen := false
 	diag, err := poll.Await(t.Context(), poll.Rule{Deadline: budget, Interval: 100 * time.Millisecond}, func(pctx context.Context) poll.Result {
 		if err := f.pub.RunOnce(deadline); err != nil {
 			return poll.Result{Verdict: poll.Retry, Detail: err.Error(), Err: err}
@@ -134,6 +136,12 @@ func rejectForcedExpiry(t *testing.T) {
 		sample := f.collector.Sample(qctx, wrong, f.foreign)
 		failures := Check(sample, wrong, f.foreign)
 		lastSampleDetail = strings.Join(failures, "; ")
+		// The final pass may be deadline-truncated; only a complete
+		// sample can carry the wrong-IPv4 mismatch, so record that a
+		// complete wrong-IPv4 sample was observed at all.
+		if strings.Contains(lastSampleDetail, wrong.IPv4) {
+			wrongSampleSeen = true
+		}
 		return poll.Result{Verdict: poll.Retry, Detail: lastSampleDetail}
 	})
 	if err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
@@ -145,8 +153,8 @@ func rejectForcedExpiry(t *testing.T) {
 	if diag.Elapsed < budget {
 		t.Fatalf("elapsed %s is shorter than the budget %s", diag.Elapsed, budget)
 	}
-	if !strings.Contains(lastSampleDetail, wrong.IPv4) {
-		t.Fatalf("diagnostics lack the failure reason: %q", lastSampleDetail)
+	if !wrongSampleSeen {
+		t.Fatalf("no complete wrong-IPv4 sample observed before expiry: %q", lastSampleDetail)
 	}
 }
 
@@ -176,13 +184,18 @@ func (s stubQuerier) Query(ctx context.Context, name string, qtype uint16) (*bin
 }
 
 // newNonAuthoritativeResponder runs a UDP DNS responder that answers
-// NXDOMAIN without the AA bit.
+// NXDOMAIN without the AA bit. Handler and serving errors are recorded
+// and reported at cleanup, so a broken responder cannot pass silently.
 func newNonAuthoritativeResponder(t *testing.T) string {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
+	var handlerErr error
+	var handlerMu sync.Mutex
+	var serveErr error
+	serveDone := make(chan struct{})
 	server := &dns.Server{
 		PacketConn: pc,
 		Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
@@ -190,11 +203,31 @@ func newNonAuthoritativeResponder(t *testing.T) string {
 			m.SetReply(r)
 			m.Authoritative = false
 			m.Rcode = dns.RcodeNameError
-			_ = w.WriteMsg(m)
+			if err := w.WriteMsg(m); err != nil {
+				handlerMu.Lock()
+				handlerErr = err
+				handlerMu.Unlock()
+			}
 		}),
 	}
-	go func() { _ = server.ActivateAndServe() }()
-	t.Cleanup(func() { _ = server.Shutdown() })
+	go func() {
+		defer close(serveDone)
+		serveErr = server.ActivateAndServe()
+	}()
+	t.Cleanup(func() {
+		if err := server.Shutdown(); err != nil {
+			t.Errorf("responder shutdown: %v", err)
+		}
+		<-serveDone
+		handlerMu.Lock()
+		defer handlerMu.Unlock()
+		if handlerErr != nil {
+			t.Errorf("responder handler: %v", handlerErr)
+		}
+		if serveErr != nil {
+			t.Errorf("responder serve: %v", serveErr)
+		}
+	})
 	return pc.LocalAddr().String()
 }
 

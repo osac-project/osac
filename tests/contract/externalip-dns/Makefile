@@ -20,11 +20,11 @@ test-bind:
 	cat $$log; \
 	missing=""; \
 	for t in TestIsolatedServers TestZoneAccess TestSignedExchange TestControllerPass TestWithdrawalFirst TestRejectedStates; do \
-		grep -q "^=== RUN   $$t" $$log || missing="$$missing $$t"; \
+		grep -q "^--- PASS: $$t " $$log || missing="$$missing $$t"; \
 	done; \
 	rm -f $$log; \
 	if [ -n "$$missing" ]; then \
-		echo "test-bind: required live tests did not run:$$missing" >&2; \
+		echo "test-bind: required live tests did not run or did not pass:$$missing" >&2; \
 		exit 1; \
 	fi; \
 	exit $$status

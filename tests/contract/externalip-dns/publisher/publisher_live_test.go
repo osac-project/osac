@@ -58,7 +58,11 @@ func TestControllerPass(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start server: %v", err)
 	}
-	t.Cleanup(func() { _ = server.Stop() })
+	t.Cleanup(func() {
+		if err := server.Stop(); err != nil {
+			t.Errorf("fixture server cleanup: %v", err)
+		}
+	})
 	pub := newTestPublisher(t, server)
 
 	// One real annotated source against a fresh zone.

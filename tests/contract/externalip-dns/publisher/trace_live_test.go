@@ -20,7 +20,11 @@ func TestSignedExchange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start server: %v", err)
 	}
-	t.Cleanup(func() { _ = server.Stop() })
+	t.Cleanup(func() {
+		if err := server.Stop(); err != nil {
+			t.Errorf("fixture server cleanup: %v", err)
+		}
+	})
 
 	tr := NewTrace(server.Addr(), server.Key())
 	tr.BeginPass(time.Now().Add(30 * time.Second))

@@ -151,6 +151,17 @@ func TestFitsWireLimits(t *testing.T) {
 	if err := FitsWireLimits("web." + strings.TrimSuffix(longRest, ".")); err == nil {
 		t.Error("name exceeding 255 wire octets accepted")
 	}
+
+	// Wire-format boundary: the encoding carries one length octet per
+	// label plus the root octet, so a presentation length of 253 is
+	// wire 255 (accepted) and 254 is wire 256 (rejected).
+	base := strings.Repeat(long63+".", 3) // three 63-octet labels
+	if err := FitsWireLimits(base + strings.Repeat("a", 35) + "." + testSuffix); err != nil {
+		t.Errorf("presentation 253 (wire 255) rejected: %v", err)
+	}
+	if err := FitsWireLimits(base + strings.Repeat("a", 36) + "." + testSuffix); err == nil {
+		t.Error("presentation 254 (wire 256) accepted")
+	}
 }
 
 func TestOwnerNameCollision(t *testing.T) {

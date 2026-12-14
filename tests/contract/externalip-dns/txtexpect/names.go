@@ -140,7 +140,10 @@ func ParseHeritage(txt string) (Heritage, error) {
 }
 
 // FitsWireLimits reports whether fqdn fits the DNS wire format: every
-// label at most 63 octets and the whole name at most 255 octets.
+// label at most 63 octets and the wire encoding at most 255 octets. The
+// wire encoding carries one length octet per label plus the terminating
+// root octet, so it is the presentation length plus two after the
+// trailing dot is stripped.
 func FitsWireLimits(fqdn string) error {
 	name := strings.TrimSuffix(fqdn, ".")
 	for _, label := range strings.Split(name, ".") {
@@ -151,7 +154,7 @@ func FitsWireLimits(fqdn string) error {
 			return fmt.Errorf("%q: label %q exceeds 63 octets", fqdn, label)
 		}
 	}
-	if wire := len(name) + 1; wire > 255 {
+	if wire := len(name) + 2; wire > 255 {
 		return fmt.Errorf("%q: name exceeds 255 wire octets (%d)", fqdn, wire)
 	}
 	return nil

@@ -36,13 +36,19 @@ func noReplyListener(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() {
+		if err := l.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Errorf("listener cleanup: %v", err)
+		}
+	})
 	go func() {
 		for {
 			c, err := l.Accept()
 			if err != nil {
 				return
 			}
+			// The peer may already be gone; close errors here are
+			// expected and not test failures.
 			_ = c.Close()
 		}
 	}()
@@ -56,7 +62,11 @@ func stallListener(t *testing.T, release chan struct{}) string {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	t.Cleanup(func() { _ = l.Close() })
+	t.Cleanup(func() {
+		if err := l.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Errorf("listener cleanup: %v", err)
+		}
+	})
 	go func() {
 		for {
 			c, err := l.Accept()
@@ -65,6 +75,8 @@ func stallListener(t *testing.T, release chan struct{}) string {
 			}
 			go func(c net.Conn) {
 				<-release
+				// The peer may already be gone; close errors here
+				// are expected and not test failures.
 				_ = c.Close()
 			}(c)
 		}
@@ -118,10 +130,15 @@ func TestTransferFailure(t *testing.T) {
 	start := time.Now()
 	env, err := tr.IncomeTransfer(m, addr)
 	if err != nil {
-		t.Fatalf("IncomeTransfer: %v", err)
-	}
-	for e := range env {
-		_ = e
+		// Expiry during transfer setup is a synchronous failure and an
+		// equally valid bounded outcome.
+		if len(tr.TransferErrors()) == 0 {
+			t.Fatalf("synchronous transfer failure not recorded: %v", err)
+		}
+	} else {
+		for e := range env {
+			_ = e
+		}
 	}
 	elapsed := time.Since(start)
 	if elapsed > time.Second {
@@ -150,7 +167,10 @@ func TestTransferDialFailure(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 	addr := l.Addr().String()
-	_ = l.Close()
+	// Close the just-opened listener so the port refuses dials.
+	if err := l.Close(); err != nil {
+		t.Fatalf("close listener: %v", err)
+	}
 
 	tr := NewTrace(addr, testKey())
 	tr.BeginPass(time.Now().Add(5 * time.Second))
@@ -208,7 +228,10 @@ func TestForwardTransferExpiry(t *testing.T) {
 	// A consumer that never drains the forwarded channel: the wrapper
 	// must stop writing by the pass deadline, drain the producer and
 	// surface the abandonment as an error.
-	rr, _ := dns.NewRR("record." + pinZone + ". 60 IN A 192.0.2.1")
+	rr, err := dns.NewRR("record." + pinZone + ". 60 IN A 192.0.2.1")
+	if err != nil {
+		t.Fatalf("parse RR: %v", err)
+	}
 	env := make(chan *dns.Envelope, 1)
 	env <- &dns.Envelope{RR: []dns.RR{rr}}
 	close(env)

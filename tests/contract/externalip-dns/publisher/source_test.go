@@ -66,7 +66,11 @@ func TestSourceTransitions(t *testing.T) {
 	if err := f.Stage(ctx, spec("svc-a", "uid-a", "alloc-a", "", "")); err != nil {
 		t.Fatalf("stage unannotated: %v", err)
 	}
-	if eps, _ := f.Endpoints(ctx); len(eps) != 0 {
+	eps, err := f.Endpoints(ctx)
+	if err != nil {
+		t.Fatalf("Endpoints: %v", err)
+	}
+	if len(eps) != 0 {
 		t.Fatalf("unannotated service produced endpoints: %v", eps)
 	}
 
@@ -108,7 +112,11 @@ func TestSourceTransitions(t *testing.T) {
 	if err := f.Stage(ctx); err != nil {
 		t.Fatalf("stage empty: %v", err)
 	}
-	if eps, _ := f.Endpoints(ctx); len(eps) != 0 {
+	eps, err = f.Endpoints(ctx)
+	if err != nil {
+		t.Fatalf("Endpoints: %v", err)
+	}
+	if len(eps) != 0 {
 		t.Fatalf("staged-down feed still has endpoints: %v", eps)
 	}
 }
@@ -123,7 +131,11 @@ func TestSourceFilters(t *testing.T) {
 		spec("svc-a", "uid-a", "alloc-a", feedHostname, feedIPv4)); err != nil {
 		t.Fatalf("stage wrong-label: %v", err)
 	}
-	if eps, _ := f.Endpoints(ctx); len(eps) != 0 {
+	eps, err := f.Endpoints(ctx)
+	if err != nil {
+		t.Fatalf("Endpoints: %v", err)
+	}
+	if len(eps) != 0 {
 		t.Fatalf("wrong-label service produced endpoints: %v", eps)
 	}
 
@@ -132,7 +144,11 @@ func TestSourceFilters(t *testing.T) {
 		spec("svc-a", "uid-a", "alloc-a", feedHostname, feedIPv4)); err != nil {
 		t.Fatalf("stage wrong-type: %v", err)
 	}
-	if eps, _ := f.Endpoints(ctx); len(eps) != 0 {
+	eps, err = f.Endpoints(ctx)
+	if err != nil {
+		t.Fatalf("Endpoints: %v", err)
+	}
+	if len(eps) != 0 {
 		t.Fatalf("wrong-type service produced endpoints: %v", eps)
 	}
 
@@ -142,7 +158,11 @@ func TestSourceFilters(t *testing.T) {
 	if err := f.StageForeign(ctx, foreign); err != nil {
 		t.Fatalf("stage foreign-namespace: %v", err)
 	}
-	if eps, _ := f.Endpoints(ctx); len(eps) != 0 {
+	eps, err = f.Endpoints(ctx)
+	if err != nil {
+		t.Fatalf("Endpoints: %v", err)
+	}
+	if len(eps) != 0 {
 		t.Fatalf("foreign-namespace service produced endpoints: %v", eps)
 	}
 }

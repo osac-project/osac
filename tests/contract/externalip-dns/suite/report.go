@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"golang.org/x/mod/modfile"
@@ -66,22 +65,22 @@ func (r *Report) AddCheckpoint(label string, absent bool, diag poll.Diagnostics)
 }
 
 func (r *Report) String() string {
-	var b strings.Builder
-	b.WriteString("ExternalIP DNS contract fixture report\n")
-	fmt.Fprintf(&b, "  withdrawal-first lifecycle: %s\n", r.WithdrawalFirst)
-	fmt.Fprintf(&b, "  registry prefix: %s (TXT encryption %s)\n", r.Prefix, r.TXTEncryption)
-	fmt.Fprintf(&b, "  resolved source: %s\n", r.ResolvedSource)
-	fmt.Fprintf(&b, "  image digest: %s\n", r.ImageDigest)
-	fmt.Fprintf(&b, "  authority: %s\n", r.BINDVersion)
-	b.WriteString("  checkpoints:\n")
+	var b string
+	b += "ExternalIP DNS contract fixture report\n"
+	b += fmt.Sprintf("  withdrawal-first lifecycle: %s\n", r.WithdrawalFirst)
+	b += fmt.Sprintf("  registry prefix: %s (TXT encryption %s)\n", r.Prefix, r.TXTEncryption)
+	b += fmt.Sprintf("  resolved source: %s\n", r.ResolvedSource)
+	b += fmt.Sprintf("  image digest: %s\n", r.ImageDigest)
+	b += fmt.Sprintf("  authority: %s\n", r.BINDVersion)
+	b += "  checkpoints:\n"
 	for _, cp := range r.Checkpoints {
-		fmt.Fprintf(&b, "    %s (absent=%v): %d pass(es) in %s, last: %s\n",
+		b += fmt.Sprintf("    %s (absent=%v): %d pass(es) in %s, last: %s\n",
 			cp.Label, cp.Absent, cp.Passes, cp.Elapsed, cp.Detail)
 		if cp.Err != nil {
-			fmt.Fprintf(&b, "      error: %v\n", cp.Err)
+			b += fmt.Sprintf("      error: %v\n", cp.Err)
 		}
 	}
-	return b.String()
+	return b
 }
 
 // bindVersion reports the named binary's version through the server

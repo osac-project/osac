@@ -33,52 +33,25 @@ logger = logging.getLogger(__name__)
 # print nothing until they finish or time out.
 _PROGRESS_LOG_INTERVAL_S = 30
 
-# Attempt budget for transient Envoy "no healthy upstream" errors.
-# These occur when Envoy momentarily has zero endpoints for the
-# fulfillment backend -- the request is never delivered, so retrying
-# is safe even for mutating RPCs.
+# Attempt budget for grpcurl reflection failures before the requested RPC.
 _TRANSIENT_GRPC_MAX_ATTEMPTS: int = 3
 _TRANSIENT_GRPC_RETRY_DELAY_S: float = 2.0
 
 
-# Extract the gRPC status code from its structural position in
-# the two observed output formats.  .search() returns the first
-# match, which is the primary status code; later occurrences
-# inside descriptions are ignored.
-#   grpcurl  - ``Code: <STATUS>`` at the start of a line
-_GRPCURL_CODE = re.compile(r"^\s*Code:\s*(\w+)", re.IGNORECASE | re.MULTILINE)
-#   Go/osac  - ``rpc error: code = <STATUS>``
-_GO_GRPC_CODE = re.compile(r"rpc error:\s*code\s*=\s*(\w+)", re.IGNORECASE)
+# grpcurl's InvokeRPC resolves the service descriptor before dispatching the method.
+_GRPCURL_REFLECTION_UNAVAILABLE = re.compile(
+    r'Error invoking method "(?P<method>(?P<service>[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)[/.][A-Za-z_]\w*)": '
+    r'rpc error: code = Unavailable desc = failed to query for service descriptor "(?P=service)": '
+    r"no healthy upstream\n?",
+    re.ASCII,
+)
 
 
-def _is_transient_grpc_error(exc: subprocess.CalledProcessError) -> bool:
-    """Return True when *exc* looks like a transient Envoy upstream outage.
-
-    Matches only the narrow pattern where grpcurl (or the osac CLI,
-    which speaks gRPC under the hood) reports ``Unavailable`` in the
-    actual gRPC status-code field **and** the stderr mentions
-    ``no healthy upstream``.  This combination means Envoy had zero
-    endpoints for the backend cluster -- the request was never
-    forwarded, so retrying is safe regardless of whether the RPC is
-    idempotent.
-
-    The status code is extracted from its structural position --
-    ``Code:`` at the start of a line in grpcurl output, or
-    ``rpc error: code =`` in Go gRPC status strings.  The first
-    match is the primary status; later occurrences of ``code:``
-    or ``code =`` inside a description or message field are
-    ignored, so a PermissionDenied whose message happens to
-    contain ``service unavailable`` does not trigger a retry.
-
-    Other gRPC error codes (PermissionDenied, NotFound,
-    InvalidArgument, etc.) are never matched even when the
-    message contains ``unavailable``.
-    """
-    stderr = exc.stderr or ""
-    m = _GRPCURL_CODE.search(stderr) or _GO_GRPC_CODE.search(stderr)
-    if not m or m.group(1).lower() != "unavailable":
+def _is_grpcurl_reflection_unavailable(args: Sequence[str], exc: subprocess.CalledProcessError) -> bool:
+    if len(args) < 2 or args[0].rsplit("/", 1)[-1] != "grpcurl" or exc.stdout:
         return False
-    return "no healthy upstream" in stderr.lower()
+    diagnostic = _GRPCURL_REFLECTION_UNAVAILABLE.fullmatch(exc.stderr or "")
+    return diagnostic is not None and diagnostic["method"] == args[-1]
 
 
 _OUTPUT_TAIL = 2000
@@ -122,6 +95,7 @@ class CommandTimedOut(subprocess.TimeoutExpired):
 
 
 def run(*args: str, timeout: int = 300) -> str:
+    """Run a checked command, retrying a grpcurl descriptor lookup failure due to an upstream outage."""
     # pytest's long traceback prints each frame's arguments,
     # and these hold the Authorization header and payload.
     __tracebackhide__ = True
@@ -132,9 +106,9 @@ def run(*args: str, timeout: int = 300) -> str:
             result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=True)
             return result.stdout.strip()
         except subprocess.CalledProcessError as exc:
-            if attempt < _TRANSIENT_GRPC_MAX_ATTEMPTS - 1 and _is_transient_grpc_error(exc):
+            if attempt < _TRANSIENT_GRPC_MAX_ATTEMPTS - 1 and _is_grpcurl_reflection_unavailable(args, exc):
                 logger.warning(
-                    "Transient gRPC upstream error (attempt %d/%d), retrying...",
+                    "Transient grpcurl descriptor lookup failure (attempt %d/%d), retrying...",
                     attempt + 1,
                     _TRANSIENT_GRPC_MAX_ATTEMPTS,
                 )

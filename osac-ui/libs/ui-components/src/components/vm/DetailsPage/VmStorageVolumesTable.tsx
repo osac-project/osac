@@ -5,7 +5,7 @@ import type { TFunction } from 'i18next';
 
 import { type ComputeInstanceVolume, StorageTiers, type Volume, Volumes } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
-import { useListAllResources, useListResource } from '@osac/ui-components/api/use-resource';
+import { useListResource } from '@osac/ui-components/api/use-resource';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { displayValue, formatSizeGib } from '@osac/ui-components/utils/detailFormatters';
 
@@ -47,7 +47,7 @@ const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) => {
     isLoading: isVolumesLoading,
     isPlaceholderData,
     error: volumesError,
-  } = useListAllResources(Volumes, filter, { enabled: ids.length > 0 });
+  } = useListResource(Volumes, { filter }, { enabled: ids.length > 0 });
 
   const { data: storageTierList } = useListResource(
     StorageTiers,

@@ -154,7 +154,8 @@ func TestSubscriptionsStatusObserverDropsStaleModelRefStatuses(t *testing.T) {
 func TestSubscriptionsGitProjectorReconcilesAndDeletesProjection(t *testing.T) {
 	ctx := context.Background()
 	writer := gitops.NewMemoryWriter(map[string][]byte{modelDeploymentPath("granite-3b"): []byte("kind: Deployment\n")})
-	projector, err := NewSubscriptionsGitProjector(writer, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace)
+	projector, err := NewSubscriptionsGitProjector(writer, slog.New(slog.DiscardHandler), defaultSubscriptionNamespace,
+		func(_ context.Context, tenantID string) (string, error) { return tenantID, nil })
 	if err != nil {
 		t.Fatalf("create projector: %v", err)
 	}

@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/gitops"
@@ -32,16 +33,20 @@ import (
 
 // SubscriptionsGitProjector projects database-backed subscriptions into Git.
 type SubscriptionsGitProjector struct {
-	store        *subscriptionGitStore
-	objectMapper *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
+	store                   *subscriptionGitStore
+	objectMapper            *GenericMapper[*privatev1.Subscription, *publicv1.Subscription]
+	organizationIDForTenant func(context.Context, string) (string, error)
 }
 
-func NewSubscriptionsGitProjector(writer gitops.Writer, logger *slog.Logger, namespace string) (*SubscriptionsGitProjector, error) {
+func NewSubscriptionsGitProjector(writer gitops.Writer, logger *slog.Logger, namespace string, organizationIDForTenant func(context.Context, string) (string, error)) (*SubscriptionsGitProjector, error) {
 	if writer == nil {
 		return nil, errors.New("git writer is mandatory")
 	}
 	if logger == nil {
 		return nil, errors.New("logger is mandatory")
+	}
+	if organizationIDForTenant == nil {
+		return nil, errors.New("tenant organization ID resolver is mandatory")
 	}
 	if namespace == "" {
 		namespace = envOrDefault("AI_GRID_SUBSCRIPTION_NAMESPACE", defaultSubscriptionNamespace)
@@ -52,6 +57,7 @@ func NewSubscriptionsGitProjector(writer gitops.Writer, logger *slog.Logger, nam
 	}
 	return &SubscriptionsGitProjector{
 		store: &subscriptionGitStore{writer: writer, namespace: namespace}, objectMapper: objectMapper,
+		organizationIDForTenant: organizationIDForTenant,
 	}, nil
 }
 
@@ -77,13 +83,17 @@ func (p *SubscriptionsGitProjector) Reconcile(ctx context.Context, subscription 
 
 func (p *SubscriptionsGitProjector) project(ctx context.Context, subscription *publicv1.Subscription) error {
 	id := subscriptionID(subscription)
+	osacTenantID := subscription.GetSpec().GetOrganization().GetId()
+	groupOrganizationID, err := p.organizationIDForTenant(ctx, osacTenantID)
+	if err != nil {
+		return fmt.Errorf("resolve Keycloak organization for Subscription %q tenant %q: %w", id, osacTenantID, err)
+	}
+	if groupOrganizationID == "" {
+		return fmt.Errorf("resolve Keycloak organization for Subscription %q tenant %q: organization ID is empty", id, osacTenantID)
+	}
 	head, err := p.store.writer.Head(ctx)
 	if err != nil {
 		return subscriptionGitError("reconcile", id, err)
-	}
-	data, err := renderSubscriptionDoc(subscription, p.store.namespace, subscription.GetMetadata().GetVersion())
-	if err != nil {
-		return err
 	}
 	current, err := head.Read(subscriptionGitPath(id))
 	if errors.Is(err, gitops.ErrNotFound) {
@@ -91,11 +101,31 @@ func (p *SubscriptionsGitProjector) project(ctx context.Context, subscription *p
 		if err != nil {
 			return err
 		}
-		_, err = p.store.commitSubscription(ctx, head, "create", subscription, subscription.GetMetadata().GetVersion(), read)
+		_, err = p.store.commitSubscription(ctx, head, "create", subscription, subscription.GetMetadata().GetVersion(), read, groupOrganizationID, groupOrganizationID)
 		return err
 	}
 	if err != nil {
 		return subscriptionGitError("read", id, err)
+	}
+	// MaaS makes organization.id immutable after creation. Preserve an existing
+	// association while correcting the group scope; new subscriptions use the
+	// Keycloak organization ID for both fields.
+	associationOrganizationID, err := subscriptionOrganizationIDFromManifest(current)
+	if err != nil {
+		return subscriptionGitError("read", id, err)
+	}
+	if associationOrganizationID == "" {
+		associationOrganizationID = groupOrganizationID
+	}
+	data, err := renderSubscriptionDocForOrganizations(
+		subscription,
+		p.store.namespace,
+		subscription.GetMetadata().GetVersion(),
+		associationOrganizationID,
+		groupOrganizationID,
+	)
+	if err != nil {
+		return err
 	}
 	if bytes.Equal(current, data) {
 		return nil

@@ -199,13 +199,24 @@ var systemGroupAllowlist = map[string]struct{}{
 
 func qualifiedSubscriptionGroups(spec *publicv1.SubscriptionSpec) ([]string, error) {
 	org := spec.GetOrganization().GetId()
+	return qualifiedSubscriptionGroupsForOrganization(spec, org, org)
+}
+
+// qualifiedSubscriptionGroupsForOrganization translates owner groups from
+// their OSAC tenant scope to the organization identifier MaaS uses for caller
+// group qualification. Accepting either scope also makes projection
+// idempotent when the stored subscription already contains qualified groups.
+func qualifiedSubscriptionGroupsForOrganization(spec *publicv1.SubscriptionSpec, organizationID, sourceOrganizationID string) ([]string, error) {
+	if organizationID == "" || sourceOrganizationID == "" {
+		return nil, status.Error(codes.InvalidArgument, "organization id is required to qualify subscription groups")
+	}
 	groups := spec.GetOwner().GetGroups()
 	out := make([]string, 0, len(groups))
 	seen := make(map[string]struct{}, len(groups))
 	for i, group := range groups {
 		name := strings.TrimSpace(group)
 		if prefix, rest, qualified := strings.Cut(name, "/"); qualified {
-			if prefix != org {
+			if prefix != sourceOrganizationID && prefix != organizationID {
 				return nil, status.Errorf(codes.InvalidArgument, "spec.owner.groups[%d] %q belongs to another Tenant; send the bare group name", i, group)
 			}
 			name = strings.TrimSpace(rest)
@@ -216,7 +227,7 @@ func qualifiedSubscriptionGroups(spec *publicv1.SubscriptionSpec) ([]string, err
 		// Allowlisted OpenShift OAuth groups (e.g. system:cluster-admins) stay
 		// unprefixed so the rh-ai portal Authorino policies match kubeadmin /
 		// cluster-admins tokens; every other group is qualified with the org.
-		qualifiedName := org + "/" + name
+		qualifiedName := organizationID + "/" + name
 		if strings.HasPrefix(name, "system:") {
 			if _, ok := systemGroupAllowlist[name]; !ok {
 				return nil, status.Errorf(codes.InvalidArgument, "spec.owner.groups[%d] %q is not an allowed system group", i, group)
@@ -415,8 +426,8 @@ func (s *subscriptionGitStore) ensureSubscriptionModelsExist(head gitops.Snapsho
 	return read, nil
 }
 
-func (s *subscriptionGitStore) commitSubscription(ctx context.Context, head gitops.Snapshot, operation string, object *publicv1.Subscription, version int32, read []string) (*subscriptionDoc, error) {
-	data, err := renderSubscriptionDoc(object, s.namespace, version)
+func (s *subscriptionGitStore) commitSubscription(ctx context.Context, head gitops.Snapshot, operation string, object *publicv1.Subscription, version int32, read []string, associationOrganizationID, groupOrganizationID string) (*subscriptionDoc, error) {
+	data, err := renderSubscriptionDocForOrganizations(object, s.namespace, version, associationOrganizationID, groupOrganizationID)
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +437,7 @@ func (s *subscriptionGitStore) commitSubscription(ctx context.Context, head gito
 		}
 		return nil, subscriptionGitError(operation, subscriptionID(object), err)
 	}
-	doc, err := parseSubscriptionDoc(subscriptionID(object), data)
+	doc, err := parseSubscriptionDocForOrganization(subscriptionID(object), data, groupOrganizationID)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "%s Subscription %q: %v", operation, subscriptionID(object), err)
 	}
@@ -434,12 +445,20 @@ func (s *subscriptionGitStore) commitSubscription(ctx context.Context, head gito
 }
 
 func renderSubscriptionDoc(object *publicv1.Subscription, namespace string, version int32) ([]byte, error) {
+	organizationID := object.GetSpec().GetOrganization().GetId()
+	return renderSubscriptionDocForOrganizations(object, namespace, version, organizationID, organizationID)
+}
+
+func renderSubscriptionDocForOrganizations(object *publicv1.Subscription, namespace string, version int32, associationOrganizationID, groupOrganizationID string) ([]byte, error) {
 	qualified := proto.Clone(object).(*publicv1.Subscription)
-	groups, err := qualifiedSubscriptionGroups(qualified.GetSpec())
+	groups, err := qualifiedSubscriptionGroupsForOrganization(
+		qualified.GetSpec(), groupOrganizationID, qualified.GetSpec().GetOrganization().GetId(),
+	)
 	if err != nil {
 		return nil, err
 	}
 	qualified.GetSpec().GetOwner().Groups = groups
+	qualified.GetSpec().GetOrganization().SetId(associationOrganizationID)
 	for _, ref := range qualified.GetSpec().GetModelRefs() {
 		if ref.GetNamespace() == "" {
 			ref.Namespace = namespace
@@ -454,7 +473,7 @@ func renderSubscriptionDoc(object *publicv1.Subscription, namespace string, vers
 	// Do not set retain-api-keys-on-delete: pruning a removed subscription must
 	// revoke grants made only by it within the five-minute access-removal target.
 	subscription.SetAnnotations(annotations)
-	data, err := marshalSubscriptionYAML(subscription, authPolicyToUnstructured(qualified, namespace))
+	data, err := marshalSubscriptionYAML(subscription, authPolicyToUnstructuredForOrganization(qualified, namespace, groupOrganizationID))
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "render Subscription %q: %v", subscriptionID(object), err)
 	}
@@ -462,6 +481,10 @@ func renderSubscriptionDoc(object *publicv1.Subscription, namespace string, vers
 }
 
 func parseSubscriptionDoc(id string, data []byte) (*subscriptionDoc, error) {
+	return parseSubscriptionDocForOrganization(id, data, "")
+}
+
+func parseSubscriptionDocForOrganization(id string, data []byte, groupOrganizationID string) (*subscriptionDoc, error) {
 	objects, err := unmarshalSubscriptionYAML(data)
 	if err != nil {
 		return nil, err
@@ -489,11 +512,35 @@ func parseSubscriptionDoc(id string, data []byte) (*subscriptionDoc, error) {
 	if len(meta.Annotations) == 0 {
 		meta.Annotations = nil
 	}
-	prefix := doc.object.GetSpec().GetOrganization().GetId() + "/"
+	if groupOrganizationID == "" {
+		groupOrganizationID = doc.object.GetSpec().GetOrganization().GetId()
+	}
+	prefix := groupOrganizationID + "/"
 	for i, group := range doc.object.GetSpec().GetOwner().GetGroups() {
 		doc.object.GetSpec().GetOwner().Groups[i] = strings.TrimPrefix(group, prefix)
 	}
 	return doc, nil
+}
+
+func subscriptionOrganizationIDFromManifest(data []byte) (string, error) {
+	objects, err := unmarshalSubscriptionYAML(data)
+	if err != nil {
+		return "", err
+	}
+	for _, object := range objects {
+		if object.GetKind() != maasSubscriptionKind {
+			continue
+		}
+		organizationID, found, err := unstructured.NestedString(object.Object, "spec", "organization", "id")
+		if err != nil {
+			return "", fmt.Errorf("read existing MaaSSubscription organization id: %w", err)
+		}
+		if found {
+			return organizationID, nil
+		}
+		return "", nil
+	}
+	return "", errors.New("manifest does not contain a MaaSSubscription")
 }
 
 func subscriptionToUnstructured(sub *publicv1.Subscription, namespace string) *unstructured.Unstructured {
@@ -577,6 +624,11 @@ func subscriptionSpecToMap(spec *publicv1.SubscriptionSpec) map[string]any {
 }
 
 func authPolicyToUnstructured(sub *publicv1.Subscription, namespace string) *unstructured.Unstructured {
+	organizationID := sub.GetSpec().GetOrganization().GetId()
+	return authPolicyToUnstructuredForOrganization(sub, namespace, organizationID)
+}
+
+func authPolicyToUnstructuredForOrganization(sub *publicv1.Subscription, namespace, groupOrganizationID string) *unstructured.Unstructured {
 	id := subscriptionID(sub)
 	labels := map[string]any{"app.kubernetes.io/managed-by": subscriptionManagedByValue, subscriptionLabelKey: id}
 	meta := map[string]any{"name": subscriptionPolicyName(id), "namespace": namespace, "labels": labels}
@@ -593,7 +645,9 @@ func authPolicyToUnstructured(sub *publicv1.Subscription, namespace string) *uns
 	for _, ref := range sub.GetSpec().GetModelRefs() {
 		modelRefs = append(modelRefs, map[string]any{"name": ref.GetName(), "namespace": ref.GetNamespace()})
 	}
-	groups, _ := qualifiedSubscriptionGroups(sub.GetSpec())
+	groups, _ := qualifiedSubscriptionGroupsForOrganization(
+		sub.GetSpec(), groupOrganizationID, sub.GetSpec().GetOrganization().GetId(),
+	)
 	groupObjects := make([]any, 0, len(groups))
 	for _, group := range groups {
 		groupObjects = append(groupObjects, map[string]any{"name": group})

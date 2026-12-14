@@ -71,7 +71,8 @@ func (subscriptionWorkloadClustersAPIStub) List(context.Context, *privatev1.Work
 func TestRunProjectsSubscriptionAndRemovesGitBeforeFinalizer(t *testing.T) {
 	ctx := context.Background()
 	writer := gitops.NewMemoryWriter(map[string][]byte{"catalog/models/granite-3b/deployment/deployment.yaml": []byte("kind: Deployment\n")})
-	projector, err := servers.NewSubscriptionsGitProjector(writer, slog.New(slog.DiscardHandler), "models-as-a-service")
+	projector, err := servers.NewSubscriptionsGitProjector(writer, slog.New(slog.DiscardHandler), "models-as-a-service",
+		func(_ context.Context, tenantID string) (string, error) { return tenantID, nil })
 	if err != nil {
 		t.Fatalf("create projector: %v", err)
 	}

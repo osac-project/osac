@@ -1421,7 +1421,29 @@ func (r *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 		}()
 
 		r.logger.InfoContext(ctx, "Creating Subscriptions GitOps reconciler")
-		subscriptionProjector, err := servers.NewSubscriptionsGitProjector(gitWriter, r.logger, "")
+		tenantsClient := privatev1.NewTenantsClient(r.client)
+		organizationIDForTenant := func(ctx context.Context, tenantID string) (string, error) {
+			tenantResponse, err := tenantsClient.Get(ctx, privatev1.TenantsGetRequest_builder{Id: tenantID}.Build())
+			if err != nil {
+				return "", fmt.Errorf("get OSAC Tenant %q: %w", tenantID, err)
+			}
+			if tenantResponse == nil || tenantResponse.GetObject() == nil {
+				return "", fmt.Errorf("get OSAC Tenant %q: response has no Tenant", tenantID)
+			}
+			idpTenantName := tenantResponse.GetObject().GetStatus().GetIdpTenantName()
+			if idpTenantName == "" {
+				return "", fmt.Errorf("get OSAC Tenant %q: identity provider organization name is empty", tenantID)
+			}
+			organization, err := idpClient.GetTenant(ctx, idpTenantName)
+			if err != nil {
+				return "", fmt.Errorf("get identity provider organization %q: %w", idpTenantName, err)
+			}
+			if organization == nil || organization.ID == "" {
+				return "", fmt.Errorf("get identity provider organization %q: organization ID is empty", idpTenantName)
+			}
+			return organization.ID, nil
+		}
+		subscriptionProjector, err := servers.NewSubscriptionsGitProjector(gitWriter, r.logger, "", organizationIDForTenant)
 		if err != nil {
 			return fmt.Errorf("failed to create Subscriptions Git projector: %w", err)
 		}

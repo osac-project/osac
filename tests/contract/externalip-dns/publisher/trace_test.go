@@ -1,6 +1,8 @@
 package publisher
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"errors"
 	"net"
 	"strings"
@@ -13,8 +15,19 @@ import (
 	"github.com/osac-project/osac/tests/contract/externalip-dns/bind"
 )
 
+// testKey generates an inert throwaway key at runtime, the same way the
+// fixture server does, so no secret-shaped value is ever a source
+// literal.
 func testKey() bind.TSIGKey {
-	return bind.TSIGKey{Name: "trace-test-key", Algorithm: "hmac-sha256", SecretB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		panic("crypto/rand unavailable: " + err.Error())
+	}
+	return bind.TSIGKey{
+		Name:      "trace-test-key",
+		Algorithm: "hmac-sha256",
+		SecretB64: base64.StdEncoding.EncodeToString(secret),
+	}
 }
 
 func updateMsg(t *testing.T, zone string) *dns.Msg {
@@ -113,7 +126,8 @@ func stallListener(t *testing.T) string {
 }
 
 func TestSendMessageRejectsMissingReplies(t *testing.T) {
-	tr := NewTrace(noReplyListener(t), testKey())
+	key := testKey()
+	tr := NewTrace(noReplyListener(t), key)
 	tr.BeginPass(time.Now().Add(5 * time.Second))
 
 	err := tr.SendMessage(updateMsg(t, pinZone))
@@ -127,7 +141,7 @@ func TestSendMessageRejectsMissingReplies(t *testing.T) {
 	if entries[0].Err == nil || entries[0].Response != nil {
 		t.Fatalf("entry must preserve the failure without a response: %+v", entries[0])
 	}
-	if strings.Contains(entries[0].Err.Error(), testKey().SecretB64) {
+	if strings.Contains(entries[0].Err.Error(), key.SecretB64) {
 		t.Fatal("credential material must not appear in errors")
 	}
 }

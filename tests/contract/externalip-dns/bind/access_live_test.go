@@ -4,6 +4,8 @@ package bind
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"testing"
 	"time"
@@ -67,7 +69,17 @@ func TestZoneAccess(t *testing.T) {
 
 	// Wrong-key update must be rejected. The server's TSIG error surfaces
 	// either as a response code or as a client-side verification error.
-	wrongKey := TSIGKey{Name: "wrong-key", Algorithm: "hmac-sha256", SecretB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+	// Wrong-key update must be rejected. The key is generated at runtime
+	// so no secret-shaped value is ever a source literal.
+	wrongSecret := make([]byte, 32)
+	if _, err := rand.Read(wrongSecret); err != nil {
+		t.Fatalf("crypto/rand unavailable: %v", err)
+	}
+	wrongKey := TSIGKey{
+		Name:      "wrong-key",
+		Algorithm: "hmac-sha256",
+		SecretB64: base64.StdEncoding.EncodeToString(wrongSecret),
+	}
 	if resp, err := keyedExchange(ctx, s1, insert, wrongKey); err == nil && resp.Rcode == dns.RcodeSuccess {
 		t.Fatalf("wrong-key update accepted: resp=%v err=%v", resp, err)
 	}

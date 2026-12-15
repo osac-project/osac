@@ -207,6 +207,21 @@ var _ = Describe("Private compute instance catalog items server", func() {
 			Expect(status.Message()).To(ContainSubstring("id and name do not refer to the same resource"))
 		})
 
+		It("Rejects creating a compute catalog item in a deleting tenant", func() {
+			_, err := suiteTx.Exec(ctx, `update tenants set deletion_timestamp = now() where id = $1`, testTenant)
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = server.Create(ctx, privatev1.ComputeInstanceCatalogItemsCreateRequest_builder{
+				Object: privatev1.ComputeInstanceCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: "compute-offering"}.Build(),
+					Title:    "Compute offering",
+					Template: privatev1.ComputeInstanceTemplateReference_builder{Id: "my-ci-template-id"}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			Expect(grpcstatus.Convert(err).Message()).To(Equal(fmt.Sprintf("tenant '%s' is being deleted", testTenant)))
+		})
+
 		It("List objects", func() {
 			const count = 10
 			for i := range count {

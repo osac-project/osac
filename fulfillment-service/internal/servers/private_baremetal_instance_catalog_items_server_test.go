@@ -98,6 +98,21 @@ var _ = Describe("Private bare metal instance catalog items server", func() {
 			Expect(err).To(MatchError(ContainSubstring("objects cannot be placed in the 'system' tenant")))
 		})
 
+		It("Rejects creating a bare-metal catalog item in a deleting tenant", func() {
+			_, err := suiteTx.Exec(ctx, `update tenants set deletion_timestamp = now() where id = $1`, testTenant)
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = server.Create(ctx, privatev1.BareMetalInstanceCatalogItemsCreateRequest_builder{
+				Object: privatev1.BareMetalInstanceCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{Name: "bare-metal-offering"}.Build(),
+					Title:    "Bare-metal offering",
+					Template: privatev1.BareMetalInstanceTemplateReference_builder{Id: "my-template-id"}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+			Expect(grpcstatus.Convert(err).Message()).To(Equal(fmt.Sprintf("tenant '%s' is being deleted", testTenant)))
+		})
+
 		It("Creates object", func() {
 			response, err := server.Create(ctx, privatev1.BareMetalInstanceCatalogItemsCreateRequest_builder{
 				Object: privatev1.BareMetalInstanceCatalogItem_builder{

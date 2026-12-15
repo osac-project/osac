@@ -426,10 +426,9 @@ func countRecords[O dao.Object](ctx context.Context, objectDao *dao.GenericDAO[O
 	return count, response.GetItems()[0].GetId(), nil
 }
 
-// countRecordsByName counts the records that match the filter (all records when it is empty) and returns the name of
-// the first one when it is set, falling back to its identifier. It is used where administrators delete the object by
-// name, so the reported blocker is actionable.
-func countRecordsByName[O lifecycleResource](ctx context.Context, objectDao *dao.GenericDAO[O], filter string) (int,
+// countRecordsByQualifiedName counts matching records and returns the first one's project-qualified name, or its ID
+// if it has no name. The caller supplies the tenant scope.
+func countRecordsByQualifiedName[O lifecycleResource](ctx context.Context, objectDao *dao.GenericDAO[O], filter string) (int,
 	string, error) {
 	request := objectDao.List().SetLimit(1)
 	if filter != "" {
@@ -447,9 +446,13 @@ func countRecordsByName[O lifecycleResource](ctx context.Context, objectDao *dao
 		count = len(response.GetItems())
 	}
 	first := response.GetItems()[0]
-	name := first.GetMetadata().GetName()
-	if name != "" {
-		return count, name, nil
+	metadata := first.GetMetadata()
+	if metadata.GetName() == "" {
+		return count, first.GetId(), nil
 	}
-	return count, first.GetId(), nil
+	project := metadata.GetProject()
+	if project == "" {
+		project = "<root>"
+	}
+	return count, project + "/" + metadata.GetName(), nil
 }

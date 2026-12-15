@@ -1168,18 +1168,28 @@ func (t *task) clearProjectsPendingMessage() {
 	t.deletionStatusChanged = true
 }
 
-// setProjectsPendingMessage records why tenant deletion is waiting on projects, naming the first project that reports a
-// blocking reason. Project archival failures already name the blocking kind, so copying that reason to the tenant makes
-// the cause visible through 'get tenants' instead of only through the controller log.
+// setProjectsPendingMessage records why tenant deletion is waiting on projects. A deletion failure takes precedence
+// over ordinary progress, so a parent waiting for children doesn't hide a child's archival failure.
 func (t *task) setProjectsPendingMessage(projects []*privatev1.Project) {
 	message := strconv.Itoa(len(projects)) + projectsPendingText
+	var blocker, blockingReason string
 	for _, project := range projects {
-		reason := strings.TrimSpace(project.GetStatus().GetMessage())
+		status := project.GetStatus()
+		reason := strings.TrimSpace(status.GetMessage())
 		if reason == "" {
 			continue
 		}
-		message += firstBlockerText + projectDisplayName(project) + "': " + reason
-		break
+		state := status.GetState()
+		failed := state == privatev1.ProjectState_PROJECT_STATE_DELETE_FAILED
+		if failed || (blocker == "" && state == privatev1.ProjectState_PROJECT_STATE_DELETING) {
+			blocker, blockingReason = projectDisplayName(project), reason
+		}
+		if failed {
+			break
+		}
+	}
+	if blockingReason != "" {
+		message += firstBlockerText + blocker + "': " + blockingReason
 	}
 	if !t.tenant.HasStatus() {
 		t.tenant.SetStatus(&privatev1.TenantStatus{})

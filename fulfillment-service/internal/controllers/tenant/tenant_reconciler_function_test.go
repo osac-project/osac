@@ -1911,7 +1911,7 @@ var _ = Describe("Project deletion during tenant deletion", func() {
 		Expect(tenant.GetStatus().GetMessage()).To(ContainSubstring("ComputeInstanceCatalogItem"))
 	})
 
-	It("persists the blocking project on the tenant status when deletion is accepted", func() {
+	It("persists a project deletion failure ahead of a parent waiting for children", func() {
 		tenant := privatev1.Tenant_builder{
 			Id: "org-root-persist",
 			Metadata: privatev1.Metadata_builder{
@@ -1927,6 +1927,10 @@ var _ = Describe("Project deletion during tenant deletion", func() {
 		rootProject := privatev1.Project_builder{
 			Id:       "root-proj-id",
 			Metadata: privatev1.Metadata_builder{Name: "", Tenant: "test-org"}.Build(),
+			Status: privatev1.ProjectStatus_builder{
+				State:   privatev1.ProjectState_PROJECT_STATE_DELETING,
+				Message: new("Waiting for 1 child project(s) to be deleted."),
+			}.Build(),
 		}.Build()
 		teamProject := privatev1.Project_builder{
 			Id:       "team-proj-id",

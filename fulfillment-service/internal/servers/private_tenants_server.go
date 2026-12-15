@@ -600,13 +600,13 @@ func (s *PrivateTenantsServer) rejectDeleteWhileResourcesExist(ctx context.Conte
 		}},
 		{"Cluster", func() (int, string, error) { return countRecords(ctx, s.guards.clusters, inTenant) }},
 		{"ComputeInstanceCatalogItem", func() (int, string, error) {
-			return countRecordsByName(ctx, s.guards.computeCatalogItems, inTenant)
+			return countRecordsByQualifiedName(ctx, s.guards.computeCatalogItems, inTenant)
 		}},
 		{"BareMetalInstanceCatalogItem", func() (int, string, error) {
-			return countRecordsByName(ctx, s.guards.bareMetalCatalogItems, inTenant)
+			return countRecordsByQualifiedName(ctx, s.guards.bareMetalCatalogItems, inTenant)
 		}},
 		{"ClusterCatalogItem", func() (int, string, error) {
-			return countRecordsByName(ctx, s.guards.clusterCatalogItems, inTenant)
+			return countRecordsByQualifiedName(ctx, s.guards.clusterCatalogItems, inTenant)
 		}},
 		{"ExternalIPAttachment", func() (int, string, error) {
 			return countRecords(ctx, s.guards.externalIPAttachments, nonDefault)

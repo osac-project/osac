@@ -323,19 +323,25 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 		Expect(deleted.GetObject().GetMetadata().GetFinalizers()).To(ContainElement(finalizers.TenantLifecycle))
 	})
 
-	DescribeTable("Cannot delete a tenant that still has a tenant-owned catalog item, and names it",
+	DescribeTable("Cannot delete a tenant that still has tenant-owned catalog items, and qualifies the blocker name",
 		func(table, id, name, kind string) {
+			const tenant = "catalog-tenant"
 			createResponse, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
 				Object: privatev1.Tenant_builder{
-					Metadata: privatev1.Metadata_builder{Name: "catalog-tenant"}.Build(),
+					Metadata: privatev1.Metadata_builder{Name: tenant}.Build(),
 				}.Build(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
+			_, err = suiteTx.Exec(ctx, `
+				insert into projects (id, name, tenant, project, data)
+				values ('catalog-team-project', 'team', $1, ''::ltree, '{}')
+			`, tenant)
+			Expect(err).ToNot(HaveOccurred())
 			_, err = suiteTx.Exec(ctx, fmt.Sprintf(`
 				insert into %s (id, name, tenant, project, data)
-				values ($1, $2, $3, ''::ltree, '{}')
-			`, table), id, name, "catalog-tenant")
+				values ($1, $2, $3, 'team', '{}'), ($4, $2, $3, ''::ltree, '{}')
+			`, table), id, name, tenant, "root-"+id)
 			Expect(err).ToNot(HaveOccurred())
 
 			_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
@@ -344,8 +350,8 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 			status, ok := grpcstatus.FromError(err)
 			Expect(ok).To(BeTrue())
 			Expect(status.Code()).To(Equal(grpccodes.FailedPrecondition))
-			Expect(status.Message()).To(ContainSubstring(kind))
-			Expect(status.Message()).To(ContainSubstring(name))
+			Expect(status.Message()).To(ContainSubstring(fmt.Sprintf("2 %s resource(s)", kind)))
+			Expect(status.Message()).To(ContainSubstring("including 'team/" + name + "'"))
 		},
 		Entry("compute", "compute_instance_catalog_items", "cic-blocker-id", "vm-delete",
 			"ComputeInstanceCatalogItem"),

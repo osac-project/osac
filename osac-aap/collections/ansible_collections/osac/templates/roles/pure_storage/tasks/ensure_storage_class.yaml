@@ -16,11 +16,28 @@
 # task overrides it with `kubeconfig: "{{ none }}"` to fall back to the hub's
 # ambient credentials.
 #
+# Provisioning target: VM paths only. A ClusterOrder gets its StorageClasses
+# from osac_csi_storage (OSAC-7904 dispatches every provider there), never from
+# this role, so reaching this action without a VM target fails below. The
+# vendor pieces (per-tenant Portworx controllers) stay on the hub.
+#
 # Target cluster routing:
-#   - Cluster-as-a-Service: dispatcher sets storage_provider_target_kubeconfig
-#     to route StorageClass creation to the tenant cluster
-#   - POC/single-cluster: storage_provider_target_kubeconfig unset, uses default
-#     kubeconfig context (StorageClasses created on local cluster)
+#   - VM JIT: dispatcher sets storage_provider_target_kubeconfig to the
+#     cluster that runs the VM
+#   - POC/single-cluster: unset, uses the default kubeconfig context
+
+# The ClusterOrder playbook sets no provisioning target; every VM path sets
+# one. Keep the allowed list in step with meta/osac.yaml.
+- name: Assert this action is not dispatched for a ClusterOrder
+  ansible.builtin.assert:
+    that:
+      - storage_provider_provisioning_target | default('') in
+        ['vmaas', 'hcp_control_plane', 'hcp_worker_root', 'hcp_data_plane']
+    fail_msg: >-
+      Pure StorageClasses for a ClusterOrder are created by
+      osac_csi_storage, not by pure_storage. Set
+      storage_provider_provisioning_target to a VM target, or let the
+      storage_provider routing select osac_csi_storage for a ClusterOrder.
 
 - name: Assert _provider_tiers is defined and non-empty
   ansible.builtin.assert:

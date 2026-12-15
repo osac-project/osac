@@ -1,4 +1,5 @@
 import {
+  Alert,
   Content,
   Divider,
   Flex,
@@ -10,14 +11,18 @@ import {
 } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
-import { GuestOSFamily } from '@osac/types';
+import { SecretType } from '@osac/types';
 
 import {
   ComputeInstanceWizardValues,
   VM_SSH_KEY_FORM_PATH,
   VM_USER_DATA_FORM_PATH,
+  getVmUserDataSecretType,
 } from './fields';
+import { useVmImageMetadata } from './useVmImageMetadata';
+import { useSession } from '../../../hooks/use-session';
 import { useTranslation } from '../../../hooks/useTranslation';
+import { getErrorMessage } from '../../../utils/error';
 import OsacForm from '../../Form/OsacForm';
 import SshPublicKeySecretField from '../../Form/SshPublicKeySecretField';
 import UserDataField from '../../Form/UserDataField';
@@ -25,10 +30,12 @@ import ProvisioningField from '../../ProvisioningWizard/fields/ProvisioningField
 
 const VmAccessStep = () => {
   const { t } = useTranslation();
-  const { values } = useFormikContext<ComputeInstanceWizardValues>();
-  const isLinux =
-    values.spec.guestOsFamily === GuestOSFamily.GUEST_OS_FAMILY_LINUX ||
-    values.spec.guestOsFamily === GuestOSFamily.GUEST_OS_FAMILY_UNSPECIFIED;
+  const { tenantId } = useSession();
+  const formik = useFormikContext<ComputeInstanceWizardValues>();
+  const { values } = formik;
+  const { family, isSecretDisabled, error } = useVmImageMetadata(formik);
+  const secretType = getVmUserDataSecretType(family);
+  const isLinux = secretType === SecretType.USER_DATA;
   const userDataLabel = isLinux ? t('Cloud-init') : t('Sysprep');
   const userDataDescription = isLinux
     ? t('User data applied when the virtual machine starts.')
@@ -80,6 +87,11 @@ const VmAccessStep = () => {
             )}
           </Flex>
           <div>{userDataDescription}</div>
+          {error ? (
+            <Alert variant="danger" isInline title={t('Could not load disk images')}>
+              {getErrorMessage(error)}
+            </Alert>
+          ) : null}
           <ProvisioningField name={VM_USER_DATA_FORM_PATH}>
             {({ valueName, isDisabled }) => (
               <UserDataField
@@ -89,7 +101,10 @@ const VmAccessStep = () => {
                 }
                 name={valueName}
                 projectName={values.metadata.project}
+                tenantId={tenantId}
+                secretType={secretType}
                 isDisabled={isDisabled}
+                isSecretDisabled={isSecretDisabled}
               />
             )}
           </ProvisioningField>

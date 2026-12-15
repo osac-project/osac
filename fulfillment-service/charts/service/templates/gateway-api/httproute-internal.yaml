@@ -30,9 +30,13 @@ spec:
   - name: {{ include "fulfillment-api.gatewayName" . }}
     namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
     sectionName: int-svc
+  - name: {{ include "fulfillment-api.gatewayName" . }}
+    namespace: {{ .Values.ingress.gatewayapi.gatewayNamespace }}
+    sectionName: int-svc-fqdn
   hostnames:
   - {{ include "fulfillment-internal-api.hostname" . | quote }}
   - fulfillment-internal-api
+  - fulfillment-internal-api.{{ .Release.Namespace }}.svc.cluster.local
   rules:
   # console websocket -> console-proxy (long-lived, uncapped)
   - matches:

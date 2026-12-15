@@ -427,11 +427,12 @@ Required for CaaS:
   `global.networking.provisioningEnabled: true` for the managed endpoint
   lifecycle. The NetworkClass address plan needs a non-empty `lbVip` share, and
   automatic API and ingress ExternalIP attachments need a `READY`
-  ExternalIPPool. The ClusterOrder controller reserves the guest ingress VIP,
-  waits for the automatic endpoint attachments, and then publishes DNS. With
-  provider networking disabled, it creates no ingress reservation, automatic
-  ExternalIP resources or attachments, or endpoint DNS. In that mode, configure
-  the routes and DNS records yourself.
+  ExternalIPPool. Fulfillment assigns the guest ingress VIP from the Subnet's
+  LB VIP range, the ClusterOrder waits for the automatic endpoint attachments,
+  and then publishes DNS. With provider networking disabled, it assigns no
+  guest ingress address, creates no automatic ExternalIP resources or
+  attachments and no endpoint DNS. In that mode, configure the routes and DNS
+  records yourself.
 - **Netris CaaS worker attachments.** If Netris is the Fabric Manager and
   workers use physical network attachments, set `NETRIS_BM_PROVISIONING_VNET`
   in `aap.instanceGroups.networkFulfillment.config` to the existing V-Net
@@ -1914,7 +1915,7 @@ Helm directly; the installation command in Section 4.3 supplies both.
 | `preflight.skip.<check_id>` | schema | Skips one preflight check. The value is the reason, which the report records. | `{}` |
 | `hubAccess.enabled` | schema | Creates hub-access resources and registers the local cluster as its own hub. Set to `true` before installation when the Fulfillment Service and hub run on the same cluster; see [Section 8.3](#83-registering-the-hub). | `false` |
 | `dbInit.host` | schema | Host that the `db-init` pre-installation hook connects to, to create the databases. Set it to your external PostgreSQL host for a production deployment. | Development default; override for production |
-| `clusterVersions.enabled`, `clusterVersions.versions[]` | schema | OpenShift Container Platform release images offered to hosted clusters. Each entry has `version`, `image`, and an optional `default`. A default entry also requires `diskImage.name` and `diskImage.sourceRef`, an OCI operating-system disk artifact. | `false` and `[]` |
+| `clusterVersions.enabled`, `clusterVersions.versions[]` | schema | OpenShift Container Platform release images offered to hosted clusters. Each entry has `version`, `image`, and an optional `default`. The default version requires a compatible Red Hat Enterprise Linux CoreOS (RHCOS) worker boot disk. Set `diskImage.name`, `diskImage.sourceType`, and `diskImage.sourceRef` for an OCI registry image or a direct HTTP(S) download. HTTP(S) downloads also require `diskImage.sha256Digest`. | `false` and `[]` |
 
 ### 5.1 Values set on the command line
 
@@ -2191,6 +2192,7 @@ configure endpoint routes and DNS outside OSAC.
          default: true
          diskImage:
            name: rhcos-4-22
+           sourceType: SOURCE_TYPE_REGISTRY
            sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
            architecture: [ARCHITECTURE_AMD64]
    aap:
@@ -2889,9 +2891,10 @@ passed. If a step fails, see [Section 11](#11-troubleshooting).
     attached ExternalIP, and recovery of a create that stayed PENDING while
     the backend was unreachable. If your fabric enforces SecurityGroups, also
     verify that a rule allows traffic, its absence denies it, and a rule
-    update takes effect. When standard CaaS is enabled, also create a cluster
-    and confirm its ingress reservation is stable across retries and is
-    released when the cluster is deleted, including a repeated release. When
+    update takes effect. When standard CaaS and provider networking are both
+    enabled, also create a cluster and confirm its assigned ingress address
+    stays the same across retries and is not handed to another cluster while it
+    exists. When
     VMaaS is disabled, the VM checks do not apply: for a CaaS-only
     installation, verify the cluster checks above and confirm the cluster's
     API and `*.apps` endpoints answer and pod egress uses the NATGateway.

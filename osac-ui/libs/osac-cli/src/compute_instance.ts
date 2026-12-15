@@ -120,10 +120,17 @@ export const expectComputeInstanceDeleted = async (
         ]);
         expectOsacCommandSucceeded(result, `List compute instance '${name}'`);
         const instances: unknown = JSON.parse(result.stdout);
-        if (!Array.isArray(instances)) {
-          throw new Error('The CLI returned an unexpected compute instance list.');
+        if (Array.isArray(instances)) {
+          return instances.length;
         }
-        return instances.length;
+        if (instances !== null && typeof instances === 'object' && 'id' in instances) {
+          const instance = instances as { metadata?: { name?: string } };
+          if (instance.metadata?.name !== name) {
+            throw new Error('The CLI returned an unexpected compute instance.');
+          }
+          return 1;
+        }
+        throw new Error('The CLI returned an unexpected compute instance list.');
       },
       {
         message: `Wait for compute instance '${name}' to be deleted`,

@@ -37,11 +37,33 @@ osac upgrade cluster "$CLUSTER" --version "$TARGET"
 
 `--version` accepts a ClusterVersion catalog name or an OpenShift semantic version. The CLI resolves both with the same rules used during cluster creation. Selecting the currently stored target again does not start a new attempt.
 
-Do not use `osac edit` to change `spec.version`. It opens the full current resource and sends a mask for changed fields, but changing a nested ClusterVersion reference produces a partial-reference mask such as `spec.version.name`, which OSAC rejects. Use `osac upgrade cluster`, which sends the complete `spec.version` mask.
-
 ## Request an upgrade with the API
 
-Use a generated gRPC client to call `osac.public.v1.Clusters/Update`. The following field values are language-independent; use your client’s generated request type to set them:
+### REST
+
+Send `PATCH` with an explicit `update_mask` query parameter:
+
+```http
+PATCH /api/fulfillment/v1/clusters/$CLUSTER_ID?update_mask=spec.version&lock=true
+Content-Type: application/json
+
+{
+  "metadata": {
+    "version": <current-metadata-version>
+  },
+  "spec": {
+    "version": {
+      "name": "4-18-0"
+    }
+  }
+}
+```
+
+Replace `<current-metadata-version>` with the numeric version from the fetched cluster. The query parameter must name the complete `spec.version` field; this tells OSAC to replace the whole ClusterVersion reference.
+
+### Generated gRPC client
+
+The same request can be sent with a generated `osac.public.v1.Clusters/Update` client. Set these request fields:
 
 ```yaml
 object:
@@ -57,9 +79,7 @@ update_mask:
 lock: true
 ```
 
-Replace `<current-metadata-version>` with the numeric version from the fetched cluster. For an upgrade-only request, use a mask containing only `spec.version`. If an update also changes other fields, include the complete `spec.version` path alongside the other valid paths, but never use a descendant such as `spec.version.name`.
-
-The REST endpoint `PATCH /api/fulfillment/v1/clusters/{id}` exists for cluster updates, but do not use it to select this nested version reference. The REST gateway infers a leaf mask such as `spec.version.name` from the JSON body, and OSAC rejects that partial-reference mask for an upgrade.
+For an upgrade-only request, use a mask containing only `spec.version`. If an update also changes other fields, include the complete `spec.version` path alongside the other valid paths.
 
 ### Full-object updates
 

@@ -97,6 +97,12 @@ source therefore has no supported chart-managed first-install sequence on
 - an unauthenticated read-only HTTPS/`git://` endpoint reachable by the
   default control-plane EE (the reference install).
 
+With `aap.bootstrap.enabled: false`, the chart bootstrap does not run: setting
+`projectGitUri`/`projectGitBranch` in Helm does not update an existing external
+project. Before installation, the AAP administrator must set that project's SCM
+URL to the returned `projectGitUri` and sync it to the full `AAP_COMMIT`;
+otherwise the post-install revision check fails.
+
 Do not rely on configuring the EE while the bootstrap hook waits. A future
 chart release that accepts a control-plane EE or a pre-created project removes
 this limit.

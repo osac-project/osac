@@ -2,6 +2,8 @@ package bind
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -181,6 +183,38 @@ func TestQueryRetriesTruncatedUDPOverTCP(t *testing.T) {
 	}
 }
 
+// rawTransferProbe sends one unsigned AXFR request and returns the
+// server's first reply, without consuming the stream. It distinguishes
+// an explicit refusal (a response) from no reply or a transport error
+// (an error with no response).
+func rawTransferProbe(ctx context.Context, s *Server) (*dns.Msg, error) {
+	m := new(dns.Msg)
+	m.SetAxfr(dns.Fqdn(s.zone))
+	m.RecursionDesired = false
+	c := &dns.Client{Net: "tcp", Timeout: timeoutFrom(ctx)}
+	conn, err := c.DialContext(ctx, s.addr)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = conn.Close() }()
+	// Raw WriteMsg/ReadMsg carry no client timeouts; bound them by the
+	// context's deadline so a silent server cannot hang the probe.
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	if err := conn.WriteMsg(m); err != nil {
+		return nil, err
+	}
+	resp, err := conn.ReadMsg()
+	if err != nil {
+		return nil, err
+	}
+	if resp.Id != m.Id {
+		return nil, fmt.Errorf("probe reply id mismatch: got %d, want %d", resp.Id, m.Id)
+	}
+	return resp, nil
+}
+
 // TestQueryTransportFailure proves a transport failure can never be
 // mistaken for a proven absence.
 func TestQueryTransportFailure(t *testing.T) {
@@ -191,5 +225,92 @@ func TestQueryTransportFailure(t *testing.T) {
 	s := &Server{addr: "127.0.0.1:1", zone: testZone}
 	if _, err := s.Query(ctx, "web."+testZone, dns.TypeA); err == nil {
 		t.Fatal("expected transport error for unreachable server")
+	}
+}
+
+// refusalListener answers every DNS request with the given response code.
+func refusalListener(t *testing.T, rcode int) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	server := &dns.Server{
+		Listener: l,
+		Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
+			m := new(dns.Msg)
+			m.SetReply(r)
+			m.Rcode = rcode
+			_ = w.WriteMsg(m)
+		}),
+	}
+	go func() { _ = server.ActivateAndServe() }()
+	t.Cleanup(func() {
+		if err := server.Shutdown(); err != nil {
+			t.Errorf("refusal listener cleanup: %v", err)
+		}
+	})
+	return l.Addr().String()
+}
+
+// silentListener accepts connections and never answers.
+func silentListener(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := l.Addr().String()
+	release := make(chan struct{})
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				<-release
+				_ = c.Close()
+			}(c)
+		}
+	}()
+	t.Cleanup(func() {
+		close(release)
+		if err := l.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Errorf("silent listener cleanup: %v", err)
+		}
+	})
+	return addr
+}
+
+// TestRawTransferProbeRefusal distinguishes an explicit server refusal
+// from no reply and from a transport failure: only the refusal is
+// rejection evidence.
+func TestRawTransferProbeRefusal(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// An explicit refusal returns a response with the refusal code.
+	refused := &Server{addr: refusalListener(t, dns.RcodeRefused), zone: testZone}
+	resp, err := rawTransferProbe(ctx, refused)
+	if err != nil {
+		t.Fatalf("probe against the refusing server: %v", err)
+	}
+	if resp.Rcode != dns.RcodeRefused {
+		t.Fatalf("want REFUSED, got %s", dns.RcodeToString[resp.Rcode])
+	}
+
+	// No reply is a failure, not rejection evidence.
+	silent := &Server{addr: silentListener(t), zone: testZone}
+	pctx, pcancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer pcancel()
+	if resp, err := rawTransferProbe(pctx, silent); err == nil {
+		t.Fatalf("silent server produced a reply: %+v", resp)
+	}
+
+	// A transport failure is a failure, not rejection evidence.
+	dead := &Server{addr: "127.0.0.1:1", zone: testZone}
+	if resp, err := rawTransferProbe(ctx, dead); err == nil {
+		t.Fatalf("unreachable server produced a reply: %+v", resp)
 	}
 }

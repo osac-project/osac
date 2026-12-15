@@ -110,8 +110,17 @@ func TestZoneAccess(t *testing.T) {
 	// The recognized rejection evidence: an explicit REFUSED or NOTAUTH
 	// response, carrying at most a TSIG verification failure.
 
-	// Unsigned transfer must be rejected: any records returned, even
-	// alongside a trailing error, are a leak.
+	// Unsigned transfer must be refused by the server itself: an
+	// explicit refusal response is the rejection evidence — an absence
+	// of records alone could come from a transport failure.
+	probe, err := rawTransferProbe(ctx, s1)
+	if err != nil {
+		t.Fatalf("unsigned transfer probe did not reach the server: %v", err)
+	}
+	if probe.Rcode != dns.RcodeRefused && probe.Rcode != dns.RcodeNotAuth {
+		t.Fatalf("unsigned transfer not refused: %s", dns.RcodeToString[probe.Rcode])
+	}
+	// Any records returned, even alongside a trailing error, are a leak.
 	rrs, _ = rawTransfer(ctx, s1)
 	if len(rrs) > 0 {
 		t.Fatalf("unsigned transfer returned records: %v", rrs)

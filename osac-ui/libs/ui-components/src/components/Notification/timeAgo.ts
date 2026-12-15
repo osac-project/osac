@@ -1,7 +1,6 @@
-export type ProtoTimestamp = {
-  seconds?: bigint;
-  nanos?: number;
-};
+import type { TFunction } from 'i18next';
+
+import { type ProtoTimestamp, toDate } from '../Primitives/protoTimestamp';
 
 export type TimeAgoInput = string | Date | undefined | ProtoTimestamp;
 
@@ -16,45 +15,13 @@ const ABSOLUTE_FORMAT = new Intl.DateTimeFormat('en-US', {
   year: 'numeric',
 });
 
-const isProtoTimestamp = (value: unknown): value is ProtoTimestamp => {
-  if (!value || typeof value !== 'object') {
-    return false;
-  }
-  return 'seconds' in value && typeof value.seconds === 'bigint';
-};
-
-const toDate = (value: TimeAgoInput): Date | undefined => {
-  if (value === undefined) {
-    return undefined;
-  }
-  if (value instanceof Date) {
-    return Number.isNaN(value.getTime()) ? undefined : value;
-  }
-  if (typeof value === 'string') {
-    const trimmed = value.trim();
-    if (!trimmed) {
-      return undefined;
-    }
-    const parsed = Date.parse(trimmed);
-    return Number.isNaN(parsed) ? undefined : new Date(parsed);
-  }
-  if (isProtoTimestamp(value)) {
-    if (value.seconds === undefined) {
-      return undefined;
-    }
-    const ms = Number(value.seconds) * 1000 + Math.floor((value.nanos ?? 0) / 1_000_000);
-    const date = new Date(ms);
-    return Number.isNaN(date.getTime()) ? undefined : date;
-  }
-  return undefined;
-};
-
 /**
  * Relative age of a timestamp: `Xm ago` / `Xh ago` / `Xd ago`, an absolute
  * short date beyond 7 days, `just now` for the present and near future.
- * Returns `—` when the input cannot be parsed.
+ * All user-visible strings go through t(). Returns `—` when the input
+ * cannot be parsed.
  */
-export const timeAgo = (value: TimeAgoInput, now: Date = new Date()): string => {
+export const timeAgo = (value: TimeAgoInput, now: Date = new Date(), t: TFunction): string => {
   const date = toDate(value);
   if (!date) {
     return '—';
@@ -63,16 +30,16 @@ export const timeAgo = (value: TimeAgoInput, now: Date = new Date()): string => 
   const diff = now.getTime() - date.getTime();
   if (diff < MINUTE_MS) {
     // Covers both "just now" and mildly future timestamps from clock skew.
-    return 'just now';
+    return t('just now');
   }
   if (diff < HOUR_MS) {
-    return `${Math.floor(diff / MINUTE_MS)}m ago`;
+    return t('{{count}}m ago', { count: Math.floor(diff / MINUTE_MS) });
   }
   if (diff < DAY_MS) {
-    return `${Math.floor(diff / HOUR_MS)}h ago`;
+    return t('{{count}}h ago', { count: Math.floor(diff / HOUR_MS) });
   }
   if (diff < MAX_RELATIVE_MS) {
-    return `${Math.floor(diff / DAY_MS)}d ago`;
+    return t('{{count}}d ago', { count: Math.floor(diff / DAY_MS) });
   }
   return ABSOLUTE_FORMAT.format(date);
 };

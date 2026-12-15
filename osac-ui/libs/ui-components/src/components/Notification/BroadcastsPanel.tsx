@@ -1,76 +1,36 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Button,
   EmptyState,
   EmptyStateBody,
   Flex,
-  Label,
   Pagination,
   Stack,
   StackItem,
-  Truncate,
 } from '@patternfly/react-core';
-import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import PlusIcon from '@patternfly/react-icons/dist/esm/icons/plus-icon';
-import type { TFunction } from 'i18next';
+import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
-import {
-  type Notification,
-  NotificationScope,
-  NotificationSeverity,
-  Notifications,
-} from '@osac/types';
+import { type Notification, NotificationScope, Notifications } from '@osac/types';
+import { useDeleteResource, useListAllResources } from '@osac/ui-components/api/use-resource';
 import { ANNOUNCEMENT_LIST_FILTER } from '@osac/ui-components/api/v1/notifications';
-import {
-  useDeleteResource,
-  useListResource,
-} from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
+import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import QuotaActionsMenu, {
   type QuotaAction,
 } from '@osac/ui-components/components/Quota/shared/QuotaActionsMenu';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
-import { severityPresentation } from '@osac/ui-components/components/Notification/severity';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 
+import { canDismissAnnouncement } from './NotificationDetailModal';
 import SendBroadcastDialog from './SendBroadcastDialog';
+import SeverityLabel from './SeverityLabel';
+import { sortNewestFirst } from './sort';
 
 const PAGE_SIZE = 10;
-
-const canDismissAnnouncement = (
-  role: string,
-  scope: NotificationScope | undefined,
-): boolean => {
-  switch (scope) {
-    case NotificationScope.PLATFORM:
-      return role === 'admin';
-    case NotificationScope.TENANT:
-      return role === 'admin' || role === 'tenant-admin';
-    default:
-      return false;
-  }
-};
-
-const severityLabel = (severity: NotificationSeverity | undefined, t: TFunction) => {
-  const presentation =
-    severityPresentation[severity ?? NotificationSeverity.UNSPECIFIED];
-  return <Label color={presentation.color}>{t(presentation.labelKey)}</Label>;
-};
-
-const byCreationTimestampDesc = (a: Notification, b: Notification) => {
-  const aSeconds = a.metadata?.creationTimestamp?.seconds ?? 0n;
-  const bSeconds = b.metadata?.creationTimestamp?.seconds ?? 0n;
-  if (aSeconds === bSeconds) {
-    return (
-      (b.metadata?.creationTimestamp?.nanos ?? 0) -
-      (a.metadata?.creationTimestamp?.nanos ?? 0)
-    );
-  }
-  return aSeconds > bSeconds ? -1 : 1;
-};
 
 const BroadcastsPanel = () => {
   const { t } = useTranslation();
@@ -80,17 +40,20 @@ const BroadcastsPanel = () => {
   const [sendOpen, setSendOpen] = useState(false);
   const [dismissing, setDismissing] = useState<Notification>();
 
-  const { data, isLoading, isPlaceholderData, error } = useListResource(Notifications, {
-    filter: ANNOUNCEMENT_LIST_FILTER,
-    limit: PAGE_SIZE,
-    offset: (page - 1) * PAGE_SIZE,
-  });
+  const { data, isLoading, isPlaceholderData, error } = useListAllResources(
+    Notifications,
+    ANNOUNCEMENT_LIST_FILTER,
+  );
   const deleteNotification = useDeleteResource(Notifications);
 
-  const broadcasts = [...(data?.items ?? [])].sort(byCreationTimestampDesc);
-  const total = data?.total ?? 0;
+  const broadcasts = useMemo(() => sortNewestFirst(data?.items ?? []), [data?.items]);
+  const total = broadcasts.length;
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.min(page, lastPage);
+  const pageItems = useMemo(
+    () => broadcasts.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [broadcasts, currentPage],
+  );
 
   useEffect(() => {
     if (page > lastPage) {
@@ -128,7 +91,7 @@ const BroadcastsPanel = () => {
                 </Tr>
               </Thead>
               <Tbody>
-                {broadcasts.map((broadcast) => {
+                {pageItems.map((broadcast) => {
                   const title = broadcast.spec?.title ?? '';
                   const description = broadcast.spec?.description ?? '';
                   const scope = broadcast.spec?.scope;
@@ -143,19 +106,17 @@ const BroadcastsPanel = () => {
                   }
                   return (
                     <Tr key={broadcast.id}>
-                      <Td dataLabel={t('Severity')}>{severityLabel(broadcast.spec?.severity, t)}</Td>
+                      <Td dataLabel={t('Severity')}>
+                        <SeverityLabel severity={broadcast.spec?.severity} />
+                      </Td>
                       <Td dataLabel={t('Title')} modifier="truncate">
-                        <span title={title}>
-                          <Truncate content={title} maxCharsDisplayed={48} />
-                        </span>
+                        <TruncatedText content={title} maxCharsDisplayed={48} />
                       </Td>
                       <Td dataLabel={t('Message')} modifier="truncate">
-                        <span title={description}>
-                          <Truncate content={description} maxCharsDisplayed={64} />
-                        </span>
+                        <TruncatedText content={description} maxCharsDisplayed={64} />
                       </Td>
                       <Td dataLabel={t('Scope')}>
-                        {broadcast.metadata?.tenant === 'shared'
+                        {broadcast.spec?.scope === NotificationScope.PLATFORM
                           ? t('Entire platform')
                           : t('Tenant')}
                       </Td>
@@ -188,10 +149,7 @@ const BroadcastsPanel = () => {
         </StackItem>
       ) : null}
       {sendOpen ? (
-        <SendBroadcastDialog
-          onClose={() => setSendOpen(false)}
-          onSent={() => setSendOpen(false)}
-        />
+        <SendBroadcastDialog onClose={() => setSendOpen(false)} onSent={() => setSendOpen(false)} />
       ) : null}
       {dismissing ? (
         <DeleteResourceModal

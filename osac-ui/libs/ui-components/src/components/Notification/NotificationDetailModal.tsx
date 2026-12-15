@@ -15,37 +15,31 @@ import {
   Stack,
   StackItem,
 } from '@patternfly/react-core';
-import ExclamationCircleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-circle-icon';
-import InfoCircleIcon from '@patternfly/react-icons/dist/esm/icons/info-circle-icon';
-import WarningTriangleIcon from '@patternfly/react-icons/dist/esm/icons/warning-triangle-icon';
+import type { TFunction } from 'i18next';
 
 import {
   type Notification,
   NotificationKind,
-  NotificationScope,
   NotificationSeverity,
   NotificationState,
   Notifications,
 } from '@osac/types';
+import { NotificationScope } from '@osac/types';
 import { useDeleteResource, useUpdateResource } from '@osac/ui-components/api/use-resource';
+import { notificationResourcePath } from '@osac/ui-components/api/v1/notifications';
 import {
-  announcementScopeLabel,
-  notificationResourcePath,
-} from '@osac/ui-components/api/v1/notifications';
-import { severityPresentation } from '@osac/ui-components/components/Notification/severity';
+  severityPresentation,
+  severityText,
+} from '@osac/ui-components/components/Notification/severity';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
+import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import type { UserRole } from '@osac/ui-components/shellTypes';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-export const SEVERITY_ICON = {
-  [NotificationSeverity.UNSPECIFIED]: InfoCircleIcon,
-  [NotificationSeverity.INFO]: InfoCircleIcon,
-  [NotificationSeverity.WARNING]: WarningTriangleIcon,
-  [NotificationSeverity.CRITICAL]: ExclamationCircleIcon,
-} as const;
+import './NotificationDetailModal.css';
 
 export const canDismiss = (notification: Notification, role: UserRole): boolean => {
   if (notification.spec?.kind === NotificationKind.EVENT) {
@@ -67,18 +61,27 @@ export const canDismissAnnouncement = (
   return false;
 };
 
-const RESOURCE_KIND_LABEL: Record<string, string> = {
-  cluster: 'cluster',
-  computeInstance: 'virtual machine',
-  bareMetalInstance: 'bare metal instance',
-  subnet: 'subnet',
-  virtualNetwork: 'virtual network',
-  externalIp: 'external IP',
+const resourceLinkText = (resourceKind: string | undefined, t: TFunction): string => {
+  switch (resourceKind) {
+    case 'cluster':
+      return t('Open cluster');
+    case 'computeInstance':
+      return t('Open virtual machine');
+    case 'bareMetalInstance':
+      return t('Open bare metal instance');
+    case 'subnet':
+      return t('Open subnet');
+    case 'virtualNetwork':
+      return t('Open virtual network');
+    case 'externalIp':
+      return t('Open external IPs');
+    default:
+      return t('Open related resource');
+  }
 };
 
 const detailModalIds = {
   title: 'notification-detail-modal-title',
-  dismissConfirmTitle: 'notification-dismiss-confirm-title',
 } as const;
 
 interface NotificationDetailModalProps {
@@ -93,7 +96,6 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
   const navigate = useNavigate();
   const [confirmDismiss, setConfirmDismiss] = useState(false);
   const [actionError, setActionError] = useState<string>();
-  const [dismissError, setDismissError] = useState<string>();
 
   const updateResource = useUpdateResource(Notifications);
   const deleteResource = useDeleteResource(Notifications);
@@ -106,7 +108,12 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
   const isAnnouncement = kind === NotificationKind.ANNOUNCEMENT;
   const resourcePath = notificationResourcePath(spec?.object);
   const resourceKind = spec?.object?.object?.case;
-  const scope = announcementScopeLabel(spec?.scope);
+  const scope =
+    spec?.scope === NotificationScope.PLATFORM
+      ? t('Platform')
+      : spec?.scope === NotificationScope.TENANT
+        ? t('Tenant')
+        : '—';
 
   const markState = async (state: NotificationState) => {
     setActionError(undefined);
@@ -122,18 +129,6 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
       onClose();
     } catch (error) {
       setActionError(getErrorMessage(error));
-    }
-  };
-
-  const dismiss = async () => {
-    setDismissError(undefined);
-    try {
-      await deleteResource.mutateAsync({ id: notification.id });
-      addToast({ title: t('Notification dismissed'), variant: 'success' });
-      setConfirmDismiss(false);
-      onClose();
-    } catch (error) {
-      setDismissError(getErrorMessage(error));
     }
   };
 
@@ -156,7 +151,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
             ) : null}
             {spec?.description ? (
               <StackItem>
-                <p style={{ whiteSpace: 'pre-wrap' }}>{spec.description}</p>
+                <p className="notification-description">{spec.description}</p>
               </StackItem>
             ) : null}
             <StackItem>
@@ -165,7 +160,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
                   <DescriptionListTerm>{t('Severity')}</DescriptionListTerm>
                   <DescriptionListDescription>
                     <Label color={presentation.color} isCompact>
-                      {t(presentation.labelKey)}
+                      {severityText(severity, t)}
                     </Label>
                   </DescriptionListDescription>
                 </DescriptionListGroup>
@@ -196,13 +191,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
                 {isAnnouncement ? (
                   <DescriptionListGroup>
                     <DescriptionListTerm>{t('Scope')}</DescriptionListTerm>
-                    <DescriptionListDescription>
-                      {scope === 'platform'
-                        ? t('Platform')
-                        : scope === 'tenant'
-                          ? t('Tenant')
-                          : '—'}
-                    </DescriptionListDescription>
+                    <DescriptionListDescription>{scope}</DescriptionListDescription>
                   </DescriptionListGroup>
                 ) : null}
                 {resourcePath ? (
@@ -217,11 +206,7 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
                           onClose();
                         }}
                       >
-                        {t('Open {{kind}}', {
-                          kind:
-                            (resourceKind && RESOURCE_KIND_LABEL[resourceKind]) ??
-                            t('related resource'),
-                        })}
+                        {resourceLinkText(resourceKind, t)}
                       </Button>
                     </DescriptionListDescription>
                   </DescriptionListGroup>
@@ -262,49 +247,20 @@ const NotificationDetailModal = ({ notification, onClose }: NotificationDetailMo
         </ModalFooter>
       </Modal>
       {confirmDismiss ? (
-        <Modal
-          variant="small"
-          isOpen
-          onClose={deleteResource.isPending ? undefined : () => setConfirmDismiss(false)}
-          aria-labelledby={detailModalIds.dismissConfirmTitle}
-        >
-          <ModalHeader
-            title={t('Dismiss notification?')}
-            titleIconVariant="warning"
-            labelId={detailModalIds.dismissConfirmTitle}
-          />
-          <ModalBody>
-            <Stack hasGutter>
-              <StackItem>
-                <p>{t('Dismiss this notification? It will be removed from your inbox.')}</p>
-              </StackItem>
-              {dismissError ? (
-                <StackItem>
-                  <Alert variant="danger" title={t('Failed to dismiss the notification')} isInline>
-                    {dismissError}
-                  </Alert>
-                </StackItem>
-              ) : null}
-            </Stack>
-          </ModalBody>
-          <ModalFooter>
-            <Button
-              variant="danger"
-              isDisabled={deleteResource.isPending}
-              isLoading={deleteResource.isPending}
-              onClick={dismiss}
-            >
-              {t('Dismiss')}
-            </Button>
-            <Button
-              variant="link"
-              isDisabled={deleteResource.isPending}
-              onClick={() => setConfirmDismiss(false)}
-            >
-              {t('Cancel')}
-            </Button>
-          </ModalFooter>
-        </Modal>
+        <DeleteResourceModal
+          resourceName={spec?.title ?? notification.id}
+          label={t('Dismiss this notification? It will be removed from your inbox.')}
+          errorLabel={t('Failed to dismiss the notification')}
+          title={t('Dismiss notification?')}
+          confirmLabel={t('Dismiss')}
+          mutation={deleteResource}
+          variables={{ id: notification.id }}
+          onClose={() => setConfirmDismiss(false)}
+          onSuccess={() => {
+            addToast({ title: t('Notification dismissed'), variant: 'success' });
+            onClose();
+          }}
+        />
       ) : null}
     </>
   );

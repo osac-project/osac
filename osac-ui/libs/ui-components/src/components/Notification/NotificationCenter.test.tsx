@@ -89,6 +89,8 @@ const tenantAnnouncement = create(NotificationSchema, {
   },
 });
 
+const clearAllRefetch = vi.fn();
+
 const mockLists = (items: unknown[], unreadTotal: number) => {
   vi.mocked(resourceApi.useListResource).mockImplementation(((
     _service: unknown,
@@ -103,12 +105,19 @@ const mockLists = (items: unknown[], unreadTotal: number) => {
       };
     }
     return {
-      data: { items, size: items.length, total: items.length },
+      data: { items: [], size: 0, total: 0 },
       isLoading: false,
       isPlaceholderData: false,
       error: undefined,
     };
   }) as never);
+  vi.mocked(resourceApi.useListAllResources).mockReturnValue({
+    data: { items, size: items.length, total: items.length },
+    refetch: clearAllRefetch,
+    isLoading: false,
+    isPlaceholderData: false,
+    error: undefined,
+  } as never);
 };
 
 const renderBell = (role?: UserRole) =>
@@ -134,7 +143,7 @@ describe('NotificationBell', () => {
   };
   const listAll = {
     data: undefined,
-    refetch: vi.fn(),
+    refetch: clearAllRefetch,
     isLoading: false,
   };
 

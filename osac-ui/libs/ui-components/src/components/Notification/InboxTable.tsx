@@ -4,9 +4,10 @@ import {
   Alert,
   Button,
   EmptyState,
+  EmptyStateActions,
   EmptyStateBody,
+  EmptyStateFooter,
   Flex,
-  Icon,
   Label,
   Modal,
   ModalBody,
@@ -20,8 +21,6 @@ import {
   ToolbarGroup,
   ToolbarItem,
   ToolbarToggleGroup,
-  Tooltip,
-  Truncate,
 } from '@patternfly/react-core';
 import InboxIcon from '@patternfly/react-icons/dist/esm/icons/inbox-icon';
 import RhUiFilterFillIcon from '@patternfly/react-icons/dist/esm/icons/rh-ui-filter-fill-icon';
@@ -44,7 +43,6 @@ import {
   UNREAD_INBOX_FILTER,
   notificationsListFilter,
 } from '@osac/ui-components/api/v1/notifications';
-import { severityPresentation } from '@osac/ui-components/components/Notification/severity';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import ListPageToolbar from '@osac/ui-components/components/Page/ListPageToolbar';
 import DebounceSearchInput from '@osac/ui-components/components/Primitives/DebounceSearchInput';
@@ -52,6 +50,7 @@ import MultiSelectFilter, {
   type FilterOption,
 } from '@osac/ui-components/components/Primitives/MultiSelectFilter';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
+import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import QuotaActionsMenu, {
   type QuotaAction,
 } from '@osac/ui-components/components/Quota/shared/QuotaActionsMenu';
@@ -66,7 +65,9 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import NotificationDetailModal, { SEVERITY_ICON, canDismiss } from './NotificationDetailModal';
+import NotificationDetailModal, { canDismiss } from './NotificationDetailModal';
+import SeverityLabel from './SeverityLabel';
+import { sortNewestFirst } from './sort';
 
 const PAGE_SIZE = 10;
 
@@ -88,14 +89,6 @@ const STATE_FILTER_TO_ENUM: Record<StateFilterValue, NotificationState> = {
   unread: NotificationState.UNREAD,
   read: NotificationState.READ,
 };
-
-const createdMs = (notification: Notification): number => {
-  const seconds = notification.metadata?.creationTimestamp?.seconds;
-  return seconds === undefined ? 0 : Number(seconds) * 1000;
-};
-
-const sortNewestFirst = (items: readonly Notification[]): Notification[] =>
-  [...items].sort((a, b) => createdMs(b) - createdMs(a));
 
 const InboxTable = () => {
   const { t } = useTranslation();
@@ -126,26 +119,26 @@ const InboxTable = () => {
     state: stateFilter,
     search: search || undefined,
   });
-  const markAllFilter = filter ? `(${UNREAD_INBOX_FILTER}) && (${filter})` : UNREAD_INBOX_FILTER;
-
-  const { data, isLoading, isPlaceholderData, error } = useListResource(Notifications, {
-    offset: (page - 1) * PAGE_SIZE,
-    limit: PAGE_SIZE,
-    filter,
-  });
+  const { data, isLoading, isPlaceholderData, error } = useListAllResources(Notifications, filter);
   const { data: unreadData, isLoading: unreadLoading } = useListResource(Notifications, {
-    filter: markAllFilter,
+    filter: UNREAD_INBOX_FILTER,
     limit: 1,
   });
-  const markAllQuery = useListAllResources(Notifications, markAllFilter, { enabled: false });
+  const markAllQuery = useListAllResources(Notifications, UNREAD_INBOX_FILTER, {
+    enabled: false,
+  });
   const updateResource = useUpdateResource(Notifications);
   const deleteResource = useDeleteResource(Notifications);
 
   const rows = useMemo(() => sortNewestFirst(data?.items ?? []), [data?.items]);
-  const total = data?.total ?? 0;
+  const total = rows.length;
   const unreadCount = unreadData?.total ?? 0;
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const currentPage = Math.min(page, lastPage);
+  const pageItems = useMemo(
+    () => rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [rows, currentPage],
+  );
 
   useEffect(() => {
     setPage(1);
@@ -306,9 +299,13 @@ const InboxTable = () => {
                 <EmptyStateBody>
                   {t('Try a different severity, state, or search term.')}
                 </EmptyStateBody>
-                <Button variant="link" onClick={clearAllFilters}>
-                  {t('Clear filters')}
-                </Button>
+                <EmptyStateFooter>
+                  <EmptyStateActions>
+                    <Button variant="link" onClick={clearAllFilters}>
+                      {t('Clear filters')}
+                    </Button>
+                  </EmptyStateActions>
+                </EmptyStateFooter>
               </EmptyState>
             ) : (
               <EmptyState icon={InboxIcon} titleText={t('No notifications yet')} headingLevel="h2">
@@ -329,11 +326,8 @@ const InboxTable = () => {
                 </Tr>
               </Thead>
               <Tbody>
-                {rows.map((notification) => {
+                {pageItems.map((notification) => {
                   const spec = notification.spec;
-                  const severity = spec?.severity ?? NotificationSeverity.UNSPECIFIED;
-                  const presentation = severityPresentation[severity];
-                  const SeverityIcon = SEVERITY_ICON[severity];
                   const isInbox = spec?.kind === NotificationKind.EVENT;
                   const isUnread = isInbox && spec?.state === NotificationState.UNREAD;
                   const source =
@@ -366,17 +360,7 @@ const InboxTable = () => {
                   return (
                     <Tr key={notification.id}>
                       <Td dataLabel={t('Severity')}>
-                        <Flex
-                          alignItems={{ default: 'alignItemsCenter' }}
-                          gap={{ default: 'gapSm' }}
-                        >
-                          <Icon status={presentation.iconStatus} isInline>
-                            <SeverityIcon aria-hidden />
-                          </Icon>
-                          <Label color={presentation.color} isCompact>
-                            {t(presentation.labelKey)}
-                          </Label>
-                        </Flex>
+                        <SeverityLabel severity={spec?.severity} />
                       </Td>
                       <Td dataLabel={t('Title')}>
                         <Flex
@@ -388,7 +372,14 @@ const InboxTable = () => {
                             isInline
                             onClick={() => setDetailTarget(notification)}
                           >
-                            {isUnread ? <strong>{spec?.title}</strong> : (spec?.title ?? '—')}
+                            {isUnread ? (
+                              <>
+                                <strong>{spec?.title}</strong>
+                                <span className="pf-v6-screen-reader">{t('Unread')}</span>
+                              </>
+                            ) : (
+                              (spec?.title ?? '—')
+                            )}
                           </Button>
                           {spec?.kind === NotificationKind.ANNOUNCEMENT ? (
                             <Label color="purple" isCompact>
@@ -398,13 +389,7 @@ const InboxTable = () => {
                         </Flex>
                       </Td>
                       <Td dataLabel={t('Source')}>
-                        {source ? (
-                          <Tooltip content={source}>
-                            <Truncate content={source} maxCharsDisplayed={32} />
-                          </Tooltip>
-                        ) : (
-                          '—'
-                        )}
+                        {source ? <TruncatedText content={source} maxCharsDisplayed={32} /> : '—'}
                       </Td>
                       <Td dataLabel={t('Created')}>
                         <Timestamp value={notification.metadata?.creationTimestamp} />
@@ -412,7 +397,7 @@ const InboxTable = () => {
                       <Td dataLabel={t('Actions')} isActionCell>
                         <QuotaActionsMenu
                           ariaLabel={t('Actions for {{title}}', {
-                            title: spec?.title ?? notification.id,
+                            title: spec?.title ?? t('Notification'),
                           })}
                           actions={actions}
                         />
@@ -444,7 +429,7 @@ const InboxTable = () => {
       ) : null}
       {dismissTarget ? (
         <DeleteResourceModal
-          resourceName={dismissTarget.spec?.title ?? dismissTarget.id}
+          resourceName={dismissTarget.spec?.title ?? t('Notification')}
           title={t('Dismiss notification?')}
           label={t('This removes the notification from your inbox.')}
           errorLabel={t('Failed to dismiss the notification')}

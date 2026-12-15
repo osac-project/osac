@@ -1,10 +1,9 @@
 import {
+  type Notification,
   NotificationKind,
-  NotificationScope,
+  type NotificationObjectReference,
   NotificationSeverity,
   NotificationState,
-  type Notification,
-  type NotificationObjectReference,
   type NotificationSubscriptionDelivery,
 } from '@osac/types';
 
@@ -12,7 +11,7 @@ import { type CelFilter, cel } from '../cel';
 
 export const ANNOUNCEMENT_TYPE_BROADCAST = 'osac.notification.announcement.broadcast';
 
-export type NotificationsListFilterCriteria = {
+type NotificationsListFilterCriteria = {
   kind?: NotificationKind;
   severity?: NotificationSeverity[];
   state?: NotificationState[];
@@ -22,8 +21,9 @@ export type NotificationsListFilterCriteria = {
 /**
  * Builds one CEL filter string for the public Notifications List RPC, or
  * undefined when no criteria are given (the server default filter applies).
- * Only the first page is meaningful; callers that want newest-first must sort
- * the returned page client-side by metadata.creation_timestamp desc.
+ * The list endpoint ignores the `order` request field and pages by internal
+ * id (uuid v7, i.e. creation order ascending); callers that want newest-first
+ * sort client-side instead.
  */
 export const notificationsListFilter = (
   criteria: NotificationsListFilterCriteria,
@@ -89,30 +89,21 @@ export const notificationResourcePath = (
   const object = ref?.object;
   switch (object?.case) {
     case 'cluster':
-      return object.value.id ? `/clusters/${object.value.id}` : undefined;
+      return object.value.id ? `/clusters/${encodeURIComponent(object.value.id)}` : undefined;
     case 'computeInstance':
-      return object.value.id ? `/vms/${object.value.id}` : undefined;
+      return object.value.id ? `/vms/${encodeURIComponent(object.value.id)}` : undefined;
     case 'bareMetalInstance':
-      return object.value.id ? `/bare-metal/${object.value.id}` : undefined;
+      return object.value.id ? `/bare-metal/${encodeURIComponent(object.value.id)}` : undefined;
     case 'subnet':
-      return object.value.id ? `/networking/subnets/${object.value.id}` : undefined;
+      return object.value.id
+        ? `/networking/subnets/${encodeURIComponent(object.value.id)}`
+        : undefined;
     case 'virtualNetwork':
-      return object.value.id ? `/networking/virtual-networks/${object.value.id}` : undefined;
+      return object.value.id
+        ? `/networking/virtual-networks/${encodeURIComponent(object.value.id)}`
+        : undefined;
     case 'externalIp':
       return '/networking/external-ips';
-    default:
-      return undefined;
-  }
-};
-
-export const announcementScopeLabel = (
-  scope: NotificationScope | undefined,
-): 'platform' | 'tenant' | undefined => {
-  switch (scope) {
-    case NotificationScope.PLATFORM:
-      return 'platform';
-    case NotificationScope.TENANT:
-      return 'tenant';
     default:
       return undefined;
   }

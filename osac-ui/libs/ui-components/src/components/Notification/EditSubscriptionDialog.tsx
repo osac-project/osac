@@ -14,36 +14,27 @@ import { Formik } from 'formik';
 import * as Yup from 'yup';
 
 import {
+  type NotificationSubscription,
   NotificationSubscriptionChannelType,
   NotificationSubscriptions,
-  type NotificationSubscription,
 } from '@osac/types';
 import { useUpdateResource } from '@osac/ui-components/api/use-resource';
-import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaField';
 import TextField from '@osac/ui-components/components/Form/base/TextField';
+import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
+
+import { isValidWebhookUrl } from './webhookUrl';
+
+/** Server-side cap on the subscription filter (see private_notification_subscriptions_server.go). */
+const MAX_FILTER_LENGTH = 2048;
 
 interface EditSubscriptionDialogProps {
   subscription: NotificationSubscription;
   onClose: () => void;
 }
-
-/** Duplicated in NotificationSubscriptionWizard; keep the two copies in sync. */
-const isValidWebhookUrl = (value: string | undefined): boolean => {
-  const trimmed = value?.trim() ?? '';
-  if (!trimmed) {
-    return false;
-  }
-  try {
-    const url = new URL(trimmed);
-    return url.protocol === 'https:' && url.hostname.length > 0;
-  } catch {
-    return false;
-  }
-};
 
 const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialogProps) => {
   const { t } = useTranslation();
@@ -56,7 +47,12 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
         target: Yup.string()
           .required(t('Webhook URL is required'))
           .test('https-url', t('Enter a valid https URL.'), isValidWebhookUrl),
-        filter: Yup.string().trim().required(t('Filter is required')),
+        filter: Yup.string()
+          .trim()
+          .required(t('Filter is required'))
+          .max(MAX_FILTER_LENGTH, ({ max }) =>
+            t('Filter must be at most {{max}} characters.', { max }),
+          ),
       }),
     [t],
   );
@@ -88,9 +84,9 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
                     type:
                       subscription.spec?.channel?.type ??
                       NotificationSubscriptionChannelType.WEBHOOK,
-                    target: values.target.trim(),
+                    target: values.target,
                   },
-                  filter: values.filter.trim(),
+                  filter: values.filter,
                 },
               },
               updateMask: { paths: ['spec.channel.target', 'spec.filter'] },
@@ -122,13 +118,19 @@ const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialo
                       fieldId="edit-subscription-filter"
                       isRequired
                       rows={4}
-                      helperText={t('CEL expression over a notification, for example this.spec.severity in [2, 3].')}
+                      helperText={t(
+                        'CEL expression over a notification, for example this.spec.severity in [2, 3].',
+                      )}
                     />
                   </OsacForm>
                 </StackItem>
                 {updateSubscription.error ? (
                   <StackItem>
-                    <Alert variant="danger" isInline title={t('Failed to update the notification rule')}>
+                    <Alert
+                      variant="danger"
+                      isInline
+                      title={t('Failed to update the notification rule')}
+                    >
                       {getErrorMessage(updateSubscription.error)}
                     </Alert>
                   </StackItem>

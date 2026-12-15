@@ -4,6 +4,7 @@ import {
   Button,
   CodeBlock,
   CodeBlockCode,
+  Content,
   Label,
   Modal,
   ModalBody,
@@ -11,7 +12,6 @@ import {
   ModalHeader,
   Stack,
   StackItem,
-  Content,
 } from '@patternfly/react-core';
 import CheckIcon from '@patternfly/react-icons/dist/esm/icons/check-icon';
 import CopyIcon from '@patternfly/react-icons/dist/esm/icons/copy-icon';

@@ -1,14 +1,10 @@
 import { create } from '@bufbuild/protobuf';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import userEvent from '@testing-library/user-event';
-
-import {
-  type NotificationSubscription,
-  NotificationSubscriptionChannelType,
-  NotificationSubscriptionSchema,
-} from '@osac/types';
-import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { NotificationSubscriptionChannelType, NotificationSubscriptionSchema } from '@osac/types';
+import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import EditSubscriptionDialog from './EditSubscriptionDialog';
 import * as resourceApi from '../../api/use-resource';
@@ -29,7 +25,7 @@ const subscription = create(NotificationSubscriptionSchema, {
     filter: 'this.spec.severity in [2, 3]',
     paused: false,
   },
-}) as NotificationSubscription;
+});
 
 describe('EditSubscriptionDialog', () => {
   const updateRequest = { mutateAsync: vi.fn(), isPending: false, error: null };
@@ -74,7 +70,10 @@ describe('EditSubscriptionDialog', () => {
       object: {
         id: 'sub-1',
         spec: {
-          channel: { type: NotificationSubscriptionChannelType.WEBHOOK, target: 'https://hooks.example.com/def' },
+          channel: {
+            type: NotificationSubscriptionChannelType.WEBHOOK,
+            target: 'https://hooks.example.com/def',
+          },
           filter: 'this.spec.severity in [2, 3]',
         },
       },

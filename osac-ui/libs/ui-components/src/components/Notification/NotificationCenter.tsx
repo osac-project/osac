@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Alert,
@@ -41,29 +41,23 @@ import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import QuotaActionsMenu, {
   type QuotaAction,
 } from '@osac/ui-components/components/Quota/shared/QuotaActionsMenu';
+import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useSession } from '@osac/ui-components/hooks/use-session';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
 import NotificationDetailModal, {
-  SEVERITY_ICON,
   canDismiss,
   canDismissAnnouncement,
 } from './NotificationDetailModal';
+import { SEVERITY_ICON } from './severityIcon';
+import { sortNewestFirst } from './sort';
 import { timeAgo } from './timeAgo';
 
 import './NotificationCenter.css';
 
 const SECTION_LIMIT = 10;
-
-const createdMs = (notification: Notification): number => {
-  const seconds = notification.metadata?.creationTimestamp?.seconds;
-  return seconds === undefined ? 0 : Number(seconds) * 1000;
-};
-
-const sortNewestFirst = (items: readonly Notification[]): Notification[] =>
-  [...items].sort((a, b) => createdMs(b) - createdMs(a));
 
 interface NotificationCenterProps {
   onClose: () => void;
@@ -82,11 +76,10 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
   const [clearAllPending, setClearAllPending] = useState(false);
   const [markAllError, setMarkAllError] = useState<string>();
   const [clearAllError, setClearAllError] = useState<string>();
-  const [dismissError, setDismissError] = useState<string>();
 
-  const { data, isLoading, isPlaceholderData, error } = useListResource(Notifications, {
-    limit: 50,
-  });
+  const panelRef = useRef<HTMLElement>(null);
+
+  const { data, isLoading, isPlaceholderData, error } = useListAllResources(Notifications);
   const { data: unreadData, isLoading: unreadLoading } = useListResource(Notifications, {
     filter: UNREAD_INBOX_FILTER,
     limit: 1,
@@ -114,13 +107,41 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
     detailTarget !== undefined || dismissTarget !== undefined || markAllOpen || clearAllOpen;
 
   useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const panel = panelRef.current;
+    panel?.focus();
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !hasOpenOverlay) {
         onClose();
+        return;
+      }
+      if (event.key !== 'Tab' || !panel) {
+        return;
+      }
+      // Minimal focus trap: keep Tab cycling inside the panel.
+      const focusable = panel.querySelectorAll<HTMLElement>(
+        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      );
+      if (focusable.length === 0) {
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      previouslyFocused?.focus?.();
+    };
   }, [hasOpenOverlay, onClose]);
 
   const viewAll = () => {
@@ -231,7 +252,10 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
             succeeded: results.length - failures.length,
             failed: failures.length,
           }),
-          description: getErrorMessage(failures[0].reason),
+          description:
+            skipped > 0
+              ? `${getErrorMessage(failures[0].reason)} ${t('{{count}} announcements you cannot dismiss were kept.', { count: skipped })}`
+              : getErrorMessage(failures[0].reason),
         });
       }
       setClearAllOpen(false);
@@ -239,20 +263,6 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
       setClearAllError(getErrorMessage(clearAllFailure));
     } finally {
       setClearAllPending(false);
-    }
-  };
-
-  const dismiss = async () => {
-    if (!dismissTarget) {
-      return;
-    }
-    setDismissError(undefined);
-    try {
-      await deleteResource.mutateAsync({ id: dismissTarget.id });
-      addToast({ title: t('Notification dismissed'), variant: 'success' });
-      setDismissTarget(undefined);
-    } catch (dismissFailure) {
-      setDismissError(getErrorMessage(dismissFailure));
     }
   };
 
@@ -313,7 +323,7 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
             <span className="notification-center-item-description">{spec.description}</span>
           ) : null}
           <span className="notification-center-item-meta">
-            <span>{timeAgo(notification.metadata?.creationTimestamp)}</span>
+            <span>{timeAgo(notification.metadata?.creationTimestamp, new Date(), t)}</span>
             {isAnnouncement ? (
               <Label color="purple" isCompact>
                 {t('Announcement')}
@@ -336,7 +346,7 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
         {isUnread ? <span className="notification-center-unread-dot" aria-hidden="true" /> : null}
         <QuotaActionsMenu
           ariaLabel={t('Actions for {{title}}', {
-            title: spec?.title ?? notification.id,
+            title: spec?.title ?? t('Notification'),
           })}
           actions={actions}
         />
@@ -362,7 +372,14 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
   return (
     <>
       <div className="notification-center-backdrop" aria-hidden="true" onClick={onClose} />
-      <aside role="dialog" aria-label={t('Notifications')} className="notification-center-panel">
+      <aside
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('Notifications')}
+        className="notification-center-panel"
+        tabIndex={-1}
+      >
         <header className="notification-center-header">
           <div>
             <Content component="h2">{t('Notifications')}</Content>
@@ -414,49 +431,20 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
         />
       ) : null}
       {dismissTarget ? (
-        <Modal
-          variant="small"
-          isOpen
-          onClose={deleteResource.isPending ? undefined : () => setDismissTarget(undefined)}
-          aria-labelledby="notification-center-dismiss-title"
-        >
-          <ModalHeader
-            title={t('Dismiss notification?')}
-            titleIconVariant="warning"
-            labelId="notification-center-dismiss-title"
-          />
-          <ModalBody>
-            <Stack hasGutter>
-              <StackItem>
-                <p>{t('Dismiss this notification? It will be removed from your inbox.')}</p>
-              </StackItem>
-              {dismissError ? (
-                <StackItem>
-                  <Alert variant="danger" title={t('Failed to dismiss the notification')} isInline>
-                    {dismissError}
-                  </Alert>
-                </StackItem>
-              ) : null}
-            </Stack>
-          </ModalBody>
-          <ModalFooter>
-            <Button
-              variant="danger"
-              isDisabled={deleteResource.isPending}
-              isLoading={deleteResource.isPending}
-              onClick={dismiss}
-            >
-              {t('Dismiss')}
-            </Button>
-            <Button
-              variant="link"
-              isDisabled={deleteResource.isPending}
-              onClick={() => setDismissTarget(undefined)}
-            >
-              {t('Cancel')}
-            </Button>
-          </ModalFooter>
-        </Modal>
+        <DeleteResourceModal
+          resourceName={dismissTarget.spec?.title ?? t('Notification')}
+          label={t('Dismiss this notification? It will be removed from your inbox.')}
+          errorLabel={t('Failed to dismiss the notification')}
+          title={t('Dismiss notification?')}
+          confirmLabel={t('Dismiss')}
+          mutation={deleteResource}
+          variables={{ id: dismissTarget.id }}
+          onClose={() => setDismissTarget(undefined)}
+          onSuccess={() => {
+            addToast({ title: t('Notification dismissed'), variant: 'success' });
+            setDismissTarget(undefined);
+          }}
+        />
       ) : null}
       {markAllOpen ? (
         <Modal
@@ -529,7 +517,7 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
               </StackItem>
               {clearAllError ? (
                 <StackItem>
-                  <Alert variant="danger" title={t('Failed to dismiss notifications')} isInline>
+                  <Alert variant="danger" title={t('Failed to load notifications')} isInline>
                     {clearAllError}
                   </Alert>
                 </StackItem>

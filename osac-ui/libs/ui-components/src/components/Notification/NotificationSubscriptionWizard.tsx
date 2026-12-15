@@ -20,11 +20,11 @@ import {
   Wizard,
   WizardStep,
 } from '@patternfly/react-core';
+import BoltIcon from '@patternfly/react-icons/dist/esm/icons/bolt-icon';
 import { Formik, useFormikContext } from 'formik';
 import type { FormikErrors } from 'formik';
 import type { TFunction } from 'i18next';
 import * as Yup from 'yup';
-import BoltIcon from '@patternfly/react-icons/dist/esm/icons/bolt-icon';
 
 import {
   NotificationSeverity,
@@ -33,17 +33,21 @@ import {
 } from '@osac/types';
 import { useCreateResource } from '@osac/ui-components/api/use-resource';
 import { severityInFilter } from '@osac/ui-components/api/v1/notifications';
-import { CheckboxField } from '@osac/ui-components/components/Form/CheckboxField';
-import { FieldValidationProvider, useFieldValidation } from '@osac/ui-components/components/Form/FieldValidationContext';
-import LeaveFormConfirmation from '@osac/ui-components/components/Form/LeaveFormConfirmation';
-import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaField';
 import TextField from '@osac/ui-components/components/Form/base/TextField';
+import { CheckboxField } from '@osac/ui-components/components/Form/CheckboxField';
+import {
+  FieldValidationProvider,
+  useFieldValidation,
+} from '@osac/ui-components/components/Form/FieldValidationContext';
+import LeaveFormConfirmation from '@osac/ui-components/components/Form/LeaveFormConfirmation';
+import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { OSACWizardFooter } from '@osac/ui-components/components/Wizard/OSACWizardFooter';
-import { resourceNameSchema } from '@osac/ui-components/validation/resource-name';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+import { resourceNameSchema } from '@osac/ui-components/validation/resource-name';
 
 import SigningSecretDialog from './SigningSecretDialog';
+import { isValidWebhookUrl } from './webhookUrl';
 
 interface SubscriptionWizardValues {
   name: string;
@@ -54,6 +58,9 @@ interface SubscriptionWizardValues {
   advancedFilter: string;
 }
 
+/** Server-side cap on the subscription filter (see private_notification_subscriptions_server.go). */
+const MAX_FILTER_LENGTH = 2048;
+
 const INITIAL_VALUES: SubscriptionWizardValues = {
   name: '',
   target: '',
@@ -61,20 +68,6 @@ const INITIAL_VALUES: SubscriptionWizardValues = {
   severityWarning: false,
   severityCritical: false,
   advancedFilter: '',
-};
-
-/** Duplicated in EditSubscriptionDialog; keep the two copies in sync. */
-const isValidWebhookUrl = (value: string | undefined): boolean => {
-  const trimmed = value?.trim() ?? '';
-  if (!trimmed) {
-    return false;
-  }
-  try {
-    const url = new URL(trimmed);
-    return url.protocol === 'https:' && url.hostname.length > 0;
-  } catch {
-    return false;
-  }
 };
 
 const selectedSeverities = (values: SubscriptionWizardValues): NotificationSeverity[] => {
@@ -91,21 +84,21 @@ const selectedSeverities = (values: SubscriptionWizardValues): NotificationSever
   return severities;
 };
 
-/** The API requires a non-empty filter. An empty selection means match everything. */
+/**
+ * Composes the filter the server stores on the subscription. The Match step
+ * requires at least one severity or an advanced filter, so reaching neither is
+ * a bug in the wizard, not a state to paper over.
+ */
 const composeSubscriptionFilter = (values: SubscriptionWizardValues): string => {
   const advanced = values.advancedFilter.trim();
   if (advanced) {
     return advanced;
   }
   const selected = selectedSeverities(values);
-  if (selected.length > 0) {
-    return severityInFilter(selected);
+  if (selected.length === 0) {
+    throw new Error('composeSubscriptionFilter called with no severities and no advanced filter');
   }
-  return severityInFilter([
-    NotificationSeverity.INFO,
-    NotificationSeverity.WARNING,
-    NotificationSeverity.CRITICAL,
-  ]);
+  return severityInFilter(selected);
 };
 
 const matchSummary = (values: SubscriptionWizardValues, t: TFunction): string => {
@@ -135,7 +128,11 @@ const getSubscriptionWizardSchema = (t: TFunction) =>
     severityInfo: Yup.boolean().required(),
     severityWarning: Yup.boolean().required(),
     severityCritical: Yup.boolean().required(),
-    advancedFilter: Yup.string().default(''),
+    advancedFilter: Yup.string()
+      .default('')
+      .max(MAX_FILTER_LENGTH, ({ max }) =>
+        t('Filter must be at most {{max}} characters.', { max }),
+      ),
   }).test(
     'match-requirement',
     t('Select at least one severity or provide an advanced filter.'),
@@ -186,7 +183,7 @@ const DetailsStep = () => {
         <Content component="p">{t('Enter a name and a webhook destination for the rule.')}</Content>
       </StackItem>
       <StackItem>
-        <FormGroup label={t('Channel')} fieldId="subscription-channel" isRequired>
+        <FormGroup label={t('Channel')} fieldId="subscription-channel-webhook" isRequired>
           <Card id="subscription-channel-webhook" isCompact isSelected isDisabled>
             <CardBody>
               <Flex direction={{ default: 'column' }} gap={{ default: 'gapSm' }}>
@@ -315,6 +312,7 @@ const NotificationSubscriptionWizard = () => {
   const navigate = useNavigate();
   const [currentStep, setCurrentStep] = useState<string>('details');
   const [signingSecret, setSigningSecret] = useState<string>();
+  const [submitError, setSubmitError] = useState<string>();
 
   const {
     mutateAsync: createSubscription,
@@ -324,10 +322,8 @@ const NotificationSubscriptionWizard = () => {
 
   const validationSchema = useMemo(() => getSubscriptionWizardSchema(t), [t]);
 
-  if (signingSecret !== undefined) {
-    return (
-      <SigningSecretDialog secret={signingSecret} onDone={() => navigate('/notifications')} />
-    );
+  if (signingSecret) {
+    return <SigningSecretDialog secret={signingSecret} onDone={() => navigate('/notifications')} />;
   }
 
   return (
@@ -349,15 +345,34 @@ const NotificationSubscriptionWizard = () => {
               },
             },
           });
+          if (!created.signingSecret) {
+            setSubmitError(t('The server did not return a signing secret for this rule.'));
+            return;
+          }
           setSigningSecret(created.signingSecret);
-        } catch {
-          // The footer alert shows the mutation error.
+        } catch (mutationError) {
+          // The footer alert shows the mutation error. A throw here means the
+          // request never reached the server; say so explicitly.
+          setSubmitError(
+            mutationError instanceof Error
+              ? mutationError.message
+              : t('The subscription could not be created.'),
+          );
         }
       }}
     >
       <FieldValidationProvider>
         <LeaveFormConfirmation />
-        <PageSection hasBodyWrapper={false} type={PageSectionTypes.wizard} aria-label={t('Create notification rule')}>
+        {submitError ? (
+          <PageSection hasBodyWrapper={false}>
+            <Alert variant="danger" isInline title={submitError} role="alert" />
+          </PageSection>
+        ) : null}
+        <PageSection
+          hasBodyWrapper={false}
+          type={PageSectionTypes.wizard}
+          aria-label={t('Create notification rule')}
+        >
           <Wizard
             navAriaLabel={t('Notification rule steps')}
             isVisitRequired

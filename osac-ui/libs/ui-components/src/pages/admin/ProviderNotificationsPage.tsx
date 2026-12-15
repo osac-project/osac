@@ -38,8 +38,16 @@ const ProviderNotificationsPage = () => {
             aria-label={t('Provider notifications')}
             role="region"
           >
-            <Tab eventKey="inbox" title={<TabTitleText>{t('Inbox')}</TabTitleText>} />
-            <Tab eventKey="broadcasts" title={<TabTitleText>{t('Broadcasts')}</TabTitleText>} />
+            <Tab
+              eventKey="inbox"
+              tabContentId="provider-notifications-tab-content"
+              title={<TabTitleText>{t('Inbox')}</TabTitleText>}
+            />
+            <Tab
+              eventKey="broadcasts"
+              tabContentId="provider-notifications-tab-content"
+              title={<TabTitleText>{t('Broadcasts')}</TabTitleText>}
+            />
           </Tabs>
         </StackItem>
         <StackItem>

@@ -11,16 +11,17 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import type { TFunction } from 'i18next';
 
 import {
+  type NotificationSubscription,
   NotificationSubscriptionDeliveries,
   NotificationSubscriptionDeliveryState,
-  type NotificationSubscription,
-  type NotificationSubscriptionDelivery,
 } from '@osac/types';
-import { useListResource } from '@osac/ui-components/api/use-resource';
+import { useListAllResources } from '@osac/ui-components/api/use-resource';
 import { subscriptionDeliveriesFilter } from '@osac/ui-components/api/v1/notifications';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import { Timestamp } from '@osac/ui-components/components/Primitives/Timestamp';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+
+import { sortNewestFirst } from './sort';
 
 const DELIVERY_LIMIT = 20;
 
@@ -47,37 +48,30 @@ interface NotificationDeliveriesModalProps {
   onClose: () => void;
 }
 
-const byCreationTimestampDesc = (
-  a: NotificationSubscriptionDelivery,
-  b: NotificationSubscriptionDelivery,
-) => {
-  const aSeconds = a.metadata?.creationTimestamp?.seconds ?? 0n;
-  const bSeconds = b.metadata?.creationTimestamp?.seconds ?? 0n;
-  if (aSeconds === bSeconds) {
-    return (b.metadata?.creationTimestamp?.nanos ?? 0) - (a.metadata?.creationTimestamp?.nanos ?? 0);
-  }
-  return aSeconds > bSeconds ? -1 : 1;
-};
-
 const NotificationDeliveriesModal = ({
   subscription,
   onClose,
 }: NotificationDeliveriesModalProps) => {
   const { t } = useTranslation();
-  const name = subscription.metadata?.name ?? subscription.id;
+  const name = subscription.metadata?.name ?? t('Notification rule');
 
-  const { data, isLoading, error } = useListResource(NotificationSubscriptionDeliveries, {
-    filter: subscriptionDeliveriesFilter(subscription.id),
-    limit: DELIVERY_LIMIT,
-  });
+  const { data, isLoading, error } = useListAllResources(
+    NotificationSubscriptionDeliveries,
+    subscriptionDeliveriesFilter(subscription.id),
+  );
 
   const deliveries = useMemo(
-    () => [...(data?.items ?? [])].sort(byCreationTimestampDesc),
+    () => sortNewestFirst(data?.items ?? []).slice(0, DELIVERY_LIMIT),
     [data?.items],
   );
 
   return (
-    <Modal variant="large" isOpen onClose={onClose} aria-label={t('Deliveries — {{name}}', { name })}>
+    <Modal
+      variant="large"
+      isOpen
+      onClose={onClose}
+      aria-label={t('Deliveries — {{name}}', { name })}
+    >
       <ModalHeader title={t('Deliveries — {{name}}', { name })} />
       <ModalBody>
         <ListPageBody isLoading={isLoading} error={error}>
@@ -92,11 +86,7 @@ const NotificationDeliveriesModal = ({
               </EmptyStateBody>
             </EmptyState>
           ) : (
-            <Table
-              aria-label={t('Deliveries for {{name}}', { name })}
-              variant="compact"
-              borders
-            >
+            <Table aria-label={t('Deliveries for {{name}}', { name })} variant="compact" borders>
               <Thead>
                 <Tr>
                   <Th>{t('State')}</Th>

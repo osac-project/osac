@@ -1,9 +1,9 @@
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { fireEvent, render, screen } from '@testing-library/react';
+import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 import SigningSecretDialog from './SigningSecretDialog';
-import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
 
 describe('SigningSecretDialog', () => {
   const writeText = vi.fn();
@@ -54,9 +54,7 @@ describe('SigningSecretDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
 
-    expect(
-      await screen.findByText('Failed to copy the signing secret'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Failed to copy the signing secret')).toBeInTheDocument();
     expect(screen.getByText('clipboard denied')).toBeInTheDocument();
   });
 

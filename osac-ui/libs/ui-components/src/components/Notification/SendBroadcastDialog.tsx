@@ -20,11 +20,11 @@ import {
   NotificationSeverity,
   Notifications,
 } from '@osac/types';
-import { ANNOUNCEMENT_TYPE_BROADCAST } from '@osac/ui-components/api/v1/notifications';
 import { useCreateResource } from '@osac/ui-components/api/use-resource';
-import OsacForm from '@osac/ui-components/components/Form/OsacForm';
+import { ANNOUNCEMENT_TYPE_BROADCAST } from '@osac/ui-components/api/v1/notifications';
 import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaField';
 import TextField from '@osac/ui-components/components/Form/base/TextField';
+import OsacForm from '@osac/ui-components/components/Form/OsacForm';
 import { SelectField } from '@osac/ui-components/components/Form/SelectField';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
@@ -72,12 +72,7 @@ const SendBroadcastDialog = ({ onClose, onSent }: SendBroadcastDialogProps) => {
   );
 
   return (
-    <Modal
-      variant={ModalVariant.medium}
-      isOpen
-      onClose={onClose}
-      aria-label={t('Send broadcast')}
-    >
+    <Modal variant={ModalVariant.medium} isOpen onClose={onClose} aria-label={t('Send broadcast')}>
       <Formik<SendBroadcastValues>
         initialValues={initialValues}
         validationSchema={validationSchema}
@@ -110,9 +105,7 @@ const SendBroadcastDialog = ({ onClose, onSent }: SendBroadcastDialogProps) => {
               <Stack hasGutter>
                 <StackItem>
                   <Content component="p">
-                    {t(
-                      'Send a maintenance or system alert to every persona’s in-console inbox.',
-                    )}
+                    {t('Send a maintenance or system alert to every persona’s in-console inbox.')}
                   </Content>
                 </StackItem>
                 <StackItem>

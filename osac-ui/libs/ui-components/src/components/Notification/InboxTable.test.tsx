@@ -90,10 +90,9 @@ const tenantAnnouncement = create(NotificationSchema, {
 
 const ALL_ITEMS = [unreadEvent, readEvent, tenantAnnouncement];
 
-const mockList = (
-  items: typeof ALL_ITEMS,
-  { total, unreadTotal = 0 }: { total?: number; unreadTotal?: number } = {},
-) => {
+const markAllRefetch = vi.fn().mockResolvedValue({ data: { items: [unreadEvent] } });
+
+const mockList = (items: typeof ALL_ITEMS, { unreadTotal = 0 }: { unreadTotal?: number } = {}) => {
   vi.mocked(resourceApi.useListResource).mockImplementation(((
     _service: unknown,
     request?: { limit?: number },
@@ -107,12 +106,19 @@ const mockList = (
       };
     }
     return {
-      data: { items, size: items.length, total: total ?? items.length },
+      data: { items: [], size: 0, total: 0 },
       isLoading: false,
       isPlaceholderData: false,
       error: undefined,
     };
   }) as never);
+  vi.mocked(resourceApi.useListAllResources).mockReturnValue({
+    data: { items, size: items.length, total: items.length },
+    refetch: markAllRefetch,
+    isLoading: false,
+    isPlaceholderData: false,
+    error: undefined,
+  } as never);
 };
 
 const renderTable = (routerEntries?: string[]) =>
@@ -136,20 +142,15 @@ describe('InboxTable', () => {
     error: null,
     reset: vi.fn(),
   };
-  const listAll = {
-    data: undefined,
-    refetch: vi.fn().mockResolvedValue({ data: { items: [unreadEvent] } }),
-    isLoading: false,
-  };
 
   beforeEach(() => {
     vi.resetAllMocks();
     updateResource.mutateAsync.mockResolvedValue({});
     deleteResource.mutateAsync.mockResolvedValue({});
-    listAll.refetch.mockResolvedValue({ data: { items: [unreadEvent] } });
+    markAllRefetch.mockClear();
+    markAllRefetch.mockResolvedValue({ data: { items: [unreadEvent] } });
     vi.mocked(resourceApi.useUpdateResource).mockReturnValue(updateResource as never);
     vi.mocked(resourceApi.useDeleteResource).mockReturnValue(deleteResource as never);
-    vi.mocked(resourceApi.useListAllResources).mockReturnValue(listAll as never);
   });
 
   it('renders rows from fixtures with severity and source', () => {
@@ -199,13 +200,11 @@ describe('InboxTable', () => {
     await user.click(screen.getByRole('button', { name: 'Mark all as read' }));
 
     const dialog = await screen.findByRole('dialog');
-    expect(
-      within(dialog).getByText('Mark all 1 unread notification as read?'),
-    ).toBeInTheDocument();
+    expect(within(dialog).getByText('Mark all 1 unread notification as read?')).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));
 
-    expect(listAll.refetch).toHaveBeenCalled();
+    expect(markAllRefetch).toHaveBeenCalled();
     expect(updateResource.mutateAsync).toHaveBeenCalledWith({
       object: { id: 'notif-event-1', spec: { state: NotificationState.READ } },
       updateMask: { paths: ['spec.state'] },

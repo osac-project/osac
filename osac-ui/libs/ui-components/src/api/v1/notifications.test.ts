@@ -2,27 +2,25 @@ import { create } from '@bufbuild/protobuf';
 import { describe, expect, it } from 'vitest';
 
 import {
+  BareMetalInstanceReferenceSchema,
   ClusterReferenceSchema,
   ComputeInstanceReferenceSchema,
-  BareMetalInstanceReferenceSchema,
-  SubnetReferenceSchema,
-  VirtualNetworkReferenceSchema,
   ExternalIPReferenceSchema,
   NotificationKind,
+  type NotificationObjectReference,
   NotificationObjectReferenceSchema,
-  NotificationScope,
   NotificationSeverity,
   NotificationState,
-  type NotificationObjectReference,
+  SubnetReferenceSchema,
+  VirtualNetworkReferenceSchema,
 } from '@osac/types';
 
 import {
   ANNOUNCEMENT_LIST_FILTER,
   ANNOUNCEMENT_TYPE_BROADCAST,
   UNREAD_INBOX_FILTER,
-  announcementScopeLabel,
-  notificationsListFilter,
   notificationResourcePath,
+  notificationsListFilter,
   severityInFilter,
   subscriptionDeliveriesFilter,
 } from './notifications';
@@ -51,21 +49,9 @@ describe('notificationsListFilter', () => {
       { state: [NotificationState.UNREAD] },
       `this.spec.state in [${NotificationState.UNREAD}]`,
     ],
-    [
-      'search contains',
-      { search: 'quota' },
-      'this.spec.title.contains("quota")',
-    ],
-    [
-      'search is trimmed',
-      { search: '  quota  ' },
-      'this.spec.title.contains("quota")',
-    ],
-    [
-      'whitespace-only search is ignored',
-      { search: '   ' },
-      undefined,
-    ],
+    ['search contains', { search: 'quota' }, 'this.spec.title.contains("quota")'],
+    ['search is trimmed', { search: '  quota  ' }, 'this.spec.title.contains("quota")'],
+    ['whitespace-only search is ignored', { search: '   ' }, undefined],
     [
       'search escapes quotes and backslashes',
       { search: 'a"b\\c' },
@@ -96,17 +82,13 @@ describe('UNREAD_INBOX_FILTER', () => {
 
 describe('ANNOUNCEMENT_LIST_FILTER', () => {
   it('matches announcements exactly', () => {
-    expect(ANNOUNCEMENT_LIST_FILTER).toBe(
-      `this.spec.kind == ${NotificationKind.ANNOUNCEMENT}`,
-    );
+    expect(ANNOUNCEMENT_LIST_FILTER).toBe(`this.spec.kind == ${NotificationKind.ANNOUNCEMENT}`);
   });
 });
 
 describe('subscriptionDeliveriesFilter', () => {
   it('matches deliveries by subscription id', () => {
-    expect(subscriptionDeliveriesFilter('sub-123')).toBe(
-      'this.spec.subscription.id == "sub-123"',
-    );
+    expect(subscriptionDeliveriesFilter('sub-123')).toBe('this.spec.subscription.id == "sub-123"');
   });
 
   it('escapes quotes and backslashes in the id literal', () => {
@@ -145,7 +127,10 @@ describe('notificationResourcePath', () => {
   it('returns /vms/<id> for compute instance refs', () => {
     expect(
       notificationResourcePath(
-        ref({ case: 'computeInstance', value: create(ComputeInstanceReferenceSchema, { id: 'vm-1' }) }),
+        ref({
+          case: 'computeInstance',
+          value: create(ComputeInstanceReferenceSchema, { id: 'vm-1' }),
+        }),
       ),
     ).toBe('/vms/vm-1');
   });
@@ -202,20 +187,5 @@ describe('notificationResourcePath', () => {
         ref({ case: 'cluster', value: create(ClusterReferenceSchema, { id: '' }) }),
       ),
     ).toBeUndefined();
-  });
-});
-
-describe('announcementScopeLabel', () => {
-  it('maps PLATFORM to platform', () => {
-    expect(announcementScopeLabel(NotificationScope.PLATFORM)).toBe('platform');
-  });
-
-  it('maps TENANT to tenant', () => {
-    expect(announcementScopeLabel(NotificationScope.TENANT)).toBe('tenant');
-  });
-
-  it('returns undefined for unspecified and undefined scopes', () => {
-    expect(announcementScopeLabel(NotificationScope.UNSPECIFIED)).toBeUndefined();
-    expect(announcementScopeLabel(undefined)).toBeUndefined();
   });
 });

@@ -184,6 +184,9 @@ describe('NotificationDetailModal', () => {
 
     await user.click(within(dialog).getByRole('button', { name: 'Dismiss' }));
 
-    expect(deleteResource.mutateAsync).toHaveBeenCalledWith({ id: 'notif-event-1' });
+    expect(deleteResource.mutate).toHaveBeenCalledWith(
+      { id: 'notif-event-1' },
+      expect.objectContaining({ onSuccess: expect.any(Function) as unknown }) as unknown,
+    );
   });
 });

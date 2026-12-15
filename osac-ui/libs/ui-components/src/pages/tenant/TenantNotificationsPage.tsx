@@ -45,8 +45,16 @@ const TenantNotificationsPage = () => {
             aria-label={t('Tenant notifications')}
             role="region"
           >
-            <Tab eventKey="inbox" title={<TabTitleText>{t('Inbox')}</TabTitleText>} />
-            <Tab eventKey="rules" title={<TabTitleText>{t('Rules')}</TabTitleText>} />
+            <Tab
+              eventKey="inbox"
+              tabContentId="tenant-notifications-tab-content"
+              title={<TabTitleText>{t('Inbox')}</TabTitleText>}
+            />
+            <Tab
+              eventKey="rules"
+              tabContentId="tenant-notifications-tab-content"
+              title={<TabTitleText>{t('Rules')}</TabTitleText>}
+            />
           </Tabs>
         </StackItem>
         <StackItem>
@@ -58,7 +66,9 @@ const TenantNotificationsPage = () => {
           >
             <TabContentBody>
               {activeTab === 'inbox' ? <InboxTable /> : null}
-              {activeTab === 'rules' ? <NotificationSubscriptionsPanel readOnly={readOnly} /> : null}
+              {activeTab === 'rules' ? (
+                <NotificationSubscriptionsPanel readOnly={readOnly} />
+              ) : null}
             </TabContentBody>
           </TabContent>
         </StackItem>

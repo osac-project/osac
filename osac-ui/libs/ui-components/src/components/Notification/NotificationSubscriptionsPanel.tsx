@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Button,
   EmptyState,
+  EmptyStateActions,
   EmptyStateBody,
   EmptyStateFooter,
   Flex,
@@ -12,9 +13,9 @@ import {
   StackItem,
   Truncate,
 } from '@patternfly/react-core';
+import PlusIcon from '@patternfly/react-icons/dist/esm/icons/plus-icon';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import type { TFunction } from 'i18next';
-import PlusIcon from '@patternfly/react-icons/dist/esm/icons/plus-icon';
 
 import { type NotificationSubscription, NotificationSubscriptions } from '@osac/types';
 import {
@@ -42,12 +43,24 @@ interface NotificationSubscriptionsPanelProps {
 
 const statusLabel = (subscription: NotificationSubscription, t: TFunction) => {
   if (subscription.status?.autoPaused) {
-    return <Label color="red">{t('Auto-paused')}</Label>;
+    return (
+      <Label color="red" isCompact>
+        {t('Auto-paused')}
+      </Label>
+    );
   }
   if (subscription.spec?.paused) {
-    return <Label color="grey">{t('Paused')}</Label>;
+    return (
+      <Label color="grey" isCompact>
+        {t('Paused')}
+      </Label>
+    );
   }
-  return <Label color="green">{t('Active')}</Label>;
+  return (
+    <Label color="green" isCompact>
+      {t('Active')}
+    </Label>
+  );
 };
 
 const lastDeliveryLabel = (status: string | undefined) => {
@@ -55,15 +68,25 @@ const lastDeliveryLabel = (status: string | undefined) => {
     return <>—</>;
   }
   if (status === 'failed') {
-    return <Label color="red">{status}</Label>;
+    return (
+      <Label color="red" isCompact>
+        {status}
+      </Label>
+    );
   }
   if (status === 'delivered') {
-    return <Label color="green">{status}</Label>;
+    return (
+      <Label color="green" isCompact>
+        {status}
+      </Label>
+    );
   }
   return <>{status}</>;
 };
 
-const NotificationSubscriptionsPanel = ({ readOnly = false }: NotificationSubscriptionsPanelProps) => {
+const NotificationSubscriptionsPanel = ({
+  readOnly = false,
+}: NotificationSubscriptionsPanelProps) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { addToast } = useToast();
@@ -72,10 +95,10 @@ const NotificationSubscriptionsPanel = ({ readOnly = false }: NotificationSubscr
   const [deliveriesFor, setDeliveriesFor] = useState<NotificationSubscription>();
   const [deleting, setDeleting] = useState<NotificationSubscription>();
 
-  const { data, isLoading, isPlaceholderData, error } = useListResource(
-    NotificationSubscriptions,
-    { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE },
-  );
+  const { data, isLoading, isPlaceholderData, error } = useListResource(NotificationSubscriptions, {
+    limit: PAGE_SIZE,
+    offset: (page - 1) * PAGE_SIZE,
+  });
   const updateSubscription = useUpdateResource(NotificationSubscriptions);
   const deleteSubscription = useDeleteResource(NotificationSubscriptions);
 
@@ -114,7 +137,11 @@ const NotificationSubscriptionsPanel = ({ readOnly = false }: NotificationSubscr
 
   const createButton = readOnly ? null : (
     <Flex justifyContent={{ default: 'justifyContentFlexEnd' }}>
-      <Button variant="primary" icon={<PlusIcon />} onClick={() => navigate('/notifications/rules/create')}>
+      <Button
+        variant="primary"
+        icon={<PlusIcon />}
+        onClick={() => navigate('/notifications/rules/create')}
+      >
         {t('Create notification rule')}
       </Button>
     </Flex>
@@ -132,22 +159,20 @@ const NotificationSubscriptionsPanel = ({ readOnly = false }: NotificationSubscr
               </EmptyStateBody>
               {readOnly ? null : (
                 <EmptyStateFooter>
-                  <Button
-                    variant="primary"
-                    icon={<PlusIcon />}
-                    onClick={() => navigate('/notifications/rules/create')}
-                  >
-                    {t('Create notification rule')}
-                  </Button>
+                  <EmptyStateActions>
+                    <Button
+                      variant="primary"
+                      icon={<PlusIcon />}
+                      onClick={() => navigate('/notifications/rules/create')}
+                    >
+                      {t('Create notification rule')}
+                    </Button>
+                  </EmptyStateActions>
                 </EmptyStateFooter>
               )}
             </EmptyState>
           ) : (
-            <Table
-              aria-label={t('Notification rules')}
-              variant="compact"
-              borders
-            >
+            <Table aria-label={t('Notification rules')} variant="compact" borders>
               <Thead>
                 <Tr>
                   <Th>{t('Name')}</Th>
@@ -189,7 +214,9 @@ const NotificationSubscriptionsPanel = ({ readOnly = false }: NotificationSubscr
                   }
                   return (
                     <Tr key={subscription.id}>
-                      <Td dataLabel={t('Name')}>{subscription.metadata?.name ?? subscription.id}</Td>
+                      <Td dataLabel={t('Name')}>
+                        {subscription.metadata?.name ?? t('Notification rule')}
+                      </Td>
                       <Td dataLabel={t('Status')}>{statusLabel(subscription, t)}</Td>
                       <Td dataLabel={t('Target')} modifier="truncate">
                         <code title={target}>
@@ -207,7 +234,7 @@ const NotificationSubscriptionsPanel = ({ readOnly = false }: NotificationSubscr
                       <Td dataLabel={t('Actions')} isActionCell>
                         <QuotaActionsMenu
                           ariaLabel={t('Actions for {{name}}', {
-                            name: subscription.metadata?.name ?? subscription.id,
+                            name: subscription.metadata?.name ?? t('Notification rule'),
                           })}
                           actions={actions}
                         />
@@ -232,10 +259,7 @@ const NotificationSubscriptionsPanel = ({ readOnly = false }: NotificationSubscr
         </StackItem>
       ) : null}
       {editing ? (
-        <EditSubscriptionDialog
-          subscription={editing}
-          onClose={() => setEditing(undefined)}
-        />
+        <EditSubscriptionDialog subscription={editing} onClose={() => setEditing(undefined)} />
       ) : null}
       {deliveriesFor ? (
         <NotificationDeliveriesModal
@@ -245,11 +269,11 @@ const NotificationSubscriptionsPanel = ({ readOnly = false }: NotificationSubscr
       ) : null}
       {deleting ? (
         <DeleteResourceModal
-          resourceName={deleting.metadata?.name ?? deleting.id}
+          resourceName={deleting.metadata?.name ?? t('Notification rule')}
           label={t('Webhook deliveries stop immediately. This cannot be undone.')}
           errorLabel={t('Failed to delete the notification rule')}
           title={t('Delete notification rule {{name}}?', {
-            name: deleting.metadata?.name ?? deleting.id,
+            name: deleting.metadata?.name ?? t('Notification rule'),
           })}
           confirmLabel={t('Delete')}
           mutation={deleteSubscription}

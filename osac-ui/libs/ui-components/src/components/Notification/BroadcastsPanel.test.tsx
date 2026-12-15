@@ -1,24 +1,24 @@
 import { create } from '@bufbuild/protobuf';
 import { TimestampSchema } from '@bufbuild/protobuf/wkt';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   type Notification,
   NotificationKind,
-  NotificationScope,
   NotificationSchema,
+  NotificationScope,
   NotificationSeverity,
 } from '@osac/types';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
-import { render, screen, within } from '@testing-library/react';
 
 import BroadcastsPanel from './BroadcastsPanel';
 import * as resourceApi from '../../api/use-resource';
 
 vi.mock('../../api/use-resource', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api/use-resource')>()),
-  useListResource: vi.fn(),
+  useListAllResources: vi.fn(),
   useCreateResource: vi.fn(),
   useDeleteResource: vi.fn(),
 }));
@@ -38,11 +38,11 @@ const broadcast = create(NotificationSchema, {
     title: 'Maintenance window',
     description: 'Control plane upgrade on Sunday 02:00 UTC.',
   },
-}) as Notification;
+});
 
-const mockList = (items: Notification[], total = items.length) => {
-  vi.mocked(resourceApi.useListResource).mockReturnValue({
-    data: { items, total, size: items.length },
+const mockList = (items: Notification[]) => {
+  vi.mocked(resourceApi.useListAllResources).mockReturnValue({
+    data: { items, total: items.length, size: items.length },
     isLoading: false,
     isPlaceholderData: false,
     error: undefined,
@@ -69,9 +69,7 @@ describe('BroadcastsPanel', () => {
     );
 
     expect(screen.getByText('Maintenance window')).toBeInTheDocument();
-    expect(
-      screen.getByText('Control plane upgrade on Sunday 02:00 UTC.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Control plane upgrade on Sunday 02:00 UTC.')).toBeInTheDocument();
     expect(screen.getByText('Entire platform')).toBeInTheDocument();
     expect(screen.getByText('Warning')).toBeInTheDocument();
   });
@@ -106,7 +104,7 @@ describe('BroadcastsPanel', () => {
 
     expect(deleteRequest.mutate).toHaveBeenCalledWith(
       { id: 'notification-1' },
-      expect.objectContaining({ onSuccess: expect.any(Function) }),
+      expect.objectContaining({ onSuccess: expect.any(Function) as unknown }) as unknown,
     );
   });
 });

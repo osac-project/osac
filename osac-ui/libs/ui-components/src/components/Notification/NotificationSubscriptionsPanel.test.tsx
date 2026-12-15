@@ -1,7 +1,8 @@
 import { create } from '@bufbuild/protobuf';
 import { TimestampSchema } from '@bufbuild/protobuf/wkt';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   type NotificationSubscription,
@@ -9,7 +10,6 @@ import {
   NotificationSubscriptionSchema,
 } from '@osac/types';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
-import { render, screen } from '@testing-library/react';
 
 import NotificationSubscriptionsPanel from './NotificationSubscriptionsPanel';
 import * as resourceApi from '../../api/use-resource';
@@ -29,12 +29,15 @@ const subscription = create(NotificationSubscriptionSchema, {
     creationTimestamp: create(TimestampSchema, { seconds: 1_700_000_000n }),
   },
   spec: {
-    channel: { type: NotificationSubscriptionChannelType.WEBHOOK, target: 'https://hooks.example.com/abc' },
+    channel: {
+      type: NotificationSubscriptionChannelType.WEBHOOK,
+      target: 'https://hooks.example.com/abc',
+    },
     filter: 'this.spec.severity in [2, 3]',
     paused: false,
   },
   status: { lastDeliveryStatus: 'delivered', autoPaused: false },
-}) as NotificationSubscription;
+});
 
 const mockList = (items: NotificationSubscription[], total = items.length) => {
   vi.mocked(resourceApi.useListResource).mockReturnValue({
@@ -89,7 +92,10 @@ describe('NotificationSubscriptionsPanel', () => {
         object: { id: 'sub-1', spec: { paused: true } },
         updateMask: { paths: ['spec.paused'] },
       },
-      expect.objectContaining({ onSuccess: expect.any(Function), onError: expect.any(Function) }),
+      expect.objectContaining({
+        onSuccess: expect.any(Function) as unknown,
+        onError: expect.any(Function) as unknown,
+      }),
     );
   });
 

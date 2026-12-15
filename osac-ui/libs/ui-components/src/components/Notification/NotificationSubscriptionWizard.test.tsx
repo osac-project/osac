@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { NotificationSubscriptionChannelType } from '@osac/types';
 import { renderWithProviders } from '@osac/ui-components/test-utils/TestProviders';
-import { screen } from '@testing-library/react';
 
 import NotificationSubscriptionWizard from './NotificationSubscriptionWizard';
 import * as resourceApi from '../../api/use-resource';
@@ -36,7 +36,12 @@ const goToMatchStep = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('NotificationSubscriptionWizard', () => {
-  const createRequest = { mutateAsync: vi.fn(), isPending: false, error: undefined, reset: vi.fn() };
+  const createRequest = {
+    mutateAsync: vi.fn(),
+    isPending: false,
+    error: undefined,
+    reset: vi.fn(),
+  };
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -72,14 +77,19 @@ describe('NotificationSubscriptionWizard', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Critical' }));
     await user.click(screen.getByRole('button', { name: 'Next' }));
 
-    expect(await screen.findByRole('button', { name: 'Create notification rule' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: 'Create notification rule' }),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Create notification rule' }));
 
     expect(createRequest.mutateAsync).toHaveBeenCalledWith({
       object: {
         metadata: { name: 'pagerduty-prod' },
         spec: {
-          channel: { type: NotificationSubscriptionChannelType.WEBHOOK, target: 'https://hooks.example.com/abc' },
+          channel: {
+            type: NotificationSubscriptionChannelType.WEBHOOK,
+            target: 'https://hooks.example.com/abc',
+          },
           filter: 'this.spec.severity in [2, 3]',
           paused: false,
         },
@@ -112,9 +122,9 @@ describe('NotificationSubscriptionWizard', () => {
     expect(createRequest.mutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({
         object: expect.objectContaining({
-          spec: expect.objectContaining({ filter: 'this.spec.title.contains("quota")' }),
-        }),
-      }),
+          spec: expect.objectContaining({ filter: 'this.spec.title.contains("quota")' }) as unknown,
+        }) as unknown,
+      }) as unknown,
     );
   });
 });

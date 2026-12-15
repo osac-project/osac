@@ -420,6 +420,11 @@ func (i *GrpcAuthzInterceptor) setRequestMetadata(ctx context.Context, authConte
 				authContext.Tenant = metadata.GetTenant()
 			}
 		}
+		if method == publicv1.IdentityProviders_Create_FullMethodName {
+			if req, ok := request.(*publicv1.IdentityProvidersCreateRequest); ok {
+				authContext.Tenant = req.GetObject().GetMetadata().GetTenant()
+			}
+		}
 	}
 }
 

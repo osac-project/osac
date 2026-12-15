@@ -179,7 +179,7 @@ var _ = Describe("Default tenancy logic", Ordered, func() {
 			ctx = ContextWithSubject(ctx, subject)
 			result, err := logic.DetermineDefaultTenant(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			Expect(result).To(BeElementOf("tenant-a", "tenant-b"))
+			Expect(result).To(Equal("tenant-a"))
 		})
 
 		It("Returns shared when tenants is universal", func(ctx context.Context) {

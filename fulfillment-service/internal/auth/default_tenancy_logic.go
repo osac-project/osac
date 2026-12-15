@@ -17,6 +17,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/collections"
@@ -90,6 +91,7 @@ func (p *DefaultTenancyLogic) DetermineDefaultTenant(ctx context.Context) (resul
 	}
 	inclusions := assignable.Inclusions()
 	if len(inclusions) > 0 {
+		slices.Sort(inclusions)
 		result = inclusions[0]
 	}
 	return

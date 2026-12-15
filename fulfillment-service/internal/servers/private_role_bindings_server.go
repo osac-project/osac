@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -27,6 +28,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/authz"
 	"github.com/osac-project/osac/fulfillment-service/internal/authz/catalog"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
 	"github.com/osac-project/osac/fulfillment-service/internal/serviceaccounts"
@@ -237,7 +239,8 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 	subject, authenticated := auth.SubjectPresent(ctx)
 	platformAdmin := authenticated && !subject.Tenants.Finite()
 	roleName := role.GetMetadata().GetName()
-	if !platformAdmin && (roleName == auth.CloudProviderAdminRole || roleName == auth.CloudProviderIDPManagerRole) {
+	if authenticated && strings.HasPrefix(roleName, "cloud-provider-") &&
+		!canAssignCloudProviderRole(platformAdmin, grants) {
 		return status.Errorf(codes.PermissionDenied, "only platform administrators may delegate %s", roleName)
 	}
 	// The controller synchronizes user bindings by realm role name. Tenant-defined
@@ -262,6 +265,18 @@ func (s *PrivateRoleBindingsServer) validateRoleBinding(ctx context.Context, cur
 		return err
 	}
 	return validateServiceAccountSubjects(ctx, serviceAccountRefs, candidate.GetMetadata().GetTenant())
+}
+
+func canAssignCloudProviderRole(platformAdmin bool, grants *authz.Grants) bool {
+	if platformAdmin || grants == nil {
+		return platformAdmin
+	}
+	for _, binding := range grants.Bindings {
+		if binding.RoleID == auth.CloudProviderIDPManagerRoleID {
+			return true
+		}
+	}
+	return false
 }
 
 // validateUserSubjects resolves input selectors after tenant assignment and update-mask merging.

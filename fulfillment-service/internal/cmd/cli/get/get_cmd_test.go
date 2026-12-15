@@ -508,10 +508,8 @@ var _ = Describe("Get command", func() {
 							Amount: "0.00125", Unit: "second", Description: "small",
 						}.Build(),
 					},
-					PriceMayVary:  true,
-					AsOf:          timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
-					EffectiveFrom: timestamppb.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
-					EffectiveTo:   timestamppb.New(time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)),
+					PriceMayVary: true,
+					AsOf:         timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
 				}.Build(),
 			}.Build()
 			original := proto.Clone(item)

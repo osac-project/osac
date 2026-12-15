@@ -448,14 +448,7 @@ func wireRateCard(spec billingfake.RateCardSpec, currency string) map[string]any
 		rows = append(rows, map[string]any{"priceDimId": row.DimensionID, "priceMethod": row.PriceMethod,
 			"unitRate": unitRate(row.UnitRate), "attributeValues": values})
 	}
-	card := map[string]any{"currency": currency, "rows": rows}
-	if spec.EffectiveFrom != nil {
-		card["fromDate"] = spec.EffectiveFrom.UTC().Format("2006-01-02")
-	}
-	if spec.EffectiveTo != nil {
-		card["toDate"] = spec.EffectiveTo.UTC().Format("2006-01-02")
-	}
-	return card
+	return map[string]any{"currency": currency, "rows": rows}
 }
 
 // unitRate keeps the provider's decimal text as a JSON number, exponent form included.

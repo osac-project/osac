@@ -19,8 +19,6 @@ language governing permissions and limitations under the License.
 package pricing
 
 import (
-	"time"
-
 	"github.com/shopspring/decimal"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
@@ -97,11 +95,9 @@ type ComponentResult struct {
 	State     State
 	// Reason is empty when State is StateCovered, and otherwise one of the Reason* constants above or a
 	// provider billing.Reason value.
-	Reason        string
-	Currency      string
-	Unit          string
-	EffectiveFrom *time.Time
-	EffectiveTo   *time.Time
+	Reason   string
+	Currency string
+	Unit     string
 	// PerSecond is the provider amount exactly as returned. PerHour and PerMonth are OSAC-derived: PerHour =
 	// PerSecond * 3600, PerMonth = PerHour * 730, using exact decimal arithmetic.
 	PerSecond decimal.Decimal
@@ -111,9 +107,7 @@ type ComponentResult struct {
 
 // Result is the resolver's outcome for a full configuration.
 type Result struct {
-	Components    []ComponentResult
-	Aggregate     Aggregate
-	Currency      string
-	EffectiveFrom *time.Time
-	EffectiveTo   *time.Time
+	Components []ComponentResult
+	Aggregate  Aggregate
+	Currency   string
 }

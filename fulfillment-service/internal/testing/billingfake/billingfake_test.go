@@ -17,7 +17,6 @@ import (
 	"context"
 	"errors"
 	"sync"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -172,21 +171,6 @@ var _ = Describe("Billing fake", func() {
 			currencies, err := f.ListServiceRateCardCurrencies(ctx, billing.NewServiceRef("s1"))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(currencies).To(Equal([]string{"EUR", "USD"}))
-		})
-
-		It("returns scripted effective dates with a rate card", func() {
-			from := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
-			to := time.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)
-			f := billingfake.New(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
-				ID: "s1", Rates: map[string]billingfake.RateCardSpec{"USD": {
-					EffectiveFrom: &from, EffectiveTo: &to,
-					Rows: []billing.RateRow{{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "1"}},
-				}},
-			}}})
-			card, err := f.GetServiceRateCard(ctx, billing.NewServiceRef("s1"), "USD")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(card.EffectiveFrom).To(Equal(&from))
-			Expect(card.EffectiveTo).To(Equal(&to))
 		})
 
 		It("returns a card in another currency than requested for a currency mismatch", func() {

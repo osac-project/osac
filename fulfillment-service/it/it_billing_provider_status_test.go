@@ -754,13 +754,8 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(err).ToNot(HaveOccurred())
 		bmitName := bmit.GetObject().GetMetadata().GetName()
 
-		from := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
-		to := time.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)
 		scenario := billingRateCardScenario(instanceTypeName)
 		scenario.Accounts = accountScenario().Accounts
-		computeCard := scenario.Services[0].Rates["USD"]
-		computeCard.EffectiveFrom, computeCard.EffectiveTo = &from, &to
-		scenario.Services[0].Rates["USD"] = computeCard
 		scenario.Services = append(scenario.Services, billingfake.ServiceSpec{
 			ID: "billing-it-cluster", Name: "cluster",
 			Attributes: []billing.PriceableAttribute{
@@ -768,7 +763,6 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 				{ID: "billing-it-baremetal-type", Name: "baremetal_instance_type"},
 			},
 			Rates: map[string]billingfake.RateCardSpec{"USD": {
-				EffectiveFrom: &from, EffectiveTo: &to,
 				Rows: []billing.RateRow{
 					{DimensionID: "billing-it-node-count", PriceMethod: "QUANTITY", UnitRate: "0.01",
 						AttributeValues: []billing.AttributeValue{{Name: "node_count", Value: "3"},
@@ -851,8 +845,6 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(computePricing.GetComponents()[0].GetAmount()).To(Equal("0.00125"))
 		Expect(computePricing.GetComponents()[0].GetUnit()).To(Equal("second"))
 		Expect(computePricing.GetAsOf()).ToNot(BeNil())
-		Expect(computePricing.GetEffectiveFrom().AsTime()).To(Equal(from))
-		Expect(computePricing.GetEffectiveTo().AsTime()).To(Equal(to))
 
 		computeGet, err := computeItems.Get(ctx, publicv1.ComputeInstanceCatalogItemsGetRequest_builder{Id: computeItem.GetId()}.Build())
 		Expect(err).ToNot(HaveOccurred())

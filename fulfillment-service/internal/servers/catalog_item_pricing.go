@@ -261,17 +261,11 @@ func catalogPricingFromQuote(input catalogPricingInput, quote pricing.CatalogQuo
 	if currency != "" {
 		priced.SetCurrencyCode(currency)
 	}
-	if quote.Result.EffectiveFrom != nil {
-		priced.SetEffectiveFrom(timestamppb.New(*quote.Result.EffectiveFrom))
-	}
-	if quote.Result.EffectiveTo != nil {
-		priced.SetEffectiveTo(timestamppb.New(*quote.Result.EffectiveTo))
-	}
 	return priced
 }
 
 // unavailableCatalogPricing returns an UNAVAILABLE price carrying the priceMayVary flag and, when known, the
-// upper-cased currency. It omits the components, the as-of time and the effective period.
+// upper-cased currency. It omits the components and the as-of time.
 func unavailableCatalogPricing(input catalogPricingInput, currency string) *publicv1.CatalogItemPricing {
 	result := publicv1.CatalogItemPricing_builder{
 		Status:       publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_UNAVAILABLE,

@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/markdown"
@@ -200,19 +199,7 @@ func renderPricing(w io.Writer, pricing *publicv1.CatalogItemPricing, palette pa
 			}
 		}
 	}
-	if from, to := pricing.GetEffectiveFrom(), pricing.GetEffectiveTo(); from != nil || to != nil {
-		if _, err := fmt.Fprintf(w, "  Effective:       %s to %s\n", effectiveDate(from), effectiveDate(to)); err != nil {
-			return err
-		}
-	}
 	return nil
-}
-
-func effectiveDate(value *timestamppb.Timestamp) string {
-	if value == nil {
-		return "-"
-	}
-	return value.AsTime().UTC().Format("2006-01-02")
 }
 
 // summarizeLongDetail points to the full definition when a structured detail is too wide to show inline.

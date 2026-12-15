@@ -91,20 +91,24 @@ func TestZoneAccess(t *testing.T) {
 		SecretB64: base64.StdEncoding.EncodeToString(wrongSecret),
 	}
 	resp, err := keyedExchange(ctx, s1, insert, wrongKey)
+	recognizedTSIG := errors.Is(err, dns.ErrSig) || errors.Is(err, dns.ErrAuth) ||
+		errors.Is(err, dns.ErrTime) || errors.Is(err, dns.ErrNoSig)
+	explicitRefusal := resp != nil && (resp.Rcode == dns.RcodeRefused || resp.Rcode == dns.RcodeNotAuth)
 	switch {
-	case err != nil && resp == nil:
-		// Transport failure, not rejection evidence.
+	case resp == nil:
+		// Transport failure or empty reply, never rejection evidence.
 		t.Fatalf("wrong-key update did not reach the server: %v", err)
 	case err == nil && resp.Rcode == dns.RcodeSuccess:
 		t.Fatalf("wrong-key update accepted: %s", dns.RcodeToString[resp.Rcode])
-	case err == nil && resp.Rcode != dns.RcodeRefused && resp.Rcode != dns.RcodeNotAuth:
-		t.Fatalf("wrong-key update failed with %s, want an explicit refusal", dns.RcodeToString[resp.Rcode])
-	case err != nil && resp.Rcode == dns.RcodeSuccess:
-		t.Fatalf("wrong-key update verification failed on a success response: %v", err)
+	case err != nil && !recognizedTSIG:
+		// Mismatched IDs, unpacking failures and other client errors
+		// are not TSIG rejection evidence.
+		t.Fatalf("wrong-key update failed with an unrecognized client error: %v", err)
+	case !explicitRefusal:
+		t.Fatalf("wrong-key update produced %s without an explicit refusal", dns.RcodeToString[resp.Rcode])
 	}
-	// The recognized rejection evidence: an explicit REFUSED/NOTAUTH
-	// response, or a non-success response alongside the client's TSIG
-	// verification failure.
+	// The recognized rejection evidence: an explicit REFUSED or NOTAUTH
+	// response, carrying at most a TSIG verification failure.
 
 	// Unsigned transfer must be rejected: any records returned, even
 	// alongside a trailing error, are a leak.

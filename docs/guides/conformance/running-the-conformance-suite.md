@@ -84,6 +84,10 @@ You need:
   the target installation. The suite reads them at session start and does not
   create them with the read-only kubeconfig; an administrator must apply them
   before the run;
+- when quota enforcement is enabled, quota limits or defaults that cover the
+  resources the selected profiles create. The suite does not create, raise, or
+  restore installation-wide quota defaults; it validates the installation as
+  configured;
 - for the networking profiles, two distinct identities as described in
   [E2E settings for the shipped profiles](#e2e-settings-for-the-shipped-profiles):
   a tenant-1 public API token (or tenant-1 JWT credentials) and a separate

@@ -137,7 +137,7 @@ var _ = Describe("update tenant annotation", func() {
 			AnyTimes()
 	})
 
-	DescribeTable("creates a ClusterOrder only with a reserved name", func(reservationErr error) {
+	DescribeTable("creates a ClusterOrder only with a reserved name", func(reservationErr error, repairFailedCluster bool) {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 
@@ -169,6 +169,9 @@ var _ = Describe("update tenant annotation", func() {
 		}.Build()
 
 		var observedNames []string
+		var activeName string
+		syncErr := errors.New("activity synchronization failed")
+		failSync := repairFailedCluster
 		t := &task{
 			r: &function{
 				logger:              logger,
@@ -180,9 +183,16 @@ var _ = Describe("update tenant annotation", func() {
 					observedNames = append(observedNames, name)
 					if name != "" {
 						// An order is active only after its create reaches Kubernetes.
-						return fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: name},
-							&osacv1alpha1.ClusterOrder{})
+						if err := fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: name},
+							&osacv1alpha1.ClusterOrder{}); err != nil {
+							return err
+						}
+						if failSync {
+							failSync = false
+							return syncErr
+						}
 					}
+					activeName = name
 					return nil
 				},
 			},
@@ -195,7 +205,19 @@ var _ = Describe("update tenant annotation", func() {
 		}
 
 		err := t.update(ctx)
-		Expect(err).ToNot(HaveOccurred())
+		if repairFailedCluster {
+			Expect(errors.Is(err, syncErr)).To(BeTrue())
+			Expect(activeName).To(BeEmpty())
+			hubCache := controllers.NewMockHubCache(ctrl)
+			hubCache.EXPECT().Get(gomock.Any(), hubID).
+				Return(&controllers.HubEntry{Namespace: hubNamespace, Client: fakeClient}, nil)
+			t.r.hubCache = hubCache
+			cluster.GetStatus().SetState(privatev1.ClusterState_CLUSTER_STATE_FAILED)
+			cluster.GetSpec().SetAddOnOperators(nil)
+			Expect(t.update(ctx)).To(Succeed())
+		} else {
+			Expect(err).NotTo(HaveOccurred())
+		}
 
 		// Verify the ClusterOrder CR was created with the tenant annotation
 		list := &osacv1alpha1.ClusterOrderList{}
@@ -210,7 +232,12 @@ var _ = Describe("update tenant annotation", func() {
 		Expect(list.Items).To(HaveLen(1))
 
 		createdCR := list.Items[0]
-		Expect(observedNames).To(Equal([]string{"", createdCR.Name}))
+		if repairFailedCluster {
+			Expect(observedNames).To(Equal([]string{"", createdCR.Name, createdCR.Name}))
+		} else {
+			Expect(observedNames).To(Equal([]string{"", createdCR.Name}))
+		}
+		Expect(activeName).To(Equal(createdCR.Name))
 		Expect(createdCR.Name).To(Equal("order-bcdfg"))
 		Expect(createdCR.GenerateName).To(BeEmpty())
 		Expect(createdCR.GetAnnotations()).To(HaveKeyWithValue(annotations.Tenant, tenantName))
@@ -222,8 +249,9 @@ var _ = Describe("update tenant annotation", func() {
 			SecurityGroupRefs: []string{"created-security-group"},
 		}))
 	},
-		Entry("preserving tenant identity without trust opt-in", nil),
-		Entry("reporting exhausted allocation without creating an order", status.Error(codes.ResourceExhausted, "no unused name")),
+		Entry("preserving tenant identity without trust opt-in", nil, false),
+		Entry("reporting exhausted allocation without creating an order", status.Error(codes.ResourceExhausted, "no unused name"), false),
+		Entry("repairing activity without changing the order after a failed cluster transition", nil, true),
 	)
 
 	It("should update ClusterOrder when node set size changes on a ready cluster", func() {

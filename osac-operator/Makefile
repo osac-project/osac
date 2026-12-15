@@ -86,8 +86,11 @@ helm-validate: helm-lint ## Lint and template-render Helm charts.
 	helm template osac-operator-crds charts/operator-crds/
 	helm template osac-operator charts/operator/
 
-# Run integration tests against a pre-existing Kind cluster deployed via
-# the root Makefile's `make dev-env` + `make integration-test-operator`.
+# Run integration tests against a pre-existing Kind cluster. For the
+# installer-backed setup used by CI, run these commands from the repository
+# root:
+#   make -C osac-installer install-infra PLATFORM=kind PROFILE=dev NS=osac
+#   make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE=operator
 .PHONY: integration-tests
 integration-tests: manifests generate helm-crds ## Run integration tests against a Kind cluster.
 	ginkgo run --timeout 30m -v test/integration

@@ -231,11 +231,14 @@ image in the reviewed IDMS state:
 The check matches literal sources, `/`-boundary prefixes and wildcard hosts
 (`*.example.com`), selects the longest matching source, and requires every entry
 for that source to use `NeverContactSource` with a nonempty mirror list, then
-prints the union of their mirror destinations. A matching source is necessary but not
-sufficient: replace that source prefix with each printed mirror destination,
-preserve the repository suffix and exact selected digest, and verify the
-resulting reference against any configured destination with the approved
-mirror-read client (see the mirroring guides).
+prints the union of their mirror destinations. A matching source is necessary
+but not sufficient: substitute the matched source with each printed mirror
+destination, preserve the repository suffix and exact selected digest, and
+verify the resulting reference against any configured destination with the
+approved mirror-read client (see the mirroring guides). For a wildcard source,
+substitute the matched host, not the literal `*.` pattern: source `*.io` with
+mirror `mirror.internal/cache` maps `quay.io/sclorg/postgresql-18-c10s` to
+`mirror.internal/cache/sclorg/postgresql-18-c10s`.
 
 If no safe mapping covers it, stop and return the exact IDMS identity, generated workspace
 lineage and missing source to the mirror owner. The owner applies the change to

@@ -302,9 +302,12 @@ Perform platform checks 1–9 in order, using the prepared namespace `$NS`, sele
      .name == "osac" and .namespace == $ns and .info.status == "deployed"
    ' "$OSAC_INSTALL_RECORD"
 
-   oc get configmap osac-preflight-report -n "$NS" \
-     -o jsonpath='{.data.render\.json}' |
-     jq -e '.summary.blocking == 0'
+   (
+     set -o pipefail
+     oc get configmap osac-preflight-report -n "$NS" \
+       -o jsonpath='{.data.render\.json}' |
+       jq -se 'length == 1 and (.[0].summary.blocking == 0)'
+   )
    ```
 
    In 0.6.0, preflight runs at render time and publishes its result in
@@ -548,15 +551,19 @@ Read the failed render's `OSAC-PREFLIGHT-JSON` line from the Helm error, or
 inspect the last passing report:
 
 ```bash
-oc get configmap osac-preflight-report -n "$NS" \
-  -o jsonpath='{.data.render\.json}' |
-  jq '{summary, failures: [.results[] | select(.status == "fail")]}'
+(
+  set -o pipefail
+  oc get configmap osac-preflight-report -n "$NS" \
+    -o jsonpath='{.data.render\.json}' |
+    jq -se '.[0] | {summary, failures: [.results[] | select(.status == "fail")]}'
+)
 ```
 
 Missing cert-manager CRDs return to [operators.md](operators.md);
-`No default StorageClass found` is only a warning, so verify the selected
-storage provider rather than treating it as a validation failure. Do not disable
-checks to bypass missing prerequisites.
+`No default StorageClass found` blocks a fresh render when AAP or CaaS is
+enabled (it is a warning on upgrade); mark a StorageClass as default or select a
+storage provider, then rerun. Do not disable checks to bypass missing
+prerequisites.
 
 ### 11.2 Other installation failures
 

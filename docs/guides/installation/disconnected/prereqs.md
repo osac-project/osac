@@ -127,6 +127,8 @@ set -euo pipefail
 # Space-separated resource names from the approved handoff.
 EXPECTED_IDMS='<handoff-idms-names>'
 EXPECTED_ITMS='<handoff-itms-names>'
+[ -n "${EXPECTED_IDMS//[[:space:]]/}" ] || { echo "MISSING: expected IDMS names" >&2; exit 1; }
+[ -n "${EXPECTED_ITMS//[[:space:]]/}" ] || { echo "MISSING: expected ITMS names" >&2; exit 1; }
 
 for resource in imagedigestmirrorsets.config.openshift.io \
   imagetagmirrorsets.config.openshift.io; do
@@ -145,7 +147,7 @@ for resource in imagedigestmirrorsets.config.openshift.io \
   MIRROR_JSON=$(oc get "$resource" --request-timeout=30s -o json) || exit 1
   live_names=$(printf '%s\n' "$MIRROR_JSON" | jq -r '.items[].metadata.name') || exit 1
   for name in $expected; do
-    printf '%s\n' "$live_names" | grep -qx "$name" || {
+    printf '%s\n' "$live_names" | grep -Fqx -- "$name" || {
       echo "MISSING: ${kind}/${name}" >&2
       exit 1
     }
@@ -199,21 +201,27 @@ image in the reviewed IDMS state:
 ```bash
 (
   set -o pipefail
-  oc --request-timeout=30s get idms -o json | jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" '
-    any(.items[]; any(.spec.imageDigestMirrors[]?; .source as $src |
-      ($s == $src or ($s | startswith($src + "/"))) and
-      .mirrorSourcePolicy == "NeverContactSource" and
-      (.mirrors | type == "array" and length > 0)))
-  ' >/dev/null || {
+  mapping=$(oc --request-timeout=30s get idms -o json | jq -re --arg s "quay.io/sclorg/postgresql-18-c10s" '
+    [ .items[] | .spec.imageDigestMirrors[]? |
+      select(.source as $src | $s == $src or ($s | startswith($src + "/"))) |
+      {source, mirrors, mirrorSourcePolicy} ]
+    | sort_by(.source | length) | last
+    | select(.mirrorSourcePolicy == "NeverContactSource"
+             and (.mirrors | type == "array" and length > 0))
+    | "\(.source) -> \(.mirrors[0])"
+  ') || {
     echo "MISSING: safe IDMS mapping for quay.io/sclorg/postgresql-18-c10s" >&2
     exit 1
   }
+  printf 'effective IDMS mapping: %s\n' "$mapping"
 )
 ```
 
-A matching source is necessary but not sufficient: also verify the exact
-selected digest is present at the mirror destination with the approved
-mirror-read client (see the mirroring guides).
+The check selects the longest matching source, which is the effective mapping,
+and prints its mirror prefix. A matching source is necessary but not sufficient:
+replace that source prefix with the printed mirror prefix, preserve the
+repository suffix and exact selected digest, and verify the resulting reference
+with the approved mirror-read client (see the mirroring guides).
 
 If no safe mapping covers it, stop and return the exact IDMS identity, generated workspace
 lineage and missing source to the mirror owner. The owner applies the change to

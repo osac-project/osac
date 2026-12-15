@@ -1,10 +1,15 @@
 import { test } from '@playwright/test';
 
 import { createVmFromCatalog } from './create_vm_flow';
+import {
+  expectComputeInstanceDeleted,
+  expectComputeInstanceState,
+} from '../../../../libs/osac-cli/src/compute_instance';
 import { logProgress, testStep } from '../../../../libs/test-utils/src/general/test_progress';
 import {
-  deleteVm,
+  confirmVmDeletion,
   deleteVmIfPresent,
+  openVmDeleteDialog,
   waitForVmDetailsStatus,
   waitForVmToBeDeleted,
 } from '../../../../libs/test-utils/src/vms.page';
@@ -13,7 +18,7 @@ import { provisioningVmTestName, tenantNameOrSkip } from '../shared/test_data';
 const vmName = provisioningVmTestName;
 
 test(`deletes VM ${vmName} while it is still provisioning`, async ({ page }) => {
-  // Creating the VM, confirming it has not reached Running, and waiting for the
+  // Creating the VM, confirming it is still provisioning, and waiting for the
   // delete to finish. The creation timeout inside the flow dominates.
   test.setTimeout(600_000);
   const tenantName = tenantNameOrSkip();
@@ -36,14 +41,28 @@ test(`deletes VM ${vmName} while it is still provisioning`, async ({ page }) => 
     );
 
     // The compute instance reports Starting for the whole provisioning window,
-    // so the details page still shows the VM as provisioning at this point.
-    // Requesting the delete here is the edge case this test covers.
+    // so the details page shows the VM as provisioning right after creation.
     await testStep('vm-delete-provisioning', `Verify VM "${vmName}" is still provisioning`, () =>
       waitForVmDetailsStatus(page, vmName, 'Starting', 60_000),
     );
 
-    await testStep('vm-delete-provisioning', `Delete VM "${vmName}" while it is provisioning`, () =>
-      deleteVm(page, vmName),
+    await testStep('vm-delete-provisioning', `Open the delete dialog for VM "${vmName}"`, () =>
+      openVmDeleteDialog(page, vmName),
+    );
+
+    // The details page does not refresh on its own, so read the state through
+    // the CLI with the dialog already open. This is the freshest observation
+    // available immediately before the delete request is sent.
+    await testStep(
+      'vm-delete-provisioning',
+      `Verify the CLI still reports VM "${vmName}" as starting`,
+      () => expectComputeInstanceState(tenantName, vmName, 'STARTING', 30_000),
+    );
+
+    await testStep(
+      'vm-delete-provisioning',
+      `Confirm the delete for VM "${vmName}" while it is provisioning`,
+      () => confirmVmDeletion(page, vmName),
     );
     deletionConfirmed = true;
 
@@ -51,6 +70,11 @@ test(`deletes VM ${vmName} while it is still provisioning`, async ({ page }) => 
       // Deleting a provisioning VM also stops the provisioning job, so allow
       // more time than the default before the row disappears.
       waitForVmToBeDeleted(page, vmName, 300_000),
+    );
+    await testStep(
+      'vm-delete-provisioning',
+      `Verify VM "${vmName}" is deleted through the API`,
+      () => expectComputeInstanceDeleted(tenantName, vmName),
     );
   } finally {
     if (!deletionConfirmed) {

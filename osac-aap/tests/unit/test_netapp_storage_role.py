@@ -207,6 +207,7 @@ def test_netapp_virtual_pools_use_labels_and_selector_not_storage_pools(
     dedicated = {
         **create["vars"],
         "_netapp_is_shared_tbc": False,
+        "_storage_provider_block_parameters": {},
         "_tbc_name": "netapp-0000000000000001",
         "item": {"name": "netapp-0000000000000001-test", "tier": "gold"},
     }

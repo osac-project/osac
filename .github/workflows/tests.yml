@@ -901,8 +901,8 @@ jobs:
           --set metering.image.tag=it
           --set metering.image.pullPolicy=Never"
 
-      # Networking installation checks (NetworkClass step and private API,
-      # admission policy, provider networking flag):
+      # Networking installation checks (admission policy, VM target
+      # annotation, provider networking flag):
       # osac-installer/scripts/it-networking-checks.py.
       - name: Check networking installation
         if: inputs.kind == 'it-osac-installer'
@@ -974,8 +974,8 @@ jobs:
           --set metering.image.tag=it
           --set metering.image.pullPolicy=Never"
 
-      # The rerun of the NetworkClass step must leave the networking
-      # installation exactly as the first install did.
+      # The upgrade must leave the networking installation exactly as the
+      # first install did.
       - name: Check networking installation after the upgrade
         if: inputs.kind == 'it-osac-installer'
         run: |

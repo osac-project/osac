@@ -144,7 +144,7 @@
 
 # Connectivity & Fabric working group
 # Tenant networking and the fabric: VirtualNetwork, Subnet, SecurityGroup, ExternalIP (pool, attachment), NATGateway,
-# NetworkClass, NetworkAttachment and FabricDomain, plus the NetworkManager contract and the AgentlessNet and Netris
+# NetworkAttachment and FabricDomain, plus the NetworkManager contract and the AgentlessNet and Netris
 # AAP backends. Runtime code only: database migrations, API rendering tables and the documentation under docs/ stay
 # with the default rule.
 ## API contracts and CRDs
@@ -170,7 +170,6 @@
 ## Operator controllers and fabric backends
 /osac-operator/internal/controller/networking_*.go @osac-project/wg-connectivity
 /osac-operator/internal/controller/networkattachment_*.go @osac-project/wg-connectivity
-/osac-operator/internal/controller/networkclass_*.go @osac-project/wg-connectivity
 /osac-operator/internal/controller/workload_networking_*.go @osac-project/wg-connectivity
 /osac-operator/internal/controller/*subnet*.go @osac-project/wg-connectivity
 /osac-operator/internal/controller/*externalip*.go @osac-project/wg-connectivity
@@ -188,7 +187,6 @@
 /fulfillment-service/internal/controllers/externalippool/ @osac-project/wg-connectivity
 /fulfillment-service/internal/controllers/fabricdomain/ @osac-project/wg-connectivity
 /fulfillment-service/internal/controllers/natgateway/ @osac-project/wg-connectivity
-/fulfillment-service/internal/controllers/networkclass/ @osac-project/wg-connectivity
 /fulfillment-service/internal/controllers/securitygroup/ @osac-project/wg-connectivity
 /fulfillment-service/internal/controllers/subnet/ @osac-project/wg-connectivity
 /fulfillment-service/internal/controllers/virtualnetwork/ @osac-project/wg-connectivity
@@ -266,9 +264,7 @@
 ## Installer networking values, hooks and scripts
 /osac-installer/charts/osac/templates/networking/ @osac-project/wg-connectivity
 /osac-installer/charts/osac/templates/_networking.tpl @osac-project/wg-connectivity
-/osac-installer/charts/osac/templates/hooks/create-network-class.yaml @osac-project/wg-connectivity
 /osac-installer/charts/osac/files/netris-protected-inputs.json @osac-project/wg-connectivity
-/osac-installer/charts/osac/files/network-class-step.py @osac-project/wg-connectivity
 /osac-installer/scripts/*network*.py @osac-project/wg-connectivity
 /osac-installer/scripts/*fabric-domain*.py @osac-project/wg-connectivity
 /osac-installer/values/agentless-net-stub.yaml @osac-project/wg-connectivity

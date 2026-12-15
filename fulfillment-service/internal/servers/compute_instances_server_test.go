@@ -56,7 +56,7 @@ type restartValidationCase struct {
 }
 
 var _ = Describe("Compute instance restart validation", func() {
-	DescribeTable("uses stored run strategy and merged acknowledgment", func(testCase restartValidationCase) {
+	DescribeTable("uses stored and requested run strategies and merged acknowledgment", func(testCase restartValidationCase) {
 		current := privatev1.ComputeInstance_builder{
 			Spec: privatev1.ComputeInstanceSpec_builder{
 				RunStrategy:        testCase.storedStrategy.Enum(),
@@ -96,6 +96,19 @@ var _ = Describe("Compute instance restart validation", func() {
 			candidateStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
 			restart:           timestamppb.New(time.Unix(100, 0)),
 			wantCode:          codes.FailedPrecondition,
+		}),
+		Entry("rejects combined Stop and Restart while ALWAYS is stored", restartValidationCase{
+			storedStrategy:    privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
+			candidateStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			restart:           timestamppb.New(time.Unix(100, 0)),
+			wantCode:          codes.FailedPrecondition,
+		}),
+		Entry("allows Stop with an unchanged pending restart", restartValidationCase{
+			storedStrategy:    privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
+			candidateStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			storedRestart:     timestamppb.New(time.Unix(100, 0)),
+			restart:           timestamppb.New(time.Unix(100, 0)),
+			wantCode:          codes.OK,
 		}),
 		Entry("allows restart after Start is stored while observed STOPPED", restartValidationCase{
 			storedStrategy:    privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
@@ -875,6 +888,26 @@ var _ = Describe("Compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(started.GetObject().GetStatus().GetState()).To(Equal(publicv1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_STOPPED))
 			Expect(started.GetObject().GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS))
+
+			// A combined Stop and Restart must not change either field.
+			_, err = server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+				Object: publicv1.ComputeInstance_builder{
+					Id: id,
+					Spec: publicv1.ComputeInstanceSpec_builder{
+						RunStrategy:        publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED.Enum(),
+						RestartRequestedAt: restartTime,
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{
+					"spec.run_strategy", "spec.restart_requested_at",
+				}},
+			}.Build())
+			Expect(status.Code(err)).To(Equal(codes.FailedPrecondition))
+			afterRejectedStop, err := server.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(afterRejectedStop.GetObject().GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS))
+			Expect(afterRejectedStop.GetObject().GetSpec().GetRestartRequestedAt()).To(BeNil())
+			Expect(afterRejectedStop.GetObject().GetMetadata().GetVersion()).To(Equal(started.GetObject().GetMetadata().GetVersion()))
 
 			updateResponse, err := server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
 				Object: restartRequest,

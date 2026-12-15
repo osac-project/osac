@@ -46,8 +46,8 @@ resources to take effect. Request that restart separately by updating
 `spec.restart_requested_at` to a UTC timestamp later than
 `status.last_restarted_at`. This timestamp is a declarative restart signal,
 not a scheduled time. A restart request does not change desired power state. A
-new pending restart request is rejected when stored `spec.run_strategy` is
-`HALTED`.
+new pending restart request is rejected when stored or requested
+`spec.run_strategy` is `HALTED`.
 
 # ComputeInstances API: network attachment
 

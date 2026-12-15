@@ -448,10 +448,11 @@ func (s *PrivateComputeInstancesServer) resolveCreationSource(ctx context.Contex
 		"template", grpccodes.InvalidArgument)
 }
 
-// validateRestartRequest rejects new pending restart signals while the stored desired run strategy is HALTED.
+// validateRestartRequest rejects new pending restart signals when the stored or requested run strategy is HALTED.
 // Observed power state is ignored because it can lag behind desired intent.
 func validateRestartRequest(current, candidate *privatev1.ComputeInstance) error {
-	if current.GetSpec().GetRunStrategy() != privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED {
+	if current.GetSpec().GetRunStrategy() != privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED &&
+		candidate.GetSpec().GetRunStrategy() != privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED {
 		return nil
 	}
 
@@ -468,7 +469,7 @@ func validateRestartRequest(current, candidate *privatev1.ComputeInstance) error
 		return nil
 	}
 	return grpcstatus.Error(grpccodes.FailedPrecondition,
-		"cannot restart a compute instance with HALTED run strategy; start it before requesting a restart")
+		"cannot request a restart when the stored or requested run strategy is HALTED; use a non-HALTED run strategy before requesting a restart")
 }
 
 func (s *PrivateComputeInstancesServer) Update(ctx context.Context,

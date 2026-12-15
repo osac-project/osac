@@ -34,9 +34,16 @@ func reserveClusterOrderName(ctx context.Context, tx Tx, clusterID string, gener
 	return "", ErrClusterOrderNameUnavailable
 }
 
-// SyncClusterOrderNameActivity updates the observation without freeing any name.
+// SyncClusterOrderNameActivity registers an observed order and updates activity
+// without freeing any name or changing which Cluster owns a reservation.
 // An empty activeName records that the Cluster no longer has an order.
 func SyncClusterOrderNameActivity(ctx context.Context, tx Tx, clusterID, activeName string) error {
+	if activeName != "" {
+		if _, err := tx.Exec(ctx, `insert into cluster_order_name_reservations (name, cluster_id, active)
+			values ($2, $1, true) on conflict (name) do nothing`, clusterID, activeName); err != nil {
+			return fmt.Errorf("register observed ClusterOrder name: %w", err)
+		}
+	}
 	_, err := tx.Exec(ctx, `update cluster_order_name_reservations
 		set active = (name = $2)
 		where cluster_id = $1 and active is distinct from (name = $2)`, clusterID, activeName)

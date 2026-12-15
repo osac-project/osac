@@ -17,12 +17,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"go.uber.org/mock/gomock"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database"
@@ -451,6 +453,451 @@ var _ = Describe("Project DNS token assignment", func() {
 			// The cancelled call assigned nothing and added no reservation:
 			Expect(readProject(project.GetId()).GetStatus().HasDnsToken()).To(BeFalse())
 			Expect(registryCount("")).To(Equal(1))
+		})
+	})
+
+	// dnsTokenOutcome is the result of one assignment call.
+	type dnsTokenOutcome struct {
+		token string
+		err   error
+	}
+
+	// dnsTokenCaller is one side of a contention test: an open transaction
+	// with its backend PID, and for racing callers the result channel.
+	type dnsTokenCaller struct {
+		tx      database.Tx
+		ctx     context.Context
+		pid     int
+		results chan dnsTokenOutcome
+	}
+
+	Describe("Contention, rollback and retirement", func() {
+		const tenantName = "race-tenant"
+
+		var projects *dao.GenericDAO[*privatev1.Project]
+
+		beginTx := func() (database.Tx, context.Context) {
+			tx, err := tm.Begin(context.Background())
+			Expect(err).ToNot(HaveOccurred())
+			ctx := auth.ContextWithSubject(
+				database.TxIntoContext(context.Background(), tx),
+				&auth.Subject{User: "test-user"},
+			)
+			return tx, ctx
+		}
+
+		// committed runs fn in its own committed transaction.
+		committed := func(fn func(ctx context.Context)) {
+			tx, ctx := beginTx()
+			fn(ctx)
+			Expect(tx.End(ctx)).To(Succeed())
+		}
+
+		newServer := func() *PrivateProjectsServer {
+			server, err := NewPrivateProjectsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			return server
+		}
+
+		seedTenant := func() {
+			committed(func(ctx context.Context) {
+				tenantsDao, err := dao.NewGenericDAO[*privatev1.Tenant]().
+					SetLogger(logger).
+					SetTableName("tenants").
+					SetTenancyLogic(tenancy).
+					Build()
+				Expect(err).ToNot(HaveOccurred())
+				_, err = tenantsDao.Create().
+					SetObject(privatev1.Tenant_builder{
+						Id: tenantName,
+						Metadata: privatev1.Metadata_builder{
+							Name:   tenantName,
+							Tenant: tenantName,
+						}.Build(),
+					}.Build()).
+					Do(ctx)
+				Expect(err).ToNot(HaveOccurred())
+			})
+		}
+
+		createCommittedProject := func(name string, finalizers []string) *privatev1.Project {
+			server := newServer()
+			var created *privatev1.ProjectsCreateResponse
+			committed(func(ctx context.Context) {
+				var err error
+				created, err = server.Create(ctx, privatev1.ProjectsCreateRequest_builder{
+					Object: privatev1.Project_builder{
+						Metadata: privatev1.Metadata_builder{
+							Name:       name,
+							Tenant:     tenantName,
+							Finalizers: finalizers,
+						}.Build(),
+						Spec: privatev1.ProjectSpec_builder{Title: name}.Build(),
+					}.Build(),
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+			})
+			return created.GetObject()
+		}
+
+		assignCommitted := func(id, name string, results ...dnsTokenDrawResult) string {
+			var token string
+			committed(func(ctx context.Context) {
+				draw, _ := scriptedDraw(results...)
+				var err error
+				token, err = ensureProjectDNSToken(ctx, projects, id, tenantName, name, draw)
+				Expect(err).ToNot(HaveOccurred())
+			})
+			return token
+		}
+
+		projectToken := func(id string) (string, bool) {
+			tx, ctx := beginTx()
+			response, err := projects.Get().SetId(id).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tx.End(ctx)).To(Succeed())
+			status := response.GetObject().GetStatus()
+			return status.GetDnsToken(), status.HasDnsToken()
+		}
+
+		registryRows := func(token string) int {
+			tx, ctx := beginTx()
+			query := `select count(*) from issued_project_dns_tokens`
+			args := []any{}
+			if token != "" {
+				query += ` where token = $1`
+				args = append(args, token)
+			}
+			var count int
+			Expect(tx.QueryRow(ctx, query, args...).Scan(&count)).To(Succeed())
+			Expect(tx.End(ctx)).To(Succeed())
+			return count
+		}
+
+		// holdAssignment assigns a token in a dedicated transaction that stays
+		// open, so a second caller can be observed blocking on it.
+		holdAssignment := func(id, name string, results ...dnsTokenDrawResult) (*dnsTokenCaller, string) {
+			tx, ctx := beginTx()
+			holder := &dnsTokenCaller{tx: tx, ctx: ctx}
+			draw, _ := scriptedDraw(results...)
+			token, err := ensureProjectDNSToken(ctx, projects, id, tenantName, name, draw)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tx.QueryRow(ctx, `select pg_backend_pid()`).Scan(&holder.pid)).To(Succeed())
+			return holder, token
+		}
+
+		// raceCaller starts a second assignment for the same DAO in a bounded
+		// goroutine and returns its open transaction, PID and result channel.
+		raceCaller := func(id, name string, draw func() (string, error)) *dnsTokenCaller {
+			tx, ctx := beginTx()
+			racer := &dnsTokenCaller{
+				tx:      tx,
+				ctx:     ctx,
+				results: make(chan dnsTokenOutcome, 1),
+			}
+			Expect(tx.QueryRow(ctx, `select pg_backend_pid()`).Scan(&racer.pid)).To(Succeed())
+			raceCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+			DeferCleanup(cancel)
+			go func() {
+				token, err := ensureProjectDNSToken(raceCtx, projects, id, tenantName, name, draw)
+				racer.results <- dnsTokenOutcome{token, err}
+			}()
+			return racer
+		}
+
+		// releaseAndJoin releases the holder first, joins the racer, and ends
+		// both transactions. Registered with DeferCleanup so a blocked racer
+		// can never outlive the spec.
+		releaseAndJoin := func(holder, racer **dnsTokenCaller) {
+			DeferCleanup(func() {
+				if *holder != nil {
+					_ = (*holder).tx.End((*holder).ctx)
+				}
+				if *racer != nil {
+					select {
+					case <-(*racer).results:
+					case <-time.After(time.Minute):
+					}
+					_ = (*racer).tx.End((*racer).ctx)
+				}
+			})
+		}
+
+		// awaitBlocking waits until the blocker's transaction is really
+		// blocking the blocked one, instead of guessing from timing.
+		awaitBlocking := func(blocker, blocked int) {
+			Eventually(func() bool {
+				var is bool
+				Expect(testPool.QueryRow(context.Background(),
+					`select $1 = any(pg_blocking_pids($2))`, blocker, blocked).
+					Scan(&is)).To(Succeed())
+				return is
+			}).WithTimeout(time.Minute).WithPolling(50 * time.Millisecond).Should(BeTrue())
+		}
+
+		neverDraw := func() (string, error) {
+			return "", errors.New("draw must not be called")
+		}
+
+		BeforeEach(func() {
+			var err error
+			projects, err = dao.NewGenericDAO[*privatev1.Project]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("Serializes concurrent first uses of the same project", func() {
+			seedTenant()
+			project := createCommittedProject("root", nil)
+
+			var holder, racer *dnsTokenCaller
+			releaseAndJoin(&holder, &racer)
+
+			holder, tokenA := holdAssignment(project.GetId(), "root",
+				dnsTokenDrawResult{token: "aaaaa"})
+			Expect(tokenA).To(Equal("aaaaa"))
+
+			racer = raceCaller(project.GetId(), "root", neverDraw)
+			awaitBlocking(holder.pid, racer.pid)
+
+			// The first caller commits; the second reuses its token without
+			// drawing:
+			Expect(holder.tx.End(holder.ctx)).To(Succeed())
+			holder = nil
+
+			outcome := <-racer.results
+			Expect(outcome.err).ToNot(HaveOccurred())
+			Expect(outcome.token).To(Equal("aaaaa"))
+			Expect(racer.tx.End(racer.ctx)).To(Succeed())
+			racer = nil
+
+			// Exactly one token and one reservation were stored:
+			token, present := projectToken(project.GetId())
+			Expect(present).To(BeTrue())
+			Expect(token).To(Equal("aaaaa"))
+			Expect(registryRows("aaaaa")).To(Equal(1))
+			Expect(registryRows("")).To(Equal(1))
+		})
+
+		It("Releases the reservation when the assigning caller rolls back", func() {
+			seedTenant()
+			project := createCommittedProject("root", nil)
+
+			var holder, racer *dnsTokenCaller
+			releaseAndJoin(&holder, &racer)
+
+			holder, tokenA := holdAssignment(project.GetId(), "root",
+				dnsTokenDrawResult{token: "aaaaa"})
+			Expect(tokenA).To(Equal("aaaaa"))
+
+			drawB, callsB := scriptedDraw(dnsTokenDrawResult{token: "bbbbb"})
+			racer = raceCaller(project.GetId(), "root", drawB)
+			awaitBlocking(holder.pid, racer.pid)
+
+			// The first caller fails and rolls back its whole assignment:
+			var failure = errors.New("caller failure")
+			holder.tx.ReportError(&failure)
+			Expect(holder.tx.End(holder.ctx)).To(Succeed())
+			holder = nil
+
+			// The second caller draws its own token and commits it:
+			outcome := <-racer.results
+			Expect(outcome.err).ToNot(HaveOccurred())
+			Expect(outcome.token).To(Equal("bbbbb"))
+			Expect(*callsB).To(Equal(1))
+			Expect(racer.tx.End(racer.ctx)).To(Succeed())
+			racer = nil
+
+			// The rolled-back candidate was never reserved:
+			token, present := projectToken(project.GetId())
+			Expect(present).To(BeTrue())
+			Expect(token).To(Equal("bbbbb"))
+			Expect(registryRows("aaaaa")).To(BeZero())
+			Expect(registryRows("bbbbb")).To(Equal(1))
+			Expect(registryRows("")).To(Equal(1))
+		})
+
+		It("Resolves a registry collision between projects with a fresh draw", func() {
+			seedTenant()
+			projectOne := createCommittedProject("one", nil)
+			projectTwo := createCommittedProject("two", nil)
+
+			var holder, racer *dnsTokenCaller
+			releaseAndJoin(&holder, &racer)
+
+			holder, tokenA := holdAssignment(projectOne.GetId(), "one",
+				dnsTokenDrawResult{token: "aaaaa"})
+			Expect(tokenA).To(Equal("aaaaa"))
+
+			// The second project wants the same first candidate:
+			drawB, callsB := scriptedDraw(
+				dnsTokenDrawResult{token: "aaaaa"},
+				dnsTokenDrawResult{token: "bbbbb"},
+			)
+			racer = raceCaller(projectTwo.GetId(), "two", drawB)
+
+			// Its insert waits for the winner's uncommitted registry row:
+			awaitBlocking(holder.pid, racer.pid)
+
+			// The winner commits and keeps its candidate:
+			Expect(holder.tx.End(holder.ctx)).To(Succeed())
+			holder = nil
+
+			// The loser retries with a fresh value in the same transaction:
+			outcome := <-racer.results
+			Expect(outcome.err).ToNot(HaveOccurred())
+			Expect(outcome.token).To(Equal("bbbbb"))
+			Expect(*callsB).To(Equal(2))
+			Expect(racer.tx.End(racer.ctx)).To(Succeed())
+			racer = nil
+
+			// Both projects hold distinct reserved tokens:
+			token, present := projectToken(projectOne.GetId())
+			Expect(present).To(BeTrue())
+			Expect(token).To(Equal("aaaaa"))
+			token, present = projectToken(projectTwo.GetId())
+			Expect(present).To(BeTrue())
+			Expect(token).To(Equal("bbbbb"))
+			Expect(registryRows("aaaaa")).To(Equal(1))
+			Expect(registryRows("bbbbb")).To(Equal(1))
+		})
+
+		It("Retires the token permanently across deletion, pruning and recreation", func() {
+			seedTenant()
+			server := newServer()
+			project := createCommittedProject("root", []string{"example.com/hold"})
+			id := project.GetId()
+			Expect(assignCommitted(id, "root", dnsTokenDrawResult{token: "abcde"})).
+				To(Equal("abcde"))
+
+			// A fresh DAO and server against the same database re-read the
+			// token without drawing:
+			freshProjects, err := dao.NewGenericDAO[*privatev1.Project]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).ToNot(HaveOccurred())
+			var token string
+			committed(func(ctx context.Context) {
+				var err error
+				token, err = ensureProjectDNSToken(ctx, freshProjects, id, tenantName, "root", neverDraw)
+				Expect(err).ToNot(HaveOccurred())
+			})
+			Expect(token).To(Equal("abcde"))
+
+			// Deletion through the normal lifecycle is held by the finalizer
+			// until the fresh-version update removes it:
+			committed(func(ctx context.Context) {
+				_, err := server.Delete(ctx, privatev1.ProjectsDeleteRequest_builder{Id: id}.Build())
+				Expect(err).ToNot(HaveOccurred())
+			})
+			committed(func(ctx context.Context) {
+				got, err := server.Get(ctx, privatev1.ProjectsGetRequest_builder{Id: id}.Build())
+				Expect(err).ToNot(HaveOccurred())
+				_, err = server.Update(ctx, privatev1.ProjectsUpdateRequest_builder{
+					Object: privatev1.Project_builder{
+						Id: id,
+						Metadata: privatev1.Metadata_builder{
+							Name:    "root",
+							Tenant:  tenantName,
+							Version: got.GetObject().GetMetadata().GetVersion(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"metadata.finalizers"}},
+				}.Build())
+				Expect(err).ToNot(HaveOccurred())
+			})
+			committed(func(ctx context.Context) {
+				_, err := server.Get(ctx, privatev1.ProjectsGetRequest_builder{Id: id}.Build())
+				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+			})
+
+			// The retired token stays reserved:
+			Expect(registryRows("abcde")).To(Equal(1))
+
+			// Pruning the archived history cannot free it:
+			tag, err := testPool.Exec(context.Background(),
+				`delete from archived_projects where id = $1`, id)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(tag.RowsAffected()).To(Equal(int64(1)))
+			Expect(registryRows("abcde")).To(Equal(1))
+
+			// A recreated project with the same path is a different project:
+			recreated := createCommittedProject("root", nil)
+			Expect(recreated.GetId()).ToNot(Equal(id))
+
+			// The old identifier cannot address the new project:
+			tx, ctx := beginTx()
+			draw, calls := scriptedDraw(dnsTokenDrawResult{token: "zzzzz"})
+			_, err = ensureProjectDNSToken(ctx, projects, id, tenantName, "root", draw)
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+			Expect(*calls).To(BeZero())
+			Expect(tx.End(ctx)).To(Succeed())
+		})
+
+		It("Races the recreation while the retired token stays reserved", func() {
+			seedTenant()
+
+			// An unrelated live project keeps its token:
+			unrelated := createCommittedProject("other", nil)
+			Expect(assignCommitted(unrelated.GetId(), "other",
+				dnsTokenDrawResult{token: "zzzzz"})).To(Equal("zzzzz"))
+
+			// The original project and its token are retired:
+			original := createCommittedProject("root", nil)
+			assignCommitted(original.GetId(), "root", dnsTokenDrawResult{token: "abcde"})
+			committed(func(ctx context.Context) {
+				_, err := newServer().Delete(ctx,
+					privatev1.ProjectsDeleteRequest_builder{Id: original.GetId()}.Build())
+				Expect(err).ToNot(HaveOccurred())
+			})
+			pruneTag, err := testPool.Exec(context.Background(),
+				`delete from archived_projects where id = $1`, original.GetId())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(pruneTag.RowsAffected()).To(Equal(int64(1)))
+
+			// The same path is recreated with a new identity:
+			recreated := createCommittedProject("root", nil)
+
+			var holder, racer *dnsTokenCaller
+			releaseAndJoin(&holder, &racer)
+
+			// The first draw collides with the retired token, so a fresh one
+			// is reserved:
+			holder, tokenA := holdAssignment(recreated.GetId(), "root",
+				dnsTokenDrawResult{token: "abcde"},
+				dnsTokenDrawResult{token: "ccccc"})
+			Expect(tokenA).To(Equal("ccccc"))
+
+			racer = raceCaller(recreated.GetId(), "root", neverDraw)
+			awaitBlocking(holder.pid, racer.pid)
+
+			Expect(holder.tx.End(holder.ctx)).To(Succeed())
+			holder = nil
+
+			// The second caller reuses the fresh value:
+			outcome := <-racer.results
+			Expect(outcome.err).ToNot(HaveOccurred())
+			Expect(outcome.token).To(Equal("ccccc"))
+			Expect(racer.tx.End(racer.ctx)).To(Succeed())
+			racer = nil
+
+			// The retired token stays reserved, the fresh one is stored, and
+			// the unrelated project is unchanged:
+			Expect(registryRows("abcde")).To(Equal(1))
+			Expect(registryRows("ccccc")).To(Equal(1))
+			token, present := projectToken(recreated.GetId())
+			Expect(present).To(BeTrue())
+			Expect(token).To(Equal("ccccc"))
+			otherToken, present := projectToken(unrelated.GetId())
+			Expect(present).To(BeTrue())
+			Expect(otherToken).To(Equal("zzzzz"))
 		})
 	})
 })

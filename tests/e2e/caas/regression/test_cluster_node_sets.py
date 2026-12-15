@@ -13,8 +13,6 @@ from tests.e2e.caas.add_on_operators import (
     _restore_operator_publication,
 )
 from tests.e2e.caas.sanity.test_cluster_create import (
-    RHCOS_IMAGE,
-    TEST_RELEASE_IMAGE,
     _assert_cluster_deleted,
     assert_cluster_with_two_node_sets_available,
 )
@@ -40,6 +38,7 @@ def test_cluster_create_with_two_node_sets(
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     cluster_template: str,
+    caas_cluster_version: dict[str, str],
     pull_secret_name: str,
     ssh_key_secret: str,
     metering: MeteringCollector,
@@ -56,16 +55,11 @@ def test_cluster_create_with_two_node_sets(
         for instance_type in instance_types.values():
             private_grpc.ensure_bare_metal_instance_type(name=instance_type)
 
-        version = private_grpc.ensure_cluster_version(
-            version="4.22.0-rhcos",
-            image=TEST_RELEASE_IMAGE,
-            disk_image=private_grpc.ensure_disk_image(name="rhcos-4-22", source_ref=RHCOS_IMAGE),
-        )
         name = unique_name("e2e-cluster-two-node-sets")
         uuid = cli.create_cluster(
             name=name,
             template=cluster_template,
-            version=version["name"],
+            version=caas_cluster_version["name"],
             node_sets={
                 node_set: {"size": 1, "bare_metal": {"instance_type": {"name": instance_type}}}
                 for node_set, instance_type in instance_types.items()

@@ -9,7 +9,6 @@ from uuid import uuid4
 
 import pytest
 
-from tests.e2e.core.caas_versions import ensure_caas_disk_image_version
 from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient
 from tests.e2e.core.helpers import (
     assert_grpc_field_violation,
@@ -83,11 +82,6 @@ def cluster_template(private_grpc: GRPCClient) -> str:
 
 
 @pytest.fixture(scope="module")
-def cluster_version(private_grpc: GRPCClient) -> str:
-    return ensure_caas_disk_image_version(private_grpc)
-
-
-@pytest.fixture(scope="module")
 def shared_cluster_bmit(private_grpc: GRPCClient) -> Generator[str, None, None]:
     name = f"ref-worker-{uuid4().hex[:8]}"
     bmi_type_id = private_grpc.ensure_bare_metal_instance_type(name=name, tenant="shared")
@@ -141,7 +135,7 @@ class TestClusterBareMetalReferences:
         private_grpc: GRPCClient,
         grpc: GRPCClient,
         cluster_template: str,
-        cluster_version: str,
+        caas_cluster_version: dict[str, str],
         shared_cluster_bmit: str,
     ):
         tag = uuid4().hex[:8]
@@ -159,7 +153,7 @@ class TestClusterBareMetalReferences:
                 grpc,
                 catalog_item=cat_name,
                 name=f"ref-cl-{tag}",
-                version=cluster_version,
+                version=caas_cluster_version["name"],
                 hardware_type=shared_cluster_bmit,
             )
             cluster = grpc.get_cluster(cluster_id=cluster_id)
@@ -248,7 +242,7 @@ class TestClusterBareMetalReferences:
         private_grpc: GRPCClient,
         jwt_grpc_tenant1: GRPCClient,
         cluster_template: str,
-        cluster_version: str,
+        caas_cluster_version: dict[str, str],
         shared_cluster_bmit: str,
     ):
         tag = uuid4().hex[:8]
@@ -261,7 +255,7 @@ class TestClusterBareMetalReferences:
                 jwt_grpc_tenant1,
                 catalog_item=cat_name,
                 name=f"ref-xt-cl-{tag}",
-                version=cluster_version,
+                version=caas_cluster_version["name"],
                 hardware_type=shared_cluster_bmit,
             )
             cluster = jwt_grpc_tenant1.get_cluster(cluster_id=cluster_id)
@@ -295,7 +289,7 @@ class TestClusterBareMetalReferences:
 
     @pytest.mark.requires_caas
     def test_unknown_shared_hardware_type_is_not_selectable_for_caas(
-        self, jwt_grpc_tenant1: GRPCClient, cluster_template: str, cluster_version: str
+        self, jwt_grpc_tenant1: GRPCClient, cluster_template: str, caas_cluster_version: dict[str, str]
     ):
         tag = uuid4().hex[:8]
         type_name = f"ref-missing-worker-{tag}"
@@ -310,7 +304,7 @@ class TestClusterBareMetalReferences:
                             "metadata": {"name": f"ref-tenant2-cl-{tag}"},
                             "spec": {
                                 "template": {"name": cluster_template, "tenant": "shared"},
-                                "version": {"name": cluster_version, "tenant": "shared"},
+                                "version": {"name": caas_cluster_version["name"], "tenant": "shared"},
                                 "node_sets": {
                                     "workers": {
                                         "size": 1,

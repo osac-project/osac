@@ -317,6 +317,18 @@ test.describe('independent API deletion check', () => {
     await expect(expectComputeInstanceDeleted('test-tenant', 'test-vm', 1_500)).rejects.toThrow();
   });
 
+  test('waits while the CLI returns a single matching VM object', async () => {
+    process.env.OSAC_CLI_TEST_OUTPUT = JSON.stringify({
+      id: 'vm-1',
+      metadata: { name: 'test-vm' },
+    });
+    const { expectComputeInstanceDeleted } =
+      await import('../../../libs/osac-cli/src/compute_instance');
+    await expect(expectComputeInstanceDeleted('test-tenant', 'test-vm', 1_500)).rejects.toThrow(
+      "Wait for compute instance 'test-vm' to be deleted",
+    );
+  });
+
   test('fails on CLI errors and malformed responses', async () => {
     const { expectComputeInstanceDeleted } =
       await import('../../../libs/osac-cli/src/compute_instance');

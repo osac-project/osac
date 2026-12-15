@@ -6,6 +6,7 @@ export interface DiskImageFormValues {
     sourceRef: string;
     guestOsFamily: GuestOSFamily;
     architecture: Architecture[];
+    uefiSecureBootCompatible: boolean;
   };
 }
 
@@ -15,5 +16,6 @@ export const diskImageCreateValues: DiskImageFormValues = {
     sourceRef: '',
     guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX,
     architecture: [],
+    uefiSecureBootCompatible: false,
   },
 };

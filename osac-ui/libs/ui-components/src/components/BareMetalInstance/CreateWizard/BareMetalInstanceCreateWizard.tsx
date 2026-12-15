@@ -14,6 +14,7 @@ import LeaveFormConfirmation from '@osac/ui-components/components/Form/LeaveForm
 import { CatalogStep } from '@osac/ui-components/components/ProvisioningWizard/CatalogStep';
 import { OSACWizardFooter } from '@osac/ui-components/components/Wizard/OSACWizardFooter';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+import { getBadRequestFieldViolationDescriptions } from '@osac/ui-components/utils/error';
 
 import BareMetalAccessStep from './BareMetalAccessStep';
 import BareMetalConfigurationStep from './BareMetalConfigurationStep';
@@ -103,6 +104,7 @@ const BareMetalInstanceCreateWizard = ({ catalogItem, onClosed }: Props) => {
                 onCancel={onClosed}
                 stepHasErrors={stepHasErrors}
                 error={provision.error}
+                errorDetails={getBadRequestFieldViolationDescriptions(provision.error)}
                 onErrorReset={provision.reset}
               />
             }

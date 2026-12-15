@@ -12,6 +12,7 @@ const pairsToRecord = (pairs: KeyValuePair[]): { [key: string]: string } =>
 
 export const toRequestBody = (
   values: BareMetalInstanceTypeFormValues,
+  { isCreate }: { isCreate: boolean },
 ): MessageInitShape<typeof BareMetalInstanceTypeSchema> => ({
   metadata: { name: values.metadata.name },
   spec: {
@@ -45,6 +46,7 @@ export const toRequestBody = (
         speed: port.speed,
       })),
       capabilities: pairsToRecord(values.spec.capabilities),
+      ...(isCreate ? { uefiSecureBootSupported: values.spec.uefiSecureBootSupported } : {}),
     },
     hostLabelSelector: { matchLabels: pairsToRecord(values.spec.hostLabelSelector) },
   },

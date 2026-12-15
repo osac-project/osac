@@ -24,6 +24,7 @@ const bareMetalInstanceType: PrivateBareMetalInstanceType = create(BareMetalInst
       disks: [{ type: 'NVMe', capacityGb: 960n, interface: 'PCIe' }],
       networkPorts: [{ name: 'eth0', role: 'data', type: 'ethernet', speed: '100Gbps' }],
       capabilities: { sriov: 'true' },
+      uefiSecureBootSupported: true,
     },
   },
 });
@@ -51,6 +52,39 @@ describe('AdminBareMetalInstanceTypeDetailPage', () => {
     expect(screen.getByText('NVMe · 960 GB · PCIe')).toBeInTheDocument();
     expect(screen.getByText('eth0 · data · ethernet · 100Gbps')).toBeInTheDocument();
     expect(screen.getByText('sriov=true')).toBeInTheDocument();
+    expect(screen.getByText('UEFI Secure Boot support')).toBeInTheDocument();
+    expect(screen.getByText('Supported')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+  });
+
+  it.each([
+    { scenario: 'explicit false', uefiSecureBootSupported: false },
+    { scenario: 'legacy absence', uefiSecureBootSupported: undefined },
+  ])('shows $scenario as not supported', async ({ uefiSecureBootSupported }) => {
+    const legacyType = create(BareMetalInstanceTypeSchema, {
+      id: 'legacy',
+      metadata: { name: 'legacy' },
+      spec: {
+        hardware: {
+          ...(uefiSecureBootSupported === undefined ? {} : { uefiSecureBootSupported }),
+        },
+      },
+    });
+
+    renderWithProviders(
+      <Routes>
+        <Route
+          path="/admin/infrastructure/baremetal-instance-types/:id"
+          element={<AdminBareMetalInstanceTypeDetailPage />}
+        />
+      </Routes>,
+      {
+        apiFixtures: { privateBaremetalInstanceTypes: [legacyType] },
+        routerEntries: ['/admin/infrastructure/baremetal-instance-types/legacy'],
+      },
+    );
+
+    expect(await screen.findByText('UEFI Secure Boot support')).toBeInTheDocument();
+    expect(screen.getByText('Not supported')).toBeInTheDocument();
   });
 });

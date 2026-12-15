@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf';
-import { screen } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -66,6 +66,11 @@ describe('BareMetalDetails', () => {
       progressHeading.compareDocumentPosition(detailsTitle) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(screen.getByText('Conditions', { exact: true })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('grid', { name: 'Bare metal instance conditions' })).getByText(
+        'Provisioning the requested operating system',
+      ),
+    ).toBeInTheDocument();
   });
 
   it('hides provisioning progress after the instance is ready', () => {

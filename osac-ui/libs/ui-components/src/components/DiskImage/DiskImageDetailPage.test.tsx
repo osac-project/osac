@@ -38,6 +38,7 @@ const deprecatedImage: DiskImage = create(DiskImageSchema, {
       deprecationTimestamp: { seconds: BigInt(1700100000), nanos: 0 },
       obsolescenceTimestamp: { seconds: BigInt(1700200000), nanos: 0 },
     },
+    uefiSecureBootCompatible: true,
   },
 });
 
@@ -54,6 +55,7 @@ const availableImage: DiskImage = create(DiskImageSchema, {
     guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX,
     architecture: [Architecture.AMD64],
     lifecycle: DiskImageLifecycle.AVAILABLE,
+    uefiSecureBootCompatible: false,
   },
 });
 
@@ -111,6 +113,8 @@ describe('DiskImageDetailPage', () => {
     expect(screen.getByText('Deprecation timestamp')).toBeInTheDocument();
     expect(screen.getByText('Obsolescence timestamp')).toBeInTheDocument();
     expect(screen.getByText('Created')).toBeInTheDocument();
+    expect(screen.getByText('UEFI Secure Boot compatibility')).toBeInTheDocument();
+    expect(screen.getByText('Compatible')).toBeInTheDocument();
   });
 
   it('omits deprecation and obsolescence fields when unset', async () => {
@@ -123,6 +127,7 @@ describe('DiskImageDetailPage', () => {
     expect(screen.getByText('Tenant')).toBeInTheDocument();
     expect(screen.queryByText('Deprecation timestamp')).not.toBeInTheDocument();
     expect(screen.queryByText('Obsolescence timestamp')).not.toBeInTheDocument();
+    expect(screen.getByText('Not compatible')).toBeInTheDocument();
   });
 
   it('renders a not-found state and returns to the list for an unknown id', async () => {
@@ -207,6 +212,7 @@ describe('DiskImageDetailPage', () => {
     expect(screen.getByRole('button', { name: 'Reactivate' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Obsolete' })).not.toBeInTheDocument();
+    expect(screen.getByText('Not compatible')).toBeInTheDocument();
   });
 
   it('opens the delete confirmation modal without issuing a request when Delete is clicked', async () => {

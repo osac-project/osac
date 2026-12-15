@@ -1,3 +1,7 @@
+import { ConnectError } from '@connectrpc/connect';
+
+import { BadRequestSchema } from '@osac/types';
+
 const readJsonMessage = (value: unknown): string | undefined => {
   if (!value || typeof value !== 'object') {
     return undefined;
@@ -38,4 +42,15 @@ export const getErrorMessage = (error: unknown): string => {
     errMsg = error.toString();
   }
   return errMsg || 'Unexpected error';
+};
+
+export const getBadRequestFieldViolationDescriptions = (error: unknown): string[] => {
+  if (!(error instanceof ConnectError)) {
+    return [];
+  }
+
+  return error
+    .findDetails(BadRequestSchema)
+    .flatMap((detail) => detail.fieldViolations.map(({ description }) => description))
+    .filter((description) => description.trim().length > 0);
 };

@@ -21,6 +21,7 @@ const instanceTypes = [
         memory: { totalGb: 256n, type: 'DDR5' },
         disks: [{ type: 'NVMe', capacityGb: 1000n, interface: 'NVMe' }],
         accelerators: [{ type: 'GPU', model: 'H100', memoryGb: 80 }],
+        uefiSecureBootSupported: true,
       },
     },
   }),
@@ -45,6 +46,7 @@ describe('BareMetalInstanceTypeField', () => {
       expect(screen.getByRole('button', { name: /^Instance type/ })).toHaveTextContent('gpu-large');
       expect(screen.getByText('Model: EPYC')).toBeInTheDocument();
       expect(screen.getByText('GPU (H100, 80 GB)')).toBeInTheDocument();
+      expect(screen.getByText('UEFI Secure Boot: Supported')).toBeInTheDocument();
     });
   });
 

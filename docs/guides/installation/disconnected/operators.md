@@ -140,6 +140,21 @@ All OLM rows use `source: redhat-operators` and `sourceNamespace: openshift-mark
 
 ### Namespace preparation
 
+Create or adopt the OSAC release namespace before preparing the release trust
+ConfigMap, prerequisite Secrets or any operator namespace block. The render-time
+preflight requires the namespace to exist before Helm renders;
+`--create-namespace` alone is too late.
+
+```bash
+oc get namespace "$OSAC_NAMESPACE" -o name >/dev/null 2>&1 ||
+  oc create namespace "$OSAC_NAMESPACE"
+oc wait namespace/"$OSAC_NAMESPACE" \
+  --for=jsonpath='{.status.phase}'=Active --timeout=2m
+```
+
+For an adopted namespace, record its owner and existing labels/annotations; do
+not overwrite them.
+
 Before installing each selected operator, run only its namespace block below after the ownership review in the OLM pattern. The product-specific labels and annotations match the Namespace templates under `osac-installer/charts/osac-deps/templates/` at [`osac/v0.6.0`](https://github.com/osac-project/osac/tree/osac/v0.6.0/osac-installer/charts/osac-deps/templates). These are explicit administrator-managed resources, not an instruction to install the `osac-deps` or `osac-infra` Helm charts. Do not copy the common Helm release-tracking labels from `osac-deps.labels` onto these manually managed namespaces.
 
 | Product | Namespace | Product-specific labels | Product-specific annotations | Release template |

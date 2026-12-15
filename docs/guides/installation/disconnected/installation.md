@@ -282,7 +282,7 @@ This candidate preserves unrelated list entries and binds UID/resourceVersion to
 
 ### 6.2 Installing OSAC for CaaS with the Netris network backend
 
-CaaS provisioning is outside the current disconnected procedure. The [CaaS/Netris workflow](../customer-install-guide.md#62-installing-osac-for-caas-with-the-netris-network-backend) remains a WIP reference for site backend/DNS settings and hosted-cluster release content. Keep CaaS disabled in the prepared Core + VMaaS profile.
+CaaS provisioning is outside the current disconnected procedure. The [CaaS/Netris workflow](../customer-install-guide.md#62-installing-osac-for-caas) remains a WIP reference for site backend/DNS settings and hosted-cluster release content. Keep CaaS disabled in the prepared Core + VMaaS profile.
 
 ### 6.3 Installing OSAC for BMaaS
 

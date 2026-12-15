@@ -208,7 +208,7 @@ image in the reviewed IDMS state:
     | sort_by(.source | length) | last
     | select(.mirrorSourcePolicy == "NeverContactSource"
              and (.mirrors | type == "array" and length > 0))
-    | "\(.source) -> \(.mirrors[0])"
+    | "\(.source) -> \(.mirrors | join(","))"
   ') || {
     echo "MISSING: safe IDMS mapping for quay.io/sclorg/postgresql-18-c10s" >&2
     exit 1
@@ -218,10 +218,11 @@ image in the reviewed IDMS state:
 ```
 
 The check selects the longest matching source, which is the effective mapping,
-and prints its mirror prefix. A matching source is necessary but not sufficient:
-replace that source prefix with the printed mirror prefix, preserve the
-repository suffix and exact selected digest, and verify the resulting reference
-with the approved mirror-read client (see the mirroring guides).
+and prints its mirror destinations. A matching source is necessary but not
+sufficient: replace that source prefix with each printed mirror destination,
+preserve the repository suffix and exact selected digest, and verify the
+resulting reference against any configured destination with the approved
+mirror-read client (see the mirroring guides).
 
 If no safe mapping covers it, stop and return the exact IDMS identity, generated workspace
 lineage and missing source to the mirror owner. The owner applies the change to

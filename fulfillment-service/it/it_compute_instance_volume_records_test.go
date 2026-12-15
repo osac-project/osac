@@ -797,9 +797,9 @@ func createDiskRegistrationAPIContractInstance(ctx context.Context, spec *public
 	return instance
 }
 
-// The deployed controller sees the noncanonical Hub and stops before disk
-// registration. These cases can then drive the production registration helper
-// through real private APIs without a competing reconciler.
+// The deployed controller cannot find the unregistered Hub: it fails the
+// instance before disk registration. These cases can then drive the production
+// registration helper through real private APIs without a competing reconciler.
 func createIsolatedDiskRegistrationInstance(
 	ctx context.Context,
 	templateID string,
@@ -840,16 +840,34 @@ func createIsolatedDiskRegistrationInstance(
 	Expect(instance.GetStatus().GetHub()).To(Equal(diskRegistrationIsolationHubID))
 	Expect(instance.GetMetadata().GetFinalizers()).To(ContainElement(finalizers.Controller))
 	deferComputeInstanceDeletion(instance.GetId(), tool.ExternalView().AdminConn())
-	Eventually(func(g Gomega) {
+	getStatus := func(g Gomega) *privatev1.ComputeInstanceStatus {
 		current, getErr := client.Get(ctx,
 			privatev1.ComputeInstancesGetRequest_builder{Id: instance.GetId()}.Build())
 		g.Expect(getErr).NotTo(HaveOccurred())
-		g.Expect(current.GetObject().GetStatus().GetHub()).To(Equal(diskRegistrationIsolationHubID))
-		g.Expect(current.GetObject().GetStatus().GetState()).To(Equal(
-			privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_FAILED))
-		g.Expect(current.GetObject().GetStatus().GetVolumes()).To(BeEmpty())
-		g.Expect(current.GetObject().GetStatus().GetVolumeRegistration()).To(BeEmpty())
+		return current.GetObject().GetStatus()
+	}
+	// Wait until the controller has run: it records the missing Hub as a failure.
+	Eventually(func(g Gomega) {
+		current := getStatus(g)
+		g.Expect(current.GetState()).To(Equal(privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_FAILED))
+		var provisioned *privatev1.ComputeInstanceCondition
+		for _, condition := range current.GetConditions() {
+			if condition.GetType() ==
+				privatev1.ComputeInstanceConditionType_COMPUTE_INSTANCE_CONDITION_TYPE_PROVISIONED {
+				provisioned = condition
+			}
+		}
+		g.Expect(provisioned).NotTo(BeNil())
+		g.Expect(provisioned.GetReason()).To(Equal("ReconciliationFailed"))
+		g.Expect(provisioned.GetMessage()).To(ContainSubstring("hub not found"))
 	}, time.Minute, time.Second).Should(Succeed())
+	// Its retries keep stopping before disk registration.
+	Consistently(func(g Gomega) {
+		current := getStatus(g)
+		g.Expect(current.GetHub()).To(Equal(diskRegistrationIsolationHubID))
+		g.Expect(current.GetVolumes()).To(BeEmpty())
+		g.Expect(current.GetVolumeRegistration()).To(BeEmpty())
+	}, 5*time.Second, time.Second).Should(Succeed())
 	return instance
 }
 

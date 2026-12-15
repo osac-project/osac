@@ -54,6 +54,20 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+// staticHubCache is a Hub cache that knows a single Hub.
+type staticHubCache struct {
+	id        string
+	namespace string
+	client    clnt.Client
+}
+
+func (c staticHubCache) Get(_ context.Context, id string) (*controllers.HubEntry, error) {
+	if id != c.id {
+		return nil, controllers.ErrHubNotFound
+	}
+	return &controllers.HubEntry{Namespace: c.namespace, Client: c.client}, nil
+}
+
 const testSSHPublicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8K1ZuSC7tmzxD5LJJXwkCfStVEjzXWYCFhJaLBxWAn test@example.com"
 
 var _ = Describe("buildSpec", func() {
@@ -4039,8 +4053,7 @@ var _ = Describe("instance_type resolution in reconciler", func() {
 
 		f := &function{
 			logger:                 logger,
-			hubCache:               hubCache,
-			networkingHubReader:    readyComputeNetworkingHubReader("test-hub", hubNamespace, fakeClient),
+			hubCache:               staticHubCache{"test-hub", hubNamespace, fakeClient},
 			computeInstancesClient: computeInstancesClient,
 			hubsClient:             hubsClient,
 			instanceTypesClient:    mockInstanceTypesClient,
@@ -4133,8 +4146,7 @@ var _ = Describe("instance_type resolution in reconciler", func() {
 
 		f := &function{
 			logger:                 logger,
-			hubCache:               hubCache,
-			networkingHubReader:    readyComputeNetworkingHubReader("test-hub", hubNamespace, fakeClient),
+			hubCache:               staticHubCache{"test-hub", hubNamespace, fakeClient},
 			computeInstancesClient: computeInstancesClient,
 			hubsClient:             hubsClient,
 			instanceTypesClient:    mockInstanceTypesClient,
@@ -4216,8 +4228,7 @@ var _ = Describe("instance_type resolution in reconciler", func() {
 
 		f := &function{
 			logger:                 logger,
-			hubCache:               hubCache,
-			networkingHubReader:    readyComputeNetworkingHubReader("test-hub", hubNamespace, fakeClient),
+			hubCache:               staticHubCache{"test-hub", hubNamespace, fakeClient},
 			computeInstancesClient: computeInstancesClient,
 			hubsClient:             hubsClient,
 			instanceTypesClient:    mockInstanceTypesClient,
@@ -4364,8 +4375,7 @@ var _ = Describe("Kubernetes validation error handling", func() {
 
 		f := &function{
 			logger:                 logger,
-			hubCache:               hubCache,
-			networkingHubReader:    readyComputeNetworkingHubReader(hubID, hubNamespace, fakeClient),
+			hubCache:               staticHubCache{hubID, hubNamespace, fakeClient},
 			computeInstancesClient: computeInstancesClient,
 			hubsClient:             hubsClient,
 			instanceTypesClient:    mockInstanceTypesClient,

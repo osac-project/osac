@@ -142,8 +142,8 @@
         name: "{{ item.name }}"
         namespace: "{{ item.namespace | default(omit) }}"
       loop:
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-a-default-e009ee5a}
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default-9726aba8}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-a-default}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default}
         - {api: v1, kind: Namespace, name: tenant-a-ns}
         - {api: v1, kind: Namespace, name: tenant-b-ns}
       failed_when: false
@@ -194,22 +194,24 @@
       kubernetes.core.k8s_info:
         api_version: storage.k8s.io/v1
         kind: StorageClass
-        name: pure-nfs-tenant-a-default-e009ee5a
+        name: pure-nfs-tenant-a-default
       register: _sc_a
 
-    - name: Assert tenant-a StorageClass routes through the OSAC CSI datapath
+    - name: Assert tenant-a StorageClass uses realm-a resources
       vars:
         _params: "{{ _sc_a.resources[0].parameters }}"
         _labels: "{{ _sc_a.resources[0].metadata.labels }}"
       ansible.builtin.assert:
         that:
-          - _sc_a.resources[0].provisioner == 'csi.osac.openshift.io'
-          - _params.tier == 'default'
-          - _params.tenant == 'tenant-a'
-          - _labels['osac.openshift.io/storage-tier'] == 'default'
+          - _sc_a.resources[0].provisioner == 'pxd.portworx.com'
+          - _params.backend == 'pure_file'
+          - _params.pure_nfs_server == 'realm-a::nfs-server'
+          - _params.pure_nfs_policy == 'realm-a::nfs-export'
+          - _params['csi.storage.k8s.io/provisioner-secret-name'] == 'pure-csi-secret-be-pure'
+          - _labels['osac.openshift.io/tier'] == 'default'
           - _labels['osac.openshift.io/tenant'] == 'tenant-a'
-        fail_msg: "Tenant-a StorageClass is not routed through the OSAC datapath"
-        success_msg: "Tenant-a StorageClass routes through the OSAC datapath"
+        fail_msg: "Tenant-a StorageClass does not carry realm-a resources"
+        success_msg: "Tenant-a StorageClass uses realm-a resources"
 
     # Realm credentials live only on the hub, in the Secret the tenant's own
     # Portworx controller loads at startup. sha256('tenant-a')[:16].
@@ -287,22 +289,24 @@
       kubernetes.core.k8s_info:
         api_version: storage.k8s.io/v1
         kind: StorageClass
-        name: pure-nfs-tenant-b-default-9726aba8
+        name: pure-nfs-tenant-b-default
       register: _sc_b
 
-    - name: Assert tenant-b StorageClass routes through the OSAC CSI datapath
+    - name: Assert tenant-b StorageClass uses realm-b resources
       vars:
         _params: "{{ _sc_b.resources[0].parameters }}"
         _labels: "{{ _sc_b.resources[0].metadata.labels }}"
       ansible.builtin.assert:
         that:
-          - _sc_b.resources[0].provisioner == 'csi.osac.openshift.io'
-          - _params.tier == 'default'
-          - _params.tenant == 'tenant-b'
-          - _labels['osac.openshift.io/storage-tier'] == 'default'
+          - _sc_b.resources[0].provisioner == 'pxd.portworx.com'
+          - _params.backend == 'pure_file'
+          - _params.pure_nfs_server == 'realm-b::nfs-server'
+          - _params.pure_nfs_policy == 'realm-b::nfs-export'
+          - _params['csi.storage.k8s.io/provisioner-secret-name'] == 'pure-csi-secret-be-pure'
+          - _labels['osac.openshift.io/tier'] == 'default'
           - _labels['osac.openshift.io/tenant'] == 'tenant-b'
-        fail_msg: "Tenant-b StorageClass is not routed through the OSAC datapath"
-        success_msg: "Tenant-b StorageClass routes through the OSAC datapath"
+        fail_msg: "Tenant-b StorageClass does not carry realm-b resources"
+        success_msg: "Tenant-b StorageClass uses realm-b resources"
 
     # sha256('tenant-b')[:16].
     - name: Read tenant-b controller Secret on the hub
@@ -351,15 +355,15 @@
       ansible.builtin.assert:
         that:
           - _all_scs.resources | length == 2
-          - _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-a-default-e009ee5a') | list | length == 1
-          - _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-b-default-9726aba8') | list | length == 1
+          - _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-a-default') | list | length == 1
+          - _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-b-default') | list | length == 1
         fail_msg: "StorageClass isolation check failed"
         success_msg: "Both tenants have separate StorageClasses"
 
     - name: Extract tenant-a and tenant-b StorageClasses
       ansible.builtin.set_fact:
-        _sc_a: "{{ _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-a-default-e009ee5a') | list | first }}"
-        _sc_b: "{{ _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-b-default-9726aba8') | list | first }}"
+        _sc_a: "{{ _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-a-default') | list | first }}"
+        _sc_b: "{{ _all_scs.resources | selectattr('metadata.name', 'equalto', 'pure-nfs-tenant-b-default') | list | first }}"
 
     - name: Verify each tenant's StorageClass keeps its own routing identity
       vars:
@@ -367,14 +371,16 @@
         _labels_b: "{{ _sc_b.metadata.labels }}"
       ansible.builtin.assert:
         that:
-          - _sc_a.provisioner == 'csi.osac.openshift.io'
-          - _sc_b.provisioner == 'csi.osac.openshift.io'
-          - _sc_a.parameters.tier == 'default'
-          - _sc_b.parameters.tier == 'default'
+          - _sc_a.provisioner == 'pxd.portworx.com'
+          - _sc_b.provisioner == 'pxd.portworx.com'
+          - _sc_a.parameters.pure_nfs_server == 'realm-a::nfs-server'
+          - _sc_b.parameters.pure_nfs_server == 'realm-b::nfs-server'
+          - _sc_a.parameters.pure_nfs_policy == 'realm-a::nfs-export'
+          - _sc_b.parameters.pure_nfs_policy == 'realm-b::nfs-export'
           - _labels_a['osac.openshift.io/tenant'] == 'tenant-a'
           - _labels_b['osac.openshift.io/tenant'] == 'tenant-b'
-        fail_msg: "StorageClass routing identity is not tenant-scoped"
-        success_msg: "StorageClasses keep their own routing identity"
+        fail_msg: "StorageClass realm resources are not tenant-scoped"
+        success_msg: "StorageClasses keep their own Realm-scoped resources"
 
     - name: Read both controller Secrets for the isolation check
       kubernetes.core.k8s_info:
@@ -460,8 +466,8 @@
         name: "{{ item.name }}"
         namespace: "{{ item.namespace | default(omit) }}"
       loop:
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-a-default-e009ee5a}
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default-9726aba8}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-a-default}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default}
         - {api: v1, kind: Namespace, name: tenant-a-ns}
         - {api: v1, kind: Namespace, name: tenant-b-ns}
         - {api: v1, kind: ConfigMap, name: pure-realm-pool, namespace: osac-system}

@@ -456,16 +456,17 @@ var _ = Describe("NICo client", func() {
 	})
 
 	Describe("tray power observation", func() {
-		It("reads the observed state with siteId", func() {
-			var query string
+		It("reads the observed state from the documented tray power endpoint", func() {
+			var query, authorization string
 
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/token":
 					writeToken(w)
-				case "/v2/org/infra/nico/tray/ctrl-1":
+				case "/v2/org/infra/nico/tray/ctrl-1/power":
 					query = r.URL.RawQuery
-					respondJSON(w, http.StatusOK, `{"id":"ctrl-1","powerState":"On","nvLinkDomainId":"","taskStats":{"pendingTaskCount":0,"activeTaskCount":0},"health":{"source":"probe","observedAt":"2026-12-13T00:00:00Z","successes":[],"alerts":[]}}`)
+					authorization = r.Header.Get("Authorization")
+					respondJSON(w, http.StatusOK, `{"id":"ctrl-1","type":"Compute","rackId":null,"actual":{"state":"On","source":"Redfish","observed":"2026-12-15T09:10:31Z","error":null},"desired":{"status":"Available","state":"On","error":null},"operations":{"actions":[],"actionsError":null,"tasks":[],"tasksError":"NotLinked"}}`)
 				default:
 					http.NotFound(w, r)
 				}
@@ -478,16 +479,44 @@ var _ = Describe("NICo client", func() {
 			state, err := client.GetTrayPower(GinkgoT().Context(), "infra", "ctrl-1", "site-1")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(state).To(Equal(TrayPowerStateOn))
-			Expect(query).To(ContainSubstring("siteId=site-1"))
+			Expect(query).To(Equal("siteId=site-1"))
+			Expect(authorization).To(Equal("Bearer test-token"))
 		})
 
-		It("returns an error when the tray reports no power state", func() {
+		DescribeTable("maps the documented observed states",
+			func(reported, expected string) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/token":
+						writeToken(w)
+					case "/v2/org/infra/nico/tray/ctrl-1/power":
+						respondJSON(w, http.StatusOK, `{"actual":{"state":"`+reported+`"}}`)
+					default:
+						http.NotFound(w, r)
+					}
+				}))
+				defer server.Close()
+
+				client, err := New(testConfig(server.URL))
+				Expect(err).NotTo(HaveOccurred())
+
+				state, err := client.GetTrayPower(GinkgoT().Context(), "infra", "ctrl-1", "site-1")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(state).To(Equal(expected))
+			},
+			Entry("settled On", TrayPowerStateOn, TrayPowerStateOn),
+			Entry("settled Off", TrayPowerStateOff, TrayPowerStateOff),
+			Entry("PoweringOn", TrayPowerStatePoweringOn, TrayPowerStatePoweringOn),
+			Entry("PoweringOff", TrayPowerStatePoweringOff, TrayPowerStatePoweringOff),
+		)
+
+		It("surfaces the observation error when the hardware read failed", func() {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/token":
 					writeToken(w)
-				case "/v2/org/infra/nico/tray/ctrl-1":
-					respondJSON(w, http.StatusOK, `{"id":"ctrl-1","nvLinkDomainId":"","taskStats":{"pendingTaskCount":0,"activeTaskCount":0},"health":{"source":"probe","observedAt":"2026-12-13T00:00:00Z","successes":[],"alerts":[]}}`)
+				case "/v2/org/infra/nico/tray/ctrl-1/power":
+					respondJSON(w, http.StatusOK, `{"actual":{"state":null,"error":"ReadFailed"}}`)
 				default:
 					http.NotFound(w, r)
 				}
@@ -498,7 +527,35 @@ var _ = Describe("NICo client", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			_, err = client.GetTrayPower(GinkgoT().Context(), "infra", "ctrl-1", "site-1")
-			Expect(err).To(MatchError(ContainSubstring("no power state")))
+			Expect(err).To(MatchError(ContainSubstring("ReadFailed")))
+		})
+
+		It("returns an error when the tray reports no power state", func() {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/token":
+					writeToken(w)
+				case "/v2/org/infra/nico/tray/ctrl-1/power":
+					respondJSON(w, http.StatusOK, `{"actual":{"state":null}}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			client, err := New(testConfig(server.URL))
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = client.GetTrayPower(GinkgoT().Context(), "infra", "ctrl-1", "site-1")
+			Expect(err).To(MatchError(ContainSubstring("no state")))
+		})
+
+		It("requires a site id because the endpoint rejects requests without one", func() {
+			client, err := New(testConfig("https://nico.example.com"))
+			Expect(err).NotTo(HaveOccurred())
+
+			_, err = client.GetTrayPower(GinkgoT().Context(), "infra", "ctrl-1", "")
+			Expect(err).To(MatchError(ContainSubstring("site id is required")))
 		})
 	})
 

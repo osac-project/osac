@@ -18,6 +18,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -347,6 +349,34 @@ var _ = Describe("actual Root billing acceptance", func() {
 				}
 			}
 		}
+	})
+})
+
+var _ = Describe("actual Root price estimate command", func() {
+	It("sends the selected public configuration and renders a human estimate", func() {
+		requestFile := filepath.Join(GinkgoT().TempDir(), "estimate.yaml")
+		input := []byte("configuration:\n  project: selected-project\n  compute_instance:\n    catalog_item:\n      id: catalog-1\n    instance_type:\n      name: small\n")
+		Expect(os.WriteFile(requestFile, input, 0o600)).To(Succeed())
+		stdout, err := executeRootWithRPC(false, func(path string, request, response proto.Message) error {
+			Expect(path).To(Equal("/osac.public.v1.PriceEstimates/Create"))
+			data, err := (protojson.MarshalOptions{UseProtoNames: true}).Marshal(request)
+			if err != nil {
+				return err
+			}
+			var body map[string]any
+			if err := json.Unmarshal(data, &body); err != nil {
+				return err
+			}
+			configuration := body["configuration"].(map[string]any)
+			Expect(configuration["project"]).To(Equal("selected-project"))
+			selected := configuration["compute_instance"].(map[string]any)
+			Expect(selected["catalog_item"].(map[string]any)["id"]).To(Equal("catalog-1"))
+			return protojson.Unmarshal([]byte(`{"object":{"currency_code":"USD","components":[{"service":"compute_instance","description":"small","rate_amount":"0.000123","rate_unit":"second","hourly_amount":"0.4428","monthly_amount":"323.244"}],"hourly_amount":"0.4428","monthly_amount":"323.244","status":"PRICE_ESTIMATE_STATUS_CURRENT"}}`), response)
+		}, "create", "priceestimate", "--filename", requestFile, "--output=table")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stdout).To(ContainSubstring("compute_instance"))
+		Expect(stdout).To(ContainSubstring("0.000123"))
+		Expect(stdout).To(ContainSubstring("323.244"))
 	})
 })
 

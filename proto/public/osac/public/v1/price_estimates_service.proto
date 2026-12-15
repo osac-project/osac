@@ -1,0 +1,66 @@
+//
+// Copyright (c) 2026 Red Hat, Inc.
+//
+// Licensed under the Apache License, Version 2.0 (the "License"); you may not use this file except in compliance with
+// the License. You may obtain a copy of the License at
+//
+//   http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software distributed under the License is distributed on
+// an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the License for the
+// specific language governing permissions and limitations under the License.
+//
+
+syntax = "proto3";
+
+package osac.public.v1;
+
+import "buf/validate/validate.proto";
+import "google/api/annotations.proto";
+import "osac/public/v1/price_estimate_type.proto";
+
+message PriceEstimatesCreateRequest {
+  // Tenant whose connected billing account and rates price the estimate. Tenant callers on the public API may omit
+  // it to use their own tenant; naming any other tenant fails with PERMISSION_DENIED. On the public API, Cloud
+  // Provider Admins must set it, and an empty value fails with INVALID_ARGUMENT. On the private API every caller must
+  // set it, and an empty value fails with INVALID_ARGUMENT.
+  string tenant_id = 1;
+
+  // Selected configuration to estimate.
+  PriceEstimateConfiguration configuration = 2 [(buf.validate.field).required = true];
+}
+
+message PriceEstimatesCreateResponse {
+  // The prospective recurring estimate for the selected configuration.
+  PriceEstimate object = 1;
+}
+
+service PriceEstimates {
+  // Returns a fresh prospective estimate for one selected VMaaS or CaaS configuration, priced with the rates the
+  // billing provider returns for this request. Failures carry the status code and ErrorInfo reason listed here:
+  //   - FAILED_PRECONDITION/BILLING_NOT_CONFIGURED: billing is disabled.
+  //   - FAILED_PRECONDITION/BILLING_COVERAGE_UNAVAILABLE: the billing provider is configured but cannot be used, or a
+  //     required rate cannot be read.
+  //   - FAILED_PRECONDITION/BILLING_ACCOUNT_UNAVAILABLE: the tenant has no connected billing account, or its account
+  //     is not active.
+  //   - FAILED_PRECONDITION/BILLING_COVERAGE_GAP: a required component has no rate, or the configuration has no
+  //     billable components.
+  //   - FAILED_PRECONDITION/BILLING_RATE_AMBIGUOUS: more than one rate matches a required component.
+  //   - FAILED_PRECONDITION/BILLING_CURRENCY_MISMATCH: a rate is in a currency other than the account's billing
+  //     currency.
+  //   - FAILED_PRECONDITION/BILLING_CURRENCY_UNRESOLVED: the currency for the rates cannot be determined.
+  //   - FAILED_PRECONDITION/BILLING_RATE_SHAPE_UNSUPPORTED: a matching rate uses a pricing method this estimate cannot
+  //     price.
+  //   - INVALID_ARGUMENT/UNSUPPORTED_SERVICE: the selection is a bare-metal instance or another unsupported service.
+  //   - INVALID_ARGUMENT: the selection is malformed, omits a required value, or its values do not match the catalog
+  //     item.
+  //   - NOT_FOUND: the catalog item does not exist or is not visible to the caller.
+  //   - PERMISSION_DENIED: the tenant or the project is not authorized.
+  rpc Create(PriceEstimatesCreateRequest) returns (PriceEstimatesCreateResponse) {
+    option (google.api.http) = {
+      post: "/api/fulfillment/v1/billing/price_estimates"
+      body: "*"
+      response_body: "object"
+    };
+  }
+}

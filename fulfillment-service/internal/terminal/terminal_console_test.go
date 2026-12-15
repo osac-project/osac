@@ -237,3 +237,9 @@ var _ = Describe("Console", func() {
 		})
 	})
 })
+
+var _ = Describe("SanitizeTerminalText", func() {
+	It("replaces control characters with spaces", func() {
+		Expect(SanitizeTerminalText("before\tafter\x1b")).To(Equal("before after "))
+	})
+})

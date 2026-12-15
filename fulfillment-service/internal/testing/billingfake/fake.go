@@ -20,6 +20,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -265,6 +267,20 @@ func (f *Fake) ListPriceableAttributes(_ context.Context, svc billing.ServiceRef
 			return nil
 		}
 		return billing.NewError(billing.ReasonNotFound, "ListPriceableAttributes", false, 404)
+	})
+	return
+}
+
+// ListServiceRateCardCurrencies implements billing.Adapter.
+func (f *Fake) ListServiceRateCardCurrencies(_ context.Context, svc billing.ServiceRef) (
+	currencies []string, err error) {
+	err = f.run("ListServiceRateCardCurrencies", "", svc.ID(), func() error {
+		service := f.service(svc.ID())
+		if service == nil {
+			return billing.NewError(billing.ReasonNotFound, "ListServiceRateCardCurrencies", false, 404)
+		}
+		currencies = slices.Sorted(maps.Keys(service.Rates))
+		return nil
 	})
 	return
 }

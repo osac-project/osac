@@ -336,15 +336,68 @@ var _ = Describe("Resolver", func() {
 		Expect(result.Reason).To(Equal(pricing.ReasonCurrencyMismatch))
 	})
 
-	It("reports an unresolved currency without calling the provider", func() {
+	It("uses the single current rate-card currency when the request has no account currency", func() {
 		fake := billingfake.New(baseScenario())
 		resolver := pricing.NewResolver(fake)
 		req := pricing.Request{Account: billing.NewAccountRef("acct-1"), Components: []pricing.ComponentRequest{baseComponent()}}
 		result, err := resolver.Resolve(ctx, req)
 		Expect(err).ToNot(HaveOccurred())
+		Expect(result.Currency).To(Equal("USD"))
+		Expect(result.Components[0].State).To(Equal(pricing.StateCovered))
+		Expect(result.Components[0].Currency).To(Equal("USD"))
+		Expect(fake.Count("ListServiceRateCardCurrencies")).To(Equal(1))
+		Expect(fake.Count("GetServiceRateCard")).To(Equal(1))
+	})
+
+	DescribeTable("does not guess an unresolved rate-card currency", func(rates map[string]billingfake.RateCardSpec) {
+		scenario := baseScenario()
+		scenario.Services[0].Rates = rates
+		fake := billingfake.New(scenario)
+		result, err := pricing.NewResolver(fake).Resolve(ctx, pricing.Request{
+			Account: billing.NewAccountRef("acct-1"), Components: []pricing.ComponentRequest{baseComponent()},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.Aggregate).To(Equal(pricing.AggregateUnavailable))
 		Expect(result.Components[0].State).To(Equal(pricing.StateUnavailable))
 		Expect(result.Components[0].Reason).To(Equal(pricing.ReasonCurrencyUnresolved))
-		Expect(fake.Calls()).To(BeEmpty())
+		Expect(fake.Count("GetServiceRateCard")).To(BeZero())
+	},
+		Entry("no current rate cards", map[string]billingfake.RateCardSpec{}),
+		Entry("multiple current currencies", map[string]billingfake.RateCardSpec{
+			"EUR": {Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.5"}}},
+			"USD": {Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.25"}}},
+		}),
+	)
+
+	It("uses the account currency without listing rate-card currencies", func() {
+		scenario := baseScenario()
+		scenario.Services[0].Rates["EUR"] = billingfake.RateCardSpec{
+			Rows: []billing.RateRow{{DimensionID: "dim-1", PriceMethod: "QUANTITY", UnitRate: "0.5"}},
+		}
+		fake := billingfake.New(scenario)
+		result, err := pricing.NewResolver(fake).Resolve(ctx, pricing.Request{
+			Account: billing.NewAccountRef("acct-1"), Currency: "USD",
+			Components: []pricing.ComponentRequest{baseComponent()},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.Currency).To(Equal("USD"))
+		Expect(result.Components[0].PerSecond.String()).To(Equal("0.25"))
+		Expect(fake.Count("ListServiceRateCardCurrencies")).To(BeZero())
+	})
+
+	It("preserves a currency lookup failure as an unavailable component", func() {
+		scenario := baseScenario()
+		scenario.Failures = map[string]billingfake.Failure{
+			"ListServiceRateCardCurrencies": {Reason: billing.ReasonTimeout, Retryable: true},
+		}
+		fake := billingfake.New(scenario)
+		result, err := pricing.NewResolver(fake).Resolve(ctx, pricing.Request{
+			Account: billing.NewAccountRef("acct-1"), Components: []pricing.ComponentRequest{baseComponent()},
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.Components[0].State).To(Equal(pricing.StateUnavailable))
+		Expect(result.Components[0].Reason).To(Equal(string(billing.ReasonTimeout)))
+		Expect(fake.Count("GetServiceRateCard")).To(BeZero())
 	})
 
 	It("never substitutes another rate when the provider lookup fails", func() {

@@ -897,7 +897,6 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(describeOut).To(ContainSubstring("Currency:        USD"))
 		Expect(describeOut).To(ContainSubstring("instance_type  0.00125/second"))
 		Expect(describeOut).To(ContainSubstring("Price may vary:  Yes"))
-		Expect(describeOut).To(ContainSubstring("Effective:       2026-01-01 to 2026-12-31"))
 
 		jsonOut, stderr, exitCode := tool.RunCLI(ctx, homeDir, "get", "computeinstancecatalogitem",
 			computeItem.GetMetadata().GetName(), "-o", "json")

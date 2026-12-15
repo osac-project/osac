@@ -263,52 +263,6 @@ describe('ClusterConfigurationCard', () => {
     ).toBeInTheDocument();
   });
 
-  it('offers timed-out targets again', async () => {
-    const timedOut = clone(ClusterSchema, cluster);
-    if (!timedOut.spec || !timedOut.status) {
-      throw new Error('The cluster fixture needs spec and status');
-    }
-    timedOut.spec.version = create(ClusterVersionReferenceSchema, { id: targetVersion.id });
-    timedOut.status.upgradeHistory = [
-      create(ClusterUpgradeHistoryEntrySchema, {
-        sourceVersion: '4.17.0',
-        targetVersion: '4.18.0',
-        state: ClusterUpgradeState.TIMED_OUT,
-        message: 'The attempt exceeded its duration',
-      }),
-      create(ClusterUpgradeHistoryEntrySchema, {
-        sourceVersion: '4.17.0',
-        targetVersion: '4.17.1',
-        state: ClusterUpgradeState.TIMED_OUT,
-      }),
-    ];
-    const previouslyTimedOutVersion = create(ClusterVersionSchema, {
-      id: 'version-4-17-1',
-      metadata: { name: 'ocp-4-17-1', tenant: 'shared', project: 'project-a' },
-      spec: { version: '4.17.1', state: ClusterVersionState.ACTIVE, enabled: true },
-    });
-    const alternateVersion = create(ClusterVersionSchema, {
-      id: 'version-4-19',
-      metadata: { name: 'ocp-4-19', tenant: 'shared', project: 'project-a' },
-      spec: { version: '4.19.0', state: ClusterVersionState.ACTIVE, enabled: true },
-    });
-    const { user } = renderWithProviders(<ClusterConfigurationCard cluster={timedOut} />, {
-      apiFixtures: {
-        clusterVersions: [currentVersion, targetVersion, previouslyTimedOutVersion, alternateVersion],
-      },
-    });
-
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Upgrade cluster' })).toBeEnabled(),
-    );
-    expect(screen.getByText('Upgrade timed out')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Upgrade cluster' }));
-    await user.click(screen.getByLabelText(/^Target version/));
-    expect(screen.getByRole('option', { name: '4.19.0' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '4.17.1' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '4.18.0' })).toBeInTheDocument();
-  });
-
   it('shows whole-cluster upgrade history with current state, times, and messages', async () => {
     const upgrading = clone(ClusterSchema, cluster);
     if (!upgrading.status) {

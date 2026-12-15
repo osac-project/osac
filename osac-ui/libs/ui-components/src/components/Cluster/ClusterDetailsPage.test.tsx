@@ -216,7 +216,7 @@ describe('ClusterDetailsPage upgrade availability', () => {
     const { user } = renderPage(upgrading, [currentVersion, targetVersion]);
 
     await waitFor(() => expect(screen.getByText('Upgrade timed out')).toBeInTheDocument());
-    expect(screen.getByText('Latest cluster upgrade timed out')).toBeInTheDocument();
+    expect(screen.getByText('HyperShift may still complete the upgrade.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Upgrade history' }));
     const history = screen.getByRole('dialog', { name: 'Upgrade history' });
     expect(within(history).getAllByRole('row')).toHaveLength(3);

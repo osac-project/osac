@@ -681,7 +681,6 @@ the provider-admin bootstrap checks the verified broker identity and the `admins
 On first provisioning it creates the system User and its admin binding together. Removing the
 binding revokes administrator access even while the user remains in the group. Subsequent
 requests resolve assignments by the broker subject, username, canonical User ID and Role ID.
-The broker is selected with `--bootstrap-admin-issuer` and defaults to the sole trusted issuer.
 
 ### Project access
 
@@ -723,7 +722,7 @@ The fulfillment service uses built-in gRPC interceptors for authentication and a
    - Receives a JWT access token containing:
      - Username (`preferred_username` claim, falling back to `username`)
      - Tenant membership from the `organization` claim (from Keycloak Organizations)
-     - Broker subject (`sub`) — matched to the User’s Keycloak ID
+     - Subject (`sub`) — matched to the User’s Keycloak ID
      - Audience (`aud: "osac-api"`) — API audience claim
 
 2. **Request Initiation**:

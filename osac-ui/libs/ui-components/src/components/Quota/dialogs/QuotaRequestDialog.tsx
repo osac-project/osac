@@ -35,6 +35,7 @@ import {
   isQuotaDimensionEnabled,
   quotaDimensionCatalog,
   quotaResourceName,
+  signedQuotaDelta,
 } from '../utils/quotaDimensions';
 import { pendingQuotaLimitRequestsFilter } from '../utils/quotaFilters';
 
@@ -48,14 +49,16 @@ interface QuotaRequestValues {
   adjustment?: bigint;
 }
 
-const signed = (value: bigint): string => (value >= 0n ? `+${value.toString()}` : value.toString());
-
 const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
   const { t } = useTranslation();
   const { enabledServices } = useSession();
   const { addToast } = useToast();
   const createRequest = useCreateResource(QuotaLimitRequests, { invalidate: [QuotaUsage] });
-  const { data: usageReply } = useGetResource(QuotaUsage, { tenant }, { enabled: tenant !== '' });
+  const {
+    data: usageReply,
+    isLoading: usageLoading,
+    error: usageError,
+  } = useGetResource(QuotaUsage, { tenant }, { enabled: tenant !== '' });
   const { data: pendingReply } = useListResource(
     QuotaLimitRequests,
     {
@@ -123,11 +126,6 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
             (value) => !value || !pendingDimensions.includes(value),
           ),
         adjustment: Yup.mixed<bigint>()
-          .test(
-            'bigint',
-            t('Must be a whole number'),
-            (value) => value === undefined || typeof value === 'bigint',
-          )
           .required(t('Enter an adjustment'))
           .test(
             'non-zero',
@@ -202,14 +200,14 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
           const adjustment = values.adjustment ?? 0n;
           const resulting = current === undefined ? undefined : current + adjustment;
           const helperText =
-            info && current !== undefined
+            info && current !== undefined && resulting !== undefined
               ? t(
                   'Current: {{current}} {{unit}} → New limit: {{next}} {{unit}} ({{delta}} {{unit}})',
                   {
                     current: current.toString(),
                     unit: info.unit,
-                    next: (resulting ?? current).toString(),
-                    delta: `${signed(adjustment)}`,
+                    next: resulting.toString(),
+                    delta: signedQuotaDelta(adjustment),
                   },
                 )
               : undefined;
@@ -234,12 +232,29 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                         fieldId="quota-request-adjustment"
                         isRequired
                         placeholder="0"
-                        helperText={helperText}
+                        helperText={
+                          usageError
+                            ? undefined
+                            : usageLoading && values.dimension
+                              ? t('Loading current limit…')
+                              : helperText
+                        }
                         decrementAriaLabel={t('Decrease the adjustment')}
                         incrementAriaLabel={t('Increase the adjustment')}
                       />
                     </OsacForm>
                   </StackItem>
+                  {usageError ? (
+                    <StackItem>
+                      <Alert
+                        variant="danger"
+                        isInline
+                        title={t('Failed to load the current limit')}
+                      >
+                        {getErrorMessage(usageError)}
+                      </Alert>
+                    </StackItem>
+                  ) : null}
                   {createRequest.error ? (
                     <StackItem>
                       <Alert variant="danger" isInline title={t('Failed to request the change')}>
@@ -253,7 +268,7 @@ const QuotaRequestDialog = ({ onClose, tenant }: QuotaRequestDialogProps) => {
                 <Button
                   variant="primary"
                   onClick={() => void submitForm()}
-                  isDisabled={!isValid || isSubmitting}
+                  isDisabled={!isValid || isSubmitting || usageLoading || !!usageError}
                   isLoading={isSubmitting}
                 >
                   {t('Submit request')}

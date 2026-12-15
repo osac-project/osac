@@ -2,11 +2,16 @@ import {
   Alert,
   Button,
   Content,
+  DescriptionList,
+  DescriptionListDescription,
+  DescriptionListGroup,
+  DescriptionListTerm,
   Modal,
   ModalBody,
   ModalFooter,
   ModalHeader,
   ModalVariant,
+  Spinner,
   Stack,
   StackItem,
 } from '@patternfly/react-core';
@@ -23,7 +28,7 @@ import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
 
-import { describeQuotaDimension } from '../utils/quotaDimensions';
+import { describeQuotaDimension, signedQuotaDelta } from '../utils/quotaDimensions';
 
 const CONFIRM_TITLE_ID = 'quota-request-confirm-title';
 
@@ -40,16 +45,21 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
     invalidate: [QuotaLimits, QuotaUsage],
   });
   const tenant = request.metadata?.tenant ?? '';
-  const { data: usageReply } = useGetResource(QuotaUsage, { tenant }, { enabled: tenant !== '' });
+  const {
+    data: usageReply,
+    isLoading: usageLoading,
+    error: usageError,
+  } = useGetResource(QuotaUsage, { tenant }, { enabled: tenant !== '' });
 
   const info = request.spec?.dimension ? describeQuotaDimension(request.spec.dimension) : undefined;
-  const requested = request.spec?.requestedValue ?? 0n;
+  const requested = request.spec?.requestedValue;
   const current = info
     ? ((usageReply?.report?.dimensions ?? []).find((dimension) => dimension.dimension === info.id)
         ?.limit ?? 0n)
     : 0n;
-  const delta = requested - current;
-  const deltaLabel = `${delta >= 0n ? '+' : ''}${delta.toString()}`;
+  const delta = requested === undefined ? undefined : requested - current;
+  const deltaLabel = delta === undefined ? undefined : signedQuotaDelta(delta);
+  const usagePending = usageLoading || !!usageError;
 
   const review = async () => {
     try {
@@ -89,46 +99,63 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
               <StackItem>
                 <Content component="p">
                   {t('{{tenant}} · {{dimension}}', {
-                    tenant: tenant || '—',
+                    tenant,
                     dimension: info.label,
                   })}
                 </Content>
               </StackItem>
+              {usageError ? (
+                <StackItem>
+                  <Alert variant="danger" isInline title={t('Failed to load the current limit')}>
+                    {getErrorMessage(usageError)}
+                  </Alert>
+                </StackItem>
+              ) : null}
               <StackItem>
-                <Content component="p">
-                  <strong>
-                    {t('{{current}} {{unit}} → {{next}} {{unit}} ({{delta}} {{unit}})', {
-                      current: current.toString(),
-                      unit: info.unit,
-                      next: requested.toString(),
-                      delta: deltaLabel,
-                    })}
-                  </strong>
-                </Content>
+                {usageLoading ? (
+                  <Spinner size="md" aria-label={t('Loading current limit…')} />
+                ) : requested === undefined ? (
+                  <Content component="p">
+                    {t('No requested value is stored for this request.')}
+                  </Content>
+                ) : (
+                  <Content component="p">
+                    <strong>
+                      {t('{{current}} {{unit}} → {{next}} {{unit}} ({{delta}} {{unit}})', {
+                        current: current.toString(),
+                        unit: info.unit,
+                        next: requested.toString(),
+                        delta: deltaLabel,
+                      })}
+                    </strong>
+                  </Content>
+                )}
               </StackItem>
               <StackItem>
-                <Content component="small">
-                  {t('Current limit: {{current}} {{unit}}', {
-                    current: current.toString(),
-                    unit: info.unit,
-                  })}
-                </Content>
-              </StackItem>
-              <StackItem>
-                <Content component="small">
-                  {t('Requested change: {{delta}} {{unit}}', {
-                    delta: deltaLabel,
-                    unit: info.unit,
-                  })}
-                </Content>
-              </StackItem>
-              <StackItem>
-                <Content component="small">
-                  {t('Resulting limit: {{next}} {{unit}}', {
-                    next: requested.toString(),
-                    unit: info.unit,
-                  })}
-                </Content>
+                <DescriptionList isHorizontal isCompact aria-label={t('Quota change')}>
+                  <DescriptionListGroup>
+                    <DescriptionListTerm>{t('Current limit')}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                      {usagePending || requested === undefined
+                        ? '—'
+                        : `${current.toString()} ${info.unit}`}
+                    </DescriptionListDescription>
+                  </DescriptionListGroup>
+                  <DescriptionListGroup>
+                    <DescriptionListTerm>{t('Requested change')}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                      {usagePending || deltaLabel === undefined
+                        ? '—'
+                        : `${deltaLabel} ${info.unit}`}
+                    </DescriptionListDescription>
+                  </DescriptionListGroup>
+                  <DescriptionListGroup>
+                    <DescriptionListTerm>{t('Resulting limit')}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                      {requested === undefined ? '—' : `${requested.toString()} ${info.unit}`}
+                    </DescriptionListDescription>
+                  </DescriptionListGroup>
+                </DescriptionList>
               </StackItem>
               <StackItem>
                 {state === QuotaLimitRequestState.APPROVED
@@ -149,7 +176,10 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
       <ModalFooter>
         <Button
           variant={state === QuotaLimitRequestState.DENIED ? 'danger' : 'primary'}
-          isDisabled={updateRequest.isPending}
+          isDisabled={
+            updateRequest.isPending ||
+            (state === QuotaLimitRequestState.APPROVED && (usagePending || requested === undefined))
+          }
           isLoading={updateRequest.isPending}
           onClick={() => void review()}
         >

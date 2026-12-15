@@ -1139,36 +1139,50 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(errors.IsNotFound(err)).To(BeTrue(), "the Volume must not keep its finalizer")
 	})
 
-	It("reports a VAST NFS vendor controller that goes away after the create checkpoint", func() {
+	// serveCSIController serves server over real gRPC on a loopback port and
+	// returns its address and a function that stops it.
+	serveCSIController := func(server csi.ControllerServer) (string, func()) {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		Expect(err).NotTo(HaveOccurred())
 		grpcServer := grpc.NewServer()
-		csi.RegisterControllerServer(grpcServer, &failingCSIController{})
-		go func() { _ = grpcServer.Serve(listener) }()
-		DeferCleanup(grpcServer.Stop)
-		prepareVASTNFSVolume(listener.Addr().String())
+		csi.RegisterControllerServer(grpcServer, server)
+		served := make(chan error, 1)
+		go func() { served <- grpcServer.Serve(listener) }()
+		DeferCleanup(func() {
+			grpcServer.Stop()
+			Expect(<-served).NotTo(HaveOccurred())
+		})
+		return listener.Addr().String(), grpcServer.Stop
+	}
+
+	It("keeps the VAST NFS create checkpoint when the vendor controller goes away after it", func() {
+		endpoint, stopController := serveCSIController(&failingCSIController{})
+		prepareVASTNFSVolume(endpoint)
 
 		Expect(reconcileNFSVolume().RequeueAfter).To(Equal(statusStampPollInterval))
 		_, condition := nfsVolumeCondition()
 		Expect(condition.Reason).To(Equal("CreateStarted"))
 
-		grpcServer.Stop()
+		// The checkpoint may stand for an earlier attempt that reached VAST.
+		stopController()
 		Expect(reconcileNFSVolume().RequeueAfter).To(Equal(vastNFSRetryInterval))
 		updated, condition := nfsVolumeCondition()
 		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
-		Expect(condition.Reason).To(Equal("VendorControllerUnreachable"))
+		Expect(condition.Reason).To(Equal("CreateStarted"))
+
+		Expect(k8sClient.Delete(testCtx, updated)).To(Succeed())
+		reconcileNFSVolume() // phase transition to Deleting
+		reconcileNFSVolume() // the checkpoint blocks finalizer removal
+		updated, condition = nfsVolumeCondition()
+		Expect(updated.Finalizers).To(ContainElement(osacVolumeFinalizer))
+		Expect(condition.Reason).To(Equal("CleanupBlocked"))
 	})
 
 	DescribeTable("keeps a VAST NFS create that was sent and then lost as outcome unknown",
 		func(code codes.Code) {
 			server := &failingCSIController{err: grpcstatus.Error(code, "lost after send")}
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			Expect(err).NotTo(HaveOccurred())
-			grpcServer := grpc.NewServer()
-			csi.RegisterControllerServer(grpcServer, server)
-			go func() { _ = grpcServer.Serve(listener) }()
-			DeferCleanup(grpcServer.Stop)
-			prepareVASTNFSVolume(listener.Addr().String())
+			endpoint, stopController := serveCSIController(server)
+			prepareVASTNFSVolume(endpoint)
 
 			Expect(reconcileNFSVolume().RequeueAfter).To(Equal(statusStampPollInterval))
 			Expect(reconcileNFSVolume().RequeueAfter).To(Equal(vastNFSRetryInterval))
@@ -1177,7 +1191,7 @@ var _ = Describe("VolumeReconciler", func() {
 			Expect(condition.Reason).To(Equal("CreateOutcomeUnknown"))
 
 			// The controller going away later must not erase the uncertainty.
-			grpcServer.Stop()
+			stopController()
 			Expect(reconcileNFSVolume().RequeueAfter).To(Equal(vastNFSRetryInterval))
 			updated, condition := nfsVolumeCondition()
 			Expect(condition.Reason).To(Equal("CreateOutcomeUnknown"))

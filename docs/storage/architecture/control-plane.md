@@ -100,9 +100,12 @@ could target a different array. Verify the VAST-side state before taking any
 manual cleanup action. OSAC-8271 tracks the decision needed for automated
 recovery.
 
-The operator connects to the VAST NFS controller before it sends a create. When
-the controller cannot be reached, no request was sent: the Volume reports
-`VendorControllerUnreachable`, keeps retrying, and can be deleted.
+The operator connects to the VAST NFS controller before it records or sends a
+create. When that first connection fails, no request was sent: the Volume
+reports `VendorControllerUnreachable`, keeps retrying, and can be deleted. A
+controller that becomes unreachable after a create was recorded does not change
+the Volume's condition: the earlier attempt may have reached VAST, so the
+operator keeps retrying and deletion stays blocked as described above.
 
 Follow-up design options:
 

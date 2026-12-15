@@ -465,10 +465,15 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		VASTNFSConfig: vastNFSConfig,
 	})
 	if err != nil {
-		// Neither error sent a request, so neither adds uncertainty; an earlier
-		// unresolved outcome is still kept.
-		unreachable := vastNFSConfig != nil && errors.Is(err, ErrVendorControllerUnreachable)
-		if unreachable || errors.Is(err, ErrVendorControllerEndpointNotConfigured) {
+		if vastNFSConfig != nil && errors.Is(err, ErrVendorControllerUnreachable) {
+			// This attempt sent nothing, but a VAST NFS create only runs after its
+			// checkpoint, and an earlier attempt under that checkpoint may have
+			// reached VAST. Keep the recorded condition and retry.
+			log.Info("VAST NFS vendor controller is unreachable; keeping the recorded create state")
+			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+		}
+		if errors.Is(err, ErrVendorControllerEndpointNotConfigured) {
 			if vastNFSConfig != nil && vastNFSCreateOutcomeIsUnresolved(vol) {
 				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
 				setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
@@ -476,11 +481,8 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 			}
 			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-			reason, message := vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry."
-			if unreachable {
-				reason, message = vastNFSReasonVendorControllerUnreachable, vastNFSVendorControllerUnreachableMessage
-			}
-			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, reason, message)
+			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+				vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry.")
 			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 		}
 		if vastNFSConfig != nil {

@@ -614,7 +614,7 @@ func dialVendorController(ctx context.Context, endpoint string) (vendorCSIClient
 	conn.Connect()
 	for state := conn.GetState(); state != connectivity.Ready; state = conn.GetState() {
 		if state == connectivity.TransientFailure || !conn.WaitForStateChange(ctx, state) {
-			_ = conn.Close()
+			closeVendorConnection(ctx, conn.Close)
 			return nil, nil, ErrVendorControllerUnreachable
 		}
 	}

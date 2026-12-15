@@ -26,9 +26,14 @@ interface NetworkWizardValues {
 interface NetworkAttachmentFieldsProps {
   name: string;
   isDisabled?: boolean;
+  autoSelectSingleSecurityGroup?: boolean;
 }
 
-const NetworkAttachmentFields = ({ name, isDisabled = false }: NetworkAttachmentFieldsProps) => {
+const NetworkAttachmentFields = ({
+  name,
+  isDisabled = false,
+  autoSelectSingleSecurityGroup = false,
+}: NetworkAttachmentFieldsProps) => {
   const { t } = useTranslation();
   const { values } = useFormikContext<NetworkWizardValues>();
   const [field, , helpers] = useField<NetworkAttachmentFormFields>(name);
@@ -98,6 +103,7 @@ const NetworkAttachmentFields = ({ name, isDisabled = false }: NetworkAttachment
             <SecurityGroupsMultiSelectField
               name={`${name}.securityGroups`}
               virtualNetworkName={`${name}.virtualNetwork`}
+              autoSelectSingleOption={autoSelectSingleSecurityGroup}
               isDisabled={isDisabled}
             />
           </>

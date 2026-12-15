@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormikProps } from 'formik';
 
 import { DiskImages, GuestOSFamily, type Secret, Secrets } from '@osac/types';
@@ -9,7 +9,6 @@ import { useSession } from '@osac/ui-components/hooks/use-session';
 
 import {
   type ComputeInstanceWizardValues,
-  VM_SSH_KEY_FORM_PATH,
   VM_USER_DATA_FORM_PATH,
   getVmUserDataSecretType,
 } from './fields';
@@ -25,6 +24,7 @@ export const useVmImageMetadata = ({
   setFieldValue,
 }: Pick<FormikProps<ComputeInstanceWizardValues>, 'values' | 'setFieldValue'>) => {
   const { tenantId } = useSession();
+  const [isSecretCleared, setIsSecretCleared] = useState(false);
   const diskImageId = values.spec.diskImage.value.id;
   const imageLookup = useGetResource(
     DiskImages,
@@ -74,28 +74,25 @@ export const useVmImageMetadata = ({
 
   useEffect(() => {
     if (isIncompatibleSecret) {
+      setIsSecretCleared(true);
       void setFieldValue(`${VM_USER_DATA_FORM_PATH}.value.secret`, '', false);
+    } else if (secretName || userData.value.source !== 'secret') {
+      setIsSecretCleared(false);
     }
-  }, [isIncompatibleSecret, setFieldValue]);
-
-  const sshKey = values.spec.sshKey;
-  useEffect(() => {
-    if (
-      isImageResolved &&
-      family === GuestOSFamily.GUEST_OS_FAMILY_WINDOWS &&
-      !sshKey.locked &&
-      sshKey.value
-    ) {
-      void setFieldValue(`${VM_SSH_KEY_FORM_PATH}.value`, '', false);
-    }
-  }, [isImageResolved, family, sshKey.locked, sshKey.value, setFieldValue]);
+  }, [isIncompatibleSecret, secretName, userData.value.source, setFieldValue]);
 
   return {
     family,
+    isSecretCleared,
+    secretError: shouldCheckSecret ? secretLookup.error : null,
+    isCheckingSecret:
+      imageLookup.fetchStatus !== 'idle' ||
+      (shouldCheckSecret && secretLookup.fetchStatus !== 'idle'),
     isSecretDisabled:
       !isImageResolved ||
       (shouldCheckSecret && secretLookup.fetchStatus !== 'idle') ||
       isIncompatibleSecret,
     error: imageLookup.error,
+    refetchImage: imageLookup.refetch,
   };
 };

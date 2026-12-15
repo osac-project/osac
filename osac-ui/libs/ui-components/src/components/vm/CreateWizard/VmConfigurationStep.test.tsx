@@ -1,7 +1,7 @@
 import { create } from '@bufbuild/protobuf';
 import { screen, waitFor } from '@testing-library/react';
 import { Formik } from 'formik';
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 
 import {
   ComputeInstanceCatalogItemSchema,
@@ -128,9 +128,9 @@ describe('VM user-data selection on OS changes', () => {
           String(GuestOSFamily.GUEST_OS_FAMILY_WINDOWS),
         ),
       );
-      expect(JSON.parse(screen.getByLabelText('user-data').textContent || '{}')).toEqual(
-        initialValues.spec.userData,
-      );
+      const userDataText = screen.getByLabelText('user-data').textContent;
+      assert(userDataText, 'Expected user-data output to contain JSON');
+      expect(JSON.parse(userDataText)).toEqual(initialValues.spec.userData);
     },
   );
 });

@@ -82,6 +82,7 @@ type function struct {
 	networkingCleanup     controllers.ClusterNetworkingCleanup
 	clustersClient        privatev1.ClustersClient
 	recordOrderActivity   func(context.Context, string, string) error
+	orderNameInventory    *orderNameInventory
 	hubsClient            privatev1.HubsClient
 	clusterVersionsClient privatev1.ClusterVersionsClient
 	securityGroupsClient  securityGroupsLister
@@ -158,6 +159,9 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 			ActiveName: name,
 		}.Build())
 		return err
+	}
+	object.orderNameInventory = &orderNameInventory{
+		hubs: object.hubsClient, hubCache: b.hubCache, record: object.recordOrderActivity,
 	}
 	object.networkingHubReader, err = controllers.NewNetworkingHubReader().
 		SetNetworkClassesClient(privatev1.NewNetworkClassesClient(b.connection)).
@@ -319,8 +323,7 @@ func (t *task) update(ctx context.Context) error {
 
 	// Create or update the Kubernetes object:
 	if object == nil {
-		reservation, reserveErr := t.r.clustersClient.ReserveOrderName(ctx,
-			privatev1.ClustersReserveOrderNameRequest_builder{ClusterId: t.cluster.GetId()}.Build())
+		reservation, reserveErr := t.r.reserveOrderName(ctx, t.cluster.GetId())
 		if status.Code(reserveErr) == codes.ResourceExhausted {
 			t.setFailed(reserveErr)
 			return nil
@@ -413,6 +416,15 @@ func (t *task) update(ctx context.Context) error {
 	}
 
 	return err
+}
+
+func (r *function) reserveOrderName(ctx context.Context, clusterID string) (*privatev1.ClustersReserveOrderNameResponse, error) {
+	if r.orderNameInventory != nil {
+		if err := r.orderNameInventory.ensure(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return r.clustersClient.ReserveOrderName(ctx, privatev1.ClustersReserveOrderNameRequest_builder{ClusterId: clusterID}.Build())
 }
 
 func (t *task) syncFailedClusterOrderNameActivity(ctx context.Context) error {

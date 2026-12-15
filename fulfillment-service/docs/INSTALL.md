@@ -45,6 +45,21 @@ export DOMAIN=$(oc get ingresses.config.openshift.io cluster -o json | jq -r '.s
 All commands in this guide use `${DOMAIN}` to construct hostnames, so you only need to set this
 once.
 
+## Upgrading to permanent ClusterOrder name reservations
+
+Before upgrading from a release that does not reserve ClusterOrder names, stop
+all older Fulfillment controller instances and wait for their pods to terminate.
+Do not add hubs or manually create ClusterOrders during the upgrade. Older
+controllers can create orders without reserving their names, so a rolling update
+with old and new controllers running together cannot guarantee name uniqueness.
+
+After the upgrade, the controller inventories live ClusterOrders in every
+registered hub namespace before allocating a new name. If a hub cannot be read
+or two distinct orders share a name, allocation stays blocked and retries on a
+later reconciliation. Restore hub access or resolve the duplicate before
+provisioning new clusters. Deleted orders from before the upgrade are not
+backfilled.
+
 ## TLS and gRPC routing
 
 The fulfillment-service exposes its gRPC endpoints via OpenShift Routes with

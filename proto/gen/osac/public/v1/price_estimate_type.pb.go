@@ -538,9 +538,9 @@ type PriceEstimateComponent struct {
 	Service string `protobuf:"bytes,1,opt,name=service,proto3" json:"service,omitempty"`
 	// Short label for the selected billable component.
 	Description string `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	// Provider-supplied rate amount, preserved as a decimal string.
+	// Provider's unit-rate value, represented as an exact decimal string.
 	RateAmount string `protobuf:"bytes,3,opt,name=rate_amount,json=rateAmount,proto3" json:"rate_amount,omitempty"`
-	// Time unit that rate_amount applies to. Always `second`.
+	// Unit OSAC reports for rate_amount. Always `second`.
 	RateUnit string `protobuf:"bytes,4,opt,name=rate_unit,json=rateUnit,proto3" json:"rate_unit,omitempty"`
 	// OSAC-derived hourly equivalent: rate_amount multiplied by 3600.
 	HourlyAmount string `protobuf:"bytes,5,opt,name=hourly_amount,json=hourlyAmount,proto3" json:"hourly_amount,omitempty"`
@@ -648,9 +648,9 @@ type PriceEstimateComponent_builder struct {
 	Service string
 	// Short label for the selected billable component.
 	Description string
-	// Provider-supplied rate amount, preserved as a decimal string.
+	// Provider's unit-rate value, represented as an exact decimal string.
 	RateAmount string
-	// Time unit that rate_amount applies to. Always `second`.
+	// Unit OSAC reports for rate_amount. Always `second`.
 	RateUnit string
 	// OSAC-derived hourly equivalent: rate_amount multiplied by 3600.
 	HourlyAmount string
@@ -682,8 +682,9 @@ type PriceEstimate struct {
 	HourlyAmount string `protobuf:"bytes,3,opt,name=hourly_amount,json=hourlyAmount,proto3" json:"hourly_amount,omitempty"`
 	// Sum of component monthly amounts, using OSAC's fixed 730-hour month.
 	MonthlyAmount string `protobuf:"bytes,4,opt,name=monthly_amount,json=monthlyAmount,proto3" json:"monthly_amount,omitempty"`
-	// Freshness of the estimate. CURRENT means the rates were read from the billing provider for this request. A request
-	// that cannot be priced fails with an error instead of returning an estimate.
+	// Freshness status. Successful responses use CURRENT: all required rates were read from the billing provider and
+	// resolved for this request. If any required component cannot be priced, the request fails rather than returning a
+	// partial estimate.
 	Status        PriceEstimateStatus `protobuf:"varint,5,opt,name=status,proto3,enum=osac.public.v1.PriceEstimateStatus" json:"status,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -780,8 +781,9 @@ type PriceEstimate_builder struct {
 	HourlyAmount string
 	// Sum of component monthly amounts, using OSAC's fixed 730-hour month.
 	MonthlyAmount string
-	// Freshness of the estimate. CURRENT means the rates were read from the billing provider for this request. A request
-	// that cannot be priced fails with an error instead of returning an estimate.
+	// Freshness status. Successful responses use CURRENT: all required rates were read from the billing provider and
+	// resolved for this request. If any required component cannot be priced, the request fails rather than returning a
+	// partial estimate.
 	Status PriceEstimateStatus
 }
 

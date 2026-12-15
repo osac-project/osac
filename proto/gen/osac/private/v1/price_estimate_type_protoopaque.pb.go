@@ -627,9 +627,9 @@ type PriceEstimateComponent_builder struct {
 	Service string
 	// Short label for the selected billable component.
 	Description string
-	// Provider-supplied rate amount, preserved as a decimal string.
+	// Provider's unit-rate value, represented as an exact decimal string.
 	RateAmount string
-	// Time unit that rate_amount applies to. Always `second`.
+	// Unit OSAC reports for rate_amount. Always `second`.
 	RateUnit string
 	// OSAC-derived hourly equivalent: rate_amount multiplied by 3600.
 	HourlyAmount string
@@ -755,8 +755,9 @@ type PriceEstimate_builder struct {
 	HourlyAmount string
 	// Sum of component monthly amounts, using OSAC's fixed 730-hour month.
 	MonthlyAmount string
-	// Freshness of the estimate. CURRENT means the rates were read from the billing provider for this request. A request
-	// that cannot be priced fails with an error instead of returning an estimate.
+	// Freshness status. Successful responses use CURRENT: all required rates were read from the billing provider and
+	// resolved for this request. If any required component cannot be priced, the request fails rather than returning a
+	// partial estimate.
 	Status PriceEstimateStatus
 }
 

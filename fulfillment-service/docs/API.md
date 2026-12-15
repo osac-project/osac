@@ -297,18 +297,16 @@ to the existing name.
 | User or identity provider created with a non-empty `metadata.project` | `InvalidArgument` | `field 'metadata.project' must be empty` |
 | Update attempts to change name on an update-capable service | `InvalidArgument` | `field 'metadata.name' is immutable` |
 | Update attempt on a public networking service without update support | `Unimplemented` | The public service has no `Update` method |
-| Singleton or single-default invariant (for example a second non-deleted `NetworkClass`) | `FailedPrecondition` | `only one NetworkClass per deployment is allowed (existing NetworkClass id '...')` |
 | Request would take a scope over a quota limit, when quota enforcement is enabled | `FailedPrecondition` | `quota exceeded: project team, storage.volumes: limit 1, usage 1, adding 1`, with an `ErrorInfo` whose reason is `QUOTA_EXCEEDED` and a `QuotaFailure` detail |
-| SecurityGroup create or rule update with an `ICMP` rule when the NetworkClass lacks `security_group_icmp` | `InvalidArgument` | `<ingress\|egress> rule at index <n>: protocol icmp is not supported by this deployment's network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic` |
 
-An ICMP rule rejection names the first offending rule and tells the client how to proceed. The
-server never removes or widens the rule: the request is rejected and nothing is stored.
-Replacing it with protocol `all` succeeds, but `all` also allows TCP and UDP. Protocol `all`
-itself is never gated.
+The API stores a SecurityGroup `ICMP` rule as requested. When the deployment's network managers
+lack ICMP support, the operator marks the SecurityGroup `FAILED` with the message
+`<ingress|egress> rule at index <n>: protocol icmp is not supported by this deployment's network
+managers; use protocol all, which includes ICMP`. Updating the rules to protocol `all` recovers
+the group.
 
 Not every unique-index violation is `AlreadyExists`. Ordinary per-object name uniqueness stays
-`AlreadyExists`. Unique partial indexes that enforce a singleton or "single default" invariant
-(for example one `NetworkClass` per deployment, or at most one default `NetworkClass`) map to
+`AlreadyExists`. Unique partial indexes that enforce a singleton or "single default" invariant map to
 `FailedPrecondition`: the slot is occupied, and a retry may succeed once the conflicting object
 is gone. Consumers must match on the gRPC status code rather than assuming every uniqueness
 conflict is `AlreadyExists`.

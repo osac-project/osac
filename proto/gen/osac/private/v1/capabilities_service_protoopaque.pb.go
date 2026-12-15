@@ -223,8 +223,7 @@ type CapabilitiesGetResponse_builder struct {
 	Authn *AuthnCapabilities
 	// Service tiers enabled in this deployment.
 	EnabledServices []ServiceTier
-	// Whether provider networking is enabled, as stored at the first start of the fulfillment service. The operator
-	// and the bare metal fulfillment operator read it.
+	// Whether provider networking is enabled in this deployment, the value of global.networking.provisioningEnabled.
 	NetworkingProvisioningEnabled bool
 }
 

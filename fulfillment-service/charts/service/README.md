@@ -48,7 +48,8 @@ The following table lists the configurable parameters of the chart and their def
 | `kafka.connection`         | List of sources for Kafka connection parameters (see below)                       | `[]` (must be configured when the event publisher is enabled)  |
 | `global.networking.provisioningEnabled` | Provider networking (ExternalIPs, NATGateways, automatic external access); fixed at installation | `true` |
 | `global.quota.enabled` | Enforce quota limits. | `false` |
-| `global.networking.excludedIpv4Cidrs` | IPv4 ranges that no VirtualNetwork, ExternalIPPool, Cluster network or NetworkClass default may overlap; the service refuses to start when an existing resource overlaps one | `[]` |
+| `global.networking.excludedIpv4Cidrs` | IPv4 ranges that no VirtualNetwork, ExternalIPPool, Cluster network or default VirtualNetwork CIDR may overlap; the service refuses to start when an existing resource overlaps one | `[]` |
+| `global.networking.networkClass` | Tenant default CIDRs and SecurityGroup rules (`defaults`), `eastWestCapabilities.supportsEastWestEthernet` and the Subnet `addressPlan`; rendered as `--networking-*` flags. Without `addressPlan` the chart derives one from the enabled services and `k8sManager` | unset (service defaults) |
 
 Connection details are provided via `kafka.connection`, a list of ConfigMap and Secret sources that
 provide the connection parameters. When `eventPublisher.enabled` is true, the sources must provide

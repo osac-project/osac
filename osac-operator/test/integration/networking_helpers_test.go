@@ -64,7 +64,6 @@ const (
 // networkingResources maps a Kind to its fully qualified resource name, so
 // kubectl never resolves a short Kind to another API group.
 var networkingResources = map[string]string{
-	"NetworkClass":         "networkclasses.osac.openshift.io",
 	"NetworkAttachment":    "networkattachments.osac.openshift.io",
 	"VirtualNetwork":       "virtualnetworks.osac.openshift.io",
 	"Subnet":               "subnets.osac.openshift.io",
@@ -354,14 +353,6 @@ func operatorIdentity() string {
 	serviceAccount := strings.TrimSpace(output)
 	Expect(serviceAccount).NotTo(BeEmpty(), "the operator deployment must name its service account")
 	return fmt.Sprintf("system:serviceaccount:%s:%s", operatorNamespace, serviceAccount)
-}
-
-// listNames lists the names of kind in the operator namespace.
-func listNames(kind string) []string {
-	output, err := kubectl("", "get", resourceOf(kind), "-n", operatorNamespace,
-		"-o", "jsonpath={.items[*].metadata.name}")
-	Expect(err).NotTo(HaveOccurred())
-	return strings.Fields(output)
 }
 
 // removeFinalizers clears every finalizer of a namespaced object (used by the

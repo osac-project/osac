@@ -158,37 +158,6 @@ func finalizerPlatformCases() []finalizerCase {
 				b.AddAllowedTenants(auth.SharedTenant)
 			},
 		),
-		newFinalizerCase(privatev1.NetworkClasses_ServiceDesc,
-			func() *privatev1.NetworkClass {
-				// The deployment NetworkClass is a singleton, so the case creates it.
-				return privatev1.NetworkClass_builder{
-					Title:         "OSAC NetworkClass",
-					FabricManager: "netris",
-					Metadata: privatev1.Metadata_builder{
-						Name:   "netris",
-						Tenant: auth.SharedTenant,
-					}.Build(),
-					Spec: privatev1.NetworkClassSpec_builder{
-						Defaults: privatev1.NetworkDefaults_builder{
-							VirtualNetworkIpv4Cidr: "10.250.0.0/16",
-							SubnetIpv4Cidr:         "10.250.0.0/24",
-						}.Build(),
-						EastWestCapabilities: privatev1.NetworkClassEastWestCapabilities_builder{
-							SupportsEastWestEthernet: true,
-						}.Build(),
-						AddressPlan:             fixtureAddressPlan(),
-						ExternalIpProtocolPorts: fixtureExternalIPProtocolPorts(),
-					}.Build(),
-					Status: privatev1.NetworkClassStatus_builder{
-						State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-						Hub:   "network-hub-a",
-					}.Build(),
-				}.Build()
-			},
-			func(b *GenericServerBuilder[*privatev1.NetworkClass]) {
-				b.AddAllowedTenants(auth.SharedTenant)
-			},
-		),
 		newFinalizerCase(privatev1.StorageBackends_ServiceDesc,
 			func() *privatev1.StorageBackend {
 				return finalizerStorageBackend()

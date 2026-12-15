@@ -232,8 +232,7 @@ spec:
                 minimum: 1
                 type: integer
               networkManagers:
-                description: NetworkManagers records the managers taken from the NetworkClass
-                  at create.
+                description: NetworkManagers records the configured managers at create.
                 properties:
                   fabric:
                     description: Fabric is the Fabric Manager.
@@ -270,8 +269,8 @@ spec:
                     type: object
                 type: object
               networkType:
-                description: NetworkType records the NetworkClass network type at
-                  create; empty without a Kubernetes Manager.
+                description: NetworkType records the resolved network type at create;
+                  empty without a Kubernetes Manager.
                 enum:
                 - evpn
                 type: string

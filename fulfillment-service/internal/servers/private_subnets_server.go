@@ -31,11 +31,12 @@ import (
 )
 
 type PrivateSubnetsServerBuilder struct {
-	logger            *slog.Logger
-	attributionLogic  auth.AttributionLogic
-	tenancyLogic      auth.TenancyLogic
-	metricsRegisterer prometheus.Registerer
-	filterDesc        protoreflect.MessageDescriptor
+	logger             *slog.Logger
+	attributionLogic   auth.AttributionLogic
+	tenancyLogic       auth.TenancyLogic
+	metricsRegisterer  prometheus.Registerer
+	filterDesc         protoreflect.MessageDescriptor
+	networkingSettings *NetworkingSettings
 }
 
 var _ privatev1.SubnetsServer = (*PrivateSubnetsServer)(nil)
@@ -43,9 +44,10 @@ var _ privatev1.SubnetsServer = (*PrivateSubnetsServer)(nil)
 type PrivateSubnetsServer struct {
 	privatev1.UnimplementedSubnetsServer
 
-	logger  *slog.Logger
-	generic *GenericServer[*privatev1.Subnet]
-	guards  *networkingGuards
+	logger   *slog.Logger
+	generic  *GenericServer[*privatev1.Subnet]
+	guards   *networkingGuards
+	settings NetworkingSettings
 
 	// virtualNetworks resolves the parent reference with the caller's visibility.
 	virtualNetworks *dao.GenericDAO[*privatev1.VirtualNetwork]
@@ -81,6 +83,13 @@ func (b *PrivateSubnetsServerBuilder) SetMetricsRegisterer(value prometheus.Regi
 // expressions. This is optional. When unset, the descriptor of this server's own private message type is used.
 func (b *PrivateSubnetsServerBuilder) SetFilterDesc(value protoreflect.MessageDescriptor) *PrivateSubnetsServerBuilder {
 	b.filterDesc = value
+	return b
+}
+
+// SetNetworkingSettings sets the networking installation settings. This is optional; the default is
+// DefaultNetworkingSettings.
+func (b *PrivateSubnetsServerBuilder) SetNetworkingSettings(value NetworkingSettings) *PrivateSubnetsServerBuilder {
+	b.networkingSettings = &value
 	return b
 }
 
@@ -124,6 +133,7 @@ func (b *PrivateSubnetsServerBuilder) Build() (result *PrivateSubnetsServer, err
 		logger:          b.logger,
 		generic:         generic,
 		guards:          guards,
+		settings:        resolveNetworkingSettings(b.networkingSettings),
 		virtualNetworks: virtualNetworks,
 	}
 	return
@@ -246,14 +256,7 @@ func (s *PrivateSubnetsServer) validateSubnet(ctx context.Context, subnet *priva
 	if err := validateCIDRSubset(spec.GetIpv4Cidr(), virtualNetwork.GetSpec().GetIpv4Cidr(), cidrIPv4); err != nil {
 		return err
 	}
-	networkClass, err := findSingletonNetworkClass(ctx, s.guards.networkClasses)
-	if err != nil {
-		return grpcstatus.Error(grpccodes.Internal, "failed to find the NetworkClass")
-	}
-	if networkClass == nil {
-		return grpcstatus.Error(grpccodes.FailedPrecondition, "no NetworkClass is configured")
-	}
-	if err := validatePrefixLimit("spec.ipv4_cidr", prefix, networkClass); err != nil {
+	if err := validatePrefixLimit("spec.ipv4_cidr", prefix, s.settings.Networking.AddressPlan); err != nil {
 		return err
 	}
 

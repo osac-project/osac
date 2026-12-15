@@ -55,7 +55,7 @@ service-specific `netris.yaml` after the base instance values:
 ## AgentlessNet VirtualNetwork namespace profile
 
 AgentlessNet is not deployable on this branch: its chart entry renders no
-registration that meets the network manager contract, so a NetworkClass cannot
+registration that meets the network manager contract, so OSAC cannot
 select it. Adoption is a follow-up (OSAC-5533 tracks deployed coverage).
 Existing inline CaaS workflows using `agentless_net.steps` are unchanged.
 

@@ -122,8 +122,7 @@ This part explains what OSAC does and what your manager does. You write no code 
 | No-op | A task, or part of one, that changes nothing, returns a valid result, and is described as a no-op in your manager design. |
 | Implementation limit | Something a manager cannot build. |
 | API ID | The stable ID the fulfillment service gives a resource. It is never the CR name or `metadata.uid`. |
-| Network type | The technology this deployment's NetworkClass uses to isolate VirtualNetworks and Subnets. This release has only `evpn`. |
-| NetworkClass | The deployment's one networking configuration: the selected managers, the tenant defaults, and the address plan. |
+| Network type | The technology this deployment's managers use to isolate VirtualNetworks and Subnets. This release has only `evpn`. |
 | Provider networking | Whether OSAC runs networking jobs in this deployment, set by `global.networking.provisioningEnabled`. |
 | API states | PENDING, READY, FAILED, and DELETING ([Read the status](#read-the-status)). |
 | ALLOCATED | The ExternalIP state once OSAC accepted its address. |
@@ -355,9 +354,9 @@ The shared values are fixed once OSAC is installed ([Shared values](#agree-on-th
 
 ### What your fabric must provide
 
-**The network type.** The NetworkClass records one network type for the deployment. Each VirtualNetwork records it in status, and its Subnets inherit that type.
+**The network type.** The deployment has one network type, resolved from its managers. Each VirtualNetwork records it in status, and its Subnets inherit that type.
 
-This release has one, `evpn`: an EVPN control plane with a VXLAN data plane, served on the hub by `cudn_evpn`. Declare it in `network_types` of your registration ([Registration manifest](#registration-manifest)). Without it, the NetworkClass is FAILED and no networking resource can be created.
+This release has one, `evpn`: an EVPN control plane with a VXLAN data plane, served on the hub by `cudn_evpn`. Declare it in `network_types` of your registration ([Registration manifest](#registration-manifest)). Without it, networking resources wait with "waiting for network managers: ..." and none becomes ready.
 
 For `evpn`, your fabric must provide:
 
@@ -552,7 +551,7 @@ The VM overlay path remains as described in [VM attachment tasks](#vm-attachment
 
 ### Names
 
-Choose the role name and network types once. OSAC reads them only until the NetworkClass is READY ([Change a manager](#change-a-manager)).
+Choose the role name and network types once. OSAC resolves them once per operator run, and the operator refuses to start if existing resources record other manager names ([Change a manager](#change-a-manager)).
 
 | Item | Rule | Example |
 |---|---|---|
@@ -1420,7 +1419,7 @@ Your manager registers with one ConfigMap in the OSAC operator's namespace, the 
 
 You ship the manifest without a namespace. A Cloud Infrastructure Admin applies it in that namespace (`oc apply -n <OSAC namespace> -f acme-registration.yaml`) once that namespace exists, before or after the install.
 
-Until then, the NetworkClass is FAILED with a message that no registration has that name. OSAC resolves it again as soon as the registration exists.
+Until then, networking resources wait with a message that no registration has that name. OSAC resolves it again as soon as the registration exists.
 
 The installer creates only `cudn_evpn`'s registration, and Netris's when it is selected, never yours.
 
@@ -1454,15 +1453,15 @@ data:
 `data.capabilities`:
 
 - The value is comma-separated, with no spaces.
-- For a Fabric Manager in this deployment, the capability is `security_group_icmp`. A token that OSAC does not define for Fabric Managers fails the NetworkClass.
+- For a Fabric Manager in this deployment, the capability is `security_group_icmp`. A token that OSAC does not define for Fabric Managers keeps networking resources waiting.
 - `security_group_icmp` means your `create_security_group` handles `icmp` rules. A documented no-op counts.
-- Acme declares it because its policy object enforces `icmp`. With `cudn_evpn` in the same NetworkClass, the derived result is still false ([ICMP](#icmp)).
+- Acme declares it because its policy object enforces `icmp`. With `cudn_evpn` in the same deployment, the derived result is still false ([ICMP](#icmp)).
 - Leave the key out otherwise.
 
 Other rules:
 
 - A key with an empty value counts as absent.
-- Any other `data` key, such as the typo `networkTypes`, fails the NetworkClass.
+- Any other `data` key, such as the typo `networkTypes`, keeps networking resources waiting.
 - Resolution checks only the format of `ansible_role`. So first run a task in your image with that exact name ([4. Test your tasks](#4-test-your-tasks)).
 - A role or task file missing from the image fails every task with `retryable: true` until the image has it.
 
@@ -1664,7 +1663,7 @@ The [installation guide](../installation/customer-install-guide.md#table-42-sett
 
 New code handles state that older versions created for the same API IDs.
 
-Keep the role name and the registration unchanged. A new role name or new network types need a new NetworkClass, which means deleting every networking resource first ([installation guide](../installation/customer-install-guide.md#448-replacing-the-networkclass)).
+Keep the role name and the registration unchanged. A new role name or new network types need new `global.networking` values, which means deleting every networking resource first ([installation guide](../installation/customer-install-guide.md#448-changing-the-networking-setup)).
 
 ## Reference
 
@@ -2153,8 +2152,8 @@ With `cudn_evpn`, ICMP rules are never accepted, so your task does not get an `i
 
 - A NetworkPolicy cannot match ICMP, so `cudn_evpn` does not declare the registration capability `security_group_icmp`.
 - `cudn_evpn` fails an `icmp` rule as a final safety net.
-- OSAC accepts `PROTOCOL_ICMP` only when every manager of the NetworkClass declares `security_group_icmp`. With `cudn_evpn` that never holds, whatever your registration says.
-- The fulfillment API then rejects the create or update with `InvalidArgument`: `<ingress|egress> rule at index <n>: protocol icmp is not supported by this deployment's network managers; remove the rule or use protocol all, which also allows TCP and UDP traffic`.
+- A SecurityGroup with a `PROTOCOL_ICMP` rule works only when every manager of the deployment declares `security_group_icmp`; otherwise the group becomes FAILED. With `cudn_evpn` that never holds, whatever your registration says.
+- The SecurityGroup then becomes FAILED and no job runs, with the message `<ingress|egress> rule at index <n>: protocol icmp is not supported by this deployment's network managers; use protocol all, which includes ICMP`. Updating the rules to `all` recovers it.
 - The CLI and the UI do not offer ICMP.
 
 Declare `security_group_icmp` only if your `create_security_group` handles `icmp` rules, or if it is a documented no-op. A manager that cannot enforce ICMP exactly leaves the capability out.

@@ -135,7 +135,6 @@ rules:
   - fabricdomains/finalizers
   - natgateways/finalizers
   - networkattachments/finalizers
-  - networkclasses/finalizers
   - securitygroups/finalizers
   - subnets/finalizers
   - tenants/finalizers
@@ -178,7 +177,6 @@ rules:
   - fabricdomains/status
   - natgateways/status
   - networkattachments/status
-  - networkclasses/status
   - securitygroups/status
   - subnets/status
   - tenants/status
@@ -188,16 +186,6 @@ rules:
   - get
   - patch
   - update
-- apiGroups:
-  - osac.openshift.io
-  resources:
-  - networkclasses
-  verbs:
-  - get
-  - list
-  - patch
-  - update
-  - watch
 - apiGroups:
   - rbac.authorization.k8s.io
   resources:

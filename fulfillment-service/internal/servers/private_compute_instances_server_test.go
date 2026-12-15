@@ -98,29 +98,8 @@ var _ = Describe("Private compute instances server", func() {
 		seedReadyDefaultNetworking(testTenant, 0)
 	})
 
-	var defaultTestNetworkClass *privatev1.NetworkClass
-
 	BeforeEach(func() {
 		var err error
-		networkClassesDao, err := dao.NewGenericDAO[*privatev1.NetworkClass]().
-			SetLogger(logger).
-			SetTenancyLogic(tenancy).
-			Build()
-		Expect(err).ToNot(HaveOccurred())
-		_ = networkClassesDao
-		fabricManager := "test-strategy"
-		k8sManager := "test-k8s-manager"
-		class, err := reuseNetworkClassDAO.Create().SetObject(privatev1.NetworkClass_builder{
-			FabricManager: fabricManager,
-			K8SManager:    &k8sManager,
-			Metadata:      privatev1.Metadata_builder{Name: "test-network-class", Tenant: testTenant}.Build(),
-			Status: privatev1.NetworkClassStatus_builder{
-				State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-				Hub:   "network-hub-a",
-			}.Build(),
-		}.Build()).Do(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		defaultTestNetworkClass = class.GetObject()
 
 		// Create a default test virtual network and subnet for tests that don't explicitly create one:
 		vnDao, err := dao.NewGenericDAO[*privatev1.VirtualNetwork]().
@@ -211,14 +190,9 @@ var _ = Describe("Private compute instances server", func() {
 		Expect(err).ToNot(HaveOccurred())
 	})
 
-	// Helper function to use the NetworkClass created with the default test fixtures.
-	createTestNetworkClass := func(_ context.Context) *privatev1.NetworkClass {
-		return defaultTestNetworkClass
-	}
-
 	// Helper function to create a VirtualNetwork for test setup
 	var vnNameSeq int
-	createTestVirtualNetwork := func(ctx context.Context, networkClassID string, isDefault ...bool) *privatev1.VirtualNetwork {
+	createTestVirtualNetwork := func(ctx context.Context, isDefault ...bool) *privatev1.VirtualNetwork {
 		vnNameSeq++
 		vnDao, err := dao.NewGenericDAO[*privatev1.VirtualNetwork]().
 			SetLogger(logger).
@@ -2607,7 +2581,6 @@ var _ = Describe("Private compute instances server", func() {
 		var (
 			server         *PrivateComputeInstancesServer
 			template       *privatev1.ComputeInstanceTemplate
-			networkClass   *privatev1.NetworkClass
 			virtualNetwork *privatev1.VirtualNetwork
 		)
 
@@ -2615,8 +2588,7 @@ var _ = Describe("Private compute instances server", func() {
 			var err error
 
 			// Create network resources
-			networkClass = createTestNetworkClass(ctx)
-			virtualNetwork = createTestVirtualNetwork(ctx, networkClass.GetId(), true)
+			virtualNetwork = createTestVirtualNetwork(ctx, true)
 			createTestSecurityGroup(ctx, virtualNetwork.GetId(), privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, true)
 
 			// Create test template
@@ -2979,7 +2951,7 @@ var _ = Describe("Private compute instances server", func() {
 			})
 
 			It("Should reject a missing default SecurityGroup on a tenant default VirtualNetwork", func() {
-				vnetWithoutGroup := createTestVirtualNetwork(ctx, networkClass.GetId(), true)
+				vnetWithoutGroup := createTestVirtualNetwork(ctx, true)
 				defaultSubnet := createTestSubnet(ctx, vnetWithoutGroup.GetId(), privatev1.SubnetState_SUBNET_STATE_READY, true)
 				instanceID := uuid.NewString()
 
@@ -3006,7 +2978,7 @@ var _ = Describe("Private compute instances server", func() {
 			})
 
 			It("Should require caller SecurityGroups on a non-default VirtualNetwork", func() {
-				customVirtualNetwork := createTestVirtualNetwork(ctx, networkClass.GetId())
+				customVirtualNetwork := createTestVirtualNetwork(ctx)
 				subnet := createTestSubnet(ctx, customVirtualNetwork.GetId(), privatev1.SubnetState_SUBNET_STATE_READY)
 				instanceID := uuid.NewString()
 
@@ -3131,97 +3103,6 @@ var _ = Describe("Private compute instances server", func() {
 		})
 
 		Context("NetworkAttachments validation", func() {
-			It("rejects a subnet assigned to a different Hub than the canonical NetworkClass even without a SecurityGroup", func() {
-				const canonicalHub = "network-hub-a"
-				const subnetHub = "network-hub-b"
-				subnet := createTestSubnetWithHub(ctx, virtualNetwork.GetId(), privatev1.SubnetState_SUBNET_STATE_READY, subnetHub)
-				name := fmt.Sprintf("test-%s", uuid.NewString()[:8])
-
-				response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
-					Object: privatev1.ComputeInstance_builder{
-						Metadata: privatev1.Metadata_builder{Name: name}.Build(),
-						Spec: privatev1.ComputeInstanceSpec_builder{
-							Template: privatev1.ComputeInstanceTemplateReference_builder{Id: template.GetId()}.Build(),
-							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
-								privatev1.ComputeNetworkAttachment_builder{
-									Subnet: privatev1.SubnetLocalReference_builder{Id: subnet.GetId()}.Build(),
-								}.Build(),
-							},
-						}.Build(),
-					}.Build(),
-				}.Build())
-
-				Expect(response).To(BeNil())
-				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-				Expect(err.Error()).To(ContainSubstring("Subnet"))
-				Expect(err.Error()).To(ContainSubstring("different Hub than the canonical networking Hub"))
-				Expect(err.Error()).ToNot(ContainSubstring(subnetHub))
-				Expect(err.Error()).ToNot(ContainSubstring(canonicalHub))
-
-				stored, err := server.generic.dao.List().SetFilter(fmt.Sprintf("this.metadata.name == %q", name)).Do(ctx)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(stored.GetItems()).To(BeEmpty())
-			})
-
-			It("rejects a ready subnet that has no Hub assignment", func() {
-				subnet := createTestSubnetWithHub(ctx, virtualNetwork.GetId(), privatev1.SubnetState_SUBNET_STATE_READY, "")
-
-				_, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
-					Object: privatev1.ComputeInstance_builder{
-						Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.NewString()[:8])}.Build(),
-						Spec: privatev1.ComputeInstanceSpec_builder{
-							Template: privatev1.ComputeInstanceTemplateReference_builder{Id: template.GetId()}.Build(),
-							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
-								privatev1.ComputeNetworkAttachment_builder{
-									Subnet: privatev1.SubnetLocalReference_builder{Id: subnet.GetId()}.Build(),
-								}.Build(),
-							},
-						}.Build(),
-					}.Build(),
-				}.Build())
-				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-				Expect(err.Error()).To(ContainSubstring("Subnet"))
-				Expect(err.Error()).To(ContainSubstring("Hub assignment"))
-			})
-
-			It("rejects an attachment whose subnet and security group are assigned to different Hubs", func() {
-				const expectedHub = "network-hub-a"
-				const actualHub = "network-hub-b"
-				subnet := createTestSubnetWithHub(ctx, virtualNetwork.GetId(), privatev1.SubnetState_SUBNET_STATE_READY, expectedHub)
-				group := createTestSecurityGroupWithHub(ctx, virtualNetwork.GetId(), privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, actualHub)
-				name := fmt.Sprintf("test-%s", uuid.NewString()[:8])
-
-				response, err := server.Create(ctx, privatev1.ComputeInstancesCreateRequest_builder{
-					Object: privatev1.ComputeInstance_builder{
-						Metadata: privatev1.Metadata_builder{Name: name}.Build(),
-						Spec: privatev1.ComputeInstanceSpec_builder{
-							Template: privatev1.ComputeInstanceTemplateReference_builder{Id: template.GetId()}.Build(),
-							NetworkAttachments: []*privatev1.ComputeNetworkAttachment{
-								privatev1.ComputeNetworkAttachment_builder{
-									Subnet:         privatev1.SubnetLocalReference_builder{Id: subnet.GetId()}.Build(),
-									SecurityGroups: []*privatev1.SecurityGroupLocalReference{privatev1.SecurityGroupLocalReference_builder{Id: group.GetId()}.Build()},
-								}.Build(),
-							},
-						}.Build(),
-					}.Build(),
-				}.Build())
-
-				Expect(response).To(BeNil())
-				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-				Expect(err.Error()).To(ContainSubstring("different Hub than the canonical networking Hub"))
-				Expect(err.Error()).ToNot(ContainSubstring(expectedHub))
-				Expect(err.Error()).ToNot(ContainSubstring(actualHub))
-
-				instancesDao, daoErr := dao.NewGenericDAO[*privatev1.ComputeInstance]().
-					SetLogger(logger).
-					SetTenancyLogic(tenancy).
-					Build()
-				Expect(daoErr).ToNot(HaveOccurred())
-				stored, daoErr := instancesDao.List().SetFilter(fmt.Sprintf("this.metadata.name == %q", name)).Do(ctx)
-				Expect(daoErr).ToNot(HaveOccurred())
-				Expect(stored.GetItems()).To(BeEmpty())
-			})
-
 			It("Should reject when subnet not found in network_attachments", func() {
 				vm := privatev1.ComputeInstance_builder{
 					Metadata: privatev1.Metadata_builder{
@@ -3435,7 +3316,7 @@ var _ = Describe("Private compute instances server", func() {
 
 			It("Should reject when security group belongs to wrong VirtualNetwork in network_attachments", func() {
 				// Create another virtual network with the same network class
-				otherVNet := createTestVirtualNetwork(ctx, networkClass.GetId())
+				otherVNet := createTestVirtualNetwork(ctx)
 				subnet := createTestSubnet(ctx, virtualNetwork.GetId(), privatev1.SubnetState_SUBNET_STATE_READY)
 				wrongSG := createTestSecurityGroup(ctx, otherVNet.GetId(), privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY)
 
@@ -5371,17 +5252,6 @@ var _ = Describe("Catalog materialized defaults", func() {
 				SetAttributionLogic(attribution).
 				SetTenancyLogic(tenancy).
 				Build()
-			Expect(err).ToNot(HaveOccurred())
-			k8sManager := "test-k8s-manager"
-			_, err = reuseNetworkClassDAO.Create().SetObject(privatev1.NetworkClass_builder{
-				FabricManager: "test-strategy",
-				K8SManager:    &k8sManager,
-				Metadata:      privatev1.Metadata_builder{Name: "win-network-class", Tenant: testTenant}.Build(),
-				Status: privatev1.NetworkClassStatus_builder{
-					State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-					Hub:   "network-hub-a",
-				}.Build(),
-			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
 			// Create a VirtualNetwork and Subnet for network validation.

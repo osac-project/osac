@@ -11,19 +11,16 @@ CHART = pathlib.Path(__file__).resolve().parents[1] / "charts/osac"
 VALUES = CHART.parents[1] / "values"
 HOOKS = {
     "fulfillment-create-hub",
-    "create-network-class",
     "seed-cluster-versions",
     "register-local-storage",
     "osac-publish-templates",
 }
 FULFILLMENT_AUTH_HOOKS = {
     "fulfillment-create-hub": "osac/templates/hooks/create-hub.yaml",
-    "create-network-class": "osac/templates/hooks/create-network-class.yaml",
     "seed-cluster-versions": "osac/templates/hooks/seed-cluster-versions.yaml",
     "register-local-storage": "osac/templates/hooks/register-local-storage.yaml",
 }
 PLATFORM_IDENTITY_HOOKS = {
-    "create-network-class",
     "seed-cluster-versions",
     "register-local-storage",
 }
@@ -149,12 +146,7 @@ def check_fulfillment_auth(
     assert "grant_type=client_credentials" in commands, name
     assert "client_secret@${client_secret_file}" in commands, name
     assert "printf '%s\\n' \"${access_token}\"" in commands, name
-    if name == "create-network-class":
-        # The NetworkClass step sends the token from Python with the CA bundle.
-        assert "export AUTH_TOKEN" in commands, name
-        assert "- name: FULFILLMENT_CA_FILE\n          value: /etc/ca-bundle/bundle.pem" in job, name
-    else:
-        assert "Authorization: Bearer ${AUTH_TOKEN}" in commands, name
+    assert "Authorization: Bearer ${AUTH_TOKEN}" in commands, name
     assert "/var/run/secrets/kubernetes.io/serviceaccount/token" not in commands, name
     assert "name: FULFILLMENT_ISSUER_URL" in job, name
     assert "valueFrom:\n            secretKeyRef:" in job, name
@@ -212,7 +204,7 @@ def check(enabled: bool) -> None:
         assert "readOnly: true" in job, name
         assert re.search(r"\bcurl\b[^\n]*--cacert\s+/etc/ca-bundle/bundle\.pem\b", job), name
         assert not re.search(r"\bcurl\b[^\n]*(?:-[A-Za-z]*k[A-Za-z]*|--insecure)(?:\s|$)", job), name
-        if name in {"create-network-class", "register-local-storage", "seed-cluster-versions"}:
+        if name in {"register-local-storage", "seed-cluster-versions"}:
             check_main_container_tls(job, name)
     for name, source in FULFILLMENT_AUTH_HOOKS.items():
         check_fulfillment_auth(select(docs, source, name), name)
@@ -237,7 +229,7 @@ def check_production_default() -> None:
         elif name == "osac-publish-templates":
             source = "osac/templates/hooks/publish-templates.yaml"
         job = select(docs, source, name)
-        if name in {"create-network-class", "register-local-storage", "seed-cluster-versions"}:
+        if name in {"register-local-storage", "seed-cluster-versions"}:
             check_main_container_tls(job, name)
 
 

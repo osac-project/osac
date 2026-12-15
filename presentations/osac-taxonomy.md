@@ -30,7 +30,7 @@ description: "Aligning Technical Definitions"
 | Persona | Scope | Key Actions |
 |---------|-------|-------------|
 | **Cloud Infrastructure Admin** | Platform-wide | Deploy and operate OSAC; manage servers, network, storage via OpenShift/ACM and infrastructure APIs |
-| **Cloud Provider Admin** | Platform-wide | Publish CatalogItems, manage Templates, NetworkClasses, InstanceTypes, ExternalIPPools |
+| **Cloud Provider Admin** | Platform-wide | Publish CatalogItems, manage Templates, InstanceTypes, ExternalIPPools |
 | **Tenant Admin** | Within a Tenant | Manage Users, Roles, Projects, IdentityProviders, networking |
 | **Tenant User** | Within a Project | Create Clusters, VMs, BareMetalInstances from catalog; manage ExternalIPs |
 
@@ -250,17 +250,15 @@ All three compute types follow the **Template → Catalog Item** pattern for pro
 
 | Resource | Description |
 |----------|-------------|
-| **NetworkClass** | Platform-defined network backend (read-only for tenants) |
-| **VirtualNetwork** | Tenant-scoped L2 network with CIDR (child of NetworkClass) |
+| **VirtualNetwork** | Tenant-scoped L2 network with CIDR |
 | **Subnet** | CIDR range within a VirtualNetwork |
 | **SecurityGroup** | Firewall rules scoped to a VirtualNetwork |
 | **NATGateway** | Outbound NAT connectivity |
 
 ```
-NetworkClass (provider-defined)
-  └── VirtualNetwork (tenant-scoped)
-        ├── Subnet
-        └── SecurityGroup
+VirtualNetwork (tenant-scoped)
+  ├── Subnet
+  └── SecurityGroup
 ```
 
 ---

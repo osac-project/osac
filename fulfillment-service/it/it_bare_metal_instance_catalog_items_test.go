@@ -74,7 +74,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "ar
 		It("materializes bare metal instance typed policies and replaces editable attachments", func(ctx context.Context) {
 			By("creating a tenant catalog item with hardware, image, and network policies")
 			network := createNetworkFixture(ctx, usersGroup, "")
-			otherNetwork := createNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
+			otherNetwork := createNetworkFixture(ctx, usersGroup, "")
 			instanceType := createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup)
 			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			sshKeySecret := createCatalogItemSSHKeySecretFixture(ctx, usersGroup)
@@ -205,7 +205,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "ar
 
 		It("rejects Create with more than one network attachment", func(ctx context.Context) {
 			network := createNetworkFixture(ctx, usersGroup, "")
-			otherNetwork := createNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
+			otherNetwork := createNetworkFixture(ctx, usersGroup, "")
 			instanceType := createCatalogItemBareMetalInstanceTypeFixture(ctx, usersGroup)
 			image := createDiskImageFixture(ctx, "shared", resourceFixtureName())
 			sshKeySecret := createCatalogItemSSHKeySecretFixture(ctx, usersGroup)
@@ -391,7 +391,7 @@ var _ = Describe("Bare Metal Instance Catalog Items", Label("catalog-items", "ar
 
 			if callerOverride {
 				By("replacing the editable attachment with a security group from another virtual network")
-				other := createNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
+				other := createNetworkFixture(ctx, usersGroup, "")
 				attachment := network.bareMetalInstanceAttachment()
 				attachment.SetSecurityGroups([]*publicv1.SecurityGroupLocalReference{
 					publicv1.SecurityGroupLocalReference_builder{Id: other.securityGroupID}.Build(),

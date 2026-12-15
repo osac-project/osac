@@ -72,7 +72,6 @@ type PrivateBareMetalInstancesServer struct {
 	instanceTypesDao        *dao.GenericDAO[*privatev1.BareMetalInstanceType]
 	subnetsDao              *dao.GenericDAO[*privatev1.Subnet]
 	virtualNetworksDao      *dao.GenericDAO[*privatev1.VirtualNetwork]
-	networkClassesDao       *dao.GenericDAO[*privatev1.NetworkClass]
 	securityGroupsDao       *dao.GenericDAO[*privatev1.SecurityGroup]
 	diskImagesDao           *dao.GenericDAO[*privatev1.DiskImage]
 	externalIPPoolDao       *dao.GenericDAO[*privatev1.ExternalIPPool]
@@ -183,15 +182,6 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 		return
 	}
 
-	networkClassesDao, err := dao.NewGenericDAO[*privatev1.NetworkClass]().
-		SetLogger(b.logger).
-		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer).
-		Build()
-	if err != nil {
-		return
-	}
-
 	securityGroupsDao, err := dao.NewGenericDAO[*privatev1.SecurityGroup]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
@@ -271,7 +261,6 @@ func (b *PrivateBareMetalInstancesServerBuilder) Build() (result *PrivateBareMet
 		instanceTypesDao:        instanceTypesDao,
 		subnetsDao:              subnetsDao,
 		virtualNetworksDao:      virtualNetworksDao,
-		networkClassesDao:       networkClassesDao,
 		securityGroupsDao:       securityGroupsDao,
 		diskImagesDao:           diskImagesDao,
 		externalIPPoolDao:       externalIPPoolDao,
@@ -372,7 +361,6 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 		return
 	}
 	normalizeSoleBareMetalAttachmentPrimary(candidate.GetSpec().GetNetworkAttachments())
-	hubReferences := make([]networkingHubReference, 0, len(candidate.GetSpec().GetNetworkAttachments())*2)
 	for i, attachment := range candidate.GetSpec().GetNetworkAttachments() {
 		source := fmt.Sprintf(" in spec.network_attachments[%d]", i)
 		subnet, resolveErr := resolveNetworkingReference(ctx, s.subnetsDao, candidate.GetMetadata(), attachment.GetSubnet(), "subnet", grpccodes.InvalidArgument, true)
@@ -382,11 +370,6 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 		if err = validateResolvedSubnetReady(subnet, refKey(attachment.GetSubnet()), source); err != nil {
 			return
 		}
-		hubReferences = append(hubReferences, networkingHubReference{
-			resourceType: "Subnet",
-			id:           subnet.GetId(),
-			hubID:        subnet.GetStatus().GetHub(),
-		})
 		for _, ref := range attachment.GetSecurityGroups() {
 			group, resolveErr := resolveNetworkingReference(ctx, s.securityGroupsDao, candidate.GetMetadata(), ref, "security group", grpccodes.InvalidArgument, true)
 			if resolveErr != nil {
@@ -395,20 +378,6 @@ func (s *PrivateBareMetalInstancesServer) prepareCreate(ctx context.Context, can
 			if err = validateResolvedSecurityGroup(group, refKey(ref), source, refKey(subnet.GetSpec().GetVirtualNetwork())); err != nil {
 				return
 			}
-			hubReferences = append(hubReferences, networkingHubReference{
-				resourceType: "SecurityGroup",
-				id:           group.GetId(),
-				hubID:        group.GetStatus().GetHub(),
-			})
-		}
-	}
-	if len(hubReferences) > 0 {
-		canonicalHubID, resolveErr := canonicalNetworkingHubID(ctx, s.logger, s.networkClassesDao)
-		if resolveErr != nil {
-			return nil, resolveErr
-		}
-		if err = validateNetworkingHubReferences(canonicalHubID, hubReferences...); err != nil {
-			return
 		}
 	}
 

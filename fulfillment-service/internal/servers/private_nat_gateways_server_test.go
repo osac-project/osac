@@ -41,17 +41,11 @@ var _ = Describe("Private NAT gateways server", func() {
 		vnDao             *dao.GenericDAO[*privatev1.VirtualNetwork]
 		externalIPPoolDao *dao.GenericDAO[*privatev1.ExternalIPPool]
 		externalIPDao     *dao.GenericDAO[*privatev1.ExternalIP]
-		networkClassDao   *dao.GenericDAO[*privatev1.NetworkClass]
 		sharedPool        *privatev1.ExternalIPPool
-		// networkClassCache memoizes createNetworkClass by manager config within a single It, since
-		// the one-NetworkClass-per-deployment invariant (OSAC-4073) means only one non-deleted
-		// NetworkClass can exist in the (per-It) test database at a time. Reset in BeforeEach below.
-		networkClassCache map[string]*privatev1.NetworkClass
 	)
 
 	BeforeEach(func() {
 		var err error
-		networkClassCache = map[string]*privatev1.NetworkClass{}
 		vnDao, err = dao.NewGenericDAO[*privatev1.VirtualNetwork]().
 			SetLogger(logger).
 			SetTenancyLogic(tenancy).
@@ -69,13 +63,6 @@ var _ = Describe("Private NAT gateways server", func() {
 			SetTenancyLogic(tenancy).
 			Build()
 		Expect(err).ToNot(HaveOccurred())
-
-		networkClassDao, err = dao.NewGenericDAO[*privatev1.NetworkClass]().
-			SetLogger(logger).
-			SetTenancyLogic(tenancy).
-			Build()
-		Expect(err).ToNot(HaveOccurred())
-		_ = networkClassDao
 
 		poolResp, err := externalIPPoolDao.Create().SetObject(
 			privatev1.ExternalIPPool_builder{
@@ -97,45 +84,7 @@ var _ = Describe("Private NAT gateways server", func() {
 		sharedPool = poolResp.GetObject()
 	})
 
-	// createNetworkClass creates a NetworkClass with the given managers via the DAO
-	// (bypassing NetworkClass server validation, matching this file's existing fixture pattern).
-	// Memoized per manager config: the one-NetworkClass-per-deployment invariant (OSAC-4073) means
-	// a second call with the same config within the same It reuses the first NetworkClass rather
-	// than attempting (and failing) to create another.
-	createNetworkClass := func(fabricManager, k8sManager *string) *privatev1.NetworkClass {
-		deref := func(s *string) string {
-			if s == nil {
-				return ""
-			}
-			return *s
-		}
-		key := deref(fabricManager) + "/" + deref(k8sManager)
-		if nc, ok := networkClassCache[key]; ok {
-			return nc
-		}
-		resp, err := reuseNetworkClassDAO.Create().SetObject(
-			privatev1.NetworkClass_builder{
-				FabricManager: deref(fabricManager),
-				K8SManager:    k8sManager,
-				Spec:          privatev1.NetworkClassSpec_builder{AddressPlan: fixtureAddressPlan()}.Build(),
-				Metadata: privatev1.Metadata_builder{
-					Tenant: testTenant,
-					Name:   fmt.Sprintf("test-%s", uuid.NewString()[:8]),
-				}.Build(),
-				Status: privatev1.NetworkClassStatus_builder{
-					State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-					Hub:   "network-hub-a",
-				}.Build(),
-			}.Build(),
-		).Do(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		nc := resp.GetObject()
-		networkClassCache[key] = nc
-		return nc
-	}
-
 	createVirtualNetwork := func() string {
-		createNetworkClass(new("netris"), nil)
 		resp, err := vnDao.Create().SetObject(
 			privatev1.VirtualNetwork_builder{
 				Metadata: privatev1.Metadata_builder{
@@ -445,7 +394,6 @@ var _ = Describe("Private NAT gateways server", func() {
 				Status:   privatev1.ExternalIPPoolStatus_builder{State: privatev1.ExternalIPPoolState_EXTERNAL_IP_POOL_STATE_READY, Total: 2000, Available: 2000}.Build(),
 			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
-			_ = createNetworkClass(new("netris"), nil)
 			makeIP := func(tenant, project string, ordinal int) *privatev1.ExternalIP {
 				response, createErr := externalIPDao.Create().SetObject(privatev1.ExternalIP_builder{
 					Metadata: privatev1.Metadata_builder{Tenant: tenant, Project: project, Name: "default-nat"}.Build(),
@@ -976,49 +924,6 @@ var _ = Describe("Private NAT gateways server", func() {
 		})
 	})
 
-	Describe("Fabric manager validation", func() {
-		var natGatewaysServer *PrivateNATGatewaysServer
-
-		BeforeEach(func() {
-			var err error
-			natGatewaysServer, err = NewPrivateNATGatewaysServer().
-				SetLogger(logger).
-				SetAttributionLogic(attribution).
-				SetTenancyLogic(tenancy).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
-		})
-
-		It("rejects Create when VirtualNetwork and ExternalIP belong to different Hubs", func() {
-			vnID := createVirtualNetwork()
-			eip := createExternalIPInState(ctx, externalIPDao, sharedPool.GetId(),
-				privatev1.ExternalIPState_EXTERNAL_IP_STATE_ALLOCATED, false, "network-hub-b")
-			name := fmt.Sprintf("test-%s", uuid.NewString()[:8])
-
-			response, err := natGatewaysServer.Create(ctx, privatev1.NATGatewaysCreateRequest_builder{
-				Object: privatev1.NATGateway_builder{
-					Metadata: privatev1.Metadata_builder{Name: name, Tenant: testTenant}.Build(),
-					Spec: privatev1.NATGatewaySpec_builder{
-						VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vnID}.Build(),
-						ExternalIp:     privatev1.ExternalIPLocalReference_builder{Id: eip.GetId()}.Build(),
-					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(response).To(BeNil())
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-			Expect(err.Error()).To(ContainSubstring("different Hub than the canonical networking Hub"))
-			Expect(err.Error()).ToNot(ContainSubstring("network-hub-a"))
-			Expect(err.Error()).ToNot(ContainSubstring("network-hub-b"))
-
-			natGatewaysDao, err := dao.NewGenericDAO[*privatev1.NATGateway]().
-				SetLogger(logger).SetTenancyLogic(tenancy).Build()
-			Expect(err).ToNot(HaveOccurred())
-			stored, err := natGatewaysDao.List().SetFilter(fmt.Sprintf("this.metadata.name == %q", name)).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(stored.GetItems()).To(BeEmpty())
-		})
-	})
-
 	Describe("Immutable fields", func() {
 		var natGatewaysServer *PrivateNATGatewaysServer
 
@@ -1302,7 +1207,6 @@ var _ = Describe("Private NAT gateways server", func() {
 					Metadata: privatev1.Metadata_builder{Name: otherTenant, Tenant: otherTenant}.Build(),
 				}.Build()).Do(ctx)
 				Expect(err).ToNot(HaveOccurred())
-				createNetworkClass(new("netris"), nil)
 
 				// The validator has the production exclusion, so the handler resolves the ExternalIP.
 				validator, err := references.NewReferenceValidator().SetLogger(logger).

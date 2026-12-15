@@ -2,7 +2,7 @@
 
 OSAC networking follows the unified networking design (OSAC-1433): the
 fulfillment service stores networking resources, the OSAC operator runs the
-network managers' tasks through AAP, and one NetworkClass selects the managers.
+network managers' tasks through AAP, and the `global.networking` values select the managers.
 This page describes the installer side.
 
 ## Helm values
@@ -39,9 +39,8 @@ aap:
 - `provisioningEnabled`: with `false`, OSAC runs no networking jobs.
   VirtualNetworks, Subnets, SecurityGroups, ExternalIPPools and FabricDomains
   become READY without provider work; ExternalIPs, ExternalIPAttachments and
-  NATGateways are not offered. The fulfillment
-  service stores the value at its first start and refuses to start when a
-  later rollout changes it.
+  NATGateways are not offered. Set it at installation; changing it later is
+  not supported.
 - `excludedIpv4Cidrs`: canonical IPv4 CIDRs the provider's infrastructure uses
   (management, provisioning and node networks). VirtualNetwork and
   ExternalIPPool CIDRs may not overlap them.
@@ -61,7 +60,7 @@ aap:
 - `k8sManager`: the OSAC Kubernetes Manager. With `cudn_evpn`, the installer
   chart renders its registration `osac-network-k8s-manager-cudn-evpn`.
   `cudn_evpn` declares no capability, so with provider networking enabled
-  SecurityGroups reject `PROTOCOL_ICMP`; use `PROTOCOL_ALL`, which includes
+  a SecurityGroup with a `PROTOCOL_ICMP` rule becomes FAILED; use `PROTOCOL_ALL`, which includes
   ICMP.
 - `agentlessNet.transitPoolCidr`: AgentlessNet only, and required when
   `fabricManager` is `agentless_net` and `provisioningEnabled` is `true`. Each
@@ -83,8 +82,8 @@ aap:
   pool prefix also appears in the tenant-facing "overlaps the excluded range"
   error, because telling a tenant which range is reserved is part of the
   validation contract; it is not treated as a secret.
-- `networkClass.defaults` and `networkClass.eastWestCapabilities` become the
-  NetworkClass and cannot change after installation. Rules use SecurityGroup
+- `networkClass.defaults` and `networkClass.eastWestCapabilities` are passed
+  to the Fulfillment Service and cannot change after installation. Rules use SecurityGroup
   rule fields: TCP and UDP rules need `portFrom` and `portTo`; ICMP and ALL
   rules have no ports; `ipv4Cidr` is required. With `k8sManager: cudn_evpn` and
   provider networking enabled, the chart rejects `PROTOCOL_ICMP` default rules.
@@ -122,31 +121,22 @@ installation and keep it unchanged during upgrades. When migrating from older
 component-specific settings, remove those settings and configure
 `global.networking.provisioningEnabled` once for the whole installation.
 
-Before upgrading an existing installation, check BMF's effective mode in its
-`networking provisioning feature gate` startup log and read Fulfillment's saved
-mode from the `installation_settings` row:
-
-```sql
-select provisioning_enabled from installation_settings where id = 1;
-```
+Before upgrading an existing installation, check each component's effective
+mode: BMF logs it as `networking provisioning feature gate` at startup, and the
+OSAC Operator and the Fulfillment Service read it from
+`OSAC_PROVISIONING_ENABLED` and `--networking-provisioning-enabled`.
 
 Older BMF charts defaulted `env.enableNetworkingProvisioning` to `"false"` when
 it was not set. The shared setting defaults to `true`. Set
-`global.networking.provisioningEnabled` explicitly to Fulfillment's saved value
-before rollout. One shared value cannot preserve a mixed setup. For example, if
-Fulfillment saved `true` while BMF previously ran with networking disabled, BMF
-will switch to enabled after the upgrade. When BMF's AAP connection is
-configured, its networking workflows can then run.
+`global.networking.provisioningEnabled` explicitly to the value Fulfillment runs
+with before rollout. One shared value cannot preserve a mixed setup. For
+example, if Fulfillment ran with `true` while BMF previously ran with networking
+disabled, BMF will switch to enabled after the upgrade. When BMF's AAP
+connection is configured, its networking workflows can then run.
 
-Fulfillment stores the setting on its first start and rejects a later rollout
-with a different value; changing it requires reinstalling with a fresh
-Fulfillment database. When connected to Fulfillment's private API, the OSAC
-Operator and BMF compare their configured value with the saved value before
-reconciliation. The Fulfillment controller retries transient `Unavailable` and
-`DeadlineExceeded` errors for up to one minute, with a 15-second deadline for
-each request. The Operator and BMF each make one request with a 15-second
-deadline and exit if it fails. A value mismatch stops startup for every
-consumer.
+Changing the setting after installation is not supported; to change it,
+reinstall. Nothing stores the value or refuses a rollout with a different one,
+so keep it unchanged during upgrades.
 
 Standalone BMF deployments can set `secretAPI.caBundle.configMap` when the
 Fulfillment API certificate needs a custom CA bundle. The ConfigMap must exist
@@ -183,7 +173,7 @@ ExternalIPs, and waits for those resources to disappear. It then waits for
 provider deprovisioning, HostedCluster deletion, and recorded worker cleanup
 before releasing the ingress reservation.
 Reservation cleanup uses the Fabric Manager recorded with the original job, so
-deletion does not require the NetworkClass to remain present or Ready.
+deletion does not require the managers to be resolved again.
 Provider networking must remain enabled until deletion releases any recorded
 ingress reservation.
 The ingress reservation uses the generic Fabric Manager task contract; manager
@@ -359,19 +349,16 @@ the schema or these rules, naming the field:
 - canonical default CIDRs, the Subnet inside the VirtualNetwork, the prefix
   limit, and `portFrom <= portTo`.
 
-The installer's NetworkClass step (post-install/post-upgrade hook
-`create-network-class`, `files/network-class-step.py`) re-checks the address
-plan, the default CIDRs and the rules, and then:
-
-- fails when the default VirtualNetwork CIDR overlaps `excludedIpv4Cidrs`;
-- creates the NetworkClass when none exists;
-- otherwise fails with "NetworkClass <field>[, <field>] cannot change after
-  installation; see Replacing the NetworkClass" when `fabric_manager`,
-  `k8s_manager`, `spec.defaults`, `spec.east_west_capabilities`,
-  `spec.external_ip_protocol_ports` or the address plan in force
-  (`spec.address_plan`) differ. The NetworkClass spec is immutable after
-  creation. A Fabric-backed installation sends no pairs, so a class created
-  before the field existed still matches and needs no replacement.
+The chart validates these values at render time; the installer runs no
+separate step against the fulfillment service.
+The Fulfillment Service re-validates the values it receives at startup and
+refuses to start when one is invalid, naming the field; it also fails when the
+default VirtualNetwork CIDR overlaps `excludedIpv4Cidrs`. The OSAC operator
+refuses to start when a VirtualNetwork or ExternalIPPool records a manager name
+different from `fabricManager` or `k8sManager`: "global.networking.<fabricManager|k8sManager>
+cannot change while networking resources exist: <Kind> <name> records <old>".
+To change the managers, delete the workloads, tenant networking, Tenants and
+ExternalIPPools first, then roll out the new values. OSAC supports one hub.
 
 ## Admission policy
 

@@ -141,12 +141,6 @@ message DocumentNATGatewayOwner {
   string name = 2;
 }
 
-// Owner reference for a NetworkClass resource.
-message DocumentNetworkClassOwner {
-  string id = 1;
-  string name = 2;
-}
-
 // Owner reference for a Project resource.
 message DocumentProjectOwner {
   string id = 1;

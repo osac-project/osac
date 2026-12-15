@@ -40,23 +40,42 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-type fakeNetworkingHubReader struct {
-	result controllers.NetworkingHubResolution
-	err    error
-	calls  int
+// fakeHub is a Hub registry with at most one Hub. It provides the Hubs client and the Hub cache.
+type fakeHub struct {
+	id        string
+	namespace string
+	client    clnt.Client
 }
 
-func (f *fakeNetworkingHubReader) Resolve(context.Context) (controllers.NetworkingHubResolution, error) {
-	f.calls++
-	return f.result, f.err
+func (f *fakeHub) hubs() privatev1.HubsClient { return fakeHubsClient{hub: f} }
+
+func (f *fakeHub) cache() controllers.HubCache { return fakeHubCache{f} }
+
+type fakeHubsClient struct {
+	privatev1.HubsClient
+	hub *fakeHub
 }
 
-func readyNetworkingHubReader(id, namespace string, client clnt.Client) *fakeNetworkingHubReader {
-	return &fakeNetworkingHubReader{result: controllers.NetworkingHubResolution{
-		NetworkingHub: controllers.NetworkingHub{ID: id, Namespace: namespace, Client: client},
-		HubID:         id,
-		State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-	}}
+func (f fakeHubsClient) List(context.Context, *privatev1.HubsListRequest,
+	...grpc.CallOption) (*privatev1.HubsListResponse, error) {
+	var items []*privatev1.Hub
+	if f.hub.id != "" {
+		items = append(items, privatev1.Hub_builder{Id: f.hub.id}.Build())
+	}
+	return privatev1.HubsListResponse_builder{Items: items}.Build(), nil
+}
+
+type fakeHubCache struct{ hub *fakeHub }
+
+func (f fakeHubCache) Get(_ context.Context, id string) (*controllers.HubEntry, error) {
+	if id != f.hub.id {
+		return nil, controllers.ErrHubNotFound
+	}
+	return &controllers.HubEntry{Namespace: f.hub.namespace, Client: f.hub.client}, nil
+}
+
+func readyHub(id, namespace string, client clnt.Client) *fakeHub {
+	return &fakeHub{id: id, namespace: namespace, client: client}
 }
 
 var _ = Describe("buildSpec", func() {
@@ -343,12 +362,10 @@ var _ = Describe("delete", func() {
 		DeferCleanup(ctrl.Finish)
 	})
 
-	It("should remove finalizer for a legacy resource when the canonical Hub is not found", func() {
-
-		resolver := &fakeNetworkingHubReader{
-			result: controllers.NetworkingHubResolution{HubID: hubID},
-			err:    controllers.ErrCanonicalHubNotFound,
-		}
+	It("should remove finalizer for a legacy resource when the selected Hub is not found", func() {
+		resolver := readyHub(hubID, hubNamespace, nil)
+		hubCache := controllers.NewMockHubCache(ctrl)
+		hubCache.EXPECT().Get(ctx, hubID).Return(nil, controllers.ErrHubNotFound)
 
 		sg := privatev1.SecurityGroup_builder{
 			Id: sgID,
@@ -361,8 +378,9 @@ var _ = Describe("delete", func() {
 		}.Build()
 
 		f := &function{
-			logger:              logger,
-			networkingHubReader: resolver,
+			logger:     logger,
+			hubCache:   hubCache,
+			hubsClient: resolver.hubs(),
 		}
 
 		t := &task{
@@ -398,7 +416,7 @@ var _ = Describe("delete", func() {
 		Expect(hasFinalizer(sg)).To(BeFalse())
 	})
 
-	It("should delete the Kubernetes object from its assigned Hub after the canonical Hub changes", func() {
+	It("should delete the Kubernetes object from its assigned Hub when another Hub is listed", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 
@@ -413,7 +431,7 @@ var _ = Describe("delete", func() {
 			}).
 			Build()
 		newHubClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-		resolver := readyNetworkingHubReader("new-hub", "new-hub-ns", newHubClient)
+		resolver := readyHub("new-hub", "new-hub-ns", newHubClient)
 		hubCache := controllers.NewMockHubCache(ctrl)
 		hubCache.EXPECT().Get(ctx, "old-hub").Return(&controllers.HubEntry{
 			Namespace: "old-hub-ns",
@@ -428,15 +446,14 @@ var _ = Describe("delete", func() {
 			Status: privatev1.SecurityGroupStatus_builder{Hub: "old-hub"}.Build(),
 		}.Build()
 		f := &function{
-			logger:              logger,
-			networkingHubReader: resolver,
-			hubCache:            hubCache,
+			logger:     logger,
+			hubCache:   hubCache,
+			hubsClient: resolver.hubs(),
 		}
 		t := &task{r: f, securityGroup: sg}
 
 		err := t.delete(ctx)
 		expectDeletionRetry(err)
-		Expect(resolver.calls).To(BeZero())
 
 		remaining := &osacv1alpha1.SecurityGroupList{}
 		Expect(oldHubClient.List(ctx, remaining, clnt.InNamespace("old-hub-ns"))).To(Succeed())
@@ -503,42 +520,36 @@ var _ = Describe("removeFinalizer", func() {
 	})
 })
 
-var _ = Describe("canonical networking Hub resolution", func() {
-	It("uses the canonical Hub repeatedly and does not fall back when it is unavailable", func() {
+var _ = Describe("Hub selection", func() {
+	It("picks the listed Hub and fails when there are no Hubs", func() {
 		kubeClient := fake.NewClientBuilder().Build()
-		resolver := readyNetworkingHubReader("hub-a", "hub-a-ns", kubeClient)
-		r := &function{logger: logger, networkingHubReader: resolver}
+		resolver := readyHub("hub-a", "hub-a-ns", kubeClient)
+		r := &function{logger: logger, hubCache: resolver.cache(), hubsClient: resolver.hubs()}
 		t := &task{r: r, securityGroup: privatev1.SecurityGroup_builder{}.Build()}
 		Expect(t.selectHub(context.Background())).To(Succeed())
 		Expect(t.hubId).To(Equal("hub-a"))
 		Expect(t.hubNamespace).To(Equal("hub-a-ns"))
 		Expect(t.hubClient).To(BeIdenticalTo(kubeClient))
-		Expect(t.selectHub(context.Background())).To(Succeed())
-		Expect(resolver.calls).To(Equal(2))
 
-		for _, resolutionErr := range []error{
-			controllers.ErrNoNetworkingHubs,
-			controllers.ErrMultipleNetworkingHubs,
-			controllers.ErrCanonicalHubUnavailable,
-		} {
-			resolver.err = resolutionErr
-			failed := &task{r: r, securityGroup: privatev1.SecurityGroup_builder{}.Build()}
-			Expect(failed.selectHub(context.Background())).To(MatchError(resolutionErr))
-			Expect(failed.hubClient).To(BeNil())
-		}
+		empty := readyHub("", "", nil)
+		r = &function{logger: logger, hubCache: empty.cache(), hubsClient: empty.hubs()}
+		failed := &task{r: r, securityGroup: privatev1.SecurityGroup_builder{}.Build()}
+		Expect(failed.selectHub(context.Background())).To(MatchError("there are no hubs"))
+		Expect(failed.hubClient).To(BeNil())
 	})
 
-	It("preserves the stored Hub assignment and rejects a changed canonical Hub", func() {
-		resolver := readyNetworkingHubReader("new-hub", "new-hub-ns", fake.NewClientBuilder().Build())
+	It("keeps the stored Hub assignment", func() {
+		kubeClient := fake.NewClientBuilder().Build()
+		resolver := readyHub("old-hub", "old-hub-ns", kubeClient)
 		t := &task{
-			r: &function{logger: logger, networkingHubReader: resolver},
+			r: &function{logger: logger, hubCache: resolver.cache(), hubsClient: resolver.hubs()},
 			securityGroup: privatev1.SecurityGroup_builder{
 				Status: privatev1.SecurityGroupStatus_builder{Hub: "old-hub"}.Build(),
 			}.Build(),
 		}
 
-		Expect(t.selectHub(context.Background())).To(MatchError(ContainSubstring(controllers.ErrResourceHubConflict.Error())))
-		Expect(t.hubId).To(Equal("new-hub"))
+		Expect(t.selectHub(context.Background())).To(Succeed())
+		Expect(t.hubId).To(Equal("old-hub"))
 		Expect(t.securityGroup.GetStatus().GetHub()).To(Equal("old-hub"))
 	})
 
@@ -550,7 +561,7 @@ var _ = Describe("canonical networking Hub resolution", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 		kubeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-		resolver := readyNetworkingHubReader("hub-a", "hub-a-ns", kubeClient)
+		resolver := readyHub("hub-a", "hub-a-ns", kubeClient)
 		updates := 0
 		securityGroupsClient := NewMockSecurityGroupsClient(ctrl)
 		securityGroupsClient.EXPECT().
@@ -581,8 +592,8 @@ var _ = Describe("canonical networking Hub resolution", func() {
 		f := &function{
 			logger:               logger,
 			securityGroupsClient: securityGroupsClient,
-			networkingHubReader:  resolver,
-			maskCalculator:       masks.NewCalculator().Build(),
+			hubCache:             resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		Expect(f.run(ctx, sg)).To(Succeed())
@@ -599,7 +610,7 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
 
-		resolver := readyNetworkingHubReader("hub-1", "test-ns", nil)
+		resolver := readyHub("hub-1", "test-ns", nil)
 
 		sg := privatev1.SecurityGroup_builder{
 			Id: "sg-legacy-ipv6",
@@ -620,8 +631,8 @@ var _ = Describe("Kubernetes validation error handling", func() {
 
 		t := &task{
 			r: &function{
-				logger:              logger,
-				networkingHubReader: resolver,
+				logger:   logger,
+				hubCache: resolver.cache(), hubsClient: resolver.hubs(),
 			},
 			securityGroup: sg,
 		}
@@ -659,7 +670,7 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			}).
 			Build()
 
-		resolver := readyNetworkingHubReader("hub-1", "test-ns", fakeClient)
+		resolver := readyHub("hub-1", "test-ns", fakeClient)
 
 		securityGroupsClient := NewMockSecurityGroupsClient(ctrl)
 		securityGroupsClient.EXPECT().
@@ -686,8 +697,8 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		f := &function{
 			logger:               logger,
 			securityGroupsClient: securityGroupsClient,
-			networkingHubReader:  resolver,
-			maskCalculator:       masks.NewCalculator().Build(),
+			hubCache:             resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		// The first pass stores the Hub assignment. The next pass creates the Kubernetes object.

@@ -45,9 +45,6 @@ var VirtualNetworkUuid = fmt.Sprintf("%s/%s", group, "virtualnetwork-uuid")
 // FabricDomainUuid is the label where the fulfillment API writes the fabric domain identifier.
 var FabricDomainUuid = fmt.Sprintf("%s/%s", group, "fabricdomain-uuid")
 
-// NetworkClassUuid is the label where the fulfillment API will write the identifier of the network class.
-var NetworkClassUuid = fmt.Sprintf("%s/%s", group, "networkclass-uuid")
-
 // SecurityGroupUuid is the label where the fulfillment API will write the identifier of the security group.
 var SecurityGroupUuid = fmt.Sprintf("%s/%s", group, "securitygroup-uuid")
 

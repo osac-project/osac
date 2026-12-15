@@ -1,39 +1,12 @@
 {{/*
 Networking helpers (unified networking design). values.schema.json checks each
-field; osac.networking.validate checks the cross-field rules. The installer's
-NetworkClass step (files/network-class-step.py) checks them again together
-with the rules that need the fulfillment service.
+field; osac.networking.validate checks the cross-field rules.
 */}}
 
 {{/* Enabled services that shape the address plan (MaaS adds nothing). */}}
 {{- define "osac.networking.enabledServices" -}}
 {{- $s := .Values.global.services -}}
 {{- toJson (dict "vmaas" $s.vmaas.enabled "bmaas" $s.bmaas.enabled "caas" $s.caas.enabled) -}}
-{{- end -}}
-
-{{/*
-The address plan in force: global.networking.networkClass.addressPlan when set,
-otherwise the default plan derived from the enabled services and k8sManager.
-Returns JSON {overlay, fabric, lbVip, explicit}.
-*/}}
-{{- define "osac.networking.addressPlan" -}}
-{{- $networking := .Values.global.networking -}}
-{{- $plan := ($networking.networkClass | default dict).addressPlan -}}
-{{- if $plan -}}
-{{- toJson (dict "overlay" $plan.overlay "fabric" $plan.fabric "lbVip" $plan.lbVip "explicit" true) -}}
-{{- else -}}
-{{- $services := include "osac.networking.enabledServices" . | fromJson -}}
-{{- $derived := list 0.0 1.0 0.0 -}}
-{{- if $networking.k8sManager -}}
-  {{- if $services.caas -}}{{- $derived = list 0.5 0.25 0.25 -}}
-  {{- else if $services.bmaas -}}{{- $derived = list 0.5 0.5 0.0 -}}
-  {{- else -}}{{- $derived = list 0.75 0.25 0.0 -}}
-  {{- end -}}
-{{- else if $services.caas -}}
-  {{- $derived = list 0.0 0.75 0.25 -}}
-{{- end -}}
-{{- toJson (dict "overlay" (index $derived 0) "fabric" (index $derived 1) "lbVip" (index $derived 2) "explicit" false) -}}
-{{- end -}}
 {{- end -}}
 
 {{/*
@@ -102,7 +75,11 @@ and OSAC-7849 make the profile deployable. */}}
     {{- fail (printf "%s must set overlay, fabric, and lbVip together" $planPath) -}}
   {{- end -}}
 {{- end -}}
-{{- $plan := include "osac.networking.addressPlan" . | fromJson -}}
+{{- /* Only the fulfillment service consumes the plan, and its chart owns the
+derivation: without it there is no plan to check. */}}
+{{- $plan := dict -}}
+{{- if .Values.service.enabled -}}
+{{- $plan = include "fulfillment-service.addressPlan" . | fromJson -}}
 {{- $sum := 0.0 -}}
 {{- range $share := list "overlay" "fabric" "lbVip" -}}
   {{- $v := index $plan $share -}}
@@ -124,6 +101,7 @@ and OSAC-7849 make the profile deployable. */}}
 {{- if and $services.caas (eq (float64 $plan.lbVip) 0.0) -}}
   {{- fail (printf "%s.lbVip must be greater than 0 when CaaS is enabled" $planPath) -}}
 {{- end -}}
+{{- end -}}
 
 {{- $defaultsPath := "global.networking.networkClass.defaults" -}}
 {{- $defaults := $nc.defaults -}}
@@ -144,9 +122,21 @@ and OSAC-7849 make the profile deployable. */}}
 {{- if or (lt (int $subnet.prefix) (int $vn.prefix)) (ne (sub $subnetStart (mod $subnetStart (int64 $vn.size))) (int64 $vn.address)) -}}
   {{- fail (printf "%s.subnetIPv4CIDR must be inside virtualNetworkIPv4CIDR" $defaultsPath) -}}
 {{- end -}}
+{{- if $plan -}}
 {{- $limit := include "osac.networking.prefixLimit" $plan | int -}}
 {{- if gt (int $subnet.prefix) $limit -}}
   {{- fail (printf "%s.subnetIPv4CIDR prefix /%d is longer than the address plan's prefix limit /%d" $defaultsPath (int $subnet.prefix) $limit) -}}
+{{- end -}}
+{{- end -}}
+{{- $defaultVnStart := int64 $vn.address -}}
+{{- $defaultVnEnd := sub (add $defaultVnStart (int64 $vn.size)) 1 -}}
+{{- range $i, $excluded := ($networking.excludedIpv4Cidrs | default list) -}}
+  {{- $other := include "osac.networking.parseCidr" $excluded | fromJson -}}
+  {{- $otherStart := int64 $other.address -}}
+  {{- $otherEnd := sub (add $otherStart (int64 $other.size)) 1 -}}
+  {{- if and (le $defaultVnStart $otherEnd) (le $otherStart $defaultVnEnd) -}}
+    {{- fail (printf "global.networking.excludedIpv4Cidrs[%d] overlaps %s.virtualNetworkIPv4CIDR" $i $defaultsPath) -}}
+  {{- end -}}
 {{- end -}}
 {{- $agentlessPath := "global.networking.agentlessNet.transitPoolCidr" -}}
 {{- $agentless := $networking.agentlessNet | default dict -}}
@@ -192,6 +182,10 @@ and OSAC-7849 make the profile deployable. */}}
     {{- if and (hasKey $rule "portFrom") (hasKey $rule "portTo") (gt (int $rule.portFrom) (int $rule.portTo)) -}}
       {{- fail (printf "%s.%s[%d]: portFrom (%v) must be <= portTo (%v)" $defaultsPath $direction $i $rule.portFrom $rule.portTo) -}}
     {{- end -}}
+    {{- $ruleCidr := include "osac.networking.parseCidr" $rule.ipv4Cidr | fromJson -}}
+    {{- if not $ruleCidr.canonical -}}
+      {{- fail (printf "%s.%s[%d].ipv4Cidr must be a canonical IPv4 CIDR (host bits must be zero)" $defaultsPath $direction $i) -}}
+    {{- end -}}
   {{- end -}}
 {{- end -}}
 {{- if and $networking.provisioningEnabled (eq ($networking.k8sManager | default "") "cudn_evpn") -}}
@@ -203,43 +197,6 @@ and OSAC-7849 make the profile deployable. */}}
     {{- end -}}
   {{- end -}}
 {{- end -}}
-{{- end -}}
-
-{{/* SecurityGroup rules in the private API's JSON shape. */}}
-{{- define "osac.networking.apiRules" -}}
-{{- $rules := list -}}
-{{- range . -}}
-  {{- $rule := dict "protocol" .protocol "ipv4_cidr" .ipv4Cidr -}}
-  {{- if hasKey . "portFrom" }}{{ $_ := set $rule "port_from" .portFrom }}{{ end -}}
-  {{- if hasKey . "portTo" }}{{ $_ := set $rule "port_to" .portTo }}{{ end -}}
-  {{- $rules = append $rules $rule -}}
-{{- end -}}
-{{- toJson $rules -}}
-{{- end -}}
-
-{{/* Input of the installer's NetworkClass step (files/network-class-step.py). */}}
-{{- define "osac.networking.stepInput" -}}
-{{- $networking := .Values.global.networking -}}
-{{- $nc := $networking.networkClass -}}
-{{- $plan := include "osac.networking.addressPlan" . | fromJson -}}
-{{- $ew := $nc.eastWestCapabilities | default dict -}}
-{{- $input := dict
-  "fabric_manager" $networking.fabricManager
-  "k8s_manager" ($networking.k8sManager | default "")
-  "external_ip_protocol_ports" ((($networking.kubernetesOnly | default dict).externalIPProtocolPorts) | default list)
-  "defaults" (dict
-    "virtual_network_ipv4_cidr" $nc.defaults.virtualNetworkIPv4CIDR
-    "subnet_ipv4_cidr" $nc.defaults.subnetIPv4CIDR
-    "ingress_rules" (include "osac.networking.apiRules" ($nc.defaults.ingressRules | default list) | fromJsonArray)
-    "egress_rules" (include "osac.networking.apiRules" ($nc.defaults.egressRules | default list) | fromJsonArray))
-  "east_west_capabilities" (dict "supports_east_west_ethernet" ($ew.supportsEastWestEthernet | default false))
-  "address_plan" (dict "overlay" $plan.overlay "fabric" $plan.fabric "lb_vip" $plan.lbVip)
-  "address_plan_explicit" $plan.explicit
-  "services" (include "osac.networking.enabledServices" . | fromJson)
-  "excluded_ipv4_cidrs" ($networking.excludedIpv4Cidrs | default list)
-  "provisioning_enabled" $networking.provisioningEnabled
--}}
-{{- toJson $input -}}
 {{- end -}}
 
 {{/*

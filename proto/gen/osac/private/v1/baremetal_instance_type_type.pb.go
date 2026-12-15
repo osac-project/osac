@@ -328,9 +328,8 @@ func (b0 BareMetalInstanceTypeSpec_builder) Build() *BareMetalInstanceTypeSpec {
 type BareMetalFabricBindings struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Opaque Ethernet east-west profile references keyed by fabric-manager name.
-	// For Netris, the value is a Server Cluster Template ID. The matching
-	// NetworkClass selects the fabric manager; this hardware profile is
-	// independent of NetworkClass.
+	// For Netris, the value is a Server Cluster Template ID. The deployment's
+	// configured Fabric Manager selects the entry to use.
 	EthernetEw    map[string]string `protobuf:"bytes,1,rep,name=ethernet_ew,json=ethernetEw,proto3" json:"ethernet_ew,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -376,9 +375,8 @@ type BareMetalFabricBindings_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	// Opaque Ethernet east-west profile references keyed by fabric-manager name.
-	// For Netris, the value is a Server Cluster Template ID. The matching
-	// NetworkClass selects the fabric manager; this hardware profile is
-	// independent of NetworkClass.
+	// For Netris, the value is a Server Cluster Template ID. The deployment's
+	// configured Fabric Manager selects the entry to use.
 	EthernetEw map[string]string
 }
 

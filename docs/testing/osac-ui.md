@@ -93,11 +93,14 @@ unit tier gate for this component. The Playwright flows are manual: see
   delete, isolation, immutability and error states. Exercising it means driving
   the VM or Cluster details journey, so it belongs to those suites or a follow-up
   ticket; none exists yet.
-- **Security group ICMP rejection is not exercised end-to-end.** New rules never
-  offer ICMP, and the UI cannot create a stored ICMP rule to make the API reject
-  one, so only the unit-tier option list and message helpers are covered. A
-  deployed run would need a pre-existing ICMP rule created through another
-  interface; no follow-up ticket exists yet.
+- **Security group ICMP failure is not exercised end-to-end.** New rules never
+  offer ICMP, and the UI cannot create a stored ICMP rule. When the network
+  managers lack ICMP support, the operator marks a group with an ICMP rule FAILED
+  with "<ingress|egress> rule at index <n>: protocol icmp is not supported by
+  this deployment's network managers; use protocol all, which includes ICMP".
+  Only the unit-tier option list and message helpers are covered. A deployed run
+  would need an ICMP rule created through another interface; no follow-up ticket
+  exists yet.
 - **Project filter and project scoping are not exercised.** The isolation spec
   never selects the filter or checks that listed rows belong to an allowed
   project, and only asserts the created row's Project cell when

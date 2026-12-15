@@ -2755,26 +2755,8 @@ var _ = Describe("Private bare metal instances server", func() {
 			}.Build()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
 
-			// Create subnets with a full NC → VN → Subnet chain so that both the
-			// check_bmi_subnet_refs DB trigger and the fabric-manager validation are satisfied.
-			ncDao, err := dao.NewGenericDAO[*privatev1.NetworkClass]().
-				SetLogger(logger).
-				SetTenancyLogic(tenancy).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
-			fm := "test-fabric"
-			_, err = ncDao.Create().SetObject(privatev1.NetworkClass_builder{
-				FabricManager: fm,
-				Metadata: privatev1.Metadata_builder{
-					Tenant: testTenant,
-				}.Build(),
-				Status: privatev1.NetworkClassStatus_builder{
-					State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-					Hub:   "network-hub-a",
-				}.Build(),
-			}.Build()).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-
+			// Create subnets with a VN → Subnet chain so that the check_bmi_subnet_refs DB trigger is
+			// satisfied.
 			vnDao, err := dao.NewGenericDAO[*privatev1.VirtualNetwork]().
 				SetLogger(logger).
 				SetTenancyLogic(tenancy).
@@ -3765,14 +3747,13 @@ var _ = Describe("Private bare metal instances server", func() {
 		})
 	})
 
-	Describe("Fabric manager validation for network_attachments", func() {
+	Describe("Validation of network_attachments", func() {
 		var (
-			server          *PrivateBareMetalInstancesServer
-			catalogServer   *PrivateBareMetalInstanceCatalogItemsServer
-			networkClassDao *dao.GenericDAO[*privatev1.NetworkClass]
-			vnDao           *dao.GenericDAO[*privatev1.VirtualNetwork]
-			subnetDao       *dao.GenericDAO[*privatev1.Subnet]
-			catID           string
+			server        *PrivateBareMetalInstancesServer
+			catalogServer *PrivateBareMetalInstanceCatalogItemsServer
+			vnDao         *dao.GenericDAO[*privatev1.VirtualNetwork]
+			subnetDao     *dao.GenericDAO[*privatev1.Subnet]
+			catID         string
 		)
 
 		BeforeEach(func() {
@@ -3790,12 +3771,6 @@ var _ = Describe("Private bare metal instances server", func() {
 			catalogServer, err = NewPrivateBareMetalInstanceCatalogItemsServer().
 				SetLogger(logger).
 				SetAttributionLogic(attribution).
-				SetTenancyLogic(tenancy).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
-
-			networkClassDao, err = dao.NewGenericDAO[*privatev1.NetworkClass]().
-				SetLogger(logger).
 				SetTenancyLogic(tenancy).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
@@ -3842,25 +3817,9 @@ var _ = Describe("Private bare metal instances server", func() {
 			catID = catResp.GetObject().GetId()
 		})
 
-		// createSubnet creates a NetworkClass with the given managers, a VirtualNetwork referencing
-		// it, a Subnet referencing that VirtualNetwork, and a READY SecurityGroup on that VN.
-		createSubnet := func(fabricManager string, k8sManager *string) (subnetID, sgID string) {
-			_, err := networkClassDao.Create().SetObject(
-				privatev1.NetworkClass_builder{
-					FabricManager: fabricManager,
-					K8SManager:    k8sManager,
-					Metadata: privatev1.Metadata_builder{
-						Tenant: testTenant,
-						Name:   uuid.NewString(),
-					}.Build(),
-					Status: privatev1.NetworkClassStatus_builder{
-						State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-						Hub:   "network-hub-a",
-					}.Build(),
-				}.Build(),
-			).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-
+		// createSubnet creates a VirtualNetwork, a READY Subnet on it and a READY SecurityGroup on that
+		// VirtualNetwork.
+		createSubnet := func() (subnetID, sgID string) {
 			vnResp, err := vnDao.Create().SetObject(
 				privatev1.VirtualNetwork_builder{
 					Metadata: privatev1.Metadata_builder{
@@ -3909,8 +3868,8 @@ var _ = Describe("Private bare metal instances server", func() {
 			return subnetResp.GetObject().GetId(), sgResp.GetObject().GetId()
 		}
 
-		It("allows Create when the attachment's NetworkClass has a fabric_manager", func() {
-			subnetID, sgID := createSubnet("netris", nil)
+		It("allows Create with a READY subnet and security group attachment", func() {
+			subnetID, sgID := createSubnet()
 			_, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
 				Object: privatev1.BareMetalInstance_builder{
 					Metadata: privatev1.Metadata_builder{
@@ -3934,52 +3893,8 @@ var _ = Describe("Private bare metal instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		It("rejects Create when a security group is assigned to a different Hub than its subnet", func() {
-			subnetID, _ := createSubnet("netris", nil)
-			subnet, err := subnetDao.Get().SetId(subnetID).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			groupsDao, err := dao.NewGenericDAO[*privatev1.SecurityGroup]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
-			Expect(err).ToNot(HaveOccurred())
-			group, err := groupsDao.Create().SetObject(privatev1.SecurityGroup_builder{
-				Metadata: privatev1.Metadata_builder{Tenant: testTenant, Name: "hub-compat-sg"}.Build(),
-				Spec: privatev1.SecurityGroupSpec_builder{
-					VirtualNetwork: subnet.GetObject().GetSpec().GetVirtualNetwork(),
-				}.Build(),
-				Status: privatev1.SecurityGroupStatus_builder{State: privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, Hub: "network-hub-b"}.Build(),
-			}.Build()).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-
-			name := fmt.Sprintf("hub-compat-%s", uuid.NewString()[:8])
-			response, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
-				Object: privatev1.BareMetalInstance_builder{
-					Metadata: privatev1.Metadata_builder{Name: name}.Build(),
-					Spec: privatev1.BareMetalInstanceSpec_builder{
-						CatalogItem:    privatev1.BareMetalInstanceCatalogItemReference_builder{Id: catID}.Build(),
-						UserDataSource: privatev1.UserDataSource_builder{Inline: new("#cloud-config")}.Build(),
-						NetworkAttachments: []*privatev1.BareMetalNetworkAttachment{
-							privatev1.BareMetalNetworkAttachment_builder{
-								Subnet:         privatev1.SubnetLocalReference_builder{Id: subnetID}.Build(),
-								SecurityGroups: []*privatev1.SecurityGroupLocalReference{privatev1.SecurityGroupLocalReference_builder{Id: group.GetObject().GetId()}.Build()},
-							}.Build(),
-						},
-					}.Build(),
-				}.Build(),
-			}.Build())
-			Expect(response).To(BeNil())
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-			Expect(err.Error()).To(ContainSubstring("different Hub than the canonical networking Hub"))
-			Expect(err.Error()).ToNot(ContainSubstring("network-hub-a"))
-			Expect(err.Error()).ToNot(ContainSubstring("network-hub-b"))
-
-			instancesDao, err := dao.NewGenericDAO[*privatev1.BareMetalInstance]().SetLogger(logger).SetTenancyLogic(tenancy).Build()
-			Expect(err).ToNot(HaveOccurred())
-			stored, err := instancesDao.List().SetFilter(fmt.Sprintf("this.metadata.name == %q", name)).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(stored.GetItems()).To(BeEmpty())
-		})
-
 		DescribeTable("validates resolved attachment dependencies", func(subnetReady, groupReady, sameNetwork bool, code grpccodes.Code, message string) {
-			subnetID, _ := createSubnet("netris", nil)
+			subnetID, _ := createSubnet()
 			subnet, err := subnetDao.Get().SetId(subnetID).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			networkID := subnet.GetObject().GetSpec().GetVirtualNetwork().GetId()
@@ -4031,7 +3946,7 @@ var _ = Describe("Private bare metal instances server", func() {
 			Entry("security group from another network", true, true, false, grpccodes.InvalidArgument, "different virtual network"),
 		)
 
-		It("allows Create with no network_attachments regardless of fabric manager availability", func() {
+		It("allows Create with no network_attachments", func() {
 			seedTenantDefaultNetworking(testTenant, "", new("netris"))
 			_, err := server.Create(ctx, privatev1.BareMetalInstancesCreateRequest_builder{
 				Object: privatev1.BareMetalInstance_builder{

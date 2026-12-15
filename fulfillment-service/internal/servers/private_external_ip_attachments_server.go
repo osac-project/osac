@@ -47,7 +47,6 @@ type PrivateExternalIPAttachmentsServer struct {
 	logger                  *slog.Logger
 	tenancyLogic            auth.TenancyLogic
 	generic                 *GenericServer[*privatev1.ExternalIPAttachment]
-	networkClassesDao       *dao.GenericDAO[*privatev1.NetworkClass]
 	externalIPDao           *dao.GenericDAO[*privatev1.ExternalIP]
 	computeInstanceDao      *dao.GenericDAO[*privatev1.ComputeInstance]
 	clusterDao              *dao.GenericDAO[*privatev1.Cluster]
@@ -139,11 +138,6 @@ func (b *PrivateExternalIPAttachmentsServerBuilder) Build() (*PrivateExternalIPA
 		return nil, err
 	}
 
-	networkClassesDao, err := newNetworkClassesDAO(b.logger, b.tenancyLogic, b.metricsRegisterer)
-	if err != nil {
-		return nil, err
-	}
-
 	externalIPAttachmentDaoBuilder := dao.NewGenericDAO[*privatev1.ExternalIPAttachment]().
 		SetLogger(b.logger).
 		SetTenancyLogic(b.tenancyLogic).
@@ -177,7 +171,6 @@ func (b *PrivateExternalIPAttachmentsServerBuilder) Build() (*PrivateExternalIPA
 		logger:                  b.logger,
 		tenancyLogic:            b.tenancyLogic,
 		generic:                 generic,
-		networkClassesDao:       networkClassesDao,
 		externalIPDao:           externalIPDao,
 		computeInstanceDao:      computeInstanceDao,
 		clusterDao:              clusterDao,
@@ -255,7 +248,7 @@ func (s *PrivateExternalIPAttachmentsServer) prepareCreate(ctx context.Context,
 	}
 
 	// Lock the target first. Workload deletion follows the same target-before-ExternalIP order.
-	targetHubReference, err := s.validateTargetReference(ctx, spec, attachment.GetMetadata())
+	err := s.validateTargetReference(ctx, spec, attachment.GetMetadata())
 	if err != nil {
 		return err
 	}
@@ -285,18 +278,6 @@ func (s *PrivateExternalIPAttachmentsServer) prepareCreate(ctx context.Context,
 		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
 			"ExternalIP '%s' is not in ALLOCATED state (current state: %s)",
 			externalIP.GetId(), externalIP.GetStatus().GetState().String())
-	}
-
-	canonicalHubID, err := canonicalNetworkingHubID(ctx, s.logger, s.networkClassesDao)
-	if err != nil {
-		return err
-	}
-	if err = validateNetworkingHubReferences(canonicalHubID, networkingHubReference{
-		resourceType: "ExternalIP",
-		id:           externalIP.GetId(),
-		hubID:        externalIP.GetStatus().GetHub(),
-	}, targetHubReference); err != nil {
-		return err
 	}
 
 	attachment.SetStatus(privatev1.ExternalIPAttachmentStatus_builder{
@@ -523,7 +504,7 @@ func (s *PrivateExternalIPAttachmentsServer) validateExternalIPTenant(
 }
 
 func (s *PrivateExternalIPAttachmentsServer) validateTargetReference(ctx context.Context,
-	spec *privatev1.ExternalIPAttachmentSpec, metadata *privatev1.Metadata) (networkingHubReference, error) {
+	spec *privatev1.ExternalIPAttachmentSpec, metadata *privatev1.Metadata) error {
 	switch {
 	case spec.HasComputeInstance():
 		return s.validateComputeInstanceReference(ctx, spec)
@@ -532,7 +513,7 @@ func (s *PrivateExternalIPAttachmentsServer) validateTargetReference(ctx context
 	case spec.HasBaremetalInstance():
 		return s.validateBareMetalInstanceReference(ctx, spec)
 	default:
-		return networkingHubReference{}, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"exactly one target must be set (compute_instance, cluster, or baremetal_instance)")
 	}
 }
@@ -540,7 +521,7 @@ func (s *PrivateExternalIPAttachmentsServer) validateTargetReference(ctx context
 // validateComputeInstanceReference locks the target VM and checks its endpoint readiness: RUNNING, condition READY
 // true, and the address of its network attachment reported.
 func (s *PrivateExternalIPAttachmentsServer) validateComputeInstanceReference(
-	ctx context.Context, spec *privatev1.ExternalIPAttachmentSpec) (networkingHubReference, error) {
+	ctx context.Context, spec *privatev1.ExternalIPAttachmentSpec) error {
 	key := refKey(spec.GetComputeInstance())
 	response, err := s.computeInstanceDao.Get().
 		SetId(key).
@@ -549,32 +530,31 @@ func (s *PrivateExternalIPAttachmentsServer) validateComputeInstanceReference(
 	if err != nil {
 		var notFoundErr *dao.ErrNotFound
 		if errors.As(err, &notFoundErr) {
-			return networkingHubReference{}, grpcstatus.Errorf(grpccodes.InvalidArgument,
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"ComputeInstance '%s' does not exist", key)
 		}
-		return networkingHubReference{}, ConvertDAOErrorToGRPC(err, "get", key)
+		return ConvertDAOErrorToGRPC(err, "get", key)
 	}
 	computeInstance := response.GetObject()
 	spec.SetComputeInstance(privatev1.ComputeInstanceLocalReference_builder{Id: computeInstance.GetId()}.Build())
 	if computeInstance.GetMetadata().HasDeletionTimestamp() {
-		return networkingHubReference{}, grpcstatus.Errorf(grpccodes.FailedPrecondition,
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
 			"ComputeInstance '%s' is being deleted", key)
 	}
 	statuses := computeInstance.GetStatus().GetComputeNetworkAttachmentStatuses()
 	if computeInstance.GetStatus().GetState() != privatev1.ComputeInstanceState_COMPUTE_INSTANCE_STATE_RUNNING ||
 		!hasReadyComputeInstanceCondition(computeInstance) || len(statuses) == 0 || statuses[0].GetIpAddress() == "" {
-		return networkingHubReference{}, grpcstatus.Errorf(grpccodes.FailedPrecondition,
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
 			"ComputeInstance '%s' must be RUNNING and READY with its network attachment address before "+
 				"creating an ExternalIPAttachment", key)
 	}
-	return networkingHubReference{resourceType: "ComputeInstance", id: computeInstance.GetId(),
-		hubID: computeInstance.GetStatus().GetHub()}, nil
+	return nil
 }
 
 // validateClusterReference locks the target Cluster and checks its endpoint readiness. The API endpoint needs the
 // API address, the ingress endpoint needs the ingress address; a manual attachment also needs the Cluster READY.
 func (s *PrivateExternalIPAttachmentsServer) validateClusterReference(ctx context.Context,
-	spec *privatev1.ExternalIPAttachmentSpec, automatic bool) (networkingHubReference, error) {
+	spec *privatev1.ExternalIPAttachmentSpec, automatic bool) error {
 	key := refKey(spec.GetCluster())
 	response, err := s.clusterDao.Get().
 		SetId(key).
@@ -583,43 +563,43 @@ func (s *PrivateExternalIPAttachmentsServer) validateClusterReference(ctx contex
 	if err != nil {
 		var notFoundErr *dao.ErrNotFound
 		if errors.As(err, &notFoundErr) {
-			return networkingHubReference{}, grpcstatus.Errorf(grpccodes.InvalidArgument,
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"Cluster '%s' does not exist", key)
 		}
-		return networkingHubReference{}, ConvertDAOErrorToGRPC(err, "get", key)
+		return ConvertDAOErrorToGRPC(err, "get", key)
 	}
 	cluster := response.GetObject()
 	spec.SetCluster(privatev1.ClusterLocalReference_builder{Id: cluster.GetId()}.Build())
 	if cluster.GetMetadata().HasDeletionTimestamp() {
-		return networkingHubReference{}, grpcstatus.Errorf(grpccodes.FailedPrecondition,
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
 			"Cluster '%s' is being deleted", key)
 	}
 	if !automatic && cluster.GetStatus().GetState() != privatev1.ClusterState_CLUSTER_STATE_READY {
-		return networkingHubReference{}, grpcstatus.Errorf(grpccodes.FailedPrecondition,
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
 			"Cluster '%s' must be READY before creating an ExternalIPAttachment", key)
 	}
 	switch spec.GetTargetEndpoint() {
 	case privatev1.ExternalIPAttachmentEndpoint_EXTERNAL_IP_ATTACHMENT_ENDPOINT_API:
 		if cluster.GetStatus().GetApiEndpoint() == "" {
-			return networkingHubReference{}, grpcstatus.Errorf(grpccodes.FailedPrecondition,
+			return grpcstatus.Errorf(grpccodes.FailedPrecondition,
 				"Cluster '%s' API endpoint is not ready for an ExternalIPAttachment", key)
 		}
 	case privatev1.ExternalIPAttachmentEndpoint_EXTERNAL_IP_ATTACHMENT_ENDPOINT_INGRESS:
 		if cluster.GetStatus().GetIngressEndpoint() == "" {
-			return networkingHubReference{}, grpcstatus.Errorf(grpccodes.FailedPrecondition,
+			return grpcstatus.Errorf(grpccodes.FailedPrecondition,
 				"Cluster '%s' ingress endpoint is not ready for an ExternalIPAttachment", key)
 		}
 	default:
-		return networkingHubReference{}, grpcstatus.Errorf(grpccodes.InvalidArgument,
+		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"Cluster ExternalIPAttachment requires an API or ingress endpoint")
 	}
-	return networkingHubReference{resourceType: "Cluster", id: cluster.GetId(), hubID: cluster.GetStatus().GetHub()}, nil
+	return nil
 }
 
 // validateBareMetalInstanceReference locks the target server and checks its endpoint readiness: RUNNING and the
 // address of its network attachment reported.
 func (s *PrivateExternalIPAttachmentsServer) validateBareMetalInstanceReference(
-	ctx context.Context, spec *privatev1.ExternalIPAttachmentSpec) (networkingHubReference, error) {
+	ctx context.Context, spec *privatev1.ExternalIPAttachmentSpec) error {
 	key := refKey(spec.GetBaremetalInstance())
 	response, err := s.bareMetalInstanceDao.Get().
 		SetId(key).
@@ -628,22 +608,21 @@ func (s *PrivateExternalIPAttachmentsServer) validateBareMetalInstanceReference(
 	if err != nil {
 		var notFoundErr *dao.ErrNotFound
 		if errors.As(err, &notFoundErr) {
-			return networkingHubReference{}, grpcstatus.Errorf(grpccodes.InvalidArgument,
+			return grpcstatus.Errorf(grpccodes.InvalidArgument,
 				"BareMetalInstance '%s' does not exist", key)
 		}
-		return networkingHubReference{}, ConvertDAOErrorToGRPC(err, "get", key)
+		return ConvertDAOErrorToGRPC(err, "get", key)
 	}
 	instance := response.GetObject()
 	spec.SetBaremetalInstance(privatev1.BareMetalInstanceLocalReference_builder{Id: instance.GetId()}.Build())
 	if instance.GetMetadata().HasDeletionTimestamp() ||
 		instance.GetStatus().GetState() != privatev1.BareMetalInstanceState_BARE_METAL_INSTANCE_STATE_RUNNING ||
 		!hasBareMetalInstanceIP(instance) {
-		return networkingHubReference{}, grpcstatus.Errorf(grpccodes.FailedPrecondition,
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition,
 			"BareMetalInstance '%s' must be RUNNING with its network attachment address before creating an "+
 				"ExternalIPAttachment", key)
 	}
-	return networkingHubReference{resourceType: "BareMetalInstance", id: instance.GetId(),
-		hubID: instance.GetStatus().GetHub()}, nil
+	return nil
 }
 
 func hasReadyComputeInstanceCondition(instance *privatev1.ComputeInstance) bool {

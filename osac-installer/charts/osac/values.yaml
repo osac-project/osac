@@ -78,8 +78,8 @@ global:
   # Networking settings (unified networking design). provisioningEnabled is
   # fixed at installation. fabricManager names the provider's Fabric Manager
   # registration (a ConfigMap the admin applies; it is not a Helm value) and
-  # has no default. The installer's NetworkClass step creates the NetworkClass
-  # from these values; none of them can change after installation.
+  # has no default. The settings in networkClass cannot change after
+  # installation.
   networking:
     # Kubernetes-only installation settings: an empty fabricManager with
     # k8sManager: k8s_only. Not available yet - standalone manager resolution

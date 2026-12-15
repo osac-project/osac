@@ -647,9 +647,6 @@
             "enabled": {
               "type": "boolean"
             },
-            "capabilitiesSyncInterval": {
-              "type": "string"
-            },
             "fabricManagers": {
               "type": "object",
               "additionalProperties": {
@@ -2698,7 +2695,7 @@
     },
     "globalNetworking": {
       "type": "object",
-      "description": "Networking installation settings shared by the osac chart and its subcharts. The installer's NetworkClass step creates the NetworkClass from fabricManager, k8sManager and networkClass; none of them, addressPlan included, can change after installation.",
+      "description": "Networking installation settings shared by the osac chart and its subcharts. fabricManager, k8sManager and networkClass cannot change after installation, addressPlan included.",
       "required": [
         "fabricManager"
       ],
@@ -2798,7 +2795,7 @@
         },
         "networkClass": {
           "type": "object",
-          "description": "NetworkClass values. defaults and eastWestCapabilities cannot change after installation.",
+          "description": "Tenant networking defaults, address plan and east-west capability. defaults and eastWestCapabilities cannot change after installation.",
           "properties": {
             "defaults": {
               "type": "object",

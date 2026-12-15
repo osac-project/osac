@@ -37,7 +37,6 @@ import "osac/private/v1/hub_type.proto";
 import "osac/private/v1/identity_provider_type.proto";
 import "osac/private/v1/instance_type_type.proto";
 import "osac/private/v1/nat_gateway_type.proto";
-import "osac/private/v1/network_class_type.proto";
 import "osac/private/v1/notification_subscription_type.proto";
 import "osac/private/v1/notification_type.proto";
 import "osac/private/v1/project_membership_type.proto";
@@ -95,7 +94,6 @@ message Event {
     Secret secret = 15;
     Tenant tenant = 16;
     Hub hub = 17 [(cleanapi.field).private = true];
-    NetworkClass network_class = 18 [(cleanapi.field).private = true];
     Subnet subnet = 19 [(cleanapi.field).private = true];
     VirtualNetwork virtual_network = 20 [(cleanapi.field).private = true];
     SecurityGroup security_group = 21 [(cleanapi.field).private = true];
@@ -125,8 +123,8 @@ message Event {
     NotificationSubscriptionDelivery notification_subscription_delivery = 48 [(cleanapi.field).private = true];
   }
 
-  reserved 10;
-  reserved "host_type";
+  reserved 10, 18;
+  reserved "host_type", "network_class";
 
   // Authenticated principal that initiated the object change, when available.
   EventActor actor = 45 [(cleanapi.field).private = true];

@@ -185,7 +185,7 @@ func (s *PrivateExternalIPPoolsServer) Update(ctx context.Context,
 	return
 }
 
-// validateCreate checks a pool create under the exclusive NetworkClass lock, so a concurrent VirtualNetwork or Cluster
+// validateCreate checks a pool create under the exclusive networking CIDRs lock, so a concurrent VirtualNetwork or Cluster
 // create can't overlap it.
 func (s *PrivateExternalIPPoolsServer) validateCreate(ctx context.Context,
 	pool *privatev1.ExternalIPPool) error {
@@ -203,18 +203,16 @@ func (s *PrivateExternalIPPoolsServer) validateCreate(ctx context.Context,
 	}
 	prefix := netip.MustParsePrefix(canonicalCIDRs[0])
 
-	networkClass, err := requireReadyNetworkClass(ctx, s.guards.networkClasses, true)
-	if err != nil {
+	if err := lockNetworkingCIDRs(ctx, true); err != nil {
 		return err
 	}
 	if excluded, overlaps := s.settings.firstExcludedOverlap(prefix); overlaps {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
 			"field 'spec.cidrs[0]' overlaps the excluded range %s", excluded)
 	}
-	if defaultCIDR, err := netip.ParsePrefix(
-		networkClass.GetSpec().GetDefaults().GetVirtualNetworkIpv4Cidr()); err == nil && defaultCIDR.Overlaps(prefix) {
+	if defaultCIDR := s.settings.Networking.Defaults.VirtualNetworkIPv4CIDR; defaultCIDR.Overlaps(prefix) {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,
-			"field 'spec.cidrs[0]' overlaps the default VirtualNetwork CIDR %s of the NetworkClass", defaultCIDR)
+			"field 'spec.cidrs[0]' overlaps the default VirtualNetwork CIDR %s", defaultCIDR)
 	}
 	poolID, err := s.guards.firstPoolOverlap(ctx, prefix, "")
 	if err != nil {

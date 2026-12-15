@@ -40,11 +40,11 @@ type VirtualNetworkStatus struct {
 	// +kubebuilder:validation:Optional
 	Conditions []metav1.Condition `json:"conditions,omitempty" patchStrategy:"merge" patchMergeKey:"type" protobuf:"bytes,1,rep,name=conditions"`
 
-	// NetworkManagers records the managers taken from the NetworkClass at create.
+	// NetworkManagers records the configured managers at create.
 	// +kubebuilder:validation:Optional
 	NetworkManagers *NetworkManagers `json:"networkManagers,omitempty"`
 
-	// NetworkType records the NetworkClass network type at create; empty without a Kubernetes Manager.
+	// NetworkType records the resolved network type at create; empty without a Kubernetes Manager.
 	// +kubebuilder:validation:Optional
 	NetworkType NetworkType `json:"networkType,omitempty"`
 

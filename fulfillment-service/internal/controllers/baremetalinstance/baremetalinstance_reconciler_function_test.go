@@ -52,6 +52,20 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+// staticHubCache is a Hub cache that knows a single Hub.
+type staticHubCache struct {
+	id        string
+	namespace string
+	client    clnt.Client
+}
+
+func (c staticHubCache) Get(_ context.Context, id string) (*controllers.HubEntry, error) {
+	if id != c.id {
+		return nil, controllers.ErrHubNotFound
+	}
+	return &controllers.HubEntry{Namespace: c.namespace, Client: c.client}, nil
+}
+
 // testSSHPublicKeyMaterial is a valid OpenSSH public key; registered-key
 // resolution validates the fetched material's format.
 const testSSHPublicKeyMaterial = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG8K1ZuSC7tmzxD5LJJXwkCfStVEjzXWYCFhJaLBxWAn test@example.com"
@@ -1457,18 +1471,8 @@ var _ = Describe("update", func() {
 		var logOutput bytes.Buffer
 		t := &task{
 			r: &function{
-				logger: slog.New(slog.NewTextHandler(&logOutput, nil)),
-				networkingHubReader: &fakeBareMetalNetworkingHubReader{
-					resolution: controllers.NetworkingHubResolution{
-						NetworkingHub: controllers.NetworkingHub{
-							ID:        hubID,
-							Namespace: hubNamespace,
-							Client:    fakeClient,
-						},
-						HubID: hubID,
-						State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-					},
-				},
+				logger:                       slog.New(slog.NewTextHandler(&logOutput, nil)),
+				hubCache:                     staticHubCache{id: hubID, namespace: hubNamespace, client: fakeClient},
 				bareMetalInstanceTypesClient: defaultFakeBareMetalInstanceTypesClient(),
 			},
 			bareMetalInstance: privatev1.BareMetalInstance_builder{

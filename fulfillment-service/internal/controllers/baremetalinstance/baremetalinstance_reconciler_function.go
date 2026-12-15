@@ -96,7 +96,6 @@ type FunctionBuilder struct {
 type function struct {
 	logger                           *slog.Logger
 	hubCache                         controllers.HubCache
-	networkingHubReader              controllers.NetworkingHubReader
 	networkingCleanup                controllers.WorkloadNetworkingCleanup
 	bareMetalInstancesClient         privatev1.BareMetalInstancesClient
 	fabricDomainsClient              privatev1.FabricDomainsClient
@@ -169,13 +168,6 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		hubCache:                         b.hubCache,
 		maskCalculator:                   masks.NewCalculator().Build(),
 	}
-	object.networkingHubReader, err = controllers.NewNetworkingHubReader().
-		SetNetworkClassesClient(privatev1.NewNetworkClassesClient(b.connection)).
-		SetHubCache(b.hubCache).
-		Build()
-	if err != nil {
-		return nil, err
-	}
 	result = object.run
 	return
 }
@@ -210,15 +202,10 @@ func (r *function) run(ctx context.Context, bareMetalInstance *privatev1.BareMet
 		}
 		t.setSecretResolutionFailed(oldBareMetalInstance, userDataErr.Reason, messageFailureUserData)
 	} else if err != nil {
-		handled, retry := controllers.HandleResourceNetworkingHubResolutionError(err, t.setPending, t.setFailed)
-		if !handled {
-			if !controllers.IsRequeueable(err) {
-				return err
-			}
-			reconcileRetryErr = err
-		} else if retry {
-			reconcileRetryErr = err
+		if !controllers.IsRequeueable(err) {
+			return err
 		}
+		reconcileRetryErr = err
 	}
 	updateMask := r.maskCalculator.Calculate(oldBareMetalInstance, bareMetalInstance)
 
@@ -526,20 +513,6 @@ func (t *task) rejectDeleteIfHostReferenced(ctx context.Context, host string) er
 
 func (t *task) selectHub(ctx context.Context) error {
 	t.hubId = t.bareMetalInstance.GetStatus().GetHub()
-	if len(t.bareMetalInstance.GetSpec().GetNetworkAttachments()) > 0 {
-		if t.r.networkingHubReader == nil {
-			return controllers.ErrCanonicalHubUnavailable
-		}
-		resolution, err := controllers.ResolveResourceNetworkingHub(ctx, t.r.networkingHubReader, t.hubId)
-		if err != nil {
-			return err
-		}
-		t.hubId = resolution.HubID
-		t.hubNamespace = resolution.Namespace
-		t.hubClient = resolution.Client
-		t.r.logger.DebugContext(ctx, "Selected canonical networking hub", slog.String("id", t.hubId))
-		return nil
-	}
 	if t.hubId == "" {
 		response, err := t.r.hubsClient.List(ctx, privatev1.HubsListRequest_builder{}.Build())
 		if err != nil {
@@ -637,18 +610,6 @@ func (t *task) setFailed(err error) {
 		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_CONFIGURATION_APPLIED,
 		privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
 		"ValidationFailed",
-		err.Error(),
-	)
-}
-
-func (t *task) setPending(err error) {
-	if !t.bareMetalInstance.HasStatus() {
-		t.bareMetalInstance.SetStatus(&privatev1.BareMetalInstanceStatus{})
-	}
-	t.updateCondition(
-		privatev1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_PROVISIONED,
-		privatev1.ConditionStatus_CONDITION_STATUS_FALSE,
-		"ResourcesUnavailable",
 		err.Error(),
 	)
 }

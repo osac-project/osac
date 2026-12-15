@@ -56,7 +56,7 @@ def test_fulfillment_hooks_and_template_publishing(namespace: str) -> None:
         for document in yaml.safe_load_all(hooks)
         if isinstance(document, dict) and document.get("kind") == "Job" and document.get("metadata", {}).get("name")
     }
-    required_hooks = ("fulfillment-create-hub", "create-network-class")
+    required_hooks = ("fulfillment-create-hub",)
     optional_hooks = ("seed-cluster-versions", "register-local-storage", "osac-publish-templates")
     for name in (*required_hooks, *optional_hooks):
         job = hook_jobs.get(name)

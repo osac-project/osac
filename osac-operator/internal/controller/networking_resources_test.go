@@ -24,7 +24,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clocktesting "k8s.io/utils/clock/testing"
 	"k8s.io/utils/ptr"
@@ -34,6 +33,7 @@ import (
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
+	"github.com/osac-project/osac/osac-operator/pkg/networkmanager"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -49,30 +49,29 @@ var _ = Describe("VirtualNetwork controller", func() {
 	)
 	BeforeEach(func() {
 		h = newNetHarness(true)
-		r = &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		r = &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: h.managers}
 	})
 
-	It("waits for the NetworkClass to be READY", func() {
+	It("waits for the network managers and proceeds once their registrations appear", func() {
 		vn := h.virtualNetwork("vn-1")
 		reconcileNet(r, vn)
-		Expect(expectReady(vn, metav1.ConditionFalse, v1alpha1.ReasonProgressing).Message).To(Equal(msgWaitingForNetworkClass))
+		Expect(expectReady(vn, metav1.ConditionFalse, v1alpha1.ReasonProgressing).Message).To(Equal(
+			`waiting for network managers: fabric manager "acme_fabric" matches no ConfigMap labelled ` +
+				`osac.openshift.io/network-fabric-manager`))
+		Expect(vn.Status.NetworkManagers).To(BeNil())
 		Expect(controllerutil.ContainsFinalizer(vn, osacVirtualNetworkFinalizer)).To(BeTrue())
 		Expect(h.aap.tasks("")).To(BeEmpty())
+
+		h.registerManagers(true, false)
+		reconcileNet(r, vn)
+		Expect(vn.Status.NetworkManagers).To(Equal(testManagers(true)))
+		Expect(vn.Status.NetworkType).To(Equal(v1alpha1.NetworkTypeEVPN))
+		Expect(h.aap.tasks("vn-1")).To(Equal([]string{"create_virtual_network/fabric"}))
 	})
 
-	It("uses a Ready NetworkClass without manager status when provisioning is disabled", func() {
+	It("needs no manager registration when provisioning is disabled", func() {
 		h = newNetHarness(false)
-		r = &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
-		h.networkClass(false, false)
-		nc := &v1alpha1.NetworkClass{}
-		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: h.ns, Name: "default"}, nc)).To(Succeed())
-		nc.Status.NetworkManagers = nil
-		nc.Status.NetworkType = ""
-		meta.SetStatusCondition(&nc.Status.Conditions, metav1.Condition{
-			Type: v1alpha1.NetworkConditionReady, Status: metav1.ConditionTrue, Reason: v1alpha1.ReasonProvisioningDisabled,
-		})
-		Expect(k8sClient.Status().Update(ctx, nc)).To(Succeed())
-
+		r = &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: h.managers}
 		vn := h.virtualNetwork("vn-disabled")
 		reconcileNet(r, vn)
 		expectReady(vn, metav1.ConditionTrue, v1alpha1.ReasonProvisioningDisabled)
@@ -81,7 +80,7 @@ var _ = Describe("VirtualNetwork controller", func() {
 	})
 
 	It("runs the Fabric create with network_type, then the Kubernetes create, and records backend_id and l3_vni", func() {
-		h.networkClass(true, false)
+		h.registerManagers(true, false)
 		vn := h.virtualNetwork("vn-1")
 		reconcileNet(r, vn)
 		Expect(vn.Status.NetworkManagers).To(Equal(testManagers(true)))
@@ -111,7 +110,7 @@ var _ = Describe("VirtualNetwork controller", func() {
 	})
 
 	It("sends no network_type and runs only the Fabric create without a Kubernetes Manager", func() {
-		h.networkClass(false, false)
+		h.registerManagers(false, false)
 		vn := h.virtualNetwork("vn-1")
 		reconcileNet(r, vn)
 		Expect(h.aap.latest(networktask.CreateVirtualNetwork, netFabric).vars).NotTo(HaveKey("network_type"))
@@ -123,7 +122,7 @@ var _ = Describe("VirtualNetwork controller", func() {
 	})
 
 	It("rejects l3_vni without a network type", func() {
-		h.networkClass(false, false)
+		h.registerManagers(false, false)
 		vn := h.virtualNetwork("vn-1")
 		reconcileNet(r, vn)
 		h.aap.finish(networktask.CreateVirtualNetwork, netFabric, "successful", `{"osac_result": {"l3_vni": 20001}}`)
@@ -134,7 +133,7 @@ var _ = Describe("VirtualNetwork controller", func() {
 	})
 
 	It("rejects a Fabric result without l3_vni when a network type is set", func() {
-		h.networkClass(true, false)
+		h.registerManagers(true, false)
 		vn := h.virtualNetwork("vn-1")
 		reconcileNet(r, vn)
 		h.aap.finish(networktask.CreateVirtualNetwork, netFabric, "successful", `{"osac_result": {"backend_id": "vpc-7"}}`)
@@ -146,7 +145,7 @@ var _ = Describe("VirtualNetwork controller", func() {
 	})
 
 	It("rejects an l3_vni that differs from the accepted value", func() {
-		h.networkClass(true, false)
+		h.registerManagers(true, false)
 		vn := h.virtualNetwork("vn-1")
 		reconcileNet(r, vn)
 		vn.Status.L3VNI = 20001
@@ -159,7 +158,7 @@ var _ = Describe("VirtualNetwork controller", func() {
 	})
 
 	It("fails finally on a non-retryable error and retries a retryable one", func() {
-		h.networkClass(false, false)
+		h.registerManagers(false, false)
 		vn := h.virtualNetwork("vn-1")
 		reconcileNet(r, vn)
 		h.aap.finish(networktask.CreateVirtualNetwork, netFabric, "failed", `{"osac_error": {"message": "backend down", "retryable": true}}`)
@@ -176,7 +175,7 @@ var _ = Describe("VirtualNetwork controller", func() {
 	})
 
 	It("rejects an undefined output", func() {
-		h.networkClass(false, false)
+		h.registerManagers(false, false)
 		vn := h.virtualNetwork("vn-1")
 		reconcileNet(r, vn)
 		h.aap.finish(networktask.CreateVirtualNetwork, netFabric, "successful", `{"osac_result": {"vpc_id": "x"}}`)
@@ -186,7 +185,7 @@ var _ = Describe("VirtualNetwork controller", func() {
 	})
 
 	It("deletes after its children, Kubernetes before Fabric", func() {
-		h.networkClass(true, false)
+		h.registerManagers(true, false)
 		vn := h.virtualNetwork("vn-1")
 		reconcileNet(r, vn)
 		h.aap.finish(networktask.CreateVirtualNetwork, netFabric, "successful", `{"osac_result": {"l3_vni": 20001}}`)
@@ -212,7 +211,7 @@ var _ = Describe("VirtualNetwork controller", func() {
 	})
 
 	It("cancels a running create and deletes only on the managers whose create started", func() {
-		h.networkClass(true, false)
+		h.registerManagers(true, false)
 		vn := h.virtualNetwork("vn-1")
 		reconcileNet(r, vn)
 		deleteNet(vn)
@@ -236,8 +235,8 @@ var _ = Describe("VirtualNetwork controller", func() {
 
 	It("goes Ready with ProvisioningDisabled and runs no job when provider networking is disabled", func() {
 		h = newNetHarness(false)
-		r = &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
-		h.networkClass(true, false)
+		r = &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: h.managers}
+		h.registerManagers(true, false)
 		vn := h.virtualNetwork("vn-1")
 		reconcileNet(r, vn)
 		Expect(expectReady(vn, metav1.ConditionTrue, v1alpha1.ReasonProvisioningDisabled).Message).
@@ -466,7 +465,7 @@ var _ = Describe("SecurityGroup controller", func() {
 	}
 	BeforeEach(func() {
 		h = newNetHarness(true)
-		r = &SecurityGroupReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		r = &SecurityGroupReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: h.managers}
 		h.readyVirtualNetwork("vn-1", true)
 	})
 
@@ -479,6 +478,42 @@ var _ = Describe("SecurityGroup controller", func() {
 		Expect(path(launch.vars, "resource", "spec", "ingressRules")).To(Equal([]any{map[string]any{
 			"protocol": "tcp", "portFrom": float64(22), "portTo": float64(22), "sourceCidr": "0.0.0.0/0"}}))
 		Expect(launch.vars).NotTo(HaveKey("network_type"))
+	})
+
+	It("fails an icmp rule without a job when a manager lacks security_group_icmp, and runs once the rule uses all", func() {
+		h.registerManagers(true, false)
+		icmp := v1alpha1.SecurityRule{Protocol: v1alpha1.SecurityGroupProtocolICMP, SourceCIDR: "0.0.0.0/0"}
+		sg := &v1alpha1.SecurityGroup{ObjectMeta: h.meta(kindSecurityGroup, "sg-1"),
+			Spec: v1alpha1.SecurityGroupSpec{VirtualNetwork: "vn-1", IngressRules: []v1alpha1.SecurityRule{rule("0.0.0.0/0"), icmp}}}
+		Expect(k8sClient.Create(ctx, sg)).To(Succeed())
+		reconcileNet(r, sg)
+		Expect(expectReady(sg, metav1.ConditionFalse, v1alpha1.ReasonFailed).Message).To(Equal(
+			"ingress rule at index 1: protocol icmp is not supported by this deployment's network managers; " +
+				"use protocol all, which includes ICMP"))
+		Expect(sg.Status.Jobs).To(BeEmpty())
+		Expect(h.aap.tasks("")).To(BeEmpty())
+
+		sg.Spec.IngressRules[1].Protocol = v1alpha1.SecurityGroupProtocolAll
+		Expect(k8sClient.Update(ctx, sg)).To(Succeed())
+		createBoth(sg)
+		expectReady(sg, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
+		Expect(path(h.aap.latest(networktask.CreateSecurityGroup, netFabric).vars, "resource", "spec", "ingressRules")).
+			To(ContainElement(HaveKeyWithValue("protocol", "all")))
+	})
+
+	It("runs an icmp rule when every manager declares security_group_icmp", func() {
+		fabric := testFabricRegistration(h.ns, networkmanager.CapabilitySecurityGroupICMP)
+		k8s := testK8sRegistration(h.ns)
+		k8s.Data["capabilities"] = networkmanager.CapabilitySecurityGroupICMP
+		Expect(k8sClient.Create(ctx, fabric)).To(Succeed())
+		Expect(k8sClient.Create(ctx, k8s)).To(Succeed())
+		h.managers.Settings.K8sManager = "cudn_evpn"
+		sg := &v1alpha1.SecurityGroup{ObjectMeta: h.meta(kindSecurityGroup, "sg-1"),
+			Spec: v1alpha1.SecurityGroupSpec{VirtualNetwork: "vn-1", EgressRules: []v1alpha1.SecurityRule{
+				{Protocol: v1alpha1.SecurityGroupProtocolICMP, DestinationCIDR: "0.0.0.0/0"}}}}
+		Expect(k8sClient.Create(ctx, sg)).To(Succeed())
+		createBoth(sg)
+		expectReady(sg, metav1.ConditionTrue, v1alpha1.ReasonSucceeded)
 	})
 
 	It("runs a rule update as the next attempt on each manager while staying Ready with Updating", func() {
@@ -523,7 +558,7 @@ var _ = Describe("SecurityGroup controller", func() {
 
 	It("only stores a rule update with provider networking disabled", func() {
 		h = newNetHarness(false)
-		r = &SecurityGroupReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		r = &SecurityGroupReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: h.managers}
 		h.readyVirtualNetwork("vn-1", true)
 		sg := newGroup()
 		reconcileNet(r, sg)
@@ -567,9 +602,9 @@ var _ = Describe("VNI acceptance", func() {
 	)
 	BeforeEach(func() {
 		h = newNetHarness(true)
-		vr = &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
+		vr = &VirtualNetworkReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns, Managers: h.managers}
 		sr = &SubnetReconciler{Client: k8sClient, Engine: h.engine, NetworkingNamespace: h.ns}
-		h.networkClass(true, false)
+		h.registerManagers(true, false)
 	})
 	l3Result := func(vni int) string {
 		return `{"osac_result": {"l3_vni": ` + strconv.Itoa(vni) + `}}`

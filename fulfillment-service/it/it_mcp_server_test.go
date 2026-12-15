@@ -72,7 +72,6 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 		computeInstancesClient         publicv1.ComputeInstancesClient
 		diskImagesClient               privatev1.DiskImagesClient
 		instanceTypesClient            privatev1.InstanceTypesClient
-		networkClassesClient           privatev1.NetworkClassesClient
 		storageBackendsClient          privatev1.StorageBackendsClient
 		storageTiersClient             privatev1.StorageTiersClient
 		subnetsClient                  privatev1.SubnetsClient
@@ -92,7 +91,6 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 		storageTierID            string
 		subnetID                 string
 		virtualNetworkID         string
-		networkClassID           string
 		securityGroupID          string
 		projectID                string
 		projectName              string
@@ -105,7 +103,7 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 		templateID, diskImageID, instanceTypeID = "", "", ""
 		compatibleInstanceTypeID, deprecatedInstanceTypeID, obsoleteInstanceTypeID = "", "", ""
 		storageBackendID, storageTierID, subnetID = "", "", ""
-		virtualNetworkID, networkClassID, securityGroupID = "", "", ""
+		virtualNetworkID, securityGroupID = "", ""
 		projectID, projectName = "", ""
 		mcpHTTPServer = nil
 		adminConn := tool.InternalView().AdminConn()
@@ -113,7 +111,6 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 		computeInstanceTemplatesClient = privatev1.NewComputeInstanceTemplatesClient(adminConn)
 		diskImagesClient = privatev1.NewDiskImagesClient(adminConn)
 		instanceTypesClient = privatev1.NewInstanceTypesClient(adminConn)
-		networkClassesClient = privatev1.NewNetworkClassesClient(adminConn)
 		storageBackendsClient = privatev1.NewStorageBackendsClient(adminConn)
 		storageTiersClient = privatev1.NewStorageTiersClient(adminConn)
 		subnetsClient = privatev1.NewSubnetsClient(adminConn)
@@ -271,9 +268,6 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		networkClassResponse, err := sharedNetworkClass(ctx, networkClassesClient)
-		Expect(err).ToNot(HaveOccurred())
-		networkClassID = networkClassResponse.GetObject().GetId()
 		DeferCleanup(func(cleanupCtx context.Context) {
 			if securityGroupID != "" {
 				Expect(cleanupSecurityGroupFixture(cleanupCtx, securityGroupsClient, securityGroupID)).To(Succeed())
@@ -284,9 +278,7 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 			if virtualNetworkID != "" {
 				Expect(cleanupVirtualNetworkFixture(cleanupCtx, virtualNetworksClient, virtualNetworkID)).To(Succeed())
 			}
-			Expect(cleanupNetworkClassFixture(cleanupCtx, networkClassesClient, networkClassID)).To(Succeed())
 		})
-		waitForNetworkClassReady(ctx, networkClassesClient, networkClassID)
 
 		virtualNetworkID = fmt.Sprintf("mcp-virtual-network-%s", uuid.New())
 		_, err = virtualNetworksClient.Create(ctx, privatev1.VirtualNetworksCreateRequest_builder{
@@ -775,7 +767,7 @@ var _ = Describe("MCP server", Label("area:ai-sdlc"), func() {
 		)
 		currentVersionAfterRestart := restartedResponse.GetObject().GetMetadata().GetVersion()
 
-		otherNetwork := createNetworkInClassFixture(ctx, "development", "", networkClassID)
+		otherNetwork := createNetworkFixture(ctx, "development", "")
 		otherSession := connectMCPCaller(ctx, mcpHTTPServer.URL, "it-mcp-other-tenant", "ben")
 
 		otherCreated, err := callMCPTool[mcpserver.CreateComputeInstanceOutput](

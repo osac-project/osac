@@ -18,7 +18,7 @@ The CI job runs the installer's Kind target with the operator suite
 | Unit | Co-located Go unit tests | Helpers, validation, state logic | External APIs/providers mocked. |
 | Envtest | `internal/controller/` | API, etcd, CRDs, in-process reconcile | Provider/fulfillment responses and external progression test-controlled; not a deployed worker. |
 | Component integration | Deployed `test/integration/` | Installed operator, API, CRDs, console proxy, networking, worker RBAC, startup without LVMS/TopoLVM | No AAP/provider/infra; some tests remove finalizers to bypass provider boundaries. |
-| Component integration (CI) | Installer Kind target, operator suite | Thin Kind install, Fulfillment client disabled | Same provider limits; installation settings need separate deployed coverage. |
+| Component integration (CI) | Installer Kind target, operator suite | Thin Kind install, Fulfillment client disabled | Same provider limits. |
 | Component integration ([DEV] [OSAC-6685](https://redhat.atlassian.net/browse/OSAC-6685)) | Installer Kind target, compute-storage suite | Real Fulfillment APIs/PostgreSQL, installed storage and ComputeInstance controllers, and target StorageClass lookup | AAP is a recording double; tenant compute readiness is supplied by the fixture. No provider or VM execution; see the [fulfillment-service guide](fulfillment-service.md#computeinstance-disk-handoff-osac-6685) for the boundary. |
 | Component integration ([DEV] [OSAC-7603](https://redhat.atlassian.net/browse/OSAC-7603)) | Installer Kind target, `SUITE=bmf` | Installed BMF and OSAC controllers, Kubernetes persistence, and a test-controlled AAP recorder for BMaaS handoff, DHCP discovery, and cleanup | BareMetalHost/power and Fabric outcomes are simulated; no real Metal3, Fabric, Ironic, BMC, hardware, or Fulfillment ExternalIP API. Deployed automatic ExternalIP feedback remains a gap under [OSAC-7619](https://redhat.atlassian.net/browse/OSAC-7619). |
 | Contract | `test/contract/` | Helm RBAC templates vs permission contract | No deployed operator/provider. |
@@ -29,8 +29,11 @@ The CI job runs the installer's Kind target with the operator suite
 The Kind operator leg disables provider networking and Fulfillment: it proves
 CRD/admission/RBAC and controller wiring, not a deployed Fulfillment endpoint,
 AAP job or provider. Manager registration enables networking only to inspect
-registrations, not to run provider tasks. Inspect the deployed suite before a
-focused run.
+registrations and to check that a one-shot operator copy with another
+`fabricManager` refuses to start while a VirtualNetwork records `netris`, not to
+run provider tasks. The registration watch that re-queues a waiting
+VirtualNetwork is covered in Envtest with the controller in a real manager.
+Inspect the deployed suite before a focused run.
 
 ComputeInstance Envtest coverage feeds a retryable missing-namespace error from
 an in-memory AAP to the controller, then checks backoff and the next attempt.

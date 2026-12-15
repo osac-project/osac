@@ -29,6 +29,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/pflag"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -37,6 +38,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	crclient "sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/networkingsettings"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
@@ -68,7 +70,6 @@ type ndClients struct {
 	capabilities    privatev1.CapabilitiesClient
 	tenants         privatev1.TenantsClient
 	projects        privatev1.ProjectsClient
-	networkClasses  privatev1.NetworkClassesClient
 	virtualNetworks privatev1.VirtualNetworksClient
 	subnets         privatev1.SubnetsClient
 	securityGroups  privatev1.SecurityGroupsClient
@@ -93,7 +94,6 @@ func newNDClients() ndClients {
 		capabilities:    privatev1.NewCapabilitiesClient(adminConn),
 		tenants:         privatev1.NewTenantsClient(adminConn),
 		projects:        privatev1.NewProjectsClient(adminConn),
-		networkClasses:  privatev1.NewNetworkClassesClient(adminConn),
 		virtualNetworks: privatev1.NewVirtualNetworksClient(adminConn),
 		subnets:         privatev1.NewSubnetsClient(adminConn),
 		securityGroups:  privatev1.NewSecurityGroupsClient(adminConn),
@@ -182,7 +182,7 @@ func ndUniqueName(prefix string) string {
 }
 
 // ndVirtualNetworkCIDR returns a /16 for a test VirtualNetwork. VirtualNetworks may overlap each other; the range
-// 10.150.0.0/16 to 10.199.0.0/16 overlaps neither the NetworkClass default VirtualNetwork (10.200.0.0/16), nor the
+// 10.150.0.0/16 to 10.199.0.0/16 overlaps neither the chart default VirtualNetwork (10.200.0.0/16), nor the
 // default Cluster pod and service networks (10.128.0.0/14, 172.30.0.0/16), nor the ExternalIPPools of the suite
 // (uniqueCIDR, in 100.64.0.0/10).
 func ndVirtualNetworkCIDR() string {
@@ -229,85 +229,40 @@ func ndRequireOperatorDeployed(ctx context.Context) {
 		networkingOperatorLabel, hubNamespace))
 }
 
-// ndSingletonNetworkClass returns the deployment NetworkClass, failing when there isn't exactly one.
-func ndSingletonNetworkClass(ctx context.Context, c ndClients) *privatev1.NetworkClass {
+// ndNetworkingSettings returns the networking settings that the deployed fulfillment service runs with: it parses the
+// --networking-* flags that the chart renders from global.networking.networkClass into the service deployment.
+func ndNetworkingSettings(ctx context.Context) networkingsettings.Settings {
 	GinkgoHelper()
-	response, err := c.networkClasses.List(ctx, privatev1.NetworkClassesListRequest_builder{}.Build())
-	Expect(err).ToNot(HaveOccurred())
-	Expect(response.GetItems()).To(HaveLen(1), "expected exactly one NetworkClass, got %d", len(response.GetItems()))
-	return response.GetItems()[0]
-}
-
-// ndSetNetworkClassStatus writes the state and message of the deployment NetworkClass through the private API, as
-// the operator's NetworkClass feedback controller does.
-func ndSetNetworkClassStatus(ctx context.Context, c ndClients, id string, state privatev1.NetworkClassState,
-	message string) {
-	GinkgoHelper()
-	ndStatusUpdate(ctx, fmt.Sprintf("set NetworkClass %s to %s", id, state), func() error {
-		response, err := c.networkClasses.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: id}.Build())
-		if err != nil {
-			return err
-		}
-		object := response.GetObject()
-		if !object.HasStatus() {
-			object.SetStatus(&privatev1.NetworkClassStatus{})
-		}
-		object.GetStatus().SetState(state)
-		if message == "" {
-			object.GetStatus().ClearMessage()
-		} else {
-			object.GetStatus().SetMessage(message)
-		}
-		_, err = c.networkClasses.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
-			Object:     object,
-			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.state", "status.message"}},
-			Lock:       true,
-		}.Build())
-		return err
-	})
-}
-
-// ndSetSecurityGroupICMP records status.security_group_icmp on the deployment NetworkClass, as the operator's feedback
-// controller would. nil clears it. The value is cleared when the spec ends, because every suite shares the singleton.
-func ndSetSecurityGroupICMP(ctx context.Context, c ndClients, value *bool) {
-	GinkgoHelper()
-	write := func(ctx context.Context, value *bool) {
-		GinkgoHelper()
-		id := ndSingletonNetworkClass(ctx, c).GetId()
-		ndStatusUpdate(ctx, fmt.Sprintf("set status.security_group_icmp of NetworkClass %s", id), func() error {
-			response, err := c.networkClasses.Get(ctx, privatev1.NetworkClassesGetRequest_builder{Id: id}.Build())
-			if err != nil {
-				return err
+	deployments := &appsv1.DeploymentList{}
+	Expect(tool.KubeClient().List(ctx, deployments, crclient.InNamespace(hubNamespace))).To(Succeed())
+	for _, deployment := range deployments.Items {
+		for _, container := range deployment.Spec.Template.Spec.Containers {
+			var args []string
+			for _, arg := range append(slices.Clone(container.Command), container.Args...) {
+				if strings.HasPrefix(arg, "--networking-") {
+					args = append(args, arg)
+				}
 			}
-			object := response.GetObject()
-			if !object.HasStatus() {
-				object.SetStatus(&privatev1.NetworkClassStatus{})
+			if !slices.ContainsFunc(args, func(arg string) bool {
+				return strings.HasPrefix(arg, "--networking-address-plan=")
+			}) {
+				continue
 			}
-			if value == nil {
-				object.GetStatus().ClearSecurityGroupIcmp()
-			} else {
-				object.GetStatus().SetSecurityGroupIcmp(*value)
-			}
-			_, err = c.networkClasses.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
-				Object:     object,
-				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"status.security_group_icmp"}},
-				Lock:       true,
-			}.Build())
-			return err
-		})
+			fmt.Fprintf(GinkgoWriter, "Networking flags of deployment %s container %s: %v\n", deployment.Name,
+				container.Name, args)
+			var flags networkingsettings.Flags
+			flagSet := pflag.NewFlagSet("networking", pflag.ContinueOnError)
+			flagSet.ParseErrorsAllowlist.UnknownFlags = true
+			networkingsettings.AddFlags(flagSet, &flags)
+			Expect(flagSet.Parse(args)).To(Succeed())
+			settings, err := networkingsettings.Parse(flags)
+			Expect(err).ToNot(HaveOccurred())
+			return settings
+		}
 	}
-	write(ctx, value)
-	DeferCleanup(func(cleanupCtx context.Context) { write(cleanupCtx, nil) })
-}
-
-// ndReadyNetworkClass returns the deployment NetworkClass in state READY. In the service-only phase no operator
-// resolves it, so the fixture reports it READY as the operator would.
-func ndReadyNetworkClass(ctx context.Context, c ndClients) *privatev1.NetworkClass {
-	GinkgoHelper()
-	response, err := sharedNetworkClass(ctx, c.networkClasses)
-	Expect(err).ToNot(HaveOccurred())
-	waitForNetworkClassReady(ctx, c.networkClasses, response.GetObject().GetId())
-	return ndSingletonNetworkClass(ctx, c)
+	Fail(fmt.Sprintf("no deployment in namespace %q runs the fulfillment service with --networking-address-plan",
+		hubNamespace))
+	return networkingsettings.Settings{}
 }
 
 // ndCreateVirtualNetwork creates a VirtualNetwork through the private API and registers its cleanup.

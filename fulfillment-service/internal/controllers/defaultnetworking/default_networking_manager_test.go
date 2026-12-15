@@ -15,8 +15,8 @@ package defaultnetworking
 
 import (
 	"context"
-	"errors"
 	"log/slog"
+	"net/netip"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -25,22 +25,13 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/networkingsettings"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 func TestDefaultNetworkingManager(t *testing.T) {
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "Default networking manager")
-}
-
-type fakeNetworkClasses struct {
-	items []*privatev1.NetworkClass
-	err   error
-}
-
-func (f *fakeNetworkClasses) List(context.Context, *privatev1.NetworkClassesListRequest,
-	...grpc.CallOption) (*privatev1.NetworkClassesListResponse, error) {
-	return privatev1.NetworkClassesListResponse_builder{Items: f.items}.Build(), f.err
 }
 
 type fakeVirtualNetworks struct {
@@ -172,8 +163,7 @@ func (f *fakeExternalIPs) Create(_ context.Context, request *privatev1.ExternalI
 }
 
 func ensureManager(m Manager, ctx context.Context, tenantName string) error {
-	_, err := m.Ensure(ctx, tenantName)
-	return err
+	return m.Ensure(ctx, tenantName)
 }
 
 func (f *fakeExternalIPs) Delete(_ context.Context, request *privatev1.ExternalIPsDeleteRequest,
@@ -216,19 +206,6 @@ func readyPool(id string, available int64) *privatev1.ExternalIPPool {
 	}.Build()
 }
 
-func readyNetworkClass(defaults *privatev1.NetworkDefaults) *fakeNetworkClasses {
-	return &fakeNetworkClasses{items: []*privatev1.NetworkClass{
-		privatev1.NetworkClass_builder{
-			Id:   "nc-1",
-			Spec: privatev1.NetworkClassSpec_builder{Defaults: defaults}.Build(),
-			Status: privatev1.NetworkClassStatus_builder{
-				State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-				Hub:   "hub-a",
-			}.Build(),
-		}.Build(),
-	}}
-}
-
 var _ = Describe("default networking manager", func() {
 	var (
 		ctx context.Context
@@ -240,63 +217,24 @@ var _ = Describe("default networking manager", func() {
 		m = &manager{
 			provisioningEnabled: true,
 			logger:              slog.Default(),
-			networkClasses:      &fakeNetworkClasses{},
-			virtualNetworks:     &fakeVirtualNetworks{},
-			subnets:             &fakeSubnets{},
-			securityGroups:      &fakeSecurityGroups{},
-			natGateways:         &fakeNATGateways{},
-			externalIPs:         &fakeExternalIPs{},
-			externalIPPools:     &fakeExternalIPPools{items: []*privatev1.ExternalIPPool{readyPool("pool-a", 10)}},
+			defaults: networkingsettings.Defaults{
+				VirtualNetworkIPv4CIDR: netip.MustParsePrefix("10.0.0.0/16"),
+				SubnetIPv4CIDR:         netip.MustParsePrefix("10.0.1.0/24"),
+				EgressRules: []*privatev1.SecurityRule{privatev1.SecurityRule_builder{
+					Protocol: privatev1.Protocol_PROTOCOL_ALL,
+					Ipv4Cidr: new("0.0.0.0/0"),
+				}.Build()},
+			},
+			virtualNetworks: &fakeVirtualNetworks{},
+			subnets:         &fakeSubnets{},
+			securityGroups:  &fakeSecurityGroups{},
+			natGateways:     &fakeNATGateways{},
+			externalIPs:     &fakeExternalIPs{},
+			externalIPPools: &fakeExternalIPPools{items: []*privatev1.ExternalIPPool{readyPool("pool-a", 10)}},
 		}
 	})
 
-	It("returns configured defaults for tenant readiness evaluation", func() {
-		defaults := privatev1.NetworkDefaults_builder{
-			SubnetIpv4Cidr: "10.0.1.0/24",
-		}.Build()
-		m.networkClasses = &fakeNetworkClasses{items: []*privatev1.NetworkClass{
-			privatev1.NetworkClass_builder{
-				Id:   "nc-1",
-				Spec: privatev1.NetworkClassSpec_builder{Defaults: defaults}.Build(),
-			}.Build(),
-		}}
-
-		got, err := m.Ensure(ctx, "tenant-a")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(got).To(Equal(defaults))
-	})
-
-	It("waits for NetworkClass readiness before creating default resources", func() {
-		m.networkClasses = &fakeNetworkClasses{items: []*privatev1.NetworkClass{
-			privatev1.NetworkClass_builder{
-				Id: "nc-1",
-				Spec: privatev1.NetworkClassSpec_builder{
-					Defaults: privatev1.NetworkDefaults_builder{
-						VirtualNetworkIpv4Cidr: "10.0.0.0/16",
-					}.Build(),
-				}.Build(),
-				Status: privatev1.NetworkClassStatus_builder{
-					State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_PENDING,
-				}.Build(),
-			}.Build(),
-		}}
-
-		Expect(ensureManager(m, ctx, "tenant-a")).To(Succeed())
-		Expect(m.virtualNetworks.(*fakeVirtualNetworks).creates).To(BeEmpty())
-		Expect(m.externalIPs.(*fakeExternalIPs).items).To(BeEmpty())
-
-		m.networkClasses.(*fakeNetworkClasses).items[0].SetStatus(privatev1.NetworkClassStatus_builder{
-			State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-		}.Build())
-		Expect(ensureManager(m, ctx, "tenant-a")).To(Succeed())
-		Expect(m.virtualNetworks.(*fakeVirtualNetworks).creates).To(HaveLen(1))
-	})
-
 	It("creates the resources in dependency order across repeated Ensure calls", func() {
-		m.networkClasses = readyNetworkClass(privatev1.NetworkDefaults_builder{
-			VirtualNetworkIpv4Cidr: "10.0.0.0/16",
-			SubnetIpv4Cidr:         "10.0.1.0/24",
-		}.Build())
 		vns := m.virtualNetworks.(*fakeVirtualNetworks)
 		subnets := m.subnets.(*fakeSubnets)
 		groups := m.securityGroups.(*fakeSecurityGroups)
@@ -352,23 +290,29 @@ var _ = Describe("default networking manager", func() {
 		Expect(gateways.creates[0].GetSpec().GetExternalIp().GetId()).To(Equal("eip-default"))
 	})
 
-	It("creates an IPv4-only VirtualNetwork without NetworkClass reference", func() {
-		m.networkClasses = readyNetworkClass(privatev1.NetworkDefaults_builder{
-			VirtualNetworkIpv4Cidr: "10.0.0.0/16",
-			SubnetIpv4Cidr:         "10.0.1.0/24",
-		}.Build())
+	It("creates the default resources from the settings", func() {
 		Expect(ensureManager(m, ctx, "tenant-a")).To(Succeed())
 		vns := m.virtualNetworks.(*fakeVirtualNetworks)
 		Expect(vns.creates).To(HaveLen(1))
 		Expect(vns.creates[0].GetMetadata().GetName()).To(Equal(defaultResourceName))
 		Expect(vns.creates[0].GetMetadata().GetLabels()).To(HaveKeyWithValue(defaultLabel, "true"))
 		Expect(vns.creates[0].GetSpec().GetIpv4Cidr()).To(Equal("10.0.0.0/16"))
+
+		vns.items[0].SetStatus(privatev1.VirtualNetworkStatus_builder{
+			State: privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY,
+		}.Build())
+		Expect(ensureManager(m, ctx, "tenant-a")).To(Succeed())
+		subnets := m.subnets.(*fakeSubnets)
+		Expect(subnets.creates).To(HaveLen(1))
+		Expect(subnets.creates[0].GetSpec().GetIpv4Cidr()).To(Equal("10.0.1.0/24"))
+		groups := m.securityGroups.(*fakeSecurityGroups)
+		Expect(groups.creates).To(HaveLen(1))
+		Expect(groups.creates[0].GetSpec().GetIngress()).To(BeEmpty())
+		Expect(groups.creates[0].GetSpec().GetEgress()).To(HaveLen(1))
+		Expect(groups.creates[0].GetSpec().GetEgress()[0].GetIpv4Cidr()).To(Equal("0.0.0.0/0"))
 	})
 
 	It("re-reads default resources after concurrent creation", func() {
-		m.networkClasses = readyNetworkClass(privatev1.NetworkDefaults_builder{
-			SubnetIpv4Cidr: "10.0.1.0/24",
-		}.Build())
 		m.virtualNetworks = &fakeVirtualNetworks{items: []*privatev1.VirtualNetwork{
 			privatev1.VirtualNetwork_builder{
 				Id: "vn-default",
@@ -387,7 +331,6 @@ var _ = Describe("default networking manager", func() {
 	})
 
 	It("allocates the default ExternalIP from the READY pool with the lowest ID that has capacity", func() {
-		m.networkClasses = readyNetworkClass(privatev1.NetworkDefaults_builder{}.Build())
 		m.externalIPPools = &fakeExternalIPPools{items: []*privatev1.ExternalIPPool{
 			readyPool("pool-c", 10),
 			readyPool("pool-a", 0),
@@ -402,7 +345,6 @@ var _ = Describe("default networking manager", func() {
 	})
 
 	It("waits without failing when there is no READY IPv4 pool", func() {
-		m.networkClasses = readyNetworkClass(privatev1.NetworkDefaults_builder{}.Build())
 		m.externalIPPools = &fakeExternalIPPools{items: []*privatev1.ExternalIPPool{
 			privatev1.ExternalIPPool_builder{
 				Id: "pool-ipv6",
@@ -416,7 +358,7 @@ var _ = Describe("default networking manager", func() {
 			}.Build(),
 		}}
 
-		_, err := m.Ensure(ctx, "tenant-a")
+		err := m.Ensure(ctx, "tenant-a")
 		Expect(err).To(MatchError(ErrNoReadyPool))
 		Expect(m.externalIPs.(*fakeExternalIPs).items).To(BeEmpty())
 		Expect(m.virtualNetworks.(*fakeVirtualNetworks).creates).To(HaveLen(1),
@@ -424,17 +366,15 @@ var _ = Describe("default networking manager", func() {
 	})
 
 	It("fails when every READY pool is full", func() {
-		m.networkClasses = readyNetworkClass(privatev1.NetworkDefaults_builder{}.Build())
 		m.externalIPPools = &fakeExternalIPPools{items: []*privatev1.ExternalIPPool{readyPool("pool-a", 0)}}
 
-		_, err := m.Ensure(ctx, "tenant-a")
+		err := m.Ensure(ctx, "tenant-a")
 		Expect(err).To(MatchError(ErrNoPoolCapacity))
 		Expect(m.externalIPs.(*fakeExternalIPs).items).To(BeEmpty())
 	})
 
 	It("creates no ExternalIP and no NATGateway when provider networking is disabled", func() {
 		m.provisioningEnabled = false
-		m.networkClasses = readyNetworkClass(privatev1.NetworkDefaults_builder{}.Build())
 		Expect(ensureManager(m, ctx, "tenant-a")).To(Succeed())
 		vns := m.virtualNetworks.(*fakeVirtualNetworks)
 		vns.items[0].SetStatus(privatev1.VirtualNetworkStatus_builder{
@@ -450,7 +390,7 @@ var _ = Describe("default networking manager", func() {
 	It("does not create resources for reserved tenants", func() {
 		Expect(ensureManager(m, ctx, "system")).To(Succeed())
 		Expect(ensureManager(m, ctx, "shared")).To(Succeed())
-		Expect(m.networkClasses.(*fakeNetworkClasses).items).To(BeEmpty())
+		Expect(m.virtualNetworks.(*fakeVirtualNetworks).creates).To(BeEmpty())
 	})
 
 	It("deletes default resources through the controller lifecycle", func() {
@@ -466,13 +406,5 @@ var _ = Describe("default networking manager", func() {
 		Expect(m.Delete(ctx, "tenant-a")).To(MatchError(ErrResourcesDeleting))
 		Expect(vns.deletes).To(ConsistOf("vn-default"))
 		Expect(m.Delete(ctx, "tenant-a")).To(Succeed())
-	})
-
-	It("reports multiple active NetworkClasses instead of guessing", func() {
-		m.networkClasses = &fakeNetworkClasses{items: []*privatev1.NetworkClass{
-			privatev1.NetworkClass_builder{Id: "nc-a"}.Build(),
-			privatev1.NetworkClass_builder{Id: "nc-b"}.Build(),
-		}}
-		Expect(ensureManager(m, ctx, "tenant-a")).To(MatchError(errors.New("multiple active NetworkClasses are configured")))
 	})
 })

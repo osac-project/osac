@@ -31,12 +31,14 @@ import (
 
 // VirtualNetworkReconciler runs the VirtualNetwork tasks (contract §4.10):
 // Fabric create_virtual_network, then Kubernetes create_virtual_network when
-// the NetworkClass selects a Kubernetes Manager; delete in reverse order once
+// a Kubernetes Manager is configured; delete in reverse order once
 // every child is gone.
 type VirtualNetworkReconciler struct {
 	Client              client.Client
 	Engine              *networktask.Engine
 	NetworkingNamespace string
+	// Managers resolves the installation's network managers.
+	Managers *ManagerResolver
 }
 
 // Reconcile advances the create or delete of a VirtualNetwork.
@@ -53,16 +55,13 @@ func (r *VirtualNetworkReconciler) Reconcile(ctx context.Context, req ctrl.Reque
 
 func (r *VirtualNetworkReconciler) create(ctx context.Context, vn *v1alpha1.VirtualNetwork) (ctrl.Result, error) {
 	if vn.Status.NetworkManagers == nil {
-		nc, err := readyNetworkClass(ctx, r.Client, vn.Namespace, r.Engine.ProvisioningEnabled())
+		res, err := r.Managers.Resolve(ctx)
 		if err != nil {
-			return ctrl.Result{}, err
-		}
-		if nc == nil {
-			networktask.SetProgressing(vn, msgWaitingForNetworkClass)
+			networktask.SetProgressing(vn, waitingForManagers(err))
 			return waitResult(), nil
 		}
-		copyManagers(vn, nc.Status.NetworkManagers, false)
-		vn.Status.NetworkType = nc.Status.NetworkType
+		copyManagers(vn, managersOf(res), false)
+		vn.Status.NetworkType = v1alpha1.NetworkType(res.NetworkType)
 	}
 	input, store, err := inputOf(vn, func() (map[string]any, error) {
 		resource, err := networktask.Snapshot(vn, kindVirtualNetwork, vn.Spec, "ipv4Cidr")
@@ -181,8 +180,9 @@ func (r *VirtualNetworkReconciler) hasChildren(ctx context.Context, namespace, i
 	return false, nil
 }
 
-// SetupWithManager registers the controller. NetworkClass events re-queue
-// waiting VirtualNetworks; child events re-queue a VirtualNetwork being deleted.
+// SetupWithManager registers the controller. Manager registration events
+// re-queue VirtualNetworks waiting for managers; child events re-queue a
+// VirtualNetwork being deleted.
 func (r *VirtualNetworkReconciler) SetupWithManager(mgr mcmanager.Manager) error {
 	localMgr := mgr.GetLocalManager()
 	if localMgr == nil {
@@ -196,12 +196,15 @@ func (r *VirtualNetworkReconciler) SetupWithManager(mgr mcmanager.Manager) error
 			return obj.GetLabels()[osacVirtualNetworkIDLabel] == vnID(trigger)
 		}
 	}
-	return ctrl.NewControllerManagedBy(localMgr).
+	b, err := r.Managers.watchRegistrations(localMgr, ctrl.NewControllerManagedBy(localMgr).
 		Named("virtualnetwork").
-		For(&v1alpha1.VirtualNetwork{}, inNamespace).
-		Watches(&v1alpha1.NetworkClass{}, enqueueWhere(r.Client, ns, vnList, func(obj, _ client.Object) bool {
-			return obj.(*v1alpha1.VirtualNetwork).Status.NetworkManagers == nil
-		}), inNamespace).
+		For(&v1alpha1.VirtualNetwork{}, inNamespace), r.Client, ns, vnList, func(obj client.Object) bool {
+		return obj.(*v1alpha1.VirtualNetwork).Status.NetworkManagers == nil
+	})
+	if err != nil {
+		return err
+	}
+	return b.
 		Watches(&v1alpha1.Subnet{}, enqueueWhere(r.Client, ns, vnList, parentOf(func(o client.Object) string {
 			return o.(*v1alpha1.Subnet).Spec.VirtualNetwork
 		})), inNamespace).

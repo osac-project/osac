@@ -30,7 +30,7 @@ option (cleanapi.file).private = true;
 // a storage array. It is managed exclusively by Cloud Provider Admins through the private API. Tenants do not have
 // direct access to storage backends; they interact with storage through StorageTier (OSAC-1110).
 //
-// StorageBackend follows the NetworkClass pattern: DB-backed with no Kubernetes CRD and no reconciler.
+// StorageBackend is DB-backed with no Kubernetes CRD and no reconciler.
 message StorageBackend {
   // Unique identifier of the storage backend.
   string id = 1;

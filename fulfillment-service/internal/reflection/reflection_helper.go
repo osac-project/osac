@@ -1082,7 +1082,6 @@ var platformScopedTypes = map[protoreflect.Name]bool{
 	"Hub":              true,
 	"IdentityProvider": true,
 	"InstanceType":     true,
-	"NetworkClass":     true,
 	"Role":             true,
 	"StorageBackend":   true,
 	"StorageTier":      true,

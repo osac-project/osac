@@ -40,23 +40,42 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-type fakeNetworkingHubReader struct {
-	result controllers.NetworkingHubResolution
-	err    error
-	calls  int
+// fakeHub is a Hub registry with at most one Hub. It provides the Hubs client and the Hub cache.
+type fakeHub struct {
+	id        string
+	namespace string
+	client    clnt.Client
 }
 
-func (f *fakeNetworkingHubReader) Resolve(context.Context) (controllers.NetworkingHubResolution, error) {
-	f.calls++
-	return f.result, f.err
+func (f *fakeHub) hubs() privatev1.HubsClient { return fakeHubsClient{hub: f} }
+
+func (f *fakeHub) cache() controllers.HubCache { return fakeHubCache{f} }
+
+type fakeHubsClient struct {
+	privatev1.HubsClient
+	hub *fakeHub
 }
 
-func readyNetworkingHubReader(id, namespace string, client clnt.Client) *fakeNetworkingHubReader {
-	return &fakeNetworkingHubReader{result: controllers.NetworkingHubResolution{
-		NetworkingHub: controllers.NetworkingHub{ID: id, Namespace: namespace, Client: client},
-		HubID:         id,
-		State:         privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-	}}
+func (f fakeHubsClient) List(context.Context, *privatev1.HubsListRequest,
+	...grpc.CallOption) (*privatev1.HubsListResponse, error) {
+	var items []*privatev1.Hub
+	if f.hub.id != "" {
+		items = append(items, privatev1.Hub_builder{Id: f.hub.id}.Build())
+	}
+	return privatev1.HubsListResponse_builder{Items: items}.Build(), nil
+}
+
+type fakeHubCache struct{ hub *fakeHub }
+
+func (f fakeHubCache) Get(_ context.Context, id string) (*controllers.HubEntry, error) {
+	if id != f.hub.id {
+		return nil, controllers.ErrHubNotFound
+	}
+	return &controllers.HubEntry{Namespace: f.hub.namespace, Client: f.hub.client}, nil
+}
+
+func readyHub(id, namespace string, client clnt.Client) *fakeHub {
+	return &fakeHub{id: id, namespace: namespace, client: client}
 }
 
 // newAttachmentCR creates a typed ExternalIPAttachment CR for use with the fake client.
@@ -382,8 +401,8 @@ var _ = Describe("delete", func() {
 		}.Build()
 
 		f := &function{
-			logger:              logger,
-			networkingHubReader: &fakeNetworkingHubReader{err: controllers.ErrNoNetworkingHubs},
+			logger:     logger,
+			hubsClient: (&fakeHub{}).hubs(),
 		}
 
 		t := &task{
@@ -614,14 +633,14 @@ var _ = Describe("removeFinalizer", func() {
 })
 
 var _ = Describe("selectHub", func() {
-	It("uses the canonical Hub for empty and sticky assignments and never falls back", func() {
+	It("keeps an assigned Hub and picks one from the Hubs list otherwise", func() {
 		ctx := context.Background()
 		kubeClient := fake.NewClientBuilder().Build()
-		resolver := readyNetworkingHubReader("hub-a", "hub-a-ns", kubeClient)
-		f := &function{logger: logger, networkingHubReader: resolver}
+		resolver := readyHub("hub-a", "hub-a-ns", kubeClient)
+		f := &function{logger: logger, hubCache: resolver.cache(), hubsClient: resolver.hubs()}
 		newAttachment := func(hubID string) *privatev1.ExternalIPAttachment {
 			return privatev1.ExternalIPAttachment_builder{
-				Id: "eia-canonical-hub",
+				Id: "eia-hub-selection",
 				Spec: privatev1.ExternalIPAttachmentSpec_builder{
 					ExternalIp: privatev1.ExternalIPLocalReference_builder{Id: "eip-uuid-1"}.Build(),
 				}.Build(),
@@ -636,22 +655,11 @@ var _ = Describe("selectHub", func() {
 			Expect(t.hubNamespace).To(Equal("hub-a-ns"))
 			Expect(t.hubClient).To(BeIdenticalTo(kubeClient))
 		}
-		Expect(resolver.calls).To(Equal(2))
 
-		conflict := &task{r: f, externalIPAttachment: newAttachment("hub-b")}
-		Expect(conflict.selectHub(ctx)).To(MatchError(ContainSubstring(controllers.ErrResourceHubConflict.Error())))
-		Expect(conflict.hubClient).To(BeNil())
-
-		for _, resolutionErr := range []error{
-			controllers.ErrNoNetworkingHubs,
-			controllers.ErrMultipleNetworkingHubs,
-			controllers.ErrCanonicalHubUnavailable,
-		} {
-			resolver.err = resolutionErr
-			t := &task{r: f, externalIPAttachment: newAttachment("hub-a")}
-			Expect(t.selectHub(ctx)).To(MatchError(resolutionErr))
-			Expect(t.hubClient).To(BeNil())
-		}
+		empty := readyHub("", "", nil)
+		t := &task{r: &function{logger: logger, hubCache: empty.cache(), hubsClient: empty.hubs()}, externalIPAttachment: newAttachment("")}
+		Expect(t.selectHub(ctx)).To(MatchError("there are no hubs"))
+		Expect(t.hubClient).To(BeNil())
 	})
 })
 
@@ -670,7 +678,7 @@ var _ = Describe("hub persistence", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 
 		attachmentsClient := NewMockExternalIPAttachmentsClient(ctrl)
 		attachmentsClient.EXPECT().
@@ -697,8 +705,8 @@ var _ = Describe("hub persistence", func() {
 		f := &function{
 			logger:                      logger,
 			externalIPAttachmentsClient: attachmentsClient,
-			networkingHubReader:         resolver,
-			maskCalculator:              masks.NewCalculator().Build(),
+			hubCache:                    resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		Expect(f.run(ctx, attachment)).To(Succeed())
@@ -723,7 +731,7 @@ var _ = Describe("hub persistence", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 
 		attachmentsClient := NewMockExternalIPAttachmentsClient(ctrl)
 		attachmentsClient.EXPECT().
@@ -748,8 +756,8 @@ var _ = Describe("hub persistence", func() {
 		f := &function{
 			logger:                      logger,
 			externalIPAttachmentsClient: attachmentsClient,
-			networkingHubReader:         resolver,
-			maskCalculator:              masks.NewCalculator().Build(),
+			hubCache:                    resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 		Expect(f.run(ctx, attachment)).To(MatchError(ContainSubstring("Fulfillment status update failed")))
 
@@ -757,7 +765,7 @@ var _ = Describe("hub persistence", func() {
 		Expect(fakeClient.List(ctx, list)).To(Succeed())
 		Expect(list.Items).To(HaveLen(1))
 
-		// A later delete read from Fulfillment has no persisted hub. It looks the CR up in the canonical hub,
+		// A later delete read from Fulfillment has no persisted hub. It looks the CR up in the selected hub,
 		// deletes it, and keeps the finalizer until the CR is gone:
 		attachment.GetStatus().SetHub("")
 		deleteTask := &task{r: f, externalIPAttachment: attachment}
@@ -786,7 +794,7 @@ var _ = Describe("Kubernetes lifecycle label projection", func() {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 		fakeClient := fake.NewClientBuilder().WithScheme(scheme).Build()
-		resolver := readyNetworkingHubReader(hubID, hubNamespace, fakeClient)
+		resolver := readyHub(hubID, hubNamespace, fakeClient)
 
 		attachmentsClient := NewMockExternalIPAttachmentsClient(ctrl)
 		attachmentsClient.EXPECT().
@@ -820,8 +828,8 @@ var _ = Describe("Kubernetes lifecycle label projection", func() {
 		f := &function{
 			logger:                      logger,
 			externalIPAttachmentsClient: attachmentsClient,
-			networkingHubReader:         resolver,
-			maskCalculator:              masks.NewCalculator().Build(),
+			hubCache:                    resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 		Expect(f.run(ctx, attachment)).To(Succeed())
 
@@ -873,7 +881,7 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			}).
 			Build()
 
-		resolver := readyNetworkingHubReader("hub-1", "test-ns", fakeClient)
+		resolver := readyHub("hub-1", "test-ns", fakeClient)
 
 		externalIPAttachmentsClient := NewMockExternalIPAttachmentsClient(ctrl)
 		externalIPAttachmentsClient.EXPECT().
@@ -901,8 +909,8 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		f := &function{
 			logger:                      logger,
 			externalIPAttachmentsClient: externalIPAttachmentsClient,
-			networkingHubReader:         resolver,
-			maskCalculator:              masks.NewCalculator().Build(),
+			hubCache:                    resolver.cache(), hubsClient: resolver.hubs(),
+			maskCalculator: masks.NewCalculator().Build(),
 		}
 
 		err := f.run(ctx, attachment)

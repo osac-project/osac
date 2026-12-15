@@ -237,8 +237,8 @@ spec:
                 - manager
                 x-kubernetes-list-type: map
               networkManagers:
-                description: NetworkManagers records the Fabric Manager taken from
-                  the NetworkClass at create.
+                description: NetworkManagers records the configured Fabric Manager
+                  at create.
                 properties:
                   fabric:
                     description: Fabric is the Fabric Manager.

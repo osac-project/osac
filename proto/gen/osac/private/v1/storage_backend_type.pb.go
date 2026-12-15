@@ -89,7 +89,7 @@ func (x StorageBackendState) Number() protoreflect.EnumNumber {
 // a storage array. It is managed exclusively by Cloud Provider Admins through the private API. Tenants do not have
 // direct access to storage backends; they interact with storage through StorageTier (OSAC-1110).
 //
-// StorageBackend follows the NetworkClass pattern: DB-backed with no Kubernetes CRD and no reconciler.
+// StorageBackend is DB-backed with no Kubernetes CRD and no reconciler.
 type StorageBackend struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
 	// Unique identifier of the storage backend.

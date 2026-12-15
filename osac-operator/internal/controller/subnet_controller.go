@@ -123,7 +123,7 @@ func (r *SubnetReconciler) create(ctx context.Context, subnet *v1alpha1.Subnet) 
 	if !hasKubernetes(subnet) {
 		supported := false
 		subnet.Status.ComputeInstanceSupported = &supported
-		subnet.Status.ComputeInstanceUnsupportedReason = "NetworkClass has no Kubernetes manager for VM workloads"
+		subnet.Status.ComputeInstanceUnsupportedReason = "no Kubernetes Manager is configured for VM workloads"
 	}
 	slot := &networktask.SubnetSlot{VirtualNetworkID: subnet.Spec.VirtualNetwork}
 	networkType := r.networkType(subnet)

@@ -50,7 +50,6 @@ type PrivateBareMetalInstanceCatalogItemsServer struct {
 	diskImagesDao             *dao.GenericDAO[*privatev1.DiskImage]
 	subnetsDao                *dao.GenericDAO[*privatev1.Subnet]
 	virtualNetworksDao        *dao.GenericDAO[*privatev1.VirtualNetwork]
-	networkClassesDao         *dao.GenericDAO[*privatev1.NetworkClass]
 	securityGroupsDao         *dao.GenericDAO[*privatev1.SecurityGroup]
 	secretsDao                *dao.GenericDAO[*privatev1.Secret]
 }
@@ -142,14 +141,6 @@ func (b *PrivateBareMetalInstanceCatalogItemsServerBuilder) Build() (result *Pri
 	if err != nil {
 		return
 	}
-	networkClassesDao, err := dao.NewGenericDAO[*privatev1.NetworkClass]().
-		SetLogger(b.logger).
-		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer).
-		Build()
-	if err != nil {
-		return
-	}
 
 	securityGroupsDao, err := dao.NewGenericDAO[*privatev1.SecurityGroup]().
 		SetLogger(b.logger).
@@ -189,7 +180,6 @@ func (b *PrivateBareMetalInstanceCatalogItemsServerBuilder) Build() (result *Pri
 		diskImagesDao:             diskImagesDao,
 		subnetsDao:                subnetsDao,
 		virtualNetworksDao:        virtualNetworksDao,
-		networkClassesDao:         networkClassesDao,
 		securityGroupsDao:         securityGroupsDao,
 		secretsDao:                secretsDao,
 	}
@@ -264,7 +254,7 @@ func (s *PrivateBareMetalInstanceCatalogItemsServer) prepareCatalogItemCandidate
 	}
 	return validateAndCanonicalizeBareMetalInstanceCatalogItemPolicies(ctx, s.generic.logger, candidate, template,
 		s.bareMetalInstanceTypesDao, s.diskImagesDao, s.secretsDao, s.subnetsDao,
-		s.virtualNetworksDao, s.networkClassesDao, s.securityGroupsDao)
+		s.virtualNetworksDao, s.securityGroupsDao)
 }
 
 // validateAndCanonicalizeTemplate finds the Template named by this Catalog Item. A name lookup

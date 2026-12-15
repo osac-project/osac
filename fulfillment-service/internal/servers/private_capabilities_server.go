@@ -61,8 +61,8 @@ func (b *PrivateCapabilitiesServerBuilder) SetServiceFlags(value *services.Flags
 	return b
 }
 
-// SetNetworkingProvisioningEnabled sets the value of global.networking.provisioningEnabled that the startup checks
-// compared with the value stored at the first start. The operator and the bare metal fulfillment operator read it.
+// SetNetworkingProvisioningEnabled sets the value of global.networking.provisioningEnabled that the private
+// capabilities report.
 func (b *PrivateCapabilitiesServerBuilder) SetNetworkingProvisioningEnabled(value bool) *PrivateCapabilitiesServerBuilder {
 	b.provisioningEnabled = value
 	return b

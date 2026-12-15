@@ -94,22 +94,6 @@ func (r *networkAttachmentResolution) securityGroupIDs() []string {
 	return result
 }
 
-func (r *networkAttachmentResolution) hubReferences() []networkingHubReference {
-	result := []networkingHubReference{{
-		resourceType: "Subnet",
-		id:           r.subnet.GetId(),
-		hubID:        r.subnet.GetStatus().GetHub(),
-	}}
-	for _, group := range r.securityGroups {
-		result = append(result, networkingHubReference{
-			resourceType: "SecurityGroup",
-			id:           group.GetId(),
-			hubID:        group.GetStatus().GetHub(),
-		})
-	}
-	return result
-}
-
 // resolveNetworkAttachment resolves the network attachment field of a workload create with the defaulting rules of
 // the unified networking design, and checks the workload gates. It locks the Subnet, then the SecurityGroups by ID.
 // The caller has locked the Tenant.

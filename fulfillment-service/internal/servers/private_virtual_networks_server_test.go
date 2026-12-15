@@ -58,7 +58,7 @@ var _ = Describe("Private virtual networks server", func() {
 
 	BeforeEach(func() {
 		createTenant("tenant-a")
-		server = newServer(DefaultNetworkingSettings())
+		server = newServer(fixtureNetworkingSettings())
 	})
 
 	Describe("Building", func() {
@@ -80,24 +80,7 @@ var _ = Describe("Private virtual networks server", func() {
 	})
 
 	Describe("Create", func() {
-		It("fails when no NetworkClass is configured", func() {
-			_, err := create("10.1.0.0/16", nil)
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-			Expect(err.Error()).To(ContainSubstring("no NetworkClass is configured"))
-		})
-
-		It("fails while the NetworkClass isn't READY", func() {
-			seedNetworkClass(privatev1.NetworkClassState_NETWORK_CLASS_STATE_PENDING)
-			_, err := create("10.1.0.0/16", nil)
-			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
-			Expect(err.Error()).To(ContainSubstring("the NetworkClass is not READY"))
-		})
-
-		Context("with a READY NetworkClass", func() {
-			BeforeEach(func() {
-				seedNetworkClass(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
-			})
-
+		Context("with the fixture settings", func() {
 			It("creates the VirtualNetwork in PENDING state", func() {
 				object, err := create("10.1.0.0/16", nil)
 				Expect(err).ToNot(HaveOccurred())
@@ -141,10 +124,9 @@ var _ = Describe("Private virtual networks server", func() {
 			})
 
 			It("rejects a range that overlaps an excluded range", func() {
-				server = newServer(NetworkingSettings{
-					ProvisioningEnabled: true,
-					ExcludedIPv4CIDRs:   []netip.Prefix{netip.MustParsePrefix("10.1.128.0/17")},
-				})
+				settings := fixtureNetworkingSettings()
+				settings.ExcludedIPv4CIDRs = []netip.Prefix{netip.MustParsePrefix("10.1.128.0/17")}
+				server = newServer(settings)
 				_, err := create("10.1.0.0/16", nil)
 				Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 				Expect(err.Error()).To(ContainSubstring("overlaps the excluded range 10.1.128.0/17"))
@@ -176,7 +158,6 @@ var _ = Describe("Private virtual networks server", func() {
 		var vn *privatev1.VirtualNetwork
 
 		BeforeEach(func() {
-			seedNetworkClass(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY)
 			vn = seedVirtualNetwork("tenant-a", "10.1.0.0/16",
 				privatev1.VirtualNetworkState_VIRTUAL_NETWORK_STATE_READY, nil)
 		})

@@ -1723,24 +1723,24 @@ def wait_for_tenant_default_networking_ready(
 
 
 def read_installed_networking_mode(*, private_grpc: GRPCClient) -> bool:
-    """Read the provider networking mode the installation stored at first start.
+    """Read the provider networking mode the deployment runs with.
 
-    Every consumer compares against this stored value, so deployed suites gate
-    disabled-mode assertions on it instead of inferring the mode from a profile.
-    ``emit_defaults`` is required: proto3 omits a false boolean from the JSON
-    response, and disabled mode is exactly that case.
+    The private Capabilities API reports global.networking.provisioningEnabled,
+    so deployed suites gate disabled-mode assertions on it instead of inferring
+    the mode from a profile. ``emit_defaults`` is required: proto3 omits a false
+    boolean from the JSON response, and disabled mode is exactly that case.
     """
     try:
-        response = private_grpc.call(service=f"{PRIVATE_API}.InstallationSettings/Get", data={}, emit_defaults=True)
+        response = private_grpc.call(service=f"{PRIVATE_API}.Capabilities/Get", data={}, emit_defaults=True)
     except json.JSONDecodeError as err:
-        raise RuntimeError(f"InstallationSettings/Get returned malformed JSON: {err}") from err
+        raise RuntimeError(f"Capabilities/Get returned malformed JSON: {err}") from err
     if not isinstance(response, dict):
-        raise RuntimeError("InstallationSettings/Get must return a JSON object")
+        raise RuntimeError("Capabilities/Get must return a JSON object")
     value = response.get("networkingProvisioningEnabled")
     if not isinstance(value, bool):
         # The value is untrusted API content and is never echoed: the reference
         # harness asserts that a malformed response cannot print its payload.
-        raise RuntimeError("InstallationSettings/Get must return a boolean networkingProvisioningEnabled")
+        raise RuntimeError("Capabilities/Get must return a boolean networkingProvisioningEnabled")
     return value
 
 

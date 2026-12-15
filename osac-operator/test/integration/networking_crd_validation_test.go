@@ -35,24 +35,6 @@ func validAddressPlan() map[string]any {
 	return map[string]any{"overlay": int64(8), "fabric": int64(4), "lbVip": int64(4)}
 }
 
-func validNetworkClassSpec() map[string]any {
-	return map[string]any{
-		"fabricManager": "netris",
-		"k8sManager":    "cudn_evpn",
-		"defaults": map[string]any{
-			"virtualNetworkIpv4Cidr": "10.0.0.0/16",
-			"subnetIpv4Cidr":         "10.0.0.0/24",
-			"ingressRules": []any{
-				map[string]any{"protocol": "tcp", "portFrom": int64(22), "portTo": int64(22), "sourceCidr": "0.0.0.0/0"},
-			},
-			"egressRules": []any{
-				map[string]any{"protocol": "all", "destinationCidr": "0.0.0.0/0"},
-			},
-		},
-		"addressPlan": validAddressPlan(),
-	}
-}
-
 func validNetworkAttachmentSpec(kind, interfaceType string) map[string]any {
 	iface := map[string]any{"type": interfaceType}
 	if interfaceType == "physical" {
@@ -79,76 +61,6 @@ func crdName(prefix string) string {
 }
 
 var _ = Describe("Networking CRD validation on the installed CRDs", Label("networking", "crd"), func() {
-	Context("NetworkClass", func() {
-		It("accepts a valid NetworkClass and keeps its whole spec immutable", func() {
-			name := crdName("nc")
-			mustCreate(unmanaged(newObject("NetworkClass", name, validNetworkClassSpec())))
-			logObject("NetworkClass", name)
-
-			expectPatchRejected("NetworkClass", name, `{"spec":{"fabricManager":"other"}}`, "fabricManager is immutable")
-			expectPatchRejected("NetworkClass", name, `{"spec":{"k8sManager":"other"}}`, "k8sManager is immutable")
-			expectPatchRejected("NetworkClass", name, `{"spec":{"k8sManager":null}}`, "k8sManager is immutable")
-			expectPatchRejected("NetworkClass", name,
-				`{"spec":{"defaults":{"subnetIpv4Cidr":"10.0.1.0/24"}}}`, "defaults is immutable")
-			expectPatchRejected("NetworkClass", name,
-				`{"spec":{"eastWestCapabilities":{"supportsEastWestEthernet":true}}}`, "eastWestCapabilities is immutable")
-
-			By("rejecting an addressPlan change: the NetworkClass spec is immutable")
-			expectPatchRejected("NetworkClass", name,
-				`{"spec":{"addressPlan":{"overlay":12,"fabric":4,"lbVip":0}}}`, "addressPlan is immutable")
-		})
-
-		It("rejects an address plan that does not sum to 16 sixteenths or has a share above 16", func() {
-			expectCreateRejected(
-				unmanaged(newObject("NetworkClass", crdName("nc-sum"), mutate(validNetworkClassSpec(), func(s map[string]any) {
-					s["addressPlan"] = map[string]any{"overlay": int64(8), "fabric": int64(4), "lbVip": int64(3)}
-				}))),
-				"addressPlan shares must sum to 16 sixteenths",
-			)
-			expectCreateRejected(
-				unmanaged(newObject("NetworkClass", crdName("nc-max"), mutate(validNetworkClassSpec(), func(s map[string]any) {
-					s["addressPlan"] = map[string]any{"overlay": int64(17), "fabric": int64(0), "lbVip": int64(0)}
-				}))),
-				"spec.addressPlan.overlay",
-			)
-			expectCreateRejected(
-				unmanaged(newObject("NetworkClass", crdName("nc-plan"), mutate(validNetworkClassSpec(), func(s map[string]any) {
-					delete(s, "addressPlan")
-				}))),
-				"spec.addressPlan: Required value",
-			)
-		})
-
-		It("rejects non-canonical or IPv6 default CIDRs and invalid default rules", func() {
-			expectCreateRejected(
-				unmanaged(newObject("NetworkClass", crdName("nc-vn"), mutate(validNetworkClassSpec(), func(s map[string]any) {
-					s["defaults"].(map[string]any)["virtualNetworkIpv4Cidr"] = "10.0.0.1/16"
-				}))),
-				"virtualNetworkIpv4Cidr must be a canonical IPv4 CIDR",
-			)
-			expectCreateRejected(
-				unmanaged(newObject("NetworkClass", crdName("nc-v6"), mutate(validNetworkClassSpec(), func(s map[string]any) {
-					s["defaults"].(map[string]any)["subnetIpv4Cidr"] = "fd00::/64"
-				}))),
-				"subnetIpv4Cidr must be a canonical IPv4 CIDR",
-			)
-			expectCreateRejected(
-				unmanaged(newObject("NetworkClass", crdName("nc-rule"), mutate(validNetworkClassSpec(), func(s map[string]any) {
-					s["defaults"].(map[string]any)["ingressRules"] = []any{
-						map[string]any{"protocol": "tcp", "sourceCidr": "10.0.0.0/8"},
-					}
-				}))),
-				"portFrom and portTo are set exactly for tcp and udp rules",
-			)
-			expectCreateRejected(
-				unmanaged(newObject("NetworkClass", crdName("nc-fm"), mutate(validNetworkClassSpec(), func(s map[string]any) {
-					s["fabricManager"] = ""
-				}))),
-				"spec.fabricManager",
-			)
-		})
-	})
-
 	Context("VirtualNetwork", func() {
 		It("accepts a canonical IPv4 CIDR, keeps the spec immutable and no longer has the old fields", func() {
 			name := crdName("vn")

@@ -107,27 +107,6 @@ var _ = Describe("Compute instances server", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// Create a test virtual network and subnet for all tests to use:
-			k8sManager := "test-k8s-manager"
-			networkClassesDao, err := dao.NewGenericDAO[*privatev1.NetworkClass]().
-				SetLogger(logger).
-				SetTenancyLogic(tenancy).
-				Build()
-			Expect(err).ToNot(HaveOccurred())
-			_ = networkClassesDao
-			_, err = reuseNetworkClassDAO.Create().SetObject(privatev1.NetworkClass_builder{
-				Id:         "test-network-class",
-				K8SManager: &k8sManager,
-				Metadata: privatev1.Metadata_builder{
-					Name:   "test-network-class",
-					Tenant: testTenant,
-				}.Build(),
-				Status: privatev1.NetworkClassStatus_builder{
-					State: privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY,
-					Hub:   "network-hub-a",
-				}.Build(),
-			}.Build()).Do(ctx)
-			Expect(err).ToNot(HaveOccurred())
-
 			vnDao, err := dao.NewGenericDAO[*privatev1.VirtualNetwork]().
 				SetLogger(logger).
 				SetTenancyLogic(tenancy).

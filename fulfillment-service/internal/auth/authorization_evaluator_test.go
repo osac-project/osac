@@ -297,24 +297,6 @@ var _ = Describe("Role authorization evaluator", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
-		It("limits installation settings to administrators", func(ctx context.Context) {
-			method := "/osac.private.v1.InstallationSettings/Get"
-			admin := &AuthContext{Username: fmt.Sprintf("system:serviceaccount:%s:admin", testNamespace), AuthMethod: "serviceaccount"}
-			decision, err := evaluator.Evaluate(ctx, admin, method)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(decision.Allowed).To(BeTrue())
-
-			controller := &AuthContext{Username: "service-account-osac-controller", AuthorizedParty: "osac-controller", AuthMethod: "jwt"}
-			decision, err = evaluator.Evaluate(ctx, controller, method)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(decision.Allowed).To(BeTrue())
-
-			client := &AuthContext{Username: "ordinary-user", AuthMethod: "jwt", Groups: []any{}, RealmAccess: map[string]any{"roles": []any{"user"}}}
-			decision, err = evaluator.Evaluate(ctx, client, method)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(decision.Allowed).To(BeFalse())
-		})
-
 		Context("With Kubernetes service account", func() {
 			DescribeTable("denies malformed service account usernames", func(ctx context.Context, username string) {
 				identity := &AuthContext{Username: username, AuthMethod: "serviceaccount"}
@@ -1252,7 +1234,6 @@ var _ = Describe("Role authorization evaluator", func() {
 			Entry("public self access review", "/osac.public.v1.SelfSubjectAccessReviews/Create", true),
 			Entry("public project list", "/osac.public.v1.Projects/List", true),
 			Entry("private hub create", "/osac.private.v1.Hubs/Create", true),
-			Entry("private installation settings get", "/osac.private.v1.InstallationSettings/Get", true),
 		)
 
 		It("denies tenant personas, readers, and automation on every billing method", func(ctx context.Context) {

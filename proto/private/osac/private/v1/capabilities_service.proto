@@ -51,8 +51,7 @@ message CapabilitiesGetResponse {
   // Service tiers enabled in this deployment.
   repeated ServiceTier enabled_services = 2;
 
-  // Whether provider networking is enabled, as stored at the first start of the fulfillment service. The operator
-  // and the bare metal fulfillment operator read it.
+  // Whether provider networking is enabled in this deployment, the value of global.networking.provisioningEnabled.
   bool networking_provisioning_enabled = 3 [(cleanapi.field).private = true];
 }
 

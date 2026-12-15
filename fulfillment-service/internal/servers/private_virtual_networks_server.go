@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
+	"github.com/osac-project/osac/fulfillment-service/internal/networkingsettings"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -236,8 +237,8 @@ func (s *PrivateVirtualNetworksServer) Signal(ctx context.Context,
 	return
 }
 
-// validateVirtualNetwork checks a VirtualNetwork create: the CIDR, the NetworkClass gate (under the shared NetworkClass
-// lock, so a concurrent pool create can't overlap it), the prefix limit, and the excluded and pool ranges.
+// validateVirtualNetwork checks a VirtualNetwork create: the CIDR, the prefix limit, and the excluded and pool ranges.
+// The pool check runs under the shared networking CIDRs lock, so a concurrent pool create can't overlap it.
 func (s *PrivateVirtualNetworksServer) validateVirtualNetwork(ctx context.Context,
 	vn *privatev1.VirtualNetwork) error {
 	cidr := vn.GetSpec().GetIpv4Cidr()
@@ -249,11 +250,10 @@ func (s *PrivateVirtualNetworksServer) validateVirtualNetwork(ctx context.Contex
 		return err
 	}
 	prefix := netip.MustParsePrefix(cidr)
-	networkClass, err := requireReadyNetworkClass(ctx, s.guards.networkClasses, false)
-	if err != nil {
+	if err := lockNetworkingCIDRs(ctx, false); err != nil {
 		return err
 	}
-	if err := validatePrefixLimit("spec.ipv4_cidr", prefix, networkClass); err != nil {
+	if err := validatePrefixLimit("spec.ipv4_cidr", prefix, s.settings.Networking.AddressPlan); err != nil {
 		return err
 	}
 	if excluded, overlaps := s.settings.firstExcludedOverlap(prefix); overlaps {
@@ -271,13 +271,11 @@ func (s *PrivateVirtualNetworksServer) validateVirtualNetwork(ctx context.Contex
 	return nil
 }
 
-// validatePrefixLimit checks a VirtualNetwork or Subnet prefix against the prefix limit of the NetworkClass address
-// plan.
-func validatePrefixLimit(field string, prefix netip.Prefix, networkClass *privatev1.NetworkClass) error {
-	limit, err := addressPlanPrefixLimit(networkClass.GetSpec().GetAddressPlan())
+// validatePrefixLimit checks a VirtualNetwork or Subnet prefix against the prefix limit of the address plan.
+func validatePrefixLimit(field string, prefix netip.Prefix, plan networkingsettings.AddressPlan) error {
+	limit, err := plan.PrefixLimit()
 	if err != nil {
-		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "the NetworkClass address plan is invalid: %v",
-			grpcstatus.Convert(err).Message())
+		return grpcstatus.Errorf(grpccodes.FailedPrecondition, "the address plan is invalid: %v", err)
 	}
 	if prefix.Bits() > limit {
 		return grpcstatus.Errorf(grpccodes.InvalidArgument,

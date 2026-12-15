@@ -144,8 +144,7 @@ type CapabilitiesGetResponse struct {
 	Authn *AuthnCapabilities `protobuf:"bytes,1,opt,name=authn,proto3" json:"authn,omitempty"`
 	// Service tiers enabled in this deployment.
 	EnabledServices []ServiceTier `protobuf:"varint,2,rep,packed,name=enabled_services,json=enabledServices,proto3,enum=osac.private.v1.ServiceTier" json:"enabled_services,omitempty"`
-	// Whether provider networking is enabled, as stored at the first start of the fulfillment service. The operator
-	// and the bare metal fulfillment operator read it.
+	// Whether provider networking is enabled in this deployment, the value of global.networking.provisioningEnabled.
 	NetworkingProvisioningEnabled bool `protobuf:"varint,3,opt,name=networking_provisioning_enabled,json=networkingProvisioningEnabled,proto3" json:"networking_provisioning_enabled,omitempty"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
@@ -227,8 +226,7 @@ type CapabilitiesGetResponse_builder struct {
 	Authn *AuthnCapabilities
 	// Service tiers enabled in this deployment.
 	EnabledServices []ServiceTier
-	// Whether provider networking is enabled, as stored at the first start of the fulfillment service. The operator
-	// and the bare metal fulfillment operator read it.
+	// Whether provider networking is enabled in this deployment, the value of global.networking.provisioningEnabled.
 	NetworkingProvisioningEnabled bool
 }
 

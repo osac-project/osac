@@ -36,7 +36,7 @@ const (
 	// LabelValue is the value of a registration label.
 	LabelValue = "true"
 
-	// DataKeyName is the registration name a NetworkClass selects.
+	// DataKeyName is the registration name the deployment configuration selects.
 	DataKeyName = "name"
 	// DataKeyAnsibleRole is the fully qualified Ansible role of the manager.
 	DataKeyAnsibleRole = "ansible_role"
@@ -171,13 +171,13 @@ func ParseConfigMap(cm *corev1.ConfigMap, managerType ManagerType) (*Manager, er
 	if managerType == KubernetesManager {
 		m.NetworkType = cm.Data[DataKeyNetworkType]
 		if m.NetworkType == "" {
-			return nil, fmt.Errorf("Kubernetes Manager %q has no network_type", name) //nolint:staticcheck // user-facing NetworkClass message
+			return nil, fmt.Errorf("Kubernetes Manager %q has no network_type", name) //nolint:staticcheck // user-facing condition message
 		}
 		if !validNetworkTypes[m.NetworkType] {
 			return nil, fmt.Errorf("%s: unknown network type %q", ref, m.NetworkType)
 		}
 		if !strings.HasPrefix(role, "osac.") {
-			return nil, fmt.Errorf("Kubernetes Manager %q: ansible_role %q must be in an osac.* collection", name, role) //nolint:staticcheck // user-facing NetworkClass message
+			return nil, fmt.Errorf("Kubernetes Manager %q: ansible_role %q must be in an osac.* collection", name, role) //nolint:staticcheck // user-facing condition message
 		}
 	}
 	return m, nil
@@ -252,7 +252,7 @@ func (d *Discovery) Find(ctx context.Context, name string, managerType ManagerTy
 	return ParseConfigMap(cm, managerType)
 }
 
-// Resolution is the result of resolving a NetworkClass.
+// Resolution is the result of resolving the configured managers.
 type Resolution struct {
 	Fabric      *Manager
 	Kubernetes  *Manager // nil without a Kubernetes Manager
@@ -267,9 +267,9 @@ func (r *Resolution) SecurityGroupICMP() bool {
 	return r.Kubernetes == nil || r.Kubernetes.HasCapability(CapabilitySecurityGroupICMP)
 }
 
-// Resolve resolves the managers a NetworkClass selects (contract §4.2).
-// k8sName may be empty. eastWestEthernet is the NetworkClass
-// supports_east_west_ethernet setting.
+// Resolve resolves the configured managers (contract §4.2).
+// k8sName may be empty. eastWestEthernet is the deployment's
+// supportsEastWestEthernet setting.
 func (d *Discovery) Resolve(ctx context.Context, fabricName, k8sName string, eastWestEthernet bool) (*Resolution, error) {
 	fabric, err := d.Find(ctx, fabricName, FabricManager)
 	if err != nil {
@@ -282,7 +282,7 @@ func (d *Discovery) Resolve(ctx context.Context, fabricName, k8sName string, eas
 			return nil, err
 		}
 		if !fabric.HasNetworkType(k8s.NetworkType) {
-			return nil, fmt.Errorf("Kubernetes Manager %q network type %q is not in the network_types of Fabric Manager %q", //nolint:staticcheck // user-facing NetworkClass message
+			return nil, fmt.Errorf("Kubernetes Manager %q network type %q is not in the network_types of Fabric Manager %q", //nolint:staticcheck // user-facing condition message
 				k8s.Name, k8s.NetworkType, fabric.Name)
 		}
 		res.Kubernetes = k8s

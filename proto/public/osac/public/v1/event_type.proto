@@ -62,8 +62,8 @@ message Event {
     Tenant tenant = 16;
   }
 
-  reserved 10;
-  reserved "host_type";
+  reserved 10, 18;
+  reserved "host_type", "network_class";
 }
 
 enum EventType {

@@ -47,7 +47,6 @@ var _ = Describe("DiskImage lifecycle", Label("area:vmaas"), func() {
 		instanceTypesClient            privatev1.InstanceTypesClient
 		storageTiersClient             privatev1.StorageTiersClient
 		storageBackendsClient          privatev1.StorageBackendsClient
-		networkClassesClient           privatev1.NetworkClassesClient
 		virtualNetworksClient          privatev1.VirtualNetworksClient
 		subnetsClient                  privatev1.SubnetsClient
 		securityGroupsClient           privatev1.SecurityGroupsClient
@@ -58,7 +57,6 @@ var _ = Describe("DiskImage lifecycle", Label("area:vmaas"), func() {
 		computeInstanceTemplateId string
 		diskImageId               string
 		computeInstanceId         string
-		networkClassId            string
 		virtualNetworkId          string
 		subnetId                  string
 		securityGroupId           string
@@ -75,7 +73,6 @@ var _ = Describe("DiskImage lifecycle", Label("area:vmaas"), func() {
 		instanceTypesClient = privatev1.NewInstanceTypesClient(tool.InternalView().AdminConn())
 		storageTiersClient = privatev1.NewStorageTiersClient(tool.InternalView().AdminConn())
 		storageBackendsClient = privatev1.NewStorageBackendsClient(tool.InternalView().AdminConn())
-		networkClassesClient = privatev1.NewNetworkClassesClient(tool.InternalView().AdminConn())
 		virtualNetworksClient = privatev1.NewVirtualNetworksClient(tool.InternalView().AdminConn())
 		subnetsClient = privatev1.NewSubnetsClient(tool.InternalView().AdminConn())
 		securityGroupsClient = privatev1.NewSecurityGroupsClient(tool.InternalView().AdminConn())
@@ -149,15 +146,8 @@ var _ = Describe("DiskImage lifecycle", Label("area:vmaas"), func() {
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
 
-		// Create NetworkClass — required for VirtualNetwork/Subnet chain so the
-		// ComputeInstance has a valid network attachment (the server rejects
-		// creation when no default subnet exists and no attachments are provided).
-		ncResp, err := sharedNetworkClass(ctx, networkClassesClient)
-		Expect(err).ToNot(HaveOccurred())
-		networkClassId = ncResp.GetObject().GetId()
-		waitForNetworkClassReady(ctx, networkClassesClient, networkClassId)
-
-		// Create VirtualNetwork
+		// Create a VirtualNetwork/Subnet chain so the ComputeInstance has a valid network attachment (the server
+		// rejects creation when no default subnet exists and no attachments are provided).
 		virtualNetworkId = fmt.Sprintf("test-vnet-%s", uuid.New())
 		_, err = virtualNetworksClient.Create(ctx, privatev1.VirtualNetworksCreateRequest_builder{
 			Object: privatev1.VirtualNetwork_builder{
@@ -174,7 +164,7 @@ var _ = Describe("DiskImage lifecycle", Label("area:vmaas"), func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		// In IT there is no operator feedback controller, so set READY only after
-		// the controller has assigned the canonical Hub.
+		// the controller has assigned the Hub.
 		setComputeInstanceFixtureVirtualNetworkReady(ctx, virtualNetworksClient, virtualNetworkId)
 
 		// Create Subnet
@@ -251,12 +241,6 @@ var _ = Describe("DiskImage lifecycle", Label("area:vmaas"), func() {
 				return err
 			})
 			virtualNetworkId = ""
-		}
-		if networkClassId != "" {
-			delCtx, delCancel := context.WithTimeout(context.Background(), time.Minute)
-			defer delCancel()
-			Expect(cleanupNetworkClassFixture(delCtx, networkClassesClient, networkClassId)).To(Succeed())
-			networkClassId = ""
 		}
 		if computeInstanceTemplateId != "" {
 			delCtx, delCancel := context.WithTimeout(context.Background(), time.Minute)

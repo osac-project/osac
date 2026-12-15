@@ -626,9 +626,9 @@ class Collection(Base):
                             catalog_source_namespace=metadata.catalog_source_namespace,
                         )
                     elif metadata.template_type == TemplateTypeEnum.network:
-                        # Network roles are not published as templates — NetworkClass
-                        # creation happens at install time via the osac-installer Helm
-                        # hook, not through template discovery.
+                        # Network roles are not published as templates — the
+                        # osac-installer registration ConfigMaps register them at
+                        # install time, not template discovery.
                         display.vvv(
                             f"Skipping network role '{path.name}' in collection '{self.name}'"
                         )

@@ -43,7 +43,6 @@ var _ = Describe("Reader API access", Label("area:core"), func() {
 	)
 
 	BeforeEach(func(ctx context.Context) {
-		_, _ = getOrCreateTenantDefaultNetworkClassFixture(ctx)
 		assets = readerTestAssets{
 			instanceTypeID: createCatalogItemBareMetalInstanceTypeFixture(ctx, ""),
 			templateID:     createCatalogItemClusterTemplateFixture(ctx, nil, nil),

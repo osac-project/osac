@@ -40,7 +40,6 @@ var _ = Describe("Networking CLI", Label("cli", "networking-cli", "area:networki
 
 	BeforeEach(func(ctx context.Context) {
 		c = newNDClients()
-		ndReadyNetworkClass(ctx, c)
 
 		var err error
 		home, err = tool.NewCLIHomeDir()
@@ -107,7 +106,6 @@ var _ = Describe("Networking CLI", Label("cli", "networking-cli", "area:networki
 
 	It("creates and describes a VirtualNetwork, Subnet and SecurityGroup with the IPv4-only flags",
 		func(ctx context.Context) {
-			ndSetSecurityGroupICMP(ctx, c, new(true))
 			cidr := ndVirtualNetworkCIDR()
 			base := netip.MustParsePrefix(cidr).Addr()
 			subnetCIDR := netip.PrefixFrom(base, 24).String()
@@ -179,17 +177,7 @@ var _ = Describe("Networking CLI", Label("cli", "networking-cli", "area:networki
 			Expect(strings.ToLower(stdout)).ToNot(ContainSubstring("ipv6"))
 		})
 
-	It("rejects an icmp rule from the API and hides icmp in the help", func(ctx context.Context) {
-		ndSetSecurityGroupICMP(ctx, c, new(false))
-		vn := ndReadyVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
-
-		By("creating a SecurityGroup with an icmp rule: the CLI still sends it and the API rejects it")
-		groupName := ndUniqueName("cli-sg-icmp")
-		_, stderr := cli(ctx, 1, "create", "securitygroup", "--name", groupName, "--virtual-network", vn.GetId(),
-			"--ingress", "protocol=icmp,ipv4-cidr=10.0.0.0/8")
-		Expect(stderr).To(ContainSubstring("use protocol all"))
-		expectNoSecurityGroupNamed(ctx, c.securityGroups, groupName)
-
+	It("hides icmp in the help", func(ctx context.Context) {
 		By("checking that the help no longer offers icmp")
 		stdout, stderr := cli(ctx, 0, "create", "securitygroup", "--help")
 		Expect(stdout + stderr).ToNot(ContainSubstring("protocol=icmp"))

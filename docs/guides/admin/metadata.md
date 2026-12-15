@@ -28,7 +28,7 @@ edit as ordinary application metadata.
 
 ## Private and public API behavior
 
-The private API exposes List, Get, Create, Update, and Delete for all 35 persistent resource types
+The private API exposes List, Get, Create, Update, and Delete for all 34 persistent resource types
 below, plus a `Signal` RPC on each service. A platform administrator authorized by the existing
 `is_admin` policy can use the existing private methods. Other private identities remain limited by
 their existing authorization policy. This feature does not add methods, roles, or permissions.
@@ -40,7 +40,7 @@ The public API keeps its existing resource method surface:
 | Create, List, Get, Update, Delete (23) | `BareMetalInstanceCatalogItem`, `BareMetalInstanceTemplate`, `BareMetalInstance`, `ClusterCatalogItem`, `ClusterTemplate`, `ClusterVersion`, `Cluster`, `ComputeInstanceCatalogItem`, `ComputeInstanceTemplate`, `ComputeInstance`, `DiskImage`, `FabricDomain`, `IdentityProvider`, `InstanceType`, `ProjectMembership`, `Project`, `RoleBinding`, `Role`, `Secret`, `SecurityGroup`, `Tenant`, `User`, `Volume` |
 | Create, List, Get, Delete; no public Update (5) | `ExternalIPAttachment`, `ExternalIP`, `NATGateway`, `Subnet`, `VirtualNetwork` |
 | List, Get only (4) | `AddOnOperator`, `BareMetalInstanceType`, `ExternalIPPool`, `StorageTier` |
-| Private API only (3) | `Hub`, `NetworkClass`, `StorageBackend` |
+| Private API only (2) | `Hub`, `StorageBackend` |
 
 Public method availability does not mean every tenant caller is authorized for every method. The
 reserved-metadata rules apply to every public caller, including callers with tenant administrator
@@ -68,7 +68,7 @@ The API has service-specific method limits in addition to these metadata rules:
   have no Update method. Their private services retain Update under existing authorization.
 - Public `ExternalIPPools` supports only List and Get. Its private service retains the existing
   methods.
-- Private Update supports metadata maps on `NetworkClasses`, `VirtualNetworks`, `Subnets`,
+- Private Update supports metadata maps on `VirtualNetworks`, `Subnets`,
   `SecurityGroups`, `ExternalIPPools`, `ExternalIPs`, `ExternalIPAttachments`, `NATGateways`,
   and `FabricDomains`.
   Updates to `ExternalIPs`, `ExternalIPAttachments`, and `NATGateways` require a non-empty existing

@@ -527,7 +527,6 @@ var _ = Describe("SelfSubjectAccessReview", Label("area:core"), func() {
 
 	Describe("Reader permissions", func() {
 		It("allows a reader to check permissions without performing the checked operation", func() {
-			_, _ = getOrCreateTenantDefaultNetworkClassFixture(ctx)
 			readerConn, _ := createReaderRoleBindingAndConnection(ctx, "ben", "tenant-reader")
 			readerReviewClient := publicv1.NewSelfSubjectAccessReviewsClient(readerConn)
 			readerClustersClient := publicv1.NewClustersClient(readerConn)

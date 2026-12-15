@@ -48,7 +48,6 @@ METADATA_RESOURCES = (
     MetadataResource("BareMetalInstanceCatalogItem", "BareMetalInstanceCatalogItems", _PUBLIC_CRUD),
     MetadataResource("BareMetalInstanceType", "BareMetalInstanceTypes", _PUBLIC_READ),
     MetadataResource("AddOnOperator", "AddOnOperators", _PUBLIC_READ),
-    MetadataResource("NetworkClass", "NetworkClasses", frozenset()),
     MetadataResource("VirtualNetwork", "VirtualNetworks", _PUBLIC_CREATE_READ_DELETE),
     MetadataResource("Subnet", "Subnets", _PUBLIC_CREATE_READ_DELETE),
     MetadataResource("SecurityGroup", "SecurityGroups", _PUBLIC_CRUD),
@@ -92,8 +91,8 @@ def _service_methods(proto_directory: Path) -> dict[str, frozenset[str]]:
 def validate_metadata_inventory() -> None:
     names = [resource.name for resource in METADATA_RESOURCES]
     service_names = [resource.service_name for resource in METADATA_RESOURCES]
-    if len(names) != 35:
-        raise ValueError(f"metadata inventory has {len(names)} resources; expected 35")
+    if len(names) != 34:
+        raise ValueError(f"metadata inventory has {len(names)} resources; expected 34")
     if len(set(names)) != len(names):
         raise ValueError("metadata inventory contains duplicate resource names")
     if len(set(service_names)) != len(service_names):
@@ -105,7 +104,7 @@ def validate_metadata_inventory() -> None:
             raise ValueError(f"{resource.name} is missing a private CRUD method")
 
     private_only = {resource.name for resource in METADATA_RESOURCES if not resource.public}
-    if private_only != {"Hub", "NetworkClass", "StorageBackend"}:
+    if private_only != {"Hub", "StorageBackend"}:
         raise ValueError(f"unexpected private-only resources: {sorted(private_only)}")
 
     repo_root = Path(__file__).resolve().parents[3]

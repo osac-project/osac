@@ -56,7 +56,7 @@ spec:
             properties:
               addressPlan:
                 description: |-
-                  AddressPlan is the NetworkClass address plan at the Subnet's create, in
+                  AddressPlan is the installation address plan at the Subnet's create, in
                   sixteenths. OSAC computes status.ipam from it once.
                 properties:
                   fabric:

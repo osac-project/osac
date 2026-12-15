@@ -48,7 +48,6 @@ type PrivateNATGatewaysServer struct {
 	generic            *GenericServer[*privatev1.NATGateway]
 	externalIPDao      *dao.GenericDAO[*privatev1.ExternalIP]
 	virtualNetworksDao *dao.GenericDAO[*privatev1.VirtualNetwork]
-	networkClassesDao  *dao.GenericDAO[*privatev1.NetworkClass]
 	lifecycle          *externalIPLifecycle
 	guards             *networkingGuards
 }
@@ -124,15 +123,6 @@ func (b *PrivateNATGatewaysServerBuilder) Build() (result *PrivateNATGatewaysSer
 		return
 	}
 
-	networkClassesDao, err := dao.NewGenericDAO[*privatev1.NetworkClass]().
-		SetLogger(b.logger).
-		SetTenancyLogic(b.tenancyLogic).
-		SetMetricsRegisterer(b.metricsRegisterer).
-		Build()
-	if err != nil {
-		return
-	}
-
 	generic, err := NewGenericServer[*privatev1.NATGateway]().
 		SetLogger(b.logger).
 		SetService(privatev1.NATGateways_ServiceDesc.ServiceName).
@@ -156,7 +146,6 @@ func (b *PrivateNATGatewaysServerBuilder) Build() (result *PrivateNATGatewaysSer
 		generic:            generic,
 		externalIPDao:      externalIPDao,
 		virtualNetworksDao: virtualNetworksDao,
-		networkClassesDao:  networkClassesDao,
 	}
 	result.lifecycle = newExternalIPLifecycle(
 		externalIPDao,
@@ -267,21 +256,6 @@ func (s *PrivateNATGatewaysServer) prepareCreate(ctx context.Context, natGateway
 		return err
 	}
 
-	canonicalHubID, err := canonicalNetworkingHubID(ctx, s.logger, s.networkClassesDao)
-	if err != nil {
-		return err
-	}
-	if err = validateNetworkingHubReferences(canonicalHubID, networkingHubReference{
-		resourceType: "VirtualNetwork",
-		id:           virtualNetwork.GetId(),
-		hubID:        virtualNetwork.GetStatus().GetHub(),
-	}, networkingHubReference{
-		resourceType: "ExternalIP",
-		id:           externalIP.GetId(),
-		hubID:        externalIP.GetStatus().GetHub(),
-	}); err != nil {
-		return err
-	}
 	natGateway.SetStatus(privatev1.NATGatewayStatus_builder{
 		State: privatev1.NATGatewayState_NAT_GATEWAY_STATE_PENDING,
 	}.Build())

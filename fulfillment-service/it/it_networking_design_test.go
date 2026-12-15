@@ -14,7 +14,7 @@ specific language governing permissions and limitations under the License.
 package it
 
 // Component-integration specs of the unified networking design (enhancement OSAC-1433, "Unified Networking": API
-// operation constraint, Status, Error codes, NetworkClass, Subnet address plan and layout, SecurityGroup, Creation
+// operation constraint, Status, Error codes, Subnet address plan and layout, SecurityGroup, Creation
 // readiness gates, Deletion dependency guards and Provider networking control) against the deployed fulfillment
 // service, its private and public gRPC APIs and PostgreSQL. They run in the service-only phase of the SUITE=fulfillment
 // installer target, where no OSAC operator runs: the fixtures report networking status through the private API as the
@@ -51,236 +51,11 @@ import (
 // RFC 5737 TEST-NET-1 block, which no other spec of the suite uses as a VirtualNetwork or ExternalIPPool range.
 const ndExcludedCIDR = "192.0.2.0/24"
 
-var _ = Describe("Networking design: installation-created NetworkClass", Label("networking-design", "area:networking"), func() {
-	var (
-		c  ndClients
-		nc *privatev1.NetworkClass
-	)
-
-	BeforeEach(func(ctx context.Context) {
-		c = newNDClients()
-		nc = ndReadyNetworkClass(ctx, c)
-		ndLog("Deployment NetworkClass", nc)
-	})
-
-	It("TC-NC-01 has exactly one NetworkClass, created by the installer from global.networking", func(ctx context.Context) {
-		By("listing every NetworkClass")
-		response, err := c.networkClasses.List(ctx, privatev1.NetworkClassesListRequest_builder{}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(response.GetItems()).To(HaveLen(1), "a deployment has exactly one NetworkClass")
-
-		By("checking the values the installer's NetworkClass step wrote (osac-installer values/dev)")
-		Expect(nc.GetTitle()).To(Equal("OSAC NetworkClass"), "the title of the installer step: %s", ndText(nc))
-		Expect(nc.GetFabricManager()).To(Equal("netris"), "global.networking.fabricManager: %s", ndText(nc))
-		Expect(nc.GetK8SManager()).To(Equal("cudn_evpn"), "global.networking.k8sManager: %s", ndText(nc))
-		defaults := nc.GetSpec().GetDefaults()
-		Expect(defaults.GetVirtualNetworkIpv4Cidr()).To(Equal("10.200.0.0/16"), "chart default: %s", ndText(nc))
-		Expect(defaults.GetSubnetIpv4Cidr()).To(Equal("10.200.0.0/20"), "chart default: %s", ndText(nc))
-		Expect(defaults.GetEgressRules()).To(HaveLen(1), "chart default egress rules: %s", ndText(nc))
-		Expect(defaults.GetEgressRules()[0].GetProtocol()).To(Equal(privatev1.Protocol_PROTOCOL_ALL))
-		Expect(defaults.GetEgressRules()[0].GetIpv4Cidr()).To(Equal("0.0.0.0/0"))
-		Expect(nc.GetSpec().GetEastWestCapabilities().GetSupportsEastWestEthernet()).To(BeFalse(),
-			"the dev profile doesn't enable east-west Ethernet: %s", ndText(nc))
-		Expect(nc.GetSpec().GetExternalIpProtocolPorts()).To(BeEmpty(),
-			"a Fabric-backed installation carries no inbound pairs: %s", ndText(nc))
-
-		By("checking the derived address plan against the plan validation rules")
-		plan := nc.GetSpec().GetAddressPlan()
-		Expect(plan).ToNot(BeNil(), "the installer always writes spec.address_plan: %s", ndText(nc))
-		sixteenths := func(value float64) float64 { return value * 16 }
-		for name, share := range map[string]float64{
-			"overlay": plan.GetOverlay(), "fabric": plan.GetFabric(), "lb_vip": plan.GetLbVip(),
-		} {
-			Expect(sixteenths(share)).To(Equal(float64(int(sixteenths(share)))),
-				"address_plan.%s %v is not a multiple of 0.0625", name, share)
-		}
-		Expect(plan.GetOverlay()+plan.GetFabric()+plan.GetLbVip()).To(Equal(float64(1)), "the shares sum to 1")
-		Expect(plan.GetOverlay()).To(BeNumerically(">", 0), "k8sManager is set, so overlay > 0")
-		Expect(plan.GetFabric()).To(BeNumerically(">", 0), "BMaaS and CaaS are enabled, so fabric > 0")
-		Expect(plan.GetLbVip()).To(BeNumerically(">", 0), "CaaS is enabled, so lbVip > 0")
-	})
-
-	It("TC-NC-02 rejects a second NetworkClass with FAILED_PRECONDITION and stores nothing", func(ctx context.Context) {
-		By("creating a second NetworkClass")
-		_, err := c.networkClasses.Create(ctx, privatev1.NetworkClassesCreateRequest_builder{
-			Object: privatev1.NetworkClass_builder{
-				Title:         "Second NetworkClass",
-				FabricManager: "netris",
-				Spec: privatev1.NetworkClassSpec_builder{
-					Defaults: privatev1.NetworkDefaults_builder{
-						VirtualNetworkIpv4Cidr: "10.201.0.0/16",
-						SubnetIpv4Cidr:         "10.201.0.0/24",
-					}.Build(),
-					ExternalIpProtocolPorts: []*privatev1.ExternalIPProtocolPort{
-						privatev1.ExternalIPProtocolPort_builder{
-							Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
-							Port:     22,
-						}.Build(),
-					},
-					AddressPlan: privatev1.AddressPlan_builder{Fabric: 0.75, LbVip: 0.25}.Build(),
-				}.Build(),
-			}.Build(),
-		}.Build())
-		ndExpectCode(err, grpccodes.FailedPrecondition, "only one NetworkClass per deployment", nc.GetId())
-
-		By("checking that the deployment still has exactly the installer's NetworkClass")
-		Expect(ndSingletonNetworkClass(ctx, c).GetId()).To(Equal(nc.GetId()))
-	})
-
-	It("TC-NC-03 keeps every field except status and spec.address_plan immutable on the private Update",
-		func(ctx context.Context) {
-			for _, mutation := range []struct {
-				path   string
-				mutate func(*privatev1.NetworkClass)
-			}{
-				{"fabric_manager", func(o *privatev1.NetworkClass) { o.SetFabricManager("other-fabric") }},
-				{"k8s_manager", func(o *privatev1.NetworkClass) { o.SetK8SManager("other-k8s") }},
-				{"title", func(o *privatev1.NetworkClass) { o.SetTitle("Changed title") }},
-				{"spec.defaults", func(o *privatev1.NetworkClass) {
-					o.GetSpec().GetDefaults().SetVirtualNetworkIpv4Cidr("10.201.0.0/16")
-					o.GetSpec().GetDefaults().SetSubnetIpv4Cidr("10.201.0.0/20")
-				}},
-				{"spec.east_west_capabilities", func(o *privatev1.NetworkClass) {
-					o.GetSpec().SetEastWestCapabilities(privatev1.NetworkClassEastWestCapabilities_builder{
-						SupportsEastWestEthernet: true,
-					}.Build())
-				}},
-				{"spec.external_ip_protocol_ports", func(o *privatev1.NetworkClass) {
-					o.GetSpec().SetExternalIpProtocolPorts([]*privatev1.ExternalIPProtocolPort{
-						privatev1.ExternalIPProtocolPort_builder{
-							Protocol: privatev1.ExternalIPServiceProtocol_EXTERNAL_IP_SERVICE_PROTOCOL_TCP,
-							Port:     2222,
-						}.Build(),
-					})
-				}},
-				{"metadata.labels", func(o *privatev1.NetworkClass) {
-					o.GetMetadata().SetLabels(map[string]string{"it.osac.openshift.io/changed": "true"})
-				}},
-			} {
-				By(fmt.Sprintf("updating %s through the private API", mutation.path))
-				object := proto.Clone(nc).(*privatev1.NetworkClass)
-				mutation.mutate(object)
-				_, err := c.networkClasses.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
-					Object:     object,
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{mutation.path}},
-				}.Build())
-				ndExpectCode(err, grpccodes.InvalidArgument, "spec is immutable", "NetworkClass")
-			}
-
-			By("checking that nothing changed")
-			current := ndSingletonNetworkClass(ctx, c)
-			ndLog("NetworkClass after the rejected updates", current)
-			Expect(current.GetFabricManager()).To(Equal(nc.GetFabricManager()))
-			Expect(current.GetK8SManager()).To(Equal(nc.GetK8SManager()))
-			Expect(current.GetTitle()).To(Equal(nc.GetTitle()))
-			Expect(proto.Equal(current.GetSpec(), nc.GetSpec())).To(BeTrue(), "spec changed: %s", ndText(current))
-			Expect(current.GetMetadata().GetLabels()).To(Equal(nc.GetMetadata().GetLabels()))
-		})
-
-	It("TC-NC-04 rejects any address_plan change: the NetworkClass spec is immutable",
-		func(ctx context.Context) {
-			By("making sure a VirtualNetwork exists")
-			ndCreateVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
-
-			writePlan := func(overlay, fabric, lbVip float64) error {
-				object := proto.Clone(nc).(*privatev1.NetworkClass)
-				object.GetSpec().SetAddressPlan(privatev1.AddressPlan_builder{
-					Overlay: overlay, Fabric: fabric, LbVip: lbVip,
-				}.Build())
-				_, err := c.networkClasses.Update(ctx, privatev1.NetworkClassesUpdateRequest_builder{
-					Object:     object,
-					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.address_plan"}},
-				}.Build())
-				return err
-			}
-			stored := nc.GetSpec().GetAddressPlan()
-
-			By("writing the stored plan again, which changes nothing and is accepted")
-			Expect(writePlan(stored.GetOverlay(), stored.GetFabric(), stored.GetLbVip())).To(Succeed())
-
-			By("writing a different valid plan")
-			ndExpectCode(writePlan(0.5, 0.375, 0.125), grpccodes.InvalidArgument, "spec is immutable")
-
-			By("writing an invalid plan")
-			ndExpectCode(writePlan(0.3, 0.45, 0.25), grpccodes.InvalidArgument)
-
-			By("checking that the stored plan didn't change")
-			current := ndSingletonNetworkClass(ctx, c)
-			Expect(proto.Equal(current.GetSpec().GetAddressPlan(), stored)).To(BeTrue(),
-				"address plan changed: %s", ndText(current))
-		})
-
-	It("TC-NC-05 rejects the NetworkClass delete with FAILED_PRECONDITION while a VirtualNetwork exists",
-		func(ctx context.Context) {
-			By("making sure a VirtualNetwork exists")
-			vn := ndCreateVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
-
-			By("deleting the NetworkClass")
-			_, err := c.networkClasses.Delete(ctx, privatev1.NetworkClassesDeleteRequest_builder{Id: nc.GetId()}.Build())
-			ndExpectCode(err, grpccodes.FailedPrecondition, "cannot delete NetworkClass", "VirtualNetwork")
-			fmt.Fprintf(GinkgoWriter, "VirtualNetwork %s exists while the delete is rejected\n", vn.GetId())
-
-			By("checking that the NetworkClass is not being deleted")
-			current := ndSingletonNetworkClass(ctx, c)
-			Expect(current.GetMetadata().HasDeletionTimestamp()).To(BeFalse(), "NetworkClass: %s", ndText(current))
-		})
-
-	It("TC-NC-06 accepts status writes and gates VirtualNetwork and ExternalIPPool creates on READY",
-		func(ctx context.Context) {
-			DeferCleanup(func(cleanupCtx context.Context) {
-				By("restoring the NetworkClass to READY")
-				ndSetNetworkClassStatus(cleanupCtx, c, nc.GetId(),
-					privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY, "")
-			})
-
-			By("reporting the NetworkClass PENDING with a message, as the operator does while it resolves it")
-			ndSetNetworkClassStatus(ctx, c, nc.GetId(), privatev1.NetworkClassState_NETWORK_CLASS_STATE_PENDING,
-				"it: waiting for the manager registrations")
-			current := ndSingletonNetworkClass(ctx, c)
-			ndLog("PENDING NetworkClass", current)
-			Expect(current.GetStatus().GetState()).To(Equal(privatev1.NetworkClassState_NETWORK_CLASS_STATE_PENDING))
-			Expect(current.GetStatus().GetMessage()).To(Equal("it: waiting for the manager registrations"))
-
-			By("creating a VirtualNetwork while the NetworkClass is not READY")
-			name := ndUniqueName("nd-vn-gated")
-			_, err := c.publicVirtualNetworks.Create(ctx, publicv1.VirtualNetworksCreateRequest_builder{
-				Object: publicv1.VirtualNetwork_builder{
-					Metadata: publicv1.Metadata_builder{Name: name}.Build(),
-					Spec:     publicv1.VirtualNetworkSpec_builder{Ipv4Cidr: new(ndVirtualNetworkCIDR())}.Build(),
-				}.Build(),
-			}.Build())
-			ndExpectCode(err, grpccodes.FailedPrecondition, "the NetworkClass is not READY")
-			expectNoVirtualNetworkNamed(ctx, c.virtualNetworks, name)
-
-			By("creating an ExternalIPPool while the NetworkClass is not READY")
-			_, err = c.pools.Create(ctx, privatev1.ExternalIPPoolsCreateRequest_builder{
-				Object: privatev1.ExternalIPPool_builder{
-					Metadata: privatev1.Metadata_builder{Name: ndUniqueName("nd-pool-gated")}.Build(),
-					Spec: privatev1.ExternalIPPoolSpec_builder{
-						Cidrs:    []string{uniqueCIDR()},
-						IpFamily: privatev1.IPFamily_IP_FAMILY_IPV4,
-					}.Build(),
-				}.Build(),
-			}.Build())
-			ndExpectCode(err, grpccodes.FailedPrecondition, "the NetworkClass is not READY")
-
-			By("reporting the NetworkClass READY again; the message is cleared")
-			ndSetNetworkClassStatus(ctx, c, nc.GetId(), privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY, "")
-			current = ndSingletonNetworkClass(ctx, c)
-			Expect(current.GetStatus().GetState()).To(Equal(privatev1.NetworkClassState_NETWORK_CLASS_STATE_READY))
-			Expect(current.GetStatus().HasMessage()).To(BeFalse(), "NetworkClass: %s", ndText(current))
-
-			By("creating the VirtualNetwork now that the NetworkClass is READY")
-			ndCreateVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
-		})
-})
-
 var _ = Describe("Networking design: creation gates and address rules", Label("networking-design", "area:networking"), func() {
 	var c ndClients
 
 	BeforeEach(func(ctx context.Context) {
 		c = newNDClients()
-		ndReadyNetworkClass(ctx, c)
 	})
 
 	It("TC-GATE-01 rejects Subnet and SecurityGroup creates while the parent VirtualNetwork is not READY",
@@ -330,12 +105,11 @@ var _ = Describe("Networking design: creation gates and address rules", Label("n
 
 	It("TC-IPAM-01 enforces canonical IPv4 CIDRs, the address plan prefix limit and Subnet containment",
 		func(ctx context.Context) {
-			nc := ndSingletonNetworkClass(ctx, c)
-			plan := nc.GetSpec().GetAddressPlan()
-			ndLog("Address plan", plan)
+			plan := ndNetworkingSettings(ctx).AddressPlan
+			fmt.Fprintf(GinkgoWriter, "Address plan: %+v\n", plan)
 			// The prefix limit is 28 - log2(1/g), with g the largest power of two dividing every non-zero share.
 			granule := 16
-			for _, share := range []float64{plan.GetOverlay(), plan.GetFabric(), plan.GetLbVip()} {
+			for _, share := range []float64{plan.Overlay, plan.Fabric, plan.LBVip} {
 				n := int(share * 16)
 				for n != 0 && n%granule != 0 {
 					granule /= 2
@@ -405,9 +179,9 @@ var _ = Describe("Networking design: creation gates and address rules", Label("n
 			ndCreateSubnet(ctx, c, usersGroup, other.GetId(), netip.PrefixFrom(base, limit).String())
 		})
 
-	It("TC-IPAM-02 rejects overlaps between ExternalIPPools, VirtualNetworks and the NetworkClass default",
+	It("TC-IPAM-02 rejects overlaps between ExternalIPPools, VirtualNetworks and the default VirtualNetwork CIDR",
 		func(ctx context.Context) {
-			nc := ndSingletonNetworkClass(ctx, c)
+			settings := ndNetworkingSettings(ctx)
 			poolBase := ndPoolBase()
 			poolCIDR := poolBase + "/28"
 			pool := ndCreatePool(ctx, c, poolCIDR)
@@ -440,8 +214,8 @@ var _ = Describe("Networking design: creation gates and address rules", Label("n
 			ndExpectCode(createPool(poolBase+"/29"), grpccodes.InvalidArgument, "overlaps ExternalIPPool",
 				pool.GetId())
 
-			By("rejecting a pool inside the NetworkClass default VirtualNetwork CIDR")
-			defaultPrefix := netip.MustParsePrefix(nc.GetSpec().GetDefaults().GetVirtualNetworkIpv4Cidr())
+			By("rejecting a pool inside the default VirtualNetwork CIDR")
+			defaultPrefix := settings.Defaults.VirtualNetworkIPv4CIDR
 			ndExpectCode(createPool(netip.PrefixFrom(defaultPrefix.Addr(), 28).String()), grpccodes.InvalidArgument,
 				"overlaps the default VirtualNetwork CIDR")
 
@@ -596,7 +370,6 @@ var _ = Describe("Networking design: deletion guards and DELETING", Label("netwo
 
 	BeforeEach(func(ctx context.Context) {
 		c = newNDClients()
-		ndReadyNetworkClass(ctx, c)
 	})
 
 	It("TC-GUARD-01 rejects the VirtualNetwork delete while a Subnet or a SecurityGroup exists", func(ctx context.Context) {
@@ -880,9 +653,6 @@ var _ = Describe("Networking design: SecurityGroup rules", Label("networking-des
 
 	BeforeEach(func(ctx context.Context) {
 		c = newNDClients()
-		ndReadyNetworkClass(ctx, c)
-		// The specs create ICMP rules, so they state the capability instead of relying on the unset default.
-		ndSetSecurityGroupICMP(ctx, c, new(true))
 		vn = ndReadyVirtualNetwork(ctx, c, usersGroup, ndVirtualNetworkCIDR())
 	})
 
@@ -991,101 +761,14 @@ var _ = Describe("Networking design: SecurityGroup rules", Label("networking-des
 		Expect(response.GetObject().GetSpec().GetEgress()).To(HaveLen(1))
 	})
 
-	It("TC-SG-ICMP-01 rejects icmp rules without the capability, on create and on rule update",
+	It("TC-SG-ICMP-03 stores icmp rules on create and update: the operator checks the managers' capability",
 		func(ctx context.Context) {
-			ndSetSecurityGroupICMP(ctx, c, new(false))
-			icmp := ndPublicRule(publicv1.Protocol_PROTOCOL_ICMP, "10.0.0.0/8", 0, 0)
-			all := ndPublicRule(publicv1.Protocol_PROTOCOL_ALL, "10.0.0.0/8", 0, 0)
-
-			By("creating with an ingress icmp rule, then an egress one, through the public API")
-			_, err := publicCreate(ctx, []*publicv1.SecurityRule{icmp}, nil)
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all",
-				"which also allows TCP and UDP traffic")
-			_, err = publicCreate(ctx, nil, []*publicv1.SecurityRule{icmp})
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all",
-				"which also allows TCP and UDP traffic")
-
-			By("creating with an icmp rule through the private API")
-			_, err = c.securityGroups.Create(ctx, privatev1.SecurityGroupsCreateRequest_builder{
-				Object: privatev1.SecurityGroup_builder{
-					Metadata: privatev1.Metadata_builder{Name: ndUniqueName("nd-sg-icmp"), Tenant: usersGroup}.Build(),
-					Spec: privatev1.SecurityGroupSpec_builder{
-						VirtualNetwork: privatev1.VirtualNetworkLocalReference_builder{Id: vn.GetId()}.Build(),
-						Ingress: []*privatev1.SecurityRule{privatev1.SecurityRule_builder{
-							Protocol: privatev1.Protocol_PROTOCOL_ICMP, Ipv4Cidr: new("10.0.0.0/8"),
-						}.Build()},
-					}.Build(),
-				}.Build(),
-			}.Build())
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all",
-				"which also allows TCP and UDP traffic")
-
-			By("creating with protocol all, which is never gated")
-			group, err := publicCreate(ctx, []*publicv1.SecurityRule{all}, nil)
-			Expect(err).ToNot(HaveOccurred())
-			ndSetSecurityGroupStatus(ctx, c, group.GetId(), privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, "")
-
-			By("updating the READY SecurityGroup to add an icmp rule")
-			_, err = publicUpdate(ctx, group.GetId(), []*publicv1.SecurityRule{all, icmp}, nil)
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported", "use protocol all",
-				"which also allows TCP and UDP traffic")
-			response, err := c.securityGroups.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{Id: group.GetId()}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			Expect(response.GetObject().GetSpec().GetIngress()).To(HaveLen(1), "SecurityGroup: %s",
-				ndText(response.GetObject()))
-			Expect(response.GetObject().GetStatus().GetMessage()).ToNot(Equal("Updating"))
-		})
-
-	It("TC-SG-ICMP-02 keeps a stored icmp rule readable and replaceable after the capability goes away",
-		func(ctx context.Context) {
-			ndSetSecurityGroupICMP(ctx, c, new(true))
 			icmp := ndPublicRule(publicv1.Protocol_PROTOCOL_ICMP, "10.0.0.0/8", 0, 0)
 			group, err := publicCreate(ctx, []*publicv1.SecurityRule{icmp}, nil)
 			Expect(err).ToNot(HaveOccurred())
-			ndSetSecurityGroupStatus(ctx, c, group.GetId(), privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED,
-				"icmp is not supported")
-			ndSetSecurityGroupICMP(ctx, c, new(false))
-
-			By("reading the stored icmp rule")
-			response, err := c.securityGroups.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{Id: group.GetId()}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			Expect(response.GetObject().GetSpec().GetIngress()[0].GetProtocol()).
-				To(Equal(privatev1.Protocol_PROTOCOL_ICMP))
-			before := proto.Clone(response.GetObject().GetSpec()).(*privatev1.SecurityGroupSpec)
-
-			By("rejecting an update that keeps the icmp rule")
-			_, err = publicUpdate(ctx, group.GetId(), []*publicv1.SecurityRule{icmp}, nil)
-			ndExpectCode(err, grpccodes.InvalidArgument, "protocol icmp is not supported",
-				"which also allows TCP and UDP traffic")
-			response, err = c.securityGroups.Get(ctx, privatev1.SecurityGroupsGetRequest_builder{Id: group.GetId()}.Build())
-			Expect(err).ToNot(HaveOccurred())
-			Expect(response.GetObject().GetStatus().GetState()).
-				To(Equal(privatev1.SecurityGroupState_SECURITY_GROUP_STATE_FAILED))
-			Expect(proto.Equal(response.GetObject().GetSpec(), before)).To(BeTrue(),
-				"the rejected update changed the stored rules: %s", ndText(response.GetObject()))
-
-			By("accepting an update that replaces it with protocol all")
-			_, err = publicUpdate(ctx, group.GetId(), []*publicv1.SecurityRule{
-				ndPublicRule(publicv1.Protocol_PROTOCOL_ALL, "10.0.0.0/8", 0, 0)}, nil)
-			Expect(err).ToNot(HaveOccurred())
-		})
-
-	It("TC-SG-ICMP-03 accepts icmp with the capability", func(ctx context.Context) {
-		ndSetSecurityGroupICMP(ctx, c, new(true))
-		icmp := ndPublicRule(publicv1.Protocol_PROTOCOL_ICMP, "10.0.0.0/8", 0, 0)
-		group, err := publicCreate(ctx, []*publicv1.SecurityRule{icmp}, nil)
-		Expect(err).ToNot(HaveOccurred())
-		ndSetSecurityGroupStatus(ctx, c, group.GetId(), privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY, "")
-		_, err = publicUpdate(ctx, group.GetId(), nil, []*publicv1.SecurityRule{icmp})
-		Expect(err).ToNot(HaveOccurred())
-	})
-
-	It("TC-SG-ICMP-04 accepts icmp when no capability is recorded and provider networking is disabled",
-		func(ctx context.Context) {
-			ndSkipIfProviderNetworkingEnabled(ctx, "storing icmp rules without a recorded capability")
-			ndSetSecurityGroupICMP(ctx, c, nil)
-			_, err := publicCreate(ctx, []*publicv1.SecurityRule{
-				ndPublicRule(publicv1.Protocol_PROTOCOL_ICMP, "10.0.0.0/8", 0, 0)}, nil)
+			ndSetSecurityGroupStatus(ctx, c, group.GetId(), privatev1.SecurityGroupState_SECURITY_GROUP_STATE_READY,
+				"")
+			_, err = publicUpdate(ctx, group.GetId(), nil, []*publicv1.SecurityRule{icmp})
 			Expect(err).ToNot(HaveOccurred())
 		})
 
@@ -1221,7 +904,6 @@ var _ = Describe("Networking design: provider networking disabled", Label("netwo
 
 	BeforeEach(func(ctx context.Context) {
 		c = newNDClients()
-		ndReadyNetworkClass(ctx, c)
 	})
 
 	It("TC-CAP-01 reports networking_provisioning_enabled as deployed, only in the private capabilities",
@@ -1424,13 +1106,12 @@ var _ = Describe("Networking design: default networking", Label("networking-desi
 
 	BeforeEach(func(ctx context.Context) {
 		c = newNDClients()
-		ndReadyNetworkClass(ctx, c)
 	})
 
 	It("TC-DN-01 creates the defaults in order and reports DefaultNetworkingReady with provider networking disabled",
 		func(ctx context.Context) {
 			ndSkipIfProviderNetworkingEnabled(ctx, "TC-DN-01")
-			nc := ndSingletonNetworkClass(ctx, c)
+			defaults := ndNetworkingSettings(ctx).Defaults
 			tenantID, tenantName := ndCreateTenant(ctx, c)
 
 			By("waiting for the default VirtualNetwork, created first")
@@ -1446,7 +1127,7 @@ var _ = Describe("Networking design: default networking", Label("networking-desi
 			}, ndTimeout, ndPoll).Should(Succeed())
 			ndLog("Default VirtualNetwork", vn)
 			Expect(vn.GetMetadata().GetCreator()).To(Equal("system"))
-			Expect(vn.GetSpec().GetIpv4Cidr()).To(Equal(nc.GetSpec().GetDefaults().GetVirtualNetworkIpv4Cidr()))
+			Expect(vn.GetSpec().GetIpv4Cidr()).To(Equal(defaults.VirtualNetworkIPv4CIDR.String()))
 			ndWaitVirtualNetworkPlaced(ctx, c, vn.GetId())
 
 			By("checking DefaultNetworkingReady=False/ResourcesPending while the VirtualNetwork is PENDING")
@@ -1490,11 +1171,11 @@ var _ = Describe("Networking design: default networking", Label("networking-desi
 			}, ndTimeout, ndPoll).Should(Succeed())
 			ndLog("Default Subnet", subnet)
 			ndLog("Default SecurityGroup", group)
-			Expect(subnet.GetSpec().GetIpv4Cidr()).To(Equal(nc.GetSpec().GetDefaults().GetSubnetIpv4Cidr()))
+			Expect(subnet.GetSpec().GetIpv4Cidr()).To(Equal(defaults.SubnetIPv4CIDR.String()))
 			Expect(subnet.GetSpec().GetVirtualNetwork().GetId()).To(Equal(vn.GetId()))
 			Expect(group.GetSpec().GetVirtualNetwork().GetId()).To(Equal(vn.GetId()))
-			Expect(group.GetSpec().GetEgress()).To(HaveLen(len(nc.GetSpec().GetDefaults().GetEgressRules())))
-			Expect(group.GetSpec().GetIngress()).To(HaveLen(len(nc.GetSpec().GetDefaults().GetIngressRules())))
+			Expect(group.GetSpec().GetEgress()).To(HaveLen(len(defaults.EgressRules)))
+			Expect(group.GetSpec().GetIngress()).To(HaveLen(len(defaults.IngressRules)))
 
 			By("checking that no default ExternalIP or NATGateway exists with provider networking disabled")
 			ips, err := c.externalIPs.List(ctx, privatev1.ExternalIPsListRequest_builder{Filter: &tenantFilter}.Build())
@@ -1529,7 +1210,6 @@ var _ = Describe("Networking design: default networking", Label("networking-desi
 	It("TC-DN-02 rejects a second Subnet while the default Subnet is PENDING",
 		func(ctx context.Context) {
 			_, tenantName := ndCreateTenant(ctx, c)
-			nc := ndSingletonNetworkClass(ctx, c)
 
 			var vn *privatev1.VirtualNetwork
 			Eventually(func(g Gomega) {
@@ -1554,7 +1234,7 @@ var _ = Describe("Networking design: default networking", Label("networking-desi
 			}, ndTimeout, ndPoll).Should(Succeed())
 
 			// A /24 of the default VirtualNetwork outside the default Subnet.
-			defaultVNPrefix := netip.MustParsePrefix(nc.GetSpec().GetDefaults().GetVirtualNetworkIpv4Cidr())
+			defaultVNPrefix := ndNetworkingSettings(ctx).Defaults.VirtualNetworkIPv4CIDR
 			defaultSubnetPrefix := netip.MustParsePrefix(defaultSubnet.GetSpec().GetIpv4Cidr())
 			secondAddr := defaultVNPrefix.Addr().As4()
 			secondAddr[2] = 0xf0

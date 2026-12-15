@@ -43,6 +43,7 @@ const VirtualNetworkTable = ({
   const columnLabels = useMemo(
     () => ({
       name: t('Name'),
+      tenant: t('Tenant'),
       status: t('Status'),
       ipV4cidr: t('IPv4 CIDR'),
       subnets: t('Subnets'),
@@ -58,6 +59,7 @@ const VirtualNetworkTable = ({
       <Thead>
         <Tr>
           <Th>{columnLabels.name}</Th>
+          <Th>{columnLabels.tenant}</Th>
           <Th>{columnLabels.status}</Th>
           <Th>{columnLabels.ipV4cidr}</Th>
           <Th>{columnLabels.subnets}</Th>
@@ -76,6 +78,7 @@ const VirtualNetworkTable = ({
                 detailsUrl={`/networking/virtual-networks/${vn.id}`}
               />
             </Td>
+            <Td dataLabel={columnLabels.tenant}>{vn.metadata?.tenant || '—'}</Td>
             <Td dataLabel={columnLabels.status}>
               <VirtualNetworkStatusLabel state={vn.status?.state} />
             </Td>

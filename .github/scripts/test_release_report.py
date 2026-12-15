@@ -77,6 +77,11 @@ def test_load_rc_rejects_a_bad_sha(tmp_path: Path) -> None:
         release_report.load_rc(_write(tmp_path, {**VALID, "sha": "short"}))
 
 
+def test_load_rc_rejects_a_non_string_tier(tmp_path: Path) -> None:
+    with pytest.raises(release_report.ReportError, match="tier"):
+        release_report.load_rc(_write(tmp_path, {**_rc(), "tier": 7}))
+
+
 def test_conclusion_mapping() -> None:
     assert release_report.conclusion_to_status("success") == "passed"
     assert release_report.conclusion_to_status("failure") == "failed"
@@ -672,3 +677,130 @@ def test_render_comment_from_producer_output() -> None:
     assert "[x] Backend QE validation" in rendered
     assert "[~] Blocking defects" in rendered
     assert "DRAFT: ready" in rendered
+
+
+def test_collect_writes_runs(tmp_path: Path) -> None:
+    out = tmp_path / "runs.json"
+    release_report.collect(
+        ["vmaas=success", "bmaas=failure"], "https://x/run", out
+    )
+    data = json.loads(out.read_text())
+    assert data["runs"][0] == {
+        "suite": "vmaas",
+        "conclusion": "success",
+        "run_url": "https://x/run",
+    }
+
+
+def test_collect_strips_whitespace(tmp_path: Path) -> None:
+    out = tmp_path / "runs.json"
+    release_report.collect([" vmaas = success "], "", out)
+    data = json.loads(out.read_text())
+    assert data["runs"][0]["suite"] == "vmaas"
+    assert data["runs"][0]["conclusion"] == "success"
+
+
+def test_collect_rejects_a_bad_suite_argument(tmp_path: Path) -> None:
+    with pytest.raises(release_report.ReportError, match="name=conclusion"):
+        release_report.collect(["vmaas"], "", tmp_path / "runs.json")
+
+
+def test_collect_rejects_an_empty_suite_name(tmp_path: Path) -> None:
+    with pytest.raises(release_report.ReportError, match="name=conclusion"):
+        release_report.collect(["=success"], "", tmp_path / "runs.json")
+
+
+def test_collect_rejects_an_unsupported_suite(tmp_path: Path) -> None:
+    with pytest.raises(release_report.ReportError, match="unsupported suite: netris"):
+        release_report.collect(["netris=success"], "", tmp_path / "runs.json")
+
+
+def test_collect_rejects_an_unsupported_conclusion(tmp_path: Path) -> None:
+    with pytest.raises(release_report.ReportError, match="unsupported conclusion: sucess"):
+        release_report.collect(["vmaas=sucess"], "", tmp_path / "runs.json")
+
+
+def test_collect_rejects_a_duplicate_suite(tmp_path: Path) -> None:
+    with pytest.raises(release_report.ReportError, match="duplicate suite: vmaas"):
+        release_report.collect(
+            ["vmaas=success", "vmaas=failure"], "", tmp_path / "runs.json"
+        )
+
+
+def test_build_report_contains_every_section() -> None:
+    rc = _rc()
+    suites = [
+        release_report.SuiteResult("vmaas", "passed", run_url="https://x/1"),
+        release_report.SuiteResult("caas", "passed", run_url="https://x/2"),
+        release_report.SuiteResult("bmaas", "passed", run_url="https://x/3"),
+    ]
+    report = release_report.build_report(rc, suites, [])
+    assert report["schema_version"] == 1
+    assert {"release_candidate", "suites", "failures", "checklist", "recommendation"} <= report.keys()
+    assert report["suites"][0]["suite"] == "vmaas"
+
+
+def test_main_builds_the_bundle(tmp_path: Path) -> None:
+    rc_path = tmp_path / "rc.json"
+    rc_path.write_text(json.dumps(_rc()))
+    runs_path = tmp_path / "runs.json"
+    runs_path.write_text(
+        json.dumps(
+            {
+                "runs": [
+                    {"suite": "vmaas", "conclusion": "success", "run_url": "https://x/1"},
+                    {"suite": "caas", "conclusion": "success", "run_url": "https://x/2"},
+                    {"suite": "bmaas", "conclusion": "failure", "run_url": "https://x/3"},
+                ]
+            }
+        )
+    )
+    out = tmp_path / "out"
+    code = release_report.main(
+        ["build", "--rc", str(rc_path), "--runs", str(runs_path), "--out", str(out)]
+    )
+    assert code == 0
+    report = json.loads((out / "release-report.json").read_text())
+    assert report["recommendation"]["value"] == "not_ready"
+    assert "DRAFT: not_ready" in (out / "jira-comment.md").read_text()
+
+
+def test_main_returns_one_for_a_missing_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = release_report.main(
+        [
+            "build",
+            "--rc",
+            str(tmp_path / "missing.json"),
+            "--runs",
+            str(tmp_path / "runs.json"),
+            "--out",
+            str(tmp_path / "out"),
+        ]
+    )
+    assert code == 1
+    assert capsys.readouterr().err.startswith("release-report:")
+
+
+def test_main_rejects_a_scalar_failures_file(tmp_path: Path) -> None:
+    rc_path = tmp_path / "rc.json"
+    rc_path.write_text(json.dumps(_rc()))
+    runs_path = tmp_path / "runs.json"
+    runs_path.write_text(json.dumps({"runs": []}))
+    failures_path = tmp_path / "failures.json"
+    failures_path.write_text("5")
+    code = release_report.main(
+        [
+            "build",
+            "--rc",
+            str(rc_path),
+            "--runs",
+            str(runs_path),
+            "--failures",
+            str(failures_path),
+            "--out",
+            str(tmp_path / "out"),
+        ]
+    )
+    assert code == 1

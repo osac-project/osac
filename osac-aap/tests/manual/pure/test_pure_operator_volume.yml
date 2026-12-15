@@ -1,0 +1,544 @@
+---
+# Manual test: operator -> Pure vendor controller, real Realm, no fulfillment.
+#
+# Exercises the production provisioning path that fulfillment normally drives,
+# with the fulfillment-service and the Volume API deliberately left out:
+#
+#   Volume CR (status.provider=pure, status.protocol=NFS)
+#     -> VolumeReconciler
+#     -> PureVendorProvisioner (reads pure-tenant-config-<tenant>)
+#     -> per-tenant Portworx controller (csi_controller_endpoint)
+#     -> filesystem in the tenant's real FlashBlade Realm
+#
+# No fulfillment-service, no Volume API, no OSAC CSI driver and no PVC are
+# involved. The Volume CR is created directly and its status is stamped by
+# hand, because fulfillment-service normally does that in a separate
+# Status().Update() before the operator provisions.
+#
+# Single-namespace model: the operator, the realm pool and the per-tenant hub
+# Secrets live in one namespace. The operator chart resolves
+# OSAC_STORAGE_CONFIG_NAMESPACE from the operator's own pod namespace, and the
+# per-tenant NetworkPolicy in osac-csi-backends only admits osac-csi plus that
+# config namespace, so splitting the two silently turns every dial into a
+# timeout.
+#
+# Prerequisite: the tenant is onboarded (Realm claimed, per-tenant controller
+# running, hub Secret present). This playbook imports test_pure_setup.yml,
+# which is idempotent, so one command runs the whole flow. Both plays read
+# OSAC_STORAGE_CONFIG_NAMESPACE, so the setup writes its Secrets to the same
+# namespace the operator reads them from.
+#
+# Requirements:
+#   - OSAC_STORAGE_CONFIG_NAMESPACE exported with the operator namespace
+#   - Realm pool ConfigMap pure-realm-pool in that namespace
+#   - An operator image that contains PureVendorProvisioner (this branch)
+#   - kubectl on the control host
+
+- name: Onboard the tenant through the production setup play
+  import_playbook: test_pure_setup.yml
+
+- name: Operator -> Pure vendor controller with a real Realm
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    pure_operator_namespace: >-
+      {{ lookup('env', 'OSAC_STORAGE_CONFIG_NAMESPACE')
+         | default('osac-system', true) }}
+    # Single-namespace model: the operator runs where its Secrets live, so
+    # this is not a separate knob.
+    pure_operator_operator_namespace: "{{ pure_operator_namespace }}"
+    pure_operator_tenant: test-pure-tenant
+    pure_operator_backends_namespace: osac-csi-backends
+    pure_operator_operator_deployment: osac-operator
+    pure_operator_operator_container: manager
+
+    # Enable the Pure route on the operator. Only OSAC_VENDOR_CONTROLLERS is
+    # rewritten; the config namespace stays as the chart sets it. Set to false
+    # when the operator chart already enables vendorControllers.pure.
+    pure_operator_configure: true
+
+    # The Portworx Pure driver refuses any CreateVolume that does not name a
+    # PersistentVolumeClaim it can read with its own kube client, and it runs on
+    # the hub while the claim for a CLaaS volume lives on the guest. Until that
+    # coupling is resolved, this test records the limitation as expected
+    # behaviour: provisioning must fail with the driver's claim error, and
+    # nothing is created on the backend. Flip to false once the operator can
+    # provision without a hub-side claim; the test then requires a Ready Volume
+    # and a real filesystem in the Realm.
+    pure_operator_expect_claim_limitation: true
+
+    pure_operator_volume_name: pure-op-volume
+    pure_operator_tier: default
+    pure_operator_size_gib: 1
+    pure_operator_access_mode: ReadWriteOnce
+
+    pure_operator_fb_api_version: "2.21"
+    pure_operator_validate_certs: false
+    pure_operator_wait_retries: 30
+    pure_operator_wait_delay: 2
+
+  tasks:
+    - name: Read the tenant hub Secret written by setup
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "pure-tenant-config-{{ pure_operator_tenant }}"
+        namespace: "{{ pure_operator_namespace }}"
+      register: _pure_operator_hub_secret
+      no_log: true
+
+    - name: Fail when the tenant has not been onboarded
+      ansible.builtin.assert:
+        that:
+          - _pure_operator_hub_secret.resources | length == 1
+        fail_msg: >-
+          Hub Secret pure-tenant-config-{{ pure_operator_tenant }} not found in
+          {{ pure_operator_namespace }}. Run test_pure_setup.yml with the same
+          OSAC_STORAGE_CONFIG_NAMESPACE first.
+        quiet: true
+
+    - name: Record the tenant Realm and controller endpoint
+      ansible.builtin.set_fact:
+        _pure_operator_realm: >-
+          {{ _pure_operator_hub_secret.resources[0].data.realm_name | b64decode }}
+        _pure_operator_mgmt_endpoint: >-
+          {{ _pure_operator_hub_secret.resources[0].data.mgmt_endpoint | b64decode }}
+        _pure_operator_api_token: >-
+          {{ _pure_operator_hub_secret.resources[0].data.api_token | b64decode }}
+        _pure_operator_controller_endpoint: >-
+          {{ _pure_operator_hub_secret.resources[0].data.csi_controller_endpoint | b64decode }}
+      no_log: true
+
+    - name: Assert the hub Secret carries every field the operator reads
+      ansible.builtin.assert:
+        that:
+          - _pure_operator_realm | length > 0
+          - _pure_operator_mgmt_endpoint | length > 0
+          - _pure_operator_api_token | length > 0
+          - _pure_operator_controller_endpoint | length > 0
+        fail_msg: >-
+          Hub Secret pure-tenant-config-{{ pure_operator_tenant }} is missing
+          realm_name, mgmt_endpoint, api_token or csi_controller_endpoint.
+        quiet: true
+      no_log: true
+
+    - name: Show the tenant Realm and controller endpoint
+      ansible.builtin.debug:
+        msg:
+          - "Tenant: {{ pure_operator_tenant }}"
+          - "Namespace: {{ pure_operator_namespace }}"
+          - "Realm: {{ _pure_operator_realm }}"
+          - "Controller endpoint: {{ _pure_operator_controller_endpoint }}"
+
+    - name: Read the per-tenant Portworx controller Deployment
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        namespace: "{{ pure_operator_backends_namespace }}"
+        label_selectors:
+          - "osac.openshift.io/tenant={{ pure_operator_tenant }}"
+          - "osac.openshift.io/storage-provider=pure"
+      register: _pure_operator_controllers
+
+    - name: Fail when the per-tenant controller is not running
+      ansible.builtin.assert:
+        that:
+          - _pure_operator_controllers.resources | length == 1
+          - _pure_operator_controllers.resources[0].status.availableReplicas | default(0) | int == 1
+        fail_msg: >-
+          No available per-tenant Portworx controller for tenant
+          {{ pure_operator_tenant }} in {{ pure_operator_backends_namespace }}.
+          Re-run test_pure_setup.yml.
+        quiet: true
+
+    # ------------------------------------------------------------------
+    # Operator placement and configuration. The play never assumes where the
+    # operator runs: it locates the Deployment, then requires that the
+    # namespace the operator reads storage Secrets from is the one this play
+    # uses. That is the invariant the per-tenant NetworkPolicy depends on.
+    # ------------------------------------------------------------------
+    - name: Read the operator Deployment
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: "{{ pure_operator_operator_deployment }}"
+        namespace: "{{ pure_operator_operator_namespace }}"
+      register: _pure_operator_deploy
+
+    - name: Fail when the operator Deployment is missing
+      ansible.builtin.assert:
+        that:
+          - _pure_operator_deploy.resources | length == 1
+        fail_msg: >-
+          Expected Deployment {{ pure_operator_operator_deployment }} in
+          {{ pure_operator_operator_namespace }}, found
+          {{ _pure_operator_deploy.resources | default([]) | length }}.
+          Export OSAC_STORAGE_CONFIG_NAMESPACE with the namespace the operator
+          runs in.
+        quiet: true
+
+    - name: Record the operator namespace and container env
+      ansible.builtin.set_fact:
+        _pure_operator_operator_namespace: >-
+          {{ _pure_operator_deploy.resources[0].metadata.namespace }}
+        _pure_operator_env: >-
+          {{ _pure_operator_deploy.resources[0].spec.template.spec.containers
+             | selectattr('name', 'equalto', pure_operator_operator_container)
+             | map(attribute='env') | first | default([], true) }}
+
+    - name: Read the operator env entries this play depends on
+      ansible.builtin.set_fact:
+        _pure_operator_vc_entry: >-
+          {{ _pure_operator_env
+             | selectattr('name', 'equalto', 'OSAC_VENDOR_CONTROLLERS')
+             | list | first | default({}, true) }}
+        _pure_operator_cns_entry: >-
+          {{ _pure_operator_env
+             | selectattr('name', 'equalto', 'OSAC_STORAGE_CONFIG_NAMESPACE')
+             | list | first | default({}, true) }}
+
+    - name: Resolve the namespace the operator reads storage Secrets from
+      # The chart sets this as a fieldRef to the pod namespace. A literal value
+      # wins when present; an unset variable falls back to the binary default.
+      ansible.builtin.set_fact:
+        _pure_operator_config_namespace_current: >-
+          {%- set entry = _pure_operator_cns_entry -%}
+          {%- if entry.value is defined and entry.value -%}
+          {{ entry.value }}
+          {%- elif (entry.valueFrom | default({}, true)).fieldRef.fieldPath
+                   | default('') == 'metadata.namespace' -%}
+          {{ _pure_operator_operator_namespace }}
+          {%- else -%}
+          osac-system
+          {%- endif -%}
+
+    - name: Assert the operator and this play share one namespace
+      ansible.builtin.assert:
+        that:
+          - _pure_operator_config_namespace_current == pure_operator_namespace
+        fail_msg: >-
+          The operator in {{ _pure_operator_operator_namespace }} reads storage
+          Secrets from {{ _pure_operator_config_namespace_current }}, but this
+          play uses {{ pure_operator_namespace }}. The per-tenant controller
+          NetworkPolicy only admits the operator's own (config) namespace, so a
+          split would time out. Export
+          OSAC_STORAGE_CONFIG_NAMESPACE={{ _pure_operator_operator_namespace }}
+          and re-run.
+        quiet: true
+
+    - name: Derive the vendor controller pairs other than pure
+      ansible.builtin.set_fact:
+        _pure_operator_vc_pairs: >-
+          {{ ((_pure_operator_vc_entry.value | default('')).split(',')
+              | map('trim') | reject('equalto', '') | reject('match', '^pure=')
+              | list) }}
+
+    - name: Build the desired vendor controller list including pure
+      ansible.builtin.set_fact:
+        _pure_operator_vendor_controllers: >-
+          {{ (_pure_operator_vc_pairs + ['pure=none']) | join(',') }}
+
+    - name: Record whether the operator already registers the Pure route
+      ansible.builtin.set_fact:
+        _pure_operator_env_current: >-
+          {{ (_pure_operator_vc_entry.value | default(''))
+             == _pure_operator_vendor_controllers }}
+
+    - name: Enable the Pure route on the operator
+      when:
+        - pure_operator_configure | bool
+        - not (_pure_operator_env_current | bool)
+      block:
+        - name: Set OSAC_VENDOR_CONTROLLERS on the operator
+          ansible.builtin.command:
+            cmd: >-
+              kubectl -n {{ _pure_operator_operator_namespace }}
+              set env deploy/{{ pure_operator_operator_deployment }}
+              OSAC_VENDOR_CONTROLLERS={{ _pure_operator_vendor_controllers }}
+          register: _pure_operator_set_env
+          changed_when: "'updated' in _pure_operator_set_env.stdout"
+
+        - name: Wait for the operator rollout
+          ansible.builtin.command:
+            cmd: >-
+              kubectl -n {{ _pure_operator_operator_namespace }}
+              rollout status deploy/{{ pure_operator_operator_deployment }}
+              --timeout=180s
+          changed_when: false
+
+    - name: Re-read the operator Deployment after configuration
+      when: pure_operator_configure | bool
+      kubernetes.core.k8s_info:
+        api_version: apps/v1
+        kind: Deployment
+        name: "{{ pure_operator_operator_deployment }}"
+        namespace: "{{ _pure_operator_operator_namespace }}"
+      register: _pure_operator_deploy_after
+
+    - name: Record the live operator vendor controller pairs
+      when: pure_operator_configure | bool
+      ansible.builtin.set_fact:
+        _pure_operator_live_vendors: >-
+          {{ ((_pure_operator_deploy_after.resources[0].spec.template.spec.containers
+               | selectattr('name', 'equalto', pure_operator_operator_container)
+               | map(attribute='env') | first
+               | selectattr('name', 'equalto', 'OSAC_VENDOR_CONTROLLERS')
+               | map(attribute='value') | first | default('')).split(',')
+              | map('regex_replace', '=.*$', '') | map('trim') | list) }}
+
+    - name: Fail when the operator has no Pure route
+      ansible.builtin.assert:
+        that:
+          - _pure_operator_live_vendors is defined
+          - "'pure' in _pure_operator_live_vendors"
+        fail_msg: >-
+          The operator's OSAC_VENDOR_CONTROLLERS has no pure route, so volume
+          provisioning is disabled and the Volume would stay Progressing
+          forever. Set pure_operator_configure=true or enable
+          vendorControllers.pure in the operator chart.
+        quiet: true
+
+    # ------------------------------------------------------------------
+    # Volume CR: created directly, status stamped by hand, no fulfillment.
+    # ------------------------------------------------------------------
+    - name: Delete any leftover Volume from an earlier run
+      kubernetes.core.k8s:
+        state: absent
+        api_version: osac.openshift.io/v1alpha1
+        kind: Volume
+        namespace: "{{ _pure_operator_operator_namespace }}"
+        name: "{{ pure_operator_volume_name }}"
+
+    - name: Wait for the leftover Volume to disappear
+      kubernetes.core.k8s_info:
+        api_version: osac.openshift.io/v1alpha1
+        kind: Volume
+        namespace: "{{ _pure_operator_operator_namespace }}"
+        name: "{{ pure_operator_volume_name }}"
+      register: _pure_operator_leftover
+      until: _pure_operator_leftover.resources | length == 0
+      retries: "{{ pure_operator_wait_retries }}"
+      delay: "{{ pure_operator_wait_delay }}"
+
+    - name: Create the Volume CR
+      # kubectl keeps sizeGiB an integer; templating it through the k8s module
+      # would send a string and the CRD would reject the request.
+      ansible.builtin.command:
+        cmd: kubectl apply -f -
+        stdin: |
+          apiVersion: osac.openshift.io/v1alpha1
+          kind: Volume
+          metadata:
+            name: {{ pure_operator_volume_name }}
+            namespace: {{ _pure_operator_operator_namespace }}
+            labels:
+              app.kubernetes.io/managed-by: osac-aap-manual-test
+            annotations:
+              osac.openshift.io/tenant: {{ pure_operator_tenant }}
+          spec:
+            storageTier: {{ pure_operator_tier }}
+            sizeGiB: {{ pure_operator_size_gib }}
+            accessMode: {{ pure_operator_access_mode }}
+      register: _pure_operator_volume_created
+      changed_when: "'created' in _pure_operator_volume_created.stdout"
+
+    - name: Stamp status.provider and status.protocol
+      # fulfillment-service normally sets both in a separate Status().Update()
+      # right before the operator provisions; without them the reconciler just
+      # requeues and never calls the vendor controller.
+      ansible.builtin.command:
+        cmd: >-
+          kubectl -n {{ _pure_operator_operator_namespace }}
+          patch volume {{ pure_operator_volume_name }}
+          --subresource=status --type=merge
+          -p '{"status":{"provider":"pure","protocol":"NFS","phase":"Progressing"}}'
+      changed_when: true
+
+    - name: Wait for the Volume to reach Ready or Failed
+      kubernetes.core.k8s_info:
+        api_version: osac.openshift.io/v1alpha1
+        kind: Volume
+        namespace: "{{ _pure_operator_operator_namespace }}"
+        name: "{{ pure_operator_volume_name }}"
+      register: _pure_operator_volume_state
+      until: >-
+        (_pure_operator_volume_state.resources | default([]) | length == 1) and
+        (_pure_operator_volume_state.resources[0].status.phase | default(''))
+        in ['Ready', 'Failed']
+      retries: "{{ pure_operator_wait_retries }}"
+      delay: "{{ pure_operator_wait_delay }}"
+
+    - name: Record the final Volume status
+      ansible.builtin.set_fact:
+        _pure_operator_volume: "{{ _pure_operator_volume_state.resources[0] }}"
+
+    - name: Record the vendor error reported on the Volume
+      ansible.builtin.set_fact:
+        _pure_operator_vendor_error: >-
+          {{ _pure_operator_volume.status.conditions | default([])
+             | selectattr('type', 'equalto', 'VendorProvisioned')
+             | map(attribute='message') | first
+             | default('no VendorProvisioned condition') }}
+
+    - name: Record whether the vendor provisioned the volume
+      ansible.builtin.set_fact:
+        _pure_operator_provisioned: >-
+          {{ _pure_operator_volume.status.phase == 'Ready' }}
+
+    # Negative case: the driver's claim requirement is the documented blocker,
+    # so an identical failure is the pass condition. Anything else - unreachable
+    # controller, missing Secret, no Pure route - must still fail the run.
+    - name: Assert the Volume failed exactly at the driver's claim requirement
+      when: pure_operator_expect_claim_limitation | bool
+      ansible.builtin.assert:
+        that:
+          - _pure_operator_volume.status.phase == 'Failed'
+          - "'failed to get PVC' in _pure_operator_vendor_error"
+        fail_msg: >-
+          Expected Volume {{ pure_operator_volume_name }} to stop at the Pure
+          driver's claim requirement, but phase is
+          {{ _pure_operator_volume.status.phase }} with
+          "{{ _pure_operator_vendor_error }}". A different error means the
+          operator leg regressed; a Ready Volume means the limitation is gone,
+          so set pure_operator_expect_claim_limitation=false.
+        success_msg: >-
+          Expected limitation confirmed: the operator dialled the tenant
+          controller and the Pure driver rejected the request because it cannot
+          resolve the claim from the hub. Message:
+          "{{ _pure_operator_vendor_error }}"
+        quiet: true
+
+    - name: Fail when the Volume did not provision and no limitation was expected
+      when:
+        - not (pure_operator_expect_claim_limitation | bool)
+        - not (_pure_operator_provisioned | bool)
+      ansible.builtin.fail:
+        msg: >-
+          Volume {{ pure_operator_volume_name }} reached
+          {{ _pure_operator_volume.status.phase }}:
+          "{{ _pure_operator_vendor_error }}".
+          The message above is the vendor error; reason ProviderNotImplemented
+          additionally means the operator image does not contain
+          PureVendorProvisioner, so build and deploy the operator from this
+          branch.
+
+    - name: Show the provisioned Volume
+      ansible.builtin.debug:
+        msg:
+          - "Volume: {{ pure_operator_volume_name }} ({{ _pure_operator_operator_namespace }})"
+          - "Phase: {{ _pure_operator_volume.status.phase }}"
+          - "Provider: {{ _pure_operator_volume.status.provider }}"
+          - "Protocol: {{ _pure_operator_volume.status.protocol }}"
+          - "Vendor volume id: {{ _pure_operator_volume.status.vendorVolumeID | default('') }}"
+
+    # ------------------------------------------------------------------
+    # Verify on the FlashBlade that the filesystem landed in this Realm.
+    # The controller authenticates from its mounted Realm credential, so the
+    # filesystem is only visible under the tenant's own Realm token.
+    # ------------------------------------------------------------------
+    - name: Open a session on the tenant Realm
+      when: _pure_operator_provisioned | bool
+      ansible.builtin.uri:
+        url: "https://{{ _pure_operator_mgmt_endpoint }}/api/login"
+        method: POST
+        headers:
+          api-token: "{{ _pure_operator_api_token }}"
+        validate_certs: "{{ pure_operator_validate_certs | bool }}"
+        status_code: [200]
+      register: _pure_operator_login
+      no_log: true
+
+    - name: List the filesystems visible in the tenant Realm
+      when: _pure_operator_provisioned | bool
+      ansible.builtin.uri:
+        url: >-
+          https://{{ _pure_operator_mgmt_endpoint }}/api/{{ pure_operator_fb_api_version }}
+          /file-systems?limit=200
+        method: GET
+        headers:
+          x-auth-token: "{{ _pure_operator_login.x_auth_token }}"
+        validate_certs: "{{ pure_operator_validate_certs | bool }}"
+        status_code: [200]
+      register: _pure_operator_fs
+      no_log: true
+
+    - name: Find the filesystem created for the Volume
+      when: _pure_operator_provisioned | bool
+      ansible.builtin.set_fact:
+        _pure_operator_fs_hits: >-
+          {{ _pure_operator_fs.json['items'] | map(attribute='name')
+             | select('search', pure_operator_volume_name) | list }}
+
+    - name: Assert exactly one filesystem exists in the tenant Realm
+      when: _pure_operator_provisioned | bool
+      ansible.builtin.assert:
+        that:
+          - _pure_operator_fs_hits | length == 1
+        fail_msg: >-
+          Expected one filesystem matching {{ pure_operator_volume_name }} in
+          Realm {{ _pure_operator_realm }}, found {{ _pure_operator_fs_hits }}.
+        success_msg: >-
+          Volume {{ pure_operator_volume_name }} provisioned in Realm
+          {{ _pure_operator_realm }} as {{ _pure_operator_fs_hits[0] }}.
+        quiet: true
+
+    # ------------------------------------------------------------------
+    # Delete the Volume CR: the finalizer runs DeleteVolume against the same
+    # controller, and the filesystem must disappear from the Realm.
+    # ------------------------------------------------------------------
+    - name: Delete the Volume CR
+      kubernetes.core.k8s:
+        state: absent
+        api_version: osac.openshift.io/v1alpha1
+        kind: Volume
+        namespace: "{{ _pure_operator_operator_namespace }}"
+        name: "{{ pure_operator_volume_name }}"
+
+    - name: Wait for the Volume finalizer to finish
+      kubernetes.core.k8s_info:
+        api_version: osac.openshift.io/v1alpha1
+        kind: Volume
+        namespace: "{{ _pure_operator_operator_namespace }}"
+        name: "{{ pure_operator_volume_name }}"
+      register: _pure_operator_deleted
+      until: _pure_operator_deleted.resources | length == 0
+      retries: "{{ pure_operator_wait_retries }}"
+      delay: "{{ pure_operator_wait_delay }}"
+
+    - name: Wait for the filesystem to disappear from the Realm
+      when: _pure_operator_provisioned | bool
+      ansible.builtin.uri:
+        url: >-
+          https://{{ _pure_operator_mgmt_endpoint }}/api/{{ pure_operator_fb_api_version }}
+          /file-systems?limit=200
+        method: GET
+        headers:
+          x-auth-token: "{{ _pure_operator_login.x_auth_token }}"
+        validate_certs: "{{ pure_operator_validate_certs | bool }}"
+        status_code: [200]
+      register: _pure_operator_fs_after_delete
+      until: >-
+        _pure_operator_fs_after_delete.json['items'] | map(attribute='name')
+        | select('search', pure_operator_volume_name) | list | length == 0
+      retries: "{{ pure_operator_wait_retries }}"
+      delay: "{{ pure_operator_wait_delay }}"
+      no_log: true
+
+    - name: Report teardown result
+      ansible.builtin.debug:
+        msg: >-
+          {{ ('Volume ' ~ pure_operator_volume_name ~ ' deleted; no filesystem
+              matching it remains in Realm ' ~ _pure_operator_realm ~ '.')
+             if (_pure_operator_provisioned | bool)
+             else ('Volume ' ~ pure_operator_volume_name ~ ' deleted; nothing
+                   was provisioned in Realm ' ~ _pure_operator_realm ~ '.') }}
+
+    - name: Report the operator env value changed by this run
+      when: pure_operator_configure | bool
+      ansible.builtin.debug:
+        msg:
+          - "Captured before the run (restore by hand if needed):"
+          - "OSAC_VENDOR_CONTROLLERS={{ _pure_operator_vc_entry.value | default('<unset>') }}"
+          - "OSAC_STORAGE_CONFIG_NAMESPACE={{ _pure_operator_config_namespace_current }}
+             (not modified by this play)"

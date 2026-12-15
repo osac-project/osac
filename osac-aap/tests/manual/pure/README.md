@@ -2,6 +2,9 @@
 
 This directory contains manual test playbooks for Pure Storage FlashBlade integration with OSAC.
 
+Deployed VMaaS E2E coverage derived from these playbooks is documented in
+[Pure FlashBlade VMaaS E2E coverage](../../../../docs/testing/pure-vmaas-e2e-testplan.md).
+
 ## Overview
 
 The Pure Storage integration follows a **Realm pool** model where:
@@ -48,13 +51,23 @@ and the watched copy must agree.
 
 1. **Environment Variables:**
    ```bash
-   export OSAC_STORAGE_CONFIG_NAMESPACE="osac-system"
+   # Namespace that holds the realm pool and the per-tenant hub Secrets, and
+   # where the operator runs. The operator chart resolves its own
+   # OSAC_STORAGE_CONFIG_NAMESPACE from the pod namespace, and the per-tenant
+   # controller NetworkPolicy only admits osac-csi plus that namespace, so the
+   # two must match. `osac` is the install namespace on the kind cluster;
+   # standalone AAP deployments default to `osac-system`.
+   export OSAC_STORAGE_CONFIG_NAMESPACE="osac"
    export KUBECONFIG="${HOME}/.kube/config"
+   # The array certificate is not issued for the management IP, so tenant
+   # setup fails with HTTP -1 unless verification is off.
+   export PURE_VALIDATE_CERTS=false
    ```
 
 2. **Kubernetes Cluster:**
    - Cluster must be accessible (e.g., kind cluster `osac-test`)
-   - Namespace `osac-system` must exist
+   - The namespace in `OSAC_STORAGE_CONFIG_NAMESPACE` must exist; the
+     operator, when a test uses it, must run in that same namespace
 
 3. **Pure CSI Driver:**
    - For the role-driven tests below, install the OSAC CSI driver: the
@@ -285,6 +298,87 @@ ansible-playbook tests/manual/pure/test_flashblade_auth.yml
 
 ---
 
+### 5. Operator -> Vendor Controller Test (Real Realm)
+
+#### `test_pure_operator_volume.yml`
+Exercises the operator's provisioning path with no fulfillment-service and no
+Volume API. It imports `test_pure_setup.yml`, creates a `Volume` CR directly,
+stamps `status.provider: pure` / `status.protocol: NFS` (the
+fulfillment-service does that in production), and lets
+`PureVendorProvisioner` dial the per-tenant Portworx controller recorded in
+the hub Secret.
+
+```bash
+ansible-playbook tests/manual/pure/test_pure_operator_volume.yml
+```
+
+**Path under test:**
+
+`Volume` CR -> `VolumeReconciler` -> `PureVendorProvisioner` ->
+per-tenant `pure-csi-<hash>` controller in `osac-csi-backends` -> filesystem
+in the tenant's real Realm.
+
+**Not involved:** fulfillment-service, Volume API, OSAC CSI driver,
+`csi.osac.openshift.io` StorageClasses, PVCs, kubelet.
+
+**Prerequisites:**
+- `OSAC_STORAGE_CONFIG_NAMESPACE` exported with the operator's own namespace
+  (`osac` on the kind cluster); the realm pool `pure-realm-pool` and the realm
+  credential Secrets live there too
+- Realm pool `pure-realm-pool` in that namespace and at least one free Realm
+- An operator image built from this branch; it must contain
+  `PureVendorProvisioner`, which `ghcr.io/osac-project/osac-operator:latest`
+  from main does not
+- The play rewrites one operator env var when `pure_operator_configure=true`
+  (the default): `OSAC_VENDOR_CONTROLLERS` gains `pure=none`. It prints the
+  previous value for manual restoration and never reverts it itself.
+- It does not touch `OSAC_STORAGE_CONFIG_NAMESPACE`: instead it fails early
+  when the operator resolves a config namespace different from the exported
+  one, and it does not patch any NetworkPolicy.
+
+**Tests (current expectation):**
+- Hub Secret `pure-tenant-config-test-pure-tenant` carries every field the
+  operator reads
+- The operator and the storage config namespace are the same
+- The per-tenant controller is available
+- The operator registers the Pure route and dials that controller
+- The `Volume` reaches `Failed` with the vendor's claim error, and the play
+  asserts that exact message
+- Deleting the CR completes and leaves nothing behind on the backend
+
+**Expected limitation, not a test failure:**
+The Portworx Pure driver refuses a `CreateVolume` that does not name a
+`PersistentVolumeClaim` it can read with its own Kubernetes client. The
+per-tenant controller runs on the hub, while a CLaaS volume's claim lives on
+the guest cluster, so no such claim exists where the driver looks and the
+call fails with `failed to get PVC: resource name may not be empty`.
+`pure_operator_expect_claim_limitation` (default `true`) records this as
+expected behaviour and keeps the run green. The assertion still fails when
+the failure is a different one - unreachable controller, missing Secret, no
+Pure route - so a regression is not masked.
+
+Once the operator can provision without a hub-side claim, set
+`-e pure_operator_expect_claim_limitation=false`; the play then requires a
+`Ready` Volume and a real filesystem in the Realm, and additionally verifies
+`DeleteVolume` through the finalizer.
+
+**Output:**
+- Volume phase, provider, protocol and vendor volume id
+- On success, the filesystem name in the tenant Realm
+- On failure, the `VendorProvisioned` condition message;
+  `ProviderNotImplemented` additionally means the operator image lacks the
+  Pure provisioner
+
+**Notes:**
+- `spec.sizeGiB` is created through `kubectl apply` so it stays an integer.
+- The per-tenant controller needs its ClusterRole to grant `purevolumes` in
+  apiGroup `storage.purestorage.com` (as the `csi-backends` chart renders it).
+  An older ClusterRole using `purestorage.com` blocks `PureVolume` creation.
+- Cross-Realm isolation with two tenants and two Realms is covered separately
+  by `test_pure_realm_switch.yml`.
+
+---
+
 ## Complete Test Workflow
 
 ### Setup Flow
@@ -300,6 +394,10 @@ export PUREFB_URL="https://10.3.11.50"
 ansible-playbook playbook_osac_provision_pure_realms.yml \
   -e pure_realms_config_path="${PWD}/tests/manual/pure/realms.yaml" \
   -e fb_url="${PUREFB_URL}"
+
+# The `osac-system` namespace used below is the standalone-AAP default.
+# Substitute the value of OSAC_STORAGE_CONFIG_NAMESPACE when it differs (a
+# kind install with the OSAC operator runs in `osac`).
 
 # 2. Tenant onboarding
 ansible-playbook tests/manual/pure/test_pure_setup.yml
@@ -339,6 +437,14 @@ spec:
     persistentVolumeClaim:
       claimName: pure-test-pvc
 EOF
+```
+
+### Operator Path (No Fulfillment)
+
+```bash
+# Drive operator -> vendor controller against a real Realm.
+# Imports test_pure_setup.yml; needs no fulfillment-service and no Volume API.
+ansible-playbook tests/manual/pure/test_pure_operator_volume.yml
 ```
 
 ### Teardown Flow

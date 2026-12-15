@@ -12,7 +12,13 @@
   gather_facts: false
 
   vars:
-    test_namespace: osac-system
+    # Same single-namespace model as test_pure_operator_volume.yml: the
+    # operator reads storage Secrets from its own namespace, so the env
+    # var (the operator chart's OSAC_STORAGE_CONFIG_NAMESPACE) decides
+    # where the pool and the hub Secrets live.
+    test_namespace: >-
+      {{ lookup('env', 'OSAC_STORAGE_CONFIG_NAMESPACE')
+         | default('osac-system', true) }}
     test_backends_namespace: osac-csi-backends
     test_tenant: test-pure-tenant
     test_tenant_uid: test-uid-12345

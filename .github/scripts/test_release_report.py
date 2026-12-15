@@ -149,3 +149,138 @@ def test_parse_runs_rejects_a_non_string_conclusion(tmp_path: Path) -> None:
         release_report.parse_runs(
             _write_runs(tmp_path, {"runs": [{"suite": "vmaas", "conclusion": 1}]})
         )
+
+
+def _rc(tier: str = "full", required: list[str] | None = None) -> dict:
+    return {
+        "id": "0.6.0-rc1",
+        "version": "0.6.0",
+        "sha": "a" * 40,
+        "tier": tier,
+        "required_suites": required if required is not None else ["vmaas", "caas", "bmaas"],
+    }
+
+
+def test_derive_checklist_has_expected_items_and_labels() -> None:
+    items = release_report.derive_checklist(_rc(), [], [])
+    assert [item["id"] for item in items] == ["backend_qe", "ui_qe", "critical_regression"]
+    assert [item["label"] for item in items] == [
+        "Backend QE validation",
+        "UI QE validation",
+        "Critical regression scenarios passed",
+    ]
+
+
+def test_backend_check_satisfied_when_all_required_pass() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed", run_url="https://x/1"),
+        release_report.SuiteResult("caas", "passed", run_url="https://x/2"),
+        release_report.SuiteResult("bmaas", "passed", run_url="https://x/3"),
+    ]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), suites, [])}
+    assert items["backend_qe"]["state"] == "satisfied"
+    assert items["backend_qe"]["note"] == ""
+    assert items["backend_qe"]["evidence"] == ["https://x/1", "https://x/2", "https://x/3"]
+
+
+def test_backend_check_unsatisfied_when_one_fails() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed"),
+        release_report.SuiteResult("caas", "passed"),
+        release_report.SuiteResult("bmaas", "failed"),
+    ]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), suites, [])}
+    assert items["backend_qe"]["state"] == "unsatisfied"
+    assert "bmaas (failed)" in items["backend_qe"]["note"]
+
+
+def test_backend_check_names_a_missing_suite() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed"),
+        release_report.SuiteResult("caas", "passed"),
+    ]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), suites, [])}
+    assert items["backend_qe"]["state"] == "unsatisfied"
+    assert items["backend_qe"]["note"] == "no run for: bmaas"
+
+
+def test_backend_check_distinguishes_not_run() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed"),
+        release_report.SuiteResult("caas", "passed"),
+        release_report.SuiteResult("bmaas", "not_run"),
+    ]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), suites, [])}
+    assert "bmaas (not_run)" in items["backend_qe"]["note"]
+
+
+def test_backend_check_respects_declared_suites() -> None:
+    suites = [release_report.SuiteResult("vmaas", "passed")]
+    items = {
+        item["id"]: item
+        for item in release_report.derive_checklist(_rc(required=["vmaas"]), suites, [])
+    }
+    assert items["backend_qe"]["state"] == "satisfied"
+
+
+def test_unsupported_required_suite_is_rejected() -> None:
+    with pytest.raises(release_report.ReportError, match="unsupported required suites: netris"):
+        release_report.derive_checklist(_rc(required=["vmaas", "netris"]), [], [])
+
+
+def test_regression_check_requires_full_tier() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed"),
+        release_report.SuiteResult("caas", "passed"),
+        release_report.SuiteResult("bmaas", "passed"),
+    ]
+    items = {
+        item["id"]: item
+        for item in release_report.derive_checklist(_rc(tier="sanity"), suites, [])
+    }
+    assert items["critical_regression"]["state"] == "unsatisfied"
+    assert "sanity" in items["critical_regression"]["note"]
+
+
+def test_regression_note_names_the_absent_tier() -> None:
+    rc = _rc()
+    del rc["tier"]
+    items = {item["id"]: item for item in release_report.derive_checklist(rc, [], [])}
+    assert "unset" in items["critical_regression"]["note"]
+
+
+def test_regression_check_satisfied_on_full_tier() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed"),
+        release_report.SuiteResult("caas", "passed"),
+        release_report.SuiteResult("bmaas", "passed"),
+    ]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), suites, [])}
+    assert items["critical_regression"]["state"] == "satisfied"
+    assert "inferred" in items["critical_regression"]["note"]
+
+
+def test_regression_check_unsatisfied_on_product_failure() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed"),
+        release_report.SuiteResult("caas", "passed"),
+        release_report.SuiteResult("bmaas", "passed"),
+    ]
+    failures = [{"suite": "vmaas", "name": "x", "classification": "product"}]
+    items = {
+        item["id"]: item
+        for item in release_report.derive_checklist(_rc(), suites, failures)
+    }
+    assert items["critical_regression"]["state"] == "unsatisfied"
+    assert "product failures" in items["critical_regression"]["note"]
+
+
+def test_ui_is_not_applicable_when_not_required() -> None:
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), [], [])}
+    assert items["ui_qe"]["state"] == "not_applicable"
+
+
+def test_ui_is_unsatisfied_when_required_but_absent() -> None:
+    rc = _rc(required=["vmaas", "caas", "bmaas", "ui"])
+    items = {item["id"]: item for item in release_report.derive_checklist(rc, [], [])}
+    assert items["ui_qe"]["state"] == "unsatisfied"

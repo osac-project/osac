@@ -15,6 +15,17 @@ from typing import Any
 SCHEMA_VERSION = 1
 RC_KEYS = ("id", "version", "sha", "required_suites")
 SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
+SATISFIED = "satisfied"
+UNSATISFIED = "unsatisfied"
+NOT_APPLICABLE = "not_applicable"
+
+CHECK_LABELS = {
+    "backend_qe": "Backend QE validation",
+    "ui_qe": "UI QE validation",
+    "critical_regression": "Critical regression scenarios passed",
+}
+BACKEND_SUITES = ("vmaas", "caas", "bmaas")
+SUPPORTED_SUITES = frozenset((*BACKEND_SUITES, "ui"))
 
 
 class ReportError(Exception):
@@ -121,3 +132,85 @@ def parse_runs(path: Path) -> list[SuiteResult]:
             )
         )
     return results
+
+
+def _state_for_suites(
+    required: tuple[str, ...], by_suite: dict[str, SuiteResult]
+) -> tuple[str, str]:
+    missing = [name for name in required if name not in by_suite]
+    if missing:
+        return UNSATISFIED, "no run for: " + ", ".join(missing)
+    failed = [name for name in required if by_suite[name].status != PASSED]
+    if failed:
+        detail = ", ".join(f"{name} ({by_suite[name].status})" for name in failed)
+        return UNSATISFIED, "did not pass: " + detail
+    return SATISFIED, ""
+
+
+def _item(
+    check_id: str, state: str, note: str, evidence: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    return {
+        "id": check_id,
+        "label": CHECK_LABELS[check_id],
+        "state": state,
+        "note": note,
+        "evidence": list(evidence),
+    }
+
+
+def derive_checklist(
+    rc: dict[str, Any], suites: list[SuiteResult], failures: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Turn suite results into the release sign-off checklist.
+
+    Regression is inferred: the e2e workflows report a tier, not per-scenario
+    results, so `critical_regression` requires tier "full", passing backend
+    suites, and no product-classified failure.
+    """
+    declared = list(rc["required_suites"])
+    unknown = sorted(set(declared) - SUPPORTED_SUITES)
+    if unknown:
+        raise ReportError("unsupported required suites: " + ", ".join(unknown))
+
+    by_suite = {suite.suite: suite for suite in suites}
+    backend_required = tuple(name for name in BACKEND_SUITES if name in declared)
+    items: list[dict[str, Any]] = []
+
+    if backend_required:
+        state, note = _state_for_suites(backend_required, by_suite)
+    else:
+        state, note = NOT_APPLICABLE, "no backend suite is required"
+    evidence = tuple(
+        by_suite[name].run_url
+        for name in backend_required
+        if name in by_suite and by_suite[name].run_url
+    )
+    items.append(_item("backend_qe", state, note, evidence))
+
+    if "ui" in declared:
+        state, note = _state_for_suites(("ui",), by_suite)
+    else:
+        state, note = NOT_APPLICABLE, "UI is not required for this candidate"
+    items.append(_item("ui_qe", state, note))
+
+    tier = rc.get("tier")
+    if tier != "full":
+        state = UNSATISFIED
+        note = f"candidate ran tier {tier or 'unset'}, not full"
+    elif not backend_required:
+        state, note = NOT_APPLICABLE, "no backend suite is required"
+    else:
+        state, note = _state_for_suites(backend_required, by_suite)
+        if state == SATISFIED:
+            note = "inferred from tier full and passing backend suites"
+        product = [
+            failure
+            for failure in failures
+            if failure.get("classification") == "product"
+        ]
+        if product:
+            state, note = UNSATISFIED, f"{len(product)} product failures"
+    items.append(_item("critical_regression", state, note))
+
+    return items

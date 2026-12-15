@@ -165,7 +165,8 @@ Read the [Agentic CI sandbox suite guide](testing/agentic-ci.md).
 
 ## Release automation
 
-Read the [Release automation suite guide](testing/release-automation.md).
+Read the [Release automation suite guide](testing/release-automation.md) and
+the [release candidate report](testing/release-candidate.md).
 
 ## fulfillment-service
 

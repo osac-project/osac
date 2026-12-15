@@ -17,7 +17,7 @@
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "pure-tenant-config-{{ test_tenant }}"
+        name: "pure-tenant-config-{{ test_tenant }}-{{ test_backend_id }}"
         namespace: "{{ test_namespace }}"
       register: _hub_secret_check
 
@@ -48,8 +48,9 @@
             protocol: nfs
             provider: pure
             backend_id: "{{ test_backend_id }}"
-        storage_provider_backend_connections: >-
-          {{ {test_backend_id: {'endpoint': '10.3.11.50'}} }}
+        storage_provider_backend_connections:
+          "{{ test_backend_id }}":
+            endpoint: "10.3.11.50"
 
     - name: Check StorageClasses were created
       kubernetes.core.k8s_info:
@@ -70,31 +71,27 @@
         fail_msg: "Expected 2 StorageClasses, got {{ _storage_classes.resources | length }}"
         success_msg: "Both StorageClasses created"
 
-    # The tenant's Portworx controller loads its Realm credentials on the hub.
-    # ensure_storage_class must not copy them to the target cluster.
-    - name: Check no Realm credentials were published to the target cluster
+    - name: Check CSI Secret was created
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: "pure-csi-secret-{{ ((test_tenant ~ '/' ~ test_backend_id) | hash('sha256'))[:16] | lower }}"
+        name: "pure-csi-secret-{{ test_backend_id }}"
         namespace: "{{ test_namespace }}"
       register: _csi_secret
 
-    - name: Assert no Realm credentials on the target cluster
+    - name: Assert CSI Secret exists
       ansible.builtin.assert:
         that:
-          - _csi_secret.resources | length == 0
-        fail_msg: >-
-          ensure_storage_class published Realm credentials to the target
-          cluster; it must create StorageClasses only.
-        success_msg: "No Realm credentials on the target cluster"
+          - _csi_secret.resources | length == 1
+        fail_msg: "CSI Secret not found"
+        success_msg: "CSI Secret created"
 
     - name: Summary
       ansible.builtin.debug:
         msg:
           - "════════════════════════════════════════"
           - "ENSURE_STORAGE_CLASS TEST PASSED"
-          - "   - No Realm credentials written to the target cluster"
+          - "   - CSI Secret created with FlashBlade credentials"
           - "   - StorageClasses created"
           - "   - Pure CSI driver will create filesystems on-demand when PVCs are provisioned"
           - "════════════════════════════════════════"

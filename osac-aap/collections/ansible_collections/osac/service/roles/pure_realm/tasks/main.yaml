@@ -46,25 +46,14 @@
       '{{ pure_realm_secret_prefix }}{{ realm.name | default('') }}'.
     quiet: true
 
-# Accept either a bare authority or a URL. The REST calls below add https://,
-# and the FlashBlade SDK does too, so normalize once to avoid https://https://.
-- name: "Normalize the FlashBlade management endpoint"
-  ansible.builtin.set_fact:
-    _pure_realm_fb_host: >-
-      {{ pure_realm_fb_url
-         | regex_replace('^https?://', '')
-         | regex_replace('/+$', '')
-         | regex_replace(':443$', '') }}
-
 - name: "Reset the per-Realm facts"
   ansible.builtin.set_fact:
     _pure_realm_dns_access_id: ""
     _pure_realm_token: ""
-    _pure_realm_dataplane_done: false
 
 - name: "Open a session on the FlashBlade"
   ansible.builtin.uri:
-    url: "https://{{ _pure_realm_fb_host }}/api/login"
+    url: "https://{{ pure_realm_fb_url }}/api/login"
     method: POST
     headers:
       api-token: "{{ pure_realm_api_token }}"
@@ -81,42 +70,10 @@
 - name: "Fail when the FlashBlade rejected the array-admin token"
   ansible.builtin.fail:
     msg: >-
-      Could not authenticate to the configured FlashBlade. Check that
-      PUREFB_API carries a valid array-wide admin token and that PUREFB_URL
-      names the management endpoint.
+      Could not authenticate to the FlashBlade at {{ pure_realm_fb_url }}.
+      Check that PUREFB_API carries a valid array-wide admin token and that
+      PUREFB_URL names the management endpoint.
   when: _pure_realm_login.x_auth_token is not defined
-
-# Realm names are array-scoped, but the hub Secret is not. Check before any
-# array mutation or one-time token creation: an endpoint collision must not
-# leave a token on array B that can never be persisted.
-#
-# Deliberately not labelled osac.openshift.io/pure-realm: that label marks a
-# Realm as claimed by a tenant, and osac.templates.pure_storage scans this
-# same namespace for it. Labelling the credential Secret with it would make
-# every Realm look permanently assigned.
-- name: "Read any existing Realm credential Secret"
-  kubernetes.core.k8s_info:
-    api_version: v1
-    kind: Secret
-    name: "{{ pure_realm_secret_prefix }}{{ realm.name }}"
-    namespace: "{{ pure_realm_config_namespace }}"
-  register: _pure_realm_existing_secret
-  no_log: true
-
-- name: "Reject a Realm name already registered to another array"
-  ansible.builtin.fail:
-    msg: >-
-      Realm '{{ realm.name }}' already has credentials registered for a
-      different FlashBlade management endpoint. Remove or rename the existing
-      credential Secret before provisioning this Realm here.
-  when:
-    - _pure_realm_existing_secret.resources | length > 0
-    - >-
-      (_pure_realm_existing_secret.resources[0].data.mgmt_endpoint
-       | default('') | b64decode
-       | regex_replace('^https?://', '')
-       | regex_replace('/+$', '')
-       | regex_replace(':443$', '')) != _pure_realm_fb_host
 
 # The request always carries without_default_access_list=true: a Realm that
 # keeps the array's default resource accesses would not be isolated, which is
@@ -124,7 +81,7 @@
 - name: "Create the Realm"
   ansible.builtin.uri:
     url: >-
-      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/realms?names={{ realm.name }}&without_default_access_list=true
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/realms?names={{ realm.name }}&without_default_access_list=true
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -156,40 +113,32 @@
 # DNS access that no retry can identify, so the grant is looked up and revoked
 # before it is created again. The revoke fails closed: the Realm keeps its
 # access until the stale grant is really gone.
-# Filter server-side instead of reading one unfiltered page: on an array
-# with many resource access entries the Realm's grant can fall outside the
-# first page, and the stale grant would then never be revoked. The lookup
-# follows continuation_token pages for the same reason.
-- name: "Build the management DNS resource-access filter"
-  ansible.builtin.set_fact:
-    _pure_realm_dns_grant_filter: >-
-      resource.resource_type='dns' and scope.name='{{ realm.name }}'
-      and scope.resource_type='realms'
-
-- name: "Reset the Realm resource-access listing"
-  ansible.builtin.set_fact:
-    _pure_realm_dns_page_items: []
-    _pure_realm_dns_page_token: ""
-    _pure_realm_dns_page_count: 0
-    _pure_realm_dns_page_status: 0
-    _pure_realm_dns_page_content: ""
-  no_log: true
-
 - name: "List the Realm's resource-access grants"
-  ansible.builtin.include_tasks: _list_realm_dns_grants.yaml
+  ansible.builtin.uri:
+    url: >-
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/resource-accesses?limit=200
+    method: GET
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200]
+    return_content: true
+  register: _pure_realm_dns_grants
+  no_log: true
+  failed_when: false
 
 - name: "Fail when the Realm's resource-access grants cannot be listed"
   ansible.builtin.fail:
     msg: >-
       Listing resource-accesses for Realm '{{ realm.name }}' failed with HTTP
-      {{ _pure_realm_dns_page_status | default('no response') }}:
-      {{ _pure_realm_dns_page_content | default('') }}
-  when: _pure_realm_dns_page_status | default(0) | int != 200
+      {{ _pure_realm_dns_grants.status | default('no response') }}:
+      {{ _pure_realm_dns_grants.content | default(_pure_realm_dns_grants.msg) | default('') }}
+  when: _pure_realm_dns_grants.status | default(0) != 200
 
 - name: "Record the global DNS grant an interrupted run left behind"
   ansible.builtin.set_fact:
     _pure_realm_dns_stale_id: >-
-      {{ ((_pure_realm_dns_page_items | default([]))
+      {{ ((_pure_realm_dns_grants.json['items'] | default([]))
           | selectattr('scope', 'defined')
           | selectattr('scope.name', 'defined')
           | selectattr('scope.name', 'equalto', realm.name)
@@ -202,12 +151,12 @@
 - name: "Revoke the global DNS grant an interrupted run left behind"
   ansible.builtin.uri:
     url: >-
-      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses?ids={{ _pure_realm_dns_stale_id }}
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/resource-accesses?ids={{ _pure_realm_dns_stale_id }}
     method: DELETE
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
     validate_certs: "{{ pure_realm_validate_certs | bool }}"
-    status_code: [200, 404]
+    status_code: [200]
     return_content: true
   register: _pure_realm_dns_stale_revoke
   no_log: true
@@ -224,11 +173,11 @@
       Remove it by hand before re-running.
   when:
     - _pure_realm_dns_stale_id | length > 0
-    - (_pure_realm_dns_stale_revoke.status | default(0)) not in [200, 404]
+    - _pure_realm_dns_stale_revoke.status | default(0) != 200
 
 - name: "Make the global DNS accessible to the Realm"
   ansible.builtin.uri:
-    url: "https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses/batch"
+    url: "https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/resource-accesses/batch"
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -247,90 +196,14 @@
   no_log: true
   failed_when: false
 
-# A timed-out batch POST may still have committed the grant even though no ID
-# came back, so look it up and revoke it before failing instead of leaving it
-# for a later run. The lookup follows continuation_token pages so a grant that
-# is not on the first page is still found.
-- name: "Reset the failed-request resource-access listing"
-  when: _pure_realm_dns_access.status | default(0) != 200
-  ansible.builtin.set_fact:
-    _pure_realm_dns_page_items: []
-    _pure_realm_dns_page_token: ""
-    _pure_realm_dns_page_count: 0
-    _pure_realm_dns_page_status: 0
-    _pure_realm_dns_page_content: ""
-  no_log: true
-
-- name: "Look up the management DNS grant after a failed grant request"
-  when: _pure_realm_dns_access.status | default(0) != 200
-  ansible.builtin.include_tasks: _list_realm_dns_grants.yaml
-
-- name: "Record the grant a failed request may still have created"
-  when: _pure_realm_dns_access.status | default(0) != 200
-  ansible.builtin.set_fact:
-    _pure_realm_dns_failed_id: >-
-      {{ ((_pure_realm_dns_page_items | default([]))
-          | selectattr('scope', 'defined')
-          | selectattr('scope.name', 'defined')
-          | selectattr('scope.name', 'equalto', realm.name)
-          | selectattr('resource', 'defined')
-          | selectattr('resource.name', 'defined')
-          | selectattr('resource.name', 'equalto', 'management')
-          | map(attribute='id') | first | default('', true)) | string }}
-  no_log: true
-
-- name: "Revoke a management DNS grant the failed request still created"
-  when:
-    - _pure_realm_dns_access.status | default(0) != 200
-    - _pure_realm_dns_failed_id | default('') | length > 0
-  ansible.builtin.uri:
-    url: >-
-      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses?ids={{ _pure_realm_dns_failed_id }}
-    method: DELETE
-    headers:
-      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-    validate_certs: "{{ pure_realm_validate_certs | bool }}"
-    status_code: [200, 404]
-    return_content: true
-  register: _pure_realm_dns_failed_revoke
-  no_log: true
-  failed_when: false
-
-- name: "Record the outcome of the failed-request grant cleanup"
-  when: _pure_realm_dns_access.status | default(0) != 200
-  ansible.builtin.set_fact:
-    _pure_realm_dns_failed_cleanup: >-
-      {{ 'unverified' if (_pure_realm_dns_page_status | default(0) | int) != 200
-         else ('absent' if (_pure_realm_dns_failed_id | default('') | length) == 0
-               else ('revoked' if (_pure_realm_dns_failed_revoke.status | default(0) | int) in [200, 404]
-                     else 'unconfirmed')) }}
-  no_log: true
-
-- name: "Describe the failed-request grant cleanup"
-  when: _pure_realm_dns_access.status | default(0) != 200
-  ansible.builtin.set_fact:
-    _pure_realm_dns_failed_cleanup_detail: >-
-      {{ ('A grant committed by this failed request was found and revoked.'
-          if _pure_realm_dns_failed_cleanup == 'revoked'
-          else ('No leftover management grant was found.'
-                if _pure_realm_dns_failed_cleanup == 'absent'
-                else ('The grant was found, but its delete was not confirmed (HTTP '
-                      ~ (_pure_realm_dns_failed_revoke.status | default('no response'))
-                      ~ '); re-run this job or delete it by hand.'
-                      if _pure_realm_dns_failed_cleanup == 'unconfirmed'
-                      else ('The lookup could not list grants (HTTP '
-                            ~ (_pure_realm_dns_page_status | default('no response'))
-                            ~ '), so a committed grant may remain; re-run this job so the stale-grant check removes it, or delete it by hand.')))) }}
-  no_log: true
-
 - name: "Fail when the Realm could not reach the global DNS"
   ansible.builtin.fail:
     msg: >-
       Granting Realm '{{ realm.name }}' access to the management DNS failed
       with HTTP {{ _pure_realm_dns_access.status | default('no response') }}:
       {{ _pure_realm_dns_access.content | default(_pure_realm_dns_access.msg) | default('') }}.
-      Leftover-grant cleanup: {{ _pure_realm_dns_failed_cleanup | default('unverified') }}.
-      {{ _pure_realm_dns_failed_cleanup_detail | default('') }}
+      Re-run once any concurrent provisioning for this Realm has finished so
+      the leftover grant can be revoked first.
   when: _pure_realm_dns_access.status | default(0) != 200
 
 - name: "Save the DNS resource-access ID for the revocation below"
@@ -340,413 +213,238 @@
     - _pure_realm_dns_access.status | default(0) == 200
     - (_pure_realm_dns_access.json['items'] | default([])) | length > 0
 
-# The Realm needs the array's global DNS to bring its own DNS up, but that
-# grant must not outlive the bootstrap. Everything that depends on it runs
-# in this block so the revocation in `always` also runs when a step fails.
-- name: "Provision the Realm data plane under the bootstrap DNS grant"
-  block:
-    # The REST schema wants integers. Numeric strings are accepted and
-    # normalized, but invalid text must fail here instead of becoming 0.
-    - name: "Validate the data-plane subnet VLAN and MTU are integers"
-      ansible.builtin.assert:
-        that:
-          - (realm.subnet_vlan | string) is match('^[0-9]+$')
-          - (pure_realm_subnet_mtu | string) is match('^[0-9]+$')
-        fail_msg: >-
-          subnet_vlan and pure_realm_subnet_mtu must be integers; got
-          '{{ realm.subnet_vlan | default('') }}' and
-          '{{ pure_realm_subnet_mtu | default('') }}'.
-        quiet: true
+- name: "Create the Realm's data-plane subnet"
+  everpure.flashblade.purefb_subnet:
+    name: "{{ realm.name }}-subnet"
+    prefix: "{{ realm.subnet_prefix }}"
+    vlan: "{{ realm.subnet_vlan }}"
+    gateway: "{{ realm.subnet_gateway }}"
+    mtu: "{{ pure_realm_subnet_mtu }}"
+    lag: "{{ pure_realm_subnet_lag }}"
+    state: present
+    fb_url: "{{ pure_realm_fb_url }}"
+    api_token: "{{ pure_realm_api_token }}"
 
-    - name: "Create the Realm's data-plane subnet"
-      ansible.builtin.uri:
-        url: >-
-          https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/subnets?names={{ realm.name }}-subnet
-        method: POST
-        headers:
-          x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-        body_format: json
-        body:
-          prefix: "{{ realm.subnet_prefix }}"
-          vlan: "{{ realm.subnet_vlan | int }}"
-          gateway: "{{ realm.subnet_gateway }}"
-          mtu: "{{ pure_realm_subnet_mtu | int }}"
-          link_aggregation_group:
-            name: "{{ pure_realm_subnet_lag }}"
-        validate_certs: "{{ pure_realm_validate_certs | bool }}"
-        status_code: [200, 400]
-        return_content: true
-      register: _pure_realm_subnet_create
-      no_log: true
-      failed_when: false
+- name: "Make the subnet accessible to the Realm"
+  ansible.builtin.uri:
+    url: "https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/resource-accesses/batch"
+    method: POST
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    body_format: json
+    body:
+      - resource:
+          name: "{{ realm.name }}-subnet"
+          resource_type: "subnets"
+        scope:
+          name: "{{ realm.name }}"
+          resource_type: "realms"
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200, 400]
+    return_content: true
+  register: _pure_realm_subnet_access
+  no_log: true
+  failed_when: false
 
-    - name: "Fail when the Realm's data-plane subnet could not be created"
-      ansible.builtin.fail:
-        msg: >-
-          Creating subnet '{{ realm.name }}-subnet' failed with HTTP
-          {{ _pure_realm_subnet_create.status | default('no response') }}:
-          {{ _pure_realm_subnet_create.content | default(_pure_realm_subnet_create.msg) | default('') }}
-      when:
-        - _pure_realm_subnet_create.status | default(0) != 200
-        - "'already exists' not in (_pure_realm_subnet_create.content | default(''))"
+- name: "Fail when the Realm could not reach its subnet"
+  ansible.builtin.fail:
+    msg: >-
+      Granting Realm '{{ realm.name }}' access to subnet
+      '{{ realm.name }}-subnet' failed with HTTP
+      {{ _pure_realm_subnet_access.status | default('no response') }}:
+      {{ _pure_realm_subnet_access.content | default(_pure_realm_subnet_access.msg) | default('') }}
+  when:
+    - _pure_realm_subnet_access.status | default(0) != 200
+    - "'already accessible' not in (_pure_realm_subnet_access.content | default(''))"
+    - "'already exists' not in (_pure_realm_subnet_access.content | default(''))"
 
-    # A POST against an existing subnet returns "already exists" and applies
-    # nothing, so a changed prefix, VLAN, gateway or MTU would be dropped
-    # without a word. The purefb_subnet module this task replaced PATCHed
-    # exactly those four, so read the subnet back and PATCH what differs.
-    - name: "Reconcile a data-plane subnet that already existed"
-      when: >-
-        (_pure_realm_subnet_create.status | default(0)) != 200 and
-        'already exists' in (_pure_realm_subnet_create.content | default(''))
-      block:
-        - name: "Read the existing data-plane subnet"
-          ansible.builtin.uri:
-            url: >-
-              https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/subnets?names={{ realm.name }}-subnet
-            method: GET
-            headers:
-              x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-            validate_certs: "{{ pure_realm_validate_certs | bool }}"
-            status_code: [200]
-            return_content: true
-          register: _pure_realm_subnet_read
-          no_log: true
-          failed_when: false
+# Created against the global DNS because the Realm-scoped DNS below needs a
+# VIP, and the VIP needs a server. The server is switched over once both exist.
+# API 2.26 does not accept dns in the POST body, so the server is created
+# without DNS first.
+- name: "Create the Realm's NFS server (without DNS initially)"
+  ansible.builtin.uri:
+    url: >-
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/servers?names={{ realm.name }}::{{ pure_realm_server_name }}
+    method: POST
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    body_format: json
+    body: {}
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200, 400]
+    return_content: true
+  register: _pure_realm_server
+  no_log: true
+  failed_when: false
 
-        - name: "Fail when the existing data-plane subnet could not be read"
-          ansible.builtin.fail:
-            msg: >-
-              Subnet '{{ realm.name }}-subnet' already exists but could not be
-              read back to check its settings. HTTP
-              {{ _pure_realm_subnet_read.status | default('no response') }}:
-              {{ _pure_realm_subnet_read.content | default(_pure_realm_subnet_read.msg) | default('') }}
-          when: >-
-            (_pure_realm_subnet_read.status | default(0)) != 200 or
-            ((_pure_realm_subnet_read.json['items'] | default([])) | length) == 0
+- name: "Fail when the Realm's NFS server could not be created"
+  ansible.builtin.fail:
+    msg: >-
+      Creating server '{{ realm.name }}::{{ pure_realm_server_name }}' failed with HTTP
+      {{ _pure_realm_server.status | default('no response') }}:
+      {{ _pure_realm_server.content | default(_pure_realm_server.msg) | default('') }}
+  when:
+    - _pure_realm_server.status | default(0) != 200
+    - "'already exists' not in (_pure_realm_server.content | default(''))"
 
-        - name: "Collect the subnet settings that differ from the request"
-          vars:
-            _existing: "{{ _pure_realm_subnet_read.json['items'][0] }}"
-          ansible.builtin.set_fact:
-            _pure_realm_subnet_changes: >-
-              {{
-                ({'prefix': realm.subnet_prefix}
-                 if (_existing.prefix | default('')) != realm.subnet_prefix else {})
-                | combine({'vlan': realm.subnet_vlan | int}
-                          if (_existing.vlan | default(0) | int) != (realm.subnet_vlan | int) else {})
-                | combine({'gateway': realm.subnet_gateway}
-                          if (_existing.gateway | default('')) != realm.subnet_gateway else {})
-                | combine({'mtu': pure_realm_subnet_mtu | int}
-                          if (_existing.mtu | default(0) | int) != (pure_realm_subnet_mtu | int) else {})
-              }}
+- name: "Attach the server to global DNS"
+  ansible.builtin.uri:
+    url: >-
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/servers?names={{ realm.name }}::{{ pure_realm_server_name }}
+    method: PATCH
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    body_format: json
+    body:
+      dns:
+        - name: management
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200, 400]
+    return_content: true
+  register: _pure_realm_server_dns
+  no_log: true
+  failed_when: false
 
-        - name: "Apply the changed settings to the data-plane subnet"
-          ansible.builtin.uri:
-            url: >-
-              https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/subnets?names={{ realm.name }}-subnet
-            method: PATCH
-            headers:
-              x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-            body_format: json
-            body: "{{ _pure_realm_subnet_changes }}"
-            validate_certs: "{{ pure_realm_validate_certs | bool }}"
-            status_code: [200]
-            return_content: true
-          register: _pure_realm_subnet_patch
-          no_log: true
-          failed_when: false
-          when: _pure_realm_subnet_changes | length > 0
+- name: "Fail when the server could not be attached to global DNS"
+  ansible.builtin.fail:
+    msg: >-
+      Attaching server '{{ realm.name }}::{{ pure_realm_server_name }}' to
+      management DNS failed with HTTP
+      {{ _pure_realm_server_dns.status | default('no response') }}:
+      {{ _pure_realm_server_dns.content | default(_pure_realm_server_dns.msg) | default('') }}
+  when:
+    - _pure_realm_server_dns.status | default(0) != 200
+    - "'already set' not in (_pure_realm_server_dns.content | default(''))"
 
-        - name: "Fail when the data-plane subnet could not be updated"
-          ansible.builtin.fail:
-            msg: >-
-              Updating subnet '{{ realm.name }}-subnet' to the requested
-              settings failed with HTTP
-              {{ _pure_realm_subnet_patch.status | default('no response') }}:
-              {{ _pure_realm_subnet_patch.content | default(_pure_realm_subnet_patch.msg) | default('') }}
-          when:
-            - _pure_realm_subnet_changes | length > 0
-            - (_pure_realm_subnet_patch.status | default(0)) != 200
+- name: "Attach a data VIP to the Realm's server"
+  ansible.builtin.uri:
+    url: >-
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/network-interfaces?names={{ realm.name }}::{{ pure_realm_interface_name }}
+    method: POST
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    body_format: json
+    body:
+      address: "{{ realm.interface_address }}"
+      services:
+        - data
+      type: vip
+      attached_servers:
+        - name: "{{ realm.name }}::{{ pure_realm_server_name }}"
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200, 400]
+    return_content: true
+  register: _pure_realm_vip
+  no_log: true
+  failed_when: false
 
-    - name: "Make the subnet accessible to the Realm"
-      ansible.builtin.uri:
-        url: "https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses/batch"
-        method: POST
-        headers:
-          x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-        body_format: json
-        body:
-          - resource:
-              name: "{{ realm.name }}-subnet"
-              resource_type: "subnets"
-            scope:
-              name: "{{ realm.name }}"
-              resource_type: "realms"
-        validate_certs: "{{ pure_realm_validate_certs | bool }}"
-        status_code: [200, 400]
-        return_content: true
-      register: _pure_realm_subnet_access
-      no_log: true
-      failed_when: false
+- name: "Fail when the Realm's data VIP could not be created"
+  ansible.builtin.fail:
+    msg: >-
+      Creating VIP '{{ realm.name }}::{{ pure_realm_interface_name }}' at
+      {{ realm.interface_address }} failed with HTTP
+      {{ _pure_realm_vip.status | default('no response') }}:
+      {{ _pure_realm_vip.content | default(_pure_realm_vip.msg) | default('') }}
+  when:
+    - _pure_realm_vip.status | default(0) != 200
+    - "'already exists' not in (_pure_realm_vip.content | default(''))"
 
-    - name: "Fail when the Realm could not reach its subnet"
-      ansible.builtin.fail:
-        msg: >-
-          Granting Realm '{{ realm.name }}' access to subnet
-          '{{ realm.name }}-subnet' failed with HTTP
-          {{ _pure_realm_subnet_access.status | default('no response') }}:
-          {{ _pure_realm_subnet_access.content | default(_pure_realm_subnet_access.msg) | default('') }}
-      when:
-        - _pure_realm_subnet_access.status | default(0) != 200
-        - "'already accessible' not in (_pure_realm_subnet_access.content | default(''))"
-        - "'already exists' not in (_pure_realm_subnet_access.content | default(''))"
+# Written directly so the Realm-scoped DNS, its services and the VIP it is
+# served from go out in one request against the pinned API version.
+- name: "Create the Realm-scoped DNS served from the VIP"
+  ansible.builtin.uri:
+    url: >-
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/dns?names={{ realm.name }}::{{ pure_realm_dns_name }}
+    method: POST
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    body_format: json
+    body:
+      services:
+        - data
+      domain: "{{ realm.dns_domain }}"
+      nameservers: "{{ realm.dns_nameservers }}"
+      sources:
+        - name: "{{ realm.name }}::{{ pure_realm_interface_name }}"
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200, 400]
+    return_content: true
+  register: _pure_realm_dns
+  no_log: true
+  failed_when: false
 
-    # Created against the global DNS because the Realm-scoped DNS below needs a
-    # VIP, and the VIP needs a server. The server is switched over once both exist.
-    # API 2.26 does not accept dns in the POST body, so the server is created
-    # without DNS first.
-    - name: "Create the Realm's NFS server (without DNS initially)"
-      ansible.builtin.uri:
-        url: >-
-          https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/servers?names={{ realm.name }}::{{ pure_realm_server_name }}
-        method: POST
-        headers:
-          x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-        body_format: json
-        body: {}
-        validate_certs: "{{ pure_realm_validate_certs | bool }}"
-        status_code: [200, 400]
-        return_content: true
-      register: _pure_realm_server
-      no_log: true
-      failed_when: false
+- name: "Fail when the Realm-scoped DNS could not be created"
+  ansible.builtin.fail:
+    msg: >-
+      Creating DNS '{{ realm.name }}::{{ pure_realm_dns_name }}' failed with HTTP
+      {{ _pure_realm_dns.status | default('no response') }}:
+      {{ _pure_realm_dns.content | default(_pure_realm_dns.msg) | default('') }}
+  when:
+    - _pure_realm_dns.status | default(0) != 200
+    - "'already exists' not in (_pure_realm_dns.content | default(''))"
 
-    - name: "Fail when the Realm's NFS server could not be created"
-      ansible.builtin.fail:
-        msg: >-
-          Creating server '{{ realm.name }}::{{ pure_realm_server_name }}' failed with HTTP
-          {{ _pure_realm_server.status | default('no response') }}:
-          {{ _pure_realm_server.content | default(_pure_realm_server.msg) | default('') }}
-      when:
-        - _pure_realm_server.status | default(0) != 200
-        - "'already exists' not in (_pure_realm_server.content | default(''))"
+- name: "Switch the Realm's server onto the Realm-scoped DNS"
+  ansible.builtin.uri:
+    url: >-
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/servers?names={{ realm.name }}::{{ pure_realm_server_name }}
+    method: PATCH
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    body_format: json
+    body:
+      dns:
+        - name: "{{ realm.name }}::{{ pure_realm_dns_name }}"
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200]
+    return_content: true
+  register: _pure_realm_server_switch
+  no_log: true
+  failed_when: false
 
-    - name: "Attach the server to global DNS"
-      ansible.builtin.uri:
-        url: >-
-          https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/servers?names={{ realm.name }}::{{ pure_realm_server_name }}
-        method: PATCH
-        headers:
-          x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-        body_format: json
-        body:
-          dns:
-            - name: management
-        validate_certs: "{{ pure_realm_validate_certs | bool }}"
-        status_code: [200, 400]
-        return_content: true
-      register: _pure_realm_server_dns
-      no_log: true
-      failed_when: false
+- name: "Fail when the server could not be switched to Realm-scoped DNS"
+  ansible.builtin.fail:
+    msg: >-
+      Switching server '{{ realm.name }}::{{ pure_realm_server_name }}' to
+      DNS '{{ realm.name }}::{{ pure_realm_dns_name }}' failed with HTTP
+      {{ _pure_realm_server_switch.status | default('no response') }}:
+      {{ _pure_realm_server_switch.content | default(_pure_realm_server_switch.msg) | default('') }}
+  when: _pure_realm_server_switch.status | default(0) != 200
 
-    - name: "Fail when the server could not be attached to global DNS"
-      ansible.builtin.fail:
-        msg: >-
-          Attaching server '{{ realm.name }}::{{ pure_realm_server_name }}' to
-          management DNS failed with HTTP
-          {{ _pure_realm_server_dns.status | default('no response') }}:
-          {{ _pure_realm_server_dns.content | default(_pure_realm_server_dns.msg) | default('') }}
-      when:
-        - _pure_realm_server_dns.status | default(0) != 200
-        - "'already set' not in (_pure_realm_server_dns.content | default(''))"
+# The global DNS was only ever a bootstrap dependency. Leaving the grant in
+# place would let the Realm read array-wide DNS configuration it has no
+# business seeing.
+- name: "Revoke the Realm's access to the global DNS"
+  ansible.builtin.uri:
+    url: >-
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/resource-accesses?ids={{ _pure_realm_dns_access_id }}
+    method: DELETE
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200]
+    return_content: true
+  register: _pure_realm_dns_revoke
+  no_log: true
+  failed_when: false
+  when: _pure_realm_dns_access_id | length > 0
 
-    - name: "Attach a data VIP to the Realm's server"
-      ansible.builtin.uri:
-        url: >-
-          https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/network-interfaces?names={{ realm.name }}::{{ pure_realm_interface_name }}
-        method: POST
-        headers:
-          x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-        body_format: json
-        body:
-          address: "{{ realm.interface_address }}"
-          services:
-            - data
-          type: vip
-          attached_servers:
-            - name: "{{ realm.name }}::{{ pure_realm_server_name }}"
-        validate_certs: "{{ pure_realm_validate_certs | bool }}"
-        status_code: [200, 400]
-        return_content: true
-      register: _pure_realm_vip
-      no_log: true
-      failed_when: false
-
-    - name: "Fail when the Realm's data VIP could not be created"
-      ansible.builtin.fail:
-        msg: >-
-          Creating VIP '{{ realm.name }}::{{ pure_realm_interface_name }}' at
-          {{ realm.interface_address }} failed with HTTP
-          {{ _pure_realm_vip.status | default('no response') }}:
-          {{ _pure_realm_vip.content | default(_pure_realm_vip.msg) | default('') }}
-      when:
-        - _pure_realm_vip.status | default(0) != 200
-        - "'already exists' not in (_pure_realm_vip.content | default(''))"
-
-    # Written directly so the Realm-scoped DNS, its services and the VIP it is
-    # served from go out in one request against the pinned API version.
-    - name: "Create the Realm-scoped DNS served from the VIP"
-      ansible.builtin.uri:
-        url: >-
-          https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/dns?names={{ realm.name }}::{{ pure_realm_dns_name }}
-        method: POST
-        headers:
-          x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-        body_format: json
-        body:
-          services:
-            - data
-          domain: "{{ realm.dns_domain }}"
-          nameservers: "{{ realm.dns_nameservers }}"
-          sources:
-            - name: "{{ realm.name }}::{{ pure_realm_interface_name }}"
-        validate_certs: "{{ pure_realm_validate_certs | bool }}"
-        status_code: [200, 400]
-        return_content: true
-      register: _pure_realm_dns
-      no_log: true
-      failed_when: false
-
-    - name: "Fail when the Realm-scoped DNS could not be created"
-      ansible.builtin.fail:
-        msg: >-
-          Creating DNS '{{ realm.name }}::{{ pure_realm_dns_name }}' failed with HTTP
-          {{ _pure_realm_dns.status | default('no response') }}:
-          {{ _pure_realm_dns.content | default(_pure_realm_dns.msg) | default('') }}
-      when:
-        - _pure_realm_dns.status | default(0) != 200
-        - "'already exists' not in (_pure_realm_dns.content | default(''))"
-
-    - name: "Switch the Realm's server onto the Realm-scoped DNS"
-      ansible.builtin.uri:
-        url: >-
-          https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/servers?names={{ realm.name }}::{{ pure_realm_server_name }}
-        method: PATCH
-        headers:
-          x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-        body_format: json
-        body:
-          dns:
-            - name: "{{ realm.name }}::{{ pure_realm_dns_name }}"
-        validate_certs: "{{ pure_realm_validate_certs | bool }}"
-        status_code: [200]
-        return_content: true
-      register: _pure_realm_server_switch
-      no_log: true
-      failed_when: false
-
-    - name: "Fail when the server could not be switched to Realm-scoped DNS"
-      ansible.builtin.fail:
-        msg: >-
-          Switching server '{{ realm.name }}::{{ pure_realm_server_name }}' to
-          DNS '{{ realm.name }}::{{ pure_realm_dns_name }}' failed with HTTP
-          {{ _pure_realm_server_switch.status | default('no response') }}:
-          {{ _pure_realm_server_switch.content | default(_pure_realm_server_switch.msg) | default('') }}
-      when: _pure_realm_server_switch.status | default(0) != 200
-
-    # Read by `always` to tell a clean finish from a failed one, so a
-    # revocation error cannot replace the provisioning error that caused it.
-    - name: "Record that the Realm data plane finished"
-      ansible.builtin.set_fact:
-        _pure_realm_dataplane_done: true
-
-  always:
-    - name: "Revoke the Realm's access to the global DNS"
-      ansible.builtin.uri:
-        url: >-
-          https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses?ids={{ _pure_realm_dns_access_id }}
-        method: DELETE
-        headers:
-          x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-        validate_certs: "{{ pure_realm_validate_certs | bool }}"
-        # 404 means the grant is already gone. Any other status is
-        # unconfirmed: a timeout can still have removed it.
-        status_code: [200, 404]
-        return_content: true
-      register: _pure_realm_dns_revoke
-      no_log: true
-      failed_when: false
-      when: _pure_realm_dns_access_id | length > 0
-
-    - name: "Check whether the global DNS grant still exists after an unconfirmed revoke"
-      when:
-        - _pure_realm_dns_access_id | length > 0
-        - (_pure_realm_dns_revoke.status | default(0)) not in [200, 404]
-      ansible.builtin.uri:
-        url: >-
-          https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/resource-accesses?filter={{ _pure_realm_dns_grant_filter | urlencode }}
-        method: GET
-        headers:
-          x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-        validate_certs: "{{ pure_realm_validate_certs | bool }}"
-        status_code: [200]
-        return_content: true
-      register: _pure_realm_dns_revoke_check
-      no_log: true
-      failed_when: false
-
-    - name: "Classify the global DNS grant revocation"
-      when: _pure_realm_dns_access_id | length > 0
-      ansible.builtin.set_fact:
-        _pure_realm_dns_revoke_state: >-
-          {{ 'gone'
-             if ((_pure_realm_dns_revoke.status | default(0)) in [200, 404])
-                or (((_pure_realm_dns_revoke_check.status | default(0)) == 200)
-                    and (((_pure_realm_dns_revoke_check.json['items'] | default([]))
-                          | map(attribute='id') | map('string')
-                          | select('equalto', _pure_realm_dns_access_id | string)
-                          | list | length) == 0))
-             else ('remains'
-                   if ((_pure_realm_dns_revoke_check.status | default(0)) == 200)
-                   else 'unconfirmed') }}
-
-    - name: "Fail when a completed provisioning left the global DNS grant in place"
-      ansible.builtin.fail:
-        msg: >-
-          Revoking Realm '{{ realm.name }}' access to the management DNS
-          {{ ('failed; resource-access ' ~ _pure_realm_dns_access_id ~ ' is still present')
-             if _pure_realm_dns_revoke_state == 'remains'
-             else ('could not be confirmed; check whether resource-access '
-                   ~ _pure_realm_dns_access_id ~ ' was removed') }}.
-          The Realm is provisioned but not isolated -- remove the grant by
-          hand if it is still present.
-      when:
-        - _pure_realm_dataplane_done | default(false) | bool
-        - _pure_realm_dns_access_id | length > 0
-        - _pure_realm_dns_revoke_state | default('gone') != 'gone'
-
-    - name: "Report a bootstrap DNS grant left behind by a failed run"
-      ansible.builtin.debug:
-        msg: >-
-          Provisioning Realm '{{ realm.name }}' failed and its access to the
-          management DNS
-          {{ ('could not be revoked; resource-access '
-              ~ _pure_realm_dns_access_id ~ ' is still present')
-             if _pure_realm_dns_revoke_state == 'remains'
-             else ('could not be confirmed removed; resource-access '
-                   ~ _pure_realm_dns_access_id) }}.
-          The next run of this job template revokes a leftover grant before
-          granting again, or remove it by hand. The provisioning failure below
-          is the error to act on.
-      when:
-        - not (_pure_realm_dataplane_done | default(false) | bool)
-        - _pure_realm_dns_access_id | length > 0
-        - _pure_realm_dns_revoke_state | default('gone') != 'gone'
+- name: "Fail when the global DNS access could not be revoked"
+  ansible.builtin.fail:
+    msg: >-
+      Revoking Realm '{{ realm.name }}' access to the management DNS failed
+      with HTTP {{ _pure_realm_dns_revoke.status | default('no response') }}:
+      {{ _pure_realm_dns_revoke.content | default(_pure_realm_dns_revoke.msg) | default('') }}
+      The Realm is provisioned but not isolated -- remove resource-access
+      {{ _pure_realm_dns_access_id }} by hand.
+  when:
+    - _pure_realm_dns_access_id | length > 0
+    - _pure_realm_dns_revoke.status | default(0) != 200
 
 - name: "Create the Realm's NFS export policy"
   ansible.builtin.uri:
     url: >-
-      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/nfs-export-policies?names={{ realm.name }}::{{ pure_realm_export_policy_name }}
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/nfs-export-policies?names={{ realm.name }}::{{ pure_realm_export_policy_name }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -778,7 +476,7 @@
 - name: "Create the Realm's TLS-only NFS export policy"
   ansible.builtin.uri:
     url: >-
-      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/nfs-export-policies?names={{ realm.name }}::{{ pure_realm_export_policy_tls_name }}
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/nfs-export-policies?names={{ realm.name }}::{{ pure_realm_export_policy_tls_name }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -816,7 +514,7 @@
 #   everpure.flashblade.purefb_s3acc:
 #     name: "{{ realm.name }}::{{ pure_realm_s3_account_name }}"
 #     state: present
-#     fb_url: "{{ _pure_realm_fb_host }}"
+#     fb_url: "{{ pure_realm_fb_url }}"
 #     api_token: "{{ pure_realm_api_token }}"
 #
 # - name: "Export the object store account through the Realm's server"
@@ -827,7 +525,7 @@
 - name: "Create the Realm's management access policy"
   ansible.builtin.uri:
     url: >-
-      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/management-access-policies?names={{ realm.name }}-{{ pure_realm_admin_policy_name }}
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/management-access-policies?names={{ realm.name }}-{{ pure_realm_admin_policy_name }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -861,7 +559,7 @@
 - name: "Create the Realm's service account"
   ansible.builtin.uri:
     url: >-
-      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/admins?names={{ realm.name }}-{{ pure_realm_admin_user }}
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/admins?names={{ realm.name }}-{{ pure_realm_admin_user }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -888,45 +586,20 @@
     - "'already exists' not in (_pure_realm_admin.content | default(''))"
 
 - name: "Generate a self-signed certificate for the Realm"
-  ansible.builtin.uri:
-    url: >-
-      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/certificates?names={{ realm.name }}::{{ pure_realm_cert_name }}
-    method: POST
-    headers:
-      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
-    body_format: json
-    body:
-      common_name: "{{ realm.interface_address }}"
-      # The TLS policy below uses this certificate as its
-      # appliance_certificate, which needs the array type -- FlashBlade as
-      # server. An omitted certificate_type defaults to external, and the
-      # type cannot be changed afterwards, so a certificate this task created
-      # without it has to be deleted before a re-run can succeed.
-      certificate_type: array
-    validate_certs: "{{ pure_realm_validate_certs | bool }}"
-    status_code: [200, 400]
-    return_content: true
-  register: _pure_realm_cert_create
-  no_log: true
-  failed_when: false
-
-- name: "Fail when the Realm's certificate could not be created"
-  ansible.builtin.fail:
-    msg: >-
-      Generating certificate '{{ realm.name }}::{{ pure_realm_cert_name }}'
-      failed with HTTP
-      {{ _pure_realm_cert_create.status | default('no response') }}:
-      {{ _pure_realm_cert_create.content | default(_pure_realm_cert_create.msg) | default('') }}
-  when:
-    - _pure_realm_cert_create.status | default(0) != 200
-    - "'already exists' not in (_pure_realm_cert_create.content | default(''))"
+  everpure.flashblade.purefb_certs:
+    name: "{{ realm.name }}::{{ pure_realm_cert_name }}"
+    common_name: "{{ realm.interface_address }}"
+    generate: true
+    state: present
+    fb_url: "{{ pure_realm_fb_url }}"
+    api_token: "{{ pure_realm_api_token }}"
 
 # The policy and its interface binding are issued directly like the other
 # array-side writes in this role, at the pinned API version.
 - name: "Create the Realm's TLS policy"
   ansible.builtin.uri:
     url: >-
-      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/tls-policies?names={{ realm.name }}::{{ pure_realm_tls_policy_name }}
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/tls-policies?names={{ realm.name }}::{{ pure_realm_tls_policy_name }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -961,7 +634,7 @@
       }}&member_names={{ realm.name }}::{{ pure_realm_interface_name }}
   ansible.builtin.uri:
     url: >-
-      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/tls-policies/network-interfaces?{{ _tls_members_query }}
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/tls-policies/network-interfaces?{{ _tls_members_query }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -987,7 +660,7 @@
 - name: "Generate the Realm-scoped API token"
   ansible.builtin.uri:
     url: >-
-      https://{{ _pure_realm_fb_host }}/api/{{ pure_realm_api_version }}/admins/api-tokens?admin_names={{ realm.name }}-{{ pure_realm_admin_user }}
+      https://{{ pure_realm_fb_url }}/api/{{ pure_realm_api_version }}/admins/api-tokens?admin_names={{ realm.name }}-{{ pure_realm_admin_user }}
     method: POST
     headers:
       x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
@@ -1027,7 +700,11 @@
 # Secret is left exactly as it is rather than being rewritten with an empty
 # value. Recreating a lost Secret therefore means deleting the service
 # account's existing token on the array first, then re-running.
-
+#
+# Deliberately not labelled osac.openshift.io/pure-realm: that label marks a
+# Realm as claimed by a tenant, and osac.templates.pure_storage scans this
+# same namespace for it. Labelling the credential Secret with it would make
+# every Realm look permanently assigned.
 - name: "Record the Realm credentials on the hub"
   kubernetes.core.k8s:
     state: present
@@ -1043,7 +720,7 @@
       stringData:
         realm_name: "{{ realm.name }}"
         api_token: "{{ _pure_realm_token }}"
-        mgmt_endpoint: "{{ _pure_realm_fb_host }}"
+        mgmt_endpoint: "{{ pure_realm_fb_url }}"
         nfs_endpoint: "{{ realm.interface_address }}"
         nfs_server: "{{ realm.name }}::{{ pure_realm_server_name }}"
         nfs_policy: "{{ realm.name }}::{{ pure_realm_export_policy_name }}"
@@ -1104,8 +781,3 @@
   ansible.builtin.set_fact:
     _pure_realm_token: ""
     _pure_realm_credential_secret: {}
-    _pure_realm_dns_page_items: []
-    _pure_realm_dns_page_token: ""
-    _pure_realm_dns_page_count: 0
-    _pure_realm_dns_page_status: 0
-    _pure_realm_dns_page_content: ""

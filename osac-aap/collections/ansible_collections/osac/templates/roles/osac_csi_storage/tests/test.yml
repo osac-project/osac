@@ -337,7 +337,7 @@
                     insecureSkipVerify: false
               node:
                 vendorSockets: >-
-                  netapp=/var/lib/kubelet/plugins/csi.trident.netapp.io/csi.sock,pure=/var/lib/kubelet/plugins/pxd.portworx.com/csi.sock,vast=/var/lib/kubelet/plugins/csi.vast.vastdata.com/csi.sock
+                  netapp=/var/lib/kubelet/plugins/csi.trident.netapp.io/csi.sock,pure=/var/lib/kubelet/plugins/csi.pure.purestorage.com/csi.sock,vast=/var/lib/kubelet/plugins/csi.vast.vastdata.com/csi.sock
 
         # Case B: nested extra values merge into the computed values; the siblings of
         # the merged keys stay and the new keys appear.

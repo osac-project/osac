@@ -51,12 +51,11 @@
           apiVersion: v1
           kind: Secret
           metadata:
-            name: pure-tenant-config-ps-esc
+            name: pure-tenant-config-ps-esc-be-pure
             namespace: osac-system
             labels:
               osac.openshift.io/tenant: ps-esc
               osac.openshift.io/pure-realm: ps-realm-esc
-              osac.openshift.io/storage-backend-id: be-pure
               app.kubernetes.io/managed-by: osac-aap
           stringData:
             realm_name: ps-realm-esc
@@ -76,8 +75,9 @@
         name: "{{ item.name }}"
         namespace: "{{ item.namespace | default(omit) }}"
       loop:
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-default-d9960924}
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-fast-59d9a747}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-default}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-fast}
+        - {api: v1, kind: Secret, name: pure-csi-secret-be-pure, namespace: osac-system}
       failed_when: false
 
 # ── Test: Create StorageClasses with multiple tiers ──
@@ -115,38 +115,67 @@
         tenant_name: ps-esc
         tenant_uid: test-uid-ps-esc
 
-    # The tenant's Portworx controller runs on the hub and loads its Realm
-    # credentials there. Publishing them to the target cluster as well would
-    # hand a tenant its own Realm's API token.
-    - name: Read the Secret the role must not create
+    - name: Read the CSI Secret
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-csi-secret-d0e1d1342a67a43f
+        name: pure-csi-secret-be-pure
         namespace: osac-system
       register: _csi_secret
 
-    - name: Assert no Realm credentials were published to the target cluster
+    - name: Assert CSI Secret was created
       ansible.builtin.assert:
         that:
-          - _csi_secret.resources | length == 0
-        fail_msg: >-
-          ensure_storage_class published Realm credentials to the target
-          cluster; it must create StorageClasses only.
-        success_msg: "No Realm credentials on the target cluster"
+          - _csi_secret.resources | length == 1
+        fail_msg: "CSI Secret not created"
+        success_msg: "CSI Secret created"
+
+    - name: Assert CSI Secret has correct labels
+      vars:
+        _labels: "{{ _csi_secret.resources[0].metadata.labels }}"
+      ansible.builtin.assert:
+        that:
+          - _labels['osac.openshift.io/tenant'] == 'ps-esc'
+          - _labels['osac.openshift.io/storage-provider'] == 'pure'
+          - _labels['osac.openshift.io/storage-backend-id'] == 'be-pure'
+          - _labels['app.kubernetes.io/managed-by'] == 'osac-aap'
+        fail_msg: "CSI Secret labels incorrect"
+        success_msg: "CSI Secret labels correct"
+
+    - name: Assert CSI Secret contains pure.json
+      ansible.builtin.assert:
+        that:
+          - _csi_secret.resources[0].data['pure.json'] is defined
+        fail_msg: "CSI Secret missing pure.json key"
+        success_msg: "CSI Secret has pure.json key"
+
+    - name: Parse and validate pure.json format
+      ansible.builtin.set_fact:
+        _pure_json: "{{ _csi_secret.resources[0].data['pure.json'] | b64decode | from_json }}"
+
+    - name: Assert pure.json has correct structure
+      ansible.builtin.assert:
+        that:
+          - _pure_json.FlashBlades is defined
+          - _pure_json.FlashBlades | length == 1
+          - _pure_json.FlashBlades[0].MgmtEndPoint is defined
+          - _pure_json.FlashBlades[0].NFSEndPoint is defined
+          - _pure_json.FlashBlades[0].APIToken is defined
+        fail_msg: "pure.json structure incorrect: {{ _pure_json }}"
+        success_msg: "pure.json structure correct"
 
     - name: Read the default StorageClass
       kubernetes.core.k8s_info:
         api_version: storage.k8s.io/v1
         kind: StorageClass
-        name: pure-nfs-ps-esc-default-d9960924
+        name: pure-nfs-ps-esc-default
       register: _sc_default
 
     - name: Read the fast StorageClass
       kubernetes.core.k8s_info:
         api_version: storage.k8s.io/v1
         kind: StorageClass
-        name: pure-nfs-ps-esc-fast-59d9a747
+        name: pure-nfs-ps-esc-fast
       register: _sc_fast
 
     - name: Assert both StorageClasses were created
@@ -157,26 +186,26 @@
         fail_msg: "Not all StorageClasses created"
         success_msg: "Both StorageClasses created"
 
-    - name: Assert default StorageClass uses the OSAC CSI datapath
+    - name: Assert default StorageClass has correct provisioner
       ansible.builtin.assert:
         that:
-          - _sc_default.resources[0].provisioner == 'csi.osac.openshift.io'
+          - _sc_default.resources[0].provisioner == 'pxd.portworx.com'
         fail_msg: "Provisioner is {{ _sc_default.resources[0].provisioner }}"
-        success_msg: "Correct provisioner: csi.osac.openshift.io"
+        success_msg: "Correct provisioner: pxd.portworx.com"
 
-    - name: Assert default StorageClass routes by tier without inline credentials
+    - name: Assert default StorageClass has Realm-scoped parameters
       vars:
         _params: "{{ _sc_default.resources[0].parameters }}"
       ansible.builtin.assert:
         that:
-          - _params.tier == 'default'
-          - _params.tenant == 'ps-esc'
-          - "'csi.storage.k8s.io/provisioner-secret-name' not in _params"
-          - "'csi.storage.k8s.io/provisioner-secret-namespace' not in _params"
-          - "'csi.storage.k8s.io/node-publish-secret-name' not in _params"
-          - "'csi.storage.k8s.io/node-publish-secret-namespace' not in _params"
+          - _params.backend == 'pure_file'
+          - _params.pure_nfs_server == 'ps-realm-esc::nfs-server'
+          - _params.pure_nfs_policy == 'ps-realm-esc::nfs-export'
+          - _params.pure_fb_hard_limit_enabled == 'true'
+          - _params['csi.storage.k8s.io/provisioner-secret-name'] == 'pure-csi-secret-be-pure'
+          - _params['csi.storage.k8s.io/provisioner-secret-namespace'] == 'osac-system'
         fail_msg: "StorageClass parameters incorrect: {{ _params }}"
-        success_msg: "StorageClass routes through the OSAC CSI datapath by tier"
+        success_msg: "StorageClass parameters correct with Realm-scoped names"
 
     - name: Assert default StorageClass has correct mount options
       vars:
@@ -196,7 +225,7 @@
           - _labels['osac.openshift.io/tenant'] == 'ps-esc'
           - _labels['osac.openshift.io/storage-provider'] == 'pure'
           - _labels['osac.openshift.io/storage-backend-id'] == 'be-pure'
-          - _labels['osac.openshift.io/storage-tier'] == 'default'
+          - _labels['osac.openshift.io/tier'] == 'default'
           - _labels['app.kubernetes.io/managed-by'] == 'osac-aap'
         fail_msg: "StorageClass labels incorrect"
         success_msg: "StorageClass labels correct"
@@ -206,20 +235,19 @@
         _labels: "{{ _sc_fast.resources[0].metadata.labels }}"
       ansible.builtin.assert:
         that:
-          - _labels['osac.openshift.io/storage-tier'] == 'fast'
+          - _labels['osac.openshift.io/tier'] == 'fast'
         fail_msg: "Fast tier label incorrect"
         success_msg: "Fast tier label correct"
 
-    - name: Assert fast StorageClass routes by its own tier
+    - name: Assert fast StorageClass has same Realm-scoped parameters
       vars:
         _params: "{{ _sc_fast.resources[0].parameters }}"
       ansible.builtin.assert:
         that:
-          - _sc_fast.resources[0].provisioner == 'csi.osac.openshift.io'
-          - _params.tier == 'fast'
-          - _params.tenant == 'ps-esc'
-        fail_msg: "Fast StorageClass parameters incorrect: {{ _params }}"
-        success_msg: "Fast StorageClass routes through the OSAC CSI datapath by tier"
+          - _params.pure_nfs_server == 'ps-realm-esc::nfs-server'
+          - _params.pure_nfs_policy == 'ps-realm-esc::nfs-export'
+        fail_msg: "Fast StorageClass parameters incorrect"
+        success_msg: "Fast StorageClass uses same Realm-scoped resources"
 
 # ── Test: Idempotency ──
 - name: "Pure Storage ensure_storage_class - Idempotency test"
@@ -281,7 +309,8 @@
         name: "{{ item.name }}"
         namespace: "{{ item.namespace | default(omit) }}"
       loop:
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-default-d9960924}
-        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-fast-59d9a747}
-        - {api: v1, kind: Secret, name: pure-tenant-config-ps-esc, namespace: osac-system}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-default}
+        - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-ps-esc-fast}
+        - {api: v1, kind: Secret, name: pure-csi-secret-be-pure, namespace: osac-system}
+        - {api: v1, kind: Secret, name: pure-tenant-config-ps-esc-be-pure, namespace: osac-system}
       failed_when: false

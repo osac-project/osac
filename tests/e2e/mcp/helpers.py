@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import json
 
+from tests.e2e.core.runner import CommandFailed, CommandTimedOut, StuckState
 from tests.e2e.mcp.client import MCPClient
+
+
+def describe_cleanup_error(exc: BaseException) -> str:
+    if isinstance(exc, CommandFailed | CommandTimedOut | StuckState):
+        return f"{type(exc).__name__}: {exc}"
+    return type(exc).__name__
 
 
 def discover_id(client: MCPClient, resource_type: str, *, by_id: str | None = None, by_name: str | None = None) -> str:

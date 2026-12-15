@@ -20,7 +20,7 @@ from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
 from tests.e2e.mcp.client import MCPClient, MCPToolError
-from tests.e2e.mcp.helpers import discover_id
+from tests.e2e.mcp.helpers import describe_cleanup_error, discover_id
 
 pytestmark = [pytest.mark.mcp, pytest.mark.regression, pytest.mark.requires_vmaas]
 
@@ -95,7 +95,7 @@ def _attempt_cleanup(label: str, action: Callable[[], None], failures: list[str]
     try:
         action()
     except Exception as exc:
-        failures.append(f"{label}: {exc}")
+        failures.append(f"{label}: {describe_cleanup_error(exc)}")
 
 
 def _cleanup_administration_test(
@@ -465,7 +465,7 @@ def test_project_and_catalog_administration_across_roles(
         try:
             client_cleanup.close()
         except BaseException as exc:
-            cleanup_failures.append(f"MCP session close: {exc}")
+            cleanup_failures.append(f"MCP session close: {describe_cleanup_error(exc)}")
     if cleanup_failures:
         cleanup_error = RuntimeError(f"Administration test cleanup failed: {cleanup_failures}")
         if test_error is not None:

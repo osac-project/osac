@@ -198,7 +198,7 @@ from this prerequisite role:
 ```bash
 (
   set -euo pipefail
-  IDMS_NAME=idms-oc-mirror
+  IDMS_NAME='<reviewed-idms-name>'
   MIRROR_PG='<mirror-registry>/sclorg/postgresql-18-c10s'
   oc get idms "$IDMS_NAME" -o json |
     jq --arg m "$MIRROR_PG" '

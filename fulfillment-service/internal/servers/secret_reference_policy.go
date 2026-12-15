@@ -177,15 +177,18 @@ func secretReferenceIDEqualitySourceRange(
 		return 0, 0, false
 	}
 	operatorRange, ok := sourceInfo.GetOffsetRange(equality.ID())
-	operatorStart, operatorStop := int(operatorRange.Start), int(operatorRange.Stop)
-	if !ok || operatorStart < 0 || operatorStop < operatorStart || operatorStop > len(filter) {
+	if !ok {
+		return 0, 0, false
+	}
+	operatorStart, operatorStop, ok := celSourceByteRange(filter, operatorRange)
+	if !ok {
 		return 0, 0, false
 	}
 	if rightStart < leftStart {
 		leftStart, rightStart = rightStart, leftStart
 		leftStop, rightStop = rightStop, leftStop
 	}
-	if leftStop > int(operatorRange.Start) || rightStart < int(operatorRange.Stop) {
+	if leftStop > operatorStart || rightStart < operatorStop {
 		return 0, 0, false
 	}
 	start, stop = leftStart, rightStop
@@ -195,13 +198,13 @@ func secretReferenceIDEqualitySourceRange(
 	// cannot leave an unmatched delimiter. Parentheses around the whole comparison
 	// remain outside the replacement and keep their original grouping.
 	leftOpenCount := trailingParenthesesBefore(filter, leftStart, '(')
-	leftCloseCount := parenthesesOnly(filter[leftStop:int(operatorRange.Start)], ')')
+	leftCloseCount := parenthesesOnly(filter[leftStop:operatorStart], ')')
 	leftPairs := min(leftOpenCount, leftCloseCount)
 	if leftPairs > 0 {
 		start = trailingOpeningParenthesisStart(filter, leftStart, leftPairs)
 	}
 
-	rightOpenCount := parenthesesOnly(filter[int(operatorRange.Stop):rightStart], '(')
+	rightOpenCount := parenthesesOnly(filter[operatorStop:rightStart], '(')
 	rightCloseCount := leadingParenthesesAfter(filter, rightStop, ')')
 	rightPairs := min(rightOpenCount, rightCloseCount)
 	if rightPairs > 0 {
@@ -221,8 +224,8 @@ func secretReferenceExpressionSourceRange(
 		if !found {
 			return 0, 0, false
 		}
-		start, stop = int(range_.Start), int(range_.Stop)
-		return start, stop, start >= 0 && start < stop && stop <= len(filter)
+		start, stop, ok = celSourceByteRange(filter, range_)
+		return start, stop, ok && start < stop
 	case ast.SelectKind:
 		selectExpr := expression.AsSelect()
 		if selectExpr.IsTestOnly() {
@@ -238,15 +241,34 @@ func secretReferenceExpressionSourceRange(
 		}
 		// The parser records the dot as the SelectExpr's source range; the field
 		// name follows it in the original source.
-		selectOffset := int(range_.Stop)
-		if selectOffset < 0 || selectOffset > len(filter) {
+		_, selectOffset, ok := celSourceByteRange(filter, range_)
+		if !ok {
 			return 0, 0, false
 		}
-		stop = selectOffset + len(selectExpr.FieldName())
-		return start, stop, stop <= len(filter)
+		fieldSource := strings.TrimLeftFunc(filter[selectOffset:], unicode.IsSpace)
+		if !strings.HasPrefix(fieldSource, selectExpr.FieldName()) {
+			return 0, 0, false
+		}
+		stop = len(filter) - len(fieldSource) + len(selectExpr.FieldName())
+		return start, stop, true
 	default:
 		return 0, 0, false
 	}
+}
+
+// CEL starts count Unicode code points; parser token lengths count UTF-8 bytes.
+func celSourceByteRange(source string, span ast.OffsetRange) (start, stop int, ok bool) {
+	if span.Start < 0 || span.Stop < span.Start {
+		return 0, 0, false
+	}
+	remaining := span.Start
+	for remaining > 0 && start < len(source) {
+		_, size := utf8.DecodeRuneInString(source[start:])
+		start += size
+		remaining--
+	}
+	stop = start + int(span.Stop-span.Start)
+	return start, stop, remaining == 0 && stop <= len(source)
 }
 
 func parenthesesOnly(source string, parenthesis byte) int {
@@ -676,7 +698,10 @@ func reconcileSecretReferenceWithNotFoundMessage(
 		currentProtected, err = secretReferenceIsProtected(
 			ctx, current, currentTenant, lookup,
 		)
-		if err != nil {
+		replacingMissing := errors.Is(err, errSecretReferenceMetadataNotFound) &&
+			!candidateEmpty && publicSecretReferenceInputWasSupplied(ctx, fieldPath) &&
+			!proto.Equal(current.Interface(), candidate.Interface())
+		if err != nil && !replacingMissing {
 			return false, grpcstatus.Error(grpccodes.Internal, "failed to validate stored Secret reference")
 		}
 	}
@@ -737,6 +762,5 @@ func emptySecretReference(reference protoreflect.Message) bool {
 			return false
 		}
 	}
-	shared := fields.ByName("shared")
-	return shared == nil || !reference.Get(shared).Bool()
+	return true
 }

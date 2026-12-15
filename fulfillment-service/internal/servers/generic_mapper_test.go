@@ -621,7 +621,7 @@ var _ = Describe("Generic mapper", func() {
 						Tenant: "system",
 					}.Build(),
 					privatev1.AddOnOperatorReference_builder{
-						Id: "shared-addon-id", Name: "shared-addon", Tenant: "shared", Shared: true,
+						Id: "shared-addon-id", Name: "shared-addon", Tenant: "shared",
 					}.Build(),
 				},
 				NodeSets: map[string]*privatev1.ClusterNodeSet{
@@ -649,7 +649,6 @@ var _ = Describe("Generic mapper", func() {
 		Expect(template.GetName()).To(BeEmpty())
 		Expect(template.GetProject()).To(BeEmpty())
 		Expect(template.GetTenant()).To(BeEmpty())
-		Expect(template.GetShared()).To(BeFalse())
 
 		operators := publicObject.GetSpec().GetAddOnOperators()
 		Expect(operators).To(HaveLen(2))
@@ -657,7 +656,6 @@ var _ = Describe("Generic mapper", func() {
 		Expect(operators[0].GetTenant()).To(BeEmpty())
 		Expect(operators[1].GetId()).To(Equal("shared-addon-id"))
 		Expect(operators[1].GetTenant()).To(Equal("shared"))
-		Expect(operators[1].GetShared()).To(BeTrue())
 		nodeSetRef := publicObject.GetSpec().GetNodeSets()["system-node"].GetBareMetal().GetInstanceType()
 		Expect(nodeSetRef.GetId()).To(BeEmpty())
 		Expect(nodeSetRef.GetTenant()).To(BeEmpty())
@@ -699,7 +697,7 @@ var _ = Describe("Generic mapper", func() {
 				name:        "shared project with the same name",
 				ownerTenant: "acme",
 				reference: privatev1.SecretReference_builder{
-					Id: "shared-secret-id", Name: "shared-secret", Project: "system", Tenant: "shared", Shared: true,
+					Id: "shared-secret-id", Name: "shared-secret", Project: "system", Tenant: "shared",
 				}.Build(),
 			},
 			{
@@ -757,7 +755,6 @@ var _ = Describe("Generic mapper", func() {
 				Expect(publicReference.GetName()).To(BeEmpty())
 				Expect(publicReference.GetProject()).To(BeEmpty())
 				Expect(publicReference.GetTenant()).To(BeEmpty())
-				Expect(publicReference.GetShared()).To(BeFalse())
 			} else if testCase.reference.GetId() != "" {
 				Expect(publicReference.GetId()).To(Equal(testCase.reference.GetId()))
 				Expect(publicReference.GetProject()).To(Equal(testCase.reference.GetProject()))

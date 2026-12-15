@@ -1217,6 +1217,26 @@ var _ = Describe("Generic server protected Secret references", func() {
 		Expect(protectedOrVisibleResponse.GetItems()[0].GetMetadata().GetName()).To(Equal("protected-secret-reference-filter"))
 		Expect(protectedOrVisibleResponse.GetItems()[0].GetSpecDefaults().GetSshKey().GetId()).To(BeEmpty())
 
+		ordinaryClause := "this.metadata.name == 'ordinary-secret-reference-filter'"
+		for _, filter := range []string{
+			ordinaryClause + " || " + protectedFilter,
+			"this.metadata.name == 'café' || " + ordinaryClause + " || " + protectedFilter,
+			"this.metadata.name == '☕😀' || " + ordinaryClause + " || " + protectedFilter,
+			ordinaryClause + " || '" + protectedID + "' == this.spec_defaults.ssh_key. id",
+			ordinaryClause + " || this.spec_defaults. ssh_key . id == '" + protectedID + "'",
+			ordinaryClause + " || this.spec_defaults.ssh_key.id == '不存在'",
+		} {
+			By(filter)
+			response, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
+				Filter: &filter,
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(response.GetItems()).To(HaveLen(1))
+			Expect(response.GetSize()).To(Equal(int32(1)))
+			Expect(response.GetTotal()).To(Equal(int32(1)))
+			Expect(response.GetItems()[0].GetId()).To(Equal("ordinary-secret-reference-filter"))
+		}
+
 		protectedMacroFilter := "this.parameters.exists(p, p.name == 'macro-filter-control' && this.spec_defaults.ssh_key.id == '" + protectedID + "')"
 		protectedMacroResponse, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{
 			Filter: &protectedMacroFilter,
@@ -1452,6 +1472,49 @@ var _ = Describe("Generic server protected Secret references", func() {
 			Expect(storedRef.GetId()).To(Equal(protectedID))
 			Expect(storedRef.GetName()).To(Equal(protectedName))
 			Expect(storedRef.GetProject()).To(Equal("system"))
+		}
+	})
+
+	It("repairs a missing stored Secret reference only with an explicit visible replacement", func() {
+		created, err := server.dao.Create().SetObject(privatev1.ClusterTemplate_builder{
+			Id: "missing-secret-reference-update",
+			Metadata: privatev1.Metadata_builder{
+				Name: "missing-secret-reference-update", Tenant: testTenant,
+			}.Build(),
+			SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+				SshKey: privatev1.SecretReference_builder{Id: "deleted-secret-id"}.Build(),
+			}.Build(),
+		}.Build()).Do(ctx)
+		Expect(err).ToNot(HaveOccurred())
+
+		for _, testCase := range []struct {
+			name string
+			ref  *privatev1.SecretReference
+			code codes.Code
+		}{
+			{name: "omitted reference", code: codes.Internal},
+			{name: "protected replacement", ref: protectedRef, code: codes.NotFound},
+			{name: "ordinary replacement", ref: ordinaryRef, code: codes.OK},
+		} {
+			By(testCase.name)
+			response := &privatev1.ClusterTemplatesUpdateResponse{}
+			err = server.Update(withPublicAPIView(ctx), privatev1.ClusterTemplatesUpdateRequest_builder{
+				Object: privatev1.ClusterTemplate_builder{
+					Id: created.GetObject().GetId(),
+					SpecDefaults: privatev1.ClusterTemplateSpecDefaults_builder{
+						SshKey: testCase.ref,
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec_defaults.ssh_key"}},
+			}.Build(), &response)
+			Expect(status.Code(err)).To(Equal(testCase.code))
+			stored, err := server.dao.Get().SetId(created.GetObject().GetId()).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			expectedID := "deleted-secret-id"
+			if testCase.code == codes.OK {
+				expectedID = ordinaryID
+			}
+			Expect(stored.GetObject().GetSpecDefaults().GetSshKey().GetId()).To(Equal(expectedID))
 		}
 	})
 

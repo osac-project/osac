@@ -263,14 +263,8 @@ func collectSecretReferenceLookupRequests(
 		id := message.Get(fields.ByName("id")).String()
 		if id != "" {
 			tenant := message.Get(fields.ByName("tenant")).String()
-			sharedField := fields.ByName("shared")
-			shared := sharedField != nil && message.Get(sharedField).Bool()
 			if tenant == "" {
-				if shared {
-					tenant = auth.SharedTenant
-				} else {
-					tenant = scopeTenant
-				}
+				tenant = scopeTenant
 			}
 			project := message.Get(fields.ByName("project")).String()
 			if isProtectedSecretScope(tenant, project) {
@@ -635,15 +629,8 @@ func secretReferenceIsProtected(
 ) (bool, error) {
 	fields := reference.Descriptor().Fields()
 	tenant := reference.Get(fields.ByName("tenant")).String()
-	sharedField := fields.ByName("shared")
-	shared := sharedField != nil && reference.Get(sharedField).Bool()
 	if tenant == "" {
-		switch {
-		case shared:
-			tenant = auth.SharedTenant
-		default:
-			tenant = ownerTenant
-		}
+		tenant = ownerTenant
 	}
 
 	project := reference.Get(fields.ByName("project")).String()
@@ -714,15 +701,11 @@ func retainVisibleUserReference(
 	tenantField := message.Descriptor().Fields().ByName("tenant")
 	tenant := message.Get(tenantField).String()
 	project := message.Get(message.Descriptor().Fields().ByName("project")).String()
-	sharedField := message.Descriptor().Fields().ByName("shared")
-	shared := sharedField != nil && message.Get(sharedField).Bool()
 
 	scopes := []string{}
 	switch {
 	case tenant != "":
 		scopes = append(scopes, tenant)
-	case shared:
-		scopes = append(scopes, auth.SharedTenant)
 	default:
 		if ownerTenant != "" {
 			scopes = append(scopes, ownerTenant)
@@ -770,7 +753,7 @@ func ownerTenant(message protoreflect.Message) string {
 }
 
 func clearFullResourceReference(message protoreflect.Message) {
-	for _, name := range []protoreflect.Name{"id", "name", "project", "tenant", "shared"} {
+	for _, name := range []protoreflect.Name{"id", "name", "project", "tenant"} {
 		if field := message.Descriptor().Fields().ByName(name); field != nil {
 			message.Clear(field)
 		}

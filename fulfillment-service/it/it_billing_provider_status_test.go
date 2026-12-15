@@ -872,8 +872,9 @@ var _ = Describe("Billing provider status with a stub M360", Label("billing", "b
 		Expect(err).ToNot(HaveOccurred())
 		Expect(clusterGet.GetObject().GetPricing().GetStatus()).To(Equal(
 			publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_CURRENT))
-		Expect(stub.Succeeded("GetServiceRateCard") - beforeRateLookups).To(Equal(4))
-		Expect(stub.Succeeded("ListServiceRateCardCurrencies") - beforeCurrencyLookups).To(Equal(4))
+		// One uncached resolution per item; each Get reuses the quote its List retained.
+		Expect(stub.Succeeded("GetServiceRateCard") - beforeRateLookups).To(Equal(2))
+		Expect(stub.Succeeded("ListServiceRateCardCurrencies") - beforeCurrencyLookups).To(Equal(2))
 
 		By("rendering the catalog price through the tenant CLI")
 		homeDir, err := tool.NewCLIHomeDir()

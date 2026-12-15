@@ -1290,6 +1290,69 @@ var _ = Describe("run", func() {
 				Expect(gotNS.DeletionTimestamp).To(BeNil())
 			})
 
+			It("bounds the hub annotation when a hub does not answer", func() {
+				originalTimeout := tenantDeletingAnnotationTimeout
+				tenantDeletingAnnotationTimeout = 100 * time.Millisecond
+				DeferCleanup(func() { tenantDeletingAnnotationTimeout = originalTimeout })
+
+				existing := newTenantCR(tenantID, namespace1, tenantID, nil)
+				patchStarted := make(chan struct{})
+				fakeClient := fake.NewClientBuilder().
+					WithScheme(scheme).
+					WithObjects(existing).
+					WithInterceptorFuncs(interceptor.Funcs{
+						Patch: func(ctx context.Context, _ clnt.WithWatch, _ clnt.Object, _ clnt.Patch,
+							_ ...clnt.PatchOption) error {
+							close(patchStarted)
+							<-ctx.Done()
+							return ctx.Err()
+						},
+					}).
+					Build()
+
+				mockHubs.EXPECT().
+					List(gomock.Any(), gomock.Any()).
+					Return(&privatev1.HubsListResponse{
+						Size:  1,
+						Total: 1,
+						Items: []*privatev1.Hub{
+							privatev1.Hub_builder{Id: hub1ID}.Build(),
+						},
+					}, nil)
+
+				mockHubCache.EXPECT().
+					Get(gomock.Any(), hub1ID).
+					Return(&controllers.HubEntry{Namespace: namespace1, Client: fakeClient}, nil)
+
+				projectsMock := NewMockProjectsClient(ctrl)
+				projectsMock.EXPECT().
+					List(gomock.Any(), gomock.Any()).
+					Return(privatev1.ProjectsListResponse_builder{Total: 1}.Build(), nil)
+
+				tenant := privatev1.Tenant_builder{
+					Id: tenantID,
+					Metadata: privatev1.Metadata_builder{
+						Name:              tenantID,
+						Finalizers:        []string{finalizers.TenantLifecycle, finalizers.TenantOnboarding},
+						DeletionTimestamp: timestamppb.Now(),
+						Tenant:            tenantName,
+					}.Build(),
+				}.Build()
+
+				f := newFunction(mockHubCache, mockHubs, mockTenants, projectsMock)
+				done := make(chan error, 1)
+				go func() {
+					done <- f.run(ctx, tenant)
+				}()
+				select {
+				case err := <-done:
+					Expect(err).To(MatchError(ContainSubstring("project(s) pending deletion")))
+				case <-time.After(5 * time.Second):
+					Fail("tenant teardown waited for the stalled hub annotation")
+				}
+				Expect(patchStarted).To(BeClosed())
+			})
+
 			It("returns error without listing hubs when querying remaining projects fails", func() {
 				projectsMock := NewMockProjectsClient(ctrl)
 				projectsMock.EXPECT().

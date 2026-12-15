@@ -3084,6 +3084,7 @@ var _ = Describe("Vault namespace cleanup during deletion", func() {
 	},
 		Entry("pending project count", "1 project(s) pending deletion", true),
 		Entry("named blocker", "2 project(s) pending deletion; first blocker: project 'vault-fail-org/team': blocked", true),
+		Entry("suffix without a numeric count", "blocked project(s) pending deletion", true),
 		Entry("unrelated status", "Failed to sync tenant to hub 'test-hub'", false),
 	)
 

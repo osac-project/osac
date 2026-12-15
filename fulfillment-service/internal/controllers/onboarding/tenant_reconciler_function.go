@@ -49,6 +49,10 @@ const tenantDeletionRetryInterval = time.Second
 // itself is only removed after every project is gone, so the annotation never triggers workload or storage teardown.
 const tenantDeletingAnnotation = "osac.openshift.io/tenant-deleting"
 
+// tenantDeletingAnnotationTimeout bounds the best-effort annotation, so a hub that doesn't answer cannot hold the
+// teardown requeue that also reconciles other tenants. It is a variable only so tests can shorten it.
+var tenantDeletingAnnotationTimeout = 15 * time.Second
+
 type FunctionBuilder struct {
 	logger     *slog.Logger
 	connection *grpc.ClientConn
@@ -348,6 +352,8 @@ func (t *task) delete(ctx context.Context) error {
 // markTenantsDeleting records the deletion intent on the hub Tenant CRs. It is best effort: a failure to annotate
 // must not delay project archival or the removal of the CR and namespace that follows it.
 func (t *task) markTenantsDeleting(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, tenantDeletingAnnotationTimeout)
+	defer cancel()
 	hubs, err := t.listAllHubs(ctx)
 	if err != nil {
 		t.r.logger.WarnContext(ctx, "Failed to list hubs to record tenant deletion", slog.Any("error", err))

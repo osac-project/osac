@@ -589,6 +589,41 @@ var _ = Describe("Storage Controller", func() {
 			Expect(cond).To(BeNil())
 		})
 
+		It("should skip reconciliation when the Tenant is marked deleting", func() {
+			name := "storage-test-tenant-deleting"
+			createReadyTenantForStorage(ctx, name, testNamespace)
+
+			nn := types.NamespacedName{Name: name, Namespace: testNamespace}
+			tenant := &v1alpha1.Tenant{}
+			Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
+			tenant.Annotations = map[string]string{tenantDeletingAnnotation: "true"}
+			Expect(k8sClient.Update(ctx, tenant)).To(Succeed())
+
+			provider := &mockProvisioningProvider{}
+			r := NewStorageReconciler(
+				testMcManager, testNamespace, mcmanager.LocalCluster,
+				provider, nil, pollInterval,
+				provisioning.DefaultMaxJobHistory,
+			)
+			r.BackendsClient = registeredBackendsClient(1)
+
+			Eventually(func(g Gomega) {
+				latest := &v1alpha1.Tenant{}
+				g.Expect(r.Client.Get(ctx, nn, latest)).To(Succeed())
+				g.Expect(latest.Annotations).To(HaveKeyWithValue(tenantDeletingAnnotation, "true"))
+			}, 5*time.Second, 10*time.Millisecond).Should(Succeed())
+
+			result, err := r.Reconcile(ctx, storageReconcileRequest(nn))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(BeZero())
+
+			Expect(k8sClient.Get(ctx, nn, tenant)).To(Succeed())
+			Expect(tenant.Status.ProvisioningJobs).To(BeEmpty())
+			Expect(tenant.Status.StorageBackendJobs).To(BeEmpty())
+			Expect(tenant.Finalizers).NotTo(ContainElement(storageFinalizer))
+			Expect(tenant.GetStatusCondition(v1alpha1.TenantConditionStorageBackendReady)).To(BeNil())
+		})
+
 		It("should trigger backend provisioning when hub Secret is missing", func() {
 			name := "storage-test-no-secret"
 			createReadyTenantForStorage(ctx, name, testNamespace)

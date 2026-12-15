@@ -111,6 +111,7 @@ type GenericServerBuilder[O dao.Object] struct {
 	allowedTenants    collections.Set[string]
 	metricsRegisterer prometheus.Registerer
 	filterDesc        protoreflect.MessageDescriptor
+	skipTenantLock    bool
 }
 
 // GenericServer is a gRPC server that knows how to implement the List, Get, Create, Update and Delete operators for
@@ -141,6 +142,7 @@ type GenericServer[O dao.Object] struct {
 	pathCacheLock    *sync.Mutex
 	validator        protovalidate.Validator
 	quota            *quotaEnforcer
+	skipTenantLock   bool
 }
 
 type objectIface interface {
@@ -248,6 +250,14 @@ func (b *GenericServerBuilder[O]) SetMetricsRegisterer(value prometheus.Register
 // SetFilterDesc sets the protobuf message descriptor used to validate and translate CEL filter expressions. This is
 // optional. When unset, the descriptor of the O generic parameter is used. Forwarded to
 // [dao.GenericDAOBuilder.SetFilterDesc].
+// SetSkipTenantLock disables the tenant row lock that Create takes for every other kind. Only the
+// Tenant server uses it: the row a Tenant create locks is the one it is creating, and the identity
+// reservation, not the lock, decides whether a deleted name can be reused.
+func (b *GenericServerBuilder[O]) SetSkipTenantLock() *GenericServerBuilder[O] {
+	b.skipTenantLock = true
+	return b
+}
+
 func (b *GenericServerBuilder[O]) SetFilterDesc(value protoreflect.MessageDescriptor) *GenericServerBuilder[O] {
 	b.filterDesc = value
 	return b
@@ -305,6 +315,7 @@ func (b *GenericServerBuilder[O]) Build() (result *GenericServer[O], err error) 
 		attributionLogic: b.attributionLogic,
 		tenancyLogic:     b.tenancyLogic,
 		allowedTenants:   b.allowedTenants,
+		skipTenantLock:   b.skipTenantLock,
 		pathCompiler:     pathCompiler,
 		pathCache:        map[string]*masks.Path[O]{},
 		pathCacheLock:    &sync.Mutex{},
@@ -544,6 +555,17 @@ func (s *GenericServer[O]) CreateWithCandidatePreparation(
 	requestObject, err := s.prepareForCreate(ctx, request)
 	if err != nil {
 		return err
+	}
+
+	// Lock the tenant row before any other row of the request, so a create and a tenant delete
+	// never both succeed. The delete locks the tenant before it counts the resources that must
+	// not be left behind, so a create that loses the race observes the deletion and is refused.
+	// This covers every tenant-scoped kind. The quota gate below takes the same lock for the
+	// metered ones, and taking it twice in one transaction is harmless.
+	if !s.skipTenantLock {
+		if err = lockTenantForCreate(ctx, s.getMetadata(requestObject).GetTenant()); err != nil {
+			return err
+		}
 	}
 
 	// Open the quota gate before the fill-in, so the tenant lock comes before every other row

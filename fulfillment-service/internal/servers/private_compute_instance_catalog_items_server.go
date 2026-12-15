@@ -198,9 +198,6 @@ func (s *PrivateComputeInstanceCatalogItemsServer) Create(ctx context.Context,
 	request *privatev1.ComputeInstanceCatalogItemsCreateRequest) (response *privatev1.ComputeInstanceCatalogItemsCreateResponse, err error) {
 	var warnings []string
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, current, candidate *privatev1.ComputeInstanceCatalogItem) error {
-		if err := lockTenantForCreate(ctx, candidate.GetMetadata().GetTenant()); err != nil {
-			return err
-		}
 		var err error
 		warnings, err = s.prepareCatalogItemCandidate(ctx, current, candidate)
 		return err

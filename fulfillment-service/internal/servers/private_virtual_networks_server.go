@@ -145,9 +145,6 @@ func (s *PrivateVirtualNetworksServer) Create(ctx context.Context,
 	}
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _, candidate *privatev1.VirtualNetwork) error {
-			if err := lockTenantForCreate(ctx, candidate.GetMetadata().GetTenant()); err != nil {
-				return err
-			}
 			if err := validateReservedCreate(ctx, candidate.GetMetadata(), ""); err != nil {
 				return err
 			}

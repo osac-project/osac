@@ -166,9 +166,6 @@ func (s *PrivateSecurityGroupsServer) Create(ctx context.Context,
 	}
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _, group *privatev1.SecurityGroup) error {
-			if err := lockTenantForCreate(ctx, group.GetMetadata().GetTenant()); err != nil {
-				return err
-			}
 			return s.prepareCreate(ctx, group)
 		})
 	return

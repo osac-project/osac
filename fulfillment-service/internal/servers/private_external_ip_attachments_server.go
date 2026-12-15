@@ -225,9 +225,6 @@ func (s *PrivateExternalIPAttachmentsServer) Create(ctx context.Context,
 	}
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _, candidate *privatev1.ExternalIPAttachment) error {
-			if err := lockTenantForCreate(ctx, candidate.GetMetadata().GetTenant()); err != nil {
-				return err
-			}
 			return s.prepareCreate(ctx, candidate)
 		})
 	return

@@ -1743,7 +1743,9 @@ address plan, for example to enable CaaS on a plan without `lbVip`: once the
    ```
 
    Catalog blockers use `project/name`, where `<root>` is the tenant's root
-   project. Remove the named resource and repeat the delete. While a Tenant waits
+   project. Remove the named resource and repeat the delete. This removal is
+   permanent: a Tenant delete neither restores nor recreates catalog items, so
+   step 5 recreates them after the Tenants exist again. While a Tenant waits
    for its projects to be archived, its status message shows a project deletion
    failure before ordinary progress. The hub controller attempts to set the
    `osac.openshift.io/tenant-deleting` annotation on the Tenant's resource on

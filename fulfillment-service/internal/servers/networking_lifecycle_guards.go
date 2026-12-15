@@ -302,9 +302,10 @@ func clearMessagePath(message protoreflect.Message, path string) {
 }
 
 // lockTenantForCreate locks the Tenant record of a create, so a create and the Tenant delete never both succeed, and
-// rejects creates in a Tenant that is being deleted. Tenants without a record (system, shared) aren't locked. The lock
-// is FOR NO KEY UPDATE, the mode the quota check's tenant lock takes, so a create that already holds it through the
-// check never waits on itself.
+// rejects creates in a Tenant that is being deleted. GenericServer.Create takes it for every tenant-scoped kind, before
+// the candidate is prepared; servers don't need to take it themselves. Tenants without a record (system, shared)
+// aren't locked. The lock is FOR NO KEY UPDATE, the mode the quota check's tenant lock takes, so a create that already
+// holds it through the check never waits on itself.
 func lockTenantForCreate(ctx context.Context, tenant string) error {
 	return lockTenantRow(ctx, nil, tenant)
 }

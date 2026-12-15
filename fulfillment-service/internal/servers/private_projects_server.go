@@ -51,6 +51,9 @@ type PrivateProjectsServer struct {
 	controllerOAuthIssuer string
 	generic               *GenericServer[*privatev1.Project]
 	dao                   *dao.GenericDAO[*privatev1.Project]
+	computeCatalogItems   *dao.GenericDAO[*privatev1.ComputeInstanceCatalogItem]
+	bareMetalCatalogItems *dao.GenericDAO[*privatev1.BareMetalInstanceCatalogItem]
+	clusterCatalogItems   *dao.GenericDAO[*privatev1.ClusterCatalogItem]
 }
 
 // NewPrivateProjectsServer creates a new builder for the private projects server.
@@ -121,6 +124,21 @@ func (b *PrivateProjectsServerBuilder) Build() (result *PrivateProjectsServer, e
 		SetTenancyLogic(b.tenancyLogic).
 		SetMetricsRegisterer(b.metricsRegisterer).
 		Build()
+	if err != nil {
+		return
+	}
+
+	// The catalog items of a project are tenant-owned and not cascade-deleted. Read them with
+	// total visibility, so a project delete can name the item that blocks its archival.
+	s.computeCatalogItems, err = newGuardDAO[*privatev1.ComputeInstanceCatalogItem](b.logger)
+	if err != nil {
+		return
+	}
+	s.bareMetalCatalogItems, err = newGuardDAO[*privatev1.BareMetalInstanceCatalogItem](b.logger)
+	if err != nil {
+		return
+	}
+	s.clusterCatalogItems, err = newGuardDAO[*privatev1.ClusterCatalogItem](b.logger)
 	if err != nil {
 		return
 	}
@@ -282,12 +300,64 @@ func (s *PrivateProjectsServer) Delete(ctx context.Context,
 		return
 	}
 
+	// Name the catalog item that blocks the archival, so the tenant status message tells the
+	// operator which item to remove. This runs before the delete, which would otherwise fail on
+	// the project foreign key with only the kind.
+	if err = s.rejectDeleteWhileCatalogItemsExist(ctx, request.GetId()); err != nil {
+		return
+	}
+
 	object, err := s.generic.deleteObject(ctx, request)
 	if err != nil {
 		return
 	}
 	response = &privatev1.ProjectsDeleteResponse{Object: object}
 	return
+}
+
+// rejectDeleteWhileCatalogItemsExist names the tenant-owned catalog item that blocks archiving this project. Catalog
+// items are not cascade-deleted, so the project cannot be archived while one exists. The message keeps "still
+// referenced by", which the project reconciler uses to persist the failure and retry after the item is removed.
+func (s *PrivateProjectsServer) rejectDeleteWhileCatalogItemsExist(ctx context.Context, id string) error {
+	if id == "" {
+		return nil
+	}
+	response, err := s.dao.Get().SetId(id).Do(ctx)
+	if err != nil {
+		return ConvertDAOErrorToGRPC(err, "get", id)
+	}
+	metadata := response.GetObject().GetMetadata()
+	tenant, project := metadata.GetTenant(), metadata.GetName()
+	filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.project == %q", tenant, project)
+	checks := []struct {
+		kind  string
+		count func() (int, string, error)
+	}{
+		{"ComputeInstanceCatalogItem", func() (int, string, error) {
+			return countRecordsByQualifiedName(ctx, s.computeCatalogItems, filter)
+		}},
+		{"BareMetalInstanceCatalogItem", func() (int, string, error) {
+			return countRecordsByQualifiedName(ctx, s.bareMetalCatalogItems, filter)
+		}},
+		{"ClusterCatalogItem", func() (int, string, error) {
+			return countRecordsByQualifiedName(ctx, s.clusterCatalogItems, filter)
+		}},
+	}
+	for _, check := range checks {
+		count, firstBlocker, err := check.count()
+		if err != nil {
+			s.logger.ErrorContext(ctx, "Failed to check the catalog items of the project", slog.Any("error", err))
+			return grpcstatus.Errorf(grpccodes.Internal,
+				"failed to check the catalog items of project '%s'", project)
+		}
+		if count > 0 {
+			return grpcstatus.Errorf(grpccodes.FailedPrecondition,
+				"object cannot be deleted because it is still referenced by %d %s resource(s) "+
+					"(including '%s'); delete them first",
+				count, check.kind, firstBlocker)
+		}
+	}
+	return nil
 }
 
 // deleteQuotaOutbox removes the project's unsent quota warnings, the way the tenants server

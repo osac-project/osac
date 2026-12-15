@@ -324,7 +324,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 	})
 
 	DescribeTable("Cannot delete a tenant that still has tenant-owned catalog items, and qualifies the blocker name",
-		func(table, id, name, kind string) {
+		func(insert, id, name, kind string) {
 			const tenant = "catalog-tenant"
 			createResponse, err := tenantsServer.Create(ctx, privatev1.TenantsCreateRequest_builder{
 				Object: privatev1.Tenant_builder{
@@ -338,10 +338,7 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 				values ('catalog-team-project', 'team', $1, ''::ltree, '{}')
 			`, tenant)
 			Expect(err).ToNot(HaveOccurred())
-			_, err = suiteTx.Exec(ctx, fmt.Sprintf(`
-				insert into %s (id, name, tenant, project, data)
-				values ($1, $2, $3, 'team', '{}'), ($4, $2, $3, ''::ltree, '{}')
-			`, table), id, name, tenant, "root-"+id)
+			_, err = suiteTx.Exec(ctx, insert, id, name, tenant, "root-"+id)
 			Expect(err).ToNot(HaveOccurred())
 
 			_, err = tenantsServer.Delete(ctx, privatev1.TenantsDeleteRequest_builder{
@@ -353,12 +350,18 @@ var _ = Describe("Private tenants server (Tenant API)", func() {
 			Expect(status.Message()).To(ContainSubstring(fmt.Sprintf("2 %s resource(s)", kind)))
 			Expect(status.Message()).To(ContainSubstring("including 'team/" + name + "'"))
 		},
-		Entry("compute", "compute_instance_catalog_items", "cic-blocker-id", "vm-delete",
-			"ComputeInstanceCatalogItem"),
-		Entry("bare metal", "bare_metal_instance_catalog_items", "bmic-blocker-id", "bmaas-fedora",
-			"BareMetalInstanceCatalogItem"),
-		Entry("cluster", "cluster_catalog_items", "ccic-blocker-id", "cluster-small",
-			"ClusterCatalogItem"),
+		Entry("compute",
+			`insert into compute_instance_catalog_items (id, name, tenant, project, data)
+			 values ($1, $2, $3, 'team', '{}'), ($4, $2, $3, ''::ltree, '{}')`,
+			"cic-blocker-id", "vm-delete", "ComputeInstanceCatalogItem"),
+		Entry("bare metal",
+			`insert into bare_metal_instance_catalog_items (id, name, tenant, project, data)
+			 values ($1, $2, $3, 'team', '{}'), ($4, $2, $3, ''::ltree, '{}')`,
+			"bmic-blocker-id", "bmaas-fedora", "BareMetalInstanceCatalogItem"),
+		Entry("cluster",
+			`insert into cluster_catalog_items (id, name, tenant, project, data)
+			 values ($1, $2, $3, 'team', '{}'), ($4, $2, $3, ''::ltree, '{}')`,
+			"ccic-blocker-id", "cluster-small", "ClusterCatalogItem"),
 	)
 
 	It("Does not count blockers that belong to another tenant", func() {

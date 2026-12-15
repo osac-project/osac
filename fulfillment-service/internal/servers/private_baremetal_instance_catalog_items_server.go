@@ -212,9 +212,6 @@ func (s *PrivateBareMetalInstanceCatalogItemsServer) Create(ctx context.Context,
 	request *privatev1.BareMetalInstanceCatalogItemsCreateRequest) (response *privatev1.BareMetalInstanceCatalogItemsCreateResponse, err error) {
 	var warnings []string
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, func(ctx context.Context, current, candidate *privatev1.BareMetalInstanceCatalogItem) error {
-		if err := lockTenantForCreate(ctx, candidate.GetMetadata().GetTenant()); err != nil {
-			return err
-		}
 		var err error
 		warnings, err = s.prepareCatalogItemCandidate(ctx, current, candidate)
 		return err

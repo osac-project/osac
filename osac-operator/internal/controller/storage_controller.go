@@ -66,6 +66,9 @@ const (
 	storageControllerName                  = "storage-controller"
 	cspManagedTenantValue                  = "csp-managed"
 	tenantReasonVASTNFSPreparationNotReady = "VASTNFSPreparationNotReady"
+	// tenantDeletingAnnotation is set by the fulfillment service as soon as a Tenant delete is
+	// accepted, while its projects are still being archived.
+	tenantDeletingAnnotation = "osac.openshift.io/tenant-deleting"
 )
 
 // StorageBackendsClient is a narrow subset of the generated privatev1.StorageBackendsClient
@@ -198,6 +201,15 @@ func (r *StorageReconciler) Reconcile(ctx context.Context, req mcreconcile.Reque
 
 	if val, exists := tenant.Annotations[osacManagementStateAnnotation]; tenant.ObjectMeta.DeletionTimestamp.IsZero() && exists && val == ManagementStateUnmanaged {
 		log.Info("skipping storage reconciliation — management state is Unmanaged")
+		return ctrl.Result{}, nil
+	}
+
+	// A Tenant whose delete the fulfillment service accepted is being offboarded. Starting new
+	// provisioning here would race the teardown that follows CR deletion, which can skip backend
+	// cleanup when the provision job has not written its Secret yet. Cleanup still runs in
+	// handleDelete once the CR is deleted.
+	if tenant.ObjectMeta.DeletionTimestamp.IsZero() && tenant.Annotations[tenantDeletingAnnotation] == "true" {
+		log.Info("skipping storage reconciliation — tenant is being deleted")
 		return ctrl.Result{}, nil
 	}
 

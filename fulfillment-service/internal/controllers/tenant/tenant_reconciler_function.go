@@ -1154,14 +1154,13 @@ const (
 	firstBlockerText    = "; first blocker: project '"
 )
 
+// clearProjectsPendingMessage removes the message setProjectsPendingMessage wrote once no project is left. The
+// "project(s) pending deletion" suffix identifies the message: whatever precedes it, a stale blocker must not outlive
+// the projects it describes, or it would point operators at the wrong step of the cascade.
 func (t *task) clearProjectsPendingMessage() {
 	status := t.tenant.GetStatus()
 	summary, _, _ := strings.Cut(status.GetMessage(), firstBlockerText)
-	count, ok := strings.CutSuffix(summary, projectsPendingText)
-	if !ok {
-		return
-	}
-	if _, err := strconv.ParseUint(count, 10, 64); err != nil {
+	if _, ok := strings.CutSuffix(summary, projectsPendingText); !ok {
 		return
 	}
 	status.ClearMessage()

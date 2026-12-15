@@ -506,16 +506,18 @@ type ClusterOrderStatus struct {
 }
 
 // ClusterEndpointDNSStatus is the durable DNS checkpoint for one automatic
-// endpoint attachment. The identity and address are pinned before dispatch.
+// endpoint. Ingress bootstrap pins the ExternalIP before an attachment exists.
 type ClusterEndpointDNSStatus struct {
 	OrderUID          string `json:"orderUID"`
 	Kind              string `json:"kind"`
 	HostedClusterName string `json:"hostedClusterName"`
 	BaseDomain        string `json:"baseDomain"`
-	AttachmentName    string `json:"attachmentName"`
-	AttachmentNS      string `json:"attachmentNamespace"`
-	AttachmentUID     string `json:"attachmentUID"`
+	AttachmentName    string `json:"attachmentName,omitempty"`
+	AttachmentNS      string `json:"attachmentNamespace,omitempty"`
+	AttachmentUID     string `json:"attachmentUID,omitempty"`
 	ExternalIPRef     string `json:"externalIPRef"`
+	ExternalIPName    string `json:"externalIPName"`
+	ExternalIPNS      string `json:"externalIPNamespace"`
 	ExternalIPUID     string `json:"externalIPUID"`
 	Address           string `json:"address"`
 	// +kubebuilder:validation:Minimum=1

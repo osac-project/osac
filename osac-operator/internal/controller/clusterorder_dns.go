@@ -25,7 +25,6 @@ import (
 
 	"github.com/google/uuid"
 	hypershiftv1beta1 "github.com/openshift/hypershift/api/hypershift/v1beta1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -121,26 +120,49 @@ func (r *ClusterOrderReconciler) markerDNSAttachment(ctx context.Context, order 
 	if !attachment.DeletionTimestamp.IsZero() || !isReady(attachment) {
 		return nil, nil, nil
 	}
-	var ips v1alpha1.ExternalIPList
-	if err := r.apiReader.List(ctx, &ips, client.InNamespace(attachment.Namespace), client.MatchingLabels{
-		osacExternalIPIDLabel: attachment.Spec.ExternalIP,
-	}); err != nil {
+	ip, err := r.markerDNSExternalIP(ctx, order, endpoint)
+	if err != nil || ip == nil || ip.Labels[osacExternalIPIDLabel] != attachment.Spec.ExternalIP {
 		return nil, nil, err
 	}
-	if len(ips.Items) != 1 {
-		return nil, nil, nil
-	}
-	ip := &ips.Items[0]
-	if !ip.DeletionTimestamp.IsZero() || !isReady(ip) || ip.Status.Address == "" {
-		return nil, nil, nil
-	}
-	if ip.Annotations[networktask.TenantAnnotation] != order.Annotations[networktask.TenantAnnotation] ||
-		ip.Annotations[ownerReferenceAnnotation] != id || ip.Labels[autoCreatedKindLabel] != autoCreatedKindCluster ||
-		ip.Labels[autoCreatedLabel] != labelValueTrue || ip.Labels[autoCreatedForLabel] != id ||
-		ip.Labels[autoCreatedEndpointLabel] != endpoint {
-		return nil, nil, fmt.Errorf("cannot prove ownership of the automatic %s address", endpoint)
-	}
 	return attachment, ip, nil
+}
+
+func markerDNSExternalIPMatches(order *v1alpha1.ClusterOrder, ip *v1alpha1.ExternalIP, endpoint string) bool {
+	id := order.Labels[osacClusterOrderIDLabel]
+	tenant := order.Annotations[networktask.TenantAnnotation]
+	return id != "" && tenant != "" && ip.Annotations[networktask.TenantAnnotation] == tenant &&
+		ip.Annotations[ownerReferenceAnnotation] == id && ip.Labels[autoCreatedKindLabel] == autoCreatedKindCluster &&
+		ip.Labels[autoCreatedLabel] == labelValueTrue && ip.Labels[autoCreatedForLabel] == id &&
+		ip.Labels[autoCreatedEndpointLabel] == endpoint
+}
+
+func (r *ClusterOrderReconciler) markerDNSExternalIP(ctx context.Context, order *v1alpha1.ClusterOrder, endpoint string) (*v1alpha1.ExternalIP, error) {
+	id := order.Labels[osacClusterOrderIDLabel]
+	if id == "" {
+		return nil, nil
+	}
+	var ips v1alpha1.ExternalIPList
+	if err := r.apiReader.List(ctx, &ips, client.InNamespace(r.NetworkingNamespace), client.MatchingLabels{
+		autoCreatedLabel: labelValueTrue, autoCreatedForLabel: id, autoCreatedKindLabel: autoCreatedKindCluster,
+		autoCreatedEndpointLabel: endpoint,
+	}); err != nil {
+		return nil, err
+	}
+	var match *v1alpha1.ExternalIP
+	for i := range ips.Items {
+		ip := &ips.Items[i]
+		if !ip.DeletionTimestamp.IsZero() {
+			continue
+		}
+		if match != nil || !markerDNSExternalIPMatches(order, ip, endpoint) {
+			return nil, fmt.Errorf("cannot prove ownership of the automatic %s address", endpoint)
+		}
+		match = ip
+	}
+	if match == nil || !isReady(match) || match.Status.Address == "" || match.Labels[osacExternalIPIDLabel] == "" {
+		return nil, nil
+	}
+	return match, nil
 }
 
 func (r *ClusterOrderReconciler) reconcileMarkerDNSPublication(ctx context.Context, order *v1alpha1.ClusterOrder, hc *hypershiftv1beta1.HostedCluster, endpoint string) (bool, string, string, error) {
@@ -164,8 +186,15 @@ func (r *ClusterOrderReconciler) reconcileMarkerDNSPublication(ctx context.Conte
 			return false, endpointReasonDNSPublishFailed, "First DNS initialization was rejected before writes. Correct EXTERNAL_ACCESS_SUPPORTED_BASE_DOMAINS, delete this cluster, and create a new one with a fresh name.", nil
 		}
 	}
-	attachment, ip, err := r.markerDNSAttachment(ctx, order, endpoint)
-	if err != nil || attachment == nil || hc.Name == "" || hc.Spec.DNS.BaseDomain == "" {
+	var attachment *v1alpha1.ExternalIPAttachment
+	var ip *v1alpha1.ExternalIP
+	var err error
+	if endpoint == autoCreatedEndpointIngress {
+		ip, err = r.markerDNSExternalIP(ctx, order, endpoint)
+	} else {
+		attachment, ip, err = r.markerDNSAttachment(ctx, order, endpoint)
+	}
+	if err != nil || ip == nil || hc.Name == "" || hc.Spec.DNS.BaseDomain == "" {
 		return false, endpointReasonProgressing, pending, err
 	}
 	ownsMarker := state != nil && state.OrderUID == string(order.UID) && state.Kind == endpoint &&
@@ -175,21 +204,19 @@ func (r *ClusterOrderReconciler) reconcileMarkerDNSPublication(ctx context.Conte
 		reason, message, err := r.reserveMarkerDNS(ctx, order, hc, endpoint, attachment, ip, ownsMarker)
 		return false, reason, message, err
 	}
-	if !ownsMarker || state.AttachmentUID != string(attachment.UID) ||
-		state.ExternalIPRef != attachment.Spec.ExternalIP || state.ExternalIPUID != string(ip.UID) ||
+	if !ownsMarker || (attachment != nil && state.AttachmentUID != string(attachment.UID)) ||
+		state.ExternalIPRef != ip.Labels[osacExternalIPIDLabel] || state.ExternalIPUID != string(ip.UID) ||
 		state.Address != ip.Status.Address {
 		return false, endpointReasonDNSPublishFailed, "Current endpoint does not match the persisted DNS identity", nil
 	}
-	if !controllerutil.ContainsFinalizer(attachment, clusterEndpointDNSFinalizer) {
-		// A missing hold is recoverable only before any launch reservation.
-		if state.Phase != dnsReserved || state.AttemptID != "" {
-			return false, endpointReasonDNSPublishFailed, "The persisted DNS attachment no longer has its cleanup hold", nil
-		}
-		base := attachment.DeepCopy()
-		controllerutil.AddFinalizer(attachment, clusterEndpointDNSFinalizer)
-		if err := r.Patch(ctx, attachment, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-			return false, endpointReasonProgressing, pending, err
-		}
+	holdsReady, holdFailure, err := r.ensureMarkerDNSHolds(ctx, state, ip, attachment)
+	if err != nil {
+		return false, endpointReasonProgressing, "Holding the endpoint address for DNS cleanup", err
+	}
+	if holdFailure != "" {
+		return false, endpointReasonDNSPublishFailed, holdFailure, nil
+	}
+	if !holdsReady {
 		return false, endpointReasonProgressing, pending, nil
 	}
 	if state.Phase == dnsPublished {
@@ -208,12 +235,40 @@ func (r *ClusterOrderReconciler) reconcileMarkerDNSPublication(ctx context.Conte
 	return false, endpointReasonProgressing, endpointJobMessage(out, pending), err
 }
 
+func (r *ClusterOrderReconciler) ensureMarkerDNSHolds(ctx context.Context, state *v1alpha1.ClusterEndpointDNSStatus, ip *v1alpha1.ExternalIP, attachment *v1alpha1.ExternalIPAttachment) (bool, string, error) {
+	objects := []client.Object{ip}
+	if attachment != nil {
+		objects = append(objects, attachment)
+	}
+	ready := true
+	for _, object := range objects {
+		if controllerutil.ContainsFinalizer(object, clusterEndpointDNSFinalizer) {
+			continue
+		}
+		// A missing hold is recoverable only before any launch reservation.
+		if state.Phase != dnsReserved || state.AttemptID != "" {
+			return false, "The persisted DNS endpoint no longer has its cleanup hold", nil
+		}
+		base := object.DeepCopyObject().(client.Object)
+		controllerutil.AddFinalizer(object, clusterEndpointDNSFinalizer)
+		if err := r.Patch(ctx, object, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
+			return false, "", err
+		}
+		ready = false
+	}
+	return ready, "", nil
+}
+
 func (r *ClusterOrderReconciler) reserveMarkerDNS(ctx context.Context, order *v1alpha1.ClusterOrder, hc *hypershiftv1beta1.HostedCluster, endpoint string, attachment *v1alpha1.ExternalIPAttachment, ip *v1alpha1.ExternalIP, ownsMarker bool) (string, string, error) {
 	slot := markerDNSSlot(order, endpoint)
 	generation, predecessor := int64(1), int64(0)
 	if state := *slot; state != nil {
+		sameResource := state.ExternalIPUID == string(ip.UID)
+		if attachment != nil {
+			sameResource = state.AttachmentUID == string(attachment.UID)
+		}
 		if !ownsMarker || !state.ActivationConfirmed || !state.VerifiedRevocation || state.Generation < 1 || state.Generation == math.MaxInt64 ||
-			state.AttachmentUID == string(attachment.UID) {
+			sameResource {
 			return endpointReasonDNSPublishFailed, "Cannot prove the exact DNS predecessor. Use a fresh cluster name.", nil
 		}
 		predecessor, generation = state.Generation, state.Generation+1
@@ -225,9 +280,12 @@ func (r *ClusterOrderReconciler) reserveMarkerDNS(ctx context.Context, order *v1
 	base := order.DeepCopy()
 	*slot = &v1alpha1.ClusterEndpointDNSStatus{
 		OrderUID: string(order.UID), Kind: endpoint, HostedClusterName: hc.Name, BaseDomain: hc.Spec.DNS.BaseDomain,
-		AttachmentName: attachment.Name, AttachmentNS: attachment.Namespace, AttachmentUID: string(attachment.UID),
-		ExternalIPRef: attachment.Spec.ExternalIP, ExternalIPUID: string(ip.UID), Address: ip.Status.Address,
+		ExternalIPRef: ip.Labels[osacExternalIPIDLabel], ExternalIPName: ip.Name, ExternalIPNS: ip.Namespace,
+		ExternalIPUID: string(ip.UID), Address: ip.Status.Address,
 		Generation: generation, Predecessor: predecessor, Phase: dnsReserved,
+	}
+	if attachment != nil {
+		(*slot).AttachmentName, (*slot).AttachmentNS, (*slot).AttachmentUID = attachment.Name, attachment.Namespace, string(attachment.UID)
 	}
 	for _, operation := range []string{dnsInitialize, dnsReplace, dnsPublish, dnsRevoke} {
 		r.Engine.MarkForRerun(order, markerDNSTask(endpoint, operation), v1alpha1.NetworkJobManagerNone)
@@ -283,6 +341,9 @@ func (r *ClusterOrderReconciler) runMarkerDNSJob(ctx context.Context, order *v1a
 		}
 		state.Operation, state.AttemptID = operation, id.String()
 		input.AttemptID = state.AttemptID
+		if operation == dnsPublish {
+			return setEndpointDNSJobInputAddress(order, task, state.Address)
+		}
 		return nil
 	}
 	req.Accept = func(_ context.Context, result networktask.Result) error {
@@ -323,22 +384,8 @@ func (r *ClusterOrderReconciler) cleanupMarkerDNSEndpoint(ctx context.Context, o
 	case dnsReleased:
 		return true, nil
 	case dnsVerified, dnsRejected:
-		attachment := &v1alpha1.ExternalIPAttachment{}
-		err := r.apiReader.Get(ctx, client.ObjectKey{Namespace: state.AttachmentNS, Name: state.AttachmentName}, attachment)
-		if err != nil && !apierrors.IsNotFound(err) {
+		if err := r.releaseMarkerDNSHolds(ctx, order, state); err != nil {
 			return false, err
-		}
-		if err == nil && string(attachment.UID) == state.AttachmentUID {
-			if !markerDNSAttachmentMatches(order, attachment, state.Kind) || attachment.Spec.ExternalIP != state.ExternalIPRef {
-				return false, fmt.Errorf("cannot prove ownership of the held %s DNS attachment", state.Kind)
-			}
-			if controllerutil.ContainsFinalizer(attachment, clusterEndpointDNSFinalizer) {
-				base := attachment.DeepCopy()
-				controllerutil.RemoveFinalizer(attachment, clusterEndpointDNSFinalizer)
-				if err := r.Patch(ctx, attachment, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
-					return false, err
-				}
-			}
 		}
 		base := order.DeepCopy()
 		state.Phase = dnsReleased
@@ -382,4 +429,39 @@ func (r *ClusterOrderReconciler) cleanupMarkerDNSEndpoint(ctx context.Context, o
 	// An unanswered launch or a running job does not delay revocation.
 	_, err := r.runMarkerDNSJob(ctx, order, state, dnsRevoke, false)
 	return false, err
+}
+
+func (r *ClusterOrderReconciler) releaseMarkerDNSHolds(ctx context.Context, order *v1alpha1.ClusterOrder, state *v1alpha1.ClusterEndpointDNSStatus) error {
+	if state.AttachmentUID != "" {
+		attachment := &v1alpha1.ExternalIPAttachment{}
+		if err := r.releaseMarkerDNSHold(ctx, client.ObjectKey{Namespace: state.AttachmentNS, Name: state.AttachmentName},
+			attachment, state.AttachmentUID, func() bool {
+				return markerDNSAttachmentMatches(order, attachment, state.Kind) && attachment.Spec.ExternalIP == state.ExternalIPRef
+			}); err != nil {
+			return err
+		}
+	}
+	ip := &v1alpha1.ExternalIP{}
+	return r.releaseMarkerDNSHold(ctx, client.ObjectKey{Namespace: state.ExternalIPNS, Name: state.ExternalIPName},
+		ip, state.ExternalIPUID, func() bool {
+			return markerDNSExternalIPMatches(order, ip, state.Kind) && ip.Labels[osacExternalIPIDLabel] == state.ExternalIPRef
+		})
+}
+
+func (r *ClusterOrderReconciler) releaseMarkerDNSHold(ctx context.Context, key client.ObjectKey, object client.Object, uid string, owns func() bool) error {
+	if err := r.apiReader.Get(ctx, key, object); err != nil {
+		return client.IgnoreNotFound(err)
+	}
+	if string(object.GetUID()) != uid {
+		return nil
+	}
+	if !owns() {
+		return fmt.Errorf("cannot prove ownership of the held DNS resource %s", key)
+	}
+	if !controllerutil.ContainsFinalizer(object, clusterEndpointDNSFinalizer) {
+		return nil
+	}
+	base := object.DeepCopyObject().(client.Object)
+	controllerutil.RemoveFinalizer(object, clusterEndpointDNSFinalizer)
+	return r.Patch(ctx, object, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}))
 }

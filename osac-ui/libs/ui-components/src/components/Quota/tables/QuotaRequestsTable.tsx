@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Content,
   EmptyState,
@@ -10,8 +10,19 @@ import {
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 import type { TFunction } from 'i18next';
 
-import { type QuotaLimitRequest, QuotaLimitRequestState, QuotaLimitRequests } from '@osac/types';
-import { useDeleteResource, useListResource } from '@osac/ui-components/api/use-resource';
+import {
+  QuotaDefaultLimits,
+  type QuotaLimit,
+  type QuotaLimitRequest,
+  QuotaLimitRequestState,
+  QuotaLimitRequests,
+  QuotaLimits,
+} from '@osac/types';
+import {
+  useDeleteResource,
+  useListAllResources,
+  useListResource,
+} from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import { enabledQuotaLimitRequestsFilter } from '@osac/ui-components/components/Quota/utils/quotaFilters';
 import DeleteResourceModal from '@osac/ui-components/components/Resource/DeleteResourceModal';
@@ -27,6 +38,7 @@ import QuotaRequestReviewDialog from '../dialogs/QuotaRequestReviewDialog';
 import QuotaActionsMenu, { type QuotaAction } from '../shared/QuotaActionsMenu';
 import QuotaDimensionName from '../shared/QuotaDimensionName';
 import { describeQuotaDimension, quotaDomainLabel } from '../utils/quotaDimensions';
+import { quotaLimitsFilter } from '../utils/quotaFilters';
 
 interface QuotaRequestsTableProps {
   tenant?: string;
@@ -76,6 +88,45 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
   });
   const deleteRequest = useDeleteResource(QuotaLimitRequests);
 
+  // The Change column shows from -> to, so every row needs the tenant's
+  // effective tenant-scope limit: override, else platform default, else 0.
+  const {
+    data: defaultsData,
+    isLoading: defaultsLoading,
+    error: defaultsError,
+  } = useListAllResources(QuotaDefaultLimits);
+  const {
+    data: limitsData,
+    isLoading: limitsLoading,
+    error: limitsError,
+  } = useListAllResources(
+    QuotaLimits,
+    tenant !== undefined && tenant !== '' ? quotaLimitsFilter(tenant, '') : undefined,
+  );
+  const defaultByDimension = useMemo(
+    () =>
+      new Map(
+        (defaultsData?.items ?? []).map((item) => [item.spec?.dimension ?? '', item.spec?.value]),
+      ),
+    [defaultsData?.items],
+  );
+  const overrideByTenantDimension = useMemo(
+    () =>
+      new Map(
+        (limitsData?.items ?? [])
+          .filter((limit: QuotaLimit) => (limit.metadata?.project ?? '') === '')
+          .map((limit: QuotaLimit) => [
+            `${limit.metadata?.tenant ?? ''}/${limit.spec?.dimension ?? ''}`,
+            limit.spec?.value,
+          ]),
+      ),
+    [limitsData?.items],
+  );
+  const effectiveLimit = (tenantName: string, dimension: string): bigint =>
+    overrideByTenantDimension.get(`${tenantName}/${dimension}`) ??
+    defaultByDimension.get(dimension) ??
+    0n;
+
   const requests = data?.items ?? [];
   const total = data?.total ?? 0;
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -103,19 +154,22 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
         </Content>
       </StackItem>
       <StackItem>
-        <ListPageBody isLoading={isLoading || isPlaceholderData} error={error}>
+        <ListPageBody
+          isLoading={isLoading || isPlaceholderData || defaultsLoading || limitsLoading}
+          error={error ?? defaultsError ?? limitsError}
+        >
           {requests.length === 0 ? (
             <EmptyState titleText={t('No quota requests found')} headingLevel="h2">
               <EmptyStateBody>{t('No quota requests have been made yet.')}</EmptyStateBody>
             </EmptyState>
           ) : (
-            <Table aria-label={t('Quota increase requests')} variant="compact" borders>
+            <Table aria-label={t('Quota change requests')} variant="compact" borders>
               <Thead>
                 <Tr>
                   {tenant ? null : <Th>{t('Tenant')}</Th>}
                   <Th>{t('Dimension')}</Th>
                   <Th>{t('Service')}</Th>
-                  <Th>{t('Requested limit')}</Th>
+                  <Th>{t('Change')}</Th>
                   <Th>{t('Status')}</Th>
                   <Th aria-label={t('Actions')} />
                 </Tr>
@@ -167,9 +221,36 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                         <QuotaDimensionName dimension={info.id} secondary="id" />
                       </Td>
                       <Td dataLabel={t('Service')}>{quotaDomainLabel(t, info.domain)}</Td>
-                      <Td dataLabel={t('Requested limit')}>
+                      <Td dataLabel={t('Change')}>
                         {request.spec?.requestedValue !== undefined
-                          ? `${request.spec.requestedValue.toString()} ${info.unit}`
+                          ? (() => {
+                              const current = effectiveLimit(
+                                request.metadata?.tenant ?? '',
+                                info.id,
+                              );
+                              const requested = request.spec.requestedValue;
+                              const delta = requested - current;
+                              const deltaLabel = `${delta >= 0n ? '+' : ''}${delta.toString()}`;
+                              return (
+                                <Stack>
+                                  <StackItem>
+                                    {t('{{current}} {{unit}} → {{next}} {{unit}}', {
+                                      current: current.toString(),
+                                      unit: info.unit,
+                                      next: requested.toString(),
+                                    })}
+                                  </StackItem>
+                                  <StackItem>
+                                    <Content component="small">
+                                      {t('Request: {{delta}} {{unit}}', {
+                                        delta: deltaLabel,
+                                        unit: info.unit,
+                                      })}
+                                    </Content>
+                                  </StackItem>
+                                </Stack>
+                              );
+                            })()
                           : '—'}
                       </Td>
                       <Td dataLabel={t('Status')}>

@@ -1,6 +1,7 @@
 import {
   Alert,
   Button,
+  Content,
   Modal,
   ModalBody,
   ModalFooter,
@@ -17,7 +18,7 @@ import {
   QuotaLimits,
   QuotaUsage,
 } from '@osac/types';
-import { useUpdateResource } from '@osac/ui-components/api/use-resource';
+import { useGetResource, useUpdateResource } from '@osac/ui-components/api/use-resource';
 import { useToast } from '@osac/ui-components/components/Toast/useToast';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { getErrorMessage } from '@osac/ui-components/utils/error';
@@ -38,8 +39,17 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
   const updateRequest = useUpdateResource(QuotaLimitRequests, {
     invalidate: [QuotaLimits, QuotaUsage],
   });
+  const tenant = request.metadata?.tenant ?? '';
+  const { data: usageReply } = useGetResource(QuotaUsage, { tenant }, { enabled: tenant !== '' });
 
   const info = request.spec?.dimension ? describeQuotaDimension(request.spec.dimension) : undefined;
+  const requested = request.spec?.requestedValue ?? 0n;
+  const current = info
+    ? ((usageReply?.report?.dimensions ?? []).find((dimension) => dimension.dimension === info.id)
+        ?.limit ?? 0n)
+    : 0n;
+  const delta = requested - current;
+  const deltaLabel = `${delta >= 0n ? '+' : ''}${delta.toString()}`;
 
   const review = async () => {
     try {
@@ -68,11 +78,7 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
       aria-labelledby={CONFIRM_TITLE_ID}
     >
       <ModalHeader
-        title={
-          state === QuotaLimitRequestState.APPROVED
-            ? t('Approve quota request?')
-            : t('Deny quota request?')
-        }
+        title={t('Review quota change')}
         titleIconVariant={state === QuotaLimitRequestState.DENIED ? 'warning' : undefined}
         labelId={CONFIRM_TITLE_ID}
       />
@@ -81,12 +87,48 @@ const QuotaRequestReviewDialog = ({ request, state, onClose }: QuotaRequestRevie
           {info ? (
             <>
               <StackItem>
-                {t('{{tenant}} asked for {{value}} {{unit}} of {{dimension}}.', {
-                  tenant: request.metadata?.tenant ?? '',
-                  value: request.spec?.requestedValue?.toString() ?? '0',
-                  unit: info.unit,
-                  dimension: info.label,
-                })}
+                <Content component="p">
+                  {t('{{tenant}} · {{dimension}}', {
+                    tenant: tenant || '—',
+                    dimension: info.label,
+                  })}
+                </Content>
+              </StackItem>
+              <StackItem>
+                <Content component="p">
+                  <strong>
+                    {t('{{current}} {{unit}} → {{next}} {{unit}} ({{delta}} {{unit}})', {
+                      current: current.toString(),
+                      unit: info.unit,
+                      next: requested.toString(),
+                      delta: deltaLabel,
+                    })}
+                  </strong>
+                </Content>
+              </StackItem>
+              <StackItem>
+                <Content component="small">
+                  {t('Current limit: {{current}} {{unit}}', {
+                    current: current.toString(),
+                    unit: info.unit,
+                  })}
+                </Content>
+              </StackItem>
+              <StackItem>
+                <Content component="small">
+                  {t('Requested change: {{delta}} {{unit}}', {
+                    delta: deltaLabel,
+                    unit: info.unit,
+                  })}
+                </Content>
+              </StackItem>
+              <StackItem>
+                <Content component="small">
+                  {t('Resulting limit: {{next}} {{unit}}', {
+                    next: requested.toString(),
+                    unit: info.unit,
+                  })}
+                </Content>
               </StackItem>
               <StackItem>
                 {state === QuotaLimitRequestState.APPROVED

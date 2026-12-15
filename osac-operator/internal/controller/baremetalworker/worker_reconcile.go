@@ -56,7 +56,7 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 	}
 
 	// Send at most one BareMetalInstance Create request per pass. For a new
-	// worker, save the name in status.workers[].bareMetalInstance.name and
+	// worker, save the name in status.workers[].instance.name and
 	// return before sending the request.
 	creationStart := time.Now()
 	created, creationRes, creationErr := r.reconcileWorkerCreation(ctx, co, cluster, observed, infra, infraRes)

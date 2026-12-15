@@ -11,9 +11,11 @@ pure_storage_tenant_config_secret_prefix: "pure-tenant-config-"
 # Tenant+backend operation lock. Setup and backend teardown take this Lease
 # for their whole run so a teardown cannot release a Realm while setup is
 # still publishing the allocation. A lock older than the stale threshold is
-# treated as abandoned by a crashed run and taken over.
+# treated as abandoned by a crashed run and taken over, so the threshold must
+# stay above the tenant storage AAP job timeout in controller.yml. AAP kills a
+# stalled job first, and a live holder is never mistaken for a crashed one.
 pure_storage_operation_lease_prefix: "pure-storage-operation-"
-pure_storage_operation_lock_stale_seconds: 1800
+pure_storage_operation_lock_stale_seconds: 2700
 
 # FlashBlade Realm claim Lease prefix. One Lease per Realm serializes
 # allocation: the first setup to server-side-apply spec.holderIdentity owns

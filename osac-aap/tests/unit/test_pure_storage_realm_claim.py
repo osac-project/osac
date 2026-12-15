@@ -341,6 +341,35 @@ def test_claim_identity_is_unique_per_tenant_and_stable_per_rerun():
     assert holder == "ps-new/be-pure"
 
 
+def test_storage_job_timeout_stays_below_the_lock_stale_threshold():
+    """AAP must kill a stalled storage job before its lock can be taken over.
+
+    The operation lock has no renewal, so a live holder may only be declared
+    stale after the longest job that can hold it has been terminated.
+    """
+    stale_seconds = _defaults()["pure_storage_operation_lock_stale_seconds"]
+    controller = _load_yaml(
+        REPO_ROOT
+        / "collections"
+        / "ansible_collections"
+        / "osac"
+        / "config_as_code"
+        / "roles"
+        / "aap"
+        / "vars"
+        / "controller.yml"
+    )
+    storage_templates = [
+        template
+        for template in controller["controller_templates"]
+        if "tenant" in template["playbook"] and "storage" in template["playbook"]
+    ]
+    assert len(storage_templates) == 4
+    for template in storage_templates:
+        assert template["allow_simultaneous"] is False
+        assert 0 < template["timeout"] < stale_seconds, template["name"]
+
+
 def test_setup_no_longer_selects_a_realm_by_position():
     """The list-then-select race must not come back."""
     setup_source = (PURE_ROLE_DIR / "tasks" / "setup.yaml").read_text(encoding="utf-8")

@@ -632,6 +632,10 @@ controller_templates: # noqa: var-naming[no-role-prefix]
   # provisioning races on VAST resources. This serializes all tenant operations
   # through a single AAP worker. Acceptable for current scale; for high-volume
   # tenant provisioning, consider per-tenant locking instead.
+  #
+  # Each template also carries a timeout below
+  # pure_storage_operation_lock_stale_seconds, so AAP kills a stalled run
+  # before another run can treat its operation lock as abandoned.
   - name: "{{ aap_prefix }}-create-tenant-storage-backend"
     project: "{{ aap_prefix }}"
     organization: "{{ aap_organization_name }}"
@@ -643,6 +647,7 @@ controller_templates: # noqa: var-naming[no-role-prefix]
       - "{{ aap_prefix }}-storage-operations-ig"
     allow_simultaneous: false
     ask_variables_on_launch: true
+    timeout: 1800
     verbosity: 0
   - name: "{{ aap_prefix }}-create-tenant-cluster-storage"
     project: "{{ aap_prefix }}"
@@ -656,6 +661,7 @@ controller_templates: # noqa: var-naming[no-role-prefix]
     allow_simultaneous: false
     ask_variables_on_launch: true
     ask_tags_on_launch: false
+    timeout: 1800
     verbosity: 0
   - name: "{{ aap_prefix }}-delete-tenant-cluster-storage"
     project: "{{ aap_prefix }}"
@@ -668,6 +674,7 @@ controller_templates: # noqa: var-naming[no-role-prefix]
       - "{{ aap_prefix }}-storage-operations-ig"
     allow_simultaneous: false
     ask_variables_on_launch: true
+    timeout: 1800
     verbosity: 0
   - name: "{{ aap_prefix }}-delete-tenant-storage-backend"
     project: "{{ aap_prefix }}"
@@ -680,6 +687,7 @@ controller_templates: # noqa: var-naming[no-role-prefix]
       - "{{ aap_prefix }}-storage-operations-ig"
     allow_simultaneous: false
     ask_variables_on_launch: true
+    timeout: 1800
     verbosity: 0
   # Admin-only Pure Storage Realm provisioning. Requires array-wide admin
   # credentials (PUREFB_API, PUREFB_URL) and runs before tenants are onboarded.

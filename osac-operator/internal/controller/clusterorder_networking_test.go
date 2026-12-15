@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/netip"
@@ -267,6 +268,56 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		Expect(held()).To(BeTrue(), "proof is persisted before release")
 		cleanup()
 		Expect(held()).To(BeFalse())
+	})
+
+	It("publishes bootstrap ingress with a held ExternalIP before the attachment exists", func() {
+		apiIP := &v1alpha1.ExternalIP{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: h.ns, Name: "marker-ip"}, apiIP)).To(Succeed())
+		ingress := &v1alpha1.ExternalIP{ObjectMeta: metav1.ObjectMeta{
+			Namespace: h.ns, Name: "bootstrap", Labels: apiIP.Labels, Annotations: apiIP.Annotations,
+		}, Spec: apiIP.Spec}
+		ingress.Labels[autoCreatedEndpointLabel] = autoCreatedEndpointIngress
+		ingress.Labels[osacExternalIPIDLabel] = "bootstrap"
+		Expect(k8sClient.Create(ctx, ingress)).To(Succeed())
+		ingress.Status = apiIP.Status
+		Expect(k8sClient.Status().Update(ctx, ingress)).To(Succeed())
+		bootstrap := func() bool {
+			GinkgoHelper()
+			ready, _, _, err := r.publishClusterIngressBootstrapDNS(ctx, order, hc)
+			Expect(err).NotTo(HaveOccurred())
+			return ready
+		}
+		for range 3 {
+			Expect(bootstrap()).To(BeFalse())
+		}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ingress), ingress)).To(Succeed())
+		Expect(ingress.Finalizers).To(ContainElement(clusterEndpointDNSFinalizer))
+		finish("initialize_public_dns_ingress", "active", false, nil)
+		Expect(bootstrap()).To(BeFalse())
+		Expect(bootstrap()).To(BeFalse())
+		finish(publishPublicDNSIngressTask, "published", false, nil)
+		Expect(bootstrap()).To(BeFalse())
+		Expect(bootstrap()).To(BeTrue())
+		ready, _, _, err := r.publishClusterIngressEndpointDNS(ctx, order, hc)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ready).To(BeFalse())
+		Expect(order.Status.ConsoleURL).To(BeEmpty())
+
+		Expect(k8sClient.Delete(ctx, ingress)).To(Succeed())
+		for range 2 {
+			handled, _, err := r.reconcileDeletingAutomaticEndpointDNS(ctx, order)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(handled).To(BeTrue())
+		}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ingress), ingress)).To(Succeed())
+		Expect(ingress.Finalizers).To(ContainElement(clusterEndpointDNSFinalizer))
+		finish(removePublicDNSIngressTask, "cleanup_verified", false, nil)
+		for range 2 {
+			handled, _, err := r.reconcileDeletingAutomaticEndpointDNS(ctx, order)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(handled).To(BeTrue())
+		}
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(ingress), ingress))).To(BeTrue())
 	})
 
 	It("revokes before first dispatch and persists proof before releasing the exact hold", func() {

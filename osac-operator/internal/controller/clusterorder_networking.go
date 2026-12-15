@@ -577,6 +577,9 @@ func (r *ClusterOrderReconciler) publishClusterIngressBootstrapDNS(
 	instance *v1alpha1.ClusterOrder,
 	hc *hypershiftv1beta1.HostedCluster,
 ) (bool, string, string, error) {
+	if r.MarkerAwareEndpointDNS || instance.Status.IngressDNS != nil {
+		return r.reconcileMarkerDNSPublication(ctx, instance, hc, autoCreatedEndpointIngress)
+	}
 	ingressReady, ingressIP, ingressFailure, err := r.externalEndpointAddressReady(ctx, instance, autoCreatedEndpointIngress)
 	if err != nil {
 		return false, endpointReasonProgressing, endpointMessageWaitingForIngressIPAllocation, err
@@ -659,9 +662,17 @@ func (r *ClusterOrderReconciler) publishClusterIngressEndpointDNS(
 	hc *hypershiftv1beta1.HostedCluster,
 ) (bool, string, string, error) {
 	if r.MarkerAwareEndpointDNS || instance.Status.IngressDNS != nil {
+		// Bootstrap publishes DNS before DNAT is configured. Do not expose a
+		// console URL until the attachment for that same address is ready.
+		attachment, ip, err := r.markerDNSAttachment(ctx, instance, autoCreatedEndpointIngress)
+		if err != nil || attachment == nil || ip == nil {
+			return false, endpointReasonProgressing, endpointMessageWaitingForIngressIP, err
+		}
 		ready, reason, message, err := r.reconcileMarkerDNSPublication(ctx, instance, hc, autoCreatedEndpointIngress)
-		if ready {
+		if ready && instance.Status.IngressDNS.ExternalIPUID == string(ip.UID) {
 			instance.Status.ConsoleURL = fmt.Sprintf("https://console-openshift-console.apps.%s.%s", hc.Name, hc.Spec.DNS.BaseDomain)
+		} else if ready {
+			return false, endpointReasonProgressing, endpointMessageWaitingForCurrentDNSAddress, nil
 		}
 		return ready, reason, message, err
 	}
@@ -1389,11 +1400,19 @@ func (r *ClusterOrderReconciler) resumeMarkerDNSCleanup(
 	// we remove it. Resume cleanup from the checkpoint, not the attachment.
 	for _, spec := range clusterEndpointDNSJobSpecs() {
 		state := *markerDNSSlot(instance, spec.endpoint)
-		if state == nil {
+		if state == nil || state.Phase == dnsReleased {
 			continue
 		}
-		resume := state.Phase == dnsVerified
-		if state.Phase == dnsReserved || state.Phase == dnsDeleting {
+		resume := state.Phase == dnsVerified || state.Phase == dnsDeleting
+		if !resume {
+			ip := &v1alpha1.ExternalIP{}
+			err := r.apiReader.Get(ctx, client.ObjectKey{Namespace: state.ExternalIPNS, Name: state.ExternalIPName}, ip)
+			if err != nil && !apierrors.IsNotFound(err) {
+				return nil, err
+			}
+			resume = apierrors.IsNotFound(err) || string(ip.UID) != state.ExternalIPUID || !ip.DeletionTimestamp.IsZero()
+		}
+		if !resume && state.Phase == dnsReserved && state.AttachmentUID != "" {
 			attachment := &v1alpha1.ExternalIPAttachment{}
 			err := r.apiReader.Get(ctx, client.ObjectKey{Namespace: state.AttachmentNS, Name: state.AttachmentName}, attachment)
 			if err != nil && !apierrors.IsNotFound(err) {
@@ -1443,16 +1462,7 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
 		deleting = true
 		endpoint := attachment.Labels[autoCreatedEndpointLabel]
 		if state := *markerDNSSlot(instance, endpoint); state != nil {
-			if state.AttachmentUID != string(attachment.UID) {
-				if controllerutil.ContainsFinalizer(attachment, clusterEndpointDNSFinalizer) {
-					return true, ctrl.Result{}, fmt.Errorf("deleting attachment does not match the persisted %s DNS hold", endpoint)
-				}
-				continue
-			}
-			if resumed[endpoint] {
-				continue
-			}
-			if _, err := r.cleanupMarkerDNSEndpoint(ctx, instance, state); err != nil {
+			if err := r.reconcileDeletingMarkerDNSAttachment(ctx, instance, state, attachment, resumed[endpoint]); err != nil {
 				return true, ctrl.Result{}, err
 			}
 			continue
@@ -1531,6 +1541,23 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
 	return true, ctrl.Result{RequeueAfter: r.StatusPollInterval}, nil
 }
 
+func (r *ClusterOrderReconciler) reconcileDeletingMarkerDNSAttachment(
+	ctx context.Context, instance *v1alpha1.ClusterOrder, state *v1alpha1.ClusterEndpointDNSStatus,
+	attachment *v1alpha1.ExternalIPAttachment, resumed bool,
+) error {
+	if state.AttachmentUID != string(attachment.UID) {
+		if controllerutil.ContainsFinalizer(attachment, clusterEndpointDNSFinalizer) {
+			return fmt.Errorf("deleting attachment does not match the persisted %s DNS hold", state.Kind)
+		}
+		return nil
+	}
+	if resumed {
+		return nil
+	}
+	_, err := r.cleanupMarkerDNSEndpoint(ctx, instance, state)
+	return err
+}
+
 // reconcileDeletingAutomaticAPIExternalIPDNS releases the API ExternalIP DNS
 // hold even when Fulfillment has already removed the corresponding attachment.
 // The attachment normally drives this cleanup, but deletion races can remove
@@ -1539,6 +1566,9 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticEndpointDNS(
 func (r *ClusterOrderReconciler) reconcileDeletingAutomaticAPIExternalIPDNS(
 	ctx context.Context, instance *v1alpha1.ClusterOrder,
 ) (bool, ctrl.Result, error) {
+	if instance.Status.APIDNS != nil {
+		return false, ctrl.Result{}, nil
+	}
 	clusterID := instance.Labels[osacClusterOrderIDLabel]
 	var ips v1alpha1.ExternalIPList
 	if err := r.List(ctx, &ips, client.InNamespace(r.NetworkingNamespace), client.MatchingLabels{
@@ -1621,6 +1651,9 @@ func (r *ClusterOrderReconciler) reconcileDeletingAutomaticAPIExternalIPDNS(
 func (r *ClusterOrderReconciler) reconcileDeletingAutomaticIngressExternalIPDNS(
 	ctx context.Context, instance *v1alpha1.ClusterOrder,
 ) (bool, ctrl.Result, error) {
+	if instance.Status.IngressDNS != nil {
+		return false, ctrl.Result{}, nil
+	}
 	clusterID := instance.Labels[osacClusterOrderIDLabel]
 	var ips v1alpha1.ExternalIPList
 	if err := r.List(ctx, &ips, client.InNamespace(r.NetworkingNamespace), client.MatchingLabels{

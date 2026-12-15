@@ -336,6 +336,10 @@ spec:
                     type: string
                   baseDomain:
                     type: string
+                  externalIPName:
+                    type: string
+                  externalIPNamespace:
+                    type: string
                   externalIPRef:
                     type: string
                   externalIPUID:
@@ -375,10 +379,9 @@ spec:
                     type: boolean
                 required:
                 - address
-                - attachmentName
-                - attachmentNamespace
-                - attachmentUID
                 - baseDomain
+                - externalIPName
+                - externalIPNamespace
                 - externalIPRef
                 - externalIPUID
                 - generation
@@ -671,6 +674,10 @@ spec:
                     type: string
                   baseDomain:
                     type: string
+                  externalIPName:
+                    type: string
+                  externalIPNamespace:
+                    type: string
                   externalIPRef:
                     type: string
                   externalIPUID:
@@ -710,10 +717,9 @@ spec:
                     type: boolean
                 required:
                 - address
-                - attachmentName
-                - attachmentNamespace
-                - attachmentUID
                 - baseDomain
+                - externalIPName
+                - externalIPNamespace
                 - externalIPRef
                 - externalIPUID
                 - generation

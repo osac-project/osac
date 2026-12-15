@@ -16,6 +16,7 @@ storage_provider_csi_backends_chart_ref: >-
 storage_provider_csi_backends_chart_version: ""
 # VAST protocols ensure_csi_backends enables in addition to those already
 # deployed, e.g. {nfs: {enabled: true}}. Protocols are never disabled here.
+# Empty by default: the role enables a protocol only when its caller sets one.
 storage_provider_csi_backends_vast_protocols: {}
 # Wait for every enabled vendor controller Deployment to become available.
 storage_provider_csi_backends_wait_for_controllers: true

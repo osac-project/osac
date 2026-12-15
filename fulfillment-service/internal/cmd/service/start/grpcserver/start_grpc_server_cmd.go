@@ -329,7 +329,7 @@ func (c *runnerContext) run(cmd *cobra.Command, argv []string) error { //nolint:
 	if err != nil {
 		return fmt.Errorf("invalid --networking-excluded-ipv4-cidrs: %w", err)
 	}
-	catalogOptions, err := pricing.LoadOptions(c.flags)
+	catalogOptions, err := pricing.LoadOptions(cmd.Flags())
 	if err != nil {
 		return fmt.Errorf("failed to load catalog pricing options: %w", err)
 	}

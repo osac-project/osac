@@ -1,0 +1,12 @@
+.notification-bell {
+  position: relative;
+  display: inline-flex;
+}
+
+.notification-bell__badge {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  z-index: 1;
+  pointer-events: none;
+}

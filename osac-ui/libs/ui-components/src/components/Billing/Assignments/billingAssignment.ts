@@ -101,7 +101,7 @@ const assignmentCreateObject = (tenantId: string, accountId: string) => ({
   spec: { billingAccount: { id: accountId } },
 });
 
-interface BillingListRefetchResult<Item> {
+export interface BillingListRefetchResult<Item> {
   isError: boolean;
   error: unknown;
   data?: { items?: Item[] };

@@ -7,6 +7,9 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -15,6 +18,18 @@ import (
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
+
+// NewClusterOrderHubClientFactory maps the known resource without discovery.
+// The namespace check's List context then bounds its only network request.
+func NewClusterOrderHubClientFactory(scheme *runtime.Scheme) HubClientFactory {
+	gv := osacv1alpha1.GroupVersion
+	mapper := meta.NewDefaultRESTMapper([]schema.GroupVersion{gv})
+	mapper.AddSpecific(gv.WithKind("ClusterOrder"), gv.WithResource("clusterorders"),
+		gv.WithResource("clusterorder"), meta.RESTScopeNamespace)
+	return func(config *rest.Config) (client.Client, error) {
+		return client.New(config, client.Options{Scheme: scheme, Mapper: mapper})
+	}
+}
 
 func (s *PrivateHubsServer) requireEmptyClusterOrderNamespace(ctx context.Context, current, candidate *privatev1.HubSpec) error {
 	namespace := candidate.GetNamespace()

@@ -1044,6 +1044,50 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(updated.Status.VendorVolumeID).To(Equal("vast-nfs-volume-1"))
 	})
 
+	It("retries a transient Pure create with the same volume identity", func() {
+		vol.Annotations = map[string]string{osacTenantKey: "acme"}
+		Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+		stamped := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, stamped)).To(Succeed())
+		stamped.Status.Provider = storageProviderPure
+		stamped.Status.Protocol = osacv1alpha1.VolumeProtocolNFS
+		Expect(k8sClient.Status().Update(testCtx, stamped)).To(Succeed())
+
+		reconciler.VendorProvisioners = VendorProvisionerRegistry{storageProviderPure: mockProv}
+		mockProv.CreateErr = grpcstatus.Error(codes.Unavailable, "temporary vendor error")
+
+		reconcileCurrent := func() ctrl.Result {
+			result, err := reconciler.Reconcile(testCtx, mcreconcile.Request{Request: reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace},
+			}})
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			return result
+		}
+
+		var result ctrl.Result
+		for i := 0; i < 3 && mockProv.CreateCallCount() == 0; i++ {
+			result = reconcileCurrent()
+		}
+		Expect(result.RequeueAfter).To(Equal(vastNFSRetryInterval))
+		updated := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
+		Expect(updated.Status.VendorVolumeID).To(BeEmpty())
+		condition := apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal("CreateOutcomeUnknown"))
+
+		mockProv.CreateErr = nil
+		mockProv.UseCreateResponse = true
+		mockProv.CreateResponse = VendorCreateVolumeResponse{VendorVolumeID: "pure-volume-1", Protocol: "NFS"}
+		Expect(reconcileCurrent().RequeueAfter).To(BeZero())
+		Expect(mockProv.CreateCallCount()).To(Equal(int64(2)))
+		Expect(mockProv.LastCreateReq.Name).To(Equal(vol.Name))
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseReady))
+		Expect(updated.Status.VendorVolumeID).To(Equal("pure-volume-1"))
+	})
+
 	It("retains the finalizer when a VAST NFS create may have succeeded without an ID", func() {
 		vol.Finalizers = []string{osacVolumeFinalizer}
 		vol.Annotations = map[string]string{osacTenantKey: "acme"}

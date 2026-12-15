@@ -8,7 +8,8 @@
 #
 # Inputs (from the including role): realm, _pure_realm_fb_host,
 #   pure_realm_api_version, pure_realm_validate_certs, _pure_realm_login,
-#   _pure_realm_dns_grant_filter, pure_realm_dns_grant_page_limit
+#   _pure_realm_dns_grant_filter, pure_realm_dns_grant_page_size,
+#   pure_realm_dns_grant_page_limit
 # Outputs: _pure_realm_dns_page_items, _pure_realm_dns_page_status,
 #   _pure_realm_dns_page_content
 
@@ -19,6 +20,7 @@
     _pure_realm_dns_page_url: >-
       {{ 'https://' ~ _pure_realm_fb_host ~ '/api/' ~ pure_realm_api_version
          ~ '/resource-accesses?filter=' ~ (_pure_realm_dns_grant_filter | urlencode)
+         ~ '&limit=' ~ (pure_realm_dns_grant_page_size | default(100) | int)
          ~ (('&continuation_token=' ~ (_pure_realm_dns_page_token | default('') | urlencode))
             if (_pure_realm_dns_page_token | default('') | length > 0) else '') }}
   no_log: true
@@ -43,9 +45,15 @@
       {{ _pure_realm_dns_page.content | default(_pure_realm_dns_page.msg) | default('') }}
     _pure_realm_dns_page_items: >-
       {{ (_pure_realm_dns_page_items | default([]))
-         + (_pure_realm_dns_page.json['items'] | default([])) }}
+         + (((_pure_realm_dns_page.json | default({}, true)).get('items')) or []) }}
+    # The API returns the next-page token in the x-next-token response header;
+    # older fixtures only set the body field, so accept either.
     _pure_realm_dns_page_token: >-
-      {{ _pure_realm_dns_page.json['continuation_token'] | default('', true) }}
+      {{ ((_pure_realm_dns_page.headers | default({}) | dict2items
+           | selectattr('key', 'match', '(?i)^x-next-token$')
+           | map(attribute='value') | list | first | default('', true))
+          or ((_pure_realm_dns_page.json | default({}, true)).get('continuation_token') | default('', true)))
+         | default('', true) | string }}
   no_log: true
 
 - name: "Fail when the Realm's grants still span another page"

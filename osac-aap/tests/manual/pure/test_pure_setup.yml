@@ -46,6 +46,21 @@
       register: _previous_hub_secret
       no_log: true
 
+    - name: Fail when the leftover hub Secret belongs to another backend
+      when: _previous_hub_secret.resources | length > 0
+      vars:
+        _previous_backend_id: >-
+          {{ _previous_hub_secret.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
+             | default('') }}
+      ansible.builtin.assert:
+        that:
+          - _previous_backend_id == test_backend_id
+        fail_msg: >-
+          Leftover hub Secret for {{ test_tenant }} records backend
+          '{{ _previous_backend_id }}', not '{{ test_backend_id }}'.
+          Refusing to pre-clean an allocation owned by another backend.
+        quiet: true
+
     - name: Derive the previous Realm claim Lease name
       when: _previous_hub_secret.resources | length > 0
       ansible.builtin.set_fact:

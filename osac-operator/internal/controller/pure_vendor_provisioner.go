@@ -30,7 +30,7 @@ import (
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
 
-// Hub Secret keys (Secret "pure-tenant-config-<tenant>-<backend_id>"), populated
+// Hub Secret keys (Secret "pure-tenant-config-<tenant>"), populated
 // during Pure FlashBlade tenant onboarding. Kept in sync with the writer in
 // osac-aap's pure_storage role (setup.yaml).
 const (
@@ -40,6 +40,8 @@ const (
 	pureSecretKeyCSIControllerEndpoint = "csi_controller_endpoint"
 	pureSecretKeyTenantUIDHash         = "tenant_uid_hash"
 )
+
+const storageProviderPure = "pure"
 
 // PureVendorProvisioner is the production VendorProvisioner for Pure FlashBlade.
 // It provisions volumes by calling a per-tenant Portworx CSI controller over gRPC.
@@ -63,8 +65,8 @@ type PureVendorProvisioner struct {
 	// cluster-wide secret read via its manager ClusterRole, so no extra RBAC is
 	// required.
 	reader client.Reader
-	// configNamespace is where the hub "pure-tenant-config-<tenant>-<backend_id>"
-	// Secrets live (OSAC_STORAGE_CONFIG_NAMESPACE).
+	// configNamespace is where the hub "pure-tenant-config-<tenant>" Secrets
+	// live (OSAC_STORAGE_CONFIG_NAMESPACE).
 	configNamespace string
 	dial            vendorDialer
 }

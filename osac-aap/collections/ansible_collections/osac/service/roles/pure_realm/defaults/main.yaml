@@ -29,8 +29,10 @@ pure_realm_export_policy_name: "nfs-export"
 pure_realm_export_policy_tls_name: "nfs-export-tls"
 pure_realm_tls_policy_name: "tls"
 
-# Resource-access listings follow continuation_token pages. Stop and fail
-# instead of looping forever if an array keeps returning a next page.
+# Resource-access listings follow continuation_token pages. The API only pages
+# when the request carries an explicit limit. Stop and fail instead of looping
+# forever if an array keeps returning a next page.
+pure_realm_dns_grant_page_size: 100
 pure_realm_dns_grant_page_limit: 100
 
 # Admin user naming

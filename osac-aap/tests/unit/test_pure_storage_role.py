@@ -277,6 +277,108 @@ def test_legacy_storageclass_scan_covers_partial_sets():
     assert found == ["pure-nfs-test-tenant-default"]
 
 
+def test_backend_qualified_allocation_is_adopted_for_the_same_backend():
+    """An upgraded tenant reuses the Realm recorded under the old Secret name."""
+    tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "setup.yaml")
+    task = _find_task(
+        tasks, "Adopt the backend-qualified allocation owned by this backend"
+    )
+    conditions = task["when"]
+    variables = {
+        "_pure_existing_secret": {"resources": []},
+        "_pure_legacy_existing_secret": {
+            "resources": [
+                {
+                    "metadata": {
+                        "labels": {"osac.openshift.io/storage-backend-id": "be-test"}
+                    }
+                }
+            ]
+        },
+        "_pure_backend_id": "be-test",
+    }
+    assert all(_render("{{ " + condition + " }}", variables) for condition in conditions)
+
+    variables["_pure_legacy_existing_secret"] = {
+        "resources": [
+            {
+                "metadata": {
+                    "labels": {"osac.openshift.io/storage-backend-id": "other"}
+                }
+            }
+        ]
+    }
+    assert not _render("{{ " + conditions[2] + " }}", variables)
+
+
+def test_existing_allocation_endpoint_is_canonicalized():
+    """:443 and a scheme name the same listener during re-onboarding."""
+    tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "setup.yaml")
+    task = _find_task(tasks, "Read existing allocation from hub Secret")
+    expression = task["ansible.builtin.set_fact"]["_pure_existing_config"]
+    values = {
+        "realm_name": base64.b64encode(b"acme").decode(),
+        "nfs_server": base64.b64encode(b"acme::nfs").decode(),
+        "nfs_policy": base64.b64encode(b"acme::policy").decode(),
+        "api_token": base64.b64encode(b"token").decode(),
+        "mgmt_endpoint": base64.b64encode(b"https://fb.example:443/").decode(),
+        "nfs_endpoint": base64.b64encode(b"fb.example").decode(),
+    }
+    rendered = _render(
+        expression, {"_pure_existing_secret": {"resources": [{"data": values}]}}
+    )
+    assert rendered["mgmt_endpoint"] == "fb.example"
+
+
+def test_realm_selection_canonicalizes_the_pool_endpoint():
+    """A pool Secret storing :443 still matches the backend endpoint."""
+    tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "setup.yaml")
+    task = _find_task(tasks, "Find available Realms for this backend")
+    expression = task["ansible.builtin.set_fact"]["_pure_available_realms"]
+    pool_entry = {"realm_name": "acme", "secret_name": "pure-realm-acme"}
+    rendered = _render(
+        expression,
+        {
+            "_pure_realm_pool": [pool_entry],
+            "_pure_claimed_realms": [],
+            "_pure_all_realm_secrets": {
+                "resources": [
+                    {
+                        "metadata": {"name": "pure-realm-acme"},
+                        "data": {
+                            "mgmt_endpoint": base64.b64encode(b"fb.example:443").decode()
+                        },
+                    }
+                ]
+            },
+            "_pure_backend_endpoint": "fb.example",
+        },
+    )
+    assert rendered == [pool_entry]
+
+
+def test_token_refresh_accepts_an_equivalent_pool_endpoint():
+    """Refreshing the token must not reject the same listener without :443."""
+    tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "setup.yaml")
+    task = _find_task(tasks, "Fail when the pool credential now records another Realm or endpoint")
+    conditions = task["ansible.builtin.assert"]["that"]
+    variables = {
+        "_pure_existing_pool_secret": {
+            "resources": [
+                {
+                    "data": {
+                        "realm_name": base64.b64encode(b"acme").decode(),
+                        "mgmt_endpoint": base64.b64encode(b"https://fb.example:443").decode(),
+                    }
+                }
+            ]
+        },
+        "_pure_realm_name": "acme",
+        "_pure_mgmt_endpoint": "fb.example",
+    }
+    assert all(_render("{{ " + condition + " }}", variables) for condition in conditions)
+
+
 def test_pure_csi_secret_format():
     """Verify CSI Secret format matches Pure driver requirements."""
     ensure_sc_path = PURE_ROLE_DIR / "tasks" / "ensure_storage_class.yaml"

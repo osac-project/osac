@@ -74,7 +74,7 @@ def test_resource_access_lookup_filters_and_follows_continuation_tokens():
     )
     decoded = unquote(first_page)
     assert "filter=" in first_page
-    assert "limit=" not in first_page
+    assert "limit=100" in first_page
     assert "continuation_token" not in first_page
     assert "resource.resource_type='dns'" in decoded
     assert "scope.name='acme'" in decoded
@@ -103,6 +103,19 @@ def test_resource_access_lookup_appends_pages_until_no_token_remains():
     assert _render(
         facts["_pure_realm_dns_page_token"], {"_pure_realm_dns_page": {"json": {}}}
     ) == ""
+    assert _render(
+        facts["_pure_realm_dns_page_token"],
+        {
+            "_pure_realm_dns_page": {
+                "headers": {"X-Next-Token": "header-token"},
+                "json": {"continuation_token": "body-token"},
+            }
+        },
+    ) == "header-token"
+
+    non_json = {"_pure_realm_dns_page": {"status": 502, "msg": "Bad Gateway"}}
+    assert _render(facts["_pure_realm_dns_page_items"], non_json) == []
+    assert _render(facts["_pure_realm_dns_page_token"], non_json) == ""
 
     cont = _find_task(helper, "Continue listing the Realm's resource-access grants")
     assert cont["ansible.builtin.include_tasks"] == "_list_realm_dns_grants.yaml"
@@ -174,6 +187,28 @@ def test_failed_grant_cleanup_selects_a_grant_from_a_null_terminated_page():
         cleanup["ansible.builtin.set_fact"]["_pure_realm_dns_failed_id"],
         {"realm": {"name": "acme"}, "_pure_realm_dns_page_items": merged},
     ) == "2"
+
+
+def test_failed_grant_cleanup_reports_only_confirmed_outcomes():
+    """A failed lookup or unconfirmed delete is never reported as revoked."""
+    task = _find_task(_load_tasks(), "Record the outcome of the failed-request grant cleanup")
+    expression = task["ansible.builtin.set_fact"]["_pure_realm_dns_failed_cleanup"]
+
+    def outcome(status, failed_id, revoke):
+        return _render(
+            expression,
+            {
+                "_pure_realm_dns_page_status": status,
+                "_pure_realm_dns_failed_id": failed_id,
+                "_pure_realm_dns_failed_revoke": revoke,
+            },
+        )
+
+    assert outcome(200, "2", {"status": 200}) == "revoked"
+    assert outcome(200, "2", {"status": 404}) == "revoked"
+    assert outcome(200, "", {}) == "absent"
+    assert outcome(200, "2", {"status": 503}) == "unconfirmed"
+    assert outcome(502, "", {}) == "unverified"
 
 
 def test_subnet_create_sends_integer_vlan_and_mtu():

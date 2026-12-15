@@ -2,9 +2,6 @@
 
 This directory contains manual test playbooks for Pure Storage FlashBlade integration with OSAC.
 
-Deployed VMaaS E2E coverage derived from these playbooks is documented in
-[Pure FlashBlade VMaaS E2E coverage](../../../../docs/testing/pure-vmaas-e2e-testplan.md).
-
 ## Overview
 
 The Pure Storage integration follows a **Realm pool** model where:

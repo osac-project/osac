@@ -346,7 +346,8 @@ func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volum
 	// spamming the vendor API with a persistent configuration error. Recovery
 	// requires recreating the Volume (the fulfillment-service reconciler creates
 	// a fresh CR), which starts over from an empty phase. There is no in-place
-	// reset to Progressing here.
+	// reset to Progressing here. A transient Pure create never enters Failed;
+	// it stays Progressing and retries with the same volume name.
 	if vol.Status.Phase == v1alpha1.VolumePhaseFailed {
 		return ctrl.Result{}, nil
 	}
@@ -360,7 +361,9 @@ func (r *VolumeReconciler) handleUpdate(ctx context.Context, vol *v1alpha1.Volum
 // relies on the backend resource watch to trigger the next reconcile. On
 // failure it transitions to Failed and returns nil (no retry) so the error is
 // visible in the condition; the feedback controller will sync this state to
-// the fulfillment-service.
+// the fulfillment-service. A transient Pure transport failure keeps the Volume
+// Progressing and requeues instead, because CSI CreateVolume is idempotent for
+// a given volume name.
 func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1.Volume) (ctrl.Result, error) {
 	log := ctrllog.FromContext(ctx)
 
@@ -459,6 +462,14 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
 			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
 				vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry.")
+			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+		}
+		if isPureVolume(vol) && pureTransientCreateError(err) {
+			log.Info("Pure create outcome is unavailable; retrying with the same volume identity",
+				"grpcCode", grpcstatus.Code(err).String())
+			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+				vastNFSReasonCreateOutcomeUnknown, "The Pure controller did not confirm CreateVolume; the operator will retry with the same volume name.")
 			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 		}
 		if vastNFSConfig != nil {
@@ -662,6 +673,28 @@ func (r *VolumeReconciler) handleDelete(ctx context.Context, vol *v1alpha1.Volum
 
 func isVASTNFSVolume(vol *v1alpha1.Volume) bool {
 	return vol != nil && vol.Status.Provider == storageProviderVAST && vol.Status.Protocol == v1alpha1.VolumeProtocolNFS
+}
+
+func isPureVolume(vol *v1alpha1.Volume) bool {
+	return vol != nil && vol.Status.Provider == storageProviderPure
+}
+
+// pureTransientCreateError reports whether a Pure CreateVolume failure is a
+// transport or availability failure worth retrying. CSI CreateVolume is
+// idempotent for a given volume name, so a retry after an ambiguous failure
+// returns an already-created volume instead of provisioning a second one.
+// Permanent request errors (for example InvalidArgument or PermissionDenied)
+// stay terminal.
+func pureTransientCreateError(err error) bool {
+	if _, ok := grpcstatus.FromError(err); !ok {
+		return false
+	}
+	switch grpcstatus.Code(err) {
+	case codes.Canceled, codes.DeadlineExceeded, codes.Unavailable:
+		return true
+	default:
+		return false
+	}
 }
 
 func setVASTNFSPreparationNotReady(vol *v1alpha1.Volume) {

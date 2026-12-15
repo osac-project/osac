@@ -267,8 +267,7 @@
               --timeout=180s
           changed_when: false
 
-    - name: Re-read the operator Deployment after configuration
-      when: pure_operator_configure | bool
+    - name: Read the operator Deployment
       kubernetes.core.k8s_info:
         api_version: apps/v1
         kind: Deployment
@@ -277,14 +276,13 @@
       register: _pure_operator_deploy_after
 
     - name: Record the live operator vendor controller pairs
-      when: pure_operator_configure | bool
       ansible.builtin.set_fact:
         _pure_operator_live_vendors: >-
-          {{ ((_pure_operator_deploy_after.resources[0].spec.template.spec.containers
-               | selectattr('name', 'equalto', pure_operator_operator_container)
-               | map(attribute='env') | first
+          {{ (((_pure_operator_deploy_after.resources[0].spec.template.spec.containers
+                | selectattr('name', 'equalto', pure_operator_operator_container)
+                | map(attribute='env') | first | default([], true))
                | selectattr('name', 'equalto', 'OSAC_VENDOR_CONTROLLERS')
-               | map(attribute='value') | first | default('')).split(',')
+               | map(attribute='value') | first | default('', true)).split(',')
               | map('regex_replace', '=.*$', '') | map('trim') | list) }}
 
     - name: Fail when the operator has no Pure route
@@ -321,197 +319,196 @@
       retries: "{{ pure_operator_wait_retries }}"
       delay: "{{ pure_operator_wait_delay }}"
 
-    - name: Create the Volume CR
-      # kubectl keeps sizeGiB an integer; templating it through the k8s module
-      # would send a string and the CRD would reject the request.
-      ansible.builtin.command:
-        cmd: kubectl apply -f -
-        stdin: |
-          apiVersion: osac.openshift.io/v1alpha1
-          kind: Volume
-          metadata:
-            name: {{ pure_operator_volume_name }}
-            namespace: {{ _pure_operator_operator_namespace }}
-            labels:
-              app.kubernetes.io/managed-by: osac-aap-manual-test
-            annotations:
-              osac.openshift.io/tenant: {{ pure_operator_tenant }}
-          spec:
-            storageTier: {{ pure_operator_tier }}
-            sizeGiB: {{ pure_operator_size_gib }}
-            accessMode: {{ pure_operator_access_mode }}
-      register: _pure_operator_volume_created
-      changed_when: "'created' in _pure_operator_volume_created.stdout"
+    - name: Create and verify the Volume
+      block:
+        - name: Create the Volume CR
+          # kubectl keeps sizeGiB an integer; templating it through the k8s module
+          # would send a string and the CRD would reject the request.
+          ansible.builtin.command:
+            cmd: kubectl apply -f -
+            stdin: |
+              apiVersion: osac.openshift.io/v1alpha1
+              kind: Volume
+              metadata:
+                name: {{ pure_operator_volume_name }}
+                namespace: {{ _pure_operator_operator_namespace }}
+                labels:
+                  app.kubernetes.io/managed-by: osac-aap-manual-test
+                annotations:
+                  osac.openshift.io/tenant: {{ pure_operator_tenant }}
+              spec:
+                storageTier: {{ pure_operator_tier }}
+                sizeGiB: {{ pure_operator_size_gib }}
+                accessMode: {{ pure_operator_access_mode }}
+          register: _pure_operator_volume_created
+          changed_when: "'created' in _pure_operator_volume_created.stdout"
 
-    - name: Stamp status.provider and status.protocol
-      # fulfillment-service normally sets both in a separate Status().Update()
-      # right before the operator provisions; without them the reconciler just
-      # requeues and never calls the vendor controller.
-      ansible.builtin.command:
-        cmd: >-
-          kubectl -n {{ _pure_operator_operator_namespace }}
-          patch volume {{ pure_operator_volume_name }}
-          --subresource=status --type=merge
-          -p '{"status":{"provider":"pure","protocol":"NFS","phase":"Progressing"}}'
-      changed_when: true
+        - name: Stamp status.provider and status.protocol
+          # fulfillment-service normally sets both in a separate Status().Update()
+          # right before the operator provisions; without them the reconciler just
+          # requeues and never calls the vendor controller.
+          ansible.builtin.command:
+            cmd: >-
+              kubectl -n {{ _pure_operator_operator_namespace }}
+              patch volume {{ pure_operator_volume_name }}
+              --subresource=status --type=merge
+              -p '{"status":{"provider":"pure","protocol":"NFS","phase":"Progressing"}}'
+          changed_when: true
 
-    - name: Wait for the Volume to reach Ready or Failed
-      kubernetes.core.k8s_info:
-        api_version: osac.openshift.io/v1alpha1
-        kind: Volume
-        namespace: "{{ _pure_operator_operator_namespace }}"
-        name: "{{ pure_operator_volume_name }}"
-      register: _pure_operator_volume_state
-      until: >-
-        (_pure_operator_volume_state.resources | default([]) | length == 1) and
-        (_pure_operator_volume_state.resources[0].status.phase | default(''))
-        in ['Ready', 'Failed']
-      retries: "{{ pure_operator_wait_retries }}"
-      delay: "{{ pure_operator_wait_delay }}"
+        - name: Wait for the Volume to reach Ready or Failed
+          kubernetes.core.k8s_info:
+            api_version: osac.openshift.io/v1alpha1
+            kind: Volume
+            namespace: "{{ _pure_operator_operator_namespace }}"
+            name: "{{ pure_operator_volume_name }}"
+          register: _pure_operator_volume_state
+          until: >-
+            (_pure_operator_volume_state.resources | default([]) | length == 1) and
+            (_pure_operator_volume_state.resources[0].status.phase | default(''))
+            in ['Ready', 'Failed']
+          retries: "{{ pure_operator_wait_retries }}"
+          delay: "{{ pure_operator_wait_delay }}"
 
-    - name: Record the final Volume status
-      ansible.builtin.set_fact:
-        _pure_operator_volume: "{{ _pure_operator_volume_state.resources[0] }}"
+        - name: Record the final Volume status
+          ansible.builtin.set_fact:
+            _pure_operator_volume: "{{ _pure_operator_volume_state.resources[0] }}"
 
-    - name: Record the vendor error reported on the Volume
-      ansible.builtin.set_fact:
-        _pure_operator_vendor_error: >-
-          {{ _pure_operator_volume.status.conditions | default([])
-             | selectattr('type', 'equalto', 'VendorProvisioned')
-             | map(attribute='message') | first
-             | default('no VendorProvisioned condition') }}
+        - name: Record the vendor error reported on the Volume
+          ansible.builtin.set_fact:
+            _pure_operator_vendor_error: >-
+              {{ _pure_operator_volume.status.conditions | default([])
+                 | selectattr('type', 'equalto', 'VendorProvisioned')
+                 | map(attribute='message') | first
+                 | default('no VendorProvisioned condition') }}
 
-    - name: Record whether the vendor provisioned the volume
-      ansible.builtin.set_fact:
-        _pure_operator_provisioned: >-
-          {{ _pure_operator_volume.status.phase == 'Ready' }}
+        - name: Record whether the vendor provisioned the volume
+          ansible.builtin.set_fact:
+            _pure_operator_provisioned: >-
+              {{ _pure_operator_volume.status.phase == 'Ready' }}
 
-    # Negative case: the driver's claim requirement is the documented blocker,
-    # so an identical failure is the pass condition. Anything else - unreachable
-    # controller, missing Secret, no Pure route - must still fail the run.
-    - name: Assert the Volume failed exactly at the driver's claim requirement
-      when: pure_operator_expect_claim_limitation | bool
-      ansible.builtin.assert:
-        that:
-          - _pure_operator_volume.status.phase == 'Failed'
-          - "'failed to get PVC' in _pure_operator_vendor_error"
-        fail_msg: >-
-          Expected Volume {{ pure_operator_volume_name }} to stop at the Pure
-          driver's claim requirement, but phase is
-          {{ _pure_operator_volume.status.phase }} with
-          "{{ _pure_operator_vendor_error }}". A different error means the
-          operator leg regressed; a Ready Volume means the limitation is gone,
-          so set pure_operator_expect_claim_limitation=false.
-        success_msg: >-
-          Expected limitation confirmed: the operator dialled the tenant
-          controller and the Pure driver rejected the request because it cannot
-          resolve the claim from the hub. Message:
-          "{{ _pure_operator_vendor_error }}"
-        quiet: true
+        # Negative case: the driver's claim requirement is the documented blocker,
+        # so an identical failure is the pass condition. Anything else - unreachable
+        # controller, missing Secret, no Pure route - must still fail the run.
+        - name: Assert the Volume failed exactly at the driver's claim requirement
+          when: pure_operator_expect_claim_limitation | bool
+          ansible.builtin.assert:
+            that:
+              - _pure_operator_volume.status.phase == 'Failed'
+              - "'failed to get PVC' in _pure_operator_vendor_error"
+            fail_msg: >-
+              Expected Volume {{ pure_operator_volume_name }} to stop at the Pure
+              driver's claim requirement, but phase is
+              {{ _pure_operator_volume.status.phase }} with
+              "{{ _pure_operator_vendor_error }}". A different error means the
+              operator leg regressed; a Ready Volume means the limitation is gone,
+              so set pure_operator_expect_claim_limitation=false.
+            success_msg: >-
+              Expected limitation confirmed: the operator dialled the tenant
+              controller and the Pure driver rejected the request because it cannot
+              resolve the claim from the hub. Message:
+              "{{ _pure_operator_vendor_error }}"
+            quiet: true
 
-    - name: Fail when the Volume did not provision and no limitation was expected
-      when:
-        - not (pure_operator_expect_claim_limitation | bool)
-        - not (_pure_operator_provisioned | bool)
-      ansible.builtin.fail:
-        msg: >-
-          Volume {{ pure_operator_volume_name }} reached
-          {{ _pure_operator_volume.status.phase }}:
-          "{{ _pure_operator_vendor_error }}".
-          The message above is the vendor error; reason ProviderNotImplemented
-          additionally means the operator image does not contain
-          PureVendorProvisioner, so build and deploy the operator from this
-          branch.
+        - name: Fail when the Volume did not provision and no limitation was expected
+          when:
+            - not (pure_operator_expect_claim_limitation | bool)
+            - not (_pure_operator_provisioned | bool)
+          ansible.builtin.fail:
+            msg: >-
+              Volume {{ pure_operator_volume_name }} reached
+              {{ _pure_operator_volume.status.phase }}:
+              "{{ _pure_operator_vendor_error }}".
+              The message above is the vendor error; reason ProviderNotImplemented
+              additionally means the operator image does not contain
+              PureVendorProvisioner, so build and deploy the operator from this
+              branch.
 
-    - name: Show the provisioned Volume
-      ansible.builtin.debug:
-        msg:
-          - "Volume: {{ pure_operator_volume_name }} ({{ _pure_operator_operator_namespace }})"
-          - "Phase: {{ _pure_operator_volume.status.phase }}"
-          - "Provider: {{ _pure_operator_volume.status.provider }}"
-          - "Protocol: {{ _pure_operator_volume.status.protocol }}"
-          - "Vendor volume id: {{ _pure_operator_volume.status.vendorVolumeID | default('') }}"
+        - name: Show the provisioned Volume
+          ansible.builtin.debug:
+            msg:
+              - "Volume: {{ pure_operator_volume_name }} ({{ _pure_operator_operator_namespace }})"
+              - "Phase: {{ _pure_operator_volume.status.phase }}"
+              - "Provider: {{ _pure_operator_volume.status.provider }}"
+              - "Protocol: {{ _pure_operator_volume.status.protocol }}"
+              - "Vendor volume id: {{ _pure_operator_volume.status.vendorVolumeID | default('') }}"
 
-    # ------------------------------------------------------------------
-    # Verify on the FlashBlade that the filesystem landed in this Realm.
-    # The controller authenticates from its mounted Realm credential, so the
-    # filesystem is only visible under the tenant's own Realm token.
-    # ------------------------------------------------------------------
-    - name: Open a session on the tenant Realm
-      when: _pure_operator_provisioned | bool
-      ansible.builtin.uri:
-        url: "https://{{ _pure_operator_mgmt_endpoint }}/api/login"
-        method: POST
-        headers:
-          api-token: "{{ _pure_operator_api_token }}"
-        validate_certs: "{{ pure_operator_validate_certs | bool }}"
-        status_code: [200]
-      register: _pure_operator_login
-      no_log: true
+        # ------------------------------------------------------------------
+        # Verify on the FlashBlade that the filesystem landed in this Realm.
+        # The controller authenticates from its mounted Realm credential, so the
+        # filesystem is only visible under the tenant's own Realm token.
+        # ------------------------------------------------------------------
+        - name: Open a session on the tenant Realm
+          when: _pure_operator_provisioned | bool
+          ansible.builtin.uri:
+            url: "https://{{ _pure_operator_mgmt_endpoint }}/api/login"
+            method: POST
+            headers:
+              api-token: "{{ _pure_operator_api_token }}"
+            validate_certs: "{{ pure_operator_validate_certs | bool }}"
+            status_code: [200]
+          register: _pure_operator_login
+          no_log: true
 
-    - name: List the filesystems visible in the tenant Realm
-      when: _pure_operator_provisioned | bool
-      ansible.builtin.uri:
-        url: >-
-          https://{{ _pure_operator_mgmt_endpoint }}/api/{{ pure_operator_fb_api_version }}
-          /file-systems?limit=200
-        method: GET
-        headers:
-          x-auth-token: "{{ _pure_operator_login.x_auth_token }}"
-        validate_certs: "{{ pure_operator_validate_certs | bool }}"
-        status_code: [200]
-      register: _pure_operator_fs
-      no_log: true
+        - name: List the filesystems visible in the tenant Realm
+          when: _pure_operator_provisioned | bool
+          ansible.builtin.uri:
+            url: "https://{{ _pure_operator_mgmt_endpoint }}/api/{{ pure_operator_fb_api_version }}/file-systems?limit=200"
+            method: GET
+            headers:
+              x-auth-token: "{{ _pure_operator_login.x_auth_token }}"
+            validate_certs: "{{ pure_operator_validate_certs | bool }}"
+            status_code: [200]
+          register: _pure_operator_fs
+          no_log: true
 
-    - name: Find the filesystem created for the Volume
-      when: _pure_operator_provisioned | bool
-      ansible.builtin.set_fact:
-        _pure_operator_fs_hits: >-
-          {{ _pure_operator_fs.json['items'] | map(attribute='name')
-             | select('search', pure_operator_volume_name) | list }}
+        - name: Find the filesystem created for the Volume
+          when: _pure_operator_provisioned | bool
+          ansible.builtin.set_fact:
+            _pure_operator_fs_hits: >-
+              {{ _pure_operator_fs.json['items'] | map(attribute='name')
+                 | select('search', pure_operator_volume_name) | list }}
 
-    - name: Assert exactly one filesystem exists in the tenant Realm
-      when: _pure_operator_provisioned | bool
-      ansible.builtin.assert:
-        that:
-          - _pure_operator_fs_hits | length == 1
-        fail_msg: >-
-          Expected one filesystem matching {{ pure_operator_volume_name }} in
-          Realm {{ _pure_operator_realm }}, found {{ _pure_operator_fs_hits }}.
-        success_msg: >-
-          Volume {{ pure_operator_volume_name }} provisioned in Realm
-          {{ _pure_operator_realm }} as {{ _pure_operator_fs_hits[0] }}.
-        quiet: true
+        - name: Assert exactly one filesystem exists in the tenant Realm
+          when: _pure_operator_provisioned | bool
+          ansible.builtin.assert:
+            that:
+              - _pure_operator_fs_hits | length == 1
+            fail_msg: >-
+              Expected one filesystem matching {{ pure_operator_volume_name }} in
+              Realm {{ _pure_operator_realm }}, found {{ _pure_operator_fs_hits }}.
+            success_msg: >-
+              Volume {{ pure_operator_volume_name }} provisioned in Realm
+              {{ _pure_operator_realm }} as {{ _pure_operator_fs_hits[0] }}.
+            quiet: true
 
-    # ------------------------------------------------------------------
-    # Delete the Volume CR: the finalizer runs DeleteVolume against the same
-    # controller, and the filesystem must disappear from the Realm.
-    # ------------------------------------------------------------------
-    - name: Delete the Volume CR
-      kubernetes.core.k8s:
-        state: absent
-        api_version: osac.openshift.io/v1alpha1
-        kind: Volume
-        namespace: "{{ _pure_operator_operator_namespace }}"
-        name: "{{ pure_operator_volume_name }}"
+      always:
+        # ------------------------------------------------------------------
+        # Delete the Volume CR: the finalizer runs DeleteVolume against the same
+        # controller, and the filesystem must disappear from the Realm.
+        # ------------------------------------------------------------------
+        - name: Delete the Volume CR
+          kubernetes.core.k8s:
+            state: absent
+            api_version: osac.openshift.io/v1alpha1
+            kind: Volume
+            namespace: "{{ _pure_operator_operator_namespace }}"
+            name: "{{ pure_operator_volume_name }}"
 
-    - name: Wait for the Volume finalizer to finish
-      kubernetes.core.k8s_info:
-        api_version: osac.openshift.io/v1alpha1
-        kind: Volume
-        namespace: "{{ _pure_operator_operator_namespace }}"
-        name: "{{ pure_operator_volume_name }}"
-      register: _pure_operator_deleted
-      until: _pure_operator_deleted.resources | length == 0
-      retries: "{{ pure_operator_wait_retries }}"
-      delay: "{{ pure_operator_wait_delay }}"
+        - name: Wait for the Volume finalizer to finish
+          kubernetes.core.k8s_info:
+            api_version: osac.openshift.io/v1alpha1
+            kind: Volume
+            namespace: "{{ _pure_operator_operator_namespace }}"
+            name: "{{ pure_operator_volume_name }}"
+          register: _pure_operator_deleted
+          until: _pure_operator_deleted.resources | length == 0
+          retries: "{{ pure_operator_wait_retries }}"
+          delay: "{{ pure_operator_wait_delay }}"
 
     - name: Wait for the filesystem to disappear from the Realm
       when: _pure_operator_provisioned | bool
       ansible.builtin.uri:
-        url: >-
-          https://{{ _pure_operator_mgmt_endpoint }}/api/{{ pure_operator_fb_api_version }}
-          /file-systems?limit=200
+        url: "https://{{ _pure_operator_mgmt_endpoint }}/api/{{ pure_operator_fb_api_version }}/file-systems?limit=200"
         method: GET
         headers:
           x-auth-token: "{{ _pure_operator_login.x_auth_token }}"

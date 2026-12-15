@@ -296,15 +296,41 @@
   no_log: true
   failed_when: false
 
+- name: "Record the outcome of the failed-request grant cleanup"
+  when: _pure_realm_dns_access.status | default(0) != 200
+  ansible.builtin.set_fact:
+    _pure_realm_dns_failed_cleanup: >-
+      {{ 'unverified' if (_pure_realm_dns_page_status | default(0) | int) != 200
+         else ('absent' if (_pure_realm_dns_failed_id | default('') | length) == 0
+               else ('revoked' if (_pure_realm_dns_failed_revoke.status | default(0) | int) in [200, 404]
+                     else 'unconfirmed')) }}
+  no_log: true
+
+- name: "Describe the failed-request grant cleanup"
+  when: _pure_realm_dns_access.status | default(0) != 200
+  ansible.builtin.set_fact:
+    _pure_realm_dns_failed_cleanup_detail: >-
+      {{ ('A grant committed by this failed request was found and revoked.'
+          if _pure_realm_dns_failed_cleanup == 'revoked'
+          else ('No leftover management grant was found.'
+                if _pure_realm_dns_failed_cleanup == 'absent'
+                else ('The grant was found, but its delete was not confirmed (HTTP '
+                      ~ (_pure_realm_dns_failed_revoke.status | default('no response'))
+                      ~ '); re-run this job or delete it by hand.'
+                      if _pure_realm_dns_failed_cleanup == 'unconfirmed'
+                      else ('The lookup could not list grants (HTTP '
+                            ~ (_pure_realm_dns_page_status | default('no response'))
+                            ~ '), so a committed grant may remain; re-run this job so the stale-grant check removes it, or delete it by hand.')))) }}
+  no_log: true
+
 - name: "Fail when the Realm could not reach the global DNS"
   ansible.builtin.fail:
     msg: >-
       Granting Realm '{{ realm.name }}' access to the management DNS failed
       with HTTP {{ _pure_realm_dns_access.status | default('no response') }}:
       {{ _pure_realm_dns_access.content | default(_pure_realm_dns_access.msg) | default('') }}.
-      A grant committed by this failed request was looked up and revoked if it
-      was present; if the cleanup above reported an error, re-run this job so
-      the stale-grant check removes it, or delete it by hand.
+      Leftover-grant cleanup: {{ _pure_realm_dns_failed_cleanup | default('unverified') }}.
+      {{ _pure_realm_dns_failed_cleanup_detail | default('') }}
   when: _pure_realm_dns_access.status | default(0) != 200
 
 - name: "Save the DNS resource-access ID for the revocation below"

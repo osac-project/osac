@@ -97,6 +97,32 @@
       register: _pure_existing_secret
       no_log: true
 
+    # The hub Secret used to be named per backend. Read that record too so an
+    # upgraded tenant reuses its Realm instead of being treated as new.
+    - name: Check for a backend-qualified allocation from before the rename
+      when: _pure_existing_secret.resources | length == 0
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s_info:
+          kubeconfig: "{{ none }}"
+      register: _pure_legacy_existing_secret
+      no_log: true
+
+    - name: Adopt the backend-qualified allocation owned by this backend
+      when:
+        - _pure_existing_secret.resources | length == 0
+        - _pure_legacy_existing_secret.resources | length > 0
+        - >-
+          (_pure_legacy_existing_secret.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
+           | default('')) == _pure_backend_id
+      ansible.builtin.set_fact:
+        _pure_existing_secret: "{{ _pure_legacy_existing_secret }}"
+      no_log: true
+
     - name: Track whether this is a re-onboarding
       ansible.builtin.set_fact:
         _pure_secret_preexisting: "{{ _pure_existing_secret.resources | length > 0 }}"
@@ -169,7 +195,9 @@
                   'nfs_server': (_pure_existing_secret.resources[0].data.nfs_server | default('') | b64decode),
                   'nfs_policy': (_pure_existing_secret.resources[0].data.nfs_policy | default('') | b64decode),
                   'api_token': (_pure_existing_secret.resources[0].data.api_token | default('') | b64decode),
-                  'mgmt_endpoint': (_pure_existing_secret.resources[0].data.mgmt_endpoint | default('') | b64decode),
+                  'mgmt_endpoint': (_pure_existing_secret.resources[0].data.mgmt_endpoint | default('') | b64decode
+                                    | regex_replace('^https?://', '') | regex_replace('/+$', '')
+                                    | regex_replace(':443$', '')),
                   'nfs_endpoint': (_pure_existing_secret.resources[0].data.nfs_endpoint | default('') | b64decode)
                 }
               }}
@@ -275,7 +303,9 @@
                       | selectattr('metadata.name', 'equalto', pool_entry.secret_name)
                       | list | first | default(none) -%}
                   {% if realm_secret and
-                        (realm_secret.data.mgmt_endpoint | b64decode) == _pure_backend_endpoint -%}
+                        (realm_secret.data.mgmt_endpoint | b64decode
+                         | regex_replace('^https?://', '') | regex_replace('/+$', '')
+                         | regex_replace(':443$', '')) == _pure_backend_endpoint -%}
                     {% set _ = available.append(pool_entry) -%}
                   {% endif -%}
                 {% endif -%}
@@ -349,7 +379,9 @@
           ansible.builtin.set_fact:
             _pure_realm_name: "{{ _pure_realm_secret.resources[0].data.realm_name | b64decode }}"
             _pure_api_token: "{{ _pure_realm_secret.resources[0].data.api_token | b64decode }}"
-            _pure_mgmt_endpoint: "{{ _pure_realm_secret.resources[0].data.mgmt_endpoint | b64decode }}"
+            _pure_mgmt_endpoint: "{{ _pure_realm_secret.resources[0].data.mgmt_endpoint | b64decode
+                                    | regex_replace('^https?://', '') | regex_replace('/+$', '')
+                                    | regex_replace(':443$', '') }}"
             _pure_nfs_endpoint: "{{ _pure_realm_secret.resources[0].data.nfs_endpoint | b64decode }}"
             _pure_nfs_server: "{{ _pure_realm_secret.resources[0].data.nfs_server | b64decode }}"
             _pure_nfs_policy: "{{ _pure_realm_secret.resources[0].data.nfs_policy | b64decode }}"
@@ -412,7 +444,10 @@
           ansible.builtin.assert:
             that:
               - (_pure_existing_pool_secret.resources[0].data.realm_name | default('') | b64decode) == _pure_realm_name
-              - (_pure_existing_pool_secret.resources[0].data.mgmt_endpoint | default('') | b64decode) == _pure_mgmt_endpoint
+              - >-
+                (_pure_existing_pool_secret.resources[0].data.mgmt_endpoint | default('') | b64decode
+                 | regex_replace('^https?://', '') | regex_replace('/+$', '')
+                 | regex_replace(':443$', '')) == _pure_mgmt_endpoint
             fail_msg: >-
               Pool credential Secret '{{ _pure_existing_pool_entry.secret_name }}'
               no longer matches the Realm assigned to '{{ tenant_name }}': the
@@ -844,6 +879,21 @@
           kubeconfig: "{{ none }}"
       no_log: true
 
+    # The tenant-only Secret now records the allocation, so the superseded
+    # backend-qualified copy can go. state=absent is a no-op when it is gone.
+    - name: Remove the backend-qualified allocation Secret after the rename
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      ignore_errors: true  # noqa: ignore-errors
+      no_log: true
+
   rescue:
     # ── Rollback: delete per-tenant controller resources ──
     - name: Rollback - delete Portworx controller Deployment
@@ -967,13 +1017,16 @@
         label_selectors:
           - "osac.openshift.io/tenant={{ tenant_name }}"
       register: _pure_rollback_controller_pods
-      until: _pure_rollback_controller_pods.resources | length == 0
+      until: >-
+        (_pure_rollback_controller_pods.api_found | default(true) | bool)
+        and _pure_rollback_controller_pods.resources | length == 0
       retries: 30
       delay: 2
       module_defaults:
         kubernetes.core.k8s_info:
           kubeconfig: "{{ none }}"
       failed_when: false
+      ignore_errors: true  # noqa: ignore-errors
 
     # Only a lookup that returned an empty resource list proves the controller
     # stopped. A missing name or a masked API error proves nothing, because a
@@ -984,7 +1037,9 @@
         - not (_pure_secret_preexisting | default(false) | bool)
       ansible.builtin.set_fact:
         _pure_rollback_controller_pods_stopped: >-
-          {{ _pure_rollback_controller_pods.resources is defined
+          {{ not (_pure_rollback_controller_pods.failed | default(false))
+             and (_pure_rollback_controller_pods.api_found | default(true) | bool)
+             and _pure_rollback_controller_pods.resources is defined
              and _pure_rollback_controller_pods.resources | length == 0 }}
 
     # ── Rollback: delete hub Secret if newly created (not pre-existing) ──
@@ -1027,6 +1082,7 @@
       ansible.builtin.set_fact:
         _pure_rollback_hub_secret_absent: >-
           {{ not (_pure_rollback_hub_secret_delete.failed | default(false))
+             and (_pure_rollback_hub_secret_state.api_found | default(true) | bool)
              and _pure_rollback_hub_secret_state.resources is defined
              and _pure_rollback_hub_secret_state.resources | length == 0 }}
 

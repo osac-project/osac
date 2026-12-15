@@ -255,8 +255,25 @@ def test_rollback_keeps_the_claim_until_the_controller_stops():
     wait = _find_task(
         _setup_tasks(), "Rollback - wait for the tenant's controller Pods to stop"
     )
-    assert wait["until"] == "_pure_rollback_controller_pods.resources | length == 0"
+    assert wait["until"] == (
+        "(_pure_rollback_controller_pods.api_found | default(true) | bool) "
+        "and _pure_rollback_controller_pods.resources | length == 0"
+    )
     assert wait["failed_when"] is False
+    assert wait["ignore_errors"] is True
+    stopped = _find_task(
+        _setup_tasks(), "Rollback - record whether the controller Pods were confirmed stopped"
+    )
+    expression = stopped["ansible.builtin.set_fact"]["_pure_rollback_controller_pods_stopped"]
+    assert _render(expression, {"_pure_rollback_controller_pods": {"resources": []}})
+    assert not _render(
+        expression,
+        {"_pure_rollback_controller_pods": {"api_found": False, "resources": []}},
+    )
+    assert not _render(
+        expression,
+        {"_pure_rollback_controller_pods": {"failed": True, "resources": []}},
+    )
     delete = _find_task(
         _setup_tasks(), "Rollback - delete Portworx controller Deployment"
     )
@@ -299,6 +316,10 @@ def test_rollback_deletes_the_secret_then_confirms_it_is_gone():
     assert not _render(expression, {
         "_pure_rollback_hub_secret_delete": {"changed": False},
         "_pure_rollback_hub_secret_state": {"resources": [{"metadata": {}}]},
+    })
+    assert not _render(expression, {
+        "_pure_rollback_hub_secret_delete": {"changed": False},
+        "_pure_rollback_hub_secret_state": {"api_found": False, "resources": []},
     })
 
 

@@ -18,14 +18,17 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
+	"time"
 
 	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
 )
@@ -42,6 +45,19 @@ const (
 )
 
 const storageProviderPure = "pure"
+
+// pureCSIOperationTimeout bounds each Pure CSI RPC. The reconcile context has
+// no deadline of its own, so without this a CSI controller that accepts the
+// connection but never answers blocks the Volume until the context is
+// canceled, stalling both provisioning and cleanup.
+const pureCSIOperationTimeout = 5 * time.Minute
+
+// ErrPureTenantConfig marks a failure before the CSI RPC: reading or
+// validating the per-tenant hub Secret, or dialing the per-tenant controller.
+// The Volume reconciler treats these separately from CSI failures because a
+// preflight failure says nothing about whether an earlier create reached the
+// array.
+var ErrPureTenantConfig = errors.New("pure tenant configuration")
 
 // PureVendorProvisioner is the production VendorProvisioner for Pure FlashBlade.
 // It provisions volumes by calling a per-tenant Portworx CSI controller over gRPC.
@@ -119,14 +135,18 @@ func (p *PureVendorProvisioner) CreateVolume(ctx context.Context, req VendorCrea
 
 	cfg, err := p.readTenantConfig(ctx, req.Tenant)
 	if err != nil {
-		return VendorCreateVolumeResponse{}, err
+		return VendorCreateVolumeResponse{}, fmt.Errorf("%w: %w", ErrPureTenantConfig, err)
 	}
 
 	cli, closeConn, err := p.dial(ctx, cfg.csiControllerEndpoint)
 	if err != nil {
-		return VendorCreateVolumeResponse{}, fmt.Errorf("dial vendor controller %q: %w", cfg.csiControllerEndpoint, err)
+		return VendorCreateVolumeResponse{}, fmt.Errorf("%w: dial vendor controller: %w", ErrPureTenantConfig, err)
 	}
-	defer func() { _ = closeConn() }()
+	defer func() {
+		if closeErr := closeConn(); closeErr != nil {
+			ctrllog.FromContext(ctx).Error(closeErr, "close vendor controller connection", "volume", req.Name)
+		}
+	}()
 
 	// Portworx Pure CSI driver parameters for NFS file volumes
 	csiReq := &csi.CreateVolumeRequest{
@@ -144,7 +164,9 @@ func (p *PureVendorProvisioner) CreateVolume(ctx context.Context, req VendorCrea
 		Secrets: map[string]string{},
 	}
 
-	resp, err := cli.CreateVolume(ctx, csiReq)
+	callCtx, cancel := context.WithTimeout(ctx, pureCSIOperationTimeout)
+	defer cancel()
+	resp, err := cli.CreateVolume(callCtx, csiReq)
 	if err != nil {
 		return VendorCreateVolumeResponse{}, fmt.Errorf("vendor CreateVolume for %q: %w", req.Name, err)
 	}
@@ -168,17 +190,23 @@ func (p *PureVendorProvisioner) CreateVolume(ctx context.Context, req VendorCrea
 func (p *PureVendorProvisioner) DeleteVolume(ctx context.Context, req VendorDeleteVolumeRequest) error {
 	cfg, err := p.readTenantConfig(ctx, req.Tenant)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrPureTenantConfig, err)
 	}
 
 	cli, closeConn, err := p.dial(ctx, cfg.csiControllerEndpoint)
 	if err != nil {
-		return fmt.Errorf("dial vendor controller %q: %w", cfg.csiControllerEndpoint, err)
+		return fmt.Errorf("%w: dial vendor controller: %w", ErrPureTenantConfig, err)
 	}
-	defer func() { _ = closeConn() }()
+	defer func() {
+		if closeErr := closeConn(); closeErr != nil {
+			ctrllog.FromContext(ctx).Error(closeErr, "close vendor controller connection", "volumeID", req.VendorVolumeID)
+		}
+	}()
 
 	// No per-request secrets
-	_, err = cli.DeleteVolume(ctx, &csi.DeleteVolumeRequest{
+	callCtx, cancel := context.WithTimeout(ctx, pureCSIOperationTimeout)
+	defer cancel()
+	_, err = cli.DeleteVolume(callCtx, &csi.DeleteVolumeRequest{
 		VolumeId: req.VendorVolumeID,
 		Secrets:  map[string]string{},
 	})

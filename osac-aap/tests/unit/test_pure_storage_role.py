@@ -281,7 +281,7 @@ def test_backend_qualified_allocation_is_adopted_for_the_same_backend():
     """An upgraded tenant reuses the Realm recorded under the old Secret name."""
     tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "setup.yaml")
     task = _find_task(
-        tasks, "Adopt the backend-qualified allocation owned by this backend"
+        tasks, "Adopt the backend-qualified allocation owned by this tenant and backend"
     )
     conditions = task["when"]
     variables = {
@@ -290,25 +290,134 @@ def test_backend_qualified_allocation_is_adopted_for_the_same_backend():
             "resources": [
                 {
                     "metadata": {
-                        "labels": {"osac.openshift.io/storage-backend-id": "be-test"}
+                        "labels": {
+                            "osac.openshift.io/storage-backend-id": "be-test",
+                            "osac.openshift.io/tenant": "acme",
+                        }
                     }
                 }
             ]
         },
         "_pure_backend_id": "be-test",
+        "tenant_name": "acme",
     }
     assert all(_render("{{ " + condition + " }}", variables) for condition in conditions)
+
+    # A same-named Secret that another tenant owns must never be adopted.
+    variables["_pure_legacy_existing_secret"] = {
+        "resources": [
+            {
+                "metadata": {
+                    "labels": {
+                        "osac.openshift.io/storage-backend-id": "be-test",
+                        "osac.openshift.io/tenant": "acme-be-test",
+                    }
+                }
+            }
+        ]
+    }
+    assert not _render("{{ " + conditions[3] + " }}", variables)
 
     variables["_pure_legacy_existing_secret"] = {
         "resources": [
             {
                 "metadata": {
-                    "labels": {"osac.openshift.io/storage-backend-id": "other"}
+                    "labels": {
+                        "osac.openshift.io/storage-backend-id": "other",
+                        "osac.openshift.io/tenant": "acme",
+                    }
                 }
             }
         ]
     }
     assert not _render("{{ " + conditions[2] + " }}", variables)
+
+
+def test_backend_qualified_cleanup_deletes_only_the_owned_object():
+    """The post-rename delete pins tenant, backend, and the read revision."""
+    tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "setup.yaml")
+    task = _find_task(
+        tasks, "Remove the owned backend-qualified allocation Secret after the rename"
+    )
+    variables = {
+        "_pure_legacy_existing_secret": {
+            "resources": [
+                {
+                    "metadata": {
+                        "uid": "uid-1",
+                        "labels": {
+                            "osac.openshift.io/storage-backend-id": "be-test",
+                            "osac.openshift.io/tenant": "acme",
+                        },
+                    }
+                }
+            ]
+        },
+        "_pure_backend_id": "be-test",
+        "tenant_name": "acme",
+    }
+    assert all(_render("{{ " + condition + " }}", variables) for condition in task["when"])
+    module = task["kubernetes.core.k8s"]
+    assert module["delete_options"]["preconditions"]["uid"] == (
+        "{{ _pure_legacy_existing_secret.resources[0].metadata.uid }}"
+    )
+
+    variables["_pure_legacy_existing_secret"]["resources"][0]["metadata"]["labels"][
+        "osac.openshift.io/tenant"
+    ] = "acme-be-test"
+    assert not _render("{{ " + task["when"][2] + " }}", variables)
+
+
+def test_teardown_removes_the_owned_pre_rename_allocation():
+    """Teardown cleans a legacy copy a failed setup migration left behind."""
+    tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "teardown_backend.yaml")
+    select = _find_task(tasks, "Select the allocation Secret owned by this tenant and backend")
+    rendered = _render(
+        select["ansible.builtin.set_fact"]["_pure_teardown_allocation"],
+        {
+            "_pure_teardown_config": {"resources": []},
+            "_pure_teardown_legacy_config": {
+                "resources": [
+                    {
+                        "metadata": {
+                            "uid": "uid-1",
+                            "labels": {
+                                "osac.openshift.io/storage-backend-id": "be-test",
+                                "osac.openshift.io/tenant": "acme",
+                            },
+                        },
+                        "data": {"realm_name": base64.b64encode(b"acme").decode()},
+                    }
+                ]
+            },
+            "tenant_name": "acme",
+            "_pure_backend_id": "be-test",
+        },
+    )
+    assert rendered["metadata"]["uid"] == "uid-1"
+
+    task = _find_task(
+        tasks, "Delete the owned pre-rename allocation Secret from the hub cluster"
+    )
+    variables = {
+        "_pure_teardown_legacy_config": {"resources": [{"metadata": {"uid": "uid-1",
+            "labels": {
+                "osac.openshift.io/storage-backend-id": "be-test",
+                "osac.openshift.io/tenant": "acme",
+            }}}]},
+        "tenant_name": "acme",
+        "_pure_backend_id": "be-test",
+    }
+    assert all(_render("{{ " + condition + " }}", variables) for condition in task["when"])
+    module = task["kubernetes.core.k8s"]
+    assert module["delete_options"]["preconditions"]["uid"] == (
+        "{{ _pure_teardown_legacy_config.resources[0].metadata.uid }}"
+    )
+
+    variables["_pure_teardown_legacy_config"]["resources"][0]["metadata"]["labels"][
+        "osac.openshift.io/tenant"
+    ] = "acme-be-test"
+    assert not _render("{{ " + task["when"][1] + " }}", variables)
 
 
 def test_existing_allocation_endpoint_is_canonicalized():

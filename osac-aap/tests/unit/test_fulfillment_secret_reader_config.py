@@ -173,7 +173,23 @@ def test_flashblade_opt_out_detaches_the_realm_template_credential():
     ]
     assert lookup["when"] == "not (aap_flashblade_admin_enabled | bool)"
     assert lookup["register"] == "_aap_flashblade_template_lookup"
-    assert "provision-pure-realms" in lookup["ansible.builtin.uri"]["url"]
+    lookup_uri = lookup["ansible.builtin.uri"]
+    assert "provision-pure-realms" in lookup_uri["url"]
+    # The lookup matches ansible.controller's route selection instead of
+    # assuming the direct-AWX prefix.
+    assert "_aap_flashblade_api_prefix" in lookup_uri["url"]
+    assert lookup_uri["headers"] == "{{ _aap_flashblade_lookup_headers }}"
+    assert lookup_uri["force_basic_auth"] == "{{ (_aap_flashblade_lookup_headers | length) == 0 }}"
+
+    [resolve] = [
+        task for task in tasks
+        if task["name"] == "Resolve the FlashBlade realm lookup endpoint and authentication"
+    ]
+    facts = resolve["ansible.builtin.set_fact"]
+    assert "CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX" in facts["_aap_flashblade_api_prefix"]
+    assert "/api/controller/v2/" in facts["_aap_flashblade_api_prefix"]
+    assert "Authorization" in facts["_aap_flashblade_lookup_headers"]
+    assert "aap_token" in facts["_aap_flashblade_lookup_headers"]
 
 
 @pytest.mark.parametrize(

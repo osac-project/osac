@@ -100,7 +100,6 @@
     # The hub Secret used to be named per backend. Read that record too so an
     # upgraded tenant reuses its Realm instead of being treated as new.
     - name: Check for a backend-qualified allocation from before the rename
-      when: _pure_existing_secret.resources | length == 0
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
@@ -112,13 +111,16 @@
       register: _pure_legacy_existing_secret
       no_log: true
 
-    - name: Adopt the backend-qualified allocation owned by this backend
+    - name: Adopt the backend-qualified allocation owned by this tenant and backend
       when:
         - _pure_existing_secret.resources | length == 0
         - _pure_legacy_existing_secret.resources | length > 0
         - >-
           (_pure_legacy_existing_secret.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
            | default('')) == _pure_backend_id
+        - >-
+          (_pure_legacy_existing_secret.resources[0].metadata.labels['osac.openshift.io/tenant']
+           | default('')) == tenant_name
       ansible.builtin.set_fact:
         _pure_existing_secret: "{{ _pure_legacy_existing_secret }}"
       no_log: true
@@ -315,7 +317,7 @@
         - name: Fail when no Realms are available for this backend
           ansible.builtin.fail:
             msg: >-
-              No available Realms for backend {{ _pure_backend_id }} (endpoint: {{ _pure_backend_endpoint }}).
+              No available Realms for backend {{ _pure_backend_id }}.
               Total pool: {{ _pure_realm_pool | length }} Realms,
               claimed: {{ _pure_claimed_realms | length }},
               available for this backend: 0.
@@ -339,8 +341,7 @@
         - name: Fail when every available Realm was claimed concurrently
           ansible.builtin.fail:
             msg: >-
-              Could not claim a Realm for backend {{ _pure_backend_id }}
-              (endpoint: {{ _pure_backend_endpoint }}) from
+              Could not claim a Realm for backend {{ _pure_backend_id }} from
               {{ _pure_available_realms | length }} candidate(s):
               {{ (_pure_realm_claim_conflicts | join(', ')) or 'none' }}
               were claimed by another run first.
@@ -395,9 +396,9 @@
             fail_msg: >-
               Realm credential Secret '{{ _pure_selected_realm_secret }}' changed
               after the claim was taken: it now records Realm
-              '{{ _pure_realm_name }}' on '{{ _pure_mgmt_endpoint }}', but this
-              dispatch claimed '{{ _pure_selected_realm_name }}' on
-              '{{ _pure_backend_endpoint }}'.
+              '{{ _pure_realm_name }}', but this dispatch claimed
+              '{{ _pure_selected_realm_name }}' for backend
+              '{{ _pure_backend_id }}'.
             quiet: true
 
     # ── Reuse Realm credentials from existing hub Secret (re-onboarding) ──
@@ -451,10 +452,10 @@
             fail_msg: >-
               Pool credential Secret '{{ _pure_existing_pool_entry.secret_name }}'
               no longer matches the Realm assigned to '{{ tenant_name }}': the
-              tenant Secret records '{{ _pure_realm_name }}' on
-              '{{ _pure_mgmt_endpoint }}', but the pool credential records
+              tenant Secret records '{{ _pure_realm_name }}', but the pool
+              credential records
               '{{ _pure_existing_pool_secret.resources[0].data.realm_name | default('') | b64decode }}'
-              on '{{ _pure_existing_pool_secret.resources[0].data.mgmt_endpoint | default('') | b64decode }}'.
+              for a different management endpoint.
             quiet: true
 
         - name: Adopt the pool's current token when it is present
@@ -487,7 +488,7 @@
       ansible.builtin.fail:
         msg: >-
           The Realm credential for '{{ _pure_realm_name }}' could not
-          authenticate to {{ _pure_mgmt_endpoint }} (HTTP
+          authenticate to the FlashBlade management endpoint (HTTP
           {{ _pure_realm_login.status | default('no response') }}). Re-run the
           Pure Realm provisioning job to refresh the pool credential, or
           correct the Realm credential Secret, before onboarding this tenant.
@@ -880,18 +881,34 @@
       no_log: true
 
     # The tenant-only Secret now records the allocation, so the superseded
-    # backend-qualified copy can go. state=absent is a no-op when it is gone.
-    - name: Remove the backend-qualified allocation Secret after the rename
+    # backend-qualified copy can go. Names can collide across tenants
+    # (<tenant>-<backend> may equal another tenant's name), so delete only the
+    # object this tenant and backend just read, and pin its UID.
+    - name: Remove the owned backend-qualified allocation Secret after the rename
+      when:
+        - _pure_legacy_existing_secret.resources | length > 0
+        - >-
+          (_pure_legacy_existing_secret.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
+           | default('')) == _pure_backend_id
+        - >-
+          (_pure_legacy_existing_secret.resources[0].metadata.labels['osac.openshift.io/tenant']
+           | default('')) == tenant_name
       kubernetes.core.k8s:
         state: absent
         api_version: v1
         kind: Secret
         name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}"
         namespace: "{{ pure_storage_config_namespace }}"
+        delete_options:
+          preconditions:
+            uid: "{{ _pure_legacy_existing_secret.resources[0].metadata.uid }}"
       module_defaults:
         kubernetes.core.k8s:
           kubeconfig: "{{ none }}"
-      ignore_errors: true  # noqa: ignore-errors
+      retries: 3
+      delay: 2
+      until: _pure_legacy_delete is not failed
+      register: _pure_legacy_delete
       no_log: true
 
   rescue:

@@ -1,0 +1,80 @@
+---
+# List every filesystem the tenant Realm token can see and record the exact
+# name the CSI driver assigns to the operator test Volume.
+#
+# FlashBlade REST returns one page and reports the next page in a continuation
+# token, so a filesystem past the first 200 entries would otherwise be missed
+# by both the presence and the teardown checks. The driver prefixes the CSI
+# volume name with "<realm>::", so both the bare and the prefixed names are
+# accepted as the driver-defined identity; substring matches are not.
+#
+# Inputs (from the including play): _pure_operator_mgmt_endpoint,
+#   pure_operator_fb_api_version, pure_operator_validate_certs,
+#   _pure_operator_login, pure_operator_volume_name, _pure_operator_realm,
+#   _pure_operator_fs_page_token (default ''), _pure_operator_fs_page_count
+#   (default 0)
+# Outputs: _pure_operator_fs_names, _pure_operator_fs_hits,
+#   _pure_operator_fs_page_token, _pure_operator_fs_page_count
+
+- name: "Build the filesystem listing page request"
+  ansible.builtin.set_fact:
+    _pure_operator_fs_page_count: >-
+      {{ (_pure_operator_fs_page_count | default(0) | int) + 1 }}
+    _pure_operator_fs_page_url: >-
+      {{ 'https://' ~ _pure_operator_mgmt_endpoint ~ '/api/' ~ pure_operator_fb_api_version
+         ~ '/file-systems?limit=200'
+         ~ (('&continuation_token=' ~ (_pure_operator_fs_page_token | default('') | urlencode))
+            if (_pure_operator_fs_page_token | default('') | length > 0) else '') }}
+
+- name: "List one page of filesystems in the tenant Realm"
+  ansible.builtin.uri:
+    url: "{{ _pure_operator_fs_page_url }}"
+    method: GET
+    headers:
+      x-auth-token: "{{ _pure_operator_login.x_auth_token }}"
+    validate_certs: "{{ pure_operator_validate_certs | bool }}"
+    status_code: [200]
+    return_content: true
+  register: _pure_operator_fs_page
+  no_log: true
+
+- name: "Append this page's filesystems and read the next-page token"
+  ansible.builtin.set_fact:
+    _pure_operator_fs_names: >-
+      {{ (_pure_operator_fs_names | default([]))
+         + (_pure_operator_fs_page.json['items'] | default([]) | map(attribute='name') | list) }}
+    # The API returns the next-page token in the x-next-token response header,
+    # with the body continuation_token as the fallback for fixtures.
+    _pure_operator_fs_page_token: >-
+      {{ ((_pure_operator_fs_page.x_next_token | default('', true))
+          or (_pure_operator_fs_page.headers | default({}) | dict2items
+              | selectattr('key', 'match', '(?i)^x-next-token$')
+              | map(attribute='value') | list | first | default('', true))
+          or ((_pure_operator_fs_page.json | default({}, true)).get('continuation_token') | default('', true)))
+         | default('', true) | string }}
+  no_log: true
+
+- name: "Fail when the filesystem listing still spans another page"
+  when:
+    - _pure_operator_fs_page_token | length > 0
+    - _pure_operator_fs_page_count | int >= 100
+  ansible.builtin.fail:
+    msg: >-
+      Listing filesystems in Realm '{{ _pure_operator_realm }}' still returned a
+      continuation token after 100 pages.
+
+- name: "Continue listing filesystem pages"
+  when:
+    - _pure_operator_fs_page_token | length > 0
+    - _pure_operator_fs_page_count | int < 100
+  ansible.builtin.include_tasks: _list_operator_volume_filesystems.yml
+
+- name: "Record this Volume's filesystem by its driver-defined identity"
+  when: _pure_operator_fs_page_token | length == 0
+  ansible.builtin.set_fact:
+    _pure_operator_fs_hits: >-
+      {{ _pure_operator_fs_names | default([]) | unique
+         | select('in', [pure_operator_volume_name,
+                         _pure_operator_realm ~ '::' ~ pure_operator_volume_name])
+         | list }}
+  no_log: true

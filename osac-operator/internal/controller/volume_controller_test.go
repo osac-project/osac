@@ -1079,7 +1079,8 @@ var _ = Describe("VolumeReconciler", func() {
 
 		// A transient failure while re-reading the tenant Secret must keep the
 		// unresolved outcome instead of replacing it with a terminal failure.
-		mockProv.CreateErr = errors.NewServiceUnavailable("apiserver unavailable")
+		mockProv.CreateErr = fmt.Errorf("%w: %w", ErrPureTenantConfig,
+			errors.NewServiceUnavailable("apiserver unavailable"))
 		Expect(reconcileCurrent().RequeueAfter).To(Equal(vastNFSRetryInterval))
 		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
 		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
@@ -1096,6 +1097,83 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
 		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseReady))
 		Expect(updated.Status.VendorVolumeID).To(Equal("pure-volume-1"))
+	})
+
+	It("retries a transient Pure configuration read before any CSI call", func() {
+		vol.Annotations = map[string]string{osacTenantKey: "acme"}
+		Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+		stamped := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, stamped)).To(Succeed())
+		stamped.Status.Provider = storageProviderPure
+		stamped.Status.Protocol = osacv1alpha1.VolumeProtocolNFS
+		Expect(k8sClient.Status().Update(testCtx, stamped)).To(Succeed())
+
+		reconciler.VendorProvisioners = VendorProvisionerRegistry{storageProviderPure: mockProv}
+		mockProv.CreateErr = fmt.Errorf("%w: %w", ErrPureTenantConfig,
+			errors.NewServiceUnavailable("apiserver unavailable"))
+
+		reconcileCurrent := func() ctrl.Result {
+			result, err := reconciler.Reconcile(testCtx, mcreconcile.Request{Request: reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace},
+			}})
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			return result
+		}
+
+		var result ctrl.Result
+		for i := 0; i < 3 && mockProv.CreateCallCount() == 0; i++ {
+			result = reconcileCurrent()
+		}
+		Expect(result.RequeueAfter).To(Equal(vastNFSRetryInterval))
+		updated := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
+		condition := apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal("ConfigurationUnavailable"))
+
+		// A permanent validation error with no create in flight stays terminal.
+		// The reconciler re-checkpoints the create intent first, so take that
+		// extra pass before the provisioner rejects the configuration.
+		mockProv.CreateErr = fmt.Errorf("%w: missing nfs_policy", ErrPureTenantConfig)
+		result = reconcileCurrent()
+		if result.RequeueAfter == statusStampPollInterval {
+			result = reconcileCurrent()
+		}
+		Expect(result.RequeueAfter).To(BeZero())
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseFailed))
+	})
+
+	It("retains the finalizer when a Pure create may have succeeded without an ID", func() {
+		vol.Finalizers = []string{osacVolumeFinalizer}
+		vol.Annotations = map[string]string{osacTenantKey: "acme"}
+		Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+		current := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, current)).To(Succeed())
+		current.Status.Provider = storageProviderPure
+		current.Status.Protocol = osacv1alpha1.VolumeProtocolNFS
+		setVendorProvisionedCondition(&current.Status.Conditions, metav1.ConditionFalse, "CreateStarted",
+			"Pure create may have started; the operator will retry with the same volume name.")
+		Expect(k8sClient.Status().Update(testCtx, current)).To(Succeed())
+		Expect(k8sClient.Delete(testCtx, current)).To(Succeed())
+
+		reconcileCurrent := func() {
+			_, err := reconciler.Reconcile(testCtx, mcreconcile.Request{Request: reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace},
+			}})
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+		}
+		reconcileCurrent() // phase transition to Deleting
+		reconcileCurrent() // unresolved vendor identity blocks finalizer removal
+
+		updated := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		Expect(updated.Finalizers).To(ContainElement(osacVolumeFinalizer))
+		condition := apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal("CleanupBlocked"))
+		Expect(mockProv.DeleteCallCount()).To(BeZero())
 	})
 
 	It("retains the finalizer when a VAST NFS create may have succeeded without an ID", func() {

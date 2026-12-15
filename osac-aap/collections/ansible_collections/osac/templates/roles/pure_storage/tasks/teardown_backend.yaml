@@ -45,12 +45,39 @@
       no_log: true
       failed_when: false
 
-    - name: Extract Realm name from hub Secret (if available)
-      when:
-        - _pure_teardown_config.resources | length > 0
-        - _pure_teardown_config.resources[0].data.realm_name is defined
+    # Setup may have written the tenant-only Secret but failed to delete the
+    # pre-rename copy. Read it too, and delete it below only when this tenant
+    # and backend own it.
+    - name: Read the pre-rename allocation Secret from the hub cluster
+      kubernetes.core.k8s_info:
+        api_version: v1
+        kind: Secret
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s_info:
+          kubeconfig: "{{ none }}"
+      register: _pure_teardown_legacy_config
+      no_log: true
+      failed_when: false
+
+    - name: Select the allocation Secret owned by this tenant and backend
       ansible.builtin.set_fact:
-        _pure_teardown_realm_name: "{{ _pure_teardown_config.resources[0].data.realm_name | b64decode }}"
+        _pure_teardown_allocation: >-
+          {{ _pure_teardown_config.resources[0]
+             if (_pure_teardown_config.resources | length > 0)
+             else (_pure_teardown_legacy_config.resources[0]
+                   if ((_pure_teardown_legacy_config.resources | length > 0)
+                       and ((_pure_teardown_legacy_config.resources[0].metadata.labels['osac.openshift.io/tenant'] | default('')) == tenant_name)
+                       and ((_pure_teardown_legacy_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id'] | default('')) == _pure_backend_id))
+                   else {}) }}
+      no_log: true
+
+    - name: Extract Realm name from the allocation Secret (if available)
+      when:
+        - _pure_teardown_allocation.get('data', {}).get('realm_name') is not none
+      ansible.builtin.set_fact:
+        _pure_teardown_realm_name: "{{ _pure_teardown_allocation.data.realm_name | b64decode }}"
       no_log: true
 
     - name: Fail when the hub Secret belongs to a different backend
@@ -71,9 +98,9 @@
       ansible.builtin.set_fact:
         _pure_tenant_hash: "{{ (tenant_name | hash('sha256'))[:16] | lower }}"
 
-    - name: Set flag for whether Secret existed
+    - name: Set flag for whether an allocation Secret existed
       ansible.builtin.set_fact:
-        _pure_secret_existed: "{{ _pure_teardown_config.resources | length > 0 }}"
+        _pure_secret_existed: "{{ _pure_teardown_allocation | length > 0 }}"
 
     # Remove the per-tenant controller before releasing the Realm, so a Realm
     # returned to the pool is not still being served by a controller holding
@@ -166,13 +193,39 @@
     # job; tracked as a follow-up to the per-tenant controller work.
 
     - name: Delete tenant config Secret from hub cluster
-      when: _pure_secret_existed | bool
+      when: _pure_teardown_config.resources | length > 0
       kubernetes.core.k8s:
         state: absent
         api_version: v1
         kind: Secret
         name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}"
         namespace: "{{ pure_storage_config_namespace }}"
+      module_defaults:
+        kubernetes.core.k8s:
+          kubeconfig: "{{ none }}"
+      no_log: true
+
+    # A setup that wrote the tenant-only Secret but failed to remove the
+    # pre-rename copy would otherwise leave its pure-realm label behind and
+    # keep this Realm out of the pool forever. Delete only the owned object.
+    - name: Delete the owned pre-rename allocation Secret from the hub cluster
+      when:
+        - _pure_teardown_legacy_config.resources | length > 0
+        - >-
+          (_pure_teardown_legacy_config.resources[0].metadata.labels['osac.openshift.io/tenant']
+           | default('')) == tenant_name
+        - >-
+          (_pure_teardown_legacy_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
+           | default('')) == _pure_backend_id
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: "{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}-{{ _pure_backend_id }}"
+        namespace: "{{ pure_storage_config_namespace }}"
+        delete_options:
+          preconditions:
+            uid: "{{ _pure_teardown_legacy_config.resources[0].metadata.uid }}"
       module_defaults:
         kubernetes.core.k8s:
           kubeconfig: "{{ none }}"

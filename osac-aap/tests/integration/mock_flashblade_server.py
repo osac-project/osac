@@ -11,6 +11,7 @@ import argparse
 import copy
 import hmac
 import json
+import secrets
 import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -284,10 +285,11 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
                 else:
                     realm_name = _realm_from_management_policy(admin)
                 if realm_name:
-                    token = f"mock-realm-api-token-{realm_name}"
+                    # Generated per run so the fixture holds no token literal.
+                    token = secrets.token_urlsafe(24)
                     _REALM_TOKENS[realm_name] = token
                 else:
-                    token = "mock-realm-api-token"
+                    token = secrets.token_urlsafe(24)
             self._send_json(
                 {"items": [{"api_token": {"token": token}}]},
                 status=200

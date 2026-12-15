@@ -74,7 +74,8 @@
     pure_operator_access_mode: ReadWriteOnce
 
     pure_operator_fb_api_version: "2.21"
-    pure_operator_validate_certs: false
+    pure_operator_validate_certs: >-
+      {{ lookup('env', 'PURE_VALIDATE_CERTS') | default('true', true) | bool }}
     pure_operator_wait_retries: 30
     pure_operator_wait_delay: 2
 
@@ -239,6 +240,40 @@
         _pure_operator_vendor_controllers: >-
           {{ (_pure_operator_vc_pairs + ['pure=none']) | join(',') }}
 
+    - name: Resolve the vendor controller list this run relies on
+      ansible.builtin.set_fact:
+        _pure_operator_effective_vc: >-
+          {{ _pure_operator_vendor_controllers if (pure_operator_configure | bool)
+             else (_pure_operator_vc_entry.value | default('', true)) }}
+
+    - name: Validate every vendor controller route the way the operator does
+      ansible.builtin.assert:
+        that:
+          - item.split('=') | length == 2
+          - (item.split('=', 1)[0] | trim) | length > 0
+          - (item.split('=', 1)[1] | trim) | length > 0
+        fail_msg: >-
+          OSAC_VENDOR_CONTROLLERS entry '{{ item }}' is invalid. The operator
+          requires backend=endpoint with both sides non-empty and disables all
+          vendor provisioning when a pair is malformed; the Volume would then
+          never leave Progressing.
+        quiet: true
+      loop: >-
+        {{ _pure_operator_effective_vc.split(',') | map('trim')
+           | reject('equalto', '') | list }}
+
+    - name: Require a complete Pure vendor route
+      ansible.builtin.assert:
+        that:
+          - >-
+            _pure_operator_effective_vc.split(',') | map('trim')
+            | select('match', '^pure=.+$') | list | length > 0
+        fail_msg: >-
+          OSAC_VENDOR_CONTROLLERS has no valid pure entry
+          ('{{ _pure_operator_effective_vc }}'). A bare 'pure' or an empty
+          'pure=' disables Pure volume provisioning.
+        quiet: true
+
     - name: Record whether the operator already registers the Pure route
       ansible.builtin.set_fact:
         _pure_operator_env_current: >-
@@ -259,13 +294,16 @@
           register: _pure_operator_set_env
           changed_when: "'updated' in _pure_operator_set_env.stdout"
 
-        - name: Wait for the operator rollout
-          ansible.builtin.command:
-            cmd: >-
-              kubectl -n {{ _pure_operator_operator_namespace }}
-              rollout status deploy/{{ pure_operator_operator_deployment }}
-              --timeout=180s
-          changed_when: false
+    # A previous run may have stopped right after `kubectl set env`, so the pod
+    # template can already carry the desired route while the old pod still
+    # serves traffic. Wait in either mode before exercising the operator.
+    - name: Wait for the operator rollout
+      ansible.builtin.command:
+        cmd: >-
+          kubectl -n {{ _pure_operator_operator_namespace }}
+          rollout status deploy/{{ pure_operator_operator_deployment }}
+          --timeout=180s
+      changed_when: false
 
     - name: Read the operator Deployment
       kubernetes.core.k8s_info:
@@ -449,24 +487,16 @@
           register: _pure_operator_login
           no_log: true
 
-        - name: List the filesystems visible in the tenant Realm
-          when: _pure_operator_provisioned | bool
-          ansible.builtin.uri:
-            url: "https://{{ _pure_operator_mgmt_endpoint }}/api/{{ pure_operator_fb_api_version }}/file-systems?limit=200"
-            method: GET
-            headers:
-              x-auth-token: "{{ _pure_operator_login.x_auth_token }}"
-            validate_certs: "{{ pure_operator_validate_certs | bool }}"
-            status_code: [200]
-          register: _pure_operator_fs
-          no_log: true
-
-        - name: Find the filesystem created for the Volume
+        - name: List every filesystem visible in the tenant Realm
           when: _pure_operator_provisioned | bool
           ansible.builtin.set_fact:
-            _pure_operator_fs_hits: >-
-              {{ _pure_operator_fs.json['items'] | map(attribute='name')
-                 | select('search', pure_operator_volume_name) | list }}
+            _pure_operator_fs_names: []
+            _pure_operator_fs_page_token: ""
+            _pure_operator_fs_page_count: 0
+
+        - name: Read every filesystem page in the tenant Realm
+          when: _pure_operator_provisioned | bool
+          ansible.builtin.include_tasks: _list_operator_volume_filesystems.yml
 
         - name: Assert exactly one filesystem exists in the tenant Realm
           when: _pure_operator_provisioned | bool
@@ -507,20 +537,7 @@
 
     - name: Wait for the filesystem to disappear from the Realm
       when: _pure_operator_provisioned | bool
-      ansible.builtin.uri:
-        url: "https://{{ _pure_operator_mgmt_endpoint }}/api/{{ pure_operator_fb_api_version }}/file-systems?limit=200"
-        method: GET
-        headers:
-          x-auth-token: "{{ _pure_operator_login.x_auth_token }}"
-        validate_certs: "{{ pure_operator_validate_certs | bool }}"
-        status_code: [200]
-      register: _pure_operator_fs_after_delete
-      until: >-
-        _pure_operator_fs_after_delete.json['items'] | map(attribute='name')
-        | select('search', pure_operator_volume_name) | list | length == 0
-      retries: "{{ pure_operator_wait_retries }}"
-      delay: "{{ pure_operator_wait_delay }}"
-      no_log: true
+      ansible.builtin.include_tasks: _wait_operator_volume_filesystem_absent.yml
 
     - name: Report teardown result
       ansible.builtin.debug:

@@ -3,7 +3,8 @@
 #
 # Receives from caller (loop_var):
 #   _row — dict with 'provider' (as passed in _current_provider), 'target'
-#          (storage_provider_provisioning_target) and 'expected' (_dispatch_role)
+#          (storage_provider_provisioning_target), 'expected' (_dispatch_role)
+#          and optionally 'action' (_dispatch_action, default ensure_storage_class)
 #
 # The target is passed through include vars only, never with set_fact: a value
 # passed in vars is scoped to the include, so no row can leak into the next.
@@ -22,12 +23,16 @@
     tasks_from: _resolve_provider_role.yaml
   vars:
     storage_provider_provisioning_target: "{{ _row.target }}"
+    _dispatch_action: "{{ _row.action | default('ensure_storage_class') }}"
 
 - name: "Assert the resolved role for the row"
   ansible.builtin.assert:
     that:
       - _dispatch_role == _row.expected
     fail_msg: >-
-      provider '{{ _row.provider }}' on target '{{ _row.target }}' resolved to
+      provider '{{ _row.provider }}' on target '{{ _row.target }}' for
+      '{{ _row.action | default('ensure_storage_class') }}' resolved to
       '{{ _dispatch_role }}', expected '{{ _row.expected }}'
-    success_msg: "provider '{{ _row.provider }}' on target '{{ _row.target }}' resolves to '{{ _row.expected }}'"
+    success_msg: >-
+      provider '{{ _row.provider }}' on target '{{ _row.target }}' for
+      '{{ _row.action | default('ensure_storage_class') }}' resolves to '{{ _row.expected }}'

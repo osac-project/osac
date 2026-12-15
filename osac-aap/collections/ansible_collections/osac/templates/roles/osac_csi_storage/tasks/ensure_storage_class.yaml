@@ -25,6 +25,10 @@
 # osac_csi_driver_namespace). Their names go to _storage_provider_refused_nfs_tiers
 # and the dispatcher fails for them the same way.
 #
+# Every tier here has protocol nfs or block. The storage_provider dispatcher fails
+# the job before dispatch for a tier without a protocol, and the operator sends
+# only nfs or block from the API's StorageProtocol enum.
+#
 # Idempotent: re-applying updates mutable fields (for example allowVolumeExpansion).
 
 - name: Assert _provider_tiers is defined and non-empty

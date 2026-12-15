@@ -2160,6 +2160,12 @@
         # _storage suffix or uses a hyphen
         - {target: caas, provider: lvms_storage, expected: lvms_storage}
         - {target: caas, provider: lvms-storage, expected: lvms_storage}
+        # only the cluster storage actions reach osac_csi_storage on caas; the
+        # backend actions keep the provider's own role
+        - {target: caas, provider: vast, action: teardown_cluster_storage, expected: osac_csi_storage}
+        - {target: caas, provider: vast, action: setup, expected: vast_storage}
+        - {target: caas, provider: vast, action: teardown_backend, expected: vast_storage}
+        - {target: caas, provider: pure, action: setup, expected: pure_storage}
         # regression guards (current behaviour)
         - {target: vmaas, provider: lvms-storage, expected: lvms_storage}
         - {target: vmaas, provider: vast, expected: vast_storage}
@@ -2167,7 +2173,7 @@
         - {target: vmaas, provider: osac_csi_driver, expected: osac_csi_driver_storage}
       loop_control:
         loop_var: _row
-        label: "{{ _row.target }}/{{ _row.provider }}"
+        label: "{{ _row.target }}/{{ _row.provider }}/{{ _row.action | default('ensure_storage_class') }}"
 
     # An unset target cannot go through the helper: a value passed in vars is
     # never undefined. The target is deliberately not passed here at all.

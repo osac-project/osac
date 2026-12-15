@@ -3,6 +3,7 @@
 #
 # Receives from caller:
 #   _current_provider                        — provider name for this dispatch
+#   _dispatch_action                         — the storage_provider action being dispatched
 #   storage_provider_provisioning_target     — vmaas (default) or caas
 #   storage_provider_guest_native_providers  — providers that keep their own role on caas
 #                                              (default [lvms])
@@ -11,10 +12,15 @@
 #   _dispatch_role — role name under osac.templates
 #
 # Resolution order, with hyphens in the provider name read as underscores:
-#   1. target caas and provider not guest-native -> osac_csi_storage
+#   1. target caas, a cluster storage action and
+#      provider not guest-native                 -> osac_csi_storage
 #   2. provider netapp                           -> osac_csi_storage
 #   3. provider already ends with _storage       -> the provider itself
 #   4. otherwise                                 -> <provider>_storage
+#
+# The cluster storage actions are ensure_storage_class and teardown_cluster_storage.
+# osac_csi_storage does nothing for setup and teardown_backend, so those keep the
+# provider's own role on every target.
 #
 # The guest-native check compares names with hyphens read as underscores and a
 # trailing _storage removed, so lvms, lvms_storage and lvms-storage all count as
@@ -39,6 +45,7 @@
       {% set _native = (storage_provider_guest_native_providers | default(['lvms']))
          | map('replace', '-', '_') | map('regex_replace', '_storage$', '') | list -%}
       {% if storage_provider_provisioning_target | default('vmaas') == 'caas'
+            and _dispatch_action in ['ensure_storage_class', 'teardown_cluster_storage']
             and _base not in _native -%}
       osac_csi_storage
       {%- elif _clean in ['netapp'] -%}

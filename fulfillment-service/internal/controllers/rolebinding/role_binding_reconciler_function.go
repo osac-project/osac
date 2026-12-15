@@ -80,6 +80,7 @@ func (b *FunctionBuilder) Build() (result *function, err error) {
 		roleBindingsClient: privatev1.NewRoleBindingsClient(b.connection),
 		rolesClient:        privatev1.NewRolesClient(b.connection),
 		usersClient:        privatev1.NewUsersClient(b.connection),
+		tenantsClient:      privatev1.NewTenantsClient(b.connection),
 		idpClient:          b.idpClient,
 		maskCalculator: masks.NewCalculator().
 			Build(),
@@ -93,6 +94,7 @@ type function struct {
 	roleBindingsClient privatev1.RoleBindingsClient
 	rolesClient        privatev1.RolesClient
 	usersClient        privatev1.UsersClient
+	tenantsClient      privatev1.TenantsClient
 	idpClient          idp.ClientInterface
 	maskCalculator     *masks.Calculator
 }
@@ -123,9 +125,22 @@ func (r *function) Run(ctx context.Context, binding *privatev1.RoleBinding) erro
 			Object:     binding,
 			UpdateMask: updateMask,
 		}.Build())
+		if err != nil {
+			return err
+		}
 	}
 
-	return err
+	// Updating a deleting RoleBinding with no finalizers archives it. Wake the
+	// owning Tenant only after that update commits so tenant deletion does not
+	// wait for its retry interval (OSAC-9011).
+	if oldBinding.HasMetadata() &&
+		oldBinding.GetMetadata().HasDeletionTimestamp() &&
+		slices.Contains(oldBinding.GetMetadata().GetFinalizers(), finalizers.Controller) &&
+		len(binding.GetMetadata().GetFinalizers()) == 0 {
+		task.signalTenant(ctx)
+	}
+
+	return nil
 }
 
 // task contains the data needed to reconcile a single role binding.
@@ -597,5 +612,42 @@ func (t *task) removeFinalizer() {
 			return item == finalizers.Controller
 		})
 		t.binding.GetMetadata().SetFinalizers(list)
+	}
+}
+
+// signalTenant looks up the deleting parent Tenant and signals it so the
+// Tenant reconciler re-runs after this RoleBinding has been archived.
+func (t *task) signalTenant(ctx context.Context) {
+	tenantName := t.binding.GetMetadata().GetTenant()
+	if tenantName == "" {
+		return
+	}
+	listResp, err := t.r.tenantsClient.List(ctx, privatev1.TenantsListRequest_builder{
+		Filter: new(fmt.Sprintf("this.metadata.name == %q", tenantName)),
+		Limit:  new(int32(1)),
+	}.Build())
+	if err != nil {
+		t.r.logger.WarnContext(ctx, "Failed to look up tenant for signaling",
+			slog.String("tenant_name", tenantName),
+			slog.Any("error", err),
+		)
+		return
+	}
+	items := listResp.GetItems()
+	if len(items) == 0 {
+		return
+	}
+	tenant := items[0]
+	if !tenant.GetMetadata().HasDeletionTimestamp() {
+		return
+	}
+	_, err = t.r.tenantsClient.Signal(ctx, privatev1.TenantsSignalRequest_builder{
+		Id: tenant.GetId(),
+	}.Build())
+	if err != nil {
+		t.r.logger.WarnContext(ctx, "Failed to signal tenant after role binding deletion",
+			slog.String("tenant_id", tenant.GetId()),
+			slog.Any("error", err),
+		)
 	}
 }

@@ -556,6 +556,11 @@ client-credential Secrets and the realm yourself, before
 procedure is §5.3. (This flow was not exercised end-to-end in the
 validation lab — see the provenance note in the introduction.)
 
+The choice of ingress driver is independent of running Keycloak
+externally: the default bundled Envoy works with an external issuer,
+and on OpenShift the `gatewayapi` driver does too — see the
+[ingress drivers guide](ingress-drivers.md).
+
 ### 5.2 Clean install: external issuer
 
 Disable the bundled instance and point every consumer at the external
@@ -1514,6 +1519,9 @@ from the cause. Format: symptom → check → remedy.
    `service.images.service.tag` and `operator.image.tag` (§7).
 8. **UI login spins forever after install/upgrade; gRPC calls from the
    UI backend silently fail** → check the envoy listeners' ALPN order —
+   (envoy driver only; the `gatewayapi` driver has no listener
+   ConfigMap to patch, see the
+   [ingress drivers guide](ingress-drivers.md)) —
    some chart versions render `[http1.1, h2]` (an invalid ALPN id, and
    the wrong order), which pins gRPC clients to HTTP/1.1 and drops
    trailers → patch both listeners to `[h2, http/1.1]` in the envoy

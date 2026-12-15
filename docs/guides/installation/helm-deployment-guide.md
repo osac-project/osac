@@ -89,6 +89,18 @@ The `osac` chart creates its database configuration Secrets and Certificate
 resources in this phase; cert-manager populates their client-certificate
 Secrets.
 
+The chart's APIs are served by one of two ingress drivers — the bundled
+Envoy proxy (default) or, on OpenShift, the cluster's own CIO-managed
+Gateway API. Selecting `gatewayapi` for the Phase 2 release also
+requires the cluster-scoped GatewayClass in the Phase 1b step — set
+`gatewayapi: {enabled: true}` in `my-infra-values.yaml`, or pass
+`--set gatewayapi.enabled=true` on the Phase 1b `helm install`
+command (the installer path spells it
+`INFRA_HELM_ARGS='--set gatewayapi.enabled=true'`). Nothing else in
+the phased flow changes. See the
+[ingress drivers guide](ingress-drivers.md) for the driver comparison,
+prerequisites, and the installer bridge the `gatewayapi` driver uses.
+
 ### Post-Install Hooks
 
 After phase 2, Helm runs post-install (and post-upgrade) hooks that
@@ -124,11 +136,13 @@ aap:
 
 ### Seeding ClusterVersions
 
-Enable `clusterVersions.enabled` to seed versions after installation. A version
-marked `default: true` must include a `diskImage`; Helm rejects missing or empty
-image configuration before creating resources. The release `image` and the
-DiskImage `sourceRef` serve different purposes: the former is the OpenShift
-release pullspec, while the latter is the bootable registry disk artifact.
+Set `clusterVersions.enabled: true` to add cluster versions during installation.
+Set `image` to the OpenShift release image and `diskImage` to a compatible Red
+Hat Enterprise Linux CoreOS (RHCOS) boot disk for the workers. A version marked
+`default: true` requires a `diskImage`.
+
+Use `SOURCE_TYPE_REGISTRY` with an `oci://` reference, or `SOURCE_TYPE_HTTP_URL`
+with a direct HTTP(S) download URL and the disk image's `sha256Digest`.
 
 ```yaml
 clusterVersions:
@@ -139,17 +153,15 @@ clusterVersions:
     default: true
     diskImage:
       name: rhcos-4-22
+      sourceType: SOURCE_TYPE_REGISTRY
       sourceRef: oci://quay.io/osac-project/rhcos:4.22.0
       architecture: [ARCHITECTURE_AMD64]
 ```
 
-This personal RHCOS artifact is a development and evaluation example, not a
-production default. Production operators should supply their own compatible
-artifact.
-`architecture` defaults to `[ARCHITECTURE_AMD64]` when omitted; ARM64 and S390X
-are also supported metadata values. The hook creates a shared Linux registry
-DiskImage first, then references it by name with `tenant: shared` in the version.
-Non-default versions may omit `diskImage`.
+The example uses a development image. For production, supply your own
+compatible RHCOS image. `architecture` defaults to `[ARCHITECTURE_AMD64]`;
+`ARCHITECTURE_ARM64` and `ARCHITECTURE_S390X` are also accepted. Versions other
+than the default may omit `diskImage`.
 
 On retry, HTTP 409 retains existing named records without updating their image
 or default selection. Choose a new DiskImage name when changing immutable image

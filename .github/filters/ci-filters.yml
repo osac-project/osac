@@ -68,7 +68,7 @@ bmaas-clear:
 # storage, events, network_class, ...) affects both VMaaS and CaaS the same
 # way. proto/gen/** is generated Go, not a source signal, so it's excluded.
 ambiguous-shared:
-  - '{osac-operator/**,fulfillment-service/**,proto/**,tests/e2e/core/**,tests/e2e/conftest.py,tests/e2e/*.sh}'
+  - '{osac-operator/**,fulfillment-service/**,proto/**,tests/e2e/core/**,tests/e2e/networking/setup.py,tests/e2e/storage/setup.py,tests/e2e/conftest.py,tests/e2e/*.sh}'
   - '!osac-operator/**/*computeinstance*'
   - '!fulfillment-service/**/*compute_instance*'
   - '!proto/**/*compute_instance*'

@@ -317,9 +317,63 @@ const waitForVmDetails = async (
   return reported;
 };
 
+const instanceTypeEditButton = (page: Page): Locator =>
+  page.getByRole(...VmDetailsPage.instanceTypeEditButton);
+
+/** Verify GPU resize choices without changing the VM. */
+export const expectGpuResizeOptions = async (
+  page: Page,
+  compatible: readonly (VmResizeTarget & { gpu: { count: number; resourceName: string } })[],
+  incompatibleNames: readonly string[],
+): Promise<void> => {
+  const selectorListResponse = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' &&
+      new URL(response.url()).pathname.endsWith('/osac.public.v1.InstanceTypes/List'),
+  );
+  await instanceTypeEditButton(page).click({ timeout: 15_000 });
+  const dialog = page.getByRole('dialog', { name: 'Edit instance type' });
+  await expect(dialog).toContainText('GPU configuration cannot change during resize');
+  const listResponse = await selectorListResponse;
+  expect(
+    listResponse.ok(),
+    `Instance type selector list request failed (HTTP ${listResponse.status()}).`,
+  ).toBeTruthy();
+  const listBody = (await listResponse.json()) as {
+    items?: { metadata?: { name?: string } }[];
+  };
+  const fetchedNames = (listBody.items ?? []).map((item) => item.metadata?.name);
+  for (const name of [...compatible.map(({ name }) => name), ...incompatibleNames]) {
+    expect(
+      fetchedNames,
+      `Instance type '${name}' was not returned by the selector list request; its absence from the menu would not prove GPU filtering.`,
+    ).toContain(name);
+  }
+  await dialog.getByRole('combobox').click();
+  for (const type of compatible) {
+    const option = page
+      .getByRole('option')
+      .filter({ has: page.getByText(type.name, { exact: true }) });
+    await expect(option).toBeVisible();
+    const gpuLabel = type.gpu.count === 1 ? 'GPU' : 'GPUs';
+    const sizing = `${type.vcpus} vCPUs · ${type.memoryGib} GiB · ${type.gpu.count} ${gpuLabel} (${type.gpu.resourceName})`;
+    await expect(option).toHaveText(
+      new RegExp(`^\\s*${escapeRegExp(type.name)}\\s*${escapeRegExp(sizing)}\\s*$`),
+    );
+  }
+  for (const name of incompatibleNames) {
+    await expect(page.getByRole('option').filter({ hasText: name })).toHaveCount(0);
+  }
+  await dialog.getByRole('combobox').press('Escape');
+  if (await dialog.isVisible()) {
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  }
+  await expect(dialog).toHaveCount(0);
+};
+
 /** Change the VM instance type through the details-page modal. */
 export const resizeVmInstanceType = async (page: Page, target: VmResizeTarget): Promise<void> => {
-  await page.getByRole(...VmDetailsPage.instanceTypeEditButton).click();
+  await instanceTypeEditButton(page).click({ timeout: 15_000 });
   const dialog = page.getByRole('dialog', { name: 'Edit instance type' });
   await expect(dialog).toBeVisible();
 
@@ -332,7 +386,7 @@ export const resizeVmInstanceType = async (page: Page, target: VmResizeTarget): 
   await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole(...VmDetailsPage.instanceTypeEditButton)).toBeVisible();
+  await expect(instanceTypeEditButton(page)).toBeVisible();
 };
 
 /** Open a VM details page from its exact row link. */

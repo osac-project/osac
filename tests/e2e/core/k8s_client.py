@@ -23,6 +23,7 @@ _RESOURCE_NOT_FOUND_RE = re.compile(
 _RESOURCE_NOT_FOUND_ALIASES = {
     "clusterorder": {"clusterorders", "clusterorders.osac.openshift.io"},
     "infraenv.agent-install.openshift.io": {"infraenvs.agent-install.openshift.io"},
+    "configmap": {"configmaps"},
     "namespace": {"namespaces"},
     "tenant": {"tenants", "tenants.osac.openshift.io"},
 }
@@ -410,6 +411,10 @@ class K8sClient:
         if self._is_not_found(output=output, resource=resource, name=name):
             return None
         raise CommandFailed(rc, [*self._base(), *args], output, output)
+
+    def get_configmap_json(self, name: str) -> dict[str, Any] | None:
+        """The ConfigMap in the OSAC namespace, or None when it does not exist."""
+        return self.get_json_optional(resource="configmap", name=name)
 
     def get_status_jobs(self, *, resource: str, name: str) -> list[dict[str, Any]]:
         """The provider networking jobs the operator recorded on the resource, if any."""

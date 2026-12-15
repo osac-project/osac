@@ -88,6 +88,24 @@ func (client *inventoryParentClient) Get(_ context.Context, request *privatev1.C
 	return privatev1.ComputeInstancesGetResponse_builder{Object: client.parent}.Build(), nil
 }
 
+type inventoryClusterClient struct {
+	privatev1.ClustersClient
+	cluster *privatev1.Cluster
+	err     error
+	calls   int
+}
+
+func (client *inventoryClusterClient) Get(_ context.Context, request *privatev1.ClustersGetRequest, _ ...grpc.CallOption) (*privatev1.ClustersGetResponse, error) {
+	client.calls++
+	if client.err != nil {
+		return nil, client.err
+	}
+	if client.cluster.GetId() != request.GetId() {
+		return nil, status.Error(codes.NotFound, "cluster not found")
+	}
+	return privatev1.ClustersGetResponse_builder{Object: client.cluster}.Build(), nil
+}
+
 func expectDeletionRetry(err error) {
 	var retryable interface{ RequeueAfter() time.Duration }
 	Expect(errors.As(err, &retryable)).To(BeTrue())
@@ -228,7 +246,7 @@ var _ = Describe("buildSpec", func() {
 		Expect(spec.AccessMode).To(Equal(osacv1alpha1.VolumeAccessModeReadWriteOnce))
 	})
 
-	It("maps owner and disk image for an owned volume", func() {
+	It("maps the owner for an owned volume", func() {
 		t := &task{
 			volume: privatev1.Volume_builder{
 				Id: "vol-buildspec-owned",
@@ -237,13 +255,6 @@ var _ = Describe("buildSpec", func() {
 					SizeGib:         100,
 					AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
 					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
-					DiskImage: privatev1.DiskImageReference_builder{
-						Id:      "img-1",
-						Name:    "fedora",
-						Project: "project-1",
-						Shared:  true,
-					}.Build(),
-					DiskKey: proto.String("boot"),
 				}.Build(),
 			}.Build(),
 		}
@@ -254,35 +265,9 @@ var _ = Describe("buildSpec", func() {
 			ID: "ci-01a1",
 		}))
 		Expect(spec.Cluster).To(BeNil())
-		Expect(spec.DiskKey).To(Equal("boot"))
-		Expect(spec.DiskImage).To(Equal(&osacv1alpha1.DiskImageReference{
-			ID:      "img-1",
-			Name:    "fedora",
-			Project: "project-1",
-		}))
 	})
 
-	It("leaves the disk image nil for blank additional disks", func() {
-		t := &task{
-			volume: privatev1.Volume_builder{
-				Id: "vol-buildspec-blank",
-				Spec: privatev1.VolumeSpec_builder{
-					StorageTier:     "gold",
-					SizeGib:         100,
-					AccessMode:      privatev1.VolumeAccessMode_VOLUME_ACCESS_MODE_READ_WRITE_ONCE,
-					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
-					DiskKey:         proto.String("disk-1"),
-				}.Build(),
-			}.Build(),
-		}
-
-		spec := t.buildSpec()
-
-		Expect(spec.DiskImage).To(BeNil())
-		Expect(spec.ComputeInstance).NotTo(BeNil())
-	})
-
-	It("leaves owner, disk image and target nil for ownerless volumes", func() {
+	It("leaves the owner nil for ownerless volumes", func() {
 		t := &task{
 			volume: privatev1.Volume_builder{
 				Id: "vol-buildspec-ownerless",
@@ -297,7 +282,6 @@ var _ = Describe("buildSpec", func() {
 		spec := t.buildSpec()
 
 		Expect(spec.ComputeInstance).To(BeNil())
-		Expect(spec.DiskImage).To(BeNil())
 	})
 })
 
@@ -1059,95 +1043,114 @@ var _ = Describe("selectHub", func() {
 		Expect(err.Error()).To(ContainSubstring("no hubs available"))
 	})
 
-	It("ignores a supplied hub when the owner is a ComputeInstance", func() {
+	It("inherits the hub from the owning Cluster", func() {
 		hubCache := controllers.NewMockHubCache(ctrl)
 		hubCache.EXPECT().
-			Get(gomock.Any(), "hub-ci").
+			Get(gomock.Any(), "hub-cl").
 			Return(&controllers.HubEntry{
-				Namespace: "ci-hub-ns",
+				Namespace: "cl-hub-ns",
 				Client:    fake.NewClientBuilder().Build(),
 			}, nil)
 
-		parent := privatev1.ComputeInstance_builder{
-			Id:     "ci-01a1",
-			Status: privatev1.ComputeInstanceStatus_builder{Hub: "hub-ci"}.Build(),
+		cluster := privatev1.Cluster_builder{
+			Id:     "cl-01a1",
+			Status: privatev1.ClusterStatus_builder{Hub: "hub-cl"}.Build(),
 		}.Build()
-		client := &inventoryParentClient{parent: parent}
+		client := &inventoryClusterClient{cluster: cluster}
 
 		t := &task{
 			r: &function{
-				logger:                 logger,
-				hubCache:               hubCache,
-				computeInstancesClient: client,
+				logger:         logger,
+				hubCache:       hubCache,
+				clustersClient: client,
 			},
 			volume: privatev1.Volume_builder{
-				Id: "vol-ci-supplied-ignored",
+				Id: "vol-cluster-owned-hub",
 				Spec: privatev1.VolumeSpec_builder{
-					ComputeInstance: privatev1.ComputeInstanceLocalReference_builder{Id: "ci-01a1"}.Build(),
-					SuppliedHub:     "hub-supplied",
+					Cluster: privatev1.ClusterLocalReference_builder{Id: "cl-01a1"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
 
 		err := t.selectHub(ctx)
 		Expect(err).ToNot(HaveOccurred())
-		Expect(t.hubId).To(Equal("hub-ci"))
+		Expect(client.calls).To(Equal(1))
+		Expect(t.hubId).To(Equal("hub-cl"))
+		Expect(t.hubNamespace).To(Equal("cl-hub-ns"))
 	})
 
-	It("trusts a supplied hub for an owner kind that cannot be calculated", func() {
-		hubCache := controllers.NewMockHubCache(ctrl)
-		hubCache.EXPECT().
-			Get(gomock.Any(), "hub-supplied").
-			Return(&controllers.HubEntry{
-				Namespace: "supplied-ns",
-				Client:    fake.NewClientBuilder().Build(),
-			}, nil)
+	It("fails when the owning Cluster belongs to another tenant", func() {
+		cluster := privatev1.Cluster_builder{
+			Id:       "cl-01a1",
+			Metadata: privatev1.Metadata_builder{Tenant: "other-tenant", Project: "proj"}.Build(),
+			Status:   privatev1.ClusterStatus_builder{Hub: "hub-cl"}.Build(),
+		}.Build()
+		client := &inventoryClusterClient{cluster: cluster}
 
 		t := &task{
 			r: &function{
-				logger:   logger,
-				hubCache: hubCache,
+				logger:         logger,
+				clustersClient: client,
 			},
 			volume: privatev1.Volume_builder{
-				Id: "vol-cluster-owned",
+				Id:       "vol-cluster-foreign-owner",
+				Metadata: privatev1.Metadata_builder{Tenant: "tenant-a", Project: "proj"}.Build(),
 				Spec: privatev1.VolumeSpec_builder{
-					Cluster:     privatev1.ClusterLocalReference_builder{Id: "cl-1"}.Build(),
-					SuppliedHub: "hub-supplied",
+					Cluster: privatev1.ClusterLocalReference_builder{Id: "cl-01a1"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
 
 		err := t.selectHub(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(t.hubId).To(Equal("hub-supplied"))
-		Expect(t.hubNamespace).To(Equal("supplied-ns"))
+		Expect(err).To(HaveOccurred())
+		Expect(errors.Is(err, errOwnerScopeMismatch)).To(BeTrue())
+		Expect(err.Error()).To(ContainSubstring("other-tenant"))
 	})
 
-	It("trusts a supplied hub for an ownerless volume", func() {
-		hubCache := controllers.NewMockHubCache(ctrl)
-		hubCache.EXPECT().
-			Get(gomock.Any(), "hub-supplied").
-			Return(&controllers.HubEntry{
-				Namespace: "supplied-ns",
-				Client:    fake.NewClientBuilder().Build(),
-			}, nil)
+	It("fails when the owning Cluster has no hub assigned", func() {
+		cluster := privatev1.Cluster_builder{
+			Id: "cl-01a1",
+		}.Build()
+		client := &inventoryClusterClient{cluster: cluster}
 
 		t := &task{
 			r: &function{
-				logger:   logger,
-				hubCache: hubCache,
+				logger:         logger,
+				clustersClient: client,
 			},
 			volume: privatev1.Volume_builder{
-				Id: "vol-ownerless-supplied",
+				Id: "vol-cluster-owner-no-hub",
 				Spec: privatev1.VolumeSpec_builder{
-					SuppliedHub: "hub-supplied",
+					Cluster: privatev1.ClusterLocalReference_builder{Id: "cl-01a1"}.Build(),
 				}.Build(),
 			}.Build(),
 		}
 
 		err := t.selectHub(ctx)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(t.hubId).To(Equal("hub-supplied"))
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("no hub assigned"))
+	})
+
+	It("fails when the owning Cluster lookup fails", func() {
+		client := &inventoryClusterClient{err: status.Error(codes.Unavailable, "cluster unavailable")}
+
+		t := &task{
+			r: &function{
+				logger:         logger,
+				clustersClient: client,
+			},
+			volume: privatev1.Volume_builder{
+				Id: "vol-cluster-owner-lookup",
+				Spec: privatev1.VolumeSpec_builder{
+					Cluster: privatev1.ClusterLocalReference_builder{Id: "cl-01a1"}.Build(),
+				}.Build(),
+			}.Build(),
+		}
+
+		err := t.selectHub(ctx)
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("cl-01a1"))
+		Expect(err.Error()).To(ContainSubstring("cluster unavailable"))
 	})
 
 	It("inherits the hub from the owning ComputeInstance", func() {

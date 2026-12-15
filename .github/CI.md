@@ -6,7 +6,7 @@ Three checks must pass before a pull request merges, and one approval must be on
 |---|---|---|
 | `CI` | Everything cheap: linters, unit and integration tests, builds, chart checks, generated-code checks. Only the parts your change touches run. | `workflows/ci.yml` |
 | `E2E` | The full-install end-to-end suites on a real cluster, about 100 minutes. | `workflows/e2e-pr.yml`, `workflows/e2e-queue.yml` |
-| `jira-reference` | The title names a Jira issue (`OSAC-1234:`) or says `NO-ISSUE:`. | `workflows/jira-reference.yml` |
+| `jira-reference` | The title names a Jira issue (`OSAC-1234:`) or says `NO-ISSUE:`. Against a `release-X.Y` branch it starts with `[release-X.Y] ` first; against any other branch it has no such prefix. | `workflows/jira-reference.yml` |
 
 The approval is a normal GitHub review from someone with write access (and from a code owner when you touch a path
 that has one in `CODEOWNERS`: the CI definition under `.github/`, and any folder a team has claimed). A new commit drops it; a clean rebase or "Update branch" keeps it. The approval is also

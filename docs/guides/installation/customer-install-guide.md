@@ -3617,6 +3617,14 @@ also forces a run. The skip path is not yet verified in a
 deployed environment; the deployed-AAP boundary is tracked by OSAC-4843 and
 OSAC-4850.
 
+If AAP jobs fail with `Missing a revision to run due to failed project update`,
+the last sync of the AAP project failed and AAP refuses to run jobs until a sync
+succeeds. Fix the cause the failed project update shows, then sync again: run
+the Helm upgrade again (the bootstrap job forces a sync; with an archive
+project, delete the bootstrap fingerprint first, as shown above), or select **Sync** on
+the project in the AAP web console. These sync rules are not yet verified in a
+deployed environment (OSAC-4843, OSAC-4850).
+
 ### 11.9 The `osac-publish-templates` hook fails
 
 ```console

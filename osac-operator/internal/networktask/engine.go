@@ -539,16 +539,16 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 			// address the job itself was launched with: the stored input may
 			// belong to a later launch whose job ID was never persisted, and a
 			// publication result must never be attributed to another address.
-			address, err := e.jobInputAddress(ctx, found)
+			job, err := e.readJobForPoll(ctx, obj, req, found)
 			if err != nil {
 				log.Error(err, "Failed to read the launch input of the job to adopt", "jobID", found)
 				return Outcome{Entry: entry, RequeueAfter: e.cfg.PollInterval}, nil
 			}
-			if address != "" && req.SetInputAddress != nil {
+			if address := jobInputAddress(job); address != "" && req.SetInputAddress != nil {
 				req.SetInputAddress(address)
 			}
 			entry.JobID = found
-			return e.recordRecoveredJob(ctx, obj, req, entry)
+			return e.recordRecoveredJob(ctx, obj, req, entry, job)
 		}
 		if t.emptySince.IsZero() {
 			t.emptySince = now
@@ -568,7 +568,7 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 		log.Info("Job of a Running entry not found by its label; launching it", "task", req.Task, "manager", req.Manager, "attempt", entry.Attempt)
 		return e.launchJob(ctx, obj, req, entry, t, true)
 	}
-	job, err := e.aap.GetJob(ctx, entry.JobID)
+	job, err := e.readJobForPoll(ctx, obj, req, entry.JobID)
 	if err != nil {
 		var notFound *aap.NotFoundError
 		if errors.As(err, &notFound) {
@@ -644,20 +644,29 @@ func (e *Engine) poll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req R
 	}
 }
 
-func (e *Engine) recordRecoveredJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Request, entry v1alpha1.NetworkJobStatus) (Outcome, error) {
+func (e *Engine) recordRecoveredJob(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Request, entry v1alpha1.NetworkJobStatus, job *aap.Job) (Outcome, error) {
 	// A deleting caller may launch cleanup immediately after this poll.
 	// Consume an already failed job's rejection before cleanup can replace
 	// its attempt identity. Do not wait for a running or unreadable job.
-	if req.AcceptPreWriteRejection != nil && e.blocked(obj, req) {
-		job, err := e.aap.GetJob(ctx, entry.JobID)
-		if err == nil && job.Status == aapFailed {
-			observePreWriteRejection(req, job)
-			entry.State = v1alpha1.NetworkJobStateCancelled
-			entry.LastFailure = nil
-			return e.write(ctx, obj, entry, 0)
-		}
+	if req.AcceptPreWriteRejection != nil && e.blocked(obj, req) && job.Status == aapFailed {
+		observePreWriteRejection(req, job)
+		entry.State = v1alpha1.NetworkJobStateCancelled
+		entry.LastFailure = nil
+		return e.write(ctx, obj, entry, 0)
 	}
 	return e.write(ctx, obj, entry, time.Second)
+}
+
+func (e *Engine) readJobForPoll(ctx context.Context, obj v1alpha1.NetworkTaskObject, req Request, jobID string) (*aap.Job, error) {
+	job, err := e.aap.GetJob(ctx, jobID)
+	var notFound *aap.NotFoundError
+	if err != nil && req.AcceptPreWriteRejection != nil && e.blocked(obj, req) &&
+		ctx.Err() == nil && !errors.As(err, &notFound) {
+		// Give available rejection evidence one more chance before revoke
+		// starts. Never wait for a running job or require a successful read.
+		return e.aap.GetJob(ctx, jobID)
+	}
+	return job, err
 }
 
 func observePreWriteRejection(req Request, job *aap.Job) {
@@ -739,11 +748,7 @@ func (e *Engine) resolveByLabel(ctx context.Context, obj v1alpha1.NetworkTaskObj
 // jobInputAddress returns the endpoint address a job was launched with, read
 // from the job's own osac_job_vars rather than from the object's status. It is
 // empty for tasks that have no external_ip input.
-func (e *Engine) jobInputAddress(ctx context.Context, jobID string) (string, error) {
-	job, err := e.aap.GetJob(ctx, jobID)
-	if err != nil {
-		return "", err
-	}
+func jobInputAddress(job *aap.Job) string {
 	var launch struct {
 		Vars struct {
 			ExternalIP struct {
@@ -752,9 +757,9 @@ func (e *Engine) jobInputAddress(ctx context.Context, jobID string) (string, err
 		} `json:"osac_job_vars"`
 	}
 	if job.ExtraVars == "" || json.Unmarshal([]byte(job.ExtraVars), &launch) != nil {
-		return "", nil
+		return ""
 	}
-	return launch.Vars.ExternalIP.Address, nil
+	return launch.Vars.ExternalIP.Address
 }
 
 // TaskJobFinishedAfter reports whether a job of any attempt of task on manager

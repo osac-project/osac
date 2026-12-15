@@ -323,7 +323,49 @@ def test_integration_executes_envtest_only_for_the_assigned_job(suite, assigned,
     assert (evaluate_selector(step["if"], {
         "inputs.kind": "it-bare-metal-fulfillment-operator", "inputs.bmf_suite": suite,
         "inputs.wiremock_legacy": str(legacy), "inputs.bmf_envtest": str(assigned), "true": "True",
+        "inputs.wiremock_image": DIGEST,
     }) == "True") is expected
+
+
+@pytest.mark.parametrize(("legacy", "image", "netbox"), [
+    (False, f"quay.io/osac-project/wiremock@{DIGEST}", True),
+    (True, "", True),
+    (False, "", False),
+])
+def test_combined_bmf_runs_metal3_and_reports_unavailable_netbox(legacy, image, netbox, tmp_path):
+    steps = yaml.safe_load((WORKFLOWS / "tests.yml").read_text())["jobs"]["run"]["steps"]
+    suite = next(step for step in steps if "BMF_NETBOX_TEST" in step.get("env", {}))
+    failure = next(step for step in steps if step.get("name") == "Fail if combined BMF tests could not run NetBox")
+    values = {
+        "inputs.kind": "it-bare-metal-fulfillment-operator", "inputs.bmf_suite": "",
+        "inputs.wiremock_image": image, "inputs.wiremock_legacy": str(legacy), "true": "True",
+        "inputs.bmf_envtest": "True",
+    }
+    for name, expected in (
+        ("Verify the prepared WireMock image", bool(image)),
+        ("Run BMF envtest", bool(image)),
+        ("Test BMF NetBox Secret lookup", netbox),
+    ):
+        guard = next(step["if"] for step in steps if step.get("name") == name)
+        assert (evaluate_selector(guard, values) == "True") is expected
+    assert steps.index(suite) < steps.index(failure)
+    assert evaluate_selector(suite["if"], values) == "True"
+    selected = evaluate_selector(suite["env"]["BMF_NETBOX_TEST"], values) == "True"
+    assert selected is netbox
+    make = tmp_path / "make"
+    make.write_text('#!/bin/bash\nprintf "%s %s\\n" "$BMF_NETBOX_TEST" "${!#}"\n')
+    make.chmod(0o755)
+    run = subprocess.run(["bash", "-e", "-c", suite["run"]], check=True, capture_output=True, text=True, env={
+        **os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "BMF_SUITE": "bmf", "BMF_NETBOX_TEST": str(selected).lower(),
+    })
+    assert run.stdout.strip() == f"{str(netbox).lower()} SUITE=bmf"
+    fail = evaluate_selector(failure["if"].replace("!cancelled()", "('run' == 'run')"), values) == "True"
+    assert fail is (not netbox)
+    if fail:
+        result = subprocess.run(["bash", "-e", "-c", failure["run"]], capture_output=True, text=True)
+        assert result.returncode == 1
+        assert "WireMock preparation did not supply an image for NetBox" in result.stdout
 
 
 @pytest.mark.parametrize(("owner", "result"), [

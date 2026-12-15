@@ -648,7 +648,9 @@ jobs:
           echo "::error::If the WireMock artifact expired or was deleted, use Re-run all jobs to prepare the image again."
 
       - name: Verify the prepared WireMock image
-        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf' && inputs.wiremock_legacy != true
+        if: >-
+          inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf' &&
+          inputs.wiremock_legacy != true && (inputs.bmf_suite != '' || inputs.wiremock_image != '')
         env:
           WIREMOCK_IMAGE: ${{ inputs.wiremock_image }}
           WIREMOCK_ARTIFACT_ID: ${{ inputs.wiremock_artifact_id }}
@@ -667,7 +669,9 @@ jobs:
               ;;
           esac
       - name: Run BMF envtest
-        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf' && inputs.wiremock_legacy != true && inputs.bmf_envtest == true
+        if: >-
+          inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf' &&
+          inputs.wiremock_legacy != true && inputs.bmf_envtest == true && inputs.wiremock_image != ''
         working-directory: bare-metal-fulfillment-operator
         env:
           WIREMOCK_IMAGE: ${{ inputs.wiremock_image }}
@@ -713,7 +717,9 @@ jobs:
           INFRA_VALUES_EXTRA="$BMF_INFRA_VALUES"
 
       - name: Test BMF NetBox Secret lookup
-        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf'
+        if: >-
+          inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf' &&
+          (inputs.wiremock_legacy == true || inputs.wiremock_image != '')
         run: |
           export KUBECONFIG="$HOME/.kube/osac-dev-kind.kubeconfig"
           render_check=osac-installer/scripts/test-bmf-render.py
@@ -766,10 +772,18 @@ jobs:
           CONTAINER_TOOL: docker
           JUNIT_REPORT_DIR: ${{ github.workspace }}/it-junit
           BMF_SUITE: ${{ inputs.bmf_suite || 'bmf' }}
-          BMF_NETBOX_TEST: ${{ inputs.bmf_suite == '' }}
+          BMF_NETBOX_TEST: ${{ inputs.bmf_suite == '' && (inputs.wiremock_legacy == true || inputs.wiremock_image != '') }}
           BMF_TEST_IMAGES_PRELOADED: ${{ inputs.bmf_suite != '' }}
           WIREMOCK_IMAGE: ${{ inputs.wiremock_image }}
         run: make -C osac-installer test PLATFORM=kind PROFILE=dev NS=osac SUITE="$BMF_SUITE"
+
+      - name: Fail if combined BMF tests could not run NetBox
+        if: >-
+          !cancelled() && inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite == '' &&
+          inputs.wiremock_legacy != true && inputs.wiremock_image == ''
+        run: |
+          echo "::error::WireMock preparation did not supply an image for NetBox"
+          exit 1
 
       - name: Collect diagnostic logs
         if: inputs.kind == 'it-bare-metal-fulfillment-operator' && failure()

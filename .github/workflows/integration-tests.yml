@@ -98,9 +98,9 @@ jobs:
       kind: it-bare-metal-fulfillment-operator
       timeout: ${{ fromJSON(needs.plan.outputs.bmf).timeout || 360 }}
       artifact_suffix: ${{ inputs.artifact_suffix || '' }}
-      wiremock_image: ${{ inputs.wiremock_image || needs.wiremock.outputs.image }}
-      wiremock_artifact_id: ${{ inputs.wiremock_artifact_id || needs.wiremock.outputs.artifact }}
-      wiremock_legacy: ${{ inputs.wiremock_legacy == true || needs.wiremock.outputs.legacy == 'true' }}
+      wiremock_image: ${{ inputs.wiremock_image || (needs.wiremock.result == 'success' && needs.wiremock.outputs.image) || '' }}
+      wiremock_artifact_id: ${{ inputs.wiremock_artifact_id || (needs.wiremock.result == 'success' && needs.wiremock.outputs.artifact) || '' }}
+      wiremock_legacy: ${{ inputs.wiremock_legacy == true || (needs.wiremock.result == 'success' && needs.wiremock.outputs.legacy == 'true') }}
       bmf_envtest: ${{ !inputs.skip_bmf_envtest }}
 
   tests:

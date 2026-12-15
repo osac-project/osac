@@ -155,9 +155,10 @@ PR and merge queue CI prepare one WireMock image for the BMF unit job and
 the NetBox and Secret API Kind fixtures. The unit job owns Envtest when
 selected. Otherwise the first NetBox repetition runs Envtest, including on
 scheduled, manual and nightly integration runs. Later repetitions run the
-Kind tests only. In PR and merge queue CI, Metal3 can run if WireMock
-preparation fails. Flake detection shares preparation across repetitions
-and uses the original setup for commits predating the resolver.
+Kind tests only. If WireMock preparation fails, Metal3 can still run and
+the run reports the missing NetBox coverage. Flake detection shares
+preparation across repetitions and uses the original setup for commits
+predating the resolver.
 
 The full SHA-256 tag in `quay.io/osac-project/wiremock` includes the recipe
 and Buildx settings, including the pinned Linux AMD64 base and checked JAR.

@@ -80,6 +80,22 @@ If GitLab uses a private CA:
    the control-plane execution environment. This is an AAP administrator
    action; the 0.6.0 chart does not expose a control-plane EE or SCM CA value.
 
+**Fresh-install ordering (0.6.0):** with chart-managed AAP, `helm install`
+creates the instance and its bootstrap post-install hook performs the first
+project sync before you can change the control-plane EE. A private-CA HTTPS
+source therefore has no supported chart-managed first-install sequence on
+0.6.0. Use one of:
+
+- an existing AAP instance with `aap.instance.enabled: false`, whose
+  control-plane EE already trusts the Git CA, and run the config-as-code
+  bootstrap through the supported external-AAP path; or
+- an unauthenticated read-only HTTPS/`git://` endpoint reachable by the
+  default control-plane EE (the reference install).
+
+Do not rely on configuring the EE while the bootstrap hook waits. A future
+chart release that accepts a control-plane EE or a pre-created project removes
+this limit.
+
 **Bootstrap authentication constraint (0.6.0):** the AAP bootstrap creates the
 project with an empty `scm_credential` and requests its first sync with
 `wait: true`. A private HTTPS repository that requires authentication cannot

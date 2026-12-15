@@ -205,10 +205,13 @@ image in the reviewed IDMS state:
     [ .items[] | .spec.imageDigestMirrors[]? |
       select(.source as $src | $s == $src or ($s | startswith($src + "/"))) |
       {source, mirrors, mirrorSourcePolicy} ]
-    | sort_by(.source | length) | last
-    | select(.mirrorSourcePolicy == "NeverContactSource"
-             and (.mirrors | type == "array" and length > 0))
-    | "\(.source) -> \(.mirrors | join(","))"
+    | (map(.source | length) | max) as $len
+    | map(select((.source | length) == $len))
+    | select(length > 0
+             and all(.[];
+               .mirrorSourcePolicy == "NeverContactSource"
+               and (.mirrors | type == "array" and length > 0)))
+    | "\(.[0].source) -> \(map(.mirrors[]) | unique | join(","))"
   ') || {
     echo "MISSING: safe IDMS mapping for quay.io/sclorg/postgresql-18-c10s" >&2
     exit 1
@@ -217,8 +220,9 @@ image in the reviewed IDMS state:
 )
 ```
 
-The check selects the longest matching source, which is the effective mapping,
-and prints its mirror destinations. A matching source is necessary but not
+The check selects the longest matching source and requires every entry for that
+source to use `NeverContactSource` with a nonempty mirror list, then prints the
+union of their mirror destinations. A matching source is necessary but not
 sufficient: replace that source prefix with each printed mirror destination,
 preserve the repository suffix and exact selected digest, and verify the
 resulting reference against any configured destination with the approved
@@ -507,6 +511,19 @@ global:
 Before linting, replace the placeholder with a name accepted by the RC.5 chart that matches the site's Fabric Manager registration ConfigMap. Keep that name in the protected file. When adapting the supplied example, retain `aap.instanceGroups.networkFulfillment.enabled=false`, which the chart accepts with provisioning off.
 
 Set this mode at first installation. It turns off OSAC network provisioning jobs while `global.services.vmaas.enabled` stays `true`. Verify live VM and network behavior during deployment acceptance. Use the same complete `$VALUES_FILE` for linting, rendering, and installation.
+
+Create or adopt `$OSAC_NAMESPACE` and wait for it to be Active before rendering;
+the render-time preflight and the namespace-scoped release resources require it.
+
+```bash
+oc get namespace "$OSAC_NAMESPACE" -o name >/dev/null 2>&1 ||
+  oc create namespace "$OSAC_NAMESPACE"
+oc wait namespace/"$OSAC_NAMESPACE" \
+  --for=jsonpath='{.status.phase}'=Active --timeout=2m
+```
+
+For an adopted namespace, record its owner and existing labels/annotations; do
+not overwrite them.
 
 ```bash
 helm lint ./osac --values "$VALUES_FILE"

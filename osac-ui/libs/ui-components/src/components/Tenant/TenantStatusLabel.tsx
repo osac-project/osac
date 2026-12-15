@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 
-import { TenantState, type Tenant } from '@osac/types/private';
+import { type Tenant, TenantState } from '@osac/types/private';
 
 import {
   ResourceStatusLabel,

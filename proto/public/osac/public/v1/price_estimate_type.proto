@@ -72,10 +72,10 @@ message PriceEstimateComponent {
   // Short label for the selected billable component.
   string description = 2 [(buf.validate.field).string.min_len = 1];
 
-  // Provider-supplied rate amount, preserved as a decimal string.
+  // Provider's unit-rate value, represented as an exact decimal string.
   string rate_amount = 3 [(buf.validate.field).string.min_len = 1];
 
-  // Time unit that rate_amount applies to. Always `second`.
+  // Unit OSAC reports for rate_amount. Always `second`.
   string rate_unit = 4 [(buf.validate.field).string.const = "second"];
 
   // OSAC-derived hourly equivalent: rate_amount multiplied by 3600.
@@ -105,7 +105,8 @@ message PriceEstimate {
   // Sum of component monthly amounts, using OSAC's fixed 730-hour month.
   string monthly_amount = 4 [(buf.validate.field).string.min_len = 1];
 
-  // Freshness of the estimate. CURRENT means the rates were read from the billing provider for this request. A request
-  // that cannot be priced fails with an error instead of returning an estimate.
+  // Freshness status. Successful responses use CURRENT: all required rates were read from the billing provider and
+  // resolved for this request. If any required component cannot be priced, the request fails rather than returning a
+  // partial estimate.
   PriceEstimateStatus status = 5 [(buf.validate.field).enum.defined_only = true];
 }

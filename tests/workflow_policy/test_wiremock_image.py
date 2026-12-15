@@ -208,28 +208,62 @@ def test_workflow_lookup_routes_hits_misses_and_errors(job, trusted, lookup, out
         assert values == outputs
 
 
-@pytest.mark.parametrize(("unit", "integration", "selected"), [
-    (False, False, False),
-    (True, False, True),
-    (False, True, True),
-    (True, True, True),
+@pytest.mark.parametrize(("unit", "runs", "owner"), [
+    (False, 0, None),
+    (True, 0, "unit"),
+    (False, 1, "netbox"),
+    (False, 3, "netbox"),
+    (True, 3, "unit"),
 ])
-def test_ci_selects_one_wiremock_producer_for_the_bmf_consumers(unit, integration, selected):
+def test_ci_assigns_one_envtest_owner(unit, runs, owner, tmp_path):
     ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
-    bmf = ci["bmf-tests"]
-    selector = bmf["if"].replace(
-        "contains(needs.plan.outputs.changed, '|build-bare-metal-fulfillment-operator|')",
-        f"'{unit}' == 'True'",
-    )
-    plan = {"needs.plan.outputs.bmf_test": "{}" if integration else "null"}
-    assert (evaluate_selector(selector, plan) == "True") is selected
-    jobs = yaml.safe_load((WORKFLOWS / Path(bmf["uses"]).name).read_text())["jobs"]
-    assert [name for name, job in jobs.items() if job.get("uses", "").endswith("/wiremock-image.yml")] == ["wiremock"]
-    assert jobs["metal3"]["needs"] == "images"
-    for consumer in ("unit", "netbox"):
-        assert "wiremock" in jobs[consumer]["needs"]
-        assert jobs[consumer]["with"]["wiremock_image"] == "${{ needs.wiremock.outputs.image }}"
-        assert jobs[consumer]["with"]["wiremock_artifact_id"] == "${{ needs.wiremock.outputs.artifact }}"
+    bmf = "it-bare-metal-fulfillment-operator"
+    filter_name = "build-bare-metal-fulfillment-operator"
+    changed = "|" + "|".join(name for name, enabled in ((filter_name, unit), (bmf, runs)) if enabled) + "|"
+    (tmp_path / ".github").mkdir()
+    (tmp_path / ".github/ci-tests.yml").write_text(json.dumps([
+        {"id": "BMF", "kind": bmf, "filters": [bmf], "pr_repetitions": runs or 1},
+    ]))
+    output = tmp_path / "plan"
+    plan_step = next(step for step in ci["plan"]["steps"] if step.get("id") == "tests")
+    subprocess.run(["bash", "-e", "-c", plan_step["run"]], cwd=tmp_path, env={
+        **os.environ, "CHANGED": changed, "GITHUB_EVENT_NAME": "pull_request",
+        "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+    }, check=True)
+    plan = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    entries = json.loads(plan["bmf_tests"])
+    assert len(entries) == runs
+
+    def selected(expression, repeat=None):
+        contains = f"contains(needs.plan.outputs.changed, '|{filter_name}|')"
+        expression = expression.replace(f"!{contains}", f"'{unit}' == 'False'").replace(contains, f"'{unit}' == 'True'")
+        expression = expression.replace("!cancelled()", "('run' == 'run')").replace(" == 1", " == '1'")
+        return evaluate_selector(expression, {
+            "needs.plan.result": "success", "needs.plan.outputs.bmf_tests": plan["bmf_tests"],
+            "matrix.repeat": str(repeat or ""), "null": "",
+        }) == "True"
+
+    build = ci[filter_name]
+    integration = ci["bmf-tests"]
+    assert [name for name, job in ci.items() if job.get("uses", "").endswith("/wiremock-image.yml")] == ["wiremock"]
+    assert selected(ci["wiremock"]["if"]) is bool(unit or runs)
+    assert selected(build["if"]) is unit
+    assert selected(build["with"]["build_image"]) is (not runs)
+    assert selected(integration["if"]) is bool(runs)
+    owners = ["unit"] * unit + [
+        "netbox" for entry in entries if selected(integration["with"]["bmf_envtest"], entry.get("repeat"))
+    ]
+    assert owners == ([owner] if owner else [])
+    for job in (build, integration):
+        assert "wiremock" in job["needs"]
+        for key, output_name in (("wiremock_image", "image"), ("wiremock_artifact_id", "artifact")):
+            assert f"needs.wiremock.outputs.{output_name}" in job["with"][key]
+    inventory = yaml.safe_load((WORKFLOWS / "bmf-integration-tests.yml").read_text())["jobs"]["test"]
+    assert inventory["needs"] == "images"
+    for suite, image in (("bmf", ""), ("bmf-netbox", DIGEST)):
+        assert evaluate_selector(inventory["with"]["wiremock_image"], {
+            "matrix.suite": suite, "inputs.wiremock_image": DIGEST,
+        }) == image
 
 
 @pytest.mark.parametrize(("event", "local_prepare"), [
@@ -276,56 +310,51 @@ def test_bmf_unit_step_passes_only_the_prepared_image_to_make(image, artifact, s
     assert ("load -i " in result.stdout) is (success and bool(artifact))
 
 
-@pytest.mark.parametrize(("producer", "result", "runs"), [
-    ("caller", "skipped", True),
-    ("standalone", "success", True),
-    ("standalone", "failure", False),
+@pytest.mark.parametrize(("suite", "assigned", "legacy", "expected"), [
+    ("bmf-netbox", True, False, True),
+    ("bmf-netbox", False, False, False),
+    ("bmf", True, False, False),
+    ("", True, False, True),
+    ("", True, True, False),
 ])
-def test_bmf_unit_uses_only_the_selected_producers_outputs(producer, result, runs):
-    job = yaml.safe_load((WORKFLOWS / "build-bmf-image.yaml").read_text())["jobs"]["test"]
-    assert (evaluate_selector(
-        job["if"].replace("!cancelled()", "('run' == 'run')"),
-        {"needs.wiremock.result": result},
-    ) == "True") is runs
-    if runs:
-        image = f"localhost/wiremock:{KEY}" if producer == "caller" else f"quay.io/osac-project/wiremock@{DIGEST}"
-        values = {
-            "inputs.wiremock_image": image if producer == "caller" else "",
-            "inputs.wiremock_artifact_id": "101" if producer == "caller" else "",
-            "needs.wiremock.outputs.image": image if producer == "standalone" else "",
-            "needs.wiremock.outputs.artifact": "",
-        }
-        assert evaluate_selector(job["env"]["WIREMOCK_IMAGE"], values) == image
-        assert evaluate_selector(job["env"]["WIREMOCK_ARTIFACT_ID"], values) == values["inputs.wiremock_artifact_id"]
+def test_integration_executes_envtest_only_for_the_assigned_job(suite, assigned, legacy, expected):
+    steps = yaml.safe_load((WORKFLOWS / "tests.yml").read_text())["jobs"]["run"]["steps"]
+    step, = [step for step in steps if "make test CONTAINER_TOOL=docker" in step.get("run", "")]
+    assert (evaluate_selector(step["if"], {
+        "inputs.kind": "it-bare-metal-fulfillment-operator", "inputs.bmf_suite": suite,
+        "inputs.wiremock_legacy": str(legacy), "inputs.bmf_envtest": str(assigned), "true": "True",
+    }) == "True") is expected
 
 
-@pytest.mark.parametrize(("selection", "result", "success"), [
-    ("none", "skipped", True),
-    ("matrix", "skipped", False),
-    ("bmf-unit", "skipped", False),
-    ("bmf-integration", "skipped", False),
-    ("bmf-integration", "failure", False),
-    ("bmf-unit", "success", True),
-])
-def test_required_ci_rejects_failed_or_skipped_selected_tests(selection, result, success, tmp_path):
+@pytest.mark.parametrize(("owner", "result"), [
+    (owner, result)
+    for owner in ("build-bare-metal-fulfillment-operator", "bmf-tests", "wiremock", "tests")
+    for result in ("success", "failure", "skipped")
+] + [("none", "skipped")])
+def test_required_ci_checks_selected_owner(owner, result, tmp_path):
     jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
     ci = jobs["CI"]
-    assert "bmf-tests" in ci["needs"]
+    assert owner == "none" or owner in ci["needs"]
+    build = "build-bare-metal-fulfillment-operator"
     outputs = {
-        "changed": "|build-bare-metal-fulfillment-operator|" if selection == "bmf-unit" else "||",
-        "bmf_test": "{}" if selection == "bmf-integration" else "null",
-        "tests": "[{}]" if selection == "matrix" else "[]",
+        "changed": f"|{build}|" if owner == build else "||",
+        "bmf_tests": "[{}]" if owner in ("bmf-tests", "wiremock") else "[]",
+        "tests": "[{}]" if owner == "tests" else "[]",
     }
     results = {
         "plan": {"result": "success", "outputs": outputs},
-        "tests": {"result": result if selection == "matrix" else "skipped"},
-        "bmf-tests": {"result": result if selection.startswith("bmf-") else "skipped"},
+        "tests": {"result": "skipped"},
+        build: {"result": "skipped"},
+        "bmf-tests": {"result": "success" if outputs["bmf_tests"] != "[]" else "skipped"},
+        "wiremock": {"result": "success" if owner not in ("tests", "none") else "skipped"},
     }
+    if owner != "none":
+        results[owner]["result"] = result
     run = subprocess.run(["bash", "-e", "-c", ci["steps"][0]["run"]], env={
         **os.environ,
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
         "RESULTS": json.dumps(results),
     }, check=False, capture_output=True, text=True)
-    assert (run.returncode == 0) is success
-    if not success and result == "skipped":
+    assert (run.returncode == 0) is (result == "success" or owner == "none")
+    if result == "skipped" and owner != "none":
         assert "Selected test runs were skipped" in run.stdout

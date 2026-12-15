@@ -68,6 +68,10 @@ on:  # yamllint disable-line rule:truthy
         required: false
         type: string
         default: ""
+      bmf_envtest:
+        description: This NetBox job owns the run's BMF Envtest
+        type: boolean
+        default: false
       wiremock_image:
         description: Prepared WireMock digest or local archive tag for BMF NetBox
         type: string
@@ -124,7 +128,12 @@ jobs:
         env:
           OSAC_TEST_INFRA_DIR: ${{ github.workspace }}/osac-test-infra
           PYTHONPATH: ${{ github.workspace }}/osac-ci/src
-        run: uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0 tests/workflow_policy
+        run: >-
+          uv run --project osac-test-infra --with pydantic pytest -o addopts= -n 0
+          tests/workflow_policy/test_caas_full_variant.py
+          tests/workflow_policy/test_caas_ci_suite_policy.py
+          tests/workflow_policy/test_maas_e2e_wiring.py
+          tests/workflow_policy/test_wiremock_image.py
 
       # --- unit tests of a Go module (fulfillment-service, osac-metering/...)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -638,9 +647,8 @@ jobs:
         run: |
           echo "::error::If the WireMock artifact expired or was deleted, use Re-run all jobs to prepare the image again."
 
-      - name: Run BMF envtest
+      - name: Verify the prepared WireMock image
         if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf' && inputs.wiremock_legacy != true
-        working-directory: bare-metal-fulfillment-operator
         env:
           WIREMOCK_IMAGE: ${{ inputs.wiremock_image }}
           WIREMOCK_ARTIFACT_ID: ${{ inputs.wiremock_artifact_id }}
@@ -649,8 +657,6 @@ jobs:
           case "$WIREMOCK_IMAGE" in
             localhost/wiremock:*)
               test -n "$WIREMOCK_ARTIFACT_ID"
-              docker load -i "$RUNNER_TEMP/wiremock.tar"
-              docker image inspect --format '{{.Id}}' "$WIREMOCK_IMAGE"
               ;;
             quay.io/osac-project/wiremock@sha256:*)
               test -z "$WIREMOCK_ARTIFACT_ID"
@@ -660,6 +666,18 @@ jobs:
               exit 1
               ;;
           esac
+      - name: Run BMF envtest
+        if: inputs.kind == 'it-bare-metal-fulfillment-operator' && inputs.bmf_suite != 'bmf' && inputs.wiremock_legacy != true && inputs.bmf_envtest == true
+        working-directory: bare-metal-fulfillment-operator
+        env:
+          WIREMOCK_IMAGE: ${{ inputs.wiremock_image }}
+          WIREMOCK_ARTIFACT_ID: ${{ inputs.wiremock_artifact_id }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$WIREMOCK_ARTIFACT_ID" ]]; then
+            docker load -i "$RUNNER_TEMP/wiremock.tar"
+            docker image inspect --format '{{.Id}}' "$WIREMOCK_IMAGE"
+          fi
           printf 'BMF Envtest WireMock image: %s\n' "$WIREMOCK_IMAGE"
           make test CONTAINER_TOOL=docker
 

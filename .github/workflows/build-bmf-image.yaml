@@ -1,7 +1,7 @@
 name: Build bare-metal-fulfillment-operator image
 
-# On a pull request or in the merge queue the BMF test workflow supplies WireMock
-# and can reuse its integration image build.
+# On a pull request or in the merge queue ci.yml supplies WireMock and can reuse
+# the BMF integration image build.
 # On main this workflow tests, builds, pushes and signs the image.
 
 on:  # yamllint disable-line rule:truthy

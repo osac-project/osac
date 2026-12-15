@@ -767,9 +767,15 @@ func (t *task) delete(ctx context.Context) (err error) {
 	// CleanupExternalAccess waits for the attachment/IP finalizers. Reclaim
 	// management on the deletion path and let the next pass perform the normal
 	// DNS-before-ExternalIP ordering.
-	if object, objectErr := t.getKubeObject(ctx); objectErr != nil {
-		return objectErr
-	} else if object != nil && t.cluster.GetSpec().GetSupportsAutomaticCaasEndpoints() &&
+	object, err := t.getKubeObject(ctx)
+	if err != nil {
+		return err
+	}
+	if err := t.syncOrderNameActivity(ctx, object); err != nil {
+		return err
+	}
+	initialOrderName := observedClusterOrderName(object)
+	if object != nil && t.cluster.GetSpec().GetSupportsAutomaticCaasEndpoints() &&
 		object.GetAnnotations()["osac.openshift.io/management-state"] == "unmanaged" &&
 		object.GetDeletionTimestamp() == nil {
 		base := object.DeepCopy()
@@ -799,12 +805,14 @@ func (t *task) delete(ctx context.Context) (err error) {
 	}
 
 	// Delete the K8S object:
-	object, err := t.getKubeObject(ctx)
+	object, err = t.getKubeObject(ctx)
 	if err != nil {
 		return
 	}
-	if err = t.syncOrderNameActivity(ctx, object); err != nil {
-		return
+	if observedClusterOrderName(object) != initialOrderName {
+		if err = t.syncOrderNameActivity(ctx, object); err != nil {
+			return
+		}
 	}
 	if object == nil {
 		t.r.logger.DebugContext(
@@ -857,14 +865,17 @@ func (t *task) syncOrderNameActivity(ctx context.Context, order *osacv1alpha1.Cl
 	if t.r.recordOrderActivity == nil {
 		return nil
 	}
-	name := ""
-	if order != nil {
-		name = order.Name
-	}
-	if err := t.r.recordOrderActivity(ctx, t.cluster.GetId(), name); err != nil {
+	if err := t.r.recordOrderActivity(ctx, t.cluster.GetId(), observedClusterOrderName(order)); err != nil {
 		return fmt.Errorf("sync ClusterOrder name activity: %w", err)
 	}
 	return nil
+}
+
+func observedClusterOrderName(order *osacv1alpha1.ClusterOrder) string {
+	if order == nil {
+		return ""
+	}
+	return order.Name
 }
 
 func (t *task) selectHub(ctx context.Context) error {

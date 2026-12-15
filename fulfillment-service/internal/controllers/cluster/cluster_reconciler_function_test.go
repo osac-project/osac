@@ -2162,10 +2162,18 @@ var _ = Describe("delete", func() {
 		t := newTaskForDelete(clusterID, hubID, hubCache)
 		cleanup := &fakeWorkloadNetworkingCleanup{externalAccessComplete: false}
 		t.r.networkingCleanup = cleanup
+		var activeNames []string
+		t.r.recordOrderActivity = func(_ context.Context, id, name string) error {
+			Expect(id).To(Equal(clusterID))
+			Expect(cleanup.externalAccessCalls).To(BeZero(), "sync before waiting on external access")
+			activeNames = append(activeNames, name)
+			return nil
+		}
 
 		err := t.delete(ctx)
 		Expect(err).To(HaveOccurred())
 		Expect(controllers.IsRequeueable(err)).To(BeTrue())
+		Expect(activeNames).To(Equal([]string{order.Name}))
 		Expect(cleanup.externalAccessCalls).To(Equal(1))
 		Expect(cleanup.calls).To(Equal(0), "the ClusterOrder must remain until external access is gone")
 		Expect(cleanup.workloadID).To(Equal(clusterID))

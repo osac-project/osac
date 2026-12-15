@@ -165,6 +165,43 @@ test('opens the delete dialog once when it is already open', async ({ page }) =>
   expect(await counter('confirmed')).toBe(0);
 });
 
+test('waits for a VM that is already deleting instead of deleting it again', async ({ page }) => {
+  test.setTimeout(20_000);
+  let listLoads = 0;
+  const navigation = `<nav aria-label="Primary navigation"><button aria-expanded="true">Services</button>
+    <a href="/vms">Virtual Machines</a></nav>`;
+  await page.route('**/catalog', (route) =>
+    route.fulfill({ body: navigation, contentType: 'text/html' }),
+  );
+  await page.route('**/vms?*', (route) => {
+    listLoads += 1;
+    // The VM is present on discovery, then gone while its accepted deletion runs.
+    return route.fulfill({
+      body: listPage(listLoads === 1 ? vmTable(true) : '<h2>No virtual machines found</h2>'),
+      contentType: 'text/html',
+    });
+  });
+  await page.route('**/vms', (route) =>
+    route.fulfill({ body: listPage(vmTable(true)), contentType: 'text/html' }),
+  );
+  await page.route('**/vms/vm-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<h1 class="pf-v6-c-title">test-vm</h1>
+        <div><span role="term">Status</span><span class="pf-v6-c-label">Deleting</span></div>
+        <button disabled onclick="window.deleted = (window.deleted ?? 0) + 1">Delete</button>`,
+    }),
+  );
+  const deletions = () =>
+    page.evaluate(() => (window as unknown as Record<string, number>).deleted ?? 0);
+
+  await page.goto('/catalog');
+  expect(await deleteVmIfPresent(page, 'test-vm')).toBe(true);
+  // The details page disables Delete while the VM is Deleting, so cleanup must
+  // wait for the absence instead of attempting another deletion.
+  expect(await deletions()).toBe(0);
+});
+
 test('deletes a VM hidden by persisted project and URL filters', async ({ page }) => {
   test.setTimeout(10_000);
   let deleted = false;

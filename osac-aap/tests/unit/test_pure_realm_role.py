@@ -18,10 +18,15 @@ PURE_REALM_DIR = (
     / "pure_realm"
 )
 TASKS = PURE_REALM_DIR / "tasks" / "main.yaml"
+DNS_GRANT_LISTING = PURE_REALM_DIR / "tasks" / "_list_realm_dns_grants.yaml"
 
 
 def _load_tasks() -> list[dict]:
     return yaml.safe_load(TASKS.read_text(encoding="utf-8"))
+
+
+def _load_grant_listing() -> list[dict]:
+    return yaml.safe_load(DNS_GRANT_LISTING.read_text(encoding="utf-8"))
 
 
 def _find_task(tasks: list[dict], name: str) -> dict:
@@ -53,24 +58,59 @@ def _grant_filter() -> str:
     )
 
 
-def test_stale_dns_grant_lookup_filters_by_scope_and_resource():
+def test_resource_access_lookup_filters_and_follows_continuation_tokens():
     """A filtered list finds the grant even when it is not on page one."""
-    task = _find_task(_load_tasks(), "List the Realm's resource-access grants")
-    url = _render(
-        task["ansible.builtin.uri"]["url"],
-        {
-            "_pure_realm_fb_host": "10.3.11.50",
-            "pure_realm_api_version": "2.26",
-            "_pure_realm_dns_grant_filter": _grant_filter(),
-        },
-    )
+    helper = _load_grant_listing()
+    query_task = _find_task(helper, "Build the Realm resource-access page query")
+    variables = {
+        "_pure_realm_fb_host": "10.3.11.50",
+        "pure_realm_api_version": "2.26",
+        "_pure_realm_dns_grant_filter": _grant_filter(),
+    }
 
-    decoded = unquote(url)
-    assert "filter=" in url
-    assert "limit=" not in url
+    first_page = _render(
+        query_task["ansible.builtin.set_fact"]["_pure_realm_dns_page_url"],
+        {**variables, "_pure_realm_dns_page_token": ""},
+    )
+    decoded = unquote(first_page)
+    assert "filter=" in first_page
+    assert "limit=" not in first_page
+    assert "continuation_token" not in first_page
     assert "resource.resource_type='dns'" in decoded
     assert "scope.name='acme'" in decoded
     assert "scope.resource_type='realms'" in decoded
+
+    url = query_task["ansible.builtin.set_fact"]["_pure_realm_dns_page_url"]
+    next_page = unquote(_render(url, {**variables, "_pure_realm_dns_page_token": "tok en/1"}))
+    assert next_page.endswith("&continuation_token=tok en/1")
+
+
+def test_resource_access_lookup_appends_pages_until_no_token_remains():
+    """Every page's items are kept and recursion stops without a token."""
+    helper = _load_grant_listing()
+    append = _find_task(helper, "Append this page's resource-access grants")
+    facts = append["ansible.builtin.set_fact"]
+    merged = _render(
+        facts["_pure_realm_dns_page_items"],
+        {
+            "_pure_realm_dns_page_items": [{"id": "1"}],
+            "_pure_realm_dns_page": {
+                "json": {"items": [{"id": "2"}], "continuation_token": "next"},
+            },
+        },
+    )
+    assert [item["id"] for item in merged] == ["1", "2"]
+    assert _render(
+        facts["_pure_realm_dns_page_token"], {"_pure_realm_dns_page": {"json": {}}}
+    ) == ""
+
+    cont = _find_task(helper, "Continue listing the Realm's resource-access grants")
+    assert cont["ansible.builtin.include_tasks"] == "_list_realm_dns_grants.yaml"
+    assert cont["when"] == [
+        "_pure_realm_dns_page_status | int == 200",
+        "_pure_realm_dns_page_token | length > 0",
+        "_pure_realm_dns_page_count | int < (pure_realm_dns_grant_page_limit | default(100) | int)",
+    ]
 
 
 def test_failed_grant_cleanup_picks_only_the_realm_management_grant():
@@ -85,7 +125,7 @@ def test_failed_grant_cleanup_picks_only_the_realm_management_grant():
         task["ansible.builtin.set_fact"]["_pure_realm_dns_failed_id"],
         {
             "realm": {"name": "acme"},
-            "_pure_realm_dns_failed_lookup": {"json": {"items": items}},
+            "_pure_realm_dns_page_items": items,
         },
     )
     assert found == "2"

@@ -1,0 +1,67 @@
+---
+# List every resource-access entry scoped to the Realm.
+#
+# The FlashBlade returns one page per request and reports the next page in
+# `continuation_token`. A filtered query can still match more entries than fit
+# on one page, so a grant that is not on the first page would otherwise never
+# be found and never be revoked.
+#
+# Inputs (from the including role): realm, _pure_realm_fb_host,
+#   pure_realm_api_version, pure_realm_validate_certs, _pure_realm_login,
+#   _pure_realm_dns_grant_filter, pure_realm_dns_grant_page_limit
+# Outputs: _pure_realm_dns_page_items, _pure_realm_dns_page_status,
+#   _pure_realm_dns_page_content
+
+- name: "Build the Realm resource-access page query"
+  ansible.builtin.set_fact:
+    _pure_realm_dns_page_count: >-
+      {{ (_pure_realm_dns_page_count | default(0) | int) + 1 }}
+    _pure_realm_dns_page_url: >-
+      {{ 'https://' ~ _pure_realm_fb_host ~ '/api/' ~ pure_realm_api_version
+         ~ '/resource-accesses?filter=' ~ (_pure_realm_dns_grant_filter | urlencode)
+         ~ (('&continuation_token=' ~ (_pure_realm_dns_page_token | default('') | urlencode))
+            if (_pure_realm_dns_page_token | default('') | length > 0) else '') }}
+  no_log: true
+
+- name: "List one page of the Realm's resource-access grants"
+  ansible.builtin.uri:
+    url: "{{ _pure_realm_dns_page_url }}"
+    method: GET
+    headers:
+      x-auth-token: "{{ _pure_realm_login.x_auth_token }}"
+    validate_certs: "{{ pure_realm_validate_certs | bool }}"
+    status_code: [200]
+    return_content: true
+  register: _pure_realm_dns_page
+  no_log: true
+  failed_when: false
+
+- name: "Append this page's resource-access grants"
+  ansible.builtin.set_fact:
+    _pure_realm_dns_page_status: "{{ _pure_realm_dns_page.status | default(0) }}"
+    _pure_realm_dns_page_content: >-
+      {{ _pure_realm_dns_page.content | default(_pure_realm_dns_page.msg) | default('') }}
+    _pure_realm_dns_page_items: >-
+      {{ (_pure_realm_dns_page_items | default([]))
+         + (_pure_realm_dns_page.json['items'] | default([])) }}
+    _pure_realm_dns_page_token: >-
+      {{ _pure_realm_dns_page.json['continuation_token'] | default('') }}
+  no_log: true
+
+- name: "Fail when the Realm's grants still span another page"
+  when:
+    - _pure_realm_dns_page_status | int == 200
+    - _pure_realm_dns_page_token | length > 0
+    - _pure_realm_dns_page_count | int >= (pure_realm_dns_grant_page_limit | default(100) | int)
+  ansible.builtin.fail:
+    msg: >-
+      Listing resource-accesses for Realm '{{ realm.name }}' still returned a
+      continuation token after {{ pure_realm_dns_grant_page_limit | default(100) }} pages.
+      Re-run this job after reducing the array's resource-access entries.
+
+- name: "Continue listing the Realm's resource-access grants"
+  when:
+    - _pure_realm_dns_page_status | int == 200
+    - _pure_realm_dns_page_token | length > 0
+    - _pure_realm_dns_page_count | int < (pure_realm_dns_grant_page_limit | default(100) | int)
+  ansible.builtin.include_tasks: _list_realm_dns_grants.yaml

@@ -906,10 +906,6 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 	}
 	recordObservedClusterVersions(instance, hc, hcp, nodePools.Items)
 	recordUpgradeObservations(instance, hc, nodePools.Items)
-	// A successful provisioning job only means that the infrastructure request
-	// was accepted. Derive terminal readiness from the live HostedCluster and
-	// NodePool observations in this reconcile.
-	finalizeReadyIfProvisioned(log, instance, hc, nodePools.Items)
 	if usesCaaSEndpointLifecycle {
 		if err := r.reconcileClusterEndpointLifecycle(ctx, instance, hc, autoExternalAccess, fulfillmentDeleting); err != nil {
 			return err
@@ -917,6 +913,9 @@ func (r *ClusterOrderReconciler) handleHostedClusterWithClusterLookup(
 	} else {
 		reconcileVIPEndpoints(instance)
 	}
+	// Endpoint jobs persist ClusterOrder status as they run. Do not compute
+	// Ready until those writes are done and the final readiness gate can run.
+	finalizeReadyIfProvisioned(log, instance, hc, nodePools.Items)
 	r.reconcileClusterOrderReadiness(instance, hc, usesCaaSEndpointLifecycle, priorPhase)
 	return nil
 }

@@ -1,7 +1,5 @@
 {{- /*
-The operator mutates core Services only in its release namespace. The
-shared manager ClusterRole already grants Service reads for ClusterOrder,
-and this grant stays independent of the registration ConfigMap Role.
+Grants Service create, patch and delete in the release namespace only.
 */ -}}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

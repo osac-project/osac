@@ -30,7 +30,13 @@ import (
 
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 // The deployed operator's networking permissions, asked of the real
@@ -125,6 +131,30 @@ func serviceFixtureJSON(namespace, name string) string {
 		},
 	}}
 	return toJSON(obj)
+}
+
+// impersonatedCoreClient returns a core/v1 clientset acting as identity.
+// kubectl patch fetches the object before patching, so identities without
+// Service read rights need direct API calls to prove their patch authority.
+func impersonatedCoreClient(identity string) *kubernetes.Clientset {
+	parts := strings.Split(identity, ":")
+	Expect(parts).To(HaveLen(4), "identity must be system:serviceaccount:NAMESPACE:NAME: %s", identity)
+	loader := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		clientcmd.NewDefaultClientConfigLoadingRules(), &clientcmd.ConfigOverrides{})
+	restCfg, err := loader.ClientConfig()
+	Expect(err).NotTo(HaveOccurred(), "loading the ambient kubeconfig failed")
+	restCfg.Timeout = networkingCommandWait
+	restCfg.Impersonate = rest.ImpersonationConfig{
+		UserName: identity,
+		Groups: []string{
+			"system:authenticated",
+			"system:serviceaccounts",
+			"system:serviceaccounts:" + parts[2],
+		},
+	}
+	clientset, err := kubernetes.NewForConfig(restCfg)
+	Expect(err).NotTo(HaveOccurred())
+	return clientset
 }
 
 var _ = Describe("Deployed operator networking RBAC (SubjectAccessReview)", Label("networking", "rbac"), func() {
@@ -359,5 +389,318 @@ var _ = Describe("Deployed operator Service RBAC", Label("networking", "rbac"), 
 			g.Expect(err).NotTo(HaveOccurred(), "a Forbidden read is not evidence of absence: %s", absent)
 			g.Expect(absent).To(BeEmpty())
 		}, readyTimeout, time.Second).Should(Succeed())
+	})
+
+	It("keeps the namespaced Service grant isolated from other identities", func() {
+		const patchAnnotation = "networking.osac.test/patched"
+		patchBytes := fmt.Sprintf(`{"metadata":{"annotations":{%q:"true"}}}`, patchAnnotation)
+		denied := func(identity, namespace, verb, subresource string) {
+			allowed, reason := subjectAccessReview(identity, namespace, "", "services", subresource, verb)
+			Expect(allowed).To(BeFalse(),
+				"%s must not be allowed to %s services/%s in %s, but the authorizer allowed it: %s",
+				identity, verb, subresource, namespace, reason)
+		}
+		allowedReview := func(identity, namespace, verb, subresource string) {
+			allowed, reason := subjectAccessReview(identity, namespace, "", "services", subresource, verb)
+			Expect(allowed).To(BeTrue(),
+				"%s must be allowed to %s services/%s in %s: %s",
+				identity, verb, subresource, namespace, reason)
+		}
+		expectCreateForbidden := func(identity, namespace, name string) {
+			output, err := kubectlAs(identity, serviceFixtureJSON(namespace, name), "create", "-f", "-")
+			if err == nil {
+				// Never leave an object behind when the API server wrongly accepted it.
+				_, _ = kubectl("", "delete", "service", name, "-n", namespace, "--ignore-not-found=true")
+			}
+			Expect(err).To(HaveOccurred(), "%s must not create Services in %s:\n%s", identity, namespace, output)
+			Expect(output).To(ContainSubstring("Forbidden"), output)
+			Expect(output).To(ContainSubstring(identity), output)
+			Expect(output).To(ContainSubstring("cannot create"), output)
+			Expect(output).To(ContainSubstring(namespace), output)
+		}
+		expectMutationForbidden := func(err error, identity, verb, namespace string) {
+			Expect(err).To(HaveOccurred(), "%s must not be able to %s Services in %s", identity, verb, namespace)
+			Expect(apierrors.IsForbidden(err)).To(BeTrue(),
+				"%s must be forbidden (not admission, NotFound or invalid) to %s Services in %s: %v",
+				identity, verb, namespace, err)
+			Expect(err.Error()).To(ContainSubstring("cannot "+verb), err.Error())
+			Expect(err.Error()).To(ContainSubstring(identity), err.Error())
+			Expect(err.Error()).To(ContainSubstring(namespace), err.Error())
+		}
+
+		By("resolving the installed networking-services Role through its RoleBinding")
+		bindingsOutput, err := kubectl("", "get", "rolebindings", "-n", operatorNamespace, "-o", "json")
+		Expect(err).NotTo(HaveOccurred(), bindingsOutput)
+		bindings := &unstructured.UnstructuredList{}
+		Expect(bindings.UnmarshalJSON([]byte(bindingsOutput))).To(Succeed())
+		installedBinding := map[string]any{}
+		found := false
+		for i := range bindings.Items {
+			if strings.HasSuffix(bindings.Items[i].GetName(), "-networking-services") {
+				Expect(found).To(BeFalse(),
+					"exactly one networking-services RoleBinding must exist in %s", operatorNamespace)
+				installedBinding = bindings.Items[i].Object
+				found = true
+			}
+		}
+		Expect(found).To(BeTrue(), "no networking-services RoleBinding in %s", operatorNamespace)
+		roleRefKind, _, err := unstructured.NestedString(installedBinding, "roleRef", "kind")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(roleRefKind).To(Equal("Role"))
+		roleRefGroup, _, err := unstructured.NestedString(installedBinding, "roleRef", "apiGroup")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(roleRefGroup).To(Equal("rbac.authorization.k8s.io"))
+		roleName, _, err := unstructured.NestedString(installedBinding, "roleRef", "name")
+		Expect(err).NotTo(HaveOccurred())
+		operatorAccount := strings.SplitN(operatorIdentity(), ":", 4)[3]
+		subjects, _, err := unstructured.NestedSlice(installedBinding, "subjects")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(subjects).To(Equal([]any{
+			map[string]any{"kind": "ServiceAccount", "name": operatorAccount, "namespace": operatorNamespace},
+		}), "the installed RoleBinding must carry the operator as its sole subject: %v", subjects)
+
+		roleOutput, err := kubectl("", "get", "role", roleName, "-n", operatorNamespace, "-o", "json")
+		Expect(err).NotTo(HaveOccurred(), roleOutput)
+		installedRole := &unstructured.Unstructured{}
+		Expect(installedRole.UnmarshalJSON([]byte(roleOutput))).To(Succeed())
+		rules, _, err := unstructured.NestedSlice(installedRole.Object, "rules")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rules).To(HaveLen(1), "the installed Role must carry exactly one rule: %s", roleOutput)
+		rule, ok := rules[0].(map[string]any)
+		Expect(ok).To(BeTrue())
+		Expect(rule["apiGroups"]).To(Equal([]any{""}))
+		Expect(rule["resources"]).To(Equal([]any{"services"}))
+		Expect(rule["verbs"]).To(ConsistOf("create", "patch", "delete"))
+
+		By("creating a disposable namespace with probe and tenant ServiceAccounts")
+		fixtureNamespace := "svc-rbac-iso-" + uniqueSuffix()
+		nsOutput, err := kubectl("", "create", "namespace", fixtureNamespace)
+		Expect(err).NotTo(HaveOccurred(), nsOutput)
+		DeferCleanup(func() error {
+			_, err := kubectl("", "delete", "namespace", fixtureNamespace, "--ignore-not-found=true", "--wait=false")
+			return err
+		})
+		probeName := "probe-" + uniqueSuffix()
+		tenantName := "tenant-" + uniqueSuffix()
+		for _, serviceAccount := range []string{probeName, tenantName} {
+			saOutput, err := kubectl("", "create", "serviceaccount", serviceAccount, "-n", fixtureNamespace)
+			Expect(err).NotTo(HaveOccurred(), saOutput)
+		}
+		probeIdentity := fmt.Sprintf("system:serviceaccount:%s:%s", fixtureNamespace, probeName)
+		tenantIdentity := fmt.Sprintf("system:serviceaccount:%s:%s", fixtureNamespace, tenantName)
+
+		By("checking the probe's baseline Service denials in both namespaces")
+		allVerbs := []string{"get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"}
+		for _, namespace := range []string{operatorNamespace, fixtureNamespace} {
+			for _, verb := range allVerbs {
+				denied(probeIdentity, namespace, verb, "")
+			}
+			denied(probeIdentity, namespace, "patch", "status")
+			denied(probeIdentity, namespace, "update", "status")
+		}
+
+		By("granting the tenant only local Service create in the fixture namespace")
+		tenantRoleName := "tenant-create-" + uniqueSuffix()
+		tenantRole := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "rbac.authorization.k8s.io/v1",
+			"kind":       "Role",
+			"metadata":   map[string]any{"name": tenantRoleName, "namespace": fixtureNamespace},
+			"rules": []any{map[string]any{
+				"apiGroups": []any{""}, "resources": []any{"services"}, "verbs": []any{"create"},
+			}},
+		}}
+		tenantRoleOutput, err := kubectl(toJSON(tenantRole), "create", "-f", "-")
+		Expect(err).NotTo(HaveOccurred(), tenantRoleOutput)
+		tenantBinding := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "rbac.authorization.k8s.io/v1",
+			"kind":       "RoleBinding",
+			"metadata":   map[string]any{"name": tenantRoleName, "namespace": fixtureNamespace},
+			"roleRef": map[string]any{
+				"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": tenantRoleName,
+			},
+			"subjects": []any{map[string]any{
+				"kind": "ServiceAccount", "name": tenantName, "namespace": fixtureNamespace,
+			}},
+		}}
+		tenantBindingOutput, err := kubectl(toJSON(tenantBinding), "create", "-f", "-")
+		Expect(err).NotTo(HaveOccurred(), tenantBindingOutput)
+
+		By("proving the tenant control with a real Service creation")
+		Eventually(func() bool {
+			allowed, _ := subjectAccessReview(tenantIdentity, fixtureNamespace, "", "services", "", "create")
+			return allowed
+		}, networkingCommandWait, 250*time.Millisecond).Should(BeTrue(),
+			"the tenant must gain local Service create once its fixture RoleBinding exists")
+		tenantServiceName := "tenant-svc-" + uniqueSuffix()
+		tenantCreatedOutput, err := kubectlAs(tenantIdentity,
+			serviceFixtureJSON(fixtureNamespace, tenantServiceName), "create", "-f", "-", "-o", "json")
+		Expect(err).NotTo(HaveOccurred(),
+			"the tenant must create an ordinary Service in %s:\n%s", fixtureNamespace, tenantCreatedOutput)
+		tenantService := &unstructured.Unstructured{}
+		Expect(tenantService.UnmarshalJSON([]byte(tenantCreatedOutput))).To(Succeed())
+		tenantServiceUID, _, err := unstructured.NestedString(tenantService.Object, "metadata", "uid")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tenantServiceUID).NotTo(BeEmpty())
+
+		By("binding the installed Role to the probe with a temporary RoleBinding")
+		testBindingName := "svc-rbac-it-" + uniqueSuffix()
+		testBinding := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": "rbac.authorization.k8s.io/v1",
+			"kind":       "RoleBinding",
+			"metadata":   map[string]any{"name": testBindingName, "namespace": operatorNamespace},
+			"roleRef": map[string]any{
+				"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": roleName,
+			},
+			"subjects": []any{map[string]any{
+				"kind": "ServiceAccount", "name": probeName, "namespace": fixtureNamespace,
+			}},
+		}}
+		testBindingOutput, err := kubectl(toJSON(testBinding), "create", "-f", "-")
+		Expect(err).NotTo(HaveOccurred(), testBindingOutput)
+		DeferCleanup(func() error {
+			_, err := kubectl("", "delete", "rolebinding", testBindingName, "-n", operatorNamespace,
+				"--ignore-not-found=true", "--wait=false")
+			return err
+		})
+		Eventually(func() bool {
+			allowed, _ := subjectAccessReview(probeIdentity, operatorNamespace, "", "services", "", "create")
+			return allowed
+		}, networkingCommandWait, 250*time.Millisecond).Should(BeTrue(),
+			"the probe must gain Service create once the temporary RoleBinding exists")
+
+		By("requiring the probe's granted mutations and no reads in the managed namespace")
+		allowedReview(probeIdentity, operatorNamespace, "create", "")
+		allowedReview(probeIdentity, operatorNamespace, "patch", "")
+		allowedReview(probeIdentity, operatorNamespace, "delete", "")
+		for _, verb := range []string{"get", "list", "watch", "update", "deletecollection"} {
+			denied(probeIdentity, operatorNamespace, verb, "")
+		}
+		denied(probeIdentity, operatorNamespace, "patch", "status")
+		denied(probeIdentity, operatorNamespace, "update", "status")
+
+		By("creating, patching and deleting a Service as the probe")
+		probeServiceName := "probe-svc-" + uniqueSuffix()
+		probeCreatedOutput, err := kubectlAs(probeIdentity,
+			serviceFixtureJSON(operatorNamespace, probeServiceName), "create", "-f", "-", "-o", "json")
+		Expect(err).NotTo(HaveOccurred(),
+			"the probe must create a Service through the installed Role:\n%s", probeCreatedOutput)
+		probeService := &unstructured.Unstructured{}
+		Expect(probeService.UnmarshalJSON([]byte(probeCreatedOutput))).To(Succeed())
+		probeUID, _, err := unstructured.NestedString(probeService.Object, "metadata", "uid")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(probeUID).NotTo(BeEmpty())
+		DeferCleanup(func() error {
+			_, err := kubectl("", "delete", "service", probeServiceName, "-n", operatorNamespace,
+				"--ignore-not-found=true", "--wait=false")
+			return err
+		})
+
+		probeClient := impersonatedCoreClient(probeIdentity)
+		_, err = probeClient.CoreV1().Services(operatorNamespace).Patch(
+			context.Background(), probeServiceName, types.MergePatchType, []byte(patchBytes), metav1.PatchOptions{})
+		Expect(err).NotTo(HaveOccurred(), "the probe must patch its Service through the installed Role")
+
+		By("verifying the probe's patch independently because the Role grants no reads")
+		verifyOutput, err := kubectl("", "get", "service", probeServiceName, "-n", operatorNamespace, "-o", "json")
+		Expect(err).NotTo(HaveOccurred(), verifyOutput)
+		verified := &unstructured.Unstructured{}
+		Expect(verified.UnmarshalJSON([]byte(verifyOutput))).To(Succeed())
+		verifiedUID, _, err := unstructured.NestedString(verified.Object, "metadata", "uid")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(verifiedUID).To(Equal(probeUID))
+		verifiedValue, foundAnnotation, err := unstructured.NestedString(
+			verified.Object, "metadata", "annotations", patchAnnotation)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(foundAnnotation).To(BeTrue(), "the patched Service must carry %s: %s", patchAnnotation, verifyOutput)
+		Expect(verifiedValue).To(Equal("true"))
+
+		err = probeClient.CoreV1().Services(operatorNamespace).Delete(
+			context.Background(), probeServiceName, metav1.DeleteOptions{})
+		Expect(err).NotTo(HaveOccurred(), "the probe must delete its Service through the installed Role")
+		Eventually(func(g Gomega) {
+			absent, err := kubectl("", "get", "service", probeServiceName, "-n", operatorNamespace,
+				"--ignore-not-found=true", "-o", "name")
+			g.Expect(err).NotTo(HaveOccurred(), absent)
+			g.Expect(absent).To(BeEmpty())
+		}, readyTimeout, time.Second).Should(Succeed())
+
+		By("denying the probe every Service operation outside the managed namespace")
+		for _, verb := range allVerbs {
+			denied(probeIdentity, fixtureNamespace, verb, "")
+		}
+		denied(probeIdentity, fixtureNamespace, "patch", "status")
+		denied(probeIdentity, fixtureNamespace, "update", "status")
+		probeDeniedName := "probe-denied-" + uniqueSuffix()
+		expectCreateForbidden(probeIdentity, fixtureNamespace, probeDeniedName)
+		_, err = probeClient.CoreV1().Services(fixtureNamespace).Patch(
+			context.Background(), tenantServiceName, types.MergePatchType, []byte(patchBytes), metav1.PatchOptions{})
+		expectMutationForbidden(err, probeIdentity, "patch", fixtureNamespace)
+		err = probeClient.CoreV1().Services(fixtureNamespace).Delete(
+			context.Background(), tenantServiceName, metav1.DeleteOptions{})
+		expectMutationForbidden(err, probeIdentity, "delete", fixtureNamespace)
+
+		By("denying the tenant every Service operation in the managed namespace")
+		for _, verb := range allVerbs {
+			denied(tenantIdentity, operatorNamespace, verb, "")
+		}
+		controlName := "tenant-control-" + uniqueSuffix()
+		controlOutput, err := kubectl(serviceFixtureJSON(operatorNamespace, controlName), "create", "-f", "-", "-o", "json")
+		Expect(err).NotTo(HaveOccurred(), controlOutput)
+		control := &unstructured.Unstructured{}
+		Expect(control.UnmarshalJSON([]byte(controlOutput))).To(Succeed())
+		controlUID, _, err := unstructured.NestedString(control.Object, "metadata", "uid")
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() error {
+			_, err := kubectl("", "delete", "service", controlName, "-n", operatorNamespace,
+				"--ignore-not-found=true", "--wait=false")
+			return err
+		})
+		tenantDeniedName := "tenant-denied-" + uniqueSuffix()
+		expectCreateForbidden(tenantIdentity, operatorNamespace, tenantDeniedName)
+		tenantClient := impersonatedCoreClient(tenantIdentity)
+		_, err = tenantClient.CoreV1().Services(operatorNamespace).Patch(
+			context.Background(), controlName, types.MergePatchType, []byte(patchBytes), metav1.PatchOptions{})
+		expectMutationForbidden(err, tenantIdentity, "patch", operatorNamespace)
+		err = tenantClient.CoreV1().Services(operatorNamespace).Delete(
+			context.Background(), controlName, metav1.DeleteOptions{})
+		expectMutationForbidden(err, tenantIdentity, "delete", operatorNamespace)
+
+		By("verifying the denial targets are unchanged and the denied creates left nothing")
+		for _, check := range []struct{ namespace, name, uid string }{
+			{fixtureNamespace, tenantServiceName, tenantServiceUID},
+			{operatorNamespace, controlName, controlUID},
+		} {
+			checkOutput, err := kubectl("", "get", "service", check.name, "-n", check.namespace, "-o", "json")
+			Expect(err).NotTo(HaveOccurred(), checkOutput)
+			current := &unstructured.Unstructured{}
+			Expect(current.UnmarshalJSON([]byte(checkOutput))).To(Succeed())
+			currentUID, _, err := unstructured.NestedString(current.Object, "metadata", "uid")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(currentUID).To(Equal(check.uid), "%s/%s must keep its UID", check.namespace, check.name)
+			Expect(current.GetDeletionTimestamp()).To(BeNil(),
+				"%s/%s must not be marked for deletion", check.namespace, check.name)
+			annotations := current.GetAnnotations()
+			Expect(annotations).NotTo(HaveKey(patchAnnotation),
+				"a denied patch must not reach %s/%s", check.namespace, check.name)
+		}
+		for _, left := range []struct{ namespace, name string }{
+			{fixtureNamespace, probeDeniedName},
+			{operatorNamespace, tenantDeniedName},
+		} {
+			absentOutput, err := kubectl("", "get", "service", left.name, "-n", left.namespace,
+				"--ignore-not-found=true", "-o", "name")
+			Expect(err).NotTo(HaveOccurred(), absentOutput)
+			Expect(absentOutput).To(BeEmpty(), "a denied create must leave no object in %s", left.namespace)
+		}
+
+		By("removing the temporary RoleBinding and verifying the probe loses the mutations")
+		removeOutput, err := kubectl("", "delete", "rolebinding", testBindingName, "-n", operatorNamespace)
+		Expect(err).NotTo(HaveOccurred(), removeOutput)
+		Eventually(func() bool {
+			allowed, _ := subjectAccessReview(probeIdentity, operatorNamespace, "", "services", "", "create")
+			return allowed
+		}, networkingCommandWait, 250*time.Millisecond).Should(BeFalse(),
+			"the probe must lose Service create once the temporary RoleBinding is gone")
+		expectCreateForbidden(probeIdentity, operatorNamespace, "probe-revoked-"+uniqueSuffix())
 	})
 })

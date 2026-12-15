@@ -43,8 +43,8 @@ var _ = Describe("MCP authorized discovery", Label("area:ai-sdlc"), func() {
 	})
 
 	It("returns caller-scoped Projects and reference-only Secret metadata", func() {
-		revokeAdamTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, "adam")
-		revokeBenTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, "ben")
+		revokeAdamTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, "adam", "engineering")
+		revokeBenTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, "ben", "development")
 
 		adamProjectConn, err := tool.MakeUserConnection(ctx, "adam", usersPassword)
 		Expect(err).ToNot(HaveOccurred())
@@ -206,13 +206,13 @@ var _ = Describe("MCP authorized discovery", Label("area:ai-sdlc"), func() {
 	})
 })
 
-func grantMCPDiscoveryTenantAdmin(ctx context.Context, username string) func(context.Context) {
+func grantMCPDiscoveryTenantAdmin(ctx context.Context, username, tenant string) func(context.Context) {
 	GinkgoHelper()
 
 	conn := tool.InternalView().AdminConn()
-	tenant := OIDCTenants[username][0]
 	userID, err := tool.ensureUser(ctx, conn, tenant, username)
 	Expect(err).NotTo(HaveOccurred())
+	waitForUserKeycloakID(ctx, privatev1.NewUsersClient(conn), userID, 2*time.Minute)
 
 	// Discovery must run without tenant-admin access after revoking the temporary grant.
 	bindings := privatev1.NewRoleBindingsClient(conn)
@@ -238,7 +238,13 @@ func grantMCPDiscoveryTenantAdmin(ctx context.Context, username string) func(con
 		Expect(err).NotTo(HaveOccurred())
 		revoked = true
 	}
-	DeferCleanup(revoke)
+	DeferCleanup(func(cleanupCtx context.Context) {
+		revoke(cleanupCtx)
+		Eventually(func() codes.Code {
+			_, err := bindings.Get(cleanupCtx, privatev1.RoleBindingsGetRequest_builder{Id: id}.Build())
+			return status.Code(err)
+		}, time.Minute, time.Second).Should(Equal(codes.NotFound))
+	})
 	return revoke
 }
 

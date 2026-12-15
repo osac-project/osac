@@ -157,7 +157,7 @@ var _ = Describe("MCP Project administration", Label("area:ai-sdlc"), func() {
 
 	It("enforces Project manager and tenant boundaries", func(ctx context.Context) {
 		adminConn := tool.InternalView().AdminConn()
-		revokeTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, userUsername)
+		revokeTenantAdmin := grantMCPDiscoveryTenantAdmin(ctx, userUsername, usersGroup)
 		projectConn, err := tool.MakeUserConnection(ctx, userUsername, usersPassword)
 		Expect(err).ToNot(HaveOccurred())
 		DeferCleanup(func() { _ = projectConn.Close() })
@@ -252,7 +252,7 @@ var _ = Describe("MCP Project administration", Label("area:ai-sdlc"), func() {
 func createMCPTenantAdmin(ctx context.Context) (string, string, auth.TokenSource) {
 	GinkgoHelper()
 	username := userUsername
-	grantMCPDiscoveryTenantAdmin(ctx, username)
+	grantMCPDiscoveryTenantAdmin(ctx, username, usersGroup)
 
 	tokenSource, err := tool.makeKeycloakTokenSource(ctx, username, usersPassword)
 	Expect(err).ToNot(HaveOccurred())

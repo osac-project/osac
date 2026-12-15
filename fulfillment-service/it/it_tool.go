@@ -16,6 +16,7 @@ package it
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
@@ -867,7 +868,9 @@ func (t *Tool) ensureUserRole(ctx context.Context, conn *grpc.ClientConn, tenant
 	if err != nil {
 		return err
 	}
-	_, err = createUserRoleBinding(ctx, conn, tenant, userID, role, "it-"+tenant+"-"+strings.ReplaceAll(username, "_", "-")+"-"+role)
+	digest := sha256.Sum256([]byte(userID + "\x00" + role))
+	name := fmt.Sprintf("it-user-role-%x", digest[:16])
+	_, err = createUserRoleBinding(ctx, conn, tenant, userID, role, name)
 	if grpcstatus.Code(err) == grpccodes.AlreadyExists {
 		return nil
 	}

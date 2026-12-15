@@ -267,15 +267,20 @@ func createReaderRoleBindingAndConnection(
 	Expect(usersResponse.GetItems()).To(HaveLen(1))
 
 	user := usersResponse.GetItems()[0]
-	Eventually(func(g Gomega) {
-		response, err := usersClient.Get(ctx, privatev1.UsersGetRequest_builder{Id: user.GetId()}.Build())
-		g.Expect(err).NotTo(HaveOccurred())
-		g.Expect(response.GetObject().GetStatus().GetKeycloakUserId()).NotTo(BeEmpty())
-	}, time.Minute, time.Second).Should(Succeed())
+	waitForUserKeycloakID(ctx, usersClient, user.GetId(), time.Minute)
 	bindingID := createReaderRoleBinding(ctx, user.GetId(), user.GetMetadata().GetTenant(), roleName)
 	conn, tokenSource := newReaderTestConnection(ctx, username)
 	Expect(readerTokenRoles(ctx, tokenSource)).To(ContainElement(roleName))
 	return conn, bindingID
+}
+
+func waitForUserKeycloakID(ctx context.Context, users privatev1.UsersClient, userID string, timeout time.Duration) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		response, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: userID}.Build())
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(response.GetObject().GetStatus().GetKeycloakUserId()).NotTo(BeEmpty(), "User %q has no Keycloak ID", userID)
+	}, timeout, time.Second).WithContext(ctx).Should(Succeed())
 }
 
 func createReaderRoleBinding(ctx context.Context, userID, userTenant, roleName string) string {

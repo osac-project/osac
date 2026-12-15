@@ -18,8 +18,8 @@ const VmStorageEmptyState = ({ condition }: VmStorageEmptyStateProps) => {
       : condition?.reason === 'VolumeRegistrationFailed'
         ? t('Volume registration failed')
         : condition?.reason === 'VolumeRegistrationPending'
-          ? t('Registering volumes…')
-          : t('Volume registration pending');
+          ? t('Volume registration pending')
+          : t('Storage details pending');
 
   return <EmptyState titleText={title} headingLevel="h3" />;
 };

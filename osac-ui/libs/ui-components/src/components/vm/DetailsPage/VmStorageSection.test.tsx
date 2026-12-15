@@ -55,9 +55,9 @@ describe('VmStorageSection', () => {
   });
 
   it.each([
-    ['VolumeRegistrationPending', 'Registering volumes…', ConditionStatus.FALSE],
+    ['VolumeRegistrationPending', 'Volume registration pending', ConditionStatus.FALSE],
     ['VolumeRegistrationFailed', 'Volume registration failed', ConditionStatus.FALSE],
-    ['InfrastructureProvisioning', 'Volume registration pending', ConditionStatus.FALSE],
+    ['InfrastructureProvisioning', 'Storage details pending', ConditionStatus.FALSE],
     ['VolumeRegistrationPending', 'No volumes registered.', ConditionStatus.TRUE],
     ['AsExpected', 'No volumes registered.', ConditionStatus.TRUE],
   ])('shows the correct empty state for %s (status %s)', (reason, title, status) => {
@@ -86,9 +86,7 @@ describe('VmStorageSection', () => {
       />,
     );
 
-    expect(
-      screen.getByRole('heading', { name: 'Volume registration pending' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Storage details pending' })).toBeInTheDocument();
   });
 
   it('explains the disk lifecycle in the Storage help', async () => {

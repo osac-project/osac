@@ -717,9 +717,7 @@ class GRPCClient:
         self.call(service=f"{PRIVATE_API}.ClusterVersions/Delete", data={"id": version_id})
 
     def ensure_cluster_version(self, *, version: str, image: str, disk_image: str | None = None) -> dict[str, str]:
-        """Create a ClusterVersion, tolerating AlreadyExists left behind by a prior failed run.
-
-        Returns {"id": ..., "name": ...} for the resolved ClusterVersion."""
+        """Create a cluster version or reuse one with the same release image and worker disk."""
         try:
             return self.create_cluster_version(version=version, image=image, disk_image=disk_image)
         except subprocess.CalledProcessError as e:
@@ -728,17 +726,22 @@ class GRPCClient:
                 raise RuntimeError(f"Failed to create cluster version '{version}': {output}") from e
         response: dict[str, Any] = self.call(service=f"{PRIVATE_API}.ClusterVersions/List")
         for item in response.get("items", []):
-            if item.get("spec", {}).get("version") == version:
-                existing_disk_image = item.get("spec", {}).get("diskImage") or {}
-                if disk_image is not None and not (existing_disk_image.get("id") or existing_disk_image.get("name")):
-                    self.update_cluster_version(version_id=item["id"], disk_image={"id": disk_image})
+            spec = item.get("spec", {})
+            if spec.get("version") == version:
+                actual_disk_id = (spec.get("diskImage") or {}).get("id")
+                if actual_disk_id != disk_image or spec.get("image") != image:
+                    raise RuntimeError(f"Cluster version '{version}' has a different worker disk or release image")
                 return {"id": item["id"], "name": item["metadata"]["name"]}
         raise RuntimeError(f"Cluster version '{version}' reported AlreadyExists but not found in list")
 
-    def ensure_disk_image(self, *, name: str, source_ref: str) -> str:
-        """Create a DiskImage, tolerating AlreadyExists left behind by a prior run."""
+    def ensure_disk_image(
+        self, *, name: str, source_ref: str, source_type: str, sha256_digest: str | None = None
+    ) -> str:
+        """Create a disk image or reuse one with the same source and checksum."""
         try:
-            return self.create_disk_image(name=name, source_ref=source_ref)
+            return self.create_disk_image(
+                name=name, source_ref=source_ref, source_type=source_type, sha256_digest=sha256_digest
+            )
         except subprocess.CalledProcessError as e:
             output = (e.stdout or "") + (e.stderr or "")
             if not re.search(r"Code:\s*AlreadyExists", output):
@@ -746,6 +749,10 @@ class GRPCClient:
         response: dict[str, Any] = self.call(service=f"{PRIVATE_API}.DiskImages/List")
         for item in response.get("items", []):
             if item.get("metadata", {}).get("name") == name:
+                spec = item["spec"]
+                actual = (spec.get("sourceType"), spec.get("sourceRef"), spec.get("sha256Digest"))
+                if actual != (source_type, source_ref, sha256_digest):
+                    raise RuntimeError(f"Disk image '{name}' has a different source or checksum")
                 return item["id"]
         raise RuntimeError(f"DiskImage '{name}' reported AlreadyExists but not found in list")
 
@@ -990,6 +997,7 @@ class GRPCClient:
         source_ref: str,
         architecture: list[str] | None = None,
         source_type: str = "SOURCE_TYPE_REGISTRY",
+        sha256_digest: str | None = None,
         guest_os_family: str = "GUEST_OS_FAMILY_LINUX",
         name: str | None = None,
         api: str = PUBLIC_API,
@@ -1000,6 +1008,8 @@ class GRPCClient:
             "guest_os_family": guest_os_family,
             "architecture": architecture or ["ARCHITECTURE_AMD64"],
         }
+        if sha256_digest is not None:
+            spec["sha256_digest"] = sha256_digest
         obj: dict[str, Any] = {"spec": spec}
         if name is not None:
             obj["metadata"] = {"name": name}

@@ -103,6 +103,20 @@ var _ = Describe("CloudEvent validation", func() {
 		Expect(cevent.TopicMatches("osac.notifications.acme")).To(BeTrue())
 	})
 
+	It("parses osacmatchsubscriptions", func() {
+		accepted, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+			"osacmatchsubscriptions": "false",
+		}), grant.DefaultMap)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(accepted.MatchSubs).To(BeFalse())
+
+		accepted, err = cevent.Validate("osac.notifications.acme", validBody(map[string]any{
+			"osacmatchsubscriptions": "tru",
+		}), grant.DefaultMap)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(accepted.MatchSubs).To(BeFalse())
+	})
+
 	It("rejects events with no USER recipients", func() {
 		_, err := cevent.Validate("osac.notifications.acme", validBody(map[string]any{
 			"data": map[string]any{

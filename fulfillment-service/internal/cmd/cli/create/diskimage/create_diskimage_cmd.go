@@ -15,6 +15,7 @@ package diskimage
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
@@ -134,6 +135,14 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	sourceType, err := fieldutil.ParseEnum(c.sourceType, sourceTypeMap, "source-type")
 	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(c.sha256Digest) == "" {
+		if cmd.Flags().Changed("sha256-digest") {
+			return fmt.Errorf("--sha256-digest must not be empty")
+		}
+		if sourceType == publicv1.SourceType_SOURCE_TYPE_HTTP_URL {
+			return fmt.Errorf("--sha256-digest is required for http-url images")
+		}
 	}
 	guestOsFamily, err := fieldutil.ParseEnum(c.guestOsFamily, guestOsFamilyMap, "guest-os-family")
 	if err != nil {

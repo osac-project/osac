@@ -136,7 +136,7 @@ describe('SubnetsListPage', () => {
     await user.type(screen.getByRole('textbox', { name: 'Search subnets by name' }), 'web');
 
     await waitFor(() => {
-      expect(lastFilter).toBe(buildSubnetListFilter(undefined, 'web'));
+      expect(lastFilter).toBe(buildSubnetListFilter(undefined, 'web', []));
       expect(screen.queryByText('db-a')).not.toBeInTheDocument();
     });
     expect(screen.getByText('web-a')).toBeInTheDocument();

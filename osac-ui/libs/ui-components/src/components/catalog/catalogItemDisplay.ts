@@ -116,10 +116,12 @@ export const filterCatalogItemsBySearch = (items: CatalogItem[], search: string)
   return items.filter((item) => searchableCatalogItemText(item).includes(searchTerm));
 };
 
-export type CatalogPublishedFilter = 'published' | 'unpublished';
+export const PUBLISHED_FILTER_VALUES = ['published', 'unpublished'] as const;
+
+export type CatalogPublishedFilter = (typeof PUBLISHED_FILTER_VALUES)[number];
 
 export const isCatalogPublishedFilter = (value: string): value is CatalogPublishedFilter =>
-  value === 'published' || value === 'unpublished';
+  PUBLISHED_FILTER_VALUES.includes(value as CatalogPublishedFilter);
 
 export const GLOBAL_TENANT_VALUE = 'shared';
 

@@ -123,9 +123,12 @@ func (i *Ingest) Handle(ctx context.Context, topic string, body []byte) (Outcome
 
 	// Step 3: Process fanout for notification inbox.
 	if result == intent.Pending {
-		rec, err := i.intents.Get(ctx, accepted.Tenant, accepted.Source, accepted.ID)
+		rec, ok, err := i.intents.Get(ctx, accepted.Tenant, accepted.Source, accepted.ID)
 		if err != nil {
 			return 0, fmt.Errorf("load pending intent: %w", err)
+		}
+		if !ok {
+			return 0, fmt.Errorf("load pending intent: %w", intent.ErrNotFound)
 		}
 		stored, err := rec.ToAccepted()
 		if err != nil {

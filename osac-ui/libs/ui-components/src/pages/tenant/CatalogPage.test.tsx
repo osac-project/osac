@@ -496,7 +496,7 @@ describe('CatalogPage', () => {
     expect(screen.queryByRole('menuitem', { name: 'Edit' })).not.toBeInTheDocument();
   });
 
-  it('keeps type filter toggles in the DOM when catalog queries return 401', async () => {
+  it('keeps type filter tabs in the DOM when catalog queries return 401', async () => {
     renderCatalogPage();
 
     await waitFor(() => {
@@ -504,9 +504,6 @@ describe('CatalogPage', () => {
     });
 
     expect(catalogResourceTypeTabs()).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: 'Filter catalog by publication status' }),
-    ).toBeInTheDocument();
     expect(catalogTypeTab(catalogTypeTabName[ServiceTier.VMAAS])).toBeInTheDocument();
     expect(catalogTypeTab(catalogTypeTabName[ServiceTier.CAAS])).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Filter catalog by keyword' })).toBeInTheDocument();
@@ -736,7 +733,7 @@ describe('CatalogPage', () => {
       'pf-m-secondary',
     );
 
-    await user.click(screen.getByRole('button', { name: 'Filter catalog by publication status' }));
+    await user.click(screen.getByRole('button', { name: /^Publication status/ }));
     await user.click(screen.getByRole('option', { name: 'Unpublished' }));
 
     await waitFor(() => {
@@ -744,7 +741,7 @@ describe('CatalogPage', () => {
     });
     expect(screen.queryByText(vmCatalogItem.metadata?.name ?? '')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Filter catalog by publication status' }));
+    await user.click(screen.getByRole('button', { name: /^Publication status/ }));
     await user.click(screen.getByRole('option', { name: 'Published' }));
 
     await waitFor(() => {
@@ -752,8 +749,7 @@ describe('CatalogPage', () => {
     });
     expect(screen.queryByText(unpublishedVmItem.metadata?.name ?? '')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Filter catalog by publication status' }));
-    await user.click(screen.getByRole('option', { name: 'All publish states' }));
+    await user.click(screen.getByRole('button', { name: 'Close Published' }));
 
     await waitFor(() => {
       expect(screen.getByText(vmCatalogItem.metadata?.name ?? '')).toBeInTheDocument();
@@ -951,14 +947,13 @@ describe('CatalogPage', () => {
       'aria-selected',
       'true',
     );
-    expect(
-      screen.getByRole('button', { name: 'Filter catalog by publication status' }),
-    ).toHaveTextContent('Unpublished');
+    expect(screen.getByRole('button', { name: 'Publication status 1' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Filter catalog by keyword' })).toHaveValue(
       'no-such-item',
     );
 
-    await user.click(screen.getByRole('button', { name: 'Clear all filters' }));
+    const clearFiltersButtons = screen.getAllByRole('button', { name: 'Clear all filters' });
+    await user.click(clearFiltersButtons[0]);
 
     // Clearing the filters keeps the route-selected kind; only the publish and
     // search filters are reset.
@@ -970,9 +965,7 @@ describe('CatalogPage', () => {
       'aria-selected',
       'true',
     );
-    expect(
-      screen.getByRole('button', { name: 'Filter catalog by publication status' }),
-    ).toHaveTextContent('All publish states');
+    expect(screen.getByRole('button', { name: 'Publication status' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Filter catalog by keyword' })).toHaveValue('');
     // Only the filter params are removed; unrelated params must survive.
     expect(screen.getByTestId('location-search')).toHaveTextContent('?keep=1');

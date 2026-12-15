@@ -25,8 +25,6 @@ import (
 	. "github.com/onsi/ginkgo/v2" //nolint:revive,staticcheck
 	. "github.com/onsi/gomega"    //nolint:revive,staticcheck
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-
-	"github.com/osac-project/osac/osac-operator/test/testhelpers"
 )
 
 // The installer's DNS publisher Service admission policy (osac chart,
@@ -79,14 +77,68 @@ func dnsService(ns, name string, labels map[string]string) *unstructured.Unstruc
 	return obj
 }
 
-// dnsGetService reads a Service in ns.
+// dnsGetService reads a Service in ns through the deadline-bounded kubectl
+// helper.
 func dnsGetService(ns, name string) (*unstructured.Unstructured, error) {
-	return testhelpers.Get(ns, "services", name)
+	output, err := kubectl("", "get", "service", name, "-n", ns, "-o", "json")
+	if err != nil {
+		return nil, err
+	}
+	obj := &unstructured.Unstructured{}
+	if err := obj.UnmarshalJSON([]byte(output)); err != nil {
+		return nil, err
+	}
+	return obj, nil
 }
 
-// dnsServiceAbsent reports whether a Service in ns no longer exists.
+// dnsServiceAbsent reports whether a Service in ns no longer exists, without
+// treating NotFound as an error.
 func dnsServiceAbsent(ns, name string) (bool, error) {
-	return testhelpers.Absent(ns, "services", name)
+	output, err := kubectl("", "get", "service", name, "-n", ns,
+		"--ignore-not-found", "-o", "name")
+	if err != nil {
+		return false, err
+	}
+	return len(strings.TrimSpace(output)) == 0, nil
+}
+
+// dnsGetExternalIP reads an ExternalIP CR in ns through the deadline-bounded
+// kubectl helper.
+func dnsGetExternalIP(ns, name string) (*unstructured.Unstructured, error) {
+	output, err := kubectl("", "get", resourceOf("ExternalIP"), name, "-n", ns, "-o", "json")
+	if err != nil {
+		return nil, err
+	}
+	obj := &unstructured.Unstructured{}
+	if err := obj.UnmarshalJSON([]byte(output)); err != nil {
+		return nil, err
+	}
+	return obj, nil
+}
+
+// dnsStatusConditionType returns the type of the first status condition of
+// a Service, or "" when it has none.
+func dnsStatusConditionType(obj *unstructured.Unstructured) string {
+	conditions, _, err := unstructured.NestedSlice(obj.Object, "status", "conditions")
+	if err != nil || len(conditions) == 0 {
+		return ""
+	}
+	condition, ok := conditions[0].(map[string]any)
+	if !ok {
+		return ""
+	}
+	conditionType, _ := condition["type"].(string)
+	return conditionType
+}
+
+// dnsExternalIPAbsent reports whether an ExternalIP CR in ns is gone.
+func dnsExternalIPAbsent(ns, name string) (bool, error) {
+	output, err := kubectl("", "get", resourceOf("ExternalIP"), name, "-n", ns,
+		"--ignore-not-found", "-o", "name")
+	if err != nil {
+		return false, err
+	}
+	return len(strings.TrimSpace(output)) == 0, nil
 }
 
 // expectDNSDenied requires a denial that names the DNS policy and its
@@ -128,7 +180,8 @@ func dnsReplace(identity string, obj *unstructured.Unstructured) (string, error)
 }
 
 // dnsRBAC builds a Role and RoleBinding that bind the fixture Service
-// verbs to the given service accounts in ns.
+// verbs to the given service accounts in ns. The status subresource is
+// included because the Service status strategy persists label changes.
 func dnsRBAC(binding, ns string, subjects ...[2]string) string {
 	role := `apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -139,6 +192,9 @@ rules:
 - apiGroups: [""]
   resources: ["services"]
   verbs: ["get", "create", "update", "patch", "delete"]
+- apiGroups: [""]
+  resources: ["services/status"]
+  verbs: ["get", "update", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -172,8 +228,9 @@ func grantDNSFixtureWrites(ns, writer, operator string) {
 	)
 	output, err := kubectl(rbac, "apply", "-f", "-")
 	Expect(err).NotTo(HaveOccurred(), output)
-	DeferCleanup(func(manifest string) {
-		_, _ = kubectl(manifest, "delete", "-f", "-", "--ignore-not-found")
+	DeferCleanup(func(manifest string) error {
+		_, err := kubectl(manifest, "delete", "-f", "-", "--ignore-not-found")
+		return err
 	}, rbac)
 }
 
@@ -226,11 +283,13 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 				g.Expect(found).To(BeTrue(), "the policy status must report observedGeneration")
 				g.Expect(observed).To(Equal(generation), "the policy status must catch up with its generation")
 			}, time.Minute, time.Second).Should(Succeed())
-			if warnings, found, _ := unstructured.NestedSlice(policy.Object,
-				"status", "typeChecking", "expressionWarnings"); found {
+			if warnings, found, err := unstructured.NestedSlice(policy.Object,
+				"status", "typeChecking", "expressionWarnings"); err != nil {
+				Fail("failed to decode status.typeChecking.expressionWarnings: " + err.Error())
+			} else if found {
 				Expect(warnings).To(BeEmpty(), "the DNS admission policy must type-check without warnings")
 			} else {
-				_, _ = fmt.Fprintf(GinkgoWriter, "status.typeChecking not reported by this API server\n")
+				fmt.Fprintf(GinkgoWriter, "status.typeChecking not reported by this API server\n")
 			}
 
 			By("creating two temporary namespaces outside the release namespace")
@@ -241,11 +300,12 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 			for _, ns := range nss {
 				output, err := kubectl("", "create", "namespace", ns)
 				Expect(err).NotTo(HaveOccurred(), output)
-				DeferCleanup(func(namespace string) {
+				DeferCleanup(func(namespace string) error {
 					// Never the release namespace: the per-object and RBAC
 					// cleanups above have removed every selected Service, so
 					// the namespace controller only deletes ordinary content.
-					_, _ = kubectl("", "delete", "namespace", namespace, "--ignore-not-found", "--wait=false")
+					_, err := kubectl("", "delete", "namespace", namespace, "--ignore-not-found", "--wait=false")
+					return err
 				}, ns)
 			}
 
@@ -265,33 +325,50 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 				gcRBAC := dnsRBAC("dns-it-gc", ns, [2]string{"generic-garbage-collector", "kube-system"})
 				output, err := kubectl(gcRBAC, "apply", "-f", "-")
 				Expect(err).NotTo(HaveOccurred(), output)
-				DeferCleanup(func(manifest string) {
-					_, _ = kubectl(manifest, "delete", "-f", "-", "--ignore-not-found")
+				DeferCleanup(func(manifest string) error {
+					_, err := kubectl(manifest, "delete", "-f", "-", "--ignore-not-found")
+					return err
 				}, gcRBAC)
 			}
 			shadowRBAC := dnsRBAC("dns-it-shadow", nss[1], [2]string{operatorSA, nss[1]})
 			output, err = kubectl(shadowRBAC, "apply", "-f", "-")
 			Expect(err).NotTo(HaveOccurred(), output)
-			DeferCleanup(func(manifest string) {
-				_, _ = kubectl(manifest, "delete", "-f", "-", "--ignore-not-found")
+			DeferCleanup(func(manifest string) error {
+				_, err := kubectl(manifest, "delete", "-f", "-", "--ignore-not-found")
+				return err
 			}, shadowRBAC)
 
-			By("verifying RBAC grants for every identity before any write")
+			By("waiting until the authorizer observes every fixture grant before any write")
+			// A successful apply does not mean the RBAC authorizer has
+			// observed the binding: it reads through informer-backed
+			// listers, so poll instead of asserting once.
 			for _, ns := range nss {
-				for _, verb := range []string{"get", "create", "update", "patch", "delete"} {
-					for _, identity := range []string{writer, operator} {
-						allowed, reason := subjectAccessReview(identity, ns, "", "services", "", verb)
-						Expect(allowed).To(BeTrue(), "%s must be allowed to %s services in %s: %s", identity, verb, ns, reason)
-					}
-				}
-				for _, verb := range []string{"create", "update", "delete"} {
-					allowed, reason := subjectAccessReview(gcIdentity, ns, "", "services", "", verb)
-					Expect(allowed).To(BeTrue(), "the garbage collector must be allowed to %s services in %s: %s", verb, ns, reason)
+				for _, grant := range []struct {
+					identity, subresource, verb string
+				}{
+					{writer, "", "get"}, {writer, "", "create"}, {writer, "", "update"},
+					{writer, "", "patch"}, {writer, "", "delete"}, {writer, "status", "update"},
+					{writer, "status", "patch"},
+					{operator, "", "get"}, {operator, "", "create"}, {operator, "", "update"},
+					{operator, "", "patch"}, {operator, "", "delete"}, {operator, "status", "update"},
+					{operator, "status", "patch"},
+					{gcIdentity, "", "create"}, {gcIdentity, "", "update"}, {gcIdentity, "", "delete"},
+				} {
+					grant := grant
+					Eventually(func(g Gomega) {
+						allowed, reason := subjectAccessReview(grant.identity, ns, "",
+							"services", grant.subresource, grant.verb)
+						g.Expect(allowed).To(BeTrue(),
+							"%s must be allowed to %s services/%s in %s: %s",
+							grant.identity, grant.verb, grant.subresource, ns, reason)
+					}, time.Minute, time.Second).Should(Succeed())
 				}
 			}
-			allowed, reason := subjectAccessReview(shadow, nss[1], "", "services", "", "create")
-			Expect(allowed).To(BeTrue(),
-				"the shadow service account must be allowed to create services in %s: %s", nss[1], reason)
+			Eventually(func(g Gomega) {
+				allowed, reason := subjectAccessReview(shadow, nss[1], "", "services", "", "create")
+				g.Expect(allowed).To(BeTrue(),
+					"the shadow service account must be allowed to create services in %s: %s", nss[1], reason)
+			}, time.Minute, time.Second).Should(Succeed())
 
 			By("waiting until the policy denies a selected dry-run create in both namespaces")
 			for _, ns := range nss {
@@ -312,20 +389,31 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 				ordinary := dnsService(ns, "dns-it-ordinary-"+sfx, nil)
 				output, err := createAs(writer, ordinary)
 				expectAllowed(output, err, "the writer's unlabelled create in "+ns)
-				DeferCleanup(func(namespace, name string) {
-					_, _ = kubectl("", "delete", "service", name, "-n", namespace, "--ignore-not-found")
+				DeferCleanup(func(namespace, name string) error {
+					_, err := kubectl("", "delete", "service", name, "-n", namespace, "--ignore-not-found")
+					return err
 				}, ns, ordinary.GetName())
 
 				unrelated := dnsService(ns, "dns-it-unrelated-"+sfx, map[string]string{"app": "dns-it"})
 				output, err = createAs(writer, unrelated)
 				expectAllowed(output, err, "the writer's unrelated-label create in "+ns)
-				DeferCleanup(func(namespace, name string) {
-					_, _ = kubectl("", "delete", "service", name, "-n", namespace, "--ignore-not-found")
+				DeferCleanup(func(namespace, name string) error {
+					_, err := kubectl("", "delete", "service", name, "-n", namespace, "--ignore-not-found")
+					return err
 				}, ns, unrelated.GetName())
 
 				output, err = dnsPatch(writer, ns, ordinary.GetName(), "merge",
 					fmt.Sprintf(`{"metadata":{"annotations":{"it":"%s"}}}`, sfx))
 				expectAllowed(output, err, "the writer's annotation patch on an ordinary Service in "+ns)
+
+				output, err = dnsPatch(writer, ns, ordinary.GetName(), "merge",
+					`{"status":{"conditions":[{"type":"ItStatus","status":"True","reason":"It"}]}}`,
+					"--subresource=status")
+				expectAllowed(output, err, "the writer's status write on an ordinary Service in "+ns)
+				stored, err := dnsGetService(ns, ordinary.GetName())
+				Expect(err).NotTo(HaveOccurred())
+				Expect(dnsStatusConditionType(stored)).To(Equal("ItStatus"),
+					"the ordinary status write must persist")
 
 				output, err = dnsDelete(writer, ns, unrelated.GetName())
 				expectAllowed(output, err, "the writer's delete of an ordinary Service in "+ns)
@@ -359,8 +447,9 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 				}}
 				output, err = createAs("", cm)
 				expectAllowed(output, err, "the fixture owner ConfigMap create in "+ns)
-				DeferCleanup(func(namespace, name string) {
-					_, _ = kubectl("", "delete", "configmap", name, "-n", namespace, "--ignore-not-found")
+				DeferCleanup(func(namespace, name string) error {
+					_, err := kubectl("", "delete", "configmap", name, "-n", namespace, "--ignore-not-found")
+					return err
 				}, ns, cm.GetName())
 				created := &unstructured.Unstructured{}
 				Expect(created.UnmarshalJSON([]byte(output))).To(Succeed())
@@ -383,8 +472,9 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 				protected := dnsService(ns, protectedName, map[string]string{dnsPublisherLabel: "publisher-a"})
 				output, err = createAs(operator, protected)
 				expectAllowed(output, err, "the operator's selected create in "+ns)
-				DeferCleanup(func(namespace, name string) {
-					_, _ = dnsDelete(operator, namespace, name, "--ignore-not-found")
+				DeferCleanup(func(namespace, name string) error {
+					_, err := dnsDelete(operator, namespace, name, "--ignore-not-found")
+					return err
 				}, ns, protectedName)
 				Expect(created.UnmarshalJSON([]byte(output))).To(Succeed())
 				protectedUID := created.GetUID()
@@ -402,6 +492,8 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 						"a denied mutation must not change the hostname annotation")
 					Expect(target).To(Equal("192.0.2.10"),
 						"a denied mutation must not change the target annotation")
+					Expect(dnsStatusConditionType(obj)).To(BeEmpty(),
+						"a denied mutation must not change the protected Service's status")
 					Expect(obj.GetDeletionTimestamp()).To(BeNil(), "a denied delete must not mark the protected Service")
 				}
 
@@ -427,6 +519,26 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 					{"the whole label map replaced", func() (string, error) {
 						return dnsPatch(writer, ns, protectedName, "json",
 							`[{"op":"replace","path":"/metadata/labels","value":{"app":"writer"}}]`)
+					}},
+					{"the reserved key added to an ordinary Service through the status subresource", func() (string, error) {
+						return dnsPatch(writer, ns, ordinary.GetName(), "merge",
+							fmt.Sprintf(`{"metadata":{"labels":{"%s":"writer"}}}`, dnsPublisherLabel),
+							"--subresource=status")
+					}},
+					{"the publisher value changed through the status subresource", func() (string, error) {
+						return dnsPatch(writer, ns, protectedName, "merge",
+							fmt.Sprintf(`{"metadata":{"labels":{"%s":"publisher-b"}}}`, dnsPublisherLabel),
+							"--subresource=status")
+					}},
+					{"the reserved key removed through the status subresource", func() (string, error) {
+						return dnsPatch(writer, ns, protectedName, "merge",
+							fmt.Sprintf(`{"metadata":{"labels":{"%s":null}}}`, dnsPublisherLabel),
+							"--subresource=status")
+					}},
+					{"the protected Service's status written through the status subresource", func() (string, error) {
+						return dnsPatch(writer, ns, protectedName, "merge",
+							`{"status":{"conditions":[{"type":"ItStatus","status":"True","reason":"It"}]}}`,
+							"--subresource=status")
 					}},
 					{"the hostname annotation changed", func() (string, error) {
 						return dnsPatch(writer, ns, protectedName, "merge",
@@ -466,8 +578,9 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 				name := "dns-it-operator-" + sfx
 				output, err := createAs(operator, dnsService(ns, name, map[string]string{dnsPublisherLabel: "publisher-a"}))
 				expectAllowed(output, err, "the operator's selected create in "+ns)
-				DeferCleanup(func(namespace, svc string) {
-					_, _ = dnsDelete(operator, namespace, svc, "--ignore-not-found")
+				DeferCleanup(func(namespace, svc string) error {
+					_, err := dnsDelete(operator, namespace, svc, "--ignore-not-found")
+					return err
 				}, ns, name)
 
 				output, err = dnsPatch(operator, ns, name, "merge",
@@ -481,6 +594,19 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 				output, err = dnsPatch(operator, ns, name, "merge",
 					fmt.Sprintf(`{"metadata":{"labels":{"%s":"publisher-b"}}}`, dnsPublisherLabel))
 				expectAllowed(output, err, "the operator's label exchange in "+ns)
+				patched, err = dnsGetService(ns, name)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(patched.GetLabels()[dnsPublisherLabel]).To(Equal("publisher-b"),
+					"the label exchange must store the new publisher value")
+
+				output, err = dnsPatch(operator, ns, name, "merge",
+					`{"status":{"conditions":[{"type":"OperatorStatus","status":"True","reason":"It"}]}}`,
+					"--subresource=status")
+				expectAllowed(output, err, "the operator's status write in "+ns)
+				patched, err = dnsGetService(ns, name)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(dnsStatusConditionType(patched)).To(Equal("OperatorStatus"),
+					"the operator's status write must persist")
 				output, err = dnsPatch(operator, ns, name, "merge",
 					fmt.Sprintf(`{"metadata":{"labels":{"%s":null}}}`, dnsPublisherLabel))
 				expectAllowed(output, err, "the operator's label removal in "+ns)
@@ -522,8 +648,9 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 				unowned := "dns-it-gc-" + sfx
 				output, err = createAs(operator, dnsService(ns, unowned, map[string]string{dnsPublisherLabel: "publisher-a"}))
 				expectAllowed(output, err, "the operator's unowned selected create in "+ns)
-				DeferCleanup(func(namespace, svc string) {
-					_, _ = dnsDelete(operator, namespace, svc, "--ignore-not-found")
+				DeferCleanup(func(namespace, svc string) error {
+					_, err := dnsDelete(operator, namespace, svc, "--ignore-not-found")
+					return err
 				}, ns, unowned)
 
 				output, err = createAs(gcIdentity,
@@ -553,11 +680,12 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 			parent.SetNamespace(ns)
 			output, err := createAs("", parent)
 			expectAllowed(output, err, "the fixture admin's ExternalIP create")
-			DeferCleanup(func(namespace, name string) {
-				_, _ = kubectl("", "delete", resourceOf("ExternalIP"), name,
+			DeferCleanup(func(namespace, name string) error {
+				_, err := kubectl("", "delete", resourceOf("ExternalIP"), name,
 					"-n", namespace, "--ignore-not-found", "--wait=false")
+				return err
 			}, ns, eipName)
-			storedParent, err := testhelpers.Get(ns, resourceOf("ExternalIP"), eipName)
+			storedParent, err := dnsGetExternalIP(ns, eipName)
 			Expect(err).NotTo(HaveOccurred(), "the stored parent must be readable")
 			parentUID := storedParent.GetUID()
 			Expect(parentUID).NotTo(BeEmpty())
@@ -580,8 +708,9 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 			for _, name := range []string{explicitChild, collectedChild} {
 				output, err = createAs(operator, ownedChild(name))
 				expectAllowed(output, err, "the operator's owned child create in "+ns)
-				DeferCleanup(func(namespace, svc string) {
-					_, _ = dnsDelete(operator, namespace, svc, "--ignore-not-found")
+				DeferCleanup(func(namespace, svc string) error {
+					_, err := dnsDelete(operator, namespace, svc, "--ignore-not-found")
+					return err
 				}, ns, name)
 				stored, err := dnsGetService(ns, name)
 				Expect(err).NotTo(HaveOccurred())
@@ -599,8 +728,9 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 			unownedCtl := "dns-it-gcctl-" + sfx
 			output, err = createAs(operator, dnsService(ns, unownedCtl, selected))
 			expectAllowed(output, err, "the operator's unowned control create in "+ns)
-			DeferCleanup(func(namespace, svc string) {
-				_, _ = dnsDelete(operator, namespace, svc, "--ignore-not-found")
+			DeferCleanup(func(namespace, svc string) error {
+				_, err := dnsDelete(operator, namespace, svc, "--ignore-not-found")
+				return err
 			}, ns, unownedCtl)
 			storedCtl, err := dnsGetService(ns, unownedCtl)
 			Expect(err).NotTo(HaveOccurred())
@@ -619,7 +749,7 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 			gone, err := dnsServiceAbsent(ns, explicitChild)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(gone).To(BeTrue())
-			_, err = testhelpers.Get(ns, resourceOf("ExternalIP"), eipName)
+			_, err = dnsGetExternalIP(ns, eipName)
 			Expect(err).NotTo(HaveOccurred(), "the parent must survive an explicit child delete")
 
 			By("denying the garbage collector a selected child with a wrong-kind owner")
@@ -631,8 +761,9 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 			}}
 			output, err = createAs("", cm)
 			expectAllowed(output, err, "the wrong-owner ConfigMap create in "+ns)
-			DeferCleanup(func(namespace, name string) {
-				_, _ = kubectl("", "delete", "configmap", name, "-n", namespace, "--ignore-not-found")
+			DeferCleanup(func(namespace, name string) error {
+				_, err := kubectl("", "delete", "configmap", name, "-n", namespace, "--ignore-not-found")
+				return err
 			}, ns, cm.GetName())
 			createdCM := &unstructured.Unstructured{}
 			Expect(createdCM.UnmarshalJSON([]byte(output))).To(Succeed())
@@ -646,8 +777,9 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 			}}
 			output, err = createAs(operator, wrongKind)
 			expectAllowed(output, err, "the operator's wrong-kind-owner child create in "+ns)
-			DeferCleanup(func(namespace, svc string) {
-				_, _ = dnsDelete(operator, namespace, svc, "--ignore-not-found")
+			DeferCleanup(func(namespace, svc string) error {
+				_, err := dnsDelete(operator, namespace, svc, "--ignore-not-found")
+				return err
 			}, ns, wrongKind.GetName())
 			output, err = dnsDelete(gcIdentity, ns, wrongKind.GetName(), "--dry-run=server")
 			expectDNSDenied(output, err, "the garbage collector's delete of a wrong-kind-owned child")
@@ -665,7 +797,7 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 			}, readyTimeout, time.Second).Should(Succeed(),
 				"the owned child was not garbage-collected; check the generic-garbage-collector "+
 					"identity and admission evidence before adding any fallback account")
-			gone, err = testhelpers.Absent(ns, resourceOf("ExternalIP"), eipName)
+			gone, err = dnsExternalIPAbsent(ns, eipName)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(gone).To(BeTrue(), "the parent must be gone after background deletion")
 

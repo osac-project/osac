@@ -678,7 +678,7 @@ class ManifestsTest(unittest.TestCase):
                     in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding")
                     and doc["metadata"]["name"] == "osac-osac-dns-services"
                 ]
-                self.assertEqual(len(pairs) == 2, expected)
+                self.assertEqual(len(pairs), 2 if expected else 0)
                 if not expected:
                     continue
                 policy = find(docs, "ValidatingAdmissionPolicy", "osac-osac-dns-services")
@@ -692,7 +692,10 @@ class ManifestsTest(unittest.TestCase):
                             "apiGroups": [""],
                             "apiVersions": ["v1"],
                             "operations": ["CREATE", "UPDATE", "DELETE"],
-                            "resources": ["services"],
+                            # The Service status strategy restores spec but
+                            # persists label changes, so the status
+                            # subresource must be protected too.
+                            "resources": ["services", "services/status"],
                         }
                     ],
                 )
@@ -708,6 +711,12 @@ class ManifestsTest(unittest.TestCase):
                 self.assertIn("variables.newSelected", expression)
                 self.assertIn("variables.isOperator", expression)
                 self.assertIn("variables.gcDelete", expression)
+                variables = {v["name"]: v["expression"] for v in policy["spec"]["variables"]}
+                # The reserved key itself must stay pinned in the always-run
+                # render contract: a rename here would otherwise only be
+                # caught by the opt-in live suite.
+                for selected in ("oldSelected", "newSelected"):
+                    self.assertIn("'osac.openshift.io/dns-publisher'", variables[selected])
                 self.assertEqual(binding["spec"]["policyName"], policy["metadata"]["name"])
                 self.assertEqual(binding["spec"]["validationActions"], ["Deny"])
                 match_resources = binding["spec"].get("matchResources", {})
@@ -758,6 +767,8 @@ class ManifestsTest(unittest.TestCase):
                 self.assertIn(
                     '"system:serviceaccount:kube-system:generic-garbage-collector"', gc
                 )
+                self.assertIn("'osac.openshift.io/v1alpha1'", gc)
+                self.assertIn("'ExternalIP'", gc)
                 gc_variables = {v["name"] for v in policy["spec"]["variables"]}
                 self.assertEqual(
                     gc_variables,

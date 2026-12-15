@@ -758,7 +758,9 @@ binding selects no namespace or object, so the protection applies to
 Services in every namespace of the cluster. The OSAC operator does not yet
 create or consume these Services; the policy is a reservation ahead of
 publisher activation. Installs with `operator.enabled=false` render no
-policy and trust no writer for this label.
+policy: ordinary Kubernetes authorization then governs every Service
+write, the reserved label is unprotected, and publisher activation must
+stay prohibited until the operator and its policy are installed.
 
 Before activating anything that relies on the reserved label, verify that
 the API server enforces the policy. Run this probe as an identity that may
@@ -767,7 +769,7 @@ for example your own administrator identity (working directory: anywhere
 with `kubectl` access to the hub cluster):
 
 ```bash
-kubectl create -n "$NS" -f - <<'EOF'
+kubectl create --dry-run=server -n "$NS" -f - <<'EOF'
 apiVersion: v1
 kind: Service
 metadata:
@@ -785,9 +787,10 @@ EOF
 The request must fail with the message `OSAC protects DNS publisher
 Services`. An RBAC `cannot create services` error instead means the
 identity lacked permission and enforcement was not verified — rerun the
-probe with a permitted identity. If the create succeeds, the policy is not
-enforced and no publisher may be activated. A rejected create leaves
-nothing behind, so the probe needs no cleanup.
+probe with a permitted identity. If the create is accepted, the policy is
+not enforced and no publisher may be activated. The server-side dry run
+exercises admission without persisting the Service on either outcome, so
+the probe leaves nothing behind even when enforcement is missing.
 
 If another component publishes Services with a label filter that could
 overlap the reserved label, exclude it before activation. Append to that
@@ -808,8 +811,11 @@ Drain them first — delete them through the OSAC operator's service account
 or remove the reserved label from every affected Service as that same
 identity; the policy denies the label change to every other writer while
 it is active — because once the policy is
-gone, arbitrary writers can modify publication sources, and re-enabling the
-policy will deny any labeled Service another identity has touched. Two OSAC
+gone, arbitrary writers can modify publication sources. The policy
+evaluates requests, not history: changes made to labeled Services while
+enforcement was off remain in place after it is re-enabled, so audit any
+labeled object that changed in the meantime before relying on it again.
+Two OSAC
 releases with different operator identities would also deny each other's
 writes; run a single controlling release per hub cluster.
 
@@ -819,7 +825,14 @@ cleanly when each such Service carries a controller owner reference to its
 tears down. The OSAC operator does not create these Services yet, so this
 is a precondition for whatever provisions them; an unowned labeled Service
 would block the namespace in Terminating until the label is removed as the
-operator's service account.
+operator's service account. Drain the labeled Services before deleting the
+namespace unless you have verified that the hub's kube-controller-manager
+issues garbage-collector deletes under the
+`system:serviceaccount:kube-system:generic-garbage-collector` identity
+(per-controller service account credentials, as on Kind and OpenShift);
+distributions that share one identity across controllers cannot complete
+the cascade. The operator integration test proves the parent-deletion
+cascade on Kind, not namespace teardown.
 
 `my-infra-values.yaml` configures `osac-deps` and `osac-infra`; see
 [Phase-1 Parameters](#phase-1-parameters) below. For Phase 2,

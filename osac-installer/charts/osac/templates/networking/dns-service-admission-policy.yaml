@@ -1,13 +1,18 @@
 {{- if .Values.operator.enabled }}
 {{/*
 Reserves the osac.openshift.io/dns-publisher Service label: only the OSAC
-operator may create or modify Services carrying the key, and only the
-garbage collector may delete an owned one (OSAC-9095). Key presence
+operator's service account may create, modify or delete Services carrying
+the key (explicit withdrawal included), and the Kubernetes garbage collector
+may additionally delete a Service that is owned by an ExternalIP when its
+parent disappears (OSAC-9095). Key presence
 protects every value, including empty or unknown values, and both the old
 and new label sets are checked so adding, changing or removing the key
-cannot evade admission. The binding selects no namespace or object: the
-policy applies to Services in every watched namespace. Gated on
-operator.enabled because without the operator there is no trusted writer.
+cannot evade admission. The status subresource is matched too, because the
+Service status strategy restores spec but persists label and annotation
+changes. The binding selects no namespace or object: the policy applies to
+Services in every watched namespace. Gated on operator.enabled because
+without the operator there is no trusted writer; installs that disable the
+operator install no policy and leave the reserved label unprotected.
 */}}
 {{- $ns := .Release.Namespace }}
 {{- $operator := printf "system:serviceaccount:%s:%s" $ns (include "osac.operatorServiceAccountName" .) }}
@@ -24,7 +29,7 @@ spec:
     - apiGroups: [""]
       apiVersions: ["v1"]
       operations: ["CREATE", "UPDATE", "DELETE"]
-      resources: ["services"]
+      resources: ["services", "services/status"]
   variables:
   - name: oldSelected
     expression: >-

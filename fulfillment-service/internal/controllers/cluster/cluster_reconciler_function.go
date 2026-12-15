@@ -230,10 +230,12 @@ func (t *task) update(ctx context.Context) error {
 		return err
 	}
 
-	// Do nothing if the cluster is in a terminal failure state. For both progressing and ready
-	// clusters we need to sync the spec to the ClusterOrder, as the user may update node set
-	// sizes on a ready cluster.
+	// Failed clusters can still repair name activity, but must not create or
+	// update an order. Only progressing and ready clusters sync the spec.
 	state := t.cluster.GetStatus().GetState()
+	if state == privatev1.ClusterState_CLUSTER_STATE_FAILED {
+		return t.syncFailedClusterOrderNameActivity(ctx)
+	}
 	if state != privatev1.ClusterState_CLUSTER_STATE_PROGRESSING &&
 		state != privatev1.ClusterState_CLUSTER_STATE_READY {
 		return nil
@@ -411,6 +413,24 @@ func (t *task) update(ctx context.Context) error {
 	}
 
 	return err
+}
+
+func (t *task) syncFailedClusterOrderNameActivity(ctx context.Context) error {
+	if t.r.recordOrderActivity == nil || t.cluster.GetStatus().GetHub() == "" {
+		return nil
+	}
+	if err := t.getHub(ctx); err != nil {
+		if errors.Is(err, controllers.ErrHubNotFound) {
+			// A decommissioned hub is not proof that its order was deleted.
+			return nil
+		}
+		return err
+	}
+	order, err := t.getKubeObject(ctx)
+	if err != nil {
+		return err
+	}
+	return t.syncOrderNameActivity(ctx, order)
 }
 
 func setUpgradeAttemptAnnotations(values map[string]string, status *privatev1.ClusterStatus) {

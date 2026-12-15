@@ -55,6 +55,7 @@ const getAdminNav = (t: TFunction): NavRow[] => [
     children: [
       { kind: 'link', id: 'tenant', label: t('Tenants'), path: '/admin/tenants' },
       { kind: 'link', id: 'quotas', label: t('Quotas'), path: '/admin/quotas' },
+      { kind: 'link', id: 'notifications', label: t('Notifications'), path: '/admin/notifications' },
       { kind: 'link', id: 'billing', label: t('Billing'), path: '/admin/billing' },
     ],
   },
@@ -121,7 +122,10 @@ const getTenantAdminNav = (t: TFunction): NavRow[] => [
     kind: 'section',
     id: 'nav-administration',
     label: t('Administration'),
-    children: [{ kind: 'link', id: 'quotas', label: t('Quotas'), path: '/quotas' }],
+    children: [
+      { kind: 'link', id: 'quotas', label: t('Quotas'), path: '/quotas' },
+      { kind: 'link', id: 'notifications', label: t('Notifications'), path: '/notifications' },
+    ],
   },
   getStorageNav(t),
   ...getIdpLinks(t),
@@ -253,7 +257,12 @@ export const navRowsForRole = (
     rows = getTenantAdminNav(t);
   } else {
     // 'tenant-user'
-    rows = [...getBaseNav(t), getNetworkNav(t), getSecretsNav(t)];
+    rows = [
+      ...getBaseNav(t),
+      getNetworkNav(t),
+      getSecretsNav(t),
+      { kind: 'link', id: 'notifications', label: t('Notifications'), path: '/notifications' },
+    ];
   }
 
   return filterNavRowsByServices(rows, enabledServices);

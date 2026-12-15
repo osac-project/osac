@@ -162,12 +162,38 @@ describe('navRowsForRole', () => {
     }
   });
 
-  it('includes Tenants, Quotas and Billing under Administration for admin role', () => {
+  it('includes Tenants, Quotas, Notifications and Billing under Administration for admin role', () => {
     expect(findSection('admin', 'nav-administration')?.children).toEqual([
       { kind: 'link', id: 'tenant', label: 'Tenants', path: '/admin/tenants' },
       { kind: 'link', id: 'quotas', label: 'Quotas', path: '/admin/quotas' },
+      { kind: 'link', id: 'notifications', label: 'Notifications', path: '/admin/notifications' },
       { kind: 'link', id: 'billing', label: 'Billing', path: '/admin/billing' },
     ]);
+  });
+
+  it('includes Notifications under Administration for tenant-admin role, after Quotas', () => {
+    expect(findSection('tenant-admin', 'nav-administration')?.children).toEqual([
+      { kind: 'link', id: 'quotas', label: 'Quotas', path: '/quotas' },
+      { kind: 'link', id: 'notifications', label: 'Notifications', path: '/notifications' },
+    ]);
+  });
+
+  it('appends Notifications at the end of the tenant-user rows, after Secrets', () => {
+    const rows = navRowsForRole('tenant-user', tIdentity, allServices);
+    const last = rows[rows.length - 1];
+
+    expect(last).toEqual({
+      kind: 'link',
+      id: 'notifications',
+      label: 'Notifications',
+      path: '/notifications',
+    });
+    expect(findLink('tenant-user', 'secrets')).toBeDefined();
+  });
+
+  it('does not give Notifications to tenant-idp-manager', () => {
+    expect(findLink('tenant-idp-manager', 'notifications')).toBeUndefined();
+    expect(findSection('tenant-idp-manager', 'nav-administration')).toBeUndefined();
   });
 
   it('Infrastructure section shows up only for admin role and contains instance types, bare metal instance types, and disk images', () => {

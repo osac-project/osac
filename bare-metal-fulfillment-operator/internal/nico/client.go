@@ -29,6 +29,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -189,7 +190,6 @@ type Client struct {
 	http        *http.Client
 	cfg         Config
 	machineAPI  *sdk.MachineAPIService
-	trayAPI     *sdk.TrayAPIService
 	instanceAPI *sdk.InstanceAPIService
 	providerAPI *sdk.InfrastructureProviderAPIService
 
@@ -260,7 +260,6 @@ func New(cfg Config) (*Client, error) {
 		http:        httpClient,
 		cfg:         cfg,
 		machineAPI:  api.MachineAPI,
-		trayAPI:     api.TrayAPI,
 		instanceAPI: api.InstanceAPI,
 		providerAPI: api.InfrastructureProviderAPI,
 	}, nil
@@ -458,9 +457,24 @@ func (c *Client) MachinePowerControl(ctx context.Context, providerOrg, machineID
 	return nil
 }
 
+// trayPower is the subset of the documented tray power payload that the
+// adapter reads. The endpoint separates the live hardware observation
+// (actual) from the stored host policy (desired) and outstanding work.
+type trayPower struct {
+	Actual struct {
+		State *string `json:"state"`
+		Error *string `json:"error"`
+	} `json:"actual"`
+}
+
 // GetTrayPower returns the observed power state of the tray hosting the
 // Machine's controller hardware. The controller machine ID is the tray
-// component ID; the site is optional.
+// component ID the endpoint accepts.
+//
+// The generated SDK exposes the tray power write (PATCH) but not the read
+// (GET), so the read is a direct request to the documented endpoint:
+//
+//	GET /v2/org/{org}/nico/tray/{componentId}/power?siteId={siteId}
 func (c *Client) GetTrayPower(ctx context.Context, providerOrg, controllerMachineID, siteID string) (string, error) {
 	if controllerMachineID == "" {
 		return "", errors.New("controller machine id is required")
@@ -468,20 +482,61 @@ func (c *Client) GetTrayPower(ctx context.Context, providerOrg, controllerMachin
 	if providerOrg == "" {
 		return "", errors.New("provider org is required")
 	}
-	tray, _, err := doGET(ctx, c, func(ctx context.Context) (*sdk.Tray, *http.Response, error) {
-		request := c.trayAPI.GetTray(ctx, providerOrg, controllerMachineID)
-		if siteID != "" {
-			request = request.SiteId(siteID)
-		}
-		return request.Execute()
+	if siteID == "" {
+		return "", errors.New("site id is required")
+	}
+	power, _, err := doGET(ctx, c, func(ctx context.Context) (*trayPower, *http.Response, error) {
+		return c.getTrayPower(ctx, providerOrg, controllerMachineID, siteID)
 	})
 	if err != nil {
 		return "", err
 	}
-	if tray == nil || tray.PowerState == nil {
-		return "", errors.New("nico tray response reported no power state")
+	if power == nil || power.Actual.State == nil {
+		if power != nil && power.Actual.Error != nil {
+			return "", fmt.Errorf("nico tray power read failed: %s", *power.Actual.Error)
+		}
+		return "", errors.New("nico tray power response reported no state")
 	}
-	return *tray.PowerState, nil
+	return *power.Actual.State, nil
+}
+
+// getTrayPower performs one request against the tray power endpoint. The
+// caller supplies the OIDC token through sdk.ContextAccessToken so the shared
+// retry and token-refresh helpers apply.
+func (c *Client) getTrayPower(ctx context.Context, providerOrg, trayID, siteID string) (*trayPower, *http.Response, error) {
+	endpoint := strings.TrimRight(c.cfg.URL, "/") +
+		"/v2/org/" + url.PathEscape(providerOrg) +
+		"/nico/tray/" + url.PathEscape(trayID) + "/power"
+	query := url.Values{}
+	query.Set("siteId", siteID)
+	endpoint += "?" + query.Encode()
+
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	request.Header.Set("Accept", "application/json")
+	if token, ok := ctx.Value(sdk.ContextAccessToken).(string); ok && token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+
+	response, err := c.http.Do(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return nil, response, err
+	}
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return nil, response, decodeAPIError(response.StatusCode, body)
+	}
+	var power trayPower
+	if err := json.Unmarshal(body, &power); err != nil {
+		return nil, response, fmt.Errorf("decoding nico tray power response: %w", err)
+	}
+	return &power, response, nil
 }
 
 // GetInstance returns the Instance in the tenant org.

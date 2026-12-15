@@ -210,7 +210,7 @@ describe('InboxTable', () => {
       object: { id: 'notif-event-1', spec: { state: NotificationState.READ } },
       updateMask: { paths: ['spec.state'] },
     });
-    expect(await screen.findByText('Marked 1 as read')).toBeInTheDocument();
+    expect(await screen.findByText('Marked 1 notification as read')).toBeInTheDocument();
   });
 
   it('shows the empty state when there are no notifications', () => {

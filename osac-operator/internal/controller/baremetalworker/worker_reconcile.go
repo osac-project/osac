@@ -13,17 +13,16 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-// reconcileWorkers owns normal worker convergence. Finalization never enters
-// this flow. Stages run in dependency order and each ends at its own durable
-// boundary: observation and repair, one InfraEnv observation (object, UID and
-// current artifact evidence), existing-worker lifecycle (retirement, reservation,
-// failed cleanup), creation with lazily resolved inputs, then teardown, Agent
-// binding, NodePool replicas and summary. Creation prerequisites never gate
-// existing-worker work: a wait or error from the create stage is merged into the
-// final scheduling decision instead.
+// reconcileWorkers reconciles the requested bare-metal capacity for each
+// NodeSet in ClusterOrder.spec.nodeRequests. Each entry in
+// ClusterOrder.status.workers tracks a Fulfillment BareMetalInstance and,
+// after registration, its Assisted Installer Agent.
+//
+// A pass can save progress and return a requeue result so the next pass
+// reads the updated state.
 func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterOrder, cluster *privatev1.Cluster) (ctrl.Result, error) {
 	tenant := cluster.GetMetadata().GetTenant()
-	// One local observation supplies identity, ownership and early Agent phases.
+	// Use the same BareMetalInstance and Agent data for worker checks in this pass.
 	observed, res, err := r.observeWorkerResources(ctx, co)
 	if err != nil || !res.IsZero() {
 		return res, err
@@ -32,6 +31,8 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	// Save any changes to status.workers and requeue. The next pass uses the
+	// updated entries to decide which workers to add or remove.
 	if !workerSlicesEqual(co.Status.Workers, workers) {
 		if err := r.updateWorkerStatus(ctx, co, workers); err != nil {
 			return ctrl.Result{}, err
@@ -39,41 +40,38 @@ func (r *Reconciler) reconcileWorkers(ctx context.Context, co *v1alpha1.ClusterO
 		return workerBoundaryRequeue(), nil
 	}
 
-	// InfraEnv object, UID evidence and current artifact evidence: one observation
-	// per invocation. Creating the object, replacing stale Ready evidence or
-	// persisting a stale-worker classification is a durable boundary; a missing
-	// creation prerequisite, an unknown lookup or a foreign object is held so
-	// existing-worker work still runs.
+	// Check the InfraEnv and its discovery Ignition URL once per pass. If the
+	// check creates the InfraEnv or marks workers that used an old InfraEnv,
+	// return so the next pass reads the new state.
 	infra, infraRes, infraMutated, infraBoundaryErr := r.observeInfraEnvEvidence(ctx, co, cluster)
 	if infraBoundaryErr != nil || infraMutated {
 		return infraRes, infraBoundaryErr
 	}
 
-	// Retirement, durable reservations and failed-incarnation cleanup need no
-	// creation inputs, so a missing pull secret, ignition or disk image cannot
-	// starve them.
+	// Mark workers for scale-down and clean up failed workers before checking
+	// the inputs needed to create a BareMetalInstance.
 	lifecycleRes, err := r.reconcileWorkerLifecycle(ctx, co, tenant)
 	if err != nil || !lifecycleRes.IsZero() {
 		return lifecycleRes, err
 	}
 
-	// At most one Create for the selected due slot, with image, ignition and
-	// instance type resolved only now, from the observation made above.
+	// Send at most one BareMetalInstance Create request per pass. For a new
+	// worker, save the name in status.workers[].bareMetalInstance.name and
+	// return before sending the request.
 	creationStart := time.Now()
 	created, creationRes, creationErr := r.reconcileWorkerCreation(ctx, co, cluster, observed, infra, infraRes)
 	if created {
 		return creationRes, creationErr
 	}
 
-	// Teardown, Agent binding, NodePool replicas and the summary are independent
-	// of creation prerequisites, so they converge even when a create cannot.
+	// Continue worker removal, Agent binding, NodePool updates, and status
+	// updates when a new worker must wait for boot data or a disk image.
 	finishRes, err := r.finishWorkerConvergence(ctx, co, observed)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	// Surface a held observation or creation-prerequisite failure only after
-	// independent lifecycle work has been persisted, instead of pretending the
-	// invocation completed.
+	// Report InfraEnv and Create errors after giving existing workers a chance
+	// to make progress.
 	if infra.err != nil {
 		return ctrl.Result{}, infra.err
 	}

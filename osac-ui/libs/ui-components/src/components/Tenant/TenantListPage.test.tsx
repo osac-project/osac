@@ -14,12 +14,15 @@ vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
   window.setTimeout(() => callback(0), 0),
 );
 
-const makeTenant = (id: string, name: string, state?: TenantState) =>
+const makeTenant = (id: string, name: string, state?: TenantState, isDeleting = false) =>
   ({
     id,
     metadata: {
       name,
       creationTimestamp: { seconds: BigInt(1717000000), nanos: 0 },
+      ...(isDeleting
+        ? { deletionTimestamp: { seconds: BigInt(1717000001), nanos: 0 } }
+        : {}),
     },
     spec: { domains: [`${name}.example.com`] },
     status: state !== undefined ? { state } : undefined,
@@ -107,6 +110,29 @@ describe('TenantListPage', () => {
       expect(screen.getByText('Synced')).toBeInTheDocument();
     });
     expect(screen.getByText('Pending')).toBeInTheDocument();
+  });
+
+  it('shows a deleting tenant as in progress in the card view', async () => {
+    mockListResource([makeTenant('t-1', 'acme', TenantState.SYNCED, true)]);
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('Deleting')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Synced')).not.toBeInTheDocument();
+  });
+
+  it('shows a deleting tenant as in progress in the list view', async () => {
+    localStorage.setItem(getViewTypePrefKey('tenants'), 'list');
+    mockListResource([makeTenant('t-1', 'acme', TenantState.SYNCED, true)]);
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText('Deleting')).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Synced')).not.toBeInTheDocument();
   });
 
   it('renders primary domain for each tenant', async () => {

@@ -149,21 +149,7 @@ func (b *EventsServerBuilder) Build() (result *EventsServer, err error) {
 		err = fmt.Errorf("failed to create CEL environment: %w", err)
 		return
 	}
-	secretReferenceLookup, err := newSecretReferenceLookup(b.logger, b.tenancyLogic)
-	if err != nil {
-		err = fmt.Errorf("failed to create Secret reference lookup: %w", err)
-		return
-	}
-	secretReferenceBatchLookup, err := newSecretReferenceBatchLookup(b.tenancyLogic)
-	if err != nil {
-		err = fmt.Errorf("failed to create Secret reference batch lookup: %w", err)
-		return
-	}
-	mapper, err := NewGenericMapper[*privatev1.Event, *publicv1.Event]().
-		SetLogger(b.logger).
-		SetSecretReferenceLookup(secretReferenceLookup).
-		SetSecretReferenceBatchLookup(secretReferenceBatchLookup).
-		Build()
+	mapper, err := newPublicMapper[*privatev1.Event, *publicv1.Event](b.logger, b.tenancyLogic)
 	if err != nil {
 		err = fmt.Errorf("failed to create mapper: %w", err)
 		return

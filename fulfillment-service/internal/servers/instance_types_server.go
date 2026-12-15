@@ -110,20 +110,7 @@ func (b *InstanceTypesServerBuilder) Build() (result *InstanceTypesServer, err e
 	if err != nil {
 		return
 	}
-	secretReferenceLookup, err := newSecretReferenceLookup(b.logger, b.tenancyLogic)
-	if err != nil {
-		return
-	}
-	secretReferenceBatchLookup, err := newSecretReferenceBatchLookup(b.tenancyLogic)
-	if err != nil {
-		return
-	}
-	outMapper, err := NewGenericMapper[*privatev1.InstanceType, *publicv1.InstanceType]().
-		SetLogger(b.logger).
-		SetStrict(false).
-		SetSecretReferenceLookup(secretReferenceLookup).
-		SetSecretReferenceBatchLookup(secretReferenceBatchLookup).
-		Build()
+	outMapper, err := newPublicMapper[*privatev1.InstanceType, *publicv1.InstanceType](b.logger, b.tenancyLogic)
 	if err != nil {
 		return
 	}

@@ -506,28 +506,10 @@ func collectPublicSecretReferenceInputPaths(
 	fields := message.Descriptor().Fields()
 	for i := range fields.Len() {
 		field := fields.Get(i)
-		if field.IsMap() {
-			if field.MapValue().Message() == nil || !message.Has(field) {
-				continue
-			}
-			childPath := joinFieldPath(fieldPath, string(field.Name()))
-			message.Get(field).Map().Range(func(_ protoreflect.MapKey, value protoreflect.Value) bool {
-				collectPublicSecretReferenceInputPaths(value.Message(), rootDescriptor, childPath, mask, paths)
-				return true
-			})
-			continue
-		}
-		if field.Message() == nil || !message.Has(field) {
+		if field.IsList() || field.IsMap() || field.Message() == nil || !message.Has(field) {
 			continue
 		}
 		childPath := joinFieldPath(fieldPath, string(field.Name()))
-		if field.IsList() {
-			list := message.Get(field).List()
-			for index := 0; index < list.Len(); index++ {
-				collectPublicSecretReferenceInputPaths(list.Get(index).Message(), rootDescriptor, childPath, mask, paths)
-			}
-			continue
-		}
 		collectPublicSecretReferenceInputPaths(message.Get(field).Message(), rootDescriptor, childPath, mask, paths)
 	}
 }
@@ -624,7 +606,8 @@ func reconcilePublicSecretReferencesAtPath(
 	fields := candidate.Descriptor().Fields()
 	for i := range fields.Len() {
 		field := fields.Get(i)
-		if (field.IsMap() && field.MapValue().Message() == nil) || (!field.IsMap() && field.Message() == nil) {
+		// Writable Secret references currently occur only along singular message paths.
+		if field.IsList() || field.IsMap() || field.Message() == nil {
 			continue
 		}
 		childPath := string(field.Name())
@@ -651,18 +634,6 @@ func reconcileSecretReferenceField(
 	currentTenant, candidateTenant, fieldPath string,
 	lookup references.ReferenceLookupFunc,
 ) (bool, error) {
-	if field.IsList() {
-		return reconcileSecretReferenceList(
-			ctx, current, candidate, field,
-			currentTenant, candidateTenant, fieldPath, lookup,
-		)
-	}
-	if field.IsMap() {
-		return reconcileSecretReferenceMap(
-			ctx, current, candidate, field,
-			currentTenant, candidateTenant, fieldPath, lookup,
-		)
-	}
 	currentHas := current != nil && current.IsValid() && current.Has(field)
 	candidateHas := candidate.Has(field)
 	if !currentHas && !candidateHas {
@@ -686,115 +657,6 @@ func reconcileSecretReferenceField(
 		candidate.Set(field, protoreflect.ValueOfMessage(candidateChild))
 	}
 	return changed, err
-}
-
-func reconcileSecretReferenceList(
-	ctx context.Context,
-	current protoreflect.Message,
-	candidate protoreflect.Message,
-	field protoreflect.FieldDescriptor,
-	currentTenant, candidateTenant, fieldPath string,
-	lookup references.ReferenceLookupFunc,
-) (bool, error) {
-	candidateList := candidate.Mutable(field).List()
-	var currentList protoreflect.List
-	if current != nil && current.IsValid() && current.Has(field) {
-		currentList = current.Get(field).List()
-	}
-	initialCandidateLength := candidateList.Len()
-	maxLength := initialCandidateLength
-	if currentList != nil && currentList.Len() > maxLength {
-		maxLength = currentList.Len()
-	}
-	changed := false
-	for index := 0; index < maxLength; index++ {
-		var currentChild protoreflect.Message
-		if currentList != nil && index < currentList.Len() {
-			currentChild = currentList.Get(index).Message()
-		}
-		if index < initialCandidateLength {
-			candidateValue := candidateList.Get(index)
-			wasChanged, err := reconcilePublicSecretReferencesAtPath(
-				ctx, currentChild, candidateValue.Message(),
-				currentTenant, candidateTenant, fieldPath, lookup,
-			)
-			if err != nil {
-				return false, err
-			}
-			candidateList.Set(index, candidateValue)
-			changed = changed || wasChanged
-			continue
-		}
-		candidateValue := candidateList.NewElement()
-		wasChanged, err := reconcilePublicSecretReferencesAtPath(
-			ctx, currentChild, candidateValue.Message(),
-			currentTenant, candidateTenant, fieldPath, lookup,
-		)
-		if err != nil {
-			return false, err
-		}
-		if wasChanged {
-			candidateList.Append(candidateValue)
-			changed = true
-		}
-	}
-	return changed, nil
-}
-
-func reconcileSecretReferenceMap(
-	ctx context.Context,
-	current protoreflect.Message,
-	candidate protoreflect.Message,
-	field protoreflect.FieldDescriptor,
-	currentTenant, candidateTenant, fieldPath string,
-	lookup references.ReferenceLookupFunc,
-) (bool, error) {
-	candidateMap := candidate.Mutable(field).Map()
-	var currentMap protoreflect.Map
-	if current != nil && current.IsValid() && current.Has(field) {
-		currentMap = current.Get(field).Map()
-	}
-	keys := []protoreflect.MapKey{}
-	if currentMap != nil {
-		currentMap.Range(func(key protoreflect.MapKey, _ protoreflect.Value) bool {
-			keys = append(keys, key)
-			return true
-		})
-	}
-	candidateMap.Range(func(key protoreflect.MapKey, _ protoreflect.Value) bool {
-		if currentMap == nil || !currentMap.Has(key) {
-			keys = append(keys, key)
-		}
-		return true
-	})
-	changed := false
-	for _, key := range keys {
-		var currentChild protoreflect.Message
-		if currentMap != nil && currentMap.Has(key) {
-			currentChild = currentMap.Get(key).Message()
-		}
-		exists := candidateMap.Has(key)
-		var candidateChild protoreflect.Message
-		if exists {
-			candidateChild = candidateMap.Mutable(key).Message()
-		} else {
-			candidateChild = candidateMap.NewValue().Message()
-		}
-		wasChanged, err := reconcilePublicSecretReferencesAtPath(
-			ctx, currentChild, candidateChild,
-			currentTenant, candidateTenant, fieldPath, lookup,
-		)
-		if err != nil {
-			return false, err
-		}
-		if wasChanged {
-			if !exists {
-				candidateMap.Set(key, protoreflect.ValueOfMessage(candidateChild))
-			}
-			changed = true
-		}
-	}
-	return changed, nil
 }
 
 func reconcileSecretReferenceWithNotFoundMessage(

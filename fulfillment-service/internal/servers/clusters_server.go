@@ -123,20 +123,7 @@ func (b *ClustersServerBuilder) Build() (result *ClustersServer, err error) {
 	if err != nil {
 		return
 	}
-	secretReferenceLookup, err := newSecretReferenceLookup(b.logger, b.tenancyLogic)
-	if err != nil {
-		return
-	}
-	secretReferenceBatchLookup, err := newSecretReferenceBatchLookup(b.tenancyLogic)
-	if err != nil {
-		return
-	}
-	outMapper, err := NewGenericMapper[*privatev1.Cluster, *publicv1.Cluster]().
-		SetLogger(b.logger).
-		SetStrict(false).
-		SetSecretReferenceLookup(secretReferenceLookup).
-		SetSecretReferenceBatchLookup(secretReferenceBatchLookup).
-		Build()
+	outMapper, err := newPublicMapper[*privatev1.Cluster, *publicv1.Cluster](b.logger, b.tenancyLogic)
 	if err != nil {
 		return
 	}

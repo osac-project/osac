@@ -59,6 +59,26 @@ type secretReferenceLookupCache struct {
 	results map[secretReferenceLookupRequest]secretReferenceLookupResult
 }
 
+// newPublicMapper configures public projection with metadata-only Secret lookups.
+func newPublicMapper[From, To proto.Message](
+	logger *slog.Logger,
+	tenancy auth.TenancyLogic,
+) (*GenericMapper[From, To], error) {
+	lookup, err := newSecretReferenceLookup(logger, tenancy)
+	if err != nil {
+		return nil, err
+	}
+	batchLookup, err := newSecretReferenceBatchLookup(tenancy)
+	if err != nil {
+		return nil, err
+	}
+	return NewGenericMapper[From, To]().
+		SetLogger(logger).
+		SetSecretReferenceLookup(lookup).
+		SetSecretReferenceBatchLookup(batchLookup).
+		Build()
+}
+
 // NewGenericMapper creates a builder that can then be used to configure and create a new generic mapper.
 func NewGenericMapper[From, To proto.Message]() *GenericMapperBuilder[From, To] {
 	return &GenericMapperBuilder[From, To]{}
@@ -188,7 +208,7 @@ func (m *GenericMapper[From, To]) Copy(ctx context.Context, from From, to To) er
 			secretReferenceLookup = cache.wrap(secretReferenceLookup)
 		}
 		if err := filterSystemTenantReferences(
-			ctx, toReflect, ownerTenant(fromReflect), ownerProject(fromReflect),
+			ctx, toReflect, ownerTenant(fromReflect),
 			m.userReferenceLookup, secretReferenceLookup,
 		); err != nil {
 			return err
@@ -253,6 +273,9 @@ func collectSecretReferenceLookupRequests(
 				}
 			}
 			project := message.Get(fields.ByName("project")).String()
+			if isProtectedSecretScope(tenant, project) {
+				return
+			}
 			name := message.Get(fields.ByName("name")).String()
 			requests[secretReferenceLookupRequest{
 				tenant: tenant, project: project, id: id, name: name,
@@ -503,7 +526,6 @@ func filterSystemTenantReferences(
 	ctx context.Context,
 	message protoreflect.Message,
 	scopeTenant string,
-	scopeProject string,
 	userReferenceLookup references.ReferenceLookupFunc,
 	secretReferenceLookup references.ReferenceLookupFunc,
 ) error {
@@ -512,12 +534,6 @@ func filterSystemTenantReferences(
 	}
 	if metadataField := message.Descriptor().Fields().ByName("metadata"); metadataField != nil && message.Has(metadataField) {
 		scopeTenant = ownerTenant(message)
-		scopeProject = ownerProject(message)
-	}
-	if message.Descriptor().Name() == "SecretLocalReference" &&
-		isProtectedSecretScope(scopeTenant, scopeProject) {
-		clearFullResourceReference(message)
-		return nil
 	}
 	if isFullResourceReference(message.Descriptor()) {
 		tenantField := message.Descriptor().Fields().ByName("tenant")
@@ -560,7 +576,7 @@ func filterSystemTenantReferences(
 			list := message.Mutable(field).List()
 			for j := range list.Len() {
 				if err := filterSystemTenantReferences(
-					ctx, list.Get(j).Message(), scopeTenant, scopeProject,
+					ctx, list.Get(j).Message(), scopeTenant,
 					userReferenceLookup, secretReferenceLookup,
 				); err != nil {
 					return err
@@ -580,7 +596,7 @@ func filterSystemTenantReferences(
 			})
 			for _, key := range keys {
 				if err := filterSystemTenantReferences(
-					ctx, values.Mutable(key).Message(), scopeTenant, scopeProject,
+					ctx, values.Mutable(key).Message(), scopeTenant,
 					userReferenceLookup, secretReferenceLookup,
 				); err != nil {
 					return err
@@ -590,7 +606,7 @@ func filterSystemTenantReferences(
 		}
 		if field.Message() != nil {
 			if err := filterSystemTenantReferences(
-				ctx, message.Mutable(field).Message(), scopeTenant, scopeProject,
+				ctx, message.Mutable(field).Message(), scopeTenant,
 				userReferenceLookup, secretReferenceLookup,
 			); err != nil {
 				return err
@@ -740,19 +756,6 @@ func ownerTenant(message protoreflect.Message) string {
 		return ""
 	}
 	return metadata.Get(tenantField).String()
-}
-
-func ownerProject(message protoreflect.Message) string {
-	metadataField := message.Descriptor().Fields().ByName("metadata")
-	if metadataField == nil || !message.Has(metadataField) {
-		return ""
-	}
-	metadata := message.Get(metadataField).Message()
-	projectField := metadata.Descriptor().Fields().ByName("project")
-	if projectField == nil {
-		return ""
-	}
-	return metadata.Get(projectField).String()
 }
 
 func clearFullResourceReference(message protoreflect.Message) {

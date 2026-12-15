@@ -23,8 +23,11 @@ import (
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/references"
+	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -56,5 +59,53 @@ var _ = Describe("Public Secret reference validation errors", func() {
 		Expect(publicSecretReferenceNotFoundMessageForPath("fields.other_reference")).To(
 			Equal(publicSecretReferenceNotFoundMessage),
 		)
+	})
+})
+
+var _ = Describe("Public Secret reference schema", func() {
+	It("keeps writable Secret references outside repeated and map fields", func() {
+		objects := []proto.Message{
+			&privatev1.Cluster{},
+			&privatev1.ComputeInstance{},
+			&privatev1.BareMetalInstance{},
+			&privatev1.InstanceType{},
+			&privatev1.BareMetalInstanceType{},
+			&privatev1.ClusterTemplate{},
+			&privatev1.ClusterCatalogItem{},
+			&privatev1.ComputeInstanceCatalogItem{},
+			&privatev1.BareMetalInstanceCatalogItem{},
+		}
+		type scope struct {
+			name       protoreflect.FullName
+			collection bool
+		}
+		visited := make(map[scope]bool)
+		var check func(protoreflect.MessageDescriptor, bool)
+		check = func(descriptor protoreflect.MessageDescriptor, collection bool) {
+			if descriptor.Name() == "SecretReference" {
+				Expect(collection).To(BeFalse(), "extend public update reconciliation before adding Secret references in collections")
+				return
+			}
+			key := scope{name: descriptor.FullName(), collection: collection}
+			if visited[key] {
+				return
+			}
+			visited[key] = true
+			fields := descriptor.Fields()
+			for i := range fields.Len() {
+				field := fields.Get(i)
+				child := field.Message()
+				if field.IsMap() {
+					child = field.MapValue().Message()
+				}
+				if child != nil {
+					check(child, collection || field.IsList() || field.IsMap())
+				}
+			}
+		}
+		for _, object := range objects {
+			By(string(object.ProtoReflect().Descriptor().FullName()))
+			check(object.ProtoReflect().Descriptor(), false)
+		}
 	})
 })

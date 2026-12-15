@@ -716,13 +716,24 @@ var _ = Describe("Generic mapper", func() {
 			},
 		}
 
+		batchCalls := 0
 		mapper, err := NewGenericMapper[*privatev1.Cluster, *publicv1.Cluster]().
 			SetLogger(logger).
 			SetSecretReferenceLookup(func(
-				_ context.Context, tenant, project, id, name string,
+				_ context.Context, _, _, _, _ string,
 			) (*references.ResolvedRef, error) {
-				return &references.ResolvedRef{
-					ID: id, Name: name, Tenant: tenant, Project: project,
+				return nil, errors.New("unexpected single Secret lookup")
+			}).
+			SetSecretReferenceBatchLookup(func(
+				_ context.Context, requests []secretReferenceLookupRequest,
+			) (map[secretReferenceLookupRequest]secretReferenceLookupResult, error) {
+				batchCalls++
+				Expect(requests).To(HaveLen(1))
+				request := requests[0]
+				return map[secretReferenceLookupRequest]secretReferenceLookupResult{
+					request: {resolved: &references.ResolvedRef{
+						ID: request.id, Name: request.name, Tenant: request.tenant, Project: request.project,
+					}},
 				}, nil
 			}).
 			Build()
@@ -730,6 +741,7 @@ var _ = Describe("Generic mapper", func() {
 
 		for _, testCase := range cases {
 			By(testCase.name)
+			batchCalls = 0
 			privateObject := privatev1.Cluster_builder{
 				Metadata: privatev1.Metadata_builder{Tenant: testCase.ownerTenant}.Build(),
 				Spec:     privatev1.ClusterSpec_builder{SshKey: testCase.reference}.Build(),
@@ -753,6 +765,11 @@ var _ = Describe("Generic mapper", func() {
 			} else {
 				Expect(publicReference.GetId()).To(BeEmpty())
 				Expect(publicReference.GetName()).To(BeEmpty())
+			}
+			if testCase.shouldRedact || testCase.reference.GetId() == "" {
+				Expect(batchCalls).To(BeZero())
+			} else {
+				Expect(batchCalls).To(Equal(1))
 			}
 			Expect(proto.Equal(privateObject, original)).To(BeTrue())
 		}
@@ -780,29 +797,6 @@ var _ = Describe("Generic mapper", func() {
 		Expect(publicObject.GetFields().GetSshKey().GetLocked()).ToNot(BeNil())
 		Expect(publicObject.GetFields().GetSshKey().GetLocked().GetId()).To(BeEmpty())
 		Expect(publicObject.GetFields().GetSshKey().GetLocked().GetTenant()).To(BeEmpty())
-		Expect(proto.Equal(privateObject, original)).To(BeTrue())
-	})
-
-	It("redacts local Secret references owned by the reserved system project", func() {
-		privateObject := privatev1.Cluster_builder{
-			Metadata: privatev1.Metadata_builder{Tenant: "acme", Project: "system"}.Build(),
-			Spec: privatev1.ClusterSpec_builder{
-				PullSecretSecret: privatev1.SecretLocalReference_builder{
-					Id: "local-secret-id", Name: "local-secret",
-				}.Build(),
-			}.Build(),
-		}.Build()
-		original := proto.Clone(privateObject)
-		mapper, err := NewGenericMapper[*privatev1.Cluster, *publicv1.Cluster]().
-			SetLogger(logger).
-			Build()
-		Expect(err).ToNot(HaveOccurred())
-
-		publicObject := &publicv1.Cluster{}
-		Expect(mapper.Copy(ctx, privateObject, publicObject)).To(Succeed())
-		Expect(publicObject.GetSpec().GetPullSecretSecret()).ToNot(BeNil())
-		Expect(publicObject.GetSpec().GetPullSecretSecret().GetId()).To(BeEmpty())
-		Expect(publicObject.GetSpec().GetPullSecretSecret().GetName()).To(BeEmpty())
 		Expect(proto.Equal(privateObject, original)).To(BeTrue())
 	})
 
@@ -876,7 +870,7 @@ var _ = Describe("Generic mapper", func() {
 			protoreflect.ValueOfString("key").MapKey(), makeReference("map-secret"),
 		)
 
-		Expect(filterSystemTenantReferences(ctx, collection.ProtoReflect(), "acme", "apps", nil, nil)).To(Succeed())
+		Expect(filterSystemTenantReferences(ctx, collection.ProtoReflect(), "acme", nil, nil)).To(Succeed())
 		Expect(collection.Get(collectionDescriptor.Fields().ByName("singular")).Message().Get(
 			referenceDescriptor.Fields().ByName("id")).String()).To(BeEmpty())
 		Expect(collection.Get(collectionDescriptor.Fields().ByName("items")).List().Get(0).Message().Get(

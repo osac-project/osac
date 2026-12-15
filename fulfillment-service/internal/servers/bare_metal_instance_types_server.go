@@ -101,20 +101,7 @@ func (b *BareMetalInstanceTypesServerBuilder) Build() (result *BareMetalInstance
 	if err != nil {
 		return
 	}
-	secretReferenceLookup, err := newSecretReferenceLookup(b.logger, b.tenancyLogic)
-	if err != nil {
-		return
-	}
-	secretReferenceBatchLookup, err := newSecretReferenceBatchLookup(b.tenancyLogic)
-	if err != nil {
-		return
-	}
-	outMapper, err := NewGenericMapper[*privatev1.BareMetalInstanceType, *publicv1.BareMetalInstanceType]().
-		SetLogger(b.logger).
-		SetStrict(false).
-		SetSecretReferenceLookup(secretReferenceLookup).
-		SetSecretReferenceBatchLookup(secretReferenceBatchLookup).
-		Build()
+	outMapper, err := newPublicMapper[*privatev1.BareMetalInstanceType, *publicv1.BareMetalInstanceType](b.logger, b.tenancyLogic)
 	if err != nil {
 		return
 	}

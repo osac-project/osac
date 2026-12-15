@@ -38,7 +38,9 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Status of the price shown for a catalog item's default configuration.
+// Status of a catalog item's default-configuration price. The service returns
+// CURRENT, STALE, or UNAVAILABLE. UNSPECIFIED is the protobuf default when no
+// status has been set.
 type CatalogPricingStatus int32
 
 const (
@@ -215,16 +217,20 @@ func (b0 CatalogPriceComponent_builder) Build() *CatalogPriceComponent {
 // Output-only pricing information for a catalog item's default configuration.
 type CatalogItemPricing struct {
 	state protoimpl.MessageState `protogen:"hybrid.v1"`
-	// Whether the amounts are current, stale or unavailable. CURRENT amounts are confirmed with the
-	// provider. STALE amounts are the last known amounts, returned while the provider cannot be
-	// reached. UNAVAILABLE means no amounts are returned.
+	// CURRENT means the provider confirmed the price within the freshness window;
+	// it may be served from cache. STALE means a previously confirmed price is
+	// shown during a provider outage or timeout while it remains within the stale
+	// window. UNAVAILABLE means no price amounts could be resolved.
 	Status CatalogPricingStatus `protobuf:"varint,1,opt,name=status,proto3,enum=osac.private.v1.CatalogPricingStatus" json:"status,omitempty"`
 	// ISO 4217 currency code of the amounts, when known.
 	CurrencyCode *string `protobuf:"bytes,2,opt,name=currency_code,json=currencyCode,proto3,oneof" json:"currency_code,omitempty"`
-	// One entry for each priced part of the default configuration.
+	// One entry per priced part when status is CURRENT or STALE. Empty when status
+	// is UNAVAILABLE or UNSPECIFIED.
 	Components []*CatalogPriceComponent `protobuf:"bytes,3,rep,name=components,proto3" json:"components,omitempty"`
-	// True when the price depends on a value the caller chooses, such as an extra disk or the
-	// number of nodes. The amounts shown are then indicative.
+	// True when a metered field accepts caller-selected values, or when additional
+	// disks or cluster node sets are editable. Amounts are for the default
+	// configuration. Other editable values used as provider rate conditions may
+	// also affect the final price, and are not all reflected by this flag.
 	PriceMayVary bool `protobuf:"varint,4,opt,name=price_may_vary,json=priceMayVary,proto3" json:"price_may_vary,omitempty"`
 	// When the price was last confirmed with the provider. Present only when status is
 	// CATALOG_PRICING_STATUS_CURRENT.
@@ -338,16 +344,20 @@ func (x *CatalogItemPricing) ClearAsOf() {
 type CatalogItemPricing_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// Whether the amounts are current, stale or unavailable. CURRENT amounts are confirmed with the
-	// provider. STALE amounts are the last known amounts, returned while the provider cannot be
-	// reached. UNAVAILABLE means no amounts are returned.
+	// CURRENT means the provider confirmed the price within the freshness window;
+	// it may be served from cache. STALE means a previously confirmed price is
+	// shown during a provider outage or timeout while it remains within the stale
+	// window. UNAVAILABLE means no price amounts could be resolved.
 	Status CatalogPricingStatus
 	// ISO 4217 currency code of the amounts, when known.
 	CurrencyCode *string
-	// One entry for each priced part of the default configuration.
+	// One entry per priced part when status is CURRENT or STALE. Empty when status
+	// is UNAVAILABLE or UNSPECIFIED.
 	Components []*CatalogPriceComponent
-	// True when the price depends on a value the caller chooses, such as an extra disk or the
-	// number of nodes. The amounts shown are then indicative.
+	// True when a metered field accepts caller-selected values, or when additional
+	// disks or cluster node sets are editable. Amounts are for the default
+	// configuration. Other editable values used as provider rate conditions may
+	// also affect the final price, and are not all reflected by this flag.
 	PriceMayVary bool
 	// When the price was last confirmed with the provider. Present only when status is
 	// CATALOG_PRICING_STATUS_CURRENT.

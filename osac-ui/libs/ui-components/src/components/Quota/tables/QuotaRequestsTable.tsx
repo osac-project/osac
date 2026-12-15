@@ -12,14 +12,15 @@ import type { TFunction } from 'i18next';
 
 import {
   QuotaDefaultLimits,
-  type QuotaLimit,
   type QuotaLimitRequest,
   QuotaLimitRequestState,
   QuotaLimitRequests,
   QuotaLimits,
+  QuotaUsage,
 } from '@osac/types';
 import {
   useDeleteResource,
+  useGetResource,
   useListAllResources,
   useListResource,
 } from '@osac/ui-components/api/use-resource';
@@ -37,7 +38,11 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import QuotaRequestReviewDialog from '../dialogs/QuotaRequestReviewDialog';
 import QuotaActionsMenu, { type QuotaAction } from '../shared/QuotaActionsMenu';
 import QuotaDimensionName from '../shared/QuotaDimensionName';
-import { describeQuotaDimension, quotaDomainLabel } from '../utils/quotaDimensions';
+import {
+  describeQuotaDimension,
+  quotaDomainLabel,
+  signedQuotaDelta,
+} from '../utils/quotaDimensions';
 import { quotaLimitsFilter } from '../utils/quotaFilters';
 
 interface QuotaRequestsTableProps {
@@ -89,43 +94,66 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
   const deleteRequest = useDeleteResource(QuotaLimitRequests);
 
   // The Change column shows from -> to, so every row needs the tenant's
-  // effective tenant-scope limit: override, else platform default, else 0.
+  // effective tenant-scope limit. Tenant admins can read the tenant's usage
+  // report (its per-dimension limit IS the effective limit); they cannot list
+  // QuotaDefaultLimits. The provider view spans tenants, so it merges the
+  // platform defaults with tenant-scope overrides itself, filtered server-side.
+  const providerMode = tenant === undefined || tenant === '';
   const {
     data: defaultsData,
     isLoading: defaultsLoading,
     error: defaultsError,
-  } = useListAllResources(QuotaDefaultLimits);
+  } = useListAllResources(QuotaDefaultLimits, undefined, { enabled: providerMode });
   const {
     data: limitsData,
     isLoading: limitsLoading,
     error: limitsError,
-  } = useListAllResources(
-    QuotaLimits,
-    tenant !== undefined && tenant !== '' ? quotaLimitsFilter(tenant, '') : undefined,
-  );
+  } = useListAllResources(QuotaLimits, quotaLimitsFilter('', ''), { enabled: providerMode });
+  const {
+    data: usageReply,
+    isLoading: usageLoading,
+    error: usageError,
+  } = useGetResource(QuotaUsage, { tenant: tenant ?? '' }, { enabled: !providerMode });
   const defaultByDimension = useMemo(
     () =>
       new Map(
-        (defaultsData?.items ?? []).map((item) => [item.spec?.dimension ?? '', item.spec?.value]),
+        (defaultsData?.items ?? []).map((item) => [
+          item.spec?.dimension ?? '',
+          item.spec?.value ?? 0n,
+        ]),
       ),
     [defaultsData?.items],
   );
   const overrideByTenantDimension = useMemo(
     () =>
       new Map(
-        (limitsData?.items ?? [])
-          .filter((limit: QuotaLimit) => (limit.metadata?.project ?? '') === '')
-          .map((limit: QuotaLimit) => [
-            `${limit.metadata?.tenant ?? ''}/${limit.spec?.dimension ?? ''}`,
-            limit.spec?.value,
-          ]),
+        (limitsData?.items ?? []).map((limit) => [
+          `${limit.metadata?.tenant ?? ''}/${limit.spec?.dimension ?? ''}`,
+          limit.spec?.value ?? 0n,
+        ]),
       ),
     [limitsData?.items],
   );
-  const effectiveLimit = (tenantName: string, dimension: string): bigint =>
-    overrideByTenantDimension.get(`${tenantName}/${dimension}`) ??
-    defaultByDimension.get(dimension) ??
-    0n;
+  const usageByDimension = useMemo(
+    () =>
+      new Map(
+        (usageReply?.report?.dimensions ?? []).map((dimension) => [
+          dimension.dimension,
+          dimension.limit,
+        ]),
+      ),
+    [usageReply?.report],
+  );
+  const effectiveLimit = (tenantName: string, dimension: string): bigint => {
+    if (!providerMode) {
+      return usageByDimension.get(dimension) ?? 0n;
+    }
+    return (
+      overrideByTenantDimension.get(`${tenantName}/${dimension}`) ??
+      defaultByDimension.get(dimension) ??
+      0n
+    );
+  };
 
   const requests = data?.items ?? [];
   const total = data?.total ?? 0;
@@ -155,8 +183,12 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
       </StackItem>
       <StackItem>
         <ListPageBody
-          isLoading={isLoading || isPlaceholderData || defaultsLoading || limitsLoading}
-          error={error ?? defaultsError ?? limitsError}
+          isLoading={
+            isLoading ||
+            isPlaceholderData ||
+            (providerMode ? defaultsLoading || limitsLoading : usageLoading)
+          }
+          error={error ?? (providerMode ? (defaultsError ?? limitsError) : usageError)}
         >
           {requests.length === 0 ? (
             <EmptyState titleText={t('No quota requests found')} headingLevel="h2">
@@ -230,7 +262,7 @@ const QuotaRequestsTable = ({ tenant, canReview, canWithdraw }: QuotaRequestsTab
                               );
                               const requested = request.spec.requestedValue;
                               const delta = requested - current;
-                              const deltaLabel = `${delta >= 0n ? '+' : ''}${delta.toString()}`;
+                              const deltaLabel = signedQuotaDelta(delta);
                               return (
                                 <Stack>
                                   <StackItem>

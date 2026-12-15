@@ -8,6 +8,7 @@ import {
   QuotaLimitRequestSchema,
   QuotaLimitRequestState,
   QuotaLimits,
+  QuotaUsage,
   ServiceTier,
 } from '@osac/types';
 import { TestProviders } from '@osac/ui-components/test-utils/TestProviders';
@@ -19,6 +20,7 @@ vi.mock('../../../api/use-resource', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../api/use-resource')>()),
   useListResource: vi.fn(),
   useListAllResources: vi.fn(),
+  useGetResource: vi.fn(),
   useUpdateResource: vi.fn(),
   useDeleteResource: vi.fn(),
 }));
@@ -35,7 +37,7 @@ const request = create(QuotaLimitRequestSchema, {
   status: { state: QuotaLimitRequestState.PENDING },
 });
 
-const renderTable = (canWithdraw = false) => {
+const renderTable = (canWithdraw = false, tenant?: string) => {
   vi.mocked(resourceApi.useListResource).mockReturnValue({
     data: { items: [request], total: 1 },
     isLoading: false,
@@ -61,9 +63,32 @@ const renderTable = (canWithdraw = false) => {
     }
     throw new Error('unexpected resource');
   });
+  vi.mocked(resourceApi.useGetResource).mockImplementation(((service: unknown) =>
+    service === QuotaUsage
+      ? {
+          data: {
+            report: {
+              dimensions: [{ dimension: 'compute.vcpus', limit: 100n, usage: 90n }],
+              projects: [],
+            },
+          },
+          isLoading: false,
+          error: undefined,
+          refetch: vi.fn(),
+        }
+      : {
+          data: { enabledServices: [ServiceTier.VMAAS] },
+          isLoading: false,
+          error: undefined,
+          refetch: vi.fn(),
+        }) as never);
   return render(
     <TestProviders apiFixtures={{ enabledServices: [ServiceTier.VMAAS] }}>
-      <QuotaRequestsTable canReview canWithdraw={canWithdraw} />
+      <QuotaRequestsTable
+        canReview={tenant ? false : true}
+        tenant={tenant}
+        canWithdraw={canWithdraw}
+      />
     </TestProviders>,
   );
 };
@@ -83,6 +108,13 @@ describe('QuotaRequestsTable', () => {
 
     expect(screen.getByText('32 cores → 48 cores')).toBeInTheDocument();
     expect(screen.getByText('Request: +16 cores')).toBeInTheDocument();
+  });
+
+  it('reads the effective limit from the tenant usage report in the tenant view', () => {
+    renderTable(true, 'tenant1');
+
+    expect(screen.getByText('100 cores → 48 cores')).toBeInTheDocument();
+    expect(screen.getByText('Request: -52 cores')).toBeInTheDocument();
   });
 
   it('confirms an approval before changing the request', async () => {

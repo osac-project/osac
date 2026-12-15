@@ -7,9 +7,7 @@ import { useField } from 'formik';
 import { getVisibleFieldError } from '../fieldError';
 import { useShowFieldValidationErrors } from '../FieldValidationContext';
 import { FormFieldHelper, getFormFieldHelperDescribedBy } from '../FormFieldHelper';
-
-const SIGNED_INTEGER_PATTERN = /^\s*-?\d*\s*$/;
-const INVALID_SIGNED_INTEGER_KEYS = new Set(['.', ',', 'e', 'E', '+']);
+import { INVALID_SIGNED_INTEGER_KEYS, SIGNED_INTEGER_INPUT_PATTERN } from './utils';
 
 interface StepperBigIntFieldProps {
   name: string;
@@ -19,10 +17,8 @@ interface StepperBigIntFieldProps {
   isDisabled?: boolean;
   helperText?: string;
   placeholder?: string;
-  /** Step applied by the - and + buttons. */
-  step?: bigint;
-  decrementAriaLabel?: string;
-  incrementAriaLabel?: string;
+  decrementAriaLabel: string;
+  incrementAriaLabel: string;
   asFormGroup?: boolean;
   labelInfo?: React.ReactNode;
 }
@@ -44,7 +40,6 @@ const StepperBigIntField = ({
   isDisabled = false,
   helperText,
   placeholder,
-  step = 1n,
   decrementAriaLabel,
   incrementAriaLabel,
   asFormGroup = true,
@@ -67,7 +62,7 @@ const StepperBigIntField = ({
     // first keystroke replaces it.
   }, []);
 
-  const stepBy = (delta: bigint) => {
+  const stepBy = (delta: 1n | -1n) => {
     setDraft(undefined);
     void helpers.setValue((field.value ?? 0n) + delta);
   };
@@ -78,17 +73,17 @@ const StepperBigIntField = ({
         <Button
           type="button"
           variant="control"
-          onClick={() => stepBy(-step)}
+          onClick={() => stepBy(-1n)}
           isDisabled={isDisabled}
-          aria-label={decrementAriaLabel ?? 'Decrease'}
+          aria-label={decrementAriaLabel}
         >
-          <MinusIcon />
+          <MinusIcon className="pf-v6-u-font-size-xs" />
         </Button>
         <TextInput
           id={fieldId}
           name={name}
           type="text"
-          inputMode="numeric"
+          inputMode="text"
           ref={inputRef}
           value={draftValue}
           placeholder={placeholder}
@@ -98,7 +93,7 @@ const StepperBigIntField = ({
             }
           }}
           onChange={(event, value) => {
-            if (!SIGNED_INTEGER_PATTERN.test(value)) {
+            if (!SIGNED_INTEGER_INPUT_PATTERN.test(value)) {
               event.currentTarget.value = draftValue;
               return;
             }
@@ -126,11 +121,11 @@ const StepperBigIntField = ({
         <Button
           type="button"
           variant="control"
-          onClick={() => stepBy(step)}
+          onClick={() => stepBy(1n)}
           isDisabled={isDisabled}
-          aria-label={incrementAriaLabel ?? 'Increase'}
+          aria-label={incrementAriaLabel}
         >
-          <PlusIcon />
+          <PlusIcon className="pf-v6-u-font-size-xs" />
         </Button>
       </InputGroup>
       <FormFieldHelper error={error} description={helperText} fieldId={fieldId} />

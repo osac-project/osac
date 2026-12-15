@@ -398,3 +398,6 @@ export const quotaResourceName = (dimension: string, suffix = ''): string => {
 /** Largest value an int64 quota field accepts. */
 export const isQuotaValue = (value: string): boolean =>
   /^\d+$/.test(value) && BigInt(value) <= INT64_MAX;
+/** Formats a signed bigint delta with an explicit sign, e.g. +3 / -2. */
+export const signedQuotaDelta = (delta: bigint): string =>
+  delta >= 0n ? `+${delta.toString()}` : delta.toString();

@@ -68,7 +68,7 @@ bmaas-clear:
 # storage, events, network_class, ...) affects both VMaaS and CaaS the same
 # way. proto/gen/** is generated Go, not a source signal, so it's excluded.
 ambiguous-shared:
-  - '{osac-operator/**,fulfillment-service/**,proto/**,tests/e2e/core/**,tests/e2e/conftest.py,tests/e2e/*.sh}'
+  - '{osac-operator/**,fulfillment-service/**,proto/**,tests/e2e/core/**,tests/e2e/networking/setup.py,tests/e2e/storage/setup.py,tests/e2e/conftest.py,tests/e2e/*.sh}'
   - '!osac-operator/**/*computeinstance*'
   - '!fulfillment-service/**/*compute_instance*'
   - '!proto/**/*compute_instance*'
@@ -125,6 +125,7 @@ connectivity:
 e2e-code:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
+  - '!.coderabbit.yaml'
   - '!**/LICENSE'
   - '!**/*.md'
   - '!**/docs/**'
@@ -196,6 +197,7 @@ e2e-suite:
 vmaas-outside-known-safe:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
+  - '!.coderabbit.yaml'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
@@ -215,6 +217,7 @@ vmaas-outside-known-safe:
 caas-outside-known-safe:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
+  - '!.coderabbit.yaml'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
@@ -232,6 +235,7 @@ caas-outside-known-safe:
 bmaas-outside-known-safe:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
+  - '!.coderabbit.yaml'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
@@ -277,6 +281,7 @@ maas-outside-known-safe:
 # falling through to "nothing matched, skip everything".
 code:
   - '**'
+  - '!.coderabbit.yaml'
   - '!**/LICENSE'
   - '!**/*.md'
   - '!**/docs/**'

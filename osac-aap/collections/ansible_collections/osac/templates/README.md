@@ -447,7 +447,7 @@ Each dispatched `backend_id` uses exactly one of two modes, selected by its
 In both modes, the direct `netapp_storage` role looks up each requested
 StorageClass by name and provisions only the missing classes. It leaves classes
 found by that lookup as they are, regardless of their labels or parameters.
-After backend provisioning, a normal run reads every requested name again
+After backend provisioning, the role reads every requested name again
 before publishing `storage_provider_storage_class_names`. If any are absent,
 the role fails and lists their names. The service dispatcher's `netapp` route
 uses `osac_csi_storage`.

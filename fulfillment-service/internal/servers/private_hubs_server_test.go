@@ -26,7 +26,13 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/rest"
+	clnt "sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
 var _ = Describe("Private hubs server", func() {
@@ -83,6 +89,90 @@ var _ = Describe("Private hubs server", func() {
 				SetTenancyLogic(tenancy).
 				Build()
 			Expect(err).ToNot(HaveOccurred())
+		})
+
+		It("requires an empty ClusterOrder namespace when registering or retargeting a CaaS hub", func() {
+			scheme := runtime.NewScheme()
+			Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
+			populated := &osacv1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+				Name: "order-bcdfg", Namespace: "populated",
+			}}
+			clients := map[string]clnt.Client{
+				"https://hub-a.example.test": fake.NewClientBuilder().WithScheme(scheme).WithObjects(populated).Build(),
+				"https://hub-b.example.test": fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+					&osacv1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order-cdfgh", Namespace: "empty"}},
+				).Build(),
+			}
+			server.clusterOrderHubClientFactory = func(config *rest.Config) (clnt.Client, error) {
+				return clients[config.Host], nil
+			}
+			kubeconfig := func(host, token string) []byte {
+				return []byte(fmt.Sprintf(`apiVersion: v1
+kind: Config
+clusters:
+- name: hub
+  cluster: {server: %s}
+contexts:
+- name: hub
+  context: {cluster: hub, user: hub}
+current-context: hub
+users:
+- name: hub
+  user: {token: %s}
+`, host, token))
+			}
+			hub := privatev1.Hub_builder{
+				Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.NewString()[:8])}.Build(),
+				Spec: privatev1.HubSpec_builder{
+					Kubeconfig: kubeconfig("https://hub-a.example.test", "test-token"), Namespace: "populated",
+				}.Build(),
+			}.Build()
+			_, err := server.Create(ctx, privatev1.HubsCreateRequest_builder{Object: hub}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+
+			hub.GetSpec().SetNamespace("empty")
+			created, err := server.Create(ctx, privatev1.HubsCreateRequest_builder{Object: hub}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			update := func(field string, modify func(*privatev1.HubSpec)) error {
+				candidate := proto.Clone(created.GetObject()).(*privatev1.Hub)
+				modify(candidate.GetSpec())
+				_, err := server.Update(ctx, privatev1.HubsUpdateRequest_builder{
+					Object: candidate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{field}},
+				}.Build())
+				return err
+			}
+			Expect(grpcstatus.Code(update("spec.namespace", func(spec *privatev1.HubSpec) {
+				spec.SetNamespace("populated")
+			}))).To(Equal(grpccodes.FailedPrecondition))
+			Expect(grpcstatus.Code(update("spec.kubeconfig", func(spec *privatev1.HubSpec) {
+				spec.SetKubeconfig(kubeconfig("https://hub-b.example.test", "test-token"))
+			}))).To(Equal(grpccodes.FailedPrecondition))
+
+			// Adding a live order to an admitted hub must not prevent rotation.
+			populated.Namespace = "empty"
+			populated.ResourceVersion = ""
+			Expect(clients["https://hub-a.example.test"].Create(ctx, populated)).To(Succeed())
+			Expect(update("spec.kubeconfig", func(spec *privatev1.HubSpec) {
+				spec.SetKubeconfig(kubeconfig("https://hub-a.example.test", "rotated-token"))
+			})).To(Succeed())
+		})
+
+		It("rejects local credential files before constructing a hub client", func() {
+			_, err := parseClusterOrderHubConfig([]byte(`apiVersion: v1
+kind: Config
+clusters:
+- name: hub
+  cluster: {server: https://hub.example.test}
+contexts:
+- name: hub
+  context: {cluster: hub, user: hub}
+current-context: hub
+users:
+- name: hub
+  user: {tokenFile: /not-required-for-this-test}
+`))
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("embedded credentials"))
 		})
 
 		It("Creates object", func() {

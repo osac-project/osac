@@ -27,6 +27,11 @@ import/selection readiness only, not deployed helper or lifecycle correctness.
 | Stretched (`networking/stretched`) | BMI/VM connectivity on one Subnet | Needs the stretched deploy suite, BMaaS SSH, VM template/helper, EVPN underlay; not in standard runs |
 | Provider networking disabled (`vmaas/sanity`, plus assertions in the VM, CaaS, and BMaaS journeys; [QE] [OSAC-6000](https://redhat.atlassian.net/browse/OSAC-6000)) | Deployed Fulfillment, operators, and hub CRs on a deployment whose stored mode is disabled: tenant defaults, networking resources, ExternalIP rejection, and the workload journeys | Skips when the installed mode is enabled; `status.jobs` is the absence evidence, so no AAP or provider work is claimed. No real hardware or power claim, and BMF condition reasons stay at the DEV tiers |
 
+The Netris VMaaS suite intentionally requires a specific route from the runner
+to the ExternalIP pool; a default route alone fails setup before Phase C. The
+conformance image installs `iproute` for the same preflight, and the NAT and
+ExternalIP tests still validate the actual data path.
+
 - Networking references ([OSAC-6744](https://github.com/osac-project/osac/pull/2323)) distinguish disabled-mode rejection without storage/allocation/accounting changes from enabled-provider allocation and traffic. The disabled fixture requires private pool management and Kubernetes observation; enabled ID/name selectors run serially in the full ordered VMaaS module, retaining the final allocation for detach, automatic allocation, billing and teardown. Registration/default rendering and disabled component tests do not establish live Netris allocation, connectivity or release; missing deployed evidence remains unresolved.
 
 ## Provider networking mode gate

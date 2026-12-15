@@ -76,6 +76,11 @@ The image runs as UID 1001 by default. Rootless Podman with
 credentials and write the results. The rootful Podman and Docker alternatives
 run the suite as your own UID and GID.
 
+When a release ships the VMaaS networking profile, the runner must also have a
+specific route to the ExternalIP pool used by the Netris tests. The image
+installs `iproute` and checks that route before Phase C; a container whose only
+route is its default route fails setup before those traffic tests run.
+
 ## 4. Configure the run
 
 The configuration is one YAML file:

@@ -844,6 +844,14 @@ var _ = Describe("Private external IPs server", func() {
 			seeded := seedDNSHistory(externalIPsServer)
 			objectID := seeded.GetId()
 
+			seeded.GetStatus().SetDnsAttempts([]*privatev1.ExternalIPDNSAttempt{
+				buildWithdrawnAttempt(objectID),
+				buildRequestedAttempt(objectID),
+				buildCommittedAttempt(objectID),
+			})
+			_, err := externalIPDao.Update().SetObject(seeded).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+
 			deleteResponse, err := externalIPsServer.Delete(ctx, privatev1.ExternalIPsDeleteRequest_builder{
 				Id: objectID,
 			}.Build())
@@ -874,14 +882,33 @@ var _ = Describe("Private external IPs server", func() {
 				Unmarshal([]byte(dataText), archived)).To(Succeed())
 
 			attempts := archived.GetStatus().GetDnsAttempts()
-			Expect(attempts).To(HaveLen(2))
+			Expect(attempts).To(HaveLen(3))
 			Expect(proto.Equal(attempts[0], buildWithdrawnAttempt(objectID))).To(BeTrue())
 			Expect(proto.Equal(attempts[1], buildRequestedAttempt(objectID))).To(BeTrue())
+			Expect(proto.Equal(attempts[2], buildCommittedAttempt(objectID))).To(BeTrue())
 			Expect(attempts[0].HasServiceUid()).To(BeFalse())
 			Expect(attempts[0].GetLegacyTxtName()).
 				To(Equal("external-dns-payments.k4m7s.access.example.com"))
 			Expect(attempts[0].GetTypedTxtName()).
 				To(Equal("external-dns-a-payments.k4m7s.access.example.com"))
+
+			committed := attempts[2]
+			Expect(committed.GetOutcome()).To(Equal(
+				privatev1.ExternalIPDNSAttemptOutcome_EXTERNAL_IPDNS_ATTEMPT_OUTCOME_UNSPECIFIED))
+			Expect(committed.HasServiceUid()).To(BeFalse())
+			Expect(committed.HasObserveTime()).To(BeFalse())
+			Expect(committed.HasOutcomeTime()).To(BeFalse())
+			Expect(committed.GetServiceNamespace()).To(Equal("osac-dns-delta"))
+			Expect(committed.GetServiceName()).To(Equal("svc-portal"))
+			Expect(committed.GetDomain()).To(Equal("domain-delta"))
+			Expect(committed.GetBackend()).To(Equal("backend-delta"))
+			Expect(committed.GetAuthority()).To(Equal("authority-delta"))
+			Expect(committed.GetView()).To(Equal("view-delta"))
+			Expect(committed.GetZone()).To(Equal("zone-delta"))
+			Expect(committed.GetWriter()).To(Equal("writer-delta"))
+			Expect(committed.GetHub()).To(Equal("hub-delta"))
+			Expect(committed.GetLegacyTxtName()).To(Equal("external-dns-portal.n5t3q.access.example.org"))
+			Expect(committed.GetTypedTxtName()).To(Equal("external-dns-a-portal.n5t3q.access.example.org"))
 		})
 	})
 

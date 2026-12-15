@@ -480,8 +480,8 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		Expect(order.Status.APIDNS.Phase).To(Equal(dnsDeleting))
 	})
 
-	DescribeTable("checks initialization recovered by label before revoking",
-		func(rejected bool) {
+	DescribeTable("checks initialization before revoking without waiting for AAP",
+		func(rejected, recoverByLabel bool, readFailures int) {
 			order.Finalizers = []string{osacFinalizer}
 			Expect(k8sClient.Update(ctx, order)).To(Succeed())
 			Expect(step()).To(BeFalse())
@@ -490,9 +490,15 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 			if rejected {
 				finish(initTask, "pre_write_rejected", true, nil)
 			}
-			// Lose the launch response, but leave the job discoverable by label.
-			order.Status.Jobs[0].JobID = ""
-			Expect(k8sClient.Status().Update(ctx, order)).To(Succeed())
+			if recoverByLabel {
+				// Lose the launch response, but leave the job discoverable by label.
+				order.Status.Jobs[0].JobID = ""
+				Expect(k8sClient.Status().Update(ctx, order)).To(Succeed())
+			}
+			jobID := h.aap.latest(initTask, "none").id
+			h.aap.mu.Lock()
+			h.aap.readFailures[jobID] = readFailures
+			h.aap.mu.Unlock()
 			Expect(k8sClient.Delete(ctx, order)).To(Succeed())
 			restart()
 
@@ -503,7 +509,7 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 			}
 			Expect(k8sClient.Get(ctx, req.NamespacedName, order)).To(Succeed())
 			Expect(held()).To(BeTrue(), "the checkpoint must be persisted before releasing the hold")
-			if rejected {
+			if rejected && readFailures < 2 {
 				Expect(order.Status.APIDNS.Phase).To(Equal(dnsRejected))
 				Expect(h.aap.tasks("")).To(Equal([]string{initTask + "/none"}))
 				cleanup()
@@ -512,9 +518,17 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 				Expect(order.Status.APIDNS.Phase).To(Equal(dnsDeleting))
 				Expect(h.aap.tasks("")).To(Equal([]string{initTask + "/none", revokeTask + "/none"}))
 			}
+			h.aap.mu.Lock()
+			remainingFailures := h.aap.readFailures[jobID]
+			h.aap.mu.Unlock()
+			Expect(remainingFailures).To(Equal(max(0, readFailures-2)))
 		},
-		Entry("uses an already failed job's rejection", true),
-		Entry("does not wait for a running job", false),
+		Entry("uses an already failed job's rejection after label recovery", true, true, 0),
+		Entry("retries a transient read after label recovery", true, true, 1),
+		Entry("retries a transient read of a recorded job", true, false, 1),
+		Entry("revokes after two unsuccessful reads following label recovery", true, true, 3),
+		Entry("revokes after two unsuccessful reads", true, false, 3),
+		Entry("does not wait for a running job after label recovery", false, true, 0),
 	)
 
 	It("fails closed when the automatic attachment is not provably owned", func() {

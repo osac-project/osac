@@ -152,6 +152,19 @@ def test_flashblade_admin_credential_is_bound_only_to_realm_provisioning(control
     assert bound == ["test-prefix-provision-pure-realms"]
 
 
+def test_flashblade_opt_out_detaches_the_realm_template_credential():
+    """The dispatcher omits an empty list, so opt-out needs an explicit clear."""
+    tasks = yaml.safe_load((CONFIG_AS_CODE / "roles/aap/tasks/main.yml").read_text())
+    [detach] = [
+        task for task in tasks
+        if task["name"] == "Detach the FlashBlade admin credential when the template is disabled"
+    ]
+    module = detach["ansible.controller.job_template"]
+    assert module["name"] == "{{ aap_prefix }}-provision-pure-realms"
+    assert module["credentials"] == []
+    assert detach["when"] == "not (aap_flashblade_admin_enabled | bool)"
+
+
 @pytest.mark.parametrize(
     ("url", "accepted"),
     [

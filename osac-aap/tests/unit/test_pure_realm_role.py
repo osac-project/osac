@@ -131,6 +131,51 @@ def test_failed_grant_cleanup_picks_only_the_realm_management_grant():
     assert found == "2"
 
 
+def test_failed_grant_cleanup_selects_a_grant_from_a_null_terminated_page():
+    """A null final token ends pagination and the page-two grant is selected."""
+    helper = _load_grant_listing()
+    facts = _find_task(
+        helper, "Append this page's resource-access grants"
+    )["ansible.builtin.set_fact"]
+
+    first_page_items = [
+        {"id": "1", "scope": {"name": "acme"}, "resource": {"name": "other"}},
+    ]
+    merged = _render(
+        facts["_pure_realm_dns_page_items"],
+        {
+            "_pure_realm_dns_page_items": first_page_items,
+            "_pure_realm_dns_page": {
+                "json": {
+                    "items": [
+                        {
+                            "id": "2",
+                            "scope": {"name": "acme"},
+                            "resource": {"name": "management"},
+                        }
+                    ],
+                    "continuation_token": None,
+                },
+            },
+        },
+    )
+    token = _render(
+        facts["_pure_realm_dns_page_token"],
+        {"_pure_realm_dns_page": {"json": {"continuation_token": None}}},
+    )
+
+    assert [item["id"] for item in merged] == ["1", "2"]
+    assert token == ""
+
+    cleanup = _find_task(
+        _load_tasks(), "Record the grant a failed request may still have created"
+    )
+    assert _render(
+        cleanup["ansible.builtin.set_fact"]["_pure_realm_dns_failed_id"],
+        {"realm": {"name": "acme"}, "_pure_realm_dns_page_items": merged},
+    ) == "2"
+
+
 def test_subnet_create_sends_integer_vlan_and_mtu():
     """Numeric strings are normalized before the REST body is serialized."""
     task = _find_task(_load_tasks(), "Create the Realm's data-plane subnet")

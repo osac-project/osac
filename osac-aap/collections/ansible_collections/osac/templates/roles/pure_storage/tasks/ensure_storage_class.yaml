@@ -97,7 +97,6 @@
       - csi.storage.k8s.io/node-publish-secret-namespace
 
 - name: Find StorageClasses that still carry the removed empty parameters
-  when: _pure_all_sc_exist | bool
   ansible.builtin.set_fact:
     _pure_legacy_sc_names: >-
       {% set legacy = [] -%}

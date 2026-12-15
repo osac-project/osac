@@ -45,7 +45,7 @@
       {{ (_pure_realm_dns_page_items | default([]))
          + (_pure_realm_dns_page.json['items'] | default([])) }}
     _pure_realm_dns_page_token: >-
-      {{ _pure_realm_dns_page.json['continuation_token'] | default('') }}
+      {{ _pure_realm_dns_page.json['continuation_token'] | default('', true) }}
   no_log: true
 
 - name: "Fail when the Realm's grants still span another page"

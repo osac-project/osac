@@ -687,8 +687,9 @@ controller_templates: # noqa: var-naming[no-role-prefix]
       - "{{ aap_prefix }}-storage-operations-ig"
     allow_simultaneous: false
     ask_variables_on_launch: true
-    # An empty list detaches the credential on opt-out; omit would leave an
-    # existing association in place and keep launching with the array-admin token.
+    # The dispatcher turns an empty list into `omit`, which leaves an existing
+    # association in place, so opt-out is completed by the detach task in
+    # roles/aap/tasks/main.yml. Keep the key so re-enabling rebinds it here.
     credentials: "{{ [aap_flashblade_admin_credential_name] if aap_flashblade_admin_enabled | bool else [] }}"
     verbosity: 0
 controller_job_template_surveys: # noqa: var-naming[no-role-prefix]

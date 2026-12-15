@@ -243,6 +243,40 @@ def test_pure_storageclass_parameters():
     assert mount_opts == ["nfsvers=4.1", "tcp"]
 
 
+def test_legacy_storageclass_scan_covers_partial_sets():
+    """A legacy StorageClass is detected even when the expected set is incomplete."""
+    tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "ensure_storage_class.yaml")
+    removed = _find_task(
+        tasks, "Record the StorageClass parameters this role no longer sets"
+    )
+    scan = _find_task(
+        tasks, "Find StorageClasses that still carry the removed empty parameters"
+    )
+    assert "when" not in scan
+
+    legacy = {
+        "metadata": {"name": "pure-nfs-test-tenant-default"},
+        "parameters": {
+            "tier": "default",
+            "csi.storage.k8s.io/provisioner-secret-name": "",
+        },
+    }
+    current = {
+        "metadata": {"name": "pure-nfs-test-tenant-fast"},
+        "parameters": {"tier": "fast"},
+    }
+    found = _render(
+        scan["ansible.builtin.set_fact"]["_pure_legacy_sc_names"],
+        {
+            "_pure_sc_checks": {"resources": [legacy, current]},
+            "_pure_removed_sc_parameter_keys": removed["ansible.builtin.set_fact"][
+                "_pure_removed_sc_parameter_keys"
+            ],
+        },
+    )
+    assert found == ["pure-nfs-test-tenant-default"]
+
+
 def test_pure_csi_secret_format():
     """Verify CSI Secret format matches Pure driver requirements."""
     ensure_sc_path = PURE_ROLE_DIR / "tasks" / "ensure_storage_class.yaml"

@@ -107,11 +107,20 @@ def test_resource_access_lookup_appends_pages_until_no_token_remains():
         facts["_pure_realm_dns_page_token"],
         {
             "_pure_realm_dns_page": {
-                "headers": {"X-Next-Token": "header-token"},
+                "x_next_token": "header-token",
                 "json": {"continuation_token": "body-token"},
             }
         },
     ) == "header-token"
+    assert _render(
+        facts["_pure_realm_dns_page_token"],
+        {
+            "_pure_realm_dns_page": {
+                "headers": {"X-Next-Token": "header-map-token"},
+                "json": {"continuation_token": "body-token"},
+            }
+        },
+    ) == "header-map-token"
 
     non_json = {"_pure_realm_dns_page": {"status": 502, "msg": "Bad Gateway"}}
     assert _render(facts["_pure_realm_dns_page_items"], non_json) == []
@@ -154,11 +163,15 @@ def test_failed_grant_cleanup_selects_a_grant_from_a_null_terminated_page():
     first_page_items = [
         {"id": "1", "scope": {"name": "acme"}, "resource": {"name": "other"}},
     ]
+    first_page = {"x_next_token": "next", "json": {"items": first_page_items}}
+    assert _render(facts["_pure_realm_dns_page_token"], {"_pure_realm_dns_page": first_page}) == "next"
+
     merged = _render(
         facts["_pure_realm_dns_page_items"],
         {
             "_pure_realm_dns_page_items": first_page_items,
             "_pure_realm_dns_page": {
+                "x_next_token": "",
                 "json": {
                     "items": [
                         {
@@ -174,7 +187,7 @@ def test_failed_grant_cleanup_selects_a_grant_from_a_null_terminated_page():
     )
     token = _render(
         facts["_pure_realm_dns_page_token"],
-        {"_pure_realm_dns_page": {"json": {"continuation_token": None}}},
+        {"_pure_realm_dns_page": {"x_next_token": "", "json": {"continuation_token": None}}},
     )
 
     assert [item["id"] for item in merged] == ["1", "2"]

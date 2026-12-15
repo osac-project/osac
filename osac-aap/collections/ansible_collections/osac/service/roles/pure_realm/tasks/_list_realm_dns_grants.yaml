@@ -46,12 +46,14 @@
     _pure_realm_dns_page_items: >-
       {{ (_pure_realm_dns_page_items | default([]))
          + (((_pure_realm_dns_page.json | default({}, true)).get('items')) or []) }}
-    # The API returns the next-page token in the x-next-token response header;
-    # older fixtures only set the body field, so accept either.
+    # The API returns the next-page token in the x-next-token response header.
+    # Ansible's uri module exposes response headers as top-level snake_case
+    # fields, with the body continuation_token as the fallback for fixtures.
     _pure_realm_dns_page_token: >-
-      {{ ((_pure_realm_dns_page.headers | default({}) | dict2items
-           | selectattr('key', 'match', '(?i)^x-next-token$')
-           | map(attribute='value') | list | first | default('', true))
+      {{ ((_pure_realm_dns_page.x_next_token | default('', true))
+          or (_pure_realm_dns_page.headers | default({}) | dict2items
+              | selectattr('key', 'match', '(?i)^x-next-token$')
+              | map(attribute='value') | list | first | default('', true))
           or ((_pure_realm_dns_page.json | default({}, true)).get('continuation_token') | default('', true)))
          | default('', true) | string }}
   no_log: true

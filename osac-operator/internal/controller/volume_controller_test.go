@@ -1077,11 +1077,21 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(condition).NotTo(BeNil())
 		Expect(condition.Reason).To(Equal("CreateOutcomeUnknown"))
 
+		// A transient failure while re-reading the tenant Secret must keep the
+		// unresolved outcome instead of replacing it with a terminal failure.
+		mockProv.CreateErr = errors.NewServiceUnavailable("apiserver unavailable")
+		Expect(reconcileCurrent().RequeueAfter).To(Equal(vastNFSRetryInterval))
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
+		condition = apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal("CreateOutcomeUnknown"))
+
 		mockProv.CreateErr = nil
 		mockProv.UseCreateResponse = true
 		mockProv.CreateResponse = VendorCreateVolumeResponse{VendorVolumeID: "pure-volume-1", Protocol: "NFS"}
 		Expect(reconcileCurrent().RequeueAfter).To(BeZero())
-		Expect(mockProv.CreateCallCount()).To(Equal(int64(2)))
+		Expect(mockProv.CreateCallCount()).To(Equal(int64(3)))
 		Expect(mockProv.LastCreateReq.Name).To(Equal(vol.Name))
 		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
 		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseReady))

@@ -6,7 +6,7 @@
 # - Each tenant uses a different Realm (realm-a, realm-b)
 # - Realm-scoped tokens provide isolation
 # - StorageClasses use correct Realm-scoped resource names
-# - CSI Secrets contain correct realm-scoped tokens
+# - Per-tenant controller Secrets contain the tenant's own Realm-scoped token
 #
 # Requires: kind cluster with osac-system, mock FlashBlade server on
 # 127.0.0.1:18444 (started by setup_test_env.sh).
@@ -67,6 +67,24 @@
           name: "realm-b::nfs-export"
       loop_control:
         label: "{{ item.name }}"
+
+    # setup always validates the pool; the re-onboarding path adopts the hub
+    # Secrets below and does not read the pool's Realm credential Secrets.
+    - name: Publish the Realm pool
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: pure-realm-pool
+            namespace: osac-system
+          data:
+            PURE_REALM_POOL: |
+              [
+                {"realm_name":"realm-a","secret_name":"pure-realm-realm-a"},
+                {"realm_name":"realm-b","secret_name":"pure-realm-realm-b"}
+              ]
 
     - name: Create hub Secret for tenant-a
       kubernetes.core.k8s:
@@ -137,6 +155,7 @@
 
   vars:
     pure_storage_config_namespace: osac-system
+    pure_storage_validate_certs: false
     tenant_namespace: tenant-a-ns
     storage_provider_action: ensure_storage_class
     storage_provider_provisioning_target: vmaas
@@ -154,6 +173,16 @@
       ansible.builtin.meta: clear_facts
 
   tasks:
+    # setup creates the per-tenant controller and its px-pure-secret; it
+    # adopts the hub Secret created above instead of checking out a Realm.
+    - name: Run setup for tenant-a (per-tenant controller)
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: setup
+        tenant_name: tenant-a
+        tenant_uid: test-uid-tenant-a
+
     - name: Run ensure_storage_class for tenant-a
       ansible.builtin.include_role:
         name: osac.service.storage_provider
@@ -219,6 +248,7 @@
 
   vars:
     pure_storage_config_namespace: osac-system
+    pure_storage_validate_certs: false
     tenant_namespace: tenant-b-ns
     storage_provider_action: ensure_storage_class
     storage_provider_provisioning_target: vmaas
@@ -236,6 +266,16 @@
       ansible.builtin.meta: clear_facts
 
   tasks:
+    # setup creates the per-tenant controller and its px-pure-secret; it
+    # adopts the hub Secret created above instead of checking out a Realm.
+    - name: Run setup for tenant-b (per-tenant controller)
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: setup
+        tenant_name: tenant-b
+        tenant_uid: test-uid-tenant-b
+
     - name: Run ensure_storage_class for tenant-b
       ansible.builtin.include_role:
         name: osac.service.storage_provider
@@ -379,7 +419,39 @@
   hosts: localhost
   gather_facts: false
 
+  vars:
+    pure_storage_config_namespace: osac-system
+    tenant_namespace: osac-system
+    storage_provider_tiers:
+      - name: default
+        protocol: nfs
+        provider: pure
+        backend_id: be-pure
+    storage_provider_backend_connections:
+      be-pure:
+        endpoint: "{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}"
+
   tasks:
+    # Removes the per-tenant controller resources, the hub Secret and the Realm
+    # claim. A partial earlier run must not block cleanup of the other tenant.
+    - name: Tear down tenant-a
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: teardown_backend
+        tenant_name: tenant-a
+        tenant_uid: test-uid-tenant-a
+      ignore_errors: true  # noqa: ignore-errors
+
+    - name: Tear down tenant-b
+      ansible.builtin.include_role:
+        name: osac.service.storage_provider
+      vars:
+        storage_provider_action: teardown_backend
+        tenant_name: tenant-b
+        tenant_uid: test-uid-tenant-b
+      ignore_errors: true  # noqa: ignore-errors
+
     - name: Delete test resources
       kubernetes.core.k8s:
         state: absent
@@ -392,6 +464,5 @@
         - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default-9726aba8}
         - {api: v1, kind: Namespace, name: tenant-a-ns}
         - {api: v1, kind: Namespace, name: tenant-b-ns}
-        - {api: v1, kind: Secret, name: pure-tenant-config-tenant-a, namespace: osac-system}
-        - {api: v1, kind: Secret, name: pure-tenant-config-tenant-b, namespace: osac-system}
+        - {api: v1, kind: ConfigMap, name: pure-realm-pool, namespace: osac-system}
       failed_when: false

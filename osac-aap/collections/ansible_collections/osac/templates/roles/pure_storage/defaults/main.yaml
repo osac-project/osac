@@ -59,10 +59,6 @@ pure_storage_controller_memory_request: "128Mi"
 pure_storage_controller_cpu_limit: "500m"
 pure_storage_controller_memory_limit: "512Mi"
 
-# Legacy shared controller credential Secret (unused with per-tenant controllers)
-pure_storage_csi_backends_namespace: "osac-csi-backends"
-pure_storage_csi_credential_secret_name: "pure-csi-credentials"
-
 # Realm-scoped resource naming conventions
 # Format: {{ realm_name }}::{{ suffix }}
 pure_storage_nfs_server_suffix: "nfs-server"

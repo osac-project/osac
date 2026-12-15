@@ -1,10 +1,9 @@
 ---
 # Check which Realm actually holds the filesystem created for one PVC.
 #
-# The CSI volume name the driver receives is pvc-<PVC UID> (the OSAC meta-driver
-# keeps that name as the Volume CR name), and the filesystem it creates carries
-# that name. Listing each Realm with its own Realm-scoped token and searching
-# for pvc-<UID> says exactly where the volume landed.
+# The filesystem name the driver creates embeds the PVC UID, so listing each
+# Realm with its own Realm-scoped token and searching for the UID says exactly
+# where the volume landed.
 #
 # Inputs (from the including play):
 #   _pure_switch_pvc_name       — PVC to look up
@@ -30,10 +29,9 @@
       - _pure_switch_pvc_state.resources | length == 1
     fail_msg: "PVC {{ _pure_switch_pvc_namespace }}/{{ _pure_switch_pvc_name }} not found."
 
-- name: Record the PVC UID and the CSI volume name
+- name: Record the PVC UID
   ansible.builtin.set_fact:
     _pure_switch_uid: "{{ _pure_switch_pvc_state.resources[0].metadata.uid }}"
-    _pure_switch_csi_name: "pvc-{{ _pure_switch_pvc_state.resources[0].metadata.uid }}"
 
 - name: Open a session on each Realm with that Realm's own token
   ansible.builtin.uri:
@@ -66,15 +64,15 @@
   ansible.builtin.set_fact:
     _pure_switch_hits_a: >-
       {{ _pure_switch_realm_fs.results[0].json['items']
-         | map(attribute='name') | select('search', _pure_switch_csi_name) | list }}
+         | map(attribute='name') | select('search', _pure_switch_uid) | list }}
     _pure_switch_hits_b: >-
       {{ _pure_switch_realm_fs.results[1].json['items']
-         | map(attribute='name') | select('search', _pure_switch_csi_name) | list }}
+         | map(attribute='name') | select('search', _pure_switch_uid) | list }}
     _pure_switch_observed_realm: >-
       {{ pure_switch_realm_a if (_pure_switch_realm_fs.results[0].json['items']
-           | map(attribute='name') | select('search', _pure_switch_csi_name) | list | length > 0)
+           | map(attribute='name') | select('search', _pure_switch_uid) | list | length > 0)
          else (pure_switch_realm_b if (_pure_switch_realm_fs.results[1].json['items']
-           | map(attribute='name') | select('search', _pure_switch_csi_name) | list | length > 0)
+           | map(attribute='name') | select('search', _pure_switch_uid) | list | length > 0)
          else '<no filesystem created>') }}
 
 - name: Report where {{ _pure_switch_pvc_name }} landed

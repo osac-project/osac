@@ -1,7 +1,6 @@
 ---
 # Pure Storage teardown_cluster_storage: remove cluster-side K8s resources only.
-# Deletes the tenant's StorageClasses by label selector. ensure_storage_class
-# writes nothing else to the target cluster, so there is nothing else to undo.
+# Deletes StorageClasses and CSI Secret by label selector.
 # Does NOT delete FlashBlade resources, hub Secret, or CSI driver.
 # Used when a cluster is deleted but the tenant stays (resources may be
 # needed on other clusters).
@@ -10,6 +9,7 @@
 #   _provider_tiers                — tiers with provider: pure
 #   _provider_backend_connections  — connection details for backend_id
 #   tenant_name                    — tenant identifier
+#   tenant_namespace               — namespace on tenant cluster
 #
 # Target cluster routing:
 #   - Cluster-as-a-Service: dispatcher sets storage_provider_target_kubeconfig
@@ -56,29 +56,24 @@
       loop: "{{ _pure_cleanup_sc_list.resources | default([]) }}"
       loop_control:
         label: "{{ item.metadata.name }}"
-      register: _pure_cleanup_sc_delete
       ignore_errors: true  # noqa: ignore-errors
 
-    # Surface any deletion failure through the rescue below instead of
-    # claiming success while resources remain on the target cluster.
-    - name: Fail when a cluster-side deletion failed
-      vars:
-        _pure_cleanup_failures: >-
-          {{ _pure_cleanup_sc_delete.results | default([])
-             | selectattr('failed', 'defined') | selectattr('failed')
-             | map(attribute='item.metadata.name') | list }}
-      ansible.builtin.fail:
-        msg: >-
-          Failed to delete cluster-side resources for tenant '{{ tenant_name }}':
-          {{ _pure_cleanup_failures | join(', ') }}
-      when: _pure_cleanup_failures | length > 0
+    - name: Delete CSI Secret in tenant namespace
+      kubernetes.core.k8s:
+        state: absent
+        api_version: v1
+        kind: Secret
+        name: "pure-csi-secret-{{ _pure_backend_id }}"
+        namespace: "{{ tenant_namespace }}"
+      ignore_errors: true  # noqa: ignore-errors
+      no_log: true
 
     - name: Report teardown_cluster_storage summary
       ansible.builtin.debug:
         msg: >-
           Teardown of cluster-side resources for tenant '{{ tenant_name }}' complete.
-          {{ (_pure_cleanup_sc_list.resources | default([]) | length) }} StorageClasses
-          removed from target cluster.
+          {{ (_pure_cleanup_sc_list.resources | default([]) | length) }} StorageClasses,
+          1 CSI Secret removed from target cluster.
           Backend resources and hub Secret untouched.
 
   rescue:

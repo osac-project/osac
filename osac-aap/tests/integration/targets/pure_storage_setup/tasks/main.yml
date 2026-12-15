@@ -1352,16 +1352,6 @@
         - pure-nfs-ps-custom-default-5ce41e8a
       failed_when: false
 
-    - name: Delete CSI Secrets created by custom names test
-      kubernetes.core.k8s:
-        state: absent
-        api_version: v1
-        kind: Secret
-        name: "{{ item }}"
-        namespace: osac-system
-      loop:
-      failed_when: false
-
     - name: Reset the mock FlashBlade for the next target
       ansible.builtin.uri:
         url: "https://{{ pure_test_mgmt_endpoint | default('127.0.0.1:18444') }}/_reset"

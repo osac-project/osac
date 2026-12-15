@@ -11,38 +11,8 @@ The Pure Storage integration follows a **Realm pool** model where:
   concurrent setups cannot take the same Realm
 - Realms are released back to the pool on teardown, which deletes the claim
   Lease as well as the tenant's hub Secret
-- The CSI driver dynamically creates filesystems on-demand when PVCs are provisioned
-
-### Known limitation: one active Realm per CSI controller
-
-PX-CSI 26.2.2 does not read the per-request Secret that a StorageClass names.
-Every `CreateVolume` is provisioned with the `pure.json` the driver loaded
-from the watched Secret `osac-csi/px-pure-secret`, and `PureSecretWatcher`
-hot-reloads that file when the Secret changes. One controller therefore
-serves one Realm at a time, and the request itself carries no tenant or
-Realm identity. `ensure_storage_class` writes no credentials to the
-target cluster; the controller's Secret on the hub is the only copy.
-
-What the tests in this directory show:
-
-- A PVC whose StorageClass names the Realm currently loaded in
-  `px-pure-secret` provisions normally.
-- A PVC whose StorageClass names a different Realm stays `Pending` with
-  `ProvisioningFailed` (`NFS server <realm>::nfs-server does not match any
-  endpoints defined in the px-pure-secret`). It is rejected, not rerouted;
-  see step 1b of `test_pure_realm_switch.yml`.
-- The check compares the endpoint value, not the tenant identity. A
-  StorageClass that names an endpoint present in the loaded `pure.json`
-  (for example a shared, non-Realm-qualified NFS endpoint) would be
-  provisioned against whatever Realm is loaded.
-
-Until request-level Realm support exists, treat each controller as
-single-Realm: serialize credential updates (or run one controller per
-Realm) and expect another tenant's PVC to fail, not silently move, while a
-different Realm is loaded. The switch play keeps
-`osac-csi/px-pure-secret`, `osac-csi/pure-csi-credentials` and
-`osac-csi-backends/pure-csi-credentials` in sync because the startup mount
-and the watched copy must agree.
+- The per-tenant Portworx controller creates filesystems on-demand when PVCs
+  are provisioned
 
 ## Prerequisites
 
@@ -69,11 +39,6 @@ and the watched copy must agree.
 3. **Pure CSI Driver:**
    - For the role-driven tests below, install the OSAC CSI driver: the
      StorageClasses they create use `provisioner: csi.osac.openshift.io`.
-   - A standalone, driver-only installation (manifests in `pure-csi-manifests/`,
-     provisioner `pxd.portworx.com`) is documented in
-     [`pure-csi-driver-installation.md`](pure-csi-driver-installation.md). It
-     does not serve the role-driven StorageClasses; use it only for direct
-     `pxd.portworx.com` PVC tests.
 
 4. **Fulfillment control plane:**
    - The role-driven sample StorageClass sends `tier=default`. A fresh
@@ -96,6 +61,10 @@ and the watched copy must agree.
 ### 1. Realm Provisioning Tests (Storage Admin Token Required)
 
 These tests require a **storage admin token** with array-wide permissions to create Realms.
+
+The legacy standalone-driver fixtures that main already ships (`pure-csi-driver-installation.md`, `pure-csi-manifests/`,
+`test_pure_realm_switch.yml`, `test_pure_teardown_cluster_storage.yml`) are unchanged and still target the
+shared standalone controller; the per-tenant controller path uses the plays documented below.
 
 #### `test_pure_realm_role.yml`
 Tests the `osac.service.pure_realm` role for Realm provisioning.
@@ -184,64 +153,7 @@ ansible-playbook tests/manual/pure/test_pure_ensure_sc.yml
 
 ---
 
-#### `test_pure_realm_switch.yml`
-Proves that rewriting the controller's watched Secret retargets subsequent
-provisioning. Two tenants are onboarded through the real AAP dispatcher
-(`storage_provider_action: setup`, so the pool hands each one a Realm), and
-the play then creates StorageClasses directly with the standalone driver's
-provisioner (`pxd.portworx.com`), because this experiment exercises the shared
-standalone controller rather than the production per-tenant controller model.
-The play provisions under tenant A's Realm,
-switches the watched `pure.json` to tenant B's Realm and provisions again,
-then switches back and provisions a third volume, checking through each
-Realm's own token that every filesystem landed where the loaded config
-pointed. The CSI volume name `pvc-<PVC UID>` embedded in each filesystem name makes
-the placement check independent of the driver's own reporting.
-
-Between the first two steps the play also runs a cross-tenant check: while
-the controller is still loaded with tenant A's Realm, it creates a PVC in
-tenant B's namespace with tenant B's StorageClass. That request is rejected
-with `ProvisioningFailed` because the class's `pure_nfs_server` belongs to
-tenant B's Realm and the driver only knows the endpoints in the `pure.json`
-it has loaded. The step asserts the PVC stays Pending, that the error is
-reported to the tenant, and that no filesystem appears in either Realm.
-
-Requires the standalone Pure CSI driver and at least two free Realms in
-`pure-realm-pool` for the same FlashBlade; both are claimed for the run and
-released on teardown. The play removes its own resources, runs
-`teardown_cluster_storage` and `teardown_backend` for both tenants, and
-restores the controller to `pure_switch_restore_realm`.
-`-e pure_switch_cleanup_only=true` runs only that cleanup.
-
-```bash
-ansible-playbook tests/manual/pure/test_pure_realm_switch.yml
-```
-
----
-
 ### 3. Teardown Tests
-
-#### `test_pure_teardown_cluster_storage.yml`
-Tests cluster-side resource cleanup.
-
-```bash
-ansible-playbook tests/manual/pure/test_pure_teardown_cluster_storage.yml
-```
-
-**Tests:**
-- StorageClass deletion (by label selector)
-- Idempotency
-- Hub Secret preservation (backend resources untouched)
-
-**What it deletes:**
-- StorageClasses for the tenant
-
-**What it does NOT delete:**
-- Hub Secret (Realm allocation)
-- PVCs (user responsibility)
-- FlashBlade filesystems (deleted when PVCs are deleted)
-
----
 
 #### `test_pure_teardown_backend.yml`
 Tests backend resource cleanup and Realm release.
@@ -368,8 +280,6 @@ Once the operator can provision without a hub-side claim, set
 - The per-tenant controller needs its ClusterRole to grant `purevolumes` in
   apiGroup `storage.purestorage.com` (as the `csi-backends` chart renders it).
   An older ClusterRole using `purestorage.com` blocks `PureVolume` creation.
-- Cross-Realm isolation with two tenants and two Realms is covered separately
-  by `test_pure_realm_switch.yml`.
 
 ---
 
@@ -448,8 +358,8 @@ ansible-playbook tests/manual/pure/test_pure_operator_volume.yml
 kubectl -n osac-system delete pod pure-test-pod
 kubectl -n osac-system delete pvc pure-test-pvc
 
-# 2. Remove cluster-side resources
-ansible-playbook tests/manual/pure/test_pure_teardown_cluster_storage.yml
+# 2. Delete the tenant's StorageClasses
+kubectl delete storageclass -l osac.openshift.io/tenant=test-pure-tenant
 
 # 3. Release Realm back to pool
 ansible-playbook tests/manual/pure/test_pure_teardown_backend.yml
@@ -495,8 +405,9 @@ kubectl -n osac-system get pvc pure-test-pvc
 # Check PV details
 kubectl get pv
 
-# Check CSI driver logs
-kubectl -n osac-csi-backends logs deploy/pure-csi-controller -c pure-csi-driver --tail=50
+# Check the tenant's controller logs (find it by tenant label)
+kubectl -n osac-csi-backends get deploy -l osac.openshift.io/tenant=test-pure-tenant
+kubectl -n osac-csi-backends logs deploy/pure-csi-<hash> -c pure-csi-controller --tail=50
 
 # Verify data in pod
 kubectl -n osac-system exec pure-test-pod -- cat /data/test.txt

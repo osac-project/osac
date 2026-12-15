@@ -78,19 +78,14 @@ def test_normal_e2e_bmi_instance_type_still_seeds_quota(monkeypatch: pytest.Monk
 
 
 def test_conformance_session_hooks_do_not_snapshot_or_restore_quota(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fail_private_grpc() -> object:
-        raise AssertionError("conformance must not create the private API client for quota hooks")
-
-    def fail_quota_values(_grpc: object) -> dict[str, tuple[str, int]]:
-        raise AssertionError("conformance must not snapshot quota defaults")
-
-    def fail_restore(_grpc: object, _before: dict[str, tuple[str, int]]) -> None:
-        raise AssertionError("conformance must not restore quota defaults")
+    private_grpc_for_hooks = Mock(spec=e2e_conftest._private_grpc_for_hooks)
+    quota_default_values = Mock(spec=e2e_conftest._quota_default_values)
+    restore_quota_defaults = Mock(spec=e2e_conftest._restore_quota_defaults)
 
     monkeypatch.setenv("OSAC_CONFORMANCE_TARGET", "1")
-    monkeypatch.setattr(e2e_conftest, "_private_grpc_for_hooks", fail_private_grpc)
-    monkeypatch.setattr(e2e_conftest, "_quota_default_values", fail_quota_values)
-    monkeypatch.setattr(e2e_conftest, "_restore_quota_defaults", fail_restore)
+    monkeypatch.setattr(e2e_conftest, "_private_grpc_for_hooks", private_grpc_for_hooks)
+    monkeypatch.setattr(e2e_conftest, "_quota_default_values", quota_default_values)
+    monkeypatch.setattr(e2e_conftest, "_restore_quota_defaults", restore_quota_defaults)
     monkeypatch.setattr(e2e_conftest, "_quota_defaults_before", {"compute.vcpus": ("quota-id", 1)}, raising=False)
 
     session = _session()
@@ -98,3 +93,6 @@ def test_conformance_session_hooks_do_not_snapshot_or_restore_quota(monkeypatch:
     e2e_conftest.pytest_sessionfinish(session, 0)
 
     assert e2e_conftest._quota_defaults_before == {"compute.vcpus": ("quota-id", 1)}
+    private_grpc_for_hooks.assert_not_called()
+    quota_default_values.assert_not_called()
+    restore_quota_defaults.assert_not_called()

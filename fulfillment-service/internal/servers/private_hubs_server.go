@@ -22,6 +22,7 @@ import (
 
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
@@ -30,11 +31,12 @@ import (
 )
 
 type PrivateHubsServerBuilder struct {
-	logger            *slog.Logger
-	attributionLogic  auth.AttributionLogic
-	tenancyLogic      auth.TenancyLogic
-	metricsRegisterer prometheus.Registerer
-	filterDesc        protoreflect.MessageDescriptor
+	logger                       *slog.Logger
+	attributionLogic             auth.AttributionLogic
+	tenancyLogic                 auth.TenancyLogic
+	metricsRegisterer            prometheus.Registerer
+	filterDesc                   protoreflect.MessageDescriptor
+	clusterOrderHubClientFactory HubClientFactory
 }
 
 var _ privatev1.HubsServer = (*PrivateHubsServer)(nil)
@@ -42,9 +44,10 @@ var _ privatev1.HubsServer = (*PrivateHubsServer)(nil)
 type PrivateHubsServer struct {
 	privatev1.UnimplementedHubsServer
 
-	logger     *slog.Logger
-	secretsDao *dao.GenericDAO[*privatev1.Secret]
-	generic    *GenericServer[*privatev1.Hub]
+	logger                       *slog.Logger
+	secretsDao                   *dao.GenericDAO[*privatev1.Secret]
+	generic                      *GenericServer[*privatev1.Hub]
+	clusterOrderHubClientFactory HubClientFactory
 }
 
 func NewPrivateHubsServer() *PrivateHubsServerBuilder {
@@ -80,6 +83,12 @@ func (b *PrivateHubsServerBuilder) SetFilterDesc(value protoreflect.MessageDescr
 	return b
 }
 
+// SetClusterOrderHubClientFactory enables the empty namespace check for CaaS.
+func (b *PrivateHubsServerBuilder) SetClusterOrderHubClientFactory(value HubClientFactory) *PrivateHubsServerBuilder {
+	b.clusterOrderHubClientFactory = value
+	return b
+}
+
 func (b *PrivateHubsServerBuilder) Build() (result *PrivateHubsServer, err error) {
 	// Check parameters:
 	if b.logger == nil {
@@ -103,8 +112,9 @@ func (b *PrivateHubsServerBuilder) Build() (result *PrivateHubsServer, err error
 
 	// Create the server early so that we can use its functions to set up other objects:
 	s := &PrivateHubsServer{
-		logger:     b.logger,
-		secretsDao: secretsDao,
+		logger:                       b.logger,
+		secretsDao:                   secretsDao,
+		clusterOrderHubClientFactory: b.clusterOrderHubClientFactory,
 	}
 
 	// Create the generic server:
@@ -146,7 +156,7 @@ func (s *PrivateHubsServer) Create(ctx context.Context,
 	if err = s.validateKubeconfigSecret(ctx, request.GetObject().GetSpec()); err != nil {
 		return
 	}
-	err = s.generic.Create(ctx, request, &response)
+	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response, s.validateClusterOrderHubTarget)
 	return
 }
 
@@ -158,8 +168,15 @@ func (s *PrivateHubsServer) Update(ctx context.Context,
 	if err = s.validateKubeconfigSecret(ctx, request.GetObject().GetSpec()); err != nil {
 		return
 	}
-	err = s.generic.Update(ctx, request, &response)
+	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response, s.validateClusterOrderHubTarget)
 	return
+}
+
+func (s *PrivateHubsServer) validateClusterOrderHubTarget(ctx context.Context, current, candidate *privatev1.Hub) error {
+	if s.clusterOrderHubClientFactory == nil || (current != nil && proto.Equal(current.GetSpec(), candidate.GetSpec())) {
+		return nil
+	}
+	return s.requireEmptyClusterOrderNamespace(ctx, current.GetSpec(), candidate.GetSpec())
 }
 
 func (s *PrivateHubsServer) Delete(ctx context.Context,

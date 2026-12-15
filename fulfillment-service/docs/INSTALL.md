@@ -60,6 +60,15 @@ later reconciliation. Restore hub access or resolve the duplicate before
 provisioning new clusters. Deleted orders from before the upgrade are not
 backfilled.
 
+After the upgrade, a new CaaS hub or a hub retargeted to a different API
+endpoint or namespace must have no ClusterOrders in the target namespace.
+The hub kubeconfig must use embedded credentials that can list ClusterOrders
+there, without local file references or credential helpers. Credential
+rotation for the same endpoint and namespace does not require an empty
+namespace. Do not retarget a hub by changing the endpoint in its referenced
+kubeconfig Secret in place. Update the Hub to reference a new Secret so
+Fulfillment can validate the new target.
+
 ## TLS and gRPC routing
 
 The fulfillment-service exposes its gRPC endpoints via OpenShift Routes with

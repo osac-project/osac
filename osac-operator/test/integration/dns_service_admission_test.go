@@ -248,7 +248,7 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 			}
 			sfx = uniqueSuffix()
 			operator = operatorIdentity()
-			_, _ = fmt.Fprintf(GinkgoWriter, "operator identity: %s\n", operator)
+			GinkgoWriter.Printf("operator identity: %s\n", operator)
 
 			By("reading the chart-installed policy and binding " + dnsPolicyName)
 			output, err := kubectl("", "get", "validatingadmissionpolicy", dnsPolicyName, "-o", "json")
@@ -289,7 +289,7 @@ var _ = Describe("Installer DNS publisher Service admission policy", Ordered, Se
 			} else if found {
 				Expect(warnings).To(BeEmpty(), "the DNS admission policy must type-check without warnings")
 			} else {
-				fmt.Fprintf(GinkgoWriter, "status.typeChecking not reported by this API server\n")
+				GinkgoWriter.Printf("status.typeChecking not reported by this API server\n")
 			}
 
 			By("creating two temporary namespaces outside the release namespace")

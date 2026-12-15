@@ -21,10 +21,9 @@ const renderPage = () =>
   );
 
 describe('NotificationSubscriptionCreatePage', () => {
-  it('renders the wizard with a breadcrumb back to notifications', () => {
+  it('renders the wizard', () => {
     renderPage();
 
     expect(screen.getByTestId('subscription-wizard')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument();
   });
 });

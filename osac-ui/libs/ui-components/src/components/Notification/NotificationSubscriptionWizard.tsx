@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { WizardStep } from '@patternfly/react-core';
 import {
   Alert,
   Card,
@@ -13,15 +14,11 @@ import {
   Flex,
   FormGroup,
   Label,
-  PageSection,
-  PageSectionTypes,
   Stack,
   StackItem,
-  Wizard,
-  WizardStep,
 } from '@patternfly/react-core';
 import BoltIcon from '@patternfly/react-icons/dist/esm/icons/bolt-icon';
-import { Formik, useFormikContext } from 'formik';
+import { useFormikContext } from 'formik';
 import type { FormikErrors } from 'formik';
 import type { TFunction } from 'i18next';
 import * as Yup from 'yup';
@@ -36,12 +33,9 @@ import { severityInFilter } from '@osac/ui-components/api/v1/notifications';
 import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaField';
 import TextField from '@osac/ui-components/components/Form/base/TextField';
 import { CheckboxField } from '@osac/ui-components/components/Form/CheckboxField';
-import {
-  FieldValidationProvider,
-  useFieldValidation,
-} from '@osac/ui-components/components/Form/FieldValidationContext';
-import LeaveFormConfirmation from '@osac/ui-components/components/Form/LeaveFormConfirmation';
+import { useFieldValidation } from '@osac/ui-components/components/Form/FieldValidationContext';
 import OsacForm from '@osac/ui-components/components/Form/OsacForm';
+import ResourceWizardShell from '@osac/ui-components/components/Resource/ResourceWizardShell';
 import { OSACWizardFooter } from '@osac/ui-components/components/Wizard/OSACWizardFooter';
 import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import { resourceNameSchema } from '@osac/ui-components/validation/resource-name';
@@ -312,7 +306,7 @@ const NotificationSubscriptionWizard = () => {
   const navigate = useNavigate();
   const [currentStep, setCurrentStep] = useState<string>('details');
   const [signingSecret, setSigningSecret] = useState<string>();
-  const [submitError, setSubmitError] = useState<string>();
+  const [submitError, setSubmitError] = useState<Error>();
 
   const {
     mutateAsync: createSubscription,
@@ -326,81 +320,69 @@ const NotificationSubscriptionWizard = () => {
     return <SigningSecretDialog secret={signingSecret} onDone={() => navigate('/notifications')} />;
   }
 
+  const onSubmit = async (values: SubscriptionWizardValues) => {
+    try {
+      const created = await createSubscription({
+        object: {
+          metadata: { name: values.name.trim() },
+          spec: {
+            channel: {
+              type: NotificationSubscriptionChannelType.WEBHOOK,
+              target: values.target,
+            },
+            filter: composeSubscriptionFilter(values),
+            paused: false,
+          },
+        },
+      });
+      if (!created.signingSecret) {
+        setSubmitError(new Error('The server did not return a signing secret for this rule.'));
+        return;
+      }
+      setSigningSecret(created.signingSecret);
+    } catch (mutationError) {
+      setSubmitError(
+        mutationError instanceof Error
+          ? mutationError
+          : new Error('The subscription could not be created.'),
+      );
+    }
+  };
+
   return (
-    <Formik<SubscriptionWizardValues>
+    <ResourceWizardShell<SubscriptionWizardValues, string>
       initialValues={INITIAL_VALUES}
       validationSchema={validationSchema}
-      onSubmit={async (values) => {
-        try {
-          const created = await createSubscription({
-            object: {
-              metadata: { name: values.name.trim() },
-              spec: {
-                channel: {
-                  type: NotificationSubscriptionChannelType.WEBHOOK,
-                  target: values.target.trim(),
-                },
-                filter: composeSubscriptionFilter(values),
-                paused: false,
-              },
-            },
-          });
-          if (!created.signingSecret) {
-            setSubmitError(t('The server did not return a signing secret for this rule.'));
-            return;
-          }
-          setSigningSecret(created.signingSecret);
-        } catch (mutationError) {
-          // The footer alert shows the mutation error. A throw here means the
-          // request never reached the server; say so explicitly.
-          setSubmitError(
-            mutationError instanceof Error
-              ? mutationError.message
-              : t('The subscription could not be created.'),
-          );
-        }
-      }}
+      onSubmit={onSubmit}
+      parentTo="/notifications"
+      parentLabel={t('Notifications')}
+      title={t('Create notification rule')}
+      navAriaLabel={t('Notification rule steps')}
+      onStepChange={setCurrentStep}
+      footer={
+        <OSACWizardFooter
+          onCancel={() => navigate('/notifications')}
+          stepHasErrors={subscriptionStepHasErrors}
+          submitLabel={t('Create notification rule')}
+          errorTitle={t('Unable to create the notification rule')}
+          error={createError ?? submitError}
+          onErrorReset={() => {
+            resetCreateError();
+            setSubmitError(undefined);
+          }}
+        />
+      }
     >
-      <FieldValidationProvider>
-        <LeaveFormConfirmation />
-        {submitError ? (
-          <PageSection hasBodyWrapper={false}>
-            <Alert variant="danger" isInline title={submitError} role="alert" />
-          </PageSection>
-        ) : null}
-        <PageSection
-          hasBodyWrapper={false}
-          type={PageSectionTypes.wizard}
-          aria-label={t('Create notification rule')}
-        >
-          <Wizard
-            navAriaLabel={t('Notification rule steps')}
-            isVisitRequired
-            onStepChange={(_, step) => setCurrentStep(String(step.id))}
-            footer={
-              <OSACWizardFooter
-                onCancel={() => navigate(-1)}
-                stepHasErrors={subscriptionStepHasErrors}
-                submitLabel={t('Create notification rule')}
-                errorTitle={t('Unable to create the notification rule')}
-                error={createError}
-                onErrorReset={resetCreateError}
-              />
-            }
-          >
-            <WizardStep id="details" name={t('Details')}>
-              {currentStep === 'details' && <DetailsStep />}
-            </WizardStep>
-            <WizardStep id="match" name={t('Match')}>
-              {currentStep === 'match' && <MatchStep />}
-            </WizardStep>
-            <WizardStep id="review" name={t('Review')}>
-              {currentStep === 'review' && <ReviewStep />}
-            </WizardStep>
-          </Wizard>
-        </PageSection>
-      </FieldValidationProvider>
-    </Formik>
+      <WizardStep id="details" name={t('Details')}>
+        {currentStep === 'details' && <DetailsStep />}
+      </WizardStep>
+      <WizardStep id="match" name={t('Match')}>
+        {currentStep === 'match' && <MatchStep />}
+      </WizardStep>
+      <WizardStep id="review" name={t('Review')}>
+        {currentStep === 'review' && <ReviewStep />}
+      </WizardStep>
+    </ResourceWizardShell>
   );
 };
 

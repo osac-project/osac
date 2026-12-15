@@ -49,6 +49,13 @@ describe('NotificationSubscriptionWizard', () => {
     vi.mocked(resourceApi.useCreateResource).mockReturnValue(createRequest as never);
   });
 
+  it('renders the shell with a breadcrumb back to notifications', () => {
+    renderWithProviders(<NotificationSubscriptionWizard />);
+
+    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Create notification rule' })).toBeInTheDocument();
+  });
+
   it('blocks the Match step until at least one severity is selected', async () => {
     const user = userEvent.setup();
     renderWithProviders(<NotificationSubscriptionWizard />);

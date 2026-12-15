@@ -11,7 +11,6 @@ import {
   Pagination,
   Stack,
   StackItem,
-  Truncate,
 } from '@patternfly/react-core';
 import PlusIcon from '@patternfly/react-icons/dist/esm/icons/plus-icon';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
@@ -24,6 +23,7 @@ import {
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
+import TruncatedText from '@osac/ui-components/components/Primitives/TruncatedText';
 import QuotaActionsMenu, {
   type QuotaAction,
 } from '@osac/ui-components/components/Quota/shared/QuotaActionsMenu';
@@ -219,13 +219,11 @@ const NotificationSubscriptionsPanel = ({
                       </Td>
                       <Td dataLabel={t('Status')}>{statusLabel(subscription, t)}</Td>
                       <Td dataLabel={t('Target')} modifier="truncate">
-                        <code title={target}>
-                          <Truncate content={target} maxCharsDisplayed={40} />
-                        </code>
+                        <TruncatedText content={target} maxCharsDisplayed={40} />
                       </Td>
                       <Td dataLabel={t('Match')} modifier="truncate">
-                        <code title={filter}>
-                          <Truncate content={filter} maxCharsDisplayed={40} />
+                        <code>
+                          <TruncatedText content={filter} maxCharsDisplayed={40} />
                         </code>
                       </Td>
                       <Td dataLabel={t('Last delivery')}>

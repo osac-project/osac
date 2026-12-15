@@ -213,14 +213,14 @@ describe('InboxTable', () => {
   });
 
   it('shows the empty state when there are no notifications', () => {
-    mockList([], { total: 0 });
+    mockList([], {});
     renderTable();
 
     expect(screen.getByText('No notifications yet')).toBeInTheDocument();
   });
 
   it('shows a clear-filters action when filtered to zero results', () => {
-    mockList([], { total: 0 });
+    mockList([], {});
     renderTable(['/?severity=critical']);
 
     expect(screen.getByText('No notifications match your filters')).toBeInTheDocument();

@@ -29,13 +29,9 @@ import {
 import {
   useDeleteResource,
   useListAllResources,
-  useListResource,
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
-import {
-  UNREAD_INBOX_FILTER,
-  notificationResourcePath,
-} from '@osac/ui-components/api/v1/notifications';
+import { notificationResourcePath } from '@osac/ui-components/api/v1/notifications';
 import { severityPresentation } from '@osac/ui-components/components/Notification/severity';
 import ListPageBody from '@osac/ui-components/components/Page/ListPageBody';
 import QuotaActionsMenu, {
@@ -54,6 +50,7 @@ import NotificationDetailModal, {
 import { SEVERITY_ICON } from './severityIcon';
 import { sortNewestFirst } from './sort';
 import { timeAgo } from './timeAgo';
+import { MarkAllAsReadDialog, useMarkAllAsRead } from './useMarkAllAsRead';
 
 import './NotificationCenter.css';
 
@@ -70,28 +67,26 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
   const navigate = useNavigate();
   const [detailTarget, setDetailTarget] = useState<Notification>();
   const [dismissTarget, setDismissTarget] = useState<Notification>();
-  const [markAllOpen, setMarkAllOpen] = useState(false);
   const [clearAllOpen, setClearAllOpen] = useState(false);
-  const [markAllPending, setMarkAllPending] = useState(false);
   const [clearAllPending, setClearAllPending] = useState(false);
-  const [markAllError, setMarkAllError] = useState<string>();
   const [clearAllError, setClearAllError] = useState<string>();
+  const {
+    unreadCount,
+    isOpen: markAllOpen,
+    isPending: markAllPending,
+    error: markAllError,
+    open: openMarkAll,
+    close: closeMarkAll,
+    confirm: markAllAsRead,
+  } = useMarkAllAsRead();
 
   const panelRef = useRef<HTMLElement>(null);
 
   const { data, isLoading, isPlaceholderData, error } = useListAllResources(Notifications);
-  const { data: unreadData, isLoading: unreadLoading } = useListResource(Notifications, {
-    filter: UNREAD_INBOX_FILTER,
-    limit: 1,
-  });
-  const allUnreadQuery = useListAllResources(Notifications, UNREAD_INBOX_FILTER, {
-    enabled: false,
-  });
   const allVisibleQuery = useListAllResources(Notifications, undefined, { enabled: false });
   const updateResource = useUpdateResource(Notifications);
   const deleteResource = useDeleteResource(Notifications);
 
-  const unreadCount = unreadData?.total ?? 0;
   const notifications = useMemo(() => sortNewestFirst(data?.items ?? []), [data?.items]);
   const criticalAll = notifications.filter(
     (notification) => notification.spec?.severity === NotificationSeverity.CRITICAL,
@@ -174,47 +169,6 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
     setDetailTarget(notification);
   };
 
-  const markAllAsRead = async () => {
-    setMarkAllPending(true);
-    setMarkAllError(undefined);
-    try {
-      const result = await allUnreadQuery.refetch();
-      const items = result.data?.items ?? [];
-      const results = await Promise.allSettled(
-        items.map((item) =>
-          updateResource.mutateAsync({
-            object: { id: item.id, spec: { state: NotificationState.READ } },
-            updateMask: { paths: ['spec.state'] },
-          }),
-        ),
-      );
-      const failures = results.filter(
-        (outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected',
-      );
-      const succeeded = results.length - failures.length;
-      if (failures.length === 0) {
-        addToast({
-          variant: 'success',
-          title: t('Marked {{count}} as read', { count: succeeded }),
-        });
-      } else {
-        addToast({
-          variant: 'danger',
-          title: t('Marked {{succeeded}} as read, {{failed}} failed', {
-            succeeded,
-            failed: failures.length,
-          }),
-          description: getErrorMessage(failures[0].reason),
-        });
-      }
-      setMarkAllOpen(false);
-    } catch (markAllFailure) {
-      setMarkAllError(getErrorMessage(markAllFailure));
-    } finally {
-      setMarkAllPending(false);
-    }
-  };
-
   const clearAll = async () => {
     setClearAllPending(true);
     setClearAllError(undefined);
@@ -270,7 +224,7 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
   if (unreadCount > 0) {
     kebabActions.push({
       label: t('Mark all as read'),
-      onClick: () => setMarkAllOpen(true),
+      onClick: openMarkAll,
     });
   }
   kebabActions.push({
@@ -447,52 +401,13 @@ const NotificationCenter = ({ onClose }: NotificationCenterProps) => {
         />
       ) : null}
       {markAllOpen ? (
-        <Modal
-          variant="small"
-          isOpen
-          onClose={markAllPending ? undefined : () => setMarkAllOpen(false)}
-          aria-labelledby="notification-center-mark-all-title"
-        >
-          <ModalHeader
-            title={t('Mark all as read?')}
-            labelId="notification-center-mark-all-title"
-          />
-          <ModalBody>
-            <Stack hasGutter>
-              <StackItem>
-                <p>
-                  {t('Mark all {{count}} unread notifications as read?', {
-                    count: unreadCount,
-                  })}
-                </p>
-              </StackItem>
-              {markAllError ? (
-                <StackItem>
-                  <Alert variant="danger" title={t('Failed to load unread notifications')} isInline>
-                    {markAllError}
-                  </Alert>
-                </StackItem>
-              ) : null}
-            </Stack>
-          </ModalBody>
-          <ModalFooter>
-            <Button
-              variant="primary"
-              isDisabled={markAllPending || unreadLoading}
-              isLoading={markAllPending}
-              onClick={markAllAsRead}
-            >
-              {t('Mark all as read')}
-            </Button>
-            <Button
-              variant="link"
-              isDisabled={markAllPending}
-              onClick={() => setMarkAllOpen(false)}
-            >
-              {t('Cancel')}
-            </Button>
-          </ModalFooter>
-        </Modal>
+        <MarkAllAsReadDialog
+          unreadCount={unreadCount}
+          isPending={markAllPending}
+          error={markAllError}
+          onConfirm={markAllAsRead}
+          onClose={closeMarkAll}
+        />
       ) : null}
       {clearAllOpen ? (
         <Modal

@@ -2,7 +2,7 @@ import type { TFunction } from 'i18next';
 
 import { type ProtoTimestamp, toDate } from '../Primitives/protoTimestamp';
 
-export type TimeAgoInput = string | Date | undefined | ProtoTimestamp;
+type TimeAgoInput = string | Date | undefined | ProtoTimestamp;
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;

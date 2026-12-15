@@ -529,3 +529,146 @@ def test_recommend_rejects_a_non_object_failure() -> None:
 def test_recommend_rejects_an_unsupported_suite() -> None:
     with pytest.raises(release_report.ReportError, match="unsupported required suites: netris"):
         release_report.recommend(_rc(required=["vmaas", "netris"]), [], [], [])
+
+
+def test_render_comment_matches_golden() -> None:
+    report = {
+        "schema_version": 1,
+        "release_candidate": {
+            "id": "0.6.0-rc1",
+            "version": "0.6.0",
+            "sha": "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678",
+            "tier": "full",
+        },
+        "suites": [
+            {"suite": "vmaas", "status": "passed", "run_url": "https://x/1"},
+            {"suite": "caas", "status": "passed", "run_url": "https://x/2"},
+            {"suite": "bmaas", "status": "failed", "run_url": "https://x/3"},
+        ],
+        "failures": [],
+        "checklist": [
+            {
+                "id": "backend_qe",
+                "label": "Backend QE validation",
+                "state": "unsatisfied",
+                "note": "did not pass: bmaas",
+                "evidence": [],
+            },
+        ],
+        "recommendation": {
+            "value": "not_ready",
+            "draft": True,
+            "reasons": ["required suite bmaas did not pass"],
+        },
+    }
+    rendered = release_report.render_comment(report)
+    expected = (FIXTURES / "jira-comment.md").read_text()
+    assert rendered == expected
+
+
+def test_render_comment_flattens_newlines() -> None:
+    report = {
+        "release_candidate": {
+            "id": "rc\nFAKE",
+            "version": "1",
+            "sha": "a" * 40,
+            "tier": "full",
+        },
+        "suites": [],
+        "failures": [],
+        "checklist": [],
+        "recommendation": {"value": "ready", "draft": True, "reasons": ["a\nb"]},
+    }
+    rendered = release_report.render_comment(report)
+    assert "rc FAKE" in rendered
+    assert "a b" in rendered
+    assert "\nFAKE" not in rendered
+
+
+def test_render_comment_handles_null_fields() -> None:
+    report = {
+        "release_candidate": {
+            "id": "rc",
+            "version": "1",
+            "sha": "a" * 40,
+            "tier": None,
+        },
+        "suites": [{"suite": "vmaas", "status": "passed", "run_url": None}],
+        "failures": [],
+        "checklist": [],
+        "recommendation": {"value": "ready", "draft": True, "reasons": []},
+    }
+    rendered = release_report.render_comment(report)
+    assert "tier unset" in rendered
+    assert "None" not in rendered
+
+
+def test_render_comment_rejects_unknown_state() -> None:
+    report = {
+        "release_candidate": {"id": "rc", "version": "1", "sha": "a" * 40},
+        "suites": [],
+        "failures": [],
+        "checklist": [
+            {"id": "x", "label": "X", "state": "weird", "note": "", "evidence": []}
+        ],
+        "recommendation": {"value": "ready", "draft": True, "reasons": []},
+    }
+    with pytest.raises(release_report.ReportError, match="unknown checklist state"):
+        release_report.render_comment(report)
+
+
+def test_render_comment_uses_recommendation_draft_flag() -> None:
+    report = {
+        "release_candidate": {"id": "rc", "version": "1", "sha": "a" * 40},
+        "suites": [],
+        "failures": [],
+        "checklist": [],
+        "recommendation": {"value": "ready", "draft": False, "reasons": []},
+    }
+    rendered = release_report.render_comment(report)
+    assert "RECOMMENDATION: ready" in rendered
+    assert "DRAFT:" not in rendered
+
+
+def test_render_comment_escapes_markdown() -> None:
+    report = {
+        "release_candidate": {"id": "rc", "version": "1", "sha": "a" * 40},
+        "suites": [],
+        "failures": [],
+        "checklist": [],
+        "recommendation": {
+            "value": "ready",
+            "draft": True,
+            "reasons": ["a | b <c> [d] `e`"],
+        },
+    }
+    rendered = release_report.render_comment(report)
+    assert "a \\| b &lt;c&gt; \\[d\\] \\`e\\`" in rendered
+
+
+def test_render_comment_from_producer_output() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed", run_url="https://x/1"),
+        release_report.SuiteResult("caas", "passed", run_url="https://x/2"),
+        release_report.SuiteResult("bmaas", "passed", run_url="https://x/3"),
+    ]
+    checklist = release_report.derive_checklist(_rc(), suites, [])
+    report = {
+        "release_candidate": {
+            "id": "0.6.0-rc1",
+            "version": "0.6.0",
+            "sha": "a" * 40,
+            "tier": "full",
+        },
+        "suites": [
+            {"suite": item.suite, "status": item.status, "run_url": item.run_url}
+            for item in suites
+        ],
+        "failures": [],
+        "checklist": checklist,
+        "recommendation": release_report.recommend(_rc(), suites, checklist, []),
+    }
+    rendered = release_report.render_comment(report)
+    assert "[x] Backend QE validation" in rendered
+    assert "[~] Blocking defects" in rendered
+    assert "DRAFT: ready" in rendered

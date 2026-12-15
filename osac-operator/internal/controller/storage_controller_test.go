@@ -764,11 +764,14 @@ var _ = Describe("Storage Controller", func() {
 			nn := types.NamespacedName{Name: name, Namespace: watchNamespace}
 			DeferCleanup(func() {
 				tenant := &v1alpha1.Tenant{}
-				if err := k8sClient.Get(ctx, nn, tenant); err == nil {
-					tenant.Finalizers = nil
-					Expect(k8sClient.Update(ctx, tenant)).To(Succeed())
-					Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, tenant))).To(Succeed())
+				err := k8sClient.Get(ctx, nn, tenant)
+				if apierrors.IsNotFound(err) {
+					return
 				}
+				Expect(err).NotTo(HaveOccurred())
+				tenant.Finalizers = nil
+				Expect(k8sClient.Update(ctx, tenant)).To(Succeed())
+				Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, tenant))).To(Succeed())
 			})
 
 			mgrCtx, stopMgr := context.WithCancel(ctx)

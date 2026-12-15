@@ -547,7 +547,7 @@ Examples below use release name/namespace `osac`. The actual chart plus approved
 | `$NS/osac-db-init-cert` | Bootstrap Certificate output; `tls.crt`, `tls.key`, `ca.crt` consumed by db-init | OSAC-chart hook Certificate-owned |
 | Conditional `osac-db-metering-*` | Rendered URL/client-certificate contracts when metering enabled | OSAC-chart writers; not prerequisite probe inputs |
 
-The operator's Fulfillment connection uses `operator.fulfillment.tokenFile`, `serverAddress` and its configured CA, not an invented operator OIDC credential-array key.
+The operator's Fulfillment connection uses `operator.fulfillment.serverAddress` and its configured CA. It reads the client ID and client secret from `operator.fulfillment.credentials` (`secretName`, `clientIdKey`, `clientSecretKey`). It does not read `operator.fulfillment.tokenFile`.
 
 **Consumer review** — use the current render and the table above to review each required external name/key, optional reference and potential OSAC-chart writer collision separately. Stop the dependent operation on a missing required input or unresolved ownership conflict; this review is not an exhaustive certificate of the complete consumer graph.
 

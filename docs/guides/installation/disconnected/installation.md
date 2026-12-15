@@ -332,11 +332,11 @@ Perform platform checks 1–9 in order, using the prepared namespace `$NS`, sele
    `fulfillment-service-kafka` Secret is missing or was deleted. Do not
    pre-create the Secret.
 
-5. Inspect `oc get pods -n "$NS"` and the selected Deployment/DaemonSet rollouts. Require ready current workloads, including Fulfillment, OSAC Operator, AAP and enabled UI, without image-pull or crash loops. Do not require OSAC CSI components in this namespace: the **0.6.0** chart does not deploy the OSAC CSI routing meta-driver, and provider CSI setup is separately owned.
+5. Inspect `oc get pods -n "$NS"` and the selected Deployment/DaemonSet rollouts. Require ready current workloads, including Fulfillment, OSAC Operator and enabled UI, without image-pull or crash loops. For chart-managed AAP, include the `osac-aap-*` workloads and its Route in `$NS`; for external AAP, require the approved external Controller endpoint instead. Do not require OSAC CSI components in this namespace: the **0.6.0** chart does not deploy the OSAC CSI routing meta-driver, and provider CSI setup is separately owned.
 
 6. Require the release's Certificates to be `Ready` and database initialization to have succeeded; if it failed, inspect the retained `osac-db-init` Pod/container logs rather than creating its generated certificate Secret yourself.
 
-7. Verify `osac-aap` and successful `osac-aap-bootstrap`/`osac-aap-create-token` execution in `$NS`. In Controller, confirm the intended project source, successful synchronization and expected Git revision, playbook paths and EE. If the source is HTTPS, also confirm the project-update control-plane EE trusts the Git CA; a private-CA failure is not repaired by adding the CA only to the job EE. Bootstrap and project synchronization do not exercise the OSAC operator's AAP client. With `operator.aap.insecureSkipVerify: "false"`, require the actual operator-to-AAP request to validate hostname and serving chain, using the first provisioning call in step 10; require no `x509` or hostname errors in the OSAC operator logs for that call. An unavailable trust mechanism blocks acceptance; do not restore skip-verification.
+7. For chart-managed AAP, verify `osac-aap` and successful `osac-aap-bootstrap`/`osac-aap-create-token` execution in `$NS`. For external AAP, verify the approved external instance, its Controller URL/token Secret and the project source/revision; there are no chart-managed hooks to inspect. In Controller (either mode), confirm the intended project source, successful synchronization and expected Git revision, playbook paths and EE. If the source is HTTPS, also confirm the project-update control-plane EE trusts the Git CA; a private-CA failure is not repaired by adding the CA only to the job EE. Bootstrap and project synchronization do not exercise the OSAC operator's AAP client. With `operator.aap.insecureSkipVerify: "false"`, require the actual operator-to-AAP request to validate hostname and serving chain, using the first provisioning call in step 10; require no `x509` or hostname errors in the OSAC operator logs for that call. An unavailable trust mechanism blocks acceptance; do not restore skip-verification.
 
 8. Confirm that the required VMaaS templates are present. Inspect the retained publishing failure if required templates are missing.
 
@@ -497,7 +497,7 @@ Keep the metering result separate from the selected-service result. Do not combi
 
 ### 8.1 Accessing the OSAC consoles
 
-Use the site OSAC console, Fulfillment API, AAP and identity URLs from the prepared configuration. The `fulfillment-api` and enabled `osac-ui` Routes are in `$NS`; locate the AAP instance's Route there, not in the AAP Operator namespace. Use the prepared identity-provider location and assigned accounts, not bundled administrator examples.
+Use the site OSAC console, Fulfillment API, AAP and identity URLs from the prepared configuration. The `fulfillment-api` and enabled `osac-ui` Routes are in `$NS`. For chart-managed AAP, locate the AAP instance's Route there, not in the AAP Operator namespace; for external AAP, use the approved external Controller URL. Use the prepared identity-provider location and assigned accounts, not bundled administrator examples.
 
 ### 8.2 Installing the `osac` CLI
 

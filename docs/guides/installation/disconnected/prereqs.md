@@ -202,8 +202,16 @@ image in the reviewed IDMS state:
 (
   set -o pipefail
   mapping=$(oc --request-timeout=30s get idms -o json | jq -re --arg s "quay.io/sclorg/postgresql-18-c10s" '
+    def source_matches($s; $src):
+      if ($src | startswith("*.")) then
+        ($s | split("/") | .[0]) as $host
+        | ($src[1:]) as $suffix
+        | ($host | endswith($suffix)) and (($host | length) > ($suffix | length))
+      else
+        ($s == $src) or ($s | startswith($src + "/"))
+      end;
     [ .items[] | .spec.imageDigestMirrors[]? |
-      select(.source as $src | $s == $src or ($s | startswith($src + "/"))) |
+      select(source_matches($s; .source)) |
       {source, mirrors, mirrorSourcePolicy} ]
     | (map(.source | length) | max) as $len
     | map(select((.source | length) == $len))
@@ -220,9 +228,10 @@ image in the reviewed IDMS state:
 )
 ```
 
-The check selects the longest matching source and requires every entry for that
-source to use `NeverContactSource` with a nonempty mirror list, then prints the
-union of their mirror destinations. A matching source is necessary but not
+The check matches literal sources, `/`-boundary prefixes and wildcard hosts
+(`*.example.com`), selects the longest matching source, and requires every entry
+for that source to use `NeverContactSource` with a nonempty mirror list, then
+prints the union of their mirror destinations. A matching source is necessary but not
 sufficient: replace that source prefix with each printed mirror destination,
 preserve the repository suffix and exact selected digest, and verify the
 resulting reference against any configured destination with the approved

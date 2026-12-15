@@ -1,0 +1,158 @@
+import { useMemo } from 'react';
+import {
+  Alert,
+  Button,
+  Modal,
+  ModalBody,
+  ModalFooter,
+  ModalHeader,
+  ModalVariant,
+  Stack,
+  StackItem,
+} from '@patternfly/react-core';
+import { Formik } from 'formik';
+import * as Yup from 'yup';
+
+import {
+  NotificationSubscriptionChannelType,
+  NotificationSubscriptions,
+  type NotificationSubscription,
+} from '@osac/types';
+import { useUpdateResource } from '@osac/ui-components/api/use-resource';
+import OsacForm from '@osac/ui-components/components/Form/OsacForm';
+import TextAreaField from '@osac/ui-components/components/Form/base/TextAreaField';
+import TextField from '@osac/ui-components/components/Form/base/TextField';
+import { useToast } from '@osac/ui-components/components/Toast/useToast';
+import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+import { getErrorMessage } from '@osac/ui-components/utils/error';
+
+interface EditSubscriptionDialogProps {
+  subscription: NotificationSubscription;
+  onClose: () => void;
+}
+
+/** Duplicated in NotificationSubscriptionWizard; keep the two copies in sync. */
+const isValidWebhookUrl = (value: string | undefined): boolean => {
+  const trimmed = value?.trim() ?? '';
+  if (!trimmed) {
+    return false;
+  }
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === 'https:' && url.hostname.length > 0;
+  } catch {
+    return false;
+  }
+};
+
+const EditSubscriptionDialog = ({ subscription, onClose }: EditSubscriptionDialogProps) => {
+  const { t } = useTranslation();
+  const { addToast } = useToast();
+  const updateSubscription = useUpdateResource(NotificationSubscriptions);
+
+  const validationSchema = useMemo(
+    () =>
+      Yup.object({
+        target: Yup.string()
+          .required(t('Webhook URL is required'))
+          .test('https-url', t('Enter a valid https URL.'), isValidWebhookUrl),
+        filter: Yup.string().trim().required(t('Filter is required')),
+      }),
+    [t],
+  );
+
+  const initialValues = {
+    target: subscription.spec?.channel?.target ?? '',
+    filter: subscription.spec?.filter ?? '',
+  };
+
+  return (
+    <Modal
+      variant={ModalVariant.medium}
+      isOpen
+      onClose={onClose}
+      aria-label={t('Edit notification rule')}
+    >
+      <Formik
+        initialValues={initialValues}
+        validationSchema={validationSchema}
+        onSubmit={async (values) => {
+          // channel.type is required by the update mapper even though the mask
+          // only covers spec.channel.target and spec.filter.
+          try {
+            await updateSubscription.mutateAsync({
+              object: {
+                id: subscription.id,
+                spec: {
+                  channel: {
+                    type:
+                      subscription.spec?.channel?.type ??
+                      NotificationSubscriptionChannelType.WEBHOOK,
+                    target: values.target.trim(),
+                  },
+                  filter: values.filter.trim(),
+                },
+              },
+              updateMask: { paths: ['spec.channel.target', 'spec.filter'] },
+            });
+            addToast({ title: t('Notification rule updated'), variant: 'success' });
+            onClose();
+          } catch {
+            // The mutation error is rendered between the form and the footer.
+          }
+        }}
+      >
+        {({ isSubmitting, isValid, submitForm }) => (
+          <>
+            <ModalHeader title={t('Edit notification rule')} />
+            <ModalBody>
+              <Stack hasGutter>
+                <StackItem>
+                  <OsacForm>
+                    <TextField
+                      name="target"
+                      label={t('Webhook URL')}
+                      fieldId="edit-subscription-target"
+                      isRequired
+                      helperText={t('An https endpoint that receives the webhook POST.')}
+                    />
+                    <TextAreaField
+                      name="filter"
+                      label={t('Filter (CEL)')}
+                      fieldId="edit-subscription-filter"
+                      isRequired
+                      rows={4}
+                      helperText={t('CEL expression over a notification, for example this.spec.severity in [2, 3].')}
+                    />
+                  </OsacForm>
+                </StackItem>
+                {updateSubscription.error ? (
+                  <StackItem>
+                    <Alert variant="danger" isInline title={t('Failed to update the notification rule')}>
+                      {getErrorMessage(updateSubscription.error)}
+                    </Alert>
+                  </StackItem>
+                ) : null}
+              </Stack>
+            </ModalBody>
+            <ModalFooter>
+              <Button
+                variant="primary"
+                onClick={() => void submitForm()}
+                isDisabled={!isValid || isSubmitting || updateSubscription.isPending}
+                isLoading={isSubmitting || updateSubscription.isPending}
+              >
+                {t('Save')}
+              </Button>
+              <Button variant="link" onClick={onClose} isDisabled={isSubmitting}>
+                {t('Cancel')}
+              </Button>
+            </ModalFooter>
+          </>
+        )}
+      </Formik>
+    </Modal>
+  );
+};
+
+export default EditSubscriptionDialog;

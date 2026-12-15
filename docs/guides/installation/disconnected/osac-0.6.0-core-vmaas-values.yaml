@@ -43,7 +43,7 @@ global:
 # Disconnected requirement (Section 5): approved mirror-resident CLI image.
 # aap.bootstrap.cliImage is an independent override; setting cliImage alone
 # does not change it. Replace with the approved mirror reference.
-cliImage: quay.io/openshift/origin-cli:4.20.0
+cliImage: <approved-mirror-cli-ref>
 operator:
   replicaCount: 1
   aap:
@@ -158,10 +158,13 @@ aap:
   bootstrap:
     image: ghcr.io/osac-project/osac-aap:0.6.0
     # Independent CLI image override; keep aligned with the top-level cliImage.
-    cliImage: quay.io/openshift/origin-cli:4.20.0
+    cliImage: <approved-mirror-cli-ref>
   configAsCode:
     eeImage: ghcr.io/osac-project/osac-aap:0.6.0
     eeImagePull: missing
+    # Lab-only reference profile: git:// is limited to the disconnected
+    # reference installation. Production uses an unauthenticated read-only
+    # HTTPS endpoint (see aap-git-source.md).
     projectGitUri: git://<internal-git-host>:9418/osac.git
     projectGitBranch: 5bdd094f5f9d1487ee1ef1224e929161b799e215
     addonOperatorMaxConcurrentJobs: 1

@@ -106,7 +106,7 @@ status without a pipeline masking failures and refuses to overwrite an existing
 record.
 
 ```bash
-export OSAC_INSTALL_RECORD="$PWD/osac-install.json"
+export OSAC_INSTALL_RECORD="$PWD/osac-install-$(date -u +%Y%m%dT%H%M%SZ).json"
 
 HELM_MAJOR=$(helm version --short | sed -nE 's/^v([0-9]+).*/\1/p')
 test -n "$HELM_MAJOR" || { echo "ERROR: cannot parse Helm version" >&2; exit 1; }

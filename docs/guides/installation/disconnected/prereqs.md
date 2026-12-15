@@ -180,12 +180,14 @@ falls back to `quay.io` and stalls in `ImagePullBackOff`.
 Verify the source is present in the reviewed IDMS state:
 
 ```bash
-(set -o pipefail
- oc --request-timeout=30s get idms -o json | jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
-  'any(.items[]; any(.spec.imageDigestMirrors[]?; .source == $s))' >/dev/null) || {
-  echo "MISSING: quay.io/sclorg/postgresql-18-c10s digest mapping" >&2
-  exit 1
-}
+(
+  set -o pipefail
+  oc --request-timeout=30s get idms -o json | jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
+    'any(.items[]; any(.spec.imageDigestMirrors[]?; .source == $s))' >/dev/null || {
+    echo "MISSING: quay.io/sclorg/postgresql-18-c10s digest mapping" >&2
+    exit 1
+  }
+)
 ```
 
 If it is missing, stop and return the exact IDMS identity, generated workspace
@@ -194,31 +196,34 @@ the reviewed IDMS with a server-enforced precondition; do not patch a live IDMS
 from this prerequisite role:
 
 ```bash
-set -euo pipefail
-IDMS_NAME=idms-oc-mirror
-oc get idms "$IDMS_NAME" -o json |
-  jq --arg m "<mirror-registry>/sclorg/postgresql-18-c10s" '
-    .spec.imageDigestMirrors += [{
-      "source": "quay.io/sclorg/postgresql-18-c10s",
-      "mirrors": [$m],
-      "mirrorSourcePolicy": "NeverContactSource"
-    }] | del(.status)' |
-  oc replace -f - || {
-    echo "ERROR: IDMS replace failed; re-read and re-review before retrying" >&2
-    exit 1
-  }
+(
+  set -euo pipefail
+  IDMS_NAME=idms-oc-mirror
+  MIRROR_PG='<mirror-registry>/sclorg/postgresql-18-c10s'
+  oc get idms "$IDMS_NAME" -o json |
+    jq --arg m "$MIRROR_PG" '
+      .spec.imageDigestMirrors += [{
+        "source": "quay.io/sclorg/postgresql-18-c10s",
+        "mirrors": [$m],
+        "mirrorSourcePolicy": "NeverContactSource"
+      }] | del(.status)' |
+    oc replace -f - || {
+      echo "ERROR: IDMS replace failed; re-read and re-review before retrying" >&2
+      exit 1
+    }
 
-# Re-run the source check after the write and stop on failure.
-oc get idms "$IDMS_NAME" -o json |
-  jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
-    --arg m "<mirror-registry>/sclorg/postgresql-18-c10s" \
-    'any(.spec.imageDigestMirrors[]?;
-         .source == $s and
-         .mirrorSourcePolicy == "NeverContactSource" and
-         any(.mirrors[]?; . == $m))' >/dev/null || {
-    echo "ERROR: reviewed quay.io/sclorg/postgresql-18-c10s mapping missing after replace" >&2
-    exit 1
-  }
+  # Re-run the source check after the write and stop on failure.
+  oc get idms "$IDMS_NAME" -o json |
+    jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
+      --arg m "$MIRROR_PG" \
+      'any(.spec.imageDigestMirrors[]?;
+           .source == $s and
+           .mirrorSourcePolicy == "NeverContactSource" and
+           any(.mirrors[]?; . == $m))' >/dev/null || {
+      echo "ERROR: reviewed quay.io/sclorg/postgresql-18-c10s mapping missing after replace" >&2
+      exit 1
+    }
+)
 ```
 
 Wait for the machine config pools to converge before the OSAC installation:

@@ -1,14 +1,12 @@
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import {
   Alert,
   Button,
   Content,
-  Flex,
-  FlexItem,
   FormGroup,
   Label,
   LabelGroup,
-  SearchInput,
+  Pagination,
   Stack,
   StackItem,
 } from '@patternfly/react-core';
@@ -30,6 +28,7 @@ import {
   toggleOperatorSelection,
 } from '../AddOnOperator/operatorSelection';
 import { useOperatorSelectionMetadata } from '../AddOnOperator/useOperatorSelectionMetadata';
+import DebounceSearchInput from '../Primitives/DebounceSearchInput';
 
 interface AddOnOperatorFieldProps {
   name: string;
@@ -59,32 +58,44 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
     offset: (page - 1) * PAGE_SIZE,
   });
   const selected = field.value ?? [];
-  const selectedIds = selected.map((reference) => reference.id);
-  const pageItems = pageQuery.data?.items ?? [];
-  const metadataQuery = useOperatorSelectionMetadata(
+  const pageLoading = pageQuery.isPending || pageQuery.isPlaceholderData;
+  const pageItems = pageLoading ? [] : (pageQuery.data?.items ?? []);
+  const metadata = useOperatorSelectionMetadata(
     pageItems,
-    selectedIds,
-    !pageQuery.isFetching && !pageQuery.error,
+    selected,
+    !pageLoading && !pageQuery.error,
   );
-  const operators = metadataQuery.data ?? pageItems;
-  const metadataPending = metadataQuery.isPending;
+  const { operators } = metadata;
+  const selectedIds = selected.map(
+    (reference) => reference.id || resolveOperatorReference(operators, reference)?.id || '',
+  );
+  const error = pageQuery.error || metadata.error;
+  const total = pageQuery.data?.total ?? 0;
+  const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const pageOutOfRange = Boolean(
+    !pageLoading && !pageQuery.error && pageQuery.data && page > lastPage,
+  );
+  const loading = pageLoading || pageOutOfRange || metadata.isLoading;
+
+  useEffect(() => {
+    if (pageOutOfRange) {
+      setPage(lastPage);
+    }
+  }, [lastPage, pageOutOfRange]);
+
   const requiredIds = requiredDependencyIds(operators, selectedIds);
   const disabledReasons = Object.fromEntries(
     pageItems.map((operator) => [
       operator.id,
-      metadataPending
-        ? t('Loading operator details…')
-        : operatorDisabledReason(operators, selectedIds, operator.id, version, t),
+      operatorDisabledReason(operators, selectedIds, operator.id, version, t),
     ]),
   );
-  const error = pageQuery.error || metadataQuery.error;
-  const loading = pageQuery.isFetching;
-  const total = pageQuery.data?.total ?? 0;
 
   const toggle = (id: string) => {
     const next = toggleOperatorSelection(operators, selected, id);
-    const added = next.filter((reference) => !selectedIds.includes(reference.id));
-    const dependencies = added.filter((reference) => reference.id !== id);
+    const dependencies = next.filter(
+      (reference) => reference.id !== id && !selected.includes(reference),
+    );
     setAnnouncement(
       dependencies.length
         ? t('Added required operators: {{names}}', {
@@ -138,16 +149,15 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
                 const displayName = operator
                   ? operatorDisplayName(operator)
                   : reference.name || reference.id;
-                const required =
-                  metadataPending ||
-                  Boolean(metadataQuery.error) ||
-                  requiredIds.has(operator?.id || reference.id);
+                const required = requiredIds.has(operator?.id || reference.id);
                 return (
                   <Label
                     key={`${reference.id}:${reference.tenant}:${reference.project}:${reference.name}:${index}`}
                     color={required ? 'grey' : 'blue'}
                     title={required ? t('Required by another selected operator') : undefined}
-                    onClose={required ? undefined : () => removeReference(reference)}
+                    onClose={
+                      required || loading || error ? undefined : () => removeReference(reference)
+                    }
                     closeBtnAriaLabel={t('Remove {{name}}', { name: displayName })}
                   >
                     {displayName}
@@ -163,17 +173,13 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
           </span>
         </StackItem>
         <StackItem>
-          <SearchInput
+          <DebounceSearchInput
             id="catalog-add-on-operators"
             aria-label={t('Search add-on operators')}
             placeholder={t('Search add-on operators')}
             value={search}
-            onChange={(_event, value) => {
+            onChange={(value) => {
               setSearch(value);
-              setPage(1);
-            }}
-            onClear={() => {
-              setSearch('');
               setPage(1);
             }}
           />
@@ -186,8 +192,7 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
                 variant="link"
                 isInline
                 onClick={() => {
-                  void pageQuery.refetch();
-                  void metadataQuery.refetch();
+                  void (pageQuery.error ? pageQuery.refetch() : metadata.refetch());
                 }}
               >
                 {t('Retry')}
@@ -202,7 +207,6 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
           </StackItem>
         ) : (
           <StackItem>
-            {metadataPending ? <span role="status">{t('Loading operator details…')}</span> : null}
             <AddOnOperatorPicker
               operators={pageItems}
               selectedIds={selectedIds}
@@ -213,36 +217,30 @@ const AddOnOperatorField = ({ name, labelInfo, version }: AddOnOperatorFieldProp
             />
           </StackItem>
         )}
-        {!error && !loading && total > PAGE_SIZE ? (
-          <StackItem>
-            <Flex alignItems={{ default: 'alignItemsCenter' }} gap={{ default: 'gapSm' }}>
-              <FlexItem>
-                <Button
-                  variant="secondary"
-                  isDisabled={page === 1}
-                  onClick={() => setPage(page - 1)}
-                >
-                  {t('Previous page')}
-                </Button>
-              </FlexItem>
-              <FlexItem>
-                {t('Page {{page}} of {{pages}}', {
-                  page,
-                  pages: Math.ceil(total / PAGE_SIZE),
-                })}
-              </FlexItem>
-              <FlexItem>
-                <Button
-                  variant="secondary"
-                  isDisabled={page * PAGE_SIZE >= total}
-                  onClick={() => setPage(page + 1)}
-                >
-                  {t('Next page')}
-                </Button>
-              </FlexItem>
-            </Flex>
-          </StackItem>
-        ) : null}
+        <StackItem>
+          <Pagination
+            widgetId="catalog-add-on-operators"
+            isStatic
+            itemCount={total}
+            page={page}
+            perPage={PAGE_SIZE}
+            perPageOptions={[]}
+            isDisabled={pageLoading || pageOutOfRange || Boolean(pageQuery.error)}
+            titles={{
+              paginationAriaLabel: t('Add-on operator pagination'),
+              currPageAriaLabel: t('Current page'),
+              toFirstPageAriaLabel: t('First page'),
+              toPreviousPageAriaLabel: t('Previous page'),
+              toNextPageAriaLabel: t('Next page'),
+              toLastPageAriaLabel: t('Last page'),
+              ofWord: t('of'),
+            }}
+            onSetPage={(event, nextPage) => {
+              event.preventDefault();
+              setPage(nextPage);
+            }}
+          />
+        </StackItem>
       </Stack>
     </FormGroup>
   );

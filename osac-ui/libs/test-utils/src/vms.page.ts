@@ -409,8 +409,15 @@ export const deleteVm = async (page: Page, name: string): Promise<void> => {
 /** Open the VM deletion dialog from the details page and wait for it to render. */
 export const openVmDeleteDialog = async (page: Page, name: string): Promise<void> => {
   await expectVmDetailsPage(page, name);
-  await page.getByRole(...VmDetailsPage.deleteButton).click();
-  await expect(page.locator(...VmDetailsPage.deleteDialog)).toBeVisible();
+  const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
+  // Cleanup can run while the dialog is already open. Clicking the details-page
+  // Delete button again would resolve to the dialog's confirm action, because
+  // PatternFly hides the page behind the modal from the accessibility tree, so
+  // the state is checked first to keep this idempotent.
+  if (!(await deleteDialog.isVisible().catch(() => false))) {
+    await page.getByRole(...VmDetailsPage.deleteButton).click();
+  }
+  await expect(deleteDialog).toBeVisible();
 };
 
 /** Confirm the open deletion dialog and wait for navigation back to the VM list. */

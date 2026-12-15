@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { deleteVmIfPresent, waitForVmToBeDeleted } from '../../../libs/test-utils/src/vms.page';
+import {
+  deleteVmIfPresent,
+  openVmDeleteDialog,
+  waitForVmToBeDeleted,
+} from '../../../libs/test-utils/src/vms.page';
 
 const inheritedCliConfig = process.env.OSAC_CLI_CONFIG;
 
@@ -120,6 +124,45 @@ test('checks for an absent VM after a launch wizard failure', async ({ page }) =
   );
   await page.goto('/catalog/vms/item-1/launch');
   expect(await deleteVmIfPresent(page, 'test-vm')).toBe(false);
+});
+
+test('opens the delete dialog once when it is already open', async ({ page }) => {
+  test.setTimeout(10_000);
+  await page.route('**/vms/vm-1', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<h1 class="pf-v6-c-title">test-vm</h1>
+        <div id="page-content"><button onclick="openDialog()">Delete</button></div>
+        <div id="confirm" role="dialog" aria-labelledby="delete-confirm-title" hidden>
+          <h2 id="delete-confirm-title">Delete test-vm?</h2>
+          <p>This permanently deletes the compute instance. This action cannot be undone.</p>
+          <button onclick="confirmDialog()">Delete</button>
+        </div>
+        <script>
+          window.opened = 0;
+          window.confirmed = 0;
+          function openDialog() {
+            window.opened += 1;
+            document.getElementById('confirm').hidden = false;
+            // PatternFly hides the page behind the modal from the accessibility
+            // tree, so a repeated details-page click would resolve to the confirm.
+            document.getElementById('page-content').setAttribute('aria-hidden', 'true');
+          }
+          function confirmDialog() {
+            window.confirmed += 1;
+          }
+        </script>`,
+    }),
+  );
+  const counter = (key: 'opened' | 'confirmed') =>
+    page.evaluate((name) => (window as unknown as Record<string, number>)[name], key);
+
+  await page.goto('/vms/vm-1');
+  await openVmDeleteDialog(page, 'test-vm');
+  await openVmDeleteDialog(page, 'test-vm');
+
+  expect(await counter('opened')).toBe(1);
+  expect(await counter('confirmed')).toBe(0);
 });
 
 test('deletes a VM hidden by persisted project and URL filters', async ({ page }) => {

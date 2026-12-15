@@ -27,7 +27,7 @@ test(`deletes VM ${vmName} while it is still provisioning`, async ({ page }) => 
     return;
   }
 
-  let deletionConfirmed = false;
+  let deletionCompleted = false;
   try {
     await testStep(
       'vm-delete-provisioning',
@@ -64,7 +64,6 @@ test(`deletes VM ${vmName} while it is still provisioning`, async ({ page }) => 
       `Confirm the delete for VM "${vmName}" while it is provisioning`,
       () => confirmVmDeletion(page, vmName),
     );
-    deletionConfirmed = true;
 
     await testStep('vm-delete-provisioning', `Verify VM "${vmName}" is deleted`, () =>
       // Deleting a provisioning VM also stops the provisioning job, so allow
@@ -76,10 +75,12 @@ test(`deletes VM ${vmName} while it is still provisioning`, async ({ page }) => 
       `Verify VM "${vmName}" is deleted through the API`,
       () => expectComputeInstanceDeleted(tenantName, vmName),
     );
+    deletionCompleted = true;
   } finally {
-    if (!deletionConfirmed) {
-      // A failure before the delete was confirmed leaves the provisioning VM
-      // behind; remove it so the next run starts from a clean tenant.
+    if (!deletionCompleted) {
+      // Reached when anything up to and including the deletion checks fails, so
+      // a confirmed request with a stuck delete is retried rather than skipped.
+      // The project teardown covers a test that times out before reaching here.
       try {
         await testStep('vm-delete-provisioning', `Delete leftover VM "${vmName}"`, () =>
           deleteVmIfPresent(page, vmName),

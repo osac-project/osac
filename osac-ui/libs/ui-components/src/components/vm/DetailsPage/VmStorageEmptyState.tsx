@@ -13,11 +13,11 @@ const VmStorageEmptyState = ({ condition }: VmStorageEmptyStateProps) => {
   const { t } = useTranslation();
 
   const title =
-    !condition || condition.status === ConditionStatus.TRUE
+    condition?.status === ConditionStatus.TRUE
       ? t('No volumes registered.')
-      : condition.reason === 'VolumeRegistrationFailed'
+      : condition?.reason === 'VolumeRegistrationFailed'
         ? t('Volume registration failed')
-        : condition.reason === 'VolumeRegistrationPending'
+        : condition?.reason === 'VolumeRegistrationPending'
           ? t('Registering volumes…')
           : t('Volume registration pending');
 

@@ -79,14 +79,16 @@ describe('VmStorageSection', () => {
     expect(screen.queryByRole('grid', { name: 'Virtual machine volumes' })).not.toBeInTheDocument();
   });
 
-  it('shows the neutral empty state when no conditions are reported', () => {
+  it('shows the pending empty state when no conditions are reported', () => {
     renderWithProviders(
       <VmStorageSection
         vm={{ status: { volumes: [], conditions: [] } } as unknown as ComputeInstance}
       />,
     );
 
-    expect(screen.getByRole('heading', { name: 'No volumes registered.' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Volume registration pending' }),
+    ).toBeInTheDocument();
   });
 
   it('explains the disk lifecycle in the Storage help', async () => {

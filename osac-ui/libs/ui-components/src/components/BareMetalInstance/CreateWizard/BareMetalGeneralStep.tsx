@@ -9,6 +9,7 @@ import {
 } from './fields';
 import NameField from '../../Form/NameField';
 import OsacForm from '../../Form/OsacForm';
+import { clearNetworkAttachmentSelections } from '../../ProvisioningWizard/fields/networkAttachments';
 
 const BareMetalGeneralStep = () => {
   const { values, setFieldValue } = useFormikContext<BareMetalInstanceWizardValues>();
@@ -16,7 +17,19 @@ const BareMetalGeneralStep = () => {
   return (
     <OsacForm>
       <ProjectField
-        onSelect={() => {
+        onSelect={(project) => {
+          if (project === values.metadata.project) {
+            return;
+          }
+          const networkAttachment = values.spec.networkAttachment;
+          if (networkAttachment.locked && !networkAttachment.value.useDefaultNetwork) {
+            void setFieldValue('metadata.project', values.metadata.project);
+            return;
+          }
+          void setFieldValue(
+            'spec.networkAttachment.value',
+            clearNetworkAttachmentSelections(networkAttachment.value),
+          );
           if (!values.spec.userData.locked) {
             void setFieldValue(`${BM_USER_DATA_FORM_PATH}.value.secret`, '');
           }

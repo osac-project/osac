@@ -24,17 +24,22 @@ export interface NatGatewayWithAddress {
 
 // Scope + ready filter: use where only attachable subnets are valid (e.g. the VM
 // provisioning wizard). Not for the detail page — it hides non-ready subnets.
-export const virtualNetworkFilterForSubnetList = (virtualNetworkId: string) =>
+export const virtualNetworkFilterForSubnetList = (virtualNetworkId: string, project: string) =>
   cel<Subnet>((filter) =>
     filter.and(
+      filter.field('metadata.project').equals(project),
       filter.field('spec.virtualNetwork.id').equals(virtualNetworkId),
       filter.field('status.state').equals(SubnetState.READY),
     ),
   );
 
-export const securityGroupFilterForVirtualNetworkList = (virtualNetworkId: string) =>
+export const securityGroupFilterForVirtualNetworkList = (
+  virtualNetworkId: string,
+  project: string,
+) =>
   cel<SecurityGroup>((filter) =>
     filter.and(
+      filter.field('metadata.project').equals(project),
       filter.field('spec.virtualNetwork.id').equals(virtualNetworkId),
       filter.field('status.state').equals(SecurityGroupState.READY),
     ),
@@ -43,6 +48,11 @@ export const securityGroupFilterForVirtualNetworkList = (virtualNetworkId: strin
 export const VIRTUAL_NETWORK_READY_LIST_FILTER = cel<VirtualNetwork>((filter) =>
   filter.field('status.state').equals(VirtualNetworkState.READY),
 );
+
+export const virtualNetworkFilterForProjectList = (project: string) =>
+  cel<VirtualNetwork>((filter) =>
+    filter.and(filter.field('metadata.project').equals(project), VIRTUAL_NETWORK_READY_LIST_FILTER),
+  );
 
 const DEFAULT_NETWORK_LABEL_FILTER = 'this.metadata.labels["osac.openshift.io/default"] == "true"';
 

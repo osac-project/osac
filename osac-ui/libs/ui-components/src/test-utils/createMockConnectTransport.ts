@@ -1162,6 +1162,7 @@ export const createMockConnectTransport = (
             (item) =>
               matchesIdInFilter(req.filter, item.id) &&
               matchesReadyStateFilter(req.filter, item.status?.state) &&
+              matchesMetadataProjectFilter(req.filter, item.metadata?.project) &&
               matchesVirtualNetworkScopeFilter(req.filter, undefined) &&
               matchesNameContainsFilter(req.filter, item.metadata?.name) &&
               matchesStatusStateInFilter(req.filter, item.status?.state),
@@ -1243,6 +1244,7 @@ export const createMockConnectTransport = (
             (item) =>
               matchesReadyStateFilter(req.filter, item.status?.state) &&
               matchesVirtualNetworkScopeFilter(req.filter, item.spec?.virtualNetwork?.id) &&
+              matchesMetadataProjectFilter(req.filter, item.metadata?.project) &&
               matchesNameContainsFilter(req.filter, item.metadata?.name),
           );
           const total = items.length;

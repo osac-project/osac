@@ -86,6 +86,99 @@ describe('NetworkAttachmentFields', () => {
     expect(screen.getByText('Security groups')).toBeInTheDocument();
   });
 
+  it('scopes explicit network selectors to the target project', async () => {
+    const initialValues = {
+      ...emptyTestValues(false),
+      metadata: { project: 'project-a' },
+    };
+    const subnetFilters: string[] = [];
+    const securityGroupFilters: string[] = [];
+
+    renderWithProviders(
+      <Formik initialValues={initialValues} onSubmit={() => undefined}>
+        <NetworkFields
+          networkAttachmentName="spec.networkAttachment"
+          externalIpAttachmentName="spec.autoExternalIpAttachment"
+        />
+      </Formik>,
+      {
+        apiFixtures: {
+          virtualNetworks: [
+            create(VirtualNetworkSchema, {
+              id: 'vn-a',
+              metadata: { name: 'vn-a', project: 'project-a' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+            create(VirtualNetworkSchema, {
+              id: 'vn-b',
+              metadata: { name: 'vn-b', project: 'project-b' },
+              status: { state: VirtualNetworkState.READY },
+            }),
+          ],
+          subnets: [
+            create(SubnetSchema, {
+              id: 'subnet-a',
+              metadata: { name: 'subnet-a', project: 'project-a' },
+              spec: { virtualNetwork: { id: 'vn-a' }, ipv4Cidr: '10.0.1.0/24' },
+              status: { state: SubnetState.READY },
+            }),
+            create(SubnetSchema, {
+              id: 'subnet-b',
+              metadata: { name: 'subnet-b', project: 'project-b' },
+              spec: { virtualNetwork: { id: 'vn-a' }, ipv4Cidr: '10.0.2.0/24' },
+              status: { state: SubnetState.READY },
+            }),
+          ],
+          securityGroups: [
+            create(SecurityGroupSchema, {
+              id: 'sg-a',
+              metadata: { name: 'sg-a', project: 'project-a' },
+              spec: { virtualNetwork: { id: 'vn-a' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+            create(SecurityGroupSchema, {
+              id: 'sg-b',
+              metadata: { name: 'sg-b', project: 'project-b' },
+              spec: { virtualNetwork: { id: 'vn-a' }, ingress: [], egress: [] },
+              status: { state: SecurityGroupState.READY },
+            }),
+          ],
+        },
+        transportOverrides: {
+          onSubnetList: (request) => {
+            subnetFilters.push((request as { filter?: string }).filter ?? '');
+          },
+          onSecurityGroupList: (request) => {
+            securityGroupFilters.push((request as { filter?: string }).filter ?? '');
+          },
+        },
+      },
+    );
+
+    await waitFor(() => expect(getResourceSelectCombobox(/^Virtual network/)).toHaveValue('vn-a'));
+    await waitFor(() => expect(getResourceSelectCombobox(/^Subnet/)).toHaveValue('subnet-a'));
+    await waitFor(() =>
+      expect(
+        subnetFilters.some((filter) => filter.includes('this.metadata.project == "project-a"')),
+      ).toBe(true),
+    );
+    await waitFor(() =>
+      expect(
+        securityGroupFilters.some((filter) =>
+          filter.includes('this.metadata.project == "project-a"'),
+        ),
+      ).toBe(true),
+    );
+    expect(
+      subnetFilters.some((filter) => filter.includes('this.spec.virtual_network.id == "vn-a"')),
+    ).toBe(true);
+    expect(
+      securityGroupFilters.some((filter) =>
+        filter.includes('this.spec.virtual_network.id == "vn-a"'),
+      ),
+    ).toBe(true);
+  });
+
   it('hides pickers when switching back to tenant default', async () => {
     const user = userEvent.setup();
     renderFields();

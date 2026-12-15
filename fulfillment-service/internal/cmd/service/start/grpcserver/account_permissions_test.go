@@ -199,7 +199,8 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 				"realm_access": map[string]any{"roles": []any{role}}})
 		}
 		tenantName := tenant
-		if role == auth.CloudProviderAdminRole || role == auth.CloudProviderIDPManagerRole {
+		switch role {
+		case auth.CloudProviderAdminRole, auth.CloudProviderIDPManagerRole, auth.CloudProviderReaderRole:
 			tenantName = auth.SystemTenant
 		}
 		username := "test-user"
@@ -563,23 +564,33 @@ var _ = Describe("PostgreSQL RPC permissions", func() {
 	})
 
 	It("applies seeded quota and reader permissions", func() {
-		for _, role := range []string{"", "tenant-reader", "tenant-idp-manager", "tenant-admin", "cloud-provider-reader"} {
+		for _, role := range []string{"", "tenant-reader", "tenant-idp-manager", "tenant-admin"} {
 			Expect(review(caller(role), publicv1.QuotaUsage_Get_FullMethodName, tenant, "")).To(BeTrue(), role)
 		}
 		Expect(review(caller("tenant-admin"), publicv1.QuotaLimits_Create_FullMethodName, tenant, "")).To(BeTrue())
 		Expect(review(caller("tenant-admin"), publicv1.QuotaDefaultLimits_Update_FullMethodName, tenant, "")).To(BeFalse())
-		Expect(review(caller("cloud-provider-reader"), publicv1.QuotaDefaultLimits_List_FullMethodName, tenant, "")).To(BeTrue())
+
+		providerReader := caller(auth.CloudProviderReaderRole)
+		tenantReader := caller(auth.TenantReaderRole)
+		Expect(review(providerReader, publicv1.QuotaUsage_Get_FullMethodName, auth.SystemTenant, "")).To(BeTrue())
+		Expect(review(providerReader, publicv1.QuotaDefaultLimits_List_FullMethodName, auth.SystemTenant, "")).To(BeTrue())
+		Expect(review(providerReader, publicv1.QuotaDefaultLimits_List_FullMethodName, tenant, "")).To(BeFalse())
 		defaults := publicv1.NewQuotaDefaultLimitsClient(client)
-		_, err := defaults.List(caller("cloud-provider-reader"), &publicv1.QuotaDefaultLimitsListRequest{})
+		_, err := defaults.List(providerReader, &publicv1.QuotaDefaultLimitsListRequest{})
 		Expect(err).ToNot(HaveOccurred())
-		_, err = defaults.List(caller("tenant-reader"), &publicv1.QuotaDefaultLimitsListRequest{})
+		_, err = defaults.List(tenantReader, &publicv1.QuotaDefaultLimitsListRequest{})
 		Expect(status.Code(err)).To(Equal(codes.PermissionDenied))
-		for _, role := range []string{"tenant-reader", "cloud-provider-reader"} {
-			reader := caller(role)
-			Expect(review(reader, publicv1.Roles_Create_FullMethodName, tenant, "")).To(BeFalse())
-			_, err := publicv1.NewRolesClient(client).Create(reader, publicv1.RolesCreateRequest_builder{
+		for _, reader := range []struct {
+			ctx    context.Context
+			tenant string
+		}{
+			{tenantReader, tenant},
+			{providerReader, auth.SystemTenant},
+		} {
+			Expect(review(reader.ctx, publicv1.Roles_Create_FullMethodName, reader.tenant, "")).To(BeFalse())
+			_, err := publicv1.NewRolesClient(client).Create(reader.ctx, publicv1.RolesCreateRequest_builder{
 				Object: publicv1.Role_builder{
-					Metadata: publicv1.Metadata_builder{Tenant: tenant, Name: "denied"}.Build(),
+					Metadata: publicv1.Metadata_builder{Tenant: reader.tenant, Name: "denied"}.Build(),
 					Spec:     publicv1.RoleSpec_builder{Title: "Denied"}.Build(),
 				}.Build(),
 			}.Build())

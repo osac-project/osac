@@ -28,6 +28,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/service/start/mcpserver"
 	"github.com/osac-project/osac/fulfillment-service/internal/uuid"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -210,14 +211,23 @@ func grantMCPDiscoveryTenantAdmin(ctx context.Context, username string) func(con
 
 	conn := tool.InternalView().AdminConn()
 	tenant := OIDCTenants[username][0]
-	Expect(tool.ensureUserRole(ctx, conn, tenant, username, "tenant-admin")).To(Succeed())
-	bindings := privatev1.NewRoleBindingsClient(conn)
-	name := fmt.Sprintf("it-%s-%s-tenant-admin", tenant, username)
-	filter := fmt.Sprintf("this.metadata.name == %q && this.metadata.deletion_timestamp == null", name)
-	page, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{Filter: &filter}.Build())
+	userID, err := tool.ensureUser(ctx, conn, tenant, username)
 	Expect(err).NotTo(HaveOccurred())
-	Expect(page.GetItems()).To(HaveLen(1))
-	id := page.GetItems()[0].GetId()
+
+	// Discovery must run without tenant-admin access after revoking the temporary grant.
+	bindings := privatev1.NewRoleBindingsClient(conn)
+	filter := fmt.Sprintf("this.metadata.tenant == %q && this.metadata.deletion_timestamp == null && "+
+		"this.spec.role.name == %q && this.spec.users.exists(u, u.id == %q)", tenant, auth.TenantAdminRole, userID)
+	page, err := bindings.List(ctx, privatev1.RoleBindingsListRequest_builder{
+		Filter: &filter,
+		Limit:  new(int32(1)),
+	}.Build())
+	Expect(err).NotTo(HaveOccurred())
+	Expect(page.GetItems()).To(BeEmpty(), "user %q already has a tenant-admin grant in tenant %q", username, tenant)
+
+	name := fmt.Sprintf("it-mcp-discovery-%s-%s-tenant-admin", tenant, username)
+	id, err := createUserRoleBinding(ctx, conn, tenant, userID, auth.TenantAdminRole, name)
+	Expect(err).NotTo(HaveOccurred())
 
 	var revoked bool
 	revoke := func(ctx context.Context) {

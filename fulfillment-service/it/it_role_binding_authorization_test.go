@@ -45,6 +45,26 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 		page, err := users.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(page.GetItems()).To(BeEmpty())
+		DeferCleanup(func(cleanupCtx context.Context) {
+			page, err := users.List(cleanupCtx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			if len(page.GetItems()) == 0 {
+				return
+			}
+			Expect(page.GetItems()).To(HaveLen(1))
+			id := page.GetItems()[0].GetId()
+			_, err = users.Delete(cleanupCtx, privatev1.UsersDeleteRequest_builder{Id: id}.Build())
+			if status.Code(err) == codes.NotFound {
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func() codes.Code {
+				ctx, cancel := context.WithTimeout(cleanupCtx, userCleanupRPCTimeout)
+				defer cancel()
+				_, err := users.Get(ctx, privatev1.UsersGetRequest_builder{Id: id}.Build())
+				return status.Code(err)
+			}, time.Minute, time.Second).Should(Equal(codes.NotFound))
+		}, NodeTimeout(time.Minute+2*userCleanupRPCTimeout))
 
 		conn, err := tool.MakeUserConnection(ctx, username, usersPassword)
 		Expect(err).NotTo(HaveOccurred())
@@ -54,10 +74,6 @@ var _ = Describe("Role binding authorization", Label("area:core"), func() {
 		page, err = users.List(ctx, privatev1.UsersListRequest_builder{Filter: &filter}.Build())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(page.GetItems()).To(HaveLen(1))
-		DeferCleanup(func(ctx context.Context) {
-			_, err := users.Delete(ctx, privatev1.UsersDeleteRequest_builder{Id: page.GetItems()[0].GetId()}.Build())
-			Expect(err).NotTo(HaveOccurred())
-		})
 	})
 
 	It("applies a custom API grant without projection and revokes it with the same token", func(ctx context.Context) {

@@ -452,10 +452,10 @@ var _ = Describe("Production request transaction boundary", func() {
 		}
 	})
 
-	assertUserEffects := func(username string, expected int) {
+	assertUserEffects := func(username, tenant string, expected int) {
 		GinkgoHelper()
 		var count int
-		Expect(observer.QueryRow(ctx, `select count(*) from users where name = $1 and tenant = $2`, username, tenantID).Scan(&count)).To(Succeed())
+		Expect(observer.QueryRow(ctx, `select count(*) from users where name = $1 and tenant = $2`, username, tenant).Scan(&count)).To(Succeed())
 		Expect(count).To(Equal(expected), "committed JIT User")
 		Expect(observer.QueryRow(ctx, `select count(*) from changes where "table" = 'users' and data->>'name' = $1`, username).Scan(&count)).To(Succeed())
 		Expect(count).To(Equal(expected), "transactional User changes row")
@@ -467,7 +467,7 @@ var _ = Describe("Production request transaction boundary", func() {
 		for _, failure := range []string{"reference", "filter"} {
 			username := "jit-" + failure
 			identity := caller(username, false)
-			assertUserEffects(username, 0)
+			assertUserEffects(username, tenantID, 0)
 			var err error
 			if failure == "reference" {
 				_, err = publicv1.NewComputeInstancesClient(conn).Create(identity, publicv1.ComputeInstancesCreateRequest_builder{Object: publicv1.ComputeInstance_builder{
@@ -479,12 +479,12 @@ var _ = Describe("Production request transaction boundary", func() {
 				_, err = client.List(identity, publicv1.RoleBindingsListRequest_builder{Filter: new("this.spec.role ==")}.Build())
 			}
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
-			assertUserEffects(username, 0)
+			assertUserEffects(username, tenantID, 0)
 			// The same identity really is eligible: a successful ordinary RPC commits
 			// both the actual provisioner's User and the database trigger's change.
 			_, err = client.List(identity, &publicv1.RoleBindingsListRequest{})
 			Expect(err).ToNot(HaveOccurred())
-			assertUserEffects(username, 1)
+			assertUserEffects(username, tenantID, 1)
 		}
 	})
 
@@ -505,8 +505,8 @@ var _ = Describe("Production request transaction boundary", func() {
 		err := list(caller("billing-admin", true), off)
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
 		Expect(fmt.Sprint(grpcstatus.Convert(err).Details())).To(ContainSubstring("BILLING_NOT_CONFIGURED"))
-		assertUserEffects("service-account-osac-admin", 0)
-		assertUserEffects("denied-billing", 0)
+		assertUserEffects("service-account-osac-admin", auth.SystemTenant, 0)
+		assertUserEffects("denied-billing", tenantID, 0)
 		for _, table := range []string{"billing_accounts", "tenant_billing_assignments"} {
 			var count int
 			Expect(observer.QueryRow(ctx, "select count(*) from "+table).Scan(&count)).To(Succeed())
@@ -626,8 +626,8 @@ var _ = Describe("Production request transaction boundary", func() {
 			err = update(admin, "current", tenantID, accountID, accountName(), nil)
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			// These zero-effect assertions run before the authorized update.
-			assertUserEffects("service-account-osac-admin", 0)
-			assertUserEffects("tenant-admin", 0)
+			assertUserEffects("service-account-osac-admin", auth.SystemTenant, 0)
+			assertUserEffects("tenant-admin", tenantID, 0)
 			err = update(admin, "current", foreignTenant, accountID, accountName(), &fieldmaskpb.FieldMask{})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(fake.Calls()).To(BeEmpty())
@@ -723,7 +723,7 @@ var _ = Describe("Production request transaction boundary", func() {
 			Expect(observer.QueryRow(ctx, `select count(*) from billing_accounts where data->'status'->>'external_billing_account_id' is not null`).Scan(&tokens)).To(Succeed())
 			Expect(tokens).To(BeZero())
 			Expect(fake.Count("GetAccount")).To(Equal(1), "the request reached the provider before the failed commit")
-			assertUserEffects("service-account-osac-admin", 0)
+			assertUserEffects("service-account-osac-admin", auth.SystemTenant, 0)
 			// Removing only the deferred fault lets the same production chain commit.
 			_, err = observer.Exec(ctx, `drop trigger reject_assignment_commit on tenant_billing_assignments`)
 			Expect(err).ToNot(HaveOccurred())

@@ -487,7 +487,10 @@ def ensure_jwt_users(setup_organization_memberships: None, private_grpc: GRPCCli
         if username.endswith("_admin"):
             name = username.replace("_", "-")
             binding_name = f"e2e-{name}"
-            user_filter = f'this.spec.username == "{username}" && this.metadata.tenant == "{tenant}"'
+            user_filter = (
+                f'this.spec.username == "{username}" && this.metadata.tenant == "{tenant}"'
+                " && this.metadata.deletion_timestamp == null"
+            )
             users = poll_until(
                 fn=lambda user_filter=user_filter: private_grpc.call(
                     service=f"{PRIVATE_API}.Users/List", data={"filter": user_filter}

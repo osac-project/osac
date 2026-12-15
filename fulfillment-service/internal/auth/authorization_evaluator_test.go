@@ -18,7 +18,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"sort"
 	"strings"
 
@@ -1009,14 +1008,11 @@ var _ = Describe("Role authorization evaluator", func() {
 					AuthorizedParty: strings.TrimPrefix(username, "service-account-"),
 					Groups:          groups,
 					AuthMethod:      "jwt",
-					Issuer:          testRoleIssuer, TokenSubject: "unbound",
-					Organization: []any{"acme-corp"},
-					RealmAccess:  map[string]any{"roles": roles},
-					Tenant:       "acme-corp",
+					Organization:    []any{"acme-corp"},
+					RealmAccess:     map[string]any{"roles": roles},
+					Tenant:          "acme-corp",
 				}
-				if slices.Contains(roles, any(CloudProviderAdminRole)) {
-					testRoleIdentity(authContext, roles)
-				}
+				testRoleIdentity(authContext, roles)
 				decision, err := evaluator.Evaluate(ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
@@ -1051,14 +1047,11 @@ var _ = Describe("Role authorization evaluator", func() {
 					AuthorizedParty: strings.TrimPrefix(username, "service-account-"),
 					Groups:          groups,
 					AuthMethod:      "jwt",
-					Issuer:          testRoleIssuer, TokenSubject: "unbound",
-					Organization: []any{"acme-corp"},
-					RealmAccess:  map[string]any{"roles": roles},
-					Tenant:       "acme-corp",
+					Organization:    []any{"acme-corp"},
+					RealmAccess:     map[string]any{"roles": roles},
+					Tenant:          "acme-corp",
 				}
-				if slices.Contains(roles, any(CloudProviderAdminRole)) {
-					testRoleIdentity(authContext, roles)
-				}
+				testRoleIdentity(authContext, roles)
 				decision, err := evaluator.Evaluate(ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
@@ -1096,14 +1089,11 @@ var _ = Describe("Role authorization evaluator", func() {
 					AuthorizedParty: strings.TrimPrefix(username, "service-account-"),
 					Groups:          groups,
 					AuthMethod:      "jwt",
-					Issuer:          testRoleIssuer, TokenSubject: "unbound",
-					Organization: []any{"acme-corp"},
-					RealmAccess:  map[string]any{"roles": roles},
-					Tenant:       "acme-corp",
+					Organization:    []any{"acme-corp"},
+					RealmAccess:     map[string]any{"roles": roles},
+					Tenant:          "acme-corp",
 				}
-				if slices.Contains(roles, any(CloudProviderAdminRole)) {
-					testRoleIdentity(authContext, roles)
-				}
+				testRoleIdentity(authContext, roles)
 				decision, err := evaluator.Evaluate(ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
@@ -1145,17 +1135,14 @@ var _ = Describe("Role authorization evaluator", func() {
 				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
 				Expect(err).ToNot(HaveOccurred())
 				authContext := &AuthContext{
-					Username:   username,
-					Groups:     groups,
-					AuthMethod: "jwt",
-					Issuer:     testRoleIssuer, TokenSubject: "unbound",
+					Username:     username,
+					Groups:       groups,
+					AuthMethod:   "jwt",
 					Organization: []any{"acme-corp"},
 					RealmAccess:  map[string]any{"roles": roles},
 					Tenant:       "acme-corp",
 				}
-				if slices.Contains(roles, any(CloudProviderAdminRole)) {
-					testRoleIdentity(authContext, roles)
-				}
+				testRoleIdentity(authContext, roles)
 				decision, err := evaluator.Evaluate(ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))
@@ -1178,17 +1165,14 @@ var _ = Describe("Role authorization evaluator", func() {
 				evaluator, err := newTestEvaluator().AddEmergencyServiceAccounts([]string{}).Build()
 				Expect(err).ToNot(HaveOccurred())
 				authContext := &AuthContext{
-					Username:   username,
-					Groups:     groups,
-					AuthMethod: "jwt",
-					Issuer:     testRoleIssuer, TokenSubject: "unbound",
+					Username:     username,
+					Groups:       groups,
+					AuthMethod:   "jwt",
 					Organization: []any{"acme-corp"},
 					RealmAccess:  map[string]any{"roles": roles},
 					Tenant:       "acme-corp",
 				}
-				if slices.Contains(roles, any(CloudProviderAdminRole)) {
-					testRoleIdentity(authContext, roles)
-				}
+				testRoleIdentity(authContext, roles)
 				decision, err := evaluator.Evaluate(ctx, authContext, method)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(decision.Allowed).To(Equal(allowed))

@@ -47,13 +47,22 @@ func createFirstLoginIdentity(ctx context.Context, username string) string {
 	})
 	Expect(err).ToNot(HaveOccurred())
 	Expect(code).To(Equal(http.StatusCreated))
-	keycloakID, err := tool.keycloakUserID(ctx, username)
-	Expect(err).ToNot(HaveOccurred())
+	var keycloakID string
 	DeferCleanup(func(cleanupCtx context.Context) {
-		code, _, err := tool.KeycloakAdminRequest(cleanupCtx, http.MethodDelete, "/users/"+keycloakID, nil)
+		requestCtx, cancel := context.WithTimeout(cleanupCtx, keycloakFixtureTimeout)
+		defer cancel()
+		id := keycloakID
+		if id == "" {
+			var err error
+			id, err = tool.keycloakUserID(requestCtx, username)
+			Expect(err).ToNot(HaveOccurred())
+		}
+		code, _, err := tool.KeycloakAdminRequest(requestCtx, http.MethodDelete, "/users/"+id, nil)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(code).To(BeElementOf(http.StatusNoContent, http.StatusNotFound))
 	})
+	keycloakID, err = tool.keycloakUserID(ctx, username)
+	Expect(err).ToNot(HaveOccurred())
 	return keycloakID
 }
 

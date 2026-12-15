@@ -88,8 +88,11 @@ var _ = Describe("Reader API access", Label("area:core"), func() {
 		readerConn, bindingID := createReaderRoleBindingAndConnection(ctx, userUsername, "tenant-reader")
 		readerClient := publicv1.NewClustersClient(readerConn)
 		checkCanCreate(false)
-		_, err = publicv1.NewClustersClient(oldConn).Create(ctx,
+		existingTokenResponse, err := publicv1.NewClustersClient(oldConn).Create(ctx,
 			readerTestClusterCreateRequest("reader-existing-token-"+uuid.New()[24:], usersGroup, assets))
+		if err == nil {
+			deferClusterDeletion(existingTokenResponse.GetObject().GetId(), tool.InternalView().AdminConn())
+		}
 		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
 
 		getResponse, err := readerClient.Get(ctx, publicv1.ClustersGetRequest_builder{

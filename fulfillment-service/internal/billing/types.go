@@ -13,10 +13,7 @@ language governing permissions and limitations under the License.
 
 package billing
 
-import (
-	"log/slog"
-	"time"
-)
+import "log/slog"
 
 const redacted = "[redacted]"
 
@@ -148,8 +145,6 @@ type RateRow struct {
 }
 
 type RateCard struct {
-	Currency      string
-	EffectiveFrom *time.Time
-	EffectiveTo   *time.Time
-	Rows          []RateRow
+	Currency string
+	Rows     []RateRow
 }

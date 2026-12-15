@@ -68,12 +68,4 @@ message CatalogItemPricing {
   // When the price was last confirmed with the provider. Present only when status is
   // CATALOG_PRICING_STATUS_CURRENT.
   google.protobuf.Timestamp as_of = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
-
-  // Start of the period in which the amounts take effect. Present only when all components share
-  // the same effective period.
-  google.protobuf.Timestamp effective_from = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
-
-  // End of the period in which the amounts take effect. Present only when all components share
-  // the same effective period.
-  google.protobuf.Timestamp effective_to = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
 }

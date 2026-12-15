@@ -163,23 +163,6 @@ var _ = Describe("Billing stub", func() {
 		Expect(stub.Writes()).To(BeEmpty())
 	})
 
-	It("serves rate card effective dates as provider date strings", func() {
-		from := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
-		to := time.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)
-		stub, adapter := start(billingfake.Scenario{Services: []billingfake.ServiceSpec{{
-			ID: "s1", Name: "n", Attributes: []billing.PriceableAttribute{{ID: "d1", Name: "cpu"}},
-			Rates: map[string]billingfake.RateCardSpec{"USD": {
-				EffectiveFrom: &from, EffectiveTo: &to,
-				Rows: []billing.RateRow{{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "1"}},
-			}},
-		}}})
-		card, err := adapter.GetServiceRateCard(ctx, billing.NewServiceRef("s1"), "USD")
-		Expect(err).ToNot(HaveOccurred())
-		Expect(card.EffectiveFrom).To(Equal(&from))
-		Expect(card.EffectiveTo).To(Equal(&to))
-		Expect(stub.Writes()).To(BeEmpty())
-	})
-
 	It("delivers mixed incomplete rate rows through the real M360 adapter", func() {
 		stub, adapter := start(billingfake.Scenario{
 			Services: []billingfake.ServiceSpec{{

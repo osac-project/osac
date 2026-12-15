@@ -226,17 +226,15 @@ var _ = Describe("Catalog item views", func() {
 						Attribute: "accelerator", Amount: "0.0000002", Unit: "accelerator-second-with-a-long-unit",
 					}.Build(),
 				},
-				PriceMayVary:  true,
-				AsOf:          timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
-				EffectiveFrom: timestamppb.New(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)),
-				EffectiveTo:   timestamppb.New(time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)),
+				PriceMayVary: true,
+				AsOf:         timestamppb.New(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
 			}.Build(),
 		}.Build()
 		output := printView(computeView(item), false)
 		requireContains(output, "PRICING", "Status:          CURRENT", "Currency:        USD",
 			"instance_type  0.00125/second  (small)",
 			"accelerator  0.0000002/accelerator-second-with-a-long-unit",
-			"Price may vary:  Yes", "As of:           2026-01-02T03:04:05Z", "Effective:       2026-01-01 to 2026-12-31")
+			"Price may vary:  Yes", "As of:           2026-01-02T03:04:05Z")
 		Expect(output).NotTo(ContainSubstring("total"))
 		for _, forbidden := range []string{
 			"external_billing_account_id", "correlation_id", "provider_account_reference",

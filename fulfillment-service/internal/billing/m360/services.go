@@ -20,7 +20,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/billing"
 )
@@ -39,8 +38,6 @@ type priceableAttribute struct {
 // rateCard is not in the ApiResponse envelope: the card sits at the top level.
 type rateCard struct {
 	Currency string `json:"currency"`
-	FromDate string `json:"fromDate"`
-	ToDate   string `json:"toDate"`
 	Rows     []struct {
 		PriceDimID      string      `json:"priceDimId"`
 		PriceMethod     string      `json:"priceMethod"`
@@ -174,17 +171,7 @@ func (a *adapter) GetServiceRateCard(ctx context.Context, svc billing.ServiceRef
 	if len(raw.Rows) == 0 {
 		return billing.RateCard{}, billing.ErrRateCardNotFound
 	}
-	effectiveFrom, err := parseEffectiveDate(op, raw.FromDate)
-	if err != nil {
-		return billing.RateCard{}, err
-	}
-	effectiveTo, err := parseEffectiveDate(op, raw.ToDate)
-	if err != nil {
-		return billing.RateCard{}, err
-	}
-	card := billing.RateCard{
-		Currency: currency, EffectiveFrom: effectiveFrom, EffectiveTo: effectiveTo, Rows: make([]billing.RateRow, 0, len(raw.Rows)),
-	}
+	card := billing.RateCard{Currency: currency, Rows: make([]billing.RateRow, 0, len(raw.Rows))}
 	// Rows are mapped faithfully as the provider sent them, including empties and unparsed numeric text;
 	// downstream owns deciding which row shapes it can price.
 	for _, row := range raw.Rows {
@@ -195,17 +182,6 @@ func (a *adapter) GetServiceRateCard(ctx context.Context, svc billing.ServiceRef
 		card.Rows = append(card.Rows, out)
 	}
 	return card, nil
-}
-
-func parseEffectiveDate(op, value string) (*time.Time, error) {
-	if value == "" {
-		return nil, nil
-	}
-	date, err := time.Parse("2006-01-02", value)
-	if err != nil {
-		return nil, &billing.Error{Reason: billing.ReasonMalformed, Op: op}
-	}
-	return &date, nil
 }
 
 func validCurrencyCode(value string) bool {

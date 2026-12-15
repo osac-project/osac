@@ -17,7 +17,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -69,9 +68,6 @@ func (r *Resolver) Resolve(ctx context.Context, req Request) (Result, error) {
 	result := Result{Components: components, Aggregate: aggregate(components)}
 	if req.Currency != "" {
 		result.Currency = strings.ToUpper(req.Currency)
-	}
-	if result.Aggregate == AggregateCurrent {
-		result.EffectiveFrom, result.EffectiveTo = commonEffectivePeriod(components)
 	}
 	return result, nil
 }
@@ -190,31 +186,7 @@ func (r *Resolver) resolveComponent(ctx context.Context, req Request, c Componen
 	result.PerSecond = amount
 	result.PerHour = amount.Mul(decimal.NewFromInt(hourSeconds))
 	result.PerMonth = result.PerHour.Mul(decimal.NewFromInt(monthHours))
-	result.EffectiveFrom = card.EffectiveFrom
-	result.EffectiveTo = card.EffectiveTo
 	return result
-}
-
-// commonEffectivePeriod returns the effective period that all components share, or nils when they differ or there are
-// none.
-func commonEffectivePeriod(components []ComponentResult) (*time.Time, *time.Time) {
-	if len(components) == 0 {
-		return nil, nil
-	}
-	from, to := components[0].EffectiveFrom, components[0].EffectiveTo
-	for _, component := range components[1:] {
-		if !sameEffectiveDate(from, component.EffectiveFrom) || !sameEffectiveDate(to, component.EffectiveTo) {
-			return nil, nil
-		}
-	}
-	return from, to
-}
-
-func sameEffectiveDate(a, b *time.Time) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return a.Equal(*b)
 }
 
 // resolution is one service's provider reads, shared by every component of that service within a single Resolve

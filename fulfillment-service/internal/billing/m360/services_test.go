@@ -228,7 +228,7 @@ var _ = Describe("M360 services", func() {
 		// Rate cards are not in the ApiResponse envelope: the card sits at the top level.
 		It("returns every row with its price method and the unit rate exactly as sent", func() {
 			build(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(`{"currency":"USD","versionNo":3,"isCurrent":true,"fromDate":"2026-01-01","rows":[
+				_, _ = w.Write([]byte(`{"currency":"USD","versionNo":3,"isCurrent":true,"rows":[
 					{"id":"r1","label":"GPU","usageType":"Charge","priceDimId":"d1","priceMethod":"QUANTITY","unitRate":9.9E-9,
 					 "attributeValues":[{"attributeName":"gpu_model","attributeValue":"H100"}]},
 					{"id":"r4","label":"Plain","priceDimId":"d4","priceMethod":"QUANTITY","unitRate":0.1000000000000000055}]}`))
@@ -237,34 +237,11 @@ var _ = Describe("M360 services", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(paths).To(ConsistOf("/api/v1/external/services/s1/rate-cards/USD"))
 			Expect(card.Currency).To(Equal("USD"))
-			from := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
-			Expect(card.EffectiveFrom).To(Equal(&from))
-			Expect(card.EffectiveTo).To(BeNil())
 			Expect(card.Rows).To(Equal([]billing.RateRow{
 				{DimensionID: "d1", PriceMethod: "QUANTITY", UnitRate: "9.9E-9",
 					AttributeValues: []billing.AttributeValue{{Name: "gpu_model", Value: "H100"}}},
 				{DimensionID: "d4", PriceMethod: "QUANTITY", UnitRate: "0.1000000000000000055"},
 			}))
-		})
-
-		It("normalizes both provider effective dates to UTC midnight", func() {
-			build(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(`{"currency":"USD","fromDate":"2026-01-01","toDate":"2026-12-31","rows":[{"priceDimId":"d1","priceMethod":"QUANTITY","unitRate":1}]}`))
-			})
-			card, err := adapter.GetServiceRateCard(context.Background(), billing.NewServiceRef("s1"), "USD")
-			Expect(err).ToNot(HaveOccurred())
-			from := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
-			to := time.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC)
-			Expect(card.EffectiveFrom).To(Equal(&from))
-			Expect(card.EffectiveTo).To(Equal(&to))
-		})
-
-		It("rejects malformed provider effective dates", func() {
-			build(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(`{"currency":"USD","fromDate":"not-a-date","rows":[{"priceDimId":"d1","priceMethod":"QUANTITY","unitRate":1}]}`))
-			})
-			_, err := adapter.GetServiceRateCard(context.Background(), billing.NewServiceRef("s1"), "USD")
-			Expect(reasonOf(err)).To(Equal(billing.ReasonMalformed))
 		})
 
 		It("passes through a tiered row with no unit rate without inferring tiers", func() {

@@ -302,9 +302,8 @@ var _ = Describe("Catalog pricing resolver", func() {
 			ID: "provider-service-id", Name: "compute_instance",
 			Attributes: []billing.PriceableAttribute{{ID: "provider-dimension-id", Name: "instance_type"}},
 			Rates: map[string]billingfake.RateCardSpec{
-				"USD": {EffectiveFrom: timePtr(time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)),
-					Rows: []billing.RateRow{{DimensionID: "provider-dimension-id", PriceMethod: "QUANTITY", UnitRate: "0.25",
-						AttributeValues: []billing.AttributeValue{{Name: "instance_type", Value: "small"}}}}},
+				"USD": {Rows: []billing.RateRow{{DimensionID: "provider-dimension-id", PriceMethod: "QUANTITY", UnitRate: "0.25",
+					AttributeValues: []billing.AttributeValue{{Name: "instance_type", Value: "small"}}}}},
 				"EUR": {Rows: []billing.RateRow{{DimensionID: "provider-dimension-id", PriceMethod: "QUANTITY", UnitRate: "0.50",
 					AttributeValues: []billing.AttributeValue{{Name: "instance_type", Value: "small"}}}}},
 			},
@@ -324,9 +323,6 @@ var _ = Describe("Catalog pricing resolver", func() {
 		Expect(usd.GetObject().GetPricing().GetCurrencyCode()).To(Equal("USD"))
 		Expect(usd.GetObject().GetPricing().GetComponents()[0].GetAmount()).To(Equal("0.25"))
 		Expect(usd.GetObject().GetPricing().GetAsOf()).ToNot(BeNil())
-		Expect(usd.GetObject().GetPricing().GetEffectiveFrom().AsTime()).To(Equal(
-			time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)))
-		Expect(usd.GetObject().GetPricing().GetEffectiveTo()).To(BeNil())
 		Expect(eur.GetObject().GetPricing().GetCurrencyCode()).To(Equal("EUR"))
 		Expect(eur.GetObject().GetPricing().GetComponents()[0].GetAmount()).To(Equal("0.5"))
 		Expect(fake.Count("GetServiceRateCard")).To(Equal(2))
@@ -406,7 +402,6 @@ var _ = Describe("Catalog pricing resolver", func() {
 		Expect(pricing.GetStatus()).To(Equal(publicv1.CatalogPricingStatus_CATALOG_PRICING_STATUS_UNAVAILABLE))
 		Expect(pricing.GetComponents()).To(BeEmpty())
 		Expect(pricing.GetAsOf()).To(BeNil())
-		Expect(pricing.GetEffectiveFrom()).To(BeNil())
 	})
 
 	It("marks priced items UNAVAILABLE without a partial price when the provider adapter could not be built", func() {
@@ -429,7 +424,6 @@ var _ = Describe("Catalog pricing resolver", func() {
 		Expect(pricing.GetCurrencyCode()).To(Equal("USD"))
 		Expect(pricing.GetComponents()).To(BeEmpty())
 		Expect(pricing.GetAsOf()).To(BeNil())
-		Expect(pricing.GetEffectiveFrom()).To(BeNil())
 	})
 
 	It("omits pricing without an assignment or when the assigned account is inactive", func() {
@@ -576,5 +570,3 @@ func seedCatalogPricingTenant(callCtx context.Context, tenantID string) {
 	}.Build()).Do(admin)
 	Expect(err).ToNot(HaveOccurred())
 }
-
-func timePtr(value time.Time) *time.Time { return &value }

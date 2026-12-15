@@ -45,7 +45,7 @@ func hostScheme() *runtime.Scheme {
 func bootInputs() bootFixture {
 	m := Machine{Namespace: "inventory", Name: "worker", UID: "physical-host", HardwareUID: "hardware"}
 	bmh := &metal3v1.BareMetalHost{
-		ObjectMeta: metav1.ObjectMeta{Namespace: m.Namespace, Name: m.Name, UID: m.UID},
+		Namespace: m.Namespace, Name: m.Name, UID: m.UID,
 		Spec: metal3v1.BareMetalHostSpec{
 			Online: true, UserData: &corev1.SecretReference{Name: "discovery-data", Namespace: "inventory"},
 		},
@@ -54,16 +54,16 @@ func bootInputs() bootFixture {
 		},
 	}
 	hardware := &metal3v1.HardwareData{
-		ObjectMeta: metav1.ObjectMeta{Namespace: m.Namespace, Name: m.Name, UID: m.HardwareUID},
+		Namespace: m.Namespace, Name: m.Name, UID: m.HardwareUID,
 		Spec: metal3v1.HardwareDataSpec{HardwareDetails: &metal3v1.HardwareDetails{
 			NIC: []metal3v1.NIC{{Name: "eth0", MAC: "02:00:00:00:00:01"}},
 		}},
 	}
 	data := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: m.Namespace, Name: "discovery-data"},
-		Data:       map[string][]byte{"userData": []byte(`{"ignition":{"version":"3.2.0"}}`)},
+		Namespace: m.Namespace, Name: "discovery-data",
+		Data: map[string][]byte{"userData": []byte(`{"ignition":{"version":"3.2.0"}}`)},
 	}
-	infra := &assistedv1.InfraEnv{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "discovery", UID: "infra"}}
+	infra := &assistedv1.InfraEnv{Namespace: "hub", Name: "discovery", UID: "infra"}
 	infra.Status.BootArtifacts.DiscoveryIgnitionURL = "http://ignition.release.svc/p1/ignition.json"
 
 	return bootFixture{machine: m, host: bmh, hardware: hardware, userData: data, infra: infra}

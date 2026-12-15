@@ -402,9 +402,19 @@ export const openVmDetailsPage = async (page: Page, name: string): Promise<void>
 
 /** Delete a VM from its details page and wait for navigation to the list. */
 export const deleteVm = async (page: Page, name: string): Promise<void> => {
+  await openVmDeleteDialog(page, name);
+  await confirmVmDeletion(page, name);
+};
+
+/** Open the VM deletion dialog from the details page and wait for it to render. */
+export const openVmDeleteDialog = async (page: Page, name: string): Promise<void> => {
   await expectVmDetailsPage(page, name);
   await page.getByRole(...VmDetailsPage.deleteButton).click();
+  await expect(page.locator(...VmDetailsPage.deleteDialog)).toBeVisible();
+};
 
+/** Confirm the open deletion dialog and wait for navigation back to the VM list. */
+export const confirmVmDeletion = async (page: Page, name: string): Promise<void> => {
   const deleteDialog = page.locator(...VmDetailsPage.deleteDialog);
   await confirmDetailDeletion(
     deleteDialog,

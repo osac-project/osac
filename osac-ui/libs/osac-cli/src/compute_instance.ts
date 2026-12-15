@@ -76,11 +76,11 @@ const parseResource = <T>(stdout: string, description: string): T => {
   throw new Error(`The CLI returned an unexpected response while getting ${description}.`);
 };
 
-/** Wait until the CLI reports the expected power state. */
+/** Wait until the CLI reports the expected lifecycle state. */
 export const expectComputeInstanceState = async (
   tenantName: string,
   name: string,
-  state: 'RUNNING' | 'STOPPED',
+  state: 'RUNNING' | 'STOPPED' | 'STARTING',
   timeout = 180_000,
 ): Promise<void> => {
   await expect

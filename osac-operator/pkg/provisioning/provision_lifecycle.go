@@ -107,6 +107,47 @@ func CheckAPIServerForNonTerminalProvisionJobAndTarget(ctx context.Context, apiR
 	return false
 }
 
+// CheckAPIServerForNonTerminalDeprovisionJob reads the resource directly from
+// the API server and reports whether any non-terminal deprovision job exists.
+// A failed authoritative read is returned as an error so callers can fail
+// closed rather than launch another destructive provider job from stale state.
+func CheckAPIServerForNonTerminalDeprovisionJob(
+	ctx context.Context,
+	apiReader client.Reader,
+	key client.ObjectKey,
+	fresh client.Object,
+	extract JobsExtractor,
+) (bool, error) {
+	return CheckAPIServerForNonTerminalDeprovisionJobAndTarget(ctx, apiReader, key, fresh, extract, "")
+}
+
+// CheckAPIServerForNonTerminalDeprovisionJobAndTarget is the target-scoped
+// form of CheckAPIServerForNonTerminalDeprovisionJob. It checks every matching
+// job because an older attempt may still be running while a newer one is
+// terminal.
+func CheckAPIServerForNonTerminalDeprovisionJobAndTarget(
+	ctx context.Context,
+	apiReader client.Reader,
+	key client.ObjectKey,
+	fresh client.Object,
+	extract JobsExtractor,
+	target string,
+) (bool, error) {
+	log := ctrllog.FromContext(ctx)
+	if err := apiReader.Get(ctx, key, fresh); err != nil {
+		log.Error(err, "failed to read resource from API server; deferring deprovision trigger", "target", target)
+		return false, fmt.Errorf("failed to read resource from API server before deprovision trigger: %w", err)
+	}
+	for _, job := range extract(fresh) {
+		if job.Type == v1alpha1.JobTypeDeprovision && job.Target == target && job.JobID != "" && !job.State.IsTerminal() {
+			log.Info("deferring deprovision trigger: non-terminal job found via API server",
+				"jobID", job.JobID, "target", target, "state", job.State)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // TriggerJob triggers a new provision job and updates the jobs slice in place via State.
 func TriggerJob(ctx context.Context, provider ProvisioningProvider, resource client.Object, provState *State, maxHistory int, pollInterval time.Duration) (ctrl.Result, error) {
 	return triggerJobForTarget(ctx, provider, resource, provState, "", maxHistory, pollInterval, nil)
@@ -405,7 +446,8 @@ func ComputeDesiredConfigVersion(spec any) (string, error) {
 // Updates the jobs slice in place. Returns the result for the controller to return.
 func TriggerDeprovisionJob(ctx context.Context, provider ProvisioningProvider, resource client.Object,
 	jobs *[]v1alpha1.JobStatus, maxHistory int, pollInterval time.Duration) (ctrl.Result, error) {
-	return triggerDeprovisionJobForTarget(ctx, provider, resource, jobs, "", maxHistory, pollInterval)
+	result, _, err := triggerDeprovisionJobForTarget(ctx, provider, resource, jobs, "", maxHistory, pollInterval)
+	return result, err
 }
 
 // filterJobsByTarget returns the subset of jobs tagged with target,
@@ -425,7 +467,7 @@ func filterJobsByTarget(jobs []v1alpha1.JobStatus, target string) []v1alpha1.Job
 // triggerDeprovisionJobForTarget is TriggerDeprovisionJob scoped to a single
 // job target: the appended deprovision JobStatus is tagged with target.
 func triggerDeprovisionJobForTarget(ctx context.Context, provider ProvisioningProvider, resource client.Object,
-	jobs *[]v1alpha1.JobStatus, target string, maxHistory int, pollInterval time.Duration) (ctrl.Result, error) {
+	jobs *[]v1alpha1.JobStatus, target string, maxHistory int, pollInterval time.Duration) (ctrl.Result, bool, error) {
 	log := ctrllog.FromContext(ctx)
 	log.Info("triggering deprovision job", "target", target)
 
@@ -437,20 +479,20 @@ func triggerDeprovisionJobForTarget(ctx context.Context, provider ProvisioningPr
 	if err != nil {
 		if rateLimitErr, ok := AsRateLimitError(err); ok {
 			log.Info("deprovision request rate-limited, requeueing", "target", target, "retryAfter", rateLimitErr.RetryAfter)
-			return ctrl.Result{RequeueAfter: rateLimitErr.RetryAfter}, nil
+			return ctrl.Result{RequeueAfter: rateLimitErr.RetryAfter}, false, nil
 		}
-		return ctrl.Result{}, fmt.Errorf("failed to trigger deprovision: %w", err)
+		return ctrl.Result{}, false, fmt.Errorf("failed to trigger deprovision: %w", err)
 	}
 
 	switch result.Action {
 	case DeprovisionSkipped:
 		log.Info("deprovisioning skipped by provider", "target", target)
-		return ctrl.Result{}, nil
+		return ctrl.Result{}, false, nil
 
 	case DeprovisionWaiting:
 		log.Info("waiting for provision job to terminate before deprovisioning", "target", target)
 		updateProvisionJobFromDeprovisionResultForTarget(jobs, target, result)
-		return ctrl.Result{RequeueAfter: pollInterval}, nil
+		return ctrl.Result{RequeueAfter: pollInterval}, false, nil
 
 	case DeprovisionTriggered:
 		log.Info("deprovision job triggered", "jobID", result.JobID, "target", target)
@@ -464,10 +506,10 @@ func triggerDeprovisionJobForTarget(ctx context.Context, provider ProvisioningPr
 			BlockDeletionOnFailure: result.BlockDeletionOnFailure,
 			Target:                 target,
 		}, maxHistory)
-		return ctrl.Result{RequeueAfter: pollInterval}, nil
+		return ctrl.Result{RequeueAfter: pollInterval}, true, nil
 
 	default:
-		return ctrl.Result{}, fmt.Errorf("unknown deprovision action: %v", result.Action)
+		return ctrl.Result{}, false, fmt.Errorf("unknown deprovision action: %v", result.Action)
 	}
 }
 
@@ -494,22 +536,72 @@ func updateProvisionJobFromDeprovisionResultForTarget(jobs *[]v1alpha1.JobStatus
 // controller can proceed with finalizer removal.
 func RunDeprovisioningLifecycle(ctx context.Context, provider ProvisioningProvider, resource client.Object,
 	jobs *[]v1alpha1.JobStatus, maxHistory int, pollInterval time.Duration) (ctrl.Result, bool, error) {
-	return runDeprovisioningLifecycleForTarget(ctx, provider, resource, jobs, "", maxHistory, pollInterval)
+	return RunDeprovisioningLifecycleWithCallbacks(ctx, provider, resource, jobs, maxHistory, pollInterval, nil)
+}
+
+// DeprovisionLifecycleCallbacks supplies the authoritative duplicate check and
+// immediate status persistence used by controllers that can read and patch the
+// resource directly. OnTrigger is called only after the provider confirms a
+// deprovision job was launched. Its failure is logged; the controller's normal
+// end-of-reconcile status write remains the fallback.
+type DeprovisionLifecycleCallbacks struct {
+	CheckAPIServer func() (bool, error)
+	OnTrigger      func() error
+}
+
+// RunDeprovisioningLifecycleWithCallbacks is RunDeprovisioningLifecycle with
+// an optional API-server check before each new or backoff-retry trigger and an
+// optional immediate status flush after a job is launched.
+func RunDeprovisioningLifecycleWithCallbacks(
+	ctx context.Context,
+	provider ProvisioningProvider,
+	resource client.Object,
+	jobs *[]v1alpha1.JobStatus,
+	maxHistory int,
+	pollInterval time.Duration,
+	callbacks *DeprovisionLifecycleCallbacks,
+) (ctrl.Result, bool, error) {
+	return runDeprovisioningLifecycleForTarget(ctx, provider, resource, jobs, "", maxHistory, pollInterval, callbacks)
 }
 
 // runDeprovisioningLifecycleForTarget is RunDeprovisioningLifecycle scoped to
 // a single job target, driven from only that target's own deprovision job
 // history.
 func runDeprovisioningLifecycleForTarget(ctx context.Context, provider ProvisioningProvider, resource client.Object,
-	jobs *[]v1alpha1.JobStatus, target string, maxHistory int, pollInterval time.Duration) (ctrl.Result, bool, error) {
+	jobs *[]v1alpha1.JobStatus, target string, maxHistory int, pollInterval time.Duration,
+	callbacks *DeprovisionLifecycleCallbacks) (ctrl.Result, bool, error) {
 	latestDeprovisionJob := FindLatestJobByTypeAndTarget(*jobs, v1alpha1.JobTypeDeprovision, target)
 
 	if !HasJobID(latestDeprovisionJob) {
-		result, err := triggerDeprovisionJobForTarget(ctx, provider, resource, jobs, target, maxHistory, pollInterval)
+		deferTrigger, err := shouldDeferDeprovisionTrigger(callbacks)
+		if err != nil {
+			return ctrl.Result{}, false, err
+		}
+		if deferTrigger {
+			return ctrl.Result{RequeueAfter: pollInterval}, false, nil
+		}
+		result, triggered, err := triggerDeprovisionJobForTarget(ctx, provider, resource, jobs, target, maxHistory, pollInterval)
+		flushDeprovisionTrigger(ctx, callbacks, triggered)
 		return result, false, err
 	}
 
-	return pollDeprovisionJobForTarget(ctx, provider, resource, jobs, target, latestDeprovisionJob, maxHistory, pollInterval)
+	return pollDeprovisionJobForTarget(ctx, provider, resource, jobs, target, latestDeprovisionJob, maxHistory, pollInterval, callbacks)
+}
+
+func shouldDeferDeprovisionTrigger(callbacks *DeprovisionLifecycleCallbacks) (bool, error) {
+	if callbacks == nil || callbacks.CheckAPIServer == nil {
+		return false, nil
+	}
+	return callbacks.CheckAPIServer()
+}
+
+func flushDeprovisionTrigger(ctx context.Context, callbacks *DeprovisionLifecycleCallbacks, triggered bool) {
+	if !triggered || callbacks == nil || callbacks.OnTrigger == nil {
+		return
+	}
+	if err := callbacks.OnTrigger(); err != nil {
+		ctrllog.FromContext(ctx).Error(err, "failed to persist status after deprovision trigger; end-of-reconcile update will retry")
+	}
 }
 
 // PollDeprovisionJob polls the status of an existing deprovision job.
@@ -519,17 +611,18 @@ func runDeprovisioningLifecycleForTarget(ctx context.Context, provider Provision
 // after exponential backoff rather than blocking forever.
 func PollDeprovisionJob(ctx context.Context, provider ProvisioningProvider, resource client.Object,
 	jobs *[]v1alpha1.JobStatus, latestDeprovisionJob *v1alpha1.JobStatus, maxHistory int, pollInterval time.Duration) (ctrl.Result, bool, error) {
-	return pollDeprovisionJobForTarget(ctx, provider, resource, jobs, "", latestDeprovisionJob, maxHistory, pollInterval)
+	return pollDeprovisionJobForTarget(ctx, provider, resource, jobs, "", latestDeprovisionJob, maxHistory, pollInterval, nil)
 }
 
 // pollDeprovisionJobForTarget is PollDeprovisionJob scoped to a single job target.
 func pollDeprovisionJobForTarget(ctx context.Context, provider ProvisioningProvider, resource client.Object,
-	jobs *[]v1alpha1.JobStatus, target string, latestDeprovisionJob *v1alpha1.JobStatus, maxHistory int, pollInterval time.Duration) (ctrl.Result, bool, error) {
+	jobs *[]v1alpha1.JobStatus, target string, latestDeprovisionJob *v1alpha1.JobStatus, maxHistory int, pollInterval time.Duration,
+	callbacks *DeprovisionLifecycleCallbacks) (ctrl.Result, bool, error) {
 	log := ctrllog.FromContext(ctx)
 
 	if latestDeprovisionJob.State.IsTerminal() {
 		if !latestDeprovisionJob.State.IsSuccessful() && latestDeprovisionJob.BlockDeletionOnFailure {
-			return handleDeprovisionBackoffForTarget(ctx, provider, resource, jobs, target, latestDeprovisionJob, maxHistory, pollInterval)
+			return handleDeprovisionBackoffForTarget(ctx, provider, resource, jobs, target, latestDeprovisionJob, maxHistory, pollInterval, callbacks)
 		}
 		return ctrl.Result{}, true, nil
 	}
@@ -558,20 +651,29 @@ func pollDeprovisionJobForTarget(ctx context.Context, provider ProvisioningProvi
 	}
 
 	if !status.State.IsSuccessful() && latestDeprovisionJob.BlockDeletionOnFailure {
-		return handleDeprovisionBackoffForTarget(ctx, provider, resource, jobs, target, latestDeprovisionJob, maxHistory, pollInterval)
+		return handleDeprovisionBackoffForTarget(ctx, provider, resource, jobs, target, latestDeprovisionJob, maxHistory, pollInterval, callbacks)
 	}
 
 	return ctrl.Result{}, true, nil
 }
 
 func handleDeprovisionBackoffForTarget(ctx context.Context, provider ProvisioningProvider, resource client.Object,
-	jobs *[]v1alpha1.JobStatus, target string, latestJob *v1alpha1.JobStatus, maxHistory int, pollInterval time.Duration) (ctrl.Result, bool, error) {
+	jobs *[]v1alpha1.JobStatus, target string, latestJob *v1alpha1.JobStatus, maxHistory int, pollInterval time.Duration,
+	callbacks *DeprovisionLifecycleCallbacks) (ctrl.Result, bool, error) {
 	log := ctrllog.FromContext(ctx)
 	backoff := computeDeprovisionBackoffForTarget(*jobs, target)
 	elapsed := time.Since(latestJob.Timestamp.Time)
 	if elapsed >= backoff {
 		log.Info("deprovision backoff elapsed, retrying", "jobID", latestJob.JobID, "target", target, "backoff", backoff)
-		result, err := triggerDeprovisionJobForTarget(ctx, provider, resource, jobs, target, maxHistory, pollInterval)
+		deferTrigger, err := shouldDeferDeprovisionTrigger(callbacks)
+		if err != nil {
+			return ctrl.Result{}, false, err
+		}
+		if deferTrigger {
+			return ctrl.Result{RequeueAfter: pollInterval}, false, nil
+		}
+		result, triggered, err := triggerDeprovisionJobForTarget(ctx, provider, resource, jobs, target, maxHistory, pollInterval)
+		flushDeprovisionTrigger(ctx, callbacks, triggered)
 		return result, false, err
 	}
 	remaining := backoff - elapsed

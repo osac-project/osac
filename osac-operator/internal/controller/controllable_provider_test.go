@@ -41,6 +41,7 @@ type controllableProvider struct {
 	deprovisionJobState   osacv1alpha1.JobState
 	deprovisionJobMsg     string
 	deprovisionTriggerErr error
+	deprovisionCallCount  int
 }
 
 func newControllableProvider() *controllableProvider {
@@ -87,6 +88,7 @@ func (p *controllableProvider) TriggerDeprovision(ctx context.Context, resource 
 	if p.deprovisionTriggerErr != nil {
 		return nil, p.deprovisionTriggerErr
 	}
+	p.deprovisionCallCount++
 
 	latestProvisionJob := provisioning.FindLatestJobByType(provisionJobs, osacv1alpha1.JobTypeProvision)
 	if latestProvisionJob != nil {

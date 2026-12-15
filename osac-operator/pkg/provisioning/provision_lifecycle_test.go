@@ -928,6 +928,83 @@ var _ = ginkgo.Describe("TriggerDeprovisionJob", func() {
 	})
 })
 
+var _ = ginkgo.Describe("RunDeprovisioningLifecycleWithCallbacks", func() {
+	const pollInterval = 30 * time.Second
+	resource := &v1alpha1.ClusterOrder{}
+
+	ginkgo.It("defers a new trigger when the API server has an active deprovision job", func() {
+		triggerCalls := 0
+		provider := &mockProvider{
+			triggerDeprovisionFunc: func(_ context.Context, _ client.Object, _ []v1alpha1.JobStatus) (*DeprovisionResult, error) {
+				triggerCalls++
+				return &DeprovisionResult{Action: DeprovisionTriggered, JobID: "unexpected"}, nil
+			},
+		}
+		jobs := []v1alpha1.JobStatus{}
+		result, done, err := RunDeprovisioningLifecycleWithCallbacks(ctx, provider, resource, &jobs, 5, pollInterval,
+			&DeprovisionLifecycleCallbacks{CheckAPIServer: func() (bool, error) { return true, nil }})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(done).To(BeFalse())
+		Expect(result.RequeueAfter).To(Equal(pollInterval))
+		Expect(triggerCalls).To(BeZero())
+		Expect(jobs).To(BeEmpty())
+	})
+
+	ginkgo.It("returns an authoritative-read error without triggering", func() {
+		triggerCalls := 0
+		provider := &mockProvider{
+			triggerDeprovisionFunc: func(_ context.Context, _ client.Object, _ []v1alpha1.JobStatus) (*DeprovisionResult, error) {
+				triggerCalls++
+				return &DeprovisionResult{Action: DeprovisionTriggered, JobID: "unexpected"}, nil
+			},
+		}
+		jobs := []v1alpha1.JobStatus{}
+		_, _, err := RunDeprovisioningLifecycleWithCallbacks(ctx, provider, resource, &jobs, 5, pollInterval,
+			&DeprovisionLifecycleCallbacks{CheckAPIServer: func() (bool, error) {
+				return false, fmt.Errorf("api unavailable")
+			}})
+		Expect(err).To(MatchError(ContainSubstring("api unavailable")))
+		Expect(triggerCalls).To(BeZero())
+	})
+
+	ginkgo.It("flushes job history immediately after a successful trigger", func() {
+		flushed := false
+		provider := &mockProvider{
+			triggerDeprovisionFunc: func(_ context.Context, _ client.Object, _ []v1alpha1.JobStatus) (*DeprovisionResult, error) {
+				return &DeprovisionResult{Action: DeprovisionTriggered, JobID: "deprov-1"}, nil
+			},
+		}
+		jobs := []v1alpha1.JobStatus{}
+		result, done, err := RunDeprovisioningLifecycleWithCallbacks(ctx, provider, resource, &jobs, 5, pollInterval,
+			&DeprovisionLifecycleCallbacks{OnTrigger: func() error { flushed = true; return nil }})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(done).To(BeFalse())
+		Expect(result.RequeueAfter).To(Equal(pollInterval))
+		Expect(flushed).To(BeTrue())
+		Expect(FindLatestJobByType(jobs, v1alpha1.JobTypeDeprovision).JobID).To(Equal("deprov-1"))
+	})
+
+	ginkgo.It("rechecks API-server history before a backoff retry", func() {
+		triggerCalls := 0
+		provider := &mockProvider{
+			triggerDeprovisionFunc: func(_ context.Context, _ client.Object, _ []v1alpha1.JobStatus) (*DeprovisionResult, error) {
+				triggerCalls++
+				return &DeprovisionResult{Action: DeprovisionTriggered, JobID: "unexpected"}, nil
+			},
+		}
+		jobs := []v1alpha1.JobStatus{{
+			JobID: "failed", Type: v1alpha1.JobTypeDeprovision, State: v1alpha1.JobStateFailed,
+			BlockDeletionOnFailure: true, Timestamp: metav1.NewTime(time.Now().Add(-BackoffBaseDelay - time.Second)),
+		}}
+		result, done, err := RunDeprovisioningLifecycleWithCallbacks(ctx, provider, resource, &jobs, 5, pollInterval,
+			&DeprovisionLifecycleCallbacks{CheckAPIServer: func() (bool, error) { return true, nil }})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(done).To(BeFalse())
+		Expect(result.RequeueAfter).To(Equal(pollInterval))
+		Expect(triggerCalls).To(BeZero())
+	})
+})
+
 var _ = ginkgo.Describe("PollDeprovisionJob", func() {
 	const pollInterval = 30 * time.Second
 	resource := &v1alpha1.ClusterOrder{}

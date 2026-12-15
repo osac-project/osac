@@ -371,28 +371,40 @@ def test_backend_qualified_cleanup_deletes_only_the_owned_object():
 def test_teardown_removes_the_owned_pre_rename_allocation():
     """Teardown cleans a legacy copy a failed setup migration left behind."""
     tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "teardown_backend.yaml")
+    lookups = {
+        "_pure_teardown_config": {"resources": []},
+        "_pure_teardown_legacy_config": {
+            "resources": [
+                {
+                    "metadata": {
+                        "uid": "uid-1",
+                        "labels": {
+                            "osac.openshift.io/storage-backend-id": "be-test",
+                            "osac.openshift.io/tenant": "acme",
+                        },
+                    },
+                    "data": {"realm_name": base64.b64encode(b"acme").decode()},
+                }
+            ]
+        },
+        "tenant_name": "acme",
+        "_pure_backend_id": "be-test",
+    }
+    # Derive the ownership facts from the role itself rather than stubbing
+    # them, so the selection below is exercised through the same chain the
+    # playbook runs: no primary Secret, one legacy Secret this tenant owns.
+    record = _find_task(tasks, "Record whether the primary hub Secret is owned by this tenant")
+    owned = {
+        name: _render(expression, lookups)
+        for name, expression in record["ansible.builtin.set_fact"].items()
+    }
+    assert owned["_pure_teardown_primary_owned"] is False
+    assert owned["_pure_teardown_legacy_owned"] is True
+
     select = _find_task(tasks, "Select the allocation Secret owned by this tenant and backend")
     rendered = _render(
         select["ansible.builtin.set_fact"]["_pure_teardown_allocation"],
-        {
-            "_pure_teardown_config": {"resources": []},
-            "_pure_teardown_legacy_config": {
-                "resources": [
-                    {
-                        "metadata": {
-                            "uid": "uid-1",
-                            "labels": {
-                                "osac.openshift.io/storage-backend-id": "be-test",
-                                "osac.openshift.io/tenant": "acme",
-                            },
-                        },
-                        "data": {"realm_name": base64.b64encode(b"acme").decode()},
-                    }
-                ]
-            },
-            "tenant_name": "acme",
-            "_pure_backend_id": "be-test",
-        },
+        {**lookups, **owned},
     )
     assert rendered["metadata"]["uid"] == "uid-1"
 

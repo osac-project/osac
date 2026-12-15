@@ -11,10 +11,7 @@ import BillingStepStatusAlert from './BillingStepStatusAlert';
 import LinkBillingAccountFields from './LinkBillingAccountFields';
 import { useListResource } from '../../../../api/use-resource';
 import { useTranslation } from '../../../../hooks/useTranslation';
-import {
-  billingAccountSelectOptions,
-  refetchBillingLists,
-} from '../../../Billing/Assignments/billingAssignment';
+import { billingAccountSelectOptions } from '../../../Billing/Assignments/billingAssignment';
 import {
   BILLING_ACCOUNT_LIST_FILTER,
   billingAccountDisplayName,
@@ -150,25 +147,9 @@ const TenantBillingStep = ({
     );
   };
 
-  const refreshLists = async () => {
-    const fresh = await refetchBillingLists(accountsQuery.refetch, assignmentsQuery.refetch);
-    if (!fresh.ok) {
-      return false;
-    }
-    const freshOptions = billingAccountSelectOptions(
-      fresh.accounts,
-      fresh.assignments,
-      t,
-      currentAssignment?.id,
-    );
-    const selectedStillAvailable = freshOptions.some(
-      (option) => option.value === values.billingAccountId && !option.isDisabled,
-    );
-    if (values.billingAccountId && !selectedStillAvailable) {
-      void setFieldValue('billingAccountId', '', true);
-      void setFieldValue('billingAccountName', '', false);
-    }
-    return true;
+  const retryLists = () => {
+    void accountsQuery.refetch();
+    void assignmentsQuery.refetch();
   };
 
   return (
@@ -214,7 +195,7 @@ const TenantBillingStep = ({
               hasLoadError={hasLoadError}
               isEmpty={isEmpty}
               onSelect={handleAccountSelect}
-              onRefresh={refreshLists}
+              onRetry={retryLists}
             />
           </StackItem>
         ) : (

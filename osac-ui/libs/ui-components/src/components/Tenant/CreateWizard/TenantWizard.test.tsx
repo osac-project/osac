@@ -732,7 +732,7 @@ describe('TenantWizard billing registration', () => {
     );
   });
 
-  it('offers Refresh list in the register link section and hides it for set up later', async () => {
+  it('offers no manual refresh and says the billing list refreshes automatically', async () => {
     const { user } = renderCreateWizard({
       onBillingProviderStatusGet: () => availableBillingStatus,
       onBillingAccountsList: () => ({ items: [activeAccount('account-1', 'Sample account')] }),
@@ -740,118 +740,19 @@ describe('TenantWizard billing registration', () => {
     });
 
     await goToCreateBillingStep(user);
-    const refresh = await screen.findByRole('button', { name: 'Refresh list' });
-    await waitFor(() => expect(refresh).toBeEnabled());
-
-    await user.click(screen.getByRole('radio', { name: /Set up billing later/ }));
-    expect(screen.queryByRole('button', { name: 'Refresh list' })).not.toBeInTheDocument();
-    expect(screen.queryByText("Don't see the right account?")).not.toBeInTheDocument();
-  });
-
-  it('places Refresh list inside the "Don\'t see the right account?" callout', async () => {
-    const { user } = renderCreateWizard({
-      onBillingProviderStatusGet: () => availableBillingStatus,
-      onBillingAccountsList: () => ({ items: [activeAccount('account-1', 'Sample account')] }),
-      onTenantBillingAssignmentsList: () => ({ items: [] }),
-    });
-
-    await goToCreateBillingStep(user);
-    const refresh = await screen.findByRole('button', { name: 'Refresh list' });
-    const callout = screen.getByText("Don't see the right account?").closest('.pf-v6-c-card');
-    expect(callout).toContainElement(refresh);
-  });
-
-  it('offers Refresh list in the edit link section', async () => {
-    renderWizard(
-      {
-        onBillingProviderStatusGet: () => availableBillingStatus,
-        onBillingAccountsList: () => ({ items: [activeAccount('account-1', 'Current account')] }),
-        onTenantBillingAssignmentsList: () => ({ items: [currentTenantAssignment] }),
-      },
-      'billing',
-    );
-
-    expect(await screen.findByRole('button', { name: 'Refresh list' })).toBeInTheDocument();
-  });
-
-  it('hides Refresh list when billing is not configured', async () => {
-    const { user } = renderCreateWizard({
-      onBillingProviderStatusGet: () => ({
-        object: { state: BillingProviderState.NOT_CONFIGURED },
-      }),
-    });
-
-    await goToCreateBillingStep(user);
-    expect(screen.getByRole('textbox', { name: 'External billing ID' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Refresh list' })).not.toBeInTheDocument();
-    expect(screen.queryByText("Don't see the right account?")).not.toBeInTheDocument();
-  });
-
-  it('re-reads both billing lists once on Refresh list and shows a busy state until they finish', async () => {
-    let releaseRefresh: (value: { items: BillingAccount[] }) => void = () => {};
-    const pendingRefresh = new Promise<{ items: BillingAccount[] }>((resolve) => {
-      releaseRefresh = resolve;
-    });
-    const onBillingAccountsList = vi
-      .fn()
-      .mockReturnValueOnce({ items: [activeAccount('account-1', 'Sample account')] })
-      .mockReturnValueOnce(pendingRefresh);
-    const onTenantBillingAssignmentsList = vi.fn(() => ({ items: [] }));
-    const { user } = renderCreateWizard({
-      onBillingProviderStatusGet: () => availableBillingStatus,
-      onBillingAccountsList,
-      onTenantBillingAssignmentsList,
-    });
-
-    await goToCreateBillingStep(user);
-    const refresh = await screen.findByRole('button', { name: 'Refresh list' });
-    await waitFor(() => expect(refresh).toBeEnabled());
-    await user.click(refresh);
-
-    await waitFor(() => expect(refresh).toBeDisabled());
-    expect(refresh).toHaveAttribute('aria-busy', 'true');
-    await waitFor(() => expect(onBillingAccountsList).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(onTenantBillingAssignmentsList).toHaveBeenCalledTimes(2));
-
-    releaseRefresh({ items: [activeAccount('account-1', 'Sample account')] });
-    await waitFor(() => expect(refresh).toBeEnabled());
-    expect(refresh).not.toHaveAttribute('aria-busy');
-    expect(await screen.findByText('Billing accounts refreshed')).toBeInTheDocument();
-  });
-
-  it('clears a selected account that is gone after Refresh list', async () => {
-    const onBillingAccountsList = vi
-      .fn()
-      .mockReturnValueOnce({
-        items: [
-          activeAccount('account-1', 'Sample account'),
-          activeAccount('account-2', 'Second account'),
-        ],
-      })
-      .mockReturnValue({ items: [activeAccount('account-1', 'Sample account')] });
-    const { user } = renderCreateWizard({
-      onBillingProviderStatusGet: () => availableBillingStatus,
-      onBillingAccountsList,
-      onTenantBillingAssignmentsList: () => ({ items: [] }),
-    });
-
-    await goToCreateBillingStep(user);
-    await chooseAccount(user, 'Second account');
-    expect(screen.getByRole('button', { name: 'Billing account' })).toHaveTextContent(
-      'Second account',
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Refresh list' }));
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Billing account' })).toHaveTextContent(
-        'Select a billing account',
+      expect(screen.getByRole('button', { name: 'Billing account' })).not.toHaveAttribute(
+        'aria-busy',
+        'true',
       ),
     );
-    await user.click(screen.getByRole('button', { name: 'Next' }));
-    expect(screen.getByRole('button', { name: 'Billing account' })).toHaveAttribute(
-      'aria-invalid',
-      'true',
-    );
+
+    expect(screen.queryByRole('button', { name: 'Refresh list' })).not.toBeInTheDocument();
+    expect(screen.queryByText("Don't see the right account?")).not.toBeInTheDocument();
+    expect(screen.getByText(/This list refreshes automatically\./)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('radio', { name: /Set up billing later/ }));
+    expect(screen.queryByText(/This list refreshes automatically\./)).not.toBeInTheDocument();
   });
 
   it('offers only Set up billing later when the provider is unavailable', async () => {

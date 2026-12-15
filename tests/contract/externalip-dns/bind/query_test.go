@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -196,11 +197,16 @@ func rawTransferProbe(ctx context.Context, s *Server) (*dns.Msg, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The deferred close is post-evidence teardown: the probe has
+	// already captured its reply or error, so close failures carry no
+	// diagnostic (the accepted watcher tradeoff).
 	defer func() { _ = conn.Close() }()
 	// Raw WriteMsg/ReadMsg carry no client timeouts; bound them by the
 	// context's deadline so a silent server cannot hang the probe.
 	if deadline, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(deadline)
+		if err := conn.SetDeadline(deadline); err != nil {
+			return nil, fmt.Errorf("probe deadline: %w", err)
+		}
 	}
 	if err := conn.WriteMsg(m); err != nil {
 		return nil, err
@@ -235,19 +241,39 @@ func refusalListener(t *testing.T, rcode int) string {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
+	var mu sync.Mutex
+	var handlerErr error
+	serveDone := make(chan struct{})
+	var serveErr error
 	server := &dns.Server{
 		Listener: l,
 		Handler: dns.HandlerFunc(func(w dns.ResponseWriter, r *dns.Msg) {
 			m := new(dns.Msg)
 			m.SetReply(r)
 			m.Rcode = rcode
-			_ = w.WriteMsg(m)
+			if err := w.WriteMsg(m); err != nil {
+				mu.Lock()
+				handlerErr = err
+				mu.Unlock()
+			}
 		}),
 	}
-	go func() { _ = server.ActivateAndServe() }()
+	go func() {
+		defer close(serveDone)
+		serveErr = server.ActivateAndServe()
+	}()
 	t.Cleanup(func() {
 		if err := server.Shutdown(); err != nil {
-			t.Errorf("refusal listener cleanup: %v", err)
+			t.Errorf("refusal listener shutdown: %v", err)
+		}
+		<-serveDone
+		mu.Lock()
+		defer mu.Unlock()
+		if handlerErr != nil {
+			t.Errorf("refusal listener handler: %v", handlerErr)
+		}
+		if serveErr != nil {
+			t.Errorf("refusal listener serve: %v", serveErr)
 		}
 	})
 	return l.Addr().String()
@@ -270,6 +296,8 @@ func silentListener(t *testing.T) string {
 			}
 			go func(c net.Conn) {
 				<-release
+				// Teardown at cleanup: the probe closed its side or
+				// is gone, so close failures carry no diagnostic.
 				_ = c.Close()
 			}(c)
 		}

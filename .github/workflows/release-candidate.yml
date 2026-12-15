@@ -1,0 +1,150 @@
+---
+name: Release candidate
+
+# Builds an advisory evidence report for a release candidate from the
+# existing full-install e2e workflows. It writes the report bundle and never
+# posts to Jira.
+run-name: Release candidate ${{ inputs.rc-id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      rc-id:
+        description: Release candidate identifier, for example 0.6.0-rc1
+        required: true
+        type: string
+      version:
+        description: Umbrella version under test
+        required: true
+        type: string
+      sha:
+        description: 40-character commit to test
+        required: true
+        type: string
+      tier:
+        description: sanity, or full for sanity and regression
+        required: false
+        type: choice
+        options: [full, sanity]
+        default: full
+
+permissions:
+  contents: read
+  actions: read
+  # The called e2e workflows declare id-token: write for the AI diagnostic
+  # and the secrets; a called workflow's job permissions are checked against
+  # what the caller grants.
+  id-token: write
+
+concurrency:
+  group: release-candidate-${{ inputs.rc-id }}
+  cancel-in-progress: false
+
+jobs:
+  # Fail in seconds on a bad SHA or a broken builder, before the e2e runs.
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+      - name: Unit test the report builder
+        run: uv run pytest -q .github/scripts/test_release_report.py
+      - name: Check the commit SHA
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          if [[ ! "${SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "sha must be a 40-character lowercase hex commit" >&2
+            exit 1
+          fi
+
+  vmaas:
+    needs: validate
+    uses: ./.github/workflows/e2e-vmaas-full-install.yml
+    with:
+      repo: ${{ github.repository }}
+      sha: ${{ inputs.sha }}
+      tier: ${{ inputs.tier }}
+    secrets: inherit
+
+  caas:
+    needs: validate
+    uses: ./.github/workflows/e2e-caas-full-install.yml
+    with:
+      repo: ${{ github.repository }}
+      sha: ${{ inputs.sha }}
+      tier: ${{ inputs.tier }}
+    secrets: inherit
+
+  bmaas:
+    needs: validate
+    uses: ./.github/workflows/e2e-bmaas-full-install.yml
+    with:
+      repo: ${{ github.repository }}
+      sha: ${{ inputs.sha }}
+      tier: ${{ inputs.tier }}
+    secrets: inherit
+
+  report:
+    needs: [validate, vmaas, caas, bmaas]
+    if: always() && needs.validate.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+      - name: Write the release candidate input
+        env:
+          RC_ID: ${{ inputs.rc-id }}
+          VERSION: ${{ inputs.version }}
+          SHA: ${{ inputs.sha }}
+          TIER: ${{ inputs.tier }}
+        run: |
+          mkdir -p rc
+          python3 - <<'PY'
+          import json, os
+          rc = {
+              "id": os.environ["RC_ID"],
+              "version": os.environ["VERSION"],
+              "sha": os.environ["SHA"],
+              "tier": os.environ["TIER"],
+              "required_suites": ["vmaas", "caas", "bmaas"],
+          }
+          with open("rc/rc.json", "w") as handle:
+              json.dump(rc, handle, indent=2)
+          PY
+      - name: Write the run results
+        env:
+          VMAAS: ${{ needs.vmaas.result }}
+          CAAS: ${{ needs.caas.result }}
+          BMAAS: ${{ needs.bmaas.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 .github/scripts/release_report.py collect \
+            --suite "vmaas=${VMAAS}" \
+            --suite "caas=${CAAS}" \
+            --suite "bmaas=${BMAAS}" \
+            --run-url "${RUN_URL}" \
+            --out rc/runs.json
+      - name: Build the report
+        run: |
+          python3 .github/scripts/release_report.py build \
+            --rc rc/rc.json \
+            --runs rc/runs.json \
+            --out dist
+      - name: Show the report
+        run: cat dist/jira-comment.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-report-${{ inputs.rc-id }}
+          path: dist/
+          retention-days: 90

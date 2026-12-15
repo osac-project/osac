@@ -31,6 +31,8 @@ export interface CreateVmFromCatalogOptions {
   progressLabel: string;
   vmName: string;
   onCreationStarted?: () => void;
+  /** Wait for Running after creation. Delete flows that act on the provisioning VM set this to false. */
+  waitForRunning?: boolean;
 }
 
 const cloudInit = '#cloud-config\nruncmd:\n  - echo vm-e2e';
@@ -160,7 +162,9 @@ export const createVmFromCatalog = async (
   await testStep(progressLabel, 'Verify the VM catalog reference', () =>
     expectComputeInstanceCatalogItem(tenantName, options.vmName, catalogItemId),
   );
-  await testStep(progressLabel, `Wait for VM "${options.vmName}" to be Running`, () =>
-    waitForVmToBeRunning(page, options.vmName),
-  );
+  if (options.waitForRunning !== false) {
+    await testStep(progressLabel, `Wait for VM "${options.vmName}" to be Running`, () =>
+      waitForVmToBeRunning(page, options.vmName),
+    );
+  }
 };

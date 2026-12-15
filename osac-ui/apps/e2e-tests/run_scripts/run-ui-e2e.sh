@@ -116,6 +116,7 @@ Flow tags:
   create_catalog, delete_catalog, full_catalog - catalog lifecycle
   create_vm, delete_vm, full_vm - VM lifecycle
   create_vm_power, full_vm_power - VM Start/Stop/Restart buttons on the VM details page
+  full_vm_delete_provisioning - delete the VM while it is still provisioning
 
 create_* leaves a resource for delete_*; full_* runs the configured teardown.
 
@@ -224,6 +225,7 @@ declare -A FLOW_CONFIG=(
   [full_vm]='vm-flow|full||false'
   [create_vm_power]='vm-flow-power-actions|create||false'
   [full_vm_power]='vm-flow-power-actions|full||false'
+  [full_vm_delete_provisioning]='vm-flow-delete-provisioning|full||false'
 )
 
 if [[ -n "$FLOW_TAG" ]]; then

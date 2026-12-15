@@ -148,7 +148,7 @@ FROM base AS final
 # rule by existing at all; a plain sed on a committed file needs no
 # Tekton task whatsoever.
 ARG VERSION=dev
-LABEL name="cloud-extensions/osac-aap-rhel10"
+LABEL name="cloud-extensions/rhce-aap-rhel10"
 LABEL cpe="cpe:/a:redhat:cloud_extensions:0.1::el10"
 LABEL org.opencontainers.image.version="${VERSION}"
 ENV PIP_BREAK_SYSTEM_PACKAGES=1

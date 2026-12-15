@@ -125,6 +125,7 @@ connectivity:
 e2e-code:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
+  - '!.coderabbit.yaml'
   - '!**/LICENSE'
   - '!**/*.md'
   - '!**/docs/**'
@@ -196,6 +197,7 @@ e2e-suite:
 vmaas-outside-known-safe:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
+  - '!.coderabbit.yaml'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
@@ -214,6 +216,7 @@ vmaas-outside-known-safe:
 caas-outside-known-safe:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
+  - '!.coderabbit.yaml'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
@@ -230,6 +233,7 @@ caas-outside-known-safe:
 bmaas-outside-known-safe:
   - '**'
   - '!.github/scripts/fulfillment_it_weights.json'
+  - '!.coderabbit.yaml'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
@@ -257,6 +261,7 @@ bmaas-outside-known-safe:
 # falling through to "nothing matched, skip everything".
 code:
   - '**'
+  - '!.coderabbit.yaml'
   - '!**/LICENSE'
   - '!**/*.md'
   - '!**/docs/**'

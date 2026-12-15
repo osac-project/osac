@@ -151,13 +151,16 @@ catalog before mirroring or the mirrored catalog after the apply gate. Set
     echo "ERROR: no relatedImages found for ${csv}" >&2
     failed=1
   fi
-  for repo in rhel9/redis-6 rhel9/postgresql-15 ose-kube-rbac-proxy-rhel9; do
-    if ! grep -qE "/${repo}(@|:)" <<< "$images"; then
+  for repo in \
+    registry.redhat.io/rhel9/redis-6 \
+    registry.redhat.io/rhel9/postgresql-15 \
+    registry.redhat.io/openshift4/ose-kube-rbac-proxy-rhel9; do
+    if ! grep -qE "^${repo}(@|:)" <<< "$images"; then
       echo "ERROR: no relatedImage for ${repo}" >&2
       failed=1
     fi
   done
-  printf '%s\n' "$images" | grep -E 'rhel9/redis-6|rhel9/postgresql-15|ose-kube-rbac-proxy-rhel9'
+  printf '%s\n' "$images" | grep -E '^registry\.redhat\.io/(rhel9/(redis-6|postgresql-15)|openshift4/ose-kube-rbac-proxy-rhel9)(@|:)'
   (( failed == 0 ))
 )
 ```
@@ -289,8 +292,11 @@ or any image is missing at the approved mirror.
     echo "ERROR: no relatedImages found for ${csv}" >&2
     failed=1
   fi
-  for repo in rhel9/redis-6 rhel9/postgresql-15 ose-kube-rbac-proxy-rhel9; do
-    if ! grep -qE "/${repo}(@|:)" <<< "$images"; then
+  for repo in \
+    registry.redhat.io/rhel9/redis-6 \
+    registry.redhat.io/rhel9/postgresql-15 \
+    registry.redhat.io/openshift4/ose-kube-rbac-proxy-rhel9; do
+    if ! grep -qE "^${repo}(@|:)" <<< "$images"; then
       echo "ERROR: no relatedImage for ${repo}" >&2
       failed=1
     fi

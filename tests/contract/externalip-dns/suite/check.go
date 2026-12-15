@@ -127,19 +127,21 @@ func requireAuthoritative(q Question, ans *bind.Answer) []string {
 func checkPresence(s Sample, expect Expectation) []string {
 	var failures []string
 
+	// Evaluate every question even when an earlier one fails, so the
+	// failure list carries the whole sample's evidence.
 	aq := Question{Name: expect.Allocation, Type: dns.TypeA}
 	ans, err := lookup(s, aq)
 	if err != nil {
-		return append(failures, fmt.Sprintf("%s: %v", aq, err))
-	}
-	if f := requireAuthoritative(aq, ans); len(f) > 0 {
-		return append(failures, f...)
-	}
-	ips := recordValues(ans, dns.TypeA)
-	if len(ips) != 1 {
-		failures = append(failures, fmt.Sprintf("%s: want singleton IPv4, got %d values %v", aq, len(ips), ips))
-	} else if ips[0] != expect.IPv4 {
-		failures = append(failures, fmt.Sprintf("%s: want %s, got %s", aq, expect.IPv4, ips[0]))
+		failures = append(failures, fmt.Sprintf("%s: %v", aq, err))
+	} else if f := requireAuthoritative(aq, ans); len(f) > 0 {
+		failures = append(failures, f...)
+	} else {
+		ips := recordValues(ans, dns.TypeA)
+		if len(ips) != 1 {
+			failures = append(failures, fmt.Sprintf("%s: want singleton IPv4, got %d values %v", aq, len(ips), ips))
+		} else if ips[0] != expect.IPv4 {
+			failures = append(failures, fmt.Sprintf("%s: want %s, got %s", aq, expect.IPv4, ips[0]))
+		}
 	}
 
 	for _, marker := range expect.Markers {

@@ -149,12 +149,29 @@ func (f *liveFixture) stage(t *testing.T, services ...publisher.ServiceSpec) {
 // contract report.
 func (f *liveFixture) checkpoint(t *testing.T, stage string, expect Expectation, wantRead []publisher.ExpectedEndpoint) poll.Diagnostics {
 	t.Helper()
+	diag, observations, err := f.runCheckpoint(t, stage, expect, wantRead, 30*time.Second)
+	if err != nil {
+		t.Fatalf("checkpoint (service=%s absent=%v): %v; last observations:\n%s",
+			expect.Service, expect.Absent, err, observations)
+	}
+	return diag
+}
+
+// runCheckpoint drives one released state under an explicit budget and
+// returns the polling diagnostics, the final pass's per-question
+// observations and the failure, if any. On failure the failed
+// checkpoint's evidence — observations, pass count and elapsed time —
+// is recorded in the contract report before the error is returned, so
+// timeouts keep their A/TXT answers and query errors.
+func (f *liveFixture) runCheckpoint(t *testing.T, stage string, expect Expectation, wantRead []publisher.ExpectedEndpoint, budget time.Duration) (poll.Diagnostics, string, error) {
+	t.Helper()
+	label := fmt.Sprintf("%s: service=%s", stage, expect.Service)
 	// One budget binds the polling rule, the reconciliation and every
 	// direct query of this released state.
-	const budget = 30 * time.Second
 	deadline := time.Now().Add(budget)
 	firstSeen := false
 	var firstRead []*endpoint.Endpoint
+	var lastSample Sample
 
 	diag, err := poll.Await(t.Context(), poll.Rule{Deadline: budget, Interval: time.Second}, func(pctx context.Context) poll.Result {
 		runErr := f.pub.RunOnce(deadline)
@@ -168,20 +185,54 @@ func (f *liveFixture) checkpoint(t *testing.T, stage string, expect Expectation,
 		qctx, cancel := context.WithDeadline(pctx, deadline)
 		defer cancel()
 		sample := f.collector.Sample(qctx, expect, f.foreign)
+		lastSample = sample
 		failures := Check(sample, expect, f.foreign)
 		if len(failures) == 0 {
 			return poll.Result{Verdict: poll.Match, Detail: summarizeSample(sample)}
 		}
 		return poll.Result{Verdict: poll.Retry, Detail: strings.Join(failures, "; ")}
 	})
+	observations := describeSample(lastSample, expect, f.foreign)
 	if err != nil {
-		t.Fatalf("checkpoint (service=%s absent=%v): %v; diagnostics: %+v", expect.Service, expect.Absent, err, diag)
+		f.report.AddCheckpoint(label, expect.Absent, poll.Diagnostics{
+			Passes:  diag.Passes,
+			Elapsed: diag.Elapsed,
+			Detail:  observations,
+			Err:     err,
+		})
+		return diag, observations, fmt.Errorf("checkpoint (%s): %w", label, err)
 	}
 	if err := publisher.ValidateFirstRead(firstRead, wantRead); err != nil {
-		t.Fatalf("first-pass source identity (service=%s absent=%v): %v", expect.Service, expect.Absent, err)
+		f.report.AddCheckpoint(label, expect.Absent, poll.Diagnostics{
+			Passes:  diag.Passes,
+			Elapsed: diag.Elapsed,
+			Detail:  observations,
+			Err:     err,
+		})
+		return diag, observations, fmt.Errorf("first-pass source identity (%s): %w", label, err)
 	}
-	f.report.AddCheckpoint(fmt.Sprintf("%s: service=%s", stage, expect.Service), expect.Absent, diag)
-	return diag
+	f.report.AddCheckpoint(label, expect.Absent, diag)
+	return diag, observations, nil
+}
+
+// describeSample renders every question's latest observation
+// independently of comparison outcomes: its response code and record
+// values, or the query error.
+func describeSample(s Sample, expect Expectation, baseline []ForeignRecord) string {
+	detail := ""
+	for _, q := range Questions(expect, baseline) {
+		if err, ok := s.Errors[q]; ok {
+			detail += fmt.Sprintf("%s: %v\n", q, err)
+			continue
+		}
+		ans, ok := s.Answers[q]
+		if !ok {
+			detail += fmt.Sprintf("%s: no answer in sample\n", q)
+			continue
+		}
+		detail += fmt.Sprintf("%s: %s %v\n", q, dns.RcodeToString[ans.Rcode], recordValues(ans, q.Type))
+	}
+	return detail
 }
 
 // emitReport completes the contract report after the lifecycle, logs it,
@@ -261,100 +312,57 @@ func (f *liveFixture) requireReplacementLabels(t *testing.T, expect Expectation)
 }
 
 // inspectTrace proves every recorded exchange from publication through
-// cleanup was an accepted update and classifies its operations: the
-// lifecycle inserted the allocation A record and both ownership markers,
-// the withdrawals removed exactly those records through the publisher,
-// and no hand repair ever wrote to the zone.
+// cleanup was an accepted update whose operations stayed within the
+// allocation and its two markers — inserts, RRset deletions and
+// whole-name deletions alike — and that each allowed record was both
+// inserted and removed through the publisher's own updates.
 func (f *liveFixture) inspectTrace(t *testing.T) {
 	t.Helper()
 	legacy, typed, err := txtexpect.MarkerNames(liveAlloc, livePrefix)
 	if err != nil {
 		t.Fatalf("derive markers: %v", err)
 	}
+	allowed := map[string]bool{
+		opKey(dns.Fqdn(liveAlloc), dns.TypeA): true,
+		opKey(legacy, dns.TypeTXT):            true,
+		opKey(typed, dns.TypeTXT):             true,
+	}
 
 	entries := f.pub.Trace().Entries()
 	if len(entries) == 0 {
 		t.Fatal("no recorded exchanges from publication through cleanup")
 	}
-
-	inserted := map[string]bool{}
-	removed := map[string]bool{}
-	for i, e := range entries {
-		if e.Err != nil || e.Response == nil || e.Response.Rcode != dns.RcodeSuccess {
-			t.Fatalf("exchange %d was not an accepted update: %+v", i, e)
-		}
-		for _, rr := range e.Request.Ns {
-			h := rr.Header()
-			key := strings.ToLower(dns.Fqdn(h.Name)) + "|" + dns.TypeToString[h.Rrtype]
-			switch h.Class {
-			case dns.ClassNONE:
-				removed[key] = true
-			case dns.ClassINET:
-				inserted[key] = true
-			}
-		}
-	}
-
-	want := map[string]string{
-		dns.Fqdn(liveAlloc): "A",
-		legacy:              "TXT",
-		typed:               "TXT",
-	}
-	wantKeys := make(map[string]bool, len(want))
-	for name, rrtype := range want {
-		key := strings.ToLower(name) + "|" + rrtype
-		wantKeys[key] = true
-		if !inserted[key] {
-			t.Fatalf("no accepted update inserted %s %s (inserted %v)", name, rrtype, inserted)
-		}
-		if !removed[key] {
-			t.Fatalf("no accepted update removed %s %s (removed %v)", name, rrtype, removed)
-		}
-	}
-	// Extra ownership data fails the case: the publisher's accepted
-	// writes may touch nothing but the allocation and its markers.
-	for key := range inserted {
-		if !wantKeys[key] {
-			t.Fatalf("an accepted update inserted the unexpected record %s (all writes: %v)", key, inserted)
-		}
-	}
-	for key := range removed {
-		if !wantKeys[key] {
-			t.Fatalf("an accepted update removed the unexpected record %s (all removals: %v)", key, removed)
-		}
+	if _, err := inspectUpdateOps(entries, allowed); err != nil {
+		t.Fatalf("accepted UPDATE operations violated the contract: %v", err)
 	}
 }
 
-// rejectLateSample proves a complete, matching sample whose final TXT
-// query happened after the checkpoint deadline can never satisfy the
-// checkpoint.
+// rejectLateSample proves a pass that reports its verdict after the
+// deadline can never satisfy the checkpoint, even when every query
+// answered inside it: the pass sleeps past the deadline before
+// returning Match, and the polling loop must reject that late verdict.
+// The companion stalled-marker test covers the deadline on a real
+// checkpoint's own queries.
 func (f *liveFixture) rejectLateSample(t *testing.T) {
 	t.Helper()
-	legacy, _, err := txtexpect.MarkerNames(liveAlloc, livePrefix)
-	if err != nil {
-		t.Fatalf("derive markers: %v", err)
-	}
 	const rule = 600 * time.Millisecond
 	diag, awaitErr := poll.Await(t.Context(), poll.Rule{Deadline: rule, Interval: time.Second}, func(pctx context.Context) poll.Result {
-		// Reconcile and query the A record inside the deadline...
+		// Reconcile and query inside the deadline...
 		if err := f.pub.RunOnce(time.Now().Add(rule / 2)); err != nil {
 			return poll.Result{Verdict: poll.Retry, Detail: fmt.Sprintf("reconciliation: %v", err), Err: err}
 		}
 		if _, err := f.server.Query(pctx, liveAlloc, dns.TypeA); err != nil {
 			return poll.Result{Verdict: poll.Retry, Detail: err.Error(), Err: err}
 		}
-		// ...then delay the final TXT query past the deadline.
+		// ...then deliver the verdict after the deadline.
 		time.Sleep(2 * rule)
-		if _, err := f.server.Query(pctx, legacy, dns.TypeTXT); err != nil {
-			return poll.Result{Verdict: poll.Retry, Detail: err.Error(), Err: err}
-		}
 		return poll.Result{Verdict: poll.Match, Detail: "late but complete sample"}
 	})
 	if awaitErr == nil {
-		t.Fatal("a sample whose final TXT query happened after expiry satisfied the checkpoint")
+		t.Fatal("a pass that reported Match after expiry satisfied the checkpoint")
 	}
-	// The rejection must come from the late complete sample, not from an
-	// unrelated expiry: the pass must have produced the matching sample.
+	// The rejection must come from the late verdict, not from an
+	// unrelated expiry: the pass must have produced the matching result.
 	if diag.Detail != "late but complete sample" || diag.Passes != 1 {
 		t.Fatalf("late-sample fault test took the wrong path: %+v", diag)
 	}

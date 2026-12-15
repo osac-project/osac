@@ -67,12 +67,15 @@ type Diagnostics struct {
 
 // Await drives one checkpoint. It runs a pass immediately and, while the
 // verdict is Retry, waits Interval — bounded by the remaining deadline —
-// and runs the next pass serially. It returns nil error only when a
-// complete pass reports Match strictly before the deadline. Results at
-// or after the deadline are rejected, passes never overlap, and
-// observations from different passes are never merged. A Match that
-// completes before the deadline is accepted even if the caller canceled
-// meanwhile; cancellation while the loop waits returns the context error.
+// and runs the next pass serially. The pass receives a context whose
+// deadline is the checkpoint's own, so reconciliation and queries inside
+// the pass are bounded by the same instant the loop enforces. It returns
+// nil error only when a complete pass reports Match strictly before the
+// deadline. Results at or after the deadline are rejected, passes never
+// overlap, and observations from different passes are never merged. A
+// Match that completes before the deadline is accepted even if the
+// caller canceled meanwhile; cancellation while the loop waits returns
+// the context error.
 func Await(ctx context.Context, rule Rule, pass Pass) (Diagnostics, error) {
 	defaults := DefaultRule()
 	if rule.Deadline <= 0 {
@@ -88,9 +91,10 @@ func Await(ctx context.Context, rule Rule, pass Pass) (Diagnostics, error) {
 
 	start := clock.Now()
 	deadline := start.Add(rule.Deadline)
-	// The pass context is canceled when the checkpoint ends so in-flight
-	// work is bounded, and it inherits the caller's cancellation.
-	pctx, cancel := context.WithCancel(ctx)
+	// One deadline anchors the whole checkpoint: the pass context carries
+	// it so reconciliation and every query are bounded by it, and the
+	// loop's own clock checks enforce the same instant.
+	pctx, cancel := context.WithDeadline(ctx, time.Now().Add(rule.Deadline))
 	defer cancel()
 
 	var diag Diagnostics
@@ -142,8 +146,9 @@ func Await(ctx context.Context, rule Rule, pass Pass) (Diagnostics, error) {
 	}
 }
 
-// Pass runs exactly one bounded attempt and receives a context that is
-// canceled when the checkpoint ends.
+// Pass runs exactly one bounded attempt. It receives a context whose
+// deadline is the checkpoint's deadline; the same context is canceled
+// when the checkpoint ends.
 type Pass func(ctx context.Context) Result
 
 func expiredErr(passes int) error {

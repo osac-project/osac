@@ -52,6 +52,7 @@ func TestRejectedStates(t *testing.T) {
 	t.Run("corrupted owner", func(t *testing.T) { rejectCorruptedOwner(t) })
 	t.Run("removed marker", func(t *testing.T) { rejectRemovedMarker(t) })
 	t.Run("forced expiry", func(t *testing.T) { rejectForcedExpiry(t) })
+	t.Run("stalled marker query", func(t *testing.T) { rejectStalledMarkerQuery(t) })
 	t.Run("non-authoritative absence", func(t *testing.T) { rejectNonAuthoritativeAbsence(t) })
 }
 
@@ -159,6 +160,94 @@ func rejectForcedExpiry(t *testing.T) {
 	}
 	if diag.Detail == "" {
 		t.Fatal("diagnostics lack the last pass's failure reasons")
+	}
+}
+
+// stalledMarkerQuerier stalls one question until its context deadline,
+// recording when it started and how much of the budget it received.
+type stalledMarkerQuerier struct {
+	inner      Querier
+	name       string
+	qtype      uint16
+	started    chan time.Time
+	budgetUsed chan time.Duration
+}
+
+func (q *stalledMarkerQuerier) Query(ctx context.Context, name string, qtype uint16) (*bind.Answer, error) {
+	if strings.EqualFold(dns.Fqdn(name), q.name) && qtype == q.qtype {
+		start := time.Now()
+		select {
+		case q.started <- start:
+		default:
+		}
+		// Block until the checkpoint's own deadline cancels the query.
+		<-ctx.Done()
+		select {
+		case q.budgetUsed <- time.Since(start):
+		default:
+		}
+		return nil, ctx.Err()
+	}
+	return q.inner.Query(ctx, name, qtype)
+}
+
+// rejectStalledMarkerQuery proves the checkpoint's single deadline
+// binds every direct query: a required marker TXT query that stalls
+// receives only the remaining budget, the checkpoint expires without
+// accepting a late match, and the failure record retains the A and
+// answering-marker values alongside the stalled query's error.
+func rejectStalledMarkerQuery(t *testing.T) {
+	f := startFixture(t)
+	expect := publishOriginal(t, f)
+	typed := expect.Markers[1]
+
+	q := &stalledMarkerQuerier{
+		inner:      f.collector.Server,
+		name:       typed,
+		qtype:      dns.TypeTXT,
+		started:    make(chan time.Time, 4),
+		budgetUsed: make(chan time.Duration, 4),
+	}
+	f.collector.Server = q
+
+	const budget = 500 * time.Millisecond
+	diag, observations, err := f.runCheckpoint(t, "stalled marker", expect, nil, budget)
+	if err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
+		t.Fatalf("checkpoint with a stalled marker query did not expire: %v", err)
+	}
+	// The stalled query was attempted and received only the remaining
+	// budget, never the authority's own query timeout.
+	select {
+	case <-q.started:
+	default:
+		t.Fatal("the stalled marker query never started")
+	}
+	used := <-q.budgetUsed
+	if used > budget+100*time.Millisecond {
+		t.Fatalf("stalled query outlived the checkpoint deadline: %s", used)
+	}
+	if used < budget-200*time.Millisecond {
+		t.Fatalf("stalled query was cut short of the remaining budget: %s", used)
+	}
+	if diag.Passes < 1 {
+		t.Fatalf("no passes recorded in diagnostics: %+v", diag)
+	}
+	// The timeout evidence keeps every observation: the answering A and
+	// legacy-marker values, plus the stalled query's deadline error.
+	legacy := expect.Markers[0]
+	for _, want := range []string{liveIPv4, legacy, typed, "context deadline exceeded"} {
+		if !strings.Contains(observations, want) {
+			t.Fatalf("timeout evidence lost an observation (want %q):\n%s", want, observations)
+		}
+	}
+	// The failed checkpoint is recorded in the contract report with its
+	// evidence before the test failed the checkpoint.
+	last := f.report.Checkpoints[len(f.report.Checkpoints)-1]
+	if !strings.Contains(last.Detail, liveIPv4) || !strings.Contains(last.Detail, "context deadline exceeded") {
+		t.Fatalf("report record for the failed checkpoint lost evidence:\n%s", last.Detail)
+	}
+	if last.Err == nil || last.Passes < 1 {
+		t.Fatalf("report record for the failed checkpoint is incomplete: %+v", last)
 	}
 }
 

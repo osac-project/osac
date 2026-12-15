@@ -432,12 +432,18 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		}
 
 		if !vastNFSCreateMayHaveReachedVendor(vol) {
-			// An unreachable controller is reported before the checkpoint, so a
-			// Volume that never contacted VAST stays deletable.
+			// The checkpoint is written only once the controller is known to be
+			// reachable. Any failure of the check sent nothing to VAST, so it is
+			// reported and retried and the Volume stays deletable.
 			if checker, ok := provisioner.(vendorReachabilityChecker); ok {
-				if reachErr := checker.CheckReachable(ctx, provider, vol.Status.Protocol); errors.Is(reachErr, ErrVendorControllerUnreachable) {
-					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-						vastNFSReasonVendorControllerUnreachable, vastNFSVendorControllerUnreachableMessage)
+				if reachErr := checker.CheckReachable(ctx, provider, vol.Status.Protocol); reachErr != nil {
+					reason, message := vastNFSReasonVendorControllerUnreachable, vastNFSVendorControllerUnreachableMessage
+					if errors.Is(reachErr, ErrVendorControllerEndpointNotConfigured) {
+						reason, message = vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry."
+					} else if !errors.Is(reachErr, ErrVendorControllerUnreachable) {
+						log.Error(reachErr, "VAST NFS vendor controller reachability check failed")
+					}
+					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, reason, message)
 					return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 				}
 			}

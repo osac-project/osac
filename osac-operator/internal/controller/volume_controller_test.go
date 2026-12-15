@@ -52,6 +52,15 @@ func (p *routeValidatingTestProvisioner) ValidateRoute(string, osacv1alpha1.Volu
 	return p.routeErr
 }
 
+type reachabilityTestProvisioner struct {
+	VendorProvisioner
+	reachErr error
+}
+
+func (p *reachabilityTestProvisioner) CheckReachable(context.Context, string, osacv1alpha1.VolumeProtocol) error {
+	return p.reachErr
+}
+
 // failingCSIController is a CSI controller served over a real gRPC connection
 // that receives every CreateVolume and answers it with err.
 type failingCSIController struct {
@@ -1138,6 +1147,26 @@ var _ = Describe("VolumeReconciler", func() {
 		err = k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)
 		Expect(errors.IsNotFound(err)).To(BeTrue(), "the Volume must not keep its finalizer")
 	})
+
+	DescribeTable("does not record a VAST NFS create when the reachability check fails",
+		func(checkErr error, reason string) {
+			prepareVASTNFSVolume("unused.invalid:50051")
+			reconciler.VendorProvisioners = VendorProvisionerRegistry{"vast": &reachabilityTestProvisioner{
+				VendorProvisioner: mockProv,
+				reachErr:          checkErr,
+			}}
+
+			Expect(reconcileNFSVolume().RequeueAfter).To(Equal(vastNFSRetryInterval))
+			updated, condition := nfsVolumeCondition()
+			Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
+			Expect(condition.Reason).To(Equal(reason))
+			Expect(vastNFSCreateMayHaveReachedVendor(updated)).To(BeFalse())
+			Expect(mockProv.CreateCallCount()).To(BeZero())
+		},
+		Entry("a failure other than an unreachable controller",
+			fmt.Errorf("dial vendor controller: invalid target"), "VendorControllerUnreachable"),
+		Entry("a missing route", ErrVendorControllerEndpointNotConfigured, "VendorControllerNotConfigured"),
+	)
 
 	// serveCSIController serves server over real gRPC on a loopback port and
 	// returns its address and a function that stops it.

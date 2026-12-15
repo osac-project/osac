@@ -122,34 +122,13 @@ describe('buildClusterStepSchema', () => {
     });
   });
 
-  it('rejects missing pull secret on general step', async () => {
+  it('allows an omitted pull secret for inheritance from the cluster template', async () => {
     const errors = await validateStep('general', {
       ...emptyValues,
-      catalogItemReference: { name: clusterCatalogItem.title, id: clusterCatalogItem.id },
       metadata: { name: 'my-cluster', project: '' },
-      spec: {
-        ...emptyValues.spec,
-        pullSecretSecret: provisioningFieldValue(''),
-      },
     });
-    expect(errors).toEqual({
-      spec: {
-        pullSecretSecret: {
-          value: 'Pull secret is required',
-        },
-      },
-    });
-  });
 
-  it('requires pull secret on general step', async () => {
-    const errors = await validateStep('general', {
-      ...emptyValues,
-      catalogItemReference: { name: clusterCatalogItem.title, id: clusterCatalogItem.id },
-      metadata: { name: 'my-cluster', project: '' },
-    });
-    expect(errors).toEqual({
-      spec: { pullSecretSecret: { value: 'Pull secret is required' } },
-    });
+    expect(errors).toEqual({});
   });
 
   it('requires a version on configuration step', async () => {

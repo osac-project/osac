@@ -75,7 +75,7 @@ export const buildClusterStepSchema = (
         }),
         spec: yup.object({
           sshKey: fields.specSshKey,
-          pullSecretSecret: lockedField(yup.string().required(t('Pull secret is required'))),
+          pullSecretSecret: lockedField(yup.string()),
         }),
       });
     case 'configuration':

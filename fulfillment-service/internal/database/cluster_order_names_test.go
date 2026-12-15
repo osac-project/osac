@@ -59,6 +59,42 @@ var _ = Describe("ClusterOrder name reservations", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(name).To(Equal("order-bcdfh"))
 	})
+
+	It("reserves pre-existing orders on observation without taking over another Cluster's name", func(ctx SpecContext) {
+		db, err := server.NewInstance().Build()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(db.Close)
+		pool, err := db.Pool(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(pool.Close)
+		tm, err := NewTxManager().SetLogger(logger).SetPool(pool).Build()
+		Expect(err).NotTo(HaveOccurred())
+
+		tx, err := tm.Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(SyncClusterOrderNameActivity(ctx, tx, "original", "order-bcdfg")).To(Succeed())
+		Expect(SyncClusterOrderNameActivity(ctx, tx, "original", "order-bcdfg")).To(Succeed())
+		Expect(tx.End(ctx)).To(Succeed())
+
+		tx, err = tm.Begin(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		candidates := []string{"order-bcdfg", "order-bcdfh"}
+		name, err := reserveClusterOrderName(ctx, tx, "another", func() string {
+			candidate := candidates[0]
+			candidates = candidates[1:]
+			return candidate
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(name).To(Equal("order-bcdfh"))
+		Expect(SyncClusterOrderNameActivity(ctx, tx, "another", "order-bcdfg")).To(Succeed())
+		var owner string
+		var active bool
+		Expect(tx.QueryRow(ctx, `select cluster_id, active from cluster_order_name_reservations where name = $1`, "order-bcdfg").
+			Scan(&owner, &active)).To(Succeed())
+		Expect(owner).To(Equal("original"))
+		Expect(active).To(BeTrue())
+		Expect(tx.End(ctx)).To(Succeed())
+	})
 })
 
 func TestReserveClusterOrderNameSkipsUsedName(t *testing.T) {

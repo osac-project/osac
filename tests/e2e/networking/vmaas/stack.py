@@ -528,6 +528,8 @@ def assert_pool_routed(pool_cidr: str) -> None:
         if result.returncode != 0:
             pytest.fail(f"{message} (`{' '.join(command)}` exited {result.returncode}: {result.stderr.strip()})")
         outputs.append(result.stdout)
+    if not outputs[0].strip():
+        pytest.fail(message)
     if route_uses_default(outputs[0], outputs[1]):
         pytest.fail(message)
 

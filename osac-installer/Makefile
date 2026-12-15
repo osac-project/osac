@@ -1789,7 +1789,11 @@ csi-render-test: helm-deps helm-infra-deps ## Verify CSI and storage-provider ch
 			expected="$$1"; shift; \
 			helm template osac $(OSAC_CHART) --values $(OSAC_CHART)/ci/default-values.yaml \
 				--show-only charts/operator/templates/deployment.yaml "$$@" > "$$custom_render"; \
-			actual="$$(rg -A1 'name: OSAC_VENDOR_CONTROLLERS' "$$custom_render" | rg -o 'value: "(.*)"' -r '$$1' || true)"; \
+			actual="$$(uv run --project .. python -c 'import sys, yaml; \
+				pod = yaml.safe_load(sys.stdin)["spec"]["template"]["spec"]; \
+				env = [e for c in pod["containers"] for e in c.get("env") or []]; \
+				print(next((e["value"] for e in env \
+					if e["name"] == "OSAC_VENDOR_CONTROLLERS"), ""))' < "$$custom_render")"; \
 			if [ "$$actual" != "$$expected" ]; then \
 				printf 'Expected vendor routes "%s", got "%s"\n' "$$expected" "$$actual" >&2; exit 1; \
 			fi; \

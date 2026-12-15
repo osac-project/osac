@@ -6,7 +6,9 @@
 # one-worker cluster passes. Fails with each unready pod's waiting reason.
 #
 # Inputs: cluster_csi_install_guest_kubeconfig, cluster_csi_install_guest_namespace,
-# cluster_csi_install_node_release. Waits up to 5 minutes.
+# cluster_csi_install_node_release. Waits up to 5 minutes. The unready
+# DaemonSets are listed by _cluster_csi_install_unready_daemonsets in
+# vars/main.yaml.
 
 - name: Wait for the guest node DaemonSets to be ready on every node
   kubernetes.core.k8s_info:
@@ -23,43 +25,11 @@
     _cluster_csi_install_node_daemonsets.resources | default([]) | length > 0
     and _cluster_csi_install_unready_daemonsets | length == 0
   failed_when: false
-  vars:
-    # A DaemonSet is ready when it is scheduled on at least one node and every
-    # scheduled pod runs the current template and is ready and available.
-    _cluster_csi_install_unready_daemonsets: >-
-      {% set unready = [] -%}
-      {% for ds in _cluster_csi_install_node_daemonsets.resources | default([]) -%}
-      {% set s = ds.status | default({}) -%}
-      {% set desired = s.desiredNumberScheduled | default(0) | int -%}
-      {% if desired == 0
-            or (s.numberReady | default(0) | int) != desired
-            or (s.numberAvailable | default(0) | int) != desired
-            or (s.updatedNumberScheduled | default(0) | int) != desired
-            or (s.observedGeneration | default(0) | int) < (ds.metadata.generation | default(0) | int) -%}
-      {% set _ = unready.append(ds.metadata.name ~ ' (' ~ (s.numberReady | default(0)) ~ '/' ~ desired ~ ' ready)') -%}
-      {% endif -%}
-      {% endfor -%}
-      {{ unready }}
 
 - name: Fail with the reasons the guest node pods are not ready
   when: >-
     _cluster_csi_install_node_daemonsets.resources | default([]) | length == 0
     or _cluster_csi_install_unready_daemonsets | length > 0
-  vars:
-    _cluster_csi_install_unready_daemonsets: >-
-      {% set unready = [] -%}
-      {% for ds in _cluster_csi_install_node_daemonsets.resources | default([]) -%}
-      {% set s = ds.status | default({}) -%}
-      {% set desired = s.desiredNumberScheduled | default(0) | int -%}
-      {% if desired == 0
-            or (s.numberReady | default(0) | int) != desired
-            or (s.numberAvailable | default(0) | int) != desired
-            or (s.updatedNumberScheduled | default(0) | int) != desired
-            or (s.observedGeneration | default(0) | int) < (ds.metadata.generation | default(0) | int) -%}
-      {% set _ = unready.append(ds.metadata.name ~ ' (' ~ (s.numberReady | default(0)) ~ '/' ~ desired ~ ' ready)') -%}
-      {% endif -%}
-      {% endfor -%}
-      {{ unready }}
   block:
     - name: Read the guest node pods
       kubernetes.core.k8s_info:

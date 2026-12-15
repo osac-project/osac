@@ -31,7 +31,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/private/v1/disk_image_type.proto.
  */
 export const file_osac_private_v1_disk_image_type: GenFile = /*@__PURE__*/
-  fileDesc("CiVvc2FjL3ByaXZhdGUvdjEvZGlza19pbWFnZV90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEijQEKFERpc2tJbWFnZURlcHJlY2F0aW9uEjkKFWRlcHJlY2F0aW9uX3RpbWVzdGFtcBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASOgoWb2Jzb2xlc2NlbmNlX3RpbWVzdGFtcBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAivgEKCURpc2tJbWFnZRIKCgJpZBgBIAEoCRIrCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YRIsCgRzcGVjGAMgASgLMh4ub3NhYy5wcml2YXRlLnYxLkRpc2tJbWFnZVNwZWMSNgoGc3RhdHVzGAQgASgLMiAub3NhYy5wcml2YXRlLnYxLkRpc2tJbWFnZVN0YXR1c0IE4kEBAzoSmrUYDgoMaW1hZ2VzLmNvdW50IrMDCg1EaXNrSW1hZ2VTcGVjEjoKC3NvdXJjZV90eXBlGAEgASgOMhsub3NhYy5wcml2YXRlLnYxLlNvdXJjZVR5cGVCCLpIBYIBAhABEhsKCnNvdXJjZV9yZWYYAiABKAlCB7pIBHICEAESQQoPZ3Vlc3Rfb3NfZmFtaWx5GAMgASgOMh4ub3NhYy5wcml2YXRlLnYxLkd1ZXN0T1NGYW1pbHlCCLpIBYIBAhABEkgKDGFyY2hpdGVjdHVyZRgEIAMoDjIdLm9zYWMucHJpdmF0ZS52MS5BcmNoaXRlY3R1cmVCE7pIEJIBDQgBGAEiB4IBBBABIAASNgoJbGlmZWN5Y2xlGAUgASgOMiMub3NhYy5wcml2YXRlLnYxLkRpc2tJbWFnZUxpZmVjeWNsZRI6CgtkZXByZWNhdGlvbhgGIAEoCzIlLm9zYWMucHJpdmF0ZS52MS5EaXNrSW1hZ2VEZXByZWNhdGlvbhIoCht1ZWZpX3NlY3VyZV9ib290X2NvbXBhdGlibGUYByABKAhIAIgBAUIeChxfdWVmaV9zZWN1cmVfYm9vdF9jb21wYXRpYmxlIhEKD0Rpc2tJbWFnZVN0YXR1cyJfChJEaXNrSW1hZ2VSZWZlcmVuY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIPCgdwcm9qZWN0GAMgASgJEg4KBnNoYXJlZBgEIAEoCBIOCgZ0ZW5hbnQYBSABKAkqpgEKEkRpc2tJbWFnZUxpZmVjeWNsZRIkCiBESVNLX0lNQUdFX0xJRkVDWUNMRV9VTlNQRUNJRklFRBAAEiIKHkRJU0tfSU1BR0VfTElGRUNZQ0xFX0FWQUlMQUJMRRABEiMKH0RJU0tfSU1BR0VfTElGRUNZQ0xFX0RFUFJFQ0FURUQQAhIhCh1ESVNLX0lNQUdFX0xJRkVDWUNMRV9PQlNPTEVURRADKmgKDUd1ZXN0T1NGYW1pbHkSHwobR1VFU1RfT1NfRkFNSUxZX1VOU1BFQ0lGSUVEEAASGQoVR1VFU1RfT1NfRkFNSUxZX0xJTlVYEAESGwoXR1VFU1RfT1NfRkFNSUxZX1dJTkRPV1MQAip0CgxBcmNoaXRlY3R1cmUSHAoYQVJDSElURUNUVVJFX1VOU1BFQ0lGSUVEEAASFgoSQVJDSElURUNUVVJFX0FNRDY0EAESFgoSQVJDSElURUNUVVJFX0FSTTY0EAISFgoSQVJDSElURUNUVVJFX1MzOTBYEAMqQwoKU291cmNlVHlwZRIbChdTT1VSQ0VfVFlQRV9VTlNQRUNJRklFRBAAEhgKFFNPVVJDRV9UWVBFX1JFR0lTVFJZEAFCFIq1GBASDm9zYWMucHVibGljLnYxYgZwcm90bzM", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_metadata_type, file_osac_private_v1_quota_type]);
+  fileDesc("CiVvc2FjL3ByaXZhdGUvdjEvZGlza19pbWFnZV90eXBlLnByb3RvEg9vc2FjLnByaXZhdGUudjEijQEKFERpc2tJbWFnZURlcHJlY2F0aW9uEjkKFWRlcHJlY2F0aW9uX3RpbWVzdGFtcBgBIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASOgoWb2Jzb2xlc2NlbmNlX3RpbWVzdGFtcBgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAivgEKCURpc2tJbWFnZRIKCgJpZBgBIAEoCRIrCghtZXRhZGF0YRgCIAEoCzIZLm9zYWMucHJpdmF0ZS52MS5NZXRhZGF0YRIsCgRzcGVjGAMgASgLMh4ub3NhYy5wcml2YXRlLnYxLkRpc2tJbWFnZVNwZWMSNgoGc3RhdHVzGAQgASgLMiAub3NhYy5wcml2YXRlLnYxLkRpc2tJbWFnZVN0YXR1c0IE4kEBAzoSmrUYDgoMaW1hZ2VzLmNvdW50IpAFCg1EaXNrSW1hZ2VTcGVjEjoKC3NvdXJjZV90eXBlGAEgASgOMhsub3NhYy5wcml2YXRlLnYxLlNvdXJjZVR5cGVCCLpIBYIBAhABEhsKCnNvdXJjZV9yZWYYAiABKAlCB7pIBHICEAESQQoPZ3Vlc3Rfb3NfZmFtaWx5GAMgASgOMh4ub3NhYy5wcml2YXRlLnYxLkd1ZXN0T1NGYW1pbHlCCLpIBYIBAhABEkgKDGFyY2hpdGVjdHVyZRgEIAMoDjIdLm9zYWMucHJpdmF0ZS52MS5BcmNoaXRlY3R1cmVCE7pIEJIBDQgBGAEiB4IBBBABIAASNgoJbGlmZWN5Y2xlGAUgASgOMiMub3NhYy5wcml2YXRlLnYxLkRpc2tJbWFnZUxpZmVjeWNsZRI6CgtkZXByZWNhdGlvbhgGIAEoCzIlLm9zYWMucHJpdmF0ZS52MS5EaXNrSW1hZ2VEZXByZWNhdGlvbhIoCht1ZWZpX3NlY3VyZV9ib290X2NvbXBhdGlibGUYByABKAhIAIgBARI0Cg1zaGEyNTZfZGlnZXN0GAggASgJQhi6SBVyEzIRXlswLTlhLWZBLUZdezY0fSRIAYgBATqSAbpIjgEaiwEKI2Rpc2tfaW1hZ2VfaHR0cF91cmxfZGlnZXN0X3JlcXVpcmVkEjJzaGEyNTZfZGlnZXN0IGlzIHJlcXVpcmVkIGZvciBIVFRQIFVSTCBkaXNrIGltYWdlcxowdGhpcy5zb3VyY2VfdHlwZSAhPSAyIHx8IGhhcyh0aGlzLnNoYTI1Nl9kaWdlc3QpQh4KHF91ZWZpX3NlY3VyZV9ib290X2NvbXBhdGlibGVCEAoOX3NoYTI1Nl9kaWdlc3QiEQoPRGlza0ltYWdlU3RhdHVzIl8KEkRpc2tJbWFnZVJlZmVyZW5jZRIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB3Byb2plY3QYAyABKAkSDgoGc2hhcmVkGAQgASgIEg4KBnRlbmFudBgFIAEoCSqmAQoSRGlza0ltYWdlTGlmZWN5Y2xlEiQKIERJU0tfSU1BR0VfTElGRUNZQ0xFX1VOU1BFQ0lGSUVEEAASIgoeRElTS19JTUFHRV9MSUZFQ1lDTEVfQVZBSUxBQkxFEAESIwofRElTS19JTUFHRV9MSUZFQ1lDTEVfREVQUkVDQVRFRBACEiEKHURJU0tfSU1BR0VfTElGRUNZQ0xFX09CU09MRVRFEAMqaAoNR3Vlc3RPU0ZhbWlseRIfChtHVUVTVF9PU19GQU1JTFlfVU5TUEVDSUZJRUQQABIZChVHVUVTVF9PU19GQU1JTFlfTElOVVgQARIbChdHVUVTVF9PU19GQU1JTFlfV0lORE9XUxACKnQKDEFyY2hpdGVjdHVyZRIcChhBUkNISVRFQ1RVUkVfVU5TUEVDSUZJRUQQABIWChJBUkNISVRFQ1RVUkVfQU1ENjQQARIWChJBUkNISVRFQ1RVUkVfQVJNNjQQAhIWChJBUkNISVRFQ1RVUkVfUzM5MFgQAypdCgpTb3VyY2VUeXBlEhsKF1NPVVJDRV9UWVBFX1VOU1BFQ0lGSUVEEAASGAoUU09VUkNFX1RZUEVfUkVHSVNUUlkQARIYChRTT1VSQ0VfVFlQRV9IVFRQX1VSTBACQhSKtRgQEg5vc2FjLnB1YmxpYy52MWIGcHJvdG8z", [file_buf_validate_validate, file_cleanapi_cleanapi, file_google_api_field_behavior, file_google_protobuf_timestamp, file_osac_private_v1_metadata_type, file_osac_private_v1_quota_type]);
 
 /**
  * Contains deprecation details for a disk image.
@@ -64,8 +64,7 @@ export const DiskImageDeprecationSchema: GenMessage<DiskImageDeprecation> = /*@_
   messageDesc(file_osac_private_v1_disk_image_type, 0);
 
 /**
- * Wraps an existing disk image reference (OCI artifact URL) with human-readable metadata, enabling
- * users to discover and select images without knowing raw OCI references.
+ * Wraps a disk image reference with human-readable metadata so users can discover and select images by name.
  *
  * Cloud Provider Admins create globally visible DiskImages. Tenant Admins and Tenant Users create
  * tenant-scoped DiskImages visible to all users within the tenant.
@@ -116,8 +115,8 @@ export const DiskImageSchema: GenMessage<DiskImage> = /*@__PURE__*/
  * Defines the desired configuration for a DiskImage.
  *
  * The spec contains admin-specified parameters that define the disk image. The `source_type`, `source_ref`,
- * and `guest_os_family` fields are immutable after creation. The `architecture`, `lifecycle`, `deprecation`,
- * and `uefi_secure_boot_compatible` fields may be updated.
+ * `guest_os_family`, and `sha256_digest` fields are immutable after creation. The `architecture`,
+ * `lifecycle`, `deprecation`, and `uefi_secure_boot_compatible` fields may be updated.
  *
  * @generated from message osac.private.v1.DiskImageSpec
  */
@@ -130,7 +129,7 @@ export type DiskImageSpec = Message<"osac.private.v1.DiskImageSpec"> & {
   sourceType: SourceType;
 
   /**
-   * Reference to the disk image source (e.g., OCI artifact URL). Immutable after creation.
+   * OCI artifact reference or HTTP(S) URL, according to the source type. Immutable after creation.
    *
    * @generated from field: string source_ref = 2;
    */
@@ -170,6 +169,14 @@ export type DiskImageSpec = Message<"osac.private.v1.DiskImageSpec"> & {
    * @generated from field: optional bool uefi_secure_boot_compatible = 7;
    */
   uefiSecureBootCompatible?: boolean | undefined;
+
+  /**
+   * SHA-256 digest of the image contents as 64 hexadecimal characters. Required for HTTP URL
+   * sources. Immutable after creation.
+   *
+   * @generated from field: optional string sha256_digest = 8;
+   */
+  sha256Digest?: string | undefined;
 };
 
 /**
@@ -373,6 +380,13 @@ export enum SourceType {
    * @generated from enum value: SOURCE_TYPE_REGISTRY = 1;
    */
   REGISTRY = 1,
+
+  /**
+   * Disk image served over HTTP or HTTPS.
+   *
+   * @generated from enum value: SOURCE_TYPE_HTTP_URL = 2;
+   */
+  HTTP_URL = 2,
 }
 
 /**

@@ -30,7 +30,7 @@ const makeStorageTier = (name: string, description: string): StorageTier =>
   ({ id: `tier-${name}`, metadata: { name }, spec: { description } }) as StorageTier;
 
 describe('VmStorageVolumesTable', () => {
-  it('renders one row per status entry with mapped names and Volume details', async () => {
+  it('renders one row per status entry with Volume details and a boot badge', async () => {
     renderWithProviders(
       <VmStorageVolumesTable
         volumes={[
@@ -53,11 +53,13 @@ describe('VmStorageVolumesTable', () => {
     const table = screen.getByRole('grid', { name: 'Virtual machine volumes' });
     expect(within(table).getAllByRole('row')).toHaveLength(4);
     expect(screen.getByRole('columnheader', { name: 'Volume name' })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: /^Boot disk$/ })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: 'Disk 1' })).toBeInTheDocument();
+    expect(screen.queryByRole('columnheader', { name: 'Name' })).not.toBeInTheDocument();
+    const bootRow = (await screen.findByRole('cell', { name: /boot-volume/ })).closest('tr');
+    expect(bootRow).not.toBeNull();
+    expect(within(bootRow as HTMLElement).getByText('Boot disk')).toBeInTheDocument();
+    const dataRow = screen.getByRole('cell', { name: 'data-volume' }).closest('tr');
+    expect(within(dataRow as HTMLElement).queryByText('Boot disk')).not.toBeInTheDocument();
     expect(screen.getByRole('cell', { name: 'scratch' })).toBeInTheDocument();
-    expect(await screen.findByRole('cell', { name: 'boot-volume' })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: 'data-volume' })).toBeInTheDocument();
     expect(screen.queryByRole('cell', { name: 'vol-boot' })).not.toBeInTheDocument();
     expect(screen.queryByRole('cell', { name: 'vol-data' })).not.toBeInTheDocument();
     expect(await screen.findByText('40 GiB')).toBeInTheDocument();
@@ -74,7 +76,7 @@ describe('VmStorageVolumesTable', () => {
       },
     );
 
-    expect(await screen.findByRole('cell', { name: 'vol-unnamed' })).toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: /vol-unnamed/ })).toBeInTheDocument();
     expect(await screen.findByText('40 GiB')).toBeInTheDocument();
   });
 
@@ -121,8 +123,8 @@ describe('VmStorageVolumesTable', () => {
       },
     );
 
-    expect(screen.getByRole('cell', { name: /^Boot disk$/ })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: 'vol-pending' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: /vol-pending/ })).toBeInTheDocument();
+    expect(screen.getByText('Boot disk')).toBeInTheDocument();
     expect(screen.getAllByText('—')).toHaveLength(2);
   });
 
@@ -138,8 +140,8 @@ describe('VmStorageVolumesTable', () => {
 
     expect(await screen.findByText('Could not load volume details')).toBeInTheDocument();
     expect(screen.getByText('Some volume details could not be loaded.')).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: /^Boot disk$/ })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: 'vol-error' })).toBeInTheDocument();
+    expect(screen.getByText('Boot disk')).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: /vol-error/ })).toBeInTheDocument();
     expect(screen.getAllByText('—')).toHaveLength(2);
   });
 
@@ -154,11 +156,11 @@ describe('VmStorageVolumesTable', () => {
     );
 
     expect(await screen.findByText('Some volume details could not be loaded.')).toBeInTheDocument();
-    const missingRow = screen.getByRole('cell', { name: 'Disk 1' }).closest('tr');
+    const missingRow = screen.getByRole('cell', { name: 'vol-missing' }).closest('tr');
     expect(missingRow).not.toBeNull();
-    expect(within(missingRow as HTMLElement).getByText('vol-missing')).toBeInTheDocument();
+    expect(within(missingRow as HTMLElement).queryByText('Boot disk')).not.toBeInTheDocument();
     expect(within(missingRow as HTMLElement).getAllByText('—')).toHaveLength(2);
-    expect(screen.getByRole('cell', { name: 'vol-known' })).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: /vol-known/ })).toBeInTheDocument();
     expect(screen.getByText('40 GiB')).toBeInTheDocument();
   });
 
@@ -174,8 +176,8 @@ describe('VmStorageVolumesTable', () => {
       apiFixtures: { volumes: volumeFixtures },
     });
 
-    expect(await screen.findByText('Disk 5')).toBeInTheDocument();
-    expect(screen.queryByText('Disk 6')).not.toBeInTheDocument();
+    expect(await screen.findByText('vol-5')).toBeInTheDocument();
+    expect(screen.queryByText('vol-6')).not.toBeInTheDocument();
     const pagination = screen
       .getByRole('button', { name: /next/i })
       .closest('.osac-vm-detail-table-pagination');
@@ -191,11 +193,11 @@ describe('VmStorageVolumesTable', () => {
     expect(screen.queryByRole('menuitem', { name: '100 per page' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('menuitem', { name: '10 per page' }));
-    expect(await screen.findByText('Disk 10')).toBeInTheDocument();
-    expect(screen.queryByText('Disk 11')).not.toBeInTheDocument();
+    expect(await screen.findByText('vol-10')).toBeInTheDocument();
+    expect(screen.queryByText('vol-11')).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /next/i }));
-    expect(await screen.findByText('Disk 11')).toBeInTheDocument();
+    expect(await screen.findByText('vol-11')).toBeInTheDocument();
 
     rerender(<VmStorageVolumesTable volumes={volumes.slice(0, 5)} />);
     expect(screen.queryByRole('button', { name: /next/i })).not.toBeInTheDocument();

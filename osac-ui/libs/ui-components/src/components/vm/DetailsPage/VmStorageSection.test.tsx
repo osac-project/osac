@@ -46,8 +46,8 @@ describe('VmStorageSection', () => {
 
     expect(screen.getByRole('heading', { name: 'Storage (1)' })).toBeInTheDocument();
     expect(screen.getByRole('grid', { name: 'Virtual machine volumes' })).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: /^Boot disk$/ })).toBeInTheDocument();
-    expect(await screen.findByRole('cell', { name: 'vol-1' })).toBeInTheDocument();
+    expect(screen.getByText('Boot disk')).toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: /vol-1/ })).toBeInTheDocument();
     expect(await screen.findByText('40 GiB')).toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Actions' })).not.toBeInTheDocument();
     expect(screen.getByRole('grid', { name: 'Virtual machine conditions' })).toBeInTheDocument();

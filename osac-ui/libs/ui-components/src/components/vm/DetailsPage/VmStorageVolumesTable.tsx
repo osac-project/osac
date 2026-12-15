@@ -1,7 +1,16 @@
 import { useMemo, useState } from 'react';
-import { Alert, Button, Pagination, Popover, Stack, StackItem } from '@patternfly/react-core';
+import {
+  Alert,
+  Button,
+  Flex,
+  FlexItem,
+  Label,
+  Pagination,
+  Popover,
+  Stack,
+  StackItem,
+} from '@patternfly/react-core';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
-import type { TFunction } from 'i18next';
 
 import { type ComputeInstanceVolume, StorageTiers, type Volume, Volumes } from '@osac/types';
 import { cel } from '@osac/ui-components/api/cel';
@@ -22,14 +31,6 @@ export interface VmStorageVolumesTableProps {
 }
 
 const volumeIdsFilter = (ids: string[]) => cel<Volume>((builder) => builder.field('id').isIn(ids));
-
-const formatDiskName = (diskKey: string, t: TFunction): string => {
-  if (diskKey === 'boot') {
-    return t('Boot disk');
-  }
-  const match = /^disk-(\d+)$/.exec(diskKey);
-  return match ? t('Disk {{number}}', { number: match[1] }) : diskKey;
-};
 
 const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) => {
   const { t } = useTranslation();
@@ -76,7 +77,6 @@ const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) => {
 
   const columnLabels = useMemo(
     () => ({
-      name: t('Name'),
       volumeName: t('Volume name'),
       size: t('Size'),
       storageTier: t('Storage tier'),
@@ -103,8 +103,7 @@ const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) => {
           >
             <Thead>
               <Tr>
-                <Th width={15}>{columnLabels.name}</Th>
-                <Th width={45}>{columnLabels.volumeName}</Th>
+                <Th width={50}>{columnLabels.volumeName}</Th>
                 <Th>{columnLabels.size}</Th>
                 <Th>{columnLabels.storageTier}</Th>
               </Tr>
@@ -119,9 +118,19 @@ const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) => {
                 const storageTierDescription = storageTier?.spec?.description?.trim();
                 return (
                   <Tr key={entry.diskKey}>
-                    <Td dataLabel={columnLabels.name}>{formatDiskName(entry.diskKey, t)}</Td>
                     <Td dataLabel={columnLabels.volumeName} modifier="breakWord">
-                      <span>{displayValue(volume?.metadata?.name || entry.volumeId)}</span>
+                      <Flex alignItems={{ default: 'alignItemsCenter' }} gap={{ default: 'gapSm' }}>
+                        <FlexItem>
+                          {displayValue(volume?.metadata?.name || entry.volumeId)}
+                        </FlexItem>
+                        {entry.diskKey === 'boot' ? (
+                          <FlexItem>
+                            <Label color="grey" variant="outline">
+                              {t('Boot disk')}
+                            </Label>
+                          </FlexItem>
+                        ) : null}
+                      </Flex>
                     </Td>
                     <Td dataLabel={columnLabels.size}>{formatSizeGib(volume?.spec?.sizeGib)}</Td>
                     <Td dataLabel={columnLabels.storageTier}>

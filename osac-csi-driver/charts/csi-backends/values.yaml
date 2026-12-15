@@ -47,9 +47,8 @@ vast:
     # does not call the controller. Block attach credentials are OSAC-3278's.
     credentialsSecret: ""
 
-# Pure ships no shared controller Deployment: AAP renders one
-# pure-csi-<hash> controller per tenant from
-# pure_storage_controller_image, so this chart owns only the ClusterRole those
-# controllers bind to.
+# Pure runs one controller per tenant (AAP renders pure-csi-<hash> from
+# pure_storage_controller_image), so this chart owns only the ClusterRole
+# those controllers bind to.
 pure:
   enabled: false

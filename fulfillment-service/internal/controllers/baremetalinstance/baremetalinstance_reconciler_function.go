@@ -1312,10 +1312,8 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 			params["checksumType"] = "sha256"
 			params["imageSourceType"] = "http-url"
 		} else if imageSpec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_REGISTRY {
-			// The bm_host_provisioning role relies on imageSourceType to
-			// normalize registry refs (oci:// prefix) and to skip the
-			// non-OCI checksum branch, which would otherwise fail on
-			// checksum-less registry images (OSAC-8743).
+			// "registry" is a contract with the bm_host_provisioning AAP role:
+			// it triggers oci:// normalization and skips the checksum branch (OSAC-8743).
 			params["imageSourceType"] = "registry"
 		}
 	}

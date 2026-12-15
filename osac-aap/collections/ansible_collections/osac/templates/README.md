@@ -316,11 +316,12 @@ The resolver reads the provider name (hyphens read as underscores) and the
 `storage_provider_provisioning_target` input (`vmaas` or `caas`, default `vmaas`; any other
 value is refused). It picks the role in this order:
 
-1. Target `caas` and the provider is not in `storage_provider_guest_native_providers`
-   (default `[lvms]`): `osac_csi_storage`. The list is compared after hyphens are read as
-   underscores and a trailing `_storage` is removed, so `lvms`, `lvms_storage` and
-   `lvms-storage` all count as guest-native.
-2. Provider `netapp`: `osac_csi_storage`.
+1. Target `caas`, action `ensure_storage_class` or `teardown_cluster_storage`, and the
+   provider is not in `storage_provider_guest_native_providers` (default `[lvms]`):
+   `osac_csi_storage`. The list is compared after hyphens are read as underscores and a
+   trailing `_storage` is removed, so `lvms`, `lvms_storage` and `lvms-storage` all count
+   as guest-native. Backend `setup` and `teardown_backend` fall through to rules 2 to 4.
+2. Provider `netapp`, for every action: `osac_csi_storage`.
 3. Provider name already ends in `_storage`: that role.
 4. Otherwise: `{provider}_storage`.
 

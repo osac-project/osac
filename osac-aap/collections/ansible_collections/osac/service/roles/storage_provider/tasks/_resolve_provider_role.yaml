@@ -19,8 +19,8 @@
 #   4. otherwise                                 -> <provider>_storage
 #
 # The cluster storage actions are ensure_storage_class and teardown_cluster_storage.
-# osac_csi_storage does nothing for setup and teardown_backend, so those keep the
-# provider's own role on every target.
+# osac_csi_storage does nothing for setup and teardown_backend, so rule 1 leaves
+# those to rules 2 to 4. Rule 2 still sends every netapp action to osac_csi_storage.
 #
 # The guest-native check compares names with hyphens read as underscores and a
 # trailing _storage removed, so lvms, lvms_storage and lvms-storage all count as

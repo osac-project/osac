@@ -804,12 +804,22 @@ Keep every other selector entry unchanged so ordinary Services remain
 selected.
 
 Do not remove the protection while managed Services still carry the label.
-Drain them first — delete them through the OSAC operator or remove the
-reserved label from every affected Service — because once the policy is
+Drain them first — delete them through the OSAC operator's service account
+or remove the reserved label from every affected Service as that same
+identity; the policy denies the label change to every other writer while
+it is active — because once the policy is
 gone, arbitrary writers can modify publication sources, and re-enabling the
 policy will deny any labeled Service another identity has touched. Two OSAC
 releases with different operator identities would also deny each other's
 writes; run a single controlling release per hub cluster.
+
+Deleting a namespace that still contains a labeled Service only drains
+cleanly when each such Service carries a controller owner reference to its
+`ExternalIP`: the garbage collector can then delete it as the namespace
+tears down. The OSAC operator does not create these Services yet, so this
+is a precondition for whatever provisions them; an unowned labeled Service
+would block the namespace in Terminating until the label is removed as the
+operator's service account.
 
 `my-infra-values.yaml` configures `osac-deps` and `osac-infra`; see
 [Phase-1 Parameters](#phase-1-parameters) below. For Phase 2,

@@ -251,8 +251,14 @@ def _ensure_forward_chain(
     return changed
 
 
-def _chain_rules_for(chain_name: str) -> list[list[str]]:
-    return network.iptables_chain_rules(_run, "filter", chain_name)
+def _chain_rules_for(chain_name: str, *, checked: bool = False) -> list[list[str]]:
+    return network.iptables_chain_rules(
+        _run,
+        "filter",
+        chain_name,
+        checked=checked,
+        error_type=ExternalIPProviderError,
+    )
 
 
 def _ensure_external_forwarding_chain() -> bool:
@@ -650,12 +656,42 @@ def _management_preflight(record: _ManagementRecord) -> None:
         )
 
 
+def _management_nexthop_devices(nhid: Any) -> set[str]:
+    """Resolve a nexthop ID to the devices its members use."""
+    if not isinstance(nhid, int) or isinstance(nhid, bool) or nhid <= 0:
+        raise ExternalIPProviderError("management route has an invalid nexthop id")
+    entries = network.parse_json_object_list(
+        _run(["ip", "-j", "nexthop", "get", "id", str(nhid)]).stdout,
+        description="management nexthop lookup",
+    )
+    if len(entries) != 1 or entries[0].get("id") != nhid:
+        raise ExternalIPProviderError("management nexthop lookup is ambiguous")
+    nexthop = entries[0]
+    if nexthop.get("blackhole"):
+        raise ExternalIPProviderError("management route egress is a blackhole")
+    devices: set[str] = set()
+    group = nexthop.get("group")
+    if isinstance(group, list):
+        for member in group:
+            if not isinstance(member, dict) or member.get("id") is None:
+                raise ExternalIPProviderError("management nexthop group is malformed")
+            devices |= _management_nexthop_devices(member["id"])
+    device = nexthop.get("dev")
+    if isinstance(device, str) and device:
+        devices.add(device)
+    if not devices:
+        raise ExternalIPProviderError("management nexthop has no egress interface")
+    return devices
+
+
 def resolve_management_egress(vip: str) -> str:
     """Resolve the single net-node interface that carries traffic to the VIP.
 
     A plain route lookup reports only the selected path, so the fibmatch form
     is used: it exposes equal-cost paths across different interfaces, which
-    would make the management path ambiguous.
+    would make the management path ambiguous. Routes installed through a
+    nexthop object may report only the nexthop ID, so the referenced object
+    and its group members are resolved to their devices.
     """
     vip = _ipv4(vip, "management destination address")
     entries = network.parse_json_object_list(
@@ -665,18 +701,22 @@ def resolve_management_egress(vip: str) -> str:
     if len(entries) != 1:
         raise ExternalIPProviderError("management route lookup is ambiguous")
     route = entries[0]
+    devices: set[str] = set()
     multipath = route.get("multipath")
     if isinstance(multipath, list):
-        devices = {
-            hop.get("dev") for hop in multipath if isinstance(hop, dict)
-        }
-        if len(devices) != 1 or None in devices:
-            raise ExternalIPProviderError("management route is ambiguous")
-        device = next(iter(devices))
-    else:
-        device = route.get("dev")
-    if not isinstance(device, str) or not device:
+        for hop in multipath:
+            if not isinstance(hop, dict) or not isinstance(hop.get("dev"), str) or not hop["dev"]:
+                raise ExternalIPProviderError("management route is ambiguous")
+            devices.add(hop["dev"])
+    elif isinstance(route.get("dev"), str) and route["dev"]:
+        devices.add(route["dev"])
+    elif route.get("nhid") is not None:
+        devices = _management_nexthop_devices(route["nhid"])
+    if not devices:
         raise ExternalIPProviderError("management route has no egress interface")
+    if len(devices) != 1:
+        raise ExternalIPProviderError("management route is ambiguous")
+    device = next(iter(devices))
     if device == "lo" or route.get("type") == "local":
         raise ExternalIPProviderError("management VIP is local to the net-node")
     device = _management_interface(device, "management egress interface")
@@ -864,9 +904,14 @@ def _verify_management_rule_grammar(rule: list[str], match: re.Match) -> None:
 
 
 def verify_management_forward_chain(rules: list[list[str]] | None = None) -> None:
-    """Reject broad or foreign rules in the shared management chain."""
+    """Reject broad or foreign rules in the shared management chain.
+
+    The caller has already seen the chain's FORWARD hook, so a failed read
+    must not pass as an empty chain; only a successful empty listing or an
+    explicitly supplied empty list is accepted.
+    """
     if rules is None:
-        rules = _chain_rules_for(MANAGEMENT_FORWARD_CHAIN)
+        rules = _chain_rules_for(MANAGEMENT_FORWARD_CHAIN, checked=True)
     if not rules:
         return
     for rule, match in _owned_forward_rules(rules, "management"):
@@ -908,10 +953,35 @@ def _cleanup_management_chain() -> bool:
     return _cleanup_forward_chain(MANAGEMENT_FORWARD_CHAIN)
 
 
-def reconcile_management_external_ip_attachment(attachment: dict[str, Any]) -> bool:
-    """Install host DNAT for a provider management destination and publish its /32."""
+def reconcile_management_external_ip_attachment(
+    attachment: dict[str, Any],
+    retired_tenant_interfaces: list[str] | None = None,
+) -> bool:
+    """Install host DNAT for a provider management destination and publish its /32.
+
+    ``retired_tenant_interfaces`` names saved hairpin interfaces whose
+    VirtualNetwork has been deleted; their exact rules are removed before the
+    active rule set is verified, while the saved row keeps them for detach.
+    """
     record = _management_record(attachment)
     _management_preflight(record)
+    changed = False
+    if retired_tenant_interfaces:
+        retired_record = {
+            **record,
+            "tenant_interfaces": sorted(set(retired_tenant_interfaces)),
+        }
+        for rule in _management_nat_rules(retired_record):
+            changed = _delete_iptables_rule(
+                "nat", "PREROUTING", rule
+            ) or changed
+        for rule in _management_forward_rules(retired_record):
+            # The reply rule is not interface-scoped and must survive; only
+            # the per-interface inbound rules are retired.
+            if "-i" in rule:
+                changed = _delete_iptables_rule(
+                    "filter", MANAGEMENT_FORWARD_CHAIN, rule
+                ) or changed
     route_configured = _management_route_configured(record["external_ip"])
     changed = False
     for rule in _management_nat_rules(record):

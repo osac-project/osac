@@ -391,8 +391,10 @@ attachment path accepts tenant VirtualNetwork destinations and
 provider-management destinations; a management attach resolves the net-node
 egress toward the management VIP with a route lookup before any write, saves
 that path and the tenant uplink snapshot, and detach reuses the saved path
-while retaining the address claim until cleanup succeeds. Physical apply and
-DHCP lease query are
+while retaining the address claim until cleanup succeeds. A deleted
+VirtualNetwork is retired from the active rule set on the next reconcile;
+newly created VirtualNetworks are not added to an existing attachment.
+Physical apply and DHCP lease query are
 BMaaS-specific paths. SecurityGroup tasks are documented physical-policy
 no-ops, but the AgentlessNet design registers only `security_group_icmp` and
 not `security_group_physical_noop`; it therefore does not meet the accepted

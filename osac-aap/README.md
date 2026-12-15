@@ -82,8 +82,12 @@ or address claims change. Attach reports success only after the DNAT,
 forwarding, and installed `/32` route are verified; detach uses the saved path
 even when deployment settings changed and keeps the address claim until
 cleanup succeeds. Only the saved per-VirtualNetwork uplinks receive hairpin
-translations; VirtualNetworks created after the attach do not receive hairpin
-rules until the attachment is recreated.
+translations. A VirtualNetwork deleted after the attach is retired from the
+active rule set on the next reconcile: its DNAT and hairpin rules are removed
+while the saved snapshot keeps them for detach, and VirtualNetworks created
+after the attach are not added until the attachment is recreated. A live
+VirtualNetwork whose saved uplink is missing or not owned fails the attach
+retryably.
 
 The physical apply and DHCP lease query paths support BMaaS. AgentlessNet's
 SecurityGroup tasks are documented physical-policy no-ops; they do not establish
@@ -120,7 +124,12 @@ API-ID-keyed `/31` transit link allocated from the provider transit pool. The `s
 stores each Subnet API ID, its parent VirtualNetwork API ID and tenant, the
 global VLAN ID, and saved gateway/DHCP state.
 
-There is no SQLite migration or in-application downgrade path. An existing
+There is no SQLite migration to a new schema version and no in-application
+downgrade path. One in-place rebuild exists within schema v1: on a supported
+tenant-only v1 database, the first validated management attach transactionally
+rebuilds the `attachments` table so management rows can omit the VirtualNetwork
+and Subnet keys, preserving the tenant rows and their data; the schema version
+and its contract marker are unchanged. An existing
 database with an unexpected v1 layout or a different `user_version` fails
 closed without being changed; an operator must handle disposable development
 state out of band before using this v1 layout. The OSAC-6306/OSAC-6307 schema-v1 rule

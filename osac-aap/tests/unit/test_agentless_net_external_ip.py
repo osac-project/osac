@@ -765,6 +765,125 @@ def test_resolve_management_egress_rejects_a_tenant_uplink_egress(monkeypatch):
         external_ip.resolve_management_egress(MANAGEMENT_VIP)
 
 
+def test_resolve_management_egress_resolves_a_nexthop_id(monkeypatch):
+    def run(command, check=True):
+        if command[:5] == ["ip", "-j", "-4", "route", "get"]:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps([{"dst": "default", "nhid": 42}]),
+            )
+        assert command == ["ip", "-j", "nexthop", "get", "id", "42"]
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps([{"id": 42, "dev": "eth1"}]),
+        )
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    assert external_ip.resolve_management_egress(MANAGEMENT_VIP) == "eth1"
+
+
+def test_resolve_management_egress_resolves_a_nexthop_group_on_one_interface(monkeypatch):
+    nexthops = {
+        7: [{"id": 7, "group": [{"id": 1, "weight": 1}, {"id": 2, "weight": 1}]}],
+        1: [{"id": 1, "dev": "eth1"}],
+        2: [{"id": 2, "dev": "eth1", "gateway": "192.0.2.2"}],
+    }
+
+    def run(command, check=True):
+        if command[:5] == ["ip", "-j", "-4", "route", "get"]:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps([{"dst": "default", "nhid": 7}]),
+            )
+        assert command[:5] == ["ip", "-j", "nexthop", "get", "id"]
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(nexthops[int(command[-1])]),
+        )
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    assert external_ip.resolve_management_egress(MANAGEMENT_VIP) == "eth1"
+
+
+def test_resolve_management_egress_rejects_a_nexthop_group_across_interfaces(monkeypatch):
+    nexthops = {
+        7: [{"id": 7, "group": [{"id": 1}, {"id": 2}]}],
+        1: [{"id": 1, "dev": "eth1"}],
+        2: [{"id": 2, "dev": "eth2"}],
+    }
+
+    def run(command, check=True):
+        if command[:5] == ["ip", "-j", "-4", "route", "get"]:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps([{"dst": "default", "nhid": 7}]),
+            )
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps(nexthops[int(command[-1])]),
+        )
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    with pytest.raises(external_ip.ExternalIPProviderError, match="ambiguous"):
+        external_ip.resolve_management_egress(MANAGEMENT_VIP)
+
+
+def test_resolve_management_egress_rejects_a_blackhole_nexthop(monkeypatch):
+    def run(command, check=True):
+        if command[:5] == ["ip", "-j", "-4", "route", "get"]:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps([{"dst": "default", "nhid": 9}]),
+            )
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps([{"id": 9, "blackhole": True}]),
+        )
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    with pytest.raises(external_ip.ExternalIPProviderError, match="blackhole"):
+        external_ip.resolve_management_egress(MANAGEMENT_VIP)
+
+
+def test_resolve_management_egress_rejects_a_nexthop_without_a_device(monkeypatch):
+    def run(command, check=True):
+        if command[:5] == ["ip", "-j", "-4", "route", "get"]:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps([{"dst": "default", "nhid": 5}]),
+            )
+        return SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps([{"id": 5}]),
+        )
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError, match="no egress interface"
+    ):
+        external_ip.resolve_management_egress(MANAGEMENT_VIP)
+
+
+def test_record_free_management_chain_verifier_fails_a_failed_chain_read(monkeypatch):
+    def run(command, check=True):
+        assert "-S" in command
+        assert command[-1] == external_ip.MANAGEMENT_FORWARD_CHAIN
+        return SimpleNamespace(returncode=1, stdout="", stderr="no chain")
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError,
+        match="could not read iptables chain",
+    ):
+        external_ip.verify_management_forward_chain()
+
+
 def test_management_record_rejects_a_tenant_uplink_egress():
     attachment = management_attachment()
     attachment["provider"]["host_interface"] = "osacvn12345678h"

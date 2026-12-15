@@ -18,7 +18,11 @@ AGENTLESS_NET_HOST_INTERFACE_PREFIX = "osacvn"
 MAX_RULE_DELETIONS = 64
 
 
-def run_command(command: list[str], check: bool = True) -> subprocess.CompletedProcess[str]:
+def run_command(
+    command: list[str],
+    check: bool = True,
+    input_text: str | None = None,
+) -> subprocess.CompletedProcess[str]:
     try:
         result = subprocess.run(
             command,
@@ -26,6 +30,7 @@ def run_command(command: list[str], check: bool = True) -> subprocess.CompletedP
             text=True,
             check=False,
             timeout=COMMAND_TIMEOUT_SECONDS,
+            input=input_text,
         )
     except subprocess.TimeoutExpired as error:
         raise NetworkCommandError(

@@ -837,6 +837,61 @@
               - _saved.tombstoned
           no_log: true
 
+        - name: Build a fourth management attachment resource
+          ansible.builtin.set_fact:
+            agentless_net_contract_management_preflight_eia:
+              apiVersion: osac.openshift.io/v1alpha1
+              kind: ExternalIPAttachment
+              id: "a0000000-0000-4000-8000-00000000000d"
+              metadata:
+                name: agentless-contract-management-preflight
+                namespace: agentless-net-contract
+                uid: "b0000000-0000-4000-8000-00000000000d"
+                generation: 1
+
+        - name: Set the preflight-failure management attach input
+          ansible.builtin.set_fact:
+            agentless_net_contract_job_vars:
+              manager: "{{ agentless_net_contract_manager }}"
+              task: attach_external_ip
+              tenant: "{{ agentless_net_contract_tenant }}"
+              resource: "{{ agentless_net_contract_management_preflight_eia }}"
+              external_ip: "{{ agentless_net_contract_external_ip_snapshot }}"
+              destination:
+                address: 192.0.2.20
+                routing_domain:
+                  type: provider_management
+            sft_label: provider-management-attach-preflight-failure
+            agentless_net_contract_expect: retryable
+
+        - name: Run a management attach whose preflight fails once
+          ansible.builtin.include_tasks: run_playbook.yaml
+          vars:
+            agentless_net_contract_mgmt_fail_once: preflight
+            agentless_net_contract_mgmt_fail_marker: >-
+              {{ agentless_net_contract_tempdir.path }}/agentless-net-contract/mgmt-preflight-failed
+
+        - name: Inspect the state after the failed preflight
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/../files/inspect_state.py"
+              - "{{ agentless_net_contract_state_file }}"
+              - external_ip_attachment
+              - "{{ agentless_net_contract_management_preflight_eia.id }}"
+          args:
+            chdir: "{{ playbook_dir }}/../../../../../"
+          register: agentless_net_contract_mgmt_preflight_state
+          changed_when: false
+
+        - name: Verify the failed preflight reserved nothing
+          vars:
+            _saved: "{{ agentless_net_contract_mgmt_preflight_state.stdout | from_json }}"
+          ansible.builtin.assert:
+            that:
+              - not _saved.present
+              - not _saved.tombstoned
+
         - name: Set a management input carrying a tenant reference
           ansible.builtin.set_fact:
             agentless_net_contract_job_vars:

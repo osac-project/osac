@@ -300,6 +300,11 @@ def _verify_owned_forward_chain() -> None:
             raise NATGatewayProviderError(f"{SNAT_FORWARD_CHAIN} contains a broad or malformed rule")
 
 
+def verify_snat_forward_chain_contents() -> None:
+    """Validate the SNAT chain's owned rules without checking hook position."""
+    _verify_owned_forward_chain()
+
+
 def verify_snat_forwarding_hook() -> None:
     rules = _chain_rules("filter", "FORWARD")
     hook = ["-j", SNAT_FORWARD_CHAIN]

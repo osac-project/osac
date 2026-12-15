@@ -3818,16 +3818,24 @@ class StateStore:
         connection: sqlite3.Connection,
         tenant_id: str,
     ) -> list[tuple[str, str]]:
-        """Saved VirtualNetwork API IDs and host uplinks owned by the tenant."""
-        links: list[tuple[str, str]] = []
-        rows = connection.execute(
-            "SELECT uid FROM virtual_networks WHERE tenant_id = ? ORDER BY uid",
-            (tenant_id,),
-        ).fetchall()
-        for (uid,) in rows:
-            entry = self._entry_for_uid(connection, uid)
-            links.append((uid, entry["uplink"]["host_interface"]))
-        return links
+        """Live VirtualNetwork API IDs and host uplinks owned by the tenant.
+
+        One tenant-scoped snapshot; VirtualNetworks with a deletion
+        tombstone are excluded because their uplinks are being removed.
+        """
+        return [
+            (row[0], row[1])
+            for row in connection.execute(
+                """SELECT uid, host_interface FROM virtual_networks
+                   WHERE tenant_id = ?
+                     AND NOT EXISTS (
+                         SELECT 1 FROM deleted_resources
+                         WHERE kind = 'VirtualNetwork' AND uid = virtual_networks.uid
+                     )
+                   ORDER BY uid""",
+                (tenant_id,),
+            ).fetchall()
+        ]
 
     def ensure_management_external_ip_attachment(
         self,
@@ -3891,11 +3899,7 @@ class StateStore:
                         raise StateError("ExternalIPAttachment net-node does not match saved state")
                     if existing["provider"]["external_interface"] != external_interface:
                         raise StateError("ExternalIPAttachment identity does not match saved state")
-                tenant_links = (
-                    []
-                    if existing is not None
-                    else self._management_tenant_network_links(connection, tenant_id)
-                )
+                tenant_links = self._management_tenant_network_links(connection, tenant_id)
 
             vip = normalized_context["destination"]["address"]
             try:
@@ -3906,6 +3910,7 @@ class StateStore:
                 raise RetryableStateError(
                     "ExternalIPAttachment management route no longer uses its saved egress interface"
                 )
+            retired_interfaces: list[str] = []
             if existing is None:
                 provider = {
                     "host_name": host_name,
@@ -3921,11 +3926,45 @@ class StateStore:
                     provider,
                     "provisioning",
                 )
+                reconcile_attachment = requested
             else:
                 requested = existing
-            agentless_net_external_ip.preflight_management_external_ip_attachment(requested)
+                saved_interfaces = existing["provider"]["tenant_interfaces"]
+                live_pairs = [
+                    (vn_uid, host_interface)
+                    for vn_uid, host_interface in tenant_links
+                    if host_interface in saved_interfaces
+                ]
+                active_interfaces = (
+                    _verify_management_tenant_links(live_pairs) if live_pairs else []
+                )
+                retired_interfaces = [
+                    interface
+                    for interface in saved_interfaces
+                    if interface not in active_interfaces
+                ]
+                reconcile_attachment = {
+                    **existing,
+                    "provider": {
+                        **existing["provider"],
+                        "tenant_interfaces": active_interfaces,
+                    },
+                }
+            try:
+                agentless_net_external_ip.preflight_management_external_ip_attachment(
+                    reconcile_attachment
+                )
+            except NetworkCommandError as error:
+                raise RetryableStateError(str(error)) from error
 
             if check_mode:
+                with self._locked_database(create=False, read_only=True) as connection:
+                    if connection is None:
+                        raise StateError("AgentlessNet state database is missing")
+                    self._reject_deleted(connection, "ExternalIPAttachment", uid, tenant_id)
+                    self._require_new_attachment_row(
+                        connection, requested, existing=existing
+                    )
                 return requested, existing is None
 
             if existing is None:
@@ -3933,8 +3972,17 @@ class StateStore:
                 self._reserve_management_attachment_row(requested)
             try:
                 with _with_firewall_lock(self.firewall_lock_path):
+                    try:
+                        egress_recheck = agentless_net_external_ip.resolve_management_egress(vip)
+                    except NetworkCommandError as error:
+                        raise RetryableStateError(str(error)) from error
+                    if egress_recheck != requested["provider"]["host_interface"]:
+                        raise RetryableStateError(
+                            "ExternalIPAttachment management route no longer uses its saved egress interface"
+                        )
                     provider_changed = agentless_net_external_ip.reconcile_management_external_ip_attachment(
-                        requested
+                        reconcile_attachment,
+                        retired_interfaces,
                     )
             except NetworkCommandError as error:
                 raise RetryableStateError(str(error)) from error
@@ -4844,9 +4892,15 @@ class StateStore:
             return True
 
 
-def _run(command: list[str], check: bool = True):
+def _run(
+    command: list[str],
+    check: bool = True,
+    input_text: str | None = None,
+):
     try:
-        return run_command(command, check=check)
+        if input_text is None:
+            return run_command(command, check=check)
+        return run_command(command, check=check, input_text=input_text)
     except NetworkCommandError as error:
         raise RetryableStateError(str(error)) from error
 
@@ -4968,12 +5022,18 @@ def _reject_duplicate_forwarding_hooks(rules: list[str]) -> None:
 def _reposition_forward_hook(
     rules: list[str], chain_name: str, expected_index: int
 ) -> None:
-    """Move a FORWARD chain hook back to its required slot."""
-    _run(["iptables", "-w", "-t", "filter", "-D", "FORWARD", "-j", chain_name])
-    _run([
-        "iptables", "-w", "-t", "filter", "-I", "FORWARD",
-        str(expected_index + 1), "-j", chain_name,
-    ])
+    """Move a FORWARD chain hook back to its required slot.
+
+    The delete and insert run as one iptables-restore transaction, so a
+    rejected move leaves the live hook in place instead of removing it.
+    """
+    transaction = (
+        "*filter\n"
+        f"-D FORWARD -j {chain_name}\n"
+        f"-I FORWARD {expected_index + 1} -j {chain_name}\n"
+        "COMMIT\n"
+    )
+    _run(["iptables-restore", "--noflush"], input_text=transaction)
     chain_hook = f"-A FORWARD -j {chain_name}"
     rules.remove(chain_hook)
     rules.insert(expected_index, chain_hook)
@@ -5044,7 +5104,7 @@ def _ensure_host_forwarding_isolation() -> bool:
             changed = True
     if nat_gateway_hook in rules:
         try:
-            agentless_net_nat_gateway.verify_snat_forwarding_hook()
+            agentless_net_nat_gateway.verify_snat_forward_chain_contents()
         except NetworkCommandError as error:
             raise RetryableStateError(str(error)) from error
         expected_index = 1 if hook in rules else 0
@@ -5053,17 +5113,26 @@ def _ensure_host_forwarding_isolation() -> bool:
                 rules, agentless_net_nat_gateway.SNAT_FORWARD_CHAIN, expected_index
             )
             changed = True
+            try:
+                agentless_net_nat_gateway.verify_snat_forwarding_hook()
+            except NetworkCommandError as error:
+                raise RetryableStateError(str(error)) from error
     present_hooks = _present_forwarding_hooks(rules)
     management_expected_index = len(
         [chain_hook for chain_hook in present_hooks if chain_hook != management_hook]
     )
-    if management_hook in rules and rules.index(management_hook) != management_expected_index:
-        _reposition_forward_hook(
-            rules,
-            agentless_net_external_ip.MANAGEMENT_FORWARD_CHAIN,
-            management_expected_index,
-        )
-        changed = True
+    if management_hook in rules:
+        try:
+            agentless_net_external_ip.verify_management_forward_chain()
+        except NetworkCommandError as error:
+            raise RetryableStateError(str(error)) from error
+        if rules.index(management_hook) != management_expected_index:
+            _reposition_forward_hook(
+                rules,
+                agentless_net_external_ip.MANAGEMENT_FORWARD_CHAIN,
+                management_expected_index,
+            )
+            changed = True
     hook_count = len(present_hooks)
     for direction in ("-i", "-o"):
         expected = _host_forwarding_isolation_rule(direction)

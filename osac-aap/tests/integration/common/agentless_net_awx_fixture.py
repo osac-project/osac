@@ -159,6 +159,7 @@ def _record_owned_files(workspace: Path) -> None:
             "switch-failed-once",
             "mgmt-reconcile-failed",
             "mgmt-delete-failed",
+            "mgmt-preflight-failed",
         }
     )
     files.update(

@@ -39,8 +39,8 @@ var _ = Describe("HyperShift input watches", func() {
 			}
 
 			pool := &hypershiftv1.NodePool{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "workers"},
-				Spec:       hypershiftv1.NodePoolSpec{ClusterName: "cluster"},
+				Namespace: "hub", Name: "workers",
+				Spec: hypershiftv1.NodePoolSpec{ClusterName: "cluster"},
 			}
 			foreign := pool.DeepCopy()
 			foreign.Namespace = "other"
@@ -65,14 +65,14 @@ var _ = Describe("HyperShift input watches", func() {
 	)
 
 	DescribeTable("maps Machine events through their native pool annotation", func(ctx SpecContext, annotation string) {
-		machine := &capiv1.Machine{ObjectMeta: metav1.ObjectMeta{
+		machine := &capiv1.Machine{
 			Namespace: "hub-cluster", Name: "worker", UID: "worker",
 			Annotations: map[string]string{kube.NodePoolAnnotation: annotation},
-		}}
+		}
 		requests := nodePoolForChild(ctx, machine)
 		if annotation == "hub/workers" {
 			Expect(requests).To(ConsistOf(ctrl.Request{
-				NamespacedName: client.ObjectKey{Namespace: "hub", Name: "workers"},
+				Namespace: "hub", Name: "workers",
 			}))
 		} else {
 			Expect(requests).To(BeEmpty())
@@ -81,11 +81,11 @@ var _ = Describe("HyperShift input watches", func() {
 		Entry("annotation malformed", "workers"))
 
 	DescribeTable("maps Routes through their original native HCP", func(ctx SpecContext, variant string) {
-		cp := &hypershiftv1.HostedControlPlane{ObjectMeta: metav1.ObjectMeta{
+		cp := &hypershiftv1.HostedControlPlane{
 			Namespace: "cp", Name: "cluster", UID: "original-hcp",
 			Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-		}}
-		route := &routev1.Route{ObjectMeta: metav1.ObjectMeta{Namespace: cp.Namespace, Name: "ignition-server"}}
+		}
+		route := &routev1.Route{Namespace: cp.Namespace, Name: "ignition-server"}
 		Expect(controllerutil.SetControllerReference(cp, route, hypershiftScheme())).To(Succeed())
 
 		switch variant {
@@ -104,7 +104,7 @@ var _ = Describe("HyperShift input watches", func() {
 
 		requests := r.hostedClusterForChild(ctx, route)
 		if variant == "current" {
-			Expect(requests).To(ConsistOf(ctrl.Request{NamespacedName: client.ObjectKey{Namespace: "hub", Name: "cluster"}}))
+			Expect(requests).To(ConsistOf(ctrl.Request{Namespace: "hub", Name: "cluster"}))
 		} else {
 			Expect(requests).To(BeEmpty())
 		}
@@ -121,7 +121,7 @@ var _ = Describe("HyperShift input watches", func() {
 		foreign.Namespace, foreign.UID = "other-hub", "foreign-cluster"
 		c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).WithObjects(hc, other, foreign).Build()
 		r := &HostedClusterReconciler{Client: c, APIReader: c}
-		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: name}}
+		secret := &corev1.Secret{Namespace: hc.Namespace, Name: name}
 		Expect(r.hostedClustersForSecret(ctx, secret)).To(ConsistOf(
 			ctrl.Request{NamespacedName: client.ObjectKeyFromObject(hc)}))
 	}, Entry("active encryption key", "active"), Entry("backup encryption key", "backup"),
@@ -136,14 +136,14 @@ var _ = Describe("HyperShift input watches", func() {
 		foreign := hc.DeepCopy()
 		foreign.Namespace, foreign.UID = "other-hub", "foreign-cluster"
 		pullSecret := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: hc.Spec.PullSecret.Name},
+			Namespace: hc.Namespace, Name: hc.Spec.PullSecret.Name,
 			Data: map[string][]byte{
 				corev1.DockerConfigJsonKey: []byte(`{"auths":{"first.invalid":{}}}`),
 			},
 		}
 		sshKey := &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: hc.Namespace, Name: hc.Spec.SSHKey.Name},
-			Data:       map[string][]byte{"id_rsa.pub": []byte("public key")},
+			Namespace: hc.Namespace, Name: hc.Spec.SSHKey.Name,
+			Data: map[string][]byte{"id_rsa.pub": []byte("public key")},
 		}
 		secret, destination, field := pullSecret, "pull-secret", corev1.DockerConfigJsonKey
 		values := []string{`{"auths":{"first.invalid":{}}}`, `{"auths":{"second.invalid":{}}}`}
@@ -187,8 +187,8 @@ var _ = Describe("HyperShift input watches", func() {
 	}, Entry("pull secret", false), Entry("SSH key", true))
 
 	DescribeTable("maps the original shared CA to its HostedCluster's pools", func(ctx SpecContext, variant string) {
-		pool := &hypershiftv1.NodePool{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "workers", UID: "pool"}}
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"}}
+		pool := &hypershiftv1.NodePool{Namespace: "hub", Name: "workers", UID: "pool"}
+		cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "cluster"}
 		objects := ignitionInputs(pool, cluster)
 		ca := objects[2].(*corev1.Secret)
 		other := pool.DeepCopy()
@@ -220,9 +220,9 @@ var _ = Describe("HyperShift input watches", func() {
 			Expect(requests).To(ConsistOf(ctrl.Request{NamespacedName: client.ObjectKeyFromObject(pool)}))
 
 			h := &HostedClusterReconciler{Client: c, APIReader: r.APIReader}
-			Expect(h.hostedClustersForSecret(ctx, ca)).To(ConsistOf(ctrl.Request{NamespacedName: client.ObjectKey{
+			Expect(h.hostedClustersForSecret(ctx, ca)).To(ConsistOf(ctrl.Request{
 				Namespace: "hub", Name: "cluster",
-			}}))
+			}))
 		} else {
 			Expect(requests).To(BeEmpty())
 		}
@@ -230,8 +230,8 @@ var _ = Describe("HyperShift input watches", func() {
 		Entry("other owner version", "version"), Entry("unrelated Secret", "unrelated"))
 
 	It("recovers a CA event when its HCP reaches the cache later", func(ctx SpecContext) {
-		pool := &hypershiftv1.NodePool{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "workers", UID: "pool"}}
-		cluster := &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "cluster", UID: "cluster"}}
+		pool := &hypershiftv1.NodePool{Namespace: "hub", Name: "workers", UID: "pool"}
+		cluster := &capiv1.Cluster{Namespace: "cp", Name: "cluster", UID: "cluster"}
 		objects := ignitionInputs(pool, cluster)
 		c := fake.NewClientBuilder().WithScheme(hypershiftScheme()).WithObjects(objects[0], objects[2], pool).Build()
 		r := &NodePoolReconciler{
@@ -252,11 +252,11 @@ var _ = Describe("HyperShift input watches", func() {
 	})
 
 	DescribeTable("maps ignition Services through their original HCP", func(ctx SpecContext, variant string) {
-		cp := &hypershiftv1.HostedControlPlane{ObjectMeta: metav1.ObjectMeta{
+		cp := &hypershiftv1.HostedControlPlane{
 			Namespace: "cp", Name: "cluster", UID: "original",
 			Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-		}}
-		service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: cp.Namespace, Name: "ignition-server-proxy"}}
+		}
+		service := &corev1.Service{Namespace: cp.Namespace, Name: "ignition-server-proxy"}
 		Expect(controllerutil.SetControllerReference(cp, service, hypershiftScheme())).To(Succeed())
 
 		switch variant {
@@ -279,7 +279,7 @@ var _ = Describe("HyperShift input watches", func() {
 
 		requests := r.hostedClusterForChild(ctx, service)
 		if variant == "current" {
-			Expect(requests).To(ConsistOf(ctrl.Request{NamespacedName: client.ObjectKey{Namespace: "hub", Name: "cluster"}}))
+			Expect(requests).To(ConsistOf(ctrl.Request{Namespace: "hub", Name: "cluster"}))
 		} else {
 			Expect(requests).To(BeEmpty())
 		}
@@ -288,11 +288,11 @@ var _ = Describe("HyperShift input watches", func() {
 
 	It("maps a deleted NodePool from the event without a live API object", func(ctx SpecContext) {
 		pool := &hypershiftv1.NodePool{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "workers"},
-			Spec:       hypershiftv1.NodePoolSpec{ClusterName: "cluster"},
+			Namespace: "hub", Name: "workers",
+			Spec: hypershiftv1.NodePoolSpec{ClusterName: "cluster"},
 		}
 		Expect(hostedClusterForPool(ctx, pool)).To(ConsistOf(ctrl.Request{
-			NamespacedName: client.ObjectKey{Namespace: "hub", Name: "cluster"},
+			Namespace: "hub", Name: "cluster",
 		}))
 	})
 })

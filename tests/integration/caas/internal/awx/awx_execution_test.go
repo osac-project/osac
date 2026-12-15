@@ -26,7 +26,7 @@ var _ = Describe("Observed AWX execution evidence", func() {
 		job = testAWXJob(7, "successful", "uid", "osac", "tenant", createPlaybook)
 		job.ProjectID, job.ExecutionEnvironmentID, job.InstanceGroupID, job.SCMRevision = 1, 2, 3, "commit"
 		pod = corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: "execution", UID: "pod-uid"},
+			Name: "execution", UID: "pod-uid",
 			Spec: corev1.PodSpec{
 				NodeName:           "node",
 				ServiceAccountName: "osac-sa",

@@ -47,9 +47,9 @@ func capagentScheme() *runtime.Scheme {
 var _ = Describe("Agent installation record ownership", func() {
 	It("ignores a replacement Cluster before resolving its control plane", func(ctx SpecContext) {
 		_, _, cluster, _ := agentMachineRecoveryInputs()
-		infra := &agentv1.AgentCluster{ObjectMeta: metav1.ObjectMeta{
+		infra := &agentv1.AgentCluster{
 			Namespace: cluster.Namespace, Name: "infrastructure", UID: "infra",
-		}}
+		}
 		Expect(controllerutil.SetControllerReference(cluster, infra, capagentScheme())).To(Succeed())
 		cluster.UID = "replacement-cluster"
 		cluster.Spec.ControlPlaneRef.Namespace = "other"
@@ -67,16 +67,16 @@ var _ = Describe("Agent installation record ownership", func() {
 
 	DescribeTable("checks original parent scope before AgentCluster deletion", func(ctx SpecContext, variant string) {
 		_, _, cluster, cp := agentMachineRecoveryInputs()
-		infra := &agentv1.AgentCluster{ObjectMeta: metav1.ObjectMeta{
+		infra := &agentv1.AgentCluster{
 			Namespace: cluster.Namespace, Name: "infrastructure", UID: "infra",
 			DeletionTimestamp: new(metav1.Now()),
 			Finalizers:        []string{agentClusterFinalizer, "foreign.example/retain"},
 			Annotations:       map[string]string{capiv1.PausedAnnotation: "true"},
-		}}
+		}
 		Expect(controllerutil.SetControllerReference(cluster, infra, capagentScheme())).To(Succeed())
-		deployment := &hivev1.ClusterDeployment{ObjectMeta: metav1.ObjectMeta{
+		deployment := &hivev1.ClusterDeployment{
 			Namespace: infra.Namespace, Name: "recorded", UID: "deployment",
-		}}
+		}
 		Expect(controllerutil.SetOwnerReference(infra, deployment, capagentScheme())).To(Succeed())
 		infra.Status.ClusterDeploymentRef = agentv1.ClusterDeploymentReference{
 			Namespace: deployment.Namespace, Name: deployment.Name,
@@ -183,9 +183,9 @@ var _ = Describe("Agent installation record ownership", func() {
 			_, _, cluster, cp := agentMachineRecoveryInputs()
 			cp.Spec.DNS.BaseDomain = "example.invalid"
 			cp.Status.KubeConfig = &hypershiftv1.KubeconfigSecretRef{Name: "access"}
-			infra := &agentv1.AgentCluster{ObjectMeta: metav1.ObjectMeta{
+			infra := &agentv1.AgentCluster{
 				Namespace: "cp", Name: "cluster", UID: "agent-cluster",
-			}}
+			}
 			Expect(controllerutil.SetControllerReference(cluster, infra, capagentScheme())).To(Succeed())
 			// Model API-assigned identities so each owner link uses a stored resource UID.
 			created := 0
@@ -252,20 +252,20 @@ var _ = Describe("Agent installation record ownership", func() {
 
 		_, _, cluster, cp := agentMachineRecoveryInputs()
 		cp.Status.KubeConfig = &hypershiftv1.KubeconfigSecretRef{Name: "access"}
-		infra := &agentv1.AgentCluster{ObjectMeta: metav1.ObjectMeta{
+		infra := &agentv1.AgentCluster{
 			Namespace: cluster.Namespace, Name: "infrastructure", UID: "agent-cluster",
-		}}
+		}
 		Expect(controllerutil.SetControllerReference(cluster, infra, capagentScheme())).To(Succeed())
 
-		deployment := &hivev1.ClusterDeployment{ObjectMeta: metav1.ObjectMeta{
+		deployment := &hivev1.ClusterDeployment{
 			Namespace: infra.Namespace, Name: "recorded-deployment", UID: "deployment",
 			Labels: map[string]string{"agentClusterRef": infra.Name},
-		}}
+		}
 		Expect(controllerutil.SetOwnerReference(infra, deployment, capagentScheme())).To(Succeed())
-		unrelated := &hivev1.ClusterDeployment{ObjectMeta: metav1.ObjectMeta{
+		unrelated := &hivev1.ClusterDeployment{
 			Namespace: infra.Namespace, Name: infra.Name, UID: "unrelated",
 			Labels: map[string]string{"agentClusterRef": "other"},
-		}}
+		}
 		c := fake.NewClientBuilder().WithScheme(capagentScheme()).WithObjects(cluster, cp, infra, deployment, unrelated).
 			WithStatusSubresource(infra).Build()
 		r := &AgentClusterReconciler{Client: c, APIReader: c, Scope: kube.Scope{AgentNamespaces: []string{"hub"}}}
@@ -332,9 +332,9 @@ var _ = Describe("Agent installation record ownership", func() {
 		func(ctx SpecContext) {
 			_, _, cluster, cp := agentMachineRecoveryInputs()
 			cp.Status.KubeConfig = &hypershiftv1.KubeconfigSecretRef{Name: "access"}
-			infra := &agentv1.AgentCluster{ObjectMeta: metav1.ObjectMeta{
+			infra := &agentv1.AgentCluster{
 				Namespace: cluster.Namespace, Name: "infrastructure", UID: "agent-cluster",
-			}}
+			}
 			Expect(controllerutil.SetControllerReference(cluster, infra, capagentScheme())).To(Succeed())
 
 			failure := errors.New("installation creation interrupted")
@@ -379,9 +379,9 @@ var _ = Describe("Agent installation record ownership", func() {
 
 	It("releases an unlabelled AgentCluster after adding its finalizer", func(ctx SpecContext) {
 		_, _, cluster, cp := agentMachineRecoveryInputs()
-		infra := &agentv1.AgentCluster{ObjectMeta: metav1.ObjectMeta{
+		infra := &agentv1.AgentCluster{
 			Namespace: "cp", Name: "cluster", UID: "agent-cluster",
-		}}
+		}
 		Expect(controllerutil.SetControllerReference(cluster, infra, capagentScheme())).To(Succeed())
 		c := fake.NewClientBuilder().WithScheme(capagentScheme()).WithObjects(cluster, cp, infra).Build()
 		r := &AgentClusterReconciler{Client: c, APIReader: c, Scope: kube.Scope{AgentNamespaces: []string{"hub"}}}
@@ -405,9 +405,9 @@ var _ = Describe("Agent installation record ownership", func() {
 	DescribeTable("orphaning a paused AgentCluster before removing its finalizer", func(ctx SpecContext, variant string) {
 		owned := variant != "previous"
 		_, _, cluster, cp := agentMachineRecoveryInputs()
-		infra := &agentv1.AgentCluster{ObjectMeta: metav1.ObjectMeta{
+		infra := &agentv1.AgentCluster{
 			Namespace: "cp", Name: "cluster", UID: "agent-cluster",
-		}}
+		}
 		Expect(controllerutil.SetControllerReference(cluster, infra, capagentScheme())).To(Succeed())
 
 		owner := infra.DeepCopy()
@@ -415,9 +415,9 @@ var _ = Describe("Agent installation record ownership", func() {
 			owner.UID = "previous-agent-cluster"
 		}
 
-		deployment := &hivev1.ClusterDeployment{ObjectMeta: metav1.ObjectMeta{
+		deployment := &hivev1.ClusterDeployment{
 			Namespace: infra.Namespace, Name: "recorded-deployment",
-		}}
+		}
 		infra.Status.ClusterDeploymentRef = agentv1.ClusterDeploymentReference{
 			Namespace: deployment.Namespace,
 			Name:      deployment.Name,

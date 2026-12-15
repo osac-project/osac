@@ -182,10 +182,8 @@ var _ = Describe("AWX job observation", func() {
 
 	It("captures worker Pods through the dedicated watch client and stops its watch on Close", func(ctx SpecContext) {
 		pod := &corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: "execution", Namespace: "osac", UID: "execution",
-				Labels: map[string]string{"ansible-awx-job-id": "7"},
-			},
+			Name: "execution", Namespace: "osac", UID: "execution",
+			Labels: map[string]string{"ansible-awx-job-id": "7"},
 			Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "worker", ImageID: "retained-image"}}},
 		}
 		events := watch.NewRaceFreeFake()
@@ -417,7 +415,7 @@ var _ = Describe("AWX job observation", func() {
 			environment := &harness.Environment{
 				Namespace: "osac",
 				Kube: kubefake.NewClientset(&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "caas-it-configuration", Namespace: "osac"},
+					Name: "caas-it-configuration", Namespace: "osac",
 					Data: map[string]string{
 						"projectURL":    "https://example.com/osac.git",
 						"projectCommit": commit,

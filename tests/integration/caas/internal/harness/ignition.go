@@ -31,7 +31,7 @@ func CreateIgnition(
 	}
 
 	return kube.CoreV1().ConfigMaps(namespace).Create(ctx, &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: ignitionFixtureName, Namespace: namespace}, Data: data,
+		Name: ignitionFixtureName, Namespace: namespace, Data: data,
 	}, metav1.CreateOptions{})
 }
 

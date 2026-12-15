@@ -49,33 +49,33 @@ var _ = Describe("Native component response inputs", func() {
 				ID: "case-b", Profile: Normal, DiscoveryURL: "http://ignition.release.svc/p2/ignition.json",
 				Roots: map[string]types.UID{infraEnvRoot: "infra-b", hostedClusterRoot: "hc-b", clusterRoot: "cluster-b"},
 			}
-			settings = &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "settings", Name: SettingsName}}
+			settings = &corev1.ConfigMap{Namespace: "settings", Name: SettingsName}
 			Expect(setCase(settings, "case-a", a)).To(Succeed())
 			Expect(setCase(settings, "case-b", b)).To(Succeed())
 			foreign := settings.DeepCopy()
 			foreign.Namespace = "other"
 			hc = &hypershiftv1.HostedCluster{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "cluster", UID: "hc-a"},
-				Spec:       hypershiftv1.HostedClusterSpec{InfraID: "cluster-infrastructure"},
+				Namespace: "hub", Name: "cluster", UID: "hc-a",
+				Spec: hypershiftv1.HostedClusterSpec{InfraID: "cluster-infrastructure"},
 			}
-			cluster = &capiv1.Cluster{ObjectMeta: metav1.ObjectMeta{
+			cluster = &capiv1.Cluster{
 				Namespace: "hub-cluster", Name: "cluster-infrastructure", UID: "cluster",
 				Annotations: map[string]string{kube.HostedClusterAnnotation: "hub/cluster"},
-			}}
+			}
 
-			cp = &hypershiftv1.HostedControlPlane{ObjectMeta: metav1.ObjectMeta{
+			cp = &hypershiftv1.HostedControlPlane{
 				Namespace: "hub-cluster",
 				Name:      "control-plane",
 				OwnerReferences: []metav1.OwnerReference{
 					*metav1.NewControllerRef(cluster, capiv1.GroupVersion.WithKind("Cluster")),
 				},
-			}}
+			}
 			cluster.Spec.ControlPlaneRef = &corev1.ObjectReference{
 				APIVersion: hypershiftv1.GroupVersion.String(), Kind: "HostedControlPlane",
 				Namespace: cp.Namespace, Name: cp.Name,
 			}
 
-			infra = &assistedv1.InfraEnv{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "discovery", UID: "infra-a"}}
+			infra = &assistedv1.InfraEnv{Namespace: "hub", Name: "discovery", UID: "infra-a"}
 			other = infra.DeepCopy()
 			other.SetUID("infra-b")
 
@@ -342,10 +342,10 @@ var _ = Describe("Native component response inputs", func() {
 		)
 
 		BeforeEach(func(ctx SpecContext) {
-			store := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+			store := &corev1.ConfigMap{
 				Namespace: "settings", Name: SettingsName, UID: "original-store",
 				Annotations: map[string]string{"foreign.example/metadata": "retained"},
-			}}
+			}
 			c = settingsClient(store)
 			first = &Scenario{Client: c, Namespace: "settings", Name: "case-a"}
 			second = &Scenario{Client: c, Namespace: "settings", Name: "case-b"}
@@ -631,7 +631,7 @@ var _ = Describe("Native component response inputs", func() {
 		)
 
 		BeforeEach(func() {
-			infra = &assistedv1.InfraEnv{ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "discovery", UID: "infra"}}
+			infra = &assistedv1.InfraEnv{Namespace: "hub", Name: "discovery", UID: "infra"}
 
 			c = fake.NewClientBuilder().Build()
 			responses = Responses{Reader: c, Namespace: "settings"}
@@ -655,8 +655,8 @@ var _ = Describe("Native component response inputs", func() {
 
 		DescribeTable("rejects invalid settings without assuming normal progress", func(ctx SpecContext, data string) {
 			settings := &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{Name: SettingsName, Namespace: "settings"},
-				Data:       map[string]string{"case": data},
+				Name: SettingsName, Namespace: "settings",
+				Data: map[string]string{"case": data},
 			}
 			Expect(c.Create(ctx, settings)).To(Succeed())
 			_, err := responses.Installation(ctx, infra)
@@ -668,7 +668,7 @@ var _ = Describe("Native component response inputs", func() {
 		)
 
 		It("rejects ambiguous bindings even when either binding is valid on its own", func(ctx SpecContext) {
-			settings := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: SettingsName, Namespace: "settings"}}
+			settings := &corev1.ConfigMap{Name: SettingsName, Namespace: "settings"}
 			entry := caseSettings{ID: "case", Profile: Normal, Roots: map[string]types.UID{infraEnvRoot: "infra"}}
 			Expect(setCase(settings, "case", entry)).To(Succeed())
 			Expect(c.Create(ctx, settings)).To(Succeed())

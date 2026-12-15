@@ -9,7 +9,6 @@ import (
 	installv1 "github.com/openshift/assisted-service/api/hiveextension/v1beta1"
 	assistedv1 "github.com/openshift/assisted-service/api/v1beta1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -20,11 +19,11 @@ var _ = DescribeTable("Mapping installation events to Agents", func(ctx SpecCont
 	By("preparing Agents whose deployment names or namespaces differ")
 
 	installation := &installv1.AgentClusterInstall{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "control-plane", Name: "installation"},
-		Spec:       installv1.AgentClusterInstallSpec{ClusterDeploymentRef: corev1.LocalObjectReference{Name: reference}},
+		Namespace: "control-plane", Name: "installation",
+		Spec: installv1.AgentClusterInstallSpec{ClusterDeploymentRef: corev1.LocalObjectReference{Name: reference}},
 	}
 	agent := &assistedv1.Agent{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "hub", Name: "target"},
+		Namespace: "hub", Name: "target",
 		Spec: assistedv1.AgentSpec{
 			ClusterDeploymentName: &assistedv1.ClusterReference{Name: "deployment", Namespace: "control-plane"},
 		},
@@ -55,8 +54,8 @@ var _ = DescribeTable("Mapping installation events to Agents", func(ctx SpecCont
 
 var _ = DescribeTable("Mapping installation events to deployments", func(ctx SpecContext, name string) {
 	installation := &installv1.AgentClusterInstall{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "control-plane", Name: "installation"},
-		Spec:       installv1.AgentClusterInstallSpec{ClusterDeploymentRef: corev1.LocalObjectReference{Name: name}},
+		Namespace: "control-plane", Name: "installation",
+		Spec: installv1.AgentClusterInstallSpec{ClusterDeploymentRef: corev1.LocalObjectReference{Name: name}},
 	}
 	requests := deploymentForInstallation(ctx, installation)
 	if name == "" {

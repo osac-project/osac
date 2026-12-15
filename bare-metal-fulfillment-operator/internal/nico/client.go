@@ -29,7 +29,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"net/http"
 	"net/url"
@@ -190,6 +189,7 @@ type Client struct {
 	http        *http.Client
 	cfg         Config
 	machineAPI  *sdk.MachineAPIService
+	trayAPI     *sdk.TrayAPIService
 	instanceAPI *sdk.InstanceAPIService
 	providerAPI *sdk.InfrastructureProviderAPIService
 
@@ -260,6 +260,7 @@ func New(cfg Config) (*Client, error) {
 		http:        httpClient,
 		cfg:         cfg,
 		machineAPI:  api.MachineAPI,
+		trayAPI:     api.TrayAPI,
 		instanceAPI: api.InstanceAPI,
 		providerAPI: api.InfrastructureProviderAPI,
 	}, nil
@@ -309,12 +310,14 @@ func (c *Client) FindReadyMachine(ctx context.Context, siteID, instanceTypeID st
 func (c *Client) listMachines(ctx context.Context, siteID, instanceTypeID string, page int) ([]Machine, *http.Response, error) {
 	sdkMachines, resp, err := doGET(ctx, c, func(ctx context.Context) ([]sdk.Machine, *http.Response, error) {
 		request := c.machineAPI.GetAllMachine(ctx, c.org).
-			InstanceTypeId(instanceTypeID).
-			Status(MachineStatusReady).
+			Status([]string{MachineStatusReady}).
 			IsMissingOnSite(false).
 			OrderBy("ID_ASC").
 			PageNumber(int32(page)).
 			PageSize(int32(DefaultPageSize))
+		if instanceTypeID != "" {
+			request = request.InstanceTypeId([]string{instanceTypeID})
+		}
 		if siteID != "" {
 			request = request.SiteId(siteID).HasInstance(false)
 		}
@@ -422,10 +425,10 @@ func (c *Client) CurrentInfrastructureProvider(ctx context.Context) (*Infrastruc
 	if err != nil {
 		return nil, err
 	}
-	if provider == nil || provider.Org == nil || *provider.Org == "" {
+	if provider == nil || provider.Org == "" {
 		return nil, errors.New("nico infrastructure provider response was empty")
 	}
-	resolved := &InfrastructureProvider{ID: valueOrZero(provider.Id), Org: *provider.Org}
+	resolved := &InfrastructureProvider{ID: provider.Id, Org: provider.Org}
 	c.mu.Lock()
 	c.provider = resolved
 	c.mu.Unlock()
@@ -457,24 +460,9 @@ func (c *Client) MachinePowerControl(ctx context.Context, providerOrg, machineID
 	return nil
 }
 
-// trayPower is the subset of the documented tray power payload that the
-// adapter reads. The endpoint separates the live hardware observation
-// (actual) from the stored host policy (desired) and outstanding work.
-type trayPower struct {
-	Actual struct {
-		State *string `json:"state"`
-		Error *string `json:"error"`
-	} `json:"actual"`
-}
-
 // GetTrayPower returns the observed power state of the tray hosting the
-// Machine's controller hardware. The controller machine ID is the tray
-// component ID the endpoint accepts.
-//
-// The generated SDK exposes the tray power write (PATCH) but not the read
-// (GET), so the read is a direct request to the documented endpoint:
-//
-//	GET /v2/org/{org}/nico/tray/{componentId}/power?siteId={siteId}
+// Machine's controller hardware, read from the tray power endpoint. The
+// controller machine ID is the tray component ID; the site is required.
 func (c *Client) GetTrayPower(ctx context.Context, providerOrg, controllerMachineID, siteID string) (string, error) {
 	if controllerMachineID == "" {
 		return "", errors.New("controller machine id is required")
@@ -485,58 +473,19 @@ func (c *Client) GetTrayPower(ctx context.Context, providerOrg, controllerMachin
 	if siteID == "" {
 		return "", errors.New("site id is required")
 	}
-	power, _, err := doGET(ctx, c, func(ctx context.Context) (*trayPower, *http.Response, error) {
-		return c.getTrayPower(ctx, providerOrg, controllerMachineID, siteID)
+	power, _, err := doGET(ctx, c, func(ctx context.Context) (*sdk.TrayPowerState, *http.Response, error) {
+		return c.trayAPI.GetTrayPowerState(ctx, providerOrg, controllerMachineID).SiteId(siteID).Execute()
 	})
 	if err != nil {
 		return "", err
 	}
-	if power == nil || power.Actual.State == nil {
-		if power != nil && power.Actual.Error != nil {
-			return "", fmt.Errorf("nico tray power read failed: %s", *power.Actual.Error)
-		}
-		return "", errors.New("nico tray power response reported no state")
+	if state := power.Actual.State.Get(); state != nil {
+		return *state, nil
 	}
-	return *power.Actual.State, nil
-}
-
-// getTrayPower performs one request against the tray power endpoint. The
-// caller supplies the OIDC token through sdk.ContextAccessToken so the shared
-// retry and token-refresh helpers apply.
-func (c *Client) getTrayPower(ctx context.Context, providerOrg, trayID, siteID string) (*trayPower, *http.Response, error) {
-	endpoint := strings.TrimRight(c.cfg.URL, "/") +
-		"/v2/org/" + url.PathEscape(providerOrg) +
-		"/nico/tray/" + url.PathEscape(trayID) + "/power"
-	query := url.Values{}
-	query.Set("siteId", siteID)
-	endpoint += "?" + query.Encode()
-
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, nil, err
+	if readErr := power.Actual.Error.Get(); readErr != nil {
+		return "", fmt.Errorf("nico tray power read failed: %s", *readErr)
 	}
-	request.Header.Set("Accept", "application/json")
-	if token, ok := ctx.Value(sdk.ContextAccessToken).(string); ok && token != "" {
-		request.Header.Set("Authorization", "Bearer "+token)
-	}
-
-	response, err := c.http.Do(request)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer func() { _ = response.Body.Close() }()
-	body, err := io.ReadAll(response.Body)
-	if err != nil {
-		return nil, response, err
-	}
-	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
-		return nil, response, decodeAPIError(response.StatusCode, body)
-	}
-	var power trayPower
-	if err := json.Unmarshal(body, &power); err != nil {
-		return nil, response, fmt.Errorf("decoding nico tray power response: %w", err)
-	}
-	return &power, response, nil
+	return "", errors.New("nico tray power response reported no state")
 }
 
 // GetInstance returns the Instance in the tenant org.
@@ -556,10 +505,8 @@ func (c *Client) GetInstance(ctx context.Context, tenantOrg, instanceID string) 
 	if instance == nil {
 		return nil, errors.New("nico instance response was empty")
 	}
-	result := Instance{ID: valueOrZero(instance.Id), Labels: instance.Labels}
-	if instance.Status != nil {
-		result.Status = string(*instance.Status)
-	}
+	result := Instance{ID: instance.Id, Labels: instance.Labels}
+	result.Status = string(instance.Status)
 	if machineID := instance.MachineId.Get(); machineID != nil {
 		result.MachineID = *machineID
 	}
@@ -726,24 +673,26 @@ func machineFromSDK(m *sdk.Machine) Machine {
 		return Machine{}
 	}
 	machine := Machine{
-		ID:                       valueOrZero(m.Id),
-		SiteID:                   valueOrZero(m.SiteId),
-		InstanceTypeID:           valueOrZero(m.InstanceTypeId.Get()),
-		InstanceID:               m.InstanceId.Get(),
-		TenantID:                 m.TenantId.Get(),
-		SerialNumber:             valueOrZero(m.SerialNumber.Get()),
-		Labels:                   m.Labels,
-		ControllerMachineID:      m.ControllerMachineId,
-		InfrastructureProviderID: m.InfrastructureProviderId,
+		ID:             m.Id,
+		SiteID:         m.SiteId,
+		InstanceTypeID: valueOrZero(m.InstanceTypeId.Get()),
+		InstanceID:     m.InstanceId.Get(),
+		TenantID:       m.TenantId.Get(),
+		SerialNumber:   valueOrZero(m.SerialNumber.Get()),
+		Labels:         m.Labels,
 	}
-	if m.Status != nil {
-		machine.Status = string(*m.Status)
+	if m.ControllerMachineId != "" {
+		machine.ControllerMachineID = &m.ControllerMachineId
 	}
+	if m.InfrastructureProviderId != "" {
+		machine.InfrastructureProviderID = &m.InfrastructureProviderId
+	}
+	machine.Status = string(m.Status)
 	for _, iface := range m.MachineInterfaces {
 		machine.MachineInterfaces = append(machine.MachineInterfaces, MachineInterface{
 			MACAddress: valueOrZero(iface.MacAddress.Get()),
 			Hostname:   valueOrZero(iface.Hostname.Get()),
-			IsPrimary:  iface.IsPrimary != nil && *iface.IsPrimary,
+			IsPrimary:  iface.IsPrimary,
 		})
 	}
 	if m.Metadata != nil {

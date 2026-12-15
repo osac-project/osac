@@ -9,9 +9,12 @@ import {
 
 import BillingStepStatusAlert from './BillingStepStatusAlert';
 import LinkBillingAccountFields from './LinkBillingAccountFields';
-import { useListResource } from '../../../../api/use-resource';
+import { useListAllResources, useListResource } from '../../../../api/use-resource';
 import { useTranslation } from '../../../../hooks/useTranslation';
-import { billingAccountSelectOptions } from '../../../Billing/Assignments/billingAssignment';
+import {
+  BILLING_ASSIGNMENT_CURRENT_LIST_FILTER,
+  billingAccountSelectOptions,
+} from '../../../Billing/Assignments/billingAssignment';
 import {
   BILLING_ACCOUNT_LIST_FILTER,
   billingAccountDisplayName,
@@ -53,12 +56,10 @@ const TenantBillingStep = ({
     { filter: BILLING_ACCOUNT_LIST_FILTER },
     { enabled: shouldLoadAccounts },
   );
-  const assignmentsQuery = useListResource(
+  const assignmentsQuery = useListAllResources(
     TenantBillingAssignments,
-    {},
-    {
-      enabled: shouldLoadAccounts,
-    },
+    BILLING_ASSIGNMENT_CURRENT_LIST_FILTER,
+    { enabled: shouldLoadAccounts },
   );
 
   const renderExternalBillingIdField = (helperText?: string) => (
@@ -113,14 +114,26 @@ const TenantBillingStep = ({
 
   const selectedChoice = mode === 'available' ? values.billingChoice : 'later';
   const isLinking = selectedChoice === 'link';
-  const choices = mode === 'available' ? (['link', 'later'] as const) : (['later'] as const);
+  // A current assignment already covers billing and cannot be removed here.
+  const choices =
+    mode === 'available'
+      ? currentAssignment
+        ? (['link'] as const)
+        : (['link', 'later'] as const)
+      : (['later'] as const);
   const choiceOptions = choices.map((choice) => {
     const isLink = choice === 'link';
     return {
       value: choice,
-      title: isLink ? t('Link a billing account now') : t('Set up billing later'),
+      title: isLink
+        ? currentAssignment
+          ? t('Keep or change the billing account')
+          : t('Link a billing account now')
+        : t('Set up billing later'),
       description: isLink
-        ? t('Recommended when the account is already available on a billing platform.')
+        ? currentAssignment
+          ? t('Keep the current account or replace it with a different one.')
+          : t('Recommended when the account is already available on a billing platform.')
         : isEdit
           ? t('Save without billing now and link an account later.')
           : t('Register without billing now and link an account from tenant details later.'),

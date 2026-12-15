@@ -15,6 +15,7 @@ import {
 import { getErrorMessage } from '../../../utils/error';
 import {
   type BillingListRefetchResult,
+  assignmentChangedMessage,
   assignmentSelectionMessage,
   assignmentUpdateObject,
   createAssignmentAfterRevalidation,
@@ -22,7 +23,6 @@ import {
   isCurrentAssignment,
   refetchBillingLists,
 } from '../../Billing/Assignments/billingAssignment';
-import type { TenantBillingCreationWarningData } from '../DetailsPage/TenantBillingCreationWarning';
 import { TENANTS_LIST_PATH, tenantDetailsPath } from '../routes';
 import { currentTenantAssignment } from '../tenantBilling';
 import { buildTenantCreatePayload, buildTenantUpdatePayload } from './payload';
@@ -39,6 +39,9 @@ interface BillingStepSignals {
   isError: boolean;
   error?: unknown;
 }
+
+const isPermissionDenied = (error: unknown) =>
+  error instanceof ConnectError && error.code === Code.PermissionDenied;
 
 export interface BillingStepModeInput {
   isEdit: boolean;
@@ -63,7 +66,7 @@ export const billingStepModeFor = ({
       return 'loading';
     }
     if (status.isError) {
-      return 'assignment-error';
+      return isPermissionDenied(status.error) ? 'permission-denied' : 'assignment-error';
     }
     if (providerState === BillingProviderState.NOT_CONFIGURED) {
       return 'legacy';
@@ -92,9 +95,7 @@ export const billingStepModeFor = ({
     return 'loading';
   }
   if (status.isError) {
-    return status.error instanceof ConnectError && status.error.code === Code.PermissionDenied
-      ? 'permission-denied'
-      : 'status-error';
+    return isPermissionDenied(status.error) ? 'permission-denied' : 'status-error';
   }
   if (providerState === BillingProviderState.AVAILABLE) {
     return 'available';
@@ -110,6 +111,13 @@ export const billingValidationModeFor = (
   mode: TenantBillingStepMode,
 ): TenantBillingValidationMode =>
   mode === 'available' ? 'configured' : mode === 'legacy' ? 'legacy' : 'later';
+
+/** The billing warning the tenant details page renders after a save. */
+export interface TenantBillingCreationWarningData {
+  state: 'pending' | 'failed';
+  message: string;
+  operation?: 'registered' | 'updated' | 'reassigned';
+}
 
 // Whether the API accepted the assignment write. Only a write that failed leaves the
 // manual billing ID to restore; a successful one may still carry a remediation warning.
@@ -243,6 +251,13 @@ const updateAssignmentForTenant = async (
     if (!fresh.ok) {
       return { state: 'failed', message: getErrorMessage(fresh.error) };
     }
+    // The refreshed assignment is the write target, so a missing one ends the save first.
+    const current = fresh.assignments.find(
+      (candidate) => candidate.id === assignment.id && isCurrentAssignment(candidate),
+    );
+    if (!current) {
+      return { state: 'failed', message: assignmentChangedMessage(deps.t) };
+    }
     const selectionMessage = assignmentSelectionMessage(
       fresh.accounts,
       fresh.assignments,
@@ -253,17 +268,6 @@ const updateAssignmentForTenant = async (
     );
     if (selectionMessage) {
       return { state: 'failed', message: selectionMessage };
-    }
-    const current = fresh.assignments.find(
-      (candidate) => candidate.id === assignment.id && isCurrentAssignment(candidate),
-    );
-    if (!current) {
-      return {
-        state: 'failed',
-        message: deps.t(
-          'The assignment changed while you were working. The lists have been refreshed; review the current assignment and try again.',
-        ),
-      };
     }
     const response = await deps.updateAssignment({
       object: assignmentUpdateObject(current, accountId),

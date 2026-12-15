@@ -12,10 +12,7 @@ import {
   StackItem,
 } from '@patternfly/react-core';
 
-import {
-  type TenantBillingAssignment,
-  TenantBillingAssignmentConnectionState,
-} from '@osac/types/private';
+import { type TenantBillingAssignment } from '@osac/types/private';
 
 import { useTranslation } from '../../../hooks/useTranslation';
 import { tenantBillingAssignmentStateLabel } from '../../Billing/billingAccount';
@@ -23,6 +20,8 @@ import { Timestamp } from '../../Primitives/Timestamp';
 
 interface TenantBillingReassignmentConfirmationProps {
   assignment: TenantBillingAssignment;
+  currentAccountName?: string;
+  replacementAccountName?: string;
   isSubmitting: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -30,15 +29,14 @@ interface TenantBillingReassignmentConfirmationProps {
 
 const TenantBillingReassignmentConfirmation = ({
   assignment,
+  currentAccountName,
+  replacementAccountName,
   isSubmitting,
   onCancel,
   onConfirm,
 }: TenantBillingReassignmentConfirmationProps) => {
   const { t } = useTranslation();
-  const stateLabel = tenantBillingAssignmentStateLabel(
-    assignment.status?.connectionState ?? TenantBillingAssignmentConnectionState.UNSPECIFIED,
-    t,
-  );
+  const stateLabel = tenantBillingAssignmentStateLabel(assignment.status?.connectionState, t);
 
   return (
     <Modal
@@ -46,6 +44,8 @@ const TenantBillingReassignmentConfirmation = ({
       isOpen
       onClose={isSubmitting ? undefined : onCancel}
       aria-labelledby="tenant-billing-reassignment-title"
+      aria-describedby="tenant-billing-reassignment-description"
+      elementToFocus="#tenant-billing-reassignment-cancel"
     >
       <ModalHeader
         title={t('Confirm billing account reassignment')}
@@ -53,11 +53,30 @@ const TenantBillingReassignmentConfirmation = ({
       />
       <ModalBody>
         <Stack hasGutter>
-          <StackItem>
+          <StackItem id="tenant-billing-reassignment-description">
             {t('The current billing interval closes and a new interval starts now.')}
           </StackItem>
           <StackItem>
             <DescriptionList isCompact>
+              {replacementAccountName && (
+                <DescriptionListGroup>
+                  <DescriptionListTerm>{t('Billing account')}</DescriptionListTerm>
+                  <DescriptionListDescription>
+                    {currentAccountName && (
+                      <>
+                        <span
+                          className="pf-v6-u-text-color-subtle"
+                          style={{ textDecoration: 'line-through' }}
+                        >
+                          {currentAccountName}
+                        </span>
+                        {' → '}
+                      </>
+                    )}
+                    <strong>{replacementAccountName}</strong>
+                  </DescriptionListDescription>
+                </DescriptionListGroup>
+              )}
               <DescriptionListGroup>
                 <DescriptionListTerm>{t('Effective interval')}</DescriptionListTerm>
                 <DescriptionListDescription>
@@ -87,7 +106,12 @@ const TenantBillingReassignmentConfirmation = ({
         >
           {t('Confirm reassignment')}
         </Button>
-        <Button variant="link" onClick={onCancel} isDisabled={isSubmitting}>
+        <Button
+          id="tenant-billing-reassignment-cancel"
+          variant="link"
+          onClick={onCancel}
+          isDisabled={isSubmitting}
+        >
           {t('Cancel')}
         </Button>
       </ModalFooter>

@@ -12,6 +12,7 @@ import {
 
 import {
   BILLING_ASSIGNMENT_CURRENT_LIST_FILTER,
+  assignmentChangedMessage,
   assignmentSelectionMessage,
   assignmentUpdateObject,
   billingAccountSelectOptions,
@@ -109,7 +110,7 @@ describe('assignmentNameForTenant', () => {
 });
 
 describe('billingAccountSelectOptions', () => {
-  it('shows only active accounts and disables linked accounts', () => {
+  it('shows only active accounts and marks linked accounts as aria-disabled', () => {
     const accounts = [
       account('account-a'),
       account('account-b'),
@@ -124,14 +125,28 @@ describe('billingAccountSelectOptions', () => {
         value: 'account-a',
         label: 'account-a',
         description: undefined,
-        isDisabled: false,
+        isAriaDisabled: false,
       },
       {
         value: 'account-b',
         label: 'account-b — Already linked',
         description: 'Already linked',
-        isDisabled: true,
+        isAriaDisabled: true,
       },
+    ]);
+  });
+
+  it('keeps the edited assignment current account selectable', () => {
+    const options = billingAccountSelectOptions(
+      [account('account-a'), account('account-b')],
+      [assignment('x', 'tenant-a', 'account-a'), assignment('y', 'tenant-b', 'account-a')],
+      t,
+      'x',
+    );
+
+    expect(options.map(({ value, isAriaDisabled }) => [value, isAriaDisabled])).toEqual([
+      ['account-a', false],
+      ['account-b', false],
     ]);
   });
 
@@ -144,7 +159,7 @@ describe('billingAccountSelectOptions', () => {
       'x',
     );
 
-    expect(options.map(({ value, isDisabled }) => [value, isDisabled])).toEqual([
+    expect(options.map(({ value, isAriaDisabled }) => [value, isAriaDisabled])).toEqual([
       ['account-a', false],
     ]);
   });
@@ -254,6 +269,14 @@ describe('hasPendingRemediation', () => {
   });
 });
 
+describe('assignmentChangedMessage', () => {
+  it('reports a vanished assignment with the one shared message', () => {
+    expect(assignmentChangedMessage(t)).toBe(
+      'The assignment changed while you were working. The lists have been refreshed; review the current assignment and try again.',
+    );
+  });
+});
+
 describe('assignmentSelectionMessage', () => {
   const freshAccounts = [
     account('account-a'),
@@ -317,7 +340,7 @@ describe('assignmentSelectionMessage', () => {
         t,
       ),
     ).toBe(
-      'This tenant already has a billing account. The list has been refreshed; use Reassign from the current assignment.',
+      'This tenant already has a billing account. The list has been refreshed; review the current assignment and try again.',
     );
   });
 

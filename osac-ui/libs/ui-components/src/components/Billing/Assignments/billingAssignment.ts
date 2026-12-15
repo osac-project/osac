@@ -73,7 +73,7 @@ export const billingAccountSelectOptions = (
       value: account.id,
       label: availability ? `${label} — ${availability}` : label,
       description: availability,
-      isDisabled:
+      isAriaDisabled:
         account.id !== currentAccountId &&
         !isBillingAccountSelectable(account.status?.state, alreadyLinked),
     };
@@ -166,6 +166,11 @@ export const assignmentUpdateObject = (assignment: TenantBillingAssignment, acco
   spec: { billingAccount: { id: accountId } },
 });
 
+export const assignmentChangedMessage = (t: TFunction) =>
+  t(
+    'The assignment changed while you were working. The lists have been refreshed; review the current assignment and try again.',
+  );
+
 export const assignmentSelectionMessage = (
   freshAccounts: BillingAccount[],
   freshAssignments: TenantBillingAssignment[],
@@ -180,9 +185,7 @@ export const assignmentSelectionMessage = (
       )
     : undefined;
   if (currentAssignmentId && !currentAssignment) {
-    return t(
-      'The assignment changed while you were working. The lists have been refreshed; review the current assignment and try again.',
-    );
+    return assignmentChangedMessage(t);
   }
 
   const account = freshAccounts.find((candidate) => candidate.id === accountId);
@@ -222,7 +225,7 @@ export const assignmentSelectionMessage = (
   );
   if (!currentAssignmentId && tenantAlreadyLinked) {
     return t(
-      'This tenant already has a billing account. The list has been refreshed; use Reassign from the current assignment.',
+      'This tenant already has a billing account. The list has been refreshed; review the current assignment and try again.',
     );
   }
   return undefined;

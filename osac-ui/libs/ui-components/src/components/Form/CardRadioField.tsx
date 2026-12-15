@@ -28,9 +28,6 @@ interface CardRadioFieldProps<T extends string = string> {
   fieldId: string;
   options: CardRadioFieldOption<T>[];
   selectedValue?: T;
-  isRequired?: boolean;
-  isDisabled?: boolean;
-  onSelect?: (value: T) => void;
 }
 
 const CardRadioField = <T extends string>({
@@ -40,9 +37,6 @@ const CardRadioField = <T extends string>({
   fieldId,
   options,
   selectedValue,
-  isRequired = false,
-  isDisabled = false,
-  onSelect,
 }: CardRadioFieldProps<T>) => {
   const [field, meta, helpers] = useField<T>(name);
   const showValidationErrors = useShowFieldValidationErrors();
@@ -51,11 +45,10 @@ const CardRadioField = <T extends string>({
 
   const handleSelect = (value: T) => {
     void helpers.setValue(value, true);
-    onSelect?.(value);
   };
 
   return (
-    <FormGroup label={label} fieldId={fieldId} isRequired={isRequired} role="radiogroup">
+    <FormGroup label={label} fieldId={fieldId} role="radiogroup">
       <Grid hasGutter>
         {options.map((option) => {
           const choiceId = `${fieldId}-${option.value}`;
@@ -63,7 +56,7 @@ const CardRadioField = <T extends string>({
 
           return (
             <GridItem key={option.value} md={6}>
-              <Card isSelectable isSelected={isSelected} isDisabled={isDisabled} isFullHeight>
+              <Card isSelectable isSelected={isSelected} isFullHeight>
                 <CardHeader
                   selectableActions={{
                     variant: 'single',

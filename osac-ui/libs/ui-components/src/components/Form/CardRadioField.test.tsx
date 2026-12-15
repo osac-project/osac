@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Formik } from 'formik';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import CardRadioField from './CardRadioField';
 
@@ -13,23 +13,22 @@ const options: { value: 'link' | 'later'; title: string; description: string }[]
 const renderCardRadioField = ({
   initialValue = 'link',
   selectedValue,
-  isDisabled = false,
   initialErrors,
   initialTouched,
-  onSelect,
+  validate,
 }: {
   initialValue?: 'link' | 'later' | '';
   selectedValue?: 'link' | 'later';
-  isDisabled?: boolean;
   initialErrors?: { choice?: string };
   initialTouched?: { choice?: boolean };
-  onSelect?: (value: 'link' | 'later') => void;
+  validate?: (values: { choice: string }) => { choice?: string };
 } = {}) => {
   render(
     <Formik
       initialValues={{ choice: initialValue }}
       initialErrors={initialErrors}
       initialTouched={initialTouched}
+      validate={validate}
       onSubmit={() => undefined}
     >
       {({ values }) => (
@@ -41,9 +40,6 @@ const renderCardRadioField = ({
             fieldId="billing-choice"
             options={options}
             selectedValue={selectedValue}
-            isRequired
-            isDisabled={isDisabled}
-            onSelect={onSelect}
           />
           <output aria-label="formik-value">{values.choice || '(empty)'}</output>
         </>
@@ -55,15 +51,13 @@ const renderCardRadioField = ({
 describe('CardRadioField', () => {
   it('updates Formik when an option is selected with the keyboard', async () => {
     const user = userEvent.setup();
-    const onSelect = vi.fn();
-    renderCardRadioField({ onSelect });
+    renderCardRadioField();
 
     await user.click(screen.getByRole('radio', { name: 'Link now' }));
     await user.keyboard('{ArrowRight}');
 
     expect(screen.getByRole('radio', { name: 'Set up later' })).toBeChecked();
     expect(screen.getByLabelText('formik-value')).toHaveTextContent('later');
-    expect(onSelect).toHaveBeenCalledWith('later');
   });
 
   it('uses selectedValue for display without changing the Formik value', () => {
@@ -71,18 +65,6 @@ describe('CardRadioField', () => {
 
     expect(screen.getByRole('radio', { name: 'Set up later' })).toBeChecked();
     expect(screen.getByRole('radio', { name: 'Link now' })).not.toBeChecked();
-    expect(screen.getByLabelText('formik-value')).toHaveTextContent('link');
-  });
-
-  it('disables every option and prevents selection', async () => {
-    const user = userEvent.setup();
-    renderCardRadioField({ isDisabled: true });
-
-    const laterOption = screen.getByRole('radio', { name: 'Set up later' });
-    expect(laterOption).toBeDisabled();
-
-    await user.click(laterOption);
-
     expect(screen.getByLabelText('formik-value')).toHaveTextContent('link');
   });
 
@@ -94,6 +76,22 @@ describe('CardRadioField', () => {
     });
 
     expect(screen.getByRole('radiogroup', { name: /Billing choice/ })).toBeInTheDocument();
+    expect(screen.getByText('Choose a billing option')).toBeInTheDocument();
+  });
+
+  it('shows the field error only after the field is blurred', async () => {
+    const user = userEvent.setup();
+    renderCardRadioField({
+      initialValue: '',
+      initialErrors: { choice: 'Choose a billing option' },
+      validate: () => ({ choice: 'Choose a billing option' }),
+    });
+
+    expect(screen.queryByText('Choose a billing option')).not.toBeInTheDocument();
+
+    screen.getByRole('radio', { name: 'Link now' }).focus();
+    await user.tab();
+
     expect(screen.getByText('Choose a billing option')).toBeInTheDocument();
   });
 });

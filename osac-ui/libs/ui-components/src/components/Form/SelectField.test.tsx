@@ -203,6 +203,46 @@ describe('SelectField', () => {
     expect(screen.queryByText('Kind is required')).not.toBeInTheDocument();
   });
 
+  it('keeps an aria-disabled option focusable and leaves the value unchanged when chosen', async () => {
+    const user = userEvent.setup();
+
+    render(
+      <Formik initialValues={{ kind: '' }} onSubmit={() => undefined}>
+        {({ values }) => (
+          <>
+            <SelectField
+              name="kind"
+              label="Kind"
+              fieldId="kind"
+              placeholder="Select a kind"
+              options={[
+                { value: 'small', label: 'Small' },
+                {
+                  value: 'large',
+                  label: 'Large',
+                  isAriaDisabled: true,
+                  description: 'Already linked',
+                },
+              ]}
+            />
+            <output aria-label="formik-value">{values.kind || '(empty)'}</output>
+          </>
+        )}
+      </Formik>,
+    );
+
+    await user.click(screen.getByLabelText(/^Kind/));
+    const option = screen.getByRole('option', { name: /Large/ });
+    expect(option).toHaveAttribute('aria-disabled', 'true');
+    expect(option).not.toBeDisabled();
+
+    option.focus();
+    expect(option).toHaveFocus();
+
+    await user.click(option);
+    expect(screen.getByLabelText('formik-value')).toHaveTextContent('(empty)');
+  });
+
   it('leaves menu scrolling off by default and applies the optional scroll settings', async () => {
     const user = userEvent.setup();
 

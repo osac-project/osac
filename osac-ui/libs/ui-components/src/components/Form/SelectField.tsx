@@ -26,6 +26,8 @@ export interface SelectFieldOption {
   value: string | number;
   label: string;
   isDisabled?: boolean;
+  /** Rendered disabled but still reachable and announced, unlike a native disabled option. */
+  isAriaDisabled?: boolean;
   description?: React.ReactNode;
 }
 
@@ -154,6 +156,7 @@ export const SelectField = ({
               key={option.value}
               value={option.value}
               isDisabled={option.isDisabled}
+              isAriaDisabled={option.isAriaDisabled}
               description={option.description}
             >
               {option.label}

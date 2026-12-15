@@ -43,7 +43,7 @@ export const OSACWizardFooter = ({
   errorTitle,
 }: OSACWizardFooterProps) => {
   const { t } = useTranslation();
-  const { activeStep, goToStepByIndex, steps } = useWizardContext();
+  const { activeStep, goToStepByIndex, mainWrapperRef, setStep, steps } = useWizardContext();
   const { submitForm, validateForm, isSubmitting, dirty } = useFormikContext();
   const { setShowErrors } = useFieldValidation();
   const [validationAlert, setValidationAlert] = useState(false);
@@ -83,10 +83,14 @@ export const OSACWizardFooter = ({
         setShowErrors(true);
         if (invalidStep) {
           keepValidationFeedbackRef.current = true;
+          setStep({ id: invalidStep.id, status: 'error' });
           goToStepByIndex(invalidStep.index);
+          // goToStepByIndex, unlike goToNextStep/goToPrevStep, does not move focus.
+          setTimeout(() => mainWrapperRef.current?.focus(), 0);
         }
         return;
       }
+      steps.forEach((step) => setStep({ id: step.id, status: 'default' }));
       await submitForm();
       return;
     }
@@ -99,6 +103,7 @@ export const OSACWizardFooter = ({
     }
     setValidationAlert(false);
     setShowErrors(false);
+    setStep({ id: activeStep.id, status: 'default' });
     goToStepByIndex(stepIndex + 1);
   }, [
     activeStep.id,
@@ -108,7 +113,9 @@ export const OSACWizardFooter = ({
     validateForm,
     goToStepByIndex,
     isLast,
+    mainWrapperRef,
     setShowErrors,
+    setStep,
     stepHasErrors,
     stepIndex,
     steps,

@@ -14,6 +14,7 @@ import {
 import {
   useCreateResource,
   useGetResource,
+  useListAllResources,
   useListResource,
   useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
@@ -32,8 +33,8 @@ import TenantReviewStep from './steps/TenantReviewStep';
 import TenantBillingReassignmentConfirmation from './TenantBillingReassignmentConfirmation';
 import { getTenantSchema, tenantStepHasErrors } from './validation';
 import { type TenantValues, getTenantValues } from './values';
-import { cel } from '../../../api/cel';
 import { useTranslation } from '../../../hooks/useTranslation';
+import { BILLING_ASSIGNMENT_CURRENT_LIST_FILTER } from '../../Billing/Assignments/billingAssignment';
 import { BILLING_ACCOUNT_LIST_FILTER } from '../../Billing/billingAccount';
 import { billingProviderDisplayName } from '../../Billing/billingProvider';
 import { OSACWizardFooter } from '../../Wizard/OSACWizardFooter';
@@ -73,12 +74,11 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
   const providerStatus = billingStatus.data?.object;
   const isBillingConfigured =
     providerStatus !== undefined && providerStatus.state !== BillingProviderState.NOT_CONFIGURED;
-  const assignmentFilter = tenant
-    ? cel<TenantBillingAssignment>((builder) => builder.field('metadata.tenant').equals(tenant.id))
-    : undefined;
-  const billingAssignments = useListResource(
+  // Every current assignment, including other tenants', so revalidation can reject an
+  // account another tenant already holds.
+  const billingAssignments = useListAllResources(
     TenantBillingAssignments,
-    { filter: assignmentFilter },
+    BILLING_ASSIGNMENT_CURRENT_LIST_FILTER,
     {
       enabled:
         Boolean(tenant) &&
@@ -309,6 +309,8 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
       {reassignmentConfirmation && (
         <TenantBillingReassignmentConfirmation
           assignment={reassignmentConfirmation.assignment}
+          currentAccountName={originalValues.billingAccountName}
+          replacementAccountName={reassignmentConfirmation.values.billingAccountName}
           isSubmitting={isConfirmingReassignment}
           onCancel={() => {
             reassignmentConfirmation.settle();

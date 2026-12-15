@@ -19,6 +19,7 @@ import {
   TenantBillingAssignments,
   type TenantBillingAssignmentsCreateRequest,
   type TenantBillingAssignmentsCreateResponse,
+  type TenantBillingAssignmentsListRequest,
   type TenantBillingAssignmentsUpdateRequest,
   type TenantBillingAssignmentsUpdateResponse,
   type TenantsCreateRequest,
@@ -30,6 +31,7 @@ import {
 import TenantWizard, { type TenantWizardStartStep } from './TenantWizard';
 import type { MockTransportOverrides } from '../../../test-utils/createMockConnectTransport';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
+import { BILLING_ASSIGNMENT_CURRENT_LIST_FILTER } from '../../Billing/Assignments/billingAssignment';
 
 const mockNavigate = vi.fn<(to: string, options?: NavigateOptions) => void>();
 vi.mock('react-router-dom', async (importOriginal) => {
@@ -640,7 +642,7 @@ describe('TenantWizard billing registration', () => {
     expect(onBillingAccountsList).toHaveBeenCalledTimes(2);
   });
 
-  it('shows only active accounts and disables an already-linked account', async () => {
+  it('shows only active accounts and marks an already-linked account as aria-disabled', async () => {
     const inactive = {
       id: 'account-inactive',
       status: {
@@ -683,7 +685,8 @@ describe('TenantWizard billing registration', () => {
     expect(screen.queryByRole('option', { name: /Inactive account/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /Unknown account/ })).not.toBeInTheDocument();
     const linkedOption = screen.getByRole('option', { name: /Linked account.*Already linked/ });
-    expect(linkedOption).toBeDisabled();
+    expect(linkedOption).toHaveAttribute('aria-disabled', 'true');
+    expect(linkedOption).not.toBeDisabled();
     expect(screen.getByRole('option', { name: 'Available account' })).not.toBeDisabled();
   });
 
@@ -871,7 +874,21 @@ describe('TenantWizard billing on edit', () => {
   const assignedAccount = activeAccount('account-1', 'Current account');
   const replacementAccount = activeAccount('account-2', 'Replacement account');
 
-  it('offers both billing choices to assigned tenants', async () => {
+  // Behaves like the service: applies the tenant filter and pages by limit/offset.
+  const listAssignments = (
+    request: TenantBillingAssignmentsListRequest,
+    rows: TenantBillingAssignment[],
+  ) => {
+    const tenantMatch = request.filter?.match(/this\.metadata\.tenant == "([^"]+)"/);
+    const matching = tenantMatch
+      ? rows.filter((row) => row.metadata?.tenant === tenantMatch[1])
+      : rows;
+    const offset = request.offset ?? 0;
+    const items = matching.slice(offset, offset + (request.limit || matching.length));
+    return { items, size: items.length, total: matching.length };
+  };
+
+  it('offers only the current-assignment billing choice to assigned tenants', async () => {
     const externalId = 'provider-external-id-must-not-render';
     const assignmentFilters: Array<string | undefined> = [];
     const unrelatedAssignment = create(TenantBillingAssignmentSchema, {
@@ -907,11 +924,17 @@ describe('TenantWizard billing on edit', () => {
     const accountSelect = await screen.findByRole('button', { name: 'Billing account' });
     await waitFor(() => expect(accountSelect).not.toHaveAttribute('aria-busy', 'true'));
     expect(accountSelect).toHaveTextContent('Select a billing account');
-    expect(screen.getAllByRole('radio')).toHaveLength(2);
-    expect(screen.getByRole('radio', { name: /Link a billing account now/ })).toBeChecked();
-    expect(screen.getByRole('radio', { name: /Set up billing later/ })).toBeEnabled();
+    expect(screen.getAllByRole('radio')).toHaveLength(1);
+    expect(screen.getByRole('radio', { name: /Keep or change the billing account/ })).toBeChecked();
+    expect(screen.queryByRole('radio', { name: /Set up billing later/ })).not.toBeInTheDocument();
+    expect(
+      screen.getByText('Keep the current account or replace it with a different one.'),
+    ).toBeInTheDocument();
     expect(screen.queryByText(externalId)).not.toBeInTheDocument();
-    expect(assignmentFilters).toEqual(['this.metadata.tenant == "tenant-1"', undefined]);
+    expect(assignmentFilters).toEqual([
+      BILLING_ASSIGNMENT_CURRENT_LIST_FILTER,
+      BILLING_ASSIGNMENT_CURRENT_LIST_FILTER,
+    ]);
 
     await user.click(screen.getByRole('button', { name: 'Billing account' }));
     expect(screen.queryByRole('option', { name: /Current account/ })).not.toBeInTheDocument();
@@ -922,6 +945,118 @@ describe('TenantWizard billing on edit', () => {
     expect(screen.getByText('Current account')).toBeInTheDocument();
     expect(screen.queryByText(externalId)).not.toBeInTheDocument();
     expect(screen.queryByText('A00078421')).not.toBeInTheDocument();
+  });
+
+  it('does not offer Set up billing later when an assigned tenant has no accounts', async () => {
+    renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [] }),
+        onTenantBillingAssignmentsList: () => ({ items: [currentTenantAssignment] }),
+      },
+      'billing',
+    );
+
+    expect(await screen.findByText('No billing accounts are available')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'No billing accounts are available. Create an account in the billing provider first.',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/choose Set up billing later/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /Set up billing later/ })).not.toBeInTheDocument();
+  });
+
+  it('rejects an account another tenant linked while the draft was open', async () => {
+    const otherTenantAssignment = create(TenantBillingAssignmentSchema, {
+      id: 'assignment-other-tenant',
+      metadata: { name: 'billing-other-tenant', tenant: 'tenant-other' },
+      spec: { billingAccount: { id: 'account-2' } },
+    });
+    const rows: TenantBillingAssignment[] = [];
+    const onAssignmentCreate = vi.fn();
+    const onAssignmentUpdate = vi.fn();
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount, replacementAccount] }),
+        onTenantBillingAssignmentsList: (request) => listAssignments(request, rows),
+        onTenantBillingAssignmentCreate: onAssignmentCreate,
+        onTenantBillingAssignmentUpdate: onAssignmentUpdate,
+      },
+      'billing',
+      tenantWithoutManualBillingId,
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await chooseAccount(user, 'Replacement account');
+    // The account moves to another tenant before this save.
+    rows.push(otherTenantAssignment);
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(JSON.stringify(mockNavigate.mock.calls.at(-1)?.[1])).toContain(
+        'This billing account is already linked to another tenant. The lists have been refreshed; choose a different account.',
+      ),
+    );
+    expect(onAssignmentCreate).not.toHaveBeenCalled();
+    expect(onAssignmentUpdate).not.toHaveBeenCalled();
+  });
+
+  it('pages the whole current assignment list before rejecting a cross-tenant account', async () => {
+    // One request per 100 rows, so the conflict only appears on the second page.
+    const pageSize = 100;
+    const rows: TenantBillingAssignment[] = Array.from({ length: pageSize }, (_, index) =>
+      create(TenantBillingAssignmentSchema, {
+        id: `assignment-filler-${index}`,
+        metadata: { name: `billing-filler-${index}`, tenant: `tenant-filler-${index}` },
+        spec: { billingAccount: { id: `account-filler-${index}` } },
+      }),
+    );
+    const assignmentRequests: TenantBillingAssignmentsListRequest[] = [];
+    const onAssignmentCreate = vi.fn();
+    const { user } = renderWizard(
+      {
+        onBillingProviderStatusGet: () => availableBillingStatus,
+        onBillingAccountsList: () => ({ items: [assignedAccount, replacementAccount] }),
+        onTenantBillingAssignmentsList: (request) => {
+          assignmentRequests.push(request);
+          return listAssignments(request, rows);
+        },
+        onTenantBillingAssignmentCreate: onAssignmentCreate,
+      },
+      'billing',
+      tenantWithoutManualBillingId,
+    );
+
+    await screen.findByRole('button', { name: 'Billing account' });
+    await chooseAccount(user, 'Replacement account');
+    rows.push(
+      create(TenantBillingAssignmentSchema, {
+        id: 'assignment-other-tenant',
+        metadata: { name: 'billing-other-tenant', tenant: 'tenant-other' },
+        spec: { billingAccount: { id: 'account-2' } },
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(JSON.stringify(mockNavigate.mock.calls.at(-1)?.[1])).toContain(
+        'This billing account is already linked to another tenant. The lists have been refreshed; choose a different account.',
+      ),
+    );
+    expect(
+      assignmentRequests.every(
+        (request) => request.filter === BILLING_ASSIGNMENT_CURRENT_LIST_FILTER,
+      ),
+    ).toBe(true);
+    expect(assignmentRequests.find((request) => request.offset === pageSize)).toMatchObject({
+      filter: BILLING_ASSIGNMENT_CURRENT_LIST_FILTER,
+      limit: pageSize,
+    });
+    expect(onAssignmentCreate).not.toHaveBeenCalled();
   });
 
   it('shows an assignment error when the current account list fails to load', async () => {
@@ -1120,6 +1255,11 @@ describe('TenantWizard billing on edit', () => {
     expect(
       await screen.findByText('The current billing interval closes and a new interval starts now.'),
     ).toBeInTheDocument();
+    const reassignmentDialog = screen.getByRole('dialog');
+    expect(within(reassignmentDialog).getByText('Current account')).toHaveClass(
+      'pf-v6-u-text-color-subtle',
+    );
+    expect(within(reassignmentDialog).getByText('Replacement account').tagName).toBe('STRONG');
     expect(onUpdate).not.toHaveBeenCalled();
     expect(onAssignmentUpdate).not.toHaveBeenCalled();
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));

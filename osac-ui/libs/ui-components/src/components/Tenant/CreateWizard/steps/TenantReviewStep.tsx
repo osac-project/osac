@@ -151,7 +151,7 @@ const TenantReviewStep = ({
         </StackItem>
         {billingMode !== 'legacy' && (
           <StackItem>
-            <DescriptionList isCompact aria-label={t('Billing choice')}>
+            <DescriptionList isHorizontal isCompact aria-label={t('Billing choice')}>
               <DescriptionListGroup>
                 <DescriptionListTerm>{t('Billing')}</DescriptionListTerm>
                 <DescriptionListDescription>

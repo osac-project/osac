@@ -1,7 +1,8 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { Wizard, WizardStep } from '@patternfly/react-core';
 import { screen, waitFor } from '@testing-library/react';
-import { Formik } from 'formik';
+import { Field, Formik } from 'formik';
+import type { FormikErrors } from 'formik';
 import { describe, expect, it, vi } from 'vitest';
 
 import { OSACWizardFooter } from './OSACWizardFooter';
@@ -157,5 +158,88 @@ describe('OSACWizardFooter submission gate', () => {
     );
 
     expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
+  });
+});
+
+const validationStepHasErrors = (stepId: string, errors: FormikErrors<FormValues>) =>
+  stepId === 'general' && Boolean(errors.name);
+
+const renderValidationWizard = (onSubmit: () => Promise<void> = () => Promise.resolve()) =>
+  renderWithProviders(
+    <Formik<FormValues>
+      initialValues={{ name: '' }}
+      validate={(values) => (values.name ? {} : { name: 'Name is required' })}
+      onSubmit={onSubmit}
+    >
+      <FieldValidationProvider>
+        <Wizard
+          navAriaLabel="Wizard steps"
+          startIndex={2}
+          footer={
+            <OSACWizardFooter
+              onCancel={vi.fn()}
+              stepHasErrors={validationStepHasErrors}
+              error={undefined}
+            />
+          }
+        >
+          <WizardStep id="general" name="General">
+            <Field name="name" aria-label="Name" />
+          </WizardStep>
+          <WizardStep id="review" name="Review">
+            <div>Review content</div>
+          </WizardStep>
+        </Wizard>
+      </FieldValidationProvider>
+    </Formik>,
+    { routerEntries: ['/'] },
+  );
+
+describe('OSACWizardFooter invalid step redirect', () => {
+  it('shows the invalid step, marks it as failed and moves focus to the step content', async () => {
+    const onSubmit = vi.fn(() => Promise.resolve());
+    const { user } = renderValidationWizard(onSubmit);
+
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    expect(await screen.findByRole('textbox', { name: 'Name' })).toBeInTheDocument();
+    const generalNavItem = screen.getByRole('button', { name: /General/ });
+    expect(generalNavItem).toHaveAttribute('aria-current', 'step');
+    expect(generalNavItem).toHaveClass('pf-m-danger');
+    expect(generalNavItem).toHaveTextContent(', error');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector('.pf-v6-c-wizard__main')),
+    );
+    expect(document.activeElement).toHaveClass('pf-v6-c-wizard__main');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('clears the failed status once the step validates', async () => {
+    const { user } = renderValidationWizard();
+
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByRole('button', { name: /General/ })).toHaveClass('pf-m-danger');
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'tenant-1');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+
+    expect(await screen.findByText('Review content')).toBeInTheDocument();
+    const generalNavItem = screen.getByRole('button', { name: 'General' });
+    expect(generalNavItem).not.toHaveClass('pf-m-danger');
+    expect(generalNavItem).not.toHaveTextContent(', error');
+  });
+
+  it('clears the failed status when the wizard submits successfully', async () => {
+    const onSubmit = vi.fn(() => Promise.resolve());
+    const { user } = renderValidationWizard(onSubmit);
+
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'tenant-1');
+    await user.click(screen.getByRole('button', { name: 'Review' }));
+    expect(screen.getByRole('button', { name: /General/ })).toHaveClass('pf-m-danger');
+
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
+    expect(screen.getByRole('button', { name: 'General' })).not.toHaveClass('pf-m-danger');
   });
 });

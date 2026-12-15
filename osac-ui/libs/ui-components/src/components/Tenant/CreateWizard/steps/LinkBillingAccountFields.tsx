@@ -90,9 +90,13 @@ const LinkBillingAccountFields = ({
         <StackItem>
           <EmptyState titleText={t('No billing accounts are available')} headingLevel="h3">
             <EmptyStateBody>
-              {t(
-                'No billing accounts are available. Create an account in the billing provider or choose Set up billing later.',
-              )}
+              {allowBillingLater
+                ? t(
+                    'No billing accounts are available. Create an account in the billing provider or choose Set up billing later.',
+                  )
+                : t(
+                    'No billing accounts are available. Create an account in the billing provider first.',
+                  )}
             </EmptyStateBody>
           </EmptyState>
         </StackItem>

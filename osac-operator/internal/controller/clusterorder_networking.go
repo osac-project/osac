@@ -677,7 +677,7 @@ func (r *ClusterOrderReconciler) runReserveClusterIngress(
 		beforeLaunch = func() error { return networktask.StoreInput(instance, input) }
 	} else {
 		// Retry the same manager selected for the first reservation attempt even
-		// if NetworkClass resolution later changes the Subnet's live status.
+		// if manager resolution later changes the Subnet's live status.
 		storedManager, ok := input["fabric_manager"].(map[string]any)
 		if !ok {
 			return networktask.Outcome{}, fmt.Errorf("ClusterOrder %q ingress reservation input has no recorded Fabric Manager", instance.Name)

@@ -51,6 +51,20 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
+// staticHubCache is a Hub cache that knows a single Hub.
+type staticHubCache struct {
+	id        string
+	namespace string
+	client    clnt.Client
+}
+
+func (c staticHubCache) Get(_ context.Context, id string) (*controllers.HubEntry, error) {
+	if id != c.id {
+		return nil, controllers.ErrHubNotFound
+	}
+	return &controllers.HubEntry{Namespace: c.namespace, Client: c.client}, nil
+}
+
 var _ = Describe("upgrade attempt projection", func() {
 	It("projects one shared ID for every component", func() {
 		cluster := privatev1.Cluster_builder{
@@ -165,9 +179,9 @@ var _ = Describe("update tenant annotation", func() {
 
 		t := &task{
 			r: &function{
-				logger:              logger,
-				networkingHubReader: readyClusterNetworkingHubReader(hubID, hubNamespace, fakeClient),
-				maskCalculator:      nil,
+				logger:         logger,
+				hubCache:       staticHubCache{hubID, hubNamespace, fakeClient},
+				maskCalculator: nil,
 			},
 			cluster: cluster,
 		}
@@ -334,7 +348,7 @@ var _ = Describe("update tenant annotation", func() {
 		t := &task{
 			r: &function{
 				logger:                slog.New(slog.NewTextHandler(&logOutput, nil)),
-				networkingHubReader:   readyClusterNetworkingHubReader(hubID, hubNamespace, fakeClient),
+				hubCache:              staticHubCache{hubID, hubNamespace, fakeClient},
 				clusterVersionsClient: clusterVersionsClient,
 			},
 			cluster: privatev1.Cluster_builder{
@@ -691,9 +705,9 @@ var _ = Describe("update tenant annotation", func() {
 
 		t := &task{
 			r: &function{
-				logger:              logger,
-				networkingHubReader: readyClusterNetworkingHubReader(hubID, hubNamespace, fakeClient),
-				maskCalculator:      nil,
+				logger:         logger,
+				hubCache:       staticHubCache{hubID, hubNamespace, fakeClient},
+				maskCalculator: nil,
 			},
 			cluster: cluster,
 		}
@@ -753,9 +767,9 @@ var _ = Describe("update tenant annotation", func() {
 
 		t := &task{
 			r: &function{
-				logger:              logger,
-				networkingHubReader: readyClusterNetworkingHubReader(hubID, hubNamespace, fakeClient),
-				maskCalculator:      nil,
+				logger:         logger,
+				hubCache:       staticHubCache{hubID, hubNamespace, fakeClient},
+				maskCalculator: nil,
 			},
 			cluster: cluster,
 		}

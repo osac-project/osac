@@ -412,7 +412,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items", "area:caas"), f
 			bmit := createCatalogItemBareMetalInstanceTypeFixture(ctx, "shared")
 			template := createCatalogItemClusterTemplateFixture(ctx, nil, nil)
 			network := createNetworkFixture(ctx, usersGroup, "")
-			other := createNetworkInClassFixture(ctx, usersGroup, "", network.networkClassID)
+			other := createNetworkFixture(ctx, usersGroup, "")
 			item := createClusterCatalogItemFixture(ctx, tool.ExternalView().AdminConn(), publicv1.ClusterCatalogItem_builder{
 				Metadata:  publicv1.Metadata_builder{Name: resourceFixtureName(), Tenant: usersGroup}.Build(),
 				Template:  publicv1.ClusterTemplateReference_builder{Id: template, Tenant: "shared"}.Build(),

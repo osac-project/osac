@@ -60,7 +60,6 @@ type PrivateClustersServer struct {
 	templatesDao              *dao.GenericDAO[*privatev1.ClusterTemplate]
 	catalogItemsDao           *dao.GenericDAO[*privatev1.ClusterCatalogItem]
 	clusterVersionsDao        *dao.GenericDAO[*privatev1.ClusterVersion]
-	networkClassesDao         *dao.GenericDAO[*privatev1.NetworkClass]
 	virtualNetworksDao        *dao.GenericDAO[*privatev1.VirtualNetwork]
 	subnetsDao                *dao.GenericDAO[*privatev1.Subnet]
 	securityGroupsDao         *dao.GenericDAO[*privatev1.SecurityGroup]
@@ -142,10 +141,6 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 	}
 	if b.tenancyLogic == nil {
 		err = errors.New("tenancy logic is mandatory")
-		return
-	}
-	networkClassesDao, err := newNetworkClassesDAO(b.logger, b.tenancyLogic, b.metricsRegisterer)
-	if err != nil {
 		return
 	}
 	tenantsDao, err := newGuardDAO[*privatev1.Tenant](b.logger)
@@ -316,7 +311,6 @@ func (b *PrivateClustersServerBuilder) Build() (result *PrivateClustersServer, e
 		tenantsDao:                tenantsDao,
 		settings:                  resolveNetworkingSettings(b.networkingSettings),
 		clusterVersionsDao:        clusterVersionsDao,
-		networkClassesDao:         networkClassesDao,
 		virtualNetworksDao:        virtualNetworksDao,
 		subnetsDao:                subnetsDao,
 		securityGroupsDao:         securityGroupsDao,
@@ -389,6 +383,12 @@ func (s *PrivateClustersServer) prepareCreate(ctx context.Context, candidate *pr
 	// Validate duplicate conditions first:
 	err = s.validateNoDuplicateConditions(candidate)
 	if err != nil {
+		return
+	}
+
+	// Take the shared networking CIDRs lock before any ExternalIPPool or ExternalIP lock, so a concurrent pool create,
+	// which checks the Cluster pod and service networks under the exclusive lock, can't overlap this Cluster:
+	if err = lockNetworkingCIDRs(ctx, false); err != nil {
 		return
 	}
 
@@ -1313,11 +1313,6 @@ func (s *PrivateClustersServer) validateNetworkAttachmentState(ctx context.Conte
 	if err := validateResolvedSubnetReady(subnet, subnetKey, " in spec.network_attachment"); err != nil {
 		return err
 	}
-	hubReferences := []networkingHubReference{{
-		resourceType: "Subnet",
-		id:           subnet.GetId(),
-		hubID:        subnet.GetStatus().GetHub(),
-	}}
 
 	virtualNetworkID := refKey(subnet.GetSpec().GetVirtualNetwork())
 	if virtualNetworkID == "" {
@@ -1346,18 +1341,8 @@ func (s *PrivateClustersServer) validateNetworkAttachmentState(ctx context.Conte
 			fmt.Sprintf(" in spec.network_attachment.security_groups[%d]", i), virtualNetworkID); err != nil {
 			return err
 		}
-		hubReferences = append(hubReferences, networkingHubReference{
-			resourceType: "SecurityGroup",
-			id:           sg.GetId(),
-			hubID:        sg.GetStatus().GetHub(),
-		})
 	}
-
-	canonicalHubID, err := canonicalNetworkingHubID(ctx, s.logger, s.networkClassesDao)
-	if err != nil {
-		return err
-	}
-	return validateNetworkingHubReferences(canonicalHubID, hubReferences...)
+	return nil
 }
 
 // validateClusterNATGatewayReady enforces the CaaS create gate when provider

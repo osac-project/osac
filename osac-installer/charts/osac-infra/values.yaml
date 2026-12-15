@@ -111,7 +111,11 @@ lvms:
   channel: "stable-4.22"
   # The chart never creates these devices. Development/CI profiles should
   # override this allowlist with paths provisioned by their environment.
+  # Prefer deviceSelector.paths (required, stable /dev/disk/by-id/...) for CI
+  # that must not fall back to another disk. optionalPaths remains for
+  # profiles that still select by drive letter.
   deviceSelector:
+    paths: []
     optionalPaths:
       - /dev/sample-osac-disk
 

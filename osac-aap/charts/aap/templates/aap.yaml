@@ -20,4 +20,16 @@ spec:
   no_log: true
   redis_mode: {{ .Values.aap.instance.redisMode }}
   route_tls_termination_mechanism: {{ .Values.aap.instance.routeTlsTerminationMechanism }}
+  {{- with .Values.aap.instance.postgresImage }}
+  postgres_image: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.aap.instance.postgresImageVersion }}
+  postgres_image_version: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.aap.instance.redisImage }}
+  redis_image: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.aap.instance.redisImageVersion }}
+  redis_image_version: {{ . | quote }}
+  {{- end }}
 {{- end }}

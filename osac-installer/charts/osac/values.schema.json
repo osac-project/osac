@@ -1350,6 +1350,26 @@
                   "description": "Suppress sensitive data in AAP logs",
                   "default": true
                 },
+                "postgresImage": {
+                  "type": "string",
+                  "description": "PostgreSQL image registry path override (empty uses the AAP operator default)",
+                  "default": ""
+                },
+                "postgresImageVersion": {
+                  "type": "string",
+                  "description": "PostgreSQL image version override, <tag> or <tag>@sha256:<digest> (empty uses the AAP operator default)",
+                  "default": ""
+                },
+                "redisImage": {
+                  "type": "string",
+                  "description": "Redis image registry path override (empty uses the AAP operator default)",
+                  "default": ""
+                },
+                "redisImageVersion": {
+                  "type": "string",
+                  "description": "Redis image version override, <tag> or <tag>@sha256:<digest> (empty uses the AAP operator default)",
+                  "default": ""
+                },
                 "redisMode": {
                   "type": "string",
                   "description": "Redis deployment mode",

@@ -392,6 +392,11 @@ aap:
       redisMode: standalone
       routeTlsTerminationMechanism: Edge
       imagePullPolicy: IfNotPresent
+      # Operand image overrides; empty uses the AAP operator bundle defaults.
+      postgresImage: ""
+      postgresImageVersion: ""
+      redisImage: ""
+      redisImageVersion: ""
   bootstrap:
     enabled: true
     image: ghcr.io/osac-project/osac-aap:latest  # PLACEHOLDER -- overwritten at release time by osac-build-and-publish.yaml

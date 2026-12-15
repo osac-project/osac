@@ -663,8 +663,15 @@ func deletionTransitionTime(log logr.Logger, clusterOrder *ckv1alpha1.ClusterOrd
 // The PROGRESSING condition's *reason* and *message* are refined separately, from the
 // furthest-advanced installation stage, by applyProgressingStageDetail below.
 var clusterOrderConditionMappings = map[string]privatev1.ClusterConditionType{
-	ckv1alpha1.ConditionProgressing:      privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_PROGRESSING,
-	ckv1alpha1.ConditionClusterAvailable: privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_READY,
+	ckv1alpha1.ConditionProgressing:                                        privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_PROGRESSING,
+	ckv1alpha1.ConditionClusterAvailable:                                   privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_READY,
+	string(ckv1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered): privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_SECURITY_GROUPS_UNFILTERED,
+}
+
+// clusterOrderConditionMessages overrides the message copied from a ClusterOrder
+// condition with the fixed tenant-facing text the fulfillment API promises.
+var clusterOrderConditionMessages = map[privatev1.ClusterConditionType]string{
+	privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_SECURITY_GROUPS_UNFILTERED: workerSecurityGroupsUnfilteredMessage,
 }
 
 // clusterOrderProvisioningStages are the ClusterOrder conditions that mark individual
@@ -702,6 +709,8 @@ var clusterOrderDegradedConditionSources = map[string]struct{}{
 //     syncClusterOrderDelete), not as a condition.
 //   - CSIDriverReady reports the CSI install job, an operator-side prerequisite of
 //     cluster storage; ClusterStorageReady is the tenant-facing storage signal.
+//   - ClusterTeardownReady is a ClusterOrder-internal gate for worker/core cleanup
+//     and is not copied to the tenant Cluster.
 var clusterOrderUnsurfacedConditions = map[string]struct{}{
 	ckv1alpha1.ConditionNamespaceCreated:                               {},
 	ckv1alpha1.ConditionDeleting:                                       {},
@@ -709,6 +718,7 @@ var clusterOrderUnsurfacedConditions = map[string]struct{}{
 	string(ckv1alpha1.ClusterOrderConditionFulfillmentTrustReady):      {},
 	string(ckv1alpha1.ClusterOrderConditionManagementPublicationReady): {},
 	string(ckv1alpha1.ClusterOrderConditionEndpointsReady):             {},
+	string(ckv1alpha1.ClusterOrderConditionClusterTeardownReady):       {},
 }
 
 // fetchHostedControlPlane returns the HostedControlPlane that owns the
@@ -833,6 +843,9 @@ func syncClusterOrderConditions(ctx context.Context, clusterOrder *ckv1alpha1.Cl
 				clusterOrder.Status.Phase != ckv1alpha1.ClusterOrderPhaseReady {
 				continue
 			}
+			if message, override := clusterOrderConditionMessages[protoType]; override {
+				condition.Message = message
+			}
 			syncClusterConditionFromCR(remote, protoType, condition)
 			continue
 		}
@@ -863,6 +876,14 @@ func syncClusterOrderConditions(ctx context.Context, clusterOrder *ckv1alpha1.Cl
 		// An absent add-on condition means the add-on controller has no current
 		// failure to report. Clear only degradation owned by that controller.
 		syncClusterOrderAddOnDegraded(remote, metav1.Condition{Status: metav1.ConditionTrue})
+	}
+	if apimeta.FindStatusCondition(clusterOrder.Status.Conditions,
+		string(ckv1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered)) == nil {
+		// The condition is informational and only present when the provider does
+		// not filter worker-port SecurityGroups. Drop a stale published condition
+		// when it no longer applies, for example with provider networking disabled.
+		removeClusterCondition(remote,
+			privatev1.ClusterConditionType_CLUSTER_CONDITION_TYPE_WORKER_SECURITY_GROUPS_UNFILTERED)
 	}
 
 	applyProgressingStageDetail(clusterOrder, remote)
@@ -1271,4 +1292,17 @@ func findClusterCondition(remote *privatev1.Cluster, kind privatev1.ClusterCondi
 	}
 	remote.Status.Conditions = append(remote.Status.Conditions, condition)
 	return condition
+}
+
+// removeClusterCondition deletes a condition from the published Cluster so a
+// condition that no longer applies is not left stale for the tenant.
+func removeClusterCondition(remote *privatev1.Cluster, kind privatev1.ClusterConditionType) {
+	conditions := remote.GetStatus().GetConditions()
+	filtered := conditions[:0]
+	for _, condition := range conditions {
+		if condition.GetType() != kind {
+			filtered = append(filtered, condition)
+		}
+	}
+	remote.GetStatus().SetConditions(filtered)
 }

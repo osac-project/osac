@@ -315,6 +315,13 @@ const (
 	ClusterOrderConditionManagementPublicationReady ClusterOrderConditionType = "ManagementPublicationReady"
 	// ClusterOrderConditionEndpointsReady indicates the requested external endpoints and DNS are ready.
 	ClusterOrderConditionEndpointsReady ClusterOrderConditionType = "EndpointsReady"
+	// ClusterOrderConditionClusterTeardownReady gates worker and core cleanup until
+	// endpoint resources and cancelled endpoint jobs are gone.
+	ClusterOrderConditionClusterTeardownReady ClusterOrderConditionType = "ClusterTeardownReady"
+	// ClusterOrderConditionWorkerSecurityGroupsUnfiltered reports that the
+	// provider does not filter worker-port SecurityGroups, so physical worker
+	// traffic is unfiltered. It is informational and does not gate readiness.
+	ClusterOrderConditionWorkerSecurityGroupsUnfiltered ClusterOrderConditionType = "WorkerSecurityGroupsUnfiltered"
 )
 
 // Reasons of the CSIDriverReady ClusterOrder condition.

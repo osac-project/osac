@@ -243,6 +243,7 @@ func clusterOrderInputsChanged(old, current *v1alpha1.ClusterOrder) bool {
 func clusterOrderPublicationChanged(old, current *v1alpha1.ClusterOrder) bool {
 	for _, conditionType := range []string{
 		string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
+		string(v1alpha1.ClusterOrderConditionClusterTeardownReady),
 	} {
 		if !reflect.DeepEqual(
 			apimeta.FindStatusCondition(old.Status.Conditions, conditionType),

@@ -1704,6 +1704,8 @@ var _ = Describe("ClusterOrder delete dependency sequence", func() {
 		Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(instance), latest)).To(Succeed())
 		Expect(latest.Status.Workers).To(HaveLen(1), "worker cleanup remains owned by its finalizer")
 		Expect(latest.Finalizers).To(ContainElement("osac.openshift.io/baremetalworker-finalizer"))
+		Expect(apimeta.IsStatusConditionTrue(latest.Status.Conditions,
+			string(v1alpha1.ClusterOrderConditionClusterTeardownReady))).To(BeTrue())
 	})
 
 	It("removes DNS and waits for HostedCluster and workers", func() {
@@ -1790,8 +1792,9 @@ var _ = Describe("ClusterOrder delete dependency sequence", func() {
 			TemplatePrefix: "osac", Organization: "osac", ProvisioningEnabled: true,
 		})
 		reconciler := &ClusterOrderReconciler{
-			Client: fakeClient, Engine: engine, NetworkingNamespace: networkingNamespace,
-			StatusPollInterval: time.Second,
+			Client: fakeClient, apiReader: fakeClient, Engine: engine,
+			NetworkingNamespace: networkingNamespace,
+			StatusPollInterval:  time.Second,
 		}
 
 		result, err := reconciler.handleDelete(ctx, reconcile.Request{}, instance)
@@ -1823,6 +1826,9 @@ var _ = Describe("ClusterOrder delete dependency sequence", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.RequeueAfter).To(Equal(time.Second))
 		Expect(aap.tasks(clusterID)).To(HaveLen(2), "endpoint cleanup must not launch Fabric ingress tasks")
+		Expect(apimeta.IsStatusConditionTrue(instance.Status.Conditions,
+			string(v1alpha1.ClusterOrderConditionClusterTeardownReady))).To(BeFalse(),
+			"teardown cannot be ready while endpoint attachments still exist")
 		for _, attachment := range attachments {
 			latest := &v1alpha1.ExternalIPAttachment{}
 			Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(attachment), latest)).To(Succeed())
@@ -1834,6 +1840,24 @@ var _ = Describe("ClusterOrder delete dependency sequence", func() {
 		attachmentList := &v1alpha1.ExternalIPAttachmentList{}
 		Expect(fakeClient.List(ctx, attachmentList, client.InNamespace(networkingNamespace))).To(Succeed())
 		Expect(attachmentList.Items).To(BeEmpty(), "delete attachments only after successful DNS cleanup")
+		oldStatus := instance.Status.DeepCopy()
+		for attempts := 0; !apimeta.IsStatusConditionTrue(instance.Status.Conditions,
+			string(v1alpha1.ClusterOrderConditionClusterTeardownReady)); attempts++ {
+			if attempts >= 3 {
+				Fail("ClusterTeardownReady did not become true after endpoint resources disappeared")
+			}
+			result, err = reconciler.handleDelete(ctx, reconcile.Request{}, instance)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.RequeueAfter).To(BeNumerically(">", 0))
+		}
+		Expect(reconciler.persistStatusAndRecordTransitionEvents(ctx,
+			client.ObjectKeyFromObject(instance), instance, oldStatus)).To(Succeed())
+		stored := &v1alpha1.ClusterOrder{}
+		Expect(fakeClient.Get(ctx, client.ObjectKeyFromObject(instance), stored)).To(Succeed())
+		Expect(apimeta.IsStatusConditionTrue(stored.Status.Conditions,
+			string(v1alpha1.ClusterOrderConditionClusterTeardownReady))).To(BeTrue(),
+			"the controller's status write must persist the teardown gate")
+		stored.DeepCopyInto(instance)
 		result, err = reconciler.handleDelete(ctx, reconcile.Request{}, instance)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.RequeueAfter).To(Equal(time.Second), "must wait for the HostedCluster")
@@ -1864,10 +1888,11 @@ var _ = Describe("ClusterOrder delete dependency sequence", func() {
 		}
 		fixture := newDisabledEndpointDeleteFixture(recordedJobs)
 
+		oldStatus := fixture.order.Status.DeepCopy()
 		result, err := fixture.reconciler.handleDelete(ctx, reconcile.Request{}, fixture.order)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result.RequeueAfter).To(BeZero(),
-			"disabled delete completes in one pass once endpoint resources are gone")
+		Expect(result.RequeueAfter).To(Equal(time.Second),
+			"the teardown gate is persisted before the core teardown completes")
 		Expect(fixture.aap.tasks(fixture.clusterID)).To(BeEmpty(),
 			"disabled delete must not launch DNS or Fabric ingress tasks")
 		Expect(fixture.aap.cancelledJobs()).To(BeEmpty(),
@@ -1881,6 +1906,19 @@ var _ = Describe("ClusterOrder delete dependency sequence", func() {
 			v1alpha1.NetworkJobManagerNone)).To(BeNil())
 		Expect(fixture.order.Status.APIDNSHostedClusterName).To(Equal("recorded-api-hosted"))
 		Expect(fixture.order.Status.IngressDNSHostedClusterName).To(Equal("recorded-ingress-hosted"))
+		Expect(apimeta.IsStatusConditionTrue(fixture.order.Status.Conditions,
+			string(v1alpha1.ClusterOrderConditionClusterTeardownReady))).To(BeTrue())
+		Expect(fixture.reconciler.persistStatusAndRecordTransitionEvents(ctx,
+			client.ObjectKeyFromObject(fixture.order), fixture.order, oldStatus)).To(Succeed())
+		stored := &v1alpha1.ClusterOrder{}
+		Expect(fixture.client.Get(ctx, client.ObjectKeyFromObject(fixture.order), stored)).To(Succeed())
+		Expect(apimeta.IsStatusConditionTrue(stored.Status.Conditions,
+			string(v1alpha1.ClusterOrderConditionClusterTeardownReady))).To(BeTrue(),
+			"the persisted order carries the teardown gate the worker controller waits on")
+		stored.DeepCopyInto(fixture.order)
+
+		_, err = fixture.reconciler.handleDelete(ctx, reconcile.Request{}, fixture.order)
+		Expect(err).NotTo(HaveOccurred())
 
 		latest := &v1alpha1.ClusterOrder{}
 		Expect(fixture.client.Get(ctx, client.ObjectKeyFromObject(fixture.order), latest)).To(Succeed())
@@ -1948,8 +1986,121 @@ func newDisabledEndpointDeleteFixture(jobs []v1alpha1.NetworkJobStatus) disabled
 		order:  order,
 		aap:    aapServer,
 		reconciler: &ClusterOrderReconciler{
-			Client: fakeClient, Engine: engine, StatusPollInterval: time.Second,
+			Client: fakeClient, apiReader: fakeClient, Engine: engine,
+			StatusPollInterval: time.Second,
 		},
 		clusterID: clusterID,
 	}
 }
+
+var _ = Describe("ClusterOrder WorkerSecurityGroupsUnfiltered condition", func() {
+	var (
+		h        *netHarness
+		instance *v1alpha1.ClusterOrder
+	)
+
+	BeforeEach(func() {
+		h = newNetHarness(true)
+		instance = &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{Name: "order", Namespace: h.ns}}
+	})
+
+	reconciler := func() *ClusterOrderReconciler {
+		return &ClusterOrderReconciler{
+			Client: k8sClient, apiReader: k8sClient, NetworkingNamespace: h.ns, Engine: h.engine,
+		}
+	}
+
+	setNetworkClassNoop := func(noop *bool) {
+		networkClass := &v1alpha1.NetworkClass{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: h.ns, Name: "default"}, networkClass)).To(Succeed())
+		networkClass.Status.SecurityGroupPhysicalNoop = noop
+		Expect(k8sClient.Status().Update(ctx, networkClass)).To(Succeed())
+	}
+
+	condition := func() *metav1.Condition {
+		return apimeta.FindStatusCondition(instance.Status.Conditions,
+			string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered))
+	}
+
+	It("sets the condition when the Fabric Manager declares the no-op", func() {
+		h.networkClass(true, false)
+		setNetworkClassNoop(ptr.To(true))
+		Expect(reconciler().syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed())
+		Expect(condition()).NotTo(BeNil())
+		Expect(condition().Status).To(Equal(metav1.ConditionTrue))
+		Expect(condition().Reason).To(Equal("ProviderPhysicalSecurityGroupNoop"))
+		Expect(condition().Message).To(Equal("The provider does not filter worker-port SecurityGroups."))
+	})
+
+	It("does not set the condition when the Fabric Manager filters", func() {
+		h.networkClass(true, false)
+		setNetworkClassNoop(ptr.To(false))
+		Expect(reconciler().syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed())
+		Expect(condition()).To(BeNil())
+	})
+
+	It("does not set the condition before the NetworkClass resolves the capability", func() {
+		h.networkClass(true, false)
+		Expect(reconciler().syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed())
+		Expect(condition()).To(BeNil())
+	})
+
+	It("removes the condition when the NetworkClass no longer declares the no-op", func() {
+		h.networkClass(true, false)
+		setNetworkClassNoop(ptr.To(true))
+		Expect(reconciler().syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed())
+		Expect(condition()).NotTo(BeNil())
+
+		setNetworkClassNoop(ptr.To(false))
+		Expect(reconciler().syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed())
+		Expect(condition()).To(BeNil())
+	})
+
+	It("drops a persisted condition through the controller status write path", func() {
+		h.networkClass(true, false)
+		setNetworkClassNoop(ptr.To(false))
+		stored := &v1alpha1.ClusterOrder{ObjectMeta: metav1.ObjectMeta{
+			Name: crdTestName("condition-removal"), Namespace: h.ns,
+		}, Spec: v1alpha1.ClusterOrderSpec{TemplateID: "test.template"}}
+		Expect(k8sClient.Create(ctx, stored)).To(Succeed())
+		DeferCleanup(func() { Expect(client.IgnoreNotFound(k8sClient.Delete(ctx, stored))).To(Succeed()) })
+		stored.SetStatusCondition(string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered),
+			metav1.ConditionTrue, "ProviderPhysicalSecurityGroupNoop", "stale")
+		Expect(k8sClient.Status().Update(ctx, stored)).To(Succeed())
+		seeded := &v1alpha1.ClusterOrder{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(stored), seeded)).To(Succeed())
+		Expect(apimeta.FindStatusCondition(seeded.Status.Conditions,
+			string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered))).NotTo(BeNil(),
+			"the seeded condition must exist before the sync removes it")
+
+		oldStatus := stored.Status.DeepCopy()
+		Expect(reconciler().syncWorkerSecurityGroupsUnfilteredCondition(ctx, stored)).To(Succeed())
+		Expect(reconciler().persistStatusAndRecordTransitionEvents(ctx,
+			client.ObjectKeyFromObject(stored), stored, oldStatus)).To(Succeed())
+
+		latest := &v1alpha1.ClusterOrder{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(stored), latest)).To(Succeed())
+		Expect(apimeta.FindStatusCondition(latest.Status.Conditions,
+			string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered))).To(BeNil(),
+			"the persisted status must drop a condition the controller removed")
+	})
+
+	It("does not set the condition when provider networking is disabled", func() {
+		disabled := newNetHarness(false)
+		instance.Namespace = disabled.ns
+		disabled.networkClass(true, false)
+		disabledClass := &v1alpha1.NetworkClass{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: disabled.ns, Name: "default"},
+			disabledClass)).To(Succeed())
+		disabledClass.Status.SecurityGroupPhysicalNoop = ptr.To(true)
+		Expect(k8sClient.Status().Update(ctx, disabledClass)).To(Succeed())
+		instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionWorkerSecurityGroupsUnfiltered),
+			metav1.ConditionTrue, "Stale", "Set before provider networking was disabled")
+		disabledReconciler := &ClusterOrderReconciler{
+			Client: k8sClient, NetworkingNamespace: disabled.ns, Engine: disabled.engine,
+		}
+		Expect(disabledReconciler.syncWorkerSecurityGroupsUnfilteredCondition(ctx, instance)).To(Succeed())
+		Expect(condition()).To(BeNil(),
+			"disabled provider networking must remove the condition even when the manager declares the no-op")
+	})
+})

@@ -290,6 +290,17 @@ describe('BillingPage', () => {
     expect(activeItem?.parentElement).toBe(linkedItem?.parentElement);
   });
 
+  it('renders the linked tenants section in a card like the summary cards', async () => {
+    renderBillingPage();
+
+    const heading = await screen.findByRole('heading', { name: 'Linked tenants', level: 2 });
+    const card = heading.closest('.pf-v6-c-card');
+    expect(card).not.toBeNull();
+    expect(
+      within(card as HTMLElement).getByRole('grid', { name: 'Linked tenants' }),
+    ).toBeInTheDocument();
+  });
+
   it('collapses the billing accounts section by default and expands it on click', async () => {
     const user = userEvent.setup();
     const calls = renderBillingPage();

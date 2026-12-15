@@ -1,4 +1,12 @@
-import { EmptyState, EmptyStateBody, Stack, StackItem, Title } from '@patternfly/react-core';
+import {
+  Card,
+  CardBody,
+  CardTitle,
+  EmptyState,
+  EmptyStateBody,
+  Stack,
+  StackItem,
+} from '@patternfly/react-core';
 
 import type { BillingAccount, TenantBillingAssignment } from '@osac/types/private';
 
@@ -80,14 +88,10 @@ const BillingLinkedTenantsSection = ({
   };
 
   return (
-    <Stack hasGutter>
-      <StackItem>
-        <Title headingLevel="h2" size="xl">
-          {t('Linked tenants')}
-        </Title>
-      </StackItem>
-      <StackItem>{renderContent()}</StackItem>
-    </Stack>
+    <Card>
+      <CardTitle component="h2">{t('Linked tenants')}</CardTitle>
+      <CardBody>{renderContent()}</CardBody>
+    </Card>
   );
 };
 

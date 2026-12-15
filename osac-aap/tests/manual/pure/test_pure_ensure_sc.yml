@@ -70,7 +70,9 @@
         fail_msg: "Expected 2 StorageClasses, got {{ _storage_classes.resources | length }}"
         success_msg: "Both StorageClasses created"
 
-    - name: Check CSI Secret was created
+    # The tenant's Portworx controller loads its Realm credentials on the hub.
+    # ensure_storage_class must not copy them to the target cluster.
+    - name: Check no Realm credentials were published to the target cluster
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
@@ -78,19 +80,21 @@
         namespace: "{{ test_namespace }}"
       register: _csi_secret
 
-    - name: Assert CSI Secret exists
+    - name: Assert no Realm credentials on the target cluster
       ansible.builtin.assert:
         that:
-          - _csi_secret.resources | length == 1
-        fail_msg: "CSI Secret not found"
-        success_msg: "CSI Secret created"
+          - _csi_secret.resources | length == 0
+        fail_msg: >-
+          ensure_storage_class published Realm credentials to the target
+          cluster; it must create StorageClasses only.
+        success_msg: "No Realm credentials on the target cluster"
 
     - name: Summary
       ansible.builtin.debug:
         msg:
           - "════════════════════════════════════════"
           - "ENSURE_STORAGE_CLASS TEST PASSED"
-          - "   - CSI Secret created with FlashBlade credentials"
+          - "   - No Realm credentials written to the target cluster"
           - "   - StorageClasses created"
           - "   - Pure CSI driver will create filesystems on-demand when PVCs are provisioned"
           - "════════════════════════════════════════"

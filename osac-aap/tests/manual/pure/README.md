@@ -20,8 +20,8 @@ Every `CreateVolume` is provisioned with the `pure.json` the driver loaded
 from the watched Secret `osac-csi/px-pure-secret`, and `PureSecretWatcher`
 hot-reloads that file when the Secret changes. One controller therefore
 serves one Realm at a time, and the request itself carries no tenant or
-Realm identity. The per-tenant `pure-csi-secret-*` Secrets that
-`ensure_storage_class` creates are not consulted for provisioning.
+Realm identity. `ensure_storage_class` writes no credentials to the
+target cluster; the controller's Secret on the hub is the only copy.
 
 What the tests in this directory show:
 
@@ -163,15 +163,15 @@ be deleted by hand before that Realm is claimable again.
 ---
 
 #### `test_pure_ensure_sc.yml`
-Tests StorageClass and CSI Secret creation.
+Tests StorageClass creation.
 
 ```bash
 ansible-playbook tests/manual/pure/test_pure_ensure_sc.yml
 ```
 
 **Tests:**
-- CSI Secret creation with FlashBlade credentials
 - StorageClass creation per tier (default, fast)
+- No Realm credentials written to the target cluster
 - Correct provisioner (`csi.osac.openshift.io`)
 - OSAC routing tier plus tenant, provider, backend and tier labels
 
@@ -181,7 +181,6 @@ ansible-playbook tests/manual/pure/test_pure_ensure_sc.yml
 
 **Output:**
 - StorageClasses: `pure-nfs-test-pure-tenant-default-e57bff1f`, `pure-nfs-test-pure-tenant-fast-e4063361`
-- CSI Secret: `pure-csi-secret-64387a00a509b29f`
 
 ---
 
@@ -231,13 +230,11 @@ ansible-playbook tests/manual/pure/test_pure_teardown_cluster_storage.yml
 
 **Tests:**
 - StorageClass deletion (by label selector)
-- CSI Secret deletion
 - Idempotency
 - Hub Secret preservation (backend resources untouched)
 
 **What it deletes:**
 - StorageClasses for the tenant
-- CSI Secret in tenant namespace
 
 **What it does NOT delete:**
 - Hub Secret (Realm allocation)
@@ -266,7 +263,7 @@ ansible-playbook tests/manual/pure/test_pure_teardown_backend.yml
 - Realm itself (stays in pool for reuse)
 - Realm credential Secret
 - FlashBlade filesystems
-- Cluster-side resources (StorageClasses, CSI Secret)
+- Cluster-side resources (StorageClasses)
 
 ---
 
@@ -487,8 +484,6 @@ kubectl get secret pure-tenant-config-test-pure-tenant -n osac-system -o yaml
 # StorageClasses (after ensure_sc)
 kubectl get storageclass -l osac.openshift.io/tenant=test-pure-tenant
 
-# CSI Secret (after ensure_sc)
-kubectl get secret pure-csi-secret-64387a00a509b29f -n osac-system
 ```
 
 ### Verify PVC Provisioning

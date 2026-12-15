@@ -1360,7 +1360,6 @@
         name: "{{ item }}"
         namespace: osac-system
       loop:
-        - pure-csi-secret-58937ab7917d0a0d
       failed_when: false
 
     - name: Reset the mock FlashBlade for the next target

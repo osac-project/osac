@@ -1,7 +1,6 @@
 """Unit and contract tests for the pure_storage provider role."""
 
 import base64
-import json
 import secrets
 from pathlib import Path
 
@@ -112,50 +111,6 @@ def test_pure_defaults_use_portworx_provisioner():
     assert defaults["pure_storage_nfs_version"] == "nfsvers=4.1"
 
 
-def test_pure_credential_extraction_from_hub_secret():
-    """Render credential extraction from hub Secret using Templar."""
-    ensure_sc_path = PURE_ROLE_DIR / "tasks" / "ensure_storage_class.yaml"
-    tasks = _load_yaml(ensure_sc_path)
-
-    # Find the credential extraction task
-    extract_task = _find_task(
-        tasks, "Extract Realm credentials and metadata from hub Secret"
-    )
-
-    # Create mock hub Secret with TEST-NET addresses
-    hub_secret_data = {
-        "api_token": _redacted_b64("test-realm-token"),
-        "mgmt_endpoint": _redacted_b64("192.0.2.10"),
-        "nfs_endpoint": _redacted_b64("192.0.2.20"),
-        "nfs_server": _redacted_b64("test-realm::nfs-server"),
-        "nfs_policy": _redacted_b64("test-realm::export-policy"),
-        "realm_name": _redacted_b64("test-realm"),
-    }
-
-    variables = {
-        "_pure_hub_secret": {
-            "resources": [{"data": hub_secret_data}]
-        }
-    }
-
-    # Render each extraction
-    facts = extract_task["ansible.builtin.set_fact"]
-    api_token = _render(facts["_pure_api_token"], variables)
-    mgmt_endpoint = _render(facts["_pure_mgmt_endpoint"], variables)
-    nfs_endpoint = _render(facts["_pure_nfs_endpoint"], variables)
-    nfs_server = _render(facts["_pure_nfs_server"], variables)
-    nfs_policy = _render(facts["_pure_nfs_policy"], variables)
-    realm_name = _render(facts["_pure_realm_name"], variables)
-
-    # Note: render() returns _Redacted objects, compare without decoding
-    assert str(api_token) == "test-realm-token"
-    assert mgmt_endpoint == "192.0.2.10"
-    assert nfs_endpoint == "192.0.2.20"
-    assert nfs_server == "test-realm::nfs-server"
-    assert nfs_policy == "test-realm::export-policy"
-    assert str(realm_name) == "test-realm"
-
-
 def test_pure_realm_scoped_resource_names():
     """Verify Realm-scoped resource name formatting (<realm>::<resource>)."""
     # Test that nfs_server and nfs_policy use the realm::resource pattern
@@ -188,6 +143,42 @@ def test_pure_realm_scoped_resource_names():
 
     assert nfs_server == expected_nfs_server
     assert nfs_policy == expected_nfs_policy
+
+
+def _k8s_writes(tasks: list[dict]) -> list[tuple[str, str]]:
+    """Return (kind, state) for every kubernetes.core.k8s task in the file,
+    descending into block/rescue/always."""
+    writes: list[tuple[str, str]] = []
+    for task in tasks:
+        if not isinstance(task, dict):
+            continue
+        module = task.get("kubernetes.core.k8s")
+        if isinstance(module, dict):
+            kind = module.get("kind") or (module.get("definition") or {}).get("kind")
+            writes.append((kind, module.get("state", "present")))
+        for section in ("block", "rescue", "always"):
+            nested = task.get(section)
+            if isinstance(nested, list):
+                writes.extend(_k8s_writes(nested))
+    return writes
+
+
+def test_ensure_storage_class_writes_only_storageclasses():
+    """The tenant cluster receives StorageClasses and nothing else.
+
+    Every other task in this file runs against the hub. A Secret or Namespace
+    here would land on the tenant's own cluster, which is where the Realm API
+    token used to be published; the tenant's Portworx controller runs on the
+    hub and loads its credentials there instead.
+    """
+    tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "ensure_storage_class.yaml")
+
+    created = {kind for kind, state in _k8s_writes(tasks) if state == "present"}
+
+    assert created == {"StorageClass"}, (
+        f"ensure_storage_class creates {sorted(created)}; only StorageClass "
+        "may be written to the target cluster"
+    )
 
 
 def test_pure_storageclass_parameters():
@@ -241,40 +232,6 @@ def test_pure_storageclass_parameters():
         variables
     )
     assert mount_opts == ["nfsvers=4.1", "tcp"]
-
-
-def test_legacy_storageclass_scan_covers_partial_sets():
-    """A legacy StorageClass is detected even when the expected set is incomplete."""
-    tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "ensure_storage_class.yaml")
-    removed = _find_task(
-        tasks, "Record the StorageClass parameters this role no longer sets"
-    )
-    scan = _find_task(
-        tasks, "Find StorageClasses that still carry the removed empty parameters"
-    )
-    assert "when" not in scan
-
-    legacy = {
-        "metadata": {"name": "pure-nfs-test-tenant-default"},
-        "parameters": {
-            "tier": "default",
-            "csi.storage.k8s.io/provisioner-secret-name": "",
-        },
-    }
-    current = {
-        "metadata": {"name": "pure-nfs-test-tenant-fast"},
-        "parameters": {"tier": "fast"},
-    }
-    found = _render(
-        scan["ansible.builtin.set_fact"]["_pure_legacy_sc_names"],
-        {
-            "_pure_sc_checks": {"resources": [legacy, current]},
-            "_pure_removed_sc_parameter_keys": removed["ansible.builtin.set_fact"][
-                "_pure_removed_sc_parameter_keys"
-            ],
-        },
-    )
-    assert found == ["pure-nfs-test-tenant-default"]
 
 
 def test_backend_qualified_allocation_is_adopted_for_the_same_backend():
@@ -500,47 +457,47 @@ def test_token_refresh_accepts_an_equivalent_pool_endpoint():
     assert all(_render("{{ " + condition + " }}", variables) for condition in conditions)
 
 
-def test_pure_csi_secret_format():
-    """Verify CSI Secret format matches Pure driver requirements."""
-    ensure_sc_path = PURE_ROLE_DIR / "tasks" / "ensure_storage_class.yaml"
-    tasks = _load_yaml(ensure_sc_path)
+def test_legacy_storageclass_scan_covers_partial_sets():
+    """A class from the pre-OSAC-datapath revision is detected for deletion.
 
-    # Find the CSI Secret creation task
-    secret_task = _find_task(tasks, "Create pure.json Secret for CSI driver")
-
-    # Test variables with TEST-NET addresses
-    variables = {
-        "_pure_mgmt_endpoint": "192.0.2.10",
-        "_pure_nfs_endpoint": "192.0.2.20",
-        "_pure_api_token": FIXTURE_TOKEN,
-        "_pure_realm_name": "test-realm",
-        "_pure_csi_secret_name": "pure-csi-secret-be-test",
-        "tenant_namespace": "test-tenant-ns",
-        "tenant_name": "test-tenant",
-        "_pure_backend_id": "be-test",
-    }
-
-    # Render the stringData pure.json field
-    rendered = _render(
-        secret_task["kubernetes.core.k8s"]["definition"]["stringData"]["pure.json"],
-        variables
+    Its parameters are immutable, so an in-place update is rejected; it has to
+    be found and deleted before the replacement class can be created.
+    """
+    tasks = _load_yaml(PURE_ROLE_DIR / "tasks" / "ensure_storage_class.yaml")
+    removed = _find_task(
+        tasks, "Record the StorageClass parameters this role no longer sets"
     )
+    scan = _find_task(
+        tasks, "Find StorageClasses that still carry the removed secret parameters"
+    )
+    assert "when" not in scan
 
-    # Templar native types turn JSON-shaped output into a dict on some
-    # ansible-core versions and leave it a string on others.
-    pure_json = rendered if isinstance(rendered, dict) else json.loads(rendered)
-
-    # Verify structure
-    assert "FlashBlades" in pure_json
-    assert len(pure_json["FlashBlades"]) == 1
-
-    fb = pure_json["FlashBlades"][0]
-    assert fb["MgmtEndPoint"] == "192.0.2.10"
-    assert fb["NFSEndPoint"] == "192.0.2.20"
-    assert fb["Realm"] == "test-realm"
-    # Token should be redacted in output but present in structure
-    assert "APIToken" in fb
-    assert fb["Realm"] == "test-realm"
+    # Shaped like a class the previous revision created: it provisioned
+    # straight through pxd.portworx.com and named a tenant-cluster Secret.
+    legacy = {
+        "metadata": {"name": "pure-nfs-test-tenant-default"},
+        "parameters": {
+            "backend": "pure_file",
+            "csi.storage.k8s.io/provisioner-secret-name": "pure-csi-secret-be-test",
+            "csi.storage.k8s.io/provisioner-secret-namespace": "test-tenant-ns",
+            "csi.storage.k8s.io/controller-expand-secret-name": "pure-csi-secret-be-test",
+            "csi.storage.k8s.io/node-publish-secret-name": "pure-csi-secret-be-test",
+        },
+    }
+    current = {
+        "metadata": {"name": "pure-nfs-test-tenant-fast-59d9a747"},
+        "parameters": {"tier": "fast", "tenant": "test-tenant"},
+    }
+    found = _render(
+        scan["ansible.builtin.set_fact"]["_pure_legacy_sc_names"],
+        {
+            "_pure_sc_checks": {"resources": [legacy, current]},
+            "_pure_removed_sc_parameter_keys": removed["ansible.builtin.set_fact"][
+                "_pure_removed_sc_parameter_keys"
+            ],
+        },
+    )
+    assert found == ["pure-nfs-test-tenant-default"]
 
 
 def test_pure_storageclass_naming_convention():
@@ -612,29 +569,6 @@ def test_pure_expected_storageclass_names():
         {"name": "pure-nfs-test-tenant-default-1d7f3ce4", "tier": "default"},
         {"name": "pure-nfs-test-tenant-fast-c6d3f690", "tier": "fast"},
     ]
-
-
-def test_pure_csi_secret_name_format():
-    """Verify CSI Secret naming convention."""
-    ensure_sc_path = PURE_ROLE_DIR / "tasks" / "ensure_storage_class.yaml"
-    tasks = _load_yaml(ensure_sc_path)
-
-    # Find the task that sets CSI Secret name
-    secret_name_task = _find_task(tasks, "Set the tenant- and backend-scoped CSI Secret name")
-
-    # Test variables
-    variables = {
-        "tenant_name": "tenant-a",
-        "_pure_backend_id": "be-pure",
-    }
-
-    # Render the secret name
-    secret_name = _render(
-        secret_name_task["ansible.builtin.set_fact"]["_pure_csi_secret_name"],
-        variables
-    )
-
-    assert secret_name == "pure-csi-secret-4b466c8d35ad9d40"
 
 
 def test_pure_export_policy_suffix():

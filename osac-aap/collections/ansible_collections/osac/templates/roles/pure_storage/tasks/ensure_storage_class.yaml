@@ -1,13 +1,14 @@
 ---
-# Pure Storage ensure_storage_class: creates the CSI Secret + StorageClasses.
+# Pure Storage ensure_storage_class: creates the tenant's StorageClasses.
 # The Pure CSI driver creates filesystems on-demand when PVCs are provisioned.
-# Creates: backend-scoped CSI Secret, StorageClasses
+# Creates: StorageClasses. No namespace and no Secret: this role publishes no
+# Realm credentials to the target cluster. The tenant's Portworx controller
+# runs on the hub and loads its credentials there (see setup.yaml).
 #
 # Receives from dispatcher:
 #   _provider_tiers                — tiers with provider: pure
 #   _provider_backend_connections  — connection details for backend_id
 #   tenant_name                    — tenant identifier
-#   tenant_namespace               — namespace on tenant cluster
 #
 # Hub-side reads must not inherit the dispatcher's target kubeconfig
 # (storage_provider_target_kubeconfig). The dispatcher sets that kubeconfig as
@@ -17,7 +18,7 @@
 #
 # Target cluster routing:
 #   - Cluster-as-a-Service: dispatcher sets storage_provider_target_kubeconfig
-#     to route StorageClass/Secret creation to the tenant cluster
+#     to route StorageClass creation to the tenant cluster
 #   - POC/single-cluster: storage_provider_target_kubeconfig unset, uses default
 #     kubeconfig context (StorageClasses created on local cluster)
 
@@ -53,18 +54,6 @@
       {% endfor -%}
       {{ names }}
 
-# One Secret per backend: a tenant with two Pure backends must keep each
-# backend's credentials separate, because a StorageClass resolves its Secret
-# by name from its own parameters.
-- name: Set the tenant- and backend-scoped CSI Secret name
-  # Two tenants can share a target cluster namespace (POC installs place the
-  # Tenant objects in the operator namespace), so the name must identify the
-  # tenant as well as the backend. Teardown derives the same hash.
-  ansible.builtin.set_fact:
-    _pure_csi_secret_name: >-
-      pure-csi-secret-{{ ((tenant_name ~ '/' ~ _pure_backend_id)
-      | hash('sha256'))[:16] | lower }}
-
 - name: Check existing tenant StorageClasses
   kubernetes.core.k8s_info:
     api_version: storage.k8s.io/v1
@@ -81,35 +70,22 @@
     _pure_all_sc_exist: >-
       {{ (_pure_sc_checks.resources | map(attribute='metadata.name') | list | sort) == (_pure_expected_sc_names | sort) }}
 
-# StorageClass parameters are immutable. Classes created before the empty
-# secret-name parameters were removed still carry those keys, so an in-place
-# update would be rejected. Delete them and recreate them below.
+# StorageClass parameters are immutable, so a class that predates this role's
+# switch to the OSAC datapath cannot be updated in place: it has to be deleted
+# and recreated. These are the per-request Secret references the previous
+# revision set, naming the tenant-cluster Secret that provisioned straight
+# through pxd.portworx.com. This role sets none of them.
 - name: Record the StorageClass parameters this role no longer sets
   ansible.builtin.set_fact:
     _pure_removed_sc_parameter_keys:
       - csi.storage.k8s.io/provisioner-secret-name
       - csi.storage.k8s.io/provisioner-secret-namespace
-      - csi.storage.k8s.io/controller-publish-secret-name
-      - csi.storage.k8s.io/controller-publish-secret-namespace
-      - csi.storage.k8s.io/node-stage-secret-name
-      - csi.storage.k8s.io/node-stage-secret-namespace
+      - csi.storage.k8s.io/controller-expand-secret-name
+      - csi.storage.k8s.io/controller-expand-secret-namespace
       - csi.storage.k8s.io/node-publish-secret-name
       - csi.storage.k8s.io/node-publish-secret-namespace
 
-# Every hub Secret key this role reads. Checked as a set before any
-# StorageClass is deleted, so an incomplete Secret cannot leave a tenant
-# without the class it already had.
-- name: Record the hub Secret keys this role requires
-  ansible.builtin.set_fact:
-    _pure_required_secret_keys:
-      - api_token
-      - mgmt_endpoint
-      - nfs_endpoint
-      - nfs_server
-      - nfs_policy
-      - realm_name
-
-- name: Find StorageClasses that still carry the removed empty parameters
+- name: Find StorageClasses that still carry the removed secret parameters
   ansible.builtin.set_fact:
     _pure_legacy_sc_names: >-
       {% set legacy = [] -%}
@@ -121,6 +97,19 @@
       {% endif -%}
       {% endfor -%}
       {{ legacy }}
+
+# Every hub Secret key the tenant's controller and the operator rely on. This
+# role publishes no credentials itself; it checks the set so a tenant whose
+# onboarding did not complete fails here rather than at its first PVC.
+- name: Record the hub Secret keys this tenant requires
+  ansible.builtin.set_fact:
+    _pure_required_secret_keys:
+      - api_token
+      - mgmt_endpoint
+      - nfs_endpoint
+      - nfs_server
+      - nfs_policy
+      - realm_name
 
 # Verify Pure CSI driver is installed before creating StorageClasses.
 # Unlike VAST (which installs its own operator), Pure CSI is operator-managed
@@ -148,10 +137,11 @@
       with existing StorageClasses.
   when: _pure_csi_driver_check.resources | length == 0
 
-# Only StorageClass creation is skipped when the classes already exist. The CSI
-# Secret is reconciled on every run: a tenant whose classes survive but whose
-# Secret was deleted would otherwise report success and fail at first PVC.
-- name: Provision CSI Secret and StorageClasses
+# The hub Secret is re-validated on every run, so a tenant whose onboarding
+# was torn down behind its StorageClasses fails here rather than at its first
+# PVC. Only the StorageClass writes themselves are skipped when the classes
+# already exist.
+- name: Provision tenant StorageClasses
   block:
     # ── Read Realm credentials from hub Secret ──
     - name: Read hub Secret for Realm allocation
@@ -188,7 +178,7 @@
     # This role also runs standalone, without setup's ownership check. A tenant
     # named "<other-tenant>-<backend-id>" resolves to that other tenant's
     # pre-rename Secret, whose backend label passes the check above, so verify
-    # the tenant label before any of its Realm credentials are copied.
+    # the tenant label before this dispatch publishes anything for it.
     - name: Fail when the hub Secret belongs to a different tenant
       ansible.builtin.fail:
         msg: >-
@@ -215,66 +205,11 @@
         | reject('in', (_pure_hub_secret.resources[0].data | default({})).keys() | list)
         | list | length > 0
 
-    - name: Extract Realm credentials and metadata from hub Secret
-      ansible.builtin.set_fact:
-        _pure_api_token: "{{ _pure_hub_secret.resources[0].data.api_token | b64decode }}"
-        _pure_mgmt_endpoint: "{{ _pure_hub_secret.resources[0].data.mgmt_endpoint | b64decode }}"
-        _pure_nfs_endpoint: "{{ _pure_hub_secret.resources[0].data.nfs_endpoint | b64decode }}"
-        _pure_nfs_server: "{{ _pure_hub_secret.resources[0].data.nfs_server | b64decode }}"
-        _pure_nfs_policy: "{{ _pure_hub_secret.resources[0].data.nfs_policy | b64decode }}"
-        _pure_realm_name: "{{ _pure_hub_secret.resources[0].data.realm_name | b64decode }}"
-      no_log: true
-
-    # ── Create CSI Secret on tenant cluster ──
-    # The Pure CSI driver will create filesystems on-demand when PVCs are provisioned
-    - name: Ensure tenant namespace exists on target cluster
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: Namespace
-          metadata:
-            name: "{{ tenant_namespace }}"
-            labels:
-              osac.openshift.io/tenant: "{{ tenant_name }}"
-
-    - name: Create pure.json Secret for CSI driver
-      kubernetes.core.k8s:
-        state: present
-        definition:
-          apiVersion: v1
-          kind: Secret
-          metadata:
-            name: "{{ _pure_csi_secret_name }}"
-            namespace: "{{ tenant_namespace }}"
-            labels:
-              app.kubernetes.io/managed-by: osac-aap
-              osac.openshift.io/tenant: "{{ tenant_name }}"
-              osac.openshift.io/storage-provider: pure
-              osac.openshift.io/storage-backend-id: "{{ _pure_backend_id }}"
-          type: Opaque
-          stringData:
-            pure.json: >-
-              {{
-                {
-                  "FlashBlades": [
-                    {
-                      "MgmtEndPoint": _pure_mgmt_endpoint,
-                      "NFSEndPoint": _pure_nfs_endpoint,
-                      "APIToken": _pure_api_token,
-                      "Realm": _pure_realm_name
-                    }
-                  ]
-                } | to_json
-              }}
-      no_log: true
-
-    # Delete last: the CSI driver, the hub Secret's tenant and backend labels,
-    # its required fields and the target-cluster CSI Secret have all been
-    # reconciled by this point, so the replacement classes below can actually
-    # be created. Deleting any earlier strips a tenant's working classes on a
-    # run that then aborts.
-    - name: Delete StorageClasses that still carry the removed empty parameters
+    # Delete last: the CSI driver and the hub Secret's labels and required
+    # fields have all been checked by this point, so the replacement classes
+    # below can actually be created. Deleting any earlier strips a tenant's
+    # working classes on a run that then aborts.
+    - name: Delete StorageClasses that still carry the removed secret parameters
       when: _pure_legacy_sc_names | default([]) | length > 0
       kubernetes.core.k8s:
         state: absent
@@ -343,14 +278,9 @@
           Error: {{ ansible_failed_result.msg | default('see logs for details') }}.
 
   always:
-    # ── Clear all credential facts ──
-    - name: Clear all credential facts from play scope
+    # The hub Secret is only read, never copied anywhere, but the registered
+    # result still holds its data for the rest of the play.
+    - name: Clear the hub Secret from play scope
       ansible.builtin.set_fact:
-        _pure_api_token: ""
-        _pure_mgmt_endpoint: ""
-        _pure_nfs_endpoint: ""
-        _pure_nfs_server: ""
-        _pure_nfs_policy: ""
-        _pure_realm_name: ""
         _pure_hub_secret: {}
       no_log: true

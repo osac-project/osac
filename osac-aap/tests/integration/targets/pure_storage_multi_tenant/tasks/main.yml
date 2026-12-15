@@ -126,8 +126,6 @@
       loop:
         - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-a-default-e009ee5a}
         - {api: "storage.k8s.io/v1", kind: StorageClass, name: pure-nfs-tenant-b-default-9726aba8}
-        - {api: v1, kind: Secret, name: pure-csi-secret-4b466c8d35ad9d40, namespace: tenant-a-ns}
-        - {api: v1, kind: Secret, name: pure-csi-secret-325324ebdba26cd3, namespace: tenant-b-ns}
         - {api: v1, kind: Namespace, name: tenant-a-ns}
         - {api: v1, kind: Namespace, name: tenant-b-ns}
       failed_when: false
@@ -184,19 +182,21 @@
         fail_msg: "Tenant-a StorageClass is not routed through the OSAC datapath"
         success_msg: "Tenant-a StorageClass routes through the OSAC datapath"
 
-    - name: Read tenant-a CSI Secret
+    # Realm credentials live only on the hub, in the Secret the tenant's own
+    # Portworx controller loads at startup. sha256('tenant-a')[:16].
+    - name: Read tenant-a controller Secret on the hub
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-csi-secret-4b466c8d35ad9d40
-        namespace: tenant-a-ns
+        name: px-pure-secret-80a707af7dc77ee1
+        namespace: osac-csi-backends
       register: _csi_a
 
     - name: Parse tenant-a pure.json
       ansible.builtin.set_fact:
         _pure_json_a: "{{ _csi_a.resources[0].data['pure.json'] | b64decode | from_json }}"
 
-    - name: Assert tenant-a CSI Secret has realm-a token
+    - name: Assert tenant-a controller Secret has realm-a token
       ansible.builtin.assert:
         that:
           - _csi_a.resources | length == 1
@@ -207,9 +207,10 @@
           - (_pure_json_a.FlashBlades[0].APIToken | default(''))
             != (pure_test_realm_token_b | default('PLACEHOLDER_DO_NOT_USE_token_b'))
         fail_msg: >-
-          Tenant-a CSI Secret must carry realm-a's token and not realm-b's;
-          got realm {{ _pure_json_a.FlashBlades[0].Realm | default('unset') }}.
-        success_msg: "Tenant-a CSI Secret created with realm-a credentials"
+          Tenant-a controller Secret must carry realm-a's token and not
+          realm-b's; got realm
+          {{ _pure_json_a.FlashBlades[0].Realm | default('unset') }}.
+        success_msg: "Tenant-a controller holds realm-a credentials"
 
 # ── Test: Provision tenant-b ──
 - name: "Pure Storage Multi-Tenant - Provision tenant-b"
@@ -263,19 +264,20 @@
         fail_msg: "Tenant-b StorageClass is not routed through the OSAC datapath"
         success_msg: "Tenant-b StorageClass routes through the OSAC datapath"
 
-    - name: Read tenant-b CSI Secret
+    # sha256('tenant-b')[:16].
+    - name: Read tenant-b controller Secret on the hub
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
-        name: pure-csi-secret-325324ebdba26cd3
-        namespace: tenant-b-ns
+        name: px-pure-secret-df6b6a5f230ea55a
+        namespace: osac-csi-backends
       register: _csi_b
 
     - name: Parse tenant-b pure.json
       ansible.builtin.set_fact:
         _pure_json_b: "{{ _csi_b.resources[0].data['pure.json'] | b64decode | from_json }}"
 
-    - name: Assert tenant-b CSI Secret has realm-b token
+    - name: Assert tenant-b controller Secret has realm-b token
       ansible.builtin.assert:
         that:
           - _csi_b.resources | length == 1
@@ -286,9 +288,10 @@
           - (_pure_json_b.FlashBlades[0].APIToken | default(''))
             != (pure_test_realm_token_a | default('PLACEHOLDER_DO_NOT_USE_token_a'))
         fail_msg: >-
-          Tenant-b CSI Secret must carry realm-b's token and not realm-a's;
-          got realm {{ _pure_json_b.FlashBlades[0].Realm | default('unset') }}.
-        success_msg: "Tenant-b CSI Secret created with realm-b credentials"
+          Tenant-b controller Secret must carry realm-b's token and not
+          realm-a's; got realm
+          {{ _pure_json_b.FlashBlades[0].Realm | default('unset') }}.
+        success_msg: "Tenant-b controller holds realm-b credentials"
 
 # ── Test: Verify isolation ──
 - name: "Pure Storage Multi-Tenant - Verify isolation"
@@ -333,20 +336,20 @@
         fail_msg: "StorageClass routing identity is not tenant-scoped"
         success_msg: "StorageClasses keep their own routing identity"
 
-    - name: Read both CSI Secrets for the isolation check
+    - name: Read both controller Secrets for the isolation check
       kubernetes.core.k8s_info:
         api_version: v1
         kind: Secret
         name: "{{ item.name }}"
-        namespace: "{{ item.namespace }}"
+        namespace: osac-csi-backends
       register: _isolation_secrets
       loop:
-        - {name: pure-csi-secret-4b466c8d35ad9d40, namespace: tenant-a-ns}
-        - {name: pure-csi-secret-325324ebdba26cd3, namespace: tenant-b-ns}
+        - {name: px-pure-secret-80a707af7dc77ee1, tenant: tenant-a}
+        - {name: px-pure-secret-df6b6a5f230ea55a, tenant: tenant-b}
       loop_control:
-        label: "{{ item.namespace }}"
+        label: "{{ item.tenant }}"
 
-    - name: Assert each tenant's CSI Secret carries its own Realm and token
+    - name: Assert each tenant's controller Secret carries its own Realm and token
       vars:
         _json_a: "{{ _isolation_secrets.results[0].resources[0].data['pure.json'] | b64decode | from_json }}"
         _json_b: "{{ _isolation_secrets.results[1].resources[0].data['pure.json'] | b64decode | from_json }}"
@@ -357,15 +360,19 @@
           - _json_a.FlashBlades[0].APIToken != _json_b.FlashBlades[0].APIToken
           - _json_a.FlashBlades[0].APIToken == (pure_test_realm_token_a | default('PLACEHOLDER_DO_NOT_USE_token_a'))
           - _json_b.FlashBlades[0].APIToken == (pure_test_realm_token_b | default('PLACEHOLDER_DO_NOT_USE_token_b'))
-        fail_msg: "CI Secrets do not carry tenant-scoped Realm credentials"
-        success_msg: "Each tenant's CSI Secret carries its own Realm and token"
+        fail_msg: "Controller Secrets do not carry tenant-scoped Realm credentials"
+        success_msg: "Each tenant's controller Secret carries its own Realm and token"
 
-    - name: Verify CSI Secrets are in separate namespaces
+    # Isolation is a separate controller per tenant, each with its own Secret,
+    # because Portworx loads credentials once at startup and ignores
+    # per-request CSI secrets.
+    - name: Verify the two tenants hold separate controller Secrets
       ansible.builtin.assert:
         that:
-          - "'tenant-a-ns' != 'tenant-b-ns'"
-        fail_msg: "CSI Secrets are in the same namespace"
-        success_msg: "CSI Secrets are isolated in separate namespaces"
+          - _isolation_secrets.results[0].resources[0].metadata.name
+            != _isolation_secrets.results[1].resources[0].metadata.name
+        fail_msg: "Both tenants resolved to the same controller Secret"
+        success_msg: "Each tenant has its own controller Secret"
 
 # ── Cleanup ──
 - name: "Pure Storage Multi-Tenant - Cleanup"

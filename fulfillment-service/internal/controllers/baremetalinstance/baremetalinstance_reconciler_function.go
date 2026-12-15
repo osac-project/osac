@@ -1273,7 +1273,13 @@ func (t *task) mutateBMI(ctx context.Context, object *bmfov1alpha1.BareMetalInst
 		if diErr != nil {
 			return fmt.Errorf("failed to resolve disk image '%s': %w", diskImageKey, diErr)
 		}
-		params["imageURL"] = diResp.GetObject().GetSpec().GetSourceRef()
+		imageSpec := diResp.GetObject().GetSpec()
+		params["imageURL"] = imageSpec.GetSourceRef()
+		if imageSpec.GetSourceType() == privatev1.SourceType_SOURCE_TYPE_HTTP_URL {
+			params["imageChecksum"] = strings.ToLower(imageSpec.GetSha256Digest())
+			params["checksumType"] = "sha256"
+			params["imageSourceType"] = "http-url"
+		}
 	}
 	if len(params) > 0 {
 		paramsJSON, err := json.Marshal(params)

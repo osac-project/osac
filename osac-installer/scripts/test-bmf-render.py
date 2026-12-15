@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the BMF NetBox, osac-infra, and umbrella Helm render contracts."""
+"""Check BMF Helm rendering across the operator, infrastructure, and umbrella charts."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ REPO_ROOT = INSTALLER_DIR.parent
 BMF_CHART = REPO_ROOT / "bare-metal-fulfillment-operator/charts/operator"
 OSAC_CHART = INSTALLER_DIR / "charts/osac"
 INFRA_CHART = INSTALLER_DIR / "charts/osac-infra"
+OSAC_DEFAULT_VALUES = OSAC_CHART / "ci/default-values.yaml"
 
 BMF_NETBOX_VALUES = """\
 secrets:
@@ -601,11 +602,78 @@ def preflight_report(docs: list[dict[str, Any]]) -> dict[str, Any]:
     raise AssertionError("no preflight report ConfigMap rendered")
 
 
+def check_nico_inventory() -> None:
+    args = (
+        "--values", str(OSAC_DEFAULT_VALUES),
+        "--set", "global.services.bmaas.enabled=true,bmf.nico.enabled=true",
+        "--set", "bmf.nico.url=https://nico.example,bmf.nico.org=osac",
+        "--set", "bmf.nico.credentials.tokenUrl=https://idp.example/token",
+        "--set", "bmf.nico.credentials.clientId=bmf,bmf.nico.credentials.clientSecret=test",
+        "--set-string", "bmf.nico.machinePoolSelector.pool=osac",
+    )
+    docs = render("osac", OSAC_CHART, *args)
+    secret_name = "osac-inventory-config"
+    config = embedded_config(docs, secret_name, "inventory.yaml")
+    assert config["type"] == "nico"
+    options = config["options"]["nico"]
+    assert options["machinePoolSelector"] == {"pool": "osac"}
+    assert options["credentials"]["clientSecretFile"] == "/etc/osac/inventory/client-secret"
+    assert resource(docs, "Secret", secret_name)["stringData"]["client-secret"] == "test"
+    http_config = embedded_config(
+        render("osac", OSAC_CHART, *args, "--set", "bmf.nico.url=http://nico.example"),
+        secret_name,
+        "inventory.yaml",
+    )
+    assert http_config["options"]["nico"]["url"] == "http://nico.example"
+    assert_helm_failure(
+        "must start with http:// or https://",
+        "osac",
+        OSAC_CHART,
+        *args,
+        "--set",
+        "bmf.nico.url=ftp://nico.example",
+    )
+    assert_helm_failure("cannot both be true", "osac", OSAC_CHART, *args, "--set", "bmf.testBackend.metal3.enabled=true")
+    # A bare enable suffices: the mutex guards fail before the other backends' required-field checks.
+    assert_helm_failure(
+        "nico.enabled and metal3.enabled are mutually exclusive",
+        "osac", OSAC_CHART, *args, "--set", "bmf.metal3.enabled=true",
+    )
+    assert_helm_failure(
+        "nico.enabled and netbox.enabled are mutually exclusive",
+        "osac", OSAC_CHART, *args, "--set", "bmf.netbox.enabled=true",
+    )
+    assert_helm_failure(
+        "nico.enabled and bcm.enabled are mutually exclusive",
+        "osac", OSAC_CHART, *args, "--set", "bmf.bcm.enabled=true",
+    )
+    minimal_args = (
+        "--values",
+        str(OSAC_DEFAULT_VALUES),
+        "--set",
+        "global.services.bmaas.enabled=true,bmf.nico.enabled=true",
+        "--set",
+        "bmf.nico.url=https://nico.example",
+        "--set",
+        "bmf.nico.credentials.tokenUrl=https://idp.example/token",
+        "--set",
+        "bmf.nico.credentials.clientId=bmf,bmf.nico.credentials.clientSecret=test",
+    )
+    assert_helm_failure("nico.machinePoolSelector is required", "osac", OSAC_CHART, *minimal_args)
+    assert_helm_failure(
+        "nico.org is required",
+        "osac",
+        OSAC_CHART,
+        *minimal_args,
+        "--set-string",
+        "bmf.nico.machinePoolSelector.pool=osac",
+    )
+
+
 def check_osac_wiring(temp_dir: pathlib.Path) -> None:
     values_path = temp_dir / "osac-netbox-values.yaml"
     values_path.write_text(OSAC_NETBOX_VALUES, encoding="utf-8")
-    default_values = OSAC_CHART / "ci/default-values.yaml"
-    docs = render("osac", OSAC_CHART, "--values", str(default_values), "--values", str(values_path))
+    docs = render("osac", OSAC_CHART, "--values", str(OSAC_DEFAULT_VALUES), "--values", str(values_path))
 
     inventory_resources = [
         doc
@@ -658,7 +726,7 @@ def check_osac_wiring(temp_dir: pathlib.Path) -> None:
         "osac",
         OSAC_CHART,
         "--values",
-        str(default_values),
+        str(OSAC_DEFAULT_VALUES),
         "--values",
         str(values_path),
         "--set-string",
@@ -698,7 +766,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    with tempfile.TemporaryDirectory(prefix="bmf-netbox-render-") as temp:
+    with tempfile.TemporaryDirectory(prefix="bmf-render-") as temp:
         temp_dir = pathlib.Path(temp)
         netbox_values = temp_dir / "netbox-values.yaml"
         netbox_values.write_text(BMF_NETBOX_VALUES, encoding="utf-8")
@@ -714,6 +782,7 @@ def main() -> None:
         check_bmf_ca_bundle_is_opt_in()
         check_bmf_custom_token_key(netbox_values)
         check_bmf_without_ca(netbox_values)
+        check_nico_inventory()
         check_bmf_metal3()
         check_bmf_bcm()
         check_bmf_invalid_values(netbox_values)
@@ -722,7 +791,7 @@ def main() -> None:
         check_infra_netbox_disabled()
         check_osac_wiring(temp_dir)
 
-    print("BMF NetBox Helm render checks passed.")
+    print("BMF Helm render checks passed.")
 
 
 if __name__ == "__main__":

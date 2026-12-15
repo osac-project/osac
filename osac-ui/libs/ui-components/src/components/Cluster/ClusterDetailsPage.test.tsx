@@ -202,9 +202,9 @@ describe('ClusterDetailsPage upgrade availability', () => {
     }
     upgrading.status.upgradeHistory = [
       create(ClusterUpgradeHistoryEntrySchema, {
-        state: ClusterUpgradeState.FAILED,
+        state: ClusterUpgradeState.TIMED_OUT,
         targetVersion: '4.18.0',
-        message: 'Latest cluster upgrade failed',
+        message: 'Latest cluster upgrade timed out',
       }),
       create(ClusterUpgradeHistoryEntrySchema, {
         state: ClusterUpgradeState.SUCCEEDED,
@@ -215,13 +215,13 @@ describe('ClusterDetailsPage upgrade availability', () => {
     ];
     const { user } = renderPage(upgrading, [currentVersion, targetVersion]);
 
-    await waitFor(() => expect(screen.getByText('Upgrade failed')).toBeInTheDocument());
-    expect(screen.getByText('Latest cluster upgrade failed')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Upgrade timed out')).toBeInTheDocument());
+    expect(screen.getByText('Latest cluster upgrade timed out')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Upgrade history' }));
     const history = screen.getByRole('dialog', { name: 'Upgrade history' });
     expect(within(history).getAllByRole('row')).toHaveLength(3);
     expect(within(history).getByText('4.17.0 → 4.17.1')).toBeInTheDocument();
-    expect(within(history).getByText('Latest cluster upgrade failed')).toBeInTheDocument();
+    expect(within(history).getByText('Latest cluster upgrade timed out')).toBeInTheDocument();
     expect(within(history).getByText('An older cluster upgrade succeeded')).toBeInTheDocument();
   });
 
@@ -292,32 +292,6 @@ describe('ClusterDetailsPage upgrade availability', () => {
     expect(
       within(screen.getByRole('dialog', { name: 'Upgrade history' })).getAllByRole('time'),
     ).toHaveLength(2);
-  });
-
-  it('shows a failed control-plane attempt as an error', async () => {
-    const failed = clone(ClusterSchema, readyCluster);
-    if (!failed.spec || !failed.status) {
-      throw new Error('The cluster fixture needs spec and status');
-    }
-    failed.spec.version = create(ClusterVersionReferenceSchema, { id: targetVersion.id });
-    failed.status.upgradeHistory = [
-      create(ClusterUpgradeHistoryEntrySchema, {
-        state: ClusterUpgradeState.FAILED,
-        sourceVersion: '4.17.0',
-        targetVersion: '4.18.0',
-        message: 'Control plane could not upgrade',
-      }),
-    ];
-    renderPage(failed, [currentVersion, targetVersion]);
-
-    await waitFor(() => expect(screen.getByText('Upgrade failed')).toBeInTheDocument());
-    expect(screen.getByText('Upgrade failed').closest('.pf-v6-c-label')).toHaveClass(
-      'pf-m-red',
-      'pf-m-compact',
-    );
-    expect(screen.getByText('4.17.0')).toBeInTheDocument();
-    expect(screen.getByText('Control plane could not upgrade')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Upgrade progress steps')).not.toBeInTheDocument();
   });
 
   it('shows the catalog error without an unavailable upgrade action', async () => {

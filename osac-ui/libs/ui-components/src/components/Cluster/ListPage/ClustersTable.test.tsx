@@ -134,7 +134,6 @@ describe('ClustersTable observed versions', () => {
   it.each([
     ClusterUpgradeState.TIMED_OUT,
     ClusterUpgradeState.SUCCEEDED,
-    ClusterUpgradeState.FAILED,
   ])('uses the latest cluster state and hides the transition in state %s', (state) => {
     renderTable(
       [

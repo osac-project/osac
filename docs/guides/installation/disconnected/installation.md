@@ -36,7 +36,7 @@
     - [9.3 Not covered by this guide](#93-not-covered-by-this-guide)
   - [10. Uninstalling OSAC](#10-uninstalling-osac)
   - [11. Troubleshooting](#11-troubleshooting)
-    - [11.1 The pre-installation validation hook fails](#111-the-pre-installation-validation-hook-fails)
+    - [11.1 The render-time preflight blocks or fails](#111-the-render-time-preflight-blocks-or-fails)
     - [11.2 Other installation failures](#112-other-installation-failures)
     - [11.2.1 Bounded event diagnostics](#1121-bounded-event-diagnostics)
     - [11.3 VMaaS and CDI import failures](#113-vmaas-and-cdi-import-failures)
@@ -98,8 +98,9 @@ render](prereqs.md#5-prepare-the-release-chart-and-values), including its OSAC
 network provisioning settings.
 
 For a new `osac` release, run one `helm upgrade --install` against the prepared namespace and
-local chart. Save Helm's JSON release record for Section 7; it includes the
-validation hook's explicit success result even after the Job is deleted. Use a new
+local chart. Save Helm's JSON release record for Section 7. The render-time
+preflight publishes its result in `osac-preflight-report`; a blocking failure
+stops the render before anything is installed. Use a new
 file path for each attempt and protect this record like the values file: it can
 contain credentials and rendered Secrets. The subshell preserves Helm's exit
 status without a pipeline masking failures and refuses to overwrite an existing
@@ -293,24 +294,26 @@ Perform platform checks 1–9 in order, using the prepared namespace `$NS`, sele
 
 1. Run `helm status osac -n "$NS"`; require `STATUS: deployed` before continuing.
 
-2. Check the saved release record from Section 4 with `jq`; require exit status
-   zero and `true` from this check (use the rendered Job name if overridden):
+2. Check the saved release record and the render-time preflight report from
+   Section 4; require exit status zero and `true` from both checks:
 
    ```bash
    jq -e --arg ns "$NS" '
-     .name == "osac" and .namespace == $ns and .info.status == "deployed" and
-     [.hooks[]? |
-       select(.kind == "Job" and .name == "osac-pre-install-validate") |
-       .last_run.phase] == ["Succeeded"]
+     .name == "osac" and .namespace == $ns and .info.status == "deployed"
    ' "$OSAC_INSTALL_RECORD"
+
+   oc get configmap osac-preflight-report -n "$NS" \
+     -o jsonpath='{.data.render\.json}' |
+     jq -e '.summary.blocking == 0'
    ```
 
-   In 0.6.0, the pre-install validation Job has `hook-succeeded` cleanup: Helm
-   records `last_run.phase: Succeeded` before deleting it. Successful database-init
-   and publishing Jobs are also deleted. Later `NotFound` or absence is never
-   proof of success; a missing record, missing validation hook or any result other
-   than `Succeeded` fails this check. Do not continue to acceptance without this
-   positive evidence from the successful installation attempt.
+   In 0.6.0, preflight runs at render time and publishes its result in
+   `osac-preflight-report`; a blocking failure stops the render before anything
+   is installed. A missing report, a failed read, or any blocking result fails
+   this check. A failed render does not update the report; use its
+   `OSAC-PREFLIGHT-JSON` error line for that attempt. Do not continue to
+   acceptance without a zero-blocking report from the successful installation
+   attempt.
 
 3. Confirm the selected prerequisite Operator CSVs are `Succeeded` and their operands are ready, using the actual namespaces/provider choices from [operators.md](operators.md).
 
@@ -330,13 +333,13 @@ Perform platform checks 1–9 in order, using the prepared namespace `$NS`, sele
 
 6. Require the release's Certificates to be `Ready` and database initialization to have succeeded; if it failed, inspect the retained `osac-db-init` Pod/container logs rather than creating its generated certificate Secret yourself.
 
-7. Verify `osac-aap` and successful `osac-aap-bootstrap`/`osac-aap-create-token` execution in `$NS`. In Controller, confirm the intended project source, successful synchronization and expected Git revision, playbook paths and EE. If the source is HTTPS, also confirm the project-update control-plane EE trusts the Git CA; a private-CA failure is not repaired by adding the CA only to the job EE.
+7. Verify `osac-aap` and successful `osac-aap-bootstrap`/`osac-aap-create-token` execution in `$NS`. In Controller, confirm the intended project source, successful synchronization and expected Git revision, playbook paths and EE. If the source is HTTPS, also confirm the project-update control-plane EE trusts the Git CA; a private-CA failure is not repaired by adding the CA only to the job EE. Bootstrap and project synchronization do not exercise the OSAC operator's AAP client. With `operator.aap.insecureSkipVerify: "false"`, require the actual operator-to-AAP request to validate hostname and serving chain, using the first provisioning call in step 10; require no `x509` or hostname errors in the OSAC operator logs for that call. An unavailable trust mechanism blocks acceptance; do not restore skip-verification.
 
 8. Confirm that the required VMaaS templates are present. Inspect the retained publishing failure if required templates are missing.
 
 9. Check the site Fulfillment API `/healthz`, then authenticate with the prepared matching CLI and CA trust and run `osac get tenants`. If UI is enabled, confirm its site URL redirects to the approved identity provider and returns to the OSAC console after login.
 
-10. Complete [VMaaS acceptance](#71-vmaas-acceptance) after platform checks 1–9 and catalog/CDI preparation. Record pass, failure or unresolved qualification explicitly.
+10. Complete [VMaaS acceptance](#71-vmaas-acceptance) after platform checks 1–9 and catalog/CDI preparation. The first provisioning call also proves the operator-to-AAP TLS check from step 7: require no `x509` or hostname errors in the OSAC operator logs for that call. Record pass, failure or unresolved qualification explicitly.
 
 11. Complete [mandatory metering acceptance](#72-mandatory-metering-acceptance) using a release-qualified, owner-approved procedure that positively demonstrates collection/progress and the resulting report for the approved scope. Until its commands, correlation, expected outcomes and observation bounds are approved, record unresolved qualification, not a pass, skip or disabled metering. Pod existence/readiness and Kafka connectivity alone do not satisfy this step.
 
@@ -539,9 +542,21 @@ CRDs are retained. Do not delete the namespace, shared prerequisites or cluster-
 
 Use the [existing failure categories](../customer-install-guide.md#11-troubleshooting) with the substitutions below. Inspect retained failed Jobs/Pods before retrying; successful hooks can self-delete and the Kafka-copy Job has a completion TTL. Keep logs private and omit credentials from shared diagnostics.
 
-### 11.1 The pre-installation validation hook fails
+### 11.1 The render-time preflight blocks or fails
 
-Read `oc logs job/osac-pre-install-validate -n "$NS" -c validate` while retained. Missing cert-manager CRDs return to [operators.md](operators.md); `No default StorageClass found` is only a warning from this hook, so verify the selected storage provider rather than treating it as a validation failure. Do not disable checks to bypass missing prerequisites.
+Read the failed render's `OSAC-PREFLIGHT-JSON` line from the Helm error, or
+inspect the last passing report:
+
+```bash
+oc get configmap osac-preflight-report -n "$NS" \
+  -o jsonpath='{.data.render\.json}' |
+  jq '{summary, failures: [.results[] | select(.status == "fail")]}'
+```
+
+Missing cert-manager CRDs return to [operators.md](operators.md);
+`No default StorageClass found` is only a warning, so verify the selected
+storage provider rather than treating it as a validation failure. Do not disable
+checks to bypass missing prerequisites.
 
 ### 11.2 Other installation failures
 

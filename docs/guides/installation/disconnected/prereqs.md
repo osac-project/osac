@@ -115,26 +115,41 @@ permit source fallback. Missing or unsafe policy returns to the mirror owner,
 not an in-place repair in this prerequisite guide.
 
 Run this standalone Bash check with jq against the live handoff state before
-dependent installation. The handoff requires nonempty installed IDMS and ITMS
-lists. Reject failed reads, malformed/empty data, missing or empty entry arrays
-or mirror lists, and any policy other than NCS. Emit PASS only after **both**
-kinds succeed; no partial result certifies the handoff:
+dependent installation. The handoff provides the expected IDMS and ITMS
+identities; require each one to be present and nonempty. Reject failed reads,
+malformed/empty data, missing or empty entry arrays or mirror lists, and any
+policy other than NCS. Emit PASS only after **both** kinds succeed; no partial
+result certifies the handoff:
 
 ```bash
+(
 set -euo pipefail
+# Space-separated resource names from the approved handoff.
+EXPECTED_IDMS='<handoff-idms-names>'
+EXPECTED_ITMS='<handoff-itms-names>'
+
 for resource in imagedigestmirrorsets.config.openshift.io \
   imagetagmirrorsets.config.openshift.io; do
   case "$resource" in
     imagedigestmirrorsets.config.openshift.io)
       kind=ImageDigestMirrorSet
       field=imageDigestMirrors
+      expected=$EXPECTED_IDMS
       ;;
     imagetagmirrorsets.config.openshift.io)
       kind=ImageTagMirrorSet
       field=imageTagMirrors
+      expected=$EXPECTED_ITMS
       ;;
   esac
   MIRROR_JSON=$(oc get "$resource" --request-timeout=30s -o json) || exit 1
+  live_names=$(printf '%s\n' "$MIRROR_JSON" | jq -r '.items[].metadata.name') || exit 1
+  for name in $expected; do
+    printf '%s\n' "$live_names" | grep -qx "$name" || {
+      echo "MISSING: ${kind}/${name}" >&2
+      exit 1
+    }
+  done
   printf '%s\n' "$MIRROR_JSON" | jq -se --arg kind "$kind" --arg field "$field" '
     def nonempty_string: type == "string" and length > 0;
     length == 1 and (.[0] |
@@ -149,7 +164,8 @@ for resource in imagedigestmirrorsets.config.openshift.io \
           .mirrorSourcePolicy == "NeverContactSource")))
   ' >/dev/null || exit 1
 done
-printf '%s\n' 'PASS: every live IDMS and ITMS entry has NeverContactSource'
+printf '%s\n' 'PASS: every expected IDMS/ITMS identity is present and every live entry has NeverContactSource'
+)
 ```
 
 This checks policy only, not selected-image coverage or availability. For
@@ -177,20 +193,29 @@ digest-pinned additional image can be absent from the generated
 `quay.io/sclorg/postgresql-18-c10s@sha256:...`. Without a mapping the hook
 falls back to `quay.io` and stalls in `ImagePullBackOff`.
 
-Verify the source is present in the reviewed IDMS state:
+Verify that a safe exact or most-specific parent source mapping covers the
+image in the reviewed IDMS state:
 
 ```bash
 (
   set -o pipefail
-  oc --request-timeout=30s get idms -o json | jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
-    'any(.items[]; any(.spec.imageDigestMirrors[]?; .source == $s))' >/dev/null || {
-    echo "MISSING: quay.io/sclorg/postgresql-18-c10s digest mapping" >&2
+  oc --request-timeout=30s get idms -o json | jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" '
+    any(.items[]; any(.spec.imageDigestMirrors[]?; .source as $src |
+      ($s == $src or ($s | startswith($src + "/"))) and
+      .mirrorSourcePolicy == "NeverContactSource" and
+      (.mirrors | type == "array" and length > 0)))
+  ' >/dev/null || {
+    echo "MISSING: safe IDMS mapping for quay.io/sclorg/postgresql-18-c10s" >&2
     exit 1
   }
 )
 ```
 
-If it is missing, stop and return the exact IDMS identity, generated workspace
+A matching source is necessary but not sufficient: also verify the exact
+selected digest is present at the mirror destination with the approved
+mirror-read client (see the mirroring guides).
+
+If no safe mapping covers it, stop and return the exact IDMS identity, generated workspace
 lineage and missing source to the mirror owner. The owner applies the change to
 the reviewed IDMS with a server-enforced precondition; do not patch a live IDMS
 from this prerequisite role:

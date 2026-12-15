@@ -176,6 +176,22 @@ func TestPureCreateVolumeVendorError(t *testing.T) {
 	}
 }
 
+func TestPureCreateVolumeNoVolumeIDIsUnresolved(t *testing.T) {
+	cases := map[string]*csi.Volume{
+		"missing volume": nil,
+		"empty id":       {},
+	}
+	for name, volume := range cases {
+		t.Run(name, func(t *testing.T) {
+			csiResp := &csi.CreateVolumeResponse{Volume: volume}
+			p, _ := newPureProvisioner(t, &fakeCSIClient{createResp: csiResp}, pureSecret())
+			if _, err := p.CreateVolume(context.Background(), pureNFSCreateReq()); !errors.Is(err, ErrVendorCreateOutcomeUnknown) {
+				t.Fatalf("CreateVolume error = %v, want ErrVendorCreateOutcomeUnknown", err)
+			}
+		})
+	}
+}
+
 func TestPureDeleteVolumeSuccess(t *testing.T) {
 	p, cli := newPureProvisioner(t, &fakeCSIClient{}, pureSecret())
 	err := p.DeleteVolume(context.Background(), VendorDeleteVolumeRequest{

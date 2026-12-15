@@ -1253,6 +1253,49 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(mockProv.DeleteCallCount()).To(BeZero())
 	})
 
+	It("blocks cleanup when Pure reports success without a volume ID", func() {
+		vol.Finalizers = []string{osacVolumeFinalizer}
+		vol.Annotations = map[string]string{osacTenantKey: "acme"}
+		Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+		stamped := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, stamped)).To(Succeed())
+		stamped.Status.Provider = storageProviderPure
+		stamped.Status.Protocol = osacv1alpha1.VolumeProtocolNFS
+		Expect(k8sClient.Status().Update(testCtx, stamped)).To(Succeed())
+
+		reconciler.VendorProvisioners = VendorProvisionerRegistry{storageProviderPure: mockProv}
+		// The CSI call succeeded but returned no volume id: the array may hold a
+		// filesystem the operator cannot identify, so the outcome is unresolved.
+		mockProv.CreateErr = fmt.Errorf("%w: no volume id", ErrVendorCreateOutcomeUnknown)
+
+		reconcileCurrent := func() ctrl.Result {
+			result, err := reconciler.Reconcile(testCtx, mcreconcile.Request{Request: reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace},
+			}})
+			ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			return result
+		}
+
+		for i := 0; i < 3 && mockProv.CreateCallCount() == 0; i++ {
+			reconcileCurrent()
+		}
+		Expect(reconcileCurrent().RequeueAfter).To(Equal(vastNFSRetryInterval))
+		updated := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		condition := apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal("CreateOutcomeUnknown"))
+		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
+
+		Expect(k8sClient.Delete(testCtx, updated)).To(Succeed())
+		for i := 0; i < 3; i++ {
+			reconcileCurrent()
+		}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		Expect(updated.Finalizers).To(ContainElement(osacVolumeFinalizer))
+		Expect(mockProv.DeleteCallCount()).To(BeZero())
+	})
+
 	It("retains the finalizer when a Pure create may have succeeded without an ID", func() {
 		vol.Finalizers = []string{osacVolumeFinalizer}
 		vol.Annotations = map[string]string{osacTenantKey: "acme"}

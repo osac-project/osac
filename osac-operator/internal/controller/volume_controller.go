@@ -583,7 +583,11 @@ func (r *VolumeReconciler) handlePureCreateFailure(ctx context.Context, vol *v1a
 	}
 	log := ctrllog.FromContext(ctx)
 
-	if pureTransientCreateError(err) {
+	// ErrVendorCreateOutcomeUnknown means the call succeeded without a volume
+	// id, and an ambiguous gRPC status does not prove the array rejected it.
+	// Both leave a filesystem possibly created, so keep the unresolved
+	// condition and retry instead of failing to a deletable phase.
+	if errors.Is(err, ErrVendorCreateOutcomeUnknown) || pureTransientCreateError(err) {
 		log.Info("Pure create outcome is not confirmed; retrying with the same volume identity",
 			"grpcCode", grpcstatus.Code(err).String())
 		vol.Status.Phase = v1alpha1.VolumePhaseProgressing
@@ -791,7 +795,12 @@ func pureTransientCreateError(err error) bool {
 		return false
 	}
 	switch grpcstatus.Code(err) {
-	case codes.Canceled, codes.DeadlineExceeded, codes.Unavailable:
+	// These codes do not prove the array rejected the request: the call may
+	// have created the filesystem and then lost or mangled its response.
+	// Treat them as unresolved so cleanup stays blocked until the array state
+	// is verified.
+	case codes.Canceled, codes.DeadlineExceeded, codes.Unavailable,
+		codes.Internal, codes.Unknown, codes.Aborted, codes.ResourceExhausted:
 		return true
 	default:
 		return false

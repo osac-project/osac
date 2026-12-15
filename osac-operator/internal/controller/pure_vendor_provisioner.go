@@ -184,7 +184,13 @@ func (p *PureVendorProvisioner) CreateVolume(ctx context.Context, req VendorCrea
 	}
 	vol := resp.GetVolume()
 	if vol == nil || vol.GetVolumeId() == "" {
-		return VendorCreateVolumeResponse{}, fmt.Errorf("vendor CreateVolume for %q returned no volume id", req.Name)
+		// A successful response with no volume id proves the call reached the
+		// array, but the operator cannot identify the filesystem for cleanup.
+		// Mark it unresolved so deletion retains the finalizer instead of
+		// dropping it and orphaning the filesystem.
+		return VendorCreateVolumeResponse{}, fmt.Errorf(
+			"%w: vendor CreateVolume for %q returned no volume id",
+			ErrVendorCreateOutcomeUnknown, req.Name)
 	}
 
 	return VendorCreateVolumeResponse{

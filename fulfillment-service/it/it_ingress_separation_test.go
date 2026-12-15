@@ -115,7 +115,8 @@ var _ = Describe("Ingress separation", Label("area:core"), func() {
 		Expect(response.StatusCode).To(Equal(http.StatusNotFound))
 	})
 
-	It("limits the AAP Keycloak client to private Secret reads across tenants", func(ctx SpecContext) {
+	// OSAC-8472: skipped until the OpenBao JWT login race is fixed upstream.
+	XIt("limits the AAP Keycloak client to private Secret reads across tenants", func(ctx SpecContext) {
 		const readerID = "osac-aap-secret-reader"
 		credential := &corev1.Secret{}
 		Expect(tool.KubeClient().Get(ctx, client.ObjectKey{

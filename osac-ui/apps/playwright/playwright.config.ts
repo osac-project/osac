@@ -260,7 +260,7 @@ export default defineConfig({
     {
       name: 'vmaas-resize',
       testDir: vmaasDir,
-      testMatch: /resize\/resize\.vm\.spec\.ts/,
+      testMatch: /resize\/resize\.(?:vm|gpu)\.spec\.ts/,
       fullyParallel: false,
       workers: 1,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },

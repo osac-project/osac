@@ -193,7 +193,8 @@ var _ = Describe("Windows user-data Secret creation", Label("secrets", "area:vma
 })
 
 var _ = Describe("Windows user-data Secret workload admission", Label("compute-instances", "secrets", "area:vmaas"), func() {
-	It("admits canonical Windows references and isolates rejected references", Serial, func(ctx context.Context) {
+	// OSAC-8472: skipped until the OpenBao JWT login race is fixed upstream.
+	XIt("admits canonical Windows references and isolates rejected references", Serial, func(ctx context.Context) {
 		enableWindowsUserDataBodyLogging(ctx)
 		conn := tool.ExternalView().UserConn()
 		secrets := publicv1.NewSecretsClient(conn)

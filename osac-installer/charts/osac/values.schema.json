@@ -357,7 +357,7 @@
                 "IfNotPresent",
                 "Never"
               ],
-              "default": "Always"
+              "default": "IfNotPresent"
             }
           },
           "additionalProperties": false
@@ -2160,7 +2160,7 @@
                 "IfNotPresent",
                 "Never"
               ],
-              "default": "Always"
+              "default": "IfNotPresent"
             }
           },
           "additionalProperties": false

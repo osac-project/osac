@@ -40,7 +40,7 @@ const TenantQuotasPage = () => {
   return (
     <ListPage
       title={t('Quotas')}
-      description={t('Tenant ceiling, project limits, warning thresholds, and increase requests.')}
+      description={t('Tenant ceiling, project limits, warning thresholds, and change requests.')}
     >
       <Stack hasGutter>
         <StackItem>

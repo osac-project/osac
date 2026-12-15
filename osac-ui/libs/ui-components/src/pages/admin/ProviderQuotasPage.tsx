@@ -25,7 +25,7 @@ const ProviderQuotasPage = () => {
     <ListPage
       title={t('Quotas')}
       description={t(
-        'Default limits, tenant overrides, capacity use, and increase requests across the platform.',
+        'Default limits, tenant overrides, capacity use, and change requests across the platform.',
       )}
     >
       <Stack hasGutter>

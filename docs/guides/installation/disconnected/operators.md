@@ -659,7 +659,9 @@ operating system's default certificate store (Go `x509.SystemCertPool`),
 not the OSAC shared CA bundle distributed by trust-manager at
 `/etc/ca-bundle/bundle.pem`. The Fulfillment CA configuration does not
 configure AAP client trust, and there is no chart value to supply a custom
-CA certificate for the AAP connection.
+CA certificate for the AAP connection. Setting `"false"` therefore works only
+when the AAP route certificate chains to a CA in that operating system store;
+otherwise the client cannot validate the route and the request fails.
 
 This known gap affects AAP-consuming components across the platform,
 including both operators. Work is being tracked to provide configurable

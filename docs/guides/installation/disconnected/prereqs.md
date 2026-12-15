@@ -180,9 +180,12 @@ falls back to `quay.io` and stalls in `ImagePullBackOff`.
 Verify the source is present in the reviewed IDMS state:
 
 ```bash
-oc get idms -o json | jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
-  'any(.items[]; any(.spec.imageDigestMirrors[]?; .source == $s))' >/dev/null ||
-  echo "MISSING: quay.io/sclorg/postgresql-18-c10s digest mapping"
+(set -o pipefail
+ oc --request-timeout=30s get idms -o json | jq -e --arg s "quay.io/sclorg/postgresql-18-c10s" \
+  'any(.items[]; any(.spec.imageDigestMirrors[]?; .source == $s))' >/dev/null) || {
+  echo "MISSING: quay.io/sclorg/postgresql-18-c10s digest mapping" >&2
+  exit 1
+}
 ```
 
 If it is missing, stop and return the exact IDMS identity, generated workspace

@@ -190,7 +190,7 @@ Serializing publishers across administration hosts using the Git service owner's
 | --- | --- |
 | `projectGitUri` | Exact approved internal Git URL, reachable from the disconnected cluster execution context |
 | `projectGitBranch` | Full `AAP_COMMIT`, **not** the advertised branch name or its 12-character suffix |
-| Authentication / trust | Reference `git://`: explicit `none` plus site approval. Production HTTPS/SSH: a read-only credential configured in AAP out-of-band, with the control-plane EE trusting the Git server CA (or SSH host key). No credential bytes in the URL or handoff file. |
+| Authentication / trust | Reference `git://`: explicit `none` plus site approval. 0.6.0 install: an unauthenticated read-only HTTPS endpoint whose server CA is trusted by the control-plane EE. A private authenticated HTTPS/SSH source needs an SCM credential that the 0.6.0 chart cannot configure, so it is unsupported until a chart release wires one. No credential bytes in the URL or handoff file. |
 | Network / publication confirmation | Approved egress path, repository identity, immutable ref → full commit, complete-tree/provenance verification and owner confirmation |
 | Private handoff | `aap-git-handoff.txt`, bound to the same run, chart identity, source commit, endpoint and validation time; retain protected runtime evidence, export only allowlisted outcomes |
 
@@ -224,12 +224,14 @@ Failure flow: a timeout returns to DNS/firewall/actual-egress ownership; a SHA m
 
 For the next OSAC release, repeat chart-derived selection and publish a **new** release-specific immutable ref under the same serialization/preconditions. Preserve old refs and active readers, then revalidate the endpoint and approve a new values checkpoint. Never repoint an old release ref or compatibility alias to make an upgrade pass.
 
-For production, an approved Gitea or GitLab server over HTTPS with a
-read-only project credential is the supported shape; see [Production HTTPS
-source and private CA trust](#production-https-source-and-private-ca-trust)
-for the control-plane EE trust and credential requirements. The unauthenticated
-`git://` reference is for the disconnected reference installation, not
-production. The bastion path, service identity/unit and TCP 9418 apply only to
-that anonymous reference, not those alternative services. A server migration
-requires a new endpoint/trust review and delivery check even when the commit is
-unchanged.
+For a release that wires an SCM credential, an approved Gitea or GitLab server
+over HTTPS with a read-only project credential is the supported shape; see
+[Production HTTPS source and private CA trust](#production-https-source-and-private-ca-trust)
+for the control-plane EE trust and credential requirements. The 0.6.0 chart
+does not wire one, so its supported install shape remains an unauthenticated
+read-only HTTPS endpoint with the server CA trusted by the control-plane EE.
+The unauthenticated `git://` reference is for the disconnected reference
+installation, not production. The bastion path, service identity/unit and TCP
+9418 apply only to that anonymous reference, not those alternative services. A
+server migration requires a new endpoint/trust review and delivery check even
+when the commit is unchanged.

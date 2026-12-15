@@ -89,6 +89,8 @@ export NS="$OSAC_NAMESPACE"
 
 Use the complete prepared `$VALUES_FILE`, including the service selections in [Section 6](#6-installation-workflows-by-service) and the disconnected values in [Section 5](#5-helm-chart-configuration-parameters). To inspect defaults, use `helm show values "$OSAC_CHART_DIR"`; do not redirect over the approved values file or retrieve the chart from a public registry here.
 
+The 0.6.0 example values file sets `operator.aap.insecureSkipVerify: "true"` for the dev lab only. Replace it with `"false"` in the prepared file; that requires the AAP route certificate to chain to a CA in the operating system trust store (see [AAP communication security](operators.md#known-limitation--aap-communication-security)).
+
 ### 4.3 Installing OSAC
 
 Use the same protected `$VALUES_FILE` that passed the [prerequisite lint and

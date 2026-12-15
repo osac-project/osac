@@ -15,9 +15,11 @@ package servers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
@@ -155,6 +157,30 @@ var _ = Describe("Private external IPs server", func() {
 			OutcomeTime:       timestamppb.New(time.Date(2026, 3, 2, 9, 5, 0, 0, time.UTC)),
 			Outcome:           privatev1.ExternalIPDNSAttemptOutcome_EXTERNAL_IPDNS_ATTEMPT_OUTCOME_REQUESTED,
 			SafeReason:        "submitted for publication",
+			AllocationId:      allocationID,
+		}.Build()
+	}
+
+	buildCommittedAttempt := func(allocationID string) *privatev1.ExternalIPDNSAttempt {
+		return privatev1.ExternalIPDNSAttempt_builder{
+			DnsIntentRevision: 3,
+			Tenant:            testTenant,
+			Address:           "192.0.2.10",
+			Domain:            "domain-delta",
+			Backend:           "backend-delta",
+			Authority:         "authority-delta",
+			View:              "view-delta",
+			Zone:              "zone-delta",
+			Writer:            "writer-delta",
+			Hub:               "hub-delta",
+			Fqdn:              "portal.n5t3q.access.example.org",
+			LegacyTxtName:     "external-dns-portal.n5t3q.access.example.org",
+			TypedTxtName:      "external-dns-a-portal.n5t3q.access.example.org",
+			ServiceNamespace:  "osac-dns-delta",
+			ServiceName:       "svc-portal",
+			CommitTime:        timestamppb.New(time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC)),
+			Outcome:           privatev1.ExternalIPDNSAttemptOutcome_EXTERNAL_IPDNS_ATTEMPT_OUTCOME_UNSPECIFIED,
+			SafeReason:        "committed and awaiting the first observation",
 			AllocationId:      allocationID,
 		}.Build()
 	}
@@ -498,14 +524,40 @@ var _ = Describe("Private external IPs server", func() {
 				Expect(attempt.GetAllocationId()).To(Equal(objectID))
 			}
 
+			secondStored := secondReload.GetObject()
+			secondStored.GetStatus().SetDnsAttempts([]*privatev1.ExternalIPDNSAttempt{
+				buildWithdrawnAttempt(objectID),
+				buildRequestedAttempt(objectID),
+				buildCommittedAttempt(objectID),
+			})
+			thirdUpdate, err := externalIPDao.Update().SetObject(secondStored).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(thirdUpdate.GetObject().GetMetadata().GetVersion()).
+				To(BeNumerically(">", secondStored.GetMetadata().GetVersion()))
+
+			thirdReload, err := externalIPDao.Get().SetId(objectID).Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			thirdAttempts := thirdReload.GetObject().GetStatus().GetDnsAttempts()
+			Expect(thirdAttempts).To(HaveLen(3))
+			Expect(proto.Equal(thirdAttempts[2], buildCommittedAttempt(objectID))).To(BeTrue())
+			Expect(thirdAttempts[2].HasServiceUid()).To(BeFalse())
+			Expect(thirdAttempts[2].HasObserveTime()).To(BeFalse())
+			Expect(thirdAttempts[2].HasOutcomeTime()).To(BeFalse())
+			Expect(thirdAttempts[2].GetHub()).To(Equal("hub-delta"))
+			Expect(thirdAttempts[2].GetServiceNamespace()).To(Equal("osac-dns-delta"))
+			Expect(thirdAttempts[2].GetServiceName()).To(Equal("svc-portal"))
+			Expect(thirdAttempts[2].GetLegacyTxtName()).To(Equal("external-dns-portal.n5t3q.access.example.org"))
+			Expect(thirdAttempts[2].GetTypedTxtName()).To(Equal("external-dns-a-portal.n5t3q.access.example.org"))
+
 			getResponse, err := externalIPsServer.Get(ctx, privatev1.ExternalIPsGetRequest_builder{
 				Id: objectID,
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 			servedAttempts := getResponse.GetObject().GetStatus().GetDnsAttempts()
-			Expect(servedAttempts).To(HaveLen(2))
+			Expect(servedAttempts).To(HaveLen(3))
 			Expect(proto.Equal(servedAttempts[0], buildWithdrawnAttempt(objectID))).To(BeTrue())
 			Expect(proto.Equal(servedAttempts[1], buildRequestedAttempt(objectID))).To(BeTrue())
+			Expect(proto.Equal(servedAttempts[2], buildCommittedAttempt(objectID))).To(BeTrue())
 			Expect(getResponse.GetObject().GetStatus().GetAddress()).To(Equal("192.0.2.10"))
 		})
 	})
@@ -541,6 +593,35 @@ var _ = Describe("Private external IPs server", func() {
 				To(Equal(stored.GetObject().GetStatus().GetAttached()))
 			Expect(served.GetObject().GetMetadata().GetVersion()).
 				To(Equal(stored.GetObject().GetMetadata().GetVersion()))
+		})
+
+		It("decodes a pre-upgrade allocation row through the DAO and private Get", func() {
+			poolID := createReadyExternalIPPool(ctx, "test-pool-legacy-row", 100, 0)
+			_, err := suiteTx.Exec(ctx,
+				`insert into external_ips (id, name, tenant, data, version)
+					values ('eip-legacy-row', 'eip-legacy-row', $1, $2::jsonb, 7)`,
+				testTenant,
+				`{"spec":{"pool":{"id":"`+poolID+`"}},`+
+					`"status":{"state":"EXTERNAL_IP_STATE_ALLOCATED","address":"192.0.2.50",`+
+					`"attached":true,"pool":"`+poolID+`"}}`,
+			)
+			Expect(err).ToNot(HaveOccurred())
+
+			stored, err := externalIPDao.Get().SetId("eip-legacy-row").Do(ctx)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(stored.GetObject().GetStatus().GetAddress()).To(Equal("192.0.2.50"))
+			Expect(stored.GetObject().GetStatus().GetAttached()).To(BeTrue())
+			Expect(stored.GetObject().GetMetadata().GetVersion()).To(Equal(int32(7)))
+			Expect(stored.GetObject().GetStatus().GetDnsAttempts()).To(BeEmpty())
+
+			served, err := externalIPsServer.Get(ctx, privatev1.ExternalIPsGetRequest_builder{
+				Id: "eip-legacy-row",
+			}.Build())
+			Expect(err).ToNot(HaveOccurred())
+			Expect(served.GetObject().GetStatus().GetAddress()).To(Equal("192.0.2.50"))
+			Expect(served.GetObject().GetStatus().GetAttached()).To(BeTrue())
+			Expect(served.GetObject().GetMetadata().GetVersion()).To(Equal(int32(7)))
+			Expect(served.GetObject().GetStatus().GetDnsAttempts()).To(BeEmpty())
 		})
 
 		It("preserves DNS history through allowed and stale lifecycle updates", func() {
@@ -683,6 +764,10 @@ var _ = Describe("Private external IPs server", func() {
 					values ('claim-b', 'Payments.K4M7S.Access.Example.Com.', $1, $2)`,
 				bID, testTenant)
 			Expect(err).To(HaveOccurred())
+			var pgErr *pgconn.PgError
+			Expect(errors.As(err, &pgErr)).To(BeTrue())
+			Expect(pgErr.Code).To(Equal("23505"))
+			Expect(pgErr.ConstraintName).To(Equal("external_ip_dns_claims_by_normalized_key"))
 			_, err = suiteTx.Exec(ctx, `rollback to savepoint b_claim`)
 			Expect(err).ToNot(HaveOccurred())
 

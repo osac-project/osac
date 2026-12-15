@@ -227,7 +227,9 @@ message ExternalIPDNSAttempt {
 enum ExternalIPDNSAttemptOutcome {
   option (cleanapi.enum).private = true;
 
-  // Outcome is unknown or has not been recorded. Cannot prove cleanup.
+  // Outcome is unknown or has not been recorded. A committed attempt that
+  // has not been observed yet persists with this outcome, without an
+  // observed UID or timestamp. It cannot prove cleanup.
   EXTERNAL_IPDNS_ATTEMPT_OUTCOME_UNSPECIFIED = 0;
 
   // The claim and intent are committed and the source was submitted locally.

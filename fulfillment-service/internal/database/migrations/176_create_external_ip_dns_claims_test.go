@@ -94,8 +94,8 @@ var _ = DescribeMigration("DNS claims upgrade", func() {
 				and indexname = 'external_ip_dns_claims_by_normalized_key'`,
 		).Scan(&indexDef)).To(Succeed())
 		Expect(indexDef).To(ContainSubstring("CREATE UNIQUE INDEX"))
-		Expect(indexDef).To(ContainSubstring(`COLLATE "C"`))
-		Expect(indexDef).To(ContainSubstring("rtrim"))
+		Expect(indexDef).To(ContainSubstring(`lower((rtrim(claim_key, '.'::text) COLLATE "C"))`),
+			"the C collation must govern lower()'s case folding, not just the result")
 
 		var count int
 		Expect(conn.QueryRow(ctx,

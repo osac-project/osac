@@ -42,7 +42,9 @@ const (
 type ExternalIPDNSAttemptOutcome int32
 
 const (
-	// Outcome is unknown or has not been recorded. Cannot prove cleanup.
+	// Outcome is unknown or has not been recorded. A committed attempt that
+	// has not been observed yet persists with this outcome, without an
+	// observed UID or timestamp. It cannot prove cleanup.
 	ExternalIPDNSAttemptOutcome_EXTERNAL_IPDNS_ATTEMPT_OUTCOME_UNSPECIFIED ExternalIPDNSAttemptOutcome = 0
 	// The claim and intent are committed and the source was submitted locally.
 	// Describes local submission only, not authoritative publication.

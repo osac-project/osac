@@ -89,7 +89,16 @@ func newSecretReferenceLookup(
 		if err != nil {
 			return nil, fmt.Errorf("get transaction for Secret reference metadata: %w", err)
 		}
-		defer tx.ReportError(&err)
+		defer func() {
+			// Expected lookup misses can be handled by public projection without
+			// rolling back the surrounding resource operation.
+			if errors.Is(err, errSecretReferenceMetadataNotFound) ||
+				errors.Is(err, errSecretReferenceMetadataAmbiguous) ||
+				errors.Is(err, errSecretReferenceOutsideVisibility) {
+				return
+			}
+			tx.ReportError(&err)
+		}()
 
 		query, args := secretReferenceMetadataQuery(tenant, project, id, name)
 		rows, err := tx.Query(ctx, query, args...)

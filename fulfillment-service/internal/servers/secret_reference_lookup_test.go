@@ -65,11 +65,12 @@ func (*secretReferenceMetadataRows) Err() error { return nil }
 
 type secretReferenceLookupTestTx struct {
 	database.Tx
-	query    string
-	queries  int
-	args     []any
-	rows     pgx.Rows
-	queryErr error
+	query       string
+	queries     int
+	args        []any
+	rows        pgx.Rows
+	queryErr    error
+	reportedErr error
 }
 
 type secretReferenceLookupTestRow struct{ pgx.Row }
@@ -89,7 +90,11 @@ func (*secretReferenceLookupTestTx) QueryRow(context.Context, string, ...any) pg
 	return &secretReferenceLookupTestRow{}
 }
 
-func (*secretReferenceLookupTestTx) ReportError(*error) {}
+func (t *secretReferenceLookupTestTx) ReportError(err *error) {
+	if err != nil && *err != nil {
+		t.reportedErr = *err
+	}
+}
 
 var _ = Describe("Secret reference metadata lookup", func() {
 	It("resolves ID references from one metadata-only batch query", func() {

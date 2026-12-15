@@ -545,6 +545,17 @@ func filterSystemTenantReferences(
 			protected, err := secretReferenceIsProtected(
 				ctx, message, scopeTenant, secretReferenceLookup,
 			)
+			if errors.Is(err, errSecretReferenceOutsideVisibility) {
+				// This result identifies an ordinary target. Visibility of the owning
+				// resource already controls access to its reference fields.
+				return nil
+			}
+			if errors.Is(err, errSecretReferenceMetadataNotFound) {
+				// A deleted target has no metadata to expose. Hide its identifiers
+				// while allowing the owning resource to be read or deleted.
+				clearFullResourceReference(message)
+				return nil
+			}
 			if err != nil {
 				clearFullResourceReference(message)
 				return err

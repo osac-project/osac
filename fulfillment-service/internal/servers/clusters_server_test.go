@@ -50,14 +50,14 @@ func (s *publicClusterCreationFixture) Create(ctx context.Context, request *publ
 		spec = request.GetObject().GetSpec()
 		if spec.GetTemplate().GetId() == "my_bmit_template" || spec.GetTemplate().GetName() == "test-bmit-template" {
 			spec.SetNodeSets(map[string]*publicv1.ClusterNodeSet{"workers": publicv1.ClusterNodeSet_builder{
-				Size: proto.Int32(3), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build(),
+				Size: proto.Int32(3), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build(),
 			}.Build()})
 		} else {
 			nodeSets := map[string]*publicv1.ClusterNodeSet{
-				"compute": publicv1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build()}.Build(),
+				"compute": publicv1.ClusterNodeSet_builder{Size: proto.Int32(3), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build()}.Build(),
 			}
 			if !s.singleNodeSet {
-				nodeSets["gpu"] = publicv1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_gpu", Shared: true}.Build()}.Build()}.Build()
+				nodeSets["gpu"] = publicv1.ClusterNodeSet_builder{Size: proto.Int32(1), BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_gpu", Tenant: "shared"}.Build()}.Build()}.Build()
 			}
 			spec.SetNodeSets(nodeSets)
 		}
@@ -387,7 +387,7 @@ var _ = Describe("Clusters server", func() {
 					Spec: publicv1.ClusterSpec_builder{
 						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 						AddOnOperators: []*publicv1.AddOnOperatorReference{
-							publicv1.AddOnOperatorReference_builder{Name: "published-operator"}.Build(),
+							publicv1.AddOnOperatorReference_builder{Name: "published-operator", Tenant: "shared"}.Build(),
 						},
 					}.Build(),
 				}.Build(),
@@ -403,7 +403,7 @@ var _ = Describe("Clusters server", func() {
 					Spec: publicv1.ClusterSpec_builder{
 						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 						AddOnOperators: []*publicv1.AddOnOperatorReference{
-							publicv1.AddOnOperatorReference_builder{Name: "unpublished-operator"}.Build(),
+							publicv1.AddOnOperatorReference_builder{Tenant: "shared", Name: "unpublished-operator"}.Build(),
 						},
 					}.Build(),
 				}.Build(),
@@ -431,7 +431,7 @@ var _ = Describe("Clusters server", func() {
 					Spec: publicv1.ClusterSpec_builder{
 						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 						AddOnOperators: []*publicv1.AddOnOperatorReference{
-							publicv1.AddOnOperatorReference_builder{Name: root.GetMetadata().GetName()}.Build(),
+							publicv1.AddOnOperatorReference_builder{Tenant: "shared", Name: root.GetMetadata().GetName()}.Build(),
 						},
 					}.Build(),
 				}.Build(),
@@ -460,7 +460,7 @@ var _ = Describe("Clusters server", func() {
 					Spec: publicv1.ClusterSpec_builder{
 						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 						AddOnOperators: []*publicv1.AddOnOperatorReference{
-							publicv1.AddOnOperatorReference_builder{Name: "deleted-operator"}.Build(),
+							publicv1.AddOnOperatorReference_builder{Tenant: "shared", Name: "deleted-operator"}.Build(),
 						},
 					}.Build(),
 				}.Build(),
@@ -490,13 +490,13 @@ var _ = Describe("Clusters server", func() {
 					Object: publicv1.Cluster_builder{
 						Metadata: publicv1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
 						Spec: publicv1.ClusterSpec_builder{
-							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Shared: true}.Build(),
-							Version:  publicv1.ClusterVersionReference_builder{Id: "shared-version-id", Shared: true}.Build(),
+							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Tenant: "shared"}.Build(),
+							Version:  publicv1.ClusterVersionReference_builder{Id: "shared-version-id", Tenant: "shared"}.Build(),
 							NodeSets: map[string]*publicv1.ClusterNodeSet{
 								"workers": publicv1.ClusterNodeSet_builder{
 									Size: proto.Int32(1),
 									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
-										Id: "bmit_standard", Name: "test-bmit-standard", Shared: true,
+										Id: "bmit_standard", Name: "test-bmit-standard", Tenant: "shared",
 									}.Build()}.Build(),
 								}.Build(),
 							},
@@ -535,6 +535,16 @@ var _ = Describe("Clusters server", func() {
 			object := response.GetObject()
 			Expect(object).ToNot(BeNil())
 			Expect(object.GetId()).ToNot(BeEmpty())
+
+			var upgradeGate *publicv1.ClusterCondition
+			for _, condition := range object.GetStatus().GetConditions() {
+				if condition.GetType() == publicv1.ClusterConditionType_CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE {
+					upgradeGate = condition
+				}
+			}
+			Expect(upgradeGate).ToNot(BeNil())
+			Expect(upgradeGate.GetStatus()).To(Equal(publicv1.ConditionStatus_CONDITION_STATUS_FALSE))
+			Expect(upgradeGate.GetReason()).To(Equal("AwaitingReadiness"))
 		})
 
 		It("Drops a caller-supplied status on create", func() {
@@ -553,6 +563,12 @@ var _ = Describe("Clusters server", func() {
 						State: publicv1.ClusterState_CLUSTER_STATE_READY,
 						StateTransitionTime: timestamppb.New(
 							time.Now().Add(24 * time.Hour)),
+						Conditions: []*publicv1.ClusterCondition{
+							publicv1.ClusterCondition_builder{
+								Type:   publicv1.ClusterConditionType_CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE,
+								Status: publicv1.ConditionStatus_CONDITION_STATUS_TRUE,
+							}.Build(),
+						},
 					}.Build(),
 				}.Build(),
 			}.Build())
@@ -561,6 +577,15 @@ var _ = Describe("Clusters server", func() {
 			Expect(object.GetStatus().GetState()).To(
 				Equal(publicv1.ClusterState_CLUSTER_STATE_UNSPECIFIED))
 			Expect(object.GetStatus().GetStateTransitionTime()).To(BeNil())
+
+			var upgradeGate *publicv1.ClusterCondition
+			for _, condition := range object.GetStatus().GetConditions() {
+				if condition.GetType() == publicv1.ClusterConditionType_CLUSTER_CONDITION_TYPE_UPGRADE_ADMISSIBLE {
+					upgradeGate = condition
+				}
+			}
+			Expect(upgradeGate).ToNot(BeNil())
+			Expect(upgradeGate.GetStatus()).To(Equal(publicv1.ConditionStatus_CONDITION_STATUS_FALSE))
 		})
 
 		It("Doesn't create object without template", func() {
@@ -615,7 +640,7 @@ var _ = Describe("Clusters server", func() {
 						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"junk": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(1000),
 							}.Build(),
 						},
@@ -640,7 +665,7 @@ var _ = Describe("Clusters server", func() {
 						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"compute": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(0),
 							}.Build(),
 						},
@@ -667,7 +692,7 @@ var _ = Describe("Clusters server", func() {
 						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"compute": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(-1),
 							}.Build(),
 						},
@@ -694,7 +719,7 @@ var _ = Describe("Clusters server", func() {
 						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"compute": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(1000),
 							}.Build(),
 						},
@@ -719,11 +744,11 @@ var _ = Describe("Clusters server", func() {
 						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"compute": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(30),
 							}.Build(),
 							"gpu": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_gpu", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_gpu", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(10),
 							}.Build(),
 						},
@@ -751,7 +776,7 @@ var _ = Describe("Clusters server", func() {
 						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"compute": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(30),
 							}.Build(),
 						},
@@ -1109,7 +1134,7 @@ var _ = Describe("Clusters server", func() {
 					Spec: publicv1.ClusterSpec_builder{
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"compute": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(4),
 							}.Build(),
 						},
@@ -1192,22 +1217,9 @@ var _ = Describe("Clusters server", func() {
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
 
-			seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
-				Id: "unmasked-update-target",
-				Metadata: privatev1.Metadata_builder{
-					Name: "4-18-0-unmasked", Tenant: testTenant,
-				}.Build(),
-				Spec: privatev1.ClusterVersionSpec_builder{
-					Image:   "quay.io/openshift-release-dev/ocp-release:4.18.0-multi",
-					Enabled: proto.Bool(true), Version: "4.18.0",
-				}.Build(),
-			}.Build())
 			object := proto.Clone(createResponse.GetObject()).(*publicv1.Cluster)
 			originalAttachment := proto.Clone(object.GetSpec().GetNetworkAttachment()).(*publicv1.ClusterNetworkAttachment)
 			object.GetMetadata().SetLabels(map[string]string{"test": "unmasked-update"})
-			object.GetSpec().SetVersion(publicv1.ClusterVersionReference_builder{
-				Name: "4-18-0-unmasked",
-			}.Build())
 			object.SetStatus(publicv1.ClusterStatus_builder{
 				ApiUrl:     "https://forged.api",
 				ConsoleUrl: "https://forged.console",
@@ -1259,10 +1271,14 @@ var _ = Describe("Clusters server", func() {
 			Expect(err).ToNot(HaveOccurred())
 
 			// Delete the object:
-			_, err = server.Delete(ctx, publicv1.ClustersDeleteRequest_builder{
+			deleteResponse, err := server.Delete(ctx, publicv1.ClustersDeleteRequest_builder{
 				Id: object.GetId(),
 			}.Build())
 			Expect(err).ToNot(HaveOccurred())
+			deleted := deleteResponse.GetObject()
+			Expect(deleted).ToNot(BeNil())
+			Expect(deleted.GetId()).To(Equal(object.GetId()))
+			Expect(deleted.GetMetadata().GetDeletionTimestamp()).ToNot(BeNil())
 
 			// Get and verify:
 			getResponse, err := server.Get(ctx, publicv1.ClustersGetRequest_builder{
@@ -1304,7 +1320,7 @@ var _ = Describe("Clusters server", func() {
 							Template: privatev1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 							NodeSets: map[string]*privatev1.ClusterNodeSet{
 								"compute": privatev1.ClusterNodeSet_builder{
-									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Name: "test-bmit-standard", Shared: true}.Build()}.Build(),
+									BareMetal: privatev1.ClusterBareMetalWorkers_builder{InstanceType: privatev1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Name: "test-bmit-standard", Tenant: "shared"}.Build()}.Build(),
 									Size:      proto.Int32(3),
 								}.Build(),
 							},
@@ -1328,7 +1344,7 @@ var _ = Describe("Clusters server", func() {
 						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"compute": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Name: "test-bmit-standard", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Name: "test-bmit-standard", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(4),
 							}.Build(),
 						},
@@ -1503,6 +1519,7 @@ var _ = Describe("Clusters server", func() {
 			Expect(err).NotTo(HaveOccurred())
 			_, err = clustersDAO.Update().SetObject(privateCluster.GetObject()).Do(ctx)
 			Expect(err).NotTo(HaveOccurred())
+			openClusterUpgradeGate(ctx, server.private, privateCluster.GetObject())
 			seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
 				Id:       "full-object-target",
 				Metadata: privatev1.Metadata_builder{Name: "4-18-full-object", Tenant: testTenant}.Build(),
@@ -1530,7 +1547,7 @@ var _ = Describe("Clusters server", func() {
 			full.GetMetadata().SetLabels(map[string]string{"example.com/review": "updated"})
 			full.GetSpec().GetNodeSets()["compute"].SetSize(4)
 			for _, attempt := range full.GetStatus().GetUpgradeHistory() {
-				attempt.SetState(publicv1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_FAILED)
+				attempt.SetState(publicv1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_SUCCEEDED)
 			}
 			_, err = server.Update(ctx, publicv1.ClustersUpdateRequest_builder{
 				Object:     full,
@@ -1545,6 +1562,158 @@ var _ = Describe("Clusters server", func() {
 			Expect(after.GetObject().GetStatus().GetUpgradeHistory()).To(HaveLen(1))
 			Expect(after.GetObject().GetStatus().GetUpgradeHistory()[0].GetAttemptId()).To(Equal(attemptID))
 			Expect(after.GetObject().GetStatus().GetUpgradeHistory()[0].GetState()).To(Equal(privatev1.ClusterUpgradeState_CLUSTER_UPGRADE_STATE_PENDING))
+		})
+
+		It("returns Aborted for a stale locked public update before gate admission", func() {
+			created, err := server.Create(ctx, publicv1.ClustersCreateRequest_builder{
+				Object: publicv1.Cluster_builder{
+					Metadata: publicv1.Metadata_builder{Name: "test-cluster"}.Build(),
+					Spec: publicv1.ClusterSpec_builder{
+						Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			id := created.GetObject().GetId()
+
+			privateCluster, err := server.private.Get(ctx, privatev1.ClustersGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			privateCluster.GetObject().GetStatus().SetObservedVersion("4.17.0")
+			clustersDAO, err := dao.NewGenericDAO[*privatev1.Cluster]().
+				SetLogger(logger).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).NotTo(HaveOccurred())
+			_, err = clustersDAO.Update().SetObject(privateCluster.GetObject()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			openClusterUpgradeGate(ctx, server.private, privateCluster.GetObject())
+			seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
+				Id:       "stale-locked-target",
+				Metadata: privatev1.Metadata_builder{Name: "4-18-stale-locked", Tenant: testTenant}.Build(),
+				Spec: privatev1.ClusterVersionSpec_builder{
+					Image:   "quay.io/openshift-release-dev/ocp-release:4.18.7-multi",
+					Enabled: proto.Bool(true), Version: "4.18.7",
+				}.Build(),
+			}.Build())
+
+			current, err := server.Get(ctx, publicv1.ClustersGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			staleVersion := current.GetObject().GetMetadata().GetVersion()
+			update := func(lock bool, metadataVersion int32) error {
+				_, err := server.Update(ctx, publicv1.ClustersUpdateRequest_builder{
+					Object: publicv1.Cluster_builder{
+						Id:       id,
+						Metadata: publicv1.Metadata_builder{Version: metadataVersion}.Build(),
+						Spec: publicv1.ClusterSpec_builder{
+							Version: publicv1.ClusterVersionReference_builder{Name: "4-18-stale-locked"}.Build(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+					Lock:       lock,
+				}.Build())
+				return err
+			}
+
+			Expect(update(false, 0)).NotTo(HaveOccurred())
+			Expect(update(true, staleVersion)).To(HaveOccurred())
+			Expect(grpcstatus.Code(update(true, staleVersion))).To(Equal(grpccodes.Aborted))
+
+			refetched, err := server.Get(ctx, publicv1.ClustersGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			err = update(false, refetched.GetObject().GetMetadata().GetVersion())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.FailedPrecondition))
+
+			stored, err := server.private.Get(ctx, privatev1.ClustersGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetObject().GetStatus().GetUpgradeAttemptId()).NotTo(BeEmpty())
+			Expect(stored.GetObject().GetStatus().GetActiveUpgradeAttempt()).NotTo(BeNil())
+		})
+
+		It("permits ordinary version updates after catalog item deletion", func() {
+			catalogs, err := NewPrivateClusterCatalogItemsServer().
+				SetLogger(logger).
+				SetAttributionLogic(attribution).
+				SetTenancyLogic(tenancy).
+				Build()
+			Expect(err).NotTo(HaveOccurred())
+			item, err := catalogs.Create(ctx, privatev1.ClusterCatalogItemsCreateRequest_builder{
+				Object: privatev1.ClusterCatalogItem_builder{
+					Metadata: privatev1.Metadata_builder{
+						Name:   fmt.Sprintf("ordinary-update-%s", uuid.NewString()[:8]),
+						Tenant: testTenant,
+					}.Build(),
+					Title:     "Ordinary update offering",
+					Published: true,
+					Template:  privatev1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
+					Fields: privatev1.ClusterCatalogItemFields_builder{
+						NodeSets: privatev1.ClusterNodeSetMapPolicy_builder{
+							Locked: privatev1.ClusterNodeSetMap_builder{
+								Items: map[string]*privatev1.ClusterCatalogNodeSet{
+									"workers": privatev1.ClusterCatalogNodeSet_builder{
+										Size: 1,
+										BareMetal: privatev1.ClusterBareMetalWorkers_builder{
+											InstanceType: privatev1.BareMetalInstanceTypeReference_builder{
+												Id: "bmit_standard", Tenant: "shared",
+											}.Build(),
+										}.Build(),
+									}.Build(),
+								},
+							}.Build(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+
+			created, err := server.Create(ctx, publicv1.ClustersCreateRequest_builder{
+				Object: publicv1.Cluster_builder{
+					Metadata: publicv1.Metadata_builder{
+						Name:   fmt.Sprintf("catalog-update-%s", uuid.NewString()[:8]),
+						Tenant: testTenant,
+					}.Build(),
+					Spec: publicv1.ClusterSpec_builder{
+						CatalogItem: publicv1.ClusterCatalogItemReference_builder{
+							Id: item.GetObject().GetId(),
+						}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			id := created.GetObject().GetId()
+
+			privateClusterResponse, err := server.private.Get(ctx, privatev1.ClustersGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			privateCluster := seedClusterObservedVersion(ctx, privateClusterResponse.GetObject(), "4.17.0")
+			openClusterUpgradeGate(ctx, server.private, privateCluster)
+
+			_, err = catalogs.Delete(ctx, privatev1.ClusterCatalogItemsDeleteRequest_builder{
+				Id: item.GetObject().GetId(),
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+
+			seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
+				Id:       "cv-catalog-next",
+				Metadata: privatev1.Metadata_builder{Name: "4-18-catalog-next", Tenant: testTenant}.Build(),
+				Spec: privatev1.ClusterVersionSpec_builder{
+					Image:   "quay.io/openshift-release-dev/ocp-release:4.18.0-multi",
+					Enabled: proto.Bool(true), Version: "4.18.0",
+				}.Build(),
+			}.Build())
+			_, err = server.Update(ctx, publicv1.ClustersUpdateRequest_builder{
+				Object: publicv1.Cluster_builder{
+					Id: id,
+					Spec: publicv1.ClusterSpec_builder{
+						Version: publicv1.ClusterVersionReference_builder{Name: "4-18-catalog-next"}.Build(),
+					}.Build(),
+				}.Build(),
+				UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.version"}},
+			}.Build())
+			Expect(err).NotTo(HaveOccurred())
+
+			stored, err := server.private.Get(ctx, privatev1.ClustersGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stored.GetObject().GetSpec().GetVersion().GetId()).To(Equal("cv-catalog-next"))
+			Expect(stored.GetObject().GetStatus().GetActiveUpgradeAttempt()).NotTo(BeNil())
 		})
 
 		It("updates node-set size then version in separate masked requests", func() {
@@ -1614,6 +1783,7 @@ var _ = Describe("Clusters server", func() {
 			Expect(err).ToNot(HaveOccurred())
 			_, err = clustersDAO.Update().SetObject(privateCluster.GetObject()).Do(ctx)
 			Expect(err).ToNot(HaveOccurred())
+			openClusterUpgradeGate(ctx, server.private, privateCluster.GetObject())
 
 			seedClusterVersion(ctx, privatev1.ClusterVersion_builder{
 				Id:       "public-node-target",
@@ -1666,7 +1836,7 @@ var _ = Describe("Clusters server", func() {
 					Spec: publicv1.ClusterSpec_builder{
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"compute": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(3),
 							}.Build(),
 						},
@@ -1711,15 +1881,15 @@ var _ = Describe("Clusters server", func() {
 					Spec: publicv1.ClusterSpec_builder{
 						NodeSets: map[string]*publicv1.ClusterNodeSet{
 							"compute": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(3),
 							}.Build(),
 							"gpu": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_gpu", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_gpu", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(1),
 							}.Build(),
 							"extra": publicv1.ClusterNodeSet_builder{
-								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build(),
+								BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build(),
 								Size:      proto.Int32(2),
 							}.Build(),
 						},
@@ -2120,18 +2290,16 @@ var _ = Describe("Clusters server", func() {
 
 		Describe("BareMetalInstanceType", func() {
 			DescribeTable("resolves public CaaS NodeSet hardware without validating reference selectors",
-				func(id, name string, shared bool, project string) {
+				func(instanceType *publicv1.BareMetalInstanceTypeReference, expectedTenant string) {
 					request := publicv1.ClustersCreateRequest_builder{
 						Object: publicv1.Cluster_builder{
 							Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("caas-shared-%s", uuid.NewString()[:8])}.Build(),
 							Spec: publicv1.ClusterSpec_builder{
-								Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template"}.Build(),
+								Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Tenant: auth.SharedTenant}.Build(),
 								NodeSets: map[string]*publicv1.ClusterNodeSet{
 									"workers": publicv1.ClusterNodeSet_builder{
-										Size: proto.Int32(2),
-										BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
-											Id: id, Name: name, Shared: shared, Project: project,
-										}.Build()}.Build(),
+										Size:      proto.Int32(2),
+										BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: instanceType}.Build(),
 									}.Build(),
 								},
 							}.Build(),
@@ -2144,14 +2312,25 @@ var _ = Describe("Clusters server", func() {
 					ref := response.GetObject().GetSpec().GetNodeSets()["workers"].GetBareMetal().GetInstanceType()
 					Expect(ref.GetId()).To(Equal("bmit_standard"))
 					Expect(ref.GetName()).To(Equal("test-bmit-standard"))
-					Expect(ref.GetShared()).To(Equal(shared))
-					Expect(ref.GetProject()).To(Equal(project))
+					Expect(ref.GetTenant()).To(Equal(expectedTenant))
+					Expect(ref.GetShared()).To(Equal(expectedTenant == auth.SharedTenant))
+					Expect(ref.GetProject()).To(Equal(instanceType.GetProject()))
 				},
-				Entry("accepts an explicitly shared name", "", "test-bmit-standard", true, ""),
-				Entry("accepts an explicitly shared ID", "bmit_standard", "", true, ""),
-				Entry("resolves a name without shared=true", "", "test-bmit-standard", false, ""),
-				Entry("resolves an ID without shared=true", "bmit_standard", "", false, ""),
-				Entry("resolves an ID with a project selector", "bmit_standard", "", true, "other"),
+				Entry("accepts an explicitly shared name", publicv1.BareMetalInstanceTypeReference_builder{
+					Name: "test-bmit-standard", Tenant: auth.SharedTenant,
+				}.Build(), auth.SharedTenant),
+				Entry("accepts an explicitly shared ID", publicv1.BareMetalInstanceTypeReference_builder{
+					Id: "bmit_standard", Tenant: auth.SharedTenant,
+				}.Build(), auth.SharedTenant),
+				Entry("resolves a name with omitted tenant", publicv1.BareMetalInstanceTypeReference_builder{
+					Name: "test-bmit-standard",
+				}.Build(), ""),
+				Entry("resolves an ID with omitted tenant", publicv1.BareMetalInstanceTypeReference_builder{
+					Id: "bmit_standard",
+				}.Build(), ""),
+				Entry("resolves a legacy shared ID with a project selector", publicv1.BareMetalInstanceTypeReference_builder{
+					Id: "bmit_standard", Shared: true, Project: "other",
+				}.Build(), auth.SharedTenant),
 			)
 
 			It("rejects missing BMIT IDs for public CaaS NodeSets", func() {
@@ -2159,12 +2338,12 @@ var _ = Describe("Clusters server", func() {
 					Object: publicv1.Cluster_builder{
 						Metadata: publicv1.Metadata_builder{Name: fmt.Sprintf("caas-missing-bmit-%s", uuid.NewString()[:8])}.Build(),
 						Spec: publicv1.ClusterSpec_builder{
-							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template"}.Build(),
+							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Tenant: auth.SharedTenant}.Build(),
 							NodeSets: map[string]*publicv1.ClusterNodeSet{
 								"workers": publicv1.ClusterNodeSet_builder{
 									Size: proto.Int32(2),
 									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{
-										Id: "missing-public-bmit-id", Shared: true,
+										Id: "missing-public-bmit-id", Tenant: "shared",
 									}.Build()}.Build(),
 								}.Build(),
 							},
@@ -2186,12 +2365,12 @@ var _ = Describe("Clusters server", func() {
 					Object: publicv1.Cluster_builder{
 						Metadata: publicv1.Metadata_builder{Name: "public-compute"}.Build(),
 						Spec: publicv1.ClusterSpec_builder{
-							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template"}.Build(),
+							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Tenant: auth.SharedTenant}.Build(),
 							NodeSets: map[string]*publicv1.ClusterNodeSet{
 								"workers": publicv1.ClusterNodeSet_builder{
 									Size: proto.Int32(3),
 									VirtualMachine: publicv1.ClusterVirtualMachineWorkers_builder{
-										InstanceType: publicv1.InstanceTypeReference_builder{Name: "public-vm-type", Shared: true}.Build(),
+										InstanceType: publicv1.InstanceTypeReference_builder{Name: "public-vm-type", Tenant: auth.SharedTenant}.Build(),
 									}.Build(),
 								}.Build(),
 							},
@@ -2213,7 +2392,7 @@ var _ = Describe("Clusters server", func() {
 							Name: fmt.Sprintf("test-%s", uuid.NewString()[:8]),
 						}.Build(),
 						Spec: publicv1.ClusterSpec_builder{
-							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template"}.Build(),
+							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Tenant: auth.SharedTenant}.Build(),
 						}.Build(),
 					}.Build(),
 				}.Build())
@@ -2234,10 +2413,10 @@ var _ = Describe("Clusters server", func() {
 							Name: fmt.Sprintf("test-%s", uuid.NewString()[:8]),
 						}.Build(),
 						Spec: publicv1.ClusterSpec_builder{
-							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template"}.Build(),
+							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Tenant: auth.SharedTenant}.Build(),
 							NodeSets: map[string]*publicv1.ClusterNodeSet{
 								"workers": publicv1.ClusterNodeSet_builder{
-									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.Build()}.Build(),
+									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.Build()}.Build(),
 									Size:      proto.Int32(5),
 								}.Build(),
 							},
@@ -2260,10 +2439,10 @@ var _ = Describe("Clusters server", func() {
 							Name: fmt.Sprintf("test-%s", uuid.NewString()[:8]),
 						}.Build(),
 						Spec: publicv1.ClusterSpec_builder{
-							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template"}.Build(),
+							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Tenant: auth.SharedTenant}.Build(),
 							NodeSets: map[string]*publicv1.ClusterNodeSet{
 								"workers": publicv1.ClusterNodeSet_builder{
-									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_gpu", Shared: true}.
+									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_gpu", Tenant: "shared"}.
 										Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
@@ -2285,7 +2464,7 @@ var _ = Describe("Clusters server", func() {
 							Template: publicv1.ClusterTemplateReference_builder{Id: "my_template"}.Build(),
 							NodeSets: map[string]*publicv1.ClusterNodeSet{
 								"compute": publicv1.ClusterNodeSet_builder{
-									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.
+									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.
 										Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
@@ -2304,7 +2483,7 @@ var _ = Describe("Clusters server", func() {
 							Name: "test-bmit-immutable",
 						}.Build(),
 						Spec: publicv1.ClusterSpec_builder{
-							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template"}.Build(),
+							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Tenant: auth.SharedTenant}.Build(),
 						}.Build(),
 					}.Build(),
 				}.Build())
@@ -2317,7 +2496,7 @@ var _ = Describe("Clusters server", func() {
 						Spec: publicv1.ClusterSpec_builder{
 							NodeSets: map[string]*publicv1.ClusterNodeSet{
 								"workers": publicv1.ClusterNodeSet_builder{
-									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_no_fabric", Shared: true}.
+									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_no_fabric", Tenant: "shared"}.
 										Build()}.Build(),
 									Size: proto.Int32(3),
 								}.Build(),
@@ -2342,7 +2521,7 @@ var _ = Describe("Clusters server", func() {
 							Name: "test-bmit-same",
 						}.Build(),
 						Spec: publicv1.ClusterSpec_builder{
-							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template"}.Build(),
+							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Tenant: auth.SharedTenant}.Build(),
 						}.Build(),
 					}.Build(),
 				}.Build())
@@ -2355,7 +2534,7 @@ var _ = Describe("Clusters server", func() {
 						Spec: publicv1.ClusterSpec_builder{
 							NodeSets: map[string]*publicv1.ClusterNodeSet{
 								"workers": publicv1.ClusterNodeSet_builder{
-									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Shared: true}.
+									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_standard", Tenant: "shared"}.
 										Build()}.Build(),
 									Size: proto.Int32(5),
 								}.Build(),
@@ -2379,7 +2558,7 @@ var _ = Describe("Clusters server", func() {
 							Name: fmt.Sprintf("test-%s", uuid.NewString()[:8]),
 						}.Build(),
 						Spec: publicv1.ClusterSpec_builder{
-							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template"}.Build(),
+							Template: publicv1.ClusterTemplateReference_builder{Id: "my_bmit_template", Tenant: auth.SharedTenant}.Build(),
 							NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 								Subnet: publicv1.SubnetLocalReference_builder{
 									Name: "dummy-subnet",
@@ -2396,6 +2575,7 @@ var _ = Describe("Clusters server", func() {
 			})
 
 			It("Rejects create when BMI has no fabric port and network_attachment is set", func() {
+				defaults := seedReadyDefaultNetworkingWithNAT(testTenant)
 				templatesDao, err := dao.NewGenericDAO[*privatev1.ClusterTemplate]().
 					SetLogger(logger).
 					SetTenancyLogic(tenancy).
@@ -2422,19 +2602,19 @@ var _ = Describe("Clusters server", func() {
 							Name: fmt.Sprintf("test-%s", uuid.NewString()[:8]),
 						}.Build(),
 						Spec: publicv1.ClusterSpec_builder{
-							Template: publicv1.ClusterTemplateReference_builder{Id: "my_no_fabric_template"}.Build(),
+							Template: publicv1.ClusterTemplateReference_builder{Id: "my_no_fabric_template", Tenant: "shared"}.Build(),
 							NodeSets: map[string]*publicv1.ClusterNodeSet{
 								"workers": publicv1.ClusterNodeSet_builder{
-									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_no_fabric", Shared: true}.Build()}.Build(),
+									BareMetal: publicv1.ClusterBareMetalWorkers_builder{InstanceType: publicv1.BareMetalInstanceTypeReference_builder{Id: "bmit_no_fabric", Tenant: "shared"}.Build()}.Build(),
 									Size:      new(int32(2)),
 								}.Build(),
 							},
 							NetworkAttachment: publicv1.ClusterNetworkAttachment_builder{
 								Subnet: publicv1.SubnetLocalReference_builder{
-									Id: "tenant-default-subnet-" + testTenant,
+									Id: defaults.subnetID,
 								}.Build(),
 								SecurityGroups: []*publicv1.SecurityGroupLocalReference{
-									publicv1.SecurityGroupLocalReference_builder{Id: "tenant-default-sg-" + testTenant}.Build(),
+									publicv1.SecurityGroupLocalReference_builder{Id: defaults.securityGroupID}.Build(),
 								},
 							}.Build(),
 						}.Build(),
@@ -2458,8 +2638,7 @@ var _ = Describe("Clusters server", func() {
 						}.Build(),
 						Spec: publicv1.ClusterSpec_builder{
 							Template: publicv1.ClusterTemplateReference_builder{
-								Name:   "test-bmit-template",
-								Shared: true,
+								Name: "test-bmit-template", Tenant: "shared",
 							}.Build(),
 						}.Build(),
 					}.Build(),

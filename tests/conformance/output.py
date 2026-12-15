@@ -22,6 +22,11 @@ def new_run_id() -> str:
     return "".join(secrets.choice(_RUN_ID_ALPHABET) for _ in range(8))
 
 
+def conformance_name(run_id: str, suffix: str | None = None) -> str:
+    name = f"osac-conformance-{run_id}"
+    return f"{name}-{suffix}" if suffix else name
+
+
 def _digest(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 

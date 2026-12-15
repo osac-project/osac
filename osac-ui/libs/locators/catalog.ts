@@ -1,16 +1,24 @@
 type CatalogLocator =
   | readonly [
-      role: 'button' | 'heading' | 'link' | 'progressbar' | 'radio' | 'spinbutton' | 'textbox',
-      options: { name: string; exact: true },
+      role:
+        | 'button'
+        | 'heading'
+        | 'link'
+        | 'menuitem'
+        | 'progressbar'
+        | 'radio'
+        | 'spinbutton'
+        | 'tab'
+        | 'textbox',
+      options: { name: string | RegExp; exact: true },
     ]
   | readonly [selector: string];
 
 export const CatalogMainPage = {
   pageTitle: ['heading', { name: 'Catalog', exact: true }],
-  createVmCatalogItem: ['link', { name: 'Create VM catalog item', exact: true }],
-  // CatalogServiceTierFilter renders buttonId `catalog-type-filter-${ServiceTier}`;
-  // ServiceTier.VMAAS is 2. The tab label includes a count, so match by id.
-  vmTypeFilterTab: ['#catalog-type-filter-2'],
+  createCatalogItem: ['button', { name: 'Create catalog item', exact: true }],
+  createVmCatalogItem: ['menuitem', { name: 'Create VM catalog item', exact: true }],
+  vmTypeFilterTab: ['tab', { name: /^Virtual Machines(?:\s+\d+)?$/, exact: true }],
   catalogItemCards: ['.pf-v6-c-card'],
   catalogItemLabels: ['.pf-v6-c-card__header .pf-v6-c-label'],
   catalogItemResourceGroups: ['.pf-v6-c-description-list__group'],

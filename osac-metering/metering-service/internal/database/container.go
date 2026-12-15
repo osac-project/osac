@@ -12,7 +12,9 @@ package database
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -24,6 +26,16 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	imageInspectTimeout = 30 * time.Second
+	imagePullTimeout    = 5 * time.Minute
+	portReadyTimeout    = 60 * time.Second
+	connectReadyTimeout = 60 * time.Second
+	probeTimeout        = 3 * time.Second
+	stopTimeout         = 10 * time.Second
+	waitDelay           = time.Second
 )
 
 // Container manages a PostgreSQL instance in podman/docker for integration
@@ -40,6 +52,9 @@ type Container struct {
 	configFile    string
 	adminConn     *pgx.Conn
 	runCmd        *exec.Cmd
+	runDone       chan struct{}
+	runErr        error
+	logFile       string
 	lock          sync.Mutex
 	count         int
 	instances     []*Instance
@@ -52,22 +67,52 @@ func NewContainer(logger logr.Logger) (*Container, error) {
 	}
 	logger.Info("selected container tool", "tool", tool)
 
+	return newContainer(logger, tool), nil
+}
+
+func newContainer(logger logr.Logger, tool string) *Container {
 	return &Container{
 		logger:        logger,
 		tool:          tool,
 		adminPassword: randomHex(),
 		userPassword:  randomHex(),
-	}, nil
+	}
 }
 
-func (c *Container) Start(ctx context.Context) error {
+func (c *Container) Start(ctx context.Context) (err error) {
+	defer func() {
+		if err != nil {
+			if stopErr := c.Stop(context.WithoutCancel(ctx)); stopErr != nil {
+				c.logger.Error(stopErr, "cleaning up failed database container")
+			}
+		}
+	}()
+
 	configFile, err := createConfigFile()
 	if err != nil {
 		return err
 	}
 	c.configFile = configFile
 
+	logFile, err := os.CreateTemp("", "osac-metering-db-*.log")
+	if err != nil {
+		return fmt.Errorf("creating container log file: %w", err)
+	}
+	c.logFile = logFile.Name()
+	defer func() {
+		if closeErr := logFile.Close(); closeErr != nil {
+			c.logger.Error(closeErr, "closing database container log file")
+		}
+	}()
+
+	if err = c.prepareImage(ctx, logFile); err != nil {
+		return err
+	}
+
 	c.id = fmt.Sprintf("osac-metering-db-%08x", rand.Uint32())
+	// The run command must outlive the startup context: callers cancel the
+	// context they start the container with as soon as Start returns, and the
+	// container runs until Stop kills it.
 	c.runCmd = exec.Command(
 		c.tool,
 		"run",
@@ -78,29 +123,33 @@ func (c *Container) Start(ctx context.Context) error {
 		"--volume", fmt.Sprintf("%s:%s:Z", c.configFile, containerConfigPath),
 		containerImage,
 	)
-	c.runCmd.Stdout = os.Stdout
-	c.runCmd.Stderr = os.Stderr
-	if err := c.runCmd.Start(); err != nil {
+	c.runCmd.Stdout = logFile
+	c.runCmd.Stderr = logFile
+	c.runCmd.WaitDelay = waitDelay
+	if err = c.runCmd.Start(); err != nil {
 		return fmt.Errorf("starting database container: %w", err)
 	}
+	c.runDone = make(chan struct{})
+	go func() {
+		c.runErr = c.runCmd.Wait()
+		close(c.runDone)
+	}()
 
-	if err := c.waitForPort(ctx); err != nil {
+	if err = c.waitForPort(ctx); err != nil {
 		return err
 	}
-	if err := c.waitForConnection(ctx); err != nil {
+	if err = c.waitForConnection(ctx); err != nil {
 		return err
 	}
 
-	_, err = c.adminConn.Exec(ctx,
-		fmt.Sprintf("CREATE USER %s WITH PASSWORD '%s'", containerUser, c.userPassword))
-	if err != nil {
+	if _, err = c.adminConn.Exec(ctx,
+		fmt.Sprintf("CREATE USER %s WITH PASSWORD '%s'", containerUser, c.userPassword)); err != nil {
 		return fmt.Errorf("creating shared user: %w", err)
 	}
 
 	templateDB := "metering_template"
-	_, err = c.adminConn.Exec(ctx,
-		fmt.Sprintf("CREATE DATABASE %s OWNER %s", templateDB, containerUser))
-	if err != nil {
+	if _, err = c.adminConn.Exec(ctx,
+		fmt.Sprintf("CREATE DATABASE %s OWNER %s", templateDB, containerUser)); err != nil {
 		return fmt.Errorf("creating template database: %w", err)
 	}
 
@@ -118,44 +167,105 @@ func (c *Container) Start(ctx context.Context) error {
 	}
 	templatePool.Close()
 
-	_, err = c.adminConn.Exec(ctx,
-		fmt.Sprintf("ALTER DATABASE %s IS_TEMPLATE true", templateDB))
-	if err != nil {
+	if _, err = c.adminConn.Exec(ctx,
+		fmt.Sprintf("ALTER DATABASE %s IS_TEMPLATE true", templateDB)); err != nil {
 		return fmt.Errorf("marking template database: %w", err)
 	}
 
 	return nil
 }
 
+func (c *Container) prepareImage(ctx context.Context, output io.Writer) error {
+	inspectCtx, cancel := context.WithTimeout(ctx, imageInspectTimeout)
+	inspect := exec.CommandContext(inspectCtx, c.tool, "image", "inspect", containerImage)
+	inspect.WaitDelay = waitDelay
+	inspectErr := inspect.Run()
+	cancel()
+	if inspectErr == nil {
+		return nil
+	}
+
+	pullCtx, cancelPull := context.WithTimeout(ctx, imagePullTimeout)
+	defer cancelPull()
+	pull := exec.CommandContext(pullCtx, c.tool, "pull", "--quiet", containerImage)
+	pull.Stdout = output
+	pull.Stderr = output
+	pull.WaitDelay = waitDelay
+	if err := pull.Run(); err != nil {
+		return fmt.Errorf("preparing database image: %w", err)
+	}
+	return nil
+}
+
+func (c *Container) runExited() error {
+	if c.runDone == nil {
+		return nil
+	}
+	select {
+	case <-c.runDone:
+		if c.runErr != nil {
+			return fmt.Errorf("database container exited during startup: %w", c.runErr)
+		}
+		return errors.New("database container exited during startup")
+	default:
+		return nil
+	}
+}
+
 func (c *Container) Stop(ctx context.Context) error {
+	stopCtx, cancel := context.WithTimeout(ctx, stopTimeout)
+	defer cancel()
 	defer func() {
 		if c.configFile != "" {
-			_ = os.Remove(c.configFile)
+			c.removeTempFile(c.configFile)
+		}
+		if c.logFile != "" {
+			c.removeTempFile(c.logFile)
 		}
 	}()
 
-	for _, inst := range c.instances {
-		if err := inst.Close(ctx); err != nil {
-			c.logger.Error(err, "closing database instance")
+	if c.runCmd != nil && c.runDone != nil {
+		shouldKill := true
+		select {
+		case <-c.runDone:
+			shouldKill = c.runErr != nil
+		default:
+		}
+		if shouldKill && c.id != "" {
+			killCmd := exec.CommandContext(stopCtx, c.tool, "kill", c.id)
+			killCmd.WaitDelay = waitDelay
+			if err := killCmd.Run(); err != nil {
+				c.logger.Error(err, "killing database container")
+			}
+		}
+		select {
+		case <-c.runDone:
+		case <-stopCtx.Done():
+			if killErr := c.runCmd.Process.Kill(); killErr != nil && !errors.Is(killErr, os.ErrProcessDone) {
+				c.logger.Error(killErr, "terminating database container runtime process")
+			}
+			return stopCtx.Err()
 		}
 	}
 
 	if c.adminConn != nil {
-		_, _ = c.adminConn.Exec(ctx, "ALTER DATABASE metering_template IS_TEMPLATE false")
-		_, _ = c.adminConn.Exec(ctx, "DROP DATABASE IF EXISTS metering_template WITH (FORCE)")
-		_, _ = c.adminConn.Exec(ctx, fmt.Sprintf("DROP USER IF EXISTS %s", containerUser))
-		_ = c.adminConn.Close(ctx)
+		if closeErr := c.adminConn.Close(stopCtx); closeErr != nil {
+			c.logger.Error(closeErr, "closing database admin connection")
+		}
+		c.adminConn = nil
 	}
 
-	killCmd := exec.Command(c.tool, "kill", c.id)
-	if err := killCmd.Run(); err != nil {
-		c.logger.Error(err, "killing database container")
-	}
-	if c.runCmd != nil {
-		_ = c.runCmd.Wait()
-	}
+	c.lock.Lock()
+	c.instances = nil
+	c.lock.Unlock()
 
 	return nil
+}
+
+func (c *Container) removeTempFile(path string) {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		c.logger.Error(err, "removing database container temp file", "path", path)
+	}
 }
 
 type Instance struct {
@@ -213,7 +323,7 @@ func (i *Instance) Pool(ctx context.Context) (*pgxpool.Pool, error) {
 func (i *Instance) Close(ctx context.Context) error {
 	i.lock.Lock()
 	defer i.lock.Unlock()
-	if i.name == "" {
+	if i.name == "" || i.container.adminConn == nil {
 		return nil
 	}
 	_, err := i.container.adminConn.Exec(ctx,
@@ -225,21 +335,31 @@ func (i *Instance) Close(ctx context.Context) error {
 }
 
 func (c *Container) waitForPort(ctx context.Context) error {
-	deadline := time.After(30 * time.Second)
+	deadline := time.After(portReadyTimeout)
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 
 	for {
+		if err := c.runExited(); err != nil {
+			return err
+		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("waiting for database container port: %w", ctx.Err())
 		case <-deadline:
-			return fmt.Errorf("timed out waiting for container port")
+			return errors.New("waiting for database container port: timed out waiting for container port")
 		case <-ticker.C:
+			probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 			portOut := &bytes.Buffer{}
-			portCmd := exec.CommandContext(ctx, c.tool, "port", c.id, "5432/tcp")
+			portCmd := exec.CommandContext(probeCtx, c.tool, "port", c.id, "5432/tcp")
 			portCmd.Stdout = portOut
-			if err := portCmd.Run(); err != nil {
+			portCmd.WaitDelay = waitDelay
+			probeErr := portCmd.Run()
+			cancel()
+			if err := c.runExited(); err != nil {
+				return err
+			}
+			if probeErr != nil {
 				continue
 			}
 			lines := strings.Split(portOut.String(), "\n")
@@ -261,7 +381,7 @@ func (c *Container) waitForPort(ctx context.Context) error {
 }
 
 func (c *Container) waitForConnection(ctx context.Context) error {
-	deadline := time.After(30 * time.Second)
+	deadline := time.After(connectReadyTimeout)
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
 
@@ -271,11 +391,14 @@ func (c *Container) waitForConnection(ctx context.Context) error {
 	)
 
 	for {
+		if err := c.runExited(); err != nil {
+			return err
+		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("waiting for database connection: %w", ctx.Err())
 		case <-deadline:
-			return fmt.Errorf("timed out waiting for database connection")
+			return errors.New("waiting for database connection: timed out waiting for database connection")
 		case <-ticker.C:
 			conn, err := pgx.Connect(ctx, adminURL)
 			if err != nil {

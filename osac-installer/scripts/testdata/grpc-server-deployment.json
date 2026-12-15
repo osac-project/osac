@@ -195,6 +195,7 @@
               "--enable-vmaas=true",
               "--enable-bmaas=true",
               "--enable-maas=true",
+              "--enable-quota=false",
               "--networking-provisioning-enabled=true",
               "--networking-excluded-ipv4-cidrs=192.0.2.0/24",
               "--vault-endpoint=https://vault.ci.example.com",

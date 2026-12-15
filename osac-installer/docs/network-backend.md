@@ -14,6 +14,10 @@ global:
     excludedIpv4Cidrs: []          # provider infrastructure ranges
     fabricManager: acme_fabric     # required: the Fabric Manager registration name
     k8sManager: cudn_evpn          # "" or cudn_evpn; required with VMaaS
+    # AgentlessNet only: set with fabricManager: agentless_net and required
+    # with provisioning. The installer rejects it under any other manager.
+    # agentlessNet:
+    #   transitPoolCidr: 100.64.0.0/16
     networkClass:
       defaults:
         virtualNetworkIPv4CIDR: 10.200.0.0/16
@@ -45,11 +49,40 @@ aap:
   There is no default. With `netris`, the installer chart renders the
   registration `osac-network-fabric-manager-netris`, which declares
   `eastWestEthernet` and `security_group_icmp`.
+- `kubernetesOnly`: settings for a Kubernetes-only installation, an empty
+  `fabricManager` with `k8sManager: k8s_only`. It is not available yet:
+  standalone manager resolution (OSAC-7848) and standalone provisioning
+  (OSAC-7849) are pending, and the chart rejects the section. A Kubernetes-only
+  ExternalIP is a MetalLB Service, so the installation-wide inbound surface is
+  `externalIPProtocolPorts`, one Service per protocol, with one to 64 distinct
+  TCP or UDP pairs on ports 1-65535. A Netris ExternalIP is instead an address
+  mapping that forwards every port its SecurityGroups allow, so the list does
+  not apply to a Fabric-backed installation, which carries no list at all.
 - `k8sManager`: the OSAC Kubernetes Manager. With `cudn_evpn`, the installer
   chart renders its registration `osac-network-k8s-manager-cudn-evpn`.
   `cudn_evpn` declares no capability, so with provider networking enabled
   SecurityGroups reject `PROTOCOL_ICMP`; use `PROTOCOL_ALL`, which includes
   ICMP.
+- `agentlessNet.transitPoolCidr`: AgentlessNet only, and required when
+  `fabricManager` is `agentless_net` and `provisioningEnabled` is `true`. Each
+  VirtualNetwork's `/31` transit link is allocated from this provider-owned
+  pool instead of the tenant CIDR, so tenant Subnets cannot collide with it.
+  It must be `/19` or shorter, because the provider VLAN range is 1-4094 and
+  every VLAN can hold one Subnet owned by a VirtualNetwork with its own
+  transit link. It may not overlap `networkClass.defaults.virtualNetworkIPv4CIDR`
+  or `excludedIpv4Cidrs`, and it is added to the exclusions Fulfillment
+  enforces. The installer rejects the value for any other Fabric Manager and
+  rejects a raw `AGENTLESS_NET_TRANSIT_POOL` entry in
+  `aap.instanceGroups.networkFulfillment`. It cannot change while
+  VirtualNetworks exist. The pool is a provider-wide resource shared by every
+  tenant: each VirtualNetwork holds one `/31` from creation, including a
+  VirtualNetwork without any Subnet, so a tenant that creates many
+  VirtualNetworks can exhaust the pool for the whole installation. Exhaustion
+  is reported as a provider-wide `transit_pool_exhausted` failure rather than
+  a per-tenant one; per-tenant VirtualNetwork quotas are separate work. The
+  pool prefix also appears in the tenant-facing "overlaps the excluded range"
+  error, because telling a tenant which range is reserved is part of the
+  validation contract; it is not treated as a secret.
 - `networkClass.defaults` and `networkClass.eastWestCapabilities` become the
   NetworkClass and cannot change after installation. Rules use SecurityGroup
   rule fields: TCP and UDP rules need `portFrom` and `portTo`; ICMP and ALL
@@ -320,6 +353,7 @@ the schema or these rules, naming the field:
 
 - `fabricManager` is set; VMaaS needs `k8sManager`;
   `provisioningEnabled` needs `aap.instanceGroups.networkFulfillment.enabled`;
+- `kubernetesOnly` is absent until standalone provisioning is available;
 - the address plan in force: shares, sum, `overlay` > 0 exactly with
   `k8sManager`, `fabric` > 0 with BMaaS or CaaS, `lbVip` > 0 with CaaS;
 - canonical default CIDRs, the Subnet inside the VirtualNetwork, the prefix
@@ -333,9 +367,11 @@ plan, the default CIDRs and the rules, and then:
 - creates the NetworkClass when none exists;
 - otherwise fails with "NetworkClass <field>[, <field>] cannot change after
   installation; see Replacing the NetworkClass" when `fabric_manager`,
-  `k8s_manager`, `spec.defaults`, `spec.east_west_capabilities` or the address
-  plan in force (`spec.address_plan`) differ. The NetworkClass spec is
-  immutable after creation.
+  `k8s_manager`, `spec.defaults`, `spec.east_west_capabilities`,
+  `spec.external_ip_protocol_ports` or the address plan in force
+  (`spec.address_plan`) differ. The NetworkClass spec is immutable after
+  creation. A Fabric-backed installation sends no pairs, so a class created
+  before the field existed still matches and needs no replacement.
 
 ## Admission policy
 

@@ -20,6 +20,7 @@ COPY --chown=1001:1001 osac-metering/schema/go.mod osac-metering/schema/go.sum o
 COPY --chown=1001:1001 osac-metering/metering-service/go.mod osac-metering/metering-service/go.sum osac-metering/metering-service/
 COPY --chown=1001:1001 osac-metering/adapters/go.mod osac-metering/adapters/go.sum osac-metering/adapters/
 COPY --chown=1001:1001 osac-ui/proxy/go.mod osac-ui/proxy/go.sum osac-ui/proxy/
+COPY --chown=1001:1001 osac-notifications/go.mod osac-notifications/go.sum osac-notifications/
 # [ -f /cachi2/cachi2.env ] && . ... sources Hermeto/Cachi2's generated env
 # (GOPROXY/GOFLAGS pointed at the prefetched module cache) when present --
 # i.e. a hermetic Konflux build. Absent entirely for local/non-hermetic
@@ -85,6 +86,6 @@ FROM runtime-base AS runtime
 # is baked into the binary for `osac version`/CLI reporting; this one is
 # the registry/OCI-level label, invisible to the binary).
 ARG VERSION=dev
-LABEL name="cloud-extensions/fulfillment-service-rhel10"
+LABEL name="cloud-extensions/rhce-fulfillment-service-rhel10"
 LABEL cpe="cpe:/a:redhat:cloud_extensions:0.1::el10"
 LABEL org.opencontainers.image.version="${VERSION}"

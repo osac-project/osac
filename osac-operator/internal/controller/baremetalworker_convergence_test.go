@@ -168,8 +168,10 @@ type agentPatchFaultClient struct {
 }
 
 func (c *agentPatchFaultClient) Patch(ctx context.Context, obj client.Object, p client.Patch, opts ...client.PatchOption) error {
-	if agent, ok := obj.(*unstructured.Unstructured); ok && agent.GroupVersionKind() == agentGVK && c.beforeAgentPatch != nil {
-		if err := c.beforeAgentPatch(ctx, agent); err != nil {
+	if agent, ok := obj.(*unstructured.Unstructured); ok && c.beforeAgentPatch != nil {
+		hook := c.beforeAgentPatch
+		c.beforeAgentPatch = nil
+		if err := hook(ctx, agent); err != nil {
 			return err
 		}
 	}
@@ -1353,8 +1355,8 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		Expect(getAgent(agentName).GetLabels()).NotTo(HaveKey("osac.openshift.io/worker-name"))
 		Expect(fc.CreateCalls()).To(HaveLen(createsBefore))
 
-		// Once the test owner releases the competing binding, OSAC may prepare
-		// the Agent for CAP-Agent to claim.
+		// Once the test owner releases the competing binding, OSAC may approve
+		// and label the Agent; CAP-Agent owns the ClusterDeployment binding.
 		released := getAgent(agentName)
 		unstructured.RemoveNestedField(released.Object, "spec", "clusterDeploymentName")
 		Expect(k8sClient.Update(ctx, released)).To(Succeed())
@@ -1364,7 +1366,7 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		Expect(prepared.GetLabels()).To(HaveKeyWithValue("osac.openshift.io/worker-name", old.Name))
 		_, hasDeployment, err := unstructured.NestedFieldNoCopy(prepared.Object, "spec", "clusterDeploymentName")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(hasDeployment).To(BeFalse())
+		Expect(hasDeployment).To(BeFalse(), "OSAC must leave the ClusterDeployment binding to CAP-Agent")
 	})
 
 	It("recovers a Failed ID-less reference during deletion without history reset or allocation", func() {

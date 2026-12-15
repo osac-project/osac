@@ -19,6 +19,7 @@ import (
 	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
 
 	"github.com/osac-project/osac/osac-operator/api/v1alpha1"
+	"github.com/osac-project/osac/osac-operator/internal/controller/registryprobe"
 )
 
 const (
@@ -32,8 +33,10 @@ const (
 	workerPhaseUnbinding       = "Unbinding"
 	workerPhaseDeleting        = "Deleting"
 
-	reasonWorkersFailed        = "WorkersRetrying"
-	reasonWorkersFailedCleared = "AllWorkersHealthy"
+	reasonWorkersFailed         = "WorkersRetrying"
+	reasonWorkersFailedCleared  = "AllWorkersHealthy"
+	reasonWorkersStalled        = "WorkersRegistrationStalled"
+	reasonWorkersStalledCleared = "NoStalledWorkers"
 
 	reasonFulfillmentUnavailable = "FulfillmentServiceUnavailable"
 	reasonFulfillmentAvailable   = "FulfillmentServiceAvailable"
@@ -99,12 +102,14 @@ func (r *Reconciler) updateWorkerStatus(
 		return err
 	}
 	setWorkersFailedCondition(next)
+	setWorkersStalledCondition(next)
 	return r.patchStatusFromBase(ctx, co, next)
 }
 
 // updateWorkerStatusWithAgent patches status.workers, aggregate counts, and the
-// WorkersFailed condition on the ClusterOrder. It also resets attemptCount for
-// workers that have been Ready for MinHealthyDuration.
+// WorkersFailed condition on the ClusterOrder. It also clears retry history for
+// workers that have been Ready for MinHealthyDuration; attempt identity remains
+// monotonic.
 func (r *Reconciler) updateWorkerStatusWithAgent(
 	ctx context.Context, co *v1alpha1.ClusterOrder, workers []v1alpha1.WorkerStatus,
 ) error {
@@ -119,6 +124,7 @@ func (r *Reconciler) updateWorkerStatusWithAgent(
 		return err
 	}
 	setWorkersFailedCondition(next)
+	setWorkersStalledCondition(next)
 	return r.patchStatusFromBase(ctx, co, next)
 }
 
@@ -134,6 +140,21 @@ func setWorkersFailedCondition(co *v1alpha1.ClusterOrder) {
 	case apimeta.IsStatusConditionTrue(co.Status.Conditions, v1alpha1.ConditionWorkersFailed):
 		co.SetStatusCondition(v1alpha1.ConditionWorkersFailed,
 			metav1.ConditionFalse, "all workers healthy", reasonWorkersFailedCleared)
+	}
+}
+
+// setWorkersStalledCondition reports waiting workers that exceeded their
+// registration bound without being replaced. The host is retained, so this is a
+// distinct condition from WorkersFailed and never implies a retry.
+func setWorkersStalledCondition(co *v1alpha1.ClusterOrder) {
+	stalledMsg := FormatWorkersStalled(co.Status.Workers)
+	switch {
+	case stalledMsg != "":
+		co.SetStatusCondition(v1alpha1.ConditionWorkersStalled,
+			metav1.ConditionTrue, stalledMsg, reasonWorkersStalled)
+	case apimeta.IsStatusConditionTrue(co.Status.Conditions, v1alpha1.ConditionWorkersStalled):
+		co.SetStatusCondition(v1alpha1.ConditionWorkersStalled,
+			metav1.ConditionFalse, "no stalled workers", reasonWorkersStalledCleared)
 	}
 }
 
@@ -275,11 +296,29 @@ func FormatWorkersFailed(workers []v1alpha1.WorkerStatus) string {
 		if w.Phase != workerPhaseFailed {
 			continue
 		}
-		retry := "pending"
+		retry := registryprobe.PendingStatus
 		if w.NextRetryTime != nil {
 			retry = w.NextRetryTime.UTC().Format(time.RFC3339)
 		}
 		parts = append(parts, fmt.Sprintf("retry %d: attempt %d, next retry %s", len(parts)+1, w.AttemptCount, retry))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// FormatWorkersStalled builds tenant-safe stall details from waiting workers that
+// exceeded their registration bound without a replacement.
+func FormatWorkersStalled(workers []v1alpha1.WorkerStatus) string {
+	var parts []string
+	for i := range workers {
+		w := &workers[i]
+		if w.Phase != workerPhaseWaitingForAgent || w.StallReason == "" {
+			continue
+		}
+		since := registryprobe.PendingStatus
+		if w.StalledSince != nil {
+			since = w.StalledSince.UTC().Format(time.RFC3339)
+		}
+		parts = append(parts, fmt.Sprintf("stalled worker %d: %s since %s", len(parts)+1, w.StallReason, since))
 	}
 	return strings.Join(parts, "; ")
 }
@@ -304,6 +343,10 @@ func newWorkerStatus(nodeSet, instanceType, name, resourceID, phase string) v1al
 func workerCreated(w *v1alpha1.WorkerStatus, name, id string) {
 	w.BareMetalInstance = v1alpha1.BareMetalInstanceReference{Name: name, ID: id}
 	w.Phase = workerPhaseWaitingForAgent
+	w.Agent = nil
+	w.RegistrationDeadline = nil
+	w.StallReason = ""
+	w.StalledSince = nil
 	w.NextRetryTime = nil
 	if w.CreationTimestamp.IsZero() {
 		w.CreationTimestamp = metav1.Now()

@@ -1,11 +1,14 @@
 ---
 - name: Build base BMH patch
+  vars:
+    _secure_boot_requested: "{{ secure_boot_requested | default(false) | bool }}"
   ansible.builtin.set_fact:
     bmh_patch:
       spec:
         image:
           url: "{{ ('oci://' ~ template_params.imageURL) if (template_params.imageSourceType | default('') == 'registry' and not template_params.imageURL.startswith('oci://')) else template_params.imageURL }}"
         online: true
+        bootMode: "{{ 'UEFISecureBoot' if _secure_boot_requested else 'UEFI' }}"
 
 - name: Add checksum to BMH patch for non-OCI images
   when: >-

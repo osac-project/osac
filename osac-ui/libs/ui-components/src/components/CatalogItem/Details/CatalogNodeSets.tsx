@@ -48,8 +48,7 @@ const CatalogNodeSets = ({ policy }: CatalogNodeSetsProps) => {
                 className="catalog-node-sets__list"
               >
                 {Object.entries(nodeSets).map(([name, nodeSet]) => {
-                  const hostTypeLabel = nodeSet.baremetalInstanceType?.name;
-
+                  const hostTypeLabel = nodeSet.worker.value?.instanceType?.name;
                   return (
                     <DescriptionListGroup key={name}>
                       <DescriptionListTerm>{name}</DescriptionListTerm>

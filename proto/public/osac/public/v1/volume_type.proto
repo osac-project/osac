@@ -16,6 +16,9 @@ syntax = "proto3";
 package osac.public.v1;
 
 import "buf/validate/validate.proto";
+import "google/api/field_behavior.proto";
+import "osac/public/v1/cluster_type.proto";
+import "osac/public/v1/compute_instance_type.proto";
 import "osac/public/v1/metadata_type.proto";
 
 // Emit the public counterpart of this type into the osac.public.v1 package. Fields marked with
@@ -58,8 +61,14 @@ enum VolumeState {
   // The volume is being deprovisioned from the storage backend.
   VOLUME_STATE_DELETING = 4;
 
-  // The volume has been fully deprovisioned and the record is archived.
+  // The volume has been fully deprovisioned from the storage backend. The record may remain visible
+  // until finalizers are removed and it is archived.
   VOLUME_STATE_DELETED = 5;
+
+  // The volume record exists but the storage control plane has not started
+  // provisioning yet. This is the initial state of every volume; it moves to
+  // CREATING once the operator picks the volume up.
+  VOLUME_STATE_PENDING = 6;
 }
 
 // Represents a block storage volume managed by the OSAC storage control plane.
@@ -71,7 +80,7 @@ enum VolumeState {
 //
 // Volumes are created through the private API, typically by the OSAC CSI driver in response to a
 // PVC on a tenant cluster. The spec captures the user's requested configuration (tier, size,
-// access mode), while the status tracks the system-resolved state (vendor volume ID, backend,
+// access mode), while the status tracks the system-resolved state (vendor volume ID, provider,
 // protocol).
 message Volume {
   // Unique identifier of the volume.
@@ -84,19 +93,53 @@ message Volume {
   VolumeSpec spec = 3;
 
   // Current operational status of the volume.
-  VolumeStatus status = 4;
+  VolumeStatus status = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // Defines the desired configuration for a Volume. All fields are immutable after creation.
 message VolumeSpec {
-  // Name of the StorageTier that determines which backend and protocol serve this volume.
+  // Name of the StorageTier that determines which provider and protocol serve this volume.
   string storage_tier = 1 [(buf.validate.field).string.min_len = 1];
 
   // Requested storage capacity in gibibytes (GiB).
-  int64 size_gib = 2 [(buf.validate.field).int64.gt = 0];
+  int64 size_gib = 2 [
+    (buf.validate.field).int64.gt = 0
+  ];
 
   // Kubernetes access mode for the volume.
   VolumeAccessMode access_mode = 3 [(buf.validate.field).enum.defined_only = true];
+
+  // Owner of the volume: the workload that owns this volume's lifecycle.
+  // At most one owner field may be set; unset means no workload owns the
+  // volume. The owner is assigned by the system at creation and is
+  // immutable afterward: no owner-to-owner moves and no clearing.
+  // Ownership confers GC parenthood, quota and metering attribution, and
+  // attach rights. A Volume is never a valid owner of another volume.
+  // Additional owner kinds are added as oneof arms by their own stories.
+  oneof owner {
+    // ComputeInstance that owns this volume.
+    //
+    // Must reference an existing ComputeInstance in the same tenant and
+    // project as this Volume. The volume may be created before the
+    // ComputeInstance is provisioned; ownership does not require the
+    // instance to be running.
+    ComputeInstanceLocalReference compute_instance = 5 [(buf.validate.field).cel = {
+      id: "volume_owner_compute_instance_id"
+      message: "compute_instance must have a non-empty id"
+      expression: "this.id != ''"
+    }];
+
+    // Cluster that owns this volume.
+    //
+    // Must reference an existing Cluster in the same tenant and project
+    // as this Volume.
+    ClusterLocalReference cluster = 6 [(buf.validate.field).cel = {
+      id: "volume_owner_cluster_id"
+      message: "cluster must have a non-empty id"
+      expression: "this.id != ''"
+    }];
+  }
+
 }
 
 // Represents the current operational state of a Volume.

@@ -23,6 +23,7 @@ import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
 import ProjectDetailsActionButtons from './ProjectDetailsActionButtons';
 import { Timestamp } from '../../Primitives/Timestamp';
 import ProjectMembership from '../../ProjectMembership/ProjectMembershipTable';
+import ProjectQuotaPanel from '../../Quota/ProjectQuotaPanel';
 import { ResourceDetailHeader } from '../../Resource/ResourceDetailHeader';
 import ResourceDetailsPage from '../../Resource/ResourceDetailsPage';
 import ProjectStatusLabel from '../ProjectStatusLabel';
@@ -119,6 +120,9 @@ const ProjectDetailsPageContent = ({ project }: ProjectDetailsPageContentProps) 
           </GridItem>
           <GridItem md={6}>
             <ProjectMembership project={project} />
+          </GridItem>
+          <GridItem md={12}>
+            <ProjectQuotaPanel projectName={project.metadata?.name ?? ''} />
           </GridItem>
         </Grid>
       </PageSection>

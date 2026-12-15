@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
@@ -46,7 +47,46 @@ func (f TokenExchangerFunc) Exchange(ctx context.Context, subjectToken string, s
 	return f(ctx, subjectToken, subject)
 }
 
-var errOAuthTokenExchangeUnavailable = errors.New("OAuth token exchange is unavailable")
+var (
+	errOAuthTokenExchangeUnavailable              = errors.New("OAuth token exchange is unavailable")
+	errOAuthTokenExchangeCallerIdentityChanged    = errors.New("OAuth token exchange changed the caller identity")
+	errOAuthTokenExchangeCallerPermissionsChanged = errors.New("OAuth token exchange changed the caller permissions")
+)
+
+type loggingTokenExchanger struct {
+	delegate TokenExchanger
+	logger   *slog.Logger
+}
+
+func withTokenExchangeLogging(delegate TokenExchanger, logger *slog.Logger) TokenExchanger {
+	return &loggingTokenExchanger{delegate: delegate, logger: logger}
+}
+
+func (e *loggingTokenExchanger) Exchange(
+	ctx context.Context, subjectToken string, subject *jwt.Token,
+) (string, error) {
+	token, err := e.delegate.Exchange(ctx, subjectToken, subject)
+	if err != nil && ctx.Err() == nil && e.logger != nil {
+		e.logger.WarnContext(ctx, "MCP token exchange failed",
+			slog.String("request_id", toolRequestIDFromContext(ctx)),
+			slog.String("reason_category", tokenExchangeFailureCategory(err)),
+		)
+	}
+	return token, err
+}
+
+func tokenExchangeFailureCategory(err error) string {
+	switch {
+	case errors.Is(err, errOAuthTokenExchangeUnavailable):
+		return "exchange_unavailable"
+	case errors.Is(err, errOAuthTokenExchangeCallerIdentityChanged):
+		return "caller_identity_mismatch"
+	case errors.Is(err, errOAuthTokenExchangeCallerPermissionsChanged):
+		return "caller_permissions_mismatch"
+	default:
+		return "exchange_rejected"
+	}
+}
 
 type oauthTokenExchanger struct {
 	endpoint     string
@@ -145,12 +185,12 @@ func sameCaller(source, target *jwt.Token) error {
 	targetIssuer, targetIssuerErr := target.Claims.GetIssuer()
 	if sourceErr != nil || targetErr != nil || sourceSubject == "" || sourceSubject != targetSubject ||
 		sourceIssuerErr != nil || targetIssuerErr != nil || sourceIssuer == "" || sourceIssuer != targetIssuer {
-		return errors.New("OAuth token exchange changed the caller identity")
+		return errOAuthTokenExchangeCallerIdentityChanged
 	}
 	sourceContext, sourceErr := auth.ExtractAuthContext(source)
 	targetContext, targetErr := auth.ExtractAuthContext(target)
 	if sourceErr != nil || targetErr != nil {
-		return errors.New("OAuth token exchange changed the caller permissions")
+		return errOAuthTokenExchangeCallerPermissionsChanged
 	}
 	// Each token's audience is validated separately. The exchange can change the
 	// OAuth client and audience while preserving the caller's permissions.
@@ -160,7 +200,7 @@ func sameCaller(source, target *jwt.Token) error {
 	sourceContext.RealmAccess = normalizeRealmRoleOrder(sourceContext.RealmAccess)
 	targetContext.RealmAccess = normalizeRealmRoleOrder(targetContext.RealmAccess)
 	if !reflect.DeepEqual(sourceContext, targetContext) {
-		return errors.New("OAuth token exchange changed the caller permissions")
+		return errOAuthTokenExchangeCallerPermissionsChanged
 	}
 	targetExpiry, err := target.Claims.GetExpirationTime()
 	if err != nil || targetExpiry == nil || !targetExpiry.After(time.Now()) {

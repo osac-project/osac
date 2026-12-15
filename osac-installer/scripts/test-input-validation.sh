@@ -9,9 +9,9 @@
 # throwaway copy of the installer so chart-dependency recipes cannot touch
 # this checkout's build artifacts.
 #
-# Section B proves the schema rejections with a real Helm render, asserting
-# the offending field and the violated constraint so an unrelated rendering
-# failure cannot satisfy a negative test.
+# Section B checks valid and invalid values with a real Helm render. Negative
+# cases assert the offending field and the violated constraint so an unrelated
+# rendering failure cannot satisfy a test.
 
 set -euo pipefail
 
@@ -233,8 +233,11 @@ grep -q 'AAP_LICENSE_FILE' "${infra_static_plan}" \
 # Join make -n recipe continuation lines (trailing backslash) so a command
 # and its flag lines can be matched as one logical line.
 join_continuations() {
+  # SIGPIPE-tolerant: a caller's `grep -q` match closes the pipe early and
+  # awk dies with 141 before finishing; under `set -o pipefail` that turned
+  # a successful match into a failure. Real awk errors still propagate.
   awk '/\\$/ { sub(/\\$/, ""); acc = acc $0 " "; next }
-       { print acc $0; acc = "" }'
+       { print acc $0; acc = "" }' || [ $? -eq 141 ]
 }
 
 mc_plan="${TMP_DIR}/multicluster.plan"
@@ -1358,7 +1361,7 @@ assert_no_mutation_on_failure multicluster install-multicluster \
 echo "input-validation gate wiring passed"
 
 # ---------------------------------------------------------------------------
-# Section B: schema rejections with a real Helm render
+# Section B: values validation with a real Helm render
 # ---------------------------------------------------------------------------
 
 # The library helpers exercised below (render_chart_offline,
@@ -1440,6 +1443,18 @@ render_infra_failure_matching() {
 # configurations are unaffected by the gate).
 render_success valid-defaults
 render_infra_success infra-valid-defaults
+
+render_success maas-only \
+  --set global.services.caas.enabled=false \
+  --set global.services.vmaas.enabled=false \
+  --set global.services.bmaas.enabled=false \
+  --set global.services.maas.enabled=true
+
+render_success maas-with-vmaas-without-caas \
+  --set global.services.caas.enabled=false \
+  --set global.services.vmaas.enabled=true \
+  --set global.services.bmaas.enabled=false \
+  --set global.services.maas.enabled=true
 
 # Retry counts and POSIX IDs accept zero (no retries, root) but never
 # negative values. Minimum-constraint wording differs across Helm

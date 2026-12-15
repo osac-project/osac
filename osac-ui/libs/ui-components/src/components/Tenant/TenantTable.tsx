@@ -3,6 +3,7 @@ import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
 import type { Tenant } from '@osac/types/private';
 
+import { tenantDetailsPath } from './routes';
 import TenantActionsMenu from './TenantActionsMenu';
 import TenantExternalBillingId from './TenantExternalBillingId';
 import TenantStatusLabel from './TenantStatusLabel';
@@ -45,7 +46,11 @@ const TenantTable = ({ tenants }: TenantTableProps) => {
         {tenants.map((tenant) => (
           <Tr key={tenant.id}>
             <Td dataLabel={columnLabels.tenant}>
-              <ResourceNameField resource={tenant} title={tenant.metadata?.name ?? tenant.id} />
+              <ResourceNameField
+                resource={tenant}
+                title={tenant.metadata?.name ?? tenant.id}
+                detailsUrl={tenantDetailsPath(tenant.id)}
+              />
             </Td>
             <Td dataLabel={columnLabels.status}>
               <TenantStatusLabel state={tenant.status?.state} />

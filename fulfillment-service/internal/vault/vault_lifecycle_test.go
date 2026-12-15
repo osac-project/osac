@@ -19,6 +19,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 
 	vaultapi "github.com/hashicorp/vault/api"
@@ -620,6 +622,34 @@ var _ = Describe("VaultLifecycleClient", func() {
 			Expect(ok).To(BeTrue())
 			Expect(audiences).To(ConsistOf("osac-api"))
 			Expect(roleBody["policies"]).To(ConsistOf("tenant-kv-access"))
+		})
+
+		It("binds the tenant role to the current file-backed client ID on each reconcile", func() {
+			var boundIDs []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer GinkgoRecover()
+				if r.URL.Path == "/v1/auth/jwt/role/service-access" {
+					Expect(r.Header.Get("X-Vault-Namespace")).To(Equal("osac/my-tenant"))
+					var payload struct {
+						Claims map[string][]string `json:"bound_claims"`
+					}
+					Expect(json.NewDecoder(r.Body).Decode(&payload)).To(Succeed())
+					boundIDs = append(boundIDs, payload.Claims["azp"]...)
+				}
+				_, _ = w.Write([]byte(`{}`))
+			}))
+			DeferCleanup(server.Close)
+			path := filepath.Join(GinkgoT().TempDir(), "client-id")
+			client, err := NewVaultLifecycleClient().SetLogger(logger).SetAddress(server.URL).
+				SetParentNamespace("osac").SetKeycloakIssuerURL("https://issuer.example").
+				SetTokenSource(newMockTokenSource("token")).SetServiceClientIDFile(path).Build()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(client.EnsureTenantNamespace(ctx, "my-tenant")).To(MatchError(ContainSubstring("client identifier file")))
+			for _, id := range []string{"original", "rotated"} {
+				Expect(os.WriteFile(path, []byte(id), 0o600)).To(Succeed())
+				Expect(client.EnsureTenantNamespace(ctx, "my-tenant")).To(Succeed())
+			}
+			Expect(boundIDs).To(Equal([]string{"original", "rotated"}))
 		})
 	})
 

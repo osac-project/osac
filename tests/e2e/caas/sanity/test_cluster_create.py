@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from tests.e2e.caas.acm_registration import assert_acm_registration
 from tests.e2e.caas.add_on_operators import (
     _assert_cluster_add_on_operators_installed,
     _ensure_published_operators,
@@ -24,7 +25,7 @@ from tests.e2e.caas.add_on_operators import (
 from tests.e2e.caas.deletion_diagnostics import snapshot_cluster_deletion
 from tests.e2e.core.failure_report import capture_failure, capture_snapshot
 from tests.e2e.core.fulfillment_trust import assert_cluster_trust, assert_management_tls
-from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
+from tests.e2e.core.grpc_client import PRIVATE_API, PUBLIC_API, GRPCClient, host_quota_dimension
 from tests.e2e.core.helpers import (
     assert_no_network_attachment,
     assert_no_network_jobs,
@@ -104,6 +105,26 @@ def _list_owned_worker_bmis(*, grpc: GRPCClient, co_name: str, tenant: str) -> d
         assert metadata["annotations"]["osac.openshift.io/owner-reference"] == f"ClusterOrder/{co_name}"
         workers[bmi_id] = bmi
     return workers
+
+
+def _host_usage(private_grpc: GRPCClient, tenant: str, dimension: str) -> tuple[int, int]:
+    report = private_grpc.call(service=f"{PRIVATE_API}.QuotaUsage/Get", data={"tenant": tenant}, emit_defaults=True)[
+        "report"
+    ]
+    entries = [entry for entry in report.get("dimensions", []) if entry.get("dimension") == dimension]
+    assert entries, f"the usage report of tenant {tenant} has no {dimension} entry"
+    entry = entries[0]
+    return int(entry["usage"]), int(entry["limit"])
+
+
+def _cluster_hosts(grpc: GRPCClient, cluster_id: str) -> list[dict[str, Any]]:
+    """The hosts the usage counter nets the cluster's ask against."""
+    hosts = []
+    for bmi_id in grpc.list_baremetal_instance_ids():
+        bmi = grpc.get_baremetal_instance(bmi_id=bmi_id)["object"]
+        if (bmi.get("status", {}).get("cluster", {}) or {}).get("id") == cluster_id:
+            hosts.append(bmi)
+    return hosts
 
 
 def _wait_for_cluster_and_infraenv_deletion(
@@ -411,6 +432,7 @@ def assert_cluster_available(
     uuid: str,
     version_name: str,
     networking_provisioning_enabled: bool,
+    cluster_template: str,
     expected_ssh_key: str = "",
 ) -> _AvailableCluster:
     """Verify provisioning, version propagation, guest readiness, and worker ownership."""
@@ -446,6 +468,12 @@ def assert_cluster_available(
         assert "sshPublicKey" not in cluster_order_spec and "ssh_public_key" not in cluster_order_spec
     hosted_cluster_name, hosted_cluster_ns = _assert_cluster_version_propagated(
         k8s=k8s, co_name=co_name, cluster=cluster, cluster_order_spec=cluster_order_spec, version_name=version_name
+    )
+    assert_acm_registration(
+        k8s=k8s,
+        hosted_cluster_name=hosted_cluster_name,
+        hosted_cluster_ns=hosted_cluster_ns,
+        cluster_template=cluster_template,
     )
     node_sets = cluster.get("object", {}).get("spec", {}).get("nodeSets", {})
     worker_node_set, original_size, worker_instance_type = _assert_worker_node_request(
@@ -687,16 +715,18 @@ def test_cluster_create(
     ssh_public_key_path: str,
     metering: MeteringCollector,
     networking_provisioning_enabled: bool,
+    jwt_tenant: str,
 ) -> None:
     """Verify the full CaaS cluster lifecycle through a catalog item: author a published
-    ClusterCatalogItem, create a cluster from it, provision to Ready, version and
-    releaseImage propagation to the HostedCluster, control-plane metering
-    heartbeats, worker scale-up, and deletion."""
+    ClusterCatalogItem, create a cluster from it, provision to Ready at a tenant limited
+    to exactly its worker ask, version and releaseImage propagation to the HostedCluster,
+    control-plane metering heartbeats, worker scale-up, and deletion."""
 
     operator_specs, publication_states, operator_ids = _ensure_published_operators(
         private_cli, private_grpc, ("cert-manager", "serverless")
     )
     catalog_item_id = ""
+    limit_id = ""
     uuid = ""
     try:
         worker_instance_type_id = private_grpc.ensure_bare_metal_instance_type(name="ci-worker-bm")
@@ -731,12 +761,21 @@ def test_cluster_create(
             api=PRIVATE_API,
         )
         logger.info("CaaS: ClusterCatalogItem created")
+        host_dimension = host_quota_dimension("ci-worker-bm")
+        baseline_usage, _ = _host_usage(private_grpc, jwt_tenant, host_dimension)
+        # The limit leaves room for exactly this cluster's one-worker ask.
+        limit_id = private_grpc.upsert_quota_limit(
+            dimension=host_dimension, value=baseline_usage + 1, tenant=jwt_tenant
+        )
         name = unique_name("e2e-cluster")
         logger.info("CaaS: creating cluster from catalog item")
         uuid = cli.create_cluster_with_catalog_item(
             catalog_item=catalog_item_id, name=name, pull_secret=pull_secret_name, ssh_key=ssh_key_secret
         )
         logger.info("CaaS: cluster created")
+        usage, limit = _host_usage(private_grpc, jwt_tenant, host_dimension)
+        assert usage == baseline_usage + 1, f"the ask must count immediately: usage {usage}, want {baseline_usage + 1}"
+        assert limit == baseline_usage + 1, "the tenant's override is the limit in force"
 
         _assert_catalog_created_cluster(
             grpc=grpc,
@@ -752,8 +791,49 @@ def test_cluster_create(
             uuid=uuid,
             version_name=version["name"],
             networking_provisioning_enabled=networking_provisioning_enabled,
+            cluster_template=cluster_template,
             expected_ssh_key=Path(ssh_public_key_path).read_text().strip(),
         )
+        hosts = _cluster_hosts(grpc, uuid)
+        assert len(hosts) == 1, f"the cluster must own exactly its ask of hosts: {len(hosts)}"
+        for host in hosts:
+            assert host["metadata"]["tenant"] == jwt_tenant, "the hosts are tenant-owned"
+            instance_type = host.get("spec", {}).get("instanceType", host.get("spec", {}).get("instance_type", {}))
+            assert (instance_type or {}).get("name") == "ci-worker-bm", "the hosts are of the limited type"
+        usage, limit = _host_usage(private_grpc, jwt_tenant, host_dimension)
+        assert usage == baseline_usage + 1, (
+            f"the hosts must not double the count: usage {usage}, want {baseline_usage + 1}"
+        )
+        assert usage == limit, "the tenant is exactly full with the cluster's hosts"
+
+        # A second cluster of the same size is refused upfront at the full tenant.
+        refused_name = unique_name("e2e-quota-cluster-refused")
+        output, return_code = grpc.call_unchecked(
+            service=f"{PUBLIC_API}.Clusters/Create",
+            data={
+                "object": {
+                    "metadata": {"name": refused_name},
+                    "spec": {
+                        "template": {"name": cluster_template, "tenant": "shared"},
+                        "version": {"name": version["name"]},
+                        "node_sets": {
+                            "workers": {"size": 1, "bare_metal": {"instance_type": {"name": "ci-worker-bm"}}}
+                        },
+                        "pull_secret_secret": {"name": pull_secret_name},
+                        "ssh_key": {"name": ssh_key_secret},
+                    },
+                }
+            },
+        )
+        assert return_code != 0, "a second cluster of the same size was accepted at a full tenant"
+        assert "FailedPrecondition" in output, f"expected a FailedPrecondition refusal, got: {output}"
+        assert "quota exceeded" in output, f"the refusal names the quota: {output}"
+        assert host_dimension in output, f"the refusal names the dimension: {output}"
+        assert f"tenant {jwt_tenant}" in output, f"the refusal names the tenant: {output}"
+        assert not grpc.list_with_filter(
+            service=f"{PUBLIC_API}.Clusters/List", filter_expr=f'this.metadata.name == "{refused_name}"'
+        ), "the refused create must store no cluster"
+
         if os.environ.get("OSAC_FULFILLMENT_TRUST_E2E") == "true":
             assert_management_tls(k8s_hub_client, require_metering=True)
             assert_cluster_trust(k8s_hub_client, cluster.co_name)
@@ -770,6 +850,10 @@ def test_cluster_create(
             hosted_cluster_reference=(cluster.hosted_cluster_name, cluster.hosted_cluster_namespace),
         )
 
+        # Room for the scale-up: the tenant was exactly full at the original size.
+        private_grpc.upsert_quota_limit(
+            dimension=host_dimension, value=baseline_usage + cluster.original_size + 1, tenant=jwt_tenant
+        )
         scaled_size = cluster.original_size + 1
         cli.scale_cluster(uuid=uuid, node_set=cluster.worker_node_set, size=scaled_size)
 
@@ -778,6 +862,16 @@ def test_cluster_create(
         capture_snapshot(request.config, request.node.nodeid)
         cli.delete_cluster(uuid=uuid)
         _assert_cluster_deleted(grpc=grpc, k8s=k8s_hub_client, metering=metering, uuid=uuid, cluster=cluster)
+        poll_until(
+            fn=lambda: _host_usage(private_grpc, jwt_tenant, host_dimension)[0],
+            until=lambda usage: usage == baseline_usage,
+            retries=30,
+            delay=5,
+            description=f"{cluster.co_name} host quota released",
+            retry_on_error=True,
+            resource_kind=WaitResourceKind.CLUSTER_ORDER,
+            resource_id=cluster.co_name,
+        )
     except (Exception, pytest.fail.Exception) as exc:
         capture_failure(request.config, exc, request.node.nodeid)
         raise
@@ -788,6 +882,9 @@ def test_cluster_create(
         if catalog_item_id:
             with contextlib.suppress(subprocess.SubprocessError):
                 private_grpc.delete_cluster_catalog_item(catalog_item_id=catalog_item_id, api=PRIVATE_API)
+        if limit_id:
+            with contextlib.suppress(Exception):
+                private_grpc.call(service=f"{PRIVATE_API}.QuotaLimits/Delete", data={"id": limit_id})
         _restore_operator_publication(private_grpc, publication_states)
 
 
@@ -937,7 +1034,13 @@ def _assert_owned_workers_for_node_sets(
 
 
 def assert_cluster_with_two_node_sets_available(
-    *, grpc: GRPCClient, k8s: K8sClient, metering: MeteringCollector, uuid: str, instance_types: dict[str, str]
+    *,
+    grpc: GRPCClient,
+    k8s: K8sClient,
+    metering: MeteringCollector,
+    uuid: str,
+    instance_types: dict[str, str],
+    cluster_template: str,
 ) -> _ClusterResources:
     """Verify two ready worker sets remain isolated and record their owned resources."""
     co_name = wait_for_cluster_order_cr(k8s=k8s, uuid=uuid)
@@ -978,6 +1081,12 @@ def assert_cluster_with_two_node_sets_available(
     # success and all NodePools ready), so wait for the phase the billing gate
     # actually keys on before expecting the heartbeat.
     wait_for_cluster_ready(k8s=k8s, name=co_name)
+    assert_acm_registration(
+        k8s=k8s,
+        hosted_cluster_name=hosted_cluster_name,
+        hosted_cluster_ns=hosted_cluster_namespace,
+        cluster_template=cluster_template,
+    )
     metering.expect(HEARTBEAT_TYPE, resource_id=uuid, timeout=300, resource_kind=WaitResourceKind.CLUSTER_ORDER)
     metering.verify()
 

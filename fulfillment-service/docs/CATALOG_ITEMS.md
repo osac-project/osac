@@ -299,8 +299,15 @@ external access. Fulfillment stores `auto_external_ip_attachment: true` for
 these templates. A request or catalog policy that explicitly sets the field
 to `false` is rejected with `InvalidArgument`; do not lock it to `false` in a
 catalog item. Automatic ExternalIPs are created when provider networking is enabled,
-regardless of worker kind. VM-backed clusters consume quota and pool capacity for two
-addresses, which remain unattached while cluster provisioning is unsupported.
+regardless of worker kind. VM-backed clusters always consume pool capacity for two addresses,
+which remain unattached while cluster provisioning is unsupported. When quota enforcement is
+enabled, those two addresses also count against the tenant's quota. CI and NICo
+template behavior is unchanged. When provider networking is enabled, CaaS
+worker validation requires the automatic Cluster SecurityGroup only for
+templates that declare this capability; otherwise it matches the Cluster's
+explicit network-attachment groups. When provider networking is disabled, a
+CaaS worker must not set any network attachment or SecurityGroup; the create is
+rejected if one is supplied.
 
 **ComputeInstanceCatalogItem** policies:
 
@@ -660,10 +667,10 @@ the catalog, before deleting a dependency. Other resources may still prevent the
 | Create compute instance catalog item | `POST` | `/api/fulfillment/v1/compute_instance_catalog_items` |
 | Update compute instance catalog item | `PATCH` | `/api/fulfillment/v1/compute_instance_catalog_items/{id}` |
 | Delete compute instance catalog item | `DELETE` | `/api/fulfillment/v1/compute_instance_catalog_items/{id}` |
-| List bare metal instance catalog items | `GET` | `/api/fulfillment/v1/baremetal_instance_catalog_items` |
-| Get bare metal instance catalog item | `GET` | `/api/fulfillment/v1/baremetal_instance_catalog_items/{id}` |
-| Create bare metal instance catalog item | `POST` | `/api/fulfillment/v1/baremetal_instance_catalog_items` |
-| Update bare metal instance catalog item | `PATCH` | `/api/fulfillment/v1/baremetal_instance_catalog_items/{id}` |
-| Delete bare metal instance catalog item | `DELETE` | `/api/fulfillment/v1/baremetal_instance_catalog_items/{id}` |
+| List bare metal instance catalog items | `GET` | `/api/fulfillment/v1/bare_metal_instance_catalog_items` |
+| Get bare metal instance catalog item | `GET` | `/api/fulfillment/v1/bare_metal_instance_catalog_items/{id}` |
+| Create bare metal instance catalog item | `POST` | `/api/fulfillment/v1/bare_metal_instance_catalog_items` |
+| Update bare metal instance catalog item | `PATCH` | `/api/fulfillment/v1/bare_metal_instance_catalog_items/{id}` |
+| Delete bare metal instance catalog item | `DELETE` | `/api/fulfillment/v1/bare_metal_instance_catalog_items/{id}` |
 
 See [Filter expressions](FILTER.md) for filtering and ordering list results.

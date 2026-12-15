@@ -1,7 +1,7 @@
 """Minimal mock HTTP server for publish_templates role tests.
 
 Simulates the fulfillment-service private API list/create/update endpoints
-for cluster_templates, compute_instance_templates, baremetal_instance_templates,
+for cluster_templates, compute_instance_templates, bare_metal_instance_templates,
 and add_on_operators. Only explicitly known collection routes are treated as
 collections; unknown routes return 404. Known member routes are accepted only
 for PATCH requests so incorrect URLs do not pass as successful API calls.
@@ -38,7 +38,7 @@ POPULATED_RESPONSES = {
         "total": 1,
         "items": [{"id": "existing-ci-template", "title": "Test CI"}],
     },
-    "/api/private/v1/baremetal_instance_templates": {
+    "/api/private/v1/bare_metal_instance_templates": {
         "size": 1,
         "total": 1,
         "items": [{"id": "existing-bm-template", "title": "Test BM"}],

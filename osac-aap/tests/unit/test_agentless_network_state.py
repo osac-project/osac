@@ -1,3 +1,4 @@
+import contextlib
 import fcntl
 import importlib
 import ipaddress
@@ -52,19 +53,28 @@ BARE_METAL_INSTANCE_FULFILLMENT_ID = BARE_METAL_INSTANCE_UID
 NAT_GATEWAY_UID = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
 NAT_GATEWAY_FULFILLMENT_ID = NAT_GATEWAY_UID
 SECOND_SUBNET_UID = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+TRANSIT_POOL = "100.64.0.0/16"
 
 
 def store_for(tmp_path):
     return StateStore(tmp_path / "agentless_network_state.sqlite3")
 
 
-def ensure_virtual_network(store, uid, cidr, tenant_id=TENANT_ONE):
-    entry, _, _ = store._ensure_virtual_network(uid, cidr, tenant_id, reconcile=False)
+def ensure_virtual_network(
+    store, uid, cidr, tenant_id=TENANT_ONE, transit_pool=TRANSIT_POOL
+):
+    entry, _, _ = store._ensure_virtual_network(
+        uid, cidr, tenant_id, transit_pool, reconcile=False
+    )
     return entry
 
 
-def ensure_and_reconcile_virtual_network(store, uid, cidr, tenant_id=TENANT_ONE):
-    return store.ensure_and_reconcile_virtual_network(uid, cidr, tenant_id)
+def ensure_and_reconcile_virtual_network(
+    store, uid, cidr, tenant_id=TENANT_ONE, transit_pool=TRANSIT_POOL
+):
+    return store.ensure_and_reconcile_virtual_network(
+        uid, cidr, tenant_id, transit_pool
+    )
 
 
 def get_virtual_network(store, uid, tenant_id=TENANT_ONE):
@@ -110,11 +120,26 @@ def reserve_external_address(
 
 
 def external_ip_attachment_context(
-    store, *, target_ip="10.0.1.10", external_ip_uid=UID_THREE
+    store,
+    *,
+    target_ip=None,
+    external_ip_uid=UID_THREE,
+    management=False,
 ):
     with sqlite3.connect(store.path) as connection:
         external_ip = connection.execute("SELECT address FROM external_ips WHERE uid = ?", (external_ip_uid,)).fetchone()
     assert external_ip is not None
+    if target_ip is None:
+        target_ip = "192.0.2.10" if management else "10.0.1.10"
+    routing_domain = (
+        {"type": "provider_management"}
+        if management
+        else {
+            "type": "tenant_virtual_network",
+            "virtual_network_id": UID_ONE,
+            "subnet_id": UID_TWO,
+        }
+    )
     return {
         "external_ip": {
             "id": external_ip_uid,
@@ -122,11 +147,7 @@ def external_ip_attachment_context(
         },
         "destination": {
             "address": target_ip,
-            "routing_domain": {
-                "type": "tenant_virtual_network",
-                "virtual_network_id": UID_ONE,
-                "subnet_id": UID_TWO,
-            },
+            "routing_domain": routing_domain,
         },
     }
 
@@ -173,6 +194,44 @@ def prepare_attachment_state(tmp_path, monkeypatch):
         "reconcile_external_ip_attachment",
         lambda *args, **kwargs: False,
     )
+    return store
+
+
+def management_provider(**overrides):
+    provider = {
+        "host_name": "net-node-1.example.test",
+        "host_interface": "eth1",
+        "external_interface": "eth0",
+    }
+    provider.update(overrides)
+    return provider
+
+
+def attachment_column_notnull(store):
+    with sqlite3.connect(store.path) as connection:
+        return {
+            row[1]: row[3]
+            for row in connection.execute("PRAGMA table_info(attachments)")
+        }
+
+
+def prepare_management_attachment_state(tmp_path, monkeypatch):
+    store = store_for(tmp_path)
+    register_external_ip_pool(store)
+    reserve_external_address(store, UID_THREE, EXTERNAL_IP_FULFILLMENT_ID)
+    assert store.prepare_management_attachment_state() is True
+    for owner, name in (
+        (agentless_net_state, "reconcile_virtual_network"),
+        (agentless_net_state.agentless_net_external_ip, "reconcile_external_ip_attachment"),
+        (agentless_net_state.agentless_net_external_ip, "delete_external_ip_attachment"),
+    ):
+        monkeypatch.setattr(
+            owner,
+            name,
+            lambda *_args, **_kwargs: pytest.fail(
+                "management state operations must not touch the provider"
+            ),
+        )
     return store
 
 
@@ -414,7 +473,8 @@ def test_virtual_network_retry_reuses_uid_mapping_and_canonical_slash_31(tmp_pat
 
     transit = ipaddress.ip_network(first["transit"]["cidr"])
     assert retry == first
-    assert transit.subnet_of(ipaddress.ip_network(first["virtual_network_cidr"]))
+    assert transit.subnet_of(ipaddress.ip_network(TRANSIT_POOL))
+    assert not transit.overlaps(ipaddress.ip_network(first["virtual_network_cidr"]))
     assert transit.prefixlen == 31
     assert set(first["transit"]) == {"cidr", "namespace_ip", "host_ip", "gateway"}
     assert first["transit"]["namespace_ip"] == f"{transit.network_address + 1}/31"
@@ -898,6 +958,86 @@ def test_failed_delete_preserves_its_entry_and_peer(tmp_path, monkeypatch):
     assert get_virtual_network(store, UID_TWO) == second
 
 
+@pytest.mark.parametrize("host_link_remains", [False, True])
+def test_delete_virtual_network_converges_on_retry_after_failed_link_delete(
+    tmp_path, monkeypatch, host_link_remains
+):
+    store = store_for(tmp_path)
+    first = ensure_virtual_network(store, UID_ONE, "10.0.0.0/16")
+    second = ensure_virtual_network(store, UID_TWO, "10.0.0.0/16")
+    namespace = first["namespace_name"]
+    host_link = first["uplink"]["host_interface"]
+    peer_link = second["uplink"]["host_interface"]
+    firewall_cleanup = Mock(return_value=False)
+    state = {
+        "namespace_deleted": False,
+        "host_link_probed": True,
+        "host_link_listed": host_link_remains,
+        "link_delete_attempted": False,
+    }
+
+    def run(command, check=True):
+        rc, stdout = 0, ""
+        if command == ["ip", "-j", "-d", "link", "show", "dev", host_link]:
+            if not state["host_link_probed"]:
+                return subprocess.CompletedProcess(command, 1, stdout="", stderr="")
+            stdout = json.dumps([{
+                "ifname": host_link, "flags": [], "ifalias": f"osac-vn:{UID_ONE}",
+                "linkinfo": {"info_kind": "veth"},
+            }])
+        elif command == ["ip", "netns", "exec", namespace, "true"]:
+            rc = int(state["namespace_deleted"])
+        elif command == ["ip", "netns", "delete", namespace]:
+            state["namespace_deleted"] = True
+        elif command == ["ip", "-o", "link", "show", "dev", host_link]:
+            assert state["namespace_deleted"]
+            rc = int(not state["host_link_probed"])
+        elif command == ["ip", "link", "delete", "dev", host_link]:
+            assert state["host_link_probed"]
+            state["link_delete_attempted"] = True
+            rc = 1
+        elif command == ["ip", "netns", "list"]:
+            assert state["namespace_deleted"]
+            stdout = f'{second["namespace_name"]}\n'
+        elif command == ["ip", "-j", "link", "show"]:
+            assert state["link_delete_attempted"]
+            interfaces = [peer_link] + ([host_link] if state["host_link_listed"] else [])
+            stdout = json.dumps([{"ifname": name} for name in interfaces])
+        else:
+            pytest.fail(f"unexpected command: {command}")
+        if check and rc:
+            raise agentless_net_network.NetworkCommandError("test link delete failed")
+        return subprocess.CompletedProcess(command, rc, stdout=stdout, stderr="")
+
+    # agentless_net_state imports both modules' names by value, so both command
+    # bindings must stay mocked: neither attempt may shell out to the real ip.
+    package_network = importlib.import_module(
+        "ansible_collections.osac.templates.plugins.module_utils.agentless_net_network"
+    )
+    monkeypatch.setattr(package_network, "run_command", run)
+    monkeypatch.setattr(agentless_net_state, "run_command", run)
+    monkeypatch.setattr(agentless_net_state, "_remove_host_forwarding_isolation", firewall_cleanup)
+
+    if host_link_remains:
+        with pytest.raises(agentless_net_state.RetryableStateError, match="host uplink"):
+            delete_virtual_network(store, UID_ONE)
+        assert get_virtual_network(store, UID_ONE) == first
+        firewall_cleanup.assert_not_called()
+
+        # The peer disappears before the retry, so the next attempt converges
+        # instead of failing forever.
+        state["host_link_probed"] = False
+        state["host_link_listed"] = False
+        assert delete_virtual_network(store, UID_ONE) is True
+        assert get_virtual_network(store, UID_ONE) is None
+    else:
+        assert delete_virtual_network(store, UID_ONE) is True
+        assert get_virtual_network(store, UID_ONE) is None
+
+    firewall_cleanup.assert_called_once_with(remaining_virtual_network=True)
+    assert get_virtual_network(store, UID_TWO) == second
+
+
 def test_delete_cleans_deterministic_residue_even_when_state_entry_is_absent(
     tmp_path, monkeypatch
 ):
@@ -975,18 +1115,44 @@ def test_corrupt_unrelated_payload_fails_closed_on_every_state_open(tmp_path):
         store.get_virtual_network(UID_ONE, TENANT_ONE)
 
 
-def test_smallest_virtual_network_cidr_allocates_one_transit_link(tmp_path):
-    entry = ensure_virtual_network(store_for(tmp_path), UID_ONE, "10.0.0.0/31")
-    assert entry["transit"]["cidr"] == "10.0.0.0/31"
-    assert entry["transit"]["host_ip"] == "10.0.0.0/31"
-    assert entry["transit"]["namespace_ip"] == "10.0.0.1/31"
+def test_small_virtual_network_allocates_transit_outside_its_cidr(tmp_path):
+    entry = ensure_virtual_network(store_for(tmp_path), UID_ONE, "10.0.0.0/32")
+    transit = ipaddress.ip_network(entry["transit"]["cidr"])
+    assert transit.subnet_of(ipaddress.ip_network(TRANSIT_POOL))
+    assert not transit.overlaps(ipaddress.ip_network("10.0.0.0/32"))
+    assert entry["transit"]["host_ip"] == f"{transit.network_address}/31"
+    assert entry["transit"]["namespace_ip"] == f"{transit.network_address + 1}/31"
 
 
-def test_virtual_network_cidr_smaller_than_transit_link_fails_without_state(tmp_path):
+def test_transit_pool_is_required_and_never_falls_back_to_the_virtual_network(tmp_path):
     store = store_for(tmp_path)
-    with pytest.raises(StateError, match="too small for a /31"):
-        ensure_virtual_network(store, UID_ONE, "10.0.0.0/32")
+    with pytest.raises(StateError, match="transit pool CIDR is required"):
+        ensure_virtual_network(store, UID_ONE, "10.0.0.0/16", transit_pool="")
     assert not store.path.exists()
+
+
+def test_transit_pool_must_be_canonical_and_large_enough(tmp_path):
+    store = store_for(tmp_path)
+    with pytest.raises(StateError, match="transit pool CIDR is invalid"):
+        ensure_virtual_network(store, UID_ONE, "10.0.0.0/16", transit_pool="100.64.0.1/16")
+    with pytest.raises(StateError, match="must be /19 or shorter"):
+        ensure_virtual_network(store, UID_ONE, "10.0.0.0/16", transit_pool="100.64.0.0/20")
+    assert not store.path.exists()
+
+
+def test_transit_pool_must_not_overlap_the_virtual_network(tmp_path):
+    store = store_for(tmp_path)
+    with pytest.raises(StateError, match="transit pool overlaps the VirtualNetwork CIDR"):
+        ensure_virtual_network(store, UID_ONE, "100.64.0.0/16", transit_pool="100.64.0.0/16")
+    assert not store.path.exists()
+
+
+def test_saved_transit_outside_the_configured_pool_is_rejected(tmp_path):
+    store = store_for(tmp_path)
+    entry = ensure_virtual_network(store, UID_ONE, "10.0.0.0/16")
+    with pytest.raises(StateError, match="outside the AgentlessNet transit pool"):
+        ensure_virtual_network(store, UID_ONE, "10.0.0.0/16", transit_pool="198.18.0.0/16")
+    assert get_virtual_network(store, UID_ONE) == entry
 
 
 def test_schema_rejects_non_slash_31_transit_and_noncanonical_cidr(tmp_path):
@@ -2151,7 +2317,7 @@ def test_subnet_reservation_checks_parent_tenant_transit_and_siblings(tmp_path):
     with pytest.raises(StateError, match="tenant does not match"):
         reserve_subnet(store, uid=UID_THREE, cidr=available_subnet_cidr(parent), tenant_id=TENANT_TWO)
     transit_supernet = ipaddress.ip_network(parent["transit"]["cidr"]).supernet(new_prefix=28)
-    with pytest.raises(StateError, match="overlaps its parent VirtualNetwork transit"):
+    with pytest.raises(StateError, match="must be contained by its parent VirtualNetwork"):
         reserve_subnet(store, uid=UID_THREE, cidr=str(transit_supernet))
 
 
@@ -2162,7 +2328,10 @@ def test_subnet_reservation_validates_pool_exhaustion_and_small_prefix(tmp_path)
     reserve_subnet(
         store, uid=UID_TWO, cidr=cidr, observed_vlan_ids=range(1, 4094)
     )
-    with pytest.raises(StateError, match="VLAN range is exhausted"):
+    with pytest.raises(
+        agentless_net_state.PublicStateError,
+        match="No VLAN is available for this Subnet",
+    ):
         reserve_subnet(
             store,
             uid=UID_THREE,
@@ -2256,11 +2425,14 @@ def test_sibling_subnet_provider_operations_share_parent_resource_lock(tmp_path,
     assert maximum_active == 1
 
 
-def test_transit_address_exhaustion_preserves_existing_reservation(tmp_path):
+def test_transit_address_exhaustion_preserves_existing_reservation(tmp_path, monkeypatch):
+    # A /19 minimum cannot be filled in a unit test, so shrink the floor for
+    # the allocation path and exhaust a /31 pool instead.
+    monkeypatch.setattr(agentless_net_state, "TRANSIT_POOL_MIN_PREFIX", 31)
     store = store_for(tmp_path)
-    first = ensure_virtual_network(store, UID_ONE, "10.0.0.0/31")
-    with pytest.raises(StateError, match="no free /31 transit block"):
-        ensure_virtual_network(store, UID_TWO, "10.0.0.0/31")
+    first = ensure_virtual_network(store, UID_ONE, "10.0.0.0/31", transit_pool="198.18.0.0/31")
+    with pytest.raises(StateError, match="transit pool has no available /31 block"):
+        ensure_virtual_network(store, UID_TWO, "10.0.0.0/31", transit_pool="198.18.0.0/31")
     assert get_virtual_network(store, UID_ONE) == first
     assert get_virtual_network(store, UID_TWO) is None
 
@@ -2286,6 +2458,7 @@ def test_module_failure_does_not_disclose_state_values(monkeypatch, action):
     ansible_module = SimpleNamespace(
         params={"action": action, "state_file": "/unused", "uid": UID_ONE,
                 "tenant_id": TENANT_ONE, "virtual_network_cidr": "10.20.0.0/16",
+                "transit_pool_cidr": TRANSIT_POOL,
                 "dhcp_supervisor": "systemd"},
         check_mode=False,
         fail_json=Mock(),
@@ -3479,3 +3652,712 @@ def test_external_ip_actions_return_state_results(action, method, result, expect
 
     assert returned.value.args[0] == expected
     getattr(store, method).assert_called_once()
+
+
+def test_management_upgrade_preserves_existing_tenant_attachment(tmp_path, monkeypatch):
+    store = prepare_attachment_state(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store)
+    attachment, changed = store.ensure_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, context, "eth0"
+    )
+    assert changed is True
+
+    assert attachment_column_notnull(store)["virtual_network_uid"] == 1
+    StateStore(store.path).ensure_external_ip_pool(
+        POOL_UID, POOL_FULFILLMENT_ID, "shared", "IPv4", [POOL_CIDR], check_mode=True
+    )
+    assert attachment_column_notnull(store)["virtual_network_uid"] == 1
+
+    assert StateStore(store.path).prepare_management_attachment_state() is True
+    assert attachment_column_notnull(store)["virtual_network_uid"] == 0
+    assert attachment_column_notnull(store)["subnet_uid"] == 0
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert connection.execute(
+            "SELECT key, value FROM state_metadata"
+        ).fetchall() == [("contract", "network-manager-api-id-v1")]
+
+    reopened = StateStore(store.path)
+    retried, changed = reopened.ensure_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, context, "eth0"
+    )
+    assert changed is False
+    assert retried == attachment
+
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "delete_external_ip_attachment",
+        lambda *_args, **_kwargs: True,
+    )
+    removed, changed = reopened.delete_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )
+    assert changed is True
+    assert removed["phase"] == "deleting"
+    assert reopened.release_external_ip(
+        UID_THREE, EXTERNAL_IP_FULFILLMENT_ID, TENANT_ONE, POOL_UID
+    )[1] is True
+
+
+def test_management_upgrade_rolls_back_and_is_repeatable(tmp_path, monkeypatch):
+    store = prepare_attachment_state(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store)
+    attachment, _ = store.ensure_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, context, "eth0"
+    )
+    original_database = store.path.read_bytes()
+
+    real_validator = StateStore._validate_external_ip_attachment_schema
+
+    def fail_after_rebuild(connection):
+        if (
+            StateStore._attachments_layout(connection)
+            == agentless_net_state.ATTACHMENTS_MANAGEMENT_CAPABLE_LAYOUT
+        ):
+            raise StateCorrupt("injected rebuild failure")
+        real_validator(connection)
+
+    monkeypatch.setattr(
+        StateStore,
+        "_validate_external_ip_attachment_schema",
+        staticmethod(fail_after_rebuild),
+    )
+    with pytest.raises(StateCorrupt, match="injected rebuild failure"):
+        store.prepare_management_attachment_state()
+    assert store.path.read_bytes() == original_database
+    monkeypatch.undo()
+
+    with sqlite3.connect(store.path) as connection:
+        row = connection.execute(
+            "SELECT virtual_network_uid, payload FROM attachments WHERE uid = ?",
+            (ATTACHMENT_UID,),
+        ).fetchone()
+    assert row[0] == UID_ONE
+    assert json.loads(row[1]) == attachment
+
+    assert StateStore(store.path).prepare_management_attachment_state() is True
+    assert StateStore(store.path).prepare_management_attachment_state() is False
+
+
+def test_read_only_lookup_during_management_schema_upgrade(tmp_path, monkeypatch):
+    store = prepare_attachment_state(tmp_path, monkeypatch)
+    expected_subnet = store.get_subnet(UID_TWO, TENANT_ONE)
+    assert expected_subnet is not None
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+
+    real_layout = StateStore._attachments_layout
+    migrate = {"done": False}
+
+    def layout_with_migration(connection):
+        layout = real_layout(connection)
+        if not migrate["done"]:
+            migrate["done"] = True
+            assert StateStore(store.path).prepare_management_attachment_state() is True
+        return layout
+
+    monkeypatch.setattr(
+        StateStore, "_attachments_layout", staticmethod(layout_with_migration)
+    )
+
+    assert store.get_subnet(UID_TWO, TENANT_ONE) == expected_subnet
+    assert migrate["done"] is True
+    assert attachment_column_notnull(store)["virtual_network_uid"] == 0
+    assert attachment_column_notnull(store)["subnet_uid"] == 0
+
+
+def test_management_attachment_reserves_and_reloads_without_tenant_state(tmp_path, monkeypatch):
+    store = prepare_management_attachment_state(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+
+    attachment, changed = store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+    )
+
+    assert changed is True
+    assert attachment["phase"] == "provisioning"
+    assert attachment["virtual_network_uid"] is None
+    assert attachment["subnet_uid"] is None
+    assert attachment["provider"] == management_provider()
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute(
+            "SELECT virtual_network_uid, subnet_uid FROM attachments WHERE uid = ?",
+            (ATTACHMENT_UID,),
+        ).fetchone() == (None, None)
+        assert connection.execute("SELECT count(*) FROM attachments").fetchone() == (1,)
+
+    reopened = StateStore(store.path)
+    assert reopened.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) == attachment
+
+    retried, changed = reopened.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+    )
+    assert changed is False
+    assert retried == attachment
+
+
+def test_management_reservation_check_mode_returns_saved_ready_row(tmp_path, monkeypatch):
+    store = prepare_management_attachment_state(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    original_database = store.path.read_bytes()
+
+    requested, changed = store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+        check_mode=True,
+    )
+    assert changed is True
+    assert requested["phase"] == "provisioning"
+    assert store.path.read_bytes() == original_database
+    assert store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) is None
+
+    saved, changed = store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+    )
+    assert changed is True
+    ready, changed = store.mark_management_external_ip_attachment_ready(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )
+    assert changed is True
+    assert ready["phase"] == "ready"
+    assert saved["phase"] == "provisioning"
+    saved_database = store.path.read_bytes()
+
+    predicted, changed = store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+        check_mode=True,
+    )
+    assert changed is False
+    assert predicted == ready
+    assert store.path.read_bytes() == saved_database
+
+
+@pytest.mark.parametrize(
+    "context_mutation, message",
+    [
+        (lambda store: external_ip_attachment_context(store, management=True, target_ip="192.0.2.11"), "identity does not match saved state"),
+        (
+            lambda store: {
+                **external_ip_attachment_context(store, management=True),
+                "destination": {
+                    "address": "192.0.2.10",
+                    "routing_domain": {
+                        "type": "provider_management",
+                        "virtual_network_id": UID_ONE,
+                    },
+                },
+            },
+            "provider management destination has an invalid shape",
+        ),
+        (
+            lambda store: {
+                **external_ip_attachment_context(store, management=True),
+                "destination": {
+                    "address": "192.0.2.10",
+                    "routing_domain": {"type": "hub_network"},
+                },
+            },
+            "routing domain type is unsupported",
+        ),
+    ],
+    ids=["changed-destination", "fake-tenant-id", "unknown-routing-domain"],
+)
+def test_management_attachment_rejects_changed_or_malformed_context(
+    tmp_path, monkeypatch, context_mutation, message
+):
+    store = prepare_management_attachment_state(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    attachment, _ = store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+    )
+
+    with pytest.raises(StateError, match=message):
+        store.reserve_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context_mutation(store),
+            management_provider(),
+        )
+
+    assert store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) == attachment
+
+
+def test_management_attachment_rejects_changed_provider_and_wrong_tenant(tmp_path, monkeypatch):
+    store = prepare_management_attachment_state(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    attachment, _ = store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+    )
+
+    with pytest.raises(StateError, match="identity does not match saved state"):
+        store.reserve_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context,
+            management_provider(host_name="net-node-2.example.test"),
+        )
+    with pytest.raises(StateError, match="tenant does not match"):
+        store.reserve_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_TWO,
+            context,
+            management_provider(),
+        )
+
+    assert store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) == attachment
+
+
+def test_management_attachment_rejects_duplicate_fulfillment_id_and_claim(tmp_path, monkeypatch):
+    store = prepare_management_attachment_state(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+    )
+    other_uid = "88888888-8888-4888-8888-888888888888"
+    other_fulfillment_id = "99999999-9999-4999-8999-999999999999"
+    reserve_external_address(store, other_uid, other_fulfillment_id)
+    other_context = external_ip_attachment_context(store, management=True, external_ip_uid=other_uid)
+
+    with pytest.raises(StateError, match="Fulfillment identity is already reserved"):
+        store.reserve_management_external_ip_attachment(
+            other_uid,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            other_context,
+            management_provider(),
+        )
+    with pytest.raises(StateError, match="already reserved"):
+        store.reserve_management_external_ip_attachment(
+            other_uid,
+            other_fulfillment_id,
+            TENANT_ONE,
+            context,
+            management_provider(),
+        )
+
+
+def test_management_attachment_conflicts_with_tenant_attachment_both_orders(tmp_path, monkeypatch):
+    store = prepare_attachment_state(tmp_path, monkeypatch)
+    assert store.prepare_management_attachment_state() is True
+    tenant_context = external_ip_attachment_context(store)
+    management_context = external_ip_attachment_context(store, management=True)
+
+    store.ensure_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, tenant_context, "eth0"
+    )
+    with pytest.raises(StateError, match="already reserved"):
+        store.reserve_management_external_ip_attachment(
+            "88888888-8888-4888-8888-888888888888",
+            "88888888-8888-4888-8888-888888888888",
+            TENANT_ONE,
+            management_context,
+            management_provider(),
+        )
+
+    other_store = prepare_attachment_state(tmp_path / "reverse", monkeypatch)
+    assert other_store.prepare_management_attachment_state() is True
+    other_store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        external_ip_attachment_context(other_store, management=True),
+        management_provider(),
+    )
+    with pytest.raises(StateError, match="already reserved"):
+        other_store.ensure_external_ip_attachment(
+            "88888888-8888-4888-8888-888888888888",
+            "88888888-8888-4888-8888-888888888888",
+            TENANT_ONE,
+            external_ip_attachment_context(other_store),
+            "eth0",
+        )
+
+
+def test_management_attachment_conflicts_with_nat_gateway_both_orders(tmp_path, monkeypatch):
+    store = prepare_nat_gateway_state(tmp_path, monkeypatch)
+    assert store.prepare_management_attachment_state() is True
+    store.ensure_nat_gateway(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        nat_gateway_context(store),
+        "eth0",
+    )
+    with pytest.raises(StateError, match="already reserved"):
+        store.reserve_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            "88888888-8888-4888-8888-888888888888",
+            TENANT_ONE,
+            external_ip_attachment_context(store, management=True),
+            management_provider(),
+        )
+
+    other_store = prepare_nat_gateway_state(tmp_path / "reverse", monkeypatch)
+    assert other_store.prepare_management_attachment_state() is True
+    other_store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        external_ip_attachment_context(other_store, management=True),
+        management_provider(),
+    )
+    with pytest.raises(StateError, match="already reserved"):
+        other_store.ensure_nat_gateway(
+            ATTACHMENT_UID,
+            "88888888-8888-4888-8888-888888888888",
+            TENANT_ONE,
+            nat_gateway_context(other_store),
+            "eth0",
+        )
+
+
+def test_management_attachment_cleanup_retains_path_and_claim(tmp_path, monkeypatch):
+    store = prepare_management_attachment_state(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+    )
+
+    assert store.mark_management_external_ip_attachment_ready(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )[1] is True
+    assert store.mark_management_external_ip_attachment_ready(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )[1] is False
+
+    deleting, changed = store.begin_delete_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )
+    assert changed is True
+    assert deleting["phase"] == "deleting"
+    assert deleting["provider"] == management_provider()
+    assert deleting["context"] == context
+
+    reopened = StateStore(store.path)
+    recovered = reopened.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )
+    assert recovered["phase"] == "deleting"
+    assert recovered["provider"] == management_provider()
+    with pytest.raises(StateError, match="already deleting"):
+        reopened.mark_management_external_ip_attachment_ready(
+            ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+        )
+    with pytest.raises(StateError, match="ExternalIPAttachment"):
+        reopened.release_external_ip(
+            UID_THREE, EXTERNAL_IP_FULFILLMENT_ID, TENANT_ONE, POOL_UID
+        )
+    assert reopened.begin_delete_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) == (recovered, True)
+    assert reopened.finish_delete_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, check_mode=True
+    ) == (recovered, True)
+    assert reopened.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) == recovered
+
+    finished, changed = reopened.finish_delete_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )
+    assert changed is True
+    assert finished["uid"] == ATTACHMENT_UID
+    assert reopened.finish_delete_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) == (None, False)
+    assert reopened.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) is None
+    with pytest.raises(StateError, match="was deleted"):
+        reopened.reserve_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context,
+            management_provider(),
+        )
+    assert reopened.release_external_ip(
+        UID_THREE, EXTERNAL_IP_FULFILLMENT_ID, TENANT_ONE, POOL_UID
+    )[1] is True
+
+
+def test_management_attachment_does_not_pin_tenant_resources(tmp_path, monkeypatch):
+    store = prepare_attachment_state(tmp_path, monkeypatch)
+    assert store.prepare_management_attachment_state() is True
+    store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        external_ip_attachment_context(store, management=True, target_ip="10.0.1.10"),
+        management_provider(),
+    )
+    monkeypatch.setattr(
+        agentless_net_state, "prepare_subnet_delete_data_plane", lambda *_args: False
+    )
+
+    deleting, changed = store.prepare_delete_subnet(UID_TWO, TENANT_ONE, dhcp_supervisor="systemd")
+    assert changed is True
+    assert deleting["phase"] == "deleting"
+    assert store.release_subnet(UID_TWO, TENANT_ONE)[1] is True
+
+
+def test_management_actions_require_prepared_state(tmp_path, monkeypatch):
+    store = store_for(tmp_path)
+    register_external_ip_pool(store)
+    reserve_external_address(store, UID_THREE, EXTERNAL_IP_FULFILLMENT_ID)
+
+    with pytest.raises(StateError, match="management attachment state is not prepared"):
+        store.reserve_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            external_ip_attachment_context(store, management=True),
+            management_provider(),
+        )
+
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("SELECT count(*) FROM attachments").fetchone() == (0,)
+    assert attachment_column_notnull(store)["virtual_network_uid"] == 1
+    assert StateStore(store.path).get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    ) is None
+
+
+def test_management_actions_check_mode_does_not_write(tmp_path, monkeypatch):
+    store = prepare_management_attachment_state(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    provisioning, changed = store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+    )
+    assert changed is True
+    original_database = store.path.read_bytes()
+
+    predicted, changed = store.mark_management_external_ip_attachment_ready(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, check_mode=True
+    )
+    assert changed is True
+    assert predicted == {**provisioning, "phase": "ready"}
+    store.begin_delete_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, check_mode=True
+    )
+    assert store.path.read_bytes() == original_database
+    assert store.get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )["phase"] == "provisioning"
+
+    ready, changed = store.mark_management_external_ip_attachment_ready(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )
+    assert changed is True
+    assert ready["phase"] == "ready"
+    ready_database = store.path.read_bytes()
+
+    predicted, changed = store.mark_management_external_ip_attachment_ready(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE, check_mode=True
+    )
+    assert changed is False
+    assert predicted == ready
+    assert store.path.read_bytes() == ready_database
+
+
+@pytest.mark.parametrize("include_context", [True, False], ids=["context", "no-context"])
+def test_tenant_attachment_actions_reject_management_state(
+    tmp_path, monkeypatch, include_context
+):
+    store = prepare_management_attachment_state(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    store.reserve_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        management_provider(),
+    )
+
+    with pytest.raises(StateError, match="management state actions"):
+        store.delete_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context if include_context else None,
+        )
+    with pytest.raises(StateError, match="management state actions"):
+        store.ensure_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context,
+            "eth0",
+        )
+
+
+def test_tenant_delete_rechecks_destination_after_reload(tmp_path, monkeypatch):
+    store = prepare_attachment_state(tmp_path, monkeypatch)
+    assert store.prepare_management_attachment_state() is True
+    management_context = external_ip_attachment_context(store, management=True)
+    tenant_context = external_ip_attachment_context(store)
+
+    original_lock = StateStore._resource_locked
+    inject = {"done": False}
+
+    @contextlib.contextmanager
+    def lock_with_racing_management_reservation(self, uid):
+        if not inject["done"]:
+            inject["done"] = True
+            StateStore(store.path).reserve_management_external_ip_attachment(
+                ATTACHMENT_UID,
+                ATTACHMENT_FULFILLMENT_ID,
+                TENANT_ONE,
+                management_context,
+                management_provider(),
+            )
+        with original_lock(self, uid):
+            yield
+
+    monkeypatch.setattr(
+        StateStore,
+        "_resource_locked",
+        lock_with_racing_management_reservation,
+    )
+    monkeypatch.setattr(
+        agentless_net_state.agentless_net_external_ip,
+        "delete_external_ip_attachment",
+        lambda *_args, **_kwargs: pytest.fail(
+            "tenant cleanup must not run for a management row"
+        ),
+    )
+
+    with pytest.raises(StateError, match="management state actions"):
+        store.delete_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            tenant_context,
+        )
+
+    assert inject["done"] is True
+    saved = StateStore(store.path).get_management_external_ip_attachment(
+        ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+    )
+    assert saved["phase"] == "provisioning"
+    assert saved["external_address"] == management_context["external_ip"]["address"]
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM deleted_resources WHERE kind = ? AND uid = ?",
+            ("ExternalIPAttachment", ATTACHMENT_UID),
+        ).fetchone() == (0,)
+
+
+def test_management_lookup_rejects_tenant_attachment(tmp_path, monkeypatch):
+    store = prepare_attachment_state(tmp_path, monkeypatch)
+    assert store.prepare_management_attachment_state() is True
+    store.ensure_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        external_ip_attachment_context(store),
+        "eth0",
+    )
+
+    with pytest.raises(StateError, match="not a management attachment"):
+        store.get_management_external_ip_attachment(
+            ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+        )
+
+
+def test_management_attachment_rejects_unsafe_provider_identifiers(tmp_path, monkeypatch):
+    store = prepare_management_attachment_state(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(store, management=True)
+    for provider in (
+        management_provider(host_name="net node 1"),
+        management_provider(host_name="net-node-1\n"),
+        management_provider(external_interface="eth0; rm -rf /"),
+        management_provider(host_interface="a" * 16),
+    ):
+        with pytest.raises(StateError, match="management provider"):
+            store.reserve_management_external_ip_attachment(
+                ATTACHMENT_UID,
+                ATTACHMENT_FULFILLMENT_ID,
+                TENANT_ONE,
+                context,
+                provider,
+            )
+    with sqlite3.connect(store.path) as connection:
+        assert connection.execute("SELECT count(*) FROM attachments").fetchone() == (0,)
+
+
+def test_management_layout_enforces_tenant_key_pair(tmp_path, monkeypatch):
+    store = prepare_attachment_state(tmp_path, monkeypatch)
+    assert store.prepare_management_attachment_state() is True
+
+    with sqlite3.connect(store.path) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+            connection.execute(
+                """INSERT INTO attachments
+                   (uid, fulfillment_id, tenant_id, external_ip_uid,
+                    virtual_network_uid, subnet_uid, external_address,
+                    phase, payload)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    ATTACHMENT_UID,
+                    ATTACHMENT_FULFILLMENT_ID,
+                    TENANT_ONE,
+                    UID_THREE,
+                    UID_ONE,
+                    None,
+                    "198.51.100.200",
+                    "provisioning",
+                    "{}",
+                ),
+            )

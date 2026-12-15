@@ -106,10 +106,18 @@ func TestReadArtifacts(t *testing.T) {
 		`{"osac_error":{"message":"m"}}`,
 		`{"osac_error":{"message":1,"retryable":true}}`,
 		`{"osac_error":"boom"}`,
+		`{"osac_error":{"message":"m","retryable":"true"}}`,
+		`{"osac_error":{"message":"m","retryable":true,"extra":"x"}}`,
 	} {
 		if a := readArtifacts(json.RawMessage(bad)); a.osacError != nil || !a.malformedError {
 			t.Fatalf("%s accepted", bad)
 		}
+	}
+	if a := readArtifacts(json.RawMessage(`{"osac_error":{"message":"m","retryable":false}}`)); a.osacError == nil || a.osacError.Retryable || a.malformedError {
+		t.Fatalf("valid non-retryable error rejected: %+v", a)
+	}
+	if a := readArtifacts(json.RawMessage(`{"osac_error":null}`)); a.malformedError || a.osacError != nil {
+		t.Fatalf("null error artifact was not treated as absent: %+v", a)
 	}
 	if a := readArtifacts(json.RawMessage(`{"osac_result":[1]}`)); !a.malformedResult {
 		t.Fatal("list osac_result accepted")
@@ -247,25 +255,6 @@ func TestParseExternalIP(t *testing.T) {
 	expectReject(t, err, "external_ip.address is not in the pool")
 	_, err = ParseExternalIP(result(t, `{"external_ip":{"address":"198.51.100.19/32"}}`), "198.51.100.16/29")
 	expectReject(t, err, `external_ip.address "198.51.100.19/32" is not a canonical IPv4 address`)
-}
-
-func TestParseClusterIngress(t *testing.T) {
-	ipam := &v1alpha1.SubnetIPAM{GatewayIPv4: "10.0.1.1", LBVIPIPv4CIDRs: []string{"10.0.1.192/26"}}
-	if a, err := ParseClusterIngress(result(t, `{"cluster_ingress":{"address":"10.0.1.193"}}`), "10.0.1.0/24", ipam, ""); err != nil || a != "10.0.1.193" {
-		t.Fatal(a, err)
-	}
-	_, err := ParseClusterIngress(result(t, `{"cluster_ingress":{"address":"10.0.1.255"}}`), "10.0.1.0/24", ipam, "")
-	expectReject(t, err, "cluster_ingress.address is the Subnet's broadcast address")
-	networkIPAM := &v1alpha1.SubnetIPAM{LBVIPIPv4CIDRs: []string{"10.0.1.0/26"}}
-	_, err = ParseClusterIngress(result(t, `{"cluster_ingress":{"address":"10.0.1.0"}}`), "10.0.1.0/24", networkIPAM, "")
-	expectReject(t, err, "cluster_ingress.address is the Subnet's network address")
-	_, err = ParseClusterIngress(result(t, `{"cluster_ingress":{"address":"10.0.1.10"}}`), "10.0.1.0/24", ipam, "")
-	expectReject(t, err, "cluster_ingress.address is not in lb_vip_ipv4_cidrs")
-	gatewayIPAM := &v1alpha1.SubnetIPAM{GatewayIPv4: "10.0.1.193", LBVIPIPv4CIDRs: []string{"10.0.1.192/26"}}
-	_, err = ParseClusterIngress(result(t, `{"cluster_ingress":{"address":"10.0.1.193"}}`), "10.0.1.0/24", gatewayIPAM, "")
-	expectReject(t, err, "cluster_ingress.address is the Subnet's gateway address")
-	_, err = ParseClusterIngress(result(t, `{"cluster_ingress":{"address":"10.0.1.194"}}`), "10.0.1.0/24", ipam, "10.0.1.193")
-	expectReject(t, err, "cluster_ingress.address differs from the address already accepted for the cluster")
 }
 
 func TestParseVMAttachment(t *testing.T) {

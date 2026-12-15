@@ -36,7 +36,7 @@ type AuthenticatorBuilder struct {
 	vaultAuthMountPath       string
 	vaultRole                string
 	keycloakIssuerURL        string
-	keycloakClientID         string
+	keycloakClientID         oauth.ClientID
 	keycloakClientSecretFile string
 	keycloakAudience         string
 	caPool                   *trust.CertPool
@@ -94,7 +94,12 @@ func (b *AuthenticatorBuilder) SetKeycloakIssuerURL(value string) *Authenticator
 }
 
 func (b *AuthenticatorBuilder) SetKeycloakClientID(value string) *AuthenticatorBuilder {
-	b.keycloakClientID = value
+	b.keycloakClientID.Value = value
+	return b
+}
+
+func (b *AuthenticatorBuilder) SetKeycloakClientIDFile(path string) *AuthenticatorBuilder {
+	b.keycloakClientID.File = path
 	return b
 }
 
@@ -134,8 +139,7 @@ func (b *AuthenticatorBuilder) Build() (result *Authenticator, err error) {
 		err = errors.New("keycloak issuer URL is mandatory")
 		return
 	}
-	if b.keycloakClientID == "" {
-		err = errors.New("keycloak client ID is mandatory")
+	if err = b.keycloakClientID.Validate("keycloak client ID"); err != nil {
 		return
 	}
 	if b.keycloakClientSecretFile == "" {
@@ -158,7 +162,8 @@ func (b *AuthenticatorBuilder) Build() (result *Authenticator, err error) {
 		SetLogger(b.logger).
 		SetFlow(oauth.CredentialsFlow).
 		SetIssuer(b.keycloakIssuerURL).
-		SetClientId(b.keycloakClientID).
+		SetClientId(b.keycloakClientID.Value).
+		SetClientIdFile(b.keycloakClientID.File).
 		SetClientSecretFile(b.keycloakClientSecretFile).
 		SetCaPool(b.caPool).
 		SetStore(tokenStore)

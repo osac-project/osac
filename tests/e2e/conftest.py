@@ -182,9 +182,9 @@ def _quota_default_dimensions(default_storage_tier: str) -> tuple[str, ...]:
 def quota_defaults(private_grpc: GRPCClient, default_storage_tier: str) -> None:
     """Set generous default quota limits before the suite creates anything.
 
-    Quota is enforced in the request path: a dimension with no default has
-    limit 0, so every create would be refused, and a fresh tenant could not
-    even provision its default networking. The defaults are generous on
+    Quota is enforced in the request path when the deployment enables it: a
+    dimension with no default has limit 0, so every create would be refused,
+    and a fresh tenant could not even provision its default networking. The defaults are generous on
     purpose; journeys that prove refusals set their own tighter limits. Types,
     tiers and GPU resources created with random names set their dimension's
     default where they are created (the GRPCClient creation helpers,

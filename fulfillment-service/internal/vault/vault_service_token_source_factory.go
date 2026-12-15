@@ -43,6 +43,7 @@ func NewServiceTenantTokenSourceFromConfig(
 		SetParentNamespace(base.Namespace).
 		SetKeycloakIssuerURL(base.KeycloakIssuerURL).
 		SetKeycloakClientID(base.KeycloakClientID).
+		SetKeycloakClientIDFile(base.KeycloakClientIDFile).
 		SetKeycloakClientSecretFile(base.KeycloakClientSecretFile).
 		SetKeycloakAudience(base.KeycloakAudience).
 		SetCaPool(caPool).

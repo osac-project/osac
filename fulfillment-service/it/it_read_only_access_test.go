@@ -19,6 +19,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
@@ -36,13 +37,12 @@ type readerTestAssets struct {
 	templateID     string
 }
 
-var _ = Describe("Reader API access", func() {
+var _ = Describe("Reader API access", Label("area:core"), func() {
 	var (
 		assets readerTestAssets
 	)
 
 	BeforeEach(func(ctx context.Context) {
-		_, _ = getOrCreateTenantDefaultNetworkClassFixture(ctx)
 		assets = readerTestAssets{
 			instanceTypeID: createCatalogItemBareMetalInstanceTypeFixture(ctx, ""),
 			templateID:     createCatalogItemClusterTemplateFixture(ctx, nil, nil),
@@ -50,8 +50,6 @@ var _ = Describe("Reader API access", func() {
 	})
 
 	It("keeps tenant-reader reads in scope and denies cluster mutations", func(ctx context.Context) {
-		ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
-		ensureTenantDefaultNetworkingFixture(ctx, "development", "")
 		oldConn, oldTokenSource := newReaderTestConnection(ctx, userUsername)
 		Expect(readerTokenRoles(ctx, oldTokenSource)).ToNot(ContainElement("tenant-reader"))
 		readerCluster := createReaderTestCluster(
@@ -126,41 +124,37 @@ var _ = Describe("Reader API access", func() {
 		Expect(persistedList.GetItems()).To(BeEmpty())
 	})
 
-	It("keeps cloud-provider-reader in the user's existing scope", func(ctx context.Context) {
-		ensureTenantDefaultNetworkingFixture(ctx, "sales", "")
-		ensureTenantDefaultNetworkingFixture(ctx, "development", "")
-		oldConn, _ := newReaderTestConnection(ctx, "charles")
-		inScopeCluster := createReaderTestCluster(
-			ctx, oldConn, "sales", "cloud-reader-in-scope-"+uuid.New()[24:], assets,
-		)
+	It("rejects cloud-provider-reader for a tenant-scoped user", func(ctx context.Context) {
+		identityConn, _ := newReaderTestConnection(ctx, "charles")
+		_, err := publicv1.NewClustersClient(identityConn).List(ctx, publicv1.ClustersListRequest_builder{}.Build())
+		Expect(err).ToNot(HaveOccurred())
 
-		otherConn, _ := newReaderTestConnection(ctx, "ben")
-		outOfScopeCluster := createReaderTestCluster(
-			ctx, otherConn, "development", "cloud-reader-out-of-scope-"+uuid.New()[24:], assets,
-		)
-
-		readerConn, _ := createReaderRoleBindingAndConnection(ctx, "charles", "cloud-provider-reader")
-		readerClient := publicv1.NewClustersClient(readerConn)
-
-		getResponse, err := readerClient.Get(ctx, publicv1.ClustersGetRequest_builder{
-			Id: inScopeCluster.GetId(),
+		usersClient := privatev1.NewUsersClient(tool.InternalView().AdminConn())
+		userFilter := fmt.Sprintf("this.spec.username == %q", "charles")
+		usersResponse, err := usersClient.List(ctx, privatev1.UsersListRequest_builder{
+			Filter: &userFilter,
+			Limit:  new(int32(1)),
 		}.Build())
 		Expect(err).ToNot(HaveOccurred())
-		Expect(getResponse.GetObject().GetId()).To(Equal(inScopeCluster.GetId()))
+		Expect(usersResponse.GetItems()).To(HaveLen(1))
 
-		filter := fmt.Sprintf("this.metadata.name in [%q, %q]",
-			inScopeCluster.GetMetadata().GetName(), outOfScopeCluster.GetMetadata().GetName())
-		listResponse, err := readerClient.List(ctx, publicv1.ClustersListRequest_builder{
-			Filter: &filter,
+		user := usersResponse.GetItems()[0]
+		roleBindings := privatev1.NewRoleBindingsClient(tool.InternalView().AdminConn())
+		_, err = roleBindings.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
+			Object: privatev1.RoleBinding_builder{
+				Metadata: privatev1.Metadata_builder{
+					Name:   fmt.Sprintf("cloud-reader-rejected-%s", uuid.New()[24:]),
+					Tenant: user.GetMetadata().GetTenant(),
+				}.Build(),
+				Spec: privatev1.RoleBindingSpec_builder{
+					Role: privatev1.RoleReference_builder{Name: "cloud-provider-reader"}.Build(),
+					Users: []*privatev1.UserReference{
+						privatev1.UserReference_builder{Id: user.GetId()}.Build(),
+					},
+				}.Build(),
+			}.Build(),
 		}.Build())
-		Expect(err).ToNot(HaveOccurred())
-		Expect(clusterNames(listResponse.GetItems())).To(ContainElement(inScopeCluster.GetMetadata().GetName()))
-		Expect(clusterNames(listResponse.GetItems())).ToNot(ContainElement(outOfScopeCluster.GetMetadata().GetName()))
-
-		_, err = readerClient.Get(ctx, publicv1.ClustersGetRequest_builder{
-			Id: outOfScopeCluster.GetId(),
-		}.Build())
-		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.NotFound))
+		Expect(grpcstatus.Code(err)).To(Equal(grpccodes.PermissionDenied))
 	})
 })
 
@@ -168,7 +162,7 @@ func readerTestClusterObject(name, tenant string, assets readerTestAssets) *publ
 	return publicv1.Cluster_builder{
 		Metadata: publicv1.Metadata_builder{Name: name, Tenant: tenant}.Build(),
 		Spec: publicv1.ClusterSpec_builder{
-			Template: publicv1.ClusterTemplateReference_builder{Id: assets.templateID}.Build(),
+			Template: publicv1.ClusterTemplateReference_builder{Id: assets.templateID, Tenant: "shared"}.Build(),
 			NodeSets: testClusterNodeSets(assets.instanceTypeID, 3),
 		}.Build(),
 	}.Build()
@@ -176,9 +170,6 @@ func readerTestClusterObject(name, tenant string, assets readerTestAssets) *publ
 
 func createReaderTestAssets(ctx context.Context) readerTestAssets {
 	GinkgoHelper()
-	// Cluster creates resolve omitted attachments to the tenant's default
-	// Subnet and SecurityGroup; usable tenant-default networking must exist.
-	ensureTenantDefaultNetworkingFixture(ctx, usersGroup, "")
 	return readerTestAssets{
 		instanceTypeID: createCatalogItemBareMetalInstanceTypeFixture(ctx, ""),
 		templateID:     createCatalogItemClusterTemplateFixture(ctx, nil, nil),
@@ -191,11 +182,10 @@ func readerTestClusterCreateRequest(name, tenant string, assets readerTestAssets
 	}.Build()
 }
 
-// createReaderTestCluster requires READY default networking for tenant; call
-// ensureTenantDefaultNetworkingFixture once per tenant before the spec's first
-// cluster. Its cleanup then runs after every cluster deletion, because
-// DeferCleanup runs in reverse order and the SecurityGroup delete guard rejects
-// a group that a cluster still references.
+// createReaderTestCluster seeds per-tenant explicit READY networking so Creates
+// do not race mutable tenant DefaultNetworkingReady (OSAC-7261). Fixture cleanup
+// runs after cluster deletion because DeferCleanup is LIFO and SecurityGroup
+// delete rejects a group a cluster still references.
 func createReaderTestCluster(
 	ctx context.Context,
 	conn *grpc.ClientConn,
@@ -203,10 +193,14 @@ func createReaderTestCluster(
 	assets readerTestAssets,
 ) *publicv1.Cluster {
 	GinkgoHelper()
+	network := createNetworkFixture(ctx, tenant, "")
 	client := publicv1.NewClustersClient(conn)
-	response, err := client.Create(ctx, readerTestClusterCreateRequest(name, tenant, assets))
+	request := readerTestClusterCreateRequest(name, tenant, assets)
+	request.GetObject().GetSpec().SetNetworkAttachment(network.clusterAttachment())
+	response, err := client.Create(ctx, request)
 	Expect(err).ToNot(HaveOccurred())
 	cluster := response.GetObject()
+	Expect(cluster.GetSpec().GetNetworkAttachment().GetSubnet().GetId()).To(Equal(network.subnetID))
 	deferClusterDeletion(cluster.GetId(), tool.InternalView().AdminConn())
 	return cluster
 }
@@ -244,22 +238,25 @@ func createReaderRoleBindingAndConnection(
 	Expect(usersResponse.GetItems()).To(HaveLen(1))
 
 	user := usersResponse.GetItems()[0]
-	createReaderRoleBinding(ctx, user.GetId(), roleName, user.GetMetadata().GetTenant())
+	createReaderRoleBinding(ctx, user.GetId(), user.GetMetadata().GetTenant(), roleName)
 	conn, tokenSource := newReaderTestConnection(ctx, username)
 	Expect(readerTokenRoles(ctx, tokenSource)).To(ContainElement(roleName))
 	return conn, tokenSource
 }
 
-func createReaderRoleBinding(ctx context.Context, userID, roleName, tenant string) string {
+func createReaderRoleBinding(ctx context.Context, userID, userTenant, roleName string) string {
 	GinkgoHelper()
 	client := privatev1.NewRoleBindingsClient(tool.InternalView().AdminConn())
 	response, err := client.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
 		Object: privatev1.RoleBinding_builder{
-			Metadata: privatev1.Metadata_builder{Name: "reader-" + uuid.New(), Tenant: tenant}.Build(),
+			Metadata: privatev1.Metadata_builder{
+				Name:   "reader-" + uuid.New(),
+				Tenant: userTenant,
+			}.Build(),
 			Spec: privatev1.RoleBindingSpec_builder{
-				Role: privatev1.RoleReference_builder{Name: roleName}.Build(),
+				Role: privatev1.RoleReference_builder{Name: roleName, Tenant: "shared"}.Build(),
 				Users: []*privatev1.UserReference{
-					privatev1.UserReference_builder{Id: userID}.Build(),
+					privatev1.UserReference_builder{Id: userID, Tenant: userTenant}.Build(),
 				},
 			}.Build(),
 		}.Build(),

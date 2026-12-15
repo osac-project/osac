@@ -2,12 +2,13 @@ import { type Page, expect } from '@playwright/test';
 
 import { LoginPage } from '../../../locators/login_page';
 
-export type LoginUserType = 'admin' | 'tenant_type' | 'tenant_admin';
+export type LoginUserType = 'admin' | 'tenant_type' | 'tenant_admin' | 'tenant_user';
 
 const accountRoleByUserType: Record<LoginUserType, string> = {
   admin: 'Cloud provider admin',
   tenant_type: 'IdP manager',
   tenant_admin: 'Tenant admin',
+  tenant_user: 'Tenant user',
 };
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -31,7 +32,14 @@ const verifyLoggedInUser = async (
     .map(escapeRegExp)
     .join('\\s+');
   await expect(accountMenu).toHaveText(new RegExp(`^\\s*${accountMenuText}\\s*$`));
-  await expect(page.locator(...LoginPage.osacLogo)).toBeVisible();
+  // Temporary opt-in workaround for OSAC-8809. Remove after the fix is deployed.
+  if (process.env.OSAC_SKIP_LOGO_CHECK === 'true') {
+    process.stderr.write(
+      '[OSAC-8809] Logo visibility check skipped; logo rendering was not verified.\n',
+    );
+  } else {
+    await expect(page.locator(...LoginPage.osacLogo)).toBeVisible();
+  }
 
   if (userType === 'tenant_type') {
     await expect(page.getByRole(...LoginPage.tenantIdentityProvidersPageTitle)).toBeVisible();

@@ -1,0 +1,5 @@
+---
+- name: Revoke the RFC 2136 marker and verify endpoint removal
+  ansible.builtin.include_tasks: endpoint_operation.yaml
+  vars:
+    _dns_rfc2136_operation: revoke_and_remove

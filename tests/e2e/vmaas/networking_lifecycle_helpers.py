@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Callable
 from uuid import uuid4
 
@@ -16,6 +17,9 @@ from tests.e2e.core.helpers import (
 from tests.e2e.core.k8s_client import K8sClient
 from tests.e2e.core.runner import poll_until
 from tests.e2e.core.wait_kinds import WaitResourceKind
+
+# grpcurl adds 64 to gRPC status codes when exiting after a failed RPC.
+_GRPCURL_NOT_FOUND_EXIT_CODE = 64 + 5
 
 
 def create_and_wait_for_virtual_network(
@@ -64,7 +68,7 @@ def delete_and_wait_for_subnet(
         resource_kind=WaitResourceKind.SUBNET,
         delete=lambda: grpc.delete_subnet(subnet_id=subnet_id),
         wait_for_cr_deletion=wait_for_cr_deletion,
-        list_ids=grpc.list_subnet_ids,
+        get_resource=lambda: grpc.get_subnet(subnet_id=subnet_id),
     )
 
 
@@ -83,7 +87,7 @@ def delete_and_wait_for_virtual_network(
         resource_kind=WaitResourceKind.VIRTUAL_NETWORK,
         delete=lambda: grpc.delete_virtual_network(vn_id=virtual_network_id),
         wait_for_cr_deletion=wait_for_cr_deletion,
-        list_ids=grpc.list_virtual_network_ids,
+        get_resource=lambda: grpc.get_virtual_network(vn_id=virtual_network_id),
     )
 
 
@@ -102,7 +106,7 @@ def delete_and_wait_for_security_group(
         resource_kind=WaitResourceKind.SECURITY_GROUP,
         delete=lambda: grpc.delete_security_group(sg_id=security_group_id),
         wait_for_cr_deletion=wait_for_cr_deletion,
-        list_ids=grpc.list_security_group_ids,
+        get_resource=lambda: grpc.get_security_group(sg_id=security_group_id),
     )
 
 
@@ -111,13 +115,22 @@ def _delete_and_wait_for_network_resource(
     resource_kind: WaitResourceKind,
     delete: Callable[[], None],
     wait_for_cr_deletion: Callable[[], None] | None,
-    list_ids: Callable[[], list[str]],
+    get_resource: Callable[[], object],
 ) -> None:
+    def is_removed() -> bool:
+        try:
+            get_resource()
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode == _GRPCURL_NOT_FOUND_EXIT_CODE:
+                return True
+            raise
+        return False
+
     delete()
     if wait_for_cr_deletion is not None:
         wait_for_cr_deletion()
     poll_until(
-        fn=lambda: resource_id not in list_ids(),
+        fn=is_removed,
         until=lambda v: v is True,
         retries=30,
         delay=5,

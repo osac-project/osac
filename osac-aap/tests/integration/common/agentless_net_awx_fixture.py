@@ -22,6 +22,7 @@ from ansible_collections.osac.templates.plugins.module_utils.agentless_net_state
 )
 
 CONTRACT_VIRTUAL_NETWORK_ID = "a0000000-0000-4000-8000-000000000001"
+TRANSIT_POOL = "100.64.0.0/16"
 CONTRACT_SUBNET_ID = "a0000000-0000-4000-8000-000000000002"
 FIXTURE_MARKER = ".agentless-net-awx-fixture"
 FIXTURE_MARKER_VERSION = 1
@@ -112,6 +113,7 @@ def prepare_agentless_net_contract_state(
         CONTRACT_VIRTUAL_NETWORK_ID,
         "10.20.0.0/16",
         tenant,
+        TRANSIT_POOL,
         reconcile=False,
     )
     subnet, _ = store.reserve_subnet(
@@ -209,6 +211,7 @@ def prepare_agentless_net_awx_fixture(
             inventory, sort_keys=True, separators=(",", ":")
         ),
         "AGENTLESS_NET_STATE_FILE": str(job_state_file),
+        "AGENTLESS_NET_TRANSIT_POOL": TRANSIT_POOL,
         "AGENTLESS_NET_SSH_PRIVATE_KEY": "",
         "ANSIBLE_SSH_EXECUTABLE": str(fake_ssh_directory / "ssh"),
         "OSAC_AGENTLESS_SWITCH_STATE_FILE": str(job_switch_state),

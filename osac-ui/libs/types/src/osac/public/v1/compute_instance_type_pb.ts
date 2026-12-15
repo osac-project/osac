@@ -47,7 +47,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file osac/public/v1/compute_instance_type.proto.
  */
 export const file_osac_public_v1_compute_instance_type: GenFile = /*@__PURE__*/
-  fileDesc("Cipvc2FjL3B1YmxpYy92MS9jb21wdXRlX2luc3RhbmNlX3R5cGUucHJvdG8SDm9zYWMucHVibGljLnYxIrkBCg9Db21wdXRlSW5zdGFuY2USCgoCaWQYASABKAkSKgoIbWV0YWRhdGEYAiABKAsyGC5vc2FjLnB1YmxpYy52MS5NZXRhZGF0YRIxCgRzcGVjGAMgASgLMiMub3NhYy5wdWJsaWMudjEuQ29tcHV0ZUluc3RhbmNlU3BlYxI7CgZzdGF0dXMYBCABKAsyJS5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VTdGF0dXNCBOJBAQMivgoKE0NvbXB1dGVJbnN0YW5jZVNwZWMSQgoIdGVtcGxhdGUYASABKAsyMC5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VUZW1wbGF0ZVJlZmVyZW5jZRJYChN0ZW1wbGF0ZV9wYXJhbWV0ZXJzGAIgAygLMjsub3NhYy5wdWJsaWMudjEuQ29tcHV0ZUluc3RhbmNlU3BlYy5UZW1wbGF0ZVBhcmFtZXRlcnNFbnRyeRI9ChRyZXN0YXJ0X3JlcXVlc3RlZF9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAIgBARI7Cglib290X2Rpc2sYCCABKAsyIy5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VEaXNrSAGIAQESQQoQYWRkaXRpb25hbF9kaXNrcxgJIAEoCzInLm9zYWMucHVibGljLnYxLkNvbXB1dGVJbnN0YW5jZURpc2tMaXN0ElEKDHJ1bl9zdHJhdGVneRgKIAEoDjIqLm9zYWMucHVibGljLnYxLkNvbXB1dGVJbnN0YW5jZVJ1blN0cmF0ZWd5Qgq6SAeCAQQQASAASAKIAQESSwoTbmV0d29ya19hdHRhY2htZW50cxgOIAMoCzIoLm9zYWMucHVibGljLnYxLkNvbXB1dGVOZXR3b3JrQXR0YWNobWVudEIE4kEBBRJJCgxjYXRhbG9nX2l0ZW0YDyABKAsyMy5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VDYXRhbG9nSXRlbVJlZmVyZW5jZRI8Cg1pbnN0YW5jZV90eXBlGBEgASgLMiUub3NhYy5wdWJsaWMudjEuSW5zdGFuY2VUeXBlUmVmZXJlbmNlEi4KG2F1dG9fZXh0ZXJuYWxfaXBfYXR0YWNobWVudBgSIAEoCEIE4kEBBUgDiAEBEjYKCmRpc2tfaW1hZ2UYEyABKAsyIi5vc2FjLnB1YmxpYy52MS5EaXNrSW1hZ2VSZWZlcmVuY2USNgoHc3NoX2tleRgVIAEoCzIfLm9zYWMucHVibGljLnYxLlNlY3JldFJlZmVyZW5jZUIE4kEBBRI4ChB1c2VyX2RhdGFfc291cmNlGBYgASgLMh4ub3NhYy5wdWJsaWMudjEuVXNlckRhdGFTb3VyY2UaTwoXVGVtcGxhdGVQYXJhbWV0ZXJzRW50cnkSCwoDa2V5GAEgASgJEiMKBXZhbHVlGAIgASgLMhQuZ29vZ2xlLnByb3RvYnVmLkFueToCOAE6fLpIeRp3CiJjb21wdXRlX2luc3RhbmNlX3NpbmdsZV9hdHRhY2htZW50EithdCBtb3N0IG9uZSBuZXR3b3JrIGF0dGFjaG1lbnQgaXMgc3VwcG9ydGVkGiR0aGlzLm5ldHdvcmtfYXR0YWNobWVudHMuc2l6ZSgpIDw9IDFCFwoVX3Jlc3RhcnRfcmVxdWVzdGVkX2F0QgwKCl9ib290X2Rpc2tCDwoNX3J1bl9zdHJhdGVneUIeChxfYXV0b19leHRlcm5hbF9pcF9hdHRhY2htZW50SgQIBBAFSgQIBRAGSgQIBhAHSgQIBxAISgQICxAMSgQIDBANSgQIDRAOSgQIEBARSgQIFBAVUgVpbWFnZVIFY29yZXNSCm1lbW9yeV9naWJSDnNzaF9wdWJsaWNfa2V5Ugl1c2VyX2RhdGFSBnN1Ym5ldFIPc2VjdXJpdHlfZ3JvdXBzUgppc193aW5kb3dzUhB1c2VyX2RhdGFfc2VjcmV0IqcGChVDb21wdXRlSW5zdGFuY2VTdGF0dXMSMwoFc3RhdGUYASABKA4yJC5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VTdGF0ZRI8Cgpjb25kaXRpb25zGAIgAygLMigub3NhYy5wdWJsaWMudjEuQ29tcHV0ZUluc3RhbmNlQ29uZGl0aW9uEhsKE2ludGVybmFsX2lwX2FkZHJlc3MYAyABKAkSOgoRbGFzdF9yZXN0YXJ0ZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSACIAQESGwoTZXh0ZXJuYWxfaXBfYWRkcmVzcxgFIAEoCRI+ChVzdGF0ZV90cmFuc2l0aW9uX3RpbWUYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSAGIAQESWwojY29tcHV0ZV9uZXR3b3JrX2F0dGFjaG1lbnRfc3RhdHVzZXMYCCADKAsyLi5vc2FjLnB1YmxpYy52MS5Db21wdXRlTmV0d29ya0F0dGFjaG1lbnRTdGF0dXMSPAoNaW5zdGFuY2VfdHlwZRgJIAEoCzIlLm9zYWMucHVibGljLnYxLkluc3RhbmNlVHlwZVJlZmVyZW5jZRJGCh1pbnN0YW5jZV90eXBlX3RyYW5zaXRpb25fdGltZRgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAogBARI2Cgd2b2x1bWVzGAsgAygLMiUub3NhYy5wdWJsaWMudjEuQ29tcHV0ZUluc3RhbmNlVm9sdW1lEloKGWxhc3RfcHJvdmlzaW9uaW5nX2ZhaWx1cmUYDSABKAsyMi5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VQcm92aXNpb25pbmdGYWlsdXJlSAOIAQFCFAoSX2xhc3RfcmVzdGFydGVkX2F0QhgKFl9zdGF0ZV90cmFuc2l0aW9uX3RpbWVCIAoeX2luc3RhbmNlX3R5cGVfdHJhbnNpdGlvbl90aW1lQhwKGl9sYXN0X3Byb3Zpc2lvbmluZ19mYWlsdXJlIsEBCiJDb21wdXRlSW5zdGFuY2VQcm92aXNpb25pbmdGYWlsdXJlEkgKBnJlYXNvbhgBIAEoDjI4Lm9zYWMucHVibGljLnYxLkNvbXB1dGVJbnN0YW5jZVByb3Zpc2lvbmluZ0ZhaWx1cmVSZWFzb24SDwoHbWVzc2FnZRgCIAEoCRIPCgdhdHRlbXB0GAMgASgFEi8KC29ic2VydmVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCI8ChVDb21wdXRlSW5zdGFuY2VWb2x1bWUSEAoIZGlza19rZXkYASABKAkSEQoJdm9sdW1lX2lkGAIgASgJIkgKHkNvbXB1dGVOZXR3b3JrQXR0YWNobWVudFN0YXR1cxISCgpzdWJuZXRfcmVmGAEgASgJEhIKCmlwX2FkZHJlc3MYAiABKAkigwIKGENvbXB1dGVJbnN0YW5jZUNvbmRpdGlvbhI6CgR0eXBlGAEgASgOMiwub3NhYy5wdWJsaWMudjEuQ29tcHV0ZUluc3RhbmNlQ29uZGl0aW9uVHlwZRIvCgZzdGF0dXMYAiABKA4yHy5vc2FjLnB1YmxpYy52MS5Db25kaXRpb25TdGF0dXMSOAoUbGFzdF90cmFuc2l0aW9uX3RpbWUYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhMKBnJlYXNvbhgEIAEoCUgAiAEBEhQKB21lc3NhZ2UYBSABKAlIAYgBAUIJCgdfcmVhc29uQgoKCF9tZXNzYWdlIjkKHUNvbXB1dGVJbnN0YW5jZUxvY2FsUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkqqQQKKENvbXB1dGVJbnN0YW5jZVByb3Zpc2lvbmluZ0ZhaWx1cmVSZWFzb24SPAo4Q09NUFVURV9JTlNUQU5DRV9QUk9WSVNJT05JTkdfRkFJTFVSRV9SRUFTT05fVU5TUEVDSUZJRUQQABJCCj5DT01QVVRFX0lOU1RBTkNFX1BST1ZJU0lPTklOR19GQUlMVVJFX1JFQVNPTl9QUk9WSURFUl9SRVBPUlRFRBABEkAKPENPTVBVVEVfSU5TVEFOQ0VfUFJPVklTSU9OSU5HX0ZBSUxVUkVfUkVBU09OX1JFU1VMVF9SRUpFQ1RFRBACEjoKNkNPTVBVVEVfSU5TVEFOQ0VfUFJPVklTSU9OSU5HX0ZBSUxVUkVfUkVBU09OX1RJTUVEX09VVBADEjkKNUNPTVBVVEVfSU5TVEFOQ0VfUFJPVklTSU9OSU5HX0ZBSUxVUkVfUkVBU09OX0pPQl9MT1NUEAQSQAo8Q09NUFVURV9JTlNUQU5DRV9QUk9WSVNJT05JTkdfRkFJTFVSRV9SRUFTT05fSk9CX05PVF9TVEFSVEVEEAUSPwo7Q09NUFVURV9JTlNUQU5DRV9QUk9WSVNJT05JTkdfRkFJTFVSRV9SRUFTT05fSU5WQUxJRF9SRVNVTFQQBhI/CjtDT01QVVRFX0lOU1RBTkNFX1BST1ZJU0lPTklOR19GQUlMVVJFX1JFQVNPTl9QUk9WSURFUl9FUlJPUhAHKrsCChRDb21wdXRlSW5zdGFuY2VTdGF0ZRImCiJDT01QVVRFX0lOU1RBTkNFX1NUQVRFX1VOU1BFQ0lGSUVEEAASIwofQ09NUFVURV9JTlNUQU5DRV9TVEFURV9TVEFSVElORxABEiIKHkNPTVBVVEVfSU5TVEFOQ0VfU1RBVEVfUlVOTklORxACEiEKHUNPTVBVVEVfSU5TVEFOQ0VfU1RBVEVfRkFJTEVEEAMSIwofQ09NUFVURV9JTlNUQU5DRV9TVEFURV9ERUxFVElORxAEEiMKH0NPTVBVVEVfSU5TVEFOQ0VfU1RBVEVfU1RPUFBJTkcQBRIiCh5DT01QVVRFX0lOU1RBTkNFX1NUQVRFX1NUT1BQRUQQBhIhCh1DT01QVVRFX0lOU1RBTkNFX1NUQVRFX1BBVVNFRBAHKsgDChxDb21wdXRlSW5zdGFuY2VDb25kaXRpb25UeXBlEi8KK0NPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfVU5TUEVDSUZJRUQQABI5CjVDT01QVVRFX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX0NPTkZJR1VSQVRJT05fQVBQTElFRBABEikKJUNPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUkVBRFkQAhI3CjNDT01QVVRFX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1JFU1RBUlRfSU5fUFJPR1JFU1MQAxIyCi5DT01QVVRFX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1JFU1RBUlRfRkFJTEVEEAQSLworQ09NUFVURV9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9QUk9WSVNJT05FRBAFEjQKMENPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUkVTVEFSVF9SRVFVSVJFRBAGEjEKLUNPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfTkVUV09SS19SRUFEWRAJIgQIBxAHIgQICBAIYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_google_protobuf_any, file_google_protobuf_timestamp, file_osac_public_v1_compute_instance_catalog_item_type, file_osac_public_v1_compute_instance_common_type, file_osac_public_v1_compute_instance_template_type, file_osac_public_v1_condition_status_type, file_osac_public_v1_disk_image_type, file_osac_public_v1_metadata_type, file_osac_public_v1_instance_type_type, file_osac_public_v1_secret_type, file_osac_public_v1_user_data_source_type]);
+  fileDesc("Cipvc2FjL3B1YmxpYy92MS9jb21wdXRlX2luc3RhbmNlX3R5cGUucHJvdG8SDm9zYWMucHVibGljLnYxIrkBCg9Db21wdXRlSW5zdGFuY2USCgoCaWQYASABKAkSKgoIbWV0YWRhdGEYAiABKAsyGC5vc2FjLnB1YmxpYy52MS5NZXRhZGF0YRIxCgRzcGVjGAMgASgLMiMub3NhYy5wdWJsaWMudjEuQ29tcHV0ZUluc3RhbmNlU3BlYxI7CgZzdGF0dXMYBCABKAsyJS5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VTdGF0dXNCBOJBAQMivgoKE0NvbXB1dGVJbnN0YW5jZVNwZWMSQgoIdGVtcGxhdGUYASABKAsyMC5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VUZW1wbGF0ZVJlZmVyZW5jZRJYChN0ZW1wbGF0ZV9wYXJhbWV0ZXJzGAIgAygLMjsub3NhYy5wdWJsaWMudjEuQ29tcHV0ZUluc3RhbmNlU3BlYy5UZW1wbGF0ZVBhcmFtZXRlcnNFbnRyeRI9ChRyZXN0YXJ0X3JlcXVlc3RlZF9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBIAIgBARI7Cglib290X2Rpc2sYCCABKAsyIy5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VEaXNrSAGIAQESQQoQYWRkaXRpb25hbF9kaXNrcxgJIAEoCzInLm9zYWMucHVibGljLnYxLkNvbXB1dGVJbnN0YW5jZURpc2tMaXN0ElEKDHJ1bl9zdHJhdGVneRgKIAEoDjIqLm9zYWMucHVibGljLnYxLkNvbXB1dGVJbnN0YW5jZVJ1blN0cmF0ZWd5Qgq6SAeCAQQQASAASAKIAQESSwoTbmV0d29ya19hdHRhY2htZW50cxgOIAMoCzIoLm9zYWMucHVibGljLnYxLkNvbXB1dGVOZXR3b3JrQXR0YWNobWVudEIE4kEBBRJJCgxjYXRhbG9nX2l0ZW0YDyABKAsyMy5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VDYXRhbG9nSXRlbVJlZmVyZW5jZRI8Cg1pbnN0YW5jZV90eXBlGBEgASgLMiUub3NhYy5wdWJsaWMudjEuSW5zdGFuY2VUeXBlUmVmZXJlbmNlEi4KG2F1dG9fZXh0ZXJuYWxfaXBfYXR0YWNobWVudBgSIAEoCEIE4kEBBUgDiAEBEjYKCmRpc2tfaW1hZ2UYEyABKAsyIi5vc2FjLnB1YmxpYy52MS5EaXNrSW1hZ2VSZWZlcmVuY2USNgoHc3NoX2tleRgVIAEoCzIfLm9zYWMucHVibGljLnYxLlNlY3JldFJlZmVyZW5jZUIE4kEBBRI4ChB1c2VyX2RhdGFfc291cmNlGBYgASgLMh4ub3NhYy5wdWJsaWMudjEuVXNlckRhdGFTb3VyY2UaTwoXVGVtcGxhdGVQYXJhbWV0ZXJzRW50cnkSCwoDa2V5GAEgASgJEiMKBXZhbHVlGAIgASgLMhQuZ29vZ2xlLnByb3RvYnVmLkFueToCOAE6fLpIeRp3CiJjb21wdXRlX2luc3RhbmNlX3NpbmdsZV9hdHRhY2htZW50EithdCBtb3N0IG9uZSBuZXR3b3JrIGF0dGFjaG1lbnQgaXMgc3VwcG9ydGVkGiR0aGlzLm5ldHdvcmtfYXR0YWNobWVudHMuc2l6ZSgpIDw9IDFCFwoVX3Jlc3RhcnRfcmVxdWVzdGVkX2F0QgwKCl9ib290X2Rpc2tCDwoNX3J1bl9zdHJhdGVneUIeChxfYXV0b19leHRlcm5hbF9pcF9hdHRhY2htZW50SgQIBBAFSgQIBRAGSgQIBhAHSgQIBxAISgQICxAMSgQIDBANSgQIDRAOSgQIEBARSgQIFBAVUgVpbWFnZVIFY29yZXNSCm1lbW9yeV9naWJSDnNzaF9wdWJsaWNfa2V5Ugl1c2VyX2RhdGFSBnN1Ym5ldFIPc2VjdXJpdHlfZ3JvdXBzUgppc193aW5kb3dzUhB1c2VyX2RhdGFfc2VjcmV0IukGChVDb21wdXRlSW5zdGFuY2VTdGF0dXMSMwoFc3RhdGUYASABKA4yJC5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VTdGF0ZRI8Cgpjb25kaXRpb25zGAIgAygLMigub3NhYy5wdWJsaWMudjEuQ29tcHV0ZUluc3RhbmNlQ29uZGl0aW9uEjoKEWxhc3RfcmVzdGFydGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgAiAEBEhsKE2V4dGVybmFsX2lwX2FkZHJlc3MYBSABKAkSPgoVc3RhdGVfdHJhbnNpdGlvbl90aW1lGAYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEgBiAEBElsKI2NvbXB1dGVfbmV0d29ya19hdHRhY2htZW50X3N0YXR1c2VzGAggAygLMi4ub3NhYy5wdWJsaWMudjEuQ29tcHV0ZU5ldHdvcmtBdHRhY2htZW50U3RhdHVzEjwKDWluc3RhbmNlX3R5cGUYCSABKAsyJS5vc2FjLnB1YmxpYy52MS5JbnN0YW5jZVR5cGVSZWZlcmVuY2USRgodaW5zdGFuY2VfdHlwZV90cmFuc2l0aW9uX3RpbWUYCiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wSAKIAQESNgoHdm9sdW1lcxgLIAMoCzIlLm9zYWMucHVibGljLnYxLkNvbXB1dGVJbnN0YW5jZVZvbHVtZRJaChlsYXN0X3Byb3Zpc2lvbmluZ19mYWlsdXJlGA0gASgLMjIub3NhYy5wdWJsaWMudjEuQ29tcHV0ZUluc3RhbmNlUHJvdmlzaW9uaW5nRmFpbHVyZUgDiAEBEkIKCmludGVyZmFjZXMYDiADKAsyLi5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VJbnRlcmZhY2VTdGF0dXNCFAoSX2xhc3RfcmVzdGFydGVkX2F0QhgKFl9zdGF0ZV90cmFuc2l0aW9uX3RpbWVCIAoeX2luc3RhbmNlX3R5cGVfdHJhbnNpdGlvbl90aW1lQhwKGl9sYXN0X3Byb3Zpc2lvbmluZ19mYWlsdXJlSgQIAxAEUhNpbnRlcm5hbF9pcF9hZGRyZXNzIlcKHkNvbXB1dGVJbnN0YW5jZUludGVyZmFjZVN0YXR1cxIMCgRuYW1lGAEgASgJEhIKCmlwX2FkZHJlc3MYAiABKAkSEwoLbWFjX2FkZHJlc3MYAyABKAkiwQEKIkNvbXB1dGVJbnN0YW5jZVByb3Zpc2lvbmluZ0ZhaWx1cmUSSAoGcmVhc29uGAEgASgOMjgub3NhYy5wdWJsaWMudjEuQ29tcHV0ZUluc3RhbmNlUHJvdmlzaW9uaW5nRmFpbHVyZVJlYXNvbhIPCgdtZXNzYWdlGAIgASgJEg8KB2F0dGVtcHQYAyABKAUSLwoLb2JzZXJ2ZWRfYXQYBCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIjwKFUNvbXB1dGVJbnN0YW5jZVZvbHVtZRIQCghkaXNrX2tleRgBIAEoCRIRCgl2b2x1bWVfaWQYAiABKAkiSAoeQ29tcHV0ZU5ldHdvcmtBdHRhY2htZW50U3RhdHVzEhIKCnN1Ym5ldF9yZWYYASABKAkSEgoKaXBfYWRkcmVzcxgCIAEoCSKDAgoYQ29tcHV0ZUluc3RhbmNlQ29uZGl0aW9uEjoKBHR5cGUYASABKA4yLC5vc2FjLnB1YmxpYy52MS5Db21wdXRlSW5zdGFuY2VDb25kaXRpb25UeXBlEi8KBnN0YXR1cxgCIAEoDjIfLm9zYWMucHVibGljLnYxLkNvbmRpdGlvblN0YXR1cxI4ChRsYXN0X3RyYW5zaXRpb25fdGltZRgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASEwoGcmVhc29uGAQgASgJSACIAQESFAoHbWVzc2FnZRgFIAEoCUgBiAEBQgkKB19yZWFzb25CCgoIX21lc3NhZ2UiZQoYQ29tcHV0ZUluc3RhbmNlUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSDwoHcHJvamVjdBgDIAEoCRIOCgZzaGFyZWQYBCABKAgSDgoGdGVuYW50GAUgASgJIjkKHUNvbXB1dGVJbnN0YW5jZUxvY2FsUmVmZXJlbmNlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkqqQQKKENvbXB1dGVJbnN0YW5jZVByb3Zpc2lvbmluZ0ZhaWx1cmVSZWFzb24SPAo4Q09NUFVURV9JTlNUQU5DRV9QUk9WSVNJT05JTkdfRkFJTFVSRV9SRUFTT05fVU5TUEVDSUZJRUQQABJCCj5DT01QVVRFX0lOU1RBTkNFX1BST1ZJU0lPTklOR19GQUlMVVJFX1JFQVNPTl9QUk9WSURFUl9SRVBPUlRFRBABEkAKPENPTVBVVEVfSU5TVEFOQ0VfUFJPVklTSU9OSU5HX0ZBSUxVUkVfUkVBU09OX1JFU1VMVF9SRUpFQ1RFRBACEjoKNkNPTVBVVEVfSU5TVEFOQ0VfUFJPVklTSU9OSU5HX0ZBSUxVUkVfUkVBU09OX1RJTUVEX09VVBADEjkKNUNPTVBVVEVfSU5TVEFOQ0VfUFJPVklTSU9OSU5HX0ZBSUxVUkVfUkVBU09OX0pPQl9MT1NUEAQSQAo8Q09NUFVURV9JTlNUQU5DRV9QUk9WSVNJT05JTkdfRkFJTFVSRV9SRUFTT05fSk9CX05PVF9TVEFSVEVEEAUSPwo7Q09NUFVURV9JTlNUQU5DRV9QUk9WSVNJT05JTkdfRkFJTFVSRV9SRUFTT05fSU5WQUxJRF9SRVNVTFQQBhI/CjtDT01QVVRFX0lOU1RBTkNFX1BST1ZJU0lPTklOR19GQUlMVVJFX1JFQVNPTl9QUk9WSURFUl9FUlJPUhAHKrsCChRDb21wdXRlSW5zdGFuY2VTdGF0ZRImCiJDT01QVVRFX0lOU1RBTkNFX1NUQVRFX1VOU1BFQ0lGSUVEEAASIwofQ09NUFVURV9JTlNUQU5DRV9TVEFURV9TVEFSVElORxABEiIKHkNPTVBVVEVfSU5TVEFOQ0VfU1RBVEVfUlVOTklORxACEiEKHUNPTVBVVEVfSU5TVEFOQ0VfU1RBVEVfRkFJTEVEEAMSIwofQ09NUFVURV9JTlNUQU5DRV9TVEFURV9ERUxFVElORxAEEiMKH0NPTVBVVEVfSU5TVEFOQ0VfU1RBVEVfU1RPUFBJTkcQBRIiCh5DT01QVVRFX0lOU1RBTkNFX1NUQVRFX1NUT1BQRUQQBhIhCh1DT01QVVRFX0lOU1RBTkNFX1NUQVRFX1BBVVNFRBAHKsgDChxDb21wdXRlSW5zdGFuY2VDb25kaXRpb25UeXBlEi8KK0NPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfVU5TUEVDSUZJRUQQABI5CjVDT01QVVRFX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX0NPTkZJR1VSQVRJT05fQVBQTElFRBABEikKJUNPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUkVBRFkQAhI3CjNDT01QVVRFX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1JFU1RBUlRfSU5fUFJPR1JFU1MQAxIyCi5DT01QVVRFX0lOU1RBTkNFX0NPTkRJVElPTl9UWVBFX1JFU1RBUlRfRkFJTEVEEAQSLworQ09NUFVURV9JTlNUQU5DRV9DT05ESVRJT05fVFlQRV9QUk9WSVNJT05FRBAFEjQKMENPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfUkVTVEFSVF9SRVFVSVJFRBAGEjEKLUNPTVBVVEVfSU5TVEFOQ0VfQ09ORElUSU9OX1RZUEVfTkVUV09SS19SRUFEWRAJIgQIBxAHIgQICBAIYgZwcm90bzM", [file_buf_validate_validate, file_google_api_field_behavior, file_google_protobuf_any, file_google_protobuf_timestamp, file_osac_public_v1_compute_instance_catalog_item_type, file_osac_public_v1_compute_instance_common_type, file_osac_public_v1_compute_instance_template_type, file_osac_public_v1_condition_status_type, file_osac_public_v1_disk_image_type, file_osac_public_v1_metadata_type, file_osac_public_v1_instance_type_type, file_osac_public_v1_secret_type, file_osac_public_v1_user_data_source_type]);
 
 /**
  * Contains the details of the compute instance.
@@ -260,7 +260,9 @@ export type ComputeInstanceSpec = Message<"osac.public.v1.ComputeInstanceSpec"> 
 
   /**
    * Inline user data or a Secret containing a non-empty `userdata` entry.
-   * Inline content may be changed or migrated to a Secret. A Secret reference is immutable once set.
+   * The Secret must have type SECRET_TYPE_WINDOWS_USER_DATA for Windows disk images,
+   * or SECRET_TYPE_USER_DATA for Linux or unspecified OS families.
+   * Inline content may be changed or replaced with a Secret. A Secret reference is immutable once set.
    *
    * @generated from field: osac.public.v1.UserDataSource user_data_source = 22;
    */
@@ -320,7 +322,7 @@ export type ComputeInstanceStatus = Message<"osac.public.v1.ComputeInstanceStatu
    *
    * In this example the `PROVISIONED` condition is true (infrastructure is allocated), `CONFIGURATION_APPLIED` is true
    * (the desired configuration has been applied by the provisioning provider), and `READY` is true (the compute
-   * instance is reachable via the internal IP address in `status.internal_ip_address`).
+   * instance is reachable via an IPv4 address in `status.interfaces`).
    *
    * The `state` field reflects the VM power state as reported by the hypervisor. Possible states include
    * `STARTING`, `RUNNING`, `FAILED`, `DELETING`, `STOPPING`, `STOPPED`, and `PAUSED`.
@@ -334,15 +336,6 @@ export type ComputeInstanceStatus = Message<"osac.public.v1.ComputeInstanceStatu
    * @generated from field: repeated osac.public.v1.ComputeInstanceCondition conditions = 2;
    */
   conditions: ComputeInstanceCondition[];
-
-  /**
-   * Internal IP address of the compute instance.
-   *
-   * This will be empty if the compute instance isn't running.
-   *
-   * @generated from field: string internal_ip_address = 3;
-   */
-  internalIpAddress: string;
 
   /**
    * LastRestartedAt records when the last restart was initiated by the controller.
@@ -426,6 +419,15 @@ export type ComputeInstanceStatus = Message<"osac.public.v1.ComputeInstanceStatu
    * @generated from field: optional osac.public.v1.ComputeInstanceProvisioningFailure last_provisioning_failure = 13;
    */
   lastProvisioningFailure?: ComputeInstanceProvisioningFailure | undefined;
+
+  /**
+   * Addresses on the VM's OSAC-managed interfaces. A MAC can be reported before IP discovery.
+   * Without a running VMI, only MACs configured in the VM template are reported.
+   * The list is empty during deletion.
+   *
+   * @generated from field: repeated osac.public.v1.ComputeInstanceInterfaceStatus interfaces = 14;
+   */
+  interfaces: ComputeInstanceInterfaceStatus[];
 };
 
 /**
@@ -434,6 +436,41 @@ export type ComputeInstanceStatus = Message<"osac.public.v1.ComputeInstanceStatu
  */
 export const ComputeInstanceStatusSchema: GenMessage<ComputeInstanceStatus> = /*@__PURE__*/
   messageDesc(file_osac_public_v1_compute_instance_type, 2);
+
+/**
+ * Addresses for one guest-facing VM interface.
+ *
+ * @generated from message osac.public.v1.ComputeInstanceInterfaceStatus
+ */
+export type ComputeInstanceInterfaceStatus = Message<"osac.public.v1.ComputeInstanceInterfaceStatus"> & {
+  /**
+   * Interface name from the VMI network definition.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * IPv4 address accepted by the ComputeInstance controller, if known.
+   *
+   * @generated from field: string ip_address = 2;
+   */
+  ipAddress: string;
+
+  /**
+   * Canonical guest-facing MAC reported by the VMI or configured in the VM template, if known.
+   *
+   * @generated from field: string mac_address = 3;
+   */
+  macAddress: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ComputeInstanceInterfaceStatus.
+ * Use `create(ComputeInstanceInterfaceStatusSchema)` to create a new message.
+ */
+export const ComputeInstanceInterfaceStatusSchema: GenMessage<ComputeInstanceInterfaceStatus> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_compute_instance_type, 3);
 
 /**
  * Describes the latest system-observed provisioning failure.
@@ -476,7 +513,7 @@ export type ComputeInstanceProvisioningFailure = Message<"osac.public.v1.Compute
  * Use `create(ComputeInstanceProvisioningFailureSchema)` to create a new message.
  */
 export const ComputeInstanceProvisioningFailureSchema: GenMessage<ComputeInstanceProvisioningFailure> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_compute_instance_type, 3);
+  messageDesc(file_osac_public_v1_compute_instance_type, 4);
 
 /**
  * Associates a ComputeInstance disk with its Volume record.
@@ -505,7 +542,7 @@ export type ComputeInstanceVolume = Message<"osac.public.v1.ComputeInstanceVolum
  * Use `create(ComputeInstanceVolumeSchema)` to create a new message.
  */
 export const ComputeInstanceVolumeSchema: GenMessage<ComputeInstanceVolume> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_compute_instance_type, 4);
+  messageDesc(file_osac_public_v1_compute_instance_type, 5);
 
 /**
  * Contains the Subnet and IPv4 address reported for a network attachment.
@@ -533,7 +570,7 @@ export type ComputeNetworkAttachmentStatus = Message<"osac.public.v1.ComputeNetw
  * Use `create(ComputeNetworkAttachmentStatusSchema)` to create a new message.
  */
 export const ComputeNetworkAttachmentStatusSchema: GenMessage<ComputeNetworkAttachmentStatus> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_compute_instance_type, 5);
+  messageDesc(file_osac_public_v1_compute_instance_type, 6);
 
 /**
  * Contains the details of a condition that describes the status of a compute instance.
@@ -586,7 +623,49 @@ export type ComputeInstanceCondition = Message<"osac.public.v1.ComputeInstanceCo
  * Use `create(ComputeInstanceConditionSchema)` to create a new message.
  */
 export const ComputeInstanceConditionSchema: GenMessage<ComputeInstanceCondition> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_compute_instance_type, 6);
+  messageDesc(file_osac_public_v1_compute_instance_type, 7);
+
+/**
+ * Reference to a ComputeInstance resource.
+ *
+ * @generated from message osac.public.v1.ComputeInstanceReference
+ */
+export type ComputeInstanceReference = Message<"osac.public.v1.ComputeInstanceReference"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string project = 3;
+   */
+  project: string;
+
+  /**
+   * @generated from field: bool shared = 4;
+   */
+  shared: boolean;
+
+  /**
+   * Tenant where the referenced object lives. If omitted, the owner tenant is used;
+   * the legacy shared selector can select the shared tenant.
+   *
+   * @generated from field: string tenant = 5;
+   */
+  tenant: string;
+};
+
+/**
+ * Describes the message osac.public.v1.ComputeInstanceReference.
+ * Use `create(ComputeInstanceReferenceSchema)` to create a new message.
+ */
+export const ComputeInstanceReferenceSchema: GenMessage<ComputeInstanceReference> = /*@__PURE__*/
+  messageDesc(file_osac_public_v1_compute_instance_type, 8);
 
 /**
  * Local reference to a ComputeInstance resource.
@@ -610,7 +689,7 @@ export type ComputeInstanceLocalReference = Message<"osac.public.v1.ComputeInsta
  * Use `create(ComputeInstanceLocalReferenceSchema)` to create a new message.
  */
 export const ComputeInstanceLocalReferenceSchema: GenMessage<ComputeInstanceLocalReference> = /*@__PURE__*/
-  messageDesc(file_osac_public_v1_compute_instance_type, 7);
+  messageDesc(file_osac_public_v1_compute_instance_type, 9);
 
 /**
  * Classifies the observed source of a provisioning failure.
@@ -783,7 +862,7 @@ export enum ComputeInstanceConditionType {
    * Indicates that the compute instance is ready (reachable per readiness checks).
    *
    * When `status` is `TRUE`, the compute instance is running and the readiness check
-   * has passed. The instance is reachable via the internal IP address in `status.internal_ip_address`.
+   * has passed. The instance is reachable via an IPv4 address in `status.interfaces`.
    *
    * When `status` is `FALSE`, the instance is not yet reachable (e.g. it is still
    * starting, the readiness check has not passed, or the instance is stopped/paused).

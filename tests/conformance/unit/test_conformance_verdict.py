@@ -9,6 +9,9 @@ import pytest
 from tests.conformance.model import (
     CheckResult,
     Classification,
+    CreationPath,
+    ObjectRecord,
+    ObjectState,
     Plan,
     ProfileResult,
     Report,
@@ -40,8 +43,9 @@ def _evaluate(
     outcomes: list[TestOutcome],
     *,
     complete: bool = True,
-    leftovers: tuple[str, ...] = (),
+    leftovers: tuple[ObjectRecord, ...] = (),
     profiles: tuple[ProfileResult, ...] = (),
+    release_check_skipped: bool = False,
 ) -> Report:
     plan = Plan(
         tuple(outcome.identity for outcome in outcomes),
@@ -49,7 +53,15 @@ def _evaluate(
         (Selector("generic", "marker", ("conformance_generic",)),),
         complete,
     )
-    return evaluate(plan, outcomes, profiles, leftovers, osac_release="1.4.0", suite_image_digest="sha256:test")
+    return evaluate(
+        plan,
+        outcomes,
+        profiles,
+        leftovers,
+        osac_release="1.4.0",
+        suite_image_digest="sha256:test",
+        release_check_skipped=release_check_skipped,
+    )
 
 
 def test_all_passing_checks_are_conformant() -> None:
@@ -92,11 +104,21 @@ def test_non_blocking_results_never_fail_the_blocking_check(result: Result) -> N
 
 
 def test_a_leftover_fails_no_leftovers() -> None:
-    report = _evaluate([_outcome(_test("A"), Result.PASS)], leftovers=("vm/abc",))
+    leftover = ObjectRecord(
+        record_id="op-1",
+        creation_path=CreationPath.API,
+        object="vm",
+        name="osac-conformance-abcd1234",
+        owner="run-setup",
+        state=ObjectState.FAILED,
+        api_id="abc",
+    )
+    report = _evaluate([_outcome(_test("A"), Result.PASS)], leftovers=(leftover,))
 
     assert report.checks[1].result is CheckResult.FAIL
     assert report.checks[1].message == "1 leftover: vm/abc"
     assert report.result is Verdict.IN_PROGRESS
+    assert report.leftovers == (leftover,)
 
 
 def test_an_incomplete_plan_fails_complete_plan() -> None:
@@ -126,3 +148,18 @@ def test_selected_profile_with_no_blocking_test_is_not_a_pass() -> None:
     report = _evaluate([_outcome(_test("A"), Result.PASS)], profiles=(profile,))
 
     assert report.profiles[0].result is Result.SKIP
+
+
+def test_a_skipped_release_check_is_unverified() -> None:
+    report = _evaluate([_outcome(_test("A"), Result.PASS)], release_check_skipped=True)
+
+    assert report.release_check_skipped is True
+    assert report.result is Verdict.UNVERIFIED
+    assert exit_code(report) == 1
+
+
+def test_a_focused_run_with_a_skipped_release_check_exits_one() -> None:
+    report = _evaluate([_outcome(_test("A"), Result.PASS)], complete=False, release_check_skipped=True)
+
+    assert report.result is Verdict.UNVERIFIED
+    assert exit_code(report, focused=True) == 1

@@ -50,6 +50,79 @@ Check these prerequisites with the administrators of Vault and
   The installer provides `osac-controller` and its credentials for dev/CI; you
   can keep using them there without creating a dedicated client.
 
+To read the client ID from the existing credential volume, leave
+`service.vault.keycloakClientId` empty and project a second item named
+`client-id`. For example:
+
+```yaml
+service:
+  vault:
+    keycloakClientId: ""
+    credentials:
+      - secret:
+          name: fulfillment-vault-credentials
+          items:
+            - {key: client-id, param: client-id}
+            - {key: client-secret, param: client-secret}
+```
+
+Each token request checks the projected `client-id` file with one bounded
+read, even when a fresh Keycloak token is cached. Once Kubernetes projects a
+new ID, this check drops the cached token immediately instead of waiting for
+it to expire. The new grant reads the current ID and secret. Fulfillment
+reads the `client-secret` file only when it makes a new grant.
+
+Change the ID and secret together, in this order:
+
+1. Create the new Keycloak client.
+2. As a Vault administrator, update the externally managed `lifecycle` JWT
+   role in the parent namespace to accept both the old and new client IDs.
+   Set `bound_claims.azp` to a list, for example
+   `{"bound_claims": {"azp": ["osac-vault-old", "osac-vault-new"]}}`, and
+   preserve the other role settings. The controller does not update this role
+   and needs it to log in and reconcile tenant roles.
+3. Put the new ID and secret in the projected Secret. Both Fulfillment
+   workloads read the same projection.
+4. Reconcile every existing tenant so its role is rebound. Tenants reconcile on
+   events and on the controller's startup and periodic synchronization, which
+   defaults to every hour and is disabled when `service.controller.sync` is
+   `false`. With synchronization enabled, restart the controller to reconcile
+   all tenants immediately:
+   `kubectl rollout restart deployment/fulfillment-controller -n <release-namespace>`.
+   If it is `false`, enable it for the cutover, restart, and restore the value
+   afterwards.
+5. Confirm the binding for every tenant by enumerating the parent's child
+   namespaces, which includes `system` and `shared`. Set the parent namespace
+   and the new client ID, then fail the check on any mismatch:
+
+   ```sh
+   set -euo pipefail
+   VAULT_PARENT=osac
+   NEW_CLIENT_ID=osac-vault-new
+   namespaces=$(vault namespace list -format=json -namespace="$VAULT_PARENT")
+   tenants=$(jq -r 'if type == "array" then .[] else error("unexpected namespace list") end' <<<"$namespaces")
+   for tenant in $tenants; do
+     vault read -format=json -namespace="$VAULT_PARENT/${tenant%/}" auth/jwt/role/service-access |
+       jq -e --arg id "$NEW_CLIENT_ID" '.data.bound_claims.azp[0] == $id' >/dev/null
+   done
+   ```
+
+   The command must succeed without output. A tenant without a Vault namespace
+   has no role bound to the old ID and gets one at its next reconcile. Logins
+   with the new ID fail until a tenant's role names it.
+6. Once both workloads use the new ID and tenant logins succeed, remove the old
+   client ID from the parent `lifecycle` role's `bound_claims.azp`.
+
+If the ID file is temporarily unreadable, Fulfillment can retain a fresh cached
+Keycloak token. If another pod has already rebound a tenant role to the new ID,
+a retained token for the old ID can still fail the tenant role's `azp` check
+even though the issuer accepts it.
+
+The projected Secret must be writable only by cluster administrators. Its value
+is bound into each tenant's Vault role on reconcile, so anyone who can change it
+can change which client those roles trust. The token cache is in memory, so a
+values change that switches the ID source restarts the pod and clears it.
+
 ## Prepare Vault
 
 Create the parent namespace, enable JWT authentication there, and grant a

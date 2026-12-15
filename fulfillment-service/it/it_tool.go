@@ -96,6 +96,7 @@ type Tool struct {
 	kubeClient      crclient.Client
 	kubeClientSet   *kubernetes.Clientset
 	caPool          *trust.CertPool
+	caFiles         []string
 	kubeConfig      clientcmd.ClientConfig
 	internalView    *ToolView
 	externalView    *ToolView
@@ -215,9 +216,7 @@ func (b *ToolBuilder) findProjectDir() (result string, err error) {
 // Setup prepares the integration test environment. Assumes a pre-existing Kind cluster with
 // infrastructure (cert-manager, Keycloak, Envoy Gateway) and OSAC services already deployed
 // via `make dev-env`. Creates test users, tenants, service accounts, and gRPC/HTTP clients.
-func (t *Tool) Setup(ctx context.Context) error {
-	var err error
-
+func (t *Tool) Setup(ctx context.Context) (err error) {
 	// Check that the required host names are resolvable:
 	err = t.checkAddress(ctx, keycloakAddr)
 	if err != nil {
@@ -316,7 +315,6 @@ func (t *Tool) Setup(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-
 	// Create the test tenants:
 	err = t.createTenants(ctx)
 	if err != nil {
@@ -627,6 +625,7 @@ func (t *Tool) loadCaBundle(ctx context.Context) error {
 		}
 		caFiles = append(caFiles, caFile)
 	}
+	t.caFiles = caFiles
 
 	// Create the CA pool:
 	t.caPool, err = trust.NewCertPool().
@@ -2009,6 +2008,10 @@ func (t *Tool) UserTokenSource() auth.TokenSource {
 // CaPool returns the CA pool used by the integration clients.
 func (t *Tool) CaPool() *trust.CertPool {
 	return t.caPool
+}
+
+func (t *Tool) CAFiles() []string {
+	return t.caFiles
 }
 
 // Names of the command line tools:

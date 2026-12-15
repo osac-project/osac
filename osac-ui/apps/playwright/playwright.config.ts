@@ -199,6 +199,8 @@ export default defineConfig({
       testDir: genericDir,
       testMatch: preResourceTestMatch,
       fullyParallel: false,
+      // In delete mode, catalog items must be removed before their disk images.
+      workers: flowMode === 'delete' ? 1 : undefined,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
       dependencies: flowMode === 'delete' ? ['vm-flow'] : ['vmaas-full-flow-pre-resource-base'],
       teardown:
@@ -274,6 +276,9 @@ export default defineConfig({
       testDir: genericDir,
       testMatch: preResourceDeleteTestMatch,
       fullyParallel: false,
+      // Playwright schedules separate files concurrently unless workers is set.
+      // Delete the catalog item first so it no longer references the disk image.
+      workers: 1,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
     },
     {
@@ -395,6 +400,23 @@ export default defineConfig({
       name: 'security-group-delete',
       testDir: networkingDir,
       testMatch: /delete\.security_group\.spec\.ts/,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
+    },
+    {
+      // Subnet flows. One worker keeps files in order: create (which records the
+      // subnet and the network it used), then the list checks, then the teardown.
+      name: 'subnet',
+      testDir: networkingDir,
+      testMatch: /(?:create|list)\.subnet\.spec\.ts/,
+      fullyParallel: false,
+      workers: 1,
+      use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
+      teardown: 'subnet-delete',
+    },
+    {
+      name: 'subnet-delete',
+      testDir: networkingDir,
+      testMatch: /delete\.subnet\.spec\.ts/,
       use: { ...devices['Desktop Chrome'], trace: 'off', video: 'off' },
     },
   ],

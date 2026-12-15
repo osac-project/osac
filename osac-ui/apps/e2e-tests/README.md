@@ -17,7 +17,7 @@ isolated browser with simulated responses.
 apps/e2e-tests/
 ├── src/
 │   ├── generic/                tenant, infrastructure, and catalog administration tests
-│   ├── networking/             External IP and Security group flows with their test data
+│   ├── networking/             External IP, Security group and Subnet flows with their test data
 │   ├── shared/                 resource configuration and run state used by both suites
 │   └── vmaas/                  VM creation, deletion, resize, and power actions
 ├── helper-tests/               isolated helper regression tests
@@ -38,7 +38,7 @@ libs/
 └── osac-cli/                   OSAC CLI helpers used by UI flows
 ```
 
-Add platform-wide UI tests under `src/generic/`, External IP flows under
+Add platform-wide UI tests under `src/generic/`, networking flows under
 `src/networking/` with their own test data, and VM-specific journeys under
 `src/vmaas/`. The VMaaS full flow runs the generic setup and cleanup specs
 through Playwright project dependencies and teardowns. Committed tests belong
@@ -294,6 +294,31 @@ API lists).
 
 The rest of the inputs are shared with the External IP suite:
 `OSAC_UI_BASE_URL`, the tenant-admin credentials, and `OSAC_E2E_INSTANCE`.
+## Subnet (networking) suite
+
+`src/networking/` also covers the tenant Subnets UI: list columns and filters,
+the create page, the READY-network picker, the CIDR example, the tenant default
+network gate, and the row delete guard. It never provisions a virtual network:
+a user-created network only reaches READY through operator feedback, so the
+suite uses a READY network the deployment already has.
+
+It picks the first READY network whose create page offers a free block. A
+network can be fully occupied — a tenant default network whose default subnet
+fills the whole range is — so the picker's options are tried in order and the
+suite fails with that reason when none has room. Set
+`OSAC_SUBNET_VIRTUAL_NETWORK` to pin a network, and `OSAC_SUBNET_CIDR` to submit
+a specific free block instead of the create page's example.
+
+| Variable | Required | Meaning |
+| --- | --- | --- |
+| `OSAC_UI_BASE_URL` | yes | URL of the deployed console |
+| `OSAC_E2E_TENANT_NAME` | yes | Tenant onboarded with at least one READY virtual network |
+| `OSAC_TENANT_ADMIN_USERNAME` / `OSAC_TENANT_ADMIN_PASSWORD` | no | Explicit tenant admin; otherwise the break-glass credentials of `OSAC_E2E_TENANT_NAME` |
+| `IGNORE_HTTPS_ERRORS` | no | `true` when the Keycloak login uses a self-signed or cluster-internal certificate |
+| `OSAC_SUBNET_VIRTUAL_NETWORK` | no | Name of the READY network to use; unset tries the options in order, and `default` is used for the gate check |
+| `OSAC_SUBNET_CIDR` | no | CIDR to submit; unset uses the create page's own first-free-block example |
+| `OSAC_SUBNET_PROJECT` | no | Project to expect on the created row; empty uses the tenant default project |
+| `OSAC_E2E_INSTANCE` | no | Run index that makes resource names unique (default `1`) |
 
 ```bash
 cd osac-ui
@@ -319,6 +344,34 @@ The deployed ICMP-rejection path is not exercised: new rules never offer ICMP,
 and the UI cannot create a stored ICMP rule to trigger the API rejection. The
 component tests cover only the unit-tier option list and rejection-message
 helpers. This is a known gap; no follow-up ticket exists yet.
+
+Subnet suite, on a tenant with a READY network:
+
+```bash
+export OSAC_E2E_TENANT_NAME=<tenant-name>
+# When the login redirects to a Keycloak with a self-signed certificate:
+export IGNORE_HTTPS_ERRORS=true
+# Optional: pin the network and block when the deployment has several.
+export OSAC_SUBNET_VIRTUAL_NETWORK=<ready-network-name>
+export OSAC_SUBNET_CIDR=<free-block>
+
+pnpm --filter @osac/playwright exec playwright test --project=subnet --reporter=line
+```
+
+Playwright runs `subnet` (`create.subnet.spec.ts`, then `list.subnet.spec.ts`,
+in that order), then the `subnet-delete` teardown. The create spec records the
+subnet id and the network it used in
+`/tmp/osac-subnet-state-<OSAC_E2E_INSTANCE>.json`; the teardown deletes only a
+row whose id matches the record and reports a retained subnet instead of
+deleting by name. Provider networking may be disabled: subnets do not allocate
+addresses, so the suite only needs the network to be READY.
+
+The default-network gate check runs against `OSAC_SUBNET_VIRTUAL_NETWORK` or the
+network named `default`, and skips with a logged reason when the tenant has
+neither. It asserts the pair — the inline reason appears exactly when Create is
+disabled — so it is valid whether the default subnet is Ready or not.
+
+UI E2E is not executed in CI (OSAC-4847); attach the run log to the pull request.
 
 ## Prepare and run
 
@@ -371,23 +424,7 @@ pnpm lint
 pnpm test
 ```
 
-## Temporary VMaaS tenant setup workaround
-
-On deployments affected by [OSAC-7988](https://redhat.atlassian.net/browse/OSAC-7988)
-and [OSAC-7989](https://redhat.atlassian.net/browse/OSAC-7989), set
-`OSAC_E2E_TENANT_BOOTSTRAP_CONFIG` to the directory of an authenticated private
-OSAC CLI session for the same deployment. The private session must be allowed
-to read the new test tenant's break-glass Secret. The other steps continue to
-use the ordinary browser and CLI test identities.
-
-```bash
-OSAC_E2E_TENANT_BOOTSTRAP_CONFIG="$private_osac_cli_config" OSAC_VM_FLOW_MODE=full \
-  pnpm --filter @osac/playwright exec playwright test \
-  --project=vmaas-all-full-flows --workers=1 --reporter=line
-```
-
-This skips the `shared` tenant status check and the credentials dialog
-assertions. The flow creates a fresh tenant, verifies that both `system` and
-the new tenant are `Synced`, and uses the exact break-glass Secret ID returned
-by the browser's deployment. Teardown uses the recorded tenant identity to
-clean up a tenant created by this run if credential setup fails.
+The full flow verifies that the default tenants are `Synced`, then creates a
+tenant and reads its break-glass credentials from the tenant details page.
+Teardown uses the recorded tenant identity to clean up a tenant created by this
+run if credential setup fails.

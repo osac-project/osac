@@ -46,9 +46,7 @@ export const useVmNetworkAttachmentRows = (vm: ComputeInstance): VmNetworkAttach
       const attachmentStatus = attachmentStatuses.find(
         (status) => status.subnetRef === attachment.subnet?.id,
       );
-      const internalIp =
-        attachmentStatus?.ipAddress ||
-        (attachments.length === 1 ? (vm.status?.internalIpAddress ?? '') : '');
+      const internalIp = attachmentStatus?.ipAddress || '';
       return {
         virtualNetwork: findResourceReference(virtualNetworkId, virtualNetworks ?? []),
         subnet: formatResourceIdForReview(attachment.subnet?.id ?? '', subnets ?? []),

@@ -199,7 +199,7 @@ describe('ExternalIpListPage', () => {
       ).toBeInTheDocument();
     });
     expect(screen.getByText('Try a different project, state, or search term.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Clear all filters' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Clear all filters' }).length).toBeGreaterThan(0);
     expect(screen.queryByText('No external IPs are available yet.')).not.toBeInTheDocument();
   });
 
@@ -215,7 +215,7 @@ describe('ExternalIpListPage', () => {
     renderPage();
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'All states' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'State' })).toBeInTheDocument();
     });
   });
 

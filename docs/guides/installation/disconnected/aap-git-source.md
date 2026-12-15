@@ -86,9 +86,14 @@ project sync before you can change the control-plane EE. A private-CA HTTPS
 source therefore has no supported chart-managed first-install sequence on
 0.6.0. Use one of:
 
-- an existing AAP instance with `aap.instance.enabled: false`, whose
-  control-plane EE already trusts the Git CA, and run the config-as-code
-  bootstrap through the supported external-AAP path; or
+- an existing AAP instance using the full external-AAP configuration:
+  `aap.aap.instance.enabled: false`, `aap.bootstrap.enabled: false`,
+  `aap.apiToken.create: false`, and
+  `aap.instanceGroups.publishTemplates.enabled: false`, with the external
+  Controller URL and token Secret set as described in the
+  [externally managed AAP configuration](../customer-install-guide.md#42-configuring-the-helm-values).
+  The external instance's control-plane EE must already trust the Git CA, and
+  its config-as-code bootstrap runs through that external-AAP path; or
 - an unauthenticated read-only HTTPS/`git://` endpoint reachable by the
   default control-plane EE (the reference install).
 

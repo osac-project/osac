@@ -46,9 +46,31 @@
 
 # The dispatcher's job-template role converts an empty `credentials` list to
 # `omit`, so clearing the key in controller.yml cannot detach an association
-# created while the flag was enabled. Keep the opt-out explicit here.
-- name: Detach the FlashBlade admin credential when the template is disabled
+# created while the flag was enabled. Keep the opt-out explicit here, but only
+# after confirming the template exists: ansible.controller.job_template with
+# state=present creates a missing template, and an AAP create needs a project
+# this opt-out does not supply.
+- name: Look up the FlashBlade realm job template when the flag is disabled
   when: not (aap_flashblade_admin_enabled | bool)
+  ansible.builtin.uri:
+    url: >-
+      {{ (aap_hostname | regex_replace('/+$', ''))
+         ~ '/api/v2/job_templates/?name=' ~ aap_prefix
+         ~ '-provision-pure-realms&organization__name=' ~ (aap_organization_name | urlencode) }}
+    method: GET
+    force_basic_auth: true
+    url_username: "{{ aap_username | default(omit, true) }}"
+    url_password: "{{ aap_password | default(omit, true) }}"
+    validate_certs: "{{ aap_validate_certs | default(omit) }}"
+    status_code: 200
+  register: _aap_flashblade_template_lookup
+  changed_when: false
+  no_log: true
+
+- name: Detach the FlashBlade admin credential when the template is disabled
+  when:
+    - not (aap_flashblade_admin_enabled | bool)
+    - (_aap_flashblade_template_lookup.json.count | default(0) | int) > 0
   ansible.controller.job_template:
     name: "{{ aap_prefix }}-provision-pure-realms"
     organization: "{{ aap_organization_name }}"

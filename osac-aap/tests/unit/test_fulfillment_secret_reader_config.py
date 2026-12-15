@@ -162,7 +162,18 @@ def test_flashblade_opt_out_detaches_the_realm_template_credential():
     module = detach["ansible.controller.job_template"]
     assert module["name"] == "{{ aap_prefix }}-provision-pure-realms"
     assert module["credentials"] == []
-    assert detach["when"] == "not (aap_flashblade_admin_enabled | bool)"
+    assert detach["when"] == [
+        "not (aap_flashblade_admin_enabled | bool)",
+        "(_aap_flashblade_template_lookup.json.count | default(0) | int) > 0",
+    ]
+
+    [lookup] = [
+        task for task in tasks
+        if task["name"] == "Look up the FlashBlade realm job template when the flag is disabled"
+    ]
+    assert lookup["when"] == "not (aap_flashblade_admin_enabled | bool)"
+    assert lookup["register"] == "_aap_flashblade_template_lookup"
+    assert "provision-pure-realms" in lookup["ansible.builtin.uri"]["url"]
 
 
 @pytest.mark.parametrize(

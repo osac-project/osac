@@ -200,7 +200,7 @@ describe('InboxTable', () => {
 
     const dialog = await screen.findByRole('dialog');
     expect(
-      within(dialog).getByText('Mark all 1 unread notifications as read?'),
+      within(dialog).getByText('Mark all 1 unread notification as read?'),
     ).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('button', { name: 'Mark all as read' }));

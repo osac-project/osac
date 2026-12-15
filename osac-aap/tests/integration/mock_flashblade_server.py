@@ -34,6 +34,11 @@ _LOCK = threading.Lock()
 # Populated when API tokens are issued for realm admins.
 _REALM_TOKENS = {}
 
+# Maps a login-issued session token to the Realm of the credential that opened
+# it. Sessions are bound so one Realm's session cannot read another Realm's
+# filesystems, unlike the former shared constant.
+_SESSIONS = {}
+
 # Maps file-system name to its parent realm name for token authorization.
 _FILESYSTEM_REALMS = {}
 
@@ -111,18 +116,25 @@ def _realm_from_management_policy(admin):
 
 
 def _authorize_realm_access(auth_token, realm_name):
-    """Check if the given auth token is authorized for the given realm.
+    """Check if the given credential is authorized for the given realm.
 
-    Returns True if authorized, False otherwise.
+    Accepts either the Realm's API token or a login session bound to that
+    Realm. Returns True if authorized, False otherwise.
     """
     if not realm_name:
         # No realm constraint means allow access (backward compat for tests)
         return True
+    token = auth_token or ""
     expected_token = _REALM_TOKENS.get(realm_name)
+    if expected_token and hmac.compare_digest(token, expected_token):
+        return True
+    if token in _SESSIONS:
+        # Sessions carry exactly the Realm of the credential used to log in.
+        return _SESSIONS[token] == realm_name
     if not expected_token:
         # Realm has no token yet (e.g., during setup) - allow
         return True
-    return hmac.compare_digest(auth_token or "", expected_token or "")
+    return False
 
 
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
@@ -191,6 +203,35 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         return parse_qs(parsed.query)
 
+    def _login_realm(self):
+        """Resolve the Realm a login belongs to.
+
+        The role authenticates with an API token in the api-token header;
+        pypureclient-style clients send a username and password instead. A
+        login without a recognized credential is unscoped and cannot act on a
+        Realm that has its own token.
+        """
+        presented = self.headers.get("api-token") or self.headers.get("x-auth-token") or ""
+        body = {}
+        content_length = int(self.headers.get("Content-Length") or 0)
+        if content_length > 0:
+            raw = self.rfile.read(content_length)
+            try:
+                parsed = json.loads(raw)
+            except (TypeError, ValueError):
+                parsed = {}
+            if isinstance(parsed, dict):
+                body = parsed
+        username = str(body.get("username") or "")
+        with _LOCK:
+            for realm, token in _REALM_TOKENS.items():
+                if presented and hmac.compare_digest(presented, token):
+                    return realm
+            admin = _STORE["admins"].get(username) if username else None
+            if admin is not None:
+                return _realm_from_management_policy(admin)
+        return ""
+
     def do_POST(self):
         """Handle POST requests."""
         self._log_call()
@@ -227,10 +268,16 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
         # Login endpoint. pypureclient logs in under the negotiated version
         # prefix (/api/2.26/login), while the role's raw calls use /api/login.
         if path_only == "/api/login" or path_only.endswith("/login"):
-            # Mock authentication - return session token in header
+            # Issue a session token bound to the Realm of the presented
+            # credential. Per-run and per-Realm, so no shared constant can
+            # authorize across Realms.
+            realm_name = self._login_realm()
+            session_token = secrets.token_urlsafe(24)
+            with _LOCK:
+                _SESSIONS[session_token] = realm_name
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
-            self.send_header("x-auth-token", "mock-session-token")
+            self.send_header("x-auth-token", session_token)
             self.send_header("Connection", "close")
             self.end_headers()
             return
@@ -274,16 +321,15 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
                     return
                 admin["api_token_issued"] = True
 
-                # Map realm to token for authorization. The admin name in the role's
-                # setup.yaml is realm_<realm_name>_admin, so extract the realm.
-                # Each tenant's realm admin gets a unique token.
-                if admin_name.startswith("realm_") and admin_name.endswith("_admin"):
+                # Map realm to token for authorization. The policy scope is
+                # authoritative: the role may use a custom admin name, so a name
+                # suffix must not override the Realm the policy grants.
+                realm_name = _realm_from_management_policy(admin)
+                if not realm_name and admin_name.startswith("realm_") and admin_name.endswith("_admin"):
                     # Legacy mock-only naming kept for older fixtures.
                     realm_name = admin_name[6:-6]
-                elif admin_name.endswith("-osac-admin"):
+                elif not realm_name and admin_name.endswith("-osac-admin"):
                     realm_name = admin_name[: -len("-osac-admin")]
-                else:
-                    realm_name = _realm_from_management_policy(admin)
                 if realm_name:
                     # Generated per run so the fixture holds no token literal.
                     token = secrets.token_urlsafe(24)
@@ -398,6 +444,7 @@ class MockFlashBladeHandler(BaseHTTPRequestHandler):
                 for resource in _NEXT_ID:
                     _NEXT_ID[resource] = 1
                 _REALM_TOKENS.clear()
+                _SESSIONS.clear()
                 _FILESYSTEM_REALMS.clear()
                 _seed_defaults()
             self._send_json({"status": "reset"})

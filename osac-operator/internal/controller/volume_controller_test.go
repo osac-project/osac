@@ -1069,6 +1069,10 @@ var _ = Describe("VolumeReconciler", func() {
 			result = reconcileCurrent()
 		}
 		Expect(result.RequeueAfter).To(Equal(vastNFSRetryInterval))
+		// Capture the name used by the first dispatched attempt: the retry must
+		// reuse the same identity, not merely converge on it at the end.
+		Expect(mockProv.LastCreateReq).NotTo(BeNil())
+		firstCreateName := mockProv.LastCreateReq.Name
 		updated := &osacv1alpha1.Volume{}
 		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
 		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
@@ -1093,7 +1097,8 @@ var _ = Describe("VolumeReconciler", func() {
 		mockProv.CreateResponse = VendorCreateVolumeResponse{VendorVolumeID: "pure-volume-1", Protocol: "NFS"}
 		Expect(reconcileCurrent().RequeueAfter).To(BeZero())
 		Expect(mockProv.CreateCallCount()).To(Equal(int64(3)))
-		Expect(mockProv.LastCreateReq.Name).To(Equal(vol.Name))
+		Expect(firstCreateName).To(Equal(vol.Name), "the first attempt must use the Volume identity")
+		Expect(mockProv.LastCreateReq.Name).To(Equal(vol.Name), "the retry must reuse the same identity")
 		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
 		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseReady))
 		Expect(updated.Status.VendorVolumeID).To(Equal("pure-volume-1"))
@@ -1538,6 +1543,49 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(condition.Reason).To(Equal("ProviderNotImplemented"))
 		Expect(condition.Message).To(ContainSubstring(`provider "netapp" is not implemented`))
 		Expect(mockProv.CreateCallCount()).To(Equal(int64(0)))
+	})
+
+	It("keeps the create checkpoint when a registered provider disappears", func() {
+		vol.Finalizers = []string{osacVolumeFinalizer}
+		vol.Annotations = map[string]string{osacTenantKey: "acme"}
+		Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+		current := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, current)).To(Succeed())
+		current.Status.Provider = storageProviderPure
+		current.Status.Protocol = osacv1alpha1.VolumeProtocolNFS
+		setVendorProvisionedCondition(&current.Status.Conditions, metav1.ConditionFalse,
+			vastNFSReasonCreateOutcomeUnknown, "Pure has not returned a definitive result for this volume; the operator will retry.")
+		Expect(k8sClient.Status().Update(testCtx, current)).To(Succeed())
+
+		// Only the Pure entry is gone: VAST stays registered, so the "no vendor
+		// provisioner configured" early return does not apply.
+		reconciler.VendorProvisioners = VendorProvisionerRegistry{"vast-primary": NewMockVendorProvisioner()}
+
+		result, err := reconciler.Reconcile(testCtx, mcreconcile.Request{Request: reconcile.Request{
+			NamespacedName: types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace},
+		}})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(vastNFSRetryInterval))
+
+		updated := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
+		condition := apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
+		Expect(condition).NotTo(BeNil())
+		Expect(condition.Reason).To(Equal(vastNFSReasonCreateOutcomeUnknown),
+			"a missing registry entry must not replace the create checkpoint")
+
+		// Deletion must still honor that checkpoint instead of dropping the
+		// finalizer over a filesystem the earlier create may have made.
+		Expect(k8sClient.Delete(testCtx, updated)).To(Succeed())
+		Expect(reconcileVolume()).To(Succeed()) // phase transition to Deleting
+		Expect(reconcileVolume()).To(Succeed()) // checkpoint blocks finalizer removal
+		still := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, still)).To(Succeed())
+		Expect(still.Finalizers).To(ContainElement(osacVolumeFinalizer))
+		blocked := vendorProvisionedCondition()
+		Expect(blocked).NotTo(BeNil())
+		Expect(blocked.Reason).To(Equal(vastNFSReasonCleanupBlocked))
 	})
 
 	It("should stay in Progressing (not crash) when no VendorProvisioner is configured", func() {

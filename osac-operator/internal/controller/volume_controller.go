@@ -394,10 +394,7 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 	provider := resolvedVolumeProvider(vol)
 	provisioner, err := r.VendorProvisioners.Lookup(provider)
 	if err != nil {
-		log.Error(err, "volume provider is not implemented", "provider", provider)
-		vol.Status.Phase = v1alpha1.VolumePhaseFailed
-		setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, "ProviderNotImplemented", err.Error())
-		return ctrl.Result{}, nil
+		return r.handleUnregisteredVendorProvisioner(ctx, vol, provider, err)
 	}
 
 	var vastNFSConfig *VASTNFSConfig
@@ -632,6 +629,32 @@ func (r *VolumeReconciler) handlePureCreateFailure(ctx context.Context, vol *v1a
 	}
 
 	return ctrl.Result{}, false
+}
+
+// handleUnregisteredVendorProvisioner decides what to do when the Volume's
+// provider has no registered provisioner. A registry entry can vanish while a
+// create is outstanding, for example when the operator restarts without that
+// provider configured. Marking the Volume Failed would overwrite the create
+// checkpoint and let deletion remove the finalizer without touching a
+// filesystem an earlier attempt may have left on the array, so such a Volume
+// keeps the checkpoint and retries until the provider returns. A Volume with no
+// outstanding create has nothing to clean up and still fails fast.
+func (r *VolumeReconciler) handleUnregisteredVendorProvisioner(
+	ctx context.Context, vol *v1alpha1.Volume, provider string, lookupErr error,
+) (ctrl.Result, error) {
+	log := ctrllog.FromContext(ctx)
+
+	if pureCreateMayHaveReachedVendor(vol) || vastNFSCreateMayHaveReachedVendor(vol) {
+		log.Info("vendor provisioner is not registered while a create outcome is outstanding; keeping the checkpoint and retrying",
+			"provider", provider)
+		vol.Status.Phase = v1alpha1.VolumePhaseProgressing
+		return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+	}
+
+	log.Error(lookupErr, "volume provider is not implemented", "provider", provider)
+	vol.Status.Phase = v1alpha1.VolumePhaseFailed
+	setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, "ProviderNotImplemented", lookupErr.Error())
+	return ctrl.Result{}, nil
 }
 
 func (r *VolumeReconciler) failProvisioning(vol *v1alpha1.Volume, message string) (ctrl.Result, error) {

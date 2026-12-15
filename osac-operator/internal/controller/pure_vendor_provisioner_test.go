@@ -136,11 +136,14 @@ func TestPureCreateVolumeRejectsOversized(t *testing.T) {
 }
 
 func TestPureCreateVolumeRejectsBlock(t *testing.T) {
-	p, _ := newPureProvisioner(t, &fakeCSIClient{}, pureSecret())
+	p, cli := newPureProvisioner(t, &fakeCSIClient{}, pureSecret())
 	req := pureNFSCreateReq()
 	req.Protocol = v1alpha1.VolumeProtocolBlock
 	if _, err := p.CreateVolume(context.Background(), req); err == nil {
 		t.Fatalf("expected error for Block protocol, got nil")
+	}
+	if cli.createReq != nil {
+		t.Errorf("CreateVolume should not call the vendor for a Block volume")
 	}
 }
 

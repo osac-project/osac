@@ -1,5 +1,6 @@
 import PauseIcon from '@patternfly/react-icons/dist/esm/icons/pause-icon';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { ResourceStatusLabel } from './ResourceStatusLabel';
@@ -51,6 +52,33 @@ describe('ResourceStatusLabel', () => {
   });
 
   describe('conditional rendering', () => {
+    it('exposes a diagnostic message in a keyboard-accessible tooltip', async () => {
+      const user = userEvent.setup();
+      render(
+        <ResourceStatusLabel
+          status="failed"
+          text="Failed"
+          message="The resource could not be configured."
+        />,
+      );
+
+      const trigger = screen.getByText('Failed').closest('[tabindex="0"]');
+      expect(trigger).not.toBeNull();
+      await user.tab();
+
+      expect(trigger).toHaveFocus();
+      const tooltip = await screen.findByRole('tooltip');
+      expect(tooltip).toHaveTextContent('The resource could not be configured.');
+      expect(trigger).toHaveAttribute('aria-describedby', tooltip.id);
+    });
+
+    it('does not make a label focusable when no diagnostic message is available', () => {
+      render(<ResourceStatusLabel status="failed" text="Failed" />);
+
+      expect(screen.getByText('Failed').closest('[tabindex="0"]')).toBeNull();
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    });
+
     it('renders the status icon when noIcon is false', () => {
       render(<ResourceStatusLabel status="ready" text="Running" noIcon={false} />);
 

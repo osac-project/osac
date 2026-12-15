@@ -44,8 +44,9 @@ const RoleBindingStatusLabel = ({ rb }: RoleBindingStatusLabelProps) => {
     rb.status?.state !== undefined
       ? statusMap[rb.status.state] || statusMap[RoleBindingState.UNSPECIFIED]
       : statusMap[RoleBindingState.UNSPECIFIED];
+  const message = rb.status?.state === RoleBindingState.FAILED ? rb.status.message : undefined;
 
-  return <ResourceStatusLabel {...status} />;
+  return <ResourceStatusLabel {...status} message={message} />;
 };
 
 export default RoleBindingStatusLabel;

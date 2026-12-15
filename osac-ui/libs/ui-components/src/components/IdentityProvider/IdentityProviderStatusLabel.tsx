@@ -42,8 +42,10 @@ const IdentityProviderStatusLabel = ({ idp }: IdentityProviderStatusLabelProps) 
     idp.status?.phase !== undefined
       ? phaseMap[idp.status.phase]
       : phaseMap[IdentityProviderPhase.UNSPECIFIED];
+  const message =
+    idp.status?.phase === IdentityProviderPhase.ERROR ? idp.status.message : undefined;
 
-  return <ResourceStatusLabel {...status} />;
+  return <ResourceStatusLabel {...status} message={message} />;
 };
 
 export default IdentityProviderStatusLabel;

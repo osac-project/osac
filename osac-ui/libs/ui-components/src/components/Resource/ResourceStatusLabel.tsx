@@ -1,5 +1,5 @@
 import type { ComponentType, SVGProps } from 'react';
-import { Icon, Label } from '@patternfly/react-core';
+import { Icon, Label, Tooltip } from '@patternfly/react-core';
 import CheckCircleIcon from '@patternfly/react-icons/dist/esm/icons/check-circle-icon';
 import ExclamationCircleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-circle-icon';
 import InProgressIcon from '@patternfly/react-icons/dist/esm/icons/in-progress-icon';
@@ -27,6 +27,8 @@ const STATUS_STYLE: Record<StatusKind, StatusStyle> = {
 export interface StatusLabelProps {
   status: StatusKind;
   text: string;
+  /** Optional diagnostic message for a failed resource status. */
+  message?: string;
   color?: LabelColor;
   icon?: ComponentType<SVGProps<SVGSVGElement>>;
   noIcon?: boolean;
@@ -38,6 +40,7 @@ export interface StatusLabelProps {
 export const ResourceStatusLabel = ({
   status,
   text,
+  message,
   color,
   icon,
   noIcon = true,
@@ -48,24 +51,22 @@ export const ResourceStatusLabel = ({
   const style = STATUS_STYLE[status];
   const labelColor = color ?? style.color;
   const StatusIcon = icon ?? style.icon;
-  if (isPlain) {
-    return (
-      <span>
-        {!noIcon && (
-          <Icon
-            status={iconStatus ?? style.iconStatus}
-            isInline
-            className="pf-v6-u-mr-xs"
-            aria-hidden
-          >
-            <StatusIcon />
-          </Icon>
-        )}
-        {text}
-      </span>
-    );
-  }
-  return (
+
+  const label = isPlain ? (
+    <span>
+      {!noIcon && (
+        <Icon
+          status={iconStatus ?? style.iconStatus}
+          isInline
+          className="pf-v6-u-mr-xs"
+          aria-hidden
+        >
+          <StatusIcon />
+        </Icon>
+      )}
+      {text}
+    </span>
+  ) : (
     <Label
       color={labelColor}
       icon={noIcon ? undefined : <StatusIcon aria-hidden />}
@@ -73,5 +74,15 @@ export const ResourceStatusLabel = ({
     >
       {text}
     </Label>
+  );
+
+  // PatternFly Label renders a non-focusable span; keep diagnostic details
+  // available on both hover and keyboard focus.
+  return message ? (
+    <Tooltip content={message}>
+      <span tabIndex={0}>{label}</span>
+    </Tooltip>
+  ) : (
+    label
   );
 };

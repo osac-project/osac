@@ -239,7 +239,10 @@ def _private_grpc_for_hooks() -> GRPCClient:
     namespace = env("OSAC_NAMESPACE", "osac-devel")
     service_account = env("OSAC_SERVICE_ACCOUNT", "admin")
     cluster_domain = run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
-    address = env("OSAC_FULFILLMENT_PRIVATE_ADDRESS", f"fulfillment-internal-api-{namespace}.{cluster_domain}:443")
+    address = env(
+        "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
+        _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443",
+    )
     token = run("oc", "create", "token", service_account, "-n", namespace, "--duration", "4h", "--as", "system:admin")
     return GRPCClient(address=address, token=token)
 
@@ -336,14 +339,41 @@ def cluster_domain() -> str:
     return run("kubectl", "get", "ingress.config.openshift.io", "cluster", "-o", "jsonpath={.spec.domain}")
 
 
+def _in_cluster_gatewayapi(namespace: str) -> str | None:
+    """The CIO-managed Gateway's Service DNS, or None.
+
+    In gatewayapi mode the release-namespace fulfillment Services have no
+    Envoy selector and the Routes off-cluster remain the browser path, so an
+    in-cluster runner (KUBERNETES_SERVICE_HOST set) dials the Gateway's own
+    Service instead — the same address the deployed callers use, exercising
+    the direct path the E2E harness runs on. Off-cluster runners keep the
+    Route hostname defaults; an explicit OSAC_FULFILLMENT_*_ADDRESS wins in
+    both cases.
+    """
+    if env("OSAC_INGRESS_DRIVER", "envoy") != "gatewayapi":
+        return None
+    if not os.environ.get("KUBERNETES_SERVICE_HOST"):
+        return None
+    gateway_name = env("OSAC_GATEWAY_NAME", f"osac-gateway-{namespace}")
+    class_name = env("OSAC_GATEWAY_CLASS_NAME", "openshift-default")
+    gateway_namespace = env("OSAC_GATEWAY_NAMESPACE", "openshift-ingress")
+    return f"{gateway_name}-{class_name}.{gateway_namespace}.svc:443"
+
+
 @pytest.fixture(scope="session")
 def fulfillment_address(namespace: str, cluster_domain: str) -> str:
-    return env("OSAC_FULFILLMENT_ADDRESS", f"fulfillment-api-{namespace}.{cluster_domain}:443")
+    return env(
+        "OSAC_FULFILLMENT_ADDRESS",
+        _in_cluster_gatewayapi(namespace) or f"fulfillment-api-{namespace}.{cluster_domain}:443",
+    )
 
 
 @pytest.fixture(scope="session")
 def fulfillment_private_address(namespace: str, cluster_domain: str) -> str:
-    return env("OSAC_FULFILLMENT_PRIVATE_ADDRESS", f"fulfillment-internal-api-{namespace}.{cluster_domain}:443")
+    return env(
+        "OSAC_FULFILLMENT_PRIVATE_ADDRESS",
+        _in_cluster_gatewayapi(namespace) or f"fulfillment-internal-api-{namespace}.{cluster_domain}:443",
+    )
 
 
 @pytest.fixture(scope="session")

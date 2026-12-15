@@ -39,7 +39,7 @@ def test_cluster_create_requires_ready_nat_gateway(
     private_grpc: GRPCClient,
     k8s_hub_client: K8sClient,
     cluster_template: str,
-    caas_disk_image_version: str,
+    caas_cluster_version: dict[str, str],
     pull_secret_name: str,
     ssh_key_secret: str,
     networking_provisioning_enabled: bool,
@@ -75,7 +75,7 @@ def test_cluster_create_requires_ready_nat_gateway(
                     "metadata": {"name": cluster_name},
                     "spec": {
                         "template": {"name": cluster_template},
-                        "version": {"name": caas_disk_image_version},
+                        "version": {"name": caas_cluster_version["name"]},
                         "node_sets": {
                             "workers": {"size": 1, "bare_metal": {"instance_type": {"name": "ci-worker-bm"}}}
                         },

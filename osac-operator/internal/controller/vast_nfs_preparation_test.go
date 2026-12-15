@@ -93,6 +93,18 @@ func (f *preparationTestSecrets) Get(_ context.Context, in *privatev1.SecretsGet
 	return nil, status.Error(codes.NotFound, "not found")
 }
 
+// unavailableVASTNFSSecrets fails every SecretsService read, as during an
+// outage.
+type unavailableVASTNFSSecrets struct{}
+
+func (unavailableVASTNFSSecrets) List(context.Context, *privatev1.SecretsListRequest, ...grpc.CallOption) (*privatev1.SecretsListResponse, error) {
+	return nil, status.Error(codes.Unavailable, "secrets service unavailable")
+}
+
+func (unavailableVASTNFSSecrets) Get(context.Context, *privatev1.SecretsGetRequest, ...grpc.CallOption) (*privatev1.SecretsGetResponse, error) {
+	return nil, status.Error(codes.Unavailable, "secrets service unavailable")
+}
+
 type preparationTestTiers struct {
 	items     []*privatev1.StorageTier
 	listCalls []*privatev1.StorageTiersListRequest

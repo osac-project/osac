@@ -670,6 +670,56 @@ def check_nico_inventory() -> None:
     )
 
 
+def check_nico_aap_secret() -> None:
+    """The installer must publish the NICo identity for AAP config-as-code."""
+    args = (
+        "--values",
+        str(OSAC_DEFAULT_VALUES),
+        "--set",
+        "global.services.bmaas.enabled=true,bmf.nico.enabled=true",
+        "--set",
+        "bmf.nico.url=https://nico.example,bmf.nico.org=osac",
+        "--set",
+        "bmf.nico.credentials.tokenUrl=https://idp.example/token",
+        "--set",
+        "bmf.nico.credentials.clientId=bmf,bmf.nico.credentials.clientSecret=test",
+        "--set-string",
+        "bmf.nico.machinePoolSelector.pool=osac",
+    )
+    docs = render("osac", OSAC_CHART, *args)
+    secret = resource(docs, "Secret", "aap-nico-credentials")
+    assert secret["stringData"] == {
+        "OSAC_AAP_NICO_ENABLED": "true",
+        "OSAC_AAP_NICO_API_URL": "https://nico.example",
+        "OSAC_AAP_NICO_ORG": "osac",
+        "OSAC_AAP_NICO_TOKEN_URL": "https://idp.example/token",
+        "OSAC_AAP_NICO_CLIENT_ID": "bmf",
+        "OSAC_AAP_NICO_CLIENT_SECRET": "test",
+    }
+
+    custom_name = "custom-nico-credentials"
+    custom_docs = render(
+        "osac",
+        OSAC_CHART,
+        *args,
+        "--set",
+        f"aap.configAsCode.nicoCredentialsSecretName={custom_name}",
+    )
+    custom_secret = resource(custom_docs, "Secret", custom_name)
+    assert custom_secret["stringData"] == secret["stringData"]
+    assert_resource_absent(custom_docs, "Secret", "aap-nico-credentials")
+
+    disabled_docs = render(
+        "osac",
+        OSAC_CHART,
+        "--values",
+        str(OSAC_DEFAULT_VALUES),
+        "--set",
+        "global.services.bmaas.enabled=true,bmf.nico.enabled=false",
+    )
+    assert_resource_absent(disabled_docs, "Secret", "aap-nico-credentials")
+
+
 def check_osac_wiring(temp_dir: pathlib.Path) -> None:
     values_path = temp_dir / "osac-netbox-values.yaml"
     values_path.write_text(OSAC_NETBOX_VALUES, encoding="utf-8")
@@ -783,6 +833,7 @@ def main() -> None:
         check_bmf_custom_token_key(netbox_values)
         check_bmf_without_ca(netbox_values)
         check_nico_inventory()
+        check_nico_aap_secret()
         check_bmf_metal3()
         check_bmf_bcm()
         check_bmf_invalid_values(netbox_values)

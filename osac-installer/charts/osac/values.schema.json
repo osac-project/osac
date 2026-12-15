@@ -1484,6 +1484,11 @@
               "description": "Secret key containing the remote cluster kubeconfig.",
               "default": "kubeconfig"
             },
+            "nicoCredentialsSecretName": {
+              "type": "string",
+              "description": "Secret name that carries the NICo OAuth configuration to AAP config-as-code.",
+              "default": "aap-nico-credentials"
+            },
             "eeImagePull": {
               "type": "string",
               "description": "Execution environment image pull specification for config-as-code"

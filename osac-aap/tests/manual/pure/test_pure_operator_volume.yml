@@ -79,6 +79,12 @@
     pure_operator_wait_retries: 30
     pure_operator_wait_delay: 2
 
+    # Where the pre-run OSAC_VENDOR_CONTROLLERS restore command is written.
+    # It names vendor controller endpoints, so it is kept out of play output.
+    pure_operator_restore_file: >-
+      {{ lookup('env', 'TMPDIR') | default('/tmp', true)
+         }}/osac-pure-operator-vendor-controllers-restore.sh
+
   tasks:
     - name: Read the tenant hub Secret written by setup
       kubernetes.core.k8s_info:
@@ -246,32 +252,56 @@
           {{ _pure_operator_vendor_controllers if (pure_operator_configure | bool)
              else (_pure_operator_vc_entry.value | default('', true)) }}
 
+    # Normalize exactly the way cmd/main.go parseVendorControllers does: split
+    # each pair at the first '=' only, then trim each side separately. A
+    # backend=host=port endpoint and a spaced 'pure = none' are both valid to
+    # the operator, so the test must not reject them.
+    - name: Normalize vendor controller routes the way the operator does
+      ansible.builtin.set_fact:
+        _pure_operator_vc_routes: >-
+          {% set routes = [] -%}
+          {% for pair in _pure_operator_effective_vc.split(',') -%}
+          {% set entry = pair | trim -%}
+          {% if entry | length > 0 -%}
+          {% set parts = entry.split('=', 1) -%}
+          {% set _ = routes.append({
+               'backend': (parts[0] | trim) if (parts | length == 2) else '',
+               'endpoint': (parts[1] | trim) if (parts | length == 2) else '',
+               'separated': (parts | length == 2)
+             }) -%}
+          {% endif -%}
+          {% endfor -%}
+          {{ routes }}
+
     - name: Validate every vendor controller route the way the operator does
       ansible.builtin.assert:
         that:
-          - item.split('=') | length == 2
-          - (item.split('=', 1)[0] | trim) | length > 0
-          - (item.split('=', 1)[1] | trim) | length > 0
+          - item.separated
+          - item.backend | length > 0
+          - item.endpoint | length > 0
         fail_msg: >-
-          OSAC_VENDOR_CONTROLLERS entry '{{ item }}' is invalid. The operator
-          requires backend=endpoint with both sides non-empty and disables all
-          vendor provisioning when a pair is malformed; the Volume would then
-          never leave Progressing.
+          An OSAC_VENDOR_CONTROLLERS entry is invalid. The operator requires
+          backend=endpoint with both sides non-empty and disables all vendor
+          provisioning when a pair is malformed; the Volume would then never
+          leave Progressing.
         quiet: true
-      loop: >-
-        {{ _pure_operator_effective_vc.split(',') | map('trim')
-           | reject('equalto', '') | list }}
+      loop: "{{ _pure_operator_vc_routes }}"
+      loop_control:
+        label: "{{ item.backend | default('<unparsed>', true) }}"
 
     - name: Require a complete Pure vendor route
       ansible.builtin.assert:
         that:
           - >-
-            _pure_operator_effective_vc.split(',') | map('trim')
-            | select('match', '^pure=.+$') | list | length > 0
+            _pure_operator_vc_routes
+            | selectattr('backend', 'equalto', 'pure')
+            | rejectattr('endpoint', 'equalto', '')
+            | list | length > 0
         fail_msg: >-
-          OSAC_VENDOR_CONTROLLERS has no valid pure entry
-          ('{{ _pure_operator_effective_vc }}'). A bare 'pure' or an empty
-          'pure=' disables Pure volume provisioning.
+          OSAC_VENDOR_CONTROLLERS has no valid pure entry. A bare 'pure' or an
+          empty 'pure=' disables Pure volume provisioning. Registered backends:
+          {{ _pure_operator_vc_routes | map(attribute='backend')
+             | reject('equalto', '') | list | join(', ') | default('none', true) }}.
         quiet: true
 
     - name: Record whether the operator already registers the Pure route
@@ -285,6 +315,8 @@
         - pure_operator_configure | bool
         - not (_pure_operator_env_current | bool)
       block:
+        # no_log keeps the controller endpoints out of the task output; the
+        # command line would otherwise echo every backend address.
         - name: Set OSAC_VENDOR_CONTROLLERS on the operator
           ansible.builtin.command:
             cmd: >-
@@ -293,6 +325,7 @@
               OSAC_VENDOR_CONTROLLERS={{ _pure_operator_vendor_controllers }}
           register: _pure_operator_set_env
           changed_when: "'updated' in _pure_operator_set_env.stdout"
+          no_log: true
 
     # A previous run may have stopped right after `kubectl set env`, so the pod
     # template can already carry the desired route while the old pod still
@@ -548,11 +581,29 @@
              else ('Volume ' ~ pure_operator_volume_name ~ ' deleted; nothing
                    was provisioned in Realm ' ~ _pure_operator_realm ~ '.') }}
 
+    # The pre-run value names every vendor controller endpoint, so write the
+    # restore command to a file instead of echoing it into the play output.
+    - name: Save the pre-run OSAC_VENDOR_CONTROLLERS restore command
+      when: pure_operator_configure | bool
+      ansible.builtin.copy:
+        dest: "{{ pure_operator_restore_file }}"
+        mode: "0600"
+        content: >-
+          kubectl -n {{ _pure_operator_operator_namespace }}
+          set env deploy/{{ pure_operator_operator_deployment }}
+          OSAC_VENDOR_CONTROLLERS={{ _pure_operator_vc_entry.value | default('-') }}
+      no_log: true
+
     - name: Report the operator env value changed by this run
       when: pure_operator_configure | bool
       ansible.builtin.debug:
         msg:
-          - "Captured before the run (restore by hand if needed):"
-          - "OSAC_VENDOR_CONTROLLERS={{ _pure_operator_vc_entry.value | default('<unset>') }}"
+          - "OSAC_VENDOR_CONTROLLERS was changed by this run. Backends captured
+             before it: {{ ((_pure_operator_vc_entry.value | default('')).split(',')
+             | map('trim') | reject('equalto', '')
+             | map('regex_replace', '=.*$', '') | list | join(', '))
+             | default('<unset>', true) }}"
+          - "Restore command written to {{ pure_operator_restore_file }}
+             (contains endpoints; delete it when done)."
           - "OSAC_STORAGE_CONFIG_NAMESPACE={{ _pure_operator_config_namespace_current }}
              (not modified by this play)"

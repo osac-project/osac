@@ -111,6 +111,24 @@
       register: _pure_legacy_existing_secret
       no_log: true
 
+    # A tenant named "<other-tenant>-<backend-id>" resolves to the same Secret
+    # name as that other tenant's pre-rename allocation. Stop rather than
+    # adopting it: reusing that Realm, or overwriting the Secret below, would
+    # hand one tenant's storage credentials to another.
+    - name: Fail when the hub Secret belongs to a different tenant
+      when:
+        - _pure_existing_secret.resources | length > 0
+        - >-
+          (_pure_existing_secret.resources[0].metadata.labels['osac.openshift.io/tenant']
+           | default('')) != tenant_name
+      ansible.builtin.fail:
+        msg: >-
+          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
+          is labelled for tenant
+          '{{ _pure_existing_secret.resources[0].metadata.labels['osac.openshift.io/tenant'] | default('unknown') }}',
+          not '{{ tenant_name }}'. Refusing to reuse another tenant's Pure
+          allocation.
+
     - name: Adopt the backend-qualified allocation owned by this tenant and backend
       when:
         - _pure_existing_secret.resources | length == 0

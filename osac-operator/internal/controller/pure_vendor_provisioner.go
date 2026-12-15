@@ -112,6 +112,18 @@ type pureTenantConfig struct {
 	uidHash               string
 }
 
+// ValidateTenantConfig reads and validates the tenant's hub Secret without
+// contacting the vendor. The Volume controller calls it before it records a
+// create-intent checkpoint, so a tenant whose configuration is missing or
+// incomplete fails before that checkpoint exists. Errors carry
+// ErrPureTenantConfig so the caller classifies them as preflight failures.
+func (p *PureVendorProvisioner) ValidateTenantConfig(ctx context.Context, tenant string) error {
+	if _, err := p.readTenantConfig(ctx, tenant); err != nil {
+		return fmt.Errorf("%w: %w", ErrPureTenantConfig, err)
+	}
+	return nil
+}
+
 // CreateVolume provisions an NFS volume on the Pure FlashBlade. It reads the
 // per-tenant config from the hub Secret (including the per-tenant controller
 // endpoint), dials that controller, and issues a CSI CreateVolume with NFS

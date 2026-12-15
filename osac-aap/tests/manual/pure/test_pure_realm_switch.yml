@@ -532,10 +532,9 @@
                 | list | length > 0
             fail_msg: >-
               Expected CreateVolume for PVC-M in {{ pure_switch_ns_b }} to be
-              rejected because its StorageClass pins
-              {{ _pure_switch_tenants[1].endpoint }} (tenant B's Realm NFS
-              endpoint) while the controller is loaded with
-              {{ pure_switch_realm_a }}. Observed phase
+              rejected because its StorageClass pins tenant B's Realm NFS
+              endpoint ({{ pure_switch_realm_b }}) while the controller is
+              loaded with {{ pure_switch_realm_a }}. Observed phase
               '{{ _pure_switch_mismatch_pvc.resources[0].status.phase | default('unknown') }}'
               and messages {{ _pure_switch_mismatch_messages }}.
 

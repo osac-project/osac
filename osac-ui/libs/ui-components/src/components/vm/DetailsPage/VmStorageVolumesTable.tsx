@@ -48,7 +48,11 @@ const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) => {
     isLoading: isVolumesLoading,
     isPlaceholderData,
     error: volumesError,
-  } = useListResource(Volumes, { filter }, { enabled: ids.length > 0 });
+  } = useListResource(
+    Volumes,
+    { filter, limit: ids.length > 0 ? ids.length : undefined },
+    { enabled: ids.length > 0 },
+  );
 
   const { data: storageTierList } = useListResource(
     StorageTiers,
@@ -72,7 +76,11 @@ const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) => {
   const visibleVolumes = volumes.slice((currentPage - 1) * perPage, currentPage * perPage);
 
   const volumeDetailsLoading = isVolumesLoading || isPlaceholderData;
-  const missingVolume = !volumeDetailsLoading && ids.some((id) => !volumesById.has(id));
+  // A truncated response (server-side page cap) cannot prove a Volume is
+  // missing; only treat absent IDs as missing when the full set was returned.
+  const listTruncated = (volumeList?.size ?? 0) < (volumeList?.total ?? 0);
+  const missingVolume =
+    !volumeDetailsLoading && !listTruncated && ids.some((id) => !volumesById.has(id));
   const showWarning = Boolean(volumesError) || missingVolume;
 
   const columnLabels = useMemo(
@@ -99,7 +107,7 @@ const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) => {
             aria-label={t('Virtual machine volumes')}
             variant="compact"
             borders={false}
-            className="osac-vm-detail-table osac-vm-storage-volumes"
+            className="osac-vm-detail-table"
           >
             <Thead>
               <Tr>

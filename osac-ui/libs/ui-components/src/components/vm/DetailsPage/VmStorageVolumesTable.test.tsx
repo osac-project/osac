@@ -97,9 +97,30 @@ describe('VmStorageVolumesTable', () => {
 
     expect(await screen.findByText('10 GiB')).toBeInTheDocument();
     expect(onVolumeList).toHaveBeenCalledTimes(1);
-    const request = onVolumeList.mock.calls[0][0] as { filter?: string };
+    const request = onVolumeList.mock.calls[0][0] as { filter?: string; limit?: number };
     expect(request.filter).toBe('this.id in ["vol-1", "vol-2"]');
+    expect(request.limit).toBe(2);
     expect(onVolumeGet).not.toHaveBeenCalled();
+  });
+
+  it('does not warn when the volume list response is truncated', async () => {
+    renderWithProviders(
+      <VmStorageVolumesTable
+        volumes={[makeVolumeEntry('boot', 'vol-1'), makeVolumeEntry('disk-1', 'vol-2')]}
+      />,
+      {
+        transportOverrides: {
+          onVolumeList: vi.fn().mockResolvedValue({
+            items: [makeVolume({ id: 'vol-1', sizeGib: 10n })],
+            size: 1,
+            total: 2,
+          }),
+        },
+      },
+    );
+
+    expect(await screen.findByText('10 GiB')).toBeInTheDocument();
+    expect(screen.queryByText('Some volume details could not be loaded.')).not.toBeInTheDocument();
   });
 
   it('does not query Volumes when there are no status entries', () => {

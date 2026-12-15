@@ -29,6 +29,7 @@ tests/*
 !tests/integration/
 tests/integration/*
 !tests/integration/caas/
+tests/integration/caas/.tmp/
 tests/integration/caas/go.work.sum
 
 # Conformance suite image: setuptools reads the root build metadata and the

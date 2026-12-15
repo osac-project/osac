@@ -1464,6 +1464,8 @@ jobs:
         echo "--- generated image references ---"
         cat images.txt
 
+    # Resolves tags from the live registries after all pushes; see
+    # pin_image_digests for why this is release-time and serial.
     - name: Pin images to digests
       env:
         VERSION: ${{ needs.prepare.outputs.version }}

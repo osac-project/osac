@@ -69,6 +69,14 @@ def resolve_skopeo_digest(reference: str) -> str:
     raise ValueError(f"could not resolve {reference}: {last_error}")
 
 
+# Digest resolution is intentionally live and serial. images.txt is generated
+# from the rendered umbrella chart, so it carries tags only; the inventory also
+# includes upstream images (for example docker.io/envoyproxy/envoy) that OSAC
+# does not build, so there is no single build step to thread every digest from.
+# The step runs after all images are pushed and before upload, so a registry
+# failure fails the release instead of publishing unpinned references. The
+# bounded retry (3 attempts, 2s backoff) keeps the current ~10-image inventory
+# under a minute in the worst case; revisit if the inventory grows.
 def pin_image_digests(references: list[str], resolve: Callable[[str], str] = resolve_skopeo_digest) -> list[str]:
     """Replace tags with immutable digests while preserving existing digests."""
     pinned = set()

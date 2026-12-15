@@ -2,7 +2,9 @@ package bind
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -152,18 +154,25 @@ func (s *Server) SignedTransfer(ctx context.Context) ([]dns.RR, error) {
 	env, err := tr.In(m, s.addr)
 	if err != nil {
 		// Transfer.In returns directly when writing the request fails;
-		// its connection-closing reader has not started yet.
-		_ = conn.Close()
+		// its connection-closing reader has not started yet. The
+		// cancellation watcher may already have closed the connection.
+		if cerr := conn.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+			return nil, fmt.Errorf("transfer: %w (close: %v)", err, cerr)
+		}
 		return nil, err
 	}
 	var rrs []dns.RR
+	var streamErr error
 	for e := range env {
+		// The transfer can attach answers to an error envelope; keep
+		// them so callers can detect partial leaks, and drain the
+		// channel so the transfer worker finishes before returning.
 		rrs = append(rrs, e.RR...)
-		if e.Error != nil {
-			return rrs, fmt.Errorf("transfer: %w", e.Error)
+		if e.Error != nil && streamErr == nil {
+			streamErr = fmt.Errorf("transfer: %w", e.Error)
 		}
 	}
-	return rrs, nil
+	return rrs, streamErr
 }
 
 func timeoutFrom(ctx context.Context) time.Duration {

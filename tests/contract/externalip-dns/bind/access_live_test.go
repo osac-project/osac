@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"net"
 	"testing"
 	"time"
 
@@ -95,10 +97,14 @@ func TestZoneAccess(t *testing.T) {
 		t.Fatalf("wrong-key update did not reach the server: %v", err)
 	case err == nil && resp.Rcode == dns.RcodeSuccess:
 		t.Fatalf("wrong-key update accepted: %s", dns.RcodeToString[resp.Rcode])
+	case err == nil && resp.Rcode != dns.RcodeRefused && resp.Rcode != dns.RcodeNotAuth:
+		t.Fatalf("wrong-key update failed with %s, want an explicit refusal", dns.RcodeToString[resp.Rcode])
+	case err != nil && resp.Rcode == dns.RcodeSuccess:
+		t.Fatalf("wrong-key update verification failed on a success response: %v", err)
 	}
-	// err != nil with a response is the client's TSIG verification
-	// failure: the recognized rejection evidence. A refused response
-	// code with no error is equally valid.
+	// The recognized rejection evidence: an explicit REFUSED/NOTAUTH
+	// response, or a non-success response alongside the client's TSIG
+	// verification failure.
 
 	// Unsigned transfer must be rejected: any records returned, even
 	// alongside a trailing error, are a leak.
@@ -157,18 +163,23 @@ func rawTransfer(ctx context.Context, s *Server) ([]dns.RR, error) {
 	env, err := tr.In(m, s.Addr())
 	if err != nil {
 		// Transfer.In returns directly when writing the request fails;
-		// its connection-closing reader has not started yet.
-		_ = conn.Close()
+		// its connection-closing reader has not started yet. The
+		// cancellation watcher may already have closed the connection.
+		if cerr := conn.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+			return nil, fmt.Errorf("transfer error: %w (close: %v)", err, cerr)
+		}
 		return nil, err
 	}
 	var rrs []dns.RR
+	var streamErr error
 	for e := range env {
 		// The transfer can attach answers to an error envelope; keep
-		// them so callers can detect partial leaks.
+		// them so callers can detect partial leaks, and drain the
+		// channel so the transfer worker finishes before returning.
 		rrs = append(rrs, e.RR...)
-		if e.Error != nil {
-			return rrs, fmt.Errorf("transfer error: %w", e.Error)
+		if e.Error != nil && streamErr == nil {
+			streamErr = fmt.Errorf("transfer error: %w", e.Error)
 		}
 	}
-	return rrs, nil
+	return rrs, streamErr
 }

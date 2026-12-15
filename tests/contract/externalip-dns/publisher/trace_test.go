@@ -298,3 +298,40 @@ func TestForwardTransferExpiry(t *testing.T) {
 		t.Fatalf("abandonment not recorded: %v", got)
 	}
 }
+
+func TestForwardTransferCancellation(t *testing.T) {
+	// A consumer that never drains the forwarded channel, with the pass
+	// context canceled long before its deadline: forwarding must stop
+	// immediately, drain the producer and record the abandonment.
+	rr, err := dns.NewRR("record." + pinZone + ". 60 IN A 192.0.2.1")
+	if err != nil {
+		t.Fatalf("parse RR: %v", err)
+	}
+	env := make(chan *dns.Envelope, 1)
+	env <- &dns.Envelope{RR: []dns.RR{rr}}
+	close(env)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	tr := NewTrace("unused", testKey())
+	tr.BeginPass(ctx, time.Now().Add(5*time.Second))
+	out := make(chan *dns.Envelope)
+	done := make(chan struct{})
+	go func() {
+		tr.forwardTransfer(env, out)
+		close(done)
+	}()
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("forwarding outlived the canceled pass")
+	}
+	// The producer side must be drained so JoinTransfers cannot block.
+	if _, open := <-env; open {
+		t.Fatal("source channel not drained after cancellation")
+	}
+	if got := tr.TransferErrors(); len(got) == 0 || !strings.Contains(got[0].Error(), "canceled") {
+		t.Fatalf("cancellation abandonment not recorded: %v", got)
+	}
+}

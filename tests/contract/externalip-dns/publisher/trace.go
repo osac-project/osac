@@ -2,7 +2,6 @@ package publisher
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -214,21 +213,25 @@ func (t *Trace) IncomeTransfer(m *dns.Msg, a string) (chan *dns.Envelope, error)
 }
 
 // forwardTransfer relays the envelope stream to the consumer, recording
-// stream errors, and gives up forwarding once the pass deadline passes:
-// the source is then drained so no upstream worker is left writing.
+// stream errors, and gives up forwarding once the pass context ends —
+// deadline or cancellation alike: the source is then drained so no
+// upstream worker is left writing and JoinTransfers cannot block past
+// cancellation.
 func (t *Trace) forwardTransfer(env <-chan *dns.Envelope, out chan<- *dns.Envelope) {
 	defer close(out)
-	deadline := t.currentDeadline()
+	passCtx, deadline := t.currentPass()
+	ctx, cancel := context.WithDeadline(passCtx, deadline)
+	defer cancel()
 	for e := range env {
 		if e.Error != nil {
 			t.recordTransferError(e.Error)
 		}
 		select {
 		case out <- e:
-		case <-time.After(time.Until(deadline)):
+		case <-ctx.Done():
 			for range env {
 			}
-			t.recordTransferError(errors.New("transfer forwarding abandoned: pass deadline exceeded"))
+			t.recordTransferError(fmt.Errorf("transfer forwarding abandoned: %w", ctx.Err()))
 			return
 		}
 	}

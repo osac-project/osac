@@ -176,9 +176,17 @@ func TestAwaitCancellation(t *testing.T) {
 			t.Errorf("canceled wait missing from elapsed time: %s", diag.Elapsed)
 		}
 	}()
-	// Let the first pass complete, advance fake time while the loop
-	// waits, then cancel so the canceled wait is counted.
-	time.Sleep(10 * time.Millisecond)
+	// Wait until Await has registered its interval timer — the first
+	// pass is done and the loop is in its wait — before advancing fake
+	// time and canceling, so the elapsed time is deterministic.
+	for clock.pendingTimers() == 0 {
+		select {
+		case <-done:
+			t.Fatal("Await ended before its wait started")
+		default:
+			time.Sleep(time.Millisecond)
+		}
+	}
 	clock.Advance(200 * time.Millisecond)
 	cancel()
 	<-done

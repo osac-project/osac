@@ -28,7 +28,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
-	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
+	"github.com/osac-project/osac/osac-operator/internal/controller/clusterworker"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -46,14 +46,14 @@ var _ = Describe("BareMetalWorker tenant safety", Label("baremetalworker"), func
 		fc  *workerFulfillmentStub
 		ign *workerIgnitionEndpoint
 
-		r *baremetalworker.Reconciler
+		r *clusterworker.Reconciler
 	)
 	BeforeEach(func() {
 		fc = newWorkerFulfillmentStub()
 		ign = newWorkerIgnitionEndpoint()
 
-		r = baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), events.NewFakeRecorder(20), testNamespace)
+		r = clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), events.NewFakeRecorder(20), testNamespace)
 		fc.AddCluster(privatev1.Cluster_builder{
 			Id:       clusterID,
 			Metadata: privatev1.Metadata_builder{Tenant: tenant}.Build(),

@@ -1,5 +1,5 @@
 # Leave the HostedCluster, guest credentials and ManagedCluster in place while
-# CAP-Agent unbinds Agents. The baremetalworker controller only deletes each
+# CAP-Agent unbinds Agents. The clusterworker controller only deletes each
 # worker BMI after its Agent has unbound. Skip drain only on terminal cluster
 # deletion; CAPI still waits for volume detach and its pre-terminate hook.
 - name: Set hosted control-plane namespace
@@ -110,7 +110,7 @@
   retries: 210
   delay: 10
 
-- name: Wait for baremetalworker to finish deleting workers
+- name: Wait for clusterworker to finish deleting workers
   kubernetes.core.k8s_info:
     api_version: osac.openshift.io/v1alpha1
     kind: ClusterOrder

@@ -24,12 +24,12 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
+	"github.com/osac-project/osac/osac-operator/internal/controller/clusterworker"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
 // workerFulfillmentStub is an in-memory, call-recording implementation of
-// baremetalworker.FulfillmentClient for tests. All methods are safe for concurrent use.
+// clusterworker.FulfillmentClient for tests. All methods are safe for concurrent use.
 type workerFulfillmentStub struct {
 	mu              sync.Mutex
 	bmis            map[string]*privatev1.BareMetalInstance
@@ -56,7 +56,7 @@ type workerFulfillmentStub struct {
 	getInstanceTypeCalls   []string
 }
 
-var _ baremetalworker.FulfillmentClient = (*workerFulfillmentStub)(nil)
+var _ clusterworker.FulfillmentClient = (*workerFulfillmentStub)(nil)
 
 // newWorkerFulfillmentStub returns isolated responses for one test. This double
 // exists only in the controller test binary; it does not establish the real

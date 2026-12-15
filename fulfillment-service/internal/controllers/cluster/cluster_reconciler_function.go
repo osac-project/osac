@@ -779,7 +779,7 @@ func (t *task) delete(ctx context.Context) (err error) {
 		return
 	}
 	// Kubernetes deletion is asynchronous when the ClusterOrder has finalizers. Keep
-	// the authoritative Cluster record until the baremetalworker has verified
+	// the authoritative Cluster record until the clusterworker has verified
 	// ownership and removed its workers. The ClusterOrder feedback controller
 	// signals us when its last finalizer is removed; a periodic sync also retries.
 	remaining, err := t.getKubeObject(ctx)

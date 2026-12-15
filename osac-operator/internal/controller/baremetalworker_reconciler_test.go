@@ -34,7 +34,7 @@ import (
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/assistedservice"
-	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
+	"github.com/osac-project/osac/osac-operator/internal/controller/clusterworker"
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
@@ -65,12 +65,12 @@ func newInstanceType(name string, fabricPort string, extraPorts ...*privatev1.Ba
 	}.Build()
 }
 
-var _ = Describe("BareMetalWorkerReconciler ensureInfraEnv", Label("baremetalworker"), func() {
+var _ = Describe("ClusterWorkerReconciler ensureInfraEnv", Label("baremetalworker"), func() {
 	var (
 		fc  *workerFulfillmentStub
 		ign *workerIgnitionEndpoint
 		rec *events.FakeRecorder
-		r   *baremetalworker.Reconciler
+		r   *clusterworker.Reconciler
 	)
 
 	BeforeEach(func() {
@@ -78,8 +78,8 @@ var _ = Describe("BareMetalWorkerReconciler ensureInfraEnv", Label("baremetalwor
 		fc = newWorkerFulfillmentStub()
 		ign = newWorkerIgnitionEndpoint()
 		rec = events.NewFakeRecorder(10)
-		r = baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), rec, testNamespace)
+		r = clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), rec, testNamespace)
 	})
 
 	AfterEach(func() { ign.Close() })
@@ -421,13 +421,13 @@ var _ = Describe("BareMetalWorkerReconciler ensureInfraEnv", Label("baremetalwor
 	})
 })
 
-var _ = Describe("BareMetalWorkerReconciler direct shared worker template", Label("baremetalworker"), func() {
+var _ = Describe("ClusterWorkerReconciler direct shared worker template", Label("baremetalworker"), func() {
 	var (
 		fc *workerFulfillmentStub
 
 		ign *workerIgnitionEndpoint
 		rec *events.FakeRecorder
-		r   *baremetalworker.Reconciler
+		r   *clusterworker.Reconciler
 	)
 
 	BeforeEach(func() {
@@ -435,8 +435,8 @@ var _ = Describe("BareMetalWorkerReconciler direct shared worker template", Labe
 
 		ign = newWorkerIgnitionEndpoint()
 		rec = events.NewFakeRecorder(10)
-		r = baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), rec, testNamespace)
+		r = clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), rec, testNamespace)
 	})
 
 	AfterEach(func() { ign.Close() })
@@ -573,7 +573,7 @@ var _ = Describe("BareMetalWorkerReconciler direct shared worker template", Labe
 	})
 })
 
-var _ = Describe("BareMetalWorkerReconciler resolveDiskImage", Label("baremetalworker"), func() {
+var _ = Describe("ClusterWorkerReconciler resolveDiskImage", Label("baremetalworker"), func() {
 	const (
 		clusterUUID    = "resolve-cluster-uuid"
 		cvID           = "4.18.0"
@@ -585,7 +585,7 @@ var _ = Describe("BareMetalWorkerReconciler resolveDiskImage", Label("baremetalw
 		fc  *workerFulfillmentStub
 		ign *workerIgnitionEndpoint
 		rec *events.FakeRecorder
-		r   *baremetalworker.Reconciler
+		r   *clusterworker.Reconciler
 	)
 
 	BeforeEach(func() {
@@ -593,8 +593,8 @@ var _ = Describe("BareMetalWorkerReconciler resolveDiskImage", Label("baremetalw
 		fc = newWorkerFulfillmentStub()
 		ign = newWorkerIgnitionEndpoint()
 		rec = events.NewFakeRecorder(10)
-		r = baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), rec, testNamespace)
+		r = clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), rec, testNamespace)
 	})
 
 	AfterEach(func() { ign.Close() })
@@ -802,7 +802,7 @@ var _ = Describe("BareMetalWorkerReconciler resolveDiskImage", Label("baremetalw
 	})
 })
 
-var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalworker"), func() {
+var _ = Describe("ClusterWorkerReconciler reconcileWorkers", Label("baremetalworker"), func() {
 	const (
 		clusterUUID    = "workers-cluster-uuid"
 		cvID           = "4.18.0"
@@ -814,7 +814,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		fc  *workerFulfillmentStub
 		ign *workerIgnitionEndpoint
 		rec *events.FakeRecorder
-		r   *baremetalworker.Reconciler
+		r   *clusterworker.Reconciler
 	)
 
 	BeforeEach(func() {
@@ -822,8 +822,8 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 		fc = newWorkerFulfillmentStub()
 		ign = newWorkerIgnitionEndpoint()
 		rec = events.NewFakeRecorder(10)
-		r = baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), rec, testNamespace)
+		r = clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), rec, testNamespace)
 	})
 
 	AfterEach(func() { ign.Close() })
@@ -1446,7 +1446,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileWorkers", Label("baremetalw
 	})
 })
 
-var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalworker"), func() {
+var _ = Describe("ClusterWorkerReconciler reconcileAgent", Label("baremetalworker"), func() {
 	const (
 		clusterUUID    = "correlate-cluster-uuid"
 		cvID           = "4.18.0"
@@ -1458,7 +1458,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		fc  *workerFulfillmentStub
 		ign *workerIgnitionEndpoint
 		rec *events.FakeRecorder
-		r   *baremetalworker.Reconciler
+		r   *clusterworker.Reconciler
 	)
 
 	BeforeEach(func() {
@@ -1466,8 +1466,8 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 		fc = newWorkerFulfillmentStub()
 		ign = newWorkerIgnitionEndpoint()
 		rec = events.NewFakeRecorder(10)
-		r = baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), rec, testNamespace)
+		r = clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), rec, testNamespace)
 	})
 
 	AfterEach(func() { ign.Close() })
@@ -2139,7 +2139,7 @@ var _ = Describe("BareMetalWorkerReconciler reconcileAgent", Label("baremetalwor
 	})
 })
 
-var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker"), func() {
+var _ = Describe("ClusterWorkerReconciler workerRetry", Label("baremetalworker"), func() {
 	const (
 		clusterUUID    = "retry-cluster-uuid"
 		cvID           = "4.18.0"
@@ -2151,7 +2151,7 @@ var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker
 		fc  *workerFulfillmentStub
 		ign *workerIgnitionEndpoint
 		rec *events.FakeRecorder
-		r   *baremetalworker.Reconciler
+		r   *clusterworker.Reconciler
 	)
 
 	BeforeEach(func() {
@@ -2159,8 +2159,8 @@ var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker
 		fc = newWorkerFulfillmentStub()
 		ign = newWorkerIgnitionEndpoint()
 		rec = events.NewFakeRecorder(20)
-		r = baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), rec, testNamespace)
+		r = clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), rec, testNamespace)
 	})
 
 	AfterEach(func() { ign.Close() })
@@ -2429,7 +2429,7 @@ var _ = Describe("BareMetalWorkerReconciler workerRetry", Label("baremetalworker
 	})
 })
 
-var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"), func() {
+var _ = Describe("ClusterWorkerReconciler scale-up", Label("baremetalworker"), func() {
 	const (
 		clusterUUID    = "scaleup-cluster-uuid"
 		cvID           = "4.18.0"
@@ -2441,7 +2441,7 @@ var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"),
 		fc  *workerFulfillmentStub
 		ign *workerIgnitionEndpoint
 		rec *events.FakeRecorder
-		r   *baremetalworker.Reconciler
+		r   *clusterworker.Reconciler
 	)
 
 	BeforeEach(func() {
@@ -2449,8 +2449,8 @@ var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"),
 		fc = newWorkerFulfillmentStub()
 		ign = newWorkerIgnitionEndpoint()
 		rec = events.NewFakeRecorder(20)
-		r = baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), rec, testNamespace)
+		r = clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), rec, testNamespace)
 	})
 
 	AfterEach(func() { ign.Close() })
@@ -2739,7 +2739,7 @@ var _ = Describe("BareMetalWorkerReconciler scale-up", Label("baremetalworker"),
 	})
 })
 
-var _ = Describe("BareMetalWorkerReconciler stale ignition", Label("baremetalworker"), func() {
+var _ = Describe("ClusterWorkerReconciler stale ignition", Label("baremetalworker"), func() {
 	const (
 		clusterUUID    = "stale-cluster-uuid"
 		cvID           = "4.18.0"
@@ -2751,7 +2751,7 @@ var _ = Describe("BareMetalWorkerReconciler stale ignition", Label("baremetalwor
 		fc  *workerFulfillmentStub
 		ign *workerIgnitionEndpoint
 		rec *events.FakeRecorder
-		r   *baremetalworker.Reconciler
+		r   *clusterworker.Reconciler
 	)
 
 	BeforeEach(func() {
@@ -2759,8 +2759,8 @@ var _ = Describe("BareMetalWorkerReconciler stale ignition", Label("baremetalwor
 		fc = newWorkerFulfillmentStub()
 		ign = newWorkerIgnitionEndpoint()
 		rec = events.NewFakeRecorder(20)
-		r = baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), rec, testNamespace)
+		r = clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), rec, testNamespace)
 	})
 
 	AfterEach(func() { ign.Close() })
@@ -3035,7 +3035,7 @@ var _ = Describe("BareMetalWorkerReconciler stale ignition", Label("baremetalwor
 	})
 })
 
-var _ = Describe("BareMetalWorkerReconciler scale-down", Label("baremetalworker"), func() {
+var _ = Describe("ClusterWorkerReconciler scale-down", Label("baremetalworker"), func() {
 	const (
 		clusterUUID    = "scaledown-cluster-uuid"
 		cvID           = "4.18.0"
@@ -3047,7 +3047,7 @@ var _ = Describe("BareMetalWorkerReconciler scale-down", Label("baremetalworker"
 		fc  *workerFulfillmentStub
 		ign *workerIgnitionEndpoint
 		rec *events.FakeRecorder
-		r   *baremetalworker.Reconciler
+		r   *clusterworker.Reconciler
 	)
 
 	BeforeEach(func() {
@@ -3055,8 +3055,8 @@ var _ = Describe("BareMetalWorkerReconciler scale-down", Label("baremetalworker"
 		fc = newWorkerFulfillmentStub()
 		ign = newWorkerIgnitionEndpoint()
 		rec = events.NewFakeRecorder(20)
-		r = baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), rec, testNamespace)
+		r = clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), rec, testNamespace)
 	})
 
 	AfterEach(func() { ign.Close() })
@@ -3464,7 +3464,7 @@ var _ = Describe("BareMetalWorkerReconciler scale-down", Label("baremetalworker"
 	})
 })
 
-var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalworker"), func() {
+var _ = Describe("ClusterWorkerReconciler cluster deletion", Label("baremetalworker"), func() {
 	const (
 		clusterUUID       = "deletion-cluster-uuid"
 		cvID              = "4.18.0"
@@ -3477,7 +3477,7 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 		fc  *workerFulfillmentStub
 		ign *workerIgnitionEndpoint
 		rec *events.FakeRecorder
-		r   *baremetalworker.Reconciler
+		r   *clusterworker.Reconciler
 	)
 
 	BeforeEach(func() {
@@ -3485,8 +3485,8 @@ var _ = Describe("BareMetalWorkerReconciler cluster deletion", Label("baremetalw
 		fc = newWorkerFulfillmentStub()
 		ign = newWorkerIgnitionEndpoint()
 		rec = events.NewFakeRecorder(20)
-		r = baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), rec, testNamespace)
+		r = clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), rec, testNamespace)
 	})
 
 	AfterEach(func() { ign.Close() })

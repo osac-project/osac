@@ -13,7 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
+	"github.com/osac-project/osac/osac-operator/internal/controller/clusterworker"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -55,7 +55,7 @@ func (c *cleanupAgentFaultClient) Delete(ctx context.Context, obj client.Object,
 // Faults belong to the test, not the production transport. Different IDs on
 // repeated requests also ensure fake name uniqueness is not just ID equality.
 type lostWorkerResponseClient struct {
-	baremetalworker.FulfillmentClient
+	clusterworker.FulfillmentClient
 	lost       bool
 	successful int
 }
@@ -78,7 +78,7 @@ func (f *lostWorkerResponseClient) CreateBareMetalInstance(ctx context.Context, 
 // Simulates an omitted first List followed by the AlreadyExists re-list. The
 // invalid candidates need not be representable by a healthy unique-name store.
 type workerRelistClient struct {
-	baremetalworker.FulfillmentClient
+	clusterworker.FulfillmentClient
 	candidates       []*privatev1.BareMetalInstance
 	visibleInitially bool
 	lists            int

@@ -100,7 +100,7 @@ var _ = Describe("ClusterOrder worker status contract", func() {
 			key = types.NamespacedName{Name: "ws-preserve", Namespace: "default"}
 			Expect(k8sClient.Create(ctx, newClusterOrder(key.Name))).To(Succeed())
 
-			// Simulate the BareMetalWorkerReconciler writing Workers[].
+			// Simulate the ClusterWorkerReconciler writing Workers[].
 			co := &v1alpha1.ClusterOrder{}
 			Expect(k8sClient.Get(ctx, key, co)).To(Succeed())
 			now := metav1.Now()

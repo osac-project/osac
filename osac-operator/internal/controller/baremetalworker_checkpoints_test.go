@@ -13,7 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	api "github.com/osac-project/osac/osac-operator/api/v1alpha1"
-	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
+	"github.com/osac-project/osac/osac-operator/internal/controller/clusterworker"
 )
 
 // driveWorkerCheckpoints migrates legacy stage fixtures to explicit, finite
@@ -21,7 +21,7 @@ import (
 // and dependency/backoff results are returned to the case unchanged. Every
 // checkpoint must persist progress, and each call may create at most one BMI.
 // R01 boundary specs call Reconcile directly to assert intermediate states.
-func driveWorkerCheckpoints(r *baremetalworker.Reconciler, fc *workerFulfillmentStub, req reconcile.Request) (reconcile.Result, error) {
+func driveWorkerCheckpoints(r *clusterworker.Reconciler, fc *workerFulfillmentStub, req reconcile.Request) (reconcile.Result, error) {
 	GinkgoHelper()
 	before := &api.ClusterOrder{}
 	if err := k8sClient.Get(ctx, req.NamespacedName, before); err != nil {

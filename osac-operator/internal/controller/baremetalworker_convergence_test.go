@@ -29,7 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	api "github.com/osac-project/osac/osac-operator/api/v1alpha1"
-	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
+	"github.com/osac-project/osac/osac-operator/internal/controller/clusterworker"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -182,13 +182,13 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 	const tenant = "unified-tenant"
 	var co *api.ClusterOrder
 	var fc *workerFulfillmentStub
-	var provider baremetalworker.FulfillmentClient
+	var provider clusterworker.FulfillmentClient
 	var ignition *workerIgnitionEndpoint
-	var r *baremetalworker.Reconciler
+	var r *clusterworker.Reconciler
 
 	var recorder *events.FakeRecorder
-	buildReconciler := func(c client.Client) *baremetalworker.Reconciler {
-		return baremetalworker.NewReconciler(c, k8sClient, scheme.Scheme, provider, baremetalworker.NewIgnitionFetcher(nil), recorder, testNamespace)
+	buildReconciler := func(c client.Client) *clusterworker.Reconciler {
+		return clusterworker.NewReconciler(c, k8sClient, scheme.Scheme, provider, clusterworker.NewIgnitionFetcher(nil), recorder, testNamespace)
 	}
 	BeforeEach(func() {
 		name := "unified-" + uuid.NewString()
@@ -1079,7 +1079,7 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		case "List":
 			fc.SetListError(status.Error(codes.Internal, "List outage"))
 		case "Unavailable":
-			fc.SetListError(baremetalworker.ErrFulfillmentServiceUnavailable)
+			fc.SetListError(clusterworker.ErrFulfillmentServiceUnavailable)
 		}
 		result, err := run()
 		if failure == "Unavailable" {
@@ -1140,7 +1140,7 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		// bounded unavailable delay and retains the recorded incarnation.
 		fc.SetListEmptyOnce()
 		fc.SetGetError(workerA.BareMetalInstance.ID, fmt.Errorf("%w: %w",
-			baremetalworker.ErrFulfillmentServiceUnavailable, status.Error(codes.Unavailable, "R08 outage")))
+			clusterworker.ErrFulfillmentServiceUnavailable, status.Error(codes.Unavailable, "R08 outage")))
 		result, err := reconcileOrder(co)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.RequeueAfter).To(Equal(5 * time.Minute))
@@ -2004,7 +2004,7 @@ var _ = Describe("Unified worker reconciliation", Label("baremetalworker"), func
 		Expect(before.Status.Workers).To(HaveLen(1))
 
 		// A List outage is unknown, not absence: no fabricated zero summary.
-		fc.SetListError(fmt.Errorf("%w: %w", baremetalworker.ErrFulfillmentServiceUnavailable,
+		fc.SetListError(fmt.Errorf("%w: %w", clusterworker.ErrFulfillmentServiceUnavailable,
 			status.Error(codes.Unavailable, "R10 provider outage")))
 		result, err := run()
 		Expect(err).NotTo(HaveOccurred())

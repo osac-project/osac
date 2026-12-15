@@ -67,7 +67,7 @@ import (
 	v1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/helpers"
 	"github.com/osac-project/osac/osac-operator/internal/controller"
-	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
+	"github.com/osac-project/osac/osac-operator/internal/controller/clusterworker"
 	"github.com/osac-project/osac/osac-operator/internal/networktask"
 	"github.com/osac-project/osac/osac-operator/pkg/aap"
 	"github.com/osac-project/osac/osac-operator/pkg/provisioning"
@@ -393,7 +393,7 @@ func targetClusterFromManager(mgr mcmanager.Manager) multicluster.ClusterName {
 
 // newDiscoveryIgnitionFetcher verifies Assisted Service URLs with system roots and,
 // when configured, the OpenShift ingress CA used for the re-encrypt Route.
-func newDiscoveryIgnitionFetcher(reader client.Reader) (baremetalworker.IgnitionFetcher, error) {
+func newDiscoveryIgnitionFetcher(reader client.Reader) (clusterworker.IgnitionFetcher, error) {
 	roots, err := newIgnitionTrustRootCAs(reader)
 	if err != nil {
 		return nil, err
@@ -452,13 +452,13 @@ func newManagementTrustRootCAs(reader client.Reader) (*x509.CertPool, error) {
 	return roots, nil
 }
 
-func newDiscoveryIgnitionFetcherWithRoots(roots *x509.CertPool) (baremetalworker.IgnitionFetcher, error) {
+func newDiscoveryIgnitionFetcherWithRoots(roots *x509.CertPool) (clusterworker.IgnitionFetcher, error) {
 	if roots == nil {
-		return baremetalworker.NewIgnitionFetcher(nil), nil
+		return clusterworker.NewIgnitionFetcher(nil), nil
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{RootCAs: roots}
-	return baremetalworker.NewIgnitionFetcher(&http.Client{Transport: transport}), nil
+	return clusterworker.NewIgnitionFetcher(&http.Client{Transport: transport}), nil
 }
 
 // setupClusterControllers registers the ClusterOrder controller and, when grpcConn is set,
@@ -538,11 +538,11 @@ func setupClusterControllers(
 ) error {
 	localMgr := mgr.GetLocalManager()
 
-	// BareMetalWorkerReconciler watches the same ClusterOrders and manages bare-metal worker
+	// ClusterWorkerReconciler watches the same ClusterOrders and manages bare-metal worker
 	// provisioning (currently: ensure the cluster InfraEnv + fetch discovery ignition).
-	var bmwFulfillment baremetalworker.FulfillmentClient
+	var workerFulfillment clusterworker.FulfillmentClient
 	if grpcConn != nil {
-		bmwFulfillment = baremetalworker.NewFulfillmentClientFromConn(grpcConn)
+		workerFulfillment = clusterworker.NewFulfillmentClientFromConn(grpcConn)
 	}
 	ignitionRoots, err := newIgnitionTrustRootCAs(localMgr.GetAPIReader())
 	if err != nil {
@@ -559,22 +559,22 @@ func setupClusterControllers(
 	if err != nil {
 		return err
 	}
-	baremetalworkerReconciler := baremetalworker.NewReconciler(
+	workerReconciler := clusterworker.NewReconciler(
 		localMgr.GetClient(), localMgr.GetAPIReader(), localMgr.GetScheme(),
-		bmwFulfillment,
+		workerFulfillment,
 		ignitionFetcher,
 		localMgr.GetEventRecorder("baremetalworker"),
 		os.Getenv(envClusterOrderNamespace),
 	)
-	baremetalworkerReconciler.NetworkingProvisioningEnabled = networkingProvisioningEnabled()
+	workerReconciler.NetworkingProvisioningEnabled = networkingProvisioningEnabled()
 	// The MAC-driven worker NMStateConfig producer is not part of this change
 	// yet; keep the approval gate off until it ships.
-	baremetalworkerReconciler.SetWorkerNetworkConfigGate(false)
-	baremetalworkerReconciler.SetNetworkingNamespace(os.Getenv(envNetworkingNamespace))
+	workerReconciler.SetWorkerNetworkConfigGate(false)
+	workerReconciler.SetNetworkingNamespace(os.Getenv(envNetworkingNamespace))
 	if grpcConn != nil {
-		baremetalworkerReconciler.SetSecretsClient(privatev1.NewSecretsClient(grpcConn))
+		workerReconciler.SetSecretsClient(privatev1.NewSecretsClient(grpcConn))
 	}
-	if err := baremetalworkerReconciler.SetupWithManager(mgr); err != nil {
+	if err := workerReconciler.SetupWithManager(mgr); err != nil {
 		return err
 	}
 

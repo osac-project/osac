@@ -128,8 +128,8 @@ go test ./internal/controller -count=1 -ginkgo.label-filter=baremetalworker
 These focused pure-helper checks do not replace controller Envtest:
 
 ```bash
-go test ./internal/controller/baremetalworker -count=1
-go test -race ./internal/controller/baremetalworker -count=1
+go test ./internal/controller/clusterworker -count=1
+go test -race ./internal/controller/clusterworker -count=1
 ```
 
 Local doubles and Kind worker RBAC checks do not establish real Fulfillment/

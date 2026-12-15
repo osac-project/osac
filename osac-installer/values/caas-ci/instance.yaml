@@ -200,8 +200,8 @@ preflight:
 # --- Bare Metal Fulfillment Operator ---
 # BMaaS is enabled; the BMF operator manages virtual BareMetalHost resources
 # created by osac-test-infra setup-virtual-bmh.sh in the host-inventory
-# namespace.  The operator allocates BMHs from the pool when the
-# baremetalworker controller creates BareMetalInstance CRs.
+# namespace. The operator allocates BMHs for workers provisioned by the
+# clusterworker controller through the private Fulfillment API.
 bmf:
   image:
     repository: ghcr.io/osac-project/bare-metal-fulfillment-operator

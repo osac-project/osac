@@ -413,7 +413,7 @@ func (r *ClusterOrderReconciler) patchStatusWithRetry(ctx context.Context, key c
 		latest.Status.ConsoleURL = computed.ConsoleURL
 		latest.Status.APIDNSRecordsPublishedTime = computed.APIDNSRecordsPublishedTime
 		latest.Status.IngressDNSBaseDomain = computed.IngressDNSBaseDomain
-		// Workers[] and its aggregate counts are owned by the BareMetalWorkerReconciler.
+		// Workers[] and its aggregate counts are owned by the ClusterWorkerReconciler.
 		// Leave them from the fresh read so a concurrent worker status update is preserved.
 		for _, c := range computed.Conditions {
 			if c.Type == v1alpha1.ConditionFulfillmentServiceUnavailable {

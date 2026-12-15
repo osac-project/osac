@@ -29,7 +29,7 @@ import (
 
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	"github.com/osac-project/osac/osac-operator/internal/controller/assistedservice"
-	"github.com/osac-project/osac/osac-operator/internal/controller/baremetalworker"
+	"github.com/osac-project/osac/osac-operator/internal/controller/clusterworker"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
@@ -91,8 +91,8 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 		)
 
 		rec := events.NewFakeRecorder(20)
-		r := baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), rec, testNamespace)
+		r := clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), rec, testNamespace)
 
 		// Preload the disk-image chain (Cluster -> ClusterVersion -> DiskImage) and the instance type
 		// carrying a fabric-role port, so the reconciler can resolve everything a BMI create needs.
@@ -286,8 +286,8 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 		)
 
 		rec := events.NewFakeRecorder(10)
-		r := baremetalworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
-			fc, baremetalworker.NewIgnitionFetcher(nil), rec, testNamespace)
+		r := clusterworker.NewReconciler(k8sClient, k8sClient, scheme.Scheme,
+			fc, clusterworker.NewIgnitionFetcher(nil), rec, testNamespace)
 
 		fc.AddCluster(privatev1.Cluster_builder{
 			Id:       clusterUUID,
@@ -317,7 +317,7 @@ var _ = Describe("Bare-metal worker provisioning", Label("baremetalworker"), fun
 				Namespace:   testNamespace,
 				Labels:      map[string]string{clusterIDLabel: clusterUUID},
 				Annotations: map[string]string{"osac.openshift.io/tenant": "tenant1"},
-				Finalizers:  []string{"baremetalworker.osac.openshift.io/finalizer"},
+				Finalizers:  []string{"clusterworker.osac.openshift.io/finalizer"},
 			},
 			Spec: osacv1alpha1.ClusterOrderSpec{
 				TemplateID: "test",

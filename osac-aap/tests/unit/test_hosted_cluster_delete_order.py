@@ -18,7 +18,7 @@ def test_worker_teardown_precedes_hosted_cluster_removal() -> None:
     names = (
         "Delete NodePool resources",
         "Wait for NodePool resources to finish deleting",
-        "Wait for baremetalworker to finish deleting workers",
+        "Wait for clusterworker to finish deleting workers",
         "Delete HostedCluster resource",
         "Wait for HostedCluster to finish deleting",
     )
@@ -57,7 +57,7 @@ def test_hosted_cluster_removal_waits_only_for_worker_finalizer(
     resources: list[dict[str, dict[str, list[str]]]], should_proceed: bool
 ) -> None:
     tasks = yaml.safe_load(DELETE_TASKS.read_text())
-    wait = next(task for task in tasks if task["name"] == "Wait for baremetalworker to finish deleting workers")
+    wait = next(task for task in tasks if task["name"] == "Wait for clusterworker to finish deleting workers")
     condition = Environment(undefined=StrictUndefined).compile_expression(wait["until"])
     assert condition(worker_clusterorder={"resources": resources}) is should_proceed
 
@@ -152,7 +152,7 @@ def test_skip_drain_preserves_teardown_and_is_delete_only() -> None:
         < tasks["List cluster Machines after NodePool deletion"][0]
         < tasks["Skip drain for cluster Machines after NodePool deletion"][0]
         < tasks["Wait for NodePool resources to finish deleting"][0]
-        < tasks["Wait for baremetalworker to finish deleting workers"][0]
+        < tasks["Wait for clusterworker to finish deleting workers"][0]
         < tasks["Delete HostedCluster resource"][0]
     )
     for phase in ("before", "after"):

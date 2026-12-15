@@ -467,7 +467,7 @@ type ClusterOrderStatus struct {
 	// requested bare-metal node sets. It reports the requested capacity even before
 	// any reservation or backing instance exists, and is independent of the length
 	// of status.workers.
-	// Populated by the BareMetalWorkerReconciler.
+	// Populated by the ClusterWorkerReconciler.
 	// +kubebuilder:validation:Optional
 	DesiredWorkers *int32 `json:"desiredWorkers,omitempty"`
 
@@ -475,18 +475,18 @@ type ClusterOrderStatus struct {
 	// verified BareMetalInstance identity in an active phase (Provisioning,
 	// WaitingForAgent, Binding, or Ready). Identity-less reservations, Failed,
 	// retiring, surplus, and non-bare-metal entries are excluded.
-	// Populated by the BareMetalWorkerReconciler.
+	// Populated by the ClusterWorkerReconciler.
 	// +kubebuilder:validation:Optional
 	CurrentWorkers *int32 `json:"currentWorkers,omitempty"`
 
 	// ReadyWorkers is the subset of CurrentWorkers in the Ready phase, limited to
 	// the requested node-set membership.
-	// Populated by the BareMetalWorkerReconciler.
+	// Populated by the ClusterWorkerReconciler.
 	// +kubebuilder:validation:Optional
 	ReadyWorkers *int32 `json:"readyWorkers,omitempty"`
 
 	// Workers holds per-worker lifecycle state for CaaS-managed worker resources.
-	// Populated by and owned by the BareMetalWorkerReconciler, which also owns the
+	// Populated by and owned by the ClusterWorkerReconciler, which also owns the
 	// aggregate counts above.
 	// +kubebuilder:validation:Optional
 	// +listType=map

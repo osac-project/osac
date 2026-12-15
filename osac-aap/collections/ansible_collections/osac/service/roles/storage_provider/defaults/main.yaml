@@ -83,7 +83,7 @@ storage_provider_guest_native_providers:
   - lvms
 # Providers the vmaas target can create and tear down StorageClasses for. On
 # vmaas, ensure_storage_class and teardown_cluster_storage fail for any other
-# provider before a provider role runs.
+# provider before that provider's role runs.
 storage_provider_vmaas_supported_providers:
   - vast
   - lvms

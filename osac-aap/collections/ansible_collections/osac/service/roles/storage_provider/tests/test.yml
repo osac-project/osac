@@ -2279,9 +2279,9 @@
 # ──────────────────────────────────────────────────────────────
 # VMaaS cluster storage accepts only the providers it supports
 # Expected: on the vmaas target, ensure_storage_class and teardown_cluster_storage
-# fail before any provider role runs for a provider outside
-# storage_provider_vmaas_supported_providers, and the message names the provider
-# and its gap. A backend setup job is not affected.
+# fail for a provider outside storage_provider_vmaas_supported_providers before
+# that provider's role runs, and the message names the provider and its gap. The
+# check is per provider backend pair. A backend setup job is not affected.
 # ──────────────────────────────────────────────────────────────
 - name: Test storage_provider -- vmaas refuses unsupported providers for cluster storage
   hosts: localhost

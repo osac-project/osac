@@ -115,9 +115,13 @@ def ref_bmi_disk_image(grpc: GRPCClient) -> Generator[str, None, None]:
 
 
 @pytest.fixture(scope="session")
-def bmi_instance_type(private_grpc: GRPCClient, bmi_template: str) -> Generator[str, None, None]:
+def bmi_instance_type(
+    private_grpc: GRPCClient, bmi_template: str, shared_bmi_instance_type: str | None
+) -> Generator[str, None, None]:
     yield from bmi_instance_type_for_tests(
-        private_grpc, template_name=bmi_template, configured=env("OSAC_BMI_INSTANCE_TYPE", "").strip()
+        private_grpc,
+        template_name=bmi_template,
+        configured=shared_bmi_instance_type or env("OSAC_BMI_INSTANCE_TYPE", "").strip(),
     )
 
 

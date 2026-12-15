@@ -434,10 +434,28 @@ export const confirmVmDeletion = async (page: Page, name: string): Promise<void>
   await expect(page.getByRole(...VmsMainPage.pageTitle)).toBeVisible();
 };
 
+/** Report whether the VM details page currently shows the Deleting state. */
+const isVmDeleting = async (page: Page): Promise<boolean> =>
+  (await getVmDetailsStatus(page)
+    .filter({ hasText: exactText('Deleting') })
+    .count()) > 0;
+
+/**
+ * Delete the VM unless its deletion is already in progress. The details page
+ * disables Delete while the VM is Deleting, so clicking it would wait for the
+ * button to become enabled until the test times out.
+ */
+const deleteVmUnlessDeleting = async (page: Page, name: string): Promise<void> => {
+  await expectVmDetailsPage(page, name);
+  if (!(await isVmDeleting(page))) {
+    await deleteVm(page, name);
+  }
+};
+
 /** Delete a VM when it exists and wait until the tenant list no longer returns it. */
 export const deleteVmIfPresent = async (page: Page, name: string): Promise<boolean> => {
   if (/\/vms\/[^/]+$/.test(new URL(page.url()).pathname)) {
-    await deleteVm(page, name);
+    await deleteVmUnlessDeleting(page, name);
   } else {
     // Clear URL filters and override any persisted project selection before discovery.
     await page.goto('/vms?project=', { waitUntil: 'domcontentloaded' });
@@ -449,7 +467,7 @@ export const deleteVmIfPresent = async (page: Page, name: string): Promise<boole
       return false;
     }
     await openVmDetailsPage(page, name);
-    await deleteVm(page, name);
+    await deleteVmUnlessDeleting(page, name);
   }
   await waitForVmToBeDeleted(page, name);
   return true;

@@ -231,7 +231,7 @@ func secretReferenceExpressionSourceRange(
 		if selectExpr.IsTestOnly() {
 			return 0, 0, false
 		}
-		start, _, ok = secretReferenceExpressionSourceRange(filter, selectExpr.Operand(), sourceInfo)
+		start, stop, ok = secretReferenceExpressionSourceRange(filter, selectExpr.Operand(), sourceInfo)
 		if !ok {
 			return 0, 0, false
 		}
@@ -241,9 +241,15 @@ func secretReferenceExpressionSourceRange(
 		}
 		// The parser records the dot as the SelectExpr's source range; the field
 		// name follows it in the original source.
-		_, selectOffset, ok := celSourceByteRange(filter, range_)
-		if !ok {
+		selectStart, selectOffset, ok := celSourceByteRange(filter, range_)
+		if !ok || stop > selectStart {
 			return 0, 0, false
+		}
+		// Grouping around an intermediate operand closes before this dot.
+		openCount := trailingParenthesesBefore(filter, start, '(')
+		closeCount := parenthesesOnly(filter[stop:selectStart], ')')
+		if pairs := min(openCount, closeCount); pairs > 0 {
+			start = trailingOpeningParenthesisStart(filter, start, pairs)
 		}
 		fieldSource := strings.TrimLeftFunc(filter[selectOffset:], unicode.IsSpace)
 		if !strings.HasPrefix(fieldSource, selectExpr.FieldName()) {

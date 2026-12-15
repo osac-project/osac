@@ -1225,6 +1225,11 @@ var _ = Describe("Generic server protected Secret references", func() {
 			ordinaryClause + " || '" + protectedID + "' == this.spec_defaults.ssh_key. id",
 			ordinaryClause + " || this.spec_defaults. ssh_key . id == '" + protectedID + "'",
 			ordinaryClause + " || this.spec_defaults.ssh_key.id == '不存在'",
+			ordinaryClause + " || (this.spec_defaults.ssh_key).id == '" + protectedID + "'",
+			ordinaryClause + " || '" + protectedID + "' == (this.spec_defaults.ssh_key).id",
+			ordinaryClause + " || ((this.spec_defaults).ssh_key).id == '" + protectedID + "'",
+			ordinaryClause + " || (this).spec_defaults.ssh_key.id == '" + protectedID + "'",
+			"this.metadata.name == 'café' || " + ordinaryClause + " || (this.spec_defaults.ssh_key).id == '" + protectedID + "'",
 		} {
 			By(filter)
 			response, err := publicServer.List(ctx, publicv1.ClusterTemplatesListRequest_builder{

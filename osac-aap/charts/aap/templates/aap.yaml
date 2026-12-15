@@ -21,15 +21,25 @@ spec:
   redis_mode: {{ .Values.aap.instance.redisMode }}
   route_tls_termination_mechanism: {{ .Values.aap.instance.routeTlsTerminationMechanism }}
   {{- with .Values.aap.instance.postgresImage }}
-  postgres_image: {{ . | quote }}
+  {{- if not $.Values.aap.instance.postgresImageVersion }}
+  {{- fail "aap.aap.instance.postgresImageVersion is required when aap.aap.instance.postgresImage is set" }}
   {{- end }}
-  {{- with .Values.aap.instance.postgresImageVersion }}
-  postgres_image_version: {{ . | quote }}
+  postgres_image: {{ . | quote }}
+  postgres_image_version: {{ $.Values.aap.instance.postgresImageVersion | quote }}
+  {{- else }}
+  {{- if $.Values.aap.instance.postgresImageVersion }}
+  {{- fail "aap.aap.instance.postgresImage is required when aap.aap.instance.postgresImageVersion is set" }}
+  {{- end }}
   {{- end }}
   {{- with .Values.aap.instance.redisImage }}
-  redis_image: {{ . | quote }}
+  {{- if not $.Values.aap.instance.redisImageVersion }}
+  {{- fail "aap.aap.instance.redisImageVersion is required when aap.aap.instance.redisImage is set" }}
   {{- end }}
-  {{- with .Values.aap.instance.redisImageVersion }}
-  redis_image_version: {{ . | quote }}
+  redis_image: {{ . | quote }}
+  redis_image_version: {{ $.Values.aap.instance.redisImageVersion | quote }}
+  {{- else }}
+  {{- if $.Values.aap.instance.redisImageVersion }}
+  {{- fail "aap.aap.instance.redisImage is required when aap.aap.instance.redisImageVersion is set" }}
+  {{- end }}
   {{- end }}
 {{- end }}

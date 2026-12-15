@@ -49,9 +49,6 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 )
 
-// objectPrefix is the prefix that will be used in the `generateName` field of the resources created in the hub.
-const objectPrefix = "order-"
-
 // dockerConfigJSONKey is the Secret data key that holds a Kubernetes dockerconfigjson payload.
 const dockerConfigJSONKey = ".dockerconfigjson"
 
@@ -84,6 +81,7 @@ type function struct {
 	networkingHubReader   controllers.NetworkingHubReader
 	networkingCleanup     controllers.ClusterNetworkingCleanup
 	clustersClient        privatev1.ClustersClient
+	recordOrderActivity   func(context.Context, string, string) error
 	hubsClient            privatev1.HubsClient
 	clusterVersionsClient privatev1.ClusterVersionsClient
 	securityGroupsClient  securityGroupsLister
@@ -153,6 +151,13 @@ func (b *FunctionBuilder) Build() (result controllers.ReconcilerFunction[*privat
 		secretsClient:         privatev1.NewSecretsClient(b.connection),
 		hubCache:              b.hubCache,
 		maskCalculator:        masks.NewCalculator().Build(),
+	}
+	object.recordOrderActivity = func(ctx context.Context, clusterID, name string) error {
+		_, err := object.clustersClient.SyncOrderNameActivity(ctx, privatev1.ClustersSyncOrderNameActivityRequest_builder{
+			ClusterId:  clusterID,
+			ActiveName: name,
+		}.Build())
+		return err
 	}
 	object.networkingHubReader, err = controllers.NewNetworkingHubReader().
 		SetNetworkClassesClient(privatev1.NewNetworkClassesClient(b.connection)).
@@ -266,6 +271,9 @@ func (t *task) update(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := t.syncOrderNameActivity(ctx, object); err != nil {
+		return err
+	}
 
 	// Prepare the changes to the spec:
 	spec, err := t.buildSpec(ctx, object == nil)
@@ -309,14 +317,27 @@ func (t *task) update(ctx context.Context) error {
 
 	// Create or update the Kubernetes object:
 	if object == nil {
+		reservation, reserveErr := t.r.clustersClient.ReserveOrderName(ctx,
+			privatev1.ClustersReserveOrderNameRequest_builder{ClusterId: t.cluster.GetId()}.Build())
+		if status.Code(reserveErr) == codes.ResourceExhausted {
+			t.setFailed(reserveErr)
+			return nil
+		}
+		if reserveErr != nil {
+			return fmt.Errorf("reserve ClusterOrder name: %w", reserveErr)
+		}
+		name := reservation.GetName()
+		if name == "" {
+			return errors.New("ClusterOrder name reservation returned an empty name")
+		}
 		orderAnnotations := map[string]string{
 			annotations.Tenant: t.cluster.GetMetadata().GetTenant(),
 		}
 		setUpgradeAttemptAnnotations(orderAnnotations, t.cluster.GetStatus())
 		object := &osacv1alpha1.ClusterOrder{
 			ObjectMeta: metav1.ObjectMeta{
-				Namespace:    t.hubNamespace,
-				GenerateName: objectPrefix,
+				Namespace: t.hubNamespace,
+				Name:      name,
 				Labels: map[string]string{
 					labels.ClusterOrderUuid: t.cluster.GetId(),
 				},
@@ -327,6 +348,9 @@ func (t *task) update(ctx context.Context) error {
 		err = t.hubClient.Create(ctx, object)
 		if err != nil {
 			return controllers.HandleK8sWriteError(ctx, t.r.logger, err, t.setFailed)
+		}
+		if err := t.syncOrderNameActivity(ctx, object); err != nil {
+			return err
 		}
 		t.r.logger.DebugContext(
 			ctx,
@@ -759,6 +783,9 @@ func (t *task) delete(ctx context.Context) (err error) {
 	if err != nil {
 		return
 	}
+	if err = t.syncOrderNameActivity(ctx, object); err != nil {
+		return
+	}
 	if object == nil {
 		t.r.logger.DebugContext(
 			ctx,
@@ -792,6 +819,9 @@ func (t *task) delete(ctx context.Context) (err error) {
 			slog.String("name", object.GetName()))
 		return nil
 	}
+	if err = t.syncOrderNameActivity(ctx, nil); err != nil {
+		return err
+	}
 
 	if err = controllers.ReconcileClusterNetworkingCleanup(ctx, t.r.networkingCleanup, t.cluster.GetId()); err != nil {
 		return err
@@ -801,6 +831,20 @@ func (t *task) delete(ctx context.Context) (err error) {
 	}
 	t.removeFinalizer()
 	return
+}
+
+func (t *task) syncOrderNameActivity(ctx context.Context, order *osacv1alpha1.ClusterOrder) error {
+	if t.r.recordOrderActivity == nil {
+		return nil
+	}
+	name := ""
+	if order != nil {
+		name = order.Name
+	}
+	if err := t.r.recordOrderActivity(ctx, t.cluster.GetId(), name); err != nil {
+		return fmt.Errorf("sync ClusterOrder name activity: %w", err)
+	}
+	return nil
 }
 
 func (t *task) selectHub(ctx context.Context) error {

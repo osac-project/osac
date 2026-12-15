@@ -134,6 +134,18 @@ func (f *fakeClustersClient) Create(
 	return nil, errors.New("not implemented")
 }
 
+func (f *fakeClustersClient) ReserveOrderName(
+	context.Context, *privatev1.ClustersReserveOrderNameRequest, ...grpc.CallOption,
+) (*privatev1.ClustersReserveOrderNameResponse, error) {
+	return nil, errors.New("not implemented")
+}
+
+func (f *fakeClustersClient) SyncOrderNameActivity(
+	context.Context, *privatev1.ClustersSyncOrderNameActivityRequest, ...grpc.CallOption,
+) (*privatev1.ClustersSyncOrderNameActivityResponse, error) {
+	return nil, errors.New("not implemented")
+}
+
 func (f *fakeClustersClient) Delete(
 	context.Context, *privatev1.ClustersDeleteRequest, ...grpc.CallOption,
 ) (*privatev1.ClustersDeleteResponse, error) {

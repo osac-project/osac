@@ -32,12 +32,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Clusters_List_FullMethodName   = "/osac.private.v1.Clusters/List"
-	Clusters_Get_FullMethodName    = "/osac.private.v1.Clusters/Get"
-	Clusters_Create_FullMethodName = "/osac.private.v1.Clusters/Create"
-	Clusters_Update_FullMethodName = "/osac.private.v1.Clusters/Update"
-	Clusters_Delete_FullMethodName = "/osac.private.v1.Clusters/Delete"
-	Clusters_Signal_FullMethodName = "/osac.private.v1.Clusters/Signal"
+	Clusters_List_FullMethodName                  = "/osac.private.v1.Clusters/List"
+	Clusters_Get_FullMethodName                   = "/osac.private.v1.Clusters/Get"
+	Clusters_Create_FullMethodName                = "/osac.private.v1.Clusters/Create"
+	Clusters_Update_FullMethodName                = "/osac.private.v1.Clusters/Update"
+	Clusters_Delete_FullMethodName                = "/osac.private.v1.Clusters/Delete"
+	Clusters_Signal_FullMethodName                = "/osac.private.v1.Clusters/Signal"
+	Clusters_ReserveOrderName_FullMethodName      = "/osac.private.v1.Clusters/ReserveOrderName"
+	Clusters_SyncOrderNameActivity_FullMethodName = "/osac.private.v1.Clusters/SyncOrderNameActivity"
 )
 
 // ClustersClient is the client API for Clusters service.
@@ -81,6 +83,10 @@ type ClustersClient interface {
 	Delete(ctx context.Context, in *ClustersDeleteRequest, opts ...grpc.CallOption) (*ClustersDeleteResponse, error)
 	// Indicates that something changed in the object or the system that may require reconciling the object.
 	Signal(ctx context.Context, in *ClustersSignalRequest, opts ...grpc.CallOption) (*ClustersSignalResponse, error)
+	// Permanently reserves a new ClusterOrder name for one create attempt.
+	ReserveOrderName(ctx context.Context, in *ClustersReserveOrderNameRequest, opts ...grpc.CallOption) (*ClustersReserveOrderNameResponse, error)
+	// Records which reserved order name, if any, was observed in Kubernetes.
+	SyncOrderNameActivity(ctx context.Context, in *ClustersSyncOrderNameActivityRequest, opts ...grpc.CallOption) (*ClustersSyncOrderNameActivityResponse, error)
 }
 
 type clustersClient struct {
@@ -151,6 +157,26 @@ func (c *clustersClient) Signal(ctx context.Context, in *ClustersSignalRequest, 
 	return out, nil
 }
 
+func (c *clustersClient) ReserveOrderName(ctx context.Context, in *ClustersReserveOrderNameRequest, opts ...grpc.CallOption) (*ClustersReserveOrderNameResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClustersReserveOrderNameResponse)
+	err := c.cc.Invoke(ctx, Clusters_ReserveOrderName_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *clustersClient) SyncOrderNameActivity(ctx context.Context, in *ClustersSyncOrderNameActivityRequest, opts ...grpc.CallOption) (*ClustersSyncOrderNameActivityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClustersSyncOrderNameActivityResponse)
+	err := c.cc.Invoke(ctx, Clusters_SyncOrderNameActivity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ClustersServer is the server API for Clusters service.
 // All implementations must embed UnimplementedClustersServer
 // for forward compatibility.
@@ -192,6 +218,10 @@ type ClustersServer interface {
 	Delete(context.Context, *ClustersDeleteRequest) (*ClustersDeleteResponse, error)
 	// Indicates that something changed in the object or the system that may require reconciling the object.
 	Signal(context.Context, *ClustersSignalRequest) (*ClustersSignalResponse, error)
+	// Permanently reserves a new ClusterOrder name for one create attempt.
+	ReserveOrderName(context.Context, *ClustersReserveOrderNameRequest) (*ClustersReserveOrderNameResponse, error)
+	// Records which reserved order name, if any, was observed in Kubernetes.
+	SyncOrderNameActivity(context.Context, *ClustersSyncOrderNameActivityRequest) (*ClustersSyncOrderNameActivityResponse, error)
 	mustEmbedUnimplementedClustersServer()
 }
 
@@ -219,6 +249,12 @@ func (UnimplementedClustersServer) Delete(context.Context, *ClustersDeleteReques
 }
 func (UnimplementedClustersServer) Signal(context.Context, *ClustersSignalRequest) (*ClustersSignalResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Signal not implemented")
+}
+func (UnimplementedClustersServer) ReserveOrderName(context.Context, *ClustersReserveOrderNameRequest) (*ClustersReserveOrderNameResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ReserveOrderName not implemented")
+}
+func (UnimplementedClustersServer) SyncOrderNameActivity(context.Context, *ClustersSyncOrderNameActivityRequest) (*ClustersSyncOrderNameActivityResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SyncOrderNameActivity not implemented")
 }
 func (UnimplementedClustersServer) mustEmbedUnimplementedClustersServer() {}
 func (UnimplementedClustersServer) testEmbeddedByValue()                  {}
@@ -349,6 +385,42 @@ func _Clusters_Signal_Handler(srv interface{}, ctx context.Context, dec func(int
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Clusters_ReserveOrderName_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ClustersReserveOrderNameRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClustersServer).ReserveOrderName(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Clusters_ReserveOrderName_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClustersServer).ReserveOrderName(ctx, req.(*ClustersReserveOrderNameRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Clusters_SyncOrderNameActivity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ClustersSyncOrderNameActivityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ClustersServer).SyncOrderNameActivity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Clusters_SyncOrderNameActivity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ClustersServer).SyncOrderNameActivity(ctx, req.(*ClustersSyncOrderNameActivityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Clusters_ServiceDesc is the grpc.ServiceDesc for Clusters service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -379,6 +451,14 @@ var Clusters_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Signal",
 			Handler:    _Clusters_Signal_Handler,
+		},
+		{
+			MethodName: "ReserveOrderName",
+			Handler:    _Clusters_ReserveOrderName_Handler,
+		},
+		{
+			MethodName: "SyncOrderNameActivity",
+			Handler:    _Clusters_SyncOrderNameActivity_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

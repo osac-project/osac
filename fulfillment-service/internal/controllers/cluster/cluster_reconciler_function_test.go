@@ -122,17 +122,22 @@ var _ = Describe("update tenant annotation", func() {
 	)
 
 	var (
-		ctx  context.Context
-		ctrl *gomock.Controller
+		ctx             context.Context
+		ctrl            *gomock.Controller
+		orderNameClient *MockClustersClient
 	)
 
 	BeforeEach(func() {
 		ctx = context.Background()
 		ctrl = gomock.NewController(GinkgoT())
 		DeferCleanup(ctrl.Finish)
+		orderNameClient = NewMockClustersClient(ctrl)
+		orderNameClient.EXPECT().ReserveOrderName(gomock.Any(), gomock.Any()).
+			Return(privatev1.ClustersReserveOrderNameResponse_builder{Name: "order-bcdfg"}.Build(), nil).
+			AnyTimes()
 	})
 
-	It("creates a new ClusterOrder with tenant identity and no trust opt-in annotation", func() {
+	DescribeTable("creates a ClusterOrder only with a reserved name", func(reservationErr error) {
 		scheme := runtime.NewScheme()
 		Expect(osacv1alpha1.AddToScheme(scheme)).To(Succeed())
 
@@ -163,13 +168,30 @@ var _ = Describe("update tenant annotation", func() {
 			}.Build(),
 		}.Build()
 
+		var observedNames []string
 		t := &task{
 			r: &function{
 				logger:              logger,
+				clustersClient:      orderNameClient,
 				networkingHubReader: readyClusterNetworkingHubReader(hubID, hubNamespace, fakeClient),
 				maskCalculator:      nil,
+				recordOrderActivity: func(ctx context.Context, id, name string) error {
+					Expect(id).To(Equal(clusterID))
+					observedNames = append(observedNames, name)
+					if name != "" {
+						// An order is active only after its create reaches Kubernetes.
+						return fakeClient.Get(ctx, clnt.ObjectKey{Namespace: hubNamespace, Name: name},
+							&osacv1alpha1.ClusterOrder{})
+					}
+					return nil
+				},
 			},
 			cluster: cluster,
+		}
+		if reservationErr != nil {
+			client := NewMockClustersClient(ctrl)
+			client.EXPECT().ReserveOrderName(gomock.Any(), gomock.Any()).Return(nil, reservationErr)
+			t.r.clustersClient = client
 		}
 
 		err := t.update(ctx)
@@ -179,9 +201,18 @@ var _ = Describe("update tenant annotation", func() {
 		list := &osacv1alpha1.ClusterOrderList{}
 		err = fakeClient.List(ctx, list)
 		Expect(err).ToNot(HaveOccurred())
+		if reservationErr != nil {
+			Expect(list.Items).To(BeEmpty())
+			Expect(observedNames).To(Equal([]string{""}))
+			Expect(cluster.GetStatus().GetState()).To(Equal(privatev1.ClusterState_CLUSTER_STATE_FAILED))
+			return
+		}
 		Expect(list.Items).To(HaveLen(1))
 
 		createdCR := list.Items[0]
+		Expect(observedNames).To(Equal([]string{"", createdCR.Name}))
+		Expect(createdCR.Name).To(Equal("order-bcdfg"))
+		Expect(createdCR.GenerateName).To(BeEmpty())
 		Expect(createdCR.GetAnnotations()).To(HaveKeyWithValue(annotations.Tenant, tenantName))
 		Expect(createdCR.GetAnnotations()).NotTo(HaveKey("osac.openshift.io/fulfillment-trust-enabled"))
 		Expect(createdCR.GetLabels()).To(HaveKeyWithValue(labels.ClusterOrderUuid, clusterID))
@@ -190,7 +221,10 @@ var _ = Describe("update tenant annotation", func() {
 			SubnetRef:         "created-subnet",
 			SecurityGroupRefs: []string{"created-security-group"},
 		}))
-	})
+	},
+		Entry("preserving tenant identity without trust opt-in", nil),
+		Entry("reporting exhausted allocation without creating an order", status.Error(codes.ResourceExhausted, "no unused name")),
+	)
 
 	It("should update ClusterOrder when node set size changes on a ready cluster", func() {
 		// Create an existing ClusterOrder with size 3:
@@ -631,6 +665,7 @@ var _ = Describe("update tenant annotation", func() {
 				logger:                logger,
 				hubCache:              hubCache,
 				clusterVersionsClient: clusterVersionsClient,
+				clustersClient:        orderNameClient,
 				maskCalculator:        nil,
 			},
 			cluster: cluster,
@@ -692,6 +727,7 @@ var _ = Describe("update tenant annotation", func() {
 		t := &task{
 			r: &function{
 				logger:              logger,
+				clustersClient:      orderNameClient,
 				networkingHubReader: readyClusterNetworkingHubReader(hubID, hubNamespace, fakeClient),
 				maskCalculator:      nil,
 			},
@@ -755,6 +791,7 @@ var _ = Describe("update tenant annotation", func() {
 			r: &function{
 				logger:              logger,
 				networkingHubReader: readyClusterNetworkingHubReader(hubID, hubNamespace, fakeClient),
+				clustersClient:      orderNameClient,
 				maskCalculator:      nil,
 			},
 			cluster: cluster,
@@ -811,6 +848,7 @@ var _ = Describe("update tenant annotation", func() {
 			r: &function{
 				logger:         logger,
 				hubCache:       hubCache,
+				clustersClient: orderNameClient,
 				maskCalculator: nil,
 			},
 			cluster: cluster,
@@ -880,6 +918,7 @@ var _ = Describe("update tenant annotation", func() {
 				logger:         logger,
 				hubCache:       hubCache,
 				secretsClient:  secretsClient,
+				clustersClient: orderNameClient,
 				maskCalculator: nil,
 			},
 			cluster: cluster,
@@ -931,6 +970,7 @@ var _ = Describe("update tenant annotation", func() {
 			r: &function{
 				logger:         logger,
 				hubCache:       hubCache,
+				clustersClient: orderNameClient,
 				maskCalculator: nil,
 			},
 			cluster: cluster,
@@ -988,6 +1028,7 @@ var _ = Describe("update tenant annotation", func() {
 			r: &function{
 				logger:         logger,
 				hubCache:       hubCache,
+				clustersClient: orderNameClient,
 				maskCalculator: nil,
 			},
 			cluster: cluster,
@@ -1976,6 +2017,12 @@ var _ = Describe("delete", func() {
 			Client:    hubClient,
 		}, nil)
 		t := newTaskForDelete(clusterID, hubID, hubCache)
+		var observedNames []string
+		t.r.recordOrderActivity = func(_ context.Context, id, name string) error {
+			Expect(id).To(Equal(clusterID))
+			observedNames = append(observedNames, name)
+			return nil
+		}
 		t.cluster.GetStatus().SetKubeconfigSecret(&privatev1.SecretLocalReference{Id: "kubeconfig-id"})
 		t.cluster.GetStatus().SetPasswordSecret(&privatev1.SecretLocalReference{Id: "password-id"})
 		secretsClient := NewMockSecretsClient(ctrl)
@@ -1997,12 +2044,14 @@ var _ = Describe("delete", func() {
 		// Repeated reconciles while the order is terminating must also preserve the Secrets.
 		Expect(t.delete(ctx)).To(Succeed())
 		Expect(deleted).To(BeEmpty())
+		Expect(observedNames).To(Equal([]string{order.Name, order.Name}))
 
 		Expect(hubClient.Get(ctx, clnt.ObjectKeyFromObject(order), remaining)).To(Succeed())
 		remaining.Finalizers = nil
 		Expect(hubClient.Update(ctx, remaining)).To(Succeed())
 		Expect(t.delete(ctx)).To(Succeed())
 		Expect(deleted).To(Equal([]string{"kubeconfig-id", "password-id"}))
+		Expect(observedNames).To(Equal([]string{order.Name, order.Name, ""}))
 		Expect(hasFinalizer(t.cluster)).To(BeFalse())
 	})
 
@@ -2391,6 +2440,8 @@ var _ = Describe("hub persistence", func() {
 		hubsClient := controllers.NewMockHubsClient(ctrl)
 
 		clustersClient := NewMockClustersClient(ctrl)
+		clustersClient.EXPECT().ReserveOrderName(gomock.Any(), gomock.Any()).
+			Return(privatev1.ClustersReserveOrderNameResponse_builder{Name: "order-bcdfg"}.Build(), nil)
 		clustersClient.EXPECT().
 			Update(gomock.Any(), gomock.Any(), gomock.Any()).
 			DoAndReturn(func(ctx context.Context, req *privatev1.ClustersUpdateRequest, opts ...grpc.CallOption) (*privatev1.ClustersUpdateResponse, error) {
@@ -2460,6 +2511,8 @@ var _ = Describe("hub persistence", func() {
 			AnyTimes()
 
 		clustersClient := NewMockClustersClient(ctrl)
+		clustersClient.EXPECT().ReserveOrderName(gomock.Any(), gomock.Any()).
+			Return(privatev1.ClustersReserveOrderNameResponse_builder{Name: "order-bcdfg"}.Build(), nil)
 		clustersClient.EXPECT().
 			Update(gomock.Any(), gomock.Any(), gomock.Any()).
 			Return(&privatev1.ClustersUpdateResponse{}, nil).
@@ -2674,6 +2727,8 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			Return(&controllers.HubEntry{Namespace: hubNamespace, Client: fakeClient}, nil)
 
 		clustersClient := NewMockClustersClient(ctrl)
+		clustersClient.EXPECT().ReserveOrderName(gomock.Any(), gomock.Any()).
+			Return(privatev1.ClustersReserveOrderNameResponse_builder{Name: "order-bcdfg"}.Build(), nil)
 		clustersClient.EXPECT().
 			Update(gomock.Any(), gomock.Any(), gomock.Any()).
 			DoAndReturn(func(ctx context.Context, req *privatev1.ClustersUpdateRequest, opts ...grpc.CallOption) (*privatev1.ClustersUpdateResponse, error) {

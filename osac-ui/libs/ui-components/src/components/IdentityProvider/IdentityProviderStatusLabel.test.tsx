@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { IdentityProviderPhase, type IdentityProvider } from '@osac/types';
+import { type IdentityProvider, IdentityProviderPhase } from '@osac/types';
 
 import IdentityProviderStatusLabel from './IdentityProviderStatusLabel';
 import { renderWithProviders } from '../../test-utils/TestProviders';
@@ -16,7 +16,7 @@ describe('IdentityProviderStatusLabel', () => {
     } as IdentityProvider;
     renderWithProviders(<IdentityProviderStatusLabel idp={idp} />);
 
-    const trigger = screen.getByText('Error').closest('[tabindex="0"]');
+    const trigger = screen.getByText('Error').closest<HTMLElement>('[tabindex="0"]');
     expect(trigger).not.toBeNull();
     trigger?.focus();
 

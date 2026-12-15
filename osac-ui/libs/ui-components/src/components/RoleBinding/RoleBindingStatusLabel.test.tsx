@@ -1,7 +1,7 @@
 import { screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { RoleBindingState, type RoleBinding } from '@osac/types';
+import { type RoleBinding, RoleBindingState } from '@osac/types';
 
 import RoleBindingStatusLabel from './RoleBindingStatusLabel';
 import { renderWithProviders } from '../../test-utils/TestProviders';
@@ -16,7 +16,7 @@ describe('RoleBindingStatusLabel', () => {
     } as RoleBinding;
     renderWithProviders(<RoleBindingStatusLabel rb={rb} />);
 
-    const trigger = screen.getByText('Failed').closest('[tabindex="0"]');
+    const trigger = screen.getByText('Failed').closest<HTMLElement>('[tabindex="0"]');
     expect(trigger).not.toBeNull();
     trigger?.focus();
 

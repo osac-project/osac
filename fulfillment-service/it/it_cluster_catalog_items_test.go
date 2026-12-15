@@ -633,7 +633,7 @@ var _ = Describe("Cluster Catalog Items", Label("catalog-items", "area:caas"), f
 				Object:     publicv1.ClusterCatalogItem_builder{Id: shared.GetId(), Title: "Foreign edit"}.Build(),
 				UpdateMask: catalogItemUpdateMask("title"),
 			}.Build())
-			expectCatalogItemStatusCode(err, codes.PermissionDenied)
+			expectCatalogItemStatusCode(err, codes.NotFound)
 			listed, err := user.List(ctx, publicv1.ClusterCatalogItemsListRequest_builder{Filter: new("this.id == '" + shared.GetId() + "' && this.published")}.Build())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(listed.GetItems()).To(BeEmpty())

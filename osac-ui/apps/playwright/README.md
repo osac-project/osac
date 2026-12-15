@@ -242,8 +242,8 @@ The provider-admin browser session must be permitted to create tenant quota
 limits. The full flow creates limits on its own test tenant for networking,
 compute, and the test storage tier, then waits for `DefaultNetworkingReady`
 before creating a VM. These limits are removed with the tenant; the flow does
-not alter deployment-wide quota defaults. A READY NetworkClass and, when
-provider networking is enabled, an available ExternalIP pool are also required.
+not alter deployment-wide quota defaults. When provider networking is enabled,
+an available ExternalIP pool is also required.
 
 `vmaas-all-full-flows` is the aggregator for complete VMaaS flows. It depends
 on `vmaas_full_happy_basic` and `vmaas-full-resize`; add future full-flow

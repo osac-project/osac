@@ -342,37 +342,6 @@ func (f *liveFixture) inspectTrace(t *testing.T) {
 	}
 }
 
-// rejectLateSample proves a pass that reports its verdict after the
-// deadline can never satisfy the checkpoint, even when every query
-// answered inside it: the pass sleeps past the deadline before
-// returning Match, and the polling loop must reject that late verdict.
-// The companion stalled-marker test covers the deadline on a real
-// checkpoint's own queries.
-func (f *liveFixture) rejectLateSample(t *testing.T) {
-	t.Helper()
-	const rule = 600 * time.Millisecond
-	diag, awaitErr := poll.Await(t.Context(), poll.Rule{Deadline: rule, Interval: time.Second}, func(pctx context.Context) poll.Result {
-		// Reconcile and query inside the deadline...
-		if err := f.pub.RunOnce(pctx); err != nil {
-			return poll.Result{Verdict: poll.Retry, Detail: fmt.Sprintf("reconciliation: %v", err), Err: err}
-		}
-		if _, err := f.server.Query(pctx, liveAlloc, dns.TypeA); err != nil {
-			return poll.Result{Verdict: poll.Retry, Detail: err.Error(), Err: err}
-		}
-		// ...then deliver the verdict after the deadline.
-		time.Sleep(2 * rule)
-		return poll.Result{Verdict: poll.Match, Detail: "late but complete sample"}
-	})
-	if awaitErr == nil {
-		t.Fatal("a pass that reported Match after expiry satisfied the checkpoint")
-	}
-	// The rejection must come from the late verdict, not from an
-	// unrelated expiry: the pass must have produced the matching result.
-	if diag.Detail != "late but complete sample" || diag.Passes != 1 {
-		t.Fatalf("late-sample fault test took the wrong path: %+v", diag)
-	}
-}
-
 // TestWithdrawalFirst drives the complete withdrawal-first lifecycle
 // against real authoritative BIND9: baseline, protected absence, original
 // publication, observed withdrawal, same-address replacement and final
@@ -409,8 +378,10 @@ func TestWithdrawalFirst(t *testing.T) {
 	// The foreign control survived every checkpoint so far.
 	f.verifyControl(t)
 
-	// A delayed final TXT query can never satisfy a checkpoint.
-	f.rejectLateSample(t)
+	// A delayed final TXT query can never satisfy a checkpoint: the
+	// stalled-marker scenario in TestRejectedStates proves that against
+	// real BIND, and the fake-clock TestAwaitExpiryDuringPass pins the
+	// late-verdict rejection without the fixed sleep.
 
 	// Withdraw the original Service: reconcile with neither Service
 	// present and require authoritative absence of the A record and

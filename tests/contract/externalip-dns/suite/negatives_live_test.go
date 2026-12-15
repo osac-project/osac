@@ -178,16 +178,21 @@ type stalledMarkerQuerier struct {
 
 func (q *stalledMarkerQuerier) Query(ctx context.Context, name string, qtype uint16) (*bind.Answer, error) {
 	if strings.EqualFold(dns.Fqdn(name), q.name) && qtype == q.qtype {
+		d, ok := ctx.Deadline()
+		if !ok {
+			// Deadline propagation itself broke; fail immediately
+			// instead of waiting indefinitely for a cancellation
+			// that a deadline-less context never delivers.
+			return nil, fmt.Errorf("stalled query for %s carries no deadline", name)
+		}
 		start := time.Now()
 		select {
 		case q.started <- start:
 		default:
 		}
-		if d, ok := ctx.Deadline(); ok {
-			select {
-			case q.deadlines <- d:
-			default:
-			}
+		select {
+		case q.deadlines <- d:
+		default:
 		}
 		// Block until the checkpoint's own deadline cancels the query.
 		<-ctx.Done()
@@ -225,23 +230,37 @@ func rejectStalledMarkerQuery(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
 		t.Fatalf("checkpoint with a stalled marker query did not expire: %v", err)
 	}
+	// Observe non-blockingly: if reconciliation failed before Sample
+	// ran, the checkpoint still expires correctly, and a missing
+	// observation must fail the test with a diagnostic instead of
+	// hanging until the suite timeout.
+	select {
+	case <-q.started:
+	default:
+		t.Fatalf("the stalled marker query never started; last observations:\n%s", observations)
+	}
+	var queryDeadline time.Time
+	select {
+	case queryDeadline = <-q.deadlines:
+	default:
+		t.Fatalf("the stalled marker query never recorded a deadline; last observations:\n%s", observations)
+	}
+	var used time.Duration
+	select {
+	case used = <-q.budgetUsed:
+	default:
+		t.Fatalf("the stalled marker query never reported its budget use; last observations:\n%s", observations)
+	}
 	// One absolute cutoff reached all three paths: the loop's deadline,
 	// the reconciliation's trace deadline and the queries' context
 	// deadline are the same instant.
-	queryDeadline := <-q.deadlines
 	traceDeadline := f.pub.Trace().Deadline()
 	if !queryDeadline.Equal(diag.Deadline) || !traceDeadline.Equal(diag.Deadline) {
 		t.Fatalf("deadlines diverge: loop=%v trace=%v query=%v",
 			diag.Deadline, traceDeadline, queryDeadline)
 	}
-	// The stalled query was attempted and received only the remaining
-	// budget, never the authority's own query timeout.
-	select {
-	case <-q.started:
-	default:
-		t.Fatal("the stalled marker query never started")
-	}
-	used := <-q.budgetUsed
+	// The stalled query received only the remaining budget, never the
+	// authority's own query timeout.
 	if used > budget+100*time.Millisecond {
 		t.Fatalf("stalled query outlived the checkpoint deadline: %s", used)
 	}

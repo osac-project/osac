@@ -26,9 +26,9 @@ import { useTranslation } from '../../hooks/useTranslation';
 interface UserDataFieldProps {
   name: string;
   projectName: string;
-  tenantId?: string;
   isDisabled?: boolean;
   isSecretDisabled?: boolean;
+  secretHelperText?: string;
   isRequired?: boolean;
   labelInfo?: ReactNode;
   label?: string;
@@ -45,9 +45,9 @@ interface UserDataSourceOption {
 const UserDataField = ({
   name,
   projectName,
-  tenantId,
   isDisabled = false,
   isSecretDisabled = false,
+  secretHelperText,
   isRequired = false,
   labelInfo,
   label,
@@ -73,7 +73,7 @@ const UserDataField = ({
       title: t('Select secret'),
       description:
         secretType === SecretType.WINDOWS_USER_DATA
-          ? t('Use a WINDOWS_USER_DATA secret from this project')
+          ? t('Use a Windows user data secret from this project')
           : t('Use a USER_DATA secret from this project'),
     },
   ];
@@ -153,17 +153,17 @@ const UserDataField = ({
       {currentSource === 'secret' ? (
         <SecretSelectionField
           // Discard previous-filter options while the new scope or type loads.
-          key={`${tenantId ?? ''}:${projectName}:${secretType}`}
+          key={`${projectName}:${secretType}`}
           label={t('User data secret')}
           filter={cel<Secret>((filter) =>
             filter.and(
-              tenantId === undefined ? undefined : filter.field('metadata.tenant').equals(tenantId),
               filter.field('metadata.project').equals(projectName),
               filter.field('type').equals(secretType),
             ),
           )}
           name={secretRefName}
           placeholder={t('Select a user data secret')}
+          helperText={secretHelperText}
           isDisabled={isDisabled || isSecretDisabled}
           asFormGroup={false}
         />

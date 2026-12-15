@@ -134,25 +134,12 @@ const waitForPicker = async () => {
 
 describe('VM access user-data secrets', () => {
   it.each([
-    [GuestOSFamily.GUEST_OS_FAMILY_WINDOWS, true],
-    [GuestOSFamily.GUEST_OS_FAMILY_LINUX, false],
-    [GuestOSFamily.GUEST_OS_FAMILY_UNSPECIFIED, false],
-  ] as const)('preserves an SSH key for family %s with locked=%s', async (family, locked) => {
-    const values = accessValues();
-    values.spec.sshKey = { value: 'keep-ssh', locked };
-    const image = create(DiskImageSchema, { id: linuxImage.id, spec: { guestOsFamily: family } });
-    renderAccess(values, accessTransport({ images: [image] }));
-    await waitForPicker();
-    expect(screen.getByLabelText('Selected SSH key')).toHaveTextContent('keep-ssh');
-  });
-
-  it.each([
     [GuestOSFamily.GUEST_OS_FAMILY_WINDOWS, SecretType.WINDOWS_USER_DATA, 'Sysprep'],
     [GuestOSFamily.GUEST_OS_FAMILY_LINUX, SecretType.USER_DATA, 'Cloud-init'],
     [GuestOSFamily.GUEST_OS_FAMILY_UNSPECIFIED, SecretType.USER_DATA, 'Cloud-init'],
     [undefined, SecretType.USER_DATA, 'Cloud-init'],
   ] as const)(
-    'uses the resolved image family %s for the tenant/project Secret filter',
+    'uses the resolved image family %s for the project Secret filter',
     async (family, expectedType, heading) => {
       const image = create(DiskImageSchema, { id: linuxImage.id, spec: { guestOsFamily: family } });
       const filters: (string | undefined)[] = [];
@@ -169,7 +156,7 @@ describe('VM access user-data secrets', () => {
       await screen.findByRole('heading', { name: heading });
       await waitFor(() =>
         expect(filters).toContain(
-          `this.metadata.tenant == "tenant-a" && this.metadata.project == "project-a" && this.type == ${expectedType}`,
+          `this.metadata.project == "project-a" && this.type == ${expectedType}`,
         ),
       );
       expect(screen.getByLabelText('Form state')).toHaveTextContent('Unchanged');
@@ -194,11 +181,18 @@ describe('VM access user-data secrets', () => {
         metadata: { name: 'default-init', tenant: 'tenant-a', project: 'project-a' },
         type,
       });
-      renderAccess(values, accessTransport({ secrets: [shared, local] }));
+      const { user } = renderAccess(values, accessTransport({ secrets: [shared, local] }));
       await waitForPicker();
       expect(screen.getByLabelText('Selected Secret').textContent).toBe(retained);
       if (retained) {
         expect(picker()).toHaveTextContent('default-init');
+        expect(screen.queryByText('User-data secret cleared')).not.toBeInTheDocument();
+      } else {
+        expect(screen.getByText('User-data secret cleared')).toBeInTheDocument();
+        await user.click(screen.getByRole('radio', { name: 'Enter value' }));
+        await waitFor(() =>
+          expect(screen.queryByText('User-data secret cleared')).not.toBeInTheDocument(),
+        );
       }
     },
   );
@@ -265,10 +259,13 @@ describe('VM access user-data secrets', () => {
         ).toHaveLength(2);
         expect(picker()).toBeDisabled();
         expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('linux-init');
+        expect(picker()).toHaveAccessibleDescription('Checking user-data compatibility…');
         await act(() => Promise.resolve(resolveImage({ object: linuxImage })));
         expect(picker()).toBeDisabled();
+        expect(picker()).toHaveAccessibleDescription('Checking user-data compatibility…');
         await act(() => Promise.resolve(resolveSecret({ items: [linuxSecret] })));
         await waitForPicker();
+        expect(screen.queryByText('Checking user-data compatibility…')).not.toBeInTheDocument();
         expect(picker()).toHaveTextContent('linux-init');
         expect(screen.getByLabelText('Form state')).toHaveTextContent('Unchanged');
       } finally {
@@ -304,9 +301,22 @@ describe('VM access user-data secrets', () => {
     expect(screen.getByLabelText('Selected SSH key')).toHaveTextContent('linux-ssh');
     await act(() => Promise.resolve(resolveImage({ object: windowsImage })));
     await waitForPicker();
-    await waitFor(() => expect(screen.getByLabelText('Selected SSH key')).toBeEmptyDOMElement());
+    expect(screen.getByLabelText('Selected SSH key')).toHaveTextContent('linux-ssh');
     expect(screen.getByLabelText('Selected Secret')).toBeEmptyDOMElement();
     expect(screen.getByRole('heading', { name: 'Sysprep' })).toBeInTheDocument();
+    const warning = screen.getByText('User-data secret cleared');
+    expect(warning.closest('[aria-live]')).toHaveAttribute('aria-live', 'polite');
+    expect(
+      screen.getByText(
+        'The previously selected secret is incompatible with the selected disk image. Select a compatible secret or provide inline user data.',
+      ),
+    ).toBeInTheDocument();
+    await user.click(picker());
+    await user.click(await screen.findByRole('option', { name: 'windows-init' }));
+    expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('windows-init');
+    await waitFor(() =>
+      expect(screen.queryByText('User-data secret cleared')).not.toBeInTheDocument(),
+    );
   });
 
   it('ignores an old image response when a newer image matches the selected Secret', async () => {
@@ -418,7 +428,7 @@ describe('VM access user-data secrets', () => {
   it.each(['failed', 'missing'] as const)(
     'preserves a reference after a %s Secret lookup for backend validation',
     async (outcome) => {
-      renderAccess(
+      const { user } = renderAccess(
         accessValues('linux-init'),
         accessTransport({
           listSecrets: (filter) => {
@@ -435,17 +445,40 @@ describe('VM access user-data secrets', () => {
       await waitForPicker();
       expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('linux-init');
       expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+      if (outcome === 'failed') {
+        expect(screen.getByText('Could not check user-data compatibility')).toBeInTheDocument();
+        expect(screen.getByText('Secret lookup failed')).toBeInTheDocument();
+        await user.click(screen.getByRole('radio', { name: 'Enter value' }));
+        expect(screen.getByPlaceholderText('Add cloud-init configuration')).toBeEnabled();
+        expect(
+          screen.queryByText('Could not check user-data compatibility'),
+        ).not.toBeInTheDocument();
+        expect(screen.queryByText('Secret lookup failed')).not.toBeInTheDocument();
+      } else {
+        expect(
+          screen.queryByText('Could not check user-data compatibility'),
+        ).not.toBeInTheDocument();
+      }
     },
   );
 
-  it('preserves the selected Secret and allows inline input after an image lookup failure', async () => {
+  it('preserves input after an image lookup failure and enables the picker after retry', async () => {
+    let resolveImage: (value: { object: DiskImage }) => void = () => undefined;
+    let imageFailed = false;
     const values = accessValues('windows-init');
+    values.spec.diskImage.value.id = windowsImage.id;
     values.spec.sshKey.value = 'keep-ssh';
     const { user } = renderAccess(
       values,
       accessTransport({
         getImage: () => {
-          throw new ConnectError('Image lookup failed', Code.Unavailable);
+          if (!imageFailed) {
+            imageFailed = true;
+            throw new ConnectError('Image lookup failed', Code.Unavailable);
+          }
+          return new Promise<{ object: DiskImage }>((resolve) => {
+            resolveImage = resolve;
+          });
         },
       }),
     );
@@ -455,7 +488,19 @@ describe('VM access user-data secrets', () => {
     expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('windows-init');
     await user.click(screen.getByRole('radio', { name: 'Enter value' }));
     expect(screen.getByPlaceholderText('Add cloud-init configuration')).toBeEnabled();
+    await user.click(screen.getByRole('radio', { name: 'Select secret' }));
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(picker()).toBeDisabled();
+    expect(screen.getByLabelText('Selected Secret')).toHaveTextContent('windows-init');
+    await act(() => Promise.resolve(resolveImage({ object: windowsImage })));
+    await waitForPicker();
+    expect(screen.queryByText('Image lookup failed')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Sysprep' })).toBeInTheDocument();
+    expect(picker()).toHaveTextContent('windows-init');
+    await user.click(picker());
+    expect(screen.getByRole('option', { name: 'windows-init' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'linux-init' })).not.toBeInTheDocument();
   });
   it('resolves the selected image on Access before enabling its Secret picker', async () => {
     const initialValues = createEmptyComputeInstanceValues();
@@ -494,7 +539,7 @@ describe('VM access user-data secrets', () => {
     await user.click(await screen.findByRole('option', { name: 'ssh-key' }));
     expect(screen.getByLabelText('Selected SSH key')).toHaveTextContent('ssh-key');
     await act(() => Promise.resolve(resolveImage({ object: image })));
-    await waitFor(() => expect(screen.getByLabelText('Selected SSH key')).toBeEmptyDOMElement());
+    expect(screen.getByLabelText('Selected SSH key')).toHaveTextContent('ssh-key');
     expect(screen.queryByText('SSH public key')).not.toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'Sysprep' })).toBeInTheDocument();
     await waitFor(() =>

@@ -1,5 +1,7 @@
 import {
   Alert,
+  AlertGroup,
+  Button,
   Content,
   Divider,
   Flex,
@@ -20,7 +22,6 @@ import {
   getVmUserDataSecretType,
 } from './fields';
 import { useVmImageMetadata } from './useVmImageMetadata';
-import { useSession } from '../../../hooks/use-session';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { getErrorMessage } from '../../../utils/error';
 import OsacForm from '../../Form/OsacForm';
@@ -30,10 +31,17 @@ import ProvisioningField from '../../ProvisioningWizard/fields/ProvisioningField
 
 const VmAccessStep = () => {
   const { t } = useTranslation();
-  const { tenantId } = useSession();
   const formik = useFormikContext<ComputeInstanceWizardValues>();
   const { values } = formik;
-  const { family, isSecretDisabled, error } = useVmImageMetadata(formik);
+  const {
+    family,
+    isSecretCleared,
+    isSecretDisabled,
+    isCheckingSecret,
+    secretError,
+    error,
+    refetchImage,
+  } = useVmImageMetadata(formik);
   const secretType = getVmUserDataSecretType(family);
   const isLinux = secretType === SecretType.USER_DATA;
   const userDataLabel = isLinux ? t('Cloud-init') : t('Sysprep');
@@ -89,9 +97,30 @@ const VmAccessStep = () => {
           <div>{userDataDescription}</div>
           {error ? (
             <Alert variant="danger" isInline title={t('Could not load disk images')}>
-              {getErrorMessage(error)}
+              <Stack hasGutter>
+                <StackItem>{getErrorMessage(error)}</StackItem>
+                <StackItem>
+                  <Button variant="link" isInline onClick={() => void refetchImage()}>
+                    {t('Retry')}
+                  </Button>
+                </StackItem>
+              </Stack>
             </Alert>
           ) : null}
+          <AlertGroup isLiveRegion>
+            {secretError ? (
+              <Alert variant="danger" isInline title={t('Could not check user-data compatibility')}>
+                {getErrorMessage(secretError)}
+              </Alert>
+            ) : null}
+            {isSecretCleared && (
+              <Alert variant="warning" isInline title={t('User-data secret cleared')}>
+                {t(
+                  'The previously selected secret is incompatible with the selected disk image. Select a compatible secret or provide inline user data.',
+                )}
+              </Alert>
+            )}
+          </AlertGroup>
           <ProvisioningField name={VM_USER_DATA_FORM_PATH}>
             {({ valueName, isDisabled }) => (
               <UserDataField
@@ -101,10 +130,12 @@ const VmAccessStep = () => {
                 }
                 name={valueName}
                 projectName={values.metadata.project}
-                tenantId={tenantId}
                 secretType={secretType}
                 isDisabled={isDisabled}
                 isSecretDisabled={isSecretDisabled}
+                secretHelperText={
+                  isCheckingSecret ? t('Checking user-data compatibility…') : undefined
+                }
               />
             )}
           </ProvisioningField>

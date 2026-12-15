@@ -2733,11 +2733,6 @@ func (in *WorkerStatus) DeepCopyInto(out *WorkerStatus) {
 		in, out := &in.StalledSince, &out.StalledSince
 		*out = (*in).DeepCopy()
 	}
-	if in.RegistryAccessReady != nil {
-		in, out := &in.RegistryAccessReady, &out.RegistryAccessReady
-		*out = new(v1.Condition)
-		(*in).DeepCopyInto(*out)
-	}
 	if in.LastFailureTime != nil {
 		in, out := &in.LastFailureTime, &out.LastFailureTime
 		*out = (*in).DeepCopy()

@@ -91,6 +91,14 @@ func (t *Trace) JoinTransfers() {
 	t.workers.Wait()
 }
 
+// Deadline returns the deadline the active pass bound its exchanges to,
+// or the zero time before BeginPass.
+func (t *Trace) Deadline() time.Time {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.deadline
+}
+
 // SendMessage signs and sends one RFC 2136 message over TCP and records
 // the exchange. The caller's message is not modified. Unlike the pinned
 // provider, an unanswered update is an error: an accepted write can

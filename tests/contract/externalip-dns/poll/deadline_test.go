@@ -20,7 +20,9 @@ type fakeClock struct {
 }
 
 func newFakeClock() *fakeClock {
-	return &fakeClock{now: time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)}
+	// Anchored at the real wall clock so the single deadline instant is
+	// a valid wall-clock context deadline as well as a fake-time cutoff.
+	return &fakeClock{now: time.Now()}
 }
 
 func (c *fakeClock) Now() time.Time {

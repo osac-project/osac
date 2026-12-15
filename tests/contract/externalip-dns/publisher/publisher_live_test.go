@@ -72,7 +72,9 @@ func TestControllerPass(t *testing.T) {
 		t.Fatalf("stage: %v", err)
 	}
 
-	if err := pub.RunOnce(time.Now().Add(30 * time.Second)); err != nil {
+	rctx, rcancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer rcancel()
+	if err := pub.RunOnce(rctx); err != nil {
 		t.Fatalf("first pass: %v", err)
 	}
 
@@ -125,7 +127,9 @@ func TestControllerPass(t *testing.T) {
 	// A second pass with no changes is a genuine no-op: no new recorded
 	// exchanges.
 	entriesBefore := len(pub.Trace().Entries())
-	if err := pub.RunOnce(time.Now().Add(30 * time.Second)); err != nil {
+	nctx, ncancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer ncancel()
+	if err := pub.RunOnce(nctx); err != nil {
 		t.Fatalf("second pass: %v", err)
 	}
 	if got := len(pub.Trace().Entries()); got != entriesBefore {
@@ -137,7 +141,9 @@ func TestControllerPass(t *testing.T) {
 	if err := server.Stop(); err != nil {
 		t.Fatalf("stop server: %v", err)
 	}
-	if err := pub.RunOnce(time.Now().Add(5 * time.Second)); err == nil {
+	dctx, dcancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer dcancel()
+	if err := pub.RunOnce(dctx); err == nil {
 		t.Fatal("pass succeeded against a dead authority")
 	}
 	if got := pub.Trace().TransferErrors(); len(got) == 0 {

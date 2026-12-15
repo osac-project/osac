@@ -8,10 +8,10 @@ package publisher
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
-	"time"
 
 	"sigs.k8s.io/external-dns/controller"
 	"sigs.k8s.io/external-dns/endpoint"
@@ -112,15 +112,17 @@ func (p *Publisher) Close() {
 }
 
 // RunOnce drives exactly one reconciliation pass bounded by the given
-// deadline. It returns the pass's error, including transfer errors the
-// provider would only log: a failed transfer can never yield a
-// successful pass.
-func (p *Publisher) RunOnce(deadline time.Time) error {
+// context's deadline — the same instant the polling loop enforces. It
+// returns the pass's error, including transfer errors the provider
+// would only log: a failed transfer can never yield a successful pass.
+func (p *Publisher) RunOnce(ctx context.Context) error {
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return errors.New("RunOnce requires a deadline-bound context")
+	}
 	p.trace.BeginPass(deadline)
 	before := len(p.trace.TransferErrors())
 
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
-	defer cancel()
 	err := p.ctl.RunOnce(ctx)
 	p.trace.JoinTransfers()
 

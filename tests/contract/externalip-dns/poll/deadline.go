@@ -56,13 +56,15 @@ type RealClock struct{}
 func (RealClock) Now() time.Time                         { return time.Now() }
 func (RealClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
-// Diagnostics are preserved on failure: elapsed time, pass count, and
-// the last pass's observations and errors.
+// Diagnostics are preserved on failure: the checkpoint's absolute
+// deadline, elapsed time, pass count, and the last pass's observations
+// and errors.
 type Diagnostics struct {
-	Elapsed time.Duration
-	Passes  int
-	Detail  string
-	Err     error
+	Deadline time.Time
+	Elapsed  time.Duration
+	Passes   int
+	Detail   string
+	Err      error
 }
 
 // Await drives one checkpoint. It runs a pass immediately and, while the
@@ -91,13 +93,14 @@ func Await(ctx context.Context, rule Rule, pass Pass) (Diagnostics, error) {
 
 	start := clock.Now()
 	deadline := start.Add(rule.Deadline)
-	// One deadline anchors the whole checkpoint: the pass context carries
-	// it so reconciliation and every query are bounded by it, and the
-	// loop's own clock checks enforce the same instant.
-	pctx, cancel := context.WithDeadline(ctx, time.Now().Add(rule.Deadline))
+	// One instant anchors the whole checkpoint: the loop's clock checks
+	// and the pass context share it, so reconciliation and every query
+	// are bounded by the same cutoff the loop enforces.
+	pctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 
 	var diag Diagnostics
+	diag.Deadline = deadline
 	for first := true; ; first = false {
 		if !first {
 			remaining := deadline.Sub(clock.Now())

@@ -33,7 +33,9 @@ func publishOriginal(t *testing.T, f *liveFixture) Expectation {
 		Target:     liveIPv4,
 	}
 	f.stage(t, svc)
-	if err := f.pub.RunOnce(time.Now().Add(30 * time.Second)); err != nil {
+	rctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if err := f.pub.RunOnce(rctx); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	expect := expectFor(t, svc.Name, false)
@@ -127,7 +129,9 @@ func rejectForcedExpiry(t *testing.T) {
 
 	// Establish one complete wrong-IPv4 sample first, so the expiry
 	// diagnostics below never depend on a deadline-truncated pass.
-	if err := f.pub.RunOnce(time.Now().Add(30 * time.Second)); err != nil {
+	ectx, ecancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer ecancel()
+	if err := f.pub.RunOnce(ectx); err != nil {
 		t.Fatalf("establish wrong-IPv4 sample: %v", err)
 	}
 	sample := f.collector.Sample(t.Context(), wrong, f.foreign)
@@ -138,14 +142,11 @@ func rejectForcedExpiry(t *testing.T) {
 	}
 
 	const budget = 500 * time.Millisecond
-	deadline := time.Now().Add(budget)
 	diag, err := poll.Await(t.Context(), poll.Rule{Deadline: budget, Interval: 100 * time.Millisecond}, func(pctx context.Context) poll.Result {
-		if err := f.pub.RunOnce(deadline); err != nil {
+		if err := f.pub.RunOnce(pctx); err != nil {
 			return poll.Result{Verdict: poll.Retry, Detail: err.Error(), Err: err}
 		}
-		qctx, cancel := context.WithDeadline(pctx, deadline)
-		defer cancel()
-		sample := f.collector.Sample(qctx, wrong, f.foreign)
+		sample := f.collector.Sample(pctx, wrong, f.foreign)
 		failures := Check(sample, wrong, f.foreign)
 		return poll.Result{Verdict: poll.Retry, Detail: strings.Join(failures, "; ")}
 	})
@@ -164,13 +165,15 @@ func rejectForcedExpiry(t *testing.T) {
 }
 
 // stalledMarkerQuerier stalls one question until its context deadline,
-// recording when it started and how much of the budget it received.
+// recording when it started, how much of the budget it received and the
+// deadline its context carried.
 type stalledMarkerQuerier struct {
 	inner      Querier
 	name       string
 	qtype      uint16
 	started    chan time.Time
 	budgetUsed chan time.Duration
+	deadlines  chan time.Time
 }
 
 func (q *stalledMarkerQuerier) Query(ctx context.Context, name string, qtype uint16) (*bind.Answer, error) {
@@ -179,6 +182,12 @@ func (q *stalledMarkerQuerier) Query(ctx context.Context, name string, qtype uin
 		select {
 		case q.started <- start:
 		default:
+		}
+		if d, ok := ctx.Deadline(); ok {
+			select {
+			case q.deadlines <- d:
+			default:
+			}
 		}
 		// Block until the checkpoint's own deadline cancels the query.
 		<-ctx.Done()
@@ -207,6 +216,7 @@ func rejectStalledMarkerQuery(t *testing.T) {
 		qtype:      dns.TypeTXT,
 		started:    make(chan time.Time, 4),
 		budgetUsed: make(chan time.Duration, 4),
+		deadlines:  make(chan time.Time, 4),
 	}
 	f.collector.Server = q
 
@@ -214,6 +224,15 @@ func rejectStalledMarkerQuery(t *testing.T) {
 	diag, observations, err := f.runCheckpoint(t, "stalled marker", expect, nil, budget)
 	if err == nil || !strings.Contains(err.Error(), "deadline exceeded") {
 		t.Fatalf("checkpoint with a stalled marker query did not expire: %v", err)
+	}
+	// One absolute cutoff reached all three paths: the loop's deadline,
+	// the reconciliation's trace deadline and the queries' context
+	// deadline are the same instant.
+	queryDeadline := <-q.deadlines
+	traceDeadline := f.pub.Trace().Deadline()
+	if !queryDeadline.Equal(diag.Deadline) || !traceDeadline.Equal(diag.Deadline) {
+		t.Fatalf("deadlines diverge: loop=%v trace=%v query=%v",
+			diag.Deadline, traceDeadline, queryDeadline)
 	}
 	// The stalled query was attempted and received only the remaining
 	// budget, never the authority's own query timeout.
@@ -234,19 +253,24 @@ func rejectStalledMarkerQuery(t *testing.T) {
 	}
 	// The timeout evidence keeps every observation: the answering A and
 	// legacy-marker values, plus the stalled query's deadline error.
-	legacy := expect.Markers[0]
-	for _, want := range []string{liveIPv4, legacy, typed, "context deadline exceeded"} {
+	legacyValue := fmt.Sprintf("heritage=external-dns,external-dns/owner=%s,external-dns/resource=%s", liveOwner, expect.Service)
+	for _, want := range []string{liveIPv4, legacyValue, typed, "context deadline exceeded"} {
 		if !strings.Contains(observations, want) {
 			t.Fatalf("timeout evidence lost an observation (want %q):\n%s", want, observations)
+		}
+	}
+	// The rendered failure output carries elapsed time, pass count and
+	// every observation — not just the error.
+	rendered := f.report.String()
+	for _, want := range []string{"pass(es) in", liveIPv4, legacyValue, "context deadline exceeded"} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("rendered failure output lost evidence (want %q):\n%s", want, rendered)
 		}
 	}
 	// The failed checkpoint is recorded in the contract report with its
 	// evidence before the test failed the checkpoint.
 	last := f.report.Checkpoints[len(f.report.Checkpoints)-1]
-	if !strings.Contains(last.Detail, liveIPv4) || !strings.Contains(last.Detail, "context deadline exceeded") {
-		t.Fatalf("report record for the failed checkpoint lost evidence:\n%s", last.Detail)
-	}
-	if last.Err == nil || last.Passes < 1 {
+	if last.Err == nil || last.Passes < 1 || last.Elapsed < budget {
 		t.Fatalf("report record for the failed checkpoint is incomplete: %+v", last)
 	}
 }

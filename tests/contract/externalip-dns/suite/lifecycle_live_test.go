@@ -151,6 +151,10 @@ func (f *liveFixture) checkpoint(t *testing.T, stage string, expect Expectation,
 	t.Helper()
 	diag, observations, err := f.runCheckpoint(t, stage, expect, wantRead, 30*time.Second)
 	if err != nil {
+		// Emit the failed checkpoint through the reporting path before
+		// failing — without marking the lifecycle passed — so the
+		// failure output carries the full evidence.
+		t.Logf("contract report (checkpoint failed):\n%s", f.report.String())
 		t.Fatalf("checkpoint (service=%s absent=%v): %v; last observations:\n%s",
 			expect.Service, expect.Absent, err, observations)
 	}
@@ -159,22 +163,21 @@ func (f *liveFixture) checkpoint(t *testing.T, stage string, expect Expectation,
 
 // runCheckpoint drives one released state under an explicit budget and
 // returns the polling diagnostics, the final pass's per-question
-// observations and the failure, if any. On failure the failed
+// observations and the failure, if any. One deadline instant — computed
+// by the polling loop at release — binds the reconciliation and every
+// direct query through the pass context. On failure the failed
 // checkpoint's evidence — observations, pass count and elapsed time —
 // is recorded in the contract report before the error is returned, so
 // timeouts keep their A/TXT answers and query errors.
 func (f *liveFixture) runCheckpoint(t *testing.T, stage string, expect Expectation, wantRead []publisher.ExpectedEndpoint, budget time.Duration) (poll.Diagnostics, string, error) {
 	t.Helper()
 	label := fmt.Sprintf("%s: service=%s", stage, expect.Service)
-	// One budget binds the polling rule, the reconciliation and every
-	// direct query of this released state.
-	deadline := time.Now().Add(budget)
 	firstSeen := false
 	var firstRead []*endpoint.Endpoint
 	var lastSample Sample
 
 	diag, err := poll.Await(t.Context(), poll.Rule{Deadline: budget, Interval: time.Second}, func(pctx context.Context) poll.Result {
-		runErr := f.pub.RunOnce(deadline)
+		runErr := f.pub.RunOnce(pctx)
 		if !firstSeen {
 			firstSeen = true
 			firstRead = f.pub.Feed().LastRead()
@@ -182,9 +185,9 @@ func (f *liveFixture) runCheckpoint(t *testing.T, stage string, expect Expectati
 		if runErr != nil {
 			return poll.Result{Verdict: poll.Retry, Detail: fmt.Sprintf("reconciliation: %v", runErr), Err: runErr}
 		}
-		qctx, cancel := context.WithDeadline(pctx, deadline)
-		defer cancel()
-		sample := f.collector.Sample(qctx, expect, f.foreign)
+		// The pass context already carries the checkpoint's one
+		// deadline; every query is bounded by it.
+		sample := f.collector.Sample(pctx, expect, f.foreign)
 		lastSample = sample
 		failures := Check(sample, expect, f.foreign)
 		if len(failures) == 0 {
@@ -195,19 +198,21 @@ func (f *liveFixture) runCheckpoint(t *testing.T, stage string, expect Expectati
 	observations := describeSample(lastSample, expect, f.foreign)
 	if err != nil {
 		f.report.AddCheckpoint(label, expect.Absent, poll.Diagnostics{
-			Passes:  diag.Passes,
-			Elapsed: diag.Elapsed,
-			Detail:  observations,
-			Err:     err,
+			Deadline: diag.Deadline,
+			Passes:   diag.Passes,
+			Elapsed:  diag.Elapsed,
+			Detail:   observations,
+			Err:      err,
 		})
 		return diag, observations, fmt.Errorf("checkpoint (%s): %w", label, err)
 	}
 	if err := publisher.ValidateFirstRead(firstRead, wantRead); err != nil {
 		f.report.AddCheckpoint(label, expect.Absent, poll.Diagnostics{
-			Passes:  diag.Passes,
-			Elapsed: diag.Elapsed,
-			Detail:  observations,
-			Err:     err,
+			Deadline: diag.Deadline,
+			Passes:   diag.Passes,
+			Elapsed:  diag.Elapsed,
+			Detail:   observations,
+			Err:      err,
 		})
 		return diag, observations, fmt.Errorf("first-pass source identity (%s): %w", label, err)
 	}
@@ -348,7 +353,7 @@ func (f *liveFixture) rejectLateSample(t *testing.T) {
 	const rule = 600 * time.Millisecond
 	diag, awaitErr := poll.Await(t.Context(), poll.Rule{Deadline: rule, Interval: time.Second}, func(pctx context.Context) poll.Result {
 		// Reconcile and query inside the deadline...
-		if err := f.pub.RunOnce(time.Now().Add(rule / 2)); err != nil {
+		if err := f.pub.RunOnce(pctx); err != nil {
 			return poll.Result{Verdict: poll.Retry, Detail: fmt.Sprintf("reconciliation: %v", err), Err: err}
 		}
 		if _, err := f.server.Query(pctx, liveAlloc, dns.TypeA); err != nil {

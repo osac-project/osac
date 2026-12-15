@@ -40,6 +40,7 @@ interface ComputeInstance {
     instance_type?: InstanceTypeReference;
   };
   status?: {
+    state?: string;
     last_restarted_at?: string;
     instance_type?: InstanceTypeReference;
   };
@@ -75,16 +76,37 @@ const parseResource = <T>(stdout: string, description: string): T => {
   throw new Error(`The CLI returned an unexpected response while getting ${description}.`);
 };
 
+/** Wait until the CLI reports the expected power state. */
+export const expectComputeInstanceState = async (
+  tenantName: string,
+  name: string,
+  state: 'RUNNING' | 'STOPPED',
+  timeout = 180_000,
+): Promise<void> => {
+  await expect
+    .poll(
+      async () => {
+        const result = await readComputeInstance(tenantName, name);
+        if (result.exitCode !== 0) {
+          return 'CLI read failed';
+        }
+        return parseResource<ComputeInstance>(result.stdout, `compute instance '${name}'`).status
+          ?.state;
+      },
+      {
+        message: `Wait for CLI to report compute instance '${name}' as ${state}`,
+        timeout,
+        intervals: [1_000, 2_000, 5_000],
+      },
+    )
+    .toBe(`COMPUTE_INSTANCE_STATE_${state}`);
+};
+
+const readComputeInstance = async (tenantName: string, name: string) =>
+  runOsacCommand(['--tenant', tenantName, 'get', 'computeinstance', name, '--output', 'json']);
+
 const getComputeInstance = async (tenantName: string, name: string): Promise<ComputeInstance> => {
-  const result = await runOsacCommand([
-    '--tenant',
-    tenantName,
-    'get',
-    'computeinstance',
-    name,
-    '--output',
-    'json',
-  ]);
+  const result = await readComputeInstance(tenantName, name);
   expectOsacCommandSucceeded(result, `Get compute instance '${name}'`);
   return parseResource<ComputeInstance>(result.stdout, `compute instance '${name}'`);
 };
@@ -120,10 +142,17 @@ export const expectComputeInstanceDeleted = async (
         ]);
         expectOsacCommandSucceeded(result, `List compute instance '${name}'`);
         const instances: unknown = JSON.parse(result.stdout);
-        if (!Array.isArray(instances)) {
-          throw new Error('The CLI returned an unexpected compute instance list.');
+        if (Array.isArray(instances)) {
+          return instances.length;
         }
-        return instances.length;
+        if (instances !== null && typeof instances === 'object' && 'id' in instances) {
+          const instance = instances as { metadata?: { name?: string } };
+          if (instance.metadata?.name !== name) {
+            throw new Error('The CLI returned an unexpected compute instance.');
+          }
+          return 1;
+        }
+        throw new Error('The CLI returned an unexpected compute instance list.');
       },
       {
         message: `Wait for compute instance '${name}' to be deleted`,

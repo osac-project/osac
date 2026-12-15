@@ -1670,6 +1670,11 @@
                     "STORAGE_SNAPSHOTS_ENABLED": {
                       "type": "string",
                       "description": "Enable storage snapshots"
+                    },
+                    "OSAC_STORAGE_BLOCK_FSTYPE": {
+                      "type": "string",
+                      "default": "ext4",
+                      "description": "Filesystem type for new native VAST, LVMS/TopoLVM, and direct Trident block StorageClasses. OSAC CSI File-policy classes do not consume this setting. Passed unchanged; must be nonempty when consumed."
                     }
                   },
                   "additionalProperties": false
@@ -2571,9 +2576,10 @@
               },
               "diskImage": {
                 "type": "object",
-                "description": "Seed a shared Linux registry DiskImage before this ClusterVersion. Required for default versions; existing named records are retained without updates.",
+                "description": "Shared Red Hat Enterprise Linux CoreOS (RHCOS) boot disk image for OpenShift workers. Use an image compatible with this OpenShift release. Required for the default cluster version.",
                 "required": [
                   "name",
+                  "sourceType",
                   "sourceRef"
                 ],
                 "properties": {
@@ -2583,10 +2589,23 @@
                     "minLength": 1,
                     "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
                   },
+                  "sourceType": {
+                    "type": "string",
+                    "description": "Image location: an OCI registry or an HTTP(S) download",
+                    "enum": [
+                      "SOURCE_TYPE_REGISTRY",
+                      "SOURCE_TYPE_HTTP_URL"
+                    ]
+                  },
                   "sourceRef": {
                     "type": "string",
-                    "description": "OCI disk image artifact URL (oci://registry/repository:tag or @digest), not the OpenShift release image",
-                    "pattern": "^oci://\\S+$"
+                    "description": "OCI reference to the worker boot disk, or a direct HTTP(S) download URL for the disk image.",
+                    "minLength": 1
+                  },
+                  "sha256Digest": {
+                    "type": "string",
+                    "description": "64-character SHA-256 checksum of the worker disk image. Required for HTTP(S) downloads.",
+                    "pattern": "^[0-9a-fA-F]{64}$"
                   },
                   "architecture": {
                     "type": "array",
@@ -2606,6 +2625,37 @@
                     }
                   }
                 },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "sourceType": {
+                          "const": "SOURCE_TYPE_HTTP_URL"
+                        }
+                      },
+                      "required": [
+                        "sourceType"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "sha256Digest"
+                      ],
+                      "properties": {
+                        "sourceRef": {
+                          "pattern": "^https?://\\S+$"
+                        }
+                      }
+                    },
+                    "else": {
+                      "properties": {
+                        "sourceRef": {
+                          "pattern": "^oci://\\S+$"
+                        }
+                      }
+                    }
+                  }
+                ],
                 "additionalProperties": false
               },
               "default": {

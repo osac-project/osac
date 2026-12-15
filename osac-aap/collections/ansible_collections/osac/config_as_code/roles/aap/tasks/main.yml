@@ -50,18 +50,48 @@
 # after confirming the template exists: ansible.controller.job_template with
 # state=present creates a missing template, and an AAP create needs a project
 # this opt-out does not supply.
-- name: Resolve the FlashBlade realm lookup endpoint and authentication
+- name: Set the FlashBlade realm lookup authentication
   when: not (aap_flashblade_admin_enabled | bool)
   ansible.builtin.set_fact:
-    # Mirror ansible.controller's route selection: the collection targets the
-    # controller API under /api/controller/v2/ unless the AWX-compatible
-    # override is set for the deployment.
-    _aap_flashblade_api_prefix: >-
-      {{ lookup('ansible.builtin.env', 'CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX')
-         | default('/api/controller/v2/', true) | regex_replace('/+$', '') }}
     _aap_flashblade_lookup_headers: >-
       {{ {'Authorization': 'Bearer ' ~ aap_token}
          if (aap_token | default('', true) | length > 0) else {} }}
+  no_log: true
+
+- name: Read the automation controller API root to learn its route prefix
+  when: not (aap_flashblade_admin_enabled | bool)
+  ansible.builtin.uri:
+    url: "{{ aap_hostname | regex_replace('/+$', '') }}/api/"
+    method: GET
+    headers: "{{ _aap_flashblade_lookup_headers }}"
+    force_basic_auth: "{{ (_aap_flashblade_lookup_headers | length) == 0 }}"
+    url_username: >-
+      {{ omit if (_aap_flashblade_lookup_headers | length) > 0
+         else (aap_username | default(omit, true)) }}
+    url_password: >-
+      {{ omit if (_aap_flashblade_lookup_headers | length) > 0
+         else (aap_password | default(omit, true)) }}
+    validate_certs: "{{ aap_validate_certs | default(omit) }}"
+    status_code: [200]
+  register: _aap_api_root
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+# The API root declares which route the deployment serves: AAP gateways expose
+# the controller under /api/controller/v2/, while direct AWX serves /api/v2/.
+# Honour the collection override first, then the root's own mapping, and only
+# then fall back to the AWX-compatible default.
+- name: Select the automation controller API prefix
+  when: not (aap_flashblade_admin_enabled | bool)
+  ansible.builtin.set_fact:
+    _aap_flashblade_api_prefix: >-
+      {{ ((lookup('ansible.builtin.env', 'CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX') | default('', true))
+          or ((_aap_api_root.json | default({}, true)).get('apis', {}).get('controller', {}).get('path', ''))
+          or ((_aap_api_root.json | default({}, true)).get('apis', {}).get('awx', {}).get('path', ''))
+          or ((_aap_api_root.json | default({}, true)).get('available_versions', {}).get('v2', ''))
+          or '/api/v2/')
+         | regex_replace('^(?!/)', '/') | regex_replace('/+$', '') }}
   no_log: true
 
 - name: Look up the FlashBlade realm job template when the flag is disabled

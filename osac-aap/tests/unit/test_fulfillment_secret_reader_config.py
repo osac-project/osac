@@ -181,15 +181,47 @@ def test_flashblade_opt_out_detaches_the_realm_template_credential():
     assert lookup_uri["headers"] == "{{ _aap_flashblade_lookup_headers }}"
     assert lookup_uri["force_basic_auth"] == "{{ (_aap_flashblade_lookup_headers | length) == 0 }}"
 
-    [resolve] = [
+    [auth] = [
         task for task in tasks
-        if task["name"] == "Resolve the FlashBlade realm lookup endpoint and authentication"
+        if task["name"] == "Set the FlashBlade realm lookup authentication"
     ]
-    facts = resolve["ansible.builtin.set_fact"]
-    assert "CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX" in facts["_aap_flashblade_api_prefix"]
-    assert "/api/controller/v2/" in facts["_aap_flashblade_api_prefix"]
-    assert "Authorization" in facts["_aap_flashblade_lookup_headers"]
-    assert "aap_token" in facts["_aap_flashblade_lookup_headers"]
+    headers = auth["ansible.builtin.set_fact"]["_aap_flashblade_lookup_headers"]
+    assert "Authorization" in headers
+    assert "aap_token" in headers
+
+    [root] = [
+        task for task in tasks
+        if task["name"] == "Read the automation controller API root to learn its route prefix"
+    ]
+    assert root["ansible.builtin.uri"]["url"] == "{{ aap_hostname | regex_replace('/+$', '') }}/api/"
+
+
+@pytest.mark.parametrize(
+    ("api_root", "expected"),
+    [
+        ({"apis": {"controller": {"path": "/api/controller/v2/"}}}, "/api/controller/v2"),
+        ({"apis": {"awx": {"path": "/api/v2/"}}}, "/api/v2"),
+        ({"available_versions": {"v2": "/api/v2/"}}, "/api/v2"),
+        ({}, "/api/v2"),
+    ],
+)
+def test_flashblade_lookup_uses_the_deployment_controller_route(
+    controller_config, monkeypatch, api_root, expected
+):
+    """AAP gateways and direct AWX deployments expose different route prefixes."""
+    monkeypatch.delenv("CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX", raising=False)
+    tasks = yaml.safe_load((CONFIG_AS_CODE / "roles/aap/tasks/main.yml").read_text())
+    [select] = [
+        task for task in tasks
+        if task["name"] == "Select the automation controller API prefix"
+    ]
+    expression = select["ansible.builtin.set_fact"]["_aap_flashblade_api_prefix"]
+
+    templar = Templar(
+        loader=DataLoader(),
+        variables={**controller_config.available_variables, "_aap_api_root": {"json": api_root}},
+    )
+    assert templar.template(expression) == expected
 
 
 @pytest.mark.parametrize(

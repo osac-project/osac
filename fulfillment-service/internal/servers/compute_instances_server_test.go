@@ -53,6 +53,7 @@ type restartValidationCase struct {
 	restart           *timestamppb.Timestamp
 	candidateAck      *timestamppb.Timestamp
 	wantCode          codes.Code
+	wantCleared       bool
 }
 
 var _ = Describe("Compute instance restart validation", func() {
@@ -82,7 +83,13 @@ var _ = Describe("Compute instance restart validation", func() {
 			}.Build(),
 		}.Build()
 
-		Expect(status.Code(validateRestartRequest(current, candidate))).To(Equal(testCase.wantCode))
+		Expect(status.Code(prepareRestartRequest(current, candidate))).To(Equal(testCase.wantCode))
+		if testCase.wantCleared {
+			Expect(candidate.GetSpec().GetRestartRequestedAt()).To(BeNil())
+		} else {
+			Expect(proto.Equal(candidate.GetSpec().GetRestartRequestedAt(), testCase.restart)).To(BeTrue())
+		}
+		Expect(proto.Equal(candidate.GetStatus().GetLastRestartedAt(), testCase.candidateAck)).To(BeTrue())
 	},
 		Entry("rejects new pending restart while HALTED even if observed RUNNING", restartValidationCase{
 			storedStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
@@ -103,11 +110,21 @@ var _ = Describe("Compute instance restart validation", func() {
 			restart:           timestamppb.New(time.Unix(100, 0)),
 			wantCode:          codes.FailedPrecondition,
 		}),
-		Entry("allows Stop with an unchanged pending restart", restartValidationCase{
+		Entry("withdraws the unchanged pending restart on Stop", restartValidationCase{
+			storedStrategy:    privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
+			candidateStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
+			storedRestart:     timestamppb.New(time.Unix(101, 0)),
+			restart:           timestamppb.New(time.Unix(101, 0)),
+			candidateAck:      timestamppb.New(time.Unix(100, 0)),
+			wantCleared:       true,
+			wantCode:          codes.OK,
+		}),
+		Entry("keeps the acknowledged restart on Stop", restartValidationCase{
 			storedStrategy:    privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_ALWAYS,
 			candidateStrategy: privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED,
 			storedRestart:     timestamppb.New(time.Unix(100, 0)),
 			restart:           timestamppb.New(time.Unix(100, 0)),
+			candidateAck:      timestamppb.New(time.Unix(100, 0)),
 			wantCode:          codes.OK,
 		}),
 		Entry("allows restart after Start is stored while observed STOPPED", restartValidationCase{
@@ -943,6 +960,32 @@ var _ = Describe("Compute instances server", func() {
 			Expect(fetched.GetSpec().GetDiskImage().GetId()).To(Equal("test-disk-image"))
 			Expect(fetched.GetSpec().GetBootDisk().GetSizeGib()).To(BeNumerically("==", 20))
 			Expect(fetched.GetSpec().GetRestartRequestedAt()).ToNot(BeNil())
+
+			By("withdrawing the pending restart with a strategy-only Stop")
+			stop := func(version int32) (*publicv1.ComputeInstancesUpdateResponse, error) {
+				return server.Update(ctx, publicv1.ComputeInstancesUpdateRequest_builder{
+					Object: publicv1.ComputeInstance_builder{
+						Id:       id,
+						Metadata: publicv1.Metadata_builder{Version: version}.Build(),
+						Spec: publicv1.ComputeInstanceSpec_builder{
+							RunStrategy: publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED.Enum(),
+						}.Build(),
+					}.Build(),
+					UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.run_strategy"}},
+					Lock:       true,
+				}.Build())
+			}
+			_, err = stop(started.GetObject().GetMetadata().GetVersion())
+			Expect(status.Code(err)).To(Equal(codes.Aborted))
+			afterStaleStop, err := server.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: id}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(proto.Equal(afterStaleStop.GetObject(), fetched)).To(BeTrue())
+
+			stopped, err := stop(fetched.GetMetadata().GetVersion())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stopped.GetObject().GetSpec().GetRunStrategy()).To(Equal(publicv1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED))
+			Expect(stopped.GetObject().GetSpec().GetRestartRequestedAt()).To(BeNil())
+			Expect(stopped.GetObject().GetStatus().GetLastRestartedAt()).To(BeNil())
 		})
 
 		It("Keeps the stored status across a maskless update carrying a status", func() {

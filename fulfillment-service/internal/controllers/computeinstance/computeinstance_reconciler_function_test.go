@@ -4485,7 +4485,7 @@ var _ = Describe("Kubernetes validation error handling", func() {
 				Object: privatev1.InstanceType_builder{
 					Spec: privatev1.InstanceTypeSpec_builder{Vcpus: 4, MemoryGib: 8}.Build(),
 				}.Build(),
-			}.Build(), nil)
+			}.Build(), nil).Times(2)
 
 		existingAttachments := []osacv1alpha1.ComputeNetworkAttachment{{
 			SubnetRef:         "stored-subnet-private",
@@ -4501,15 +4501,7 @@ var _ = Describe("Kubernetes validation error handling", func() {
 			Spec: osacv1alpha1.ComputeInstanceSpec{NetworkAttachments: existingAttachments},
 		}
 
-		var patched *osacv1alpha1.ComputeInstance
-		f, _ := newTestHarness(interceptor.Funcs{
-			Patch: func(ctx context.Context, client clnt.WithWatch, obj clnt.Object, patch clnt.Patch, opts ...clnt.PatchOption) error {
-				if instance, ok := obj.(*osacv1alpha1.ComputeInstance); ok {
-					patched = instance.DeepCopy()
-				}
-				return client.Patch(ctx, obj, patch, opts...)
-			},
-		}, existingCR)
+		f, hubClient := newTestHarness(interceptor.Funcs{}, existingCR)
 		var logOutput bytes.Buffer
 		f.logger = slog.New(slog.NewTextHandler(&logOutput, nil))
 
@@ -4518,13 +4510,24 @@ var _ = Describe("Kubernetes validation error handling", func() {
 		computeInstance.GetSpec().SetRestartRequestedAt(timestamppb.New(restartAt))
 		Expect(f.run(ctx, computeInstance)).To(Succeed())
 
-		Expect(patched).NotTo(BeNil())
-		Expect(patched.Spec.NetworkAttachments).To(Equal(existingAttachments))
-		Expect(patched.Spec.RestartRequestedAt).NotTo(BeNil())
-		Expect(patched.Spec.RestartRequestedAt.Time).To(Equal(restartAt))
+		key := clnt.ObjectKeyFromObject(existingCR)
+		persisted := &osacv1alpha1.ComputeInstance{}
+		Expect(hubClient.Get(ctx, key, persisted)).To(Succeed())
+		Expect(persisted.Spec.NetworkAttachments).To(Equal(existingAttachments))
+		Expect(persisted.Spec.RestartRequestedAt).NotTo(BeNil())
+		Expect(persisted.Spec.RestartRequestedAt.Time).To(BeTemporally("==", restartAt))
 		Expect(logOutput.String()).To(ContainSubstring("preserving stored network attachments"))
 		Expect(logOutput.String()).NotTo(ContainSubstring("stored-subnet-private"))
 		Expect(logOutput.String()).NotTo(ContainSubstring("stored-security-group-private"))
+
+		By("removing the projected restart signal on Stop")
+		computeInstance.GetSpec().SetRunStrategy(privatev1.ComputeInstanceRunStrategy_COMPUTE_INSTANCE_RUN_STRATEGY_HALTED)
+		computeInstance.GetSpec().ClearRestartRequestedAt()
+		Expect(f.run(ctx, computeInstance)).To(Succeed())
+		persisted = &osacv1alpha1.ComputeInstance{}
+		Expect(hubClient.Get(ctx, key, persisted)).To(Succeed())
+		Expect(persisted.Spec.RunStrategy).To(Equal(osacv1alpha1.RunStrategyHalted))
+		Expect(persisted.Spec.RestartRequestedAt).To(BeNil())
 	})
 
 	It("copies resolved network attachments into a newly created CR", func() {

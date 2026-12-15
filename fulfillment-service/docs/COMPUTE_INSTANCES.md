@@ -47,7 +47,11 @@ resources to take effect. Request that restart separately by updating
 `status.last_restarted_at`. This timestamp is a declarative restart signal,
 not a scheduled time. A restart request does not change desired power state. A
 new pending restart request is rejected when stored or requested
-`spec.run_strategy` is `HALTED`.
+`spec.run_strategy` is `HALTED`. A separate Stop that changes the strategy to
+`HALTED` clears an earlier, still-pending `spec.restart_requested_at`, even if
+its update mask contains only `spec.run_strategy`. Stop does not change
+`status.last_restarted_at`. A provider job using the earlier desired state can
+still restart the VM before Stop takes effect.
 
 # ComputeInstances API: network attachment
 

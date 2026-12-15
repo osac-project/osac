@@ -444,15 +444,54 @@ Each dispatched `backend_id` uses exactly one of two modes, selected by its
   customer TBCs or Secrets. Bandwidth QoS belongs to the customer's virtual pools, so
   tiers with non-zero `qos_limits.static_limits` are rejected.
 
+In both modes, the direct `netapp_storage` role looks up each requested
+StorageClass by name and provisions only the missing classes. It leaves classes
+found by that lookup as they are, regardless of their labels or parameters.
+After backend provisioning, a normal run reads every requested name again
+before publishing `storage_provider_storage_class_names`. If any are absent,
+the role fails and lists their names. The service dispatcher's `netapp` route
+uses `osac_csi_storage`.
+
 `teardown_cluster_storage` removes only OSAC-managed resources
 (`app.kubernetes.io/managed-by=osac-aap`) and refuses to remove anything while a
 PersistentVolume or PersistentVolumeClaim still uses one of the tenant's
 StorageClasses. `teardown_backend` leaves the prepared SVM, accounts, and QoS policy
 groups untouched.
 
-**Block encryption:** When `spec.blockEncryptionPassphrase` is provided in the Tenant CR
+**OSAC CSI provider specifics (`osac_csi_storage`):** The role creates and deletes
+per-tier StorageClasses on a CaaS tenant cluster and nothing else. It requires the
+OSAC CSI driver to be registered there already (a `CSIDriver` named
+`osac_csi_driver_name`); without it `ensure_storage_class` fails and records the
+reason `csi_driver_not_registered` in `osac_storage_provider_failures`. It places no
+credentials on the cluster, and its StorageClasses do not allow volume expansion.
+`teardown_cluster_storage` deletes only the tenant's StorageClasses. Installing the
+driver is a separate entry point, `tasks_from: install_driver`, with
+`uninstall_driver` as its counterpart; the StorageClass actions do not call either.
+Callers map `osac_job_vars.fulfillment_endpoint` and
+`osac_job_vars.fulfillment_issuer_url` to the top-level vars `fulfillment_endpoint`
+and `fulfillment_issuer_url` that `install_driver` reads.
+`install_driver` accepts `osac_csi_driver_extra_values`, a dict merged recursively
+over the computed Helm values. The caller's values win, and a list replaces the
+computed list instead of merging. The caller fills it only from playbook or operator
+job vars, never from tenant-controlled input and never with a VAST credential.
+The caller's values win except for four keys, which change only through their own
+role variables: `driverName` (`osac_csi_driver_name`), `namespace`
+(`osac_csi_driver_namespace`), `controller.fulfillment.credentials.secretName`
+(`osac_csi_driver_credentials_secret_name`) and
+`controller.fulfillment.tls.insecureSkipVerify`
+(`osac_csi_driver_fulfillment_tls_insecure`). Extra values that change one of them
+fail the render with a message naming the key path, not the value.
+Nothing calls `install_driver` yet; a separate per-cluster install job will, see
+[OSAC-7841](https://redhat.atlassian.net/browse/OSAC-7841). `uninstall_driver` has
+no caller, and none is needed today: fulfillment-service refuses to delete a tenant
+while it still has clusters (`rejectDeleteWhileResourcesExist` in
+`fulfillment-service/internal/servers/private_tenants_server.go`), and deleting a
+cluster removes its guest cluster.
+
+**Block encryption (`vast_storage` only; `osac_csi_storage` has no block-encryption
+handling):** When `spec.blockEncryptionPassphrase` is provided in the Tenant CR
 event payload, the passphrase is persisted to the hub Secret during `setup` and used by
-`ensure_storage_class` to populate the CSI Secret's `passphrase` field and set
+the `vast_storage` `ensure_storage_class` to populate the CSI Secret's `passphrase` field and set
 `hostEncryption: "true"` on block-protocol StorageClasses. On CSI Secret recreation,
 `ensure_storage_class` reads the passphrase from the hub Secret so it survives the
 original event. NFS encryption is managed at the VAST cluster level and is not

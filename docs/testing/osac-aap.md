@@ -78,6 +78,13 @@ in `osac-aap/Makefile`.
 - The local integration harness sets `OSAC_AAP_ENABLE_TEST_INSTALL_OVERRIDES`
   to substitute test installers for external OLM operations. The playbooks
   default this gate to false, so extra vars alone cannot select roles.
+- `osac_csi_storage` ([OSAC-7904](https://redhat.atlassian.net/browse/OSAC-7904);
+  `tests/integration/targets/osac_csi_storage_class/`, also in `make test`):
+  StorageClass creation and deletion run against real Kind StorageClass,
+  CSIDriver and Namespace objects. The CSIDriver is a fixture and the "guest"
+  cluster is the same Kind API reached through a kubeconfig path. No OSAC CSI
+  driver, PVC provisioning or HCP guest cluster runs; installing the driver on a
+  guest is [OSAC-7841](https://redhat.atlassian.net/browse/OSAC-7841).
 - `network_task_playbook`, `netris_fabric`, `cudn_evpn` (also in `make test`):
   Netris is a stateful in-process fake; CUDN/VTEP CRDs are minimal schemas
   with fixture-supplied readiness — no OVN, real CRD validation, data plane or
@@ -105,9 +112,7 @@ query_dhcp_lease inputs plus the DHCP lease result; both the operator producer
 and this AAP consumer read the same files. The AAP contract runs the generic
 playbook against a fake Netris endpoint, with no deployed AAP or provider.
 NetworkAttachment overlay delete/detach, other unbound delete/detach tasks,
-SecurityGroup and FabricDomain shapes remain unbound. Cluster ingress
-reservation (`reserve_cluster_ingress_ip`) is bound by shared input and result
-goldens. Cluster ingress release (`release_cluster_ingress_ip`) is unbound.
+SecurityGroup and FabricDomain shapes remain unbound.
 AgentlessNet Fabric and switch-VLAN targets ([OSAC-7156](https://redhat.atlassian.net/browse/OSAC-7156))
 run generic-playbook child jobs with real SQLite against one stateful fake SSH
 switch endpoint: physical NetworkAttachment apply, partial-retry, delete-wins
@@ -118,10 +123,9 @@ ownership by API ID, and verify release tombstoning. DHCP leases, Linux and
 provider commands, Kind, an AAP server, a live switch, BGP convergence and
 packet delivery are not run.
 
-The `netris_fabric` target runs all 19 current contract Fabric tasks plus two
-legacy CaaS ingress task names. Those ingress tests exercise Netris allocation
-and release only; they do not cover the desired Fulfillment-owned allocator,
-which remains design-only.
+The `netris_fabric` target runs all 19 current contract Fabric tasks. CaaS
+guest ingress allocation is Fulfillment-owned, so the Fabric role has no
+ingress reservation or release task.
 
 ## Network role coverage gate
 

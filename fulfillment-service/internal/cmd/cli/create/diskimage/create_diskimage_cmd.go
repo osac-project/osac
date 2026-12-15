@@ -15,6 +15,7 @@ package diskimage
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
@@ -28,6 +29,7 @@ import (
 
 var sourceTypeMap = map[string]publicv1.SourceType{
 	"registry": publicv1.SourceType_SOURCE_TYPE_REGISTRY,
+	"http-url": publicv1.SourceType_SOURCE_TYPE_HTTP_URL,
 }
 
 var guestOsFamilyMap = map[string]publicv1.GuestOSFamily{
@@ -73,6 +75,12 @@ func Cmd() *cobra.Command {
 		sourceRefFlagHelp,
 	)
 	flags.StringVar(
+		&runner.sha256Digest,
+		"sha256-digest",
+		"",
+		sha256DigestFlagHelp,
+	)
+	flags.StringVar(
 		&runner.guestOsFamily,
 		"guest-os-family",
 		"linux",
@@ -98,6 +106,7 @@ type runnerContext struct {
 	name                     string
 	sourceType               string
 	sourceRef                string
+	sha256Digest             string
 	guestOsFamily            string
 	architecture             []string
 	uefiSecureBootCompatible bool
@@ -127,6 +136,14 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if strings.TrimSpace(c.sha256Digest) == "" {
+		if cmd.Flags().Changed("sha256-digest") {
+			return fmt.Errorf("--sha256-digest must not be empty")
+		}
+		if sourceType == publicv1.SourceType_SOURCE_TYPE_HTTP_URL {
+			return fmt.Errorf("--sha256-digest is required for http-url images")
+		}
+	}
 	guestOsFamily, err := fieldutil.ParseEnum(c.guestOsFamily, guestOsFamilyMap, "guest-os-family")
 	if err != nil {
 		return err
@@ -153,6 +170,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 		SourceRef:     c.sourceRef,
 		GuestOsFamily: guestOsFamily,
 		Architecture:  architectures,
+	}
+	if cmd.Flags().Changed("sha256-digest") {
+		spec.Sha256Digest = proto.String(c.sha256Digest)
 	}
 	if cmd.Flags().Changed("uefi-secure-boot-compatible") {
 		spec.UefiSecureBootCompatible = proto.Bool(c.uefiSecureBootCompatible)
@@ -181,9 +201,8 @@ const shortHelp = `Create a disk image`
 const longHelp = `
 Create a disk image.
 
-A disk image defines a reference to an OCI container disk artifact with curated metadata — guest OS
-family, architecture, and lifecycle state. Disk images provide a discoverable catalog for VM
-provisioning.
+A disk image records an OCI registry artifact or an HTTP(S) URL together with its guest OS family,
+supported architectures, and lifecycle state.
 
 To create a disk image:
 
@@ -210,13 +229,17 @@ _NAME_ - Name of the disk image. Must be a unique, human-readable identifier
 `
 
 const sourceTypeFlagHelp = `
-_SOURCE_TYPE_ - Type of the disk image source. Valid values: {{ bt }}registry{{ bt }}. Defaults to
-{{ bt }}registry{{ bt }}.
+_SOURCE_TYPE_ - Type of the disk image source. Accepts {{ bt }}registry{{ bt }}
+or {{ bt }}http-url{{ bt }}. Defaults to {{ bt }}registry{{ bt }}.
 `
 
 const sourceRefFlagHelp = `
-_SOURCE_REF_ - Reference to the disk image source (e.g.,
-{{ bt }}quay.io/containerdisks/fedora:41{{ bt }}).
+_SOURCE_REF_ - Reference to an OCI artifact or an HTTP(S) URL, according to the source type.
+`
+
+const sha256DigestFlagHelp = `
+_SHA256_DIGEST_ - SHA-256 digest of the image contents as 64 hexadecimal characters.
+Required for {{ bt }}http-url{{ bt }} sources. Immutable after creation.
 `
 
 const guestOsFamilyFlagHelp = `

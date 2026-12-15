@@ -118,7 +118,7 @@ func (t *serviceAccountFaultTransport) RoundTrip(request *http.Request) (*http.R
 	return response, err
 }
 
-var _ = Describe("Service-account infrastructure failure boundaries", Serial, func() {
+var _ = Describe("Service-account infrastructure failure boundaries", Serial, Label("area:core"), func() {
 	DescribeTable("keeps failed Create credentials off the wire and out of storage", func(ctx context.Context, mode string) {
 		lateCommit := mode == "commit"
 		ctrl := gomock.NewController(GinkgoT())

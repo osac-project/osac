@@ -124,6 +124,8 @@ connectivity:
 # (no test-file exclusions).
 e2e-code:
   - '**'
+  - '!.github/scripts/fulfillment_it_weights.json'
+  - '!.coderabbit.yaml'
   - '!**/LICENSE'
   - '!**/*.md'
   - '!**/docs/**'
@@ -194,6 +196,8 @@ e2e-suite:
 #   costs CI minutes; being wrong the other way risks a false skip.
 vmaas-outside-known-safe:
   - '**'
+  - '!.github/scripts/fulfillment_it_weights.json'
+  - '!.coderabbit.yaml'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
@@ -211,6 +215,8 @@ vmaas-outside-known-safe:
   - '!tools/pr-notify/**'
 caas-outside-known-safe:
   - '**'
+  - '!.github/scripts/fulfillment_it_weights.json'
+  - '!.coderabbit.yaml'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
@@ -226,6 +232,8 @@ caas-outside-known-safe:
   - '!tools/pr-notify/**'
 bmaas-outside-known-safe:
   - '**'
+  - '!.github/scripts/fulfillment_it_weights.json'
+  - '!.coderabbit.yaml'
   - '!**/*.md'
   - '!**/docs/**'
   - '!**/LICENSE'
@@ -253,6 +261,7 @@ bmaas-outside-known-safe:
 # falling through to "nothing matched, skip everything".
 code:
   - '**'
+  - '!.coderabbit.yaml'
   - '!**/LICENSE'
   - '!**/*.md'
   - '!**/docs/**'
@@ -287,7 +296,7 @@ helm-osac-metering:
 helm-osac-ui:
   - '{osac-ui/charts/**,.github/workflows/helm-lint.yaml}'
 helm-osac-installer:
-  - '{osac-installer/charts/**,osac-installer/values/**,osac-installer/ct.yaml,osac-installer/Makefile,osac-installer/scripts/test-mce-render.py,osac-installer/scripts/test-lvms-optional-path-render.py,osac-installer/scripts/test-billing-render.py,osac-installer/scripts/test-chart-name-independence-render.py,osac-installer/scripts/test-networking-values.py,osac-installer/scripts/test-networking-provisioning-overlay.py,osac-installer/scripts/testdata/**,osac-installer/scripts/test-network-class-step.py,osac-installer/scripts/test-netris-ca-lifecycle.py,osac-installer/scripts/test-bmf-netbox-render.py,osac-installer/scripts/lib.sh,osac-installer/scripts/test-infra-ready-wait.sh,osac-installer/scripts/test-input-validation.sh,osac-installer/scripts/test-validation-diagnostics.py,.github/workflows/helm-lint.yaml}'
+  - '{osac-installer/charts/**,osac-installer/values/**,osac-installer/ct.yaml,osac-installer/Makefile,osac-installer/scripts/test-mce-render.py,osac-installer/scripts/test-lvms-optional-path-render.py,osac-installer/scripts/test-billing-render.py,osac-installer/scripts/test-chart-name-independence-render.py,osac-installer/scripts/test-networking-values.py,osac-installer/scripts/test-networking-provisioning-overlay.py,osac-installer/scripts/testdata/**,osac-installer/scripts/test-network-class-step.py,osac-installer/scripts/test-netris-ca-lifecycle.py,osac-installer/scripts/test-bmf-render.py,osac-installer/scripts/lib.sh,osac-installer/scripts/test-infra-ready-wait.sh,osac-installer/scripts/test-input-validation.sh,osac-installer/scripts/test-validation-diagnostics.py,.github/workflows/helm-lint.yaml}'
 
 # Gates check-generated-code.yaml.
 proto-check:
@@ -398,7 +407,7 @@ integration-tests-caas:
 # is deliberately left unscoped in the workflow itself -- it deploys the
 # full stack by design -- so no filter for it exists here.
 integration-tests-fulfillment-service:
-  - '{fulfillment-service/**,bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
+  - '{fulfillment-service/**,bare-metal-fulfillment-operator/**,osac-operator/**,proto/**,osac-installer/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml,.github/scripts/plan_fulfillment_it.py,.github/scripts/fulfillment_it_weights.json}'
 integration-tests-osac-operator:
   - '{osac-operator/**,bare-metal-fulfillment-operator/**,proto/**,osac-installer/**,tests/contract/network-task/**,go.work,go.work.sum,.github/workflows/tests.yml,.github/ci-tests.yml}'
 integration-tests-bare-metal-fulfillment-operator:

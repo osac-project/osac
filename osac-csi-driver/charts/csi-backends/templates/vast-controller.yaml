@@ -78,11 +78,20 @@ spec:
               value: INFO
             - name: X_CSI_VERIFY_SSL
               value: {{ if not (kindIs "invalid" $config.verifySsl) }}{{ $config.verifySsl | quote }}{{ else }}""{{ end }}
+            {{- if eq $protocol "nfs" }}
+            # The driver's usage report creates a record in each VAST tenant it
+            # serves, and that record stops the tenant from being deleted
+            # without force removal.
+            - name: X_CSI_DISABLE_USAGE_STATS
+              value: "true"
+            {{- end }}
           ports:
             - containerPort: {{ $.Values.vast.service.port }}
               name: csi-grpc
               protocol: TCP
-          {{- if $config.credentialsSecret }}
+          {{- /* NFS requests always carry the tenant's credential, so only the
+                 block controller may mount the fallback credential. */}}
+          {{- if and (eq $protocol "block") $config.credentialsSecret }}
           volumeMounts:
             - name: vast-credentials
               mountPath: /opt/vms-auth

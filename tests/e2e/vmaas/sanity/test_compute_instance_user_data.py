@@ -74,20 +74,28 @@ def _wait_for_first_boot_banner(
 
 # Follow upstream updates within each guest's release series or stream.
 IMAGES = [
-    pytest.param("quay.io/containerdisks/ubuntu:24.04", cloud_config, id="ubuntu-24.04-cloud-init"),
-    pytest.param("quay.io/containerdisks/debian:12", cloud_config, id="debian-12-cloud-init"),
-    pytest.param("quay.io/containerdisks/almalinux:9", cloud_config, id="almalinux-9-cloud-init"),
-    pytest.param("quay.io/containerdisks/opensuse-leap:16.0", cloud_config, id="opensuse-leap-16-cloud-init"),
-    pytest.param("quay.io/fedora/fedora-coreos-kubevirt:stable", ignition_config, id="fedora-coreos-ignition"),
+    pytest.param("quay.io/containerdisks/ubuntu:24.04", cloud_config, None, id="ubuntu-24.04-cloud-init"),
+    pytest.param("quay.io/containerdisks/debian:12", cloud_config, None, id="debian-12-cloud-init"),
+    pytest.param("quay.io/containerdisks/almalinux:9", cloud_config, None, id="almalinux-9-cloud-init"),
+    pytest.param("quay.io/containerdisks/opensuse-leap:16.0", cloud_config, None, id="opensuse-leap-16-cloud-init"),
+    pytest.param("quay.io/fedora/fedora-coreos-kubevirt:stable", ignition_config, None, id="fedora-coreos-ignition"),
+    pytest.param(
+        "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/"
+        "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2",
+        cloud_config,
+        "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0",
+        id="fedora-45-https-qcow2",
+    ),
 ]
 if rhcos := os.environ.get("OSAC_E2E_RHCOS_IMAGE"):
-    IMAGES.append(pytest.param(rhcos, ignition_config, id="rhcos-ignition"))
+    IMAGES.append(pytest.param(rhcos, ignition_config, None, id="rhcos-ignition"))
 
 
-@pytest.mark.parametrize(("source_ref", "config"), IMAGES)
+@pytest.mark.parametrize(("source_ref", "config", "sha256_digest"), IMAGES)
 def test_compute_instance_applies_user_data(
     source_ref: str,
     config: Callable[[str], str],
+    sha256_digest: str | None,
     cli: OsacCLI,
     grpc: GRPCClient,
     k8s_hub_client: K8sClient,
@@ -97,8 +105,14 @@ def test_compute_instance_applies_user_data(
     tmp_path: Path,
     request: pytest.FixtureRequest,
 ) -> None:
+    is_http = sha256_digest is not None
     image = unique_name("e2e-image")
-    image_id = grpc.create_disk_image(name=image, source_ref=source_ref)
+    image_id = grpc.create_disk_image(
+        name=image,
+        source_type="SOURCE_TYPE_HTTP_URL" if is_http else "SOURCE_TYPE_REGISTRY",
+        source_ref=source_ref,
+        sha256_digest=sha256_digest,
+    )
     request.addfinalizer(lambda: grpc.delete_disk_image(disk_image_id=image_id))
 
     banner = unique_name("osac-first-boot")

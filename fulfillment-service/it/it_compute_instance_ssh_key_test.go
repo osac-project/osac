@@ -212,7 +212,7 @@ func loginComputeInstanceSSHKeyCLI(ctx context.Context, home string) (string, st
 		"--flow=password", "--user="+userUsername, "--password="+usersPassword, "--insecure")
 }
 
-var _ = Describe("ComputeInstance SSH key project scope", Label("compute-instances", "ssh-keys"), func() {
+var _ = Describe("ComputeInstance SSH key project scope", Label("compute-instances", "ssh-keys", "area:vmaas"), func() {
 	It("resolves SSH key names and IDs in the selected tenant project", func(ctx context.Context) {
 		userConn := computeInstanceSSHKeyProjectUserConn(ctx, userUsername)
 		projectAdminConn := computeInstanceSSHKeyProjectAdminConn(ctx)

@@ -32,7 +32,23 @@ def _instances_by_name(grpc: GRPCClient, name: str) -> list[dict[str, Any]]:
         raise RuntimeError("Unable to inspect BareMetalInstances") from None
 
 
+@pytest.mark.parametrize(
+    ("source_ref", "sha256_digest"),
+    [
+        pytest.param(BMI_DISK_IMAGE_SOURCE_REF, None, id="fedora-44-oci"),
+        pytest.param(
+            "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/"
+            "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2",
+            "50bdc5e70f6a24f540932d15411c1c6ae9fcfa40fb990d876d83c5cc823b2ad0",
+            id="fedora-45-https-qcow2",
+        ),
+    ],
+)
 def test_compatible_direct_template_provisions(
+    source_ref: str,
+    sha256_digest: str | None,
+    private_grpc: GRPCClient,
+    request: pytest.FixtureRequest,
     jwt_grpc_tenant1: GRPCClient,
     k8s_hub_client: K8sClient,
     bmi_template: str,
@@ -42,6 +58,17 @@ def test_compatible_direct_template_provisions(
     inventory_hosts: None,
     ssh_key_secret: str,
 ) -> None:
+    if sha256_digest is not None:
+        bmi_disk_image = unique_name("e2e-bmi-http-image")
+        image_id = private_grpc.create_disk_image(
+            name=bmi_disk_image,
+            source_ref=source_ref,
+            source_type="SOURCE_TYPE_HTTP_URL",
+            sha256_digest=sha256_digest,
+            api=PRIVATE_API,
+        )
+        request.addfinalizer(lambda: private_grpc.delete_disk_image(disk_image_id=image_id, api=PRIVATE_API))
+
     response = jwt_grpc_tenant1.call(
         service=f"{PUBLIC_API}.BareMetalInstances/Create",
         data={
@@ -69,9 +96,14 @@ def test_compatible_direct_template_provisions(
             k8s=k8s_hub_client,
             inventory=inventory_backend,
             bmi_id=bmi_id,
-            expected_image_url=BMI_DISK_IMAGE_SOURCE_REF,
+            expected_image_url=source_ref,
             power_cycle=False,
         )
+        if sha256_digest is not None:
+            bmh = k8s_hub_client.get_json(resource="baremetalhost", name=host.name, namespace=host.namespace)
+            image = bmh["spec"]["image"]
+            assert image["checksum"] == sha256_digest
+            assert image["checksumType"] == "sha256"
     finally:
         bmi_cr_name = bmi_cr_name or k8s_hub_client.get_baremetal_instance_name(uuid=bmi_id, checked=False)
         jwt_grpc_tenant1.delete_baremetal_instance(bmi_id=bmi_id)

@@ -151,8 +151,3 @@ export const securityGroupRulesEditingDisabledReason = (
 
   return undefined;
 };
-
-// The API does not set ErrorInfo.reason for an ICMP rejection, so the message is
-// the only signal available for row-level guidance.
-export const isIcmpRejectionMessage = (message?: string): boolean =>
-  Boolean(message && /\bicmp\b/i.test(message));

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	. "github.com/onsi/ginkgo/v2/dsl/core"
+	. "github.com/onsi/ginkgo/v2/dsl/decorators"
 	. "github.com/onsi/gomega"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
@@ -59,7 +60,7 @@ func createIdPClientSecret(
 	return privatev1.SecretLocalReference_builder{Id: secretID}.Build()
 }
 
-var _ = Describe("Identity provider login flow", func() {
+var _ = Describe("Identity provider login flow", Label("area:core"), func() {
 	var (
 		ctx           context.Context
 		client        privatev1.IdentityProvidersClient

@@ -75,3 +75,77 @@ def test_load_rc_rejects_a_non_string_scalar(tmp_path: Path) -> None:
 def test_load_rc_rejects_a_bad_sha(tmp_path: Path) -> None:
     with pytest.raises(release_report.ReportError, match="40-character hex"):
         release_report.load_rc(_write(tmp_path, {**VALID, "sha": "short"}))
+
+
+def test_conclusion_mapping() -> None:
+    assert release_report.conclusion_to_status("success") == "passed"
+    assert release_report.conclusion_to_status("failure") == "failed"
+    assert release_report.conclusion_to_status("timed_out") == "failed"
+    assert release_report.conclusion_to_status("cancelled") == "not_run"
+    assert release_report.conclusion_to_status("skipped") == "not_run"
+    assert release_report.conclusion_to_status(None) == "not_run"
+
+
+def test_parse_runs_reads_rows(tmp_path: Path) -> None:
+    path = tmp_path / "runs.json"
+    path.write_text(
+        json.dumps(
+            {
+                "runs": [
+                    {"suite": "vmaas", "conclusion": "success", "run_url": "https://x/1"},
+                    {"suite": "bmaas", "conclusion": "failure", "run_url": "https://x/2"},
+                ]
+            }
+        )
+    )
+    results = release_report.parse_runs(path)
+    assert [result.suite for result in results] == ["vmaas", "bmaas"]
+    assert results[0].status == "passed"
+    assert results[0].run_url == "https://x/1"
+    assert results[1].status == "failed"
+
+
+def _write_runs(tmp_path: Path, payload: object) -> Path:
+    path = tmp_path / "runs.json"
+    path.write_text(json.dumps(payload))
+    return path
+
+
+def test_parse_runs_treats_null_optionals_as_empty(tmp_path: Path) -> None:
+    path = _write_runs(
+        tmp_path,
+        {"runs": [{"suite": "vmaas", "run_url": None, "junit": None, "note": None}]},
+    )
+    result = release_report.parse_runs(path)[0]
+    assert result.run_url == ""
+    assert result.junit == ""
+    assert result.note == ""
+
+
+def test_parse_runs_rejects_a_non_integer_run_id(tmp_path: Path) -> None:
+    with pytest.raises(release_report.ReportError, match="positive integer"):
+        release_report.parse_runs(
+            _write_runs(tmp_path, {"runs": [{"suite": "vmaas", "run_id": "123"}]})
+        )
+
+
+def test_parse_runs_rejects_a_non_list_runs(tmp_path: Path) -> None:
+    with pytest.raises(release_report.ReportError, match="runs must be a list"):
+        release_report.parse_runs(_write_runs(tmp_path, {"runs": {}}))
+
+
+def test_parse_runs_rejects_a_non_object_row(tmp_path: Path) -> None:
+    with pytest.raises(release_report.ReportError, match="each run must be an object"):
+        release_report.parse_runs(_write_runs(tmp_path, {"runs": [3]}))
+
+
+def test_parse_runs_rejects_an_empty_suite(tmp_path: Path) -> None:
+    with pytest.raises(release_report.ReportError, match="non-empty suite"):
+        release_report.parse_runs(_write_runs(tmp_path, {"runs": [{"suite": ""}]}))
+
+
+def test_parse_runs_rejects_a_non_string_conclusion(tmp_path: Path) -> None:
+    with pytest.raises(release_report.ReportError, match="conclusion must be a string"):
+        release_report.parse_runs(
+            _write_runs(tmp_path, {"runs": [{"suite": "vmaas", "conclusion": 1}]})
+        )

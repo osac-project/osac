@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -48,3 +49,75 @@ def load_rc(path: Path) -> dict[str, Any]:
     ):
         raise ReportError("required_suites must be a non-empty list of names")
     return data
+
+
+PASSED = "passed"
+FAILED = "failed"
+NOT_RUN = "not_run"
+
+
+@dataclass(frozen=True)
+class SuiteResult:
+    """One suite's outcome in a release candidate."""
+
+    suite: str
+    status: str
+    run_id: int | None = None
+    run_url: str = ""
+    junit: str = ""
+    note: str = ""
+
+
+def conclusion_to_status(conclusion: str | None) -> str:
+    """Map a GitHub Actions job conclusion to a report status."""
+    if conclusion == "success":
+        return PASSED
+    if conclusion in {"failure", "timed_out"}:
+        return FAILED
+    return NOT_RUN
+
+
+def _optional_string(row: dict[str, Any], key: str) -> str:
+    """Return a string field, treating JSON null as an empty string."""
+    value = row.get(key)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ReportError(f"run {key} must be a string")
+    return value
+
+
+def parse_runs(path: Path) -> list[SuiteResult]:
+    """Read the runs file written by the workflow or by the collect command."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ReportError(f"cannot read runs {path}: {error}") from error
+    if not isinstance(data, dict):
+        raise ReportError("runs file must be a JSON object")
+    rows = data.get("runs")
+    if not isinstance(rows, list):
+        raise ReportError("runs must be a list")
+    results: list[SuiteResult] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ReportError("each run must be an object")
+        if not isinstance(row.get("suite"), str) or not row["suite"]:
+            raise ReportError("each run needs a non-empty suite")
+        run_id = row.get("run_id")
+        if run_id is not None and (type(run_id) is not int or run_id <= 0):
+            raise ReportError("run_id must be a positive integer")
+        conclusion = row.get("conclusion")
+        if conclusion is not None and not isinstance(conclusion, str):
+            raise ReportError("run conclusion must be a string")
+        results.append(
+            SuiteResult(
+                suite=row["suite"],
+                status=conclusion_to_status(conclusion),
+                run_id=run_id,
+                run_url=_optional_string(row, "run_url"),
+                junit=_optional_string(row, "junit"),
+                note=_optional_string(row, "note"),
+            )
+        )
+    return results

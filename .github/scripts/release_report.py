@@ -18,11 +18,21 @@ SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
 SATISFIED = "satisfied"
 UNSATISFIED = "unsatisfied"
 NOT_APPLICABLE = "not_applicable"
+MANUAL = "manual"
+DRAFT = "draft"
+
+# Failure classification vocabulary.
+UNKNOWN_CLASSIFICATION = "unknown"
+PRODUCT_CLASSIFICATION = "product"
 
 CHECK_LABELS = {
     "backend_qe": "Backend QE validation",
     "ui_qe": "UI QE validation",
     "critical_regression": "Critical regression scenarios passed",
+    "failures_classified": "Failed tests investigated and classified",
+    "execution_evidence": "Test execution evidence available",
+    "blocking_defects": "Blocking defects resolved or formally accepted",
+    "qe_recommendation": "QE recommendation documented",
 }
 BACKEND_SUITES = ("vmaas", "caas", "bmaas")
 SUPPORTED_SUITES = frozenset((*BACKEND_SUITES, "ui"))
@@ -159,6 +169,14 @@ def _item(
     }
 
 
+def _normalized_classification(failure: dict[str, Any]) -> str:
+    """Return a lower-case, trimmed classification, or "" when unusable."""
+    value = failure.get("classification")
+    if not isinstance(value, str):
+        return ""
+    return value.strip().lower()
+
+
 def derive_checklist(
     rc: dict[str, Any], suites: list[SuiteResult], failures: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -167,6 +185,11 @@ def derive_checklist(
     Regression is inferred: the e2e workflows report a tier, not per-scenario
     results, so `critical_regression` requires tier "full", passing backend
     suites, and no product-classified failure.
+
+    `failures_classified` treats a missing, null, blank or "unknown"
+    classification as untriaged. Execution evidence requires a run URL for
+    every declared suite. Blocking defects and the recommendation stay manual
+    and draft: the report never approves a release.
     """
     declared = list(rc["required_suites"])
     unknown = sorted(set(declared) - SUPPORTED_SUITES)
@@ -194,6 +217,10 @@ def derive_checklist(
         state, note = NOT_APPLICABLE, "UI is not required for this candidate"
     items.append(_item("ui_qe", state, note))
 
+    for failure in failures:
+        if not isinstance(failure, dict):
+            raise ReportError("each failure must be an object")
+
     tier = rc.get("tier")
     if tier != "full":
         state = UNSATISFIED
@@ -207,10 +234,61 @@ def derive_checklist(
         product = [
             failure
             for failure in failures
-            if failure.get("classification") == "product"
+            if _normalized_classification(failure) == PRODUCT_CLASSIFICATION
         ]
         if product:
             state, note = UNSATISFIED, f"{len(product)} product failures"
     items.append(_item("critical_regression", state, note))
+
+    if not failures:
+        state, note = NOT_APPLICABLE, "no failure data supplied"
+    else:
+        unclassified = [
+            failure
+            for failure in failures
+            if _normalized_classification(failure)
+            in ("", UNKNOWN_CLASSIFICATION)
+        ]
+        if unclassified:
+            count = len(unclassified)
+            verb = "failure needs" if count == 1 else "failures need"
+            state, note = UNSATISFIED, f"{count} {verb} triage"
+        else:
+            state, note = SATISFIED, ""
+    items.append(_item("failures_classified", state, note))
+
+    evidence_missing = []
+    evidence_urls = []
+    for name in declared:
+        result = by_suite.get(name)
+        if (
+            result is None
+            or result.status == NOT_RUN
+            or not result.run_url.strip()
+        ):
+            evidence_missing.append(name)
+        else:
+            evidence_urls.append(result.run_url)
+    if evidence_missing:
+        state = UNSATISFIED
+        note = "no evidence for: " + ", ".join(evidence_missing)
+    else:
+        state, note = SATISFIED, ""
+    items.append(_item("execution_evidence", state, note, tuple(evidence_urls)))
+
+    items.append(
+        _item(
+            "blocking_defects",
+            MANUAL,
+            "requires the release captain's decision",
+        )
+    )
+    items.append(
+        _item(
+            "qe_recommendation",
+            DRAFT,
+            "advisory draft, human sign-off required",
+        )
+    )
 
     return items

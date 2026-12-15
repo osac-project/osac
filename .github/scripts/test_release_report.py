@@ -163,12 +163,134 @@ def _rc(tier: str = "full", required: list[str] | None = None) -> dict:
 
 def test_derive_checklist_has_expected_items_and_labels() -> None:
     items = release_report.derive_checklist(_rc(), [], [])
-    assert [item["id"] for item in items] == ["backend_qe", "ui_qe", "critical_regression"]
+    assert [item["id"] for item in items] == [
+        "backend_qe",
+        "ui_qe",
+        "critical_regression",
+        "failures_classified",
+        "execution_evidence",
+        "blocking_defects",
+        "qe_recommendation",
+    ]
     assert [item["label"] for item in items] == [
         "Backend QE validation",
         "UI QE validation",
         "Critical regression scenarios passed",
+        "Failed tests investigated and classified",
+        "Test execution evidence available",
+        "Blocking defects resolved or formally accepted",
+        "QE recommendation documented",
     ]
+
+
+def test_failures_classified_requires_classification() -> None:
+    failures = [{"suite": "bmaas", "name": "x", "classification": "unknown"}]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), [], failures)}
+    assert items["failures_classified"]["state"] == "unsatisfied"
+    assert items["failures_classified"]["note"] == "1 failure needs triage"
+
+
+def test_failures_classified_treats_null_as_unclassified() -> None:
+    failures = [{"suite": "bmaas", "name": "x", "classification": None}]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), [], failures)}
+    assert items["failures_classified"]["state"] == "unsatisfied"
+
+
+def test_failures_classified_normalizes_variants() -> None:
+    variants = ["", " ", "Unknown", " unknown "]
+    for variant in variants:
+        failures = [{"suite": "bmaas", "name": "x", "classification": variant}]
+        items = {
+            item["id"]: item
+            for item in release_report.derive_checklist(_rc(), [], failures)
+        }
+        assert items["failures_classified"]["state"] == "unsatisfied", variant
+
+
+def test_failures_classified_counts_only_unclassified() -> None:
+    failures = [
+        {"suite": "a", "name": "x", "classification": "flake"},
+        {"suite": "b", "name": "y", "classification": "unknown"},
+    ]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), [], failures)}
+    assert items["failures_classified"]["note"] == "1 failure needs triage"
+
+
+def test_failures_classified_satisfied_when_all_classified() -> None:
+    failures = [{"suite": "bmaas", "name": "x", "classification": "flake"}]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), [], failures)}
+    assert items["failures_classified"]["state"] == "satisfied"
+
+
+def test_failures_classified_not_applicable_without_failures() -> None:
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), [], [])}
+    assert items["failures_classified"]["state"] == "not_applicable"
+    assert items["failures_classified"]["note"] == "no failure data supplied"
+
+
+def test_execution_evidence_satisfied_when_all_declared_have_urls() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed", run_url="https://x/1"),
+        release_report.SuiteResult("caas", "passed", run_url="https://x/2"),
+        release_report.SuiteResult("bmaas", "passed", run_url="https://x/3"),
+    ]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), suites, [])}
+    assert items["execution_evidence"]["state"] == "satisfied"
+    assert items["execution_evidence"]["evidence"] == [
+        "https://x/1",
+        "https://x/2",
+        "https://x/3",
+    ]
+
+
+def test_execution_evidence_unsatisfied_when_nothing_ran() -> None:
+    suites = [release_report.SuiteResult("vmaas", "not_run")]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), suites, [])}
+    assert items["execution_evidence"]["state"] == "unsatisfied"
+    assert items["execution_evidence"]["note"] == "no evidence for: vmaas, caas, bmaas"
+
+
+def test_execution_evidence_needs_run_urls() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed"),
+        release_report.SuiteResult("caas", "passed"),
+        release_report.SuiteResult("bmaas", "passed"),
+    ]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), suites, [])}
+    assert items["execution_evidence"]["state"] == "unsatisfied"
+    assert items["execution_evidence"]["note"] == "no evidence for: vmaas, caas, bmaas"
+
+
+def test_execution_evidence_unsatisfied_when_a_required_suite_is_absent() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed", run_url="https://x/1"),
+        release_report.SuiteResult("bmaas", "passed", run_url="https://x/3"),
+    ]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), suites, [])}
+    assert items["execution_evidence"]["state"] == "unsatisfied"
+    assert "caas" in items["execution_evidence"]["note"]
+
+
+def test_execution_evidence_ignores_blank_urls() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed", run_url=" "),
+        release_report.SuiteResult("caas", "passed", run_url="https://x/2"),
+        release_report.SuiteResult("bmaas", "passed", run_url="https://x/3"),
+    ]
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), suites, [])}
+    assert items["execution_evidence"]["state"] == "unsatisfied"
+    assert "vmaas" in items["execution_evidence"]["note"]
+
+
+def test_manual_and_draft_items() -> None:
+    items = {item["id"]: item for item in release_report.derive_checklist(_rc(), [], [])}
+    assert items["blocking_defects"]["state"] == "manual"
+    assert items["qe_recommendation"]["state"] == "draft"
+
+
+def test_derive_checklist_rejects_a_non_object_failure() -> None:
+    with pytest.raises(release_report.ReportError, match="each failure must be an object"):
+        release_report.derive_checklist(_rc(), [], ["not-a-dict"])
 
 
 def test_backend_check_satisfied_when_all_required_pass() -> None:

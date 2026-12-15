@@ -18,7 +18,7 @@ metadata:
     {{- include "csi-backends.labels" . | nindent 4 }}
     app.kubernetes.io/name: pure-csi-controller
 rules:
-  - apiGroups: ["purestorage.com"]
+  - apiGroups: ["storage.purestorage.com"]
     resources: ["purevolumes", "puresnapshots", "storagenodeinitiators"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]

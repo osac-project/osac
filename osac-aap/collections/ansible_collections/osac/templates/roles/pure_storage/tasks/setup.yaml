@@ -69,6 +69,21 @@
     - name: Acquire the tenant/backend operation lock
       ansible.builtin.include_tasks: _acquire_operation_lock.yaml
 
+    # ── Derive tenant-scoped resource names ──
+    # Computed before the Realm is claimed so rollback always knows which
+    # controller to wait for, even when a retry finds a controller a crashed
+    # earlier run left behind.
+    - name: Compute tenant hash for per-tenant controller resources
+      ansible.builtin.set_fact:
+        _pure_tenant_hash: "{{ (tenant_name | hash('sha256'))[:16] | lower }}"
+        _pure_controller_name: "pure-csi-{{ (tenant_name | hash('sha256'))[:16] | lower }}"
+        _pure_controller_service_account: >-
+          {{ pure_storage_controller_service_account }}-{{ (tenant_name | hash('sha256'))[:16] | lower }}
+        _pure_controller_secret_role: >-
+          pure-vendor-secrets-{{ (tenant_name | hash('sha256'))[:16] | lower }}
+        _pure_controller_cluster_role_binding: >-
+          pure-vendor-crb-{{ (tenant_name | hash('sha256'))[:16] | lower }}
+
     # ── Check for existing allocation (re-onboarding) ──
     - name: Check if tenant already has a Pure Storage allocation
       kubernetes.core.k8s_info:
@@ -444,18 +459,6 @@
       when:
         - _pure_secret_preexisting | bool
         - _pure_realm_login.status | default(0) != 200
-
-    # ── Derive tenant-scoped resource names ──
-    - name: Compute tenant hash for per-tenant controller resources
-      ansible.builtin.set_fact:
-        _pure_tenant_hash: "{{ (tenant_name | hash('sha256'))[:16] | lower }}"
-        _pure_controller_name: "pure-csi-{{ (tenant_name | hash('sha256'))[:16] | lower }}"
-        _pure_controller_service_account: >-
-          {{ pure_storage_controller_service_account }}-{{ (tenant_name | hash('sha256'))[:16] | lower }}
-        _pure_controller_secret_role: >-
-          pure-vendor-secrets-{{ (tenant_name | hash('sha256'))[:16] | lower }}
-        _pure_controller_cluster_role_binding: >-
-          pure-vendor-crb-{{ (tenant_name | hash('sha256'))[:16] | lower }}
 
     # OpenShift assigns runAsUser/fsGroup from the namespace range of its SCC
     # and rejects pods that pin a UID outside it, so the numeric values are
@@ -972,18 +975,17 @@
           kubeconfig: "{{ none }}"
       failed_when: false
 
-    # A skipped wait means no controller was created, so no Pod can exist. A
-    # wait that ran but returned no resource list proves nothing: an API error
-    # is masked by failed_when above, and the Lease must not be released until
-    # the Pods are confirmed gone.
+    # Only a lookup that returned an empty resource list proves the controller
+    # stopped. A missing name or a masked API error proves nothing, because a
+    # retry can find a controller a crashed earlier run left behind, so the
+    # Lease must not be released until the Pods are confirmed gone.
     - name: Rollback - record whether the controller Pods were confirmed stopped
       when:
         - not (_pure_secret_preexisting | default(false) | bool)
       ansible.builtin.set_fact:
         _pure_rollback_controller_pods_stopped: >-
-          {{ (_pure_controller_name | default('') | length == 0)
-             or (_pure_rollback_controller_pods.resources is defined
-                 and _pure_rollback_controller_pods.resources | length == 0) }}
+          {{ _pure_rollback_controller_pods.resources is defined
+             and _pure_rollback_controller_pods.resources | length == 0 }}
 
     # ── Rollback: delete hub Secret if newly created (not pre-existing) ──
     # Delete whenever this run owns the allocation, even when the creation flag

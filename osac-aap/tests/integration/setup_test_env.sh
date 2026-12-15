@@ -374,7 +374,7 @@ kind: ClusterRole
 metadata:
   name: osac-csi-backends-pure
 rules:
-  - apiGroups: ["purestorage.com"]
+  - apiGroups: ["storage.purestorage.com"]
     resources: ["purevolumes", "puresnapshots", "storagenodeinitiators"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: [""]

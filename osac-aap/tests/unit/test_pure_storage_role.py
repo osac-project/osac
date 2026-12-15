@@ -530,13 +530,27 @@ def test_rollback_pod_check_fails_closed_when_the_lookup_errors():
         "_pure_controller_name": "pure-csi-x",
         "_pure_rollback_controller_pods": {"resources": [{"metadata": {"name": "pod"}}]},
     }) == "False"
-    # no controller was created, so no Pod can be holding the credentials
+    # a missing name proves nothing: a crashed run can leave a controller
     assert rendered({
         "_pure_controller_name": "",
         "_pure_rollback_controller_pods": {},
-    }) == "True"
+    }) == "False"
     # confirmed stopped
     assert rendered({
         "_pure_controller_name": "pure-csi-x",
         "_pure_rollback_controller_pods": {"resources": []},
     }) == "True"
+
+
+def test_controller_names_are_derived_before_the_realm_is_claimed():
+    """Rollback must know which controller to wait for on every failure path."""
+    provision = _find_task(
+        _load_yaml(PURE_ROLE_DIR / "tasks" / "setup.yaml"),
+        "Provision Pure Storage Realm for tenant",
+    )
+    block_names = [
+        task["name"] for task in provision["block"] if isinstance(task, dict) and "name" in task
+    ]
+    assert block_names.index("Compute tenant hash for per-tenant controller resources") < (
+        block_names.index("Check if tenant already has a Pure Storage allocation")
+    )

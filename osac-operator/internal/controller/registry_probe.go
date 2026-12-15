@@ -98,7 +98,7 @@ func (r *ClusterOrderReconciler) reconcileManagementRegistryProbe(
 			return false, ctrl.Result{}, fmt.Errorf("create management registry probe Pod: %w", err)
 		}
 		order.SetStatusCondition(registryAccessReadyCondition, metav1.ConditionFalse,
-			"Management image source is waiting for the release image pull", "ProbePending")
+			fmt.Sprintf("Management image source is waiting to pull %s", image), "ProbePending")
 		return false, ctrl.Result{RequeueAfter: registryProbeWait}, nil
 	}
 	if !managementRegistryProbeOwnedBy(order, probe) {
@@ -157,8 +157,12 @@ func (r *ClusterOrderReconciler) retryFailedManagementRegistryProbe(
 	if err := r.Delete(ctx, probe); err != nil && !apierrors.IsNotFound(err) {
 		return true, ctrl.Result{}, fmt.Errorf("delete terminal management registry probe Pod: %w", err)
 	}
+	message := "Management image source probe terminated before reporting a pull"
+	if image := clusterOrderRegistryProbeImage(order); image != "" {
+		message = fmt.Sprintf("Management image source probe for %s terminated before reporting a pull", image)
+	}
 	order.SetStatusCondition(registryAccessReadyCondition, metav1.ConditionFalse,
-		"Management image source probe terminated before reporting a pull", "ProbeRetry")
+		message, "ProbeRetry")
 	return true, ctrl.Result{RequeueAfter: time.Second}, nil
 }
 

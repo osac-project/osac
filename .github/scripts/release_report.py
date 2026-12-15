@@ -25,6 +25,12 @@ DRAFT = "draft"
 UNKNOWN_CLASSIFICATION = "unknown"
 PRODUCT_CLASSIFICATION = "product"
 
+# Advisory recommendation vocabulary.
+READY = "ready"
+READY_WITH_KNOWN_ISSUES = "ready_with_known_issues"
+NOT_READY = "not_ready"
+HARD_CHECK_IDS = frozenset(("failures_classified", "execution_evidence"))
+
 CHECK_LABELS = {
     "backend_qe": "Backend QE validation",
     "ui_qe": "UI QE validation",
@@ -177,6 +183,39 @@ def _normalized_classification(failure: dict[str, Any]) -> str:
     return value.strip().lower()
 
 
+def declared_suites(rc: dict[str, Any]) -> list[str]:
+    """Return declared suites, validated and de-duplicated in order."""
+    declared = rc.get("required_suites")
+    if not isinstance(declared, list) or not declared:
+        raise ReportError("release candidate is missing required_suites")
+    unknown = sorted(set(declared) - SUPPORTED_SUITES)
+    if unknown:
+        raise ReportError("unsupported required suites: " + ", ".join(unknown))
+    return list(dict.fromkeys(declared))
+
+
+def validate_failures(failures: list[dict[str, Any]]) -> None:
+    """Reject failure rows that are not objects."""
+    for failure in failures:
+        if not isinstance(failure, dict):
+            raise ReportError("each failure must be an object")
+
+
+def product_failures(failures: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return failures classified as product after normalization."""
+    return [
+        failure
+        for failure in failures
+        if _normalized_classification(failure) == PRODUCT_CLASSIFICATION
+    ]
+
+
+def _unsatisfied_reason(item: dict[str, Any]) -> str:
+    if item["note"]:
+        return f"unsatisfied: {item['label']} ({item['note']})"
+    return f"unsatisfied: {item['label']}"
+
+
 def derive_checklist(
     rc: dict[str, Any], suites: list[SuiteResult], failures: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -191,10 +230,7 @@ def derive_checklist(
     every declared suite. Blocking defects and the recommendation stay manual
     and draft: the report never approves a release.
     """
-    declared = list(rc["required_suites"])
-    unknown = sorted(set(declared) - SUPPORTED_SUITES)
-    if unknown:
-        raise ReportError("unsupported required suites: " + ", ".join(unknown))
+    declared = declared_suites(rc)
 
     by_suite = {suite.suite: suite for suite in suites}
     backend_required = tuple(name for name in BACKEND_SUITES if name in declared)
@@ -217,9 +253,7 @@ def derive_checklist(
         state, note = NOT_APPLICABLE, "UI is not required for this candidate"
     items.append(_item("ui_qe", state, note))
 
-    for failure in failures:
-        if not isinstance(failure, dict):
-            raise ReportError("each failure must be an object")
+    validate_failures(failures)
 
     tier = rc.get("tier")
     if tier != "full":
@@ -231,11 +265,7 @@ def derive_checklist(
         state, note = _state_for_suites(backend_required, by_suite)
         if state == SATISFIED:
             note = "inferred from tier full and passing backend suites"
-        product = [
-            failure
-            for failure in failures
-            if _normalized_classification(failure) == PRODUCT_CLASSIFICATION
-        ]
+        product = product_failures(failures)
         if product:
             state, note = UNSATISFIED, f"{len(product)} product failures"
     items.append(_item("critical_regression", state, note))
@@ -292,3 +322,61 @@ def derive_checklist(
     )
 
     return items
+
+
+def recommend(
+    rc: dict[str, Any],
+    suites: list[SuiteResult],
+    checklist: list[dict[str, Any]],
+    failures: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute the advisory recommendation.
+
+    Precedence: a required suite that did not run or did not pass, a product
+    failure, an untriaged failure, or missing execution evidence makes the
+    candidate not ready. Otherwise an unsatisfied check yields
+    ready_with_known_issues, and none yields ready. Manual items are listed as
+    open decisions; the recommendation itself is not a reason. The result is
+    always a draft.
+    """
+    validate_failures(failures)
+    by_suite = {suite.suite: suite for suite in suites}
+    reasons: list[str] = []
+
+    for name in declared_suites(rc):
+        result = by_suite.get(name)
+        if result is None or result.status == NOT_RUN:
+            reasons.append(f"required suite {name} did not run")
+        elif result.status != PASSED:
+            reasons.append(f"required suite {name} did not pass")
+
+    product = product_failures(failures)
+    if product:
+        count = len(product)
+        noun = "product failure" if count == 1 else "product failures"
+        reasons.append(f"{count} {noun}")
+
+    hard = [
+        item
+        for item in checklist
+        if item["id"] in HARD_CHECK_IDS and item["state"] == UNSATISFIED
+    ]
+    reasons.extend(_unsatisfied_reason(item) for item in hard)
+    if reasons:
+        return {"value": NOT_READY, "draft": True, "reasons": reasons}
+
+    unsatisfied = [
+        item for item in checklist if item["state"] == UNSATISFIED
+    ]
+    reasons.extend(_unsatisfied_reason(item) for item in unsatisfied)
+    open_decisions = [
+        item
+        for item in checklist
+        if item["state"] in {MANUAL, DRAFT}
+        and item["id"] != "qe_recommendation"
+    ]
+    reasons.extend(
+        f"{item['state']}: {item['label']}" for item in open_decisions
+    )
+    value = READY_WITH_KNOWN_ISSUES if unsatisfied else READY
+    return {"value": value, "draft": True, "reasons": reasons}

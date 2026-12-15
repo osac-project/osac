@@ -406,3 +406,126 @@ def test_ui_is_unsatisfied_when_required_but_absent() -> None:
     rc = _rc(required=["vmaas", "caas", "bmaas", "ui"])
     items = {item["id"]: item for item in release_report.derive_checklist(rc, [], [])}
     assert items["ui_qe"]["state"] == "unsatisfied"
+
+
+def test_recommend_not_ready_when_required_suite_fails() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed"),
+        release_report.SuiteResult("caas", "passed"),
+        release_report.SuiteResult("bmaas", "failed"),
+    ]
+    checklist = release_report.derive_checklist(_rc(), suites, [])
+    result = release_report.recommend(_rc(), suites, checklist, [])
+    assert result["value"] == "not_ready"
+    assert result["draft"] is True
+    assert "required suite bmaas did not pass" in result["reasons"]
+
+
+def test_recommend_not_ready_when_a_required_suite_is_absent() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed"),
+        release_report.SuiteResult("caas", "passed"),
+    ]
+    checklist = release_report.derive_checklist(_rc(), suites, [])
+    result = release_report.recommend(_rc(), suites, checklist, [])
+    assert result["value"] == "not_ready"
+    assert "required suite bmaas did not run" in result["reasons"]
+
+
+def test_recommend_not_ready_on_product_failure() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed", run_url="https://x/1"),
+        release_report.SuiteResult("caas", "passed", run_url="https://x/2"),
+        release_report.SuiteResult("bmaas", "passed", run_url="https://x/3"),
+    ]
+    failures = [{"suite": "bmaas", "name": "x", "classification": " Product "}]
+    checklist = release_report.derive_checklist(_rc(), suites, failures)
+    result = release_report.recommend(_rc(), suites, checklist, failures)
+    assert result["value"] == "not_ready"
+    assert "1 product failure" in result["reasons"]
+
+
+def test_recommend_not_ready_on_untriaged_failure() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed", run_url="https://x/1"),
+        release_report.SuiteResult("caas", "passed", run_url="https://x/2"),
+        release_report.SuiteResult("bmaas", "passed", run_url="https://x/3"),
+    ]
+    failures = [{"suite": "bmaas", "name": "x", "classification": "unknown"}]
+    checklist = release_report.derive_checklist(_rc(), suites, failures)
+    result = release_report.recommend(_rc(), suites, checklist, failures)
+    assert result["value"] == "not_ready"
+    assert any("triage" in reason for reason in result["reasons"])
+
+
+def test_recommend_not_ready_when_evidence_is_missing() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed"),
+        release_report.SuiteResult("caas", "passed"),
+        release_report.SuiteResult("bmaas", "passed"),
+    ]
+    checklist = release_report.derive_checklist(_rc(), suites, [])
+    result = release_report.recommend(_rc(), suites, checklist, [])
+    assert result["value"] == "not_ready"
+    assert any("no evidence for" in reason for reason in result["reasons"])
+
+
+def test_recommend_ignores_non_product_failures() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed", run_url="https://x/1"),
+        release_report.SuiteResult("caas", "passed", run_url="https://x/2"),
+        release_report.SuiteResult("bmaas", "passed", run_url="https://x/3"),
+    ]
+    failures = [{"suite": "bmaas", "name": "x", "classification": "flake"}]
+    checklist = release_report.derive_checklist(_rc(), suites, failures)
+    result = release_report.recommend(_rc(), suites, checklist, failures)
+    assert result["value"] == "ready"
+    assert not any("product failure" in reason for reason in result["reasons"])
+
+
+def test_recommend_ready_with_open_decisions() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed", run_url="https://x/1"),
+        release_report.SuiteResult("caas", "passed", run_url="https://x/2"),
+        release_report.SuiteResult("bmaas", "passed", run_url="https://x/3"),
+    ]
+    checklist = release_report.derive_checklist(_rc(), suites, [])
+    result = release_report.recommend(_rc(), suites, checklist, [])
+    assert result["value"] == "ready"
+    assert any("manual: Blocking defects" in reason for reason in result["reasons"])
+    assert not any("QE recommendation" in reason for reason in result["reasons"])
+
+
+def test_recommend_ready_when_everything_is_satisfied() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed", run_url="https://x/1"),
+        release_report.SuiteResult("caas", "passed", run_url="https://x/2"),
+        release_report.SuiteResult("bmaas", "passed", run_url="https://x/3"),
+    ]
+    checklist = [
+        {"id": "a", "label": "A", "state": "satisfied", "note": "", "evidence": []},
+    ]
+    result = release_report.recommend(_rc(), suites, checklist, [])
+    assert result["value"] == "ready"
+
+
+def test_recommend_ready_with_known_issues_on_sanity_tier() -> None:
+    suites = [
+        release_report.SuiteResult("vmaas", "passed", run_url="https://x/1"),
+        release_report.SuiteResult("caas", "passed", run_url="https://x/2"),
+        release_report.SuiteResult("bmaas", "passed", run_url="https://x/3"),
+    ]
+    checklist = release_report.derive_checklist(_rc(tier="sanity"), suites, [])
+    result = release_report.recommend(_rc(tier="sanity"), suites, checklist, [])
+    assert result["value"] == "ready_with_known_issues"
+    assert any("sanity" in reason for reason in result["reasons"])
+
+
+def test_recommend_rejects_a_non_object_failure() -> None:
+    with pytest.raises(release_report.ReportError, match="each failure must be an object"):
+        release_report.recommend(_rc(), [], [], ["not-a-dict"])
+
+
+def test_recommend_rejects_an_unsupported_suite() -> None:
+    with pytest.raises(release_report.ReportError, match="unsupported required suites: netris"):
+        release_report.recommend(_rc(required=["vmaas", "netris"]), [], [], [])

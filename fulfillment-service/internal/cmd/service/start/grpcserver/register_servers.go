@@ -434,7 +434,7 @@ func RegisterResourceServers(ctx context.Context, registrar grpc.ServiceRegistra
 		SetTenancyLogic(deps.TenancyLogic).
 		SetMetricsRegisterer(deps.MetricsRegisterer)
 	if deps.Services.CaaS {
-		hubsBuilder.SetClusterOrderHubClientFactory(hubClientFactory)
+		hubsBuilder.SetClusterOrderHubClientFactory(servers.NewClusterOrderHubClientFactory(deps.HubScheme))
 	}
 	privateHubsServer, err := hubsBuilder.Build()
 	if err != nil {

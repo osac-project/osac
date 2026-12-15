@@ -1,0 +1,44 @@
+package database
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"k8s.io/apimachinery/pkg/util/rand"
+)
+
+const clusterOrderNameAttempts = 128
+
+var ErrClusterOrderNameUnavailable = errors.New("could not allocate an unused ClusterOrder name")
+
+// ReserveClusterOrderName reserves a name in the caller's transaction. Commit
+// the reservation before attempting a Kubernetes create and never recycle it.
+func ReserveClusterOrderName(ctx context.Context, tx Tx, clusterID string) (string, error) {
+	// Kubernetes' GenerateName uses the same alphabet and suffix length.
+	return reserveClusterOrderName(ctx, tx, clusterID, func() string { return "order-" + rand.String(5) })
+}
+
+func reserveClusterOrderName(ctx context.Context, tx Tx, clusterID string, generateName func() string) (string, error) {
+	const insert = `insert into cluster_order_name_reservations (name, cluster_id) values ($1, $2) on conflict (name) do nothing`
+	for range clusterOrderNameAttempts {
+		candidate := generateName()
+		result, err := tx.Exec(ctx, insert, candidate, clusterID)
+		if err != nil {
+			return "", fmt.Errorf("reserve ClusterOrder name: %w", err)
+		}
+		if result.RowsAffected() == 1 {
+			return candidate, nil
+		}
+	}
+	return "", ErrClusterOrderNameUnavailable
+}
+
+// SyncClusterOrderNameActivity updates the observation without freeing any name.
+// An empty activeName records that the Cluster no longer has an order.
+func SyncClusterOrderNameActivity(ctx context.Context, tx Tx, clusterID, activeName string) error {
+	_, err := tx.Exec(ctx, `update cluster_order_name_reservations
+		set active = (name = $2)
+		where cluster_id = $1 and active is distinct from (name = $2)`, clusterID, activeName)
+	return err
+}

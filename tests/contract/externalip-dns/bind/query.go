@@ -126,7 +126,10 @@ func (s *Server) SignedUpdate(ctx context.Context, update *dns.Msg) error {
 	return nil
 }
 
-// SignedTransfer performs a TSIG-signed AXFR of the server's zone.
+// SignedTransfer performs a TSIG-signed AXFR of the server's zone. The
+// transfer is bounded by the context: the connection is closed when the
+// context ends or on a setup failure, and answers attached to an error
+// envelope are preserved alongside the error.
 func (s *Server) SignedTransfer(ctx context.Context) ([]dns.RR, error) {
 	m := new(dns.Msg)
 	m.SetAxfr(dns.Fqdn(s.zone))
@@ -139,17 +142,26 @@ func (s *Server) SignedTransfer(ctx context.Context) ([]dns.RR, error) {
 	if err != nil {
 		return nil, err
 	}
+	watchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		<-watchCtx.Done()
+		_ = conn.Close()
+	}()
 	tr.Conn = conn
 	env, err := tr.In(m, s.addr)
 	if err != nil {
+		// Transfer.In returns directly when writing the request fails;
+		// its connection-closing reader has not started yet.
+		_ = conn.Close()
 		return nil, err
 	}
 	var rrs []dns.RR
 	for e := range env {
+		rrs = append(rrs, e.RR...)
 		if e.Error != nil {
 			return rrs, fmt.Errorf("transfer: %w", e.Error)
 		}
-		rrs = append(rrs, e.RR...)
 	}
 	return rrs, nil
 }

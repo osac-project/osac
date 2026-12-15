@@ -22,12 +22,20 @@ func TestZoneAccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start first server: %v", err)
 	}
-	t.Cleanup(func() { _ = s1.Stop() })
+	t.Cleanup(func() {
+		if err := s1.Stop(); err != nil {
+			t.Errorf("first server cleanup: %v", err)
+		}
+	})
 	s2, err := Start(ctx, testZone)
 	if err != nil {
 		t.Fatalf("start second server: %v", err)
 	}
-	t.Cleanup(func() { _ = s2.Stop() })
+	t.Cleanup(func() {
+		if err := s2.Stop(); err != nil {
+			t.Errorf("second server cleanup: %v", err)
+		}
+	})
 
 	// A signed update on the first server must succeed and be visible.
 	foreign := "foreign." + testZone + "."
@@ -80,12 +88,22 @@ func TestZoneAccess(t *testing.T) {
 		Algorithm: "hmac-sha256",
 		SecretB64: base64.StdEncoding.EncodeToString(wrongSecret),
 	}
-	if resp, err := keyedExchange(ctx, s1, insert, wrongKey); err == nil && resp.Rcode == dns.RcodeSuccess {
-		t.Fatalf("wrong-key update accepted: resp=%v err=%v", resp, err)
+	resp, err := keyedExchange(ctx, s1, insert, wrongKey)
+	switch {
+	case err != nil && resp == nil:
+		// Transport failure, not rejection evidence.
+		t.Fatalf("wrong-key update did not reach the server: %v", err)
+	case err == nil && resp.Rcode == dns.RcodeSuccess:
+		t.Fatalf("wrong-key update accepted: %s", dns.RcodeToString[resp.Rcode])
 	}
+	// err != nil with a response is the client's TSIG verification
+	// failure: the recognized rejection evidence. A refused response
+	// code with no error is equally valid.
 
-	// Unsigned transfer must be rejected.
-	if rrs, err := rawTransfer(ctx, s1); err == nil && len(rrs) > 0 {
+	// Unsigned transfer must be rejected: any records returned, even
+	// alongside a trailing error, are a leak.
+	rrs, _ = rawTransfer(ctx, s1)
+	if len(rrs) > 0 {
 		t.Fatalf("unsigned transfer returned records: %v", rrs)
 	}
 
@@ -126,17 +144,31 @@ func rawTransfer(ctx context.Context, s *Server) ([]dns.RR, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Close the connection when the context ends: Transfer.In does not
+	// watch cancellation, so without this a stalled transfer would
+	// outlive the deadline.
+	watchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		<-watchCtx.Done()
+		_ = conn.Close()
+	}()
 	tr.Conn = conn
 	env, err := tr.In(m, s.Addr())
 	if err != nil {
+		// Transfer.In returns directly when writing the request fails;
+		// its connection-closing reader has not started yet.
+		_ = conn.Close()
 		return nil, err
 	}
 	var rrs []dns.RR
 	for e := range env {
+		// The transfer can attach answers to an error envelope; keep
+		// them so callers can detect partial leaks.
+		rrs = append(rrs, e.RR...)
 		if e.Error != nil {
 			return rrs, fmt.Errorf("transfer error: %w", e.Error)
 		}
-		rrs = append(rrs, e.RR...)
 	}
 	return rrs, nil
 }

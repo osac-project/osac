@@ -160,7 +160,7 @@ func TestAwaitCancellation(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, err := Await(ctx, Rule{
+		diag, err := Await(ctx, Rule{
 			Deadline: 30 * time.Second,
 			Interval: time.Hour,
 			Clock:    clock,
@@ -170,9 +170,16 @@ func TestAwaitCancellation(t *testing.T) {
 		if err != context.Canceled {
 			t.Errorf("want context.Canceled, got %v", err)
 		}
+		// The canceled wait counts toward the elapsed time, so a
+		// cancellation long after the last pass still reports it.
+		if diag.Elapsed < 10*time.Millisecond {
+			t.Errorf("canceled wait missing from elapsed time: %s", diag.Elapsed)
+		}
 	}()
-	// Let the first pass complete, then cancel while the loop waits.
-	time.Sleep(50 * time.Millisecond)
+	// Let the first pass complete, advance fake time while the loop
+	// waits, then cancel so the canceled wait is counted.
+	time.Sleep(10 * time.Millisecond)
+	clock.Advance(200 * time.Millisecond)
 	cancel()
 	<-done
 }

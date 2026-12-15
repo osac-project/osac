@@ -196,25 +196,39 @@ func (f *liveFixture) runCheckpoint(t *testing.T, stage string, expect Expectati
 		return poll.Result{Verdict: poll.Retry, Detail: strings.Join(failures, "; ")}
 	})
 	observations := describeSample(lastSample, expect, f.foreign)
+	failureEvidence := func() string {
+		// Preserve the last pass's own failure (for example a
+		// reconciliation error) alongside the last completed sample's
+		// per-question observations.
+		detail := ""
+		if diag.Detail != "" {
+			detail += diag.Detail + "\n"
+		}
+		if diag.Err != nil {
+			detail += fmt.Sprintf("last pass error: %v\n", diag.Err)
+		}
+		detail += "last completed sample:\n" + observations
+		return detail
+	}
 	if err != nil {
 		f.report.AddCheckpoint(label, expect.Absent, poll.Diagnostics{
 			Deadline: diag.Deadline,
 			Passes:   diag.Passes,
 			Elapsed:  diag.Elapsed,
-			Detail:   observations,
+			Detail:   failureEvidence(),
 			Err:      err,
 		})
-		return diag, observations, fmt.Errorf("checkpoint (%s): %w", label, err)
+		return diag, failureEvidence(), fmt.Errorf("checkpoint (%s): %w", label, err)
 	}
 	if err := publisher.ValidateFirstRead(firstRead, wantRead); err != nil {
 		f.report.AddCheckpoint(label, expect.Absent, poll.Diagnostics{
 			Deadline: diag.Deadline,
 			Passes:   diag.Passes,
 			Elapsed:  diag.Elapsed,
-			Detail:   observations,
+			Detail:   failureEvidence(),
 			Err:      err,
 		})
-		return diag, observations, fmt.Errorf("first-pass source identity (%s): %w", label, err)
+		return diag, failureEvidence(), fmt.Errorf("first-pass source identity (%s): %w", label, err)
 	}
 	f.report.AddCheckpoint(label, expect.Absent, diag)
 	return diag, observations, nil

@@ -36,6 +36,7 @@ type Trace struct {
 	key  bind.TSIGKey
 
 	mu       sync.Mutex
+	passCtx  context.Context
 	deadline time.Time
 	entries  []TraceEntry
 	xferErrs []error
@@ -48,21 +49,31 @@ func NewTrace(addr string, key bind.TSIGKey) *Trace {
 	return &Trace{addr: addr, key: key}
 }
 
-// BeginPass binds all subsequent exchanges to the given deadline. It
-// must be called before every reconciliation pass.
-func (t *Trace) BeginPass(deadline time.Time) {
+// BeginPass binds all subsequent exchanges to the given pass context
+// and its deadline. It must be called before every reconciliation pass.
+func (t *Trace) BeginPass(ctx context.Context, deadline time.Time) {
 	t.mu.Lock()
+	defer t.mu.Unlock()
+	if ctx == nil {
+		panic("Trace.BeginPass requires a pass context")
+	}
+	t.passCtx = ctx
 	t.deadline = deadline
-	t.mu.Unlock()
 }
 
-func (t *Trace) currentDeadline() time.Time {
+// currentPass returns the active pass context and deadline.
+func (t *Trace) currentPass() (context.Context, time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.deadline.IsZero() {
 		panic("Trace.BeginPass must be called before the first exchange of a pass")
 	}
-	return t.deadline
+	return t.passCtx, t.deadline
+}
+
+func (t *Trace) currentDeadline() time.Time {
+	_, deadline := t.currentPass()
+	return deadline
 }
 
 // Entries returns the recorded exchanges in order.
@@ -102,11 +113,14 @@ func (t *Trace) Deadline() time.Time {
 // SendMessage signs and sends one RFC 2136 message over TCP and records
 // the exchange. The caller's message is not modified. Unlike the pinned
 // provider, an unanswered update is an error: an accepted write can
-// never be inferred from a missing reply.
+// never be inferred from a missing reply. The exchange is bounded by
+// the pass context: ExchangeContext does not watch cancellation after
+// dialing, so the connection is owned here and closed when the context
+// ends.
 func (t *Trace) SendMessage(m *dns.Msg) error {
 	request := m.Copy()
-	deadline := t.currentDeadline()
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	passCtx, deadline := t.currentPass()
+	ctx, cancel := context.WithDeadline(passCtx, deadline)
 	defer cancel()
 
 	signed := m.Copy()
@@ -117,7 +131,15 @@ func (t *Trace) SendMessage(m *dns.Msg) error {
 	}
 	c := &dns.Client{Net: "tcp", Timeout: time.Until(deadline)}
 	c.TsigProvider = tsig.HMAC{dns.Fqdn(t.key.Name): t.key.SecretB64}
-	resp, _, err := c.ExchangeContext(ctx, signed, t.addr)
+	conn, err := c.DialContext(ctx, t.addr)
+	if err != nil {
+		return fmt.Errorf("update dial: %w", err)
+	}
+	go func() {
+		<-ctx.Done()
+		_ = conn.Close()
+	}()
+	resp, _, err := c.ExchangeWithConnContext(ctx, signed, conn)
 
 	entry := TraceEntry{Request: request, Err: err}
 	if resp != nil {
@@ -137,15 +159,15 @@ func (t *Trace) SendMessage(m *dns.Msg) error {
 
 // IncomeTransfer performs a TSIG-signed AXFR and forwards the envelope
 // stream. Errors on the stream are recorded even though the provider
-// only logs them, and forwarding never outlives the pass deadline: the
-// connection is closed at the deadline, which bounds the transfer's
-// reads and releases any blocked consumer.
+// only logs them, and forwarding never outlives the pass context: the
+// connection is closed when the context ends, which bounds the
+// transfer's reads and releases any blocked consumer.
 func (t *Trace) IncomeTransfer(m *dns.Msg, a string) (chan *dns.Envelope, error) {
 	if a != "" && a != t.addr {
 		return nil, fmt.Errorf("transfer address %q does not match the traced server %q", a, t.addr)
 	}
-	deadline := t.currentDeadline()
-	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	passCtx, deadline := t.currentPass()
+	ctx, cancel := context.WithDeadline(passCtx, deadline)
 
 	// The fixture always generates hmac-sha256 keys, matching the
 	// pinned provider's default TSIG algorithm. The provider pre-signs

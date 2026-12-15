@@ -120,7 +120,7 @@ func (p *Publisher) RunOnce(ctx context.Context) error {
 	if !ok {
 		return errors.New("RunOnce requires a deadline-bound context")
 	}
-	p.trace.BeginPass(deadline)
+	p.trace.BeginPass(ctx, deadline)
 	before := len(p.trace.TransferErrors())
 
 	err := p.ctl.RunOnce(ctx)

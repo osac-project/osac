@@ -27,7 +27,7 @@ func TestSignedExchange(t *testing.T) {
 	})
 
 	tr := NewTrace(server.Addr(), server.Key())
-	tr.BeginPass(time.Now().Add(30 * time.Second))
+	tr.BeginPass(context.Background(), time.Now().Add(30*time.Second))
 
 	// A signed update must be accepted and recorded with its response.
 	update := updateMsg(t, pinZone)

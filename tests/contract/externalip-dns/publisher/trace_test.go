@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -128,7 +129,7 @@ func stallListener(t *testing.T) string {
 func TestSendMessageRejectsMissingReplies(t *testing.T) {
 	key := testKey()
 	tr := NewTrace(noReplyListener(t), key)
-	tr.BeginPass(time.Now().Add(5 * time.Second))
+	tr.BeginPass(context.Background(), time.Now().Add(5*time.Second))
 
 	err := tr.SendMessage(updateMsg(t, pinZone))
 	if err == nil {
@@ -148,7 +149,7 @@ func TestSendMessageRejectsMissingReplies(t *testing.T) {
 
 func TestSendMessageBoundedByPassDeadline(t *testing.T) {
 	tr := NewTrace(stallListener(t), testKey())
-	tr.BeginPass(time.Now().Add(300 * time.Millisecond))
+	tr.BeginPass(context.Background(), time.Now().Add(300*time.Millisecond))
 	start := time.Now()
 	if err := tr.SendMessage(updateMsg(t, pinZone)); err == nil {
 		t.Fatal("stalled send must fail")
@@ -161,7 +162,7 @@ func TestSendMessageBoundedByPassDeadline(t *testing.T) {
 func TestTransferFailure(t *testing.T) {
 	addr := stallListener(t)
 	tr := NewTrace(addr, testKey())
-	tr.BeginPass(time.Now().Add(300 * time.Millisecond))
+	tr.BeginPass(context.Background(), time.Now().Add(300*time.Millisecond))
 
 	m := new(dns.Msg)
 	m.SetAxfr(dns.Fqdn(pinZone))
@@ -211,7 +212,7 @@ func TestTransferDialFailure(t *testing.T) {
 	}
 
 	tr := NewTrace(addr, testKey())
-	tr.BeginPass(time.Now().Add(5 * time.Second))
+	tr.BeginPass(context.Background(), time.Now().Add(5*time.Second))
 	m := new(dns.Msg)
 	m.SetAxfr(dns.Fqdn(pinZone))
 	if _, err := tr.IncomeTransfer(m, addr); err == nil {
@@ -233,7 +234,7 @@ func TestForwardTransferRecordsErrors(t *testing.T) {
 	close(env)
 
 	tr := NewTrace("unused", testKey())
-	tr.BeginPass(time.Now().Add(5 * time.Second))
+	tr.BeginPass(context.Background(), time.Now().Add(5*time.Second))
 	out := make(chan *dns.Envelope)
 	done := make(chan struct{})
 	go func() {
@@ -275,7 +276,7 @@ func TestForwardTransferExpiry(t *testing.T) {
 	close(env)
 
 	tr := NewTrace("unused", testKey())
-	tr.BeginPass(time.Now().Add(150 * time.Millisecond))
+	tr.BeginPass(context.Background(), time.Now().Add(150*time.Millisecond))
 	out := make(chan *dns.Envelope)
 	done := make(chan struct{})
 	go func() {

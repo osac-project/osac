@@ -114,6 +114,9 @@ func Await(ctx context.Context, rule Rule, pass Pass) (Diagnostics, error) {
 			}
 			select {
 			case <-ctx.Done():
+				// Include the canceled wait in the elapsed time; the
+				// previous pass's Detail and Err stay untouched.
+				diag.Elapsed = clock.Now().Sub(start)
 				return diag, ctx.Err()
 			case <-clock.After(wait):
 			}

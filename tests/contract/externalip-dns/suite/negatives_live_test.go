@@ -234,8 +234,9 @@ func rejectStalledMarkerQuery(t *testing.T) {
 	// ran, the checkpoint still expires correctly, and a missing
 	// observation must fail the test with a diagnostic instead of
 	// hanging until the suite timeout.
+	var startedAt time.Time
 	select {
-	case <-q.started:
+	case startedAt = <-q.started:
 	default:
 		t.Fatalf("the stalled marker query never started; last observations:\n%s", observations)
 	}
@@ -259,13 +260,16 @@ func rejectStalledMarkerQuery(t *testing.T) {
 		t.Fatalf("deadlines diverge: loop=%v trace=%v query=%v",
 			diag.Deadline, traceDeadline, queryDeadline)
 	}
-	// The stalled query received only the remaining budget, never the
+	// The stalled query received exactly the budget remaining when it
+	// started — not the full checkpoint budget, since reconciliation
+	// and the earlier queries consumed part of it, and never the
 	// authority's own query timeout.
-	if used > budget+100*time.Millisecond {
-		t.Fatalf("stalled query outlived the checkpoint deadline: %s", used)
+	remaining := queryDeadline.Sub(startedAt)
+	if used > remaining+100*time.Millisecond {
+		t.Fatalf("stalled query outlived its remaining budget: used=%s remaining=%s", used, remaining)
 	}
-	if used < budget-200*time.Millisecond {
-		t.Fatalf("stalled query was cut short of the remaining budget: %s", used)
+	if used < remaining-200*time.Millisecond {
+		t.Fatalf("stalled query was cut short of its remaining budget: used=%s remaining=%s", used, remaining)
 	}
 	if diag.Passes < 1 {
 		t.Fatalf("no passes recorded in diagnostics: %+v", diag)

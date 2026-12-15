@@ -114,9 +114,11 @@ def bmi_instance_type(private_grpc: GRPCClient, shared_bmi_instance_type: str | 
 
     Labs often export OSAC_BMI_INSTANCE_TYPE=default even when no types are cataloged.
 
-    A resolved type also gets its dimension's quota default: a BMI of the type
-    counts against bare_metal.instances.<name>, and when quota enforcement is
-    enabled the tenant's first BMI of the type is refused without it.
+    A normal E2E lab run also sets the resolved type's quota default: a BMI of
+    the type counts against bare_metal.instances.<name>, and when quota
+    enforcement is enabled the tenant's first BMI of the type is refused
+    without it. A conformance run validates the installation as configured and
+    never creates or changes that installation-wide default.
     """
     requested = os.environ.get("OSAC_BMI_INSTANCE_TYPE", "").strip() or os.environ.get("OSAC_BM_HOST_TYPE", "").strip()
     if not requested:
@@ -125,7 +127,8 @@ def bmi_instance_type(private_grpc: GRPCClient, shared_bmi_instance_type: str | 
     names = {str((item.get("metadata") or {}).get("name") or "") for item in items}
     if requested not in names:
         return ""
-    private_grpc.set_quota_default(dimension=host_quota_dimension(requested))
+    if os.environ.get("OSAC_CONFORMANCE_TARGET") != "1":
+        private_grpc.set_quota_default(dimension=host_quota_dimension(requested))
     return requested
 
 

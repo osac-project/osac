@@ -62,6 +62,9 @@ const (
 	vastNFSReasonPreparationMissingDuringDelete = "PreparationMissingDuringDelete"
 	vastNFSReasonVendorControllerNotConfigured  = "VendorControllerNotConfigured"
 	vastNFSReasonDeletionConfigInvalid          = "VendorNFSDeletionConfigInvalid"
+	vastNFSReasonVendorControllerUnreachable    = "VendorControllerUnreachable"
+
+	vastNFSVendorControllerUnreachableMessage = "The vendor controller is unreachable; provisioning will retry."
 )
 
 // statusStampPollInterval is the requeue delay when provider/protocol have not
@@ -85,6 +88,10 @@ type VendorProvisioner interface {
 
 type vendorRouteValidator interface {
 	ValidateRoute(provider string, protocol v1alpha1.VolumeProtocol) error
+}
+
+type vendorReachabilityChecker interface {
+	CheckReachable(ctx context.Context, provider string, protocol v1alpha1.VolumeProtocol) error
 }
 
 // VendorCreateVolumeRequest carries the provider-neutral parameters needed to
@@ -425,6 +432,15 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		}
 
 		if !vastNFSCreateMayHaveReachedVendor(vol) {
+			// An unreachable controller is reported before the checkpoint, so a
+			// Volume that never contacted VAST stays deletable.
+			if checker, ok := provisioner.(vendorReachabilityChecker); ok {
+				if reachErr := checker.CheckReachable(ctx, provider, vol.Status.Protocol); errors.Is(reachErr, ErrVendorControllerUnreachable) {
+					setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
+						vastNFSReasonVendorControllerUnreachable, vastNFSVendorControllerUnreachableMessage)
+					return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
+				}
+			}
 			// Checkpoint intent in the existing VendorProvisioned condition before
 			// the CSI request. No new Volume status field is needed to make an
 			// interrupted create visible to deletion handling.
@@ -449,7 +465,10 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 		VASTNFSConfig: vastNFSConfig,
 	})
 	if err != nil {
-		if errors.Is(err, ErrVendorControllerEndpointNotConfigured) {
+		// Neither error sent a request, so neither adds uncertainty; an earlier
+		// unresolved outcome is still kept.
+		unreachable := vastNFSConfig != nil && errors.Is(err, ErrVendorControllerUnreachable)
+		if unreachable || errors.Is(err, ErrVendorControllerEndpointNotConfigured) {
 			if vastNFSConfig != nil && vastNFSCreateOutcomeIsUnresolved(vol) {
 				vol.Status.Phase = v1alpha1.VolumePhaseProgressing
 				setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
@@ -457,8 +476,11 @@ func (r *VolumeReconciler) handleProvisioning(ctx context.Context, vol *v1alpha1
 				return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 			}
 			vol.Status.Phase = v1alpha1.VolumePhaseProgressing
-			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse,
-				vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry.")
+			reason, message := vastNFSReasonVendorControllerNotConfigured, "The vendor controller route is not configured; provisioning will retry."
+			if unreachable {
+				reason, message = vastNFSReasonVendorControllerUnreachable, vastNFSVendorControllerUnreachableMessage
+			}
+			setVendorProvisionedCondition(&vol.Status.Conditions, metav1.ConditionFalse, reason, message)
 			return ctrl.Result{RequeueAfter: vastNFSRetryInterval}, nil
 		}
 		if vastNFSConfig != nil {

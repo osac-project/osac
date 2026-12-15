@@ -20,9 +20,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"sync/atomic"
 
+	csi "github.com/container-storage-interface/spec/lib/go/csi"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -46,6 +50,19 @@ type routeValidatingTestProvisioner struct {
 
 func (p *routeValidatingTestProvisioner) ValidateRoute(string, osacv1alpha1.VolumeProtocol) error {
 	return p.routeErr
+}
+
+// failingCSIController is a CSI controller served over a real gRPC connection
+// that receives every CreateVolume and answers it with err.
+type failingCSIController struct {
+	csi.UnimplementedControllerServer
+	err         error
+	createCalls atomic.Int64
+}
+
+func (s *failingCSIController) CreateVolume(context.Context, *csi.CreateVolumeRequest) (*csi.CreateVolumeResponse, error) {
+	s.createCalls.Add(1)
+	return nil, s.err
 }
 
 var _ = Describe("VolumeReconciler", func() {
@@ -1043,6 +1060,138 @@ var _ = Describe("VolumeReconciler", func() {
 		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseReady))
 		Expect(updated.Status.VendorVolumeID).To(Equal("vast-nfs-volume-1"))
 	})
+
+	// prepareVASTNFSVolume creates the Volume as an endpoint-only VAST NFS volume
+	// with a valid preparation, and registers a production provisioner whose
+	// vast/nfs route points at endpoint.
+	prepareVASTNFSVolume := func(endpoint string) {
+		vol.Annotations = map[string]string{osacTenantKey: "acme"}
+		Expect(k8sClient.Create(testCtx, vol)).To(Succeed())
+		stamped := &osacv1alpha1.Volume{}
+		Expect(k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, stamped)).To(Succeed())
+		stamped.Status.Provider = "vast"
+		stamped.Status.Protocol = osacv1alpha1.VolumeProtocolNFS
+		Expect(k8sClient.Status().Update(testCtx, stamped)).To(Succeed())
+
+		tier := privatev1.StorageTier_builder{
+			Metadata: privatev1.Metadata_builder{Name: "gold", Tenant: "shared"}.Build(),
+			Spec: privatev1.StorageTierSpec_builder{
+				Protocol: privatev1.StorageProtocol_STORAGE_PROTOCOL_NFS,
+				Backends: []*privatev1.BackendAssociation{
+					privatev1.BackendAssociation_builder{BackendId: "backend-a"}.Build(),
+				},
+			}.Build(),
+		}.Build()
+		reconciler.TiersClient = &preparationTestTiers{items: []*privatev1.StorageTier{tier}}
+		reconciler.BackendsClient = &preparationTestBackends{
+			items: map[string]*privatev1.StorageBackend{
+				"backend-a": endpointOnlyVASTBackend("backend-a", "vast-east"),
+			},
+			calls: make(map[string]int),
+		}
+		reconciler.SecretsClient = &preparationTestSecrets{items: []*privatev1.Secret{{
+			Id:       "secret-a",
+			Metadata: privatev1.Metadata_builder{Tenant: "system", Name: "acme--vast-east"}.Build(),
+			Type:     privatev1.SecretType_SECRET_TYPE_OPAQUE,
+		}}}
+		provisioner, err := NewVastVendorProvisioner(k8sClient, "default", map[string]string{"vast/nfs": endpoint})
+		Expect(err).NotTo(HaveOccurred())
+		reconciler.VendorProvisioners = VendorProvisionerRegistry{"vast": provisioner}
+	}
+
+	reconcileNFSVolume := func() ctrl.Result {
+		result, err := reconciler.Reconcile(testCtx, mcreconcile.Request{Request: reconcile.Request{
+			NamespacedName: types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace},
+		}})
+		ExpectWithOffset(1, err).NotTo(HaveOccurred())
+		return result
+	}
+
+	nfsVolumeCondition := func() (*osacv1alpha1.Volume, *metav1.Condition) {
+		updated := &osacv1alpha1.Volume{}
+		ExpectWithOffset(1, k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)).To(Succeed())
+		condition := apimeta.FindStatusCondition(updated.Status.Conditions, string(osacv1alpha1.VolumeConditionVendorProvisioned))
+		ExpectWithOffset(1, condition).NotTo(BeNil())
+		return updated, condition
+	}
+
+	It("reports an unreachable VAST NFS vendor controller without blocking deletion", func() {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		endpoint := listener.Addr().String()
+		Expect(listener.Close()).To(Succeed())
+		prepareVASTNFSVolume(endpoint)
+
+		// Two passes cover a create checkpoint followed by the create attempt.
+		reconcileNFSVolume()
+		Expect(reconcileNFSVolume().RequeueAfter).To(Equal(vastNFSRetryInterval))
+		updated, condition := nfsVolumeCondition()
+		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
+		Expect(condition.Reason).To(Equal("VendorControllerUnreachable"))
+		Expect(condition.Message).To(Equal("The vendor controller is unreachable; provisioning will retry."))
+		Expect(vastNFSCreateMayHaveReachedVendor(updated)).To(BeFalse())
+
+		Expect(k8sClient.Delete(testCtx, updated)).To(Succeed())
+		reconcileNFSVolume() // phase transition to Deleting
+		reconcileNFSVolume() // nothing to deprovision
+		reconcileNFSVolume() // finalizer removal
+		err = k8sClient.Get(testCtx, types.NamespacedName{Name: vol.Name, Namespace: vol.Namespace}, updated)
+		Expect(errors.IsNotFound(err)).To(BeTrue(), "the Volume must not keep its finalizer")
+	})
+
+	It("reports a VAST NFS vendor controller that goes away after the create checkpoint", func() {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		Expect(err).NotTo(HaveOccurred())
+		grpcServer := grpc.NewServer()
+		csi.RegisterControllerServer(grpcServer, &failingCSIController{})
+		go func() { _ = grpcServer.Serve(listener) }()
+		DeferCleanup(grpcServer.Stop)
+		prepareVASTNFSVolume(listener.Addr().String())
+
+		Expect(reconcileNFSVolume().RequeueAfter).To(Equal(statusStampPollInterval))
+		_, condition := nfsVolumeCondition()
+		Expect(condition.Reason).To(Equal("CreateStarted"))
+
+		grpcServer.Stop()
+		Expect(reconcileNFSVolume().RequeueAfter).To(Equal(vastNFSRetryInterval))
+		updated, condition := nfsVolumeCondition()
+		Expect(updated.Status.Phase).To(Equal(osacv1alpha1.VolumePhaseProgressing))
+		Expect(condition.Reason).To(Equal("VendorControllerUnreachable"))
+	})
+
+	DescribeTable("keeps a VAST NFS create that was sent and then lost as outcome unknown",
+		func(code codes.Code) {
+			server := &failingCSIController{err: grpcstatus.Error(code, "lost after send")}
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			Expect(err).NotTo(HaveOccurred())
+			grpcServer := grpc.NewServer()
+			csi.RegisterControllerServer(grpcServer, server)
+			go func() { _ = grpcServer.Serve(listener) }()
+			DeferCleanup(grpcServer.Stop)
+			prepareVASTNFSVolume(listener.Addr().String())
+
+			Expect(reconcileNFSVolume().RequeueAfter).To(Equal(statusStampPollInterval))
+			Expect(reconcileNFSVolume().RequeueAfter).To(Equal(vastNFSRetryInterval))
+			Expect(server.createCalls.Load()).To(Equal(int64(1)))
+			_, condition := nfsVolumeCondition()
+			Expect(condition.Reason).To(Equal("CreateOutcomeUnknown"))
+
+			// The controller going away later must not erase the uncertainty.
+			grpcServer.Stop()
+			Expect(reconcileNFSVolume().RequeueAfter).To(Equal(vastNFSRetryInterval))
+			updated, condition := nfsVolumeCondition()
+			Expect(condition.Reason).To(Equal("CreateOutcomeUnknown"))
+
+			Expect(k8sClient.Delete(testCtx, updated)).To(Succeed())
+			reconcileNFSVolume() // phase transition to Deleting
+			reconcileNFSVolume() // uncertain vendor identity blocks finalizer removal
+			updated, condition = nfsVolumeCondition()
+			Expect(updated.Finalizers).To(ContainElement(osacVolumeFinalizer))
+			Expect(condition.Reason).To(Equal("CleanupBlocked"))
+		},
+		Entry("Unavailable", codes.Unavailable),
+		Entry("DeadlineExceeded", codes.DeadlineExceeded),
+	)
 
 	It("retains the finalizer when a VAST NFS create may have succeeded without an ID", func() {
 		vol.Finalizers = []string{osacVolumeFinalizer}

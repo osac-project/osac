@@ -50,12 +50,20 @@ const compatibleTypes = [
   { name: 'gpu-medium', vcpus: 4, memoryGib: 8, gpu },
 ];
 
+// The selector list request is what proves the menu filtering is not merely a
+// missing list entry, so the fixture must serve it like the deployed UI does.
+const selectorListItems = [
+  ...compatibleTypes.map(({ name }) => ({ metadata: { name } })),
+  { metadata: { name: 'gpu-incompatible' } },
+];
+const selectorListPath = '/api/fulfillment/osac.public.v1.InstanceTypes/List';
+
 const setupGpuResizeDialog = async (
   page: Page,
   escapeClosesDialog: boolean,
   smallSizing = '2 vCPUs · 4 GiB · 1 GPU (nvidia.com/A100)',
 ): Promise<void> => {
-  await page.setContent(`
+  const dialogHtml = `
     <dl><div><dt>Instance type</dt><dd><button id="edit-button" aria-label="Edit instance type"></button></dd></div></dl>
     <div id="edit" role="dialog" aria-label="Edit instance type" hidden>
       <p>GPU configuration cannot change during resize</p>
@@ -67,32 +75,52 @@ const setupGpuResizeDialog = async (
       <div role="option"><span>gpu-small</span><span>${smallSizing}</span></div>
       <div role="option"><span>gpu-medium</span><span>4 vCPUs · 8 GiB · 1 GPU (nvidia.com/A100)</span></div>
     </div>
-  `);
-  await page.evaluate((closeDialog) => {
-    const dialog = document.querySelector<HTMLElement>('#edit');
-    const menu = document.querySelector<HTMLElement>('#options');
-    if (!dialog || !menu) {
-      throw new Error('GPU resize fixture is missing its dialog or menu.');
-    }
-    document.querySelector('#edit-button')?.addEventListener('click', () => {
-      dialog.hidden = false;
-    });
-    document.querySelector('[role="combobox"]')?.addEventListener('click', () => {
-      menu.hidden = false;
-    });
-    document.querySelector('[role="combobox"]')?.addEventListener('keydown', (event) => {
-      if ((event as KeyboardEvent).key === 'Escape') {
-        menu.hidden = true;
-        if (closeDialog) {
-          dialog.remove();
-        }
+  `;
+  await page.route('**/osac.public.v1.InstanceTypes/List', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ items: selectorListItems }),
+    }),
+  );
+  await page.route('**/vms/vm-1', (route) =>
+    route.fulfill({ contentType: 'text/html; charset=utf-8', body: dialogHtml }),
+  );
+  await page.goto('/vms/vm-1');
+  await page.evaluate(
+    ({ closeDialog, listPath }) => {
+      const dialog = document.querySelector<HTMLElement>('#edit');
+      const menu = document.querySelector<HTMLElement>('#options');
+      if (!dialog || !menu) {
+        throw new Error('GPU resize fixture is missing its dialog or menu.');
       }
-    });
-    document.querySelector('#cancel')?.addEventListener('click', () => dialog.remove());
-    document.querySelector('#save')?.addEventListener('click', () => {
-      document.body.dataset.saved = 'true';
-    });
-  }, escapeClosesDialog);
+      document.querySelector('#edit-button')?.addEventListener('click', () => {
+        dialog.hidden = false;
+        // The deployed selector loads its options when the dialog opens, and the
+        // helper waits for that response to prove the filtering is not merely a
+        // missing list entry.
+        void fetch(listPath, {
+          method: 'POST',
+          headers: { 'Connect-Protocol-Version': '1' },
+        });
+      });
+      document.querySelector('[role="combobox"]')?.addEventListener('click', () => {
+        menu.hidden = false;
+      });
+      document.querySelector('[role="combobox"]')?.addEventListener('keydown', (event) => {
+        if ((event as KeyboardEvent).key === 'Escape') {
+          menu.hidden = true;
+          if (closeDialog) {
+            dialog.remove();
+          }
+        }
+      });
+      document.querySelector('#cancel')?.addEventListener('click', () => dialog.remove());
+      document.querySelector('#save')?.addEventListener('click', () => {
+        document.body.dataset.saved = 'true';
+      });
+    },
+    { closeDialog: escapeClosesDialog, listPath: selectorListPath },
+  );
 };
 
 for (const escapeClosesDialog of [false, true]) {

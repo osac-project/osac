@@ -3158,7 +3158,11 @@ func (c testBreakGlassBindingsClient) Create(_ context.Context, request *private
 	if c.existing != nil {
 		return nil, grpcstatus.Error(grpccodes.AlreadyExists, "RoleBinding already exists")
 	}
-	Expect(binding.GetSpec().GetRole().GetName()).To(Equal("tenant-idp-manager"))
+	expectedRole := "tenant-idp-manager"
+	if binding.GetMetadata().GetTenant() == auth.SystemTenant {
+		expectedRole = auth.CloudProviderIDPManagerRole
+	}
+	Expect(binding.GetSpec().GetRole().GetName()).To(Equal(expectedRole))
 	Expect(binding.GetSpec().GetUsers()).To(HaveLen(1))
 	Expect(binding.GetSpec().GetUsers()[0].GetId()).To(Equal("break-glass-user"))
 	return privatev1.RoleBindingsCreateResponse_builder{Object: binding}.Build(), nil
@@ -3172,6 +3176,21 @@ func (c testBreakGlassBindingsClient) List(context.Context, *privatev1.RoleBindi
 }
 
 var _ = Describe("Break-glass RoleBinding provisioning", func() {
+	It("uses the cloud provider IdP manager role for the system break-glass user", func(ctx context.Context) {
+		r := &function{
+			usersClient:        testBreakGlassUsersClient{},
+			roleBindingsClient: testBreakGlassBindingsClient{},
+		}
+		t := task{
+			r: r,
+			tenant: privatev1.Tenant_builder{
+				Id:       auth.SystemTenant,
+				Metadata: privatev1.Metadata_builder{Name: auth.SystemTenant}.Build(),
+			}.Build(),
+		}
+		Expect(t.ensureBreakGlassBinding(ctx, "keycloak-id")).To(Succeed())
+	})
+
 	It("uses stable, distinct binding names for maximum-length tenants", func(ctx context.Context) {
 		prefix := strings.Repeat("a", 62)
 		var names []string

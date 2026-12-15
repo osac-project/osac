@@ -2,7 +2,9 @@ package publisher
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
 	"sync"
 	"time"
 
@@ -197,8 +199,14 @@ func (t *Trace) IncomeTransfer(m *dns.Msg, a string) (chan *dns.Envelope, error)
 	env, err := tr.In(signed, t.addr)
 	if err != nil {
 		cancel()
-		_ = conn.Close()
-		err = fmt.Errorf("transfer: %w", err)
+		// Preserve unexpected close errors alongside the setup error,
+		// treating net.ErrClosed from the watcher as expected — the
+		// same classification as the bind transfer helpers.
+		if cerr := conn.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
+			err = fmt.Errorf("transfer: %w (close: %v)", err, cerr)
+		} else {
+			err = fmt.Errorf("transfer: %w", err)
+		}
 		t.recordTransferError(err)
 		return nil, err
 	}

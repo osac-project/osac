@@ -7,8 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
-	"fmt"
-	"net"
 	"testing"
 	"time"
 
@@ -110,9 +108,10 @@ func TestZoneAccess(t *testing.T) {
 	// The recognized rejection evidence: an explicit REFUSED or NOTAUTH
 	// response, carrying at most a TSIG verification failure.
 
-	// Unsigned transfer must be refused by the server itself: an
-	// explicit refusal response is the rejection evidence — an absence
-	// of records alone could come from a transport failure.
+	// Unsigned transfer must be refused by the server itself: one
+	// request establishes both the explicit refusal and the absence of
+	// any transferred records — a transport failure, a silent server,
+	// an accepted transfer or records inside the refusal all fail.
 	probe, err := rawTransferProbe(ctx, s1)
 	if err != nil {
 		t.Fatalf("unsigned transfer probe did not reach the server: %v", err)
@@ -120,10 +119,8 @@ func TestZoneAccess(t *testing.T) {
 	if probe.Rcode != dns.RcodeRefused && probe.Rcode != dns.RcodeNotAuth {
 		t.Fatalf("unsigned transfer not refused: %s", dns.RcodeToString[probe.Rcode])
 	}
-	// Any records returned, even alongside a trailing error, are a leak.
-	rrs, _ = rawTransfer(ctx, s1)
-	if len(rrs) > 0 {
-		t.Fatalf("unsigned transfer returned records: %v", rrs)
+	if len(probe.Answer) > 0 {
+		t.Fatalf("unsigned transfer refusal carried records: %v", probe.Answer)
 	}
 
 	// The write to the first server must not affect the second.
@@ -152,47 +149,4 @@ func keyedExchange(ctx context.Context, s *Server, m *dns.Msg, key TSIGKey) (*dn
 	c.TsigProvider = tsig.HMAC{dns.Fqdn(key.Name): key.SecretB64}
 	resp, _, err := c.ExchangeContext(ctx, m, s.Addr())
 	return resp, err
-}
-
-func rawTransfer(ctx context.Context, s *Server) ([]dns.RR, error) {
-	m := new(dns.Msg)
-	m.SetAxfr(dns.Fqdn(s.Zone()))
-	tr := new(dns.Transfer)
-	c := &dns.Client{Net: "tcp", Timeout: timeoutFrom(ctx)}
-	conn, err := c.DialContext(ctx, s.Addr())
-	if err != nil {
-		return nil, err
-	}
-	// Close the connection when the context ends: Transfer.In does not
-	// watch cancellation, so without this a stalled transfer would
-	// outlive the deadline.
-	watchCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() {
-		<-watchCtx.Done()
-		_ = conn.Close()
-	}()
-	tr.Conn = conn
-	env, err := tr.In(m, s.Addr())
-	if err != nil {
-		// Transfer.In returns directly when writing the request fails;
-		// its connection-closing reader has not started yet. The
-		// cancellation watcher may already have closed the connection.
-		if cerr := conn.Close(); cerr != nil && !errors.Is(cerr, net.ErrClosed) {
-			return nil, fmt.Errorf("transfer error: %w (close: %v)", err, cerr)
-		}
-		return nil, err
-	}
-	var rrs []dns.RR
-	var streamErr error
-	for e := range env {
-		// The transfer can attach answers to an error envelope; keep
-		// them so callers can detect partial leaks, and drain the
-		// channel so the transfer worker finishes before returning.
-		rrs = append(rrs, e.RR...)
-		if e.Error != nil && streamErr == nil {
-			streamErr = fmt.Errorf("transfer error: %w", e.Error)
-		}
-	}
-	return rrs, streamErr
 }

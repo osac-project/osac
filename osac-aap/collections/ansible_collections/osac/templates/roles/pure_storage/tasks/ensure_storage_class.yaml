@@ -96,6 +96,19 @@
       - csi.storage.k8s.io/node-publish-secret-name
       - csi.storage.k8s.io/node-publish-secret-namespace
 
+# Every hub Secret key this role reads. Checked as a set before any
+# StorageClass is deleted, so an incomplete Secret cannot leave a tenant
+# without the class it already had.
+- name: Record the hub Secret keys this role requires
+  ansible.builtin.set_fact:
+    _pure_required_secret_keys:
+      - api_token
+      - mgmt_endpoint
+      - nfs_endpoint
+      - nfs_server
+      - nfs_policy
+      - realm_name
+
 - name: Find StorageClasses that still carry the removed empty parameters
   ansible.builtin.set_fact:
     _pure_legacy_sc_names: >-
@@ -172,25 +185,35 @@
         (_pure_hub_secret.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
          | default('')) != _pure_backend_id
 
-    # Delete only once everything needed to recreate the classes has been
-    # validated: the CSI driver above, and the hub Secret and its backend
-    # label here. Deleting earlier would strip a tenant's working
-    # StorageClasses on a run that then aborts before recreating them.
-    - name: Delete StorageClasses that still carry the removed empty parameters
-      when: _pure_legacy_sc_names | default([]) | length > 0
-      kubernetes.core.k8s:
-        state: absent
-        api_version: storage.k8s.io/v1
-        kind: StorageClass
-        name: "{{ item }}"
-      loop: "{{ _pure_legacy_sc_names | default([]) }}"
-      loop_control:
-        label: "{{ item }}"
+    # This role also runs standalone, without setup's ownership check. A tenant
+    # named "<other-tenant>-<backend-id>" resolves to that other tenant's
+    # pre-rename Secret, whose backend label passes the check above, so verify
+    # the tenant label before any of its Realm credentials are copied.
+    - name: Fail when the hub Secret belongs to a different tenant
+      ansible.builtin.fail:
+        msg: >-
+          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
+          is labelled for tenant
+          '{{ _pure_hub_secret.resources[0].metadata.labels['osac.openshift.io/tenant'] | default('unknown') }}',
+          not '{{ tenant_name }}'. Refusing to publish another tenant's Realm
+          credentials to the target cluster.
+      when: >-
+        (_pure_hub_secret.resources[0].metadata.labels['osac.openshift.io/tenant']
+         | default('')) != tenant_name
 
-    - name: Note that legacy StorageClasses must be recreated
-      when: _pure_legacy_sc_names | default([]) | length > 0
-      ansible.builtin.set_fact:
-        _pure_sc_needs_recreate: true
+    - name: Fail when the hub Secret is missing required Realm fields
+      ansible.builtin.fail:
+        msg: >-
+          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
+          is incomplete: missing
+          {{ _pure_required_secret_keys
+             | reject('in', (_pure_hub_secret.resources[0].data | default({})).keys() | list)
+             | list | join(', ') }}.
+          Re-run setup for this tenant before publishing StorageClasses.
+      when: >-
+        _pure_required_secret_keys
+        | reject('in', (_pure_hub_secret.resources[0].data | default({})).keys() | list)
+        | list | length > 0
 
     - name: Extract Realm credentials and metadata from hub Secret
       ansible.builtin.set_fact:
@@ -245,6 +268,27 @@
                 } | to_json
               }}
       no_log: true
+
+    # Delete last: the CSI driver, the hub Secret's tenant and backend labels,
+    # its required fields and the target-cluster CSI Secret have all been
+    # reconciled by this point, so the replacement classes below can actually
+    # be created. Deleting any earlier strips a tenant's working classes on a
+    # run that then aborts.
+    - name: Delete StorageClasses that still carry the removed empty parameters
+      when: _pure_legacy_sc_names | default([]) | length > 0
+      kubernetes.core.k8s:
+        state: absent
+        api_version: storage.k8s.io/v1
+        kind: StorageClass
+        name: "{{ item }}"
+      loop: "{{ _pure_legacy_sc_names | default([]) }}"
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Note that legacy StorageClasses must be recreated
+      when: _pure_legacy_sc_names | default([]) | length > 0
+      ansible.builtin.set_fact:
+        _pure_sc_needs_recreate: true
 
     # ── Create StorageClasses per tier ──
     # Use OSAC CSI datapath (csi.osac.openshift.io) instead of direct

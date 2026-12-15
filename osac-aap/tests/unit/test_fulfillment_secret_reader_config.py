@@ -164,7 +164,7 @@ def test_flashblade_opt_out_detaches_the_realm_template_credential():
     assert module["credentials"] == []
     assert detach["when"] == [
         "not (aap_flashblade_admin_enabled | bool)",
-        "(_aap_flashblade_template_lookup.json.count | default(0) | int) > 0",
+        "(_aap_flashblade_template_count | default(0) | int) > 0",
     ]
 
     [lookup] = [
@@ -172,56 +172,26 @@ def test_flashblade_opt_out_detaches_the_realm_template_credential():
         if task["name"] == "Look up the FlashBlade realm job template when the flag is disabled"
     ]
     assert lookup["when"] == "not (aap_flashblade_admin_enabled | bool)"
-    assert lookup["register"] == "_aap_flashblade_template_lookup"
-    lookup_uri = lookup["ansible.builtin.uri"]
-    assert "provision-pure-realms" in lookup_uri["url"]
-    # The lookup matches ansible.controller's route selection instead of
-    # assuming the direct-AWX prefix.
-    assert "_aap_flashblade_api_prefix" in lookup_uri["url"]
-    assert lookup_uri["headers"] == "{{ _aap_flashblade_lookup_headers }}"
-    assert lookup_uri["force_basic_auth"] == "{{ (_aap_flashblade_lookup_headers | length) == 0 }}"
-
-    [auth] = [
-        task for task in tasks
-        if task["name"] == "Set the FlashBlade realm lookup authentication"
-    ]
-    headers = auth["ansible.builtin.set_fact"]["_aap_flashblade_lookup_headers"]
-    assert "Authorization" in headers
-    assert "aap_token" in headers
-
-    [root] = [
-        task for task in tasks
-        if task["name"] == "Read the automation controller API root to learn its route prefix"
-    ]
-    assert root["ansible.builtin.uri"]["url"] == "{{ aap_hostname | regex_replace('/+$', '') }}/api/"
+    expression = lookup["ansible.builtin.set_fact"]["_aap_flashblade_template_count"]
+    # The probe must resolve the controller route the same way the detach
+    # module does. A hand-built URL did not: it treated
+    # CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX as a finished prefix, while the
+    # collection appends the API version to it, so the CaaS CI's "/api/"
+    # produced /api/job_templates/ and a 404.
+    assert "ansible.controller.controller_api" in expression
+    assert "job_templates" in expression
+    assert "provision-pure-realms" in expression
+    assert "organization__name" in expression
 
 
-@pytest.mark.parametrize(
-    ("api_root", "expected"),
-    [
-        ({"apis": {"controller": {"path": "/api/controller/v2/"}}}, "/api/controller/v2"),
-        ({"apis": {"awx": {"path": "/api/v2/"}}}, "/api/v2"),
-        ({"available_versions": {"v2": "/api/v2/"}}, "/api/v2"),
-        ({}, "/api/v2"),
-    ],
-)
-def test_flashblade_lookup_uses_the_deployment_controller_route(
-    controller_config, monkeypatch, api_root, expected
-):
-    """AAP gateways and direct AWX deployments expose different route prefixes."""
-    monkeypatch.delenv("CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX", raising=False)
-    tasks = yaml.safe_load((CONFIG_AS_CODE / "roles/aap/tasks/main.yml").read_text())
-    [select] = [
-        task for task in tasks
-        if task["name"] == "Select the automation controller API prefix"
-    ]
-    expression = select["ansible.builtin.set_fact"]["_aap_flashblade_api_prefix"]
-
-    templar = Templar(
-        loader=DataLoader(),
-        variables={**controller_config.available_variables, "_aap_api_root": {"json": api_root}},
+def test_flashblade_lookup_does_not_rebuild_the_controller_route():
+    """The collection owns route selection; a second copy of it drifts."""
+    # Dump the parsed tasks so prose comments naming the variable do not count.
+    tasks = yaml.safe_dump(
+        yaml.safe_load((CONFIG_AS_CODE / "roles/aap/tasks/main.yml").read_text())
     )
-    assert templar.template(expression) == expected
+    assert "CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX" not in tasks
+    assert "_aap_flashblade_api_prefix" not in tasks
 
 
 @pytest.mark.parametrize(

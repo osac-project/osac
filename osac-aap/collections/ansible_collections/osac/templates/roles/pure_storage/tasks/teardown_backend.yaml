@@ -62,33 +62,54 @@
       failed_when: false
 
     # A tenant named "<other-tenant>-<backend-id>" resolves to the same Secret
-    # name as that other tenant's pre-rename allocation. Verify the tenant
-    # label on the primary record too, so teardown never releases another
-    # tenant's Realm.
-    - name: Fail when the hub Secret belongs to a different tenant
+    # name as that other tenant's pre-rename allocation. Ignore such a foreign
+    # primary rather than failing on it: this tenant may still own a legacy
+    # allocation that teardown must release. Only a foreign primary with no
+    # owned legacy record left to fall back on is an error worth reporting.
+    - name: Record whether the primary hub Secret is owned by this tenant
+      ansible.builtin.set_fact:
+        _pure_teardown_primary_owned: >-
+          {{ (_pure_teardown_config.resources | length > 0)
+             and ((_pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/tenant']
+                   | default('')) == tenant_name) }}
+        _pure_teardown_legacy_owned: >-
+          {{ (_pure_teardown_legacy_config.resources | length > 0)
+             and ((_pure_teardown_legacy_config.resources[0].metadata.labels['osac.openshift.io/tenant']
+                   | default('')) == tenant_name)
+             and ((_pure_teardown_legacy_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
+                   | default('')) == _pure_backend_id) }}
+
+    - name: Warn when the primary hub Secret name collides with another tenant
       when:
         - _pure_teardown_config.resources | length > 0
-        - >-
-          (_pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/tenant']
-           | default('')) != tenant_name
-      ansible.builtin.fail:
+        - not (_pure_teardown_primary_owned | bool)
+      ansible.builtin.debug:
         msg: >-
           Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
           is labelled for tenant
           '{{ _pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/tenant'] | default('unknown') }}',
-          not '{{ tenant_name }}'. Refusing to tear down another tenant's
-          Pure allocation.
+          not '{{ tenant_name }}'. Ignoring it; this teardown will act only on
+          an allocation labelled for '{{ tenant_name }}'.
+
+    - name: Fail when no allocation Secret is owned by this tenant
+      when:
+        - _pure_teardown_config.resources | length > 0
+        - not (_pure_teardown_primary_owned | bool)
+        - not (_pure_teardown_legacy_owned | bool)
+      ansible.builtin.fail:
+        msg: >-
+          Hub Secret '{{ pure_storage_tenant_config_secret_prefix }}{{ tenant_name }}'
+          belongs to another tenant and no allocation labelled for
+          '{{ tenant_name }}' on backend '{{ _pure_backend_id }}' was found.
+          Refusing to release another tenant's Realm.
 
     - name: Select the allocation Secret owned by this tenant and backend
       ansible.builtin.set_fact:
         _pure_teardown_allocation: >-
           {{ _pure_teardown_config.resources[0]
-             if ((_pure_teardown_config.resources | length > 0)
-                 and ((_pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/tenant'] | default('')) == tenant_name))
+             if (_pure_teardown_primary_owned | bool)
              else (_pure_teardown_legacy_config.resources[0]
-                   if ((_pure_teardown_legacy_config.resources | length > 0)
-                       and ((_pure_teardown_legacy_config.resources[0].metadata.labels['osac.openshift.io/tenant'] | default('')) == tenant_name)
-                       and ((_pure_teardown_legacy_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id'] | default('')) == _pure_backend_id))
+                   if (_pure_teardown_legacy_owned | bool)
                    else {}) }}
       no_log: true
 
@@ -101,7 +122,7 @@
 
     - name: Fail when the hub Secret belongs to a different backend
       when:
-        - _pure_teardown_config.resources | length > 0
+        - _pure_teardown_primary_owned | bool
         - >-
           (_pure_teardown_config.resources[0].metadata.labels['osac.openshift.io/storage-backend-id']
            | default('')) != _pure_backend_id
@@ -211,8 +232,10 @@
     # Realm. This needs a Pure API token-revocation call in the provisioning
     # job; tracked as a follow-up to the per-tenant controller work.
 
+    # Only when this tenant owns it: the same name can resolve to another
+    # tenant's pre-rename allocation.
     - name: Delete tenant config Secret from hub cluster
-      when: _pure_teardown_config.resources | length > 0
+      when: _pure_teardown_primary_owned | bool
       kubernetes.core.k8s:
         state: absent
         api_version: v1

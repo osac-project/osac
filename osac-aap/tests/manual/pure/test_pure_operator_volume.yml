@@ -315,6 +315,24 @@
         - pure_operator_configure | bool
         - not (_pure_operator_env_current | bool)
       block:
+        # Write the snapshot before the Deployment changes, under the same
+        # condition as the mutation. A rollout failure then still leaves a
+        # usable restore file, and a no-op rerun never overwrites the original
+        # with the already-modified value. `set env VAR-` is kubectl's unset
+        # syntax, which is the correct restore when the variable was absent.
+        - name: Save the pre-run OSAC_VENDOR_CONTROLLERS restore command
+          ansible.builtin.copy:
+            dest: "{{ pure_operator_restore_file }}"
+            mode: "0600"
+            content: >-
+              kubectl -n {{ _pure_operator_operator_namespace | quote }}
+              set env deploy/{{ pure_operator_operator_deployment | quote }}
+              {{ ('OSAC_VENDOR_CONTROLLERS=' ~ _pure_operator_vc_entry.value) | quote
+                 if (_pure_operator_vc_entry.value is defined
+                     and _pure_operator_vc_entry.value is not none)
+                 else 'OSAC_VENDOR_CONTROLLERS-' }}
+          no_log: true
+
         # no_log keeps the controller endpoints out of the task output; the
         # command line would otherwise echo every backend address.
         - name: Set OSAC_VENDOR_CONTROLLERS on the operator
@@ -583,19 +601,10 @@
 
     # The pre-run value names every vendor controller endpoint, so write the
     # restore command to a file instead of echoing it into the play output.
-    - name: Save the pre-run OSAC_VENDOR_CONTROLLERS restore command
-      when: pure_operator_configure | bool
-      ansible.builtin.copy:
-        dest: "{{ pure_operator_restore_file }}"
-        mode: "0600"
-        content: >-
-          kubectl -n {{ _pure_operator_operator_namespace }}
-          set env deploy/{{ pure_operator_operator_deployment }}
-          OSAC_VENDOR_CONTROLLERS={{ _pure_operator_vc_entry.value | default('-') }}
-      no_log: true
-
     - name: Report the operator env value changed by this run
-      when: pure_operator_configure | bool
+      when:
+        - pure_operator_configure | bool
+        - not (_pure_operator_env_current | bool)
       ansible.builtin.debug:
         msg:
           - "OSAC_VENDOR_CONTROLLERS was changed by this run. Backends captured
@@ -604,6 +613,6 @@
              | map('regex_replace', '=.*$', '') | list | join(', '))
              | default('<unset>', true) }}"
           - "Restore command written to {{ pure_operator_restore_file }}
-             (contains endpoints; delete it when done)."
+             (names controller endpoints; delete it when done)."
           - "OSAC_STORAGE_CONFIG_NAMESPACE={{ _pure_operator_config_namespace_current }}
              (not modified by this play)"

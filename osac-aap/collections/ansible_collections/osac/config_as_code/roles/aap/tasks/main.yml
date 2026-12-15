@@ -50,76 +50,34 @@
 # after confirming the template exists: ansible.controller.job_template with
 # state=present creates a missing template, and an AAP create needs a project
 # this opt-out does not supply.
-- name: Set the FlashBlade realm lookup authentication
-  when: not (aap_flashblade_admin_enabled | bool)
-  ansible.builtin.set_fact:
-    _aap_flashblade_lookup_headers: >-
-      {{ {'Authorization': 'Bearer ' ~ aap_token}
-         if (aap_token | default('', true) | length > 0) else {} }}
-  no_log: true
-
-- name: Read the automation controller API root to learn its route prefix
-  when: not (aap_flashblade_admin_enabled | bool)
-  ansible.builtin.uri:
-    url: "{{ aap_hostname | regex_replace('/+$', '') }}/api/"
-    method: GET
-    headers: "{{ _aap_flashblade_lookup_headers }}"
-    force_basic_auth: "{{ (_aap_flashblade_lookup_headers | length) == 0 }}"
-    url_username: >-
-      {{ omit if (_aap_flashblade_lookup_headers | length) > 0
-         else (aap_username | default(omit, true)) }}
-    url_password: >-
-      {{ omit if (_aap_flashblade_lookup_headers | length) > 0
-         else (aap_password | default(omit, true)) }}
-    validate_certs: "{{ aap_validate_certs | default(omit) }}"
-    status_code: [200]
-  register: _aap_api_root
-  changed_when: false
-  failed_when: false
-  no_log: true
-
-# The API root declares which route the deployment serves: AAP gateways expose
-# the controller under /api/controller/v2/, while direct AWX serves /api/v2/.
-# Honour the collection override first, then the root's own mapping, and only
-# then fall back to the AWX-compatible default.
-- name: Select the automation controller API prefix
-  when: not (aap_flashblade_admin_enabled | bool)
-  ansible.builtin.set_fact:
-    _aap_flashblade_api_prefix: >-
-      {{ ((lookup('ansible.builtin.env', 'CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX') | default('', true))
-          or ((_aap_api_root.json | default({}, true)).get('apis', {}).get('controller', {}).get('path', ''))
-          or ((_aap_api_root.json | default({}, true)).get('apis', {}).get('awx', {}).get('path', ''))
-          or ((_aap_api_root.json | default({}, true)).get('available_versions', {}).get('v2', ''))
-          or '/api/v2/')
-         | regex_replace('^(?!/)', '/') | regex_replace('/+$', '') }}
-  no_log: true
-
+#
+# Query through the collection's own lookup instead of a hand-built URL. It
+# resolves the controller route exactly as the detach module below does, so the
+# probe and the action can never disagree. A hand-built URL did disagree:
+# CONTROLLER_OPTIONAL_API_URLPATTERN_PREFIX is a base path that the collection
+# appends the API version to, so the AWX-compatible "/api/" the CaaS CI sets
+# means "/api/v2/". Treating it as a finished prefix produced
+# "/api/job_templates/" and a 404.
 - name: Look up the FlashBlade realm job template when the flag is disabled
   when: not (aap_flashblade_admin_enabled | bool)
-  ansible.builtin.uri:
-    url: >-
-      {{ (aap_hostname | regex_replace('/+$', '')) ~ _aap_flashblade_api_prefix
-         ~ '/job_templates/?name=' ~ aap_prefix ~ '-provision-pure-realms'
-         ~ '&organization__name=' ~ (aap_organization_name | urlencode) }}
-    method: GET
-    headers: "{{ _aap_flashblade_lookup_headers }}"
-    force_basic_auth: "{{ (_aap_flashblade_lookup_headers | length) == 0 }}"
-    url_username: >-
-      {{ omit if (_aap_flashblade_lookup_headers | length) > 0
-         else (aap_username | default(omit, true)) }}
-    url_password: >-
-      {{ omit if (_aap_flashblade_lookup_headers | length) > 0
-         else (aap_password | default(omit, true)) }}
-    validate_certs: "{{ aap_validate_certs | default(omit) }}"
-    status_code: 200
-  register: _aap_flashblade_template_lookup
-  changed_when: false
+  ansible.builtin.set_fact:
+    _aap_flashblade_template_count: >-
+      {{ query('ansible.controller.controller_api', 'job_templates',
+               query_params={'name': aap_prefix ~ '-provision-pure-realms',
+                             'organization__name': aap_organization_name},
+               host=(aap_hostname | default(None, true)),
+               username=(aap_username | default(None, true)),
+               password=(aap_password | default(None, true)),
+               aap_token=(aap_token | default(None, true)),
+               verify_ssl=(aap_validate_certs
+                           if aap_validate_certs is defined else None))
+         | length }}
   no_log: true
 
 - name: Detach the FlashBlade admin credential when the template is disabled
   when:
     - not (aap_flashblade_admin_enabled | bool)
-    - (_aap_flashblade_template_lookup.json.count | default(0) | int) > 0
+    - (_aap_flashblade_template_count | default(0) | int) > 0
   ansible.controller.job_template:
     name: "{{ aap_prefix }}-provision-pure-realms"
     organization: "{{ aap_organization_name }}"

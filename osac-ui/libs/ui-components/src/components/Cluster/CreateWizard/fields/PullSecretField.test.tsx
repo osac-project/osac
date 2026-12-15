@@ -30,7 +30,7 @@ describe('PullSecretField', () => {
       { apiFixtures: { secrets } },
     );
 
-    await user.click(await screen.findByLabelText('Pull secret secret'));
+    await user.click(await screen.findByLabelText('Pull secret'));
 
     expect(await screen.findByRole('option', { name: 'tenant-pull-secret' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'shared-pull-secret' })).not.toBeInTheDocument();

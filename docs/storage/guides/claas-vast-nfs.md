@@ -149,8 +149,19 @@ QuotaDefaultLimits API (`/api/private/v1/quota_default_limits`).
 
 ### Check that the tenant is ready
 
-On the hub, the Tenant lists each storage backend with its ID, provider,
-readiness and a message:
+A new tenant can show as not ready for a few minutes after you supply its VAST
+settings, while OSAC reads them and sets up the tenant's other storage. Wait
+for it on the hub:
+
+```shell
+oc -n <osac-namespace> wait tenant/<tenant> --for=condition=StorageBackendReady --timeout=900s
+```
+
+It prints `tenant.osac.openshift.io/<tenant> condition met`. If it times out,
+the list below shows which backend is not ready.
+
+The Tenant lists each storage backend with its ID, provider, readiness and a
+message:
 
 ```shell
 oc -n <osac-namespace> get tenant <tenant> \
@@ -405,12 +416,16 @@ oc -n <osac-namespace> get vol <volume id> \
   -o jsonpath='{.metadata.annotations.osac\.openshift\.io/tenant}{"\n"}'
 ```
 
-On VAST, read the view and the quota at `<root_export>/<volume id>` as a VMS
-admin (`curl` prompts for the password):
+On VAST, read the view and the quota at `<root_export>/<volume id>` with the
+tenant-admin account from the
+[CSP prerequisites](claas-vast-file-prerequisites.md#verifying-the-prerequisites)
+(`curl` prompts for the password):
 
 ```shell
-curl --fail -u '<vms-admin>' "https://<vms-address>/api/v1/views/?path=<root_export>/<volume id>"
-curl --fail -u '<vms-admin>' "https://<vms-address>/api/v1/quotas/?path=<root_export>/<volume id>"
+curl --fail -u '<tenant-admin-username>' -H 'X-Tenant-Name: <vast-tenant-name>' \
+  "https://<vms-address>/api/v1/views/?path=<root_export>/<volume id>"
+curl --fail -u '<tenant-admin-username>' -H 'X-Tenant-Name: <vast-tenant-name>' \
+  "https://<vms-address>/api/v1/quotas/?path=<root_export>/<volume id>"
 ```
 
 Expected: one view whose `tenant_name` is the VAST tenant from the tenant's

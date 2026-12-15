@@ -30,10 +30,7 @@ export const notificationsListFilter = (
 ): string | undefined => {
   const search = criteria.search?.trim();
   const hasCriteria = Boolean(
-    criteria.kind !== undefined ||
-      criteria.severity?.length ||
-      criteria.state?.length ||
-      search,
+    criteria.kind !== undefined || criteria.severity?.length || criteria.state?.length || search,
   );
 
   if (!hasCriteria) {

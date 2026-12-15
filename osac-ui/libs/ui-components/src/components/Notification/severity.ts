@@ -12,7 +12,11 @@ export type SeverityPresentation = {
 };
 
 export const severityPresentation: Record<NotificationSeverity, SeverityPresentation> = {
-  [NotificationSeverity.UNSPECIFIED]: { labelKey: 'Unspecified', color: 'blue', iconStatus: 'info' },
+  [NotificationSeverity.UNSPECIFIED]: {
+    labelKey: 'Unspecified',
+    color: 'blue',
+    iconStatus: 'info',
+  },
   [NotificationSeverity.INFO]: { labelKey: 'Info', color: 'blue', iconStatus: 'info' },
   [NotificationSeverity.WARNING]: { labelKey: 'Warning', color: 'orange', iconStatus: 'warning' },
   [NotificationSeverity.CRITICAL]: { labelKey: 'Critical', color: 'red', iconStatus: 'danger' },

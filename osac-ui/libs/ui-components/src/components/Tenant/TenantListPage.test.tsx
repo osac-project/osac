@@ -20,9 +20,7 @@ const makeTenant = (id: string, name: string, state?: TenantState, isDeleting = 
     metadata: {
       name,
       creationTimestamp: { seconds: BigInt(1717000000), nanos: 0 },
-      ...(isDeleting
-        ? { deletionTimestamp: { seconds: BigInt(1717000001), nanos: 0 } }
-        : {}),
+      ...(isDeleting ? { deletionTimestamp: { seconds: BigInt(1717000001), nanos: 0 } } : {}),
     },
     spec: { domains: [`${name}.example.com`] },
     status: state !== undefined ? { state } : undefined,

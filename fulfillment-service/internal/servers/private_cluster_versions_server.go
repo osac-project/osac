@@ -155,9 +155,9 @@ func (s *PrivateClusterVersionsServer) Create(ctx context.Context,
 	err = s.generic.CreateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _, candidate *privatev1.ClusterVersion) error {
 			if ref := candidate.GetSpec().GetDiskImage(); ref != nil {
-				// The reference interceptor resolves ID/name; validate the image under lock
-				// against the assigned owner, not just the caller's visibility.
-				image, err := getLockedReferenceResource(ctx, s.diskImagesDao, ref.GetId())
+				// The reference interceptor resolves ID/name; validate the image under a
+				// shared lock against its assigned owner and concurrent deletion.
+				image, err := getShareLockedReferenceResource(ctx, s.diskImagesDao, ref.GetId())
 				if err != nil {
 					return resourceLookupError(err, "disk image", ref.GetId(), "", grpccodes.NotFound)
 				}
@@ -230,8 +230,8 @@ func (s *PrivateClusterVersionsServer) Update(ctx context.Context,
 	err = s.generic.UpdateWithCandidatePreparation(ctx, request, &response,
 		func(ctx context.Context, _, candidate *privatev1.ClusterVersion) error {
 			if ref := candidate.GetSpec().GetDiskImage(); ref != nil && updateIncludesField(request.GetUpdateMask(), "spec.disk_image") {
-				// Validate the interceptor-resolved image against the merged candidate's owner.
-				image, err := getLockedReferenceResource(ctx, s.diskImagesDao, ref.GetId())
+				// Validate the interceptor-resolved image under a shared lock against the merged candidate's owner.
+				image, err := getShareLockedReferenceResource(ctx, s.diskImagesDao, ref.GetId())
 				if err != nil {
 					return resourceLookupError(err, "disk image", ref.GetId(), "", grpccodes.NotFound)
 				}

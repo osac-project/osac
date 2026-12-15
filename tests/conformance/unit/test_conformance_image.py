@@ -44,6 +44,10 @@ def test_containerfile_builds_and_starts(tmp_path: Path) -> None:
     assert build.returncode == 0, f"image build failed: {build.stderr[-2000:]}"
     run = subprocess.run([runtime, "run", "--rm", tag, "--help"], text=True, capture_output=True, check=False)
     assert run.returncode == 0, run.stderr
+    ip_version = subprocess.run(
+        [runtime, "run", "--rm", "--entrypoint", "ip", tag, "-V"], text=True, capture_output=True, check=False
+    )
+    assert ip_version.returncode == 0, ip_version.stderr
     label = subprocess.run(
         [runtime, "image", "inspect", "--format", '{{index .Config.Labels "org.osac.conformance.release"}}', tag],
         text=True,

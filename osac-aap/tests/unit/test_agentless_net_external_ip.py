@@ -491,6 +491,110 @@ def test_management_attach_retry_keeps_the_existing_route(monkeypatch):
     ) is False
 
 
+def test_management_retirement_keeps_the_active_external_rules(monkeypatch):
+    present = set()
+    commands = []
+
+    def rule_key(command):
+        for action in ("-C", "-A", "-I", "-D"):
+            if action in command:
+                index = command.index(action)
+                chain = command[index + 1]
+                rule = command[index + 2:]
+                if action == "-I":
+                    rule = rule[1:]
+                return (tuple(command[:index]), chain, tuple(rule))
+        return None
+
+    def run(command, check=True):
+        commands.append(command)
+        key = rule_key(command)
+        if "-C" in command:
+            return SimpleNamespace(
+                returncode=0 if key in present else 1, stdout=""
+            )
+        if "-D" in command:
+            present.discard(key)
+            return SimpleNamespace(returncode=0, stdout="")
+        if key is not None:
+            present.add(key)
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(external_ip, "_management_preflight", lambda record: None)
+    monkeypatch.setattr(external_ip, "_management_route_configured", lambda address: True)
+    monkeypatch.setattr(external_ip, "_management_route_installed", lambda address: True)
+    monkeypatch.setattr(
+        external_ip, "_verify_management_forward_chain", lambda record: None
+    )
+    monkeypatch.setattr(external_ip, "_ensure_management_forward_chain", lambda: False)
+    monkeypatch.setattr(
+        external_ip,
+        "_ensure_management_route",
+        lambda address: pytest.fail("an owned route must not be rewritten"),
+    )
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    # Seed the firewall with the pre-retirement state: the external path,
+    # one live tenant uplink, one uplink whose VirtualNetwork was deleted,
+    # and the shared reply rule.
+    seed = management_attachment()
+    seed["provider"]["tenant_interfaces"] = ["osacvn11111111h", "osacvn22222222h"]
+    seed_record = external_ip._management_record(seed)
+    for rule in external_ip._management_nat_rules(seed_record):
+        present.add((("iptables", "-w", "-t", "nat"), "PREROUTING", tuple(rule)))
+    for rule in external_ip._management_forward_rules(seed_record):
+        present.add(
+            (
+                ("iptables", "-w", "-t", "filter"),
+                external_ip.MANAGEMENT_FORWARD_CHAIN,
+                tuple(rule),
+            )
+        )
+
+    active = management_attachment()
+    active["provider"]["tenant_interfaces"] = ["osacvn11111111h"]
+    retired = ["osacvn22222222h"]
+
+    assert external_ip.reconcile_management_external_ip_attachment(
+        active, retired
+    ) is True
+
+    deletions = [command for command in commands if "-D" in command]
+    assert [rule_key(command)[2][1] for command in deletions] == [
+        "osacvn22222222h",
+        "osacvn22222222h",
+    ]
+    assert not any(
+        "-A" in command or "-I" in command for command in commands
+    ), "the active rules must not be rewritten"
+    # Exactly the active rule set survives: the retired uplink's rules are
+    # gone while the external path, the live uplink, and the reply rule
+    # were never touched.
+    active_record = external_ip._management_record(active)
+    surviving = {
+        (("iptables", "-w", "-t", "nat"), "PREROUTING", tuple(rule))
+        for rule in external_ip._management_nat_rules(active_record)
+    } | {
+        (
+            ("iptables", "-w", "-t", "filter"),
+            external_ip.MANAGEMENT_FORWARD_CHAIN,
+            tuple(rule),
+        )
+        for rule in external_ip._management_forward_rules(active_record)
+    }
+    assert present == surviving
+
+    # The converged retry is a read-only no-op.
+    commands.clear()
+    assert external_ip.reconcile_management_external_ip_attachment(
+        active, retired
+    ) is False
+    assert not any(
+        "-A" in command or "-I" in command or "-D" in command
+        for command in commands
+    )
+
+
 def test_management_attach_refuses_a_foreign_route_before_writing(monkeypatch):
     events = []
     monkeypatch.setattr(external_ip, "_management_preflight", lambda record: None)

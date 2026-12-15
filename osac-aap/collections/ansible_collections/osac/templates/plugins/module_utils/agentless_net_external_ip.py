@@ -967,23 +967,30 @@ def reconcile_management_external_ip_attachment(
     _management_preflight(record)
     changed = False
     if retired_tenant_interfaces:
-        retired_record = {
-            **record,
-            "tenant_interfaces": sorted(set(retired_tenant_interfaces)),
-        }
+        retired = sorted(set(retired_tenant_interfaces))
+        retired_record = {**record, "tenant_interfaces": retired}
+        # The generated rule sets also cover the external uplink; retirement
+        # deletes only the rules whose inbound interface is a retired tenant
+        # uplink, so the active external path and the reply rule are kept.
         for rule in _management_nat_rules(retired_record):
-            changed = _delete_iptables_rule(
-                "nat", "PREROUTING", rule
-            ) or changed
+            if (
+                rule[0] == "-i"
+                and rule[1] in retired
+                and rule[1] != record["external_interface"]
+            ):
+                changed = _delete_iptables_rule(
+                    "nat", "PREROUTING", rule
+                ) or changed
         for rule in _management_forward_rules(retired_record):
-            # The reply rule is not interface-scoped and must survive; only
-            # the per-interface inbound rules are retired.
-            if "-i" in rule:
+            if (
+                rule[0] == "-i"
+                and rule[1] in retired
+                and rule[1] != record["external_interface"]
+            ):
                 changed = _delete_iptables_rule(
                     "filter", MANAGEMENT_FORWARD_CHAIN, rule
                 ) or changed
     route_configured = _management_route_configured(record["external_ip"])
-    changed = False
     for rule in _management_nat_rules(record):
         changed = _ensure_iptables_rule(
             "nat", "PREROUTING", rule, insert=False

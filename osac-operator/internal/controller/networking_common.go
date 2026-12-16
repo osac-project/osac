@@ -302,8 +302,12 @@ func readyNetworkClass(
 	var ready []*v1alpha1.NetworkClass
 	for i := range list.Items {
 		nc := &list.Items[i]
+		// A standalone NetworkClass records only its Kubernetes Manager, so either
+		// manager reference satisfies the requirement that the managers resolved.
+		managers := nc.Status.NetworkManagers
+		resolved := managers != nil && (managers.Fabric != nil || managers.Kubernetes != nil)
 		if nc.DeletionTimestamp == nil && meta.IsStatusConditionTrue(nc.Status.Conditions, v1alpha1.NetworkConditionReady) &&
-			(!provisioningEnabled || (nc.Status.NetworkManagers != nil && nc.Status.NetworkManagers.Fabric != nil)) {
+			(!provisioningEnabled || resolved) {
 			ready = append(ready, nc)
 		}
 	}

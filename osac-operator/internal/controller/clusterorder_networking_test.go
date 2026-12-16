@@ -335,6 +335,7 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		}
 		// A pass where final ingress publication cannot run at all, for
 		// example because the HostedCluster vanished, must also drop the URL.
+		order.Status.ConsoleURL = "https://console.example.test"
 		Expect(r.reconcileClusterEndpointLifecycle(ctx, order, nil, true)).To(Succeed())
 		Expect(order.Status.ConsoleURL).To(BeEmpty())
 		Expect(k8sClient.Delete(ctx, deleting)).To(Succeed())
@@ -366,6 +367,24 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		Entry("before the attachment exists", false),
 		Entry("after pinning an attachment on the same ExternalIP", true),
 	)
+
+	It("keeps previously published endpoints on the legacy path when marker mode is enabled", func() {
+		order.Status.Jobs = []v1alpha1.NetworkJobStatus{
+			{Task: publishPublicDNSAPITask, Manager: v1alpha1.NetworkJobManagerNone, State: v1alpha1.NetworkJobStateSucceeded},
+			{Task: publishPublicDNSIngressTask, Manager: v1alpha1.NetworkJobManagerNone, State: v1alpha1.NetworkJobStateSucceeded},
+		}
+		setEndpointDNSInputAddress(order, publishPublicDNSAPITask, "203.0.113.71")
+		ready, _, _, err := r.publishClusterAPIEndpointDNS(ctx, order, hc)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ready).To(BeTrue())
+		Expect(order.Status.APIDNS).To(BeNil())
+		Expect(h.aap.tasks("")).To(BeEmpty())
+
+		order.Status.ConsoleURL = "https://console.example.test"
+		Expect(r.reconcileClusterEndpointLifecycle(ctx, order, nil, true)).To(Succeed())
+		Expect(order.Status.ConsoleURL).To(Equal("https://console.example.test"))
+		Expect(order.Status.IngressDNS).To(BeNil())
+	})
 
 	It("revokes before first dispatch and persists proof before releasing the exact hold", func() {
 		Expect(step()).To(BeFalse())

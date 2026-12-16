@@ -245,6 +245,24 @@ func (r *ClusterOrderReconciler) getFulfillmentCluster(
 	return response.GetObject(), nil
 }
 
+// usesMarkerAwareEndpointDNS reports whether the order publishes endpoint DNS
+// through the generation-aware BIND lifecycle.
+func (r *ClusterOrderReconciler) usesMarkerAwareEndpointDNS(instance *v1alpha1.ClusterOrder) bool {
+	return r.MarkerAwareEndpointDNS || instance.Status.APIDNS != nil || instance.Status.IngressDNS != nil
+}
+
+func (r *ClusterOrderReconciler) reportMissingHostedCluster(instance *v1alpha1.ClusterOrder) {
+	instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
+		metav1.ConditionFalse, "Waiting for the HostedCluster", managementPublicationPending)
+	if r.Engine == nil || !r.Engine.ProvisioningEnabled() {
+		setClusterEndpointCondition(instance, metav1.ConditionTrue,
+			endpointReasonProvisioningDisabled, "Provider networking is disabled")
+	} else {
+		setClusterEndpointCondition(instance, metav1.ConditionFalse,
+			endpointReasonProgressing, "Waiting for the HostedCluster")
+	}
+}
+
 // reconcileClusterEndpointLifecycle owns endpoint discovery, ingress
 // reservation and the manager-free endpoint/DNS jobs for standard CaaS.
 func (r *ClusterOrderReconciler) reconcileClusterEndpointLifecycle(
@@ -254,16 +272,14 @@ func (r *ClusterOrderReconciler) reconcileClusterEndpointLifecycle(
 	autoExternalAccess bool,
 	fulfillmentDeleting ...bool,
 ) error {
+	if r.usesMarkerAwareEndpointDNS(instance) {
+		// Only final ingress publication sets the console URL, after the
+		// current DNS state and attachment hold are confirmed. Never keep a
+		// URL from an earlier pass when that publication does not run.
+		instance.Status.ConsoleURL = ""
+	}
 	if hc == nil {
-		instance.SetStatusCondition(string(v1alpha1.ClusterOrderConditionManagementPublicationReady),
-			metav1.ConditionFalse, "Waiting for the HostedCluster", managementPublicationPending)
-		if r.Engine == nil || !r.Engine.ProvisioningEnabled() {
-			setClusterEndpointCondition(instance, metav1.ConditionTrue,
-				endpointReasonProvisioningDisabled, "Provider networking is disabled")
-		} else {
-			setClusterEndpointCondition(instance, metav1.ConditionFalse,
-				endpointReasonProgressing, "Waiting for the HostedCluster")
-		}
+		r.reportMissingHostedCluster(instance)
 		return nil
 	}
 

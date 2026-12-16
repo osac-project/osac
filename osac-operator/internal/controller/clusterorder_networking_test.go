@@ -333,6 +333,10 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 			Expect(order.Status.ConsoleURL).To(BeEmpty(), "the console URL must not outlive attachment readiness")
 			deleting = ingressAttachment
 		}
+		// A pass where final ingress publication cannot run at all, for
+		// example because the HostedCluster vanished, must also drop the URL.
+		Expect(r.reconcileClusterEndpointLifecycle(ctx, order, nil, true)).To(Succeed())
+		Expect(order.Status.ConsoleURL).To(BeEmpty())
 		Expect(k8sClient.Delete(ctx, deleting)).To(Succeed())
 		for range 2 {
 			handled, _, err := r.reconcileDeletingAutomaticEndpointDNS(ctx, order)

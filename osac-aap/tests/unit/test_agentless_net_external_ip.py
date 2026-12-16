@@ -1036,6 +1036,35 @@ def test_record_free_management_chain_verifier_tolerates_an_empty_chain():
     external_ip.verify_management_forward_chain([])
 
 
+def test_management_chain_is_validated_before_the_hook_is_promoted(monkeypatch):
+    commands = []
+
+    def run(command, check=True, input_text=None):
+        commands.append(command)
+        if command[-2:] == ["-S", external_ip.MANAGEMENT_FORWARD_CHAIN]:
+            return SimpleNamespace(
+                returncode=0,
+                stdout=(
+                    "-A OSAC-MGMT-EXTERNAL -i eth0 -j ACCEPT\n"
+                    "-A OSAC-MGMT-EXTERNAL -j RETURN\n"
+                ),
+            )
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(external_ip, "_run", run)
+
+    with pytest.raises(
+        external_ip.ExternalIPProviderError, match="no owner comment"
+    ):
+        external_ip._ensure_management_forward_chain()
+
+    assert not any(command[0] == "iptables-restore" for command in commands)
+    assert not any(
+        command[0] == "iptables" and ("-I" in command or "-N" in command)
+        for command in commands
+    )
+
+
 def test_management_record_rejects_a_tenant_interface_wildcard():
     attachment = management_attachment()
     attachment["provider"]["tenant_interfaces"] = ["osacvn+"]

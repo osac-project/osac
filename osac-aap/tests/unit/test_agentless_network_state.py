@@ -5233,6 +5233,58 @@ def test_management_attach_cannot_resurrect_a_deleted_attachment(
         )
 
 
+def test_management_attach_rejects_a_destination_that_matches_a_reserved_address(
+    tmp_path, monkeypatch
+):
+    store, _events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(
+        store, management=True, target_ip="198.51.100.1"
+    )
+
+    with pytest.raises(
+        StateError, match="collides with a reserved ExternalIP"
+    ):
+        store.ensure_management_external_ip_attachment(
+            ATTACHMENT_UID,
+            ATTACHMENT_FULFILLMENT_ID,
+            TENANT_ONE,
+            context,
+            "eth0",
+            "net-node-1.example.test",
+        )
+    assert (
+        store.get_management_external_ip_attachment(
+            ATTACHMENT_UID, ATTACHMENT_FULFILLMENT_ID, TENANT_ONE
+        )
+        is None
+    )
+
+
+def test_external_ip_allocation_skips_an_attachment_destination(
+    tmp_path, monkeypatch
+):
+    store, _events = prepare_management_lifecycle(tmp_path, monkeypatch)
+    context = external_ip_attachment_context(
+        store, management=True, target_ip="198.51.100.2"
+    )
+    store.ensure_management_external_ip_attachment(
+        ATTACHMENT_UID,
+        ATTACHMENT_FULFILLMENT_ID,
+        TENANT_ONE,
+        context,
+        "eth0",
+        "net-node-1.example.test",
+    )
+
+    second, changed = reserve_external_address(
+        store,
+        "55555555-5555-4555-8555-555555555555",
+        "55555555-5555-4555-8555-555555555555",
+    )
+    assert changed is True
+    assert second["address"] == "198.51.100.3"
+
+
 def test_management_detach_uses_the_saved_path_without_resolving(tmp_path, monkeypatch):
     store, events = prepare_management_lifecycle(tmp_path, monkeypatch)
     context = external_ip_attachment_context(store, management=True)

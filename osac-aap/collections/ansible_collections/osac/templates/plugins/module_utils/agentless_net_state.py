@@ -1975,6 +1975,27 @@ class StateStore:
             raise StateCorrupt("ExternalIPAttachment indexed state does not match its payload")
         return entry
 
+    @staticmethod
+    def _attachment_destination_addresses(connection: sqlite3.Connection) -> set[str]:
+        """Attachment destination addresses that ExternalIPs must not reuse.
+
+        A management attach publishes a null0 ``/32`` for its ExternalIP, so
+        an address equal to any attachment's destination would override the
+        covering route and silently blackhole that destination.
+        """
+        addresses = set()
+        for (payload,) in connection.execute("SELECT payload FROM attachments"):
+            try:
+                address = json.loads(payload)["context"]["destination"]["address"]
+            except (TypeError, ValueError, KeyError) as error:
+                raise StateCorrupt(
+                    "malformed ExternalIPAttachment state payload"
+                ) from error
+            if not isinstance(address, str):
+                raise StateCorrupt("malformed ExternalIPAttachment state payload")
+            addresses.add(address)
+        return addresses
+
     def _load_management_attachment(
         self,
         connection: sqlite3.Connection,
@@ -3320,6 +3341,23 @@ class StateStore:
                 "ExternalIPAttachment context does not match the ExternalIP reservation"
             )
 
+    def _reject_management_destination_collision(
+        self, connection: sqlite3.Connection, destination_address: str
+    ) -> None:
+        """Reject a destination equal to a reserved ExternalIP address.
+
+        A management attach publishes a null0 ``/32`` for its ExternalIP; an
+        ExternalIP later allocated at this destination would win over the
+        VIP's covering route and blackhole an existing attachment.
+        """
+        if connection.execute(
+            "SELECT 1 FROM external_ips WHERE address = ? LIMIT 1",
+            (destination_address,),
+        ).fetchone() is not None:
+            raise StateError(
+                "ExternalIPAttachment destination collides with a reserved ExternalIP address"
+            )
+
     def ensure_external_ip_attachment(
         self,
         uid: str,
@@ -3886,6 +3924,9 @@ class StateStore:
                     normalized_context["external_ip"]["id"],
                     tenant_id,
                     normalized_context["external_ip"]["address"],
+                )
+                self._reject_management_destination_collision(
+                    connection, normalized_context["destination"]["address"]
                 )
                 existing = self._attachment_for_uid(connection, uid)
                 if existing is not None:
@@ -4470,6 +4511,19 @@ class StateStore:
                             + 1
                         ) % host_count
                     address = None
+                    # A published management ExternalIP installs a null0 /32,
+                    # so an attachment destination is never assigned as an
+                    # ExternalIP address: that route would blackhole the VIP.
+                    excluded_addresses = self._attachment_destination_addresses(connection)
+                    try:
+                        excluded_values = {
+                            int(ipaddress.IPv4Address(value))
+                            for value in excluded_addresses
+                        }
+                    except ValueError as error:
+                        raise StateCorrupt(
+                            "malformed ExternalIPAttachment destination address"
+                        ) from error
                     # Keep the common path to a small number of indexed checks.
                     # For fragmented, nearly full pools, find a gap from the
                     # reservation set instead of querying every candidate address.
@@ -4480,6 +4534,8 @@ class StateStore:
                                 first_host + ((start + offset) % host_count)
                             )
                         )
+                        if candidate in excluded_addresses:
+                            continue
                         if connection.execute(
                             "SELECT 1 FROM external_ips "
                             "WHERE pool_uid = ? AND address = ?",
@@ -4516,9 +4572,11 @@ class StateStore:
                             candidate = lower
                             for (reserved,) in reservations:
                                 if reserved > candidate:
-                                    return candidate
+                                    break
                                 if reserved == candidate:
                                     candidate += 1
+                            while candidate < upper and candidate in excluded_values:
+                                candidate += 1
                             return candidate if candidate < upper else None
 
                         available_address = first_gap(start_address, pool_end)

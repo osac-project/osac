@@ -944,6 +944,11 @@ def _verify_management_forward_chain(
 
 
 def _ensure_management_forward_chain() -> bool:
+    # Reject an existing invalid chain before the hook is installed or
+    # promoted: a failed attach must not leave foreign or broad rules
+    # reachable above the tenant isolation drops. A new empty chain is
+    # initialized here and validated by the final verification.
+    verify_management_forward_chain(_chain_rules_for(MANAGEMENT_FORWARD_CHAIN))
     return _ensure_forward_chain(
         MANAGEMENT_FORWARD_CHAIN,
         ["OSAC-SNAT-FORWARD", EXTERNAL_FORWARD_CHAIN],

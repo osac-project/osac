@@ -681,7 +681,7 @@ def test_ensure_shared_chain_repositions_without_a_second_parent_read():
             parent_reads += 1
             return completed(command, stdout="\n".join(rules) + "\n")
         if command[0] == "iptables-restore":
-            assert command == ["iptables-restore", "--noflush"]
+            assert command == ["iptables-restore", "--noflush", "-w"]
             applied = []
             for line in input_text.splitlines():
                 if line == "COMMIT":
@@ -713,7 +713,7 @@ def test_ensure_shared_chain_repositions_without_a_second_parent_read():
     assert parent_reads == 1
     assert rules == ["-A FORWARD -j ANCHOR", "-A FORWARD -j mgmt"]
     restore_commands = [command for command in commands if command[0] == "iptables-restore"]
-    assert restore_commands == [["iptables-restore", "--noflush"]]
+    assert restore_commands == [["iptables-restore", "--noflush", "-w"]]
     assert not any(
         command[0] == "iptables" and ("-D" in command or "-I" in command)
         for command in commands
@@ -753,6 +753,30 @@ def test_ensure_shared_chain_rejected_reposition_preserves_the_hook():
         command[0] == "iptables" and ("-D" in command or "-I" in command)
         for command in commands
     )
+
+
+def test_remove_repeated_rule_fails_closed_on_an_unconfirmed_probe():
+    commands = []
+    check_rule = ["iptables", "-w", "-t", "filter", "-C", "FORWARD", "-j", "DROP"]
+    delete_rule = ["iptables", "-w", "-t", "filter", "-D", "FORWARD", "-j", "DROP"]
+
+    def run(command, check=True, input_text=None):
+        commands.append(command)
+        return completed(command, returncode=2)
+
+    with pytest.raises(
+        agentless_net_network.NetworkCommandError,
+        match="could not confirm firewall rule absence",
+    ):
+        agentless_net_network.remove_repeated_rule(
+            run,
+            check_rule,
+            delete_rule,
+            error_message="too many duplicate isolation rules",
+        )
+
+    assert commands == [check_rule]
+    assert delete_rule not in commands
 
 
 def test_ensure_shared_chain_places_management_after_snat_then_external():

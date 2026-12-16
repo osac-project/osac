@@ -78,10 +78,20 @@ net-node must route the management VIP through exactly one egress interface
 multi-interface ambiguous paths), and the resolved path plus the tenant
 VirtualNetwork host uplinks that existed at attach time are saved with the
 attachment. Missing or ambiguous management routing is rejected before state
-or address claims change. Attach reports success only after the DNAT,
-forwarding, and installed `/32` route are verified; detach uses the saved path
-even when deployment settings changed and keeps the address claim until
-cleanup succeeds. Only the saved per-VirtualNetwork uplinks receive hairpin
+or address claims change. The lookup runs twice: a rejection before
+reservation changes no state or claim, while the same failure under the
+firewall lock after the `provisioning` row and address claim are committed is
+retryable and retains both until a retry converges or the attachment is
+detached. An attachment destination equal to a reserved ExternalIP address is
+rejected, and ExternalIP allocation skips every attachment destination
+address, because publishing a management `/32` would otherwise blackhole an
+existing VIP. Attach reports success only after the DNAT, forwarding, and
+installed `/32` route are verified; detach uses the saved path even when
+deployment settings changed and keeps the address claim until cleanup
+succeeds. Interface settings may change, but detach replays that path on the
+node selected by the current inventory against the configured state file, so
+the original node and state file must stay available until cleanup completes.
+Only the saved per-VirtualNetwork uplinks receive hairpin
 translations. A VirtualNetwork deleted after the attach is retired from the
 active rule set on the next reconcile: its DNAT and hairpin rules are removed
 while the saved snapshot keeps them for detach, and VirtualNetworks created

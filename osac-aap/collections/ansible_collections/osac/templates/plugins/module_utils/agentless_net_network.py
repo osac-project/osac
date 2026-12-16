@@ -186,16 +186,26 @@ def remove_repeated_rule(
     error_message: str,
     error_type: type[Exception] = NetworkCommandError,
 ) -> bool:
-    """Delete duplicate firewall rules with a shared safety bound."""
+    """Delete duplicate firewall rules with a shared safety bound.
+
+    A probe exits with status 1 only when the rule is absent. Any other
+    nonzero status means the absence could not be confirmed, so cleanup
+    fails and the caller keeps its claim instead of dropping saved state
+    while an owned rule may remain.
+    """
     removed = False
     deletions = 0
-    while runner(check_rule, check=False).returncode == 0:
+    while True:
+        probe = runner(check_rule, check=False)
+        if probe.returncode == 1:
+            return removed
+        if probe.returncode != 0:
+            raise error_type("could not confirm firewall rule absence")
         if deletions >= MAX_RULE_DELETIONS:
             raise error_type(error_message)
         runner(delete_rule)
         deletions += 1
         removed = True
-    return removed
 
 
 def parse_json_object_list(output: str, *, description: str) -> list[dict[str, Any]]:
@@ -526,7 +536,7 @@ def move_chain_hook(
     instead of removing it. ``insertion`` is 1-based, matching
     ``iptables -I``.
     """
-    command = ["iptables-restore", "--noflush"]
+    command = ["iptables-restore", "--noflush", "-w"]
     if namespace is not None:
         command = ["ip", "netns", "exec", namespace, *command]
     runner(

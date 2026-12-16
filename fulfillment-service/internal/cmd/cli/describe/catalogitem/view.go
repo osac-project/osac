@@ -17,12 +17,12 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"unicode"
 
 	"charm.land/lipgloss/v2"
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/cmd/cli/markdown"
+	"github.com/osac-project/osac/fulfillment-service/internal/terminal"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
 )
 
@@ -161,10 +161,5 @@ func scope(metadata *publicv1.Metadata) string {
 
 // clean replaces terminal and invisible formatting controls in server-provided text with spaces.
 func clean(value string) string {
-	return strings.Map(func(r rune) rune {
-		if r < 32 || r == 127 || (r >= 0x80 && r <= 0x9f) || unicode.Is(unicode.Cf, r) {
-			return ' '
-		}
-		return r
-	}, value)
+	return terminal.SanitizeText(value, false)
 }

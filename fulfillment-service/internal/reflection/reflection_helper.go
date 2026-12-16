@@ -415,9 +415,8 @@ func (h *helper) scanService(serviceDesc protoreflect.ServiceDescriptor) {
 	metadataFieldDesc := objectFields.ByName(metadataFieldName)
 
 	// Determine if the object is project-scoped by checking if its metadata has a "project" field.
-	// Platform-scoped types (e.g. Tenant, Role) share the same Metadata message but are not
-	// conceptually project-scoped — exclude them so that List does not inject a project filter
-	// that would hide these resources when a project is selected.
+	// Platform-scoped types and project-independent tenant resources share the same Metadata.
+	// Exclude both so that selecting a project does not hide them.
 	projectScoped := false
 	if metadataFieldDesc != nil && !platformScopedTypes[objectDesc.Name()] &&
 		!nonProjectScopedTypes[objectDesc.Name()] {
@@ -1083,7 +1082,6 @@ var platformScopedTypes = map[protoreflect.Name]bool{
 	"IdentityProvider": true,
 	"InstanceType":     true,
 	"NetworkClass":     true,
-	"Role":             true,
 	"StorageBackend":   true,
 	"StorageTier":      true,
 	"Tenant":           true,
@@ -1093,6 +1091,7 @@ var platformScopedTypes = map[protoreflect.Name]bool{
 // nonProjectScopedTypes are tenant-scoped resources whose metadata still has a project field,
 // but which are not associated with any project.
 var nonProjectScopedTypes = map[protoreflect.Name]bool{
+	"Role":                    true,
 	"ServiceAccount":          true,
 	"TenantBillingAssignment": true,
 }

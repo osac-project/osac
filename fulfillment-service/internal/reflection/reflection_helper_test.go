@@ -954,12 +954,12 @@ var _ = Describe("Reflection helper", func() {
 			Expect(helper.Lookup("virtualnetwork").IsTenantScoped()).To(BeTrue())
 			Expect(helper.Lookup("subnet").IsTenantScoped()).To(BeTrue())
 			Expect(helper.Lookup("project").IsTenantScoped()).To(BeTrue())
+			Expect(helper.Lookup("role").IsTenantScoped()).To(BeTrue())
 			Expect(helper.Lookup("serviceaccount").IsTenantScoped()).To(BeTrue())
 		})
 
 		It("Reports platform-scoped types correctly", func() {
 			Expect(helper.Lookup("tenant").IsTenantScoped()).To(BeFalse())
-			Expect(helper.Lookup("role").IsTenantScoped()).To(BeFalse())
 		})
 
 		It("Accounts for every discovered type as tenant-scoped or platform-scoped", func() {
@@ -979,6 +979,7 @@ var _ = Describe("Reflection helper", func() {
 			Expect(helper.Lookup("cluster").IsProjectScoped()).To(BeTrue())
 			Expect(helper.Lookup("computeinstance").IsProjectScoped()).To(BeTrue())
 			Expect(helper.Lookup("project").IsProjectScoped()).To(BeTrue())
+			Expect(helper.Lookup("role").IsProjectScoped()).To(BeFalse())
 			Expect(helper.Lookup("serviceaccount").IsProjectScoped()).To(BeFalse())
 		})
 
@@ -988,7 +989,6 @@ var _ = Describe("Reflection helper", func() {
 			// a project filter on List that hides these resources when a project is
 			// selected.
 			Expect(helper.Lookup("tenant").IsProjectScoped()).To(BeFalse())
-			Expect(helper.Lookup("role").IsProjectScoped()).To(BeFalse())
 		})
 
 		It("Sets and gets project on cluster metadata", func() {

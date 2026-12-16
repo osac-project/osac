@@ -29,15 +29,14 @@ from tests.e2e.core.k8s_client import K8sClient
 log = logging.getLogger(__name__)
 
 # The OSAC execution-environment image: project-built, already pulled by the cluster for every AAP job, with
-# OpenSSH clients, sh, sleep and cp, and a passwd entry for uid 65534 (ssh refuses to run as a uid without one).
-# Verified with docker as uid 65534: /usr/bin/ssh, sleep and cp exist, `nobody` is 65534, OpenSSH 9.9.
+# OpenSSH clients, sh, sleep and cp. Its entrypoint adds the runtime UID to /etc/passwd, so OpenShift's
+# default SCC can allocate the UID from the namespace range.
 # Pinned by digest; export OSAC_E2E_SSH_HELPER_IMAGE to use the deployed tag or a mirror instead.
 DEFAULT_IMAGE = "ghcr.io/osac-project/osac-aap@sha256:f537e7a2a72751c2a56902e072c86ea6418d1203286c2bec802c97e631e0ab6d"
 IMAGE_ENV = "OSAC_E2E_SSH_HELPER_IMAGE"
 POD_NAME = "osac-e2e-ssh-helper"
 SECRET_NAME = "osac-e2e-ssh-key"
 POLICY_NAME = "osac-e2e-ssh-helper"
-_RUN_AS_USER = 65534
 _READY_TIMEOUT = "600s"
 _RC_RE = re.compile(r"(?m)^__OSAC_SSH_RC__=(\d+)$")
 # Runs inside the Pod: keep ssh's own status separate from the status of `kubectl exec`.
@@ -145,21 +144,14 @@ def manifests(*, namespace: str, key_b64: str, helper_image: str) -> list[dict[s
                 "restartPolicy": "Always",
                 # `exec sleep` is PID 1 and ignores SIGTERM, so do not wait out the default grace period.
                 "terminationGracePeriodSeconds": 1,
-                "securityContext": {
-                    "runAsNonRoot": True,
-                    "runAsUser": _RUN_AS_USER,
-                    "seccompProfile": {"type": "RuntimeDefault"},
-                },
+                "securityContext": {"runAsNonRoot": True, "seccompProfile": {"type": "RuntimeDefault"}},
                 "containers": [
                     {
                         "name": "ssh",
                         "image": helper_image,
-                        "command": ["sh", "-c", _START_SCRIPT],
-                        "securityContext": {
-                            "allowPrivilegeEscalation": False,
-                            "readOnlyRootFilesystem": True,
-                            "capabilities": {"drop": ["ALL"]},
-                        },
+                        "command": ["/opt/builder/bin/entrypoint", "dumb-init"],
+                        "args": ["sh", "-c", _START_SCRIPT],
+                        "securityContext": {"allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}},
                         # Ready only once the key copy is done, so the first SSH cannot race it.
                         "readinessProbe": {"exec": {"command": ["test", "-s", "/tmp/id"]}, "periodSeconds": 1},
                         "resources": {"requests": {"cpu": "10m", "memory": "16Mi"}},
@@ -212,8 +204,8 @@ def _create_helper(namespace: str, identity_file: str) -> None:
         raise HelperPodError(
             f"could not create the SSH helper Pod in namespace {namespace}: "
             f"{_scrub(applied.stderr + applied.stdout, secrets)}. If this is a security context constraint "
-            "rejection: the Pod runs as uid 65534 and the suite creates it as system:admin, so the identity "
-            "needs an SCC that allows that uid."
+            "rejection, inspect the SCC assigned to the namespace; the helper lets the cluster allocate the "
+            "UID and the image entrypoint adds it to /etc/passwd."
         )
     waited = _kubectl(
         ["wait", "--for=condition=Ready", f"pod/{POD_NAME}", "-n", namespace, f"--timeout={_READY_TIMEOUT}"],

@@ -63,7 +63,7 @@
     - ../../../../../group_vars/all/osac_common_labels.yaml
   vars:
     default_agent_namespace: hardware-inventory
-    cluster_order_label: osac.openshift.io/clusterorder
+    cluster_order_label: osac.openshift.io/cluster-order
     agent_instance_type_label: osac.openshift.io/instance_type
 
   tasks:
@@ -143,7 +143,7 @@
                 name: manage-agents-wait-claimed
                 namespace: hardware-inventory
                 labels:
-                  osac.openshift.io/clusterorder: manage-agents-wait-test
+                  osac.openshift.io/cluster-order: manage-agents-wait-test
                   osac.openshift.io/instance_type: test-class
                   agent-install.openshift.io/clusterdeployment-namespace: cluster-wait-test
               spec: {}
@@ -158,7 +158,7 @@
                 name: manage-agents-wait-unbound-null
                 namespace: hardware-inventory
                 labels:
-                  osac.openshift.io/clusterorder: manage-agents-wait-test
+                  osac.openshift.io/cluster-order: manage-agents-wait-test
                   osac.openshift.io/instance_type: test-class
               spec: {}
 
@@ -172,7 +172,7 @@
                 name: manage-agents-wait-unbound-empty
                 namespace: hardware-inventory
                 labels:
-                  osac.openshift.io/clusterorder: manage-agents-wait-test
+                  osac.openshift.io/cluster-order: manage-agents-wait-test
                   osac.openshift.io/instance_type: test-class
                   agent-install.openshift.io/clusterdeployment-namespace: ""
               spec: {}

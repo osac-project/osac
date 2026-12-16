@@ -101,7 +101,7 @@ func checkApplicationInputsGone(
 
 	working, err := environment.Kube.CoreV1().
 		Namespaces().
-		List(ctx, metav1.ListOptions{LabelSelector: "osac.openshift.io/clusterorder,app.kubernetes.io/name=osac-operator"})
+		List(ctx, metav1.ListOptions{LabelSelector: "osac.openshift.io/cluster-order,app.kubernetes.io/name=osac-operator"})
 	if err != nil {
 		return err
 	}

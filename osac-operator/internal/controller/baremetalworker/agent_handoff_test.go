@@ -86,7 +86,7 @@ var _ = It("limits CAP-Agent handoff to the expected cluster and NodePool", func
 	tests := make([]scopeCase, 0, 17)
 	tests = append(tests, []scopeCase{
 		{name: "exact established handoff"},
-		{name: "legacy cluster label", change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
+		{name: "legacy cluster label is not accepted", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
 			a.SetLabels(map[string]string{workerNameLabel: "worker", "osac.openshift.io/clusterorder": "order"})
 		}},
 		{name: "foreign Agent namespace", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) { a.SetNamespace("foreign") }},
@@ -109,7 +109,7 @@ var _ = It("limits CAP-Agent handoff to the expected cluster and NodePool", func
 		{name: "foreign cluster label", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
 			a.SetLabels(map[string]string{clusterOrderLabel: "foreign", workerNameLabel: "worker"})
 		}},
-		{name: "conflicting legacy cluster label", wantErr: true, change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
+		{name: "unrelated legacy cluster label is ignored", change: func(_ *v1alpha1.ClusterOrder, a *unstructured.Unstructured) {
 			a.SetLabels(map[string]string{clusterOrderLabel: "order", "osac.openshift.io/clusterorder": "foreign", workerNameLabel: "worker"})
 		}},
 	}...)

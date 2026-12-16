@@ -29,7 +29,6 @@ const (
 	// the fulfillment-service Cluster UUID. Same key as controller.osacClusterOrderIDLabel (unexported).
 	clusterOrderIDLabel      = "osac.openshift.io/clusterorder-uuid"
 	clusterOrderLabel        = "osac.openshift.io/cluster-order"
-	legacyClusterOrderLabel  = "osac.openshift.io/clusterorder"
 	ownerReferenceAnnotation = "osac.openshift.io/owner-reference"
 	jsonNameField            = "name"
 	literalTrue              = "true"

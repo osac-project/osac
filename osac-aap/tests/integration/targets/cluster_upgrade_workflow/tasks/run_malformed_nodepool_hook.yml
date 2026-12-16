@@ -6,7 +6,7 @@
       resource: "{{ upgrade_cluster_order }}"
     cluster_working_namespace: "{{ fixture_namespace }}"
     awx_job_id: "upgrade-malformed-{{ fixture_id }}"
-    cluster_order_label: "osac.openshift.io/clusterorder"
+    cluster_order_label: "osac.openshift.io/cluster-order"
     cluster_order_infrastructure_finalizer: "osac.openshift.io/infrastructure"
     agent_instance_type_label: "osac.openshift.io/instance_type"
     agent_node_set_label: "osac.openshift.io/node-set"

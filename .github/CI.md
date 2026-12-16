@@ -52,7 +52,7 @@ dependency review) do not stop an entry. When every suite passed, `result` write
 
 A pull request and merge queue entry get the sanity tests for VMaaS, CaaS, and BMaaS. The scheduled jobs run sanity and
 regression every 5 hours on `main`, with each service's applicable reference tests. BMaaS runs its full service root
-serially (`-n 0`), including sanity, regression, serial, and reference-marked tests. To validate a new or changed
+serially (`-n 0`), including sanity, regression, and reference-marked tests. To validate a new or changed
 regression test before it merges, select **<service> Full Install · sanity + regression** in the E2E comment or comment
 `/test vmaas-full`, `/test caas-full`, or `/test bmaas-full`. The full selection uses the same suite job and check line as
 the sanity selection, and it runs the same cohort as the service's schedule.

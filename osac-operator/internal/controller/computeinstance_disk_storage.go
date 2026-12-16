@@ -39,7 +39,10 @@ import (
 
 const computeInstanceStorageTask = "prepare-storage"
 
-var errUnmappedComputeInstanceTier = errors.New("no StorageClass mapping")
+var (
+	errUnmappedComputeInstanceTier = errors.New("no StorageClass mapping")
+	errStorageClassRead            = errors.New("could not read StorageClass")
+)
 
 func (r *ComputeInstanceReconciler) reconcileComputeInstanceCSIVolumes(
 	ctx context.Context,
@@ -209,6 +212,10 @@ func (r *ComputeInstanceReconciler) prepareComputeInstanceDiskStorage(
 				return networktask.Reject("storage preparation did not return StorageClasses")
 			}
 			disks, err := resolveComputeInstanceDiskStorage(ctx, targetClient, instance, preparedClasses)
+			if errors.Is(err, errStorageClassRead) {
+				// Reconcile the same successful job again. RetryError would relaunch AAP.
+				return err
+			}
 			if err != nil {
 				return networktask.Reject("%s", err)
 			}
@@ -302,7 +309,7 @@ func resolveComputeInstanceDiskStorage(
 		if !found {
 			var class storagev1.StorageClass
 			if err := reader.Get(ctx, client.ObjectKey{Name: className}, &class); err != nil {
-				return nil, fmt.Errorf("could not read StorageClass %q for disk %q on the workload cluster", className, key)
+				return nil, fmt.Errorf("%w %q for disk %q on the workload cluster", errStorageClassRead, className, key)
 			}
 			provisioner = class.Provisioner
 			if provisioner == "" {

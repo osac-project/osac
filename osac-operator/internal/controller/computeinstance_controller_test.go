@@ -1722,7 +1722,7 @@ var _ = Describe("ComputeInstance Controller", func() {
 			waitForCachedCI(r, nn)
 		}
 
-		DescribeTable("preparing storage for a mixed CSP/OSAC ComputeInstance", func(failFirst bool) {
+		DescribeTable("preparing storage for a mixed CSP/OSAC ComputeInstance", func(rejectedResult string, delayStorageClass bool) {
 			const resourceName = "test-ci-mixed-storage"
 			const tenantName = "tenant-ci-mixed-storage"
 			DeferCleanup(func() {
@@ -1823,8 +1823,8 @@ var _ = Describe("ComputeInstance Controller", func() {
 			}))
 
 			wantTasks := []string{computeInstanceStorageTask}
-			if failFirst {
-				aapFake.finish(computeInstanceStorageTask, "successful", `{"osac_result":{"storage_classes":[]}}`)
+			if rejectedResult != "" {
+				aapFake.finish(computeInstanceStorageTask, "successful", rejectedResult)
 				reconcileStorage()
 				observed := getCI(nn)
 				Expect(conditionReason(observed, osacv1alpha1.ComputeInstanceConditionProvisioned)).To(Equal("DiskStoragePreparationFailed"))
@@ -1839,9 +1839,21 @@ var _ = Describe("ComputeInstance Controller", func() {
 				Expect(aapFake.lastVars()).To(HaveKeyWithValue("storage_resolution_only", true))
 			}
 
-			createLabeledStorageClass(ctx, "vast-fast-sc", tenantName, "fast")
 			aapFake.finish(computeInstanceStorageTask, "successful",
 				`{"osac_result":{"storage_classes":[{"name":"netapp-gold-sc","tier":"gold"},{"name":"vast-fast-sc","tier":"fast"}]}}`)
+			if delayStorageClass {
+				// The AAP job finished before the workload cluster exposed the new class.
+				waitForCachedCI(reconciler, nn)
+				_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
+				Expect(err).To(MatchError(ContainSubstring("could not read StorageClass \"vast-fast-sc\"")))
+				pending := getCI(nn)
+				Expect(pending.Status.Volumes).To(BeEmpty())
+				job := networktask.FindJob(pending.Status.Jobs, computeInstanceStorageTask, osacv1alpha1.NetworkJobManagerNone)
+				Expect(job).NotTo(BeNil())
+				Expect(job.State).To(Equal(osacv1alpha1.NetworkJobStateRunning))
+				Expect(aapFake.tasks()).To(Equal(wantTasks))
+			}
+			createLabeledStorageClass(ctx, "vast-fast-sc", tenantName, "fast")
 			reconcileStorage()
 			observed := getCI(nn)
 			Expect(observed.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
@@ -1859,8 +1871,12 @@ var _ = Describe("ComputeInstance Controller", func() {
 				osacv1alpha1.ResolvedStorageClass{Name: "vast-fast-sc", Tier: "fast"},
 			))
 		},
-			Entry("waits for disk registration before provisioning with the prepared classes", false),
-			Entry("retries a rejected storage result only after the VM spec changes", true),
+			Entry("waits for disk registration before provisioning with the prepared classes", "", false),
+			Entry("retries a StorageClass read without relaunching the successful AAP job", "", true),
+			Entry("retries an empty storage result only after the VM spec changes",
+				`{"osac_result":{"storage_classes":[]}}`, false),
+			Entry("retries an incomplete tier mapping only after the VM spec changes",
+				`{"osac_result":{"storage_classes":[{"name":"netapp-gold-sc","tier":"gold"}]}}`, false),
 		)
 
 		It("should block ComputeInstance provisioning and set ReasonTenantNotReady when StorageReady is absent or False", func() {

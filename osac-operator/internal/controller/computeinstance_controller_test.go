@@ -1690,7 +1690,39 @@ var _ = Describe("ComputeInstance Controller", func() {
 			Expect(capture.conns).To(BeEmpty())
 		})
 
-		DescribeTable("preparing storage for a mixed CSP/OSAC ComputeInstance", func(artifacts, wantReason string) {
+		reconcileCI := func(r *ComputeInstanceReconciler, nn types.NamespacedName) reconcile.Result {
+			res, err := r.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
+			Expect(err).NotTo(HaveOccurred())
+			return res
+		}
+
+		getCI := func(nn types.NamespacedName) *osacv1alpha1.ComputeInstance {
+			ci := &osacv1alpha1.ComputeInstance{}
+			Expect(k8sClient.Get(ctx, nn, ci)).To(Succeed())
+			return ci
+		}
+
+		// waitForCachedCI waits until the reconciler reads the stored object, so
+		// its next status write cannot conflict.
+		waitForCachedCI := func(r *ComputeInstanceReconciler, nn types.NamespacedName) {
+			want := getCI(nn).ResourceVersion
+			Eventually(func(g Gomega) {
+				cached := &osacv1alpha1.ComputeInstance{}
+				g.Expect(r.Client.Get(ctx, nn, cached)).To(Succeed())
+				g.Expect(cached.ResourceVersion).To(Equal(want))
+			}, 5*time.Second, 20*time.Millisecond).Should(Succeed())
+		}
+
+		// resizeCI changes memoryGiB (a mutable field), which moves the desired
+		// config version and allows another attempt on the next reconcile.
+		resizeCI := func(r *ComputeInstanceReconciler, nn types.NamespacedName) {
+			ci := getCI(nn)
+			ci.Spec.MemoryGiB *= 2
+			Expect(k8sClient.Update(ctx, ci)).To(Succeed())
+			waitForCachedCI(r, nn)
+		}
+
+		DescribeTable("preparing storage for a mixed CSP/OSAC ComputeInstance", func(failFirst bool) {
 			const resourceName = "test-ci-mixed-storage"
 			const tenantName = "tenant-ci-mixed-storage"
 			DeferCleanup(func() {
@@ -1768,12 +1800,12 @@ var _ = Describe("ComputeInstance Controller", func() {
 				},
 			}
 
-			Eventually(func() error {
-				return reconciler.Client.Get(ctx, nn, &osacv1alpha1.ComputeInstance{})
-			}, 2*time.Second, 10*time.Millisecond).Should(Succeed())
-
-			_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
-			Expect(err).NotTo(HaveOccurred())
+			reconcileStorage := func() {
+				GinkgoHelper()
+				waitForCachedCI(reconciler, nn)
+				reconcileCI(reconciler, nn)
+			}
+			reconcileStorage()
 			Expect(aapFake.tasks()).To(Equal([]string{computeInstanceStorageTask}))
 			Expect(aapFake.lastVars()).To(HaveKeyWithValue("storage_resolution_only", true))
 			Expect(capture.count).To(Equal(1))
@@ -1790,38 +1822,45 @@ var _ = Describe("ComputeInstance Controller", func() {
 				Password: testBackendPassword,
 			}))
 
-			createLabeledStorageClass(ctx, "vast-fast-sc", tenantName, "fast")
-			aapFake.finish(computeInstanceStorageTask, "successful", artifacts)
-			observed := &osacv1alpha1.ComputeInstance{}
-			Eventually(func(g Gomega) {
-				_, err := reconciler.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(k8sClient.Get(ctx, nn, observed)).To(Succeed())
-				g.Expect(conditionReason(observed, osacv1alpha1.ComputeInstanceConditionProvisioned)).To(Equal(wantReason))
-			}, 5*time.Second, 50*time.Millisecond).Should(Succeed())
-			Expect(aapFake.tasks()).To(Equal([]string{computeInstanceStorageTask}))
-			Expect(observed.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
-			if wantReason == "DiskStoragePreparationFailed" {
+			wantTasks := []string{computeInstanceStorageTask}
+			if failFirst {
+				aapFake.finish(computeInstanceStorageTask, "successful", `{"osac_result":{"storage_classes":[]}}`)
+				reconcileStorage()
+				observed := getCI(nn)
+				Expect(conditionReason(observed, osacv1alpha1.ComputeInstanceConditionProvisioned)).To(Equal("DiskStoragePreparationFailed"))
 				Expect(observed.Status.Volumes).To(BeEmpty())
-				return
+				reconcileStorage()
+				Expect(aapFake.tasks()).To(Equal(wantTasks), "unchanged input must not retry a terminal failure")
+
+				resizeCI(reconciler, nn)
+				reconcileCI(reconciler, nn)
+				wantTasks = append(wantTasks, computeInstanceStorageTask)
+				Expect(aapFake.tasks()).To(Equal(wantTasks))
+				Expect(aapFake.lastVars()).To(HaveKeyWithValue("storage_resolution_only", true))
 			}
 
+			createLabeledStorageClass(ctx, "vast-fast-sc", tenantName, "fast")
+			aapFake.finish(computeInstanceStorageTask, "successful",
+				`{"osac_result":{"storage_classes":[{"name":"netapp-gold-sc","tier":"gold"},{"name":"vast-fast-sc","tier":"fast"}]}}`)
+			reconcileStorage()
+			observed := getCI(nn)
+			Expect(observed.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionDiskRegistrationReady)).To(BeFalse())
 			Expect(observed.Status.Volumes).To(Equal([]osacv1alpha1.ComputeInstanceVolumeStatus{
 				{DiskKey: "boot", StorageClass: "netapp-gold-sc", Provisioner: "kubernetes.io/no-provisioner"},
 				{DiskKey: "disk-1", StorageClass: "vast-fast-sc", Provisioner: "kubernetes.io/no-provisioner"},
 			}))
+			reconcileStorage()
+			Expect(conditionReason(getCI(nn), osacv1alpha1.ComputeInstanceConditionProvisioned)).To(Equal("WaitingForDiskRegistration"))
+			Expect(aapFake.tasks()).To(Equal(wantTasks))
 			reconcileAfterRegistration(ctx, reconciler, nn)
-			Expect(aapFake.tasks()).To(Equal([]string{computeInstanceStorageTask, computeInstanceProvisionTask}))
+			Expect(aapFake.tasks()).To(Equal(append(wantTasks, computeInstanceProvisionTask)))
 			Expect(launchedTenantStorageClasses(aapFake)).To(ConsistOf(
 				osacv1alpha1.ResolvedStorageClass{Name: "netapp-gold-sc", Tier: "gold"},
 				osacv1alpha1.ResolvedStorageClass{Name: "vast-fast-sc", Tier: "fast"},
 			))
 		},
-			Entry("waits for disk registration before provisioning with the prepared classes",
-				`{"osac_result":{"storage_classes":[{"name":"netapp-gold-sc","tier":"gold"},{"name":"vast-fast-sc","tier":"fast"}]}}`,
-				"WaitingForDiskRegistration"),
-			Entry("rejects an empty storage preparation result", `{"osac_result":{"storage_classes":[]}}`,
-				"DiskStoragePreparationFailed"),
+			Entry("waits for disk registration before provisioning with the prepared classes", false),
+			Entry("retries a rejected storage result only after the VM spec changes", true),
 		)
 
 		It("should block ComputeInstance provisioning and set ReasonTenantNotReady when StorageReady is absent or False", func() {
@@ -2831,29 +2870,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 			return nn
 		}
 
-		reconcileCI := func(r *ComputeInstanceReconciler, nn types.NamespacedName) reconcile.Result {
-			res, err := r.Reconcile(ctx, mcreconcile.Request{Request: reconcile.Request{NamespacedName: nn}})
-			Expect(err).NotTo(HaveOccurred())
-			return res
-		}
-
-		getCI := func(nn types.NamespacedName) *osacv1alpha1.ComputeInstance {
-			ci := &osacv1alpha1.ComputeInstance{}
-			Expect(k8sClient.Get(ctx, nn, ci)).To(Succeed())
-			return ci
-		}
-
-		// waitForCachedCI waits until the reconciler reads the stored object, so
-		// its next status write cannot conflict.
-		waitForCachedCI := func(r *ComputeInstanceReconciler, nn types.NamespacedName) {
-			want := getCI(nn).ResourceVersion
-			Eventually(func(g Gomega) {
-				cached := &osacv1alpha1.ComputeInstance{}
-				g.Expect(r.Client.Get(ctx, nn, cached)).To(Succeed())
-				g.Expect(cached.ResourceVersion).To(Equal(want))
-			}, 5*time.Second, 20*time.Millisecond).Should(Succeed())
-		}
-
 		expectCondition := func(ci *osacv1alpha1.ComputeInstance, condType osacv1alpha1.ComputeInstanceConditionType,
 			condStatus metav1.ConditionStatus, reason string) *metav1.Condition {
 			cond := ci.GetStatusCondition(condType)
@@ -3094,19 +3110,6 @@ var _ = Describe("ComputeInstance Controller", func() {
 				g.Expect(cached.Status.Phase).To(Equal(osacv1alpha1.ComputeInstancePhaseRunning))
 				g.Expect(cached.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionProvisioned)).To(BeTrue())
 				g.Expect(cached.IsStatusConditionTrue(osacv1alpha1.ComputeInstanceConditionConfigurationApplied)).To(BeTrue())
-			}, 5*time.Second, 50*time.Millisecond).Should(Succeed())
-		}
-
-		// resizeCI changes memoryGiB (a mutable field), which moves the desired
-		// config version and makes the next reconcile trigger a day-2 job.
-		resizeCI := func(r *ComputeInstanceReconciler, nn types.NamespacedName) {
-			ci := getCI(nn)
-			ci.Spec.MemoryGiB *= 2
-			Expect(k8sClient.Update(ctx, ci)).To(Succeed())
-			Eventually(func(g Gomega) {
-				cached := &osacv1alpha1.ComputeInstance{}
-				g.Expect(r.Client.Get(ctx, nn, cached)).To(Succeed())
-				g.Expect(cached.Spec.MemoryGiB).To(Equal(ci.Spec.MemoryGiB))
 			}, 5*time.Second, 50*time.Millisecond).Should(Succeed())
 		}
 

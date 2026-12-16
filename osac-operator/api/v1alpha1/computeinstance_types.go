@@ -404,6 +404,12 @@ type ComputeInstanceStatus struct {
 	// +kubebuilder:validation:Format=date-time
 	RunningConfigSince *metav1.Time `json:"runningConfigSince,omitempty"`
 
+	// StoragePreparationConfigVersion records the desiredConfigVersion used by
+	// the latest prepare-storage attempt. A spec change allows a failed attempt
+	// to run again while the disks still need StorageClasses.
+	// +kubebuilder:validation:Optional
+	StoragePreparationConfigVersion string `json:"storagePreparationConfigVersion,omitempty"`
+
 	// ProvisionConfigVersion is the desiredConfigVersion the latest provision
 	// attempt ran with. The configuration is applied when the provision entry
 	// succeeded with the current desiredConfigVersion; a later spec change

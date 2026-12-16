@@ -184,12 +184,6 @@ func (m *TenantManager) CreateTenant(ctx context.Context, config *TenantConfig) 
 		return nil, fmt.Errorf("failed to create break-glass account: %w", err)
 	}
 
-	// Step 3: Assign IdP manager permissions to break-glass account
-	err = m.assignIdpManagerPermissions(ctx, credentials.UserID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to assign IdP manager permissions: %w", err)
-	}
-
 	m.logger.InfoContext(ctx, "IdP tenant created successfully",
 		slog.String("tenant", createdTenant.Name),
 	)
@@ -336,25 +330,6 @@ func (m *TenantManager) createBreakGlassAccount(ctx context.Context, config *Ten
 	)
 
 	return credentials, nil
-}
-
-// assignIdpManagerPermissions assigns limited IdP manager permissions to a user.
-// This grants the user permissions to manage user roles and identity providers but not
-// critical realm settings.
-func (m *TenantManager) assignIdpManagerPermissions(ctx context.Context, userID string) error {
-	m.logger.InfoContext(ctx, "Assigning IdP manager permissions to user",
-		slog.String("user_id", userID),
-	)
-
-	err := m.client.AssignIdpManagerPermissions(ctx, userID)
-	if err != nil {
-		return fmt.Errorf("failed to assign IdP manager permissions: %w", err)
-	}
-
-	m.logger.InfoContext(ctx, "IdP manager permissions assigned",
-		slog.String("user_id", userID),
-	)
-	return nil
 }
 
 // DeleteTenant deletes a tenant from the IdP and all of its resources.

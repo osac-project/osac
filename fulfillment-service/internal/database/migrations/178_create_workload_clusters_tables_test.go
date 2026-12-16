@@ -24,7 +24,7 @@ import (
 
 var _ = DescribeMigration("Create WorkloadCluster tables and protect Hub and Secret references", func() {
 	BeforeEach(func(ctx context.Context) {
-		Expect(tool.Migrate(ctx, 177)).To(Succeed())
+		Expect(tool.Migrate(ctx, 178)).To(Succeed())
 	})
 
 	insertHub := func(ctx context.Context, id string) {

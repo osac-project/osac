@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
 	grpccodes "google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/osac-project/osac/fulfillment-service/internal/auth"
 	"github.com/osac-project/osac/fulfillment-service/internal/database/dao"
+	"github.com/osac-project/osac/fulfillment-service/internal/vault"
 	osacv1alpha1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -158,7 +160,7 @@ users:
 			})).To(Succeed())
 		})
 
-		It("rejects local credential files before constructing a hub client", func() {
+		It("rejects local credential files on create and update even without namespace validation", func() {
 			const testKubeconfig = `apiVersion: v1
 kind: Config
 clusters:
@@ -172,14 +174,52 @@ users:
 - name: hub
   user: {tokenFile: /not-required-for-this-test}
 `
-			_, err := parseClusterOrderHubConfig([]byte(testKubeconfig))
+			hub := privatev1.Hub_builder{
+				Metadata: privatev1.Metadata_builder{Name: fmt.Sprintf("test-%s", uuid.NewString()[:8])}.Build(),
+				Spec:     privatev1.HubSpec_builder{Namespace: "orders", Kubeconfig: []byte(testKubeconfig)}.Build(),
+			}.Build()
+			_, err := server.Create(ctx, privatev1.HubsCreateRequest_builder{Object: hub}.Build())
 			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("embedded credentials"))
+
+			hub.GetSpec().SetKubeconfig([]byte("test-placeholder-kubeconfig"))
+			created, err := server.Create(ctx, privatev1.HubsCreateRequest_builder{Object: hub}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			candidate := created.GetObject()
+			candidate.GetSpec().SetKubeconfig([]byte(testKubeconfig))
+			_, err = server.Update(ctx, privatev1.HubsUpdateRequest_builder{
+				Object: candidate, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"spec.kubeconfig"}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
+			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("embedded credentials"))
+
+			secret, err := server.secretsDao.Create().SetObject(privatev1.Secret_builder{
+				Id:      "unsafe-kubeconfig-id",
+				Type:    privatev1.SecretType_SECRET_TYPE_KUBECONFIG,
+				Backend: privatev1.SecretBackend_SECRET_BACKEND_VAULT,
+				Metadata: privatev1.Metadata_builder{
+					Name: "unsafe-kubeconfig", Tenant: auth.SharedTenant,
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			store := vault.NewMockSecretStore(gomock.NewController(GinkgoT()))
+			store.EXPECT().Fetch(gomock.Any(), auth.SharedTenant, gomock.Any(), "unsafe-kubeconfig").
+				Return(map[string][]byte{"kubeconfig": []byte(testKubeconfig)}, nil)
+			server.secretStore = store
+			hub.GetMetadata().SetName(fmt.Sprintf("test-%s", uuid.NewString()[:8]))
+			hub.GetSpec().SetKubeconfig(nil)
+			hub.GetSpec().SetKubeconfigSecret(privatev1.SecretLocalReference_builder{Id: secret.GetObject().GetId()}.Build())
+			_, err = server.Create(ctx, privatev1.HubsCreateRequest_builder{Object: hub}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(grpccodes.InvalidArgument))
 		})
 
 		It("accepts hubs whose kubeconfig cannot be checked", func() {
 			// A placeholder kubeconfig keeps the pre-existing acceptance
 			// behavior; the namespace check only binds readable hubs.
+			server.clusterOrderHubClientFactory = func(_ *rest.Config) (clnt.Client, error) {
+				Fail("a malformed kubeconfig must not be used to construct a hub client")
+				return nil, nil
+			}
 			_, err := server.Create(ctx, privatev1.HubsCreateRequest_builder{
 				Object: privatev1.Hub_builder{
 					Metadata: privatev1.Metadata_builder{

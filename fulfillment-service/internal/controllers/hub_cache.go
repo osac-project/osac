@@ -25,7 +25,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/client-go/tools/clientcmd"
 	clnt "sigs.k8s.io/controller-runtime/pkg/client"
 
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
@@ -199,7 +198,7 @@ func (r *hubCache) create(ctx context.Context, id string, mapper meta.RESTMapper
 	if err != nil {
 		return
 	}
-	config, err := clientcmd.RESTConfigFromKubeConfig(kubeconfig)
+	config, err := ParseHubRESTConfig(kubeconfig)
 	if err != nil {
 		return
 	}

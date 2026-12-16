@@ -2530,6 +2530,26 @@ var _ = Describe("delete", func() {
 		Expect(volumesClient.deleteRequests).To(HaveLen(1))
 	})
 
+	DescribeTable("blocks cleanup before calling the Volume API for duplicate Volume IDs",
+		func(storageClass, provisioner string) {
+			const id = "volume-shared"
+			disks := computeInstanceVolumesForTest(id, id)
+			disks[1].SetStorageClass(storageClass)
+			disks[1].SetProvisioner(provisioner)
+			t, _, volumesClient := newVolumeCleanupTask(disks, nil)
+
+			err := t.delete(ctx)
+			Expect(volumesClient.deleteRequests).To(BeEmpty())
+			Expect(volumesClient.getRequests).To(BeEmpty())
+			Expect(volumesClient.listRequests).To(BeEmpty())
+			Expect(volumesClient.createCalls).To(BeZero())
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+			Expect(hasFinalizer(t.computeInstance)).To(BeTrue())
+		},
+		Entry("two direct-driver disks", "local", "topolvm.io"),
+		Entry("a direct-driver and an OSAC CSI disk", "osac-csi", osacv1alpha1.OSACCSIProvisioner),
+	)
+
 	It("requires Get NotFound for every recorded Volume ID", func() {
 		firstID, secondID := "volume-boot", "volume-disk-1"
 		t, _, volumesClient := newVolumeCleanupTask(computeInstanceVolumesForTest(firstID, secondID), nil)

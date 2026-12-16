@@ -299,6 +299,7 @@ func diskRegistrationByKey(
 
 func diskVolumesByKey(volumes []*privatev1.ComputeInstanceVolume) (map[string]*privatev1.ComputeInstanceVolume, error) {
 	byKey := make(map[string]*privatev1.ComputeInstanceVolume, len(volumes))
+	seenIDs := make(map[string]struct{}, len(volumes))
 	for _, volume := range volumes {
 		if volume == nil || volume.GetDiskKey() == "" {
 			return nil, fmt.Errorf("ComputeInstance has an invalid disk Volume entry")
@@ -308,6 +309,12 @@ func diskVolumesByKey(volumes []*privatev1.ComputeInstanceVolume) (map[string]*p
 		}
 		if _, exists := byKey[volume.GetDiskKey()]; exists {
 			return nil, fmt.Errorf("ComputeInstance has duplicate Volume entry for disk '%s'", volume.GetDiskKey())
+		}
+		if id := volume.GetVolumeId(); id != "" {
+			if _, duplicate := seenIDs[id]; duplicate {
+				return nil, fmt.Errorf("volume ID %q is recorded for more than one disk", id)
+			}
+			seenIDs[id] = struct{}{}
 		}
 		byKey[volume.GetDiskKey()] = volume
 	}

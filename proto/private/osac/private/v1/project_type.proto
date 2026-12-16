@@ -110,6 +110,16 @@ message ProjectStatus {
   //
   // Each condition has a type, status (True/False/Unknown), and optional reason and message.
   repeated ProjectCondition conditions = 3 [(cleanapi.field).private = true];
+
+  // Opaque token used to build stable DNS names for this project.
+  //
+  // System-owned and private: it is drawn by the fulfillment service on first
+  // use, never chosen or changed by callers, and not derived from the project
+  // name, tenant or any other identity. It is a fixed length of five lowercase
+  // base32 characters, unique across the deployment, and retained for the
+  // deployment lifetime even after the project is deleted, so that a recreated
+  // project with the same name always receives a fresh token.
+  optional string dns_token = 4 [(cleanapi.field).private = true];
 }
 
 // Lifecycle states for Project resources.

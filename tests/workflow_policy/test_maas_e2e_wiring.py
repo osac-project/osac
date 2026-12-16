@@ -13,7 +13,7 @@ def _load(path: str) -> dict:
     return yaml.safe_load((ROOT / path).read_text())
 
 
-def test_maas_e2e_runs_for_approved_prs_and_merge_queue() -> None:
+def test_manual_maas_e2e_runs_for_approved_prs() -> None:
     """Keep MaaS selection and execution attached to the approved commit."""
     policy = _load(".github/e2e-policy.yml")
     maas_policy = policy["jobs"]["e2e-maas"]
@@ -46,14 +46,7 @@ def test_maas_e2e_runs_for_approved_prs_and_merge_queue() -> None:
     assert "E2E MaaS PR suite" in _load(".github/workflows/e2e-pr.yml")[True]["workflow_run"]["workflows"]
     assert "E2E MaaS PR suite" in _load(".github/workflows/e2e-pr-rerun.yml")[True]["workflow_run"]["workflows"]
 
-    queue_job = _load(".github/workflows/e2e-queue.yml")["jobs"]["maas"]
-    assert "plan" in queue_job["needs"]
-    assert queue_job["uses"] == pr_job["uses"]
-    assert queue_job["with"] == {"repo": "${{ github.repository }}", "sha": "${{ github.event.merge_group.head_sha }}"}
-    assert queue_job["if"] == (
-        "${{ always() && needs.plan.result == 'success' && "
-        """contains(needs.plan.outputs.suites, '"maas"') }}"""
-    )
+    assert "maas" not in _load(".github/workflows/e2e-queue.yml")["jobs"]
 
     reusable = _load(".github/workflows/e2e-maas-full-install.yml")
     job = reusable["jobs"]["maas-e2e"]

@@ -158,7 +158,6 @@
           ansible.builtin.meta: end_play
 
     - name: Require the VM disk registration handoff
-      when: (compute_instance.metadata.labels | default({})).get('osac.openshift.io/computeinstance-uuid', '') | length > 0
       ansible.builtin.assert:
         that:
           - >-

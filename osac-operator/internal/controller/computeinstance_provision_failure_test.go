@@ -423,6 +423,7 @@ var _ = Describe("ComputeInstance public retry projection", func() {
 		}
 		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
 		key = client.ObjectKeyFromObject(instance)
+		completeDiskRegistration(ctx, key, name+"-sc")
 		DeferCleanup(func() {
 			fresh := &osacv1alpha1.ComputeInstance{}
 			err := k8sClient.Get(ctx, key, fresh)
@@ -579,7 +580,13 @@ var _ = Describe("ComputeInstance public retry projection", func() {
 		Expect(instance.Status.LastProvisioningFailure.Attempt).To(Equal(checkpoint.Attempt))
 		Expect(instance.Status.LastProvisioningFailure.ObservedAt.Time.Equal(checkpoint.ObservedAt.Time)).To(BeTrue())
 		Expect(checkpoint.ObservedAt.After(first.ObservedAt.Time)).To(BeTrue())
-		remote := privatev1.ComputeInstance_builder{Status: privatev1.ComputeInstanceStatus_builder{}.Build()}.Build()
+		remote := privatev1.ComputeInstance_builder{
+			Status: privatev1.ComputeInstanceStatus_builder{
+				Volumes: []*privatev1.ComputeInstanceVolume{
+					privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
+				},
+			}.Build(),
+		}.Build()
 		Expect(syncComputeInstanceUpdate(ctx, instance, remote)).To(Succeed())
 		Expect(remote.GetStatus().GetLastProvisioningFailure()).NotTo(BeNil())
 		Expect(remote.GetStatus().GetLastProvisioningFailure().GetAttempt()).To(Equal(checkpoint.Attempt))

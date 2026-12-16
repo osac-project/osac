@@ -298,10 +298,14 @@ class StorageMappingTests(unittest.TestCase):
                 self._assert_no_disks()
 
     def test_missing_registration_condition_creates_no_disks(self) -> None:
-        result = self._run_playbook(self._mapping(), registration_ready=False)
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("ComputeInstance storage is still being resolved", result.stdout)
-        self._assert_no_disks()
+        for labeled in (True, False):
+            with self.subTest(labeled=labeled):
+                if not labeled:
+                    self.resource["metadata"].pop("labels")
+                result = self._run_playbook(self._mapping(), registration_ready=False)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("ComputeInstance storage is still being resolved", result.stdout)
+                self._assert_no_disks()
 
     def test_missing_boot_or_later_tier_creates_no_disks(self) -> None:
         for tier in ("fast", "archive"):

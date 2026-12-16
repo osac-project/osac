@@ -141,6 +141,7 @@ func readComputeInstanceCSIVolumeID(
 	}
 	return pv.Spec.CSI.VolumeHandle, nil
 }
+
 func (r *ComputeInstanceReconciler) prepareComputeInstanceDiskStorage(
 	ctx context.Context,
 	targetClient client.Client,
@@ -160,8 +161,12 @@ func (r *ComputeInstanceReconciler) prepareComputeInstanceDiskStorage(
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	deferStorage := func(message string) {
+		const gate = v1alpha1.ComputeInstanceConditionProvisioned
+		r.deferProvisioningForStorage(ctx, instance, tenant, gate, conditionReason(instance, gate), message)
+	}
 	if message != "" {
-		instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse, message, v1alpha1.ReasonTenantNotReady)
+		deferStorage(message)
 		return wait, nil
 	}
 	classes := provisioning.TenantStorageClassesFromContext(ctx)
@@ -174,8 +179,7 @@ func (r *ComputeInstanceReconciler) prepareComputeInstanceDiskStorage(
 			return wait, nil
 		}
 		if !errors.Is(resolveErr, errUnmappedComputeInstanceTier) || len(provisioning.StorageTierDefinitionsFromContext(ctx)) == 0 {
-			instance.SetStatusCondition(v1alpha1.ComputeInstanceConditionProvisioned, metav1.ConditionFalse,
-				resolveErr.Error(), v1alpha1.ReasonTenantNotReady)
+			deferStorage(resolveErr.Error())
 			return wait, nil
 		}
 		if instance.Annotations[osacComputeInstanceManagementStateAnnotation] == ManagementStateManual {

@@ -42,20 +42,32 @@ verify_crd() {
   fi
 }
 
-# Reuse verified files and install downloads only after verifying their checksum.
+# Reuse verified files and install each source only after verifying its checksum.
 prepare_crd() {
-  local path=$1 digest=$2 url=$3
+  local path=$1 digest=$2 source=$3 source_path
+  if [[ "$source" == file:* ]]; then
+    source_path=${source#file:}
+    verify_crd "$source_path" "$digest" "$path source"
+  fi
   if [[ -f "$path" ]] && printf '%s  %s\n' "$digest" "$path" | "${checksum[@]}" --check --status; then
     return
   fi
-  printf 'Downloading %s\n' "$path"
+  if [[ "$source" == file:* ]]; then
+    printf 'Copying pinned source %s\n' "$path"
+  else
+    printf 'Downloading %s\n' "$path"
+  fi
   mkdir -p "$(dirname "$path")"
   tmp=$(mktemp "${path}.XXXXXX")
-  if ! curl --fail --silent --show-error --location \
-    --connect-timeout 10 --max-time 60 --retry 3 --retry-max-time 180 \
-    "$url" --output "$tmp"; then
-    printf 'CRD download failed: %s\n' "$path" >&2
-    exit 1
+  if [[ "$source" == file:* ]]; then
+    cp "$source_path" "$tmp"
+  else
+    if ! curl --fail --silent --show-error --location \
+      --connect-timeout 10 --max-time 60 --retry 3 --retry-max-time 180 \
+      "$source" --output "$tmp"; then
+      printf 'CRD download failed: %s\n' "$path" >&2
+      exit 1
+    fi
   fi
   verify_crd "$tmp" "$digest" "$path"
   mv "$tmp" "$path"
@@ -76,7 +88,7 @@ check_unlisted_crds() {
 
 # Process each pin and report success after all chart destinations are checked.
 main() {
-  local path digest url extra count=0 action=Prepared
+  local path digest source extra count=0 action=Prepared
   if [[ "$mode" == --check ]]; then
     action=Verified
     echo 'Checking pinned CRDs...'
@@ -84,15 +96,18 @@ main() {
     echo 'Preparing pinned CRDs...'
   fi
   validate_manifest
-  while read -r path digest url extra || [[ -n "$path" ]]; do
+  while read -r path digest source extra || [[ -n "$path" ]]; do
     [[ -n "$path" && "$path" != \#* ]] || continue
     if [[ ! "$path" =~ ^(bootstrap|providers)/crds/[[:alnum:]_-]+\.yaml$ ||
-          ! "$digest" =~ ^[0-9a-f]{64}$ || "$url" != https://* || -n "$extra" ]]; then
+          ! "$digest" =~ ^[0-9a-f]{64}$ || -n "$extra" ||
+          ( "$source" != https://* && ! "$source" =~ ^file:crds-sources/[[:alnum:]_-]+\.yaml$ ) ]]; then
       printf 'Invalid CRD pin: %s\n' "$path" >&2
       exit 1
     fi
     if [[ "$mode" != --check ]]; then
-      prepare_crd "$path" "$digest" "$url"
+      prepare_crd "$path" "$digest" "$source"
+    elif [[ "$source" == file:* ]]; then
+      verify_crd "${source#file:}" "$digest" "$path source"
     fi
     verify_crd "$path" "$digest"
     printf '%s %s\n' "$action" "$path"

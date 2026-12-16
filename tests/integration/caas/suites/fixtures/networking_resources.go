@@ -4,7 +4,6 @@
 package fixtures
 
 import (
-	"fmt"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
 	"github.com/osac-project/osac/tests/integration/caas/internal/harness"
-	"github.com/osac-project/osac/tests/integration/caas/internal/scenarios"
 )
 
 const (
@@ -50,6 +48,8 @@ func CreateVirtualNetwork(
 }
 
 // WaitVirtualNetworkReady waits for hub projection, AWX jobs (when enabled), and READY, then returns the hub resource.
+//
+//nolint:dupl // VirtualNetwork and Subnet waits intentionally share typed API readiness checks.
 func WaitVirtualNetworkReady(
 	ctx SpecContext,
 	environment *harness.Environment,
@@ -71,9 +71,6 @@ func WaitVirtualNetworkReady(
 
 	if executions.NetworkingEnabled {
 		ExpectSuccessfulJobs(ctx, executions, &resources.Items[0], networkPlaybook, pods)
-	} else {
-		Expect(resources.Items[0].Status.Jobs).To(BeEmpty(),
-			"networking-disabled must not launch VirtualNetwork manager jobs")
 	}
 
 	Eventually(func(g Gomega) {
@@ -87,7 +84,15 @@ func WaitVirtualNetworkReady(
 		))
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3 * time.Minute).Should(Succeed())
 
-	return resources.Items[0].DeepCopy()
+	hub := &osacv1.VirtualNetwork{}
+	Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(&resources.Items[0]), hub)).To(Succeed())
+
+	if !executions.NetworkingEnabled {
+		Expect(hub.Status.Jobs).To(BeEmpty(),
+			"networking-disabled must not launch VirtualNetwork manager jobs")
+	}
+
+	return hub
 }
 
 // DeleteVirtualNetwork deletes a VirtualNetwork and waits until Get returns NotFound.
@@ -166,7 +171,14 @@ func WaitSubnetReady(
 		))
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3 * time.Minute).Should(Succeed())
 
-	return resources.Items[0].DeepCopy()
+	hub := &osacv1.Subnet{}
+	Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(&resources.Items[0]), hub)).To(Succeed())
+
+	if !executions.NetworkingEnabled {
+		Expect(hub.Status.Jobs).To(BeEmpty(), "networking-disabled must not launch Subnet manager jobs")
+	}
+
+	return hub
 }
 
 // DeleteSubnet deletes a Subnet and waits until Get returns NotFound.
@@ -246,7 +258,14 @@ func WaitSecurityGroupReady(
 		))
 	}).WithContext(ctx).WithPolling(time.Second).WithTimeout(3 * time.Minute).Should(Succeed())
 
-	return resources.Items[0].DeepCopy()
+	hub := &osacv1.SecurityGroup{}
+	Expect(environment.Client.Get(ctx, client.ObjectKeyFromObject(&resources.Items[0]), hub)).To(Succeed())
+
+	if !executions.NetworkingEnabled {
+		Expect(hub.Status.Jobs).To(BeEmpty(), "networking-disabled must not launch SecurityGroup manager jobs")
+	}
+
+	return hub
 }
 
 // DeleteSecurityGroup deletes a SecurityGroup and waits until Get returns NotFound.
@@ -271,29 +290,4 @@ func TCPIngressRule(cidr string, port int32) *publicv1.SecurityRule {
 		PortFrom: &port,
 		PortTo:   &port,
 	}.Build()
-}
-
-// ProfileOwnsScenario reports whether the installed profile lists the scenario ID.
-func ProfileOwnsScenario(profileName, scenarioID string) bool {
-	catalog, err := scenarios.Load()
-	if err != nil {
-		return false
-	}
-
-	for _, scenario := range catalog.ForProfile(profileName) {
-		if scenario.ID == scenarioID {
-			return true
-		}
-	}
-
-	return false
-}
-
-// SkipUnlessScenario skips the current spec when the profile does not own scenarioID.
-func SkipUnlessScenario(executions *awx.Installation, scenarioID string) {
-	GinkgoHelper()
-
-	if !ProfileOwnsScenario(executions.ProfileName, scenarioID) {
-		Skip(fmt.Sprintf("profile %s does not own scenario %s", executions.ProfileName, scenarioID))
-	}
 }

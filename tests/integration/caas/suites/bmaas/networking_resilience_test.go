@@ -22,19 +22,18 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(pods.Close)
 
-		fixtures.SkipUnlessScenario(executions, "bmaas-standalone-lifecycle")
-
-		if !executions.NetworkingEnabled {
-			Skip("delete-during-provision requires networking-enabled profiles")
+		if !executions.NetworkingEnabled || executions.ExpectedFabric != "netris" {
+			Skip("delete-during-provision requires networking-enabled Netris configuration")
 		}
 
 		suffix := uuid.NewString()[:8]
 
 		network := fixtures.CreateVirtualNetwork(ctx, tool, fmt.Sprintf("bmi-cancel-vn-%s", suffix), "10.221.0.0/16")
-		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteVirtualNetwork(cleanupCtx, tool, network.GetId())
 		})
+		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
 
 		subnet := fixtures.CreateSubnet(
 			ctx,
@@ -43,10 +42,11 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			network.GetId(),
 			"10.221.1.0/24",
 		)
-		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSubnet(cleanupCtx, tool, subnet.GetId())
 		})
+		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
 
 		group := fixtures.CreateSecurityGroup(
 			ctx,
@@ -55,10 +55,11 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			network.GetId(),
 			[]*publicv1.SecurityRule{fixtures.TCPIngressRule("0.0.0.0/0", 22)},
 		)
-		fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSecurityGroup(cleanupCtx, tool, group.GetId())
 		})
+		fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
 
 		bmiCatalog := catalog
 		bmiCatalog.InstanceTypeName = defaultGroup.InstanceTypeName
@@ -70,6 +71,13 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			fixtures.BareMetalNetworkAttachment(subnet.GetId(), group.GetId()),
 			false,
 		)
+
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			fixtures.CleanupBareMetalInstance(cleanupCtx, environment, tool, bmi.GetId())
+			Eventually(func() error {
+				return fixtures.CheckInventoryReleased(cleanupCtx, environment, defaultGroup.Inventory)
+			}).WithContext(cleanupCtx).WithTimeout(3 * time.Minute).Should(Succeed())
+		}, NodeTimeout(18*time.Minute))
 
 		By("waiting only until the NetworkAttachment exists, then deleting the BMI")
 		Eventually(func(g Gomega) {
@@ -103,18 +111,20 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(pods.Close)
 
-		fixtures.SkipUnlessScenario(executions, "bmaas-networking-disabled")
-		Expect(executions.NetworkingEnabled).To(BeFalse())
+		if executions.NetworkingEnabled {
+			Skip("ProvisioningDisabled coverage requires networking to be disabled")
+		}
 
 		suffix := uuid.NewString()[:8]
 
 		// Tenant defaults remain available when provisioning is disabled; READY
 		// resources still accept BMI create while manager jobs stay suppressed.
 		network := fixtures.CreateVirtualNetwork(ctx, tool, fmt.Sprintf("bmi-disabled-vn-%s", suffix), "10.222.0.0/16")
-		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteVirtualNetwork(cleanupCtx, tool, network.GetId())
 		})
+		fixtures.WaitVirtualNetworkReady(ctx, environment, tool, executions, pods, network)
 
 		subnet := fixtures.CreateSubnet(
 			ctx,
@@ -123,10 +133,11 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			network.GetId(),
 			"10.222.1.0/24",
 		)
-		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSubnet(cleanupCtx, tool, subnet.GetId())
 		})
+		fixtures.WaitSubnetReady(ctx, environment, tool, executions, pods, subnet)
 
 		group := fixtures.CreateSecurityGroup(
 			ctx,
@@ -135,10 +146,11 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			network.GetId(),
 			[]*publicv1.SecurityRule{fixtures.TCPIngressRule("0.0.0.0/0", 22)},
 		)
-		fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
+
 		DeferCleanup(func(cleanupCtx SpecContext) {
 			fixtures.DeleteSecurityGroup(cleanupCtx, tool, group.GetId())
 		})
+		fixtures.WaitSecurityGroupReady(ctx, environment, tool, executions, pods, group)
 
 		bmiCatalog := catalog
 		bmiCatalog.InstanceTypeName = defaultGroup.InstanceTypeName
@@ -151,30 +163,58 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			false,
 		)
 
+		DeferCleanup(func(cleanupCtx SpecContext) {
+			fixtures.CleanupBareMetalInstance(cleanupCtx, environment, tool, bmi.GetId())
+			Eventually(func() error {
+				return fixtures.CheckInventoryReleased(cleanupCtx, environment, defaultGroup.Inventory)
+			}).WithContext(cleanupCtx).WithTimeout(3 * time.Minute).Should(Succeed())
+		}, NodeTimeout(18*time.Minute))
+
 		_ = fixtures.WaitBareMetalInstanceProjected(ctx, environment, bmi.GetId())
-		attachment := fixtures.WaitNetworkAttachmentForBMI(ctx, environment, executions, pods, bmi.GetId())
-		Expect(attachment.Status.Jobs).To(BeEmpty())
+		instances := publicv1.NewBareMetalInstancesClient(tool.ExternalView().UserConn())
 
-		response, getErr := publicv1.NewBareMetalInstancesClient(tool.ExternalView().UserConn()).Get(
-			ctx,
-			publicv1.BareMetalInstancesGetRequest_builder{Id: bmi.GetId()}.Build(),
-		)
-		Expect(getErr).NotTo(HaveOccurred())
-		Expect(fixtures.FindBareMetalInstanceCondition(
-			response.GetObject().GetStatus().GetConditions(),
-			publicv1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY,
-		)).To(BeNil(), "NETWORK_READY must stay unset while provisioning is disabled")
+		var networkReady *publicv1.BareMetalInstanceCondition
 
-		fixtures.DeleteBareMetalInstance(ctx, tool, bmi.GetId())
-		fixtures.WaitNetworkAttachmentAbsent(ctx, environment, bmi.GetId())
+		Eventually(func(g Gomega) {
+			response, getErr := instances.Get(ctx, publicv1.BareMetalInstancesGetRequest_builder{Id: bmi.GetId()}.Build())
+			g.Expect(getErr).NotTo(HaveOccurred())
+
+			if getErr != nil {
+				return
+			}
+
+			networkReady = fixtures.FindBareMetalInstanceCondition(
+				response.GetObject().GetStatus().GetConditions(),
+				publicv1.BareMetalInstanceConditionType_BARE_METAL_INSTANCE_CONDITION_TYPE_NETWORK_READY,
+			)
+			g.Expect(networkReady).NotTo(BeNil(), "NETWORK_READY must be reported while provisioning is disabled")
+
+			if networkReady == nil {
+				return
+			}
+
+			g.Expect(networkReady.GetStatus()).To(Equal(publicv1.ConditionStatus_CONDITION_STATUS_TRUE))
+			g.Expect(networkReady.GetReason()).To(Equal("ProvisioningDisabled"))
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
+
+		Eventually(func(g Gomega) {
+			attachment, findErr := fixtures.FindNetworkAttachmentForBMI(ctx, environment, bmi.GetId())
+			g.Expect(findErr).NotTo(HaveOccurred())
+			g.Expect(attachment).To(BeNil(), "disabled provisioning must not create a NetworkAttachment")
+		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(2 * time.Minute).Should(Succeed())
+
+		fixtures.CleanupBareMetalInstance(ctx, environment, tool, bmi.GetId())
+		Eventually(func() error {
+			return fixtures.CheckInventoryReleased(ctx, environment, defaultGroup.Inventory)
+		}).WithContext(ctx).WithTimeout(3 * time.Minute).Should(Succeed())
 
 		fixtures.CaptureScenarioEvidence(
 			executions.ProfileName,
 			"bmaas-networking-disabled",
-			[]string{"apply_network_attachment"},
+			[]string{},
 			map[string]any{
 				"bare_metal_instance_id": bmi.GetId(),
-				"network_attachment":     attachment.GetName(),
+				"subnet_id":              subnet.GetId(),
 				"provisioning_disabled":  true,
 			},
 			nil,

@@ -26,8 +26,12 @@ var _ = Describe("Shared networking capability rejection", func() {
 		DeferCleanup(pods.Close)
 
 		executions := fixtures.OpenAWX(ctx, environment)
-		fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-		fixtures.SkipUnlessScenario(executions, "shared-capability-rejection")
+		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+		fixtures.ExpectSupportedConsumerProfile(class, executions)
+
+		if !executions.NetworkingEnabled || executions.ExpectedFabric != "agentless_net" {
+			Skip("FabricDomain rejection is specific to the AgentlessNet configuration")
+		}
 
 		Expect(executions.ExpectedFabric).To(Equal("agentless_net"),
 			"the rejection scenario is specific to AgentlessNet capability coverage")
@@ -44,7 +48,7 @@ var _ = Describe("Shared networking capability rejection", func() {
 
 		By("attempting an east-west FabricDomain create against AgentlessNet")
 
-		_, createErr := publicv1.NewFabricDomainsClient(tool.ExternalView().AdminConn()).Create(
+		_, createErr := publicv1.NewFabricDomainsClient(tool.ExternalView().UserConn()).Create(
 			ctx,
 			publicv1.FabricDomainsCreateRequest_builder{
 				Object: publicv1.FabricDomain_builder{

@@ -50,7 +50,9 @@ func EnsureStandaloneBMICatalog(
 	GinkgoHelper()
 
 	Expect(groups).NotTo(BeEmpty(), "standalone BMI catalog requires at least one inventory group")
-	Expect(EnsureClusterCatalog(ctx, admin, user, tenant, groups)).To(Succeed())
+	Expect(ensureWorkerDiskImage(ctx, admin)).To(Succeed())
+	Expect(ensureGroupInstanceTypes(ctx, admin, groups)).To(Succeed())
+	Expect(ensureBareMetalHostTemplate(ctx, admin)).To(Succeed())
 
 	items := privatev1.NewBareMetalInstanceCatalogItemsClient(admin)
 	item, err := ensure(func() ([]*privatev1.BareMetalInstanceCatalogItem, error) {
@@ -279,7 +281,10 @@ func DeleteBareMetalInstance(ctx SpecContext, tool *fulfillmentit.Tool, id strin
 
 	instances := publicv1.NewBareMetalInstancesClient(tool.ExternalView().UserConn())
 	_, err := instances.Delete(ctx, publicv1.BareMetalInstancesDeleteRequest_builder{Id: id}.Build())
-	Expect(err).NotTo(HaveOccurred())
+
+	if err != nil && status.Code(err) != codes.NotFound {
+		Expect(err).NotTo(HaveOccurred())
+	}
 
 	Eventually(func(g Gomega) {
 		_, getErr := instances.Get(ctx, publicv1.BareMetalInstancesGetRequest_builder{Id: id}.Build())
@@ -310,10 +315,23 @@ func WaitBareMetalNetworkAttachmentTeardown(
 ) {
 	GinkgoHelper()
 
-	if executions.NetworkingEnabled {
+	if executions.NetworkingEnabled && attachment != nil {
 		ExpectSuccessfulJobs(ctx, executions, attachment, networkPlaybook, pods)
 	}
 
+	WaitNetworkAttachmentAbsent(ctx, environment, bmiID)
+}
+
+// CleanupBareMetalInstance deletes a BMI and waits for any NetworkAttachment to disappear.
+func CleanupBareMetalInstance(
+	ctx SpecContext,
+	environment *harness.Environment,
+	tool *fulfillmentit.Tool,
+	bmiID string,
+) {
+	GinkgoHelper()
+
+	DeleteBareMetalInstance(ctx, tool, bmiID)
 	WaitNetworkAttachmentAbsent(ctx, environment, bmiID)
 }
 

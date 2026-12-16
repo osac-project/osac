@@ -49,8 +49,8 @@ func EnsureStandaloneComputeCatalog(
 ) StandaloneComputeCatalog {
 	GinkgoHelper()
 
-	// Reuse the shared worker disk image created for BMI/CaaS catalog setup.
-	Expect(ensureWorkerRelease(ctx, admin)).To(Succeed())
+	// The VM template needs the shared disk image, not the CaaS ClusterVersion.
+	Expect(ensureWorkerDiskImage(ctx, admin)).To(Succeed())
 
 	types := privatev1.NewInstanceTypesClient(admin)
 	instanceType, err := ensure(func() ([]*privatev1.InstanceType, error) {
@@ -185,10 +185,6 @@ func ensureComputeStorageTier(ctx SpecContext, admin *grpc.ClientConn) string {
 					Spec: privatev1.StorageBackendSpec_builder{
 						Provider: "vast",
 						Endpoint: "https://storage.caas-it.invalid",
-						Credentials: privatev1.StorageBackendCredentials_builder{
-							Username: "caas-it",
-							Password: "unused-kind-fixture",
-						}.Build(),
 					}.Build(),
 				}.Build(),
 			}.Build(),
@@ -393,7 +389,10 @@ func DeleteComputeInstance(ctx SpecContext, tool *fulfillmentit.Tool, id string)
 
 	instances := publicv1.NewComputeInstancesClient(tool.ExternalView().UserConn())
 	_, err := instances.Delete(ctx, publicv1.ComputeInstancesDeleteRequest_builder{Id: id}.Build())
-	Expect(err).NotTo(HaveOccurred())
+
+	if err != nil && status.Code(err) != codes.NotFound {
+		Expect(err).NotTo(HaveOccurred())
+	}
 
 	Eventually(func(g Gomega) {
 		_, getErr := instances.Get(ctx, publicv1.ComputeInstancesGetRequest_builder{Id: id}.Build())
@@ -413,9 +412,29 @@ func WaitComputeNetworkAttachmentTeardown(
 ) {
 	GinkgoHelper()
 
-	if executions.NetworkingEnabled {
+	if executions.NetworkingEnabled && attachment != nil {
 		ExpectSuccessfulJobs(ctx, executions, attachment, networkPlaybook, pods)
 	}
+
+	WaitComputeNetworkAttachmentAbsent(ctx, environment, computeID)
+}
+
+// CleanupComputeInstance deletes a ComputeInstance and waits for any NetworkAttachment to disappear.
+func CleanupComputeInstance(
+	ctx SpecContext,
+	environment *harness.Environment,
+	tool *fulfillmentit.Tool,
+	computeID string,
+) {
+	GinkgoHelper()
+
+	DeleteComputeInstance(ctx, tool, computeID)
+	WaitComputeNetworkAttachmentAbsent(ctx, environment, computeID)
+}
+
+// WaitComputeNetworkAttachmentAbsent waits for the workload attachment to disappear.
+func WaitComputeNetworkAttachmentAbsent(ctx SpecContext, environment *harness.Environment, computeID string) {
+	GinkgoHelper()
 
 	Eventually(func(g Gomega) {
 		found, err := FindNetworkAttachmentForCompute(ctx, environment, computeID)

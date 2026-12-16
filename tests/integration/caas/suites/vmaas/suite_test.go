@@ -5,6 +5,7 @@
 package vmaas
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -14,19 +15,24 @@ import (
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
 	"github.com/osac-project/osac/tests/integration/caas/internal/harness"
-	"github.com/osac-project/osac/tests/integration/caas/internal/scenarios"
 	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
 )
 
 var (
-	environment *harness.Environment
-	tenantID    string
-	executions  *awx.Installation
-	tool        *fulfillmentit.Tool
-	catalog     fixtures.StandaloneComputeCatalog
+	environment    *harness.Environment
+	tenantID       string
+	executions     *awx.Installation
+	tool           *fulfillmentit.Tool
+	catalog        fixtures.StandaloneComputeCatalog
+	vmaasSupported bool
 )
 
-// TestVmaas runs ComputeInstance networking consumer scenarios against a prepared profile.
+type suiteData struct {
+	TenantID       string
+	VMaaSSupported bool
+}
+
+// TestVmaas runs ComputeInstance networking consumers against the prepared installation.
 func TestVmaas(t *testing.T) {
 	RegisterFailHandler(Fail)
 	fixtures.ConfigureLogging("vmaas")
@@ -39,30 +45,16 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 	environment = fixtures.OpenKubernetes()
 	executions = fixtures.OpenAWX(ctx, environment)
-	fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+	class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+	fixtures.ExpectSupportedConsumerProfile(class, executions)
+
 	tool = fixtures.OpenFulfillment(ctx, environment)
 	tenantID = fixtures.Tenant(ctx, tool)
 
-	By("preparing reusable ComputeInstance catalog entries")
+	vmaasSupported = fixtures.SupportsVMaaSConsumer(class, executions)
+	if vmaasSupported {
+		By("preparing reusable ComputeInstance catalog entries")
 
-	catalog = fixtures.EnsureStandaloneComputeCatalog(
-		ctx,
-		tool.InternalView().AdminConn(),
-		tool.ExternalView().UserConn(),
-		tenantID,
-	)
-
-	return []byte(tenantID)
-}, func(ctx SpecContext, data []byte) {
-	tenantID = string(data)
-
-	if GinkgoParallelProcess() != 1 {
-		By("connecting this process to the prepared installation")
-
-		environment = fixtures.OpenKubernetes()
-		executions = fixtures.OpenAWX(ctx, environment)
-		fixtures.ExpectNetworkClassReady(ctx, environment, executions)
-		tool = fixtures.OpenFulfillment(ctx, environment)
 		catalog = fixtures.EnsureStandaloneComputeCatalog(
 			ctx,
 			tool.InternalView().AdminConn(),
@@ -70,25 +62,38 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 			tenantID,
 		)
 	}
-}, NodeTimeout(10*time.Minute))
 
-var _ = Describe("VMaaS consumer scaffolding", func() {
-	It("loads the runnable VMaaS lifecycle scenario", func() {
-		loaded, err := scenarios.Load()
-		Expect(err).NotTo(HaveOccurred())
+	data, err := json.Marshal(suiteData{TenantID: tenantID, VMaaSSupported: vmaasSupported})
+	Expect(err).NotTo(HaveOccurred())
 
-		rows := loaded.ForProfile("netris")
+	return data
+}, func(ctx SpecContext, data []byte) {
+	var shared suiteData
 
-		var found bool
+	Expect(json.Unmarshal(data, &shared)).To(Succeed())
+	tenantID = shared.TenantID
+	vmaasSupported = shared.VMaaSSupported
 
-		for _, row := range rows {
-			if row.ID == "vmaas-lifecycle" {
-				found = true
+	if GinkgoParallelProcess() != 1 {
+		By("connecting this process to the prepared installation")
 
-				Expect(row.ExpectedOutcome).To(Equal(scenarios.OutcomeSuccess))
-			}
+		environment = fixtures.OpenKubernetes()
+		executions = fixtures.OpenAWX(ctx, environment)
+		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
+		fixtures.ExpectSupportedConsumerProfile(class, executions)
+
+		tool = fixtures.OpenFulfillment(ctx, environment)
+
+		Expect(fixtures.SupportsVMaaSConsumer(class, executions)).To(Equal(vmaasSupported),
+			"all suite processes must select the same VMaaS profile")
+
+		if vmaasSupported {
+			catalog = fixtures.EnsureStandaloneComputeCatalog(
+				ctx,
+				tool.InternalView().AdminConn(),
+				tool.ExternalView().UserConn(),
+				tenantID,
+			)
 		}
-
-		Expect(found).To(BeTrue(), "the runnable VMaaS profile must include its lifecycle scenario")
-	})
-})
+	}
+}, NodeTimeout(10*time.Minute))

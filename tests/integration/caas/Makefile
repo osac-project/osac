@@ -28,14 +28,13 @@ override KIND_EXPERIMENTAL_PROVIDER := $(notdir $(CONTAINER_TOOL))
 LOG_LEVEL ?= info
 PROCS ?= 4
 GINKGO_LABEL_FILTER ?= caas-it
-TEST_SUITES ?= cluster networking
+TEST_SUITES ?= cluster networking shared bmaas
 export GINKGO_LABEL_FILTER TEST_SUITES
-# Optional JUnit output: one file per Ginkgo suite (<dir>/<prepare|cluster|networking>.xml),
-# written only when the directory is set. CI passes it in and merges the files
-# into the run's single junit.xml log bundle.
+# Optional JUnit output: one file per Ginkgo suite. CI passes the directory
+# and merges suite files into the run's single junit.xml log bundle.
 JUNIT_REPORT_DIR ?=
-# The ginkgo command of the cluster and networking suites. CI wraps it in .github/scripts/quarantine_gate.py so a failed
-# spec on the quarantine list of osac-test-infra does not fail the run. Needs the JUnit report above.
+# The ginkgo command for CaaS suites. CI wraps it in .github/scripts/quarantine_gate.py
+# so a quarantined spec does not fail the run. Needs the JUnit report above.
 GINKGO ?= ginkgo
 junit-report = $(if $(strip $(JUNIT_REPORT_DIR)),--junit-report="$(abspath $(JUNIT_REPORT_DIR)/$(1).xml)")
 ifeq ($(origin PROJECT_URL),undefined)
@@ -94,10 +93,9 @@ help:
 	@printf '%s\n' \
 	  'Workflow:' \
 	  '  prepare       Create infrastructure, build/load images, deploy and prepare fixtures' \
-	  '  test          Prepare the installation, then run cluster and networking suites' \
+	  '  test          Prepare the installation, then run the default CaaS suites' \
 	  '  fixtures      Prepare persistent users, tenants and hub on an existing deployment' \
-	  '  run           Run selected cluster and networking suites against the prepared installation' \
-	  '  consumer-suites Run OSAC-7924 shared/bmaas/vmaas suites after prepare' \
+	  '  run           Run selected cluster, networking, shared, BMaaS, or VMaaS suites against the prepared installation' \
 	  '' \
 	  'Host CLI (replaces the current login and prints whoami):' \
 	  '  Requires /etc/hosts entries from fulfillment-service/README.md (Running integration tests).' \
@@ -107,7 +105,6 @@ help:
 	  'Checks and maintenance:' \
 	  '  check         Check modules, Go code, pinned CRDs and charts (default)' \
 	  '  EXTRA_VALUES=<file...> Supply one or more OSAC Helm values overrides' \
-	  '  NETWORKING_CONSUMER_SUITES=shared,bmaas,vmaas Select consumer suites' \
 	  '  unit          Run internal unit suites without a cluster' \
 	  '  lint          Check Go code' \
 	  '  lint-fix      Apply formatting and automatic lint fixes' \
@@ -126,31 +123,7 @@ help:
 	  '  _helm-check             Require Helm 3'
 
 # Lifecycle: persistent preparation completes before integration suites start.
-.PHONY: prepare test fixtures run consumer-suites
-
-# OSAC-7924 consumer suites. Empty NETWORKING_CONSUMER_SUITES is a no-op.
-NETWORKING_CONSUMER_SUITES ?=
-consumer-suites: _kubeconfig-check
-	@suites="$(NETWORKING_CONSUMER_SUITES)"; \
-	if [[ -z "$$suites" ]]; then \
-	  echo 'NETWORKING_CONSUMER_SUITES is empty; skipping consumer suites'; \
-	  exit 0; \
-	fi; \
-	IFS=','; for suite in $$suites; do \
-	  suite=$$(echo "$$suite" | tr -d '[:space:]'); \
-	  [[ -n "$$suite" ]] || continue; \
-	  case "$$suite" in \
-	    shared|bmaas|vmaas) ;; \
-	    *) echo "ERROR: unknown consumer suite '$$suite' (expected shared, bmaas, or vmaas)" >&2; exit 2 ;; \
-	  esac; \
-	  echo "Running networking consumer suite $$suite"; \
-	  if [[ -n "$(strip $(JUNIT_REPORT_DIR))" ]]; then \
-	    rm -f "$(abspath $(JUNIT_REPORT_DIR)/$$suite.xml)"; \
-	  fi; \
-	  NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
-	    ginkgo run --procs=1 --fail-on-empty --timeout=45m -v $(call junit-report,$$suite) \
-	      ./suites/$$suite -- --log-level=$(LOG_LEVEL) || exit $$?; \
-	done
+.PHONY: prepare test fixtures run
 
 prepare: _namespace-check _prepare-check _kubeconfig-check
 	@printf 'AWX commit: %s\n' "$$PROJECT_COMMIT"
@@ -183,18 +156,25 @@ endif
 
 run: _namespace-check _kubeconfig-check
 ifneq ($(strip $(JUNIT_REPORT_DIR)),)
-	rm -f "$(abspath $(JUNIT_REPORT_DIR)/cluster.xml)" "$(abspath $(JUNIT_REPORT_DIR)/networking.xml)"
+	rm -f "$(abspath $(JUNIT_REPORT_DIR)/cluster.xml)" "$(abspath $(JUNIT_REPORT_DIR)/networking.xml)" \
+	  "$(abspath $(JUNIT_REPORT_DIR)/shared.xml)" "$(abspath $(JUNIT_REPORT_DIR)/bmaas.xml)" \
+	  "$(abspath $(JUNIT_REPORT_DIR)/vmaas.xml)"
 endif
 	@set -euo pipefail; \
-	read -r -a suites <<<"$$TEST_SUITES"; \
+	  read -r -a suites <<<"$$TEST_SUITES"; \
 	if (( $${#suites[@]} == 0 )); then echo 'ERROR: TEST_SUITES must select at least one suite.' >&2; exit 2; fi; \
 	for suite in "$${suites[@]}"; do \
-	  case "$$suite" in cluster|networking) ;; *) echo "ERROR: unsupported CaaS suite '$$suite'" >&2; exit 2 ;; esac; \
+	    case "$$suite" in cluster|networking|shared|bmaas|vmaas) ;; *) echo "ERROR: unsupported CaaS suite '$$suite'" >&2; exit 2 ;; esac; \
 	  report_args=(); \
 	  if [[ -n "$(JUNIT_REPORT_DIR)" ]]; then report_args+=(--junit-report="$(abspath $(JUNIT_REPORT_DIR))/$$suite.xml"); fi; \
-	  NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
-	    $(GINKGO) run --procs=$(PROCS) --fail-on-empty --timeout=45m -v "$${report_args[@]}" \
-	      --label-filter="$$GINKGO_LABEL_FILTER" ./suites/$$suite -- --log-level=$(LOG_LEVEL); \
+	    label_args=(); \
+	    case "$$suite" in \
+	      cluster|networking) \
+	        if [[ -n "$$GINKGO_LABEL_FILTER" ]]; then label_args+=(--label-filter="$$GINKGO_LABEL_FILTER"); fi ;; \
+	    esac; \
+	    NS=$(NS) KIND_CLUSTER="$(KIND_CLUSTER_NAME)" IT_HTTPS_PORT=8443 \
+	      $(GINKGO) run --procs=$(PROCS) --fail-on-empty --timeout=45m -v "$${report_args[@]}" "$${label_args[@]}" \
+	        ./suites/$$suite -- --log-level=$(LOG_LEVEL); \
 	done
 
 # Log the host CLI into the prepared test installation as either seeded user.
@@ -309,9 +289,9 @@ _networking-fixture-apis: prepare-crds
 	kubectl wait --for=condition=Established --timeout=60s crd/clusteruserdefinednetworks.k8s.ovn.org
 	kubectl apply -f fixtures/ovn/vtep-crd.yaml
 	kubectl wait --for=condition=Established --timeout=60s crd/vteps.k8s.ovn.org
-	kubectl apply -f $(ROOT_DIR)/osac-operator/config/crd/fakes/kubevirt.io_virtualmachines.yaml
+	kubectl apply -f charts/crds-sources/kubevirt-virtualmachines.yaml
 	kubectl wait --for=condition=Established --timeout=60s crd/virtualmachines.kubevirt.io
-	kubectl apply -f $(ROOT_DIR)/osac-operator/config/crd/fakes/kubevirt.io_virtualmachineinstances.yaml
+	kubectl apply -f charts/crds-sources/kubevirt-virtualmachineinstances.yaml
 	kubectl wait --for=condition=Established --timeout=60s crd/virtualmachineinstances.kubevirt.io
 	kubectl apply -f fixtures/ovn/vtep.yaml
 

@@ -77,7 +77,7 @@ var _ = Describe("VMaaS consumer scaffolding", func() {
 		loaded, err := scenarios.Load()
 		Expect(err).NotTo(HaveOccurred())
 
-		rows := loaded.ForProfile("vmaas-netris-cudn-evpn")
+		rows := loaded.ForProfile("netris")
 
 		var found bool
 

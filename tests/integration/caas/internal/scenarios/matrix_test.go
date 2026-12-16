@@ -18,32 +18,19 @@ var _ = Describe("Consumer scenario matrix", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 
-	It("loads every checked-in networking profile name", func() {
-		Expect(catalog.ProfileNames()).To(ContainElements(
+	It("loads the current CaaS networking configurations", func() {
+		Expect(catalog.ProfileNames()).To(ConsistOf(
 			"networking-disabled",
-			"bmaas-netris",
-			"bmaas-agentless-net",
-			"vmaas-netris-cudn-evpn",
-			"all-services-netris-cudn-evpn",
-			"caas-agentless-net",
-			"vmaas-agentless-cudn-evpn",
-			"vmaas-no-kubernetes-manager",
+			"netris",
+			"agentless-net",
 		))
 	})
 
-	It("never marks contract-rejected or unqualified profiles as success targets", func() {
+	It("only maps consumer scenarios to runnable configurations", func() {
 		for _, scenario := range catalog.Scenarios() {
 			for _, profile := range scenario.Profiles {
-				status := catalog.ProfileStatus(profile)
-
-				Expect(status).NotTo(Equal(ProfileUnqualified),
-					"%s must not target unqualified profile %s", scenario.ID, profile)
-
-				if status == ProfileContractRejected {
-					Expect(scenario.ExpectedOutcome).To(Equal(OutcomeReject),
-						"%s targets contract-rejected profile %s but expects %s",
-						scenario.ID, profile, scenario.ExpectedOutcome)
-				}
+				Expect(catalog.ProfileStatus(profile)).To(Equal(ProfileRunnable),
+					"%s must target a runnable configuration %s", scenario.ID, profile)
 			}
 		}
 	})
@@ -54,21 +41,16 @@ var _ = Describe("Consumer scenario matrix", func() {
 		Expect(catalog.ForPackage("vmaas")).NotTo(BeEmpty())
 	})
 
-	It("maps bmaas-agentless-net into the BMaaS slice and omits caas-agentless-net success coverage", func() {
+	It("maps the AgentlessNet configuration into the BMaaS slice", func() {
 		var bmaasAgentless []Scenario
 
-		for _, scenario := range catalog.ForProfile("bmaas-agentless-net") {
+		for _, scenario := range catalog.ForProfile("agentless-net") {
 			if scenario.Package == "bmaas" && scenario.ExpectedOutcome == OutcomeSuccess {
 				bmaasAgentless = append(bmaasAgentless, scenario)
 			}
 		}
 
 		Expect(bmaasAgentless).NotTo(BeEmpty())
-
-		for _, scenario := range catalog.Scenarios() {
-			Expect(scenario.Profiles).NotTo(ContainElement("caas-agentless-net"),
-				"%s must not claim unqualified caas-agentless-net", scenario.ID)
-		}
 	})
 
 	It("requires every success scenario to name at least one production entrypoint", func() {

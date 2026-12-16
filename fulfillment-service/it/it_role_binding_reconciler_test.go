@@ -395,7 +395,6 @@ var _ = Describe("Role binding reconciler", Label("area:core"), func() {
 			Expect(tool.ensureUserInOrg(ctx, roleSyncUsername, tenant)).To(Succeed())
 
 			assets := createReaderTestAssets(ctx)
-			ensureTenantDefaultNetworkingFixture(ctx, tenant, "")
 			oldTokenSource, err := tool.makeKeycloakTokenSource(ctx, roleSyncUsername, usersPassword)
 			Expect(err).ToNot(HaveOccurred())
 			oldToken, err := oldTokenSource.Token(ctx)

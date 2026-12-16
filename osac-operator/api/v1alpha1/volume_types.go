@@ -56,28 +56,6 @@ type ClusterLocalReference struct {
 	Name string `json:"name,omitempty"`
 }
 
-// DiskImageReference identifies a DiskImage catalog object that a volume is
-// provisioned from. It follows the OSAC fullResourceReference standard,
-// minus the legacy `shared` selector: that field is stripped before the
-// record is persisted and is not projected onto the CR. The reference
-// resolves by ID.
-type DiskImageReference struct {
-	// ID is the fulfillment record identifier of the DiskImage.
-	// +kubebuilder:validation:Required
-	// +kubebuilder:validation:MinLength=1
-	ID string `json:"id"`
-
-	// Name is the DiskImage name, carried for observability.
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:MinLength=1
-	Name string `json:"name,omitempty"`
-
-	// Project is the DiskImage project, carried for observability.
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:MinLength=1
-	Project string `json:"project,omitempty"`
-}
-
 // VolumeSpec defines the desired state of Volume. The type-level rules keep
 // the optional immutable fields' presence stable across updates: a field-level
 // self == oldSelf rule alone is skipped by the API server when the field is
@@ -87,8 +65,6 @@ type DiskImageReference struct {
 // +kubebuilder:validation:XValidation:rule="has(self.computeInstance) == has(oldSelf.computeInstance) && (!has(self.computeInstance) || self.computeInstance == oldSelf.computeInstance)",message="computeInstance owner is immutable"
 // +kubebuilder:validation:XValidation:rule="has(self.cluster) == has(oldSelf.cluster) && (!has(self.cluster) || self.cluster == oldSelf.cluster)",message="cluster owner is immutable"
 // +kubebuilder:validation:XValidation:rule="(has(self.computeInstance) ? 1 : 0) + (has(self.cluster) ? 1 : 0) <= 1",message="at most one owner may be set"
-// +kubebuilder:validation:XValidation:rule="has(self.diskImage) == has(oldSelf.diskImage) && (!has(self.diskImage) || self.diskImage == oldSelf.diskImage)",message="diskImage is immutable"
-// +kubebuilder:validation:XValidation:rule="has(self.diskKey) == has(oldSelf.diskKey) && (!has(self.diskKey) || self.diskKey == oldSelf.diskKey)",message="diskKey is immutable"
 type VolumeSpec struct {
 	// StorageTier is the name of the StorageTier that determines which provider
 	// and protocol serve this volume.
@@ -131,19 +107,6 @@ type VolumeSpec struct {
 	// Cluster that owns this volume. See the computeInstance field for
 	// owner semantics.
 	Cluster *ClusterLocalReference `json:"cluster,omitempty"`
-
-	// DiskKey is which of the owner's disks this volume is ("boot",
-	// "disk-1", ...), projected from the record. The Volume controller
-	// uses it with the owner arm to derive the DataVolume name
-	// (`ci-<owner-id>-<disk-key>`).
-	// +kubebuilder:validation:Optional
-	// +kubebuilder:validation:MinLength=1
-	DiskKey string `json:"diskKey,omitempty"`
-
-	// DiskImage references the DiskImage catalog object the volume is
-	// provisioned from. Absent for blank disks. Immutable after creation.
-	// +kubebuilder:validation:Optional
-	DiskImage *DiskImageReference `json:"diskImage,omitempty"`
 }
 
 // VolumeAccessMode defines valid Kubernetes PersistentVolume access modes.

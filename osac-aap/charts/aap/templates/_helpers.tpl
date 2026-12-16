@@ -382,7 +382,7 @@ fi
 echo "Clearing the recorded bootstrap identity before applying."
 oc -n "${NAMESPACE}" patch configmap {{ include "osac-aap.bootstrapStateName" . }} \
   --type=merge -p '{"data":{"identity":""}}'
-ansible-playbook osac.config_as_code.subscription osac.config_as_code.configure
+ansible-playbook -e aap_bootstrap=true osac.config_as_code.subscription osac.config_as_code.configure
 identity=$(cat /state/identity)
 echo "Recording bootstrap identity ${identity}"
 oc -n "${NAMESPACE}" patch configmap {{ include "osac-aap.bootstrapStateName" . }} \

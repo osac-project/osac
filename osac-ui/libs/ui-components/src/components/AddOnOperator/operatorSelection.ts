@@ -40,7 +40,7 @@ export const resolveOperatorReference = (
   return matches.length === 1 ? matches[0] : undefined;
 };
 
-const findOperator = (
+export const resolveOperatorDependency = (
   operators: AddOnOperator[],
   owner: AddOnOperator,
   reference: AddOnOperatorLocalReference,
@@ -65,7 +65,7 @@ const dependencyClosure = (
     }
     included.set(current.id, current);
     current.dependencies.forEach((reference) => {
-      const dependency = findOperator(operators, current, reference);
+      const dependency = resolveOperatorDependency(operators, current, reference);
       if (dependency) {
         visit(dependency);
       }
@@ -150,7 +150,7 @@ export const operatorDisabledReason = (
   const closure = dependencyClosure(operators, operator);
   for (const candidate of closure) {
     const unavailable = candidate.dependencies.find(
-      (reference) => !findOperator(operators, candidate, reference),
+      (reference) => !resolveOperatorDependency(operators, candidate, reference),
     );
     if (unavailable) {
       return t('Required operator {{name}} is unavailable', {
@@ -194,16 +194,14 @@ export const toggleOperatorSelection = (
   if (!id) {
     return selected;
   }
-  if (selected.some((reference) => reference.id === id)) {
-    if (
-      requiredDependencyIds(
-        operators,
-        selected.map((reference) => reference.id),
-      ).has(id)
-    ) {
+  const selectedIds = selected.map(
+    (reference) => reference.id || resolveOperatorReference(operators, reference)?.id || '',
+  );
+  if (selectedIds.includes(id)) {
+    if (requiredDependencyIds(operators, selectedIds).has(id)) {
       return selected;
     }
-    return selected.filter((reference) => reference.id !== id);
+    return selected.filter((_, index) => selectedIds[index] !== id);
   }
   const operator = operators.find((candidate) => candidate.id === id);
   if (!operator) {
@@ -211,7 +209,7 @@ export const toggleOperatorSelection = (
   }
   const next = [...selected];
   dependencyClosure(operators, operator).forEach((candidate) => {
-    if (!next.some((reference) => reference.id === candidate.id)) {
+    if (!selectedIds.includes(candidate.id)) {
       next.push(operatorReference(candidate));
     }
   });

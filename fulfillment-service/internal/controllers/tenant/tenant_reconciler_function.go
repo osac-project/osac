@@ -477,12 +477,16 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 		!user.GetSpec().GetEnabled() || user.GetStatus().GetKeycloakUserId() != keycloakID {
 		return errors.New("break-glass User does not match the expected tenant and Keycloak identity")
 	}
+	roleName := tenantIDPManagerRole
+	if tenant == auth.SystemTenant {
+		roleName = auth.CloudProviderIDPManagerRole
+	}
 
 	_, err = t.r.roleBindingsClient.Create(ctx, privatev1.RoleBindingsCreateRequest_builder{
 		Object: privatev1.RoleBinding_builder{
 			Metadata: privatev1.Metadata_builder{Name: bindingName, Tenant: tenant}.Build(),
 			Spec: privatev1.RoleBindingSpec_builder{
-				Role:  privatev1.RoleReference_builder{Name: tenantIDPManagerRole, Tenant: auth.SharedTenant}.Build(),
+				Role:  privatev1.RoleReference_builder{Name: roleName, Tenant: auth.SharedTenant}.Build(),
 				Users: []*privatev1.UserReference{privatev1.UserReference_builder{Id: user.GetId()}.Build()},
 			}.Build(),
 		}.Build(),
@@ -497,7 +501,7 @@ func (t *task) ensureBreakGlassBinding(ctx context.Context, keycloakID string) e
 			binding := bindings.GetItems()[0]
 			spec := binding.GetSpec()
 			role := spec.GetRole()
-			if binding.GetMetadata().GetTenant() == tenant && role.GetName() == tenantIDPManagerRole &&
+			if binding.GetMetadata().GetTenant() == tenant && role.GetName() == roleName &&
 				role.GetTenant() == auth.SharedTenant && len(spec.GetUsers()) == 1 &&
 				spec.GetUsers()[0].GetId() == user.GetId() && len(spec.GetServiceAccounts()) == 0 {
 				return nil

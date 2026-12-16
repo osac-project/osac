@@ -50,7 +50,7 @@ func equalComputeInstanceDiskStatus(actual, expected *privatev1.ComputeInstanceS
 }
 
 var _ = DescribeTable("ComputeInstance disk image source validation",
-	func(sourceType privatev1.SourceType, sourceRef string, digest *string, expectedCode grpccodes.Code) {
+	func(sourceType privatev1.SourceType, sourceRef string, digest *string) {
 		const imageID = "selected-image"
 		const imageName = "vm-disk-image"
 		images, err := dao.NewGenericDAO[*privatev1.DiskImage]().
@@ -82,20 +82,15 @@ var _ = DescribeTable("ComputeInstance disk image source validation",
 		server := &PrivateComputeInstancesServer{diskImagesDao: images}
 		image, _, err := server.validateDiskImage(ctx, instance)
 
-		Expect(grpcstatus.Code(err)).To(Equal(expectedCode), "validation error: %v", err)
-		if expectedCode == grpccodes.OK {
-			Expect(image.GetId()).To(Equal(imageID))
-			Expect(instance.GetSpec().GetDiskImage().GetName()).To(Equal(imageName))
-		} else {
-			Expect(image).To(BeNil())
-			Expect(grpcstatus.Convert(err).Message()).To(ContainSubstring("must reference a registry image"))
-		}
+		Expect(err).NotTo(HaveOccurred())
+		Expect(image.GetId()).To(Equal(imageID))
+		Expect(instance.GetSpec().GetDiskImage().GetName()).To(Equal(imageName))
 	},
 	Entry("accepts an OCI registry image without a digest",
-		privatev1.SourceType_SOURCE_TYPE_REGISTRY, "quay.io/containerdisks/fedora:41", (*string)(nil), grpccodes.OK),
-	Entry("rejects an HTTP URL image",
+		privatev1.SourceType_SOURCE_TYPE_REGISTRY, "quay.io/containerdisks/fedora:41", (*string)(nil)),
+	Entry("accepts an HTTP URL image",
 		privatev1.SourceType_SOURCE_TYPE_HTTP_URL, "https://images.example.com/fedora.qcow2",
-		new("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"), grpccodes.InvalidArgument),
+		new("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")),
 )
 
 var _ = Describe("Private compute instances server", func() {

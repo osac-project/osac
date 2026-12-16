@@ -40,13 +40,19 @@ export const useVmNetworkAttachmentRows = (vm: ComputeInstance): VmNetworkAttach
   return useMemo((): VmNetworkAttachmentRow[] => {
     const attachments = vm.spec?.networkAttachments ?? [];
     const attachmentStatuses = vm.status?.computeNetworkAttachmentStatuses ?? [];
+    // With provider networking disabled, the operator names the primary NIC
+    // "default" and leaves the attachment status empty, so fall back to that
+    // interface's address when the attachment-specific status has no address
+    // (OSAC-8719). The API accepts at most one network attachment.
+    const defaultInterfaceIp =
+      vm.status?.interfaces?.find((iface) => iface.name === 'default')?.ipAddress || '';
     return attachments.map((attachment) => {
       const subnet = subnets?.find((item) => item.id === attachment.subnet?.id);
       const virtualNetworkId = subnet?.spec?.virtualNetwork?.id ?? '';
       const attachmentStatus = attachmentStatuses.find(
         (status) => status.subnetRef === attachment.subnet?.id,
       );
-      const internalIp = attachmentStatus?.ipAddress || '';
+      const internalIp = attachmentStatus?.ipAddress || defaultInterfaceIp;
       return {
         virtualNetwork: findResourceReference(virtualNetworkId, virtualNetworks ?? []),
         subnet: formatResourceIdForReview(attachment.subnet?.id ?? '', subnets ?? []),

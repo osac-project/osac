@@ -18,8 +18,6 @@ from tests.e2e.caas.add_on_operators import (
 )
 from tests.e2e.caas.regression import cluster_upgrade as upgrade
 from tests.e2e.caas.sanity.test_cluster_create import (
-    RHCOS_IMAGE,
-    TEST_RELEASE_IMAGE,
     _assert_cluster_deleted,
     _ClusterResources,
     assert_cluster_with_two_node_sets_available,
@@ -166,13 +164,13 @@ def test_cluster_create_with_two_node_sets(
     jwt_grpc_tenant1: GRPCClient,
     k8s_hub_client: K8sClient,
     cluster_template: str,
+    caas_cluster_version: dict[str, str],
     pull_secret_name: str,
     ssh_key_secret: str,
     metering: MeteringCollector,
 ) -> None:
     """Install a two-node-set cluster, then upgrade both pools with one request."""
 
-    source_version = "4.22.0-rhcos"
     operator_names = ("node-feature-discovery", "nvidia-gpu")
     requested_operator_names = ("nvidia-gpu",)
     operator_specs, publication_states, _ = _ensure_published_operators(private_cli, private_grpc, operator_names)
@@ -186,15 +184,11 @@ def test_cluster_create_with_two_node_sets(
         for instance_type in instance_types.values():
             private_grpc.ensure_bare_metal_instance_type(name=instance_type)
 
-        disk_image = private_grpc.ensure_disk_image(name="rhcos-4-22", source_ref=RHCOS_IMAGE)
-        version = private_grpc.ensure_cluster_version(
-            version=source_version, image=TEST_RELEASE_IMAGE, disk_image=disk_image
-        )
         name = unique_name("e2e-cluster-two-node-sets")
         uuid = cli.create_cluster(
             name=name,
             template=cluster_template,
-            version=version["name"],
+            version=caas_cluster_version["name"],
             node_sets={
                 node_set: {"size": 1, "bare_metal": {"instance_type": {"name": instance_type}}}
                 for node_set, instance_type in instance_types.items()
@@ -237,8 +231,11 @@ def test_cluster_create_with_two_node_sets(
         refs, node_counts = upgrade.resolve_cluster_references(
             k8s=k8s_hub_client, uuid=uuid, expected_node_sets=set(instance_types)
         )
-        source_catalog = private_grpc.get_cluster_version(version_id=version["id"])["object"]
+        source_catalog = private_grpc.get_cluster_version(version_id=caas_cluster_version["id"])["object"]
         source = upgrade.release_version(source_catalog["spec"]["version"])
+        source_disk_image = source_catalog.get("spec", {}).get("diskImage") or {}
+        disk_image = source_disk_image.get("id", "")
+        assert disk_image, "Shared CaaS source ClusterVersion has no worker disk-image ID"
         target, target_created = upgrade.catalog_target(
             private_grpc=private_grpc,
             target_version=upgrade.TARGET_VERSION,

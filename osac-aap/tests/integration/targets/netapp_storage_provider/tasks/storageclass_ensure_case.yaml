@@ -1,0 +1,135 @@
+---
+- name: Exercise missing-only StorageClass provisioning
+  vars:
+    storage_provider_action: ensure_storage_class
+    storage_provider_tiers:
+      - "{{ _sibling_tier | combine({'name': 'preserved'}) }}"
+      - "{{ _sibling_tier }}"
+    _preserved: "netapp-{{ _t_assignment_key }}-{{ ('preserved' | hash('sha256'))[:16] }}"
+    _sibling: "netapp-{{ _t_assignment_key }}-{{ (_sibling_tier.name | hash('sha256'))[:16] }}"
+    _names: "{{ [_preserved, _sibling] }}"
+    _fixture_definition:
+      apiVersion: storage.k8s.io/v1
+      kind: StorageClass
+      metadata:
+        name: "{{ _preserved }}"
+      provisioner: csi.trident.netapp.io
+      parameters:
+        selector: tier=legacy
+        csi.storage.k8s.io/fstype: xfs
+      reclaimPolicy: Retain
+      volumeBindingMode: WaitForFirstConsumer
+  block:
+    - name: Check mixed and all-present tiers with a claim referencing the seeded class
+      block:
+        - name: Seed an unlabeled class with different routing and filesystem parameters
+          kubernetes.core.k8s:
+            state: present
+            definition: "{{ _fixture_definition }}"
+          register: _preserved_sc
+
+        - name: Create a PVC that references the seeded class
+          kubernetes.core.k8s:
+            state: present
+            definition:
+              apiVersion: v1
+              kind: PersistentVolumeClaim
+              metadata:
+                name: "{{ _preserved }}-claim"
+                namespace: default
+              spec:
+                storageClassName: "{{ _preserved }}"
+                accessModes: [ReadWriteOnce]
+                resources:
+                  requests:
+                    storage: 1Gi
+          register: _fixture_claim
+
+        - name: Read the sibling before provisioning
+          kubernetes.core.k8s_info:
+            api_version: storage.k8s.io/v1
+            kind: StorageClass
+            name: "{{ _sibling }}"
+          register: _sibling_before
+
+        - name: Ensure the mixed set of classes
+          ansible.builtin.include_tasks: dispatch.yaml
+
+        - name: Read the preserved and newly provisioned classes
+          kubernetes.core.k8s_info:
+            api_version: storage.k8s.io/v1
+            kind: StorageClass
+            name: "{{ item }}"
+          loop: "{{ _names }}"
+          register: _mixed_classes
+
+        - name: Check the complete manifests including labels, UIDs and resourceVersions
+          ansible.builtin.assert:
+            that:
+              - _preserved_sc.result.metadata.labels | default({}) == {}
+              - _mixed_classes.results[0].resources == [_preserved_sc.result]
+              - _sibling_before.resources | length == 0
+              - _mixed_classes.results[1].resources | length == 1
+              - _mixed_classes.results[1].resources[0].metadata.labels['osac.openshift.io/storage-tier'] == _sibling_tier.name
+              - storage_provider_storage_class_names | map(attribute='name') | list == _names
+
+        - name: Ensure the same tiers with every name already present
+          ansible.builtin.include_tasks: dispatch.yaml
+
+        - name: Read all classes after the all-present run
+          kubernetes.core.k8s_info:
+            api_version: storage.k8s.io/v1
+            kind: StorageClass
+            name: "{{ item }}"
+          loop: "{{ _names }}"
+          register: _present_classes
+
+        - name: Read the existing claim after both runs
+          kubernetes.core.k8s_info:
+            api_version: v1
+            kind: PersistentVolumeClaim
+            name: "{{ _preserved }}-claim"
+            namespace: default
+          register: _claim_after
+
+        - name: Check that the all-present run only read the classes and preserved the claim
+          ansible.builtin.assert:
+            that:
+              - _present_classes.results | map(attribute='resources') | list == _mixed_classes.results | map(attribute='resources') | list
+              - _claim_after.resources[0].metadata.uid == _fixture_claim.result.metadata.uid
+              - _claim_after.resources[0].spec.storageClassName == _preserved
+              - storage_provider_storage_class_names | map(attribute='name') | list == _names
+      always:
+        - name: Remove the test claim before the teardown cases
+          kubernetes.core.k8s:
+            state: absent
+            api_version: v1
+            kind: PersistentVolumeClaim
+            namespace: default
+            name: "{{ _preserved }}-claim"
+            wait: true
+
+        - name: Remove the seeded class
+          kubernetes.core.k8s:
+            state: absent
+            api_version: storage.k8s.io/v1
+            kind: StorageClass
+            name: "{{ _preserved }}"
+            wait: true
+
+    - name: Require the final lookup to detect the removed class before publishing names
+      block:
+        - name: Dispatch with the initial lookup taken from before fixture cleanup
+          ansible.builtin.include_tasks: dispatch.yaml
+          vars:
+            _netapp_initial_sc: "{{ _present_classes }}"
+
+        - name: Reject success with a missing class
+          ansible.builtin.fail:
+            msg: Ensure returned a class that the fixture removed.
+      rescue:
+        - name: Check that the failure names the missing class and leaves the output empty
+          ansible.builtin.assert:
+            that:
+              - "ansible_failed_result.msg == 'NetApp StorageClasses missing at completion: ' ~ _preserved"
+              - storage_provider_storage_class_names == []

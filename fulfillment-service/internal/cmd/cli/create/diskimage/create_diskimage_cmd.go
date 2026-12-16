@@ -15,6 +15,7 @@ package diskimage
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/proto"
@@ -97,6 +98,12 @@ func Cmd() *cobra.Command {
 		false,
 		uefiSecureBootCompatibleFlagHelp,
 	)
+	flags.Int32Var(
+		&runner.minimumBootVolumeSizeGiB,
+		"minimum-boot-volume-size-gib",
+		0,
+		minimumBootVolumeSizeFlagHelp,
+	)
 	return result
 }
 
@@ -109,6 +116,7 @@ type runnerContext struct {
 	guestOsFamily            string
 	architecture             []string
 	uefiSecureBootCompatible bool
+	minimumBootVolumeSizeGiB int32
 }
 
 func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
@@ -134,6 +142,14 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	sourceType, err := fieldutil.ParseEnum(c.sourceType, sourceTypeMap, "source-type")
 	if err != nil {
 		return err
+	}
+	if strings.TrimSpace(c.sha256Digest) == "" {
+		if cmd.Flags().Changed("sha256-digest") {
+			return fmt.Errorf("--sha256-digest must not be empty")
+		}
+		if sourceType == publicv1.SourceType_SOURCE_TYPE_HTTP_URL {
+			return fmt.Errorf("--sha256-digest is required for http-url images")
+		}
 	}
 	guestOsFamily, err := fieldutil.ParseEnum(c.guestOsFamily, guestOsFamilyMap, "guest-os-family")
 	if err != nil {
@@ -167,6 +183,9 @@ func (c *runnerContext) run(cmd *cobra.Command, args []string) error {
 	}
 	if cmd.Flags().Changed("uefi-secure-boot-compatible") {
 		spec.UefiSecureBootCompatible = proto.Bool(c.uefiSecureBootCompatible)
+	}
+	if cmd.Flags().Changed("minimum-boot-volume-size-gib") {
+		spec.MinimumBootVolumeSizeGib = proto.Int32(c.minimumBootVolumeSizeGiB)
 	}
 
 	diskImage := publicv1.DiskImage_builder{
@@ -246,4 +265,8 @@ _ARCHITECTURE_ - CPU architecture supported by this disk image. Repeatable. Vali
 const uefiSecureBootCompatibleFlagHelp = `
 _[BOOLEAN]_ - Whether this disk image is compatible with UEFI Secure Boot. When omitted no
 declaration is created and the image is interpreted as incompatible.
+`
+
+const minimumBootVolumeSizeFlagHelp = `
+_INTEGER_ - Optional minimum boot-volume size in GiB. Must be positive and is immutable after creation.
 `

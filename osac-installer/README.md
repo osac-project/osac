@@ -188,6 +188,7 @@ make install-osac  PLATFORM=openshift PROFILE=<profile> NS=<namespace>   # OSAC 
 | Variable | Description |
 | ---------- | ------------- |
 | `PLATFORM` | `kind` or `openshift` (required) |
+| `INGRESS_DRIVER` | Ingress driver for the `osac` release: `envoy` (default, bundled proxy) or `gatewayapi` (the OpenShift CIO-managed Gateway API; OpenShift only, needs GNU Make 4.4+ and uv on this machine, and `INFRA_HELM_ARGS=--set gatewayapi.enabled=true` on `install-infra`). See the [ingress drivers guide](../docs/guides/installation/ingress-drivers.md) |
 | `PROFILE` | `dev`, `dev-full`, `vmaas-ci`, `bmaas-ci`, `caas-ci`, or `full-ci` (required; `dev-full` is kind only) |
 | `NS` | Target namespace (required) |
 | `EXTRA_HELM_ARGS` | Extra `--set`/`--set-string` args for the OSAC chart only |
@@ -578,6 +579,12 @@ evpn:
 The chart does not set `ebgp-multihop` on numbered underlay peers, so FRR uses
 single-hop BFD (UDP 3784) on those directly connected links and on unnumbered
 IPv6 link-local links. Configure the fabric side for single-hop BFD as well.
+It does set `disable-connected-check` on numbered peers. NetworkManager can add
+the uplink address with `noprefixroute` and install the prefix route itself;
+FRR then records that route as a kernel route, not a connected one, and a
+single-hop peer would wait for a connected route that never appears. With the
+check off, the kernel route resolves the peer. The TTL stays 1, so the session
+and BFD stay single-hop.
 When a BFD profile is set and `evpn.bgp.waitForEstablished` is true (the
 default), the configure-EVPN hook waits for `bfdStatus: Up` in addition to
 `bgpStatus: Established`.
@@ -603,7 +610,10 @@ the `osac` and `osac-devstack` releases plus `scripts/dev-full/`:
   unless a locally built image with that tag has been loaded into Kind.
 - **OSAC UI** — deployed by the tracked `osac-ui` chart dependency in the
   `osac-devstack` release; the release adds a Kind-only Gateway API `HTTPRoute`
-  to the shared Envoy Gateway and disables the OpenShift Route.
+  to the shared Envoy Gateway and disables the OpenShift Route. (This devstack
+  Envoy Gateway is a Kind-only development dependency, separate from the
+  `ingress.driver` choice for the `osac` release — see the
+  [ingress drivers guide](../docs/guides/installation/ingress-drivers.md).)
 - **Seeded catalog** — a `fedora` disk image, `u1-small/medium/large` instance types,
   the `osac.templates.ocp_virt_vm` template, and a `linux-vm` catalog item (shared/global
   objects; networking is per-tenant and auto-provisioned, see below)

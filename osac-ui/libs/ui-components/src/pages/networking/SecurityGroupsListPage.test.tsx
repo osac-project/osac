@@ -218,6 +218,22 @@ describe('SecurityGroupsListPage', () => {
     expect(screen.getByRole('link', { name: 'sg-web' })).toBeInTheDocument();
   });
 
+  it('describes a disabled Delete for a system-managed row', async () => {
+    const defaultGroup = {
+      ...mockSecurityGroups[0],
+      id: 'sg-default',
+      metadata: { name: 'sg-default', labels: { 'osac.openshift.io/default': 'true' } },
+    } as unknown as SecurityGroup;
+    const { user } = renderPage({ securityGroups: [defaultGroup] });
+
+    await screen.findByRole('link', { name: 'sg-default' });
+    await user.click(screen.getByRole('button', { name: /Actions for sg-default/ }));
+
+    const deleteItem = await screen.findByRole('menuitem', { name: /Delete/ });
+    expect(deleteItem).toHaveAttribute('aria-disabled', 'true');
+    expect(deleteItem).toHaveTextContent('System managed');
+  });
+
   it('opens the create page when Create is clicked', async () => {
     const { user } = renderPage();
 

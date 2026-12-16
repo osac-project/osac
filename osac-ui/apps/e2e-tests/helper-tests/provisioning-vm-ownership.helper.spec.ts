@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
 
 import {
   type ProvisioningVmOwnership,
@@ -17,26 +18,44 @@ const listPage = (body: string): string => `
   ${body}
 `;
 
-const vmTable = (withVm: boolean, href = '/vms/vm-1'): string => `
-  <table role="grid" aria-label="Virtual machines"><tbody>
-    ${withVm ? `<tr><td data-label="Name"><a href="${href}">test-vm</a></td></tr>` : ''}
-  </tbody></table>
+const emptyList = '<h2>No virtual machines found</h2>';
+
+const detailsPage = (name: string, extra = ''): string => `
+  <h1 class="pf-v6-c-title">${name}</h1>
+  ${extra}
 `;
 
+/** The mock CLI only scripts the tenant and VM name used below. */
 const ownership: ProvisioningVmOwnership = {
-  tenantName: 'tenant-test',
+  tenantName: 'test-tenant',
   vmName: 'test-vm',
   vmId: 'this-run-id',
   createdAt: '2026-12-16T00:00:00.000Z',
 };
 
+const inheritedCliPath = process.env.OSAC_CLI_PATH;
+const inheritedCliConfig = process.env.OSAC_CLI_CONFIG;
+
 test.beforeEach(async () => {
-  delete process.env.OSAC_E2E_INSTANCE;
+  delete process.env.OSAC_CLI_CONFIG;
+  delete process.env.OSAC_CLI_TEST_OUTPUT;
+  delete process.env.OSAC_CLI_TEST_FAIL;
+  process.env.OSAC_CLI_PATH = fileURLToPath(new URL('./mock-osac.sh', import.meta.url));
   await removeProvisioningVmOwnership();
 });
 
 test.afterEach(async () => {
   await removeProvisioningVmOwnership();
+  if (inheritedCliPath === undefined) {
+    delete process.env.OSAC_CLI_PATH;
+  } else {
+    process.env.OSAC_CLI_PATH = inheritedCliPath;
+  }
+  if (inheritedCliConfig !== undefined) {
+    process.env.OSAC_CLI_CONFIG = inheritedCliConfig;
+  }
+  delete process.env.OSAC_CLI_TEST_OUTPUT;
+  delete process.env.OSAC_CLI_TEST_FAIL;
 });
 
 test('records and clears the instance the run created', async () => {
@@ -56,75 +75,84 @@ test('does nothing when this run recorded no instance', async ({ page }) => {
   let requests = 0;
   await page.route('**/vms**', (route) => {
     requests += 1;
-    return route.fulfill({ body: listPage(vmTable(true)), contentType: 'text/html' });
+    return route.fulfill({ body: listPage(emptyList), contentType: 'text/html' });
   });
 
   expect(await deleteRecordedProvisioningVm(page, undefined, flow)).toBe('unrecorded');
   expect(requests).toBe(0);
 });
 
+test('reports absence without opening the VM page when the API has no instance', async ({
+  page,
+}) => {
+  process.env.OSAC_CLI_TEST_FAIL = '1';
+  let requests = 0;
+  await page.route('**/vms**', (route) => {
+    requests += 1;
+    return route.fulfill({ body: listPage(emptyList), contentType: 'text/html' });
+  });
+
+  await writeProvisioningVmOwnership(ownership);
+  expect(await deleteRecordedProvisioningVm(page, ownership, flow)).toBe('absent');
+  expect(requests).toBe(0);
+  expect(await readProvisioningVmOwnership()).toBeUndefined();
+});
+
 test('leaves a same-named VM from another run alone', async ({ page }) => {
   test.setTimeout(20_000);
-  await page.route('**/vms?*', (route) =>
-    route.fulfill({ body: listPage(vmTable(true)), contentType: 'text/html' }),
-  );
-  await page.route('**/vms', (route) =>
-    route.fulfill({ body: listPage(vmTable(true)), contentType: 'text/html' }),
-  );
-  // The details route carries a different instance ID than the recorded one.
-  await page.route('**/vms/vm-1', (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: `<h1 class="pf-v6-c-title">test-vm</h1>
-        <button onclick="window.deleted = (window.deleted ?? 0) + 1">Delete</button>`,
-    }),
-  );
-  const deleted = () =>
-    page.evaluate(() => (window as unknown as Record<string, number>).deleted ?? 0);
+  process.env.OSAC_CLI_TEST_OUTPUT = JSON.stringify({ id: 'another-run-id' });
+  let pageLoads = 0;
+  await page.route('**/vms**', (route) => {
+    pageLoads += 1;
+    return route.fulfill({ body: listPage(emptyList), contentType: 'text/html' });
+  });
 
   await writeProvisioningVmOwnership(ownership);
   expect(await deleteRecordedProvisioningVm(page, ownership, flow)).toBe('foreign');
-  expect(await deleted()).toBe(0);
-  // The stale record is cleared so a later run cannot inherit it.
+  // The VM is never opened, so no delete action can be attempted.
+  expect(pageLoads).toBe(0);
   expect(await readProvisioningVmOwnership()).toBeUndefined();
+});
+
+test('keeps the record when the instance cannot be opened by ID', async ({ page }) => {
+  test.setTimeout(30_000);
+  process.env.OSAC_CLI_TEST_OUTPUT = JSON.stringify({ id: 'this-run-id' });
+  // The API reports the instance, but the details route renders something else.
+  await page.route('**/vms/this-run-id', (route) =>
+    route.fulfill({ body: detailsPage('other-vm'), contentType: 'text/html' }),
+  );
+
+  await writeProvisioningVmOwnership(ownership);
+  expect(await deleteRecordedProvisioningVm(page, ownership, flow)).toBe('unverified');
+  expect(await readProvisioningVmOwnership()).toEqual(ownership);
 });
 
 test('deletes the instance this run recorded', async ({ page }) => {
   test.setTimeout(30_000);
-  let listLoads = 0;
-  await page.route('**/vms?*', (route) => {
-    listLoads += 1;
-    return route.fulfill({
-      body: listPage(
-        listLoads <= 1 ? vmTable(true, '/vms/this-run-id') : '<h2>No virtual machines found</h2>',
-      ),
-      contentType: 'text/html',
-    });
-  });
-  await page.route('**/vms', (route) =>
-    route.fulfill({ body: listPage(vmTable(true)), contentType: 'text/html' }),
-  );
-  // The details route carries the recorded instance ID, so cleanup may proceed.
+  process.env.OSAC_CLI_TEST_OUTPUT = JSON.stringify({ id: 'this-run-id' });
   await page.route('**/vms/this-run-id', (route) =>
     route.fulfill({
       contentType: 'text/html',
-      body: `<h1 class="pf-v6-c-title">test-vm</h1>
-        <button onclick="document.getElementById('confirm').hidden = false">Delete</button>
-        <div id="confirm" role="dialog" aria-labelledby="delete-confirm-title" hidden>
-          <h2 id="delete-confirm-title">Delete test-vm?</h2>
-          <p>This permanently deletes the compute instance. This action cannot be undone.</p>
-          <button onclick="location.assign('/vms?project=')">Delete</button>
-        </div>`,
+      body: detailsPage(
+        'test-vm',
+        `<button onclick="document.getElementById('confirm').hidden = false">Delete</button>
+         <div id="confirm" role="dialog" aria-labelledby="delete-confirm-title" hidden>
+           <h2 id="delete-confirm-title">Delete test-vm?</h2>
+           <p>This permanently deletes the compute instance. This action cannot be undone.</p>
+           <button onclick="location.assign('/vms?project=')">Delete</button>
+         </div>`,
+      ),
     }),
   );
-  await page.route('**/vms/vm-1', (route) =>
-    route.fulfill({
-      contentType: 'text/html',
-      body: '<h1 class="pf-v6-c-title">test-vm</h1>',
-    }),
-  );
+  // The list is visited only after the delete is accepted, so from then on the
+  // API no longer returns the instance.
+  await page.route('**/vms?*', (route) => {
+    process.env.OSAC_CLI_TEST_FAIL = '1';
+    return route.fulfill({ body: listPage(emptyList), contentType: 'text/html' });
+  });
 
   await writeProvisioningVmOwnership(ownership);
+
   expect(await deleteRecordedProvisioningVm(page, ownership, flow)).toBe('deleted');
   expect(await readProvisioningVmOwnership()).toBeUndefined();
 });

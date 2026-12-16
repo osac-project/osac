@@ -3,13 +3,15 @@ import { readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import {
+  expectComputeInstanceAbsentByName,
+  findComputeInstanceIdByName,
+} from '../../../../libs/osac-cli/src/compute_instance';
 import { logProgress } from '../../../../libs/test-utils/src/general/test_progress';
 import {
   deleteVmIfPresent,
   expectVmDetailsPage,
-  getVmDetailsId,
-  listVmNames,
-  openVmDetailsPage,
+  isVmDeleting,
 } from '../../../../libs/test-utils/src/vms.page';
 
 /**
@@ -27,7 +29,12 @@ export interface ProvisioningVmOwnership {
   createdAt: string;
 }
 
-export type ProvisioningVmCleanupOutcome = 'deleted' | 'absent' | 'unrecorded' | 'foreign';
+export type ProvisioningVmCleanupOutcome =
+  | 'deleted'
+  | 'absent'
+  | 'unrecorded'
+  | 'foreign'
+  | 'unverified';
 
 const testInstance = process.env.OSAC_E2E_INSTANCE ?? '1';
 if (!/^[0-9]+$/.test(testInstance)) {
@@ -88,12 +95,25 @@ export const isOwnedProvisioningVm = (
   found: { id: string },
 ): boolean => ownership.vmId === found.id;
 
+const detailsPageShowsVm = async (
+  page: Page,
+  ownership: ProvisioningVmOwnership,
+): Promise<boolean> => {
+  try {
+    await expectVmDetailsPage(page, ownership.vmName, 10_000);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Delete the VM this run recorded, and only that VM.
  *
  * Teardown runs even when a prerequisite failed and the spec never started, so
- * a same-named instance from another run must be left alone. The absence check
- * still cleans up an instance created by an attempt that timed out later.
+ * a same-named instance from another run must be left alone. The tenant VM list
+ * shows one page only, so presence is decided through the API and the instance
+ * is opened by its own ID rather than by name.
  */
 export const deleteRecordedProvisioningVm = async (
   page: Page,
@@ -105,28 +125,36 @@ export const deleteRecordedProvisioningVm = async (
     return 'unrecorded';
   }
 
-  // Clear URL filters and the persisted project selection before discovery.
-  await page.goto('/vms?project=', { waitUntil: 'domcontentloaded' });
-  const names = await listVmNames(page);
-  if (!names.includes(ownership.vmName)) {
-    logProgress(flow, `VM "${ownership.vmName}" is already absent.`);
+  const { tenantName, vmName, vmId } = ownership;
+  const listedId = await findComputeInstanceIdByName(tenantName, vmName);
+  if (listedId === undefined) {
+    logProgress(flow, `VM "${vmName}" is already absent.`);
     await removeProvisioningVmOwnership();
     return 'absent';
   }
-
-  await openVmDetailsPage(page, ownership.vmName);
-  await expectVmDetailsPage(page, ownership.vmName);
-  const foundId = getVmDetailsId(page);
-  if (!isOwnedProvisioningVm(ownership, { id: foundId })) {
+  if (!isOwnedProvisioningVm(ownership, { id: listedId })) {
     logProgress(
       flow,
-      `Leaving VM "${ownership.vmName}" alone: the tenant holds instance ${foundId}, but this run created ${ownership.vmId}.`,
+      `Leaving VM "${vmName}" alone: the tenant holds instance ${listedId}, but this run created ${vmId}.`,
     );
     await removeProvisioningVmOwnership();
     return 'foreign';
   }
 
-  await deleteVmIfPresent(page, ownership.vmName);
+  // Discover this exact instance by ID; a name lookup or list page could resolve
+  // to a different run's VM or miss one beyond the first page.
+  await page.goto(`/vms/${encodeURIComponent(vmId)}`, { waitUntil: 'domcontentloaded' });
+  if (!(await detailsPageShowsVm(page, ownership))) {
+    logProgress(flow, `Could not open instance ${vmId} by ID; keeping the record for a retry.`);
+    return 'unverified';
+  }
+
+  if (!(await isVmDeleting(page))) {
+    await deleteVmIfPresent(page, vmName);
+  }
+  // The deletion is asynchronous, so confirm through the API before dropping the
+  // record; the UI list is paginated and cannot prove absence on its own.
+  await expectComputeInstanceAbsentByName(tenantName, vmName);
   await removeProvisioningVmOwnership();
   return 'deleted';
 };

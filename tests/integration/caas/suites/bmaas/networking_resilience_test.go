@@ -197,7 +197,7 @@ var _ = Describe("Standalone BMaaS networking resilience", func() {
 			g.Expect(networkReady.GetReason()).To(Equal("ProvisioningDisabled"))
 		}).WithContext(ctx).WithPolling(time.Second).WithTimeout(5 * time.Minute).Should(Succeed())
 
-		Eventually(func(g Gomega) {
+		Consistently(func(g Gomega) {
 			attachment, findErr := fixtures.FindNetworkAttachmentForBMI(ctx, environment, bmi.GetId())
 			g.Expect(findErr).NotTo(HaveOccurred())
 			g.Expect(attachment).To(BeNil(), "disabled provisioning must not create a NetworkAttachment")

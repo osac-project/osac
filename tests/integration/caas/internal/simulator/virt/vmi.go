@@ -23,7 +23,6 @@ const (
 	computeInstanceIDLabel = "osac.openshift.io/compute-instance-id"
 	computeInstanceUUID    = "osac.openshift.io/computeinstance-uuid"
 	subnetUUIDLabel        = "osac.openshift.io/subnet-uuid"
-	networkNamespace       = "osac-networking"
 	tenantInterface        = "tenant"
 )
 
@@ -31,6 +30,7 @@ const (
 type VirtualMachineReconciler struct {
 	Client    client.Client
 	APIReader client.Reader
+	Namespace string
 }
 
 // SetupWithManager watches VirtualMachine objects cluster-wide.
@@ -108,7 +108,7 @@ func (r *VirtualMachineReconciler) overlayAddress(ctx context.Context, vm *kubev
 
 	var subnets SubnetList
 
-	if err := r.APIReader.List(ctx, &subnets, client.InNamespace(networkNamespace), client.MatchingLabels{
+	if err := r.APIReader.List(ctx, &subnets, client.InNamespace(r.Namespace), client.MatchingLabels{
 		subnetUUIDLabel: attachments[0].SubnetRef,
 	}); err != nil {
 		return "", err

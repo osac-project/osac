@@ -51,7 +51,10 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	tool = fixtures.OpenFulfillment(ctx, environment)
 	tenantID = fixtures.Tenant(ctx, tool)
 
-	vmaasSupported = fixtures.SupportsVMaaSConsumer(class, executions)
+	supported, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, class, executions)
+	Expect(supportErr).NotTo(HaveOccurred())
+
+	vmaasSupported = supported
 	if vmaasSupported {
 		By("preparing reusable ComputeInstance catalog entries")
 
@@ -84,7 +87,9 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 
 		tool = fixtures.OpenFulfillment(ctx, environment)
 
-		Expect(fixtures.SupportsVMaaSConsumer(class, executions)).To(Equal(vmaasSupported),
+		supported, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, class, executions)
+		Expect(supportErr).NotTo(HaveOccurred())
+		Expect(supported).To(Equal(vmaasSupported),
 			"all suite processes must select the same VMaaS profile")
 
 		if vmaasSupported {

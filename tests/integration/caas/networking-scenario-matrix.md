@@ -28,8 +28,8 @@ make -C tests/integration/caas run EXTRA_VALUES=values/networking/agentless-net.
 | `bmaas-standalone-lifecycle` | bmaas | `netris` | success | apply/delete NetworkAttachment and DHCP lease | implemented; Netris CI coverage |
 | `bmaas-agentless-lifecycle` | bmaas | `agentless-net` | success | AgentlessNet attachment + fixture switch state | implemented; AgentlessNet CI coverage |
 | `bmaas-networking-disabled` | bmaas | `networking-disabled` | success | no manager jobs / ProvisioningDisabled | implemented; default CaaS CI coverage |
-| `vmaas-lifecycle` | vmaas | `netris` | success | K8s+Fabric NetworkAttachment with thin virt stub; delete is observed through teardown | implemented; tenant StorageClass mapping blocks NETWORK_READY (not waived or selected) |
-| `cross-service-isolation` | shared | `netris` | success | concurrent BMI + ComputeInstance | implemented; Kind StorageClass mapping blocks VMaaS (not waived or selected) |
+| `vmaas-lifecycle` | vmaas | `netris` | success | K8s+Fabric NetworkAttachment with thin virt stub; delete is observed through teardown | gated until the tenant StorageClass mapping for `caas-it-compute-tier` exists |
+| `cross-service-isolation` | shared | `netris` | success | concurrent BMI + ComputeInstance | gated until the tenant StorageClass mapping for `caas-it-compute-tier` exists |
 
 ## Entrypoint coverage (OSAC-7927 inventory)
 
@@ -55,13 +55,11 @@ CUDN EVPN Kubernetes tasks (when the profile selects `cudn_evpn`):
 
 ### Blocking gaps (not waived)
 
-- Kind VMaaS `NETWORK_READY` may Fail until tenant StorageClass mapping exists
-  for requested tiers; the thin virt stub is present and must not be counted as
-  a pass when storage blocks address discovery.
+- Kind VMaaS and cross-service specs skip until the tenant has a resolved
+  `caas-it-compute-tier` StorageClass mapping; the thin virt stub is present and
+  must not be counted as a pass when storage blocks address discovery.
 - Rejected VMaaS manager combinations are outside the current consumer runner;
   the full profile matrix remains tracked by OSAC-7927.
-- The cross-service scenario remains unselected until tenant StorageClass
-  mapping supports the VMaaS NETWORK_READY path.
 
 ## Boundaries
 

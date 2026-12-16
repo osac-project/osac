@@ -15,7 +15,6 @@ import (
 	hivev1 "github.com/openshift/hive/apis/hive/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -27,8 +26,8 @@ import (
 // discoveryPullSecret supplies a valid native authentication input without live credentials.
 func discoveryPullSecret(namespace string) *corev1.Secret {
 	return &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "pull-secret"},
-		Type:       corev1.SecretTypeDockerConfigJson,
+		Namespace: namespace, Name: "pull-secret",
+		Type: corev1.SecretTypeDockerConfigJson,
 		Data: map[string][]byte{
 			corev1.DockerConfigJsonKey: []byte(`{"auths":{"example.invalid":{"auth":"dGVzdDp0ZXN0"}}}`),
 		},
@@ -48,7 +47,7 @@ type registrationInputCase struct {
 
 var _ = Describe("InfraEnv discovery publication", func() {
 	DescribeTable("validates native inputs before waiting for an artifact URL", func(ctx SpecContext, valid bool) {
-		infra := &assistedv1.InfraEnv{ObjectMeta: metav1.ObjectMeta{Namespace: "agents", Name: "discovery", UID: "original"}}
+		infra := &assistedv1.InfraEnv{Namespace: "agents", Name: "discovery", UID: "original"}
 		if valid {
 			infra.Spec.PullSecretRef = &corev1.LocalObjectReference{Name: "pull-secret"}
 		}
@@ -101,8 +100,8 @@ var _ = Describe("InfraEnv discovery publication", func() {
 			installation.Spec.IgnitionEndpoint = inputs.ignition
 			installation.Status.Conditions = inputs.conditions
 			image := &hivev1.ClusterImageSet{
-				ObjectMeta: metav1.ObjectMeta{Name: "release"},
-				Spec:       hivev1.ClusterImageSetSpec{ReleaseImage: inputs.releaseImage},
+				Name: "release",
+				Spec: hivev1.ClusterImageSetSpec{ReleaseImage: inputs.releaseImage},
 			}
 			Expect(c.Create(ctx, image)).To(Succeed())
 			Expect(c.Update(ctx, deployment)).To(Succeed())
@@ -189,10 +188,8 @@ var _ = Describe("InfraEnv discovery publication", func() {
 
 	BeforeEach(func() {
 		infra = &assistedv1.InfraEnv{
-			ObjectMeta: metav1.ObjectMeta{
-				Namespace: "agents", Name: "discovery", UID: "original",
-				Finalizers: []string{"foreign.example/cleanup"}, Annotations: map[string]string{"retained": "yes"},
-			},
+			Namespace: "agents", Name: "discovery", UID: "original",
+			Finalizers: []string{"foreign.example/cleanup"}, Annotations: map[string]string{"retained": "yes"},
 			Spec: assistedv1.InfraEnvSpec{PullSecretRef: &corev1.LocalObjectReference{Name: "pull-secret"}},
 		}
 		infra.Status.BootArtifacts.InitrdURL = "https://example.invalid/initrd"
@@ -299,7 +296,7 @@ var _ = Describe("InfraEnv discovery publication", func() {
 		Expect(condition.Reason).To(Equal(assistedv1.MissingClusterDeploymentReason))
 		Expect(infra.Status.BootArtifacts.DiscoveryIgnitionURL).To(BeEmpty())
 
-		deployment := &hivev1.ClusterDeployment{ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "deployment"}}
+		deployment := &hivev1.ClusterDeployment{Namespace: "cp", Name: "deployment"}
 		Expect(c.Create(ctx, deployment)).To(Succeed())
 		_, err = r.Reconcile(ctx, request)
 		Expect(err).To(HaveOccurred(), "an empty deployment cannot register a backend cluster")
@@ -317,8 +314,8 @@ var _ = Describe("InfraEnv discovery publication", func() {
 		Expect(result.RequeueAfter).NotTo(BeZero())
 
 		installation := &installv1.AgentClusterInstall{
-			ObjectMeta: metav1.ObjectMeta{Namespace: deployment.Namespace, Name: "installation"},
-			Spec:       installv1.AgentClusterInstallSpec{ClusterDeploymentRef: corev1.LocalObjectReference{Name: "other"}},
+			Namespace: deployment.Namespace, Name: "installation",
+			Spec: installv1.AgentClusterInstallSpec{ClusterDeploymentRef: corev1.LocalObjectReference{Name: "other"}},
 		}
 		Expect(c.Create(ctx, installation)).To(Succeed())
 		_, err = r.Reconcile(ctx, request)
@@ -335,14 +332,14 @@ var _ = Describe("InfraEnv discovery publication", func() {
 		By("following the deleted deployment's exact reference within the served namespaces")
 
 		otherDeployment := &assistedv1.InfraEnv{
-			ObjectMeta: metav1.ObjectMeta{Namespace: infra.Namespace, Name: "other-deployment"},
+			Namespace: infra.Namespace, Name: "other-deployment",
 			Spec: assistedv1.InfraEnvSpec{
 				ClusterRef: &assistedv1.ClusterReference{Namespace: "elsewhere", Name: deployment.Name},
 			},
 		}
 		outOfScope := &assistedv1.InfraEnv{
-			ObjectMeta: metav1.ObjectMeta{Namespace: "outside", Name: infra.Name},
-			Spec:       assistedv1.InfraEnvSpec{ClusterRef: infra.Spec.ClusterRef.DeepCopy()},
+			Namespace: "outside", Name: infra.Name,
+			Spec: assistedv1.InfraEnvSpec{ClusterRef: infra.Spec.ClusterRef.DeepCopy()},
 		}
 
 		Expect(c.Create(ctx, otherDeployment)).To(Succeed())
@@ -376,7 +373,7 @@ var _ = Describe("InfraEnv discovery publication", func() {
 			infra.Spec.ClusterRef = &assistedv1.ClusterReference{Namespace: "cp", Name: "deployment"}
 			infra.Status.BootArtifacts.DiscoveryIgnitionURL = "http://ignition.release.svc/previous.json"
 			deployment := &hivev1.ClusterDeployment{
-				ObjectMeta: metav1.ObjectMeta{Namespace: "cp", Name: "deployment"},
+				Namespace: "cp", Name: "deployment",
 				Spec: hivev1.ClusterDeploymentSpec{
 					Installed: true,
 					ClusterInstallRef: &hivev1.ClusterInstallLocalReference{
@@ -385,7 +382,7 @@ var _ = Describe("InfraEnv discovery publication", func() {
 				},
 			}
 			installation := &installv1.AgentClusterInstall{
-				ObjectMeta: metav1.ObjectMeta{Namespace: deployment.Namespace, Name: "installation"},
+				Namespace: deployment.Namespace, Name: "installation",
 				Spec: installv1.AgentClusterInstallSpec{
 					ClusterDeploymentRef: corev1.LocalObjectReference{Name: deployment.Name},
 				},

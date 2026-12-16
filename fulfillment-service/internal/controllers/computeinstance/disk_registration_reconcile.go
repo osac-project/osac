@@ -66,9 +66,8 @@ func ReconcileDiskRegistrations(
 		return err
 	}
 
-	t := &task{r: &function{computeInstancesClient: computeInstancesClient}, computeInstance: current}
 	if !current.GetMetadata().HasDeletionTimestamp() {
-		_, conflict, persistErr := t.persistDiskRegistrationIntents(ctx, current, prepared)
+		conflict, persistErr := persistDiskRegistrationIntents(ctx, computeInstancesClient, current, prepared)
 		if persistErr != nil {
 			return persistErr
 		}
@@ -122,9 +121,6 @@ func reconcileDiskRegistrationCandidate(
 	}
 	registration := registrations[diskKey]
 	if volume, exists := volumes[diskKey]; exists {
-		if volume.GetVolumeId() == "" {
-			return fmt.Errorf("ComputeInstance '%s' disk '%s' has an empty persisted Volume ID", computeInstanceID, diskKey)
-		}
 		if !current.GetMetadata().HasDeletionTimestamp() &&
 			(registration == nil || registration.GetState() != privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED) {
 			return persistDiskRegistrationResolution(ctx, computeInstancesClient,
@@ -441,7 +437,7 @@ func persistDiskRegistrationResolution(
 		return err
 	}
 	existing := volumeByKey[diskKey]
-	if existing.GetStorageClass() == "" || existing.GetProvisioner() == "" || computeInstanceUsesCSIDisk(existing) {
+	if existing == nil || computeInstanceUsesCSIDisk(existing) {
 		return fmt.Errorf("ComputeInstance '%s' disk '%s' has no resolved direct-driver route", current.GetId(), diskKey)
 	}
 	if existing.GetVolumeId() != "" && existing.GetVolumeId() != volumeID {
@@ -580,7 +576,7 @@ func diskRegistrationsComplete(instance *privatev1.ComputeInstance, prepared []p
 		registration := registrations[candidate.diskKey]
 		volume := volumes[candidate.diskKey]
 		if registration == nil || registration.GetState() != privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED ||
-			volume == nil || volume.GetVolumeId() == "" {
+			volume == nil {
 			return false, nil
 		}
 	}
@@ -611,11 +607,11 @@ func diskRegistrationProgress(instance *privatev1.ComputeInstance) (bool, string
 	for _, candidate := range prepared {
 		registration := registrations[candidate.diskKey]
 		volume := volumes[candidate.diskKey]
-		if volume != nil && volume.GetVolumeId() != "" {
+		if volume != nil {
 			resolved++
 		}
 		if registration != nil && registration.GetState() == privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED &&
-			volume != nil && volume.GetVolumeId() != "" {
+			volume != nil {
 			continue
 		}
 		blockers = append(blockers, candidate.diskKey)

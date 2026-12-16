@@ -152,9 +152,14 @@ func syncComputeInstanceVolumes(obj *ckv1alpha1.ComputeInstance, remote *private
 	registrationReady := obj.IsStatusConditionTrue(ckv1alpha1.ComputeInstanceConditionDiskRegistrationReady)
 	for _, disk := range obj.Status.Volumes {
 		key := disk.DiskKey
+		if disk.StorageClass == "" || disk.Provisioner == "" {
+			return fmt.Errorf("disk %q requires a StorageClass and provisioner", key)
+		}
 		volume := byKey[key]
 		if volume == nil {
-			volume = privatev1.ComputeInstanceVolume_builder{DiskKey: key}.Build()
+			volume = privatev1.ComputeInstanceVolume_builder{
+				DiskKey: key, StorageClass: disk.StorageClass, Provisioner: disk.Provisioner,
+			}.Build()
 			volumes = append(volumes, volume)
 		}
 		if err := syncComputeInstanceVolume(volume, disk, registrationReady, volumeOwners); err != nil {
@@ -168,8 +173,7 @@ func syncComputeInstanceVolumes(obj *ckv1alpha1.ComputeInstance, remote *private
 func syncComputeInstanceVolume(volume *privatev1.ComputeInstanceVolume, disk ckv1alpha1.ComputeInstanceVolumeStatus,
 	registrationReady bool, volumeOwners map[string]string) error {
 	key := disk.DiskKey
-	if (volume.GetStorageClass() != "" && volume.GetStorageClass() != disk.StorageClass) ||
-		(volume.GetProvisioner() != "" && volume.GetProvisioner() != disk.Provisioner) {
+	if volume.GetStorageClass() != disk.StorageClass || volume.GetProvisioner() != disk.Provisioner {
 		return fmt.Errorf("disk %q already has a different StorageClass or provisioner", key)
 	}
 	if id := disk.VolumeID; id != "" {
@@ -185,8 +189,6 @@ func syncComputeInstanceVolume(volume *privatev1.ComputeInstanceVolume, disk ckv
 		volume.SetVolumeId(id)
 		volumeOwners[id] = key
 	}
-	volume.SetStorageClass(disk.StorageClass)
-	volume.SetProvisioner(disk.Provisioner)
 	return nil
 }
 

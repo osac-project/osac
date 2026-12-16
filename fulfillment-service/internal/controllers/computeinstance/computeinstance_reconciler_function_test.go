@@ -1049,6 +1049,21 @@ var _ = Describe("disk registration handoff from the reconciler", func() {
 		}, computeClient, volumesClient
 	}
 
+	It("rejects a stored Volume ID with no route before projecting the ComputeInstance", func() {
+		instance := newInstance()
+		instance.GetStatus().SetVolumes([]*privatev1.ComputeInstanceVolume{
+			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-boot"}.Build(),
+		})
+		volumesClient := &registrationVolumesClient{}
+		f, _, hub := newHarness(gomock.NewController(GinkgoT()), instance, volumesClient, interceptor.Funcs{})
+		err := f.run(context.Background(), instance)
+		Expect(err).To(MatchError(ContainSubstring("StorageClass and provisioner")))
+		Expect(volumesClient.createRequests).To(BeEmpty())
+		resources := &osacv1alpha1.ComputeInstanceList{}
+		Expect(hub.List(context.Background(), resources)).To(Succeed())
+		Expect(resources.Items).To(BeEmpty())
+	})
+
 	It("publishes a mixed workload only after its resolved routes are reported and direct disks registered", func() {
 		ctrl := gomock.NewController(GinkgoT())
 		instance := newInstance()
@@ -2643,15 +2658,26 @@ var _ = Describe("delete", func() {
 		Expect(volumesClient.createCalls).To(BeZero())
 	})
 
-	It("fails closed on an empty persisted Volume ID", func() {
-		t, _, volumesClient := newVolumeCleanupTask([]*privatev1.ComputeInstanceVolume{privatev1.ComputeInstanceVolume_builder{DiskKey: "boot"}.Build()}, nil)
+	DescribeTable("keeps the finalizer and makes no Volume calls if any disk lacks storage details",
+		func(class, provisioner, id string) {
+			disks := computeInstanceVolumesForTest("volume-boot", id)
+			disks[1].SetStorageClass(class)
+			disks[1].SetProvisioner(provisioner)
+			t, _, volumesClient := newVolumeCleanupTask(disks, nil)
 
-		err := t.delete(ctx)
-		Expect(controllers.IsRequeueable(err)).To(BeTrue())
-		Expect(hasFinalizer(t.computeInstance)).To(BeTrue())
-		Expect(volumesClient.getRequests).To(BeEmpty())
-		Expect(volumesClient.deleteRequests).To(BeEmpty())
-	})
+			err := t.delete(ctx)
+			Expect(controllers.IsRequeueable(err)).To(BeTrue())
+			Expect(err).To(MatchError(ContainSubstring("disk-1")))
+			Expect(hasFinalizer(t.computeInstance)).To(BeTrue())
+			Expect(volumesClient.getRequests).To(BeEmpty())
+			Expect(volumesClient.deleteRequests).To(BeEmpty())
+			Expect(volumesClient.listRequests).To(BeEmpty())
+		},
+		Entry("missing StorageClass", "", "topolvm.io", "volume-data"),
+		Entry("missing provisioner", "local", "", "volume-data"),
+		Entry("ID only", "", "", "volume-data"),
+		Entry("disk key only", "", "", ""),
+	)
 
 	It("recovers and deletes the original uncertain registration without creating a replacement", func() {
 		const recoveredID = "volume-original"
@@ -3552,9 +3578,7 @@ var _ = Describe("hub persistence", func() {
 		// Hub selection should NOT be called (status.hub already set)
 		// No call to hubsClient.List expected
 		hubsClient := controllers.NewMockHubsClient(ctrl)
-		volumes := []*privatev1.ComputeInstanceVolume{
-			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-reconcile"}.Build(),
-		}
+		volumes := computeInstanceVolumesForTest("volume-reconcile")
 		registrations := []*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",
@@ -3727,9 +3751,7 @@ var _ = Describe("hub persistence", func() {
 	})
 
 	It("preserves disk status while persisting the deletion finalizer", func() {
-		volumes := []*privatev1.ComputeInstanceVolume{
-			privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-deleting"}.Build(),
-		}
+		volumes := computeInstanceVolumesForTest("volume-deleting")
 		registrations := []*privatev1.ComputeInstanceVolumeRegistration{
 			privatev1.ComputeInstanceVolumeRegistration_builder{
 				DiskKey: "boot",

@@ -95,15 +95,3 @@ jobs:
         env:
           OSAC_MAAS_DEMO_DIR: ${{ runner.temp }}/osac-6488-maas-demo
         run: tests/e2e/maas/run-kind.sh
-
-      - name: Clean up Kind clusters
-        if: always()
-        shell: bash
-        env:
-          OSAC_MAAS_DEMO_DIR: ${{ runner.temp }}/osac-6488-maas-demo
-        run: |
-          if [[ -f "${OSAC_MAAS_DEMO_DIR}/.osac-maas-demo" ]]; then
-            tests/e2e/maas/run-kind.sh --cleanup-only
-          else
-            echo "No MaaS demo setup marker; no clusters to clean up."
-          fi

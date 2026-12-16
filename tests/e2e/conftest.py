@@ -542,11 +542,36 @@ def shared_bmi_instance_type(private_grpc: GRPCClient) -> str | None:
     return name
 
 
-@pytest.fixture(scope="session", autouse=True)
-def ensure_tenants(quota_defaults: None, private_grpc: GRPCClient, shared_external_ip_pool: str | None) -> None:
-    # The pool must be READY before a tenant onboards: default NAT needs it.
+def _require_existing_test_tenants(private_grpc: GRPCClient) -> None:
+    """Fail unless the two shared test tenants already exist."""
+    missing = [name for name in ("tenant1", "tenant2") if private_grpc.get_tenant_by_name(name=name) is None]
+    assert not missing, (
+        "conformance requires pre-created Tenants tenant1 and tenant2; "
+        f"missing {missing}. Create them with an administrator kubeconfig before the run"
+    )
+
+
+def _create_missing_test_tenants(private_grpc: GRPCClient) -> None:
+    """Create the two shared test tenants when they are absent."""
     for name in ("tenant1", "tenant2"):
         private_grpc.ensure_tenant(name=name)
+
+
+@pytest.fixture(scope="session")
+def tenant_setup() -> Callable[[GRPCClient], None]:
+    """Select the tenant setup policy for the current run."""
+    return _require_existing_test_tenants if _conformance_target() else _create_missing_test_tenants
+
+
+@pytest.fixture(scope="session", autouse=True)
+def ensure_tenants(
+    quota_defaults: None,
+    private_grpc: GRPCClient,
+    shared_external_ip_pool: str | None,
+    tenant_setup: Callable[[GRPCClient], None],
+) -> None:
+    # The pool must be READY before a tenant onboards: default NAT needs it.
+    tenant_setup(private_grpc)
 
 
 @pytest.fixture(scope="session", autouse=True)

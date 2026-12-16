@@ -751,6 +751,10 @@ keys in the `environment:` map of `conformance.yaml`:
 
 #### Networking identity and Keycloak prerequisites
 
+Conformance validates the installation as provisioned. `tenant1` and `tenant2`
+must already exist before the run; create them with an administrator kubeconfig.
+Normal E2E retains its create-if-missing behavior.
+
 The networking profiles exercise cross-tenant isolation, so they use two
 distinct identities. Keep them distinct:
 

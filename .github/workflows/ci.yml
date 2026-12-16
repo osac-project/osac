@@ -65,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           tracked_files=$(git ls-files -- tests/unit/)
-          [[ -z "$tracked_files" ]] || { echo "::error::Remove tracked files under tests/unit/; this harness unit-test directory is retired."; exit 1; }
+          [[ -z "$tracked_files" ]] || { echo "::error::Remove files under tests/unit/. Do not write or relocate unit tests of E2E test code; cover product behavior in the E2E suite instead."; exit 1; }
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d  # v4.0.3
         id: filter
         with:

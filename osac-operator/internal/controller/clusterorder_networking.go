@@ -673,6 +673,10 @@ func (r *ClusterOrderReconciler) publishClusterIngressEndpointDNS(
 		}
 		ready, reason, message, err := r.reconcileMarkerDNSPublication(ctx, instance, hc, autoCreatedEndpointIngress)
 		if ready && instance.Status.IngressDNS.ExternalIPUID == string(ip.UID) {
+			held, err := r.holdPublishedIngressAttachment(ctx, instance, attachment)
+			if err != nil || !held {
+				return false, endpointReasonProgressing, "Holding the ingress attachment for DNS cleanup", err
+			}
 			instance.Status.ConsoleURL = fmt.Sprintf("https://console-openshift-console.apps.%s.%s", hc.Name, hc.Spec.DNS.BaseDomain)
 		} else if ready {
 			return false, endpointReasonProgressing, endpointMessageWaitingForCurrentDNSAddress, nil
@@ -1415,7 +1419,7 @@ func (r *ClusterOrderReconciler) resumeMarkerDNSCleanup(
 			}
 			resume = apierrors.IsNotFound(err) || string(ip.UID) != state.ExternalIPUID || !ip.DeletionTimestamp.IsZero()
 		}
-		if !resume && state.Phase == dnsReserved && state.AttachmentUID != "" {
+		if !resume && state.AttachmentUID != "" {
 			attachment := &v1alpha1.ExternalIPAttachment{}
 			err := r.apiReader.Get(ctx, client.ObjectKey{Namespace: state.AttachmentNS, Name: state.AttachmentName}, attachment)
 			if err != nil && !apierrors.IsNotFound(err) {

@@ -271,7 +271,7 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		Expect(held()).To(BeFalse())
 	})
 
-	It("publishes bootstrap ingress with a held ExternalIP before the attachment exists", func() {
+	DescribeTable("holds bootstrap ingress DNS through endpoint deletion", func(withAttachment bool) {
 		apiIP := &v1alpha1.ExternalIP{}
 		Expect(k8sClient.Get(ctx, client.ObjectKey{Namespace: h.ns, Name: "marker-ip"}, apiIP)).To(Succeed())
 		ingress := &v1alpha1.ExternalIP{ObjectMeta: metav1.ObjectMeta{
@@ -304,22 +304,57 @@ var _ = Describe("ClusterOrder marker-aware endpoint DNS", func() {
 		Expect(ready).To(BeFalse())
 		Expect(order.Status.ConsoleURL).To(BeEmpty())
 
-		Expect(k8sClient.Delete(ctx, ingress)).To(Succeed())
+		var deleting client.Object = ingress
+		if withAttachment {
+			ingressAttachment := &v1alpha1.ExternalIPAttachment{ObjectMeta: metav1.ObjectMeta{
+				Namespace: h.ns, Name: "bootstrap-attachment", Labels: ingress.Labels, Annotations: ingress.Annotations,
+			}, Spec: v1alpha1.ExternalIPAttachmentSpec{
+				ExternalIP: "bootstrap", Cluster: ptr.To(order.Labels[osacClusterOrderIDLabel]),
+				TargetEndpoint: ptr.To(v1alpha1.ExternalIPAttachmentTargetEndpointIngress),
+			}}
+			Expect(k8sClient.Create(ctx, ingressAttachment)).To(Succeed())
+			ingressAttachment.Status.Conditions = ingress.Status.Conditions
+			Expect(k8sClient.Status().Update(ctx, ingressAttachment)).To(Succeed())
+			ready, _, _, err := r.publishClusterIngressEndpointDNS(ctx, order, hc)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ready).To(BeFalse(), "the attachment must be checkpointed before adding its hold")
+			restart()
+			Expect(order.Status.IngressDNS.AttachmentUID).To(Equal(string(ingressAttachment.UID)))
+			ready, _, _, err = r.publishClusterIngressEndpointDNS(ctx, order, hc)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ready).To(BeTrue())
+			Expect(order.Status.ConsoleURL).NotTo(BeEmpty())
+			deleting = ingressAttachment
+		}
+		Expect(k8sClient.Delete(ctx, deleting)).To(Succeed())
 		for range 2 {
 			handled, _, err := r.reconcileDeletingAutomaticEndpointDNS(ctx, order)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(handled).To(BeTrue())
 		}
-		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ingress), ingress)).To(Succeed())
-		Expect(ingress.Finalizers).To(ContainElement(clusterEndpointDNSFinalizer))
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(deleting), deleting)).To(Succeed())
+		Expect(deleting.GetFinalizers()).To(ContainElement(clusterEndpointDNSFinalizer))
 		finish(removePublicDNSIngressTask, "cleanup_verified", false, nil)
 		for range 2 {
 			handled, _, err := r.reconcileDeletingAutomaticEndpointDNS(ctx, order)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(handled).To(BeTrue())
 		}
-		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(ingress), ingress))).To(BeTrue())
-	})
+		Expect(apierrors.IsNotFound(k8sClient.Get(ctx, client.ObjectKeyFromObject(deleting), deleting))).To(BeTrue())
+		if withAttachment {
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(ingress), ingress)).To(Succeed())
+			Expect(bootstrap()).To(BeFalse())
+			Expect(order.Status.IngressDNS.Predecessor).To(Equal(int64(1)))
+			Expect(order.Status.IngressDNS.Generation).To(Equal(int64(2)))
+			Expect(bootstrap()).To(BeFalse())
+			Expect(bootstrap()).To(BeFalse())
+			vars := h.aap.latest("activate_replacement_public_dns_ingress", "none").vars["dns_endpoint"].(map[string]any)
+			Expect(vars).To(HaveKeyWithValue("predecessor_generation", float64(1)))
+		}
+	},
+		Entry("before the attachment exists", false),
+		Entry("after pinning an attachment on the same ExternalIP", true),
+	)
 
 	It("revokes before first dispatch and persists proof before releasing the exact hold", func() {
 		Expect(step()).To(BeFalse())

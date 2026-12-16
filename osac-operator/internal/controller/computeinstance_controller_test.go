@@ -109,6 +109,27 @@ func deleteTenantInNamespace(ctx context.Context, namespace, name string) {
 }
 
 var _ = Describe("ComputeInstance Controller", func() {
+	It("stores one volume status entry per disk key", func(ctx SpecContext) {
+		instance := &osacv1alpha1.ComputeInstance{
+			ObjectMeta: metav1.ObjectMeta{GenerateName: "disk-status-", Namespace: "default"},
+			Spec:       newTestComputeInstanceSpec("test_template"),
+		}
+		Expect(k8sClient.Create(ctx, instance)).To(Succeed())
+		DeferCleanup(k8sClient.Delete, instance)
+		volumes := []osacv1alpha1.ComputeInstanceVolumeStatus{
+			{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io", VolumeID: "direct-volume"},
+			{DiskKey: "disk-1", StorageClass: "gold", Provisioner: osacv1alpha1.OSACCSIProvisioner},
+		}
+		instance.Status.Volumes = volumes
+		Expect(k8sClient.Status().Update(ctx, instance)).To(Succeed())
+
+		stored := &osacv1alpha1.ComputeInstance{}
+		Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(instance), stored)).To(Succeed())
+		Expect(stored.Status.Volumes).To(Equal(volumes))
+		stored.Status.Volumes = append(stored.Status.Volumes, volumes[0])
+		Expect(k8sClient.Status().Update(ctx, stored)).To(MatchError(ContainSubstring("Duplicate value")))
+	})
+
 	It("rejects a ComputeInstance with both user data references", func(ctx SpecContext) {
 		resource := &osacv1alpha1.ComputeInstance{
 			ObjectMeta: metav1.ObjectMeta{Name: "user-data-source-validation", Namespace: "default"},
@@ -190,11 +211,12 @@ var _ = Describe("ComputeInstance Controller", func() {
 					},
 					Spec: newTestComputeInstanceSpec("test_template"),
 				}
-				resource.Spec.DiskVolumeIDs = map[string]string{
-					"boot":   "volume-boot",
-					"disk-1": "volume-data-1",
-				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
+				resource.Status.Volumes = []osacv1alpha1.ComputeInstanceVolumeStatus{
+					{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io", VolumeID: "volume-boot"},
+					{DiskKey: "disk-1", StorageClass: "local", Provisioner: "topolvm.io", VolumeID: "volume-data-1"},
+				}
+				Expect(k8sClient.Status().Update(ctx, resource)).To(Succeed())
 			}
 
 			By("waiting for the manager cache to see the resources")
@@ -252,10 +274,10 @@ var _ = Describe("ComputeInstance Controller", func() {
 				g.Expect(vm.Status.TenantReference).NotTo(BeNil())
 				g.Expect(vm.Status.TenantReference.Name).To(Equal(tenantName))
 				g.Expect(vm.Status.TenantReference.Namespace).To(Equal(namespaceName))
-				g.Expect(vm.Spec.DiskVolumeIDs).To(Equal(map[string]string{
-					"boot":   "volume-boot",
-					"disk-1": "volume-data-1",
-				}))
+				g.Expect(vm.Status.Volumes).To(ConsistOf(
+					osacv1alpha1.ComputeInstanceVolumeStatus{DiskKey: "boot", StorageClass: "local", Provisioner: "topolvm.io", VolumeID: "volume-boot"},
+					osacv1alpha1.ComputeInstanceVolumeStatus{DiskKey: "disk-1", StorageClass: "local", Provisioner: "topolvm.io", VolumeID: "volume-data-1"},
+				))
 			}, 10*time.Second, 200*time.Millisecond).Should(Succeed())
 
 			By("Verifying the finalizer is set on the ComputeInstance resource")

@@ -726,7 +726,7 @@ var _ = Describe("ComputeInstance Volume registration API contract", Label("area
 				crclient.MatchingLabels{labels.ComputeInstanceUuid: instance.GetId()},
 			)).To(Succeed())
 			g.Expect(objects.Items).To(HaveLen(1))
-			g.Expect(objects.Items[0].Spec.DiskVolumeIDs).To(Equal(ids))
+			g.Expect(computeStorageCRVolumeIDs(objects.Items[0].Status.Volumes)).To(Equal(ids))
 		}, time.Minute, time.Second).Should(Succeed())
 
 		By("keeping both records registered without provisioning hub Volumes")
@@ -807,11 +807,11 @@ func createDiskRegistrationAPIContractInstance(ctx context.Context, spec *public
 		cr := &objects.Items[0]
 		g.Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageResolving))
 		report := directDriverDiskRegistrationReport(len(cr.Spec.AdditionalDisks))
-		cr.Status.DiskStorage = make(map[string]osacv1alpha1.ComputeInstanceDiskStorage, len(report))
+		cr.Status.Volumes = make([]osacv1alpha1.ComputeInstanceVolumeStatus, 0, len(report))
 		for _, disk := range report {
-			cr.Status.DiskStorage[disk.GetDiskKey()] = osacv1alpha1.ComputeInstanceDiskStorage{
-				StorageClass: disk.GetStorageClass(), Provisioner: disk.GetProvisioner(),
-			}
+			cr.Status.Volumes = append(cr.Status.Volumes, osacv1alpha1.ComputeInstanceVolumeStatus{
+				DiskKey: disk.GetDiskKey(), StorageClass: disk.GetStorageClass(), Provisioner: disk.GetProvisioner(),
+			})
 		}
 		g.Expect(tool.KubeClient().Status().Update(ctx, cr)).To(Succeed())
 		current, getErr := getDiskRegistrationComputeInstance(ctx, client, instance.GetId())

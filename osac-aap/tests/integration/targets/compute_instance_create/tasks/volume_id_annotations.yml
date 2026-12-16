@@ -14,13 +14,16 @@
             | combine(
                 {
                   'spec': {
-                    'diskVolumeIDs': {
-                      'boot': 'volume-boot',
-                      'disk-1': 'volume-data-1'
-                    },
                     'additionalDisks': [
                       {'sizeGiB': 10, 'storageTier': 'local'},
                       {'sizeGiB': 20, 'storageTier': 'csi'}
+                    ]
+                  },
+                  'status': {
+                    'volumes': [
+                      {'diskKey': 'disk-1', 'storageClass': 'test-storage-class', 'provisioner': 'topolvm.io', 'volumeID': 'volume-data-1'},
+                      {'diskKey': 'boot', 'storageClass': 'test-storage-class', 'provisioner': 'topolvm.io', 'volumeID': 'volume-boot'},
+                      {'diskKey': 'disk-2', 'storageClass': 'osac-csi-storage-class', 'provisioner': 'csi.osac.openshift.io'}
                     ]
                   }
                 },

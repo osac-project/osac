@@ -78,12 +78,6 @@ class StorageMappingTests(unittest.TestCase):
                     {"sizeGiB": 100, "storageTier": "balanced"},
                     {"sizeGiB": 250, "storageTier": "archive"},
                 ],
-                # Synthetic prerequisites; this target tests StorageClass mapping.
-                "diskVolumeIDs": {
-                    "boot": "00000000-0000-4000-8000-000000000001",
-                    "disk-1": "00000000-0000-4000-8000-000000000002",
-                    "disk-2": "00000000-0000-4000-8000-000000000003",
-                },
                 "image": {
                     "sourceType": "registry",
                     "sourceRef": "quay.io/containerdisks/fedora:latest",
@@ -91,7 +85,17 @@ class StorageMappingTests(unittest.TestCase):
                 "runStrategy": "Halted",
             },
             "status": {
-                "tenantReference": {"name": self.namespace, "namespace": self.namespace}
+                "tenantReference": {"name": self.namespace, "namespace": self.namespace},
+                # Synthetic prerequisites; this target tests StorageClass mapping.
+                "volumes": [
+                    {
+                        "diskKey": key,
+                        "storageClass": "fixture-storage-class",
+                        "provisioner": "kubernetes.io/no-provisioner",
+                        "volumeID": f"00000000-0000-4000-8000-00000000000{index}",
+                    }
+                    for index, key in enumerate(("boot", "disk-1", "disk-2"), start=1)
+                ],
             },
         }
         self.custom.create_namespaced_custom_object(

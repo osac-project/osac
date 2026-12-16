@@ -161,7 +161,7 @@ def test_compute_instance_multiple_disks_different_tiers(
         volume_ids = {volume["diskKey"]: volume["volumeId"] for volume in saved_volumes}
         assert set(volume_ids) == {"boot", "disk-1", "disk-2"}
         assert all(volume_ids.values()) and len(set(volume_ids.values())) == 3
-        assert cr["spec"]["diskVolumeIDs"] == volume_ids
+        assert {volume["diskKey"]: volume["volumeID"] for volume in cr["status"]["volumes"]} == volume_ids
 
         vm_namespace = k8s_hub_client.get_compute_instance_vm_namespace(name=ci_name)
         assert vm_namespace, f"ComputeInstance {ci_name} has no VM namespace"

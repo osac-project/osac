@@ -121,13 +121,6 @@ spec:
                 - Resolving
                 - Ready
                 type: string
-              diskVolumeIDs:
-                additionalProperties:
-                  type: string
-                description: |-
-                  DiskVolumeIDs maps stable disk keys to their returned Fulfillment Volume IDs.
-                  Keys are boot and disk-N.
-                type: object
               gpu:
                 description: Gpu defines GPU passthrough configuration resolved from
                   the InstanceType.
@@ -405,26 +398,6 @@ spec:
                 description: DesiredConfigVersion is the version (hash) of the desired
                   configuration of the ComputeInstance
                 type: string
-              diskStorage:
-                additionalProperties:
-                  description: ComputeInstanceDiskStorage describes the selected storage
-                    for a VM disk.
-                  properties:
-                    provisioner:
-                      type: string
-                    storageClass:
-                      type: string
-                    volumeID:
-                      description: VolumeID is the Fulfillment ID observed on a bound
-                        OSAC CSI PersistentVolume.
-                      type: string
-                  required:
-                  - provisioner
-                  - storageClass
-                  type: object
-                description: DiskStorage maps stable disk keys to storage observed
-                  on the workload cluster.
-                type: object
               externalIPAddress:
                 description: |-
                   ExternalIPAddress is the external IP address attached to this instance via an ExternalIPAttachment.
@@ -724,6 +697,35 @@ spec:
                 - kubeVirtVirtualMachineName
                 - namespace
                 type: object
+              volumes:
+                description: Volumes describes the selected storage and registration
+                  of each disk.
+                items:
+                  description: ComputeInstanceVolumeStatus describes the selected
+                    storage for a VM disk.
+                  properties:
+                    diskKey:
+                      description: DiskKey is boot for the boot disk or disk-N for
+                        an additional disk.
+                      pattern: ^(boot|disk-[1-9][0-9]*)$
+                      type: string
+                    provisioner:
+                      type: string
+                    storageClass:
+                      type: string
+                    volumeID:
+                      description: VolumeID is the Fulfillment Volume ID once registration
+                        is known.
+                      type: string
+                  required:
+                  - diskKey
+                  - provisioner
+                  - storageClass
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - diskKey
+                x-kubernetes-list-type: map
             type: object
         required:
         - spec

@@ -600,10 +600,10 @@ func (r *ComputeInstanceReconciler) reconcileComputeInstanceProvisioning(
 		if err != nil || gateMessage != "" {
 			return networktask.Outcome{}, gateMessage, ctrl.Result{RequeueAfter: defaultPreconditionRequeueInterval}, err
 		}
-		if instance.Spec.DiskStoragePhase == "" && len(instance.Status.DiskStorage) == 0 {
+		if instance.Spec.DiskStoragePhase == "" && len(instance.Status.Volumes) == 0 {
 			disks, err := resolveComputeInstanceDiskStorage(ctx, targetClient, instance, provisioning.TenantStorageClassesFromContext(ctx))
 			if err == nil {
-				instance.Status.DiskStorage = disks
+				instance.Status.Volumes = disks
 			}
 		}
 	}
@@ -863,11 +863,10 @@ func (r *ComputeInstanceReconciler) handleProvisioning(ctx context.Context, inst
 	}
 	vars["vm_network"] = vmNetwork(vmNamespace, instance.Labels[osacComputeInstanceIDLabel], r.provisioningEnabled())
 	if instance.Spec.DiskStoragePhase == v1alpha1.ComputeInstanceDiskStorageReady {
-		keys := make([]string, 0, len(instance.Status.DiskStorage))
-		for index := range 1 + len(instance.Spec.AdditionalDisks) {
-			key := computeInstanceDiskKey(index)
-			if instance.Status.DiskStorage[key].Provisioner == v1alpha1.OSACCSIProvisioner {
-				keys = append(keys, key)
+		keys := make([]string, 0, len(instance.Status.Volumes))
+		for _, disk := range instance.Status.Volumes {
+			if disk.Provisioner == v1alpha1.OSACCSIProvisioner {
+				keys = append(keys, disk.DiskKey)
 			}
 		}
 		vars["csi_disk_keys"] = keys

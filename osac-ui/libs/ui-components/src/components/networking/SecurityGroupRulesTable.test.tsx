@@ -1,5 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 
 import { Protocol, type SecurityRule } from '@osac/types';
 
@@ -43,6 +44,22 @@ describe('SecurityGroupRulesTable', () => {
     expect(
       screen.getByText('Outgoing traffic is blocked until you add a rule.'),
     ).toBeInTheDocument();
+  });
+
+  it('offers a primary Edit rules action in the empty state when provided', async () => {
+    const user = userEvent.setup();
+    const onEditRules = vi.fn();
+    render(<SecurityGroupRulesTable rules={[]} direction="ingress" onEditRules={onEditRules} />);
+
+    await user.click(screen.getByRole('button', { name: 'Edit rules' }));
+
+    expect(onEditRules).toHaveBeenCalled();
+  });
+
+  it('omits the Edit rules action when no handler is provided', () => {
+    render(<SecurityGroupRulesTable rules={[]} direction="ingress" />);
+
+    expect(screen.queryByRole('button', { name: 'Edit rules' })).not.toBeInTheDocument();
   });
 
   it('renders protocol, port range and source CIDR columns', () => {

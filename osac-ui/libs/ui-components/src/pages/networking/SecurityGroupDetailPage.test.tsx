@@ -138,6 +138,17 @@ describe('SecurityGroupDetailPage', () => {
     );
   });
 
+  it('places Virtual network in the second column of the Details card', () => {
+    renderPage();
+
+    const detailsCard = screen.getByRole('heading', { name: 'Details' }).closest('.pf-v6-c-card');
+    const columns = detailsCard?.querySelectorAll('.pf-v6-l-grid > .pf-v6-l-grid__item');
+
+    expect(columns).toHaveLength(2);
+    expect(columns?.[0]).toHaveTextContent('Status');
+    expect(columns?.[1]).toHaveTextContent('Virtual network');
+  });
+
   it('renders separate Inbound rules and Outbound rules cards', () => {
     renderPage();
 
@@ -202,6 +213,12 @@ describe('SecurityGroupDetailPage', () => {
     expect(screen.getByText('Network error')).toBeInTheDocument();
   });
 
+  it('separates the page header from the cards with a divider', () => {
+    renderPage();
+
+    expect(screen.getAllByRole('separator')).toHaveLength(1);
+  });
+
   it('caps the rule card bodies and scrolls long lists', () => {
     renderPage();
 
@@ -211,12 +228,12 @@ describe('SecurityGroupDetailPage', () => {
     }
   });
 
-  it('shows ingress and egress counts with empty states', () => {
+  it('shows ingress and egress counts with empty states', async () => {
     mockSecurityGroupResult(
       group({ spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] } }),
     );
 
-    renderPage();
+    const { user } = renderPage();
 
     expect(screen.getByRole('heading', { name: 'Inbound rules (0)' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Outbound rules (0)' })).toBeInTheDocument();
@@ -228,6 +245,14 @@ describe('SecurityGroupDetailPage', () => {
     expect(
       screen.getByText('Outgoing traffic is blocked until you add a rule.'),
     ).toBeInTheDocument();
+
+    const inboundCard = screen
+      .getByRole('heading', { name: 'No inbound rules' })
+      .closest('.pf-v6-c-card');
+    await user.click(
+      within(inboundCard as HTMLElement).getByRole('button', { name: 'Edit rules' }),
+    );
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
   it('opens the Edit rules modal from the header action', async () => {

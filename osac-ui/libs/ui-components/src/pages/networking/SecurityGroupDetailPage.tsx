@@ -12,8 +12,11 @@ import {
   DescriptionListDescription,
   DescriptionListGroup,
   DescriptionListTerm,
+  Divider,
   Flex,
   FlexItem,
+  Grid,
+  GridItem,
   Stack,
   StackItem,
   Tooltip,
@@ -137,6 +140,10 @@ export const SecurityGroupDetailPage = () => {
       <ListPageBody isLoading={isLoading} error={error}>
         <Stack hasGutter>
           <StackItem>
+            <Divider />
+          </StackItem>
+
+          <StackItem>
             <SecurityGroupOriginInfoAlert origin={origin} />
           </StackItem>
 
@@ -152,39 +159,47 @@ export const SecurityGroupDetailPage = () => {
             <Card>
               <CardTitle component="h2">{t('Details')}</CardTitle>
               <CardBody>
-                <DescriptionList isHorizontal>
-                  <DescriptionListGroup>
-                    <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
-                    <DescriptionListDescription>
-                      <SecurityGroupStatusLabel
-                        state={sg?.status?.state}
-                        message={sg?.status?.message}
-                      />
-                    </DescriptionListDescription>
-                  </DescriptionListGroup>
-                  <DescriptionListGroup>
-                    <DescriptionListTerm>{t('Project')}</DescriptionListTerm>
-                    <DescriptionListDescription>
-                      {sg?.metadata?.project || t('Default')}
-                    </DescriptionListDescription>
-                  </DescriptionListGroup>
-                  <DescriptionListGroup>
-                    <DescriptionListTerm>{t('Created')}</DescriptionListTerm>
-                    <DescriptionListDescription>
-                      <Timestamp value={sg?.metadata?.creationTimestamp} />
-                    </DescriptionListDescription>
-                  </DescriptionListGroup>
-                  <DescriptionListGroup>
-                    <DescriptionListTerm>{t('Virtual network')}</DescriptionListTerm>
-                    <DescriptionListDescription>
-                      {vnId ? (
-                        <Link to={`/networking/virtual-networks/${vnId}`}>{vnName}</Link>
-                      ) : (
-                        vnName
-                      )}
-                    </DescriptionListDescription>
-                  </DescriptionListGroup>
-                </DescriptionList>
+                <Grid hasGutter>
+                  <GridItem md={6}>
+                    <DescriptionList>
+                      <DescriptionListGroup>
+                        <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
+                        <DescriptionListDescription>
+                          <SecurityGroupStatusLabel
+                            state={sg?.status?.state}
+                            message={sg?.status?.message}
+                          />
+                        </DescriptionListDescription>
+                      </DescriptionListGroup>
+                      <DescriptionListGroup>
+                        <DescriptionListTerm>{t('Project')}</DescriptionListTerm>
+                        <DescriptionListDescription>
+                          {sg?.metadata?.project || t('Default')}
+                        </DescriptionListDescription>
+                      </DescriptionListGroup>
+                      <DescriptionListGroup>
+                        <DescriptionListTerm>{t('Created')}</DescriptionListTerm>
+                        <DescriptionListDescription>
+                          <Timestamp value={sg?.metadata?.creationTimestamp} />
+                        </DescriptionListDescription>
+                      </DescriptionListGroup>
+                    </DescriptionList>
+                  </GridItem>
+                  <GridItem md={6}>
+                    <DescriptionList>
+                      <DescriptionListGroup>
+                        <DescriptionListTerm>{t('Virtual network')}</DescriptionListTerm>
+                        <DescriptionListDescription>
+                          {vnId ? (
+                            <Link to={`/networking/virtual-networks/${vnId}`}>{vnName}</Link>
+                          ) : (
+                            vnName
+                          )}
+                        </DescriptionListDescription>
+                      </DescriptionListGroup>
+                    </DescriptionList>
+                  </GridItem>
+                </Grid>
               </CardBody>
             </Card>
           </StackItem>
@@ -195,7 +210,11 @@ export const SecurityGroupDetailPage = () => {
                 {t('Inbound rules')} ({ingressRules.length})
               </CardTitle>
               <CardBody style={RULES_CARD_BODY_STYLE}>
-                <SecurityGroupRulesTable rules={ingressRules} direction="ingress" />
+                <SecurityGroupRulesTable
+                  rules={ingressRules}
+                  direction="ingress"
+                  onEditRules={canEditRules ? () => setShowEditModal(true) : undefined}
+                />
               </CardBody>
             </Card>
           </StackItem>
@@ -206,7 +225,11 @@ export const SecurityGroupDetailPage = () => {
                 {t('Outbound rules')} ({egressRules.length})
               </CardTitle>
               <CardBody style={RULES_CARD_BODY_STYLE}>
-                <SecurityGroupRulesTable rules={egressRules} direction="egress" />
+                <SecurityGroupRulesTable
+                  rules={egressRules}
+                  direction="egress"
+                  onEditRules={canEditRules ? () => setShowEditModal(true) : undefined}
+                />
               </CardBody>
             </Card>
           </StackItem>

@@ -1,4 +1,10 @@
-import { EmptyState, EmptyStateBody, Tooltip } from '@patternfly/react-core';
+import {
+  Button,
+  EmptyState,
+  EmptyStateActions,
+  EmptyStateBody,
+  Tooltip,
+} from '@patternfly/react-core';
 import ExclamationTriangleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
@@ -10,6 +16,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 interface SecurityGroupRulesTableProps {
   rules: SecurityRule[];
   direction: 'ingress' | 'egress';
+  onEditRules?: () => void;
 }
 
 const formatPortRange = (portFrom?: number, portTo?: number): string => {
@@ -24,7 +31,11 @@ const formatPortRange = (portFrom?: number, portTo?: number): string => {
 
 const formatCidr = (ipv4Cidr?: string): string => ipv4Cidr || '—';
 
-export const SecurityGroupRulesTable = ({ rules, direction }: SecurityGroupRulesTableProps) => {
+export const SecurityGroupRulesTable = ({
+  rules,
+  direction,
+  onEditRules,
+}: SecurityGroupRulesTableProps) => {
   const { t } = useTranslation();
 
   const cidrLabel = direction === 'ingress' ? t('Source CIDR') : t('Destination CIDR');
@@ -41,6 +52,13 @@ export const SecurityGroupRulesTable = ({ rules, direction }: SecurityGroupRules
             ? t('Incoming traffic is blocked until you add a rule.')
             : t('Outgoing traffic is blocked until you add a rule.')}
         </EmptyStateBody>
+        {onEditRules && (
+          <EmptyStateActions className="pf-v6-u-mt-lg">
+            <Button variant="primary" onClick={onEditRules}>
+              {t('Edit rules')}
+            </Button>
+          </EmptyStateActions>
+        )}
       </EmptyState>
     );
   }

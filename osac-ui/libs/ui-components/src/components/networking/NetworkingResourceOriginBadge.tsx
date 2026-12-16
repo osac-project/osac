@@ -13,16 +13,19 @@ interface NetworkingResourceOriginBadgeProps {
  */
 const NetworkingResourceOriginBadge = ({ origin }: NetworkingResourceOriginBadgeProps) => {
   const { t } = useTranslation();
-  const text = origin === 'default' ? t('System managed') : t('Auto');
-  const description =
-    origin === 'default'
-      ? t('Created by OSAC as the tenant default.')
-      : t('Created automatically by OSAC.');
+
+  if (origin === 'default') {
+    return (
+      <Tooltip content={t('Created by OSAC as the tenant default.')}>
+        <span className="pf-v6-u-font-size-sm pf-v6-u-color-200">{t('System managed')}</span>
+      </Tooltip>
+    );
+  }
 
   return (
-    <Tooltip content={description}>
+    <Tooltip content={t('Created automatically by OSAC.')}>
       <Label isCompact color="grey">
-        {text}
+        {t('Auto')}
       </Label>
     </Tooltip>
   );

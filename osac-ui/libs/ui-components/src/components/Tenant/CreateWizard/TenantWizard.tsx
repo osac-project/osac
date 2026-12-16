@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bullseye, PageSection, Spinner, WizardStep } from '@patternfly/react-core';
 
@@ -9,24 +9,22 @@ import {
   type Tenant,
   type TenantBillingAssignment,
   TenantBillingAssignments,
-  Tenants,
 } from '@osac/types/private';
 import {
-  useCreateResource,
   useGetResource,
   useListAllResources,
   useListResource,
-  useUpdateResource,
 } from '@osac/ui-components/api/use-resource';
 import ResourceWizardShell from '@osac/ui-components/components/Resource/ResourceWizardShell';
 
 import TenantBillingStep, { billingStepModeFor } from './steps/TenantBillingStep';
 import TenantGeneralStep from './steps/TenantGeneralStep';
 import TenantReviewStep from './steps/TenantReviewStep';
-import { type TenantBillingFlowState, submitTenantWizard } from './submit';
+import type { TenantBillingFlowState } from './submit';
 import TenantBillingReassignmentConfirmation, {
   pendingReassignment,
 } from './TenantBillingReassignmentConfirmation';
+import { useTenantSubmit } from './useTenantSubmit';
 import { billingValidationModeFor, getTenantSchema, tenantStepHasErrors } from './validation';
 import { type TenantValues, getTenantValues } from './values';
 import { useTranslation } from '../../../hooks/useTranslation';
@@ -62,7 +60,6 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     settle: () => void;
   }>();
   const [isConfirmingReassignment, setIsConfirmingReassignment] = useState(false);
-  const [billingLinkError, setBillingLinkError] = useState<string>();
   // Latches once the initial billing data has settled, so later reloads keep the
   // wizard and its Formik draft mounted with complete initial values.
   const [billingHydrated, setBillingHydrated] = useState(false);
@@ -116,12 +113,6 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
   const billingStateRef = useRef<TenantBillingFlowState | undefined>(undefined);
   const billingState = (): TenantBillingFlowState =>
     (billingStateRef.current ??= { persistedBillingId: originalValues.externalBillingId });
-  const createBillingAssignment = useCreateResource(TenantBillingAssignments, {
-    invalidate: [BillingAccounts],
-  });
-  const updateBillingAssignment = useUpdateResource(TenantBillingAssignments, {
-    invalidate: [BillingAccounts],
-  });
 
   const billingStepMode = billingStepModeFor({
     isEdit: Boolean(tenant),
@@ -136,63 +127,20 @@ const TenantWizard = ({ tenant, startStep = 'general' }: TenantWizardProps) => {
     ? billingProviderDisplayName(providerStatus.providerKey)
     : '';
 
-  const {
-    mutateAsync: createTenant,
-    error: createError,
-    reset: resetCreateError,
-  } = useCreateResource(Tenants);
-  const {
-    mutateAsync: updateTenant,
-    error: updateError,
-    reset: resetUpdateError,
-  } = useUpdateResource(Tenants);
-
-  const handleErrorReset = useCallback(() => {
-    resetCreateError();
-    resetUpdateError();
-  }, [resetCreateError, resetUpdateError]);
-
-  const performSubmit = async (
-    values: TenantValues,
-    confirmedAssignment?: TenantBillingAssignment,
-  ) => {
-    setBillingLinkError(undefined);
-    try {
-      const outcome = await submitTenantWizard(
-        {
-          t,
-          refetchAccounts: billingAccounts.refetch,
-          refetchAssignments: billingAssignments.refetch,
-          createAssignment: createBillingAssignment.mutateAsync,
-          updateAssignment: updateBillingAssignment.mutateAsync,
-          createTenant,
-          updateTenant,
-          resetUpdateError,
-        },
-        {
-          tenant,
-          currentAssignment,
-          stepMode: billingStepMode,
-          billingStatusFailed: billingStatus.isError,
-          providerState: providerStatus?.state,
-          originalValues,
-        },
-        billingState(),
-        { values, confirmedAssignment },
-      );
-      if (outcome.kind === 'link-error') {
-        setBillingLinkError(outcome.message);
-        return;
-      }
-      if (outcome.warning) {
-        navigate(outcome.to, { state: { billingCreationWarning: outcome.warning } });
-        return;
-      }
-      navigate(outcome.to);
-    } catch {
-      // The footer alert shows the mutation error.
-    }
-  };
+  const { performSubmit, billingLinkError, createError, updateError, handleErrorReset } =
+    useTenantSubmit({
+      context: {
+        tenant,
+        currentAssignment,
+        stepMode: billingStepMode,
+        billingStatusFailed: billingStatus.isError,
+        providerState: providerStatus?.state,
+        originalValues,
+      },
+      refetchAccounts: billingAccounts.refetch,
+      refetchAssignments: billingAssignments.refetch,
+      getBillingState: billingState,
+    });
 
   const onSubmit = async (values: TenantValues) => {
     const reassigned = pendingReassignment({

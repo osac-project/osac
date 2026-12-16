@@ -1,3 +1,4 @@
+import { EmptyState, EmptyStateBody, Stack, StackItem } from '@patternfly/react-core';
 import type { TFunction } from 'i18next';
 
 import {
@@ -87,43 +88,70 @@ export const billingAccountSelectOptions = (
 };
 
 interface BillingAccountFieldProps {
-  options: SelectFieldOption[];
+  accounts: BillingAccount[];
+  assignments: TenantBillingAssignment[];
+  ignoredAssignmentId?: string;
   providerName: string;
   isLoading: boolean;
   hasLoadError: boolean;
+  allowBillingLater?: boolean;
   onSelect: (accountId: string | number) => void;
 }
 
 const BillingAccountField = ({
-  options,
+  accounts,
+  assignments,
+  ignoredAssignmentId,
   providerName,
   isLoading,
   hasLoadError,
+  allowBillingLater = true,
   onSelect,
 }: BillingAccountFieldProps) => {
   const { t } = useTranslation();
+  const options = billingAccountSelectOptions(accounts, assignments, t, ignoredAssignmentId);
+  const isEmpty = !isLoading && !hasLoadError && options.length === 0;
 
   return (
-    <SelectField
-      name="billingAccountId"
-      label={t('Billing account')}
-      fieldId="tenant-billing-account"
-      options={options}
-      popperProps={{ maxWidth: 'trigger', preventOverflow: true }}
-      isScrollable
-      maxMenuHeight="min(320px, 50vh)"
-      isRequired
-      isDisabled={hasLoadError}
-      isLoading={isLoading}
-      placeholder={t('Select a billing account')}
-      loadingPlaceholder={t('Retrieving {{provider}} billing accounts…', {
-        provider: providerName,
-      })}
-      helperText={t(
-        'Create the External ID on the billing account in your billing provider first, then link the tenant. This list refreshes automatically.',
+    <Stack hasGutter>
+      <StackItem>
+        <SelectField
+          name="billingAccountId"
+          label={t('Billing account')}
+          fieldId="tenant-billing-account"
+          options={options}
+          popperProps={{ maxWidth: 'trigger', preventOverflow: true }}
+          isScrollable
+          maxMenuHeight="min(320px, 50vh)"
+          isRequired
+          isDisabled={hasLoadError}
+          isLoading={isLoading}
+          placeholder={t('Select a billing account')}
+          loadingPlaceholder={t('Retrieving {{provider}} billing accounts…', {
+            provider: providerName,
+          })}
+          helperText={t(
+            'Create the External ID on the billing account in your billing provider first, then link the tenant. This list refreshes automatically.',
+          )}
+          onSelect={onSelect}
+        />
+      </StackItem>
+      {isEmpty && (
+        <StackItem>
+          <EmptyState titleText={t('No billing accounts are available')} headingLevel="h3">
+            <EmptyStateBody>
+              {allowBillingLater
+                ? t(
+                    'No billing accounts are available. Create an account in the billing provider or choose Set up billing later.',
+                  )
+                : t(
+                    'No billing accounts are available. Create an account in the billing provider first.',
+                  )}
+            </EmptyStateBody>
+          </EmptyState>
+        </StackItem>
       )}
-      onSelect={onSelect}
-    />
+    </Stack>
   );
 };
 

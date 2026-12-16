@@ -1,11 +1,6 @@
-import {
-  Alert,
-  AlertActionLink,
-  EmptyState,
-  EmptyStateBody,
-  Stack,
-  StackItem,
-} from '@patternfly/react-core';
+import { Alert, AlertActionLink, Stack, StackItem } from '@patternfly/react-core';
+
+import type { BillingAccount, TenantBillingAssignment } from '@osac/types/private';
 
 import BillingAccountField from './BillingAccountField';
 import { useTranslation } from '../../../../hooks/useTranslation';
@@ -13,11 +8,12 @@ import { SelectField, type SelectFieldOption } from '../../../Form/SelectField';
 
 interface LinkBillingAccountFieldsProps {
   providerOptions: SelectFieldOption[];
-  options: SelectFieldOption[];
   providerName: string;
+  accounts: BillingAccount[];
+  assignments: TenantBillingAssignment[];
+  ignoredAssignmentId?: string;
   isLoading: boolean;
   hasLoadError: boolean;
-  isEmpty: boolean;
   allowBillingLater?: boolean;
   onSelect: (accountId: string | number) => void;
   onRetry: () => void;
@@ -25,11 +21,12 @@ interface LinkBillingAccountFieldsProps {
 
 const LinkBillingAccountFields = ({
   providerOptions,
-  options,
   providerName,
+  accounts,
+  assignments,
+  ignoredAssignmentId,
   isLoading,
   hasLoadError,
-  isEmpty,
   allowBillingLater = true,
   onSelect,
   onRetry,
@@ -53,10 +50,13 @@ const LinkBillingAccountFields = ({
       </StackItem>
       <StackItem>
         <BillingAccountField
-          options={options}
+          accounts={accounts}
+          assignments={assignments}
+          ignoredAssignmentId={ignoredAssignmentId}
           providerName={providerName}
           isLoading={isLoading}
           hasLoadError={hasLoadError}
+          allowBillingLater={allowBillingLater}
           onSelect={onSelect}
         />
       </StackItem>
@@ -72,21 +72,6 @@ const LinkBillingAccountFields = ({
             }
             actionLinks={<AlertActionLink onClick={onRetry}>{t('Retry')}</AlertActionLink>}
           />
-        </StackItem>
-      )}
-      {isEmpty && (
-        <StackItem>
-          <EmptyState titleText={t('No billing accounts are available')} headingLevel="h3">
-            <EmptyStateBody>
-              {allowBillingLater
-                ? t(
-                    'No billing accounts are available. Create an account in the billing provider or choose Set up billing later.',
-                  )
-                : t(
-                    'No billing accounts are available. Create an account in the billing provider first.',
-                  )}
-            </EmptyStateBody>
-          </EmptyState>
         </StackItem>
       )}
     </Stack>

@@ -9,7 +9,6 @@ import {
   TenantBillingAssignments,
 } from '@osac/types/private';
 
-import { billingAccountSelectOptions } from './BillingAccountField';
 import BillingStepStatusAlert from './BillingStepStatusAlert';
 import LinkBillingAccountFields from './LinkBillingAccountFields';
 import { useListAllResources, useListResource } from '../../../../api/use-resource';
@@ -213,15 +212,8 @@ const TenantBillingStep = ({
   });
   const accounts = accountsQuery.data?.items ?? [];
   const assignments = assignmentsQuery.data?.items ?? [];
-  const accountOptions = billingAccountSelectOptions(
-    accounts,
-    assignments,
-    t,
-    currentAssignment?.id,
-  );
   const isLoading = shouldLoadAccounts && (accountsQuery.isLoading || assignmentsQuery.isLoading);
   const hasLoadError = shouldLoadAccounts && (accountsQuery.isError || assignmentsQuery.isError);
-  const isEmpty = shouldLoadAccounts && !isLoading && !hasLoadError && accountOptions.length === 0;
 
   const handleAccountSelect = (accountId: string | number) => {
     const selected = accounts.find((account) => account.id === accountId);
@@ -273,12 +265,13 @@ const TenantBillingStep = ({
           <StackItem>
             <LinkBillingAccountFields
               providerOptions={[{ value: providerKey, label: providerName }]}
-              options={accountOptions}
               providerName={providerName}
+              accounts={accounts}
+              assignments={assignments}
+              ignoredAssignmentId={currentAssignment?.id}
               allowBillingLater={!currentAssignment}
               isLoading={isLoading}
               hasLoadError={hasLoadError}
-              isEmpty={isEmpty}
               onSelect={handleAccountSelect}
               onRetry={retryLists}
             />

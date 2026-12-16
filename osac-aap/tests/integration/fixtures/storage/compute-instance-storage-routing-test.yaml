@@ -11,6 +11,9 @@ osac_job_vars:
       bootDisk:
         storageTier: fast
     status:
+      conditions:
+        - type: DiskRegistrationReady
+          status: "True"
       tenantReference:
         name: "{{ routing_test_tenant_name }}"
         namespace: osac-system

@@ -478,10 +478,9 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	// Fulfillment sets the UUID label when it creates the resource, before any
-	// status writes. A missing condition on that resource means the handoff is pending.
-	if instance.Labels[osacComputeInstanceIDLabel] != "" &&
-		!instance.IsStatusConditionTrue(v1alpha1.ComputeInstanceConditionDiskRegistrationReady) && r.willTriggerProvisioning(instance) {
+	// Only a pass that may launch provisioning needs the disk handoff.
+	launch := r.willTriggerProvisioning(instance)
+	if launch && !instance.IsStatusConditionTrue(v1alpha1.ComputeInstanceConditionDiskRegistrationReady) {
 		return r.prepareComputeInstanceDiskStorage(ctx, targetClient, instance, tenant)
 	}
 
@@ -522,7 +521,7 @@ func (r *ComputeInstanceReconciler) handleUpdate(ctx context.Context, _ reconcil
 	gateCondition := storageGateCondition(kv, entry != nil && entry.State == v1alpha1.NetworkJobStateRetrying)
 	priorGateReason := conditionReason(instance, gateCondition)
 
-	provision, gateMessage, result, err := r.reconcileComputeInstanceProvisioning(ctx, targetClient, instance, tenant, vmNamespace)
+	provision, gateMessage, result, err := r.reconcileComputeInstanceProvisioning(ctx, targetClient, instance, tenant, vmNamespace, launch)
 	if err != nil {
 		return ctrl.Result{}, err
 	}
@@ -592,25 +591,14 @@ func (r *ComputeInstanceReconciler) reconcileComputeInstanceProvisioning(
 	instance *v1alpha1.ComputeInstance,
 	tenant *v1alpha1.Tenant,
 	vmNamespace string,
+	launch bool,
 ) (networktask.Outcome, string, ctrl.Result, error) {
-	// Only a pass allowed to launch needs storage inputs. Other passes observe existing jobs.
-	launch := r.willTriggerProvisioning(instance)
 	if launch {
 		var gateMessage string
 		var err error
-		if instance.Labels[osacComputeInstanceIDLabel] != "" {
-			ctx, gateMessage = useResolvedComputeInstanceDiskStorage(ctx, targetClient, instance)
-		} else {
-			ctx, gateMessage, err = r.prepareStorageContext(ctx, targetClient, instance, tenant)
-		}
+		ctx, gateMessage, err = r.prepareStorageContext(ctx, targetClient, instance, tenant)
 		if err != nil || gateMessage != "" {
 			return networktask.Outcome{}, gateMessage, ctrl.Result{RequeueAfter: defaultPreconditionRequeueInterval}, err
-		}
-		if instance.Labels[osacComputeInstanceIDLabel] == "" && len(instance.Status.Volumes) == 0 {
-			disks, err := resolveComputeInstanceDiskStorage(ctx, targetClient, instance, provisioning.TenantStorageClassesFromContext(ctx))
-			if err == nil {
-				instance.Status.Volumes = disks
-			}
 		}
 	}
 	outcome, err := r.handleProvisioning(ctx, instance, vmNamespace, launch)
@@ -648,11 +636,12 @@ func (r *ComputeInstanceReconciler) prepareStorageContext(
 	// inspected to gate VM provisioning on StorageReady and Tenant.status.storageClasses
 	// (OSAC-6596). Requested tiers that already map to a StorageClass need
 	// neither, so the catalog and backend lookups are skipped for them.
+	storageCtx := ctx
 	var osacTiers, cspTiers []provisioning.TierDefinition
 	var skippedTiers bool
 	var tierErr error
 	if !storageClassesCoverRequestedTiers(tenant, reqTiers) {
-		ctx, osacTiers, cspTiers, skippedTiers, tierErr = resolveAndPartitionTierContext(ctx, r.TiersClient, r.BackendsClient, r.SecretsClient, "computeInstance", instance.GetName())
+		storageCtx, osacTiers, cspTiers, skippedTiers, tierErr = resolveAndPartitionTierContext(ctx, r.TiersClient, r.BackendsClient, r.SecretsClient, "computeInstance", instance.GetName())
 		if tierErr != nil {
 			log.Error(tierErr, "tier resolution failed", "computeInstance", instance.GetName())
 		}
@@ -668,6 +657,15 @@ func (r *ComputeInstanceReconciler) prepareStorageContext(
 	if ready, msg := checkStorageReadiness(tenant, reqTiers, reqCSPTiers, unresolvedTiers, tierErr); !ready {
 		return ctx, msg, nil
 	}
+
+	// Recheck tenant readiness on retries and day-2 jobs, but only pass
+	// the registered disk mappings to provisioning. Backend credentials
+	// belong to the storage preparation job.
+	if instance.IsStatusConditionTrue(v1alpha1.ComputeInstanceConditionDiskRegistrationReady) {
+		resolved, message := useResolvedComputeInstanceDiskStorage(ctx, targetClient, instance)
+		return resolved, message, nil
+	}
+	ctx = storageCtx
 
 	// Inject tenant storage classes into context for AAP extra_vars.
 	// Prefer Tenant.status.storageClasses (populated by the storage controller);

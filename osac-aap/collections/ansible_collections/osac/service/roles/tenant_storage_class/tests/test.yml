@@ -245,6 +245,15 @@
   hosts: localhost
   gather_facts: false
 
+  vars:
+    registered_vm_status:
+      tenantReference:
+        name: tenant-acme
+        namespace: default
+      conditions:
+        - type: DiskRegistrationReady
+          status: "True"
+
   tasks:
     - name: Run CSP-filtered multi-disk and playbook pre_tasks validation
       when: test_csp_filtered_tiers | default(false) | bool
@@ -303,7 +312,7 @@
                     "osac_job_vars": {
                       "resource": {
                         "metadata": {"name": "vm-csp-test", "namespace": "default"},
-                        "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
+                        "status": registered_vm_status,
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
                           "bootDisk": {"sizeGiB": 30, "storageTier": "gold"},
@@ -352,7 +361,7 @@
                     "osac_job_vars": {
                       "resource": {
                         "metadata": {"name": "vm-csp-test", "namespace": "default"},
-                        "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
+                        "status": registered_vm_status,
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
                           "bootDisk": {"sizeGiB": 30, "storageTier": "gold"},
@@ -402,7 +411,7 @@
                     "osac_job_vars": {
                       "resource": {
                         "metadata": {"name": "vm-csp-test", "namespace": "default"},
-                        "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
+                        "status": registered_vm_status,
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
                           "bootDisk": {"sizeGiB": 30, "storageTier": "gold"},
@@ -453,7 +462,7 @@
                     "osac_job_vars": {
                       "resource": {
                         "metadata": {"name": "vm-csp-test", "namespace": "default"},
-                        "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
+                        "status": registered_vm_status,
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
                           "bootDisk": {"sizeGiB": 30, "storageTier": "gold"},
@@ -503,7 +512,7 @@
                     "osac_job_vars": {
                       "resource": {
                         "metadata": {"name": "vm-csp-test", "namespace": "default"},
-                        "status": {"tenantReference": {"name": "tenant-acme", "namespace": "default"}},
+                        "status": registered_vm_status,
                         "spec": {
                           "templateID": "osac.templates.ocp_virt_vm",
                           "bootDisk": {"sizeGiB": 30, "storageTier": "gold"},

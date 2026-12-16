@@ -25,6 +25,7 @@ class Config:
     target_public_token_file: Path | None
     target_tenant2_token_file: Path | None
     environment: Mapping[str, str]
+    target_public_api_url: str | None = None
 
 
 def _mapping(value: object, name: str, checks: list[str]) -> Mapping[str, Any] | None:
@@ -78,6 +79,9 @@ def _url(value: object, name: str, checks: list[str]) -> str | None:
     return text
 
 
+_PUBLIC_API_PROFILES = {"vm", "baremetal", "networking"}
+
+
 def _profiles(value: object, checks: list[str]) -> tuple[str, ...]:
     if value is None:
         return ("generic",)
@@ -100,7 +104,7 @@ _ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _RESERVED_ENVIRONMENT = {
     "KUBECONFIG": "target.kubeconfig",
     "OSAC_NAMESPACE": "target.namespace",
-    "OSAC_FULFILLMENT_ADDRESS": "target.apiURL",
+    "OSAC_FULFILLMENT_ADDRESS": "target.publicApiURL",
     "OSAC_FULFILLMENT_PRIVATE_ADDRESS": "target.apiURL",
 }
 
@@ -189,6 +193,11 @@ def load_config(path: Path) -> Config:
                 namespace = parsed_namespace
         kubeconfig = _path(target.get("kubeconfig"), "target.kubeconfig", checks)
         api_url = _url(target.get("apiURL"), "target.apiURL", checks)
+        public_api_url = None
+        if target.get("publicApiURL") is not None:
+            public_api_url = _url(target.get("publicApiURL"), "target.publicApiURL", checks)
+        elif api_url is not None and any(profile in _PUBLIC_API_PROFILES for profile in profiles):
+            checks.append("target.publicApiURL is required for the vm, baremetal, and networking profiles")
         token_file = _path(target.get("tokenFile"), "target.tokenFile", checks)
         public_token_file = None
         if target.get("publicTokenFile") is not None:
@@ -198,6 +207,7 @@ def load_config(path: Path) -> Config:
             tenant2_token_file = _path(target.get("tenant2TokenFile"), "target.tenant2TokenFile", checks)
     else:
         kubeconfig = api_url = token_file = public_token_file = tenant2_token_file = None  # type: ignore[assignment]
+        public_api_url = None
 
     _distinct_token_files(
         {
@@ -214,6 +224,8 @@ def load_config(path: Path) -> Config:
 
     assert namespace
     assert kubeconfig is not None and api_url is not None and token_file is not None
+    if public_api_url is None:
+        public_api_url = api_url
     return Config(
         path=path,
         profiles=profiles,
@@ -224,4 +236,5 @@ def load_config(path: Path) -> Config:
         target_public_token_file=public_token_file,
         target_tenant2_token_file=tenant2_token_file,
         environment=environment,
+        target_public_api_url=public_api_url,
     )

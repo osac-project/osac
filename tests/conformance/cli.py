@@ -151,9 +151,10 @@ def _redactor_from_document(document: Mapping[str, object]) -> Redactor:
                 server_host = _hostname(settings.get("server"))
                 if server_host:
                     redactor.add_host(server_host)
-    api_host = _hostname(target.get("apiURL"))
-    if api_host:
-        redactor.add_host(api_host)
+    for key in ("apiURL", "publicApiURL"):
+        api_host = _hostname(target.get(key))
+        if api_host:
+            redactor.add_host(api_host)
     return redactor
 
 
@@ -161,6 +162,7 @@ def redactor_for_config(config: Config) -> Redactor:
     target: dict[str, object] = {
         "kubeconfig": str(config.target_kubeconfig),
         "apiURL": config.target_api_url,
+        "publicApiURL": config.target_public_api_url or config.target_api_url,
         "tokenFile": str(config.target_token_file),
     }
     if config.target_public_token_file is not None:

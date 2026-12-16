@@ -33,7 +33,12 @@ def _config(path: Path, token: Path, hub: Path) -> Path:
             {
                 "osacRelease": "1.4.0",
                 "profiles": ["vm"],
-                "target": {"kubeconfig": str(hub), "apiURL": "https://target.example.test", "tokenFile": str(token)},
+                "target": {
+                    "kubeconfig": str(hub),
+                    "apiURL": "https://target.example.test",
+                    "publicApiURL": "https://public.example.test",
+                    "tokenFile": str(token),
+                },
             },
             sort_keys=False,
         )

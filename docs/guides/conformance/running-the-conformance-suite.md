@@ -112,11 +112,12 @@ The configuration is one YAML file:
 
 ```yaml
 # conformance.yaml
-profiles: [netris]
+profiles: [networking]
 target:
   namespace: osac                      # defaults to osac when omitted
   kubeconfig: /config/hub.kubeconfig   # target installation hub
   apiURL: https://fulfillment-internal-api-osac.example.com
+  publicApiURL: https://fulfillment-api-osac.example.com
   tokenFile: /config/suite-token       # service-account token for the API
   publicTokenFile: /config/suite-public-token  # optional tenant-1 token for E2E public-API tests
   tenant2TokenFile: /config/suite-tenant2-token  # optional tenant-2 token for isolation tests
@@ -136,11 +137,12 @@ file.
 | `target` | The target installation. Required. |
 | `target.namespace` | The namespace that holds the OSAC installation. Defaults to `osac`. |
 | `target.kubeconfig` | The target installation's hub kubeconfig. |
-| `target.apiURL` | An absolute HTTPS URL for the target installation's internal fulfillment API. |
+| `target.apiURL` | An absolute HTTPS URL for the target installation's internal fulfillment API. The private-API fixtures use this address. |
+| `target.publicApiURL` | An absolute HTTPS URL for the tenant-facing public fulfillment API. Required for the `vm`, `baremetal`, and `networking` profiles so the public-API fixtures exercise the route tenants use. Other profiles default this key to `target.apiURL`. |
 | `target.tokenFile` | A file holding a service-account token for the fulfillment API. Create a fresh, time-limited token for the run and delete the file afterwards. The private-API fixtures use this token. |
 | `target.publicTokenFile` | Optional file holding a tenant-scoped token for the public API. The E2E public-API fixtures use it so creates default to that tenant instead of the shared tenant an admin service-account token resolves to. For the networking profiles it must be a tenant-1 token. When omitted, those fixtures fall back to Keycloak JWT credentials from `OSAC_KEYCLOAK_URL`, `OSAC_JWT_USERNAME`, and `OSAC_JWT_PASSWORD`. |
 | `target.tenant2TokenFile` | Optional file holding the tenant-2 token for the networking profiles' cross-tenant isolation checks. It must be a different identity from `target.publicTokenFile`. When both token files are supplied, the suite does not call the Keycloak admin API; when this file is omitted, the networking profiles log in as the `tenant2_admin` Keycloak user. See [E2E settings for the shipped profiles](#e2e-settings-for-the-shipped-profiles). |
-| `environment` | Optional mapping of extra environment variables for the E2E tests. The target namespace, kubeconfig, API address and token files are exported automatically; use this map for the remaining lab-specific settings. Keys starting with `OSAC_CONFORMANCE_` are rejected. `KUBECONFIG`, `OSAC_NAMESPACE`, `OSAC_FULFILLMENT_ADDRESS`, and `OSAC_FULFILLMENT_PRIVATE_ADDRESS` are also rejected: set `target.kubeconfig`, `target.namespace`, and `target.apiURL` instead, so the tests cannot run against a different hub, namespace, or API than the release check verified. |
+| `environment` | Optional mapping of extra environment variables for the E2E tests. The target namespace, kubeconfig, API addresses and token files are exported automatically; use this map for the remaining lab-specific settings. Keys starting with `OSAC_CONFORMANCE_` are rejected. `KUBECONFIG`, `OSAC_NAMESPACE`, `OSAC_FULFILLMENT_ADDRESS`, and `OSAC_FULFILLMENT_PRIVATE_ADDRESS` are also rejected: set `target.kubeconfig`, `target.namespace`, `target.publicApiURL`, and `target.apiURL` instead, so the tests cannot run against a different hub, namespace, or API than the release check verified. |
 
 The configuration does not name the release. The suite reads the installed
 release from the `osac-release-info` ConfigMap and requires the suite image

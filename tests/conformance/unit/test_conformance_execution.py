@@ -108,8 +108,27 @@ def test_run_env_exports_target_and_environment(tmp_path: Path) -> None:
     assert env["OSAC_CONFORMANCE_CONFIG"] == str(config.path)
 
 
+def test_run_env_exports_separate_public_and_private_addresses(tmp_path: Path) -> None:
+    config = replace(
+        make_config(tmp_path),
+        target_public_api_url="https://public.example.test:8443",
+        target_api_url="https://private.example.test:9443",
+    )
+    context = RunContext(run_id="abcdefgh", results_dir=tmp_path / "results", config=config)
+    tree = PytestTestTree(root=tmp_path, python=sys.executable)
+
+    env = tree._run_env(context, tmp_path / "pytest-results.jsonl")
+
+    assert env["OSAC_FULFILLMENT_ADDRESS"] == "public.example.test:8443"
+    assert env["OSAC_FULFILLMENT_PRIVATE_ADDRESS"] == "private.example.test:9443"
+
+
 def test_run_env_brackets_ipv6_target(tmp_path: Path) -> None:
-    config = replace(make_config(tmp_path), target_api_url="https://[2001:db8::10]:443")
+    config = replace(
+        make_config(tmp_path),
+        target_api_url="https://[2001:db8::10]:443",
+        target_public_api_url="https://[2001:db8::10]:443",
+    )
     context = RunContext(run_id="abcdefgh", results_dir=tmp_path / "results", config=config)
     tree = PytestTestTree(root=tmp_path, python=sys.executable)
 
@@ -135,7 +154,11 @@ def test_run_env_drops_inherited_optional_token_files(tmp_path: Path, monkeypatc
 
 
 def test_run_env_preserves_explicit_target_port(tmp_path: Path) -> None:
-    config = replace(make_config(tmp_path), target_api_url="https://fulfillment.example.test:8443")
+    config = replace(
+        make_config(tmp_path),
+        target_api_url="https://fulfillment.example.test:8443",
+        target_public_api_url="https://fulfillment.example.test:8443",
+    )
     context = RunContext(run_id="abcdefgh", results_dir=tmp_path / "results", config=config)
     tree = PytestTestTree(root=tmp_path, python=sys.executable)
 

@@ -33,6 +33,7 @@ def _valid_data() -> dict[str, object]:
             "namespace": "osac-devel",
             "kubeconfig": "/config/target-hub.kubeconfig",
             "apiURL": "https://fulfillment.example.test",
+            "publicApiURL": "https://fulfillment-api.example.test",
             "tokenFile": "/config/target-token",
         },
     }
@@ -44,7 +45,30 @@ def test_loads_common_keys(tmp_path: Path) -> None:
     assert cfg.profiles == ("vm", "netris")
     assert cfg.target_namespace == "osac-devel"
     assert cfg.target_api_url == "https://fulfillment.example.test"
+    assert cfg.target_public_api_url == "https://fulfillment-api.example.test"
     assert cfg.target_kubeconfig == Path("/config/target-hub.kubeconfig")
+
+
+def test_public_api_url_defaults_to_api_url_for_other_profiles(tmp_path: Path) -> None:
+    data = _valid_data()
+    data["profiles"] = ["netris"]
+    del data["target"]["publicApiURL"]
+
+    cfg = load_config(_write(tmp_path / "conformance.yaml", data))
+
+    assert cfg.target_public_api_url == cfg.target_api_url
+
+
+@pytest.mark.parametrize("profile", ["vm", "baremetal", "networking"])
+def test_public_api_url_is_required_for_networking_profiles(tmp_path: Path, profile: str) -> None:
+    data = _valid_data()
+    data["profiles"] = [profile]
+    del data["target"]["publicApiURL"]
+
+    with pytest.raises(ConfigError) as exc:
+        load_config(_write(tmp_path / "conformance.yaml", data))
+
+    assert "target.publicApiURL is required" in "\n".join(exc.value.checks)
 
 
 def test_target_namespace_defaults_to_osac(tmp_path: Path) -> None:
@@ -144,7 +168,7 @@ def test_environment_defaults_to_empty(tmp_path: Path) -> None:
         ({"OSAC_CONFORMANCE_CONFIG": "/tmp/other"}, "internal variable"),
         ({"KUBECONFIG": "/tmp/other"}, "set target.kubeconfig instead"),
         ({"OSAC_NAMESPACE": "other"}, "set target.namespace instead"),
-        ({"OSAC_FULFILLMENT_ADDRESS": "other:443"}, "set target.apiURL instead"),
+        ({"OSAC_FULFILLMENT_ADDRESS": "other:443"}, "set target.publicApiURL instead"),
         ({"OSAC_FULFILLMENT_PRIVATE_ADDRESS": "other:443"}, "set target.apiURL instead"),
         ({"1BAD": "x"}, "valid environment variable names"),
         ({"OSAC_FLAG": 1}, "must be a string"),
@@ -252,6 +276,7 @@ def test_redactor_covers_api_and_kubeconfig_credentials(tmp_path: Path) -> None:
         target_namespace="osac",
         target_kubeconfig=hub,
         target_api_url="https://api.target.example.test",
+        target_public_api_url="https://public.target.example.test",
         target_token_file=token,
         target_public_token_file=public_token,
         target_tenant2_token_file=tenant2_token,
@@ -260,7 +285,7 @@ def test_redactor_covers_api_and_kubeconfig_credentials(tmp_path: Path) -> None:
 
     text = redactor_for_config(config).text(
         f"{_REDACTION_MARKER_D} {_REDACTION_MARKER_B} {_REDACTION_MARKER_C} {_REDACTION_MARKER_F} "
-        "api.hub.example.test api.target.example.test"
+        "api.hub.example.test api.target.example.test public.target.example.test"
     )
 
     assert _REDACTION_MARKER_D not in text
@@ -269,6 +294,7 @@ def test_redactor_covers_api_and_kubeconfig_credentials(tmp_path: Path) -> None:
     assert _REDACTION_MARKER_F not in text
     assert "api.hub.example.test" not in text
     assert "api.target.example.test" not in text
+    assert "public.target.example.test" not in text
 
 
 def test_redactor_covers_environment_secrets(tmp_path: Path) -> None:
@@ -291,8 +317,7 @@ def test_redactor_covers_environment_secrets(tmp_path: Path) -> None:
     )
 
     text = redactor_for_config(config).text(
-        f"{_REDACTION_MARKER_D} {_REDACTION_MARKER_E} {_REDACTION_MARKER_G} "
-        "https://keycloak.example.test osac"
+        f"{_REDACTION_MARKER_D} {_REDACTION_MARKER_E} {_REDACTION_MARKER_G} https://keycloak.example.test osac"
     )
     tokens = text.split()
 
@@ -348,15 +373,16 @@ def test_parent_directory_traversal_is_a_config_error(tmp_path: Path, key: str) 
     assert f"target.{key}" in "\n".join(exc.value.checks)
 
 
+@pytest.mark.parametrize("key", ["apiURL", "publicApiURL"])
 @pytest.mark.parametrize("url", ["https://[", "not-a-url"])
-def test_target_api_url_must_parse(tmp_path: Path, url: str) -> None:
+def test_target_urls_must_parse(tmp_path: Path, key: str, url: str) -> None:
     data = _valid_data()
-    data["target"]["apiURL"] = url  # type: ignore[index]
+    data["target"][key] = url  # type: ignore[index]
 
     with pytest.raises(ConfigError) as exc:
         load_config(_write(tmp_path / "conformance.yaml", data))
 
-    assert "target.apiURL must be an absolute URL with a host" in "\n".join(exc.value.checks)
+    assert f"target.{key} must be an absolute URL with a host" in "\n".join(exc.value.checks)
 
 
 def test_a_declared_release_is_ignored(tmp_path: Path) -> None:
@@ -368,22 +394,24 @@ def test_a_declared_release_is_ignored(tmp_path: Path) -> None:
     assert not hasattr(cfg, "osac_release")
 
 
-def test_target_api_url_rejects_an_invalid_port(tmp_path: Path) -> None:
+@pytest.mark.parametrize("key", ["apiURL", "publicApiURL"])
+def test_target_urls_reject_an_invalid_port(tmp_path: Path, key: str) -> None:
     data = _valid_data()
-    data["target"]["apiURL"] = "https://fulfillment.example.test:notaport"  # type: ignore[index]
+    data["target"][key] = "https://fulfillment.example.test:notaport"  # type: ignore[index]
 
     with pytest.raises(ConfigError) as exc:
         load_config(_write(tmp_path / "conformance.yaml", data))
 
-    assert "target.apiURL must have a valid port" in "\n".join(exc.value.checks)
+    assert f"target.{key} must have a valid port" in "\n".join(exc.value.checks)
 
 
+@pytest.mark.parametrize("key", ["apiURL", "publicApiURL"])
 @pytest.mark.parametrize("url", ["http://fulfillment.example.test", "ftp://fulfillment.example.test"])
-def test_target_api_url_must_use_https(tmp_path: Path, url: str) -> None:
+def test_target_urls_must_use_https(tmp_path: Path, key: str, url: str) -> None:
     data = _valid_data()
-    data["target"]["apiURL"] = url  # type: ignore[index]
+    data["target"][key] = url  # type: ignore[index]
 
     with pytest.raises(ConfigError) as exc:
         load_config(_write(tmp_path / "conformance.yaml", data))
 
-    assert "target.apiURL must use https" in "\n".join(exc.value.checks)
+    assert f"target.{key} must use https" in "\n".join(exc.value.checks)

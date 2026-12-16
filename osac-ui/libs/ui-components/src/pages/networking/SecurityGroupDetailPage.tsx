@@ -5,20 +5,19 @@ import {
   Breadcrumb,
   BreadcrumbItem,
   Button,
+  Card,
+  CardBody,
+  CardTitle,
   DescriptionList,
   DescriptionListDescription,
   DescriptionListGroup,
   DescriptionListTerm,
-  Divider,
   Dropdown,
   DropdownItem,
   DropdownList,
-  Grid,
-  GridItem,
   MenuToggle,
   Stack,
   StackItem,
-  Title,
   Tooltip,
 } from '@patternfly/react-core';
 import EllipsisVIcon from '@patternfly/react-icons/dist/esm/icons/ellipsis-v-icon';
@@ -164,18 +163,10 @@ export const SecurityGroupDetailPage = () => {
           )}
 
           <StackItem>
-            <Grid hasGutter>
-              <GridItem md={6}>
-                <Title headingLevel="h2" size="lg">
-                  {t('Details')}
-                </Title>
+            <Card>
+              <CardTitle component="h2">{t('Details')}</CardTitle>
+              <CardBody>
                 <DescriptionList isHorizontal>
-                  <DescriptionListGroup>
-                    <DescriptionListTerm>{t('Project')}</DescriptionListTerm>
-                    <DescriptionListDescription>
-                      {sg?.metadata?.project || t('Default')}
-                    </DescriptionListDescription>
-                  </DescriptionListGroup>
                   <DescriptionListGroup>
                     <DescriptionListTerm>{t('Status')}</DescriptionListTerm>
                     <DescriptionListDescription>
@@ -186,19 +177,17 @@ export const SecurityGroupDetailPage = () => {
                     </DescriptionListDescription>
                   </DescriptionListGroup>
                   <DescriptionListGroup>
+                    <DescriptionListTerm>{t('Project')}</DescriptionListTerm>
+                    <DescriptionListDescription>
+                      {sg?.metadata?.project || t('Default')}
+                    </DescriptionListDescription>
+                  </DescriptionListGroup>
+                  <DescriptionListGroup>
                     <DescriptionListTerm>{t('Created')}</DescriptionListTerm>
                     <DescriptionListDescription>
                       <Timestamp value={sg?.metadata?.creationTimestamp} />
                     </DescriptionListDescription>
                   </DescriptionListGroup>
-                </DescriptionList>
-              </GridItem>
-
-              <GridItem md={6}>
-                <Title headingLevel="h2" size="lg">
-                  {t('Parent network')}
-                </Title>
-                <DescriptionList isHorizontal>
                   <DescriptionListGroup>
                     <DescriptionListTerm>{t('Virtual network')}</DescriptionListTerm>
                     <DescriptionListDescription>
@@ -210,30 +199,30 @@ export const SecurityGroupDetailPage = () => {
                     </DescriptionListDescription>
                   </DescriptionListGroup>
                 </DescriptionList>
-              </GridItem>
-            </Grid>
+              </CardBody>
+            </Card>
           </StackItem>
 
           <StackItem>
-            <Divider />
+            <Card>
+              <CardTitle component="h2">
+                {t('Inbound rules')} ({ingressRules.length})
+              </CardTitle>
+              <CardBody>
+                <SecurityGroupRulesTable rules={ingressRules} direction="ingress" />
+              </CardBody>
+            </Card>
           </StackItem>
 
           <StackItem>
-            <Title headingLevel="h2" size="lg">
-              {t('Inbound rules')} ({ingressRules.length})
-            </Title>
-            <SecurityGroupRulesTable rules={ingressRules} direction="ingress" />
-          </StackItem>
-
-          <StackItem>
-            <Divider />
-          </StackItem>
-
-          <StackItem>
-            <Title headingLevel="h2" size="lg">
-              {t('Outbound rules')} ({egressRules.length})
-            </Title>
-            <SecurityGroupRulesTable rules={egressRules} direction="egress" />
+            <Card>
+              <CardTitle component="h2">
+                {t('Outbound rules')} ({egressRules.length})
+              </CardTitle>
+              <CardBody>
+                <SecurityGroupRulesTable rules={egressRules} direction="egress" />
+              </CardBody>
+            </Card>
           </StackItem>
         </Stack>
       </ListPageBody>

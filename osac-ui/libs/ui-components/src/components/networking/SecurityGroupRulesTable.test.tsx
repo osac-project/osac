@@ -27,16 +27,22 @@ const mockRules: SecurityRule[] = [
 ];
 
 describe('SecurityGroupRulesTable', () => {
-  it('renders the empty ingress state and explains the effect', () => {
+  it('renders an empty state for ingress and explains the effect', () => {
     render(<SecurityGroupRulesTable rules={[]} direction="ingress" />);
 
-    expect(screen.getByText('No inbound rules. Incoming traffic is blocked.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'No inbound rules' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Incoming traffic is blocked until you add a rule.'),
+    ).toBeInTheDocument();
   });
 
-  it('renders the empty egress state and explains the effect', () => {
+  it('renders an empty state for egress and explains the effect', () => {
     render(<SecurityGroupRulesTable rules={[]} direction="egress" />);
 
-    expect(screen.getByText('No outbound rules. Outgoing traffic is blocked.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'No outbound rules' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Outgoing traffic is blocked until you add a rule.'),
+    ).toBeInTheDocument();
   });
 
   it('renders protocol, port range and source CIDR columns', () => {

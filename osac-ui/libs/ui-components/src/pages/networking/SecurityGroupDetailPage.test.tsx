@@ -128,20 +128,26 @@ describe('SecurityGroupDetailPage', () => {
     expect(screen.getByRole('heading', { level: 1, name: /sg-web/ })).toBeInTheDocument();
   });
 
-  it('shows Project, Status and Created under Details and the parent network as a link', () => {
+  it('shows Status, Project, Created and Virtual network in the Details card', () => {
     renderPage();
 
     expect(screen.getByRole('heading', { name: 'Details' })).toBeInTheDocument();
+    expect(screen.getByText('Status')).toBeInTheDocument();
     expect(screen.getByText('Project')).toBeInTheDocument();
     expect(screen.getByText('team-a')).toBeInTheDocument();
-    expect(screen.getByText('Status')).toBeInTheDocument();
     expect(screen.getByText('Created')).toBeInTheDocument();
-
-    expect(screen.getByRole('heading', { name: 'Parent network' })).toBeInTheDocument();
+    expect(screen.getByText('Virtual network')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'vn-prod' })).toHaveAttribute(
       'href',
       '/networking/virtual-networks/vn-1',
     );
+  });
+
+  it('renders separate Inbound rules and Outbound rules cards', () => {
+    renderPage();
+
+    expect(screen.getByRole('heading', { name: 'Inbound rules (2)' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Outbound rules (1)' })).toBeInTheDocument();
   });
 
   it('labels a system-managed group and explains it', () => {
@@ -201,7 +207,7 @@ describe('SecurityGroupDetailPage', () => {
     expect(screen.getByText('Network error')).toBeInTheDocument();
   });
 
-  it('shows ingress and egress counts with empty-direction explanations', () => {
+  it('shows ingress and egress counts with empty states', () => {
     mockSecurityGroupResult(
       group({ spec: { virtualNetwork: { id: 'vn-1' }, ingress: [], egress: [] } }),
     );
@@ -210,14 +216,14 @@ describe('SecurityGroupDetailPage', () => {
 
     expect(screen.getByRole('heading', { name: 'Inbound rules (0)' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Outbound rules (0)' })).toBeInTheDocument();
-    expect(screen.getByText('No inbound rules. Incoming traffic is blocked.')).toBeInTheDocument();
-    expect(screen.getByText('No outbound rules. Outgoing traffic is blocked.')).toBeInTheDocument();
-  });
-
-  it('separates the summary and rule sections with dividers', () => {
-    renderPage();
-
-    expect(screen.getAllByRole('separator')).toHaveLength(2);
+    expect(screen.getByRole('heading', { name: 'No inbound rules' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'No outbound rules' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Incoming traffic is blocked until you add a rule.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Outgoing traffic is blocked until you add a rule.'),
+    ).toBeInTheDocument();
   });
 
   it('opens the Edit rules modal from the actions menu', async () => {

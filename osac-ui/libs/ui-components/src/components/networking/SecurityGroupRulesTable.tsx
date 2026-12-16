@@ -1,4 +1,4 @@
-import { Tooltip } from '@patternfly/react-core';
+import { EmptyState, EmptyStateBody, Tooltip } from '@patternfly/react-core';
 import ExclamationTriangleIcon from '@patternfly/react-icons/dist/esm/icons/exclamation-triangle-icon';
 import { Table, Tbody, Td, Th, Thead, Tr } from '@patternfly/react-table';
 
@@ -6,7 +6,6 @@ import { Protocol, type SecurityRule } from '@osac/types';
 
 import { protocolToString } from './securityGroupRuleUtils';
 import { useTranslation } from '../../hooks/useTranslation';
-import { SubtleContent } from '../SubtleContent/SubtleContent';
 
 interface SecurityGroupRulesTableProps {
   rules: SecurityRule[];
@@ -32,11 +31,17 @@ export const SecurityGroupRulesTable = ({ rules, direction }: SecurityGroupRules
 
   if (rules.length === 0) {
     return (
-      <SubtleContent component="p">
-        {direction === 'ingress'
-          ? t('No inbound rules. Incoming traffic is blocked.')
-          : t('No outbound rules. Outgoing traffic is blocked.')}
-      </SubtleContent>
+      <EmptyState
+        titleText={direction === 'ingress' ? t('No inbound rules') : t('No outbound rules')}
+        headingLevel="h3"
+        variant="sm"
+      >
+        <EmptyStateBody>
+          {direction === 'ingress'
+            ? t('Incoming traffic is blocked until you add a rule.')
+            : t('Outgoing traffic is blocked until you add a rule.')}
+        </EmptyStateBody>
+      </EmptyState>
     );
   }
 

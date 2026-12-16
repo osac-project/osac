@@ -154,8 +154,11 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 		instances := privatev1.NewComputeInstancesClient(tool.InternalView().ControllerConn())
 		parent, err := getDiskRegistrationComputeInstance(ctx, instances, instance.GetId())
 		Expect(err).NotTo(HaveOccurred())
-		Expect(parent.GetStatus().GetDiskStorage()["disk-1"].GetProvisioner()).To(Equal(osacv1alpha1.OSACCSIProvisioner))
-		Expect(parent.GetStatus().GetVolumes()).To(HaveLen(1))
+		Expect(parent.GetStatus().GetVolumes()).To(HaveLen(2))
+		Expect(parent.GetStatus().GetVolumes()).To(ContainElement(WithTransform(
+			func(volume *privatev1.ComputeInstanceVolume) string { return volume.GetProvisioner() },
+			Equal(osacv1alpha1.OSACCSIProvisioner),
+		)))
 		Expect(vars.Resource.Spec.DiskVolumeIDs).To(Equal(computeStorageDiskIDs(parent)))
 		Expect(vars.Resource.Spec.DiskVolumeIDs).To(HaveKey("boot"))
 		Expect(diskRegistrationState(parent, "disk-1")).To(Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_UNSPECIFIED))
@@ -286,7 +289,9 @@ func getComputeStorageInstance(ctx context.Context, g Gomega, id string) *osacv1
 func computeStorageDiskIDs(instance *privatev1.ComputeInstance) map[string]string {
 	ids := make(map[string]string)
 	for _, disk := range instance.GetStatus().GetVolumes() {
-		ids[disk.GetDiskKey()] = disk.GetVolumeId()
+		if id := disk.GetVolumeId(); id != "" {
+			ids[disk.GetDiskKey()] = id
+		}
 	}
 	return ids
 }

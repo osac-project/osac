@@ -552,13 +552,6 @@ func (in *ComputeInstanceStatus) DeepCopyInto(out *ComputeInstanceStatus) {
 			(*out)[key] = val
 		}
 	}
-	if in.CSIVolumeIDs != nil {
-		in, out := &in.CSIVolumeIDs, &out.CSIVolumeIDs
-		*out = make(map[string]string, len(*in))
-		for key, val := range *in {
-			(*out)[key] = val
-		}
-	}
 	if in.LastProvisioningFailure != nil {
 		in, out := &in.LastProvisioningFailure, &out.LastProvisioningFailure
 		*out = new(ComputeInstanceProvisioningFailure)

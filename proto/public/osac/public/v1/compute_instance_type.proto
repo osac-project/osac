@@ -304,6 +304,8 @@ message ComputeInstanceStatus {
   // The list is empty during deletion.
   repeated ComputeInstanceInterfaceStatus interfaces = 14;
 
+  reserved 15;
+  reserved "disk_storage";
 }
 
 // Addresses for one guest-facing VM interface.
@@ -362,6 +364,7 @@ message ComputeInstanceVolume {
 
   // Opaque identifier of the associated Volume.
   string volume_id = 2;
+
 }
 
 // Contains the Subnet and IPv4 address reported for a network attachment.

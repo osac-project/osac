@@ -29,9 +29,13 @@ import (
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -99,6 +103,114 @@ func (m *mockComputeInstancesClient) Signal(ctx context.Context, in *privatev1.C
 }
 
 var _ = Describe("ComputeInstanceFeedbackReconciler", func() {
+
+	It("reads the Fulfillment ID only from the CSI PV bound to the VM disk", func() {
+		name := client.ObjectKey{Namespace: "tenant-ns", Name: "vm-disk-1"}
+		instance := &osacv1alpha1.ComputeInstance{ObjectMeta: metav1.ObjectMeta{
+			Labels:      map[string]string{osacComputeInstanceIDLabel: "vm-id"},
+			Annotations: map[string]string{osacTenantKey: "tenant-id"},
+		}}
+		dv := &unstructured.Unstructured{}
+		dv.SetAPIVersion("cdi.kubevirt.io/v1beta1")
+		dv.SetKind("DataVolume")
+		dv.SetName(name.Name)
+		dv.SetNamespace(name.Namespace)
+		dv.SetUID("dv-uid")
+		dv.SetLabels(map[string]string{computeInstanceIDVMLabel: "vm-id"})
+		dv.SetAnnotations(map[string]string{osacTenantKey: "tenant-id"})
+		pvc := &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: name.Name, Namespace: name.Namespace, UID: "pvc-uid",
+				OwnerReferences: []metav1.OwnerReference{{UID: "dv-uid", Kind: "DataVolume", Controller: new(true)}},
+			},
+			Spec: corev1.PersistentVolumeClaimSpec{VolumeName: "pv-disk", StorageClassName: new("gold")},
+		}
+		pv := &corev1.PersistentVolume{
+			ObjectMeta: metav1.ObjectMeta{Name: "pv-disk"},
+			Spec: corev1.PersistentVolumeSpec{
+				ClaimRef:         &corev1.ObjectReference{Name: name.Name, Namespace: name.Namespace, UID: pvc.UID},
+				StorageClassName: "gold",
+				PersistentVolumeSource: corev1.PersistentVolumeSource{CSI: &corev1.CSIPersistentVolumeSource{
+					Driver: osacv1alpha1.OSACCSIProvisioner, VolumeHandle: "fulfillment-volume",
+					VolumeAttributes: map[string]string{"osac.volume-id": "vendor-id"},
+				}},
+			},
+		}
+		hub := fake.NewClientBuilder().WithScheme(k8sClient.Scheme()).WithObjects(dv, pvc, pv).Build()
+		id, err := readComputeInstanceCSIVolumeID(ctx, hub, instance, name, "gold")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(id).To(BeEmpty())
+
+		Expect(hub.Get(ctx, name, pvc)).To(Succeed())
+		pvc.Status.Phase = corev1.ClaimBound
+		Expect(hub.Status().Update(ctx, pvc)).To(Succeed())
+		id, err = readComputeInstanceCSIVolumeID(ctx, hub, instance, name, "gold")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(id).To(Equal("fulfillment-volume"))
+
+		Expect(hub.Get(ctx, client.ObjectKeyFromObject(pv), pv)).To(Succeed())
+		pv.Spec.ClaimRef.UID = "other-pvc"
+		Expect(hub.Update(ctx, pv)).To(Succeed())
+		_, err = readComputeInstanceCSIVolumeID(ctx, hub, instance, name, "gold")
+		Expect(err).To(MatchError(ContainSubstring("is not bound to PVC")))
+	})
+
+	It("reports the provisioners selected for both disks and adds the CSI ID without replacing the direct disk ID", func() {
+		directClass := &storagev1.StorageClass{
+			ObjectMeta:  metav1.ObjectMeta{GenerateName: "direct-disk-"},
+			Provisioner: "topolvm.io",
+		}
+		csiClass := &storagev1.StorageClass{
+			ObjectMeta:  metav1.ObjectMeta{GenerateName: "csi-disk-"},
+			Provisioner: osacv1alpha1.OSACCSIProvisioner,
+		}
+		for _, class := range []*storagev1.StorageClass{directClass, csiClass} {
+			Expect(k8sClient.Create(ctx, class)).To(Succeed())
+			DeferCleanup(func() error { return k8sClient.Delete(ctx, class) })
+		}
+		obj := &osacv1alpha1.ComputeInstance{Spec: osacv1alpha1.ComputeInstanceSpec{
+			BootDisk:        osacv1alpha1.DiskSpec{StorageTier: "local"},
+			AdditionalDisks: []osacv1alpha1.DiskSpec{{StorageTier: "gold"}},
+		}}
+		mappings := []osacv1alpha1.ResolvedStorageClass{
+			{Tier: "local", Name: directClass.Name}, {Tier: "gold", Name: csiClass.Name},
+		}
+		_, err := resolveComputeInstanceDiskStorage(ctx, k8sClient, obj, mappings[:1])
+		Expect(err).To(MatchError(ContainSubstring("disk-1")))
+		_, err = resolveComputeInstanceDiskStorage(ctx, k8sClient, obj,
+			append(mappings, osacv1alpha1.ResolvedStorageClass{Tier: "gold", Name: directClass.Name}))
+		Expect(err).To(MatchError(ContainSubstring("multiple StorageClasses")))
+		routes, err := resolveComputeInstanceDiskStorage(ctx, k8sClient, obj, mappings)
+		Expect(err).NotTo(HaveOccurred())
+		obj.Status.DiskStorage = routes
+
+		remote := privatev1.ComputeInstance_builder{Status: privatev1.ComputeInstanceStatus_builder{
+			Volumes: []*privatev1.ComputeInstanceVolume{
+				privatev1.ComputeInstanceVolume_builder{DiskKey: "boot", VolumeId: "volume-direct"}.Build(),
+			},
+		}.Build()}.Build()
+		mock := &mockComputeInstancesClient{}
+		bridge := newComputeInstanceFeedbackBridge(k8sClient, mock)
+		Expect(bridge.SyncUpdate(ctx, obj, remote)).To(Succeed())
+		Expect(bridge.Save(ctx, remote)).To(Succeed())
+		Expect(mock.lastUpdateLock).To(BeTrue())
+		Expect(mock.lastUpdateMask.GetPaths()).To(ContainElement("status.disk_storage"))
+		reported := mock.lastUpdate.GetStatus().GetDiskStorage()
+		Expect(reported["boot"].GetStorageClass()).To(Equal(directClass.Name))
+		Expect(reported["boot"].GetProvisioner()).To(Equal("topolvm.io"))
+		Expect(reported["disk-1"].GetStorageClass()).To(Equal(csiClass.Name))
+		Expect(reported["disk-1"].GetProvisioner()).To(Equal(osacv1alpha1.OSACCSIProvisioner))
+		Expect(remote.GetStatus().GetVolumes()).To(HaveLen(1))
+
+		obj.Spec.DiskStoragePhase = osacv1alpha1.ComputeInstanceDiskStorageReady
+		obj.Status.CSIVolumeIDs = map[string]string{"disk-1": "volume-csi"}
+		Expect(bridge.SyncUpdate(ctx, obj, remote)).To(Succeed())
+		Expect(bridge.SyncUpdate(ctx, obj, remote)).To(Succeed())
+		Expect(remote.GetStatus().GetVolumes()).To(HaveLen(2))
+		for _, volume := range remote.GetStatus().GetVolumes() {
+			Expect(volume.GetVolumeId()).To(Equal(map[string]string{"boot": "volume-direct", "disk-1": "volume-csi"}[volume.GetDiskKey()]))
+		}
+	})
 
 	Context("provisioning failure feedback", func() {
 		DescribeTable("maps fixed safe failure data and explicitly clears it through update and delete", func(reason string, want privatev1.ComputeInstanceProvisioningFailureReason, message string) {

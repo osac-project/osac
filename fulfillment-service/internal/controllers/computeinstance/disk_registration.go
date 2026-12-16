@@ -80,6 +80,15 @@ func prepareDiskRegistrations(instance *privatev1.ComputeInstance) ([]preparedDi
 		if input.disk.GetSizeGib() <= 0 {
 			return nil, fmt.Errorf("ComputeInstance '%s' disk '%s' must have a positive size_gib", instance.GetId(), input.key)
 		}
+		if instance.GetStatus().GetDiskStorageRouting() {
+			route := instance.GetStatus().GetDiskStorage()[input.key]
+			if route.GetStorageClass() == "" || route.GetProvisioner() == "" {
+				return nil, fmt.Errorf("ComputeInstance '%s' disk '%s' has no resolved storage route", instance.GetId(), input.key)
+			}
+		}
+		if computeInstanceUsesCSIDisk(instance, input.key) {
+			continue
+		}
 
 		name := "ci-" + instance.GetId() + "-" + input.key
 		if problems := validation.IsDNS1123Label(name); len(problems) > 0 {
@@ -308,7 +317,7 @@ func validateDiskRegistrationKeys(
 		}
 	}
 	for diskKey := range volumes {
-		if !required[diskKey] {
+		if !required[diskKey] && !computeInstanceUsesCSIDisk(instance, diskKey) {
 			return fmt.Errorf("ComputeInstance '%s' has a Volume ID for unknown disk '%s'", instance.GetId(), diskKey)
 		}
 	}

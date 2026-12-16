@@ -139,6 +139,28 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 		Expect(resolvedTier.GetName()).To(Equal(fixture.tierNames[0]))
 	})
 
+	It("hands a mixed VM to provisioning with an ID only for the direct-driver disk", func(ctx context.Context) {
+		fixture.addClass(ctx, 0)
+		fixture.addClassWithProvisioner(ctx, 1, osacv1alpha1.OSACCSIProvisioner)
+		instance := fixture.createInstance(ctx)
+		job := waitComputeStorageLaunch(ctx, instance.GetId(), "osac-create-compute-instance")
+		vars := job.Payload.ExtraVars.JobVars
+		Expect(vars.Resource.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageReady))
+		Expect(vars.CSIDiskKeys).To(Equal([]string{"disk-1"}))
+		Expect(vars.Classes).To(ConsistOf(
+			osacv1alpha1.ResolvedStorageClass{Tier: fixture.tierNames[0], Name: fixture.classes[0].Name},
+			osacv1alpha1.ResolvedStorageClass{Tier: fixture.tierNames[1], Name: fixture.classes[1].Name},
+		))
+		instances := privatev1.NewComputeInstancesClient(tool.InternalView().ControllerConn())
+		parent, err := getDiskRegistrationComputeInstance(ctx, instances, instance.GetId())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(parent.GetStatus().GetDiskStorage()["disk-1"].GetProvisioner()).To(Equal(osacv1alpha1.OSACCSIProvisioner))
+		Expect(parent.GetStatus().GetVolumes()).To(HaveLen(1))
+		Expect(vars.Resource.Spec.DiskVolumeIDs).To(Equal(computeStorageDiskIDs(parent)))
+		Expect(vars.Resource.Spec.DiskVolumeIDs).To(HaveKey("boot"))
+		Expect(diskRegistrationState(parent, "disk-1")).To(Equal(privatev1.ComputeInstanceVolumeRegistration_STATE_UNSPECIFIED))
+	})
+
 	It("retains retry diagnostics through public feedback and clears them before infrastructure readiness", func(ctx context.Context) {
 		fixture.addClass(ctx, 0)
 		fixture.addClass(ctx, 1)
@@ -216,12 +238,13 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 			fixture.addClass(ctx, 1)
 		}
 		instance := fixture.createInstance(ctx)
-		parent, ids := waitComputeStorageDiskRecords(ctx, instance.GetId(), fixture)
+		instances := privatev1.NewComputeInstancesClient(tool.InternalView().ControllerConn())
 
 		By("waiting for the real operator to report the requested tier is not usable")
 		Eventually(func(g Gomega) {
 			cr := getComputeStorageInstance(ctx, g, instance.GetId())
-			g.Expect(cr.Spec.DiskVolumeIDs).To(Equal(ids))
+			g.Expect(cr.Spec.DiskStoragePhase).To(Equal(osacv1alpha1.ComputeInstanceDiskStorageResolving))
+			g.Expect(cr.Spec.DiskVolumeIDs).To(BeEmpty())
 			condition := meta.FindStatusCondition(cr.Status.Conditions, string(osacv1alpha1.ComputeInstanceConditionProvisioned))
 			g.Expect(condition).NotTo(BeNil())
 			g.Expect(condition.Status).To(Equal(metav1.ConditionFalse))
@@ -229,17 +252,20 @@ var _ = Describe("ComputeInstance storage handoff", Ordered, Label(computeStorag
 			g.Expect(condition.Message).To(ContainSubstring(fixture.tierNames[1]))
 			g.Expect(cr.Status.Jobs).To(BeEmpty())
 		}, opTimeout, time.Second).Should(Succeed())
-		Consistently(func() []computeStorageCapture {
-			return readComputeStorageCaptures(ctx).Jobs
-		}, 5*time.Second, time.Second).Should(BeEmpty())
-		expectComputeStorageRecordAttributes(ctx, parent, ids, fixture)
+		Consistently(func(g Gomega) {
+			current, err := instances.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{Id: instance.GetId()}.Build())
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(current.GetObject().GetStatus().GetVolumes()).To(BeEmpty())
+			g.Expect(readComputeStorageCaptures(ctx).Jobs).To(BeEmpty())
+		}, 5*time.Second, time.Second).Should(Succeed())
 
-		By("fixing the mapping and letting the operator continue with the original Volume IDs")
+		By("fixing the mapping and letting Fulfillment register both disks before VM provisioning")
 		if matches == 0 {
 			fixture.addClass(ctx, 1)
 		} else {
 			fixture.removeLastClass(ctx)
 		}
+		parent, ids := waitComputeStorageDiskRecords(ctx, instance.GetId(), fixture)
 		job := waitComputeStorageLaunch(ctx, instance.GetId(), "osac-create-compute-instance")
 		expectComputeStorageLaunch(job, parent, ids, fixture)
 		expectComputeStorageRecordAttributes(ctx, parent, ids, fixture)

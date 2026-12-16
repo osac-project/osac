@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   Alert,
+  AlertGroup,
   Button,
   Flex,
   FlexItem,
@@ -96,9 +97,11 @@ const VmStorageVolumesTable = ({ volumes }: VmStorageVolumesTableProps) => {
     <Stack hasGutter>
       {showWarning ? (
         <StackItem>
-          <Alert isInline variant="warning" title={t('Could not load volume details')}>
-            {t('Some volume details could not be loaded.')}
-          </Alert>
+          <AlertGroup isLiveRegion>
+            <Alert isInline variant="warning" title={t('Could not load volume details')}>
+              {t('Some volume details could not be loaded.')}
+            </Alert>
+          </AlertGroup>
         </StackItem>
       ) : null}
       <StackItem>

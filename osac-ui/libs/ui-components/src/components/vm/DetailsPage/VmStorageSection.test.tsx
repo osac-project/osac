@@ -104,6 +104,16 @@ describe('VmStorageSection', () => {
     ).toBeInTheDocument();
   });
 
+  it('reports no conditions when the status has none', () => {
+    renderWithProviders(
+      <VmStorageSection
+        vm={{ status: { volumes: [], conditions: [] } } as unknown as ComputeInstance}
+      />,
+    );
+
+    expect(screen.getByText('No conditions reported.')).toBeInTheDocument();
+  });
+
   it('keeps the conditions table when volumes are present', () => {
     renderWithProviders(
       <VmStorageSection

@@ -63,9 +63,6 @@ func IsComputeInstanceVolumeInventory(
 		return false, err
 	}
 	mapping := volumes[diskKey]
-	if mapping != nil && mapping.GetVolumeId() == "" {
-		return false, fmt.Errorf("disk inventory has an empty persisted Volume ID")
-	}
 	if mapping != nil && volume.GetId() == "" {
 		return false, nil
 	}

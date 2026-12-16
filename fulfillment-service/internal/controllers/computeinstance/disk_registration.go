@@ -19,10 +19,8 @@ package computeinstance
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 
-	"github.com/osac-project/osac/fulfillment-service/internal/controllers/finalizers"
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 
 	"google.golang.org/grpc/codes"
@@ -85,7 +83,7 @@ func prepareDiskRegistrations(instance *privatev1.ComputeInstance) ([]preparedDi
 			return nil, fmt.Errorf("ComputeInstance '%s' disk '%s' must have a positive size_gib", instance.GetId(), input.key)
 		}
 		route := diskStorage[input.key]
-		if route.GetStorageClass() == "" || route.GetProvisioner() == "" {
+		if route == nil {
 			return nil, fmt.Errorf("ComputeInstance '%s' disk '%s' has no resolved storage route", instance.GetId(), input.key)
 		}
 		if computeInstanceUsesCSIDisk(route) {
@@ -123,126 +121,34 @@ func prepareDiskRegistrations(instance *privatev1.ComputeInstance) ([]preparedDi
 	return prepared, nil
 }
 
-// prepareAndClaimDiskRegistration persists the intent list and then atomically
-// changes one eligible disk to UNKNOWN before returning its Create request.
-func (t *task) prepareAndClaimDiskRegistration(ctx context.Context) (*privatev1.VolumesCreateRequest, bool, error) {
-	if t.r == nil || t.r.computeInstancesClient == nil {
-		return nil, false, fmt.Errorf("ComputeInstances client is not configured")
-	}
-	if t.computeInstance == nil || t.computeInstance.GetId() == "" {
-		return nil, false, fmt.Errorf("ComputeInstance is required for disk registration")
-	}
-
-	getResponse, err := t.r.computeInstancesClient.Get(ctx, privatev1.ComputeInstancesGetRequest_builder{
-		Id: t.computeInstance.GetId(),
-	}.Build())
-	if err != nil {
-		return nil, false, fmt.Errorf("failed to read ComputeInstance '%s' before disk registration: %w", t.computeInstance.GetId(), err)
-	}
-	if getResponse == nil {
-		return nil, false, fmt.Errorf("ComputeInstances Get returned no response for '%s'", t.computeInstance.GetId())
-	}
-	current := getResponse.GetObject()
-	if current == nil {
-		return nil, false, fmt.Errorf("ComputeInstance '%s' was not returned before disk registration", t.computeInstance.GetId())
-	}
-	if !canPrepareDiskRegistration(current) {
-		return nil, false, nil
-	}
-
-	prepared, err := prepareDiskRegistrations(current)
-	if err != nil {
-		return nil, false, err
-	}
-
-	current, conflict, err := t.persistDiskRegistrationIntents(ctx, current, prepared)
-	if err != nil || conflict {
-		return nil, false, err
-	}
-
-	registrationByKey, err := diskRegistrationByKey(current.GetStatus().GetVolumeRegistration())
-	if err != nil {
-		return nil, false, err
-	}
-	volumeByKey, err := registeredDiskVolumesByKey(current.GetStatus().GetVolumes())
-	if err != nil {
-		return nil, false, err
-	}
-
-	for _, candidate := range prepared {
-		if volume, exists := volumeByKey[candidate.diskKey]; exists {
-			if volume.GetVolumeId() == "" {
-				return nil, false, fmt.Errorf("ComputeInstance '%s' disk '%s' has an empty persisted Volume ID",
-					current.GetId(), candidate.diskKey)
-			}
-			continue
-		}
-
-		registration := registrationByKey[candidate.diskKey]
-		if registration == nil {
-			return nil, false, fmt.Errorf("ComputeInstance '%s' disk '%s' has no persisted registration intent",
-				current.GetId(), candidate.diskKey)
-		}
-		if registration.GetState() != privatev1.ComputeInstanceVolumeRegistration_STATE_NEVER_ATTEMPTED &&
-			registration.GetState() != privatev1.ComputeInstanceVolumeRegistration_STATE_NON_COMMITTED_FAILURE {
-			continue
-		}
-		if !canPrepareDiskRegistration(current) {
-			return nil, false, nil
-		}
-
-		claimed, err := claimDiskRegistration(ctx, t.r.computeInstancesClient, current, candidate)
-		if err != nil {
-			return nil, false, fmt.Errorf("failed to commit attempted marker for ComputeInstance '%s' disk '%s': %w",
-				current.GetId(), candidate.diskKey, err)
-		}
-		if claimed {
-			return candidate.request, true, nil
-		}
-		return nil, false, nil
-	}
-
-	return nil, false, nil
-}
-
-func canPrepareDiskRegistration(instance *privatev1.ComputeInstance) bool {
-	metadata := instance.GetMetadata()
-	return metadata != nil &&
-		!metadata.HasDeletionTimestamp() &&
-		slices.Contains(metadata.GetFinalizers(), finalizers.Controller)
-}
-
-func (t *task) persistDiskRegistrationIntents(
+func persistDiskRegistrationIntents(
 	ctx context.Context,
+	client privatev1.ComputeInstancesClient,
 	current *privatev1.ComputeInstance,
 	prepared []preparedDiskRegistration,
-) (*privatev1.ComputeInstance, bool, error) {
+) (conflict bool, err error) {
 	registrations := cloneDiskRegistrations(current.GetStatus().GetVolumeRegistration())
 	registrationByKey, err := diskRegistrationByKey(registrations)
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
 	volumeByKey, err := registeredDiskVolumesByKey(current.GetStatus().GetVolumes())
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
 	if err := validateDiskRegistrationKeys(current, prepared, registrationByKey, volumeByKey); err != nil {
-		return nil, false, err
+		return false, err
 	}
 	changed := false
 	for _, disk := range prepared {
 		registration := registrationByKey[disk.diskKey]
-		if volume, exists := volumeByKey[disk.diskKey]; exists && volume.GetVolumeId() == "" {
-			return nil, false, fmt.Errorf("ComputeInstance '%s' disk '%s' has an empty persisted Volume ID",
-				current.GetId(), disk.diskKey)
-		}
 		if registration != nil {
 			if _, hasVolume := volumeByKey[disk.diskKey]; hasVolume && registration.GetState() != privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED {
 				registration.SetState(privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED)
 				changed = true
 			}
 			if _, hasVolume := volumeByKey[disk.diskKey]; !hasVolume && registration.GetState() == privatev1.ComputeInstanceVolumeRegistration_STATE_RESOLVED {
-				return nil, false, fmt.Errorf("ComputeInstance '%s' disk '%s' is marked resolved without a persisted Volume ID",
+				return false, fmt.Errorf("ComputeInstance '%s' disk '%s' is marked resolved without a persisted Volume ID",
 					current.GetId(), disk.diskKey)
 			}
 			continue
@@ -261,46 +167,31 @@ func (t *task) persistDiskRegistrationIntents(
 		changed = true
 	}
 	if !changed {
-		return current, false, nil
+		return false, nil
 	}
 
-	updated, err := t.updateDiskRegistrationList(ctx, current, registrations)
-	if status.Code(err) == codes.Aborted {
-		return nil, true, nil
-	}
-	if err != nil {
-		return nil, false, fmt.Errorf("failed to persist ComputeInstance '%s' disk registration intents: %w", current.GetId(), err)
-	}
-	if updated == nil {
-		return nil, false, fmt.Errorf("ComputeInstances update returned no object while persisting disk registration intents")
-	}
-	return updated, false, nil
-}
-
-func (t *task) updateDiskRegistrationList(
-	ctx context.Context,
-	current *privatev1.ComputeInstance,
-	registrations []*privatev1.ComputeInstanceVolumeRegistration,
-) (*privatev1.ComputeInstance, error) {
 	updated := proto.Clone(current).(*privatev1.ComputeInstance)
 	if !updated.HasStatus() {
 		updated.SetStatus(&privatev1.ComputeInstanceStatus{})
 	}
 	updated.GetStatus().SetVolumeRegistration(registrations)
-	response, err := t.r.computeInstancesClient.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
+	response, err := client.Update(ctx, privatev1.ComputeInstancesUpdateRequest_builder{
 		Object: updated,
 		UpdateMask: &fieldmaskpb.FieldMask{
 			Paths: []string{computeInstanceDiskRegistrationUpdateMask},
 		},
 		Lock: true,
 	}.Build())
+	if status.Code(err) == codes.Aborted {
+		return true, nil
+	}
 	if err != nil {
-		return nil, err
+		return false, fmt.Errorf("failed to persist ComputeInstance '%s' disk registration intents: %w", current.GetId(), err)
 	}
-	if response == nil {
-		return nil, fmt.Errorf("ComputeInstances Update returned no response")
+	if response == nil || response.GetObject() == nil {
+		return false, fmt.Errorf("ComputeInstances update returned no object while persisting disk registration intents")
 	}
-	return response.GetObject(), nil
+	return false, nil
 }
 
 func validateDiskRegistrationKeys(
@@ -332,7 +223,7 @@ func claimDiskRegistration(
 	current *privatev1.ComputeInstance,
 	candidate preparedDiskRegistration,
 ) (bool, error) {
-	if !canPrepareDiskRegistration(current) {
+	if !hasDiskRegistrationFinalizer(current) || current.GetMetadata().HasDeletionTimestamp() {
 		return false, nil
 	}
 	registrations := cloneDiskRegistrations(current.GetStatus().GetVolumeRegistration())
@@ -412,6 +303,9 @@ func diskVolumesByKey(volumes []*privatev1.ComputeInstanceVolume) (map[string]*p
 		if volume == nil || volume.GetDiskKey() == "" {
 			return nil, fmt.Errorf("ComputeInstance has an invalid disk Volume entry")
 		}
+		if volume.GetStorageClass() == "" || volume.GetProvisioner() == "" {
+			return nil, fmt.Errorf("ComputeInstance disk %q requires a StorageClass and provisioner", volume.GetDiskKey())
+		}
 		if _, exists := byKey[volume.GetDiskKey()]; exists {
 			return nil, fmt.Errorf("ComputeInstance has duplicate Volume entry for disk '%s'", volume.GetDiskKey())
 		}
@@ -420,19 +314,15 @@ func diskVolumesByKey(volumes []*privatev1.ComputeInstanceVolume) (map[string]*p
 	return byKey, nil
 }
 
-func pendingDiskVolume(volume *privatev1.ComputeInstanceVolume) bool {
-	return volume.GetVolumeId() == "" && volume.GetStorageClass() != "" && volume.GetProvisioner() != ""
-}
-
-// registeredDiskVolumesByKey omits disk routes that are waiting for registration.
-// Invalid legacy entries still reach the existing validation at each caller.
+// registeredDiskVolumesByKey validates the entire report before omitting disks
+// that are still waiting for their Volume ID.
 func registeredDiskVolumesByKey(volumes []*privatev1.ComputeInstanceVolume) (map[string]*privatev1.ComputeInstanceVolume, error) {
 	byKey, err := diskVolumesByKey(volumes)
 	if err != nil {
 		return nil, err
 	}
 	for key, volume := range byKey {
-		if pendingDiskVolume(volume) {
+		if volume.GetVolumeId() == "" {
 			delete(byKey, key)
 		}
 	}

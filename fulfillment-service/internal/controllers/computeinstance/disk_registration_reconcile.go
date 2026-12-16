@@ -108,15 +108,8 @@ func reconcileDiskRegistrationCandidate(
 	if !found {
 		return fmt.Errorf("ComputeInstance '%s' disk '%s' is no longer present", computeInstanceID, diskKey)
 	}
-	registrations, err := diskRegistrationByKey(current.GetStatus().GetVolumeRegistration())
+	registrations, volumes, err := indexDiskRegistrationState(current, prepared)
 	if err != nil {
-		return err
-	}
-	volumes, err := registeredDiskVolumesByKey(current.GetStatus().GetVolumes())
-	if err != nil {
-		return err
-	}
-	if err := validateDiskRegistrationKeys(current, prepared, registrations, volumes); err != nil {
 		return err
 	}
 	registration := registrations[diskKey]
@@ -233,15 +226,8 @@ func reloadClaimedDiskRegistration(
 			fmt.Errorf("ComputeInstance '%s' disk '%s' changed after its attempted marker was committed",
 				computeInstanceID, candidate.diskKey)
 	}
-	registrations, err := diskRegistrationByKey(current.GetStatus().GetVolumeRegistration())
+	registrations, volumes, err := indexDiskRegistrationState(current, prepared)
 	if err != nil {
-		return nil, preparedDiskRegistration{}, false, err
-	}
-	volumes, err := registeredDiskVolumesByKey(current.GetStatus().GetVolumes())
-	if err != nil {
-		return nil, preparedDiskRegistration{}, false, err
-	}
-	if err := validateDiskRegistrationKeys(current, prepared, registrations, volumes); err != nil {
 		return nil, preparedDiskRegistration{}, false, err
 	}
 	if _, exists := volumes[candidate.diskKey]; exists ||
@@ -561,15 +547,8 @@ func diskRegistrationRequestMatches(volume *privatev1.Volume, request *privatev1
 }
 
 func diskRegistrationsComplete(instance *privatev1.ComputeInstance, prepared []preparedDiskRegistration) (bool, error) {
-	registrations, err := diskRegistrationByKey(instance.GetStatus().GetVolumeRegistration())
+	registrations, volumes, err := indexDiskRegistrationState(instance, prepared)
 	if err != nil {
-		return false, err
-	}
-	volumes, err := registeredDiskVolumesByKey(instance.GetStatus().GetVolumes())
-	if err != nil {
-		return false, err
-	}
-	if err := validateDiskRegistrationKeys(instance, prepared, registrations, volumes); err != nil {
 		return false, err
 	}
 	for _, candidate := range prepared {
@@ -590,15 +569,8 @@ func diskRegistrationProgress(instance *privatev1.ComputeInstance) (bool, string
 	if err != nil {
 		return false, "", "", err
 	}
-	registrations, err := diskRegistrationByKey(instance.GetStatus().GetVolumeRegistration())
+	registrations, volumes, err := indexDiskRegistrationState(instance, prepared)
 	if err != nil {
-		return false, "", "", err
-	}
-	volumes, err := registeredDiskVolumesByKey(instance.GetStatus().GetVolumes())
-	if err != nil {
-		return false, "", "", err
-	}
-	if err := validateDiskRegistrationKeys(instance, prepared, registrations, volumes); err != nil {
 		return false, "", "", err
 	}
 	blockers := make([]string, 0, len(prepared))

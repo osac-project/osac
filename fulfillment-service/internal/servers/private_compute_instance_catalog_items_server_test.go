@@ -1053,6 +1053,67 @@ var _ = Describe("Private compute instance catalog items server", func() {
 			Entry("rejects SSH Secret with editable image", "editable", privatev1.GuestOSFamily_GUEST_OS_FAMILY_WINDOWS, false, privatev1.SecretType_SECRET_TYPE_SSH_PUBLIC_KEY, true),
 		)
 
+		DescribeTable("checks the retained boot disk on edits and publication changes", func(
+			size int32, lifecycle privatev1.DiskImageLifecycle, published bool, updateField string, wantCode grpccodes.Code,
+		) {
+			image, err := server.diskImagesDao.Create().SetObject(privatev1.DiskImage_builder{
+				Metadata: privatev1.Metadata_builder{Name: "minimum-image", Tenant: auth.SharedTenant}.Build(),
+				Spec: privatev1.DiskImageSpec_builder{
+					Lifecycle:                lifecycle,
+					MinimumBootVolumeSizeGib: new(int32(30)),
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			seeded, err := server.generic.dao.Create().SetObject(privatev1.ComputeInstanceCatalogItem_builder{
+				Metadata:  privatev1.Metadata_builder{Name: "historical-item", Tenant: testTenant}.Build(),
+				Title:     "Original title",
+				Published: published,
+				Template:  privatev1.ComputeInstanceTemplateReference_builder{Id: "my-ci-template-id"}.Build(),
+				Fields: privatev1.ComputeInstanceCatalogItemFields_builder{
+					DiskImage: privatev1.DiskImageReferenceFieldPolicy_builder{
+						Locked: canonicalDiskImageReference(image.GetObject()),
+					}.Build(),
+					BootDisk: privatev1.ComputeInstanceBootDiskFieldPolicies_builder{
+						SizeGib: privatev1.Int32FieldPolicy_builder{Locked: &size}.Build(),
+					}.Build(),
+				}.Build(),
+			}.Build()).Do(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			before := seeded.GetObject()
+			update := privatev1.ComputeInstanceCatalogItem_builder{Id: before.GetId()}.Build()
+			wantTitle, wantPublished := before.GetTitle(), before.GetPublished()
+			if updateField == "title" {
+				wantTitle = "Edited title"
+				update.SetTitle(wantTitle)
+			} else {
+				wantPublished = !published
+				update.SetPublished(wantPublished)
+			}
+			_, err = server.Update(ctx, privatev1.ComputeInstanceCatalogItemsUpdateRequest_builder{
+				Object: update, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{updateField}},
+			}.Build())
+			Expect(grpcstatus.Code(err)).To(Equal(wantCode))
+			if wantCode == grpccodes.InvalidArgument {
+				Expect(grpcstatus.Convert(err).Message()).To(Equal(
+					"The catalog boot disk is set to 20 GiB. The image requires at least 30 GiB. Increase the size or choose a compatible image."))
+			}
+			after, err := server.Get(ctx, privatev1.ComputeInstanceCatalogItemsGetRequest_builder{Id: before.GetId()}.Build())
+			Expect(err).NotTo(HaveOccurred())
+			if wantCode != grpccodes.OK {
+				Expect(proto.Equal(after.GetObject(), before)).To(BeTrue())
+			} else {
+				Expect(after.GetObject().GetTitle()).To(Equal(wantTitle))
+				Expect(after.GetObject().GetPublished()).To(Equal(wantPublished))
+				Expect(proto.Equal(after.GetObject().GetFields(), before.GetFields())).To(BeTrue())
+			}
+		},
+			Entry("rejects a descriptive edit to an undersized item", int32(20), privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE, true, "title", grpccodes.InvalidArgument),
+			Entry("allows a descriptive edit with a compatible obsolete image", int32(30), privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_OBSOLETE, true, "title", grpccodes.OK),
+			Entry("allows unpublishing an undersized item", int32(20), privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE, true, "published", grpccodes.OK),
+			Entry("allows unpublishing an undersized item with an obsolete image", int32(20), privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_OBSOLETE, true, "published", grpccodes.OK),
+			Entry("rejects publishing an undersized item", int32(20), privatev1.DiskImageLifecycle_DISK_IMAGE_LIFECYCLE_AVAILABLE, false, "published", grpccodes.InvalidArgument),
+		)
+
 		Describe("Disk image validation in fields", func() {
 			It("Returns warning when fields default references a DEPRECATED disk image on Create", func() {
 				createDiskImageWithLifecycle("deprecated-di",
@@ -1474,6 +1535,25 @@ var _ = Describe("Catalog publication and references", func() {
 })
 
 var _ = Describe("Compute Instance Catalog Item policy application", func() {
+	DescribeTable("extracts the configured boot-disk size and preserves explicit zero", func(
+		policy *privatev1.Int32FieldPolicy, expectedSize int32, expectedConfigured bool, expectedCode grpccodes.Code,
+	) {
+		size, configured, err := configuredCatalogItemBootDiskSize(policy)
+		Expect(configured).To(Equal(expectedConfigured))
+		Expect(size).To(Equal(expectedSize))
+		Expect(grpcstatus.Code(err)).To(Equal(expectedCode))
+		if expectedCode == grpccodes.InvalidArgument {
+			Expect(err.Error()).To(ContainSubstring("must be greater than zero"))
+		}
+	},
+		Entry("absent policy", nil, int32(0), false, grpccodes.OK),
+		Entry("editable without a default", privatev1.Int32FieldPolicy_builder{Editable: &privatev1.EditableInt32Field{}}.Build(), int32(0), false, grpccodes.OK),
+		Entry("locked size", privatev1.Int32FieldPolicy_builder{Locked: new(int32(30))}.Build(), int32(30), true, grpccodes.OK),
+		Entry("editable default", privatev1.Int32FieldPolicy_builder{Editable: privatev1.EditableInt32Field_builder{DefaultValue: new(int32(40))}.Build()}.Build(), int32(40), true, grpccodes.OK),
+		Entry("locked zero", privatev1.Int32FieldPolicy_builder{Locked: new(int32(0))}.Build(), int32(0), true, grpccodes.InvalidArgument),
+		Entry("editable zero default", privatev1.Int32FieldPolicy_builder{Editable: privatev1.EditableInt32Field_builder{DefaultValue: new(int32(0))}.Build()}.Build(), int32(0), true, grpccodes.InvalidArgument),
+	)
+
 	It("applies every Compute policy and deep-clones nested values", func() {
 		diskImage := privatev1.DiskImageReference_builder{Id: "image-id", Name: "image"}.Build()
 		instanceType := privatev1.InstanceTypeReference_builder{Id: "type-id", Name: "type"}.Build()

@@ -563,7 +563,11 @@ def ensure_jwt_users(setup_organization_memberships: None, private_grpc: GRPCCli
                 resource_kind=WaitResourceKind.USER,
                 resource_id=username,
             )
-            user_id = users["items"][0]["id"]
+            user_id = next(
+                user["id"]
+                for user in users["items"]
+                if user.get("status", {}).get("keycloak_user_id") or user.get("status", {}).get("keycloakUserId")
+            )
             payload = {
                 "object": {
                     "metadata": {"name": binding_name, "tenant": tenant},

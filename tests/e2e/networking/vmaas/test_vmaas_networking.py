@@ -3,9 +3,9 @@
 One ordered module, four phases:
 
 - A and B (test_00..08): connectivity, isolation, DNS and SecurityGroup enforcement. No external path.
-- C (test_09..13): NATGateway egress and ExternalIP ingress for two tenants. The routed ExternalIPPool is
-  checked by the `netris_external_path` fixture, so a lab without a routed pool errors the phase. test_12b..12d
-  bill an ExternalIP and a NATGateway on the same VMs, network and pool, and skip without a metering echo adapter.
+- C (test_09..13): NATGateway egress and ExternalIP ingress for two tenants. Normal E2E preflights the
+  lab-host route to the pool; conformance relies on the actual ExternalIP SSH probes. test_12b..12d bill an
+  ExternalIP and a NATGateway on the same VMs, network and pool, and skip without a metering echo adapter.
 - D (test_14): one teardown test, ordered stages, that must leave nothing behind.
 
 Setup runs the independent resources at the same time (`stack.run_parallel`), but a child never starts
@@ -660,8 +660,9 @@ def netris_external_path(
 ) -> Iterator[dict[str, Any]]:
     """The routed ExternalIPPool, checked once, plus every NAT gateway and manual ExternalIP of both tenants.
 
-    A pool the host does not route, that is not READY, or that has fewer free addresses than the suite's peak
-    errors every phase C test here; the finalizer still removes what was created.
+    A pool that is not READY or has fewer free addresses than the suite's peak errors every phase C test here.
+    Normal E2E also requires a route distinct from the default route; conformance instead relies on the actual
+    ExternalIP SSH probes. The finalizer still removes what was created.
     """
     pool: dict[str, Any] = {}
     external: dict[str, Any] = {
@@ -678,9 +679,11 @@ def netris_external_path(
             name=f"netris-vm-pool-{net_test_run_id}",
             cidr=external_ip_pool_cidr,
             record=pool,
+            require_existing=stack.is_conformance_target(),
         )
         pool["name"] = private_grpc.get_external_ip_pool(pool_id=pool["id"])["object"]["metadata"]["name"]
-        stack.assert_pool_routed(external_ip_pool_cidr)
+        if not stack.is_conformance_target():
+            stack.assert_pool_routed(external_ip_pool_cidr)
         stack.check_pool_ready(private_grpc, pool, cidr=external_ip_pool_cidr, needed=_EXTERNAL_IP_PEAK)
         yield external
     except GeneratorExit:

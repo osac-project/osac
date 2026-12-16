@@ -1,0 +1,71 @@
+import { useState } from 'react';
+import {
+  Stack,
+  StackItem,
+  Tab,
+  TabContent,
+  TabContentBody,
+  TabTitleText,
+  Tabs,
+} from '@patternfly/react-core';
+
+import BroadcastsPanel from '@osac/ui-components/components/Notification/BroadcastsPanel';
+import InboxTable from '@osac/ui-components/components/Notification/InboxTable';
+import ListPage from '@osac/ui-components/components/Page/ListPage';
+import { useTranslation } from '@osac/ui-components/hooks/useTranslation';
+
+type ProviderNotificationsTabId = 'inbox' | 'broadcasts';
+
+const ProviderNotificationsPage = () => {
+  const { t } = useTranslation();
+  const [activeTab, setActiveTab] = useState<ProviderNotificationsTabId>('inbox');
+
+  return (
+    <ListPage
+      title={t('Notifications')}
+      description={t(
+        'Automate alerts for platform events, or send one-time broadcasts for maintenance.',
+      )}
+    >
+      <Stack hasGutter>
+        <StackItem>
+          <Tabs
+            id="provider-notifications-tabs"
+            activeKey={activeTab}
+            onSelect={(_event, eventKey) =>
+              setActiveTab(String(eventKey) as ProviderNotificationsTabId)
+            }
+            aria-label={t('Provider notifications')}
+            role="region"
+          >
+            <Tab
+              eventKey="inbox"
+              tabContentId="provider-notifications-tab-content"
+              title={<TabTitleText>{t('Inbox')}</TabTitleText>}
+            />
+            <Tab
+              eventKey="broadcasts"
+              tabContentId="provider-notifications-tab-content"
+              title={<TabTitleText>{t('Broadcasts')}</TabTitleText>}
+            />
+          </Tabs>
+        </StackItem>
+        <StackItem>
+          <TabContent
+            id="provider-notifications-tab-content"
+            eventKey={activeTab}
+            activeKey={activeTab}
+            aria-label={t('Provider notifications tab content')}
+          >
+            <TabContentBody>
+              {activeTab === 'inbox' ? <InboxTable /> : null}
+              {activeTab === 'broadcasts' ? <BroadcastsPanel /> : null}
+            </TabContentBody>
+          </TabContent>
+        </StackItem>
+      </Stack>
+    </ListPage>
+  );
+};
+
+export default ProviderNotificationsPage;

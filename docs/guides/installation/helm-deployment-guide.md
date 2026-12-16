@@ -46,6 +46,7 @@ permissions, before installing the platform chart.
   - [Helm Install Timeout](#helm-install-timeout)
   - [Template Publish Hook Failing](#template-publish-hook-failing)
   - [Hook Job Failed](#hook-job-failed)
+  - [Keycloak database Service missing with a retained PVC](#keycloak-database-service-missing-with-a-retained-pvc)
   - [An Operator CSV Never Reaches `Succeeded`](#an-operator-csv-never-reaches-succeeded)
   - [`helm dependency build` or an OCI Pull Fails](#helm-dependency-build-or-an-oci-pull-fails)
 
@@ -868,9 +869,9 @@ and `osac-infra`. Keys a chart doesn't recognize are ignored.
 | `kafka.metadataVersion` | Kafka metadata version. | `4.2-IV0` |
 | `keycloak.enabled` | Deploys the bundled Keycloak and the `osac` realm in the `keycloak` namespace. | `true` |
 | `keycloak.adminUsername` | Keycloak bootstrap admin user name. Change this value. | `admin` |
-| `keycloak.adminPassword` | Keycloak bootstrap admin password. Change this value. | `admin` |
-| `keycloak.defaultUserPassword` | Password seeded for the built-in realm users. | `foobar` |
-| `keycloak.devFixtures.enabled` | Seeds fixed, known passwords for the built-in test users. Must be `false` outside of evaluation. | `false` |
+| `keycloak.adminPassword` | Required when dev fixtures are disabled. With dev fixtures enabled, an omitted password is randomly generated and retained from the existing Secret on upgrade. | Required outside dev/CI |
+| `keycloak.defaultUserPassword` | Optional override for the built-in test-user password; when omitted with dev fixtures enabled, it is randomly generated and retained from the existing Secret on upgrade. | Generated for dev fixtures |
+| `keycloak.devFixtures.enabled` | Seeds built-in test identities with random credentials. Must be `false` outside of evaluation. | `false` |
 | `keycloak.route.hostname` | External route host name for Keycloak. The installation sets it. | `""` |
 | `keycloak.route.publicIngress` | Changes the Keycloak route from `passthrough` to `reencrypt` for clusters with publicly trusted ingress certificates. See [Infrastructure Configuration](#infrastructure-configuration). | `false` |
 | `keycloak.uiUrl` | Browser-facing OSAC UI URL registered for the `osac-ui` client's redirect URIs, `rootUrl`, and `webOrigins`. Required on OpenShift when bundled Keycloak and the UI are enabled; set it to the UI Route, `https://osac-ui-<namespace>.<cluster-domain>`. The default targets the kind `dev-full` UI, so an unset value makes login fail with `Invalid parameter: redirect_uri`. See [Keycloak osac-ui redirect URIs](#keycloak-osac-ui-redirect-uris). | `http://ui.osac.localhost:8080` |
@@ -885,6 +886,23 @@ and `osac-infra`. Keys a chart doesn't recognize are ignored.
 | `bundledVault.keycloakIssuerUrl` | Keycloak OIDC issuer URL used to configure OpenBao JWT authentication. Required when `bundledVault.enabled` is `true`; on OpenShift, use the external Route URL that matches the issuer in Keycloak tokens. | `""` |
 | `bundledVault.podSecurityContext` | Pod-level `securityContext` for the OpenBao deployment. Defaults to `{runAsNonRoot: true}` with no hardcoded UID so OpenShift's restricted-v2 SCC can allocate from the namespace range. Override with a fixed UID (e.g. `runAsUser: 100`) on platforms that require one. | `{runAsNonRoot: true}` |
 | `cliImage` | The `oc` image that the chart hook jobs use. | `origin-cli:4.20.0` |
+
+The `osac-infra` chart fails closed when Keycloak is enabled without an admin
+password and dev fixtures are disabled. Kind and named CI profiles enable dev
+fixtures, which generate random credentials on first install and reuse the
+`keycloak/keycloak-admin-credentials` Secret during upgrades. For production,
+keep the admin password in a protected local overlay or provide a password file
+with `KEYCLOAK_HELM_ARGS`; do not put real passwords in tracked profile values.
+Successful `DRY_RUN=1` and `make helm-template` renders remove their temporary
+mode-`0600` files by default and do not print Secret data. Set
+`KEEP_RENDERED_MANIFESTS=1` to retain successful output for inspection; the
+terminal prints its path. Retained files include rendered Secrets, so treat them
+as sensitive and remove them when finished. A failed render retains partial
+output in a protected file and prints a value-scrubbed Helm diagnostic. These
+rules apply to both Kind and OpenShift dry runs. The `helm-template` target
+generates random development fixture credentials when no Keycloak password is
+supplied; provide a production password with
+`KEYCLOAK_HELM_ARGS="--set-file keycloak.adminPassword=/path/to/password"`.
 
 ## EVPN host networking (VMaaS)
 
@@ -2073,6 +2091,48 @@ policy). Check logs:
 oc get pods -n ${NAMESPACE} | grep -v Running | grep -v Completed
 oc logs <failed-pod> -n ${NAMESPACE}
 ```
+
+### Keycloak database Service missing with a retained PVC
+
+During an upgrade, if the `keycloak-database` PVC exists but its Service is
+missing and `keycloak-admin-credentials` is absent, the chart stops before the
+credential check. Restore the Service before retrying; do not delete the PVC or
+bypass the guard.
+
+From the repository root, confirm the existing database resources and release:
+
+```bash
+oc get pvc/keycloak-database -n keycloak
+oc get statefulset/keycloak-database -n keycloak
+oc get service/keycloak-database -n keycloak --ignore-not-found
+helm status osac-infra -n osac-infra
+```
+
+If the PVC and StatefulSet are present and only the Service is missing, recreate
+the chart's Service and restore its Helm ownership metadata. The commands below
+assume the standard Helm release `osac-infra` in namespace `osac-infra`; use the
+actual release name and namespace if they differ.
+
+```bash
+oc apply -n keycloak -f osac-installer/prerequisites/keycloak/database/service.yaml
+oc label service/keycloak-database -n keycloak \
+  app.kubernetes.io/managed-by=Helm --overwrite
+oc annotate service/keycloak-database -n keycloak \
+  meta.helm.sh/release-name=osac-infra \
+  meta.helm.sh/release-namespace=osac-infra --overwrite
+```
+
+Confirm the Service has endpoints before retrying the same Phase 1b upgrade
+command and values:
+
+```bash
+oc get endpointslice -n keycloak \
+  -l kubernetes.io/service-name=keycloak-database
+```
+
+If the database pod is not ready or the Service has no endpoints, stop and
+recover database readiness before upgrading. The successful chart upgrade
+reconciles the Service back to its declared configuration.
 
 ### An Operator CSV Never Reaches `Succeeded`
 

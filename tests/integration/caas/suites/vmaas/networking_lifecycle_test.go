@@ -25,7 +25,7 @@ var _ = Describe("VMaaS networking lifecycle", func() {
 		DeferCleanup(pods.Close)
 
 		if !vmaasSupported {
-			Skip("VMaaS lifecycle requires networking-enabled Netris with cudn_evpn")
+			Skip("VMaaS lifecycle requires Netris cudn_evpn and a tenant StorageClass mapping for the compute tier")
 		}
 
 		suffix := uuid.NewString()[:8]

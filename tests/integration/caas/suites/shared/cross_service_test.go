@@ -12,6 +12,8 @@ import (
 	. "github.com/onsi/gomega"
 	osacv1 "github.com/osac-project/osac/osac-operator/api/v1alpha1"
 	publicv1 "github.com/osac-project/osac/proto/gen/osac/public/v1"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 
 	"github.com/osac-project/osac/tests/integration/caas/internal/awx"
 	"github.com/osac-project/osac/tests/integration/caas/suites/fixtures"
@@ -28,12 +30,14 @@ var _ = Describe("Cross-service networking isolation", func() {
 		class := fixtures.ExpectNetworkClassReady(ctx, environment, executions)
 		fixtures.ExpectSupportedConsumerProfile(class, executions)
 
-		if !fixtures.SupportsVMaaSConsumer(class, executions) {
-			Skip("cross-service isolation requires networking-enabled Netris with cudn_evpn")
-		}
-
 		tool := fixtures.OpenFulfillment(ctx, environment)
 		tenantID := fixtures.Tenant(ctx, tool)
+		supported, supportErr := fixtures.SupportsVMaaSConsumer(ctx, environment, tenantID, class, executions)
+		Expect(supportErr).NotTo(HaveOccurred())
+
+		if !supported {
+			Skip("cross-service isolation requires Netris cudn_evpn and a tenant StorageClass mapping for the compute tier")
+		}
 
 		suffix := uuid.NewString()[:8]
 
@@ -145,11 +149,23 @@ var _ = Describe("Cross-service networking isolation", func() {
 
 		By("rejecting parent Subnet delete while child attachments exist")
 
-		_, deleteErr := publicv1.NewSubnetsClient(tool.ExternalView().UserConn()).Delete(
+		subnets := publicv1.NewSubnetsClient(tool.ExternalView().UserConn())
+		_, deleteErr := subnets.Delete(
 			ctx,
 			publicv1.SubnetsDeleteRequest_builder{Id: subnet.GetId()}.Build(),
 		)
-		Expect(deleteErr).To(HaveOccurred())
+		Expect(grpcstatus.Code(deleteErr)).To(Equal(codes.FailedPrecondition))
+		Expect(grpcstatus.Convert(deleteErr).Message()).To(ContainSubstring(fmt.Sprintf(
+			"cannot delete subnet '%s': it is in use by at least one compute instance",
+			subnet.GetId(),
+		)))
+
+		afterRejectedDelete, getErr := subnets.Get(
+			ctx,
+			publicv1.SubnetsGetRequest_builder{Id: subnet.GetId()}.Build(),
+		)
+		Expect(getErr).NotTo(HaveOccurred(), "the rejected delete must preserve the Subnet")
+		Expect(afterRejectedDelete.GetObject().GetId()).To(Equal(subnet.GetId()))
 
 		By("tearing down workloads then verifying no NetworkAttachment leak")
 		fixtures.DeleteBareMetalInstance(ctx, tool, bmi.GetId())

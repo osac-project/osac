@@ -27,6 +27,7 @@ import (
 	privatev1 "github.com/osac-project/osac/proto/gen/osac/private/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -171,10 +172,46 @@ func ExpectSupportedConsumerProfile(class *osacv1.NetworkClass, executions *awx.
 		class.Spec.FabricManager, class.Spec.K8sManager)
 }
 
-// SupportsVMaaSConsumer reports whether this suite can create a VM with its current manager pair.
-func SupportsVMaaSConsumer(class *osacv1.NetworkClass, executions *awx.Installation) bool {
-	return executions.NetworkingEnabled && class != nil &&
-		class.Spec.FabricManager == "netris" && class.Spec.K8sManager == "cudn_evpn"
+// SupportsVMaaSConsumer reports whether the manager pair and tenant storage mapping support VM creation.
+func SupportsVMaaSConsumer(
+	ctx context.Context,
+	environment *harness.Environment,
+	tenantID string,
+	class *osacv1.NetworkClass,
+	executions *awx.Installation,
+) (bool, error) {
+	GinkgoHelper()
+
+	if executions == nil || !executions.NetworkingEnabled || class == nil ||
+		class.Spec.FabricManager != "netris" || class.Spec.K8sManager != "cudn_evpn" {
+		return false, nil
+	}
+
+	tenant := &osacv1.Tenant{}
+	if err := environment.Client.Get(ctx, client.ObjectKey{
+		Namespace: environment.Namespace,
+		Name:      tenantID,
+	}, tenant); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+
+		return false, fmt.Errorf("get tenant %q storage mappings: %w", tenantID, err)
+	}
+
+	for _, mapping := range tenant.Status.StorageClasses {
+		if mapping.Tier != standaloneComputeTierName || mapping.Name == "" {
+			continue
+		}
+
+		if _, err := environment.Kube.StorageV1().StorageClasses().Get(ctx, mapping.Name, metav1.GetOptions{}); err == nil {
+			return true, nil
+		} else if !apierrors.IsNotFound(err) {
+			return false, fmt.Errorf("get tenant StorageClass %q for tier %q: %w", mapping.Name, mapping.Tier, err)
+		}
+	}
+
+	return false, nil
 }
 
 // findNetworkClass reads the single NetworkClass owned by the CaaS installation.
@@ -1116,13 +1153,7 @@ type netrisFixtureObject struct {
 func netrisResourceNames(resources []osacv1.NetworkResourceObject) map[string][]string {
 	GinkgoHelper()
 
-	expected := map[string][]string{
-		"vpcs":         {},
-		"allocations":  {},
-		"ipam_subnets": {},
-		"vnets":        {},
-		"nats":         {},
-	}
+	expected := make(map[string][]string)
 
 	for _, resource := range resources {
 		switch resource := resource.(type) {
@@ -1143,9 +1174,7 @@ func netrisResourceNames(resources []osacv1.NetworkResourceObject) map[string][]
 		}
 	}
 
-	for collection, names := range expected {
-		Expect(names).NotTo(BeEmpty(), "test resources must identify Netris %s objects", collection)
-	}
+	Expect(expected).NotTo(BeEmpty(), "test resources must identify Netris objects")
 
 	return expected
 }

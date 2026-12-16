@@ -82,10 +82,11 @@ test('does nothing when this run recorded no instance', async ({ page }) => {
   expect(requests).toBe(0);
 });
 
-test('reports absence without opening the VM page when the API has no instance', async ({
+test('reports absence without opening the VM page when the API returns no instance', async ({
   page,
 }) => {
-  process.env.OSAC_CLI_TEST_FAIL = '1';
+  // The real CLI answers a missing instance with success and an empty list.
+  process.env.OSAC_CLI_TEST_OUTPUT = '[]';
   let requests = 0;
   await page.route('**/vms**', (route) => {
     requests += 1;
@@ -96,6 +97,24 @@ test('reports absence without opening the VM page when the API has no instance',
   expect(await deleteRecordedProvisioningVm(page, ownership, flow)).toBe('absent');
   expect(requests).toBe(0);
   expect(await readProvisioningVmOwnership()).toBeUndefined();
+});
+
+test('keeps the record when the CLI fails instead of reporting absence', async ({ page }) => {
+  test.setTimeout(20_000);
+  // A timeout, an expired session or a connection error is not a deletion.
+  process.env.OSAC_CLI_TEST_FAIL = '1';
+  let requests = 0;
+  await page.route('**/vms**', (route) => {
+    requests += 1;
+    return route.fulfill({ body: listPage(emptyList), contentType: 'text/html' });
+  });
+
+  await writeProvisioningVmOwnership(ownership);
+  await expect(deleteRecordedProvisioningVm(page, ownership, flow)).rejects.toThrow(
+    "Get compute instance 'test-vm'",
+  );
+  expect(requests).toBe(0);
+  expect(await readProvisioningVmOwnership()).toEqual(ownership);
 });
 
 test('leaves a same-named VM from another run alone', async ({ page }) => {
@@ -147,7 +166,7 @@ test('deletes the instance this run recorded', async ({ page }) => {
   // The list is visited only after the delete is accepted, so from then on the
   // API no longer returns the instance.
   await page.route('**/vms?*', (route) => {
-    process.env.OSAC_CLI_TEST_FAIL = '1';
+    process.env.OSAC_CLI_TEST_OUTPUT = '[]';
     return route.fulfill({ body: listPage(emptyList), contentType: 'text/html' });
   });
 

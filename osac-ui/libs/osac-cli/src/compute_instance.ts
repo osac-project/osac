@@ -122,17 +122,31 @@ export const expectComputeInstanceCatalogItem = async (
   expect(computeInstance.spec?.catalog_item?.id).toBe(catalogItemId);
 };
 
-/** Return the ID of the tenant compute instance with this name, if it exists. */
+/**
+ * Return the ID of the tenant compute instance with this name, if it exists.
+ *
+ * The CLI answers a missing instance with a successful call whose JSON payload is
+ * an empty list, so absence is decided by the payload, never by the exit code.
+ * Any other failure is raised: a timeout or an authentication error must not be
+ * mistaken for a confirmed deletion.
+ */
 export const findComputeInstanceIdByName = async (
   tenantName: string,
   name: string,
 ): Promise<string | undefined> => {
   const result = await readComputeInstance(tenantName, name);
-  if (result.exitCode !== 0) {
-    // A failed lookup is the CLI's not-found path; a bad response throws below.
+  expectOsacCommandSucceeded(result, `Get compute instance '${name}'`);
+
+  const parsed: unknown = JSON.parse(result.stdout);
+  if (Array.isArray(parsed)) {
+    // The CLI prints an empty list when nothing matches.
     return undefined;
   }
-  return parseResource<ComputeInstance>(result.stdout, `compute instance '${name}'`).id;
+  const id = (parsed as { id?: unknown } | null)?.id;
+  if (typeof id !== 'string' || id.length === 0) {
+    throw new Error(`The CLI returned an unexpected response while getting '${name}'.`);
+  }
+  return id;
 };
 
 /** Wait until no compute instance with this name remains in the tenant. */

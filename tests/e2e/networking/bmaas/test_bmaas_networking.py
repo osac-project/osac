@@ -111,12 +111,15 @@ class TestBmaasNetworking:
         external_ip_pool_cidr: str,
     ) -> None:
         # The lab setup creates the routed pool before the tenants, because
-        # their default-nat needs it. Adopt it; create it only when missing.
+        # their default-nat needs it. Normal E2E adopts it and creates it only
+        # when missing; conformance validates the existing installation and
+        # never creates shared pool capacity.
         pool = resolve_external_ip_pool(
             private_grpc=private_grpc,
             k8s_hub_client=k8s_hub_client,
             name=external_ip_pool_name,
             cidr=external_ip_pool_cidr,
+            require_existing=stack.is_conformance_target(),
         )
         self.__class__.state.update(pool_id=pool["id"], pool_cr=pool["cr"], pool_owned=pool["owned"])
         print(f"ExternalIPPool {pool['id']} (created by this suite: {pool['owned']})")
@@ -163,10 +166,7 @@ class TestBmaasNetworking:
         sg_id = grpc.create_security_group_with_rules(
             name=sg_name,
             virtual_network=self.state["vnet_id"],
-            ingress=[
-                {"protocol": "PROTOCOL_TCP", "port_from": 22, "port_to": 22, "ipv4_cidr": "0.0.0.0/0"},
-                {"protocol": "PROTOCOL_ICMP", "ipv4_cidr": "0.0.0.0/0"},
-            ],
+            ingress=[{"protocol": "PROTOCOL_ALL", "ipv4_cidr": "0.0.0.0/0"}],
             egress=[{"protocol": "PROTOCOL_ALL", "ipv4_cidr": "0.0.0.0/0"}],
         )
         sg_cr = wait_for_security_group_cr(k8s=k8s_hub_client, uuid=sg_id)
@@ -259,12 +259,7 @@ class TestBmaasNetworking:
                 external_ip_attachment=is_auto_eip,
             )
             print("Created BMI")
-            bmi = {
-                "name": bmi_name,
-                "id": bmi_id,
-                "cr": f"bmi-{bmi_id}",
-                "subnet": "a" if i < 2 else "b",
-            }
+            bmi = {"name": bmi_name, "id": bmi_id, "cr": f"bmi-{bmi_id}", "subnet": "a" if i < 2 else "b"}
             self.__class__.state.setdefault("created_bmis", []).append(bmi)
             bmis.append(bmi)
 

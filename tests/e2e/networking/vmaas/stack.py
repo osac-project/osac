@@ -52,6 +52,12 @@ from tests.e2e.networking.vmaas import guest_ssh, ssh_helper
 
 T = TypeVar("T")
 
+
+def is_conformance_target() -> bool:
+    """True when the ordered networking suite runs as the conformance target."""
+    return os.environ.get("OSAC_CONFORMANCE_TARGET") == "1"
+
+
 # Local debugging only: set it to true to keep what the suite created after the run. No job sets it.
 KEEP_RESOURCES_ENV = "OSAC_E2E_KEEP_RESOURCES"
 
@@ -470,12 +476,20 @@ def delete_network(*, client: GRPCClient, k8s_hub_client: K8sClient, network: di
 
 
 def resolve_external_ip_pool(
-    *, private_grpc: GRPCClient, k8s_hub_client: K8sClient, name: str, cidr: str, record: dict[str, Any] | None = None
+    *,
+    private_grpc: GRPCClient,
+    k8s_hub_client: K8sClient,
+    name: str,
+    cidr: str,
+    record: dict[str, Any] | None = None,
+    require_existing: bool = False,
 ) -> dict[str, Any]:
     """Adopt the pool whose CIDRs are exactly `[cidr]`, or create it.
 
     Any other READY pool is not accepted: this suite needs the routed one. `record`, when given,
     is filled in place as soon as the ID is known, so a failed wait still leaves the ID to clean.
+    With `require_existing`, a missing pool is an error: conformance validates installation
+    capacity and must not create a shared pool that tenant defaults can keep alive.
     """
     pool = record if record is not None else {}
     items = private_grpc.call(service=f"{PRIVATE_API}.ExternalIPPools/List").get("items", [])
@@ -487,6 +501,11 @@ def resolve_external_ip_pool(
             wait_for_external_ip_pool_ready(k8s=k8s_hub_client, name=pool["cr"])
             wait_for_external_ip_pool_grpc_ready(private_grpc=private_grpc, pool_id=pool["id"])
         return pool
+    if require_existing:
+        raise RuntimeError(
+            "a READY ExternalIPPool with CIDRs ['" + cidr + "'] must exist before the run; "
+            "create it with an administrator kubeconfig"
+        )
     pool_id = private_grpc.create_external_ip_pool(name=name, cidrs=[cidr])
     pool.update(id=pool_id, cidr=cidr, owned=True)
     pool["cr"] = wait_for_external_ip_pool_cr(k8s=k8s_hub_client, uuid=pool_id)

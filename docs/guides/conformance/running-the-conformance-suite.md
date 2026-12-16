@@ -378,6 +378,12 @@ metadata:
   name: osac-conformance-networking-reader
   namespace: osac
 rules:
+- apiGroups: [""]
+  resources: ["configmaps"]
+  resourceNames:
+  - osac-network-fabric-manager-netris
+  - osac-network-k8s-manager-cudn-evpn
+  verbs: ["get"]
 - apiGroups: ["osac.openshift.io"]
   resources:
   - tenants
@@ -438,7 +444,14 @@ operations, so check both verbs:
 KUBECONFIG_PATH=config/hub.kubeconfig
 NAMESPACE=osac
 BMH_NAMESPACE="${OSAC_BMH_NAMESPACE:-host-inventory}"
-for cm in osac-release-info network-fulfillment-ig ca-bundle osac-fulfillment-ca; do
+for cm in \
+  osac-release-info \
+  network-fulfillment-ig \
+  ca-bundle \
+  osac-fulfillment-ca \
+  osac-network-fabric-manager-netris \
+  osac-network-k8s-manager-cudn-evpn
+do
   kubectl --kubeconfig "$KUBECONFIG_PATH" auth can-i get "configmap/$cm" -n "$NAMESPACE"
 done
 for verb in get list; do
@@ -813,6 +826,11 @@ before it creates or patches it, so `get` is required even on the first run),
 run commands in them, read their VMIs, and check whether a namespace still
 exists. The suite uses that kubeconfig's identity directly and does not
 impersonate `system:admin`.
+
+The routed ExternalIPPool is installation capacity, not a per-test object.
+Before a conformance run, create a READY pool whose `spec.cidrs` are exactly
+`[OSAC_EXTERNAL_IP_POOL_CIDR]`. Conformance adopts that pool and never creates
+one; normal E2E retains its create-if-missing behavior.
 
 The BMaaS suites also read catalog-item and ExternalIP-pool settings, which
 have code defaults (`ci-bm-default`, `ci-bm-auto-eip`, `tenant-external-pool`,
